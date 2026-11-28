@@ -172,7 +172,15 @@ For Windows
 cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.bat && install.bat"
 ```
 
-### 🐳 Docker (Linux — NVIDIA, AMD ROCm, Intel Arc, CPU)
+# Manual Installation
+```bash
+git clone https://github.com/Vxtzq/CrowdGPT.git
+cd CrowdGPT
+pip install -r requirements.txt
+python client.py
+```
+
+### 🐳 Docker (Linux - NVIDIA, AMD ROCm, Intel Arc, CPU)
 
 ```bash
 git clone https://github.com/Vxtzq/CrowdGPT.git
