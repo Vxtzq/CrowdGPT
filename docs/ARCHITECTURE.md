@@ -19,3 +19,15 @@ The client is a simple pytorch training loop wrapper that trains the main model 
 The client trains for 1 hour, then sends back the trained model to the server as a weight delta.
 
 **The client is therefore 100% auditable, opensource, and safe to use** (no arbitrary code coming from server is ever executed)
+
+## Website
+The public site is `docs/`: GitHub Pages publishes this repository's `main`
+branch from `/docs`. It is the only copy of the site. `docs/index.html` is the
+landing page and `docs/status.html` is the network status page the navigation
+links to.
+
+There used to be a second copy under `website/`. Pages never served it, so a
+change made only there passed CI and merged without ever appearing on the site —
+which is exactly what happened to the status page. That directory was removed
+rather than kept in step by hand; if a second copy is ever reintroduced, the
+Pages source has to change with it.
