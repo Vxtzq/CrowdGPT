@@ -1167,7 +1167,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
         </div>
         <div class="hero-image-wrap">
           <div class="hero-app">
-            <img src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/refs/heads/main/docs/app-light.png" id="hero-app-img" width="1306" height="1038" alt="CrowdGPT desktop client">
+            <img src="app-light.png" id="hero-app-img" width="1306" height="1038" alt="CrowdGPT desktop client">
           </div>
         </div>
       </div>
@@ -1627,10 +1627,10 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
           <div class="roadmap-step">03</div>
           <div class="roadmap-body">
             <div class="roadmap-top">
-              <h3>Crowd-Mobile</h3>
+              <h3>Crowd-v2</h3>
               <span class="roadmap-state" data-i18n="status.roadmap.state.planned">Planned</span>
             </div>
-            <p data-i18n="status.roadmap.mobile">An LLM without backprop.</p>
+            <p data-i18n="status.roadmap.v2">Trainable on any device: faster and more memory efficient, with 2B dense parameters and 1B engram parameters.</p>
           </div>
         </div>
       </div>
@@ -1938,7 +1938,7 @@ const TRANSLATIONS = {
     'status.roadmap.state.planned': 'Planned',
     'status.roadmap.v1': 'A 1B model pretrained entirely by the community on consumer GPUs, released openly on Hugging Face.',
     'status.roadmap.v15': 'The next base model. Same pipeline, rebuilt from scratch with a stricter aggregation and cross-check.',
-    'status.roadmap.mobile': 'An LLM without backprop.',
+    'status.roadmap.v2': 'Trainable on any device: faster and more memory efficient, with 2B dense parameters and 1B engram parameters.',
     'home.feature.transparent.logs': 'View server logs',
     'status.logs.cta.title': "See what's happening under the hood",
     'status.logs.cta.body': 'The coordinator writes everything it does to a plain stdout log: shards assigned, updates received, validation failures, aggregation rounds. You can view the whole history with the click of a button.',
@@ -2163,7 +2163,7 @@ const TRANSLATIONS = {
     'brand.source': 'source',
     'brand.source_full': 'Source sur GitHub',
 
-    'home.hero.title': 'IA détenue par<span class="em"> tout le monde</span>.',
+    'home.hero.title': "Une IA détenue par<span class='em'> tout le monde</span>.",
     'home.hero.sub': "CrowdGPT vise à créer la première IA au monde à 0 $, sans datacenter et 100 % ouverte. Lancez l'application sur votre ordinateur et l'IA s'améliore.",
     'home.hero.star': 'Star sur GitHub',
     'home.hero.install_now': 'Installer',
@@ -2185,7 +2185,7 @@ const TRANSLATIONS = {
     'status.roadmap.state.planned': 'Prévu',
     'status.roadmap.v1': 'Un modèle 1B pré-entraîné entièrement par la communauté sur des GPU grand public, publié ouvertement sur Hugging Face.',
     'status.roadmap.v15': 'Le prochain modèle de base. Même pipeline, reconstruit de zéro avec une agrégation et un cross-check plus stricts.',
-    'status.roadmap.mobile': 'Un LLM sans backprop.',
+    'status.roadmap.v2': "Entraînable sur n'importe quel appareil : plus rapide et plus économe en mémoire, avec 2 Md de paramètres denses et 1 Md de paramètres engram.",
     'home.feature.transparent.logs': 'Voir les logs du serveur',
     'status.logs.cta.title': 'Voir ce qui se passe sous le capot',
     'status.logs.cta.body': "Le coordinateur écrit tout ce qu'il fait dans un log stdout brut : shards attribués, mises à jour reçues, échecs de validation, cycles d'agrégation. Tout l'historique est consultable en un clic.",
@@ -2430,7 +2430,7 @@ const TRANSLATIONS = {
     'status.roadmap.state.planned': 'Geplant',
     'status.roadmap.v1': 'Ein 1B-Modell, vollständig von der Community auf Consumer-GPUs vorab trainiert und offen auf Hugging Face veröffentlicht.',
     'status.roadmap.v15': 'Das nächste Basismodell. Gleiche Pipeline, von Grund auf neu mit strengerer Aggregation und Gegenprüfung.',
-    'status.roadmap.mobile': 'Ein LLM ohne Backprop.',
+    'status.roadmap.v2': 'Auf jedem Gerät trainierbar: schneller und speichereffizienter, mit 2 Mrd. dichten Parametern und 1 Mrd. Engram-Parametern.',
     'home.feature.transparent.logs': 'Server-Logs ansehen',
     'status.logs.cta.title': 'Sieh, was unter der Haube passiert',
     'status.logs.cta.body': 'Der Koordinator schreibt alles in ein einfaches stdout-Log: zugewiesene Shards, empfangene Updates, fehlgeschlagene Validierungen, Aggregationsrunden. Die gesamte Historie ist mit einem Klick einsehbar.',
@@ -2675,7 +2675,7 @@ const TRANSLATIONS = {
     'status.roadmap.state.planned': 'Planeado',
     'status.roadmap.v1': 'Un modelo de 1B preentrenado íntegramente por la comunidad en GPUs de consumo y publicado abiertamente en Hugging Face.',
     'status.roadmap.v15': 'El siguiente modelo base. Mismo pipeline, reconstruido desde cero con una agregación y verificación cruzada más estrictas.',
-    'status.roadmap.mobile': 'Un LLM sin backprop.',
+    'status.roadmap.v2': 'Entrenable en cualquier dispositivo: más rápido y con menos memoria, con 2 mil millones de parámetros densos y 1 mil millones de parámetros engram.',
     'home.feature.transparent.logs': 'Ver los logs del servidor',
     'status.logs.cta.title': 'Mira lo que pasa bajo el capó',
     'status.logs.cta.body': 'El coordinador escribe todo lo que hace en un log de stdout sin formato: shards asignados, actualizaciones recibidas, fallos de validación, rondas de agregación. Puedes ver todo el historial con un clic.',
@@ -2920,7 +2920,7 @@ const TRANSLATIONS = {
     'status.roadmap.state.planned': 'Planlandı',
     'status.roadmap.v1': 'Tamamen topluluk tarafından tüketici GPU\'larında ön-eğitilmiş ve Hugging Face\'te açıkça yayınlanmış 1B model.',
     'status.roadmap.v15': 'Sıradaki temel model. Aynı hat, daha sıkı birleştirme ve çapraz kontrolle sıfırdan yeniden inşa ediliyor.',
-    'status.roadmap.mobile': 'Backprop olmadan bir LLM.',
+    'status.roadmap.v2': "Her cihazda eğitilebilir: daha hızlı ve daha az bellek kullanır; 2 milyar yoğun parametre ve 1 milyar engram parametresi.",
     'home.feature.transparent.logs': 'Sunucu günlüklerini gör',
     'status.logs.cta.title': 'Kaputun altında neler olduğunu gör',
     'status.logs.cta.body': "Koordinatör yaptığı her şeyi düz bir stdout günlüğüne yazar: atanan shard'lar, gelen güncellemeler, doğrulama hataları, birleştirme turları. Tüm geçmişi tek bir tıkla görüntüleyebilirsin.",
@@ -3164,7 +3164,7 @@ const TRANSLATIONS = {
     'status.roadmap.state.planned': '计划中',
     'status.roadmap.v1': '一个完全由社区在消费级 GPU 上预训练的 1B 模型，已在 Hugging Face 公开发布。',
     'status.roadmap.v15': '下一代基础模型。相同的流程，从头重建，并采用更严格的聚合与交叉校验。',
-    'status.roadmap.mobile': '一个不需要反向传播的 LLM。',
+    'status.roadmap.v2': '可在任何设备上训练：更快、更省内存，包含 20 亿稠密参数和 10 亿 engram 参数。',
     'home.feature.transparent.logs': '查看服务器日志',
     'status.logs.cta.title': '看看幕后正在发生什么',
     'status.logs.cta.body': '协调器把它做的每一件事都写进一份纯 stdout 日志：分片分配、收到更新、校验失败、聚合轮次。点一下按钮就能查看完整历史。',
