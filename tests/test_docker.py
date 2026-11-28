@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 ENTRYPOINT = ROOT / "docker" / "docker-entrypoint.sh"
 COMPOSE = ROOT / "docker-compose.yml"
+RUN_SH = ROOT / "docker" / "run.sh"
 
 try:
     import yaml
@@ -52,6 +53,72 @@ class EntrypointWebTest(unittest.TestCase):
         self.assertEqual(args[:2], ["client.py", "--headless"])
         self.assertNotIn("--web", args)
         self.assertNotIn("--no-tui", args)
+
+
+@unittest.skipIf(shutil.which("bash") is None, "needs bash")
+class RunShWebHintTest(unittest.TestCase):
+    def run_sh(self, args, extra_env=None, compose_rc=0):
+        """Run a copy of run.sh against a fake docker; return (returncode, stderr)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            # A copy under tmp/docker/ makes tmp the project root, so no real .env is read.
+            Path(tmp, "docker").mkdir()
+            shutil.copy(RUN_SH, Path(tmp, "docker", "run.sh"))
+            bindir = Path(tmp, "bin")
+            bindir.mkdir()
+            fake = bindir / "docker"
+            fake.write_text(f'#!/bin/sh\n[ "$2" = version ] && exit 0\nexit {compose_rc}\n')
+            fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+            env = {"PATH": f"{bindir}:/usr/bin:/bin", **(extra_env or {})}
+            out = subprocess.run(
+                ["bash", str(Path(tmp, "docker", "run.sh")), "cpu", *args],
+                env=env, capture_output=True, text=True, timeout=30,
+            )
+            return out.returncode, out.stderr
+
+    def test_up_detached_prints_the_url(self):
+        rc, err = self.run_sh(["up", "-d"], {"CROWDGPT_WEB": "1"})
+        self.assertEqual(rc, 0)
+        self.assertIn("Web UI: http://localhost:8765", err)
+        self.assertNotIn("token", err)
+
+    def test_custom_port_and_lan_host(self):
+        _, err = self.run_sh(["up", "-d"], {
+            "CROWDGPT_WEB": "1", "CROWDGPT_WEB_HOST": "192.168.1.5", "CROWDGPT_WEB_PORT": "9000"})
+        self.assertIn("Web UI: http://192.168.1.5:9000", err)
+
+    def test_token_hint_when_auth_needs_one(self):
+        cases = [
+            {"CROWDGPT_WEB_HOST": "0.0.0.0"},
+            {"CROWDGPT_WEB_AUTH": "token"},
+        ]
+        for extra in cases:
+            with self.subTest(**extra):
+                _, err = self.run_sh(["up", "-d"], {"CROWDGPT_WEB": "1", **extra})
+                self.assertIn("Web UI: http://localhost:8765", err)
+                self.assertIn("token: see logs", err)
+
+    def test_no_token_hint_when_auth_is_none(self):
+        _, err = self.run_sh(["up", "-d"], {
+            "CROWDGPT_WEB": "1", "CROWDGPT_WEB_HOST": "0.0.0.0", "CROWDGPT_WEB_AUTH": "none"})
+        self.assertIn("Web UI:", err)
+        self.assertNotIn("token", err)
+
+    def test_silent_when_web_off_not_detached_or_failed(self):
+        cases = [
+            (["up", "-d"], {}, 0),
+            (["up"], {"CROWDGPT_WEB": "1"}, 0),
+            (["logs", "-f"], {"CROWDGPT_WEB": "1"}, 0),
+        ]
+        for args, extra, rc in cases:
+            with self.subTest(args=args, env=extra):
+                code, err = self.run_sh(args, extra, rc)
+                self.assertEqual(code, 0)
+                self.assertNotIn("Web UI", err)
+
+    def test_compose_failure_keeps_its_exit_code(self):
+        code, err = self.run_sh(["up", "-d"], {"CROWDGPT_WEB": "1"}, compose_rc=3)
+        self.assertEqual(code, 3)
+        self.assertNotIn("Web UI", err)
 
 
 @unittest.skipIf(yaml is None, "needs PyYAML")
