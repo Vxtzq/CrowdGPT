@@ -110,14 +110,18 @@ def web_url(sockname):
     host, port = sockname[0], sockname[1]
     return f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}"
 
+def web_open_url(sockname, token):
+    """The URL to open in a browser: the bound address (localhost for 0.0.0.0/::), plus ?token= when
+    one is required."""
+    base = web_url(("localhost", *sockname[1:])) if _is_unspecified(sockname[0]) else web_url(sockname)
+    return f"{base}/?token={token}" if token else f"{base}/"
+
 def log_web_startup(sockname, token):
     """Log where the web UI listens, the ready-to-click token URL (once) and exposure warnings.
     Judged on the bound address; off loopback without a token means auth is `none`."""
     url = web_url(sockname)
     log.info(f"[web] listening on {url}")
-    if token:
-        click = web_url(("localhost", *sockname[1:])) if _is_unspecified(sockname[0]) else url
-        log.info(f"[web] open {click}/?token={token}")
+    if token: log.info(f"[web] open {web_open_url(sockname, token)}")
     if is_loopback(sockname[0]): return
     log.warning(f"[web] {url} is reachable from other machines, not just this one")
     if not token:
@@ -499,13 +503,15 @@ def prepare_web(args, env, token_path):
 def start_web(api, cfg, token, html, login):
     """Wire the Api to browsers and start serving: a WebSink, the page with its shim, the app with
     token and Host/Origin checks, the server thread. Then log in from the CLI without starting
-    training. html has its placeholders filled; login is (creds, saved, do_login). Returns the server."""
+    training. html has its placeholders filled; login is (creds, saved, do_login). Returns the server
+    and the URL to open in a browser."""
     sink = WebSink(); api._add_sink(sink)
     page = render_web_html(html, {"auth": cfg.auth, "loopback": is_loopback(cfg.host)})
     app = create_web_app(api, {"html": page, "sink": sink, "token": token,
                                "allowed_hosts": web_allowed_hosts(cfg.host, cfg.allowed_hosts)})
     server = WebServer(app, cfg.host, cfg.port)
-    log_web_startup(server.start(), token)
+    sockname = server.start()
+    log_web_startup(sockname, token)
     creds, saved, do_login = login
     web_autologin(api, creds, saved, do_login, autostart=False)
-    return server
+    return server, web_open_url(sockname, token)

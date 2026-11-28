@@ -206,6 +206,21 @@ class WebUrl(unittest.TestCase):
                 self.assertEqual(cw.web_url(sockname), want)
 
 
+class WebOpenUrl(unittest.TestCase):
+    def test_open_url(self):
+        tok = "t" * 32
+        cases = [
+            (("127.0.0.1", 8765), None, "http://127.0.0.1:8765/"),
+            (("::1", 8765, 0, 0), tok, f"http://[::1]:8765/?token={tok}"),
+            (("0.0.0.0", 9000), tok, f"http://localhost:9000/?token={tok}"),
+            (("::", 9000, 0, 0), None, "http://localhost:9000/"),
+            (("192.168.1.20", 8765), None, "http://192.168.1.20:8765/"),
+        ]
+        for sockname, token, want in cases:
+            with self.subTest(sockname=sockname, token=bool(token)):
+                self.assertEqual(cw.web_open_url(sockname, token), want)
+
+
 class WebStartupMessages(unittest.TestCase):
     TOKEN = "t" * 32
 

@@ -71,6 +71,7 @@ os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
 import re, sys, io, json, time, struct, math, gc, threading, queue, base64, logging, tempfile, atexit, subprocess, hashlib, shutil, ctypes, signal, argparse, datetime, uuid, getpass
 import platform
+import webbrowser
 import importlib.metadata as importlib_metadata
 from pathlib import Path
 
@@ -5503,6 +5504,7 @@ def parse_args():
     p.add_argument("--doctor", action="store_true", help="run read-only environment diagnostics and exit")
     p.add_argument("--json", action="store_true", help="with --doctor, print the report as JSON")
     p.add_argument("--web", action="store_true", help="serve the client UI over HTTP")
+    p.add_argument("--no-browser", action="store_true", help="with --web on a desktop, don't open the browser")
     p.add_argument("--web-host", default=None, help="web UI bind address (or env CROWDGPT_WEB_HOST; default 127.0.0.1)")
     p.add_argument("--web-port", type=int, default=None, help="web UI port (or env CROWDGPT_WEB_PORT; default 8765)")
     p.add_argument("--web-auth", default=None, help="web UI auth mode: auto, token or none (or env CROWDGPT_WEB_AUTH; default auto)")
@@ -5768,6 +5770,13 @@ def _load_client_html_template():
         log.error(f"Could not load/download {html_path}: {e}"); return None
     return html_template
 
+def _open_web_browser(args, url):
+    """On a desktop, --web shows the UI in the default browser instead of the window."""
+    if args.headless or args.no_browser: return
+    try: opened = webbrowser.open(url)
+    except webbrowser.Error: opened = False
+    if not opened: log.warning(f"[web] couldn't open a browser; open {url}")
+
 def run_web(args, stop_event=None):
     """Serve the client UI over HTTP until SIGINT/SIGTERM (or stop_event), then stop training, wait
     for it and its upload, and stop the server. CLI credentials log in but never start training."""
@@ -5781,8 +5790,9 @@ def run_web(args, stop_event=None):
     api.max_rounds = args.rounds if args.rounds and args.rounds > 0 else 0
     if not args.no_tokenizer: start_tokenizer_loader()
     _prewarm_gpu(api); _start_stall_watchdog()
-    server = cw.start_web(api, cfg, token, render_client_html(html_template),
-                          (cw.cli_credentials(args, os.environ), api._saved, do_login))
+    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template),
+                                    (cw.cli_credentials(args, os.environ), api._saved, do_login))
+    _open_web_browser(args, open_url)
 
     stop_event = stop_event or threading.Event()
     _install_stop_signal_handlers(stop_event)

@@ -78,6 +78,7 @@ class RunWeb(unittest.TestCase):
             mock.patch.object(client, "_prewarm_gpu"),
             mock.patch.object(client, "_start_stall_watchdog"),
             mock.patch.object(client, "_install_stop_signal_handlers"),
+            mock.patch.object(client.webbrowser, "open"),  # never a real browser from the tests
             mock.patch.object(client, "_load_client_html_template", return_value=_TEMPLATE),
             mock.patch.object(client, "_join_upload", side_effect=lambda *a, **k: self.calls.append(("join_upload", k.get("timeout")))),
             mock.patch.object(client, "do_login", return_value=(None, "network")),
@@ -101,6 +102,27 @@ class RunWeb(unittest.TestCase):
         self.assertEqual(names, ["server.start", "api.stop", "thread.join", "join_upload", "server.stop"])
         join_timeout = self.calls[2][1]; upload_timeout = self.calls[3][1]
         self.assertLess(join_timeout + upload_timeout, 120)  # inside compose's stop_grace_period: 2m
+
+    def _run_desktop(self, *argv):
+        with mock.patch.object(client.webbrowser, "open") as opened, \
+             mock.patch.object(client, "_create_window_safe") as window:
+            self.assertEqual(self._run(*argv), 0)
+        window.assert_not_called()
+        return opened
+
+    def test_desktop_opens_browser_once(self):
+        self._run_desktop().assert_called_once_with("http://127.0.0.1:8765/")
+
+    def test_desktop_browser_url_carries_token(self):
+        opened = self._run_desktop("--web-auth", "token", "--web-token", "x" * 20)
+        opened.assert_called_once_with(f"http://127.0.0.1:8765/?token={'x' * 20}")
+
+    def test_no_browser_flag_skips_it(self):
+        self._run_desktop("--no-browser").assert_not_called()
+
+    def test_headless_never_opens_browser(self):
+        self._run_desktop("--headless").assert_not_called()
+
 
     def test_server_gets_page_sink_and_checks(self):
         self._run("--server", "https://coord.example", "--rounds", "3")
@@ -143,6 +165,27 @@ class RunWeb(unittest.TestCase):
         client._load_client_html_template.return_value = None
         self.assertEqual(self._run(), 4)
         self.assertEqual(self.servers, [])
+
+
+class OpenWebBrowser(unittest.TestCase):
+    URL = "http://localhost:8765/?token=" + "t" * 32
+
+    def _open(self, **behaviour):
+        with mock.patch.object(client.webbrowser, "open", **behaviour) as opened:
+            client._open_web_browser(_parse("--web"), self.URL)
+        opened.assert_called_once_with(self.URL)
+
+    def test_failure_warns_with_url(self):
+        for behaviour in ({"return_value": False}, {"side_effect": client.webbrowser.Error("none")}):
+            with self.subTest(**{k: repr(v) for k, v in behaviour.items()}):
+                with self.assertLogs(client.log, "WARNING") as cm:
+                    self._open(**behaviour)
+                self.assertEqual(len(cm.records), 1)
+                self.assertIn(self.URL, cm.records[0].getMessage())
+
+    def test_success_is_quiet(self):
+        with self.assertNoLogs(client.log, "WARNING"):
+            self._open(return_value=True)
 
 
 if __name__ == "__main__":
