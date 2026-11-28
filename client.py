@@ -71,6 +71,7 @@ os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
 import re, sys, io, json, time, struct, math, gc, threading, queue, base64, logging, tempfile, atexit, subprocess, hashlib, shutil, ctypes, signal, argparse, datetime, uuid, getpass
 import platform
+from html import unescape as _html_unescape
 import webbrowser
 # pythonw.exe (what CrowdGPT.pyw / the Start-Menu shortcut use) starts with sys.stdout/sys.stderr = None: every print() or
 # logging StreamHandler would raise. Give them a sink.
@@ -1900,6 +1901,9 @@ def _http_detail(response, limit=180):
     except Exception:
         try: detail = response.text or ""
         except Exception: detail = ""
+        if re.match(r"\s*<(?:!doctype|html)", detail, re.I):  # proxy error page: keep only its title
+            title = re.search(r"<title[^>]*>(.*?)</title>", detail, re.I | re.S)
+            detail = _html_unescape(title.group(1)) if title else ""
     detail = re.sub(r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}", "<id>", detail)
     detail = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<ip>", detail)
     detail = " ".join(detail.split())
