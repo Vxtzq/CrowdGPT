@@ -17,9 +17,10 @@ jobs:
       - name: Python files compile
         run: git ls-files '*.py' | xargs python -m py_compile
 
-      # Web UI route tests use FastAPI's TestClient and skip without it.
+      # Web UI route tests use FastAPI's TestClient and skip without it;
+      # the compose test needs PyYAML.
       - name: Install web UI test dependencies
-        run: pip install fastapi uvicorn httpx
+        run: pip install fastapi uvicorn httpx pyyaml
 
       # torch/numpy/requests are stubbed: no GPU, no network.
       - name: Unit tests

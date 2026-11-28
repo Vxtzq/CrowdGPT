@@ -96,6 +96,7 @@ fi
 [ "${CROWDGPT_NO_TOKENIZER:-1}" = "1" ] && args+=(--no-tokenizer)
 [ "${CROWDGPT_NO_TUI:-0}" = "1" ]       && args+=(--no-tui)
 [ "${CROWDGPT_DEBUG:-0}" = "1" ]        && args+=(--debug)
+[ "${CROWDGPT_WEB:-0}" = "1" ]          && args+=(--web --no-tui)
 
 # Fall back to anonymous training only when no token, user, or saved session exists.
 if [ -z "${CROWDGPT_TOKEN:-}" ] && [ -z "${CROWDGPT_USER:-}" ] \
