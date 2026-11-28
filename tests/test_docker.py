@@ -146,7 +146,38 @@ class ComposeWebTest(unittest.TestCase):
         test = self.service["healthcheck"]["test"]
         cmd = test[-1] if isinstance(test, list) else test
         self.assertIn('[ "$$CROWDGPT_WEB" != "1" ] ||', cmd)
-        self.assertIn("curl -fsS http://127.0.0.1:$${CROWDGPT_WEB_PORT}/healthz", cmd)
+        self.assertIn("curl -fsS", cmd)
+
+    def probe_url(self, env):
+        """Run the healthcheck in sh with a fake curl; return the URL it probes, or None."""
+        test = self.service["healthcheck"]["test"]
+        cmd = (test[-1] if isinstance(test, list) else test).replace("$$", "$")
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp, "curl")
+            fake.write_text('#!/bin/sh\nfor a in "$@"; do echo "$a"; done\n')
+            fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+            full_env = {"PATH": f"{tmp}:/usr/bin:/bin", "CROWDGPT_WEB": "1",
+                        "CROWDGPT_WEB_PORT": "8765", **env}
+            out = subprocess.run(["sh", "-c", cmd], env=full_env, capture_output=True,
+                                 text=True, timeout=10, check=True).stdout.split()
+        return next((a for a in out if a.startswith("http")), None)
+
+    def test_healthcheck_probes_the_bind_address(self):
+        cases = {
+            None: "http://127.0.0.1:8765/healthz",
+            "127.0.0.1": "http://127.0.0.1:8765/healthz",
+            "0.0.0.0": "http://127.0.0.1:8765/healthz",
+            "::": "http://127.0.0.1:8765/healthz",
+            "192.168.1.20": "http://192.168.1.20:8765/healthz",
+            "fd00::20": "http://[fd00::20]:8765/healthz",
+        }
+        for host, url in cases.items():
+            with self.subTest(host=host):
+                env = {} if host is None else {"CROWDGPT_WEB_HOST": host}
+                self.assertEqual(self.probe_url(env), url)
+
+    def test_healthcheck_skips_probe_when_web_is_off(self):
+        self.assertIsNone(self.probe_url({"CROWDGPT_WEB": "0"}))
 
 
     def test_web_variables_are_documented(self):

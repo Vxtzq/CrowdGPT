@@ -55,10 +55,10 @@ services:
       CROWDGPT_WEB_ALLOWED_HOSTS: "${CROWDGPT_WEB_ALLOWED_HOSTS:-}"
       CROWDGPT_WEB_AUTOSTART: "${CROWDGPT_WEB_AUTOSTART:-1}"
 
-    # Healthy without the web UI; with it, /healthz must answer on loopback
-    # (a CROWDGPT_WEB_HOST bound to a single LAN IP fails this probe).
+    # Healthy without the web UI; with it, /healthz must answer on the bind
+    # address (loopback for 0.0.0.0/::, brackets for an IPv6 address).
     healthcheck:
-      test: ["CMD-SHELL", '[ "$$CROWDGPT_WEB" != "1" ] || curl -fsS http://127.0.0.1:$${CROWDGPT_WEB_PORT}/healthz']
+      test: ["CMD-SHELL", '[ "$$CROWDGPT_WEB" != "1" ] || { h="$${CROWDGPT_WEB_HOST:-127.0.0.1}"; case "$$h" in 0.0.0.0|::) h=127.0.0.1;; *:*) h="[$$h]";; esac; curl -fsS "http://$$h:$${CROWDGPT_WEB_PORT}/healthz"; }']
       interval: 30s
       timeout: 5s
       start_period: 2m
