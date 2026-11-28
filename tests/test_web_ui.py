@@ -449,6 +449,20 @@ class WebApp(unittest.TestCase):
         api = _FakeApi(); api.thread = _Alive()
         self.assertEqual(self._client(api).get("/healthz").json(), {"ok": True, "status": "running"})
 
+    def _healthz_after_status(self, api, status):
+        from fastapi.testclient import TestClient
+        sink = cw.WebSink()
+        with TestClient(cw.create_web_app(api, {"html": "<html>page</html>", "sink": sink})) as c:
+            sink.send("status", status)
+            return c.get("/healthz").json()
+
+    def test_healthz_reports_last_status_event(self):
+        api = _FakeApi(); api.thread = _Alive()
+        self.assertEqual(self._healthz_after_status(api, "training"), {"ok": True, "status": "training"})
+
+    def test_healthz_idle_when_thread_died_after_status(self):
+        self.assertEqual(self._healthz_after_status(_FakeApi(), "training"), {"ok": True, "status": "idle"})
+
     def test_unknown_and_docs_are_404(self):
         c = self._client()
         for path in ("/nope", "/docs", "/redoc", "/openapi.json"):

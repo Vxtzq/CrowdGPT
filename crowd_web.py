@@ -173,10 +173,12 @@ def render_web_html(html, opts):
     at = m.start() if m else len(html)
     return html[:at] + shim + html[at:]
 
-def _web_status(api):
-    """Coarse training state for /healthz: whether the training thread is alive."""
+def _web_status(api, sink=None):
+    """Training state for /healthz: idle when the training thread is dead, else the last status event
+    (or running before the first one)."""
     t = getattr(api, "thread", None)
-    return "running" if t is not None and t.is_alive() else "idle"
+    if t is None or not t.is_alive(): return "idle"
+    return (sink and sink.last_status) or "running"
 
 # The Api methods client.html calls; nothing else on Api is reachable over HTTP.
 WEB_API_METHODS = frozenset({"get_backends", "set_gpu", "set_vram", "set_backend", "login",
@@ -399,8 +401,8 @@ def create_web_app(api, opts):
         return html
 
     @app.get("/healthz")
-    def healthz():
-        return {"ok": True, "status": _web_status(api)}
+    async def healthz():  # on the loop, where the sink's state lives
+        return {"ok": True, "status": _web_status(api, sink)}
 
     return app
 
@@ -455,6 +457,7 @@ class WebSink:
         self._state = {}                        # group -> (seq, frame)
         self._log = deque(maxlen=log_size)      # (seq, frame)
         self._evicted = 0                       # highest seq that has left the log ring
+        self.last_status = None                 # data of the last status event, for /healthz
 
     def bind(self, loop): self._loop = loop
     def unbind(self): self._loop = None
@@ -492,9 +495,10 @@ class WebSink:
         try: payload = json.dumps({"ev": ev, "data": data})
         except (TypeError, ValueError): return
         with contextlib.suppress(RuntimeError):  # the loop closed between the check and the call
-            loop.call_soon_threadsafe(self._publish, ev, payload)
+            loop.call_soon_threadsafe(self._publish, ev, payload, data)
 
-    def _publish(self, ev, payload):
+    def _publish(self, ev, payload, data):
+        if ev == "status": self.last_status = data
         self._seq += 1
         frame = f"id: {self._seq}\ndata: {payload}\n\n"
         self._remember(ev, frame)
