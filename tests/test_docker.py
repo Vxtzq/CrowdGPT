@@ -1,5 +1,6 @@
 """Docker wiring for the web UI: entrypoint flags and compose settings."""
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -11,6 +12,7 @@ ROOT = Path(__file__).resolve().parent.parent
 ENTRYPOINT = ROOT / "docker" / "docker-entrypoint.sh"
 COMPOSE = ROOT / "docker-compose.yml"
 RUN_SH = ROOT / "docker" / "run.sh"
+DOCS = (ROOT / "DOCKER.md", ROOT / ".env.example")
 
 try:
     import yaml
@@ -144,6 +146,16 @@ class ComposeWebTest(unittest.TestCase):
         cmd = test[-1] if isinstance(test, list) else test
         self.assertIn('[ "$$CROWDGPT_WEB" != "1" ] ||', cmd)
         self.assertIn("curl -fsS http://127.0.0.1:$${CROWDGPT_WEB_PORT}/healthz", cmd)
+
+
+    def test_web_variables_are_documented(self):
+        keys = [k for k in self.service["environment"] if k.startswith("CROWDGPT_WEB")]
+        self.assertTrue(keys)
+        for doc in DOCS:
+            text = doc.read_text(encoding="utf-8")
+            for key in keys:
+                with self.subTest(doc=doc.name, key=key):
+                    self.assertTrue(re.search(rf"\b{key}\b", text), f"{key} missing from {doc.name}")
 
 
 if __name__ == "__main__":
