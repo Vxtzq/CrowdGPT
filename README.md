@@ -253,6 +253,7 @@ and `--vram-gb` are honored for the checks.
 | `CROWDGPT_TOKEN` / `CROWDGPT_PASSWORD` | Credentials for headless runs |
 | `CROWDGPT_EMAIL` | Email for `--register` |
 | `CROWDGPT_VRAM_GB` | Same as `--vram-gb` |
+| `CROWDGPT_OPTIM_OFFLOAD` | `auto` (default), `1` or `0`. Keeps AdamW state for GPU-resident parameters in host RAM so small cards keep the head and more blocks on the GPU. `auto` uses it on CUDA with fp32 AdamW when it improves the placement and enough RAM is free (~12 GB); `1` always (CUDA + fp32 AdamW); `0` off |
 | `CROWDGPT_ENGRAM=0` | Don't train the engram table (same as `--no-engram`) |
 | `CROWDGPT_CLIENT_OPTIM` | Inner optimizer: `auto` (default), `adamw`, `sgd`. `auto` picks SGD+Nesterov when the server asks for ≤ 2 optimizer steps per round, because a cold AdamW's first step is `sign(g)` per coordinate and averaging signs across shards is a coin flip |
 | `CROWDGPT_CLIENT_LR` | Inner learning rate. Unset = derived from the server's optimizer-step budget |
