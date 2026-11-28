@@ -232,7 +232,11 @@ def _add_events_route(app, sink, heartbeat):
 WEB_AUTH_COOKIE = "crowdgpt_web_token"
 _TOKEN_PAGE = (b"<!doctype html><meta charset=utf-8><title>CrowdGPT</title>"
                b"<form method=get action=/><p>Web UI token: <input name=\"token\" type=password autofocus>"
-               b" <button>Open</button></p></form>")
+               b" <button>Open</button></p></form>"
+               b"<p>Copy the <code>?token=</code> link from the client's log, the line starting with"
+               b" <code>[web] open</code> (Docker: <code>docker logs crowdgpt</code>), or read the"
+               b" <code>checkpoints/web_token</code> file. If <code>CROWDGPT_WEB_TOKEN</code> is set,"
+               b" use that value.</p>")
 
 def _token_matches(candidate, token):
     """Constant-time comparison; an empty or non-ASCII candidate never matches."""
