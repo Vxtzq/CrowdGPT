@@ -158,6 +158,8 @@ The current model, Crowd-v1, is a 658M-parameter decoder (24 layers, 2048-token 
 
 The installer detects the hardware and installs the matching PyTorch build. Small GPUs work too: layers that don't fit in VRAM are kept in RAM and streamed in. Training the engram table adds about 1.4 GB of RAM (`CROWDGPT_ENGRAM=0` turns it off).
 
+# Installation
+
 ## ⚡ Quick installation (one command)
 
 For Linux/MacOS
@@ -172,15 +174,7 @@ For Windows
 cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.bat && install.bat"
 ```
 
-# Manual Installation
-```bash
-git clone https://github.com/Vxtzq/CrowdGPT.git
-cd CrowdGPT
-pip install -r requirements.txt
-python client.py
-```
-
-### 🐳 Docker (Linux - NVIDIA, AMD ROCm, Intel Arc, CPU)
+## 🐳 Docker (Linux - NVIDIA, AMD ROCm, Intel Arc, CPU)
 
 ```bash
 git clone https://github.com/Vxtzq/CrowdGPT.git
@@ -193,7 +187,15 @@ cd CrowdGPT
 `./docker/run.sh` auto-detects NVIDIA CUDA, AMD ROCm, Intel XPU, or CPU and persists checkpoints and downloaded weights in a `/data` volume across image rebuilds. See [DOCKER.md](./DOCKER.md) for account configuration, non-toolkit NVIDIA hosts, and backend overrides.
 
 
-## ▶️ Running
+## 🛠️ Manual Installation
+```bash
+git clone https://github.com/Vxtzq/CrowdGPT.git
+cd CrowdGPT
+pip install -r requirements.txt
+python client.py
+```
+
+# ▶️ Running
 
 The installer adds a `crowdgpt` command and a desktop / Start Menu shortcut. The app opens a window by default.
 
