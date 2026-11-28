@@ -42,10 +42,10 @@ Train as much as you want.
   and no environment variables the client behaves exactly as it did in v1, so a
   v1.5 coordinator still serves v1 volunteers.
   
-## Crowd-Mobile is in development
+## Crowd-v2 is in development
 - More details soon
 
-# 📊 Crowd-v1 Benchmarks
+# 📊 Crowd-v1.5 Benchmarks
 <p align="center">
   <a href="https://crowdgpt.net">
     <picture>
