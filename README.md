@@ -41,9 +41,6 @@ Train as much as you want.
   ways to send less over the wire. Everything below is **opt-in** - with no flags
   and no environment variables the client behaves exactly as it did in v1, so a
   v1.5 coordinator still serves v1 volunteers.
-  
-## Crowd-v2 is in development
-- More details soon
 
 # 📊 Crowd-v1.5 Benchmarks
 <p align="center">
