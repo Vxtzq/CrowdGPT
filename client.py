@@ -5803,6 +5803,14 @@ def _open_web_browser(args, url):
     except webbrowser.Error: opened = False
     if not opened: log.warning(f"[web] couldn't open a browser; open {url}")
 
+def _apply_cli_settings(api, args):
+    """Server, round cap, backend and VRAM limit from the CLI. They win over the saved choices for this
+    run only; an unset --backend or --vram-gb keeps the saved one."""
+    api.server_url = args.server
+    api.max_rounds = args.rounds if args.rounds and args.rounds > 0 else 0
+    if args.backend: api.selected_backend = args.backend
+    if args.vram_gb > 0: api.vram_gb = args.vram_gb
+
 def run_web(args, stop_event=None):
     """Serve the client UI over HTTP until SIGINT/SIGTERM (or stop_event), then stop training, wait
     for it and its upload, and stop the server. CLI credentials log in; training starts only with autostart."""
@@ -5812,8 +5820,7 @@ def run_web(args, stop_event=None):
     html_template = _load_client_html_template()
     if html_template is None: return 4
 
-    api = Api(); api.server_url = args.server
-    api.max_rounds = args.rounds if args.rounds and args.rounds > 0 else 0
+    api = Api(); _apply_cli_settings(api, args)
     if not args.no_tokenizer: start_tokenizer_loader()
     _prewarm_gpu(api); _start_stall_watchdog()
     server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template),

@@ -41,7 +41,7 @@ class _FakeApi:
     def __init__(self, calls):
         self.calls = calls; self.sinks = []; self.events = []
         self.server_url = None; self.max_rounds = 0; self._saved = None
-        self.auth_token = None; self.username = None; self.selected_backend = "cpu"
+        self.auth_token = None; self.username = None; self.selected_backend = "cpu"; self.vram_gb = 4.0
         self.thread = _Thread(calls)
         self.start = mock.MagicMock()
     def _add_sink(self, sink): self.sinks.append(sink)
@@ -123,6 +123,16 @@ class RunWeb(unittest.TestCase):
     def test_headless_never_opens_browser(self):
         self._run_desktop("--headless").assert_not_called()
 
+
+    def test_cli_backend_and_vram_override_saved(self):
+        self._run("--backend", "rocm", "--vram-gb", "6")
+        api = self.apis[0]
+        self.assertEqual((api.selected_backend, api.vram_gb), ("rocm", 6.0))
+
+    def test_saved_backend_and_vram_kept_without_flags(self):
+        self._run()
+        api = self.apis[0]
+        self.assertEqual((api.selected_backend, api.vram_gb), ("cpu", 4.0))
 
     def test_server_gets_page_sink_and_checks(self):
         self._run("--server", "https://coord.example", "--rounds", "3")
