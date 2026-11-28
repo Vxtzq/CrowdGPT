@@ -53,6 +53,7 @@ services:
       CROWDGPT_WEB_AUTH: "${CROWDGPT_WEB_AUTH:-auto}"
       CROWDGPT_WEB_TOKEN: "${CROWDGPT_WEB_TOKEN:-}"
       CROWDGPT_WEB_ALLOWED_HOSTS: "${CROWDGPT_WEB_ALLOWED_HOSTS:-}"
+      CROWDGPT_WEB_AUTOSTART: "${CROWDGPT_WEB_AUTOSTART:-1}"
 
     # Healthy without the web UI; with it, /healthz must answer on loopback
     # (a CROWDGPT_WEB_HOST bound to a single LAN IP fails this probe).

@@ -59,6 +59,25 @@ class ResolveWebConfig(unittest.TestCase):
         cfg = cw.resolve_web_config(_args(), {"CROWDGPT_WEB_AUTH": " Token "})
         self.assertEqual(cfg.auth, "token")
 
+    def test_autostart_defaults_on_only_when_headless(self):
+        self.assertFalse(cw.resolve_web_config(_args(), {}).autostart)
+        self.assertTrue(cw.resolve_web_config(_args(headless=True), {}).autostart)
+
+    def test_autostart_env_and_flag(self):
+        for raw, want in (("1", True), ("Yes", True), ("on", True), ("0", False), ("false", False), ("OFF", False)):
+            with self.subTest(raw=raw):
+                self.assertIs(cw.resolve_web_config(_args(headless=not want), {"CROWDGPT_WEB_AUTOSTART": raw}).autostart, want)
+        env = {"CROWDGPT_WEB_AUTOSTART": "1"}
+        self.assertFalse(cw.resolve_web_config(_args(web_autostart=False), env).autostart)
+        self.assertTrue(cw.resolve_web_config(_args(web_autostart=True), {"CROWDGPT_WEB_AUTOSTART": "0"}).autostart)
+
+    def test_autostart_empty_env_uses_default(self):
+        self.assertTrue(cw.resolve_web_config(_args(headless=True), {"CROWDGPT_WEB_AUTOSTART": " "}).autostart)
+
+    def test_invalid_autostart(self):
+        with self.assertRaisesRegex(ValueError, "autostart"):
+            cw.resolve_web_config(_args(), {"CROWDGPT_WEB_AUTOSTART": "maybe"})
+
     def test_invalid_auth_mode(self):
         for src in (_args(web_auth="off"), ):
             with self.assertRaisesRegex(ValueError, "auth"):

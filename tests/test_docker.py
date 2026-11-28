@@ -137,6 +137,7 @@ class ComposeWebTest(unittest.TestCase):
             "CROWDGPT_WEB_AUTH": "${CROWDGPT_WEB_AUTH:-auto}",
             "CROWDGPT_WEB_TOKEN": "${CROWDGPT_WEB_TOKEN:-}",
             "CROWDGPT_WEB_ALLOWED_HOSTS": "${CROWDGPT_WEB_ALLOWED_HOSTS:-}",
+            "CROWDGPT_WEB_AUTOSTART": "${CROWDGPT_WEB_AUTOSTART:-1}",
         }
         for key, value in expected.items():
             self.assertEqual(env.get(key), value, key)

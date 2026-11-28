@@ -89,7 +89,7 @@ class RunWeb(unittest.TestCase):
         ]
         for p in patches: p.start(); self.addCleanup(p.stop)
         for name in ("CROWDGPT_WEB_HOST", "CROWDGPT_WEB_PORT", "CROWDGPT_WEB_AUTH", "CROWDGPT_WEB_TOKEN",
-                     "CROWDGPT_WEB_ALLOWED_HOSTS", "CROWDGPT_TOKEN", "CROWDGPT_PASSWORD"):
+                     "CROWDGPT_WEB_ALLOWED_HOSTS", "CROWDGPT_WEB_AUTOSTART", "CROWDGPT_TOKEN", "CROWDGPT_PASSWORD"):
             client.os.environ.pop(name, None)
 
     def _run(self, *argv):
@@ -156,6 +156,20 @@ class RunWeb(unittest.TestCase):
         self.assertEqual(api.auth_token, "tok-cli")
         self.assertIn("login_success", [ev for ev, _ in api.events])
         api.start.assert_not_called()
+
+    def test_headless_starts_training_after_login(self):
+        self._run("--headless", "--token", "tok-cli")
+        api = self.apis[0]
+        self.assertEqual(api.auth_token, "tok-cli")
+        api.start.assert_called_once_with()
+
+    def test_no_web_autostart_flag_keeps_it_idle(self):
+        self._run("--headless", "--no-web-autostart", "--token", "tok-cli")
+        self.apis[0].start.assert_not_called()
+
+    def test_autostart_never_starts_without_login(self):
+        self._run("--headless")  # no credentials, no saved session: the page shows its login
+        self.apis[0].start.assert_not_called()
 
     def test_bad_config_returns_2_before_starting(self):
         self.assertEqual(self._run("--web-port", "0"), 2)

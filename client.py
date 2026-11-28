@@ -5526,6 +5526,8 @@ def parse_args():
     p.add_argument("--json", action="store_true", help="with --doctor, print the report as JSON")
     p.add_argument("--web", action="store_true", help="serve the client UI over HTTP")
     p.add_argument("--no-browser", action="store_true", help="with --web on a desktop, don't open the browser")
+    p.add_argument("--web-autostart", action=argparse.BooleanOptionalAction, default=None,
+                   help="with --web, start training after login (or env CROWDGPT_WEB_AUTOSTART; default on with --headless)")
     p.add_argument("--web-host", default=None, help="web UI bind address (or env CROWDGPT_WEB_HOST; default 127.0.0.1)")
     p.add_argument("--web-port", type=int, default=None, help="web UI port (or env CROWDGPT_WEB_PORT; default 8765)")
     p.add_argument("--web-auth", default=None, help="web UI auth mode: auto, token or none (or env CROWDGPT_WEB_AUTH; default auto)")
@@ -5799,7 +5801,7 @@ def _open_web_browser(args, url):
 
 def run_web(args, stop_event=None):
     """Serve the client UI over HTTP until SIGINT/SIGTERM (or stop_event), then stop training, wait
-    for it and its upload, and stop the server. CLI credentials log in but never start training."""
+    for it and its upload, and stop the server. CLI credentials log in; training starts only with autostart."""
     cw = _import_crowd_web()
     try: cfg, token = cw.prepare_web(args, os.environ, WEB_TOKEN_FILE)
     except ValueError as e: log.error(f"[web] {e}"); return 2

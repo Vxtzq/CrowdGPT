@@ -45,12 +45,24 @@ class WebConfig(NamedTuple):
     token: Optional[str]
     allowed_hosts: tuple
     any_host: bool
+    autostart: bool = False
 
 def _web_port(raw):
     try: port = 8765 if raw is None else int(raw)
     except (TypeError, ValueError): raise ValueError(f"web port must be a number, got {raw!r}") from None
     if not 1 <= port <= 65535: raise ValueError(f"web port must be 1-65535, got {port}")
     return port
+
+_WEB_BOOLS = {"1": True, "true": True, "yes": True, "on": True,
+              "0": False, "false": False, "no": False, "off": False}
+
+def _web_autostart(raw, headless):
+    """Start training after login: the flag or env value, else on only with --headless."""
+    if raw is None: return bool(headless)
+    if isinstance(raw, bool): return raw
+    value = _WEB_BOOLS.get(str(raw).strip().lower())
+    if value is None: raise ValueError(f"web autostart must be 1 or 0, got {raw!r}")
+    return value
 
 def _web_allowed_hosts(raw):
     hosts = []
@@ -76,7 +88,8 @@ def resolve_web_config(args, env):
     if token is not None and len(token) < WEB_TOKEN_MIN_LEN:
         raise ValueError(f"web token must be at least {WEB_TOKEN_MIN_LEN} characters")
     hosts = _web_allowed_hosts(env.get("CROWDGPT_WEB_ALLOWED_HOSTS"))
-    return WebConfig(host, port, auth, token, hosts, "*" in hosts)
+    autostart = _web_autostart(pick("web_autostart", "CROWDGPT_WEB_AUTOSTART"), getattr(args, "headless", False))
+    return WebConfig(host, port, auth, token, hosts, "*" in hosts, autostart)
 
 def resolve_web_token(override, path):
     """The web UI token: the override, else the saved file, else a new one saved with mode 0600.
@@ -502,8 +515,8 @@ def prepare_web(args, env, token_path):
 
 def start_web(api, cfg, token, html, login):
     """Wire the Api to browsers and start serving: a WebSink, the page with its shim, the app with
-    token and Host/Origin checks, the server thread. Then log in from the CLI without starting
-    training. html has its placeholders filled; login is (creds, saved, do_login). Returns the server
+    token and Host/Origin checks, the server thread. Then log in from the CLI, and start training
+    when cfg.autostart. html has its placeholders filled; login is (creds, saved, do_login). Returns the server
     and the URL to open in a browser."""
     sink = WebSink(); api._add_sink(sink)
     page = render_web_html(html, {"auth": cfg.auth, "loopback": is_loopback(cfg.host)})
@@ -513,5 +526,5 @@ def start_web(api, cfg, token, html, login):
     sockname = server.start()
     log_web_startup(sockname, token)
     creds, saved, do_login = login
-    web_autologin(api, creds, saved, do_login, autostart=False)
+    web_autologin(api, creds, saved, do_login, autostart=cfg.autostart)
     return server, web_open_url(sockname, token)
