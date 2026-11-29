@@ -1,3 +1,3 @@
-CrowdGPT Client v4.5 changelog:
+CrowdGPT Client v4.4 changelog:
 - Auto-update agreement pop-up
 Check GitHub or Discord for more infos
