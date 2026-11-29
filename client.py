@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-CrowdGPT GUI Client v4.4
+CrowdGPT GUI Client v4.5
 v4.4 changes
   - Update consent: on first launch the GUI asks once (A never / B ask before updating, with a GitHub link / C automatic);
     nothing installs before the answer. Change it later via "Update settings" in the footer.
@@ -224,7 +224,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.4"
+CLIENT_VERSION = "4.5"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 HTML_URL    = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.html"
@@ -2996,6 +2996,22 @@ def wait_for_round(srv, h, se, emit):
             time.sleep(10)
     hide(); return None
 
+def _auth_really_rejected(srv, h, emit=None):
+    """A 401 on /fl/* can come from a proxy, a tunnel hiccup or a stale node, and used to log the user out and delete the
+    saved session. Only three 401s in a row from the primary /auth/me count as a real rejection; a 200, a network
+    error or a 5xx/429 means the session is fine."""
+    token = ((h or {}).get("Authorization") or "")
+    if not token.startswith("Bearer "): return True
+    base = str(srv or DEFAULT_SERVER).rstrip("/")
+    for i in range(3):
+        try:
+            r = requests.get(f"{base}/auth/me", headers={"Authorization": token}, timeout=15)
+        except Exception:
+            return False
+        if r.status_code != 401: return False
+        if i < 2: time.sleep(3)
+    return True
+
 def fetch_task_metadata(srv, h, se, emit, hb=None):
     bad_4xx = 0
     while not se.is_set() and (not hb or not hb.should_stop()):
@@ -3004,7 +3020,10 @@ def fetch_task_metadata(srv, h, se, emit, hb=None):
                                    headers={**(h or {}), **_hardware_headers()},
                                    timeout=30, emit=emit, se=se)
             if r.status_code == 401:
-                emit('log', "⚠️ auth rejected (401) — clearing the saved session")
+                if not _auth_really_rejected(srv, h, emit):
+                    emit('log', "⚠️ HTTP 401 on the task request, but your session is still valid on the server (proxy hiccup?). Retrying...")
+                    se.wait(10); continue
+                emit('log', "⚠️ auth rejected (401, confirmed by /auth/me) — clearing the saved session")
                 _clear_saved_token_if_matches(h)
                 emit('login_error', {'code': 'session_expired'}); raise AuthRejected("auth rejected: HTTP 401")
             if r.status_code == 403:
@@ -3159,7 +3178,11 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
                                    emit=emit, se=se, stream=True)
             if r.status_code == 401:
                 r.close()
-                emit('log', "⚠️ auth rejected (401) — clearing the saved session")
+                if not _auth_really_rejected(srv, h, emit):
+                    emit('overlay_hide', {})
+                    emit('log', "⚠️ HTTP 401 on the weights download, but your session is still valid on the server (proxy hiccup?). Retrying...")
+                    se.wait(10); continue
+                emit('log', "⚠️ auth rejected (401, confirmed by /auth/me) — clearing the saved session")
                 _clear_saved_token_if_matches(h)
                 emit('login_error', {'code': 'session_expired'})
                 raise AuthRejected("auth rejected: HTTP 401")
@@ -4215,8 +4238,11 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
         elif r is not None:
             code = r.status_code; detail = _http_detail(r)
             if code == 401:
-                _clear_saved_token_if_matches(h)
-                emit("log", f"❌ Round lost — session expired during upload (HTTP 401): {detail}")
+                if _auth_really_rejected(srv, h, emit):
+                    _clear_saved_token_if_matches(h)
+                    emit("log", f"❌ Round lost — session expired during upload (HTTP 401): {detail}")
+                else:
+                    emit("log", f"❌ Round lost — upload got HTTP 401 but your session is still valid (proxy hiccup?): {detail}")
             elif code == 403:
                 emit("log", f"❌ Round lost — coordinator rejected the upload (HTTP 403): {detail or 'forbidden'}")
             elif code == 426:
@@ -6084,9 +6110,11 @@ def _start_ui_health_watchdog(window, html_getter, api):
             time.sleep(6.0)
             if _probe(): bad = 0; continue
             bad += 1
-            if bad >= 2:
+            if bad >= 4:
                 reloads += 1; bad = 0
                 log.warning(f"[ui] web view unresponsive/blank - reloading it ({reloads}/8)")
+                try: api.emit('log', f"[ui] the window stopped responding; reloading it ({reloads}/8). Your session and training are kept.")
+                except Exception: pass
                 _restore()
     threading.Thread(target=_loop, daemon=True, name="ui-health").start()
 
