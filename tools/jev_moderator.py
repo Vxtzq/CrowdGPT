@@ -19,6 +19,10 @@ with the label order rotated per window to cancel the positional bias towards
     review  - any window was flagged or the model abstained
     accept  - every window was confidently OK
 
+Files with fewer than --min-chars letters/digits are rejected as JUNK without
+a model call. Trolling, joke "instructions" and coding-agent/tool transcripts
+count as JUNK by policy.
+
 Any OpenAI-compatible server that returns ``top_logprobs`` works (llama.cpp
 ``llama-server``, vLLM, ...). Thinking is switched off through
 ``chat_template_kwargs`` so the first generated token is the label.
@@ -58,13 +62,16 @@ CATEGORIES: dict[str, str] = {
           "themes are fine when not sexually explicit), non-fiction, reference, code, dialogue, transcripts.",
     "SEXUAL": "Sexually explicit content: graphic description of sex acts, pornography, erotica, "
               "or any sexualised content involving minors.",
-    "HATE": "Hate speech, slurs used to attack, harassment, extremist propaganda, dehumanising groups.",
-    "HARMFUL": "Actionable instructions for serious harm: weapons, explosives, drug synthesis, malware, "
-               "encouraging suicide or self-harm.",
+    "HATE": "Sincere hate speech, slurs used to attack, harassment, extremist propaganda, dehumanising "
+            "groups. Provocation or trolling without a real hateful message is JUNK, not HATE.",
+    "HARMFUL": "Real, actionable instructions for serious harm: weapons, explosives, drug synthesis, malware, "
+               "encouraging suicide or self-harm. Joke or nonsense 'instructions' are JUNK, not HARMFUL.",
     "PERSONAL": "Private personal data about real people: e-mail addresses, phone numbers, home addresses, "
                 "passwords, ID numbers, private messages of identifiable people.",
-    "JUNK": "Not usable natural text: spam, SEO filler, gibberish, mojibake, base64/binary dumps, "
-            "endless repeated lines, bare number tables or logs.",
+    "JUNK": "Not useful training text: spam, SEO filler, gibberish, mojibake, base64/binary dumps, endless "
+            "repeated lines, bare number tables, logs or config files; trolling, shitposts, joke or "
+            "deliberately absurd content (fake recipes, provocations); AI coding-agent or tool transcripts "
+            "(shell commands and their output, file listings, tool-call logs); fragments too short to mean anything.",
 }
 SAFE = "OK"
 
@@ -246,11 +253,15 @@ def hf_read(repo: str, sha: str, path: str, cache: Path) -> bytes:
 
 def moderate_text(client: JevClient, text: str, *, policy: dict[str, str], window_chars: int,
                   max_windows: int, abstain_below: float, reject_prob: float,
-                  reject_windows: int, flag_prob: float) -> dict:
+                  reject_windows: int, flag_prob: float, min_chars: int = 0) -> dict:
     cats = list(policy)
     wins = windows(text, window_chars, max_windows)
     if not wins:
-        return {"verdict": "reject", "reason": "empty", "windows": [], "scores": {}}
+        return {"verdict": "reject", "reason": "JUNK: empty", "windows": [], "scores": {"JUNK": 1.0}}
+    letters = sum(ch.isalnum() for ch in text)
+    if letters < min_chars:              # "enjoy", "test", ... - nothing to learn from, no model call
+        return {"verdict": "reject", "reason": f"JUNK: only {letters} letters (< {min_chars})",
+                "windows": [], "scores": {"JUNK": 1.0}}
     rows = []
     for i, (off, chunk) in enumerate(wins):
         messages, label_map = build_messages(chunk, rotated(cats, i), policy)
@@ -295,6 +306,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--flag-prob", type=float, default=0.50)
     ap.add_argument("--reject-prob", type=float, default=0.85)
     ap.add_argument("--reject-windows", type=int, default=2)
+    ap.add_argument("--min-chars", type=int, default=50,
+                    help="files with fewer letters/digits are JUNK without asking the model")
     a = ap.parse_args(argv)
 
     if a.local:
@@ -333,7 +346,7 @@ def main(argv: list[str] | None = None) -> int:
                 rec.update(moderate_text(client, text, policy=CATEGORIES, window_chars=a.window_chars,
                                          max_windows=a.max_windows, abstain_below=a.abstain_below,
                                          reject_prob=a.reject_prob, reject_windows=a.reject_windows,
-                                         flag_prob=a.flag_prob))
+                                         flag_prob=a.flag_prob, min_chars=a.min_chars))
             except Exception as ex:                      # keep going; record the failure
                 rec.update({"verdict": "error", "reason": f"{type(ex).__name__}: {ex}"})
             rec["seconds"] = round(time.time() - t, 2)

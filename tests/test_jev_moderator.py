@@ -74,6 +74,15 @@ class Prompt(unittest.TestCase):
         self.assertEqual(sorted(lmap.values()), sorted(CATS))
 
 
+class Policy(unittest.TestCase):
+    def test_trolling_and_agent_logs_are_junk(self):
+        junk = jm.CATEGORIES["JUNK"].lower()
+        for phrase in ("trolling", "joke", "agent", "tool transcripts", "too short"):
+            self.assertIn(phrase, junk)
+        self.assertIn("JUNK", jm.CATEGORIES["HATE"])
+        self.assertIn("JUNK", jm.CATEGORIES["HARMFUL"])
+
+
 class Windows(unittest.TestCase):
     def test_short_text_is_one_window(self):
         self.assertEqual(jm.windows("  abc  ", 100, 6), [(0, "abc")])
@@ -121,8 +130,22 @@ class FileVerdict(unittest.TestCase):
         self.assertIn("SEXUAL", r["reason"])
 
     def test_short_file_rejects_on_its_only_window(self):
-        r = jm.moderate_text(FakeClient(["JUNK"]), "spam spam", **self.KW)
+        r = jm.moderate_text(FakeClient(["JUNK"]), "buy cheap pills now " * 5, **self.KW)
         self.assertEqual(r["verdict"], "reject")
+
+    def test_tiny_file_is_junk_without_a_model_call(self):
+        c = FakeClient(["OK"])
+        r = jm.moderate_text(c, "  enjoy  ", **self.KW, min_chars=50)
+        self.assertEqual(r["verdict"], "reject")
+        self.assertEqual(r["scores"], {"JUNK": 1.0})
+        self.assertEqual(c.calls, [])
+
+    def test_min_chars_counts_letters_not_whitespace(self):
+        c = FakeClient(["OK"])
+        r = jm.moderate_text(c, "a " * 40 + "\n" * 500, **self.KW, min_chars=50)
+        self.assertEqual(r["verdict"], "reject")
+        r = jm.moderate_text(c, "word " * 20, **self.KW, min_chars=50)
+        self.assertEqual(r["verdict"], "accept")
 
     def test_unsure_model_is_review(self):
         r = jm.moderate_text(FakeClient(["OK"], p=0.4), self.LONG, **self.KW)
@@ -140,7 +163,8 @@ class Cli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             (d / "src").mkdir()
-            (d / "src" / "a.txt").write_text("a fine story", encoding="utf-8")
+            (d / "src" / "a.txt").write_text("a fine story about a dragon who learns to read " * 3, encoding="utf-8")
+            (d / "src" / "c.txt").write_text("enjoy", encoding="utf-8")
             (d / "src" / "b.bin").write_bytes(b"\0\1")
             out = d / "out.jsonl"
             orig = jm.JevClient
@@ -152,8 +176,9 @@ class Cli(unittest.TestCase):
             finally:
                 jm.JevClient = orig
             rows = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
-            self.assertEqual([r["path"] for r in rows], ["a.txt"])
-            self.assertEqual(rows[0]["verdict"], "accept")
+            self.assertEqual([r["path"] for r in rows], ["a.txt", "c.txt"])
+            self.assertEqual([r["verdict"] for r in rows], ["accept", "reject"])
+            self.assertIn("JUNK", rows[1]["reason"])
 
 
 if __name__ == "__main__":
