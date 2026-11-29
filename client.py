@@ -5820,11 +5820,13 @@ def run_web(args, stop_event=None):
     html_template = _load_client_html_template()
     if html_template is None: return 4
 
+    _load_hw_cache()
     api = Api(); _apply_cli_settings(api, args)
     if not args.no_tokenizer: start_tokenizer_loader()
-    _prewarm_gpu(api); _start_stall_watchdog()
+    _start_stall_watchdog()
     server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template),
                                     (cw.cli_credentials(args, os.environ), api._saved, do_login))
+    _start_hw_warmup(api, not (args.no_update or args.headless))  # headless: main() already checked
     _open_web_browser(args, open_url)
 
     stop_event = stop_event or threading.Event()
@@ -5881,6 +5883,38 @@ def _start_ui_health_watchdog(window, html_getter, api):
                 _restore()
     threading.Thread(target=_loop, daemon=True, name="ui-health").start()
 
+def _load_hw_cache():
+    """Fill the backend cache from the last hardware probe on disk, so the page lists backends at once."""
+    cached = _hw_cache_load()
+    if cached:
+        _HW_PROBE["data"] = cached
+        _BACKEND_CACHE.update(available=dict(cached.get("available") or {"cpu": True}),
+                              gpus=list(cached.get("gpus") or []),
+                              preferred=cached.get("preferred") or "cpu")
+
+def _hw_warmup(api, check_updates):
+    """Probe the hardware, check for an update and prune the HF cache. The heavy part is a CHILD
+    process, so this thread only waits on a pipe (GIL released) and the UI stays live."""
+    _WARMUP["active"] = True
+    try:
+        _probe_backends_now(api)
+    except Exception as e:
+        log.warning(f"[hw] startup probe skipped: {e}")
+    try:
+        if check_updates and not _upload_active():
+            if check_for_update():
+                log.info("[update] new version staged; it applies at the next round boundary")
+    except Exception:
+        pass
+    try:
+        prune_hf_cache()
+    except Exception:
+        pass
+    _WARMUP["active"] = False
+
+def _start_hw_warmup(api, check_updates):
+    threading.Thread(target=_hw_warmup, args=(api, check_updates), daemon=True, name="hw-warmup").start()
+
 def run_gui(args):
     global _GUI_MODE
     if not _WEBVIEW_OK:
@@ -5893,12 +5927,7 @@ def run_gui(args):
         sys.setswitchinterval(0.0005)
     except Exception:
         pass
-    cached = _hw_cache_load()
-    if cached:
-        _HW_PROBE["data"] = cached
-        _BACKEND_CACHE.update(available=dict(cached.get("available") or {"cpu": True}),
-                              gpus=list(cached.get("gpus") or []),
-                              preferred=cached.get("preferred") or "cpu")
+    _load_hw_cache()
     api = Api()
     _start_stall_watchdog()
     kwargs = {"js_api": api, "width": 1000, "height": 720, "min_size": (320, 240)}
@@ -5911,31 +5940,11 @@ def run_gui(args):
     api._add_sink(PywebviewSink(window, api._ui_ready))
     _start_ui_health_watchdog(window, lambda: html_out, api)
 
-    def _warmup():
-        # Runs after first paint. The heavy part is a CHILD process, so this
-        # thread only waits on a pipe (GIL released) — the window stays live.
-        _WARMUP["active"] = True
-        try:
-            _probe_backends_now(api)
-        except Exception as e:
-            log.warning(f"[hw] startup probe skipped: {e}")
-        try:
-            if not args.no_update and not _upload_active():
-                if check_for_update():
-                    log.info("[update] new version staged; it applies at the next round boundary")
-        except Exception:
-            pass
-        try:
-            prune_hf_cache()
-        except Exception:
-            pass
-        _WARMUP["active"] = False
-
     def _on_loaded():
         try: startup()
         except Exception: pass
         api._mark_ui_ready()
-        threading.Thread(target=_warmup, daemon=True, name="hw-warmup").start()
+        _start_hw_warmup(api, not args.no_update)
 
     subscribed = False
     for attr_chain in (("events", "loaded"), ("loaded",)):

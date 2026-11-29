@@ -76,6 +76,8 @@ class RunWeb(unittest.TestCase):
             mock.patch.object(client, "Api", side_effect=make_api),
             mock.patch.object(client, "start_tokenizer_loader"),
             mock.patch.object(client, "_prewarm_gpu"),
+            mock.patch.object(client, "_load_hw_cache"),
+            mock.patch.object(client, "_start_hw_warmup"),
             mock.patch.object(client, "_start_stall_watchdog"),
             mock.patch.object(client, "_install_stop_signal_handlers"),
             mock.patch.object(client.webbrowser, "open"),  # never a real browser from the tests
@@ -133,6 +135,15 @@ class RunWeb(unittest.TestCase):
         self._run()
         api = self.apis[0]
         self.assertEqual((api.selected_backend, api.vram_gb), ("cpu", 4.0))
+
+    def test_hw_warmup_replaces_prewarm(self):
+        for argv, check_updates in (((), True), (("--headless",), False), (("--no-update",), False)):
+            with self.subTest(argv=argv):
+                client._load_hw_cache.reset_mock(); client._start_hw_warmup.reset_mock()
+                self._run(*argv)
+                client._load_hw_cache.assert_called_once_with()
+                client._start_hw_warmup.assert_called_once_with(self.apis[-1], check_updates)
+        client._prewarm_gpu.assert_not_called()
 
     def test_server_gets_page_sink_and_checks(self):
         self._run("--server", "https://coord.example", "--rounds", "3")
@@ -210,6 +221,48 @@ class OpenWebBrowser(unittest.TestCase):
     def test_success_is_quiet(self):
         with self.assertNoLogs(client.log, "WARNING"):
             self._open(return_value=True)
+
+
+class HwWarmup(unittest.TestCase):
+    """The startup hardware steps run_gui and run_web share."""
+    def setUp(self):
+        for p in (mock.patch.dict(client._BACKEND_CACHE), mock.patch.dict(client._HW_PROBE),
+                  mock.patch.dict(client._WARMUP)):
+            p.start(); self.addCleanup(p.stop)
+
+    def test_load_hw_cache_fills_backend_cache(self):
+        data = {"available": {"cpu": True, "cuda": True}, "gpus": [{"idx": 0}], "preferred": "cuda"}
+        with mock.patch.object(client, "_hw_cache_load", return_value=data):
+            client._load_hw_cache()
+        self.assertIs(client._HW_PROBE["data"], data)
+        self.assertEqual(client._BACKEND_CACHE["available"], {"cpu": True, "cuda": True})
+        self.assertEqual(client._BACKEND_CACHE["gpus"], [{"idx": 0}])
+        self.assertEqual(client._BACKEND_CACHE["preferred"], "cuda")
+
+    def test_load_hw_cache_without_cache_changes_nothing(self):
+        before = dict(client._BACKEND_CACHE)
+        with mock.patch.object(client, "_hw_cache_load", return_value=None):
+            client._load_hw_cache()
+        self.assertEqual(client._BACKEND_CACHE, before)
+
+    def _warmup(self, check_updates, uploading=False):
+        api = object()
+        with mock.patch.object(client, "_probe_backends_now") as probe, \
+             mock.patch.object(client, "check_for_update", return_value=False) as update, \
+             mock.patch.object(client, "_upload_active", return_value=uploading), \
+             mock.patch.object(client, "prune_hf_cache") as prune:
+            client._hw_warmup(api, check_updates)
+        probe.assert_called_once_with(api)
+        prune.assert_called_once_with()
+        self.assertFalse(client._WARMUP["active"])
+        return update
+
+    def test_warmup_probes_checks_updates_and_prunes(self):
+        self._warmup(True).assert_called_once_with()
+
+    def test_warmup_skips_update_check(self):
+        self._warmup(False).assert_not_called()
+        self._warmup(True, uploading=True).assert_not_called()
 
 
 if __name__ == "__main__":
