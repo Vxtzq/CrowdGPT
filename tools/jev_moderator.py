@@ -177,14 +177,12 @@ def extract_text(name: str, data: bytes) -> str:
     ext = Path(name).suffix.lower()
     if ext == ".jsonl":
         parts: list[str] = []
-        bad = 0
         for line in raw.splitlines():
             if not line.strip():
                 continue
             try:
                 _strings(json.loads(line), parts)
             except ValueError:
-                bad += 1
                 parts.append(line)
         return "\n".join(parts)
     if ext == ".json":
@@ -239,7 +237,10 @@ def hf_files(repo: str, revision: str) -> tuple[str, list[dict]]:
 
 
 def hf_read(repo: str, sha: str, path: str, cache: Path) -> bytes:
-    dst = cache / sha[:12] / path
+    root = (cache / sha[:12]).resolve()
+    dst = (root / path).resolve()
+    if root not in dst.parents:
+        raise ValueError(f"refusing path outside the cache: {path!r}")
     if dst.is_file():
         return dst.read_bytes()
     with _get(f"{HF}/datasets/{repo}/resolve/{sha}/{urllib.parse.quote(path)}", timeout=600) as r:
@@ -325,9 +326,11 @@ def main(argv: list[str] | None = None) -> int:
     if a.out.exists():
         for line in a.out.read_text(encoding="utf-8").splitlines():
             try:
-                done.add(json.loads(line)["path"])
-            except (ValueError, KeyError):
-                pass
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("path") and row.get("verdict") != "error":   # errors are retried
+                done.add(row["path"])
     todo = [e for e in entries if e["path"] not in done]
     if a.limit:
         todo = todo[:a.limit]

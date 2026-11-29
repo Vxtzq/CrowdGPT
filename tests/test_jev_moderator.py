@@ -181,5 +181,34 @@ class Cli(unittest.TestCase):
             self.assertIn("JUNK", rows[1]["reason"])
 
 
+class Robustness(unittest.TestCase):
+    def test_errored_files_are_retried_on_resume(self):
+        class Down:
+            def top_logprobs(self, messages):
+                raise RuntimeError("server gave no logprobs")
+
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "src").mkdir()
+            (d / "src" / "a.txt").write_text("a fine story about a dragon who learns to read " * 3, encoding="utf-8")
+            out = d / "out.jsonl"
+            argv = ["--local", str(d / "src"), "--model", "m", "--out", str(out)]
+            orig = jm.JevClient
+            try:
+                jm.JevClient = lambda *a, **k: Down()
+                self.assertEqual(jm.main(argv), 1)
+                jm.JevClient = lambda *a, **k: FakeClient(["OK"])
+                self.assertEqual(jm.main(argv), 0)
+            finally:
+                jm.JevClient = orig
+            rows = [json.loads(x) for x in out.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual([r["verdict"] for r in rows], ["error", "accept"])
+
+    def test_cache_refuses_paths_outside_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError):
+                jm.hf_read("x/y", "0" * 40, "../../escape.txt", Path(d))
+
+
 if __name__ == "__main__":
     unittest.main()
