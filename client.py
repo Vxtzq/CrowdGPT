@@ -4999,7 +4999,7 @@ class Api:
                     if not _upload_active(): break
                     time.sleep(1)
                 if check_for_update():
-                    self.emit('log', "🔄 Updated to a new version — restarting..."); time.sleep(1.5); _restart_self(resume_training=False)
+                    self.emit('log', "🔄 Updated to a new version, restarting..."); time.sleep(1.5); _restart_self(resume_training=False)
                 else: self.emit('log', "No update was installed (none available, or it failed signature verification).")
             except Exception as e: self.emit('log', f"Update failed: {e}")
         threading.Thread(target=_run, daemon=True, name="update-now").start()
@@ -5694,7 +5694,7 @@ _HEADLESS_EXIT_MESSAGES = {
 
 def render_client_html(template):
     """Fill client.html's logo and version placeholders."""
-    return template.replace("__LOGO__", LOGO_URI_LIGHT).replace("__LOGO_DARK__", LOGO_URI_DARK).replace("__VERSION__", CLIENT_VERSION)
+    return template.replace("__LOGO__", LOGO_URI_LIGHT).replace("__LOGO_DARK__", LOGO_URI_DARK).replace("__VERSION__", CLIENT_VERSION).replace("__UPDATE_MODE__", _update_mode())
 
 def _import_crowd_web():
     """Import the web UI module on demand: the updater ships only client.py and client.html."""
