@@ -357,6 +357,12 @@ class RenderWebHtml(unittest.TestCase):
                        "'closed'", "EventSource.CLOSED"):
             self.assertIn(needle, shim)
 
+    def test_shim_sets_title_from_status(self):
+        out = cw.render_web_html(_HTML, {})
+        shim = out[out.index(_SHIM_MARK):out.index("</script>", out.index(_SHIM_MARK))]
+        for needle in ("document.title='CrowdGPT'", "p.ev==='status'", r"' \u00b7 CrowdGPT'"):
+            self.assertIn(needle, shim)
+
     def test_opts_cannot_close_script(self):
         out = cw.render_web_html(_HTML, {"x": "</script><b>"})
         self.assertNotIn("</script><b>", out)

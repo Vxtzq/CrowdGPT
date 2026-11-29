@@ -154,6 +154,7 @@ def _import_web_stack():
 # Both the stream and pywebviewready wait for DOMContentLoaded so the page's handlers exist.
 _WEB_SHIM = (
     "<script>window.__CROWD_WEB__=%s;(function(){var d=document.documentElement;d.dataset.web='1';"
+    "document.title='CrowdGPT';"
     "var api=new Proxy({},{get:function(_,n){if(typeof n!=='string'||n==='then')return undefined;"
     "return function(){return fetch('/api/'+encodeURIComponent(n),{method:'POST',credentials:'same-origin',"
     "headers:{'Content-Type':'application/json'},body:JSON.stringify(Array.prototype.slice.call(arguments))})}}});"
@@ -161,7 +162,8 @@ _WEB_SHIM = (
     "document.addEventListener('DOMContentLoaded',function(){"
     "var es=new EventSource('/events');es.onopen=function(){d.dataset.webConn='open'};"
     "es.onerror=function(){d.dataset.webConn=es.readyState===EventSource.CLOSED?'closed':'retrying'};es.onmessage=function(m){var p;try{p=JSON.parse(m.data)}catch(e){return}"
-    "if(window.handleEvent)window.handleEvent(p.ev,p.data)};"
+    "if(window.handleEvent)window.handleEvent(p.ev,p.data);"
+    "if(p.ev==='status')document.title=(window.t?window.t(p.data):p.data)+' \\u00b7 CrowdGPT'};"
     "window.dispatchEvent(new Event('pywebviewready'))})})();</script>"
 )
 
