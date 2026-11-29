@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """
 CrowdGPT GUI Client v4.3
+Unreleased
+  - Optimizer offload ("rung 0", CROWDGPT_OPTIM_OFFLOAD=auto|1|0): on CUDA with fp32 AdamW, the Adam state and an
+    fp32 master copy of GPU-resident parameters move to pinned host RAM, so small cards keep the head and more
+    blocks on the GPU instead of streaming them. Same update rule, delta within run-to-run noise. Falls back to the
+    standard placement on build OOM; the VRAM ladder still applies during training.
+
 v3.4 changes
   - Auto-pause: VRAM is measured as growth since start (the CUDA context and desktop were counted as "another app"), 4 samples of debounce
   - Stop now fully releases VRAM (the degradation ladder kept the model alive after Stop)
@@ -641,6 +647,14 @@ SAFETY_MARGIN_GB = 1.0; ALLOCATOR_RESERVE_GB = 0.5; MIN_HEADROOM_GB = 0.25
 # The planner's byte estimate is tight enough that a 512 MiB allocation can
 # still fail on a 12 GB card. Keep a full gigabyte out of placement decisions.
 PLACEMENT_SAFETY_GB = 1.0
+# Optimizer offload ("rung 0"): AdamW moments plus an fp32 master copy of every GPU-resident
+# dense parameter live in (pinned) host RAM; weights and grads stay on the GPU. That halves the
+# resident cost per parameter (8 instead of 16 bytes), so a small card can keep the head and
+# more blocks on the GPU instead of pre-degrading them to system RAM. Same AdamW update, so the
+# delta matches the on-device optimizer within normal run-to-run noise.
+# CROWDGPT_OPTIM_OFFLOAD: "auto" (default: when the planner keeps more on the GPU with it and
+# enough system RAM is free), "1" (whenever the optimizer is fp32 AdamW on CUDA), "0" (off).
+OFFLOAD_HOST_MARGIN_GB = 2.0
 CAL_TIME_BUDGET = 90.0; CAL_MIN_MICRO = 3; CAL_MAX_MICRO_HARD = 20
 
 def _calc_model_size():
@@ -2326,8 +2340,43 @@ def _cohort_predegrade(cc_bs, bs_est):
     try: return bool(cc_bs and int(cc_bs) > int(bs_est))
     except (TypeError, ValueError): return False
 
+def _optim_offload_mode():
+    v = (os.environ.get("CROWDGPT_OPTIM_OFFLOAD", "auto") or "auto").strip().lower()
+    return v if v in ("auto", "0", "1") else "auto"
+
+def _optim_offload_host_bytes():
+    """Upper bound for the host RAM the offload optimizer allocates if every dense parameter
+    ends up on the GPU: fp32 master copy + grad buffer + two Adam moments = 16 bytes/param."""
+    return (VOCAB_SIZE * DIM + N_LAYERS * _bytes_per_block_params()) * 16
+
+def _offload_placement_gain(device, backend_name, bs, sl, act_bytes):
+    """(standard plan, offload plan) as (head_on_gpu, gpu_layers), or None if offload keeps
+    nothing extra on the GPU. Both plans use fp32 AdamW (offload is only used with adamw32)."""
+    budget = _placement_budget_gb()
+    std = _plan_placement(device, backend_name, budget, bs=bs, sl=sl, u8=False, act_bytes=act_bytes)[:2]
+    off = _plan_placement(device, backend_name, budget, bs=bs, sl=sl, u8=False, act_bytes=act_bytes, offload=True)[:2]
+    if (off[0], off[1]) <= (std[0], std[1]): return None
+    return std, off
+
+def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
+    """Rung 0 is only used where it was validated: CUDA, fp32 AdamW, stock backprop."""
+    if _optim_offload_mode() == "0": return False
+    if backend_name != "CUDA" or device is None or device.type != "cuda": return False
+    if _predict_optim(backend_name, force_mode=optim_mode) != "adamw32": return False
+    if _paradigm_name() not in ("", "backprop"): return False
+    try:
+        import psutil
+        avail = int(psutil.virtual_memory().available)
+    except Exception:
+        avail = 0
+    need = _optim_offload_host_bytes() + int(OFFLOAD_HOST_MARGIN_GB * 1024 ** 3)
+    if avail < need:
+        if emit: emit('log', f"[OFFLOAD] skipped: {avail / 1024**3:.1f} GB system RAM available, needs ~{need / 1024**3:.1f} GB")
+        return False
+    return True
+
 def _plan_placement(device, backend_name, budget_gb, bs=1, sl=MAX_SEQ_LEN,
-                    u8=False, loss_chunk=LOSS_CHUNK, act_bytes=None):
+                    u8=False, loss_chunk=LOSS_CHUNK, act_bytes=None, offload=False):
     if backend_name == "ROCM":
         try: rocm_chunk = max(64, min(512, int(os.environ.get("CROWDGPT_ROCM_LOSS_CHUNK", "128"))))
         except ValueError: rocm_chunk = 128
@@ -2336,7 +2385,7 @@ def _plan_placement(device, backend_name, budget_gb, bs=1, sl=MAX_SEQ_LEN,
     GB = 1024 ** 3
     cd = act_bytes if act_bytes is not None else (2 if device.type in ("cuda", "xpu") else 4)
     budget = int(max(0.0, budget_gb) * GB); per_block = _bytes_per_block_params(); head_params = VOCAB_SIZE * DIM
-    opt_b = 2 if u8 else 8
+    opt_b = 0 if offload else (2 if u8 else 8)   # offload: Adam state lives in host RAM
     def fixed_cost(lc):
         return (N_LAYERS * bs * sl * DIM * 4 + bs * sl * (DIM * 12 + MLP_HIDDEN * 3) * 4
                 + per_block * cd * 2 + bs * lc * VOCAB_SIZE * 4 * 3 + int(ALLOCATOR_RESERVE_GB * GB))
@@ -2508,7 +2557,7 @@ def _streamed_block_cached(block, params, dev, dtype, x, cos, sin, use_chunked):
 
 class SotaGPT(nn.Module):
     def __init__(self, bn, device, gpu_layers=None, bs=1, sl=MAX_SEQ_LEN,
-                 u8_override=None, act_bytes_override=None, force_head_cpu=False):
+                 u8_override=None, act_bytes_override=None, force_head_cpu=False, optim_offload=False):
         super().__init__()
         self.main_device = device; self.accel_device = device; self.cpu_device  = torch.device('cpu'); self.backend_name = bn
         is_cpu = (device is None) or (device.type == 'cpu')
@@ -2517,13 +2566,14 @@ class SotaGPT(nn.Module):
                 has_bitsandbytes() and device is not None and device.type in ('cuda',))
             head_gpu, gpu_layers, self.loss_chunk_hint = _plan_placement(
                 device, bn, _placement_budget_gb(), bs=bs, sl=sl,
-                u8=u8, act_bytes=act_bytes_override,
+                u8=u8, act_bytes=act_bytes_override, offload=optim_offload,
             )
         else:
             head_gpu = int(gpu_layers) >= N_LAYERS; self.loss_chunk_hint = LOSS_CHUNK
         self.gpu_layers = 0 if is_cpu else max(0, min(N_LAYERS, int(gpu_layers)))
         self.gpu_layer_set = set(range(self.gpu_layers))
         self.head_on_gpu = bool(head_gpu) and not is_cpu
+        self.optim_offload = bool(optim_offload) and not is_cpu   # read by _build_optimizers
         _u8 = u8_override if u8_override is not None else (
             has_bitsandbytes() and device is not None and device.type in ('cuda', 'rocm'))
         # Caching streamed parameter copies removes the duplicate H2D copy that
@@ -3542,10 +3592,10 @@ def _add_mtp(model, loss, x, y):
 
 
 def _build_model(bn, device, iw, ie, emit, bs=1, sl=MAX_SEQ_LEN,
-                 u8_override=None, act_bytes_override=None, force_head_cpu=False):
+                 u8_override=None, act_bytes_override=None, force_head_cpu=False, optim_offload=False):
     model = SotaGPT(bn, device, gpu_layers=None, bs=bs, sl=sl,
                     u8_override=u8_override, act_bytes_override=act_bytes_override,
-                    force_head_cpu=force_head_cpu)
+                    force_head_cpu=force_head_cpu, optim_offload=optim_offload)
     model.engram.table.to(model.engram_device); model.load_base_weights(iw)
     if ENGRAM_ACTIVE and ie is not None: model.engram.table.weight.data.copy_(ie.view(model.engram.table.weight.shape))
     model.engram.table.to(model.engram_device)
@@ -3623,6 +3673,58 @@ def _train_step(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
     return _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit)
 
 
+class _OffloadAdamW:
+    """AdamW for GPU-resident parameters with the optimizer state in host RAM (rung 0).
+
+    Grads accumulate and are clipped on the GPU exactly as before. step() copies them into
+    (pinned) host buffers, runs torch.optim.AdamW on fp32 host master copies and copies the
+    updated weights back. Same hyperparameters and update rule as the on-device AdamW; only the
+    VRAM cost changes (weights + grads on the GPU, 8 instead of 16 bytes per parameter).
+    """
+    def __init__(self, params, lr=1e-4, betas=(0.9, 0.95), weight_decay=0.01):
+        self.params = list(params)
+        self.device = self.params[0].device if self.params else None
+        self.pinned = True
+        self.host, self._gbuf = [], []
+        for p in self.params:
+            h = self._host_like(p.detach().to("cpu", dtype=torch.float32, copy=True))
+            g = self._host_like(torch.zeros_like(h))
+            h.requires_grad_(True)
+            self.host.append(h); self._gbuf.append(g)
+        self.opt = torch.optim.AdamW(self.host, lr=lr, betas=betas, weight_decay=weight_decay)
+        self.param_groups = self.opt.param_groups
+
+    def _host_like(self, t):
+        if not self.pinned: return t
+        try: return t.pin_memory()
+        except RuntimeError:
+            self.pinned = False   # page-locked RAM refused: plain RAM works, copies are just slower
+            return t
+
+    def zero_grad(self, set_to_none=True):
+        for p in self.params:
+            if set_to_none: p.grad = None
+            elif p.grad is not None: p.grad.zero_()
+
+    @torch.no_grad()
+    def step(self):
+        for p, h, g in zip(self.params, self.host, self._gbuf):
+            # A param without a grad is skipped by AdamW, as on the device.
+            if p.grad is None: h.grad = None
+            else: g.copy_(p.grad, non_blocking=True); h.grad = g
+        if self.device is not None: torch.cuda.synchronize(self.device)
+        self.opt.step()
+        for p, h in zip(self.params, self.host):
+            p.copy_(h, non_blocking=True)
+        if self.device is not None: torch.cuda.synchronize(self.device)
+
+    def state_dict(self): return self.opt.state_dict()
+
+    @torch.no_grad()
+    def load_state_dict(self, state):
+        for p, h in zip(self.params, self.host): h.copy_(p.detach().to("cpu", dtype=torch.float32))
+        self.opt.load_state_dict(state)
+
 class _MultiOpt:
     def __init__(self, opts): self.opts = [o for o in opts if o is not None]
     def zero_grad(self, set_to_none=True):
@@ -3639,9 +3741,12 @@ def _build_optimizers(model, lr=1e-4, force_mode=None):
     groups = {}
     for p in bp: groups.setdefault(p.device.type, []).append(p)
     use_8bit = (_predict_optim(train_backend, force_mode=force_mode) == "adamw8bit"); opts = []
+    offload = bool(getattr(model, "optim_offload", False)) and not use_8bit
     for dev_type, ps in groups.items():
         o = None
-        if dev_type == 'cuda' and use_8bit:
+        if dev_type == 'cuda' and offload:
+            o = _OffloadAdamW(ps, lr=lr, betas=(0.9, 0.95), weight_decay=0.01)
+        elif dev_type == 'cuda' and use_8bit:
             try:
                 import bitsandbytes as bnb
                 o = bnb.optim.AdamW8bit(ps, lr=lr, betas=(0.9, 0.95), weight_decay=0.01)
@@ -4322,6 +4427,16 @@ def run_single_round_wrapper(srv, at, se, emit):
                 emit('log', f"[COHORT] target bs={cc_bs} exceeds local estimate (bs={_bs_est}); pre-degrading the head placement")
             bs = int(cc_bs)
 
+        offload = False
+        if _optim_offload_ok(train_backend, train_device, optim_mode, emit):
+            gain = _offload_placement_gain(train_device, train_backend, bs, sl, _act_bytes_override)
+            if _optim_offload_mode() == "1" or gain:
+                offload = True
+                if gain:
+                    (sh, sn), (oh, on) = gain
+                    emit('log', f"[OFFLOAD] optimizer state → host RAM: {on}/{N_LAYERS} blocks{' + head' if oh else ''} on GPU "
+                                f"instead of {sn}/{N_LAYERS}{' + head' if sh else ''}")
+
         model = None
         while bs >= 1:
             try:
@@ -4329,13 +4444,15 @@ def run_single_round_wrapper(srv, at, se, emit):
                 model = _build_model(
                     train_backend, train_device, iw, ie, emit, bs=bs, sl=sl,
                     u8_override=_u8_override, act_bytes_override=_act_bytes_override,
-                    force_head_cpu=predegrade,
+                    force_head_cpu=predegrade, optim_offload=offload,
                 )
                 break
             except RuntimeError as e:
                 if not _is_oom(e): raise
                 if model: del model; model = None
                 _clear_accel_cache(train_device)
+                if offload:
+                    offload = False; emit('log', "[OFFLOAD] model build OOM; retrying with the standard placement"); continue
                 if bs == 1 or (cohort_mode and cc_bs and bs <= int(cc_bs)):
                     emit('log', f"Model build OOM at bs={bs}; skipping this round (try a lower --vram-gb)"); break
                 _BS_STATE["downscales"] += 1
@@ -4346,6 +4463,8 @@ def run_single_round_wrapper(srv, at, se, emit):
         iew = ie.view(model.engram.table.weight.shape) if (ENGRAM_ACTIVE and ie is not None) else None; ie = None; _trim_heap()
         mbt = bs * sl; as_ = int(cc_accum) if (cohort_mode and cc_accum) else max(1, round(131072 / mbt))
         ls = 1.0 / as_; ob, oe = _build_optimizers(model, lr=1e-4, force_mode=optim_mode)
+        if any(isinstance(o, _OffloadAdamW) and not o.pinned for o in ob.opts):
+            emit('log', "[OFFLOAD] page-locked RAM unavailable; using plain RAM (slower optimizer step)")
         uck = UnitCheckpoint.from_env(tid)
         _resumed = uck.load(model, [ob, oe])
         if _resumed:
@@ -4368,7 +4487,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             ob, oe = _build_optimizers(model, lr=1e-4, force_mode=optim_mode); emit('log', "   rebuilt optimizers for new placement")
 
         ladder = DegradeLadder(model, on_step_down=_on_step_down)
-        emit('log', f"Backend: {train_backend} | autocast: {ua} | bs={bs} | accum={as_} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if ENGRAM_ACTIVE else 'off'} | optim={_predict_optim(train_backend, force_mode=optim_mode)}")
+        emit('log', f"Backend: {train_backend} | autocast: {ua} | bs={bs} | accum={as_} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if ENGRAM_ACTIVE else 'off'} | optim={_predict_optim(train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
         cs_ = time.time(); _train_t0 = time.monotonic(); target_micro_steps = 100
         if cohort_mode: target_micro_steps = int(cc_steps); emit('status', 'training')
         else:

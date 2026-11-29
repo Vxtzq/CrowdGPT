@@ -291,6 +291,7 @@ Set these in `.env` or in your shell:
 | `CROWDGPT_USER` / `CROWDGPT_PASSWORD` | empty | Account credentials |
 | `CROWDGPT_TOKEN` | empty | Pre-existing bearer token |
 | `CROWDGPT_VRAM_GB` | auto | Cap VRAM budget in GB (layers exceeding budget stream from RAM) |
+| `CROWDGPT_OPTIM_OFFLOAD` | `auto` | Keep AdamW state in host RAM so more layers fit on the GPU (`auto`, `1`, `0`) |
 | `CROWDGPT_ROUNDS` | `0` | Stop after N rounds (`0` = unlimited) |
 | `CROWDGPT_ENGRAM` | `1` | Set `0` to disable engram training (~1.4 GB less RAM) |
 | `CROWDGPT_NO_UPDATE` | `1` | Disable in-place auto-update (rebuild image to update instead) |
