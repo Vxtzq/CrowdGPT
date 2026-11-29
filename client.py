@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """
-CrowdGPT GUI Client v4.3
-Unreleased
+CrowdGPT GUI Client v4.4
+v4.4 changes
+  - Update consent: on first launch the GUI asks once (A never / B ask before updating, with a GitHub link / C automatic);
+    nothing installs before the answer. Change it later via "Update settings" in the footer.
+    CROWDGPT_UPDATE_POLICY=off|ask|auto overrides it; headless/CLI/web keep automatic updates unless set.
   - Optimizer offload ("rung 0", CROWDGPT_OPTIM_OFFLOAD=auto|1|0): on CUDA with fp32 AdamW, the Adam state and an
     fp32 master copy of GPU-resident parameters move to pinned host RAM, so small cards keep the head and more
     blocks on the GPU instead of streaming them. Same update rule, delta within run-to-run noise. Falls back to the
@@ -221,7 +224,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.3"
+CLIENT_VERSION = "4.4"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 HTML_URL    = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.html"
@@ -463,6 +466,46 @@ def _write_private(path, text):
     with os.fdopen(fd, "w", encoding="utf-8") as f: f.write(text)
     try: os.chmod(str(path), 0o600)
     except OSError: pass
+
+# ---- update consent (asked once, in the GUI, on a fresh install) ----
+UPDATE_POLICY_FILE = CHECKPOINT_DIR / "update_policy.json"
+GITHUB_URL = "https://github.com/Vxtzq/CrowdGPT"
+_UPDATE_ALIASES = {"a": "off", "off": "off", "never": "off", "no": "off", "0": "off",
+                   "b": "ask", "ask": "ask",
+                   "c": "auto", "auto": "auto", "yes": "auto", "1": "auto"}
+_UPDATE_PROMPTED = set()             # versions already announced this session (ask mode shows each once)
+_UPDATE_APPROVED = threading.Event() # user pressed "Update now" while a round was running: apply at the round boundary
+
+def _update_mode():
+    """off | ask | auto | pending. CROWDGPT_UPDATE_POLICY (a/b/c or off/ask/auto) wins, then the saved choice.
+    Nothing chosen yet: the desktop GUI is 'pending' (no update installs until the user answers the popup);
+    headless/CLI/web/Docker keep the historical behaviour, 'auto'."""
+    env = os.environ.get("CROWDGPT_UPDATE_POLICY", "").strip().lower()
+    if env in _UPDATE_ALIASES: return _UPDATE_ALIASES[env]
+    try:
+        m = _UPDATE_ALIASES.get(str(json.loads(UPDATE_POLICY_FILE.read_text(encoding="utf-8")).get("mode", "")).lower())
+        if m: return m
+    except Exception: pass
+    return "pending" if _GUI_MODE else "auto"
+
+def _save_update_mode(mode):
+    mode = _UPDATE_ALIASES.get(str(mode).strip().lower())
+    if not mode: return None
+    _write_private(UPDATE_POLICY_FILE, json.dumps({"mode": mode, "chosen_at": int(time.time())}))
+    return mode
+
+def _update_blocked():
+    return bool(getattr(torch.version, "hip", None)) and os.environ.get("CROWDGPT_ROCM_AUTOUPDATE") != "1"
+
+def _offer_update(emit):
+    """'Ask' mode: announce a newer signed release once per version; nothing is downloaded or installed."""
+    if _update_blocked(): return None
+    remote, _hp, _hh = _fetch_remote_version()
+    if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return None
+    if remote not in _UPDATE_PROMPTED:
+        _UPDATE_PROMPTED.add(remote)
+        emit('update_available', {"version": remote, "current": CLIENT_VERSION, "url": GITHUB_URL + "/commits/main"})
+    return remote
 
 def _save_auth_token(server, username, token, remember=True):
     _write_private(AUTH_TOKEN_FILE, json.dumps({
@@ -4722,6 +4765,10 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
 def _check_updates_between_rounds(emit):
     try:
         if _upload_active(): return   # restarting would kill the in-flight upload; check again next round
+        mode = _update_mode()
+        if mode in ("off", "pending"): return
+        if mode == "ask" and not _UPDATE_APPROVED.is_set():
+            _offer_update(emit); return
         if check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); _restart_self(resume_training=True)
     except Exception: pass
 
@@ -4808,6 +4855,8 @@ class Api:
         if self._ui_ready.is_set(): return
         self._ui_ready.set()
         log.info("[ui] page loaded; starting emit pump and training thread")
+        try: self.emit('update_policy', {"mode": _update_mode(), "current": CLIENT_VERSION})
+        except Exception: pass
         saved, resume = self._saved, self._resume
         try:
             if saved and saved.get("token"):                       # remember-me ticked, or update-resume
@@ -4926,6 +4975,42 @@ class Api:
         self.stop_event.set()
         self._stop_activity_monitor()
         self.emit('stopped', {})
+    # ---- update consent ----
+    def get_update_policy(self):
+        self.emit('update_policy', {"mode": _update_mode(), "current": CLIENT_VERSION})
+
+    def set_update_policy(self, mode):
+        saved = _save_update_mode(mode)
+        if not saved: return
+        self.emit('log', f"Update policy: {saved}")
+        self.emit('update_policy', {"mode": _update_mode(), "current": CLIENT_VERSION})
+        if saved != "off" and not (self.thread is not None and self.thread.is_alive()):
+            threading.Thread(target=lambda: self._check_updates_between_rounds(), daemon=True, name="update-check").start()
+
+    def update_now(self):
+        """'Update now' from the notice: idle -> install and restart; training -> install at the end of the round."""
+        training = self.thread is not None and self.thread.is_alive()
+        if training:
+            _UPDATE_APPROVED.set()
+            self.emit('log', "Update approved: it installs when the current round ends."); return
+        def _run():
+            try:
+                for _ in range(600):                      # never restart over an in-flight upload
+                    if not _upload_active(): break
+                    time.sleep(1)
+                if check_for_update():
+                    self.emit('log', "🔄 Updated to a new version — restarting..."); time.sleep(1.5); _restart_self(resume_training=False)
+                else: self.emit('log', "No update was installed (none available, or it failed signature verification).")
+            except Exception as e: self.emit('log', f"Update failed: {e}")
+        threading.Thread(target=_run, daemon=True, name="update-now").start()
+
+    def open_github(self, url=None):
+        import webbrowser
+        u = str(url or GITHUB_URL)
+        if u != GITHUB_URL and not u.startswith(GITHUB_URL + "/"): u = GITHUB_URL
+        try: webbrowser.open(u)
+        except Exception as e: log.warning(f"[ui] could not open browser: {e}")
+
     def logout(self):
         self.stop_event.set()                                      # stops training after the current step; a new login can't start until it has ended
         self._stop_activity_monitor()
@@ -6024,7 +6109,9 @@ def _hw_warmup(api, check_updates):
         log.warning(f"[hw] startup probe skipped: {e}")
     try:
         if check_updates and not _upload_active():
-            if check_for_update():
+            _m = _update_mode()
+            if _m == "ask": _offer_update(api.emit)
+            elif _m == "auto" and check_for_update():
                 log.info("[update] new version staged; it applies at the next round boundary")
     except Exception:
         pass
@@ -6212,7 +6299,7 @@ if __name__ == "__main__":
         try: ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Vxtzq.CrowdGPT.1")
         except Exception: pass
 
-    if not args.no_update and args.headless:
+    if not args.no_update and args.headless and _update_mode() == "auto":
         try:
             if check_for_update():
                 _restart_self()
