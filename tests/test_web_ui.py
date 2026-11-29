@@ -567,6 +567,13 @@ class WebTokenAuth(unittest.TestCase):
         self.assertNotIn("set-cookie", r.headers)
         self.assertIn('name="token"', r.text)
 
+    def test_good_query_token_redirects_even_with_cookie(self):
+        c = self._client()
+        c.cookies.set("crowdgpt_web_token", _TOKEN)
+        r = c.get("/", params={"token": _TOKEN}, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"], "/")
+
     def test_cookie_is_accepted(self):
         c = self._client()
         c.cookies.set("crowdgpt_web_token", _TOKEN)

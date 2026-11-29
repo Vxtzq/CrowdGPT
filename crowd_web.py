@@ -268,12 +268,13 @@ class _TokenGate:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["path"] == "/healthz":
             return await self.app(scope, receive, send)
-        if self._authorized({k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}):
-            return await self.app(scope, receive, send)
         query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
         if scope["method"] == "GET" and _token_matches((query.get("token") or [""])[0], self.token):
+            # before the cookie check, so the token leaves the address bar even when the cookie is already set
             cookie = f"{WEB_AUTH_COOKIE}={self.token}; HttpOnly; SameSite=Strict; Path=/"
             return await _respond(send, 303, [(b"location", scope["path"].encode()), (b"set-cookie", cookie.encode())])
+        if self._authorized({k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}):
+            return await self.app(scope, receive, send)
         if scope["path"] == "/":
             return await _respond(send, 401, [(b"content-type", b"text/html; charset=utf-8")], _TOKEN_PAGE)
         await _respond(send, 401)
