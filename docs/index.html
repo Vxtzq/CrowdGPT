@@ -764,9 +764,7 @@ html[data-theme="light"] { --map0:#e6e7e3; --map1:#bbf7d0; --map2:#4ade80; --map
 .map-top-row .bar { height: 5px; border-radius: 3px; background: var(--bg-softer); overflow: hidden; }
 .map-top-row .bar i { display: block; height: 100%; background: var(--accent-dim); }
 .map-top-row .n { color: var(--text-muted); font-variant-numeric: tabular-nums; }
-.user-country { font-family: var(--mono); font-size: 10px; line-height: 1; color: var(--text-muted); border: 1px solid var(--border); border-radius: 3px; padding: 2px 5px; flex-shrink: 0; }
-.lb-country { height: 36px; padding: 0 10px; background: var(--bg-soft); border: 1px solid var(--border); color: var(--text); font-family: var(--mono); font-size: 13px; border-radius: 4px; }
-@media (max-width: 720px) { .lb-country { width: 100%; } }
+.flag { font-size: 1.05em; line-height: 1; }
 
 .pool-breakdown-section { margin-bottom: 38px; }
 .pool-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-bottom: 22px; }
@@ -1167,7 +1165,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
         </div>
         <div class="hero-image-wrap">
           <div class="hero-app">
-            <img src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/refs/heads/main/docs/app-light.png" id="hero-app-img" width="1306" height="1038" alt="CrowdGPT desktop client">
+            <img src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/refs/heads/main/docs/app-light.png" id="hero-app-img" width="1304" height="1036" alt="CrowdGPT desktop client">
           </div>
         </div>
       </div>
@@ -1686,7 +1684,6 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
           spellcheck="false"
         >
       </div>
-      <select class="lb-country" id="lb-country" hidden aria-label="Filter by country"></select>
       <div class="lb-count" id="lb-count"></div>
     </div>
 
@@ -2025,10 +2022,10 @@ const TRANSLATIONS = {
     'status.stat.loss.sub': 'Awaiting evaluation',
     'loss.heldout': 'Held-out loss',
     'loss.training': 'Training loss',
-    'loss.sub.heldout': 'Held-out set | round {round}',
-    'loss.sub.heldout.ci': 'Held-out set | 95% CI {low}–{high} | round {round}',
-    'loss.sub.training': 'Latest aggregated update | not held-out',
-    'loss.sub.unevaluated': 'Latest aggregated update | held-out evaluation pending',
+    'loss.sub.heldout': 'Held-out set - round {round}',
+    'loss.sub.heldout.ci': 'Held-out set - 95% CI {low}–{high} - round {round}',
+    'loss.sub.training': 'Latest aggregated update - not held-out',
+    'loss.sub.unevaluated': 'Latest aggregated update - held-out evaluation pending',
     'status.chart.legend.loss': 'Aggregated loss',
     'status.activity.title': 'Contributions',
     'status.activity.sub': 'Pools merged per hour, last 7 days (UTC)',
@@ -2037,7 +2034,6 @@ const TRANSLATIONS = {
     'status.map.active': 'Active now',
     'status.map.all': 'All time',
     'status.map.total': '{n} contributors in {countries} countries',
-    'contrib.country.all': 'All countries',
     'status.map.hint': 'Hover a country',
     'status.map.country': '{country} - {n} contributors ({pct}% of total)',
     'status.map.none': '{country} - no contributors yet',
@@ -2385,7 +2381,6 @@ const TRANSLATIONS = {
     'status.map.active': 'Actifs maintenant',
     'status.map.all': 'Depuis le début',
     'status.map.total': '{n} contributeurs dans {countries} pays',
-    'contrib.country.all': 'Tous les pays',
     'status.map.hint': 'Survolez un pays',
     'status.map.country': '{country} - {n} contributeurs ({pct} % du total)',
     'status.map.none': "{country} - aucun contributeur pour l'instant",
@@ -2618,10 +2613,10 @@ const TRANSLATIONS = {
     'footer.contact': 'Kontakt',
     'loss.heldout': 'Validierungsverlust',
     'loss.training': 'Trainingsverlust',
-    'loss.sub.heldout': 'Validierungssatz · Runde {round}',
-    'loss.sub.heldout.ci': 'Validierungssatz · 95 %-KI {low}–{high} · Runde {round}',
-    'loss.sub.training': 'Neuestes aggregiertes Update · keine Validierung',
-    'loss.sub.unevaluated': 'Neuestes aggregiertes Update · Validierung ausstehend',
+    'loss.sub.heldout': 'Validierungssatz - Runde {round}',
+    'loss.sub.heldout.ci': 'Validierungssatz - 95 %-KI {low}–{high} - Runde {round}',
+    'loss.sub.training': 'Neuestes aggregiertes Update - keine Validierung',
+    'loss.sub.unevaluated': 'Neuestes aggregiertes Update - Validierung ausstehend',
     'status.chart.legend.loss': 'Aggregierter Verlust',
     'status.activity.title': 'Beiträge',
     'status.activity.sub': 'Pools pro Stunde zusammengeführt, letzte 7 Tage (UTC)',
@@ -2630,10 +2625,9 @@ const TRANSLATIONS = {
     'status.map.active': 'Gerade aktiv',
     'status.map.all': 'Seit Beginn',
     'status.map.total': '{n} Beitragende in {countries} Ländern',
-    'contrib.country.all': 'Alle Länder',
     'status.map.hint': 'Land überfahren',
-    'status.map.country': '{country} · {n} Beitragende ({pct} % aller)',
-    'status.map.none': '{country} · noch keine Beitragenden',
+    'status.map.country': '{country} - {n} Beitragende ({pct} % aller)',
+    'status.map.none': '{country} - noch keine Beitragenden',
     'contrib.view.users': 'Nutzer',
     'contrib.view.countries': 'Länder',
     'contrib.th.country': 'Land',
@@ -2863,10 +2857,10 @@ const TRANSLATIONS = {
     'footer.contact': 'Contacto',
     'loss.heldout': 'Pérdida de validación',
     'loss.training': 'Pérdida de entrenamiento',
-    'loss.sub.heldout': 'Conjunto de validación · ronda {round}',
-    'loss.sub.heldout.ci': 'Conjunto de validación · IC 95 % {low}–{high} · ronda {round}',
-    'loss.sub.training': 'Última actualización agregada · sin validación',
-    'loss.sub.unevaluated': 'Última actualización agregada · evaluación de validación pendiente',
+    'loss.sub.heldout': 'Conjunto de validación - ronda {round}',
+    'loss.sub.heldout.ci': 'Conjunto de validación - IC 95 % {low}–{high} - ronda {round}',
+    'loss.sub.training': 'Última actualización agregada - sin validación',
+    'loss.sub.unevaluated': 'Última actualización agregada - evaluación de validación pendiente',
     'status.chart.legend.loss': 'Pérdida agregada',
     'status.activity.title': 'Contribuciones',
     'status.activity.sub': 'Pools fusionados por hora, últimos 7 días (UTC)',
@@ -2875,10 +2869,9 @@ const TRANSLATIONS = {
     'status.map.active': 'Activos ahora',
     'status.map.all': 'Histórico',
     'status.map.total': '{n} contribuyentes en {countries} países',
-    'contrib.country.all': 'Todos los países',
     'status.map.hint': 'Pasa el cursor por un país',
-    'status.map.country': '{country} · {n} contribuyentes ({pct} % del total)',
-    'status.map.none': '{country} · aún sin contribuyentes',
+    'status.map.country': '{country} - {n} contribuyentes ({pct} % del total)',
+    'status.map.none': '{country} - aún sin contribuyentes',
     'contrib.view.users': 'Usuarios',
     'contrib.view.countries': 'Países',
     'contrib.th.country': 'País',
@@ -3108,10 +3101,10 @@ const TRANSLATIONS = {
     'footer.contact': 'İletişim',
     'loss.heldout': 'Doğrulama kaybı',
     'loss.training': 'Eğitim kaybı',
-    'loss.sub.heldout': 'Doğrulama kümesi · tur {round}',
-    'loss.sub.heldout.ci': 'Doğrulama kümesi · %95 GA {low}–{high} · tur {round}',
-    'loss.sub.training': 'Son birleştirilmiş güncelleme · doğrulama yok',
-    'loss.sub.unevaluated': 'Son birleştirilmiş güncelleme · doğrulama değerlendirmesi bekliyor',
+    'loss.sub.heldout': 'Doğrulama kümesi - tur {round}',
+    'loss.sub.heldout.ci': 'Doğrulama kümesi - %95 GA {low}–{high} - tur {round}',
+    'loss.sub.training': 'Son birleştirilmiş güncelleme - doğrulama yok',
+    'loss.sub.unevaluated': 'Son birleştirilmiş güncelleme - doğrulama değerlendirmesi bekliyor',
     'status.chart.legend.loss': 'Birleştirilmiş kayıp',
     'status.activity.title': 'Katkılar',
     'status.activity.sub': 'Saat başına birleştirilen havuzlar, son 7 gün (UTC)',
@@ -3120,10 +3113,9 @@ const TRANSLATIONS = {
     'status.map.active': 'Şu anda aktif',
     'status.map.all': 'Tüm zamanlar',
     'status.map.total': '{countries} ülkede {n} katkıda bulunan',
-    'contrib.country.all': 'Tüm ülkeler',
     'status.map.hint': 'Bir ülkenin üzerine gelin',
-    'status.map.country': '{country} · {n} katkıda bulunan (toplamın %{pct})',
-    'status.map.none': '{country} · henüz katkıda bulunan yok',
+    'status.map.country': '{country} - {n} katkıda bulunan (toplamın %{pct})',
+    'status.map.none': '{country} - henüz katkıda bulunan yok',
     'contrib.view.users': 'Kullanıcılar',
     'contrib.view.countries': 'Ülkeler',
     'contrib.th.country': 'Ülke',
@@ -3249,10 +3241,10 @@ const TRANSLATIONS = {
     'status.stat.loss.sub': '等待评估',
     'loss.heldout': '留出集损失',
     'loss.training': '训练损失',
-    'loss.sub.heldout': '留出集 · 第 {round} 轮',
-    'loss.sub.heldout.ci': '留出集 · 95% 置信区间 {low}–{high} · 第 {round} 轮',
-    'loss.sub.training': '最新聚合更新 · 非留出集',
-    'loss.sub.unevaluated': '最新聚合更新 · 留出集评估待定',
+    'loss.sub.heldout': '留出集 - 第 {round} 轮',
+    'loss.sub.heldout.ci': '留出集 - 95% 置信区间 {low}–{high} - 第 {round} 轮',
+    'loss.sub.training': '最新聚合更新 - 非留出集',
+    'loss.sub.unevaluated': '最新聚合更新 - 留出集评估待定',
     'status.chart.legend.loss': '聚合损失',
     'status.activity.title': '贡献',
     'status.activity.sub': '每小时合并的训练池，最近 7 天（UTC）',
@@ -3261,10 +3253,9 @@ const TRANSLATIONS = {
     'status.map.active': '当前活跃',
     'status.map.all': '全部时间',
     'status.map.total': '{countries} 个国家/地区的 {n} 位贡献者',
-    'contrib.country.all': '所有国家/地区',
     'status.map.hint': '将鼠标移到国家上',
-    'status.map.country': '{country} · {n} 位贡献者（占总数 {pct}%）',
-    'status.map.none': '{country} · 暂无贡献者',
+    'status.map.country': '{country} - {n} 位贡献者（占总数 {pct}%）',
+    'status.map.none': '{country} - 暂无贡献者',
     'contrib.view.users': '用户',
     'contrib.view.countries': '国家/地区',
     'contrib.th.country': '国家/地区',
@@ -3535,11 +3526,9 @@ function renderLeaderboardRow(u, rank) {
        </div>`
     : '';
 
-  const country = u.country ? `<span class="user-country" title="${escapeHtml(u.country)}">${escapeHtml(u.country)}</span>` : '';
-
   return `<tr>
     <td>${rank}</td>
-    <td><span class="user-cell"><code>${escapeHtml(u.username || 'anon')}</code>${country}${shield}</span></td>
+    <td><span class="user-cell"><code>${escapeHtml(u.username || 'anon')}</code>${shield}</span></td>
     <td class="mono">${fmtNum(u.totalTokens)}</td>
     <td class="mono">${(u.totalSteps || 0).toLocaleString()}</td>
     <td><div class="trust-bar"><div class="trust-track"><div class="trust-fill" style="width:${trustPct}%"></div></div><span class="trust-val">${trust.toFixed(2)}</span></div></td>
@@ -3577,33 +3566,13 @@ function buildPaginationHTML(current, totalPages) {
   return parts.join('');
 }
 
-let lbCountry = '';
-
-function syncCountryFilter() {
-  const sel = document.getElementById('lb-country');
-  if (!sel) return;
-  const codes = [...new Set(allLeaderboardUsers.map(u => u.country).filter(Boolean))].sort();
-  if (!codes.length) { sel.hidden = true; return; }
-  sel.hidden = false;
-  sel.innerHTML = '<option value="">' + escapeHtml(t('contrib.country.all')) + '</option>' +
-    codes.map(c => '<option value="' + escapeHtml(c) + '">' + escapeHtml(c) + '</option>').join('');
-  sel.value = lbCountry;
-  if (lbCountry && !codes.includes(lbCountry)) { lbCountry = ''; sel.value = ''; }
-}
-
-// dev preview only: ?demo=1 assigns a stable fake country per username so the
-// country UI can be inspected before the coordinator exports the real field.
-const DEMO_COUNTRIES = ['US', 'DE', 'FR', 'GB', 'CA', 'IN', 'BR', 'JP', 'NL', 'AU', 'PL', 'ES'];
-const DEMO_COUNTRY = new URLSearchParams(location.search).get('demo') === '1';
-
-function demoCountry(name) {
-  const s = String(name || 'anon');
-  let h = 0;
-  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
-  return DEMO_COUNTRIES[h % DEMO_COUNTRIES.length];
-}
-
 let lbView = 'users';
+
+function flagEmoji(iso) {
+  if (!iso || iso.length !== 2) return '';
+  const c = String(iso).toUpperCase();
+  return String.fromCodePoint(0x1F1E6 + c.charCodeAt(0) - 65, 0x1F1E6 + c.charCodeAt(1) - 65);
+}
 
 function countryLabel(iso) {
   try {
@@ -3613,29 +3582,51 @@ function countryLabel(iso) {
   }
 }
 
-function renderCountryTable() {
+let countryAgg = null;
+let countryAggPending = null;
+
+async function loadCountryAgg() {
+  if (countryAgg) return countryAgg;
+  if (countryAggPending) return countryAggPending;
+  countryAggPending = fetch(API_BASE + '/api/geo?mode=all_time', { cache: 'no-store', signal: AbortSignal.timeout(8000) })
+    .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
+    .then(d => {
+      const out = {};
+      if (d && d.by_country) {
+        Object.entries(d.by_country).forEach(([cc, v]) => {
+          out[cc] = { tokens: Number(v.tokens) || 0, users: Number(v.contributors) || 0 };
+        });
+      } else if (d && d.by_alpha2) {
+        Object.entries(d.by_alpha2).forEach(([cc, n]) => { out[cc] = { tokens: 0, users: Number(n) || 0 }; });
+      }
+      countryAgg = out;
+      return out;
+    })
+    .catch(() => { countryAggPending = null; return null; });
+  return countryAggPending;
+}
+
+async function renderCountryTable() {
   const body = document.getElementById('lb-country-body');
   if (!body) return;
-  const agg = new Map();
-  allLeaderboardUsers.forEach(u => {
-    if (!u.country) return;
-    const a = agg.get(u.country) || { tokens: 0, users: 0 };
-    a.tokens += u.totalTokens || 0;
-    a.users += 1;
-    agg.set(u.country, a);
-  });
-  const rows = [...agg.entries()].sort((a, b) => b[1].tokens - a[1].tokens);
+  body.innerHTML = '<tr><td colspan="5" class="empty-state"><span class="loading-dot"></span> ' + escapeHtml(t('status.chart.waiting')) + '</td></tr>';
+  const agg = await loadCountryAgg();
+  if (!agg) {
+    body.innerHTML = '<tr><td colspan="5" class="empty-state">' + escapeHtml(t('contrib.mode.unavailable')) + '</td></tr>';
+    return;
+  }
+  const rows = Object.entries(agg).sort((a, b) => b[1].tokens - a[1].tokens || b[1].users - a[1].users);
   if (!rows.length) {
     body.innerHTML = '<tr><td colspan="5" class="empty-state">' + escapeHtml(t('contrib.mode.unavailable')) + '</td></tr>';
     return;
   }
-  const total = rows.reduce((s, e) => s + e[1].tokens, 0) || 1;
+  const total = rows.reduce((sum, e) => sum + e[1].tokens, 0) || 1;
   body.innerHTML = rows.map(([iso, v], i) => `<tr>
     <td>${i + 1}</td>
-    <td><span class="user-cell"><code>${escapeHtml(iso)}</code> ${escapeHtml(countryLabel(iso))}</span></td>
-    <td class="mono">${fmtNum(v.tokens)}</td>
+    <td><span class="user-cell"><span class="flag">${flagEmoji(iso)}</span><code>${escapeHtml(iso)}</code> ${escapeHtml(countryLabel(iso))}</span></td>
+    <td class="mono">${v.tokens ? fmtNum(v.tokens) : '—'}</td>
     <td class="mono">${v.users.toLocaleString()}</td>
-    <td class="mono">${((v.tokens / total) * 100).toFixed(1)}%</td>
+    <td class="mono">${v.tokens ? ((v.tokens / total) * 100).toFixed(1) + '%' : '—'}</td>
   </tr>`).join('');
 }
 
@@ -3659,8 +3650,6 @@ function switchLbView(view) {
   if (search) search.style.display = lbView === 'users' ? '' : 'none';
   if (count) count.textContent = '';
   if (lbView === 'countries') {
-    const sel = document.getElementById('lb-country');
-    if (sel) sel.hidden = true;
     renderCountryTable();
   } else {
     renderLeaderboardTable();
@@ -3675,11 +3664,9 @@ function renderLeaderboardTable() {
   if (!tbody) return;
 
   const q = lbSearchQuery.trim().toLowerCase();
-  const filtered = allLeaderboardUsers.filter(u => {
-    if (q && !(u.username || '').toLowerCase().includes(q)) return false;
-    if (lbCountry && (u.country || '') !== lbCountry) return false;
-    return true;
-  });
+  const filtered = q
+    ? allLeaderboardUsers.filter(u => (u.username || '').toLowerCase().includes(q))
+    : allLeaderboardUsers;
 
   const total = filtered.length;
   const totalPages = Math.max(1, Math.ceil(total / LB_PAGE_SIZE));
@@ -3699,7 +3686,6 @@ function renderLeaderboardTable() {
   const start = (lbPage - 1) * LB_PAGE_SIZE;
   const slice = filtered.slice(start, start + LB_PAGE_SIZE);
 
-  syncCountryFilter();
 
   const rankMap = new Map();
   allLeaderboardUsers.forEach((u, i) => rankMap.set(u, i + 1));
@@ -3748,14 +3734,6 @@ function lbSyncModeUI() {
   document.querySelectorAll('#lb-views .lb-mode-btn').forEach(btn => {
     btn.addEventListener('click', () => switchLbView(btn.dataset.view));
   });
-  const countryEl = document.getElementById('lb-country');
-  if (countryEl) {
-    countryEl.addEventListener('change', () => {
-      lbCountry = countryEl.value;
-      lbPage = 1;
-      renderLeaderboardTable();
-    });
-  }
   const searchEl = document.getElementById('lb-search');
   if (searchEl) {
     searchEl.addEventListener('input', (e) => {
@@ -3808,7 +3786,6 @@ async function fetchPeriodLeaderboard(mode) {
       power: r.power != null ? !!r.power : !!a.power,
     };
   });
-  if (DEMO_COUNTRY) lbCache[mode] = lbCache[mode].map(u => ({ ...u, country: demoCountry(u.username) }));
   allLeaderboardUsers = lbCache[mode];
   renderLeaderboardTable();
 }
@@ -3838,7 +3815,6 @@ async function fetchLeaderboard() {
   }
 
   lbCache.all = Array.isArray(users) ? users : [];
-  if (DEMO_COUNTRY) lbCache.all = lbCache.all.map(u => ({ ...u, country: demoCountry(u.username) }));
   allLeaderboardUsers = lbCache.all;
   renderLeaderboardTable();
 }
@@ -3891,33 +3867,23 @@ function recordLoss(loss, step) {
 }
 
 function buildLossSeries(rawData, W) {
-  const n = rawData.length;
-  const sorted = rawData.map(d => d.loss).sort((a, b) => a - b);
-  const q = f => sorted[Math.min(n - 1, Math.max(0, Math.round(f * (n - 1))))];
-  const lo = n >= 20 ? q(0.02) : sorted[0];
-  const hi = n >= 20 ? q(0.98) : sorted[n - 1];
-  const clip = v => Math.min(hi, Math.max(lo, v));
-  const wt = d => (Number(d.tokens) > 0 ? Number(d.tokens) : 1);
-
-  const B = Math.max(2, Math.min(n, Math.min(120, Math.max(30, Math.floor(W / 10)))));
-  const buckets = [];
-  for (let b = 0; b < B; b++) {
-    const a = Math.floor(b * n / B), z = Math.floor((b + 1) * n / B);
-    let sl = 0, st = 0;
-    for (let i = a; i < z; i++) { const w = wt(rawData[i]); sl += clip(rawData[i].loss) * w; st += w; }
-    buckets.push({ loss: sl / st, tokens: st });
-  }
-  const h = Math.max(1, Math.round(B / 55));
-  const pts = [];
-  for (let i = 0; i < B; i++) {
-    let sl = 0, sw = 0;
-    for (let j = Math.max(0, i - h); j <= Math.min(B - 1, i + h); j++) {
-      const w = (h + 1 - Math.abs(j - i)) * buckets[j].tokens;
-      sl += buckets[j].loss * w; sw += w;
+  const raw = rawData.map(d => Number(d.loss)).filter(v => Number.isFinite(v));
+  const pts = raw.slice();
+  const radius = 20, sigma = 10;
+  for (let i = 10; i < raw.length; i++) {
+    const lo = Math.max(10, i - radius), hi = Math.min(raw.length, i + radius + 1);
+    let sum = 0, wsum = 0;
+    for (let j = lo; j < hi; j++) {
+      const w = Math.exp(-0.5 * Math.pow((j - i) / sigma, 2));
+      sum += raw[j] * w; wsum += w;
     }
-    pts.push(sl / sw);
+    pts[i] = sum / wsum;
   }
-  return { pts, pools: n, perPoint: n / B, windowPools: Math.round((2 * h + 1) * n / B) };
+  if (raw.length > 10 && raw[0] > 0 && pts[10] > 0 && pts[10] < raw[0]) {
+    const y0 = raw[0], y1 = pts[10];
+    for (let i = 0; i < 10; i++) pts[i] = y0 * Math.pow(y1 / y0, i / 10);
+  }
+  return { pts, pools: rawData.length, perPoint: 1, windowPools: 41 };
 }
 
 function renderActivity() {
@@ -3940,7 +3906,7 @@ function renderActivity() {
     for (let d = 0; d < 7; d++) {
       const v = counts[d][h];
       const lvl = v === 0 ? 0 : Math.min(4, 1 + Math.floor((v / Math.max(1, max)) * 3.999));
-      const label = String(h).padStart(2, '0') + ':00 UTC · ' + v;
+      const label = String(h).padStart(2, '0') + ':00 UTC - ' + v;
       html += '<i style="background:' + shades[lvl] + '" title="' + label + '"></i>';
     }
   }
@@ -3980,7 +3946,7 @@ function drawLossGraph() {
   if (empty) empty.classList.add('hidden-empty');
 
   const ctx = canvas.getContext('2d');
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = Math.max(2, window.devicePixelRatio || 1);
   canvas.width  = Math.round(W * dpr);
   canvas.height = Math.round(H * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -3988,8 +3954,7 @@ function drawLossGraph() {
 
   const S = buildLossSeries(rawData, W);
   const vals = S.pts;
-  let mn = Math.min(...vals), mx = Math.max(...vals);
-  const headroom = ((mx - mn) || 1) * 0.12; mn -= headroom; mx += headroom;
+  const mn = Math.min(...vals), mx = Math.max(...vals);
   const range = (mx - mn) || 1;
   const pad = 8, padB = 24, pH = H - pad - padB, pW = W - pad * 2, st = pW / (vals.length - 1);
   const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -4004,11 +3969,7 @@ function drawLossGraph() {
   const P = vals.map((v, i) => [pad + i * st, pad + pH - (v - mn) / range * pH]);
   const tracePath = () => {
     ctx.moveTo(P[0][0], P[0][1]);
-    for (let i = 1; i < P.length - 1; i++) {
-      const mx2 = (P[i][0] + P[i + 1][0]) / 2, my2 = (P[i][1] + P[i + 1][1]) / 2;
-      ctx.quadraticCurveTo(P[i][0], P[i][1], mx2, my2);
-    }
-    ctx.lineTo(P[P.length - 1][0], P[P.length - 1][1]);
+    for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]);
   };
 
   ctx.beginPath(); tracePath();
@@ -4020,7 +3981,7 @@ function drawLossGraph() {
 
   ctx.beginPath(); tracePath();
   ctx.strokeStyle = isDark ? '#22c55e' : '#16a34a';
-  ctx.lineWidth = 1.9; ctx.lineJoin = 'round'; ctx.stroke();
+  ctx.lineWidth = 1.9; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
 
   const fmtT = ts => {
     try { return new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
@@ -5644,10 +5605,10 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
     if (!infoEl) return;
     if (!iso) { infoEl.textContent = t('status.map.hint'); return; }
     const v = countsByIso[iso] || 0;
-    if (!v) { infoEl.textContent = t('status.map.none', { country: countryName(iso) }); return; }
+    if (!v) { infoEl.textContent = t('status.map.none', { country: flagEmoji(iso) + ' ' + countryName(iso) }); return; }
     const pct = totalCount ? (v / totalCount) * 100 : 0;
     infoEl.textContent = t('status.map.country', {
-      country: countryName(iso),
+      country: flagEmoji(iso) + ' ' + countryName(iso),
       n: v.toLocaleString(),
       pct: pct.toFixed(pct < 10 ? 1 : 0)
     });
@@ -5676,7 +5637,7 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
       const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 10);
       const top = rows.length ? rows[0][1] : 1;
       topEl.innerHTML = rows.map(([iso, v]) =>
-        '<div class="map-top-row"><span>' + iso + '</span>' +
+        '<div class="map-top-row"><span>' + flagEmoji(iso) + ' ' + iso + '</span>' +
         '<span class="bar"><i style="width:' + Math.max(4, (v / top) * 100) + '%"></i></span>' +
         '<span class="n">' + v.toLocaleString() + '</span></div>').join('');
     }
