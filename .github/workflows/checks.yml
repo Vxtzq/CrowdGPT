@@ -9,6 +9,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The site-sync guard diffs against the base commit, which a
+          # shallow clone does not have.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v7
         with:
@@ -25,6 +29,19 @@ jobs:
       # torch/numpy/requests are stubbed: no GPU, no network.
       - name: Unit tests
         run: python -m unittest discover -s tests -v
+
+      - name: Website changes also land in docs/
+        # GitHub Pages publishes docs/ only (source main:/docs), so a change
+        # made only under website/ merges and then never appears on the site.
+        # That happened with the status page; the guard refuses the next one.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "no base commit to compare against; nothing to check"
+            exit 0
+          fi
+          python tools/check_site_sync.py --base "$BASE_SHA"
 
       - name: Shell scripts parse
         run: |

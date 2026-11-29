@@ -4,7 +4,17 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>CrowdGPT</title>
-<link rel="icon" type="image/svg+xml" href="logo-white.svg" id="favicon">
+<script>
+(function () {
+  var theme = null;
+  try { theme = localStorage.getItem('crowdgpt-theme'); } catch (e) {}
+  if (theme !== 'light' && theme !== 'dark') {
+    theme = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  }
+  document.documentElement.setAttribute('data-theme', theme);
+})();
+</script>
+<link rel="icon" type="image/svg+xml" href="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/328458e0d5b6025718e6c040fee7dad66accda20/docs/logo-white.svg" id="favicon">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@1,9..144,400;1,9..144,500&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -34,12 +44,12 @@
   --radius: 6px;
   --radius-sm: 3px;
 
-  --pad-x: clamp(16px, 2.2vw, 34px);
+  --pad-x: clamp(20px, 4vw, 64px);
   --pad-y: clamp(28px, 5vw, 67px);
 
   --header-h: clamp(72px, 5.2vw, 86px);
   --header-gap: clamp(14px, 1.8vw, 38px);
-  --header-px: clamp(20px, 2.2vw, 34px);
+  --header-px: clamp(20px, 4vw, 64px);
 
   --term-bg: #0d0d0f;
   --term-bar-bg: #161618;
@@ -51,17 +61,11 @@
   --term-warn: #fbbf24;
   --term-error: #ef4444;
 
-  --hf-bg: rgba(255, 210, 30, 0.10);
-  --hf-bg-hover: rgba(255, 210, 30, 0.16);
-  --hf-border: #FFD21E;
-  --hf-border-hover: #FFE14D;
-  --hf-text: #FFD21E;
-
   color-scheme: dark;
 }
 
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-theme]) {
     --bg: #fafaf9;
     --bg-soft: #ffffff;
     --bg-softer: #f0f0ee;
@@ -89,14 +93,40 @@
     --term-warn: #fbbf24;
     --term-error: #ef4444;
 
-    --hf-bg: rgba(255, 210, 30, 0.18);
-    --hf-bg-hover: rgba(255, 210, 30, 0.26);
-    --hf-border: #D9A800;
-    --hf-border-hover: #B98A00;
-    --hf-text: #7A5A00;
-
     color-scheme: light;
   }
+}
+
+
+:root[data-theme="light"] {
+  --bg: #fafaf9;
+  --bg-soft: #ffffff;
+  --bg-softer: #f0f0ee;
+  --text: #111113;
+  --text-dim: #3a3a40;
+  --text-muted: #6b6b73;
+  --border: #e4e4e1;
+  --border-strong: #d0d0cb;
+  --accent: #16a34a;
+  --accent-dim: #15803d;
+  --info: #2563eb;
+  --warn: #b45309;
+  --error: #dc2626;
+
+  --note-bg: rgba(22, 163, 74, 0.055);
+  --note-border: rgba(22, 163, 74, 0.22);
+
+  --term-bg: #1a1a1e;
+  --term-bar-bg: #0f0f12;
+  --term-border: #2a2a2e;
+  --term-text: #e4e4e7;
+  --term-dim: #a1a1aa;
+  --term-accent: #4ade80;
+  --term-info: #60a5fa;
+  --term-warn: #fbbf24;
+  --term-error: #ef4444;
+
+  color-scheme: light;
 }
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -206,6 +236,7 @@ nav a.nav-with-badge { display: inline-flex; align-items: center; gap: 6px; }
 .loss-panel { background: var(--bg-soft); border: 1px solid var(--border); border-radius: var(--radius); padding: clamp(16px,2.2vw,22px); margin-bottom: 38px; }
 .loss-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; margin-bottom: 14px; }
 .loss-panel-title { font-size: clamp(14px,1.1vw,16px); font-weight: 600; color: var(--text); }
+.loss-panel-sub { font-family: var(--mono); font-size: 11px; color: var(--text-muted); text-align: right; }
 .loss-panel-value { font-family: var(--mono); font-size: clamp(15px,1.25vw,19px); font-weight: 500; color: var(--accent); font-feature-settings: "tnum" 1; }
 .loss-graph-wrap { position: relative; height: 230px; }
 #loss-graph-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; transition: opacity .2s; }
@@ -242,6 +273,24 @@ nav a.nav-with-badge { display: inline-flex; align-items: center; gap: 6px; }
 
 .gh-btn:hover { color: var(--text); border-color: var(--border-strong); text-decoration: none; }
 .gh-btn svg { width: clamp(16px,1.1vw,18px); height: clamp(16px,1.1vw,18px); flex-shrink: 0; }
+
+.theme-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: clamp(36px,2.5vw,42px); height: clamp(36px,2.5vw,42px); padding: 0;
+  border: 1px solid var(--border); background: transparent; color: var(--text-dim);
+  cursor: pointer; border-radius: 0; flex-shrink: 0;
+  margin-left: clamp(8px,.8vw,12px);
+  transition: color .15s, border-color .15s, background .15s;
+}
+.theme-btn:hover { color: var(--text); border-color: var(--border-strong); background: var(--bg-softer); }
+.theme-btn svg { width: 17px; height: 17px; display: block; }
+.theme-btn .icon-moon { display: none; }
+html[data-theme="light"] .theme-btn .icon-sun { display: none; }
+html[data-theme="light"] .theme-btn .icon-moon { display: block; }
+@media (prefers-color-scheme: light) {
+  html:not([data-theme]) .theme-btn .icon-sun { display: none; }
+  html:not([data-theme]) .theme-btn .icon-moon { display: block; }
+}
 
 .lang-select { position: relative; margin-left: clamp(8px,.8vw,12px); flex-shrink: 0; }
 .lang-btn {
@@ -293,6 +342,7 @@ nav a.nav-with-badge { display: inline-flex; align-items: center; gap: 6px; }
 }
 .header-measure nav, .header-measure .gh-btn, .header-measure .lang-select { display: flex !important; }
 .header-measure .mobile-menu-btn { display: none !important; }
+.header-measure .lang-select { margin-left: clamp(8px,.8vw,12px) !important; }
 
 .mobile-menu-overlay {
   position: fixed; inset: 0; background: var(--bg); z-index: 200;
@@ -364,31 +414,89 @@ nav a.nav-with-badge { display: inline-flex; align-items: center; gap: 6px; }
 .view { display: none; }
 .view.active { display: block; }
 
-.hero { padding-top: var(--pad-y); padding-bottom: calc(var(--pad-y) + 10px); border-bottom: 1px solid var(--border); }
-.hero-grid { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,.9fr); gap: clamp(28px,5vw,58px); align-items: center; }
+.hero { position: relative; overflow: hidden; padding-top: calc(var(--pad-y) + clamp(16px, 3vw, 42px)); padding-bottom: var(--pad-y); border-bottom: 1px solid var(--border); }
+.hero-grid { display: grid; grid-template-columns: minmax(0,1.04fr) minmax(0,.96fr); gap: clamp(30px,4.5vw,64px); align-items: center; }
 .hero-copy { text-align: left; min-width: 0; container-type: inline-size; }
-.hero h1 { font-size: clamp(36px,6.5vw,70px); font-weight: 600; line-height: 1.08; color: var(--text); margin-bottom: 24px; }
+.hero h1 { font-size: clamp(38px,5.6vw,72px); font-weight: 600; line-height: 1.05; letter-spacing: -.03em; color: var(--text); margin-bottom: 20px; }
 .hero h1 .em { font-family: var(--sans); font-weight: 700; color: var(--accent); letter-spacing: -.02em; }
-.hero-sub { font-size: clamp(17px,2.2vw,21px); color: var(--text-dim); margin-bottom: 28px; line-height: 1.6; max-width: 62ch; }
-.hero-btns { display: inline-flex; gap: clamp(10px,.9vw,14px); flex-wrap: wrap; align-items: center; max-width: 100%; }
+.hero-sub { font-size: clamp(16px,1.6vw,20px); color: var(--text-dim); margin-bottom: 24px; line-height: 1.55; max-width: 54ch; }
+
+.hero-btns { display: flex; gap: 10px; flex-wrap: nowrap; align-items: stretch; max-width: 100%; margin-top: 8px; }
+.hero-btns .btn { min-height: 56px; padding: 0 26px; font-size: 17px; }
 
 .btn {
   padding: 14px 26px; font-size: 17px; font-weight: 500; border: none; font-family: inherit;
   display: inline-flex; align-items: center; justify-content: center; gap: 11px;
   text-decoration: none; cursor: pointer; max-width: 100%; line-height: 1.2; border-radius: 0;
 }
+.btn-green { background: var(--accent); color: #fff; border: 1px solid var(--accent); font-weight: 600; }
+.btn-green:hover { background: var(--accent-dim); border-color: var(--accent-dim); color: #fff; text-decoration: none; }
 .btn-primary { background: var(--text); color: var(--bg); }
 .btn-primary:hover { background: var(--text-dim); color: var(--bg); text-decoration: none; }
 .btn-primary:disabled { opacity: .6; cursor: not-allowed; }
 .btn-ghost { background: transparent; color: var(--text); border: 1px solid var(--border-strong); }
 .btn-ghost:hover { border-color: var(--text-muted); text-decoration: none; }
-.btn-hf { background: var(--hf-bg); color: var(--hf-text); border: 1px solid var(--hf-border); }
-.btn-hf:hover { background: var(--hf-bg-hover); border-color: var(--hf-border-hover); color: var(--hf-border-hover); text-decoration: none; }
+.btn-hf { background: rgba(255,210,30,.07); color: #e8d48a; border: 1px solid rgba(255,210,30,.32); }
+.btn-hf:hover { background: rgba(255,210,30,.12); border-color: rgba(255,210,30,.5); color: #f5e6a8; text-decoration: none; }
+html[data-theme="light"] .btn-hf { background: rgba(255,210,30,.14); border-color: rgba(190,150,0,.4); color: #7a5a00; }
+html[data-theme="light"] .btn-hf:hover { background: rgba(255,210,30,.22); border-color: rgba(190,150,0,.58); color: #5c4300; }
 .btn svg { width: 17px; height: 17px; flex-shrink: 0; }
 .hf-logo { display: inline-flex; flex-shrink: 0; line-height: 0; }
 .btn-hf .hf-logo svg { width: 1.24em; height: 1.15em; display: block; }
+.btn-reddit { background: rgba(255,69,0,.07); color: #b93b00; border: 1px solid rgba(255,69,0,.3); }
+.btn-reddit:hover { background: rgba(255,69,0,.12); border-color: rgba(255,69,0,.48); color: #9a3200; text-decoration: none; }
+.btn-reddit svg { color: #FF4500; }
+html[data-theme="light"] .btn-reddit { background: rgba(255,69,0,.07); border-color: rgba(255,69,0,.3); color: #b93b00; }
+html[data-theme="light"] .btn-reddit:hover { background: rgba(255,69,0,.12); border-color: rgba(255,69,0,.48); color: #9a3200; }
+html[data-theme="dark"] .btn-reddit { background: rgba(255,69,0,.07); border-color: rgba(255,69,0,.3); color: #ffb08a; }
+html[data-theme="dark"] .btn-reddit:hover { background: rgba(255,69,0,.12); border-color: rgba(255,69,0,.5); color: #ffc4a6; }
 
-.hero-image-wrap { display: flex; align-items: center; justify-content: center; min-width: 0; }
+.hero-btns .btn { border-radius: 4px; }
+.hero-btns .btn-green { background: #2b9e5f; border-color: #2b9e5f; }
+.hero-btns .btn-green:hover { background: #248a52; border-color: #248a52; }
+.hero-btns .btn-primary { background: #26262b; color: #f7f7f5; }
+.hero-btns .btn-primary:hover { background: #333338; color: #fff; }
+.hero-btns .btn-discord { background: #5b64cf; border-color: #5b64cf; }
+.hero-btns .btn-discord:hover { background: #5059bd; border-color: #5059bd; }
+html[data-theme="dark"] .hero-btns .btn-primary { background: #e4e4e7; color: #111; }
+html[data-theme="dark"] .hero-btns .btn-primary:hover { background: #d2d2d6; color: #111; }
+
+
+.hero-image-wrap { position: relative; display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
+.hero-image-wrap::before {
+  content: ''; position: absolute; inset: 6% -4% -5% 3%; pointer-events: none; z-index: 0;
+  background:
+    radial-gradient(55% 55% at 55% 45%, rgba(34,197,94,.13), transparent 70%),
+    radial-gradient(45% 45% at 75% 65%, rgba(255,255,255,.035), transparent 72%);
+  filter: blur(28px); opacity: .7; animation: heroGlow 14s ease-in-out infinite alternate;
+}
+.hero-app {
+  position: relative; z-index: 1;
+  width: 100%; max-width: 560px;
+  animation: heroFloat 8s ease-in-out infinite; will-change: transform;
+}
+.hero-app:hover { animation-play-state: paused; }
+html[data-theme="light"] .hero-app img {
+  box-shadow: 0 0 22px rgba(0,0,0,.2), 0 18px 30px rgba(0,0,0,.16);
+}
+@keyframes heroFloat {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-7px); }
+}
+@keyframes heroGlow {
+  from { opacity: .55; transform: scale(.98) translate3d(0,0,0); }
+  to { opacity: .9; transform: scale(1.04) translate3d(-2%,1%,0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-app, .hero-image-wrap::before { animation: none; }
+}
+.hero-app img {
+  display: block; width: 100%; height: auto; border-radius: 6.4px 6.4px 0 0;
+  box-shadow: 0 0 56px rgba(255,255,255,.18), 0 20px 34px rgba(0,0,0,.4);
+}
+html[data-theme="dark"] .hero-app img {
+  box-shadow: 0 0 18px rgba(255,255,255,.16);
+}
 .fit-image { width: 100%; max-width: min(100%,550px); height: auto; object-fit: contain; border-radius: 30px; display: block; }
 
 .stats-strip { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 0; border: 1px solid var(--border); border-radius: 0; margin-top: clamp(36px,6vw,67px); max-width: 100%; overflow: hidden; }
@@ -396,6 +504,36 @@ nav a.nav-with-badge { display: inline-flex; align-items: center; gap: 6px; }
 .stat-item:last-child { border-right: none; }
 .stat-val { font-family: var(--mono); font-size: clamp(20px,3vw,31px); font-weight: 500; color: var(--text); margin-bottom: 6px; }
 .stat-lbl { font-size: clamp(12px,1.4vw,15px); color: var(--text-muted); }
+
+.looks-section { padding-top: clamp(60px,7.5vw,104px); padding-bottom: clamp(44px,6vw,74px); border-bottom: 1px solid var(--border); }
+.looks-find-block { display: flex; flex-direction: column; gap: 8px; }
+.looks-find-label { font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: .06em; color: var(--text-muted); }
+.looks-links { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; }
+.looks-link { display: inline-flex; align-items: center; gap: 6px; color: var(--text-dim); font-size: 14px; text-decoration: none; }
+.looks-link:hover { color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.looks-link svg { width: 16px; height: 16px; flex-shrink: 0; }
+.looks-link .hf-logo svg { width: 1.1em; height: 1.1em; display: block; }
+.looks-research { display: inline-flex; align-items: center; gap: 8px; margin-top: clamp(18px,1.8vw,24px); padding: 11px 16px; border: 1px solid var(--border-strong); color: var(--text-dim); font-size: 14px; font-weight: 500; text-decoration: none; white-space: nowrap; flex-shrink: 0; }
+.looks-research svg { width: 13px; height: 13px; }
+.looks-research:hover { color: var(--accent); border-color: var(--accent); text-decoration: none; }
+.looks-row { display: grid; grid-template-columns: minmax(0,.8fr) minmax(0,1.2fr); gap: clamp(28px,4.5vw,64px); align-items: center; }
+.looks-row + .looks-row { margin-top: clamp(40px,6vw,80px); }
+.looks-row.reverse { grid-template-columns: minmax(0,1.2fr) minmax(0,.8fr); }
+.looks-copy h2, .looks-copy h3 { font-size: clamp(24px,2.8vw,32px); font-weight: 600; letter-spacing: -.02em; line-height: 1.15; color: var(--text); margin-bottom: 12px; }
+.looks-copy p { font-size: clamp(15px,1.25vw,18px); line-height: 1.6; color: var(--text-dim); max-width: 40ch; }
+.looks-copy .looks-intro { max-width: 52ch; line-height: 1.62; }
+.looks-copy .looks-find-block { margin-top: clamp(18px,1.8vw,24px); align-items: flex-start; }
+.looks-media { min-width: 0; }
+.looks-media img { display: block; width: 100%; height: auto; border-radius: 10px; }
+
+@media (max-width: 1080px) {
+  .looks-row, .looks-row.reverse { grid-template-columns: minmax(0,1fr); gap: 20px; }
+  .looks-row.reverse .looks-copy { order: -1; }
+  .looks-media { max-width: 720px; }
+}
+@media (max-width: 720px) {
+  .looks-media { max-width: 100%; }
+}
 
 .note { background: var(--note-bg); border: 1px solid var(--note-border); border-radius: 10px; padding: clamp(22px,2.4vw,28px) clamp(22px,2.6vw,32px); margin-bottom: 29px; }
 .note-title { font-size: clamp(15px,1.1vw,16px); font-weight: 600; color: var(--text); margin-bottom: 14px; letter-spacing: -.005em; }
@@ -445,7 +583,7 @@ nav a.nav-with-badge { display: inline-flex; align-items: center; gap: 6px; }
   margin-left: auto; min-height: 34px; padding: 0 14px; border: 1px solid var(--term-border);
   background: rgba(255,255,255,.05); color: var(--term-dim); font-family: var(--mono);
   font-size: clamp(12px,.9vw,13px); font-weight: 500; cursor: pointer; border-radius: 4px;
-  transition: all .15s; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+  flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
 }
 .terminal-copy:hover { color: var(--term-text); background: rgba(255,255,255,.08); border-color: var(--text-muted); }
 .terminal-copy.copied { color: var(--term-accent); border-color: var(--term-accent); background: rgba(34,197,94,.1); }
@@ -453,6 +591,52 @@ nav a.nav-with-badge { display: inline-flex; align-items: center; gap: 6px; }
 .terminal-body .line { display: block; white-space: pre; padding: 2px 0; }
 .t-prompt { color: var(--term-dim); user-select: none; font-weight: 500; }
 .t-cmd { color: var(--term-text); font-weight: 500; }
+
+/* install command boxes: flat bar matching the home hero */
+.install-hero .terminal {
+  display: flex; align-items: center; gap: 10px;
+  min-height: 52px; padding: 6px 6px 6px 14px;
+  background: var(--bg-soft); border: 1px solid var(--border-strong);
+  border-radius: 0; box-shadow: none; overflow: hidden;
+}
+.install-hero .terminal-bar {
+  order: 3; flex-shrink: 0; padding: 0; margin: 0;
+  border: 0; background: transparent; height: auto;
+}
+.install-hero .terminal-dots,
+.install-hero .terminal-title { display: none; }
+.install-hero .terminal-body {
+  order: 2; flex: 1 1 auto; min-width: 0; max-width: none; padding: 0;
+  font-size: clamp(9.8px,.78vw,11.5px); line-height: 1.5; color: var(--text);
+  overflow-x: auto; white-space: nowrap; scrollbar-width: none;
+}
+.install-hero .terminal-body::-webkit-scrollbar { display: none; }
+.install-hero .terminal-body .line { white-space: nowrap; padding: 0; }
+.install-hero .terminal-copy {
+  margin-left: 0; min-height: 38px; padding: 0 14px;
+  border: 1px solid var(--border); background: var(--bg-softer); color: var(--text);
+  font-family: var(--mono); font-size: 11px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; border-radius: 0;
+}
+.install-hero .terminal-copy:hover { background: var(--bg); border-color: var(--border-strong); color: var(--text); }
+.install-hero .terminal-copy.copied { color: var(--accent); border-color: var(--accent); background: transparent; }
+.install-hero .t-prompt { color: var(--text-muted); font-weight: 500; }
+.install-hero .t-cmd { color: var(--text); }
+
+/* light theme: install command boxes */
+html[data-theme="light"] .terminal {
+  background: var(--bg-soft);
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+html[data-theme="light"] .terminal-bar {
+  background: transparent;
+  border-bottom: 0;
+}
+html[data-theme="light"] .terminal-title { color: var(--text-muted); }
+html[data-theme="light"] .terminal-body { color: var(--text); }
+html[data-theme="light"] .t-prompt { color: var(--text-muted); }
+html[data-theme="light"] .t-cmd { color: var(--text); }
 
 .os-tabs { display: flex; gap: 4px; margin-bottom: 19px; border-bottom: 1px solid var(--border); overflow-x: auto; max-width: 100%; }
 .os-tab {
@@ -552,6 +736,37 @@ nav a.nav-with-badge { display: inline-flex; align-items: center; gap: 6px; }
 .stat-cell .val { font-family: var(--mono); font-size: clamp(20px,3vw,29px); font-weight: 500; color: var(--text); margin-bottom: 6px; }
 .stat-cell .lbl { font-size: clamp(13px,1.1vw,15px); color: var(--text-muted); margin-bottom: 5px; }
 .stat-cell .sub { font-size: clamp(12px,1vw,14px); color: var(--text-muted); font-family: var(--mono); }
+.loss-legend { display: flex; gap: 8px 18px; flex-wrap: wrap; margin-top: 12px; font-family: var(--mono); font-size: 11px; color: var(--text-muted); }
+.loss-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.activity-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7,11px); gap: 3px; overflow-x: auto; padding-bottom: 4px; }
+.activity-grid i { width: 11px; height: 11px; border-radius: 2px; background: var(--bg-softer); display: block; }
+.activity-body { display: flex; align-items: center; gap: clamp(18px,3vw,44px); flex-wrap: wrap; }
+.activity-main { flex: 0 0 auto; min-width: 0; }
+.activity-side { flex: 1 1 220px; min-width: 0; }
+.activity-note { margin: 0 0 12px; font-size: clamp(13px,1vw,14px); color: var(--text-dim); line-height: 1.55; }
+.activity-note b { color: var(--text); font-weight: 600; }
+.activity-axis { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 10px; color: var(--text-muted); margin-top: 7px; width: 333px; max-width: 100%; }
+:root { --map0:#16161a; --map1:#0e4429; --map2:#006d32; --map3:#26a641; --map4:#39d353; --map-hi:rgba(255,255,255,.22); }
+html[data-theme="light"] { --map0:#e6e7e3; --map1:#bbf7d0; --map2:#4ade80; --map3:#16a34a; --map4:#15803d; --map-hi:rgba(17,17,19,.18); }
+.map-section { padding: clamp(44px,6vw,74px) 0; border-bottom: 1px solid var(--border); }
+.map-tabs { display: inline-flex; gap: 4px; margin-bottom: 14px; }
+.map-tab { font-family: var(--mono); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); background: transparent; border: 1px solid var(--border); padding: 6px 11px; cursor: pointer; border-radius: 4px; }
+.map-tab.active { color: var(--text); border-color: var(--border-strong); background: var(--bg-softer); }
+.world-map { width: 100%; height: auto; display: block; }
+.world-map path { stroke: var(--bg); stroke-width: .6; }
+
+.map-info { margin: 10px 0 0; font-family: var(--mono); font-size: 11.5px; color: var(--text-dim); min-height: 1.2em; }
+.map-info b { color: var(--text); font-weight: 600; }
+.map-body { display: flex; gap: clamp(20px,3vw,40px); align-items: flex-start; flex-wrap: wrap; }
+.map-wrap { flex: 1 1 520px; min-width: 0; }
+.map-side { flex: 0 1 240px; min-width: 0; }
+.map-top-row { display: grid; grid-template-columns: 32px minmax(0,1fr) auto; gap: 8px; align-items: center; font-family: var(--mono); font-size: 11.5px; color: var(--text-dim); margin-bottom: 7px; }
+.map-top-row .bar { height: 5px; border-radius: 3px; background: var(--bg-softer); overflow: hidden; }
+.map-top-row .bar i { display: block; height: 100%; background: var(--accent-dim); }
+.map-top-row .n { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.user-country { font-family: var(--mono); font-size: 10px; line-height: 1; color: var(--text-muted); border: 1px solid var(--border); border-radius: 3px; padding: 2px 5px; flex-shrink: 0; }
+.lb-country { height: 36px; padding: 0 10px; background: var(--bg-soft); border: 1px solid var(--border); color: var(--text); font-family: var(--mono); font-size: 13px; border-radius: 4px; }
+@media (max-width: 720px) { .lb-country { width: 100%; } }
 
 .pool-breakdown-section { margin-bottom: 38px; }
 .pool-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-bottom: 22px; }
@@ -704,15 +919,11 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
 .loading-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 8px; animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 0%,100% { opacity: .3; } 50% { opacity: 1; } }
 
-@container (max-width: 560px) {
-  .hero-btns { display: flex; width: 100%; flex-direction: column; align-items: stretch; }
-  .hero-btns .btn { width: 100%; justify-content: center; }
-}
-
 @media (max-width: 1080px) {
   html { font-size: 19px; }
   .hero-grid, .product-grid { grid-template-columns: minmax(0,1fr); gap: clamp(24px,5vw,43px); }
-  .hero-image-wrap { order: -1; }
+  .hero-app { max-width: 520px; }
+  .hero-image-wrap { justify-content: center; order: -1; }
   .stats-strip, .stats-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .stats-strip .stat-item { border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
   .stats-strip .stat-item:nth-child(2n) { border-right: none; }
@@ -728,7 +939,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
 
 @media (max-width: 720px) {
   html { font-size: 17px; }
-  :root { --pad-x: clamp(14px,4.5vw,20px); --pad-y: clamp(24px,7vw,40px); }
+  :root { --pad-x: clamp(16px,4.5vw,24px); --pad-y: clamp(24px,7vw,40px); --header-px: clamp(16px,4.5vw,24px); }
   nav, .gh-btn { display: none; }
   .mobile-menu-btn { display: inline-flex; }
   .lang-select { margin-left: auto; }
@@ -742,7 +953,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
   .stat-cell .sub { font-size: 12px; }
   .hero h1 { font-size: clamp(34px,9vw,50px); margin-bottom: 18px; }
   .hero-sub { font-size: 18px; margin-bottom: 24px; }
-  .hero-btns { width: 100%; flex-direction: column; align-items: stretch; }
+  .hero-btns { width: 100%; flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
   .hero-btns .btn { width: 100%; justify-content: center; }
   .product-head h2 { font-size: 28px; }
   .product-head p { font-size: 17px; }
@@ -780,14 +991,14 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
   .stats-strip .stat-item:last-child { border-bottom: none; }
   .stats-grid .stat-cell { border-right: none !important; border-bottom: 1px solid var(--border); }
   .stats-grid .stat-cell:last-child { border-bottom: none; }
-  .hero-btns { width: 100%; flex-direction: column; align-items: stretch; }
-  .hero-btns .btn { width: 100%; justify-content: center; }
   .terminal-body { padding: 14px; font-size: 12px; }
 }
 
 ::-webkit-scrollbar { width: 11px; height: 11px; }
 ::-webkit-scrollbar-track { background: var(--bg); }
 ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 6px; }
+
+.btn, button, .gh-btn, .looks-research, .os-tab, .cmd-copy, .terminal-copy, .theme-btn, .lang-btn, .mobile-menu-btn, .mobile-menu-close, .faq-q { border-radius: 4px; }
 </style>
 </head>
 <body>
@@ -841,7 +1052,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
 <header>
   <div class="header-inner">
     <div class="logo" data-view="home" role="link" tabindex="0" aria-label="GPT home">
-      <img src="logo-white.svg" alt="GPT" class="logo-img" id="logo-img" onerror="this.parentElement.classList.add('logo-img-failed')">
+      <img src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/328458e0d5b6025718e6c040fee7dad66accda20/docs/logo-white.svg" alt="GPT" class="logo-img" id="logo-img" onerror="this.parentElement.classList.add('logo-img-failed')">
       <div class="logo-fallback">C</div>
       <span class="logo-text">CrowdGPT</span>
     </div>
@@ -871,6 +1082,15 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
         <button class="lang-item" data-lang="zh" type="button" role="option" aria-selected="false"><svg class="lang-flag" aria-hidden="true" focusable="false"><use href="#fl-zh" xlink:href="#fl-zh"/></svg><span>简体中文</span></button>
       </div>
     </div>
+    <button class="theme-btn" id="theme-toggle" type="button" aria-label="Switch to light theme" title="Switch to light theme">
+      <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="4"/>
+        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+      </svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/>
+      </svg>
+    </button>
     <a href="https://github.com/Vxtzq/CrowdGPT" target="_blank" class="gh-btn" rel="noopener noreferrer">
       <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.21 11.39.6.11.79-.26.79-.58v-2.23c-3.34.73-4.03-1.42-4.03-1.42-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49.99.11-.78.42-1.3.76-1.6-2.67-.31-5.47-1.34-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23.96-.27 1.98-.4 3-.4s2.05.13 3.01.4c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.8 5.62-5.48 5.92.43.37.82 1.1.82 2.22v3.29c0 .32.19.69.8.58C20.57 21.8 24 17.3 24 12c0-6.63-5.37-12-12-12z"/></svg>
       <span data-i18n="brand.source">source</span>
@@ -888,7 +1108,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
 <div class="mobile-menu-overlay" aria-hidden="true">
   <div class="mobile-menu-header">
     <div class="logo" data-view="home">
-      <img src="logo-white.svg" alt="CrowdGPT" class="logo-img" onerror="this.parentElement.classList.add('logo-img-failed')">
+      <img src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/328458e0d5b6025718e6c040fee7dad66accda20/docs/logo-white.svg" alt="CrowdGPT" class="logo-img" onerror="this.parentElement.classList.add('logo-img-failed')">
       <div class="logo-fallback">C</div>
       <span class="logo-text">CrowdGPT</span>
     </div>
@@ -924,25 +1144,31 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
         <div class="hero-copy">
           <h1 data-i18n-html="home.hero.title">AI owned by<span class="em"> everyone</span>.</h1>
           <p class="hero-sub" data-i18n="home.hero.sub">
-            CrowdGPT is focusing on creating the world's first 0$, datacenterless and 100% open AI. Run the app on your computer, and the AI gets better.
+            CrowdGPT is building the world's first $0, datacenterless, 100% open AI. Run the app on your computer, and the model gets better.
           </p>
+
           <div class="hero-btns">
-            <a class="btn btn-primary" href="#install" data-view="install">
-              <span data-i18n="home.hero.install">Install now</span>
+            <a class="btn btn-green" href="#install" data-view="install">
+              <span data-i18n="home.hero.install_now">Install now</span>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
             </a>
-            <a class="btn btn-hf" href="https://huggingface.co/Vxtzq/Crowd-v1.5" target="_blank" rel="noopener noreferrer">
-              <span class="hf-logo" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 95 88" fill="none"> <path fill="#FFD21E" d="M47.21 76.5a34.75 34.75 0 1 0 0-69.5 34.75 34.75 0 0 0 0 69.5Z" /> <path fill="#FF9D0B" d="M81.96 41.75a34.75 34.75 0 1 0-69.5 0 34.75 34.75 0 0 0 69.5 0Zm-73.5 0a38.75 38.75 0 1 1 77.5 0 38.75 38.75 0 0 1-77.5 0Z" /> <path fill="#3A3B45" d="M58.5 32.3c1.28.44 1.78 3.06 3.07 2.38a5 5 0 1 0-6.76-2.07c.61 1.15 2.55-.72 3.7-.32ZM34.95 32.3c-1.28.44-1.79 3.06-3.07 2.38a5 5 0 1 1 6.76-2.07c-.61 1.15-2.56-.72-3.7-.32Z" /> <path fill="#FF323D" d="M46.96 56.29c9.83 0 13-8.76 13-13.26 0-2.34-1.57-1.6-4.09-.36-2.33 1.15-5.46 2.74-8.9 2.74-7.19 0-13-6.88-13-2.38s3.16 13.26 13 13.26Z" /> <path fill="#3A3B45" fill-rule="evenodd" d="M39.43 54a8.7 8.7 0 0 1 5.3-4.49c.4-.12.81.57 1.24 1.28.4.68.82 1.37 1.24 1.37.45 0 .9-.68 1.33-1.35.45-.7.89-1.38 1.32-1.25a8.61 8.61 0 0 1 5 4.17c3.73-2.94 5.1-7.74 5.1-10.7 0-2.34-1.57-1.6-4.09-.36l-.14.07c-2.31 1.15-5.39 2.67-8.77 2.67s-6.45-1.52-8.77-2.67c-2.6-1.29-4.23-2.1-4.23.29 0 3.05 1.46 8.06 5.47 10.97Z" clip-rule="evenodd" /> <path fill="#FF9D0B" d="M70.71 37a3.25 3.25 0 1 0 0-6.5 3.25 3.25 0 0 0 0 6.5ZM24.21 37a3.25 3.25 0 1 0 0-6.5 3.25 3.25 0 0 0 0 6.5ZM17.52 48c-1.62 0-3.06.66-4.07 1.87a5.97 5.97 0 0 0-1.33 3.76 7.1 7.1 0 0 0-1.94-.3c-1.55 0-2.95.59-3.94 1.66a5.8 5.8 0 0 0-.8 7 5.3 5.3 0 0 0-1.79 2.82c-.24.9-.48 2.8.8 4.74a5.22 5.22 0 0 0-.37 5.02c1.02 2.32 3.57 4.14 8.52 6.1 3.07 1.22 5.89 2 5.91 2.01a44.33 44.33 0 0 0 10.93 1.6c5.86 0 10.05-1.8 12.46-5.34 3.88-5.69 3.33-10.9-1.7-15.92-2.77-2.78-4.62-6.87-5-7.77-.78-2.66-2.84-5.62-6.25-5.62a5.7 5.7 0 0 0-4.6 2.46c-1-1.26-1.98-2.25-2.86-2.82A7.4 7.4 0 0 0 17.52 48Zm0 4c.51 0 1.14.22 1.82.65 2.14 1.36 6.25 8.43 7.76 11.18.5.92 1.37 1.31 2.14 1.31 1.55 0 2.75-1.53.15-3.48-3.92-2.93-2.55-7.72-.68-8.01.08-.02.17-.02.24-.02 1.7 0 2.45 2.93 2.45 2.93s2.2 5.52 5.98 9.3c3.77 3.77 3.97 6.8 1.22 10.83-1.88 2.75-5.47 3.58-9.16 3.58-3.81 0-7.73-.9-9.92-1.46-.11-.03-13.45-3.8-11.76-7 .28-.54.75-.76 1.34-.76 2.38 0 6.7 3.54 8.57 3.54.41 0 .7-.17.83-.6.79-2.85-12.06-4.05-10.98-8.17.2-.73.71-1.02 1.44-1.02 3.14 0 10.2 5.53 11.68 5.53.11 0 .2-.03.24-.1.74-1.2.33-2.04-4.9-5.2-5.21-3.16-8.88-5.06-6.8-7.33.24-.26.58-.38 1-.38 3.17 0 10.66 6.82 10.66 6.82s2.02 2.1 3.25 2.1c.28 0 .52-.1.68-.38.86-1.46-8.06-8.22-8.56-11.01-.34-1.9.24-2.85 1.31-2.85Z" /> <path fill="#FFD21E" d="M38.6 76.69c2.75-4.04 2.55-7.07-1.22-10.84-3.78-3.77-5.98-9.3-5.98-9.3s-.82-3.2-2.69-2.9c-1.87.3-3.24 5.08.68 8.01 3.91 2.93-.78 4.92-2.29 2.17-1.5-2.75-5.62-9.82-7.76-11.18-2.13-1.35-3.63-.6-3.13 2.2.5 2.79 9.43 9.55 8.56 11-.87 1.47-3.93-1.71-3.93-1.71s-9.57-8.71-11.66-6.44c-2.08 2.27 1.59 4.17 6.8 7.33 5.23 3.16 5.64 4 4.9 5.2-.75 1.2-12.28-8.53-13.36-4.4-1.08 4.11 11.77 5.3 10.98 8.15-.8 2.85-9.06-5.38-10.74-2.18-1.7 3.21 11.65 6.98 11.76 7.01 4.3 1.12 15.25 3.49 19.08-2.12Z" /> <path fill="#FF9D0B" d="M77.4 48c1.62 0 3.07.66 4.07 1.87a5.97 5.97 0 0 1 1.33 3.76 7.1 7.1 0 0 1 1.95-.3c1.55 0 2.95.59 3.94 1.66a5.8 5.8 0 0 1 .8 7 5.3 5.3 0 0 1 1.78 2.82c.24.9.48 2.8-.8 4.74a5.22 5.22 0 0 1 .37 5.02c-1.02 2.32-3.57 4.14-8.51 6.1-3.08 1.22-5.9 2-5.92 2.01a44.33 44.33 0 0 1-10.93 1.6c-5.86 0-10.05-1.8-12.46-5.34-3.88-5.69-3.33-10.9 1.7-15.92 2.78-2.78 4.63-6.87 5.01-7.77.78-2.66 2.83-5.62 6.24-5.62a5.7 5.7 0 0 1 4.6 2.46c1-1.26 1.98-2.25 2.87-2.82A7.4 7.4 0 0 1 77.4 48Zm0 4c-.51 0-1.13.22-1.82.65-2.13 1.36-6.25 8.43-7.76 11.18a2.43 2.43 0 0 1-2.14 1.31c-1.54 0-2.75-1.53-.14-3.48 3.91-2.93 2.54-7.72.67-8.01a1.54 1.54 0 0 0-.24-.02c-1.7 0-2.45 2.93-2.45 2.93s-2.2 5.52-5.97 9.3c-3.78 3.77-3.98 6.8-1.22 10.83 1.87 2.75 5.47 3.58 9.15 3.58 3.82 0 7.73-.9 9.93-1.46.1-.03 13.45-3.8 11.76-7-.29-.54-.75-.76-1.34-.76-2.38 0-6.71 3.54-8.57 3.54-.42 0-.71-.17-.83-.6-.8-2.85 12.05-4.05 10.97-8.17-.19-.73-.7-1.02-1.44-1.02-3.14 0-10.2 5.53-11.68 5.53-.1 0-.19-.03-.23-.1-.74-1.2-.34-2.04 4.88-5.2 5.23-3.16 8.9-5.06 6.8-7.33-.23-.26-.57-.38-.98-.38-3.18 0-10.67 6.82-10.67 6.82s-2.02 2.1-3.24 2.1a.74.74 0 0 1-.68-.38c-.87-1.46 8.05-8.22 8.55-11.01.34-1.9-.24-2.85-1.31-2.85Z" /> <path fill="#FFD21E" d="M56.33 76.69c-2.75-4.04-2.56-7.07 1.22-10.84 3.77-3.77 5.97-9.3 5.97-9.3s.82-3.2 2.7-2.9c1.86.3 3.23 5.08-.68 8.01-3.92 2.93.78 4.92 2.28 2.17 1.51-2.75 5.63-9.82 7.76-11.18 2.13-1.35 3.64-.6 3.13 2.2-.5 2.79-9.42 9.55-8.55 11 .86 1.47 3.92-1.71 3.92-1.71s9.58-8.71 11.66-6.44c2.08 2.27-1.58 4.17-6.8 7.33-5.23 3.16-5.63 4-4.9 5.2.75 1.2 12.28-8.53 13.36-4.4 1.08 4.11-11.76 5.3-10.97 8.15.8 2.85 9.05-5.38 10.74-2.18 1.69 3.21-11.65 6.98-11.76 7.01-4.31 1.12-15.26 3.49-19.08-2.12Z" /> </svg></span>
-              <span data-i18n="home.hero.hf">Huggingface</span>
+<a class="btn btn-primary btn-star" href="https://github.com/Crowd-GPT" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.21 11.39.6.11.79-.26.79-.58v-2.23c-3.34.73-4.03-1.42-4.03-1.42-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49.99.11-.78.42-1.3.76-1.6-2.67-.31-5.47-1.34-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23.96-.27 1.98-.4 3-.4s2.05.13 3.01.4c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.8 5.62-5.48 5.92.43.37.82 1.1.82 2.22v3.29c0 .32.19.69.8.58C20.57 21.8 24 17.3 24 12c0-6.63-5.37-12-12-12z"/></svg>
+              <span data-i18n="home.hero.star">Star on GitHub</span>
             </a>
+            
+            
             <a class="btn btn-discord" href="https://discord.gg/2Shwqj3Xpx" target="_blank" rel="noopener noreferrer">
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>
               <span data-i18n="home.hero.discord">Discord</span>
             </a>
           </div>
+          
         </div>
         <div class="hero-image-wrap">
-          <img src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/refs/heads/main/docs/crowd15.png" class="fit-image" alt="CrowdGPT">
+          <div class="hero-app">
+            <img src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/refs/heads/main/docs/app-light.png" id="hero-app-img" width="1306" height="1038" alt="CrowdGPT desktop client">
+          </div>
         </div>
       </div>
 
@@ -967,7 +1193,67 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
     </div>
   </div>
 
-  <section class="product-section">
+  <section class="map-section">
+    <div class="container">
+      <div class="loss-panel" id="map-panel">
+        <div class="loss-panel-head">
+          <div class="loss-panel-title" data-i18n="status.map.title">Where contributors are</div>
+          <div class="loss-panel-sub" id="map-total"></div>
+        </div>
+        <div class="map-tabs" id="map-tabs">
+          <button class="map-tab active" data-mode="active" data-i18n="status.map.active">Active now</button>
+          <button class="map-tab" data-mode="all_time" data-i18n="status.map.all">All time</button>
+        </div>
+        <div class="map-body">
+          <div class="map-wrap">
+            <svg class="world-map" id="world-map" viewBox="0 10 1000 400" role="img" aria-label="Contributors by country"></svg>
+          </div>
+          <div class="map-side" id="map-top"></div>
+        </div>
+        <p class="map-info" id="map-info" data-i18n="status.map.hint">Hover a country</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="looks-section" id="looks">
+    <div class="container">
+      <div class="looks-row" id="looks-images">
+        <div class="looks-copy">
+          <h2 data-i18n="home.looks.title">What is CrowdGPT?</h2>
+          <p class="looks-intro" data-i18n="home.looks.intro">CrowdGPT is a community-driven AI lab. Traditional AI projects train their models behind closed doors; CrowdGPT does the opposite. It skips the AI race and the new datacenters, and uses the computers people already own to train one shared AI model.</p>
+          <a class="looks-research" href="https://github.com/Crowd-GPT/CrowdGPT-Research/tree/main" target="_blank" rel="noopener noreferrer">
+            <span data-i18n="home.looks.research">Research &amp; benchmarks</span>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M7 17 17 7M8 7h9v9"/></svg>
+          </a>
+        </div>
+        <div class="looks-media">
+          <img src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/refs/heads/main/docs/desktopUI.png" width="1096" height="840" loading="lazy" alt="CrowdGPT desktop app">
+        </div>
+      </div>
+      <div class="looks-row reverse">
+        <div class="looks-media">
+          <img src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/refs/heads/main/docs/terminalUI.png" width="1146" height="794" loading="lazy" alt="CrowdGPT terminal client">
+        </div>
+        <div class="looks-copy">
+          <h3 data-i18n="home.looks.client">The CrowdGPT client</h3>
+          <p data-i18n="home.looks.client_desc">On Windows, Linux or macOS the desktop app shows live model predictions, loss history and training stats. The headless client runs in any terminal or on any server, with CUDA, ROCm, MPS, XPU or CPU support. You can stop either at any time.</p>
+          <div class="looks-find-block">
+            <div class="looks-find-label" data-i18n="home.looks.find_on">Find CrowdGPT on</div>
+            <div class="looks-links">
+              <a class="looks-link" href="https://github.com/Crowd-GPT" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.21 11.39.6.11.79-.26.79-.58v-2.23c-3.34.73-4.03-1.42-4.03-1.42-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49.99.11-.78.42-1.3.76-1.6-2.67-.31-5.47-1.34-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23.96-.27 1.98-.4 3-.4s2.05.13 3.01.4c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.8 5.62-5.48 5.92.43.37.82 1.1.82 2.22v3.29c0 .32.19.69.8.58C20.57 21.8 24 17.3 24 12c0-6.63-5.37-12-12-12z"/></svg><span data-i18n="home.looks.find_github">GitHub</span></a>
+              <a class="looks-link" href="https://huggingface.co/CrowdGPT" target="_blank" rel="noopener noreferrer">
+              <span class="hf-logo" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 95 88" fill="none"> <path fill="#FFD21E" d="M47.21 76.5a34.75 34.75 0 1 0 0-69.5 34.75 34.75 0 0 0 0 69.5Z" /> <path fill="#FF9D0B" d="M81.96 41.75a34.75 34.75 0 1 0-69.5 0 34.75 34.75 0 0 0 69.5 0Zm-73.5 0a38.75 38.75 0 1 1 77.5 0 38.75 38.75 0 0 1-77.5 0Z" /> <path fill="#3A3B45" d="M58.5 32.3c1.28.44 1.78 3.06 3.07 2.38a5 5 0 1 0-6.76-2.07c.61 1.15 2.55-.72 3.7-.32ZM34.95 32.3c-1.28.44-1.79 3.06-3.07 2.38a5 5 0 1 1 6.76-2.07c-.61 1.15-2.56-.72-3.7-.32Z" /> <path fill="#FF323D" d="M46.96 56.29c9.83 0 13-8.76 13-13.26 0-2.34-1.57-1.6-4.09-.36-2.33 1.15-5.46 2.74-8.9 2.74-7.19 0-13-6.88-13-2.38s3.16 13.26 13 13.26Z" /> <path fill="#3A3B45" fill-rule="evenodd" d="M39.43 54a8.7 8.7 0 0 1 5.3-4.49c.4-.12.81.57 1.24 1.28.4.68.82 1.37 1.24 1.37.45 0 .9-.68 1.33-1.35.45-.7.89-1.38 1.32-1.25a8.61 8.61 0 0 1 5 4.17c3.73-2.94 5.1-7.74 5.1-10.7 0-2.34-1.57-1.6-4.09-.36l-.14.07c-2.31 1.15-5.39 2.67-8.77 2.67s-6.45-1.52-8.77-2.67c-2.6-1.29-4.23-2.1-4.23.29 0 3.05 1.46 8.06 5.47 10.97Z" clip-rule="evenodd" /> <path fill="#FF9D0B" d="M70.71 37a3.25 3.25 0 1 0 0-6.5 3.25 3.25 0 0 0 0 6.5ZM24.21 37a3.25 3.25 0 1 0 0-6.5 3.25 3.25 0 0 0 0 6.5ZM17.52 48c-1.62 0-3.06.66-4.07 1.87a5.97 5.97 0 0 0-1.33 3.76 7.1 7.1 0 0 0-1.94-.3c-1.55 0-2.95.59-3.94 1.66a5.8 5.8 0 0 0-.8 7 5.3 5.3 0 0 0-1.79 2.82c-.24.9-.48 2.8.8 4.74a5.22 5.22 0 0 0-.37 5.02c1.02 2.32 3.57 4.14 8.52 6.1 3.07 1.22 5.89 2 5.91 2.01a44.33 44.33 0 0 0 10.93 1.6c5.86 0 10.05-1.8 12.46-5.34 3.88-5.69 3.33-10.9-1.7-15.92-2.77-2.78-4.62-6.87-5-7.77-.78-2.66-2.84-5.62-6.25-5.62a5.7 5.7 0 0 0-4.6 2.46c-1-1.26-1.98-2.25-2.86-2.82A7.4 7.4 0 0 0 17.52 48Zm0 4c.51 0 1.14.22 1.82.65 2.14 1.36 6.25 8.43 7.76 11.18.5.92 1.37 1.31 2.14 1.31 1.55 0 2.75-1.53.15-3.48-3.92-2.93-2.55-7.72-.68-8.01.08-.02.17-.02.24-.02 1.7 0 2.45 2.93 2.45 2.93s2.2 5.52 5.98 9.3c3.77 3.77 3.97 6.8 1.22 10.83-1.88 2.75-5.47 3.58-9.16 3.58-3.81 0-7.73-.9-9.92-1.46-.11-.03-13.45-3.8-11.76-7 .28-.54.75-.76 1.34-.76 2.38 0 6.7 3.54 8.57 3.54.41 0 .7-.17.83-.6.79-2.85-12.06-4.05-10.98-8.17.2-.73.71-1.02 1.44-1.02 3.14 0 10.2 5.53 11.68 5.53.11 0 .2-.03.24-.1.74-1.2.33-2.04-4.9-5.2-5.21-3.16-8.88-5.06-6.8-7.33.24-.26.58-.38 1-.38 3.17 0 10.66 6.82 10.66 6.82s2.02 2.1 3.25 2.1c.28 0 .52-.1.68-.38.86-1.46-8.06-8.22-8.56-11.01-.34-1.9.24-2.85 1.31-2.85Z" /> <path fill="#FFD21E" d="M38.6 76.69c2.75-4.04 2.55-7.07-1.22-10.84-3.78-3.77-5.98-9.3-5.98-9.3s-.82-3.2-2.69-2.9c-1.87.3-3.24 5.08.68 8.01 3.91 2.93-.78 4.92-2.29 2.17-1.5-2.75-5.62-9.82-7.76-11.18-2.13-1.35-3.63-.6-3.13 2.2.5 2.79 9.43 9.55 8.56 11-.87 1.47-3.93-1.71-3.93-1.71s-9.57-8.71-11.66-6.44c-2.08 2.27 1.59 4.17 6.8 7.33 5.23 3.16 5.64 4 4.9 5.2-.75 1.2-12.28-8.53-13.36-4.4-1.08 4.11 11.77 5.3 10.98 8.15-.8 2.85-9.06-5.38-10.74-2.18-1.7 3.21 11.65 6.98 11.76 7.01 4.3 1.12 15.25 3.49 19.08-2.12Z" /> <path fill="#FF9D0B" d="M77.4 48c1.62 0 3.07.66 4.07 1.87a5.97 5.97 0 0 1 1.33 3.76 7.1 7.1 0 0 1 1.95-.3c1.55 0 2.95.59 3.94 1.66a5.8 5.8 0 0 1 .8 7 5.3 5.3 0 0 1 1.78 2.82c.24.9.48 2.8-.8 4.74a5.22 5.22 0 0 1 .37 5.02c-1.02 2.32-3.57 4.14-8.51 6.1-3.08 1.22-5.9 2-5.92 2.01a44.33 44.33 0 0 1-10.93 1.6c-5.86 0-10.05-1.8-12.46-5.34-3.88-5.69-3.33-10.9 1.7-15.92 2.78-2.78 4.63-6.87 5.01-7.77.78-2.66 2.83-5.62 6.24-5.62a5.7 5.7 0 0 1 4.6 2.46c1-1.26 1.98-2.25 2.87-2.82A7.4 7.4 0 0 1 77.4 48Zm0 4c-.51 0-1.13.22-1.82.65-2.13 1.36-6.25 8.43-7.76 11.18a2.43 2.43 0 0 1-2.14 1.31c-1.54 0-2.75-1.53-.14-3.48 3.91-2.93 2.54-7.72.67-8.01a1.54 1.54 0 0 0-.24-.02c-1.7 0-2.45 2.93-2.45 2.93s-2.2 5.52-5.97 9.3c-3.78 3.77-3.98 6.8-1.22 10.83 1.87 2.75 5.47 3.58 9.15 3.58 3.82 0 7.73-.9 9.93-1.46.1-.03 13.45-3.8 11.76-7-.29-.54-.75-.76-1.34-.76-2.38 0-6.71 3.54-8.57 3.54-.42 0-.71-.17-.83-.6-.8-2.85 12.05-4.05 10.97-8.17-.19-.73-.7-1.02-1.44-1.02-3.14 0-10.2 5.53-11.68 5.53-.1 0-.19-.03-.23-.1-.74-1.2-.34-2.04 4.88-5.2 5.23-3.16 8.9-5.06 6.8-7.33-.23-.26-.57-.38-.98-.38-3.18 0-10.67 6.82-10.67 6.82s-2.02 2.1-3.24 2.1a.74.74 0 0 1-.68-.38c-.87-1.46 8.05-8.22 8.55-11.01.34-1.9-.24-2.85-1.31-2.85Z" /> <path fill="#FFD21E" d="M56.33 76.69c-2.75-4.04-2.56-7.07 1.22-10.84 3.77-3.77 5.97-9.3 5.97-9.3s.82-3.2 2.7-2.9c1.86.3 3.23 5.08-.68 8.01-3.92 2.93.78 4.92 2.28 2.17 1.51-2.75 5.63-9.82 7.76-11.18 2.13-1.35 3.64-.6 3.13 2.2-.5 2.79-9.42 9.55-8.55 11 .86 1.47 3.92-1.71 3.92-1.71s9.58-8.71 11.66-6.44c2.08 2.27-1.58 4.17-6.8 7.33-5.23 3.16-5.63 4-4.9 5.2.75 1.2 12.28-8.53 13.36-4.4 1.08 4.11-11.76 5.3-10.97 8.15.8 2.85 9.05-5.38 10.74-2.18 1.69 3.21-11.65 6.98-11.76 7.01-4.31 1.12-15.26 3.49-19.08-2.12Z" /> </svg></span>
+              <span data-i18n="home.looks.find_hf">Huggingface</span>
+            </a>
+              <a class="looks-link" href="https://www.reddit.com/r/CrowdGPT/" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#FF4500" d="M12 0C5.373 0 0 5.373 0 12c0 3.314 1.343 6.314 3.515 8.485l-2.286 2.286C.775 23.225 1.097 24 1.738 24H12c6.627 0 12-5.373 12-12S18.627 0 12 0Zm4.388 3.199c1.104 0 1.999.895 1.999 1.999 0 1.105-.895 2-1.999 2-.946 0-1.739-.657-1.947-1.539v.002c-1.147.162-2.032 1.15-2.032 2.341v.007c1.776.067 3.4.567 4.686 1.363.473-.363 1.064-.58 1.707-.58 1.547 0 2.802 1.254 2.802 2.802 0 1.117-.655 2.081-1.601 2.531-.088 3.256-3.637 5.876-7.997 5.876-4.361 0-7.905-2.617-7.998-5.87-.954-.447-1.614-1.415-1.614-2.538 0-1.548 1.255-2.802 2.803-2.802.645 0 1.239.218 1.712.585 1.275-.79 2.881-1.291 4.64-1.365v-.01c0-1.663 1.263-3.034 2.88-3.207.188-.911.993-1.595 1.959-1.595Zm-8.085 8.376c-.784 0-1.459.78-1.506 1.797-.047 1.016.64 1.429 1.426 1.429.786 0 1.371-.369 1.418-1.385.047-1.017-.553-1.841-1.338-1.841Zm7.406 0c-.786 0-1.385.824-1.338 1.841.047 1.017.634 1.385 1.418 1.385.785 0 1.473-.413 1.426-1.429-.046-1.017-.721-1.797-1.506-1.797Zm-3.703 4.013c-.974 0-1.907.048-2.77.135-.147.015-.241.168-.183.305.483 1.154 1.622 1.964 2.953 1.964 1.33 0 2.47-.81 2.953-1.964.057-.137-.037-.29-.184-.305-.863-.087-1.795-.135-2.769-.135Z"/></svg><span data-i18n="home.looks.find_reddit">Reddit</span></a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="product-section" id="paradigm">
     <div class="container">
       <div class="product-grid">
         <div>
@@ -1031,7 +1317,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
             <p data-i18n="home.cta.body">Every contribution, even the smallest, makes the model better. Run a client, star the repo, or open an issue.</p>
             <div class="cta-btns">
               <a class="btn btn-primary" href="#install" data-view="install"><span data-i18n="home.cta.install">Installation guide</span> <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg></a>
-              <a class="btn btn-ghost" href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="currentColor" width="17" height="17"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.21 11.39.6.11.79-.26.79-.58v-2.23c-3.34.73-4.03-1.42-4.03-1.42-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49.99.11-.78.42-1.3.76-1.6-2.67-.31-5.47-1.34-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23.96-.27 1.98-.4 3-.4s2.05.13 3.01.4c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.8 5.62-5.48 5.92.43.37.82 1.1.82 2.22v3.29c0 .32.19.69.8.58C20.57 21.8 24 17.3 24 12c0-6.63-5.37-12-12-12z"/></svg> <span data-i18n="home.cta.star">Star on GitHub</span></a>
+              <a class="btn btn-ghost" href="https://github.com/Vxtzq/CrowdGPT/issues" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="currentColor" width="17" height="17"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.21 11.39.6.11.79-.26.79-.58v-2.23c-3.34.73-4.03-1.42-4.03-1.42-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49.99.11-.78.42-1.3.76-1.6-2.67-.31-5.47-1.34-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23.96-.27 1.98-.4 3-.4s2.05.13 3.01.4c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.8 5.62-5.48 5.92.43.37.82 1.1.82 2.22v3.29c0 .32.19.69.8.58C20.57 21.8 24 17.3 24 12c0-6.63-5.37-12-12-12z"/></svg> <span data-i18n="home.cta.issue">Open an issue</span></a>
             </div>
           </div>
         </div>
@@ -1279,6 +1565,25 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
         <canvas id="loss-graph-canvas"></canvas>
         <div class="loss-graph-empty" id="loss-graph-empty" data-i18n="status.chart.waiting">Waiting for data…</div>
       </div>
+      <div class="loss-legend">
+        <span><i style="background:#22c55e"></i><span data-i18n="status.chart.legend.loss">Aggregated loss</span></span>
+      </div>
+    </div>
+
+    <div class="loss-panel">
+      <div class="loss-panel-head">
+        <div class="loss-panel-title" data-i18n="status.activity.title">Contributions</div>
+        <div class="loss-panel-sub" data-i18n="status.activity.sub">Pools merged per hour, last 7 days (UTC)</div>
+      </div>
+      <div class="activity-body">
+        <div class="activity-main">
+          <div class="activity-grid" id="activity-grid"></div>
+          <div class="activity-axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div>
+        </div>
+        <div class="activity-side">
+          <p class="activity-note" id="activity-note"></p>
+        </div>
+      </div>
     </div>
 
     <div class="pool-breakdown-section" id="pool-breakdown-section" style="display:none;">
@@ -1322,10 +1627,10 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
           <div class="roadmap-step">03</div>
           <div class="roadmap-body">
             <div class="roadmap-top">
-              <h3>Crowd-Mobile</h3>
+              <h3>Crowd-v2</h3>
               <span class="roadmap-state" data-i18n="status.roadmap.state.planned">Planned</span>
             </div>
-            <p data-i18n="status.roadmap.mobile">An LLM without backprop.</p>
+            <p data-i18n="status.roadmap.v2">Trainable on any device: faster and more memory efficient, with 2B dense parameters and 1B engram parameters.</p>
           </div>
         </div>
       </div>
@@ -1361,6 +1666,10 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
     </div>
 
     <div class="lb-toolbar" id="lb-toolbar">
+      <div class="lb-modes" id="lb-views" role="tablist" aria-label="Leaderboard view">
+        <button type="button" class="lb-mode-btn active" data-view="users" role="tab" data-i18n="contrib.view.users">Users</button>
+        <button type="button" class="lb-mode-btn" data-view="countries" role="tab" data-i18n="contrib.view.countries">Countries</button>
+      </div>
       <div class="lb-modes" id="lb-modes" role="tablist" aria-label="Leaderboard period">
         <button type="button" class="lb-mode-btn" data-mode="all" role="tab" data-i18n="contrib.mode.all">All time</button>
         <button type="button" class="lb-mode-btn" data-mode="week" role="tab" data-i18n="contrib.mode.week">Weekly</button>
@@ -1377,12 +1686,13 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
           spellcheck="false"
         >
       </div>
+      <select class="lb-country" id="lb-country" hidden aria-label="Filter by country"></select>
       <div class="lb-count" id="lb-count"></div>
     </div>
 
     <div class="lb-note" id="lb-note"></div>
 
-    <div class="table-wrap">
+    <div class="table-wrap" id="lb-users-wrap">
       <table class="lb-table">
         <thead>
           <tr>
@@ -1397,6 +1707,21 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
         <tbody id="lb-body">
           <tr><td colspan="6" class="empty-state"><span class="loading-dot"></span> Loading leaderboard...</td></tr>
         </tbody>
+      </table>
+    </div>
+
+    <div class="table-wrap" id="lb-countries-wrap" hidden>
+      <table class="lb-table">
+        <thead>
+          <tr>
+            <th style="width: 60px;" data-i18n="contrib.th.rank">Rank</th>
+            <th data-i18n="contrib.th.country">Country</th>
+            <th class="right" data-i18n="contrib.th.tokens">Tokens</th>
+            <th class="right" data-i18n="contrib.th.contributors">Contributors</th>
+            <th class="right" data-i18n="contrib.th.share">Share</th>
+          </tr>
+        </thead>
+        <tbody id="lb-country-body"></tbody>
       </table>
     </div>
 
@@ -1592,10 +1917,19 @@ const TRANSLATIONS = {
     'brand.source_full': 'Source on GitHub',
 
     'home.hero.title': 'AI owned by<span class="em"> everyone</span>.',
-    'home.hero.sub': "CrowdGPT is focusing on creating the world's first 0$, datacenterless and 100% open AI. Run the app on your computer, and the AI gets better.",
-    'home.hero.install': 'Install now',
-    'home.hero.hf': 'Huggingface',
+    'home.hero.sub': "CrowdGPT is building the world's first $0, datacenterless, 100% open AI. Run the app on your computer, and the model gets better.",
+    'home.hero.star': 'Star on GitHub',
+    'home.hero.install_now': 'Install now',
     'home.hero.discord': 'Discord',
+    'home.looks.client': 'The CrowdGPT client',
+    'home.looks.client_desc': "On Windows, Linux or macOS the desktop app shows live model predictions, loss history and training stats. The headless client runs in any terminal or on any server, with CUDA, ROCm, MPS, XPU or CPU support. You can stop either at any time.",
+    'home.looks.research': 'Research & benchmarks',
+    'home.looks.title': 'What is CrowdGPT?',
+    'home.looks.intro': 'CrowdGPT is a community-driven AI lab. Traditional AI projects train their models behind closed doors; CrowdGPT does the opposite. It skips the AI race and the new datacenters, and uses the computers people already own to train one shared AI model.',
+    'home.looks.find_github': 'GitHub',
+    'home.looks.find_hf': 'Huggingface',
+    'home.looks.find_reddit': 'Reddit',
+    'home.looks.find_on': 'Find CrowdGPT on',
     'ann.roadmap': 'View roadmap',
     'status.roadmap.title': 'Roadmap',
     'status.roadmap.sub': 'What we have shipped, what we are building right now, and what comes next.',
@@ -1604,7 +1938,7 @@ const TRANSLATIONS = {
     'status.roadmap.state.planned': 'Planned',
     'status.roadmap.v1': 'A 1B model pretrained entirely by the community on consumer GPUs, released openly on Hugging Face.',
     'status.roadmap.v15': 'The next base model. Same pipeline, rebuilt from scratch with a stricter aggregation and cross-check.',
-    'status.roadmap.mobile': 'An LLM without backprop.',
+    'status.roadmap.v2': 'Trainable on any device: faster and more memory efficient, with 2B dense parameters and 1B engram parameters.',
     'home.feature.transparent.logs': 'View server logs',
     'status.logs.cta.title': "See what's happening under the hood",
     'status.logs.cta.body': 'The coordinator writes everything it does to a plain stdout log: shards assigned, updates received, validation failures, aggregation rounds. You can view the whole history with the click of a button.',
@@ -1628,7 +1962,7 @@ const TRANSLATIONS = {
     'home.cta.title': 'Help the project grow.',
     'home.cta.body': 'Every contribution, even the smallest, makes the model better. Run a client, star the repo, or open an issue.',
     'home.cta.install': 'Installation guide',
-    'home.cta.star': 'Star on GitHub',
+    'home.cta.issue': 'Open an issue',
 
     'install.crumb': 'home / install',
     'install.h1': 'Install the client',
@@ -1695,7 +2029,24 @@ const TRANSLATIONS = {
     'loss.sub.heldout.ci': 'Held-out set · 95% CI {low}–{high} · round {round}',
     'loss.sub.training': 'Latest aggregated update · not held-out',
     'loss.sub.unevaluated': 'Latest aggregated update · held-out evaluation pending',
-    'loss.none': 'no loss data',
+    'status.chart.legend.loss': 'Aggregated loss',
+    'status.activity.title': 'Contributions',
+    'status.activity.sub': 'Pools merged per hour, last 7 days (UTC)',
+    'status.activity.summary': '{n} merges over the last 7 days. Busiest hour: {hour} UTC.',
+    'status.map.title': 'Where contributors are',
+    'status.map.active': 'Active now',
+    'status.map.all': 'All time',
+    'status.map.total': '{n} contributors in {countries} countries',
+    'contrib.country.all': 'All countries',
+    'status.map.hint': 'Hover a country',
+    'status.map.country': '{country} · {n} contributors ({pct}% of total)',
+    'status.map.none': '{country} - no contributors yet',
+    'contrib.view.users': 'Users',
+    'contrib.view.countries': 'Countries',
+    'contrib.th.country': 'Country',
+    'contrib.th.contributors': 'Contributors',
+    'contrib.th.share': 'Share',
+'loss.none': 'no loss data',
     'status.explainer.title': 'What the numbers mean',
     'status.explainer.li1': '<strong>Contributions:</strong> total model updates submitted across all contributors.',
     'status.explainer.li2': '<strong>Tokens Processed:</strong> cumulative tokens trained on by every GPU in the swarm.',
@@ -1812,11 +2163,20 @@ const TRANSLATIONS = {
     'brand.source': 'source',
     'brand.source_full': 'Source sur GitHub',
 
-    'home.hero.title': 'IA détenue par<span class="em"> tout le monde</span>.',
+    'home.hero.title': "Une IA détenue par<span class='em'> tout le monde</span>.",
     'home.hero.sub': "CrowdGPT vise à créer la première IA au monde à 0 $, sans datacenter et 100 % ouverte. Lancez l'application sur votre ordinateur et l'IA s'améliore.",
-    'home.hero.install': 'Installer',
-    'home.hero.hf': 'Huggingface',
+    'home.hero.star': 'Star sur GitHub',
+    'home.hero.install_now': 'Installer',
     'home.hero.discord': 'Discord',
+    'home.looks.client': 'Le client CrowdGPT',
+    'home.looks.client_desc': "Sur Windows, Linux ou macOS, l'application de bureau affiche les prédictions du modèle en direct, l'historique de la perte et les statistiques d'entraînement. Le client headless tourne dans n'importe quel terminal ou sur n'importe quel serveur, avec CUDA, ROCm, MPS, XPU ou CPU. Les deux peuvent être arrêtés à tout moment.",
+    'home.looks.research': 'Recherche et benchmarks',
+    'home.looks.title': "Qu'est-ce que CrowdGPT ?",
+    'home.looks.intro': "CrowdGPT est un laboratoire d'IA communautaire. Les projets d'IA classiques entraînent leurs modèles à huis clos ; CrowdGPT fait l'inverse. Il se passe de la course à l'IA et des nouveaux datacenters, et utilise les ordinateurs que les gens possèdent déjà pour entraîner un seul modèle partagé.",
+    'home.looks.find_github': 'GitHub',
+    'home.looks.find_hf': 'Huggingface',
+    'home.looks.find_reddit': 'Reddit',
+    'home.looks.find_on': 'Trouver CrowdGPT sur',
     'ann.roadmap': 'Voir la roadmap',
     'status.roadmap.title': 'Roadmap',
     'status.roadmap.sub': "Ce qui est déjà livré, ce qu'on construit en ce moment, et la suite.",
@@ -1825,7 +2185,7 @@ const TRANSLATIONS = {
     'status.roadmap.state.planned': 'Prévu',
     'status.roadmap.v1': 'Un modèle 1B pré-entraîné entièrement par la communauté sur des GPU grand public, publié ouvertement sur Hugging Face.',
     'status.roadmap.v15': 'Le prochain modèle de base. Même pipeline, reconstruit de zéro avec une agrégation et un cross-check plus stricts.',
-    'status.roadmap.mobile': 'Un LLM sans backprop.',
+    'status.roadmap.v2': "Entraînable sur n'importe quel appareil : plus rapide et plus économe en mémoire, avec 2 Md de paramètres denses et 1 Md de paramètres engram.",
     'home.feature.transparent.logs': 'Voir les logs du serveur',
     'status.logs.cta.title': 'Voir ce qui se passe sous le capot',
     'status.logs.cta.body': "Le coordinateur écrit tout ce qu'il fait dans un log stdout brut : shards attribués, mises à jour reçues, échecs de validation, cycles d'agrégation. Tout l'historique est consultable en un clic.",
@@ -1849,7 +2209,7 @@ const TRANSLATIONS = {
     'home.cta.title': 'Aidez le projet à grandir.',
     'home.cta.body': "Chaque contribution, même la plus petite, rend le modèle meilleur. Lancez un client, mettez une étoile au dépôt, ou ouvrez une issue.",
     'home.cta.install': "Guide d'installation",
-    'home.cta.star': 'Star sur GitHub',
+    'home.cta.issue': 'Ouvrir une issue',
 
     'install.crumb': 'accueil / installer',
     'install.h1': 'Installer le client',
@@ -2017,7 +2377,24 @@ const TRANSLATIONS = {
     'loss.sub.heldout.ci': 'Jeu de validation · IC 95 % {low}–{high} · cycle {round}',
     'loss.sub.training': 'Dernière mise à jour agrégée · pas de validation',
     'loss.sub.unevaluated': 'Dernière mise à jour agrégée · évaluation de validation en attente',
-    'loss.none': 'aucune donnée de perte'
+    'status.chart.legend.loss': 'Perte agrégée',
+    'status.activity.title': 'Contributions',
+    'status.activity.sub': 'Pools fusionnés par heure, 7 derniers jours (UTC)',
+    'status.activity.summary': '{n} fusions sur les 7 derniers jours. Heure la plus active : {hour} UTC.',
+    'status.map.title': 'Où sont les contributeurs',
+    'status.map.active': 'Actifs maintenant',
+    'status.map.all': 'Depuis le début',
+    'status.map.total': '{n} contributeurs dans {countries} pays',
+    'contrib.country.all': 'Tous les pays',
+    'status.map.hint': 'Survolez un pays',
+    'status.map.country': '{country} · {n} contributeurs ({pct} % du total)',
+    'status.map.none': "{country} · aucun contributeur pour l'instant",
+    'contrib.view.users': 'Utilisateurs',
+    'contrib.view.countries': 'Pays',
+    'contrib.th.country': 'Pays',
+    'contrib.th.contributors': 'Contributeurs',
+    'contrib.th.share': 'Part',
+'loss.none': 'aucune donnée de perte'
   },
 
   de: {
@@ -2033,9 +2410,18 @@ const TRANSLATIONS = {
 
     'home.hero.title': 'KI im Besitz von<span class="em"> allen</span>.',
     'home.hero.sub': "CrowdGPT will die weltweit erste 0 $, datacenterlose und 100 % offene KI schaffen. Führen Sie die App auf Ihrem Computer aus, und die KI wird besser.",
-    'home.hero.install': 'Jetzt installieren',
-    'home.hero.hf': 'Huggingface',
+    'home.hero.star': 'Auf GitHub sternen',
+    'home.hero.install_now': 'Jetzt installieren',
     'home.hero.discord': 'Discord',
+    'home.looks.client': 'Der CrowdGPT-Client',
+    'home.looks.client_desc': 'Unter Windows, Linux oder macOS zeigt die Desktop-App Live-Vorhersagen des Modells, den Loss-Verlauf und Trainingsstatistiken. Der headless Client läuft in jedem Terminal oder auf jedem Server, mit CUDA, ROCm, MPS, XPU oder CPU. Beide lassen sich jederzeit stoppen.',
+    'home.looks.research': 'Forschung & Benchmarks',
+    'home.looks.title': 'Was ist CrowdGPT?',
+    'home.looks.intro': 'CrowdGPT ist ein community-getriebenes KI-Labor. Herkömmliche KI-Projekte trainieren ihre Modelle hinter verschlossenen Türen; CrowdGPT macht das Gegenteil. Es verzichtet auf das KI-Wettrüsten und neue Rechenzentren und nutzt die Computer, die Menschen bereits besitzen, um ein gemeinsames Modell zu trainieren.',
+    'home.looks.find_github': 'GitHub',
+    'home.looks.find_hf': 'Huggingface',
+    'home.looks.find_reddit': 'Reddit',
+    'home.looks.find_on': 'CrowdGPT finden auf',
     'ann.roadmap': 'Roadmap ansehen',
     'status.roadmap.title': 'Roadmap',
     'status.roadmap.sub': 'Was fertig ist, woran wir gerade arbeiten und was als Nächstes kommt.',
@@ -2044,7 +2430,7 @@ const TRANSLATIONS = {
     'status.roadmap.state.planned': 'Geplant',
     'status.roadmap.v1': 'Ein 1B-Modell, vollständig von der Community auf Consumer-GPUs vorab trainiert und offen auf Hugging Face veröffentlicht.',
     'status.roadmap.v15': 'Das nächste Basismodell. Gleiche Pipeline, von Grund auf neu mit strengerer Aggregation und Gegenprüfung.',
-    'status.roadmap.mobile': 'Ein LLM ohne Backprop.',
+    'status.roadmap.v2': 'Auf jedem Gerät trainierbar: schneller und speichereffizienter, mit 2 Mrd. dichten Parametern und 1 Mrd. Engram-Parametern.',
     'home.feature.transparent.logs': 'Server-Logs ansehen',
     'status.logs.cta.title': 'Sieh, was unter der Haube passiert',
     'status.logs.cta.body': 'Der Koordinator schreibt alles in ein einfaches stdout-Log: zugewiesene Shards, empfangene Updates, fehlgeschlagene Validierungen, Aggregationsrunden. Die gesamte Historie ist mit einem Klick einsehbar.',
@@ -2068,7 +2454,7 @@ const TRANSLATIONS = {
     'home.cta.title': 'Helfen Sie dem Projekt zu wachsen.',
     'home.cta.body': 'Jeder Beitrag, auch der kleinste, macht das Modell besser. Betreiben Sie einen Client, geben Sie dem Repo einen Stern oder eröffnen Sie ein Issue.',
     'home.cta.install': 'Installationsanleitung',
-    'home.cta.star': 'Auf GitHub sternen',
+    'home.cta.issue': 'Issue eröffnen',
 
     'install.crumb': 'start / installieren',
     'install.h1': 'Client installieren',
@@ -2236,7 +2622,24 @@ const TRANSLATIONS = {
     'loss.sub.heldout.ci': 'Validierungssatz · 95 %-KI {low}–{high} · Runde {round}',
     'loss.sub.training': 'Neuestes aggregiertes Update · keine Validierung',
     'loss.sub.unevaluated': 'Neuestes aggregiertes Update · Validierung ausstehend',
-    'loss.none': 'keine Verlustdaten'
+    'status.chart.legend.loss': 'Aggregierter Verlust',
+    'status.activity.title': 'Beiträge',
+    'status.activity.sub': 'Pools pro Stunde zusammengeführt, letzte 7 Tage (UTC)',
+    'status.activity.summary': '{n} Zusammenführungen in den letzten 7 Tagen. Geschäftigste Stunde: {hour} UTC.',
+    'status.map.title': 'Wo die Beitragenden sind',
+    'status.map.active': 'Gerade aktiv',
+    'status.map.all': 'Seit Beginn',
+    'status.map.total': '{n} Beitragende in {countries} Ländern',
+    'contrib.country.all': 'Alle Länder',
+    'status.map.hint': 'Land überfahren',
+    'status.map.country': '{country} · {n} Beitragende ({pct} % aller)',
+    'status.map.none': '{country} · noch keine Beitragenden',
+    'contrib.view.users': 'Nutzer',
+    'contrib.view.countries': 'Länder',
+    'contrib.th.country': 'Land',
+    'contrib.th.contributors': 'Beitragende',
+    'contrib.th.share': 'Anteil',
+'loss.none': 'keine Verlustdaten'
   },
 
   es: {
@@ -2252,9 +2655,18 @@ const TRANSLATIONS = {
 
     'home.hero.title': 'IA propiedad de<span class="em"> todos</span>.',
     'home.hero.sub': 'CrowdGPT busca crear la primera IA del mundo a 0 $, sin centros de datos y 100 % abierta. Ejecuta la app en tu ordenador y la IA mejora.',
-    'home.hero.install': 'Instalar ahora',
-    'home.hero.hf': 'Huggingface',
+    'home.hero.star': 'Star en GitHub',
+    'home.hero.install_now': 'Instalar ahora',
     'home.hero.discord': 'Discord',
+    'home.looks.client': 'El cliente CrowdGPT',
+    'home.looks.client_desc': 'En Windows, Linux o macOS, la aplicación de escritorio muestra predicciones del modelo en vivo, el historial de pérdida y estadísticas de entrenamiento. El cliente headless se ejecuta en cualquier terminal o servidor, con soporte para CUDA, ROCm, MPS, XPU o CPU. Ambos se pueden detener en cualquier momento.',
+    'home.looks.research': 'Investigación y benchmarks',
+    'home.looks.title': '¿Qué es CrowdGPT?',
+    'home.looks.intro': 'CrowdGPT es un laboratorio de IA impulsado por la comunidad. Los proyectos de IA tradicionales entrenan sus modelos a puerta cerrada; CrowdGPT hace lo contrario. Se salta la carrera de la IA y los nuevos centros de datos, y usa los ordenadores que la gente ya tiene para entrenar un único modelo compartido.',
+    'home.looks.find_github': 'GitHub',
+    'home.looks.find_hf': 'Huggingface',
+    'home.looks.find_reddit': 'Reddit',
+    'home.looks.find_on': 'Encuentra CrowdGPT en',
     'ann.roadmap': 'Ver roadmap',
     'status.roadmap.title': 'Roadmap',
     'status.roadmap.sub': 'Lo que ya está disponible, lo que estamos construyendo y lo que viene.',
@@ -2263,7 +2675,7 @@ const TRANSLATIONS = {
     'status.roadmap.state.planned': 'Planeado',
     'status.roadmap.v1': 'Un modelo de 1B preentrenado íntegramente por la comunidad en GPUs de consumo y publicado abiertamente en Hugging Face.',
     'status.roadmap.v15': 'El siguiente modelo base. Mismo pipeline, reconstruido desde cero con una agregación y verificación cruzada más estrictas.',
-    'status.roadmap.mobile': 'Un LLM sin backprop.',
+    'status.roadmap.v2': 'Entrenable en cualquier dispositivo: más rápido y con menos memoria, con 2 mil millones de parámetros densos y 1 mil millones de parámetros engram.',
     'home.feature.transparent.logs': 'Ver los logs del servidor',
     'status.logs.cta.title': 'Mira lo que pasa bajo el capó',
     'status.logs.cta.body': 'El coordinador escribe todo lo que hace en un log de stdout sin formato: shards asignados, actualizaciones recibidas, fallos de validación, rondas de agregación. Puedes ver todo el historial con un clic.',
@@ -2287,7 +2699,7 @@ const TRANSLATIONS = {
     'home.cta.title': 'Ayuda al proyecto a crecer.',
     'home.cta.body': 'Cada contribución, incluso la más pequeña, mejora el modelo. Ejecuta un cliente, dale una estrella al repositorio o abre un issue.',
     'home.cta.install': 'Guía de instalación',
-    'home.cta.star': 'Star en GitHub',
+    'home.cta.issue': 'Abrir una issue',
 
     'install.crumb': 'inicio / instalar',
     'install.h1': 'Instalar el cliente',
@@ -2455,7 +2867,24 @@ const TRANSLATIONS = {
     'loss.sub.heldout.ci': 'Conjunto de validación · IC 95 % {low}–{high} · ronda {round}',
     'loss.sub.training': 'Última actualización agregada · sin validación',
     'loss.sub.unevaluated': 'Última actualización agregada · evaluación de validación pendiente',
-    'loss.none': 'sin datos de pérdida'
+    'status.chart.legend.loss': 'Pérdida agregada',
+    'status.activity.title': 'Contribuciones',
+    'status.activity.sub': 'Pools fusionados por hora, últimos 7 días (UTC)',
+    'status.activity.summary': '{n} fusiones en los últimos 7 días. Hora más activa: {hour} UTC.',
+    'status.map.title': 'Dónde están los contribuyentes',
+    'status.map.active': 'Activos ahora',
+    'status.map.all': 'Histórico',
+    'status.map.total': '{n} contribuyentes en {countries} países',
+    'contrib.country.all': 'Todos los países',
+    'status.map.hint': 'Pasa el cursor por un país',
+    'status.map.country': '{country} · {n} contribuyentes ({pct} % del total)',
+    'status.map.none': '{country} · aún sin contribuyentes',
+    'contrib.view.users': 'Usuarios',
+    'contrib.view.countries': 'Países',
+    'contrib.th.country': 'País',
+    'contrib.th.contributors': 'Contribuyentes',
+    'contrib.th.share': 'Cuota',
+'loss.none': 'sin datos de pérdida'
   },
 
   tr: {
@@ -2471,9 +2900,18 @@ const TRANSLATIONS = {
 
     'home.hero.title': 'Herkesin sahip olduğu<span class="em"> yapay zeka</span>.',
     'home.hero.sub': "CrowdGPT dünyanın ilk 0 $, veri merkezi olmayan ve %100 açık yapay zekasını oluşturmayı hedefliyor. Uygulamayı bilgisayarınızda çalıştırın, yapay zeka daha iyi olsun.",
-    'home.hero.install': 'Şimdi kur',
-    'home.hero.hf': 'Huggingface',
+    'home.hero.star': "GitHub'da yıldızla",
+    'home.hero.install_now': 'Şimdi kur',
     'home.hero.discord': 'Discord',
+    'home.looks.client': 'CrowdGPT istemcisi',
+    'home.looks.client_desc': "Windows, Linux veya macOS'ta masaüstü uygulaması modelin canlı tahminlerini, kayıp geçmişini ve eğitim istatistiklerini gösterir. Headless istemci herhangi bir terminalde veya sunucuda çalışır; CUDA, ROCm, MPS, XPU veya CPU destekler. İkisi de istendiği zaman durdurulabilir.",
+    'home.looks.research': 'Araştırma ve kıyaslamalar',
+    'home.looks.title': 'CrowdGPT nedir?',
+    'home.looks.intro': 'CrowdGPT topluluk odaklı bir yapay zeka laboratuvarıdır. Geleneksel yapay zeka projeleri modellerini kapalı kapılar ardında eğitir; CrowdGPT bunun tam tersini yapar. Yapay zeka yarışını ve yeni veri merkezlerini atlar, insanların zaten sahip olduğu bilgisayarları tek bir ortak modeli eğitmek için kullanır.',
+    'home.looks.find_github': 'GitHub',
+    'home.looks.find_hf': 'Huggingface',
+    'home.looks.find_reddit': 'Reddit',
+    'home.looks.find_on': "CrowdGPT'yi bul:",
     'ann.roadmap': 'Roadmap\'i gör',
     'status.roadmap.title': 'Yol haritası',
     'status.roadmap.sub': 'Yayınlananlar, şu anda üzerinde çalıştıklarımız ve sırada olanlar.',
@@ -2482,7 +2920,7 @@ const TRANSLATIONS = {
     'status.roadmap.state.planned': 'Planlandı',
     'status.roadmap.v1': 'Tamamen topluluk tarafından tüketici GPU\'larında ön-eğitilmiş ve Hugging Face\'te açıkça yayınlanmış 1B model.',
     'status.roadmap.v15': 'Sıradaki temel model. Aynı hat, daha sıkı birleştirme ve çapraz kontrolle sıfırdan yeniden inşa ediliyor.',
-    'status.roadmap.mobile': 'Backprop olmadan bir LLM.',
+    'status.roadmap.v2': "Her cihazda eğitilebilir: daha hızlı ve daha az bellek kullanır; 2 milyar yoğun parametre ve 1 milyar engram parametresi.",
     'home.feature.transparent.logs': 'Sunucu günlüklerini gör',
     'status.logs.cta.title': 'Kaputun altında neler olduğunu gör',
     'status.logs.cta.body': "Koordinatör yaptığı her şeyi düz bir stdout günlüğüne yazar: atanan shard'lar, gelen güncellemeler, doğrulama hataları, birleştirme turları. Tüm geçmişi tek bir tıkla görüntüleyebilirsin.",
@@ -2506,7 +2944,7 @@ const TRANSLATIONS = {
     'home.cta.title': 'Projenin büyümesine yardım edin.',
     'home.cta.body': 'Her katkı, en küçüğü bile modeli daha iyi yapar. Bir istemci çalıştırın, depoya yıldız verin veya bir issue açın.',
     'home.cta.install': 'Kurulum rehberi',
-    'home.cta.star': "GitHub'da yıldızla",
+    'home.cta.issue': 'Issue aç',
 
     'install.crumb': 'ana sayfa / kurulum',
     'install.h1': 'İstemciyi kur',
@@ -2674,7 +3112,24 @@ const TRANSLATIONS = {
     'loss.sub.heldout.ci': 'Doğrulama kümesi · %95 GA {low}–{high} · tur {round}',
     'loss.sub.training': 'Son birleştirilmiş güncelleme · doğrulama yok',
     'loss.sub.unevaluated': 'Son birleştirilmiş güncelleme · doğrulama değerlendirmesi bekliyor',
-    'loss.none': 'kayıp verisi yok'
+    'status.chart.legend.loss': 'Birleştirilmiş kayıp',
+    'status.activity.title': 'Katkılar',
+    'status.activity.sub': 'Saat başına birleştirilen havuzlar, son 7 gün (UTC)',
+    'status.activity.summary': 'Son 7 günde {n} birleştirme. En yoğun saat: {hour} UTC.',
+    'status.map.title': 'Katkıda bulunanlar nerede',
+    'status.map.active': 'Şu anda aktif',
+    'status.map.all': 'Tüm zamanlar',
+    'status.map.total': '{countries} ülkede {n} katkıda bulunan',
+    'contrib.country.all': 'Tüm ülkeler',
+    'status.map.hint': 'Bir ülkenin üzerine gelin',
+    'status.map.country': '{country} · {n} katkıda bulunan (toplamın %{pct})',
+    'status.map.none': '{country} · henüz katkıda bulunan yok',
+    'contrib.view.users': 'Kullanıcılar',
+    'contrib.view.countries': 'Ülkeler',
+    'contrib.th.country': 'Ülke',
+    'contrib.th.contributors': 'Katkıda bulunanlar',
+    'contrib.th.share': 'Pay',
+'loss.none': 'kayıp verisi yok'
   },
 
   zh: {
@@ -2689,9 +3144,18 @@ const TRANSLATIONS = {
     'brand.source_full': 'GitHub 源码',
     'home.hero.title': '属于<span class="em">每个人</span>的 AI。',
     'home.hero.sub': 'CrowdGPT 的目标是创造世界上第一个 0 成本、无需数据中心、100% 开放的 AI。在你的电脑上运行客户端，AI 就会变得更强。',
-    'home.hero.install': '立即安装',
-    'home.hero.hf': 'Huggingface',
+    'home.hero.star': '在 GitHub 上 Star',
+    'home.hero.install_now': '立即安装',
     'home.hero.discord': 'Discord',
+    'home.looks.client': 'CrowdGPT 客户端',
+    'home.looks.client_desc': '在 Windows、Linux 或 macOS 上，桌面应用会显示模型的实时预测、损失历史和训练统计。无界面客户端可在任何终端或服务器上运行，支持 CUDA、ROCm、MPS、XPU 或 CPU。两者都可以随时停止。',
+    'home.looks.research': '研究与基准测试',
+    'home.looks.title': '什么是 CrowdGPT？',
+    'home.looks.intro': 'CrowdGPT 是一个社区驱动的 AI 实验室。传统 AI 项目在闭门之后训练模型；CrowdGPT 恰恰相反。它不参与 AI 军备竞赛，也不新建数据中心，而是用人们已经拥有的电脑来训练一个共享模型。',
+    'home.looks.find_github': 'GitHub',
+    'home.looks.find_hf': 'Huggingface',
+    'home.looks.find_reddit': 'Reddit',
+    'home.looks.find_on': '找到 CrowdGPT：',
     'ann.roadmap': '查看路线图',
     'status.roadmap.title': '路线图',
     'status.roadmap.sub': '我们已经发布的、正在做的，以及接下来要做的事。',
@@ -2700,7 +3164,7 @@ const TRANSLATIONS = {
     'status.roadmap.state.planned': '计划中',
     'status.roadmap.v1': '一个完全由社区在消费级 GPU 上预训练的 1B 模型，已在 Hugging Face 公开发布。',
     'status.roadmap.v15': '下一代基础模型。相同的流程，从头重建，并采用更严格的聚合与交叉校验。',
-    'status.roadmap.mobile': '一个不需要反向传播的 LLM。',
+    'status.roadmap.v2': '可在任何设备上训练：更快、更省内存，包含 20 亿稠密参数和 10 亿 engram 参数。',
     'home.feature.transparent.logs': '查看服务器日志',
     'status.logs.cta.title': '看看幕后正在发生什么',
     'status.logs.cta.body': '协调器把它做的每一件事都写进一份纯 stdout 日志：分片分配、收到更新、校验失败、聚合轮次。点一下按钮就能查看完整历史。',
@@ -2724,7 +3188,7 @@ const TRANSLATIONS = {
     'home.cta.title': '帮助项目成长。',
     'home.cta.body': '每一份贡献，哪怕再小，都会让模型变得更好。运行一个客户端、给仓库点个 star，或者提一个 issue。',
     'home.cta.install': '安装指南',
-    'home.cta.star': '在 GitHub 上 Star',
+    'home.cta.issue': '提交 Issue',
     'install.crumb': '首页 / 安装',
     'install.h1': '安装客户端',
     'install.sub': '一条命令装好一切。即使你没有安装 python 或 git。',
@@ -2789,7 +3253,24 @@ const TRANSLATIONS = {
     'loss.sub.heldout.ci': '留出集 · 95% 置信区间 {low}–{high} · 第 {round} 轮',
     'loss.sub.training': '最新聚合更新 · 非留出集',
     'loss.sub.unevaluated': '最新聚合更新 · 留出集评估待定',
-    'loss.none': '暂无损失数据',
+    'status.chart.legend.loss': '聚合损失',
+    'status.activity.title': '贡献',
+    'status.activity.sub': '每小时合并的训练池，最近 7 天（UTC）',
+    'status.activity.summary': '过去 7 天合并 {n} 次。最活跃时段：{hour} UTC。',
+    'status.map.title': '贡献者分布',
+    'status.map.active': '当前活跃',
+    'status.map.all': '全部时间',
+    'status.map.total': '{countries} 个国家/地区的 {n} 位贡献者',
+    'contrib.country.all': '所有国家/地区',
+    'status.map.hint': '将鼠标移到国家上',
+    'status.map.country': '{country} · {n} 位贡献者（占总数 {pct}%）',
+    'status.map.none': '{country} · 暂无贡献者',
+    'contrib.view.users': '用户',
+    'contrib.view.countries': '国家/地区',
+    'contrib.th.country': '国家/地区',
+    'contrib.th.contributors': '贡献者',
+    'contrib.th.share': '占比',
+'loss.none': '暂无损失数据',
     'status.explainer.title': '这些数字的含义',
     'status.explainer.li1': '<strong>贡献数：</strong>所有贡献者提交的模型更新总数。',
     'status.explainer.li2': '<strong>已处理 Token：</strong>集群中每块 GPU 训练过的 Token 累计数。',
@@ -2956,7 +3437,9 @@ function setLanguage(lang) {
   currentLang = lang;
   try { localStorage.setItem('crowdgpt-lang', lang); } catch (e) {}
   applyTranslations();
+  document.dispatchEvent(new CustomEvent('cgpt:lang'));
   if (lastStatusPayload) renderLossStat(lastStatusPayload);
+  renderActivity();
 }
 
 const langSelect = document.getElementById('lang-select');
@@ -3052,9 +3535,11 @@ function renderLeaderboardRow(u, rank) {
        </div>`
     : '';
 
+  const country = u.country ? `<span class="user-country" title="${escapeHtml(u.country)}">${escapeHtml(u.country)}</span>` : '';
+
   return `<tr>
     <td>${rank}</td>
-    <td><span class="user-cell"><code>${escapeHtml(u.username || 'anon')}</code>${shield}</span></td>
+    <td><span class="user-cell"><code>${escapeHtml(u.username || 'anon')}</code>${country}${shield}</span></td>
     <td class="mono">${fmtNum(u.totalTokens)}</td>
     <td class="mono">${(u.totalSteps || 0).toLocaleString()}</td>
     <td><div class="trust-bar"><div class="trust-track"><div class="trust-fill" style="width:${trustPct}%"></div></div><span class="trust-val">${trust.toFixed(2)}</span></div></td>
@@ -3092,6 +3577,96 @@ function buildPaginationHTML(current, totalPages) {
   return parts.join('');
 }
 
+let lbCountry = '';
+
+function syncCountryFilter() {
+  const sel = document.getElementById('lb-country');
+  if (!sel) return;
+  const codes = [...new Set(allLeaderboardUsers.map(u => u.country).filter(Boolean))].sort();
+  if (!codes.length) { sel.hidden = true; return; }
+  sel.hidden = false;
+  sel.innerHTML = '<option value="">' + escapeHtml(t('contrib.country.all')) + '</option>' +
+    codes.map(c => '<option value="' + escapeHtml(c) + '">' + escapeHtml(c) + '</option>').join('');
+  sel.value = lbCountry;
+  if (lbCountry && !codes.includes(lbCountry)) { lbCountry = ''; sel.value = ''; }
+}
+
+// dev preview only: ?demo=1 assigns a stable fake country per username so the
+// country UI can be inspected before the coordinator exports the real field.
+const DEMO_COUNTRIES = ['US', 'DE', 'FR', 'GB', 'CA', 'IN', 'BR', 'JP', 'NL', 'AU', 'PL', 'ES'];
+const DEMO_COUNTRY = new URLSearchParams(location.search).get('demo') === '1';
+
+function demoCountry(name) {
+  const s = String(name || 'anon');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return DEMO_COUNTRIES[h % DEMO_COUNTRIES.length];
+}
+
+let lbView = 'users';
+
+function countryLabel(iso) {
+  try {
+    return new Intl.DisplayNames([currentLang || 'en'], { type: 'region' }).of(iso) || iso;
+  } catch (e) {
+    return iso;
+  }
+}
+
+function renderCountryTable() {
+  const body = document.getElementById('lb-country-body');
+  if (!body) return;
+  const agg = new Map();
+  allLeaderboardUsers.forEach(u => {
+    if (!u.country) return;
+    const a = agg.get(u.country) || { tokens: 0, users: 0 };
+    a.tokens += u.totalTokens || 0;
+    a.users += 1;
+    agg.set(u.country, a);
+  });
+  const rows = [...agg.entries()].sort((a, b) => b[1].tokens - a[1].tokens);
+  if (!rows.length) {
+    body.innerHTML = '<tr><td colspan="5" class="empty-state">' + escapeHtml(t('contrib.mode.unavailable')) + '</td></tr>';
+    return;
+  }
+  const total = rows.reduce((s, e) => s + e[1].tokens, 0) || 1;
+  body.innerHTML = rows.map(([iso, v], i) => `<tr>
+    <td>${i + 1}</td>
+    <td><span class="user-cell"><code>${escapeHtml(iso)}</code> ${escapeHtml(countryLabel(iso))}</span></td>
+    <td class="mono">${fmtNum(v.tokens)}</td>
+    <td class="mono">${v.users.toLocaleString()}</td>
+    <td class="mono">${((v.tokens / total) * 100).toFixed(1)}%</td>
+  </tr>`).join('');
+}
+
+function switchLbView(view) {
+  lbView = view === 'countries' ? 'countries' : 'users';
+  document.querySelectorAll('#lb-views .lb-mode-btn').forEach(b => {
+    const on = b.dataset.view === lbView;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  const usersWrap = document.getElementById('lb-users-wrap');
+  const countriesWrap = document.getElementById('lb-countries-wrap');
+  const pag = document.getElementById('lb-pagination');
+  const period = document.getElementById('lb-modes');
+  const search = document.querySelector('.lb-search-wrap');
+  const count = document.getElementById('lb-count');
+  if (usersWrap) usersWrap.hidden = lbView !== 'users';
+  if (countriesWrap) countriesWrap.hidden = lbView !== 'countries';
+  if (pag) pag.style.display = lbView === 'users' ? '' : 'none';
+  if (period) period.style.display = lbView === 'users' ? '' : 'none';
+  if (search) search.style.display = lbView === 'users' ? '' : 'none';
+  if (count) count.textContent = '';
+  if (lbView === 'countries') {
+    const sel = document.getElementById('lb-country');
+    if (sel) sel.hidden = true;
+    renderCountryTable();
+  } else {
+    renderLeaderboardTable();
+  }
+}
+
 function renderLeaderboardTable() {
   const tbody = document.getElementById('lb-body');
   const countEl = document.getElementById('lb-count');
@@ -3100,9 +3675,11 @@ function renderLeaderboardTable() {
   if (!tbody) return;
 
   const q = lbSearchQuery.trim().toLowerCase();
-  const filtered = q
-    ? allLeaderboardUsers.filter(u => (u.username || '').toLowerCase().includes(q))
-    : allLeaderboardUsers;
+  const filtered = allLeaderboardUsers.filter(u => {
+    if (q && !(u.username || '').toLowerCase().includes(q)) return false;
+    if (lbCountry && (u.country || '') !== lbCountry) return false;
+    return true;
+  });
 
   const total = filtered.length;
   const totalPages = Math.max(1, Math.ceil(total / LB_PAGE_SIZE));
@@ -3121,6 +3698,8 @@ function renderLeaderboardTable() {
 
   const start = (lbPage - 1) * LB_PAGE_SIZE;
   const slice = filtered.slice(start, start + LB_PAGE_SIZE);
+
+  syncCountryFilter();
 
   const rankMap = new Map();
   allLeaderboardUsers.forEach((u, i) => rankMap.set(u, i + 1));
@@ -3163,6 +3742,20 @@ function lbSyncModeUI() {
 }
 
 (function initLeaderboardControls() {
+  document.addEventListener('cgpt:lang', () => {
+    if (lbView === 'countries') renderCountryTable();
+  });
+  document.querySelectorAll('#lb-views .lb-mode-btn').forEach(btn => {
+    btn.addEventListener('click', () => switchLbView(btn.dataset.view));
+  });
+  const countryEl = document.getElementById('lb-country');
+  if (countryEl) {
+    countryEl.addEventListener('change', () => {
+      lbCountry = countryEl.value;
+      lbPage = 1;
+      renderLeaderboardTable();
+    });
+  }
   const searchEl = document.getElementById('lb-search');
   if (searchEl) {
     searchEl.addEventListener('input', (e) => {
@@ -3215,6 +3808,7 @@ async function fetchPeriodLeaderboard(mode) {
       power: r.power != null ? !!r.power : !!a.power,
     };
   });
+  if (DEMO_COUNTRY) lbCache[mode] = lbCache[mode].map(u => ({ ...u, country: demoCountry(u.username) }));
   allLeaderboardUsers = lbCache[mode];
   renderLeaderboardTable();
 }
@@ -3244,6 +3838,7 @@ async function fetchLeaderboard() {
   }
 
   lbCache.all = Array.isArray(users) ? users : [];
+  if (DEMO_COUNTRY) lbCache.all = lbCache.all.map(u => ({ ...u, country: demoCountry(u.username) }));
   allLeaderboardUsers = lbCache.all;
   renderLeaderboardTable();
 }
@@ -3312,7 +3907,7 @@ function buildLossSeries(rawData, W) {
     for (let i = a; i < z; i++) { const w = wt(rawData[i]); sl += clip(rawData[i].loss) * w; st += w; }
     buckets.push({ loss: sl / st, tokens: st });
   }
-  const h = Math.max(2, Math.round(B / 30));
+  const h = Math.max(1, Math.round(B / 55));
   const pts = [];
   for (let i = 0; i < B; i++) {
     let sl = 0, sw = 0;
@@ -3325,6 +3920,45 @@ function buildLossSeries(rawData, W) {
   return { pts, pools: n, perPoint: n / B, windowPools: Math.round((2 * h + 1) * n / B) };
 }
 
+function renderActivity() {
+  const grid = document.getElementById('activity-grid');
+  if (!grid) return;
+  const shades = ['var(--bg-softer)', '#0e4429', '#006d32', '#26a641', '#39d353'];
+  const counts = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  const since = Date.now() - 7 * 24 * 3600 * 1000;
+  let max = 0;
+  (lossHistory || []).forEach(p => {
+    const t = Number(p.ts);
+    if (!t || t < since) return;
+    const d = new Date(t);
+    const day = d.getUTCDay(), hour = d.getUTCHours();
+    counts[day][hour] += 1;
+    if (counts[day][hour] > max) max = counts[day][hour];
+  });
+  let html = '';
+  for (let h = 0; h < 24; h++) {
+    for (let d = 0; d < 7; d++) {
+      const v = counts[d][h];
+      const lvl = v === 0 ? 0 : Math.min(4, 1 + Math.floor((v / Math.max(1, max)) * 3.999));
+      const label = String(h).padStart(2, '0') + ':00 UTC · ' + v;
+      html += '<i style="background:' + shades[lvl] + '" title="' + label + '"></i>';
+    }
+  }
+  grid.innerHTML = html;
+
+  const note = document.getElementById('activity-note');
+  if (!note) return;
+  const total = counts.reduce((a, row) => a + row.reduce((x, y) => x + y, 0), 0);
+  let peakHour = 0, peakVal = -1;
+  const byHour = new Array(24).fill(0);
+  counts.forEach(row => row.forEach((v, h) => { byHour[h] += v; }));
+  byHour.forEach((v, h) => { if (v > peakVal) { peakVal = v; peakHour = h; } });
+  note.innerHTML = t('status.activity.summary', {
+    n: total.toLocaleString(),
+    hour: String(peakHour).padStart(2, '0') + ':00'
+  });
+}
+
 function drawLossGraph() {
   const canvas = document.getElementById('loss-graph-canvas');
   if (!canvas) return;
@@ -3333,6 +3967,7 @@ function drawLossGraph() {
   const W = rect.width, H = rect.height;
   if (W < 10 || H < 10) { requestAnimationFrame(drawLossGraph); return; }
 
+  renderActivity();
   const rawData = lossHistory;
   if (rawData.length < 2) {
     canvas.classList.add('hidden-graph');
@@ -3397,7 +4032,7 @@ function drawLossGraph() {
   const yLab = H - 7;
   ctx.textAlign = 'left';  ctx.fillText(fmtT(rawData[0].ts), pad, yLab);
   ctx.textAlign = 'right'; ctx.fillText(fmtT(rawData[rawData.length - 1].ts) + '  → newest', pad + pW, yLab);
-  if (W >= 620) { ctx.textAlign = 'center'; ctx.fillText(S.pools + ' pools - smoothed over ~' + S.windowPools + ' pools - extremes clipped', pad + pW / 2, yLab); }
+  if (W >= 620) { ctx.textAlign = 'center'; ctx.fillText(S.pools.toLocaleString() + ' pools merged', pad + pW / 2, yLab); }
   ctx.textAlign = 'left';  ctx.fillText(mx.toFixed(2), pad + 2, pad + 10);
   ctx.fillText(mn.toFixed(2), pad + 2, pad + pH - 4);
   { const [lx, ly] = P[P.length - 1];
@@ -3668,6 +4303,7 @@ function renderLossStat(d) {
   if (statusSub) statusSub.textContent = lossSubText(p);
   return p;
 }
+
 
 async function fetchStats() {
   try {
@@ -3943,15 +4579,46 @@ renderHealth();
 checkHealth();
 setInterval(checkHealth, 30000);
 
-/* ===== THEME ASSETS ===== */
+/* ===== THEME ===== */
+function currentTheme() {
+  const attr = document.documentElement.getAttribute('data-theme');
+  if (attr === 'light' || attr === 'dark') return attr;
+  return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
+
 function updateThemeAssets() {
   const logoImgs = Array.from(document.querySelectorAll('.logo-img')).filter(img => !img.closest('.header-measure'));
   const favicon = document.getElementById('favicon');
-  const isLight = window.matchMedia('(prefers-color-scheme: light)').matches;
-  logoImgs.forEach(img => { img.src = isLight ? 'logo-black.svg' : 'logo-white.svg'; });
-  if (favicon) favicon.href = isLight ? 'logo-black.svg' : 'logo-white.svg';
+  const isLight = currentTheme() === 'light';
+  logoImgs.forEach(img => { img.src = isLight ? 'https://raw.githubusercontent.com/Vxtzq/CrowdGPT/328458e0d5b6025718e6c040fee7dad66accda20/docs/logo-black.svg' : 'https://raw.githubusercontent.com/Vxtzq/CrowdGPT/328458e0d5b6025718e6c040fee7dad66accda20/docs/logo-white.svg'; });
+  if (favicon) favicon.href = isLight ? 'https://raw.githubusercontent.com/Vxtzq/CrowdGPT/328458e0d5b6025718e6c040fee7dad66accda20/docs/logo-black.svg' : 'https://raw.githubusercontent.com/Vxtzq/CrowdGPT/328458e0d5b6025718e6c040fee7dad66accda20/docs/logo-white.svg';
 }
-window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', updateThemeAssets);
+
+function applyTheme(theme, persist) {
+  document.documentElement.setAttribute('data-theme', theme);
+  if (persist) {
+    try { localStorage.setItem('crowdgpt-theme', theme); } catch (e) {}
+  }
+  updateThemeAssets();
+  const btn = document.getElementById('theme-toggle');
+  if (btn) {
+    const next = theme === 'light' ? 'dark' : 'light';
+    const label = 'Switch to ' + next + ' theme';
+    btn.setAttribute('aria-label', label);
+    btn.title = label;
+  }
+}
+
+function initThemeToggle() {
+  const btn = document.getElementById('theme-toggle');
+  if (!btn) return;
+  btn.addEventListener('click', () => {
+    applyTheme(currentTheme() === 'light' ? 'dark' : 'light', true);
+  });
+  applyTheme(currentTheme(), false);
+}
+
+initThemeToggle();
 
 /* ===== HEADER OVERFLOW -> HAMBURGER MODE ===== */
 function createHeaderMeasure() {
@@ -3984,7 +4651,11 @@ function updateHeaderMode() {
   const available = inner.clientWidth - padX;
   const needed = measure.scrollWidth;
 
-  header.classList.toggle('header-compact', needed > available + 1);
+  // hysteresis: entering compact needs a real overflow, leaving it needs a little slack,
+  // otherwise sub-pixel zoom rounding flips the bar back and forth
+  const isCompact = header.classList.contains('header-compact');
+  const shouldCompact = needed > (isCompact ? available - 8 : available + 1);
+  if (shouldCompact !== isCompact) header.classList.toggle('header-compact', shouldCompact);
 }
 
 createHeaderMeasure();
@@ -4372,6 +5043,7 @@ applyTranslations();
 
 fetchStats();
 fetchLeaderboard();
+loadCountryBoard();
 fetchLossHistory();
 statsInterval = setInterval(fetchStats, 15000);
 lbInterval = setInterval(fetchLeaderboard, 30000);
@@ -4413,13 +5085,20 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
   --ann-btn-hover:rgba(251,191,36,.16);
 }
 @media (prefers-color-scheme: light){
-  :root{
+  :root:not([data-theme]){
     --ann-text:#7a4a00;
     --ann-bg:rgba(217,154,0,.13);
     --ann-line:rgba(180,120,0,.30);
     --ann-btn-line:rgba(122,74,0,.36);
     --ann-btn-hover:rgba(217,154,0,.22);
   }
+}
+:root[data-theme="light"]{
+  --ann-text:#7a4a00;
+  --ann-bg:rgba(217,154,0,.13);
+  --ann-line:rgba(180,120,0,.30);
+  --ann-btn-line:rgba(122,74,0,.36);
+  --ann-btn-hover:rgba(217,154,0,.22);
 }
 
 .cgpt-ann{
@@ -4517,10 +5196,6 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
 
 /* ---------- hero / CTA polish ---------- */
 .hero-btns{row-gap:12px;}
-@container (max-width:560px){
-  .hero-btns{display:flex;width:100%;flex-direction:column;align-items:stretch;}
-  .hero-btns .btn{width:100%;justify-content:center;}
-}
 @media (max-width:720px){
   .hero-image-wrap{margin-bottom:4px;}
   .fit-image{border-radius:22px;}
@@ -4920,6 +5595,141 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
   loadLossHistory();
   fetchLossHistory();
   fetchStats();
+})();
+</script>
+
+<script>
+const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 1000,295zM995,299 996,298 996,299 996,300 994,301 993,300 992,299 994,298 995,299zM1,294 0,296 0,296 0,295 1,294z","TZ":"M594,253 595,253 605,259 605,260 609,263 608,266 608,268 610,269 610,270 609,271 609,272 609,274 610,275 611,278 612,279 612,279 610,280 607,281 605,281 604,282 602,282 601,283 598,282 596,282 595,278 594,277 594,276 591,276 589,275 588,274 586,274 585,273 585,273 584,270 582,268 582,266 582,265 582,262 583,262 584,261 585,260 585,259 585,258 585,258 585,257 585,257 585,256 586,255 584,253 586,253 588,253 594,253z","EH":"M476,173 476,173 476,174 476,178 467,178 467,185 464,185 464,187 464,191 453,191 453,192 453,190 453,190 459,190 459,189 460,188 461,184 465,181 467,178 467,178 468,175 471,175 472,175 473,175 474,175 476,175 476,173 476,173z","CA":"M159,114 158,114 153,111 151,110 146,109 144,106 145,105 141,104 141,101 138,99 137,98 137,98 139,96 139,95 134,93 131,90 130,88 127,86 125,85 124,84 121,85 118,86 116,84 114,83 111,83 108,82 108,67 108,56 108,56 114,57 118,58 121,59 123,58 127,57 131,57 135,56 140,55 141,56 143,56 144,54 146,54 151,57 154,55 155,57 158,57 159,56 163,56 167,57 173,58 177,59 180,59 184,60 180,61 185,62 192,62 195,61 198,63 201,61 198,60 200,59 203,59 205,59 207,60 210,61 213,61 218,62 222,62 226,62 226,60 229,60 233,60 233,63 235,61 237,61 238,58 235,56 232,55 232,52 236,50 239,51 242,52 246,55 243,56 248,57 248,60 252,58 256,59 255,62 257,63 260,61 262,59 262,56 266,56 270,56 274,58 274,59 272,61 274,62 274,64 268,66 265,66 262,65 261,66 258,69 257,70 254,72 250,72 248,73 248,75 245,76 241,78 238,81 237,83 237,86 241,87 242,89 244,91 248,91 253,92 255,93 257,94 261,95 264,96 268,96 272,97 271,99 272,102 274,105 278,108 280,107 282,104 280,100 278,98 283,97 286,95 287,93 287,91 285,89 282,87 285,84 284,81 283,77 285,76 290,77 293,77 295,76 298,78 301,79 302,80 307,80 307,83 308,86 310,87 312,88 316,87 319,84 321,82 323,85 326,88 330,92 328,94 332,95 334,97 339,97 341,98 342,101 344,101 345,102 345,105 343,106 341,107 337,108 333,110 328,111 323,110 318,110 316,110 313,112 310,114 306,117 302,120 305,120 309,116 315,114 319,113 322,115 319,116 320,120 321,122 324,123 329,122 332,119 332,121 334,122 330,124 324,126 322,127 318,129 316,129 316,126 321,124 317,124 314,125 312,123 312,119 310,118 309,119 308,118 306,120 305,122 304,124 302,124 302,124 301,125 296,125 292,125 291,126 288,128 288,128 287,129 284,129 281,129 280,129 280,130 281,131 281,131 277,132 274,133 271,134 270,134 269,134 269,133 269,133 270,132 271,131 272,129 271,127 271,124 268,123 268,122 268,122 267,122 266,122 266,121 266,121 265,121 265,121 264,120 264,120 262,119 260,118 257,117 254,116 252,117 251,117 248,116 245,116 243,115 240,115 238,115 237,114 237,113 236,113 236,114 230,114 220,114 211,114 203,114 194,114 186,114 178,114 175,114 167,114 159,114zM267,76 269,75 273,75 272,76 269,77 267,77 267,76zM278,48 275,46 276,45 277,45 283,45 288,47 288,48 285,48 282,48 279,48 278,48zM277,78 278,77 279,77 280,77 279,79 278,79 277,78 277,78zM240,42 238,43 234,43 231,42 232,41 236,40 239,41 240,42zM239,35 238,35 233,35 232,34 238,34 240,34 239,35zM231,31 235,32 234,33 230,34 227,33 226,32 226,31 230,31 231,31zM255,43 251,43 243,42 242,41 242,39 239,38 233,38 230,37 231,36 237,36 240,37 246,37 248,38 247,39 250,39 252,40 256,40 260,40 264,40 270,40 275,40 278,41 278,42 276,43 272,43 269,43 261,43 255,43zM191,33 195,33 194,34 189,35 185,34 187,33 191,33zM192,31 195,32 192,32 187,32 187,32 190,31 192,31zM346,108 344,109 342,112 344,111 346,111 345,112 347,113 349,112 352,113 351,115 352,115 353,116 354,118 353,120 351,120 350,120 350,118 349,117 346,120 344,120 346,118 344,118 341,118 335,118 335,117 337,116 336,115 338,114 341,109 342,108 345,107 346,107 346,108zM267,69 270,70 273,71 274,72 276,72 278,73 275,74 271,73 269,72 266,73 262,75 262,73 258,74 260,72 260,70 261,67 263,68 264,69 265,68 267,69zM281,49 284,48 290,49 294,51 294,52 299,51 302,53 309,54 311,55 314,58 309,59 315,61 320,62 324,64 328,64 327,66 322,69 319,68 315,66 311,66 311,68 314,69 317,70 319,71 320,74 319,76 316,75 309,73 313,75 316,77 316,78 309,77 303,75 299,74 300,73 296,72 292,70 292,71 284,72 282,71 284,69 289,68 295,68 294,67 295,66 298,63 297,62 296,61 292,60 286,59 288,58 285,56 283,56 281,55 279,56 274,56 264,56 258,55 254,54 251,53 254,52 250,52 249,49 252,47 254,46 262,45 260,47 262,48 264,46 271,45 276,48 276,50 281,49zM238,44 243,44 249,45 244,47 241,48 238,50 235,50 233,47 233,46 235,45 238,44zM159,39 159,39 164,36 169,35 173,35 177,34 177,36 175,37 172,38 167,39 162,39 159,39zM131,100 134,100 133,103 136,105 134,105 133,104 132,102 130,102 130,100 130,100 131,100zM207,30 212,30 220,31 222,32 223,34 219,33 214,32 208,32 210,32 207,31 207,30zM157,115 156,116 151,114 150,113 148,112 147,112 144,111 143,110 143,109 146,110 148,110 151,110 152,111 153,113 156,114 157,115zM162,43 166,44 174,44 176,45 179,46 176,47 169,49 165,50 165,52 158,53 157,52 150,50 151,49 153,47 156,45 153,44 162,43zM200,39 203,39 206,39 206,40 205,42 195,42 188,43 184,43 184,42 190,41 177,42 173,41 177,38 179,38 187,38 192,40 197,40 193,38 196,37 198,37 199,38 200,39zM204,47 207,48 209,51 210,53 214,54 220,56 219,57 215,57 216,58 216,59 210,59 206,58 202,58 197,59 190,59 185,60 184,58 180,58 178,58 174,56 176,55 180,55 184,55 188,54 182,54 176,54 172,54 171,53 178,52 173,52 168,51 171,49 173,48 180,46 183,47 182,48 188,47 192,49 195,47 197,48 200,51 201,50 199,47 201,47 204,47zM221,48 218,46 221,45 224,46 230,45 230,46 228,47 232,48 231,51 227,52 224,52 222,51 215,49 215,48 221,48zM204,46 208,45 210,46 207,48 203,46 204,46zM226,37 228,38 229,40 227,42 223,42 220,42 220,40 215,40 215,38 218,38 222,37 226,37 226,37zM233,26 235,25 238,25 237,24 243,24 247,26 252,26 256,27 258,29 262,30 258,30 253,32 248,33 242,32 239,31 239,30 241,30 236,30 233,29 231,27 233,26zM246,22 250,22 253,22 258,21 262,20 266,21 269,21 271,20 275,19 280,19 288,19 290,19 298,19 304,19 310,19 317,19 323,20 328,20 328,21 321,22 315,23 312,24 318,24 312,25 307,26 302,28 296,29 295,29 286,30 290,30 288,30 291,32 288,33 284,34 282,35 278,36 279,36 284,36 284,37 276,38 269,38 261,38 257,38 251,38 251,36 256,36 255,34 256,33 264,35 260,33 256,32 258,31 263,31 264,30 260,28 258,27 266,27 268,28 273,26 266,26 257,26 252,25 249,24 246,24 246,22zM291,63 289,64 286,64 286,62 287,61 289,60 291,61 291,62 291,63zM233,57 234,58 233,59 229,58 227,58 223,57 225,56 227,55 230,56 232,56 233,57zM321,112 322,111 325,112 328,113 328,114 327,114 323,113 321,112zM322,119 323,121 325,121 328,121 326,122 325,122 322,121 321,120 322,119z","US":"M159,114 167,114 175,114 178,114 186,114 194,114 203,114 211,114 220,114 230,114 236,114 236,113 237,113 237,114 238,115 240,115 243,115 245,116 248,116 251,117 252,117 254,116 257,117 260,118 262,119 264,120 264,120 265,121 265,121 266,121 266,121 266,122 267,122 268,122 268,122 268,123 271,124 271,127 272,129 271,131 270,132 269,133 269,133 269,134 270,134 271,134 274,133 277,132 281,131 281,131 280,130 280,129 281,129 284,129 287,129 288,128 288,128 291,126 292,125 296,125 301,125 302,124 302,124 304,124 305,122 306,120 308,118 309,119 310,118 312,119 312,123 314,125 314,126 311,127 308,128 305,129 304,130 303,131 303,132 304,134 305,134 305,133 306,134 306,134 304,135 302,135 300,135 299,135 298,136 295,136 299,136 300,136 296,137 294,137 295,137 294,138 294,138 294,140 292,142 292,141 291,141 290,140 291,142 292,142 292,143 291,144 289,147 289,146 290,145 288,144 288,141 287,142 288,144 286,144 288,145 288,147 289,148 289,148 290,151 288,153 285,154 283,156 282,156 280,157 280,158 277,160 275,161 274,163 274,165 274,167 275,169 276,171 276,172 278,175 278,177 277,178 277,180 276,180 274,180 274,179 273,178 272,176 270,174 270,172 270,171 270,169 268,167 266,166 264,168 263,168 262,166 260,166 257,166 254,166 252,166 251,166 252,167 252,168 252,169 252,169 251,169 250,169 248,169 246,168 243,168 241,167 239,168 237,168 234,170 232,171 230,173 230,174 230,176 230,177 230,178 229,178 227,178 225,177 224,175 224,174 222,172 221,170 220,168 218,167 215,167 214,170 211,169 210,168 209,166 208,165 207,164 205,163 204,162 199,162 199,163 197,163 192,163 185,161 181,160 181,159 178,159 175,160 174,158 172,157 171,156 171,156 169,155 168,155 166,154 165,154 165,152 162,150 160,146 160,145 158,144 156,142 156,140 154,138 155,136 155,133 154,131 155,129 156,126 156,124 155,120 154,117 154,116 154,116 158,117 160,119 160,118 160,116 159,114zM68,194 69,194 69,195 70,196 70,196 69,197 68,197 68,198 67,197 67,196 66,195 67,195 67,194 67,194 67,194 67,194 68,194zM67,192 66,193 66,193 65,192 65,192 65,192 65,192 66,192 67,192zM65,191 64,192 63,191 63,191 65,191zM61,190 61,190 62,191 62,191 62,191 61,191 60,190 60,190 61,190zM57,188 57,189 57,189 56,189 56,188 57,188 57,188zM38,82 40,82 40,84 38,84 36,84 35,83 38,82zM74,89 76,89 77,90 75,91 72,92 71,92 70,90 73,89 74,89zM108,56 108,56 108,67 108,82 111,83 114,83 116,84 118,86 121,85 124,84 125,85 127,86 130,88 131,90 134,93 139,95 139,96 137,98 137,98 137,98 136,97 133,96 133,93 129,91 128,88 125,88 120,88 117,88 112,85 109,84 104,83 100,83 95,82 91,81 88,82 89,83 87,84 84,84 82,85 79,86 78,84 79,81 82,80 82,80 78,81 76,83 72,85 74,86 72,88 69,90 66,90 65,92 61,93 60,94 57,96 55,95 52,96 49,97 47,98 42,99 42,98 45,97 48,96 50,95 54,94 55,93 59,92 60,91 62,90 62,88 64,86 61,87 60,87 58,88 56,86 56,87 55,86 52,87 50,87 50,85 50,84 49,83 45,84 43,83 41,82 41,80 39,79 40,78 42,76 43,75 45,74 47,75 49,74 51,74 53,73 53,72 51,71 53,70 52,70 49,71 48,71 46,71 42,71 38,70 36,69 33,68 37,66 43,65 45,65 45,66 51,66 49,65 45,64 43,62 41,61 37,60 38,59 43,59 47,57 47,56 50,55 53,54 58,53 61,53 65,52 69,52 71,54 72,53 77,53 77,54 81,54 84,54 90,55 95,55 97,56 101,55 105,56 108,56 108,56zM23,73 25,73 26,73 29,74 31,74 31,74 29,75 27,74 26,74 24,74 23,74 23,73z","KZ":"M743,113 741,115 738,115 738,118 737,119 731,118 729,124 728,124 722,125 725,130 723,131 723,132 721,132 720,131 716,131 711,131 710,131 706,130 705,130 704,132 700,131 698,131 697,133 696,133 692,135 691,137 690,137 689,136 685,136 685,133 683,133 684,131 680,128 676,129 672,129 670,127 667,126 663,124 662,123 655,125 656,135 654,135 652,133 650,132 647,133 646,134 646,133 646,132 646,131 643,130 641,128 640,127 640,126 642,126 642,124 645,124 647,124 648,122 647,120 645,120 642,119 639,120 636,121 635,121 635,119 634,117 631,118 629,116 631,114 630,113 632,110 635,112 635,109 641,106 645,106 652,108 655,109 658,108 662,108 666,110 666,109 670,109 671,108 667,106 669,104 669,104 671,103 669,101 671,100 681,99 682,98 689,97 692,96 697,97 698,100 701,99 704,100 704,101 707,101 714,99 713,100 716,102 722,109 724,107 728,109 732,108 733,109 734,110 736,111 738,112 741,112 743,113z","UZ":"M656,135 655,125 662,123 663,124 667,126 670,127 672,129 676,129 680,128 684,131 683,133 685,133 685,136 689,136 690,137 691,137 692,135 696,133 697,133 698,133 696,135 698,136 700,135 703,136 699,138 697,138 696,138 696,138 696,136 693,137 692,139 690,140 688,140 687,141 689,142 690,144 688,147 686,146 685,146 685,144 681,143 678,142 676,141 673,139 672,136 671,135 668,136 667,135 667,133 663,131 660,133 658,134 659,135 656,135z","PG":"M892,257 896,259 902,261 904,262 905,264 906,265 910,267 911,268 908,269 909,270 911,272 913,275 915,275 915,276 917,277 916,277 919,279 919,279 917,280 916,279 914,279 911,278 909,276 907,275 906,272 902,271 900,272 898,273 898,275 896,276 895,275 892,275 892,266 892,257zM924,260 925,261 925,262 924,263 924,262 923,260 922,260 920,258 918,258 919,257 921,258 922,258 923,259 924,260zM920,266 919,267 917,268 916,268 914,267 912,266 912,265 915,266 916,265 917,264 917,264 917,265 919,265 920,264 921,263 921,262 923,262 923,262 923,264 922,265 921,265 920,266zM930,265 931,266 932,267 933,268 933,269 932,269 931,268 930,266 929,264 930,264 930,265z","ID":"M892,257 892,266 892,275 889,273 886,272 886,273 882,273 883,271 885,270 884,267 883,265 878,263 876,262 871,260 870,261 869,261 869,260 869,259 867,258 870,257 872,257 871,256 867,256 866,254 864,254 863,253 866,252 868,251 872,252 873,253 873,258 876,259 879,256 882,255 884,255 887,256 889,257 892,257zM847,275 847,275 848,276 846,278 843,279 843,278 843,278 844,276 847,275zM873,269 872,267 873,266 874,265 874,266 874,267 873,269zM828,238 826,241 828,244 827,245 830,248 827,248 826,250 826,252 824,254 824,257 823,261 822,260 819,261 818,260 816,260 815,259 811,260 810,258 808,258 806,258 806,254 804,254 803,251 803,249 803,246 805,244 805,246 807,248 809,247 810,248 812,246 814,246 816,247 818,246 820,242 821,241 822,238 825,238 828,238zM859,258 862,259 863,261 861,260 859,259 857,260 855,259 856,258 859,258zM852,260 850,260 850,259 853,259 854,260 852,260zM855,244 856,246 857,246 858,247 857,249 856,249 856,251 857,252 856,252 855,251 854,247 854,245 855,244zM842,248 845,248 847,245 848,246 846,249 844,249 841,249 836,249 834,249 833,251 836,254 837,253 843,252 842,253 841,253 840,254 838,255 840,259 840,260 842,263 842,265 841,266 840,265 841,262 838,264 838,263 838,262 836,260 836,257 834,258 834,261 834,265 833,266 832,265 832,262 832,260 831,260 830,258 831,256 832,254 833,250 833,248 836,246 838,247 842,248zM834,278 830,276 833,276 834,277 836,278 835,278 834,278zM837,274 839,274 841,272 841,274 837,275 833,274 833,274 835,273 837,274zM828,273 830,273 831,274 828,275 826,275 824,275 825,274 827,274 828,272 828,273zM801,268 802,269 807,269 808,268 813,269 814,271 818,272 821,273 818,274 815,273 813,273 810,273 807,273 804,272 802,271 801,272 796,270 795,269 793,269 795,266 798,266 800,268 801,268zM790,253 790,255 791,256 793,257 795,258 794,262 794,266 791,266 788,264 785,262 784,260 782,258 780,256 778,252 776,250 775,247 774,245 771,243 770,241 768,239 765,236 765,235 766,235 771,235 773,238 775,240 777,241 780,244 782,244 785,246 786,248 788,250 787,252 789,253 790,253z","AR":"M309,396 310,398 312,400 315,401 319,402 318,403 315,404 314,402 312,402 309,402 309,396zM340,334 339,336 338,339 338,342 338,342 338,344 338,346 341,348 341,350 342,351 342,352 340,356 336,358 330,358 327,358 327,360 327,362 327,363 326,364 323,364 320,363 319,364 320,367 321,368 323,367 324,368 321,369 319,371 318,374 318,375 315,375 313,376 312,379 315,381 318,381 317,384 313,385 312,388 309,390 308,391 309,394 311,395 310,395 307,395 300,394 299,393 299,391 297,391 296,390 296,387 298,386 299,384 299,383 300,380 301,377 301,375 302,374 302,373 301,373 302,372 300,371 300,367 301,367 300,363 301,361 302,358 303,357 302,354 302,352 304,350 304,348 306,345 306,342 305,342 304,337 306,334 306,332 306,329 308,326 310,325 310,324 310,323 310,318 313,317 314,314 314,313 316,311 320,311 321,313 322,311 325,311 326,312 331,316 333,317 337,319 340,320 340,321 337,325 340,326 343,326 345,326 348,324 348,322 350,321 351,323 351,325 349,326 347,327 344,330 340,334z","CL":"M309,396 309,402 312,402 314,402 313,404 311,404 309,404 308,404 306,403 303,403 299,401 296,400 293,397 295,397 299,399 302,400 304,399 305,397 307,396 309,396zM307,299 308,301 308,303 310,304 309,307 310,310 312,314 314,313 314,314 313,317 310,318 310,323 310,324 310,325 308,326 306,329 306,332 306,334 304,337 305,342 306,342 306,345 304,348 304,350 302,352 302,354 303,357 302,358 301,361 300,363 301,367 300,367 300,371 302,372 301,373 302,373 302,374 301,375 301,377 300,380 299,383 299,384 298,386 296,387 296,390 297,391 299,391 299,393 300,394 307,395 310,395 307,395 306,396 303,397 303,400 302,400 298,399 295,397 295,397 292,395 291,393 292,392 290,390 290,385 291,382 294,380 290,380 292,377 294,372 297,374 298,368 296,367 295,370 294,370 294,366 295,361 297,359 296,356 296,353 297,353 298,349 300,344 302,340 301,336 302,334 301,330 303,327 304,321 304,316 305,309 305,305 304,301 306,300 307,299z","CD":"M582,262 582,265 582,266 582,268 584,270 585,273 585,273 584,273 581,273 580,274 579,276 580,277 579,280 579,283 580,283 582,284 582,284 582,287 580,287 579,285 578,284 576,284 576,282 574,283 572,283 571,282 569,281 568,281 567,280 566,280 565,280 563,281 562,280 562,281 562,278 561,276 561,275 561,273 560,272 560,270 557,270 557,269 556,269 556,270 554,270 553,272 553,272 551,272 550,272 548,272 548,271 547,270 546,268 545,266 537,266 536,267 535,267 534,267 534,266 534,266 535,265 535,264 536,263 537,264 538,262 539,262 540,263 540,264 542,262 544,261 544,260 544,258 546,255 547,253 549,252 549,251 549,250 550,249 549,248 550,245 550,243 551,242 551,240 552,238 553,237 554,236 556,237 558,238 560,238 562,239 563,237 563,237 565,237 568,236 569,236 570,236 570,236 571,235 573,236 575,236 576,236 578,238 579,238 580,238 581,238 582,237 583,238 586,240 586,240 586,244 587,244 586,245 585,246 584,247 583,248 583,251 582,252 582,254 581,254 581,256 581,256 581,258 581,259 582,262z","SO":"M616,255 614,252 614,242 616,239 617,238 619,238 621,236 625,236 633,228 635,226 636,224 636,222 636,220 636,218 636,218 636,218 637,218 638,218 640,218 641,217 642,217 642,217 642,219 642,220 641,221 640,224 639,228 637,231 635,235 633,238 629,242 627,244 622,247 620,249 617,253 616,254 616,255z","KE":"M609,263 605,260 605,259 595,253 594,253 594,250 595,249 596,247 597,245 596,242 596,240 594,238 596,236 598,235 600,235 600,237 600,238 602,238 606,240 607,240 607,240 608,240 610,240 611,239 613,238 614,239 616,239 614,242 614,252 616,255 614,256 613,257 612,257 611,259 611,260 610,262 609,263z","SD":"M568,227 566,226 565,225 565,224 565,223 565,222 564,220 564,219 564,218 562,218 562,216 562,215 561,215 561,214 562,213 562,212 562,211 562,210 563,208 564,206 566,207 566,196 566,194 569,194 569,189 581,189 591,189 602,189 603,192 603,192 603,195 604,198 605,199 607,200 605,202 603,202 602,203 602,205 601,209 601,210 601,212 600,215 598,216 597,219 596,220 595,220 594,223 594,226 594,224 594,224 594,222 594,221 592,220 592,218 592,216 591,216 591,217 589,217 590,218 590,219 588,221 587,223 586,223 583,221 582,222 582,223 581,223 580,224 578,224 577,223 575,223 574,224 574,224 572,222 572,221 570,222 569,223 568,225 567,226 566,226 568,227z","TD":"M566,196 566,207 564,206 563,208 562,210 562,211 562,212 562,213 561,214 561,215 562,215 562,216 562,218 564,218 564,219 562,220 560,221 558,224 556,225 553,225 552,225 552,226 551,227 550,228 546,229 546,228 545,228 545,229 542,229 543,229 542,227 542,226 540,225 539,224 539,222 541,222 541,222 543,222 542,220 542,218 541,216 540,214 540,213 539,213 539,211 538,210 539,206 542,204 542,200 544,195 544,193 543,192 543,192 542,191 541,186 544,185 555,190 566,196z","HT":"M301,195 301,197 301,198 300,198 301,199 301,200 299,199 298,200 296,199 295,200 293,199 293,198 296,198 298,199 299,198 298,197 298,196 296,195 297,195 298,195 301,195z","DO":"M301,200 301,199 300,198 301,198 301,197 301,195 301,195 303,195 305,196 306,195 306,196 308,196 308,197 309,197 310,198 309,199 308,199 307,199 306,199 305,199 304,200 304,199 303,199 302,201 301,201 301,200z","RU":"M996,52 1000,51 1000,53 997,53 996,52zM636,121 635,123 632,123 630,126 632,129 632,131 635,134 635,134 633,135 633,136 632,136 630,134 629,134 627,133 626,132 624,131 622,132 622,131 618,130 614,130 611,129 611,129 607,127 604,126 602,124 604,124 606,122 605,120 609,119 609,119 606,119 606,118 608,117 610,117 611,116 610,114 611,113 611,112 607,111 606,111 604,110 602,110 598,110 598,109 597,108 595,108 595,107 596,106 594,105 591,105 590,105 589,105 588,105 588,105 588,104 587,103 588,102 590,102 591,102 590,101 588,101 588,100 587,100 585,98 586,97 586,96 583,95 582,95 581,95 578,94 577,92 577,91 576,90 577,90 576,87 578,85 578,85 578,85 581,83 578,82 578,82 584,78 586,77 588,75 583,74 585,72 582,70 584,67 581,64 583,62 579,60 579,58 582,58 586,57 586,57 589,56 594,58 601,58 612,61 614,63 614,64 611,66 607,67 594,65 592,65 597,67 597,68 597,71 601,72 603,73 603,71 602,70 603,69 610,71 612,70 610,68 617,65 620,66 622,66 624,65 621,63 623,61 621,60 628,60 630,62 626,62 627,64 629,65 633,64 634,62 640,61 649,59 651,59 649,61 652,61 654,60 659,60 663,59 666,60 670,58 667,57 668,56 676,57 680,58 690,61 692,59 689,58 689,57 686,57 687,56 685,54 685,53 690,50 692,48 694,47 702,48 702,49 700,52 701,52 702,54 702,58 705,60 703,62 698,66 701,66 702,65 705,64 706,63 708,62 707,60 708,58 705,58 704,57 707,54 703,52 708,50 707,48 709,48 710,49 709,52 712,52 711,50 716,49 721,49 726,51 724,48 724,45 728,45 735,45 741,45 739,43 742,41 745,41 751,40 758,40 759,39 766,38 769,39 775,38 780,38 781,36 783,35 790,34 795,35 791,36 797,36 798,38 800,37 808,37 815,38 817,39 816,41 813,42 806,43 804,44 807,44 811,45 814,44 815,46 817,46 821,45 830,46 831,47 842,47 842,45 848,46 853,46 857,47 858,49 857,50 860,52 865,53 867,50 872,52 877,51 882,52 884,51 888,51 886,49 890,48 915,49 918,51 925,53 936,53 942,53 944,54 944,56 947,57 951,56 956,56 961,57 966,57 971,59 974,58 972,56 974,55 982,56 988,56 996,57 1000,58 1000,70 1000,70 996,71 993,70 995,72 997,74 998,75 999,76 998,77 993,76 985,78 982,79 978,81 974,82 973,84 969,82 962,84 961,83 958,84 954,84 953,86 950,88 950,89 953,90 953,94 950,94 949,96 950,98 946,99 944,102 940,103 940,106 936,108 934,106 933,102 932,96 933,92 935,91 936,89 940,89 945,85 950,82 955,80 957,76 954,76 952,79 945,82 942,78 935,79 928,84 931,86 924,86 920,87 920,85 916,84 913,86 904,85 895,86 886,91 875,98 880,98 881,100 884,101 886,99 889,100 893,102 893,105 890,108 890,111 889,115 885,119 884,121 880,125 876,128 875,129 871,131 869,131 867,130 864,132 863,133 863,133 863,133 863,133 863,132 863,132 863,131 864,131 865,128 864,125 866,124 870,125 872,122 872,119 874,118 875,115 870,116 868,117 864,117 863,115 859,113 855,112 854,109 853,107 852,106 850,103 847,102 843,102 840,102 836,102 834,104 835,104 835,106 834,106 831,110 831,111 827,112 824,111 821,112 819,111 818,110 814,112 810,113 807,114 804,113 801,113 800,112 797,110 794,110 791,110 788,111 784,110 784,108 780,107 778,107 775,105 772,108 773,110 770,112 766,111 763,111 762,110 759,110 756,109 752,110 747,113 744,113 743,113 741,112 738,112 736,111 734,110 733,109 732,108 728,109 724,107 722,109 716,102 713,100 714,99 707,101 704,101 704,100 701,99 698,100 697,97 692,96 689,97 682,98 681,99 671,100 669,101 671,103 669,104 669,104 667,106 671,108 670,109 666,109 666,110 662,108 658,108 655,109 652,108 645,106 641,106 635,109 635,112 632,110 630,113 631,114 629,116 631,118 634,117 635,119 635,121 636,121zM760,25 766,24 772,26 778,28 778,31 772,31 764,30 759,29 757,27 753,27 760,25zM786,30 793,31 792,32 776,34 781,30 784,30 786,30zM886,38 893,39 903,40 901,42 891,42 886,43 880,41 882,39 886,38zM912,41 919,41 916,42 911,42 906,41 907,40 912,41zM888,46 891,45 895,45 899,46 899,47 895,47 889,46 888,46zM625,26 630,26 634,26 635,26 636,26 639,25 643,26 642,26 638,27 636,27 635,27 632,28 629,27 631,26 625,26zM563,99 558,99 555,99 555,98 559,97 562,97 563,98 563,98 563,99zM649,45 655,43 654,41 661,40 670,38 679,38 684,37 689,36 691,37 689,38 680,40 671,41 662,44 658,46 654,49 654,51 660,54 658,54 649,53 648,52 643,52 643,50 646,49 646,48 651,46 649,45zM897,101 898,104 898,106 899,109 902,114 898,113 896,117 899,120 899,122 896,120 895,122 894,120 894,117 894,114 895,112 895,108 893,106 894,102 896,101 895,99 896,99 897,101zM14,63 14,65 16,66 15,64 23,64 28,67 25,68 21,68 21,71 20,72 17,71 15,70 11,70 10,68 8,68 5,68 3,67 4,66 0,67 2,68 0,70 0,58 7,61 14,63zM4,53 0,53 0,51 0,51 3,51 7,52 6,52 4,53zM593,122 594,122 596,122 596,122 597,123 597,123 597,123 599,124 602,124 601,125 598,125 594,127 593,126 593,125 590,124 591,124 593,123 593,122z","BS":"M281,176 282,175 284,175 284,176 281,177 281,176zM284,175 286,176 286,178 285,178 285,176 284,175 284,175zM283,180 284,180 285,182 285,184 284,184 283,182 282,182 283,180z","FK":"M330,394 333,392 336,393 337,392 340,393 339,394 335,395 334,394 331,395 330,394z","NO":"M542,29 543,28 547,28 551,29 560,31 553,32 551,34 549,34 548,37 544,37 538,35 541,34 537,33 531,31 529,29 537,28 538,29 542,29zM586,57 582,58 579,58 581,56 577,55 573,56 571,58 569,59 566,59 562,59 559,57 557,58 556,58 555,60 550,60 549,61 547,61 545,63 542,66 538,70 539,71 538,72 535,72 533,75 533,78 535,80 534,83 532,85 531,86 529,85 523,88 520,89 516,87 515,84 514,78 516,76 524,74 529,71 534,67 541,62 546,60 553,56 559,55 564,55 568,53 573,53 578,52 587,54 583,55 586,57zM576,28 572,29 564,29 556,29 555,28 551,28 548,27 557,26 561,27 564,26 571,27 576,28zM569,34 562,35 558,34 560,34 558,33 564,32 565,33 569,34z","GL":"M370,20 379,19 389,19 393,18 402,18 425,18 442,20 437,21 426,21 411,22 413,22 423,22 431,23 436,22 439,23 436,25 443,24 456,22 464,23 466,24 455,26 453,27 444,27 451,27 448,29 445,31 445,34 449,36 444,36 440,37 445,39 446,41 443,41 446,44 440,44 443,45 442,46 438,46 434,46 438,48 438,50 433,48 431,49 435,50 438,52 440,54 435,54 432,53 429,52 430,54 427,55 434,55 438,55 430,58 423,60 415,61 412,61 409,62 405,65 399,67 397,67 393,68 389,68 387,70 387,72 386,74 381,76 382,78 381,80 380,83 376,83 372,81 366,81 363,79 361,77 357,73 355,71 355,69 351,66 352,64 350,63 353,60 357,59 358,58 359,56 356,57 354,57 352,58 348,57 348,55 349,53 352,53 357,54 352,52 350,51 347,52 345,51 348,48 346,47 344,45 341,42 337,41 337,40 330,39 324,38 316,38 310,39 306,38 302,36 309,35 314,35 303,34 296,33 297,32 307,31 318,30 318,28 311,28 314,26 323,24 327,24 326,23 332,22 341,22 350,22 353,22 360,21 367,22 371,22 376,23 370,22 370,20z","TF":"M692,385 693,386 696,386 696,387 695,388 691,388 691,387 691,386 692,385z","TL":"M847,275 848,274 850,273 852,273 853,273 854,273 853,274 850,275 848,276 847,275 847,275z","ZA":"M545,329 547,328 548,329 548,330 550,330 551,331 553,330 555,329 555,319 556,319 558,322 557,324 558,324 560,324 561,323 563,322 563,321 565,320 566,320 567,321 570,321 571,321 572,320 572,319 574,318 574,317 575,316 578,313 582,311 583,311 584,312 585,312 587,312 588,316 589,318 588,321 588,322 587,321 586,322 586,322 585,323 585,324 587,326 588,326 589,324 591,324 590,326 590,329 590,330 588,331 587,332 586,333 585,334 584,336 580,339 578,341 576,342 573,343 572,344 572,344 570,344 568,344 566,344 564,344 563,344 560,345 558,346 556,347 554,347 553,346 552,346 551,344 551,345 551,344 551,342 550,341 551,340 551,338 549,335 547,333 547,333 545,329zM580,330 579,330 578,330 576,331 575,333 577,335 578,335 579,334 580,334 581,333 582,331 580,330z","LS":"M580,330 582,331 581,333 580,334 579,334 578,335 577,335 575,333 576,331 578,330 579,330 580,330z","MX":"M175,160 178,159 181,159 181,160 185,161 192,163 197,163 199,163 199,162 204,162 205,163 207,164 208,165 209,166 210,168 211,169 214,170 215,167 218,167 220,168 221,170 222,172 224,174 224,175 225,177 227,178 229,178 230,178 229,181 229,183 228,186 228,188 229,189 230,190 230,193 232,195 232,196 234,198 237,198 238,200 240,199 242,198 244,198 246,198 248,196 248,195 249,192 249,192 251,191 254,190 256,190 258,190 259,191 259,192 257,194 257,195 257,196 257,197 256,199 255,199 255,199 254,199 253,200 253,200 252,200 252,200 250,200 247,200 247,202 246,202 247,203 248,204 248,204 249,204 249,205 245,205 244,208 244,208 244,209 244,210 241,207 239,206 237,205 235,205 233,206 232,206 230,206 228,205 225,204 223,204 220,202 218,201 217,200 215,200 212,199 211,198 208,196 207,195 206,193 207,193 207,192 208,192 208,190 207,189 206,188 206,187 203,184 200,182 199,180 196,179 196,178 196,176 195,176 193,174 193,173 191,172 190,171 188,170 188,169 187,167 186,164 186,163 184,162 183,162 181,162 181,163 181,164 182,166 182,167 184,169 185,170 185,170 186,171 186,171 187,173 188,174 188,174 190,176 191,178 192,180 192,181 193,182 194,183 195,184 196,185 196,186 195,187 194,187 194,185 192,183 190,182 188,181 188,179 188,178 187,177 185,176 184,176 184,175 182,175 180,173 181,173 182,173 183,172 183,171 181,169 179,168 178,166 177,164 176,162 175,160z","UY":"M340,334 342,334 344,336 346,336 348,338 351,339 352,341 351,342 352,344 350,346 347,347 345,346 344,347 341,346 339,346 338,344 338,342 338,342 338,339 339,336 340,334z","BR":"M352,344 351,342 352,341 351,339 348,338 346,336 344,336 342,334 340,334 344,330 347,327 349,326 351,325 351,323 350,321 348,322 349,320 349,318 349,317 348,316 347,317 346,316 346,316 346,313 345,312 343,311 342,312 339,311 339,308 338,306 339,306 339,304 340,303 340,300 340,299 338,298 338,297 338,295 333,295 332,292 333,292 333,291 332,290 332,288 330,287 329,288 327,287 326,286 324,285 321,285 318,282 319,280 318,279 318,277 315,278 313,279 311,280 310,281 309,281 307,280 305,281 304,281 304,276 302,278 300,278 298,276 297,276 297,275 296,273 294,271 295,270 295,269 297,268 297,267 297,266 298,265 301,263 303,262 303,262 306,262 307,254 307,253 307,252 306,250 306,248 307,248 308,248 308,247 306,247 306,245 312,245 312,244 313,245 314,247 314,246 316,248 318,248 318,247 320,246 322,246 322,245 324,244 324,243 322,243 321,241 321,240 320,239 320,238 322,239 325,240 326,239 328,238 331,237 332,236 331,236 333,235 333,236 333,237 334,238 335,239 334,240 333,242 334,244 334,245 336,246 337,246 338,246 339,246 340,245 341,245 342,245 343,245 344,245 345,244 344,244 344,243 346,243 347,243 348,244 350,244 351,243 351,244 352,244 353,244 354,243 355,241 356,238 358,238 358,240 360,245 361,245 361,247 359,249 360,250 365,251 365,253 367,252 371,253 375,254 377,256 376,258 379,257 385,258 389,258 393,260 397,263 399,264 401,264 402,265 403,269 404,270 402,275 401,277 397,281 395,284 393,286 393,286 392,288 392,294 391,298 391,300 390,301 390,304 387,308 386,311 384,312 383,314 380,314 376,315 374,316 371,317 368,319 365,322 365,324 365,326 365,328 364,330 362,331 359,336 357,338 355,340 354,342 352,344z","BO":"M307,280 309,281 310,281 311,280 313,279 315,278 318,277 318,279 319,280 318,282 321,285 324,285 326,286 327,287 329,288 330,287 332,288 332,290 333,291 333,292 332,292 333,295 338,295 338,297 338,298 340,299 340,300 340,303 339,304 339,306 338,306 338,305 336,304 333,304 328,304 327,307 327,308 326,312 325,311 322,311 321,313 320,311 316,311 314,313 312,314 310,310 309,307 310,304 308,303 308,301 307,299 308,296 307,294 308,293 307,292 308,290 308,288 309,286 309,285 307,280z","PE":"M306,262 303,262 303,262 301,263 298,265 297,266 297,267 297,268 295,269 295,270 294,271 296,273 297,275 297,276 298,276 300,278 302,278 304,276 304,281 305,281 307,280 309,285 309,286 308,288 308,290 307,292 308,293 307,294 308,296 307,299 306,300 304,301 302,299 302,298 296,295 291,292 289,291 288,288 288,288 286,284 283,279 280,273 279,272 278,270 276,268 274,267 275,266 274,263 275,261 277,260 277,261 276,261 276,262 278,262 279,262 280,264 282,263 282,261 284,258 287,257 290,254 291,252 291,250 291,250 293,252 294,253 295,254 297,256 299,257 301,256 302,256 303,256 305,258 304,260 304,260 306,262z","CO":"M314,246 314,247 313,245 312,244 312,245 306,245 306,247 308,247 308,248 307,248 306,248 306,250 307,252 307,253 307,254 306,262 304,260 304,260 305,258 303,256 302,256 301,256 299,257 297,256 295,254 294,253 293,252 291,250 291,250 289,250 288,249 287,249 285,249 284,248 284,248 281,246 281,245 282,245 282,244 282,243 284,242 285,241 286,239 285,239 285,237 285,234 285,234 285,231 284,230 284,229 285,229 285,228 285,226 285,226 287,226 289,224 290,224 290,223 290,220 292,219 294,219 294,219 296,219 298,217 299,217 301,216 302,216 302,216 302,217 300,218 299,219 298,220 298,221 297,223 296,225 298,225 298,226 299,227 299,228 299,229 299,229 299,230 300,231 304,230 305,231 307,233 308,233 310,233 312,233 313,233 312,235 312,236 312,238 312,239 313,240 313,241 312,242 313,243 313,244 314,246z","PA":"M285,226 285,226 285,228 285,229 284,229 284,230 283,229 282,228 283,227 282,227 282,226 280,225 279,225 278,226 277,227 277,227 276,228 278,229 277,229 277,230 275,230 275,228 274,229 274,229 273,228 272,227 271,227 270,227 270,228 270,227 270,227 270,226 270,226 270,225 270,225 270,224 271,223 272,224 272,225 273,225 273,225 274,226 275,225 276,225 278,224 279,223 280,224 280,224 282,224 283,224 284,225 285,226z","CR":"M271,223 270,224 270,225 270,225 270,226 270,226 270,227 270,227 268,226 268,226 268,226 268,225 267,224 266,224 265,223 265,222 264,222 264,223 264,224 263,223 262,222 262,222 262,221 262,220 261,220 262,219 262,219 264,220 265,219 266,219 266,220 267,220 268,220 268,221 269,222 271,223z","NI":"M268,220 267,220 266,220 266,219 265,219 264,220 262,219 262,219 261,218 260,217 259,216 258,215 256,214 257,214 257,214 258,214 258,214 259,213 259,213 259,212 260,212 260,212 261,211 262,212 262,211 262,211 263,210 264,210 264,210 264,209 264,209 265,209 265,209 266,209 267,209 268,209 268,208 269,208 269,209 269,209 269,210 268,211 268,212 268,214 268,214 268,216 268,216 267,217 268,218 267,218 267,219 268,220z","HN":"M269,208 268,208 268,209 267,209 266,209 265,209 265,209 264,209 264,209 264,210 264,210 263,210 262,211 262,211 262,212 261,211 260,212 260,212 259,212 259,213 259,213 258,214 258,214 257,213 256,213 256,212 256,211 255,211 254,212 254,211 253,211 253,210 252,210 252,209 252,209 252,208 254,207 255,206 255,206 256,206 257,206 257,206 257,206 259,206 260,206 261,206 261,206 262,206 263,206 263,206 264,206 265,206 266,206 266,206 267,207 268,208 269,208z","SV":"M252,210 253,210 253,211 254,211 254,212 255,211 256,211 256,212 256,213 256,214 254,213 253,213 252,213 250,212 250,212 250,211 251,211 251,210 251,210 252,210z","GT":"M244,210 244,209 244,208 244,208 245,205 249,205 249,204 248,204 248,204 247,203 246,202 247,202 247,200 250,200 252,200 252,203 252,206 253,206 254,206 254,206 255,206 254,207 252,208 252,209 252,209 252,210 251,210 251,210 251,211 250,211 250,212 248,211 247,211 245,211 244,210z","BZ":"M252,200 252,200 253,200 253,200 254,199 255,199 255,199 255,199 255,200 255,201 255,201 255,202 255,203 255,204 254,205 254,205 253,206 252,206 252,203 252,200z","VE":"M331,236 332,236 331,237 328,238 326,239 325,240 322,239 320,238 320,239 321,240 321,241 322,243 324,243 324,244 322,245 322,246 320,246 318,247 318,248 316,248 314,246 313,244 313,243 312,242 313,241 313,240 312,239 312,238 312,236 312,235 313,233 312,233 310,233 308,233 307,233 305,231 304,230 300,231 299,230 299,229 299,229 299,228 299,227 298,226 298,225 296,225 297,223 298,221 298,220 299,219 300,218 302,217 302,218 300,218 301,220 301,221 300,223 301,225 302,225 303,223 302,222 302,220 305,218 305,217 306,216 307,218 309,218 310,220 311,221 313,221 316,220 318,222 320,222 321,221 321,220 325,220 328,220 326,221 327,222 329,223 331,224 332,226 333,226 334,227 332,228 332,229 332,230 332,231 330,231 330,233 329,233 331,236z","GY":"M343,245 342,245 341,245 340,245 339,246 338,246 337,246 336,246 334,245 334,244 333,242 334,240 335,239 334,238 333,237 333,236 333,235 331,236 329,233 330,233 330,231 332,231 332,230 332,229 332,228 334,227 336,228 338,230 338,231 339,231 340,232 341,233 341,236 339,237 339,237 339,239 340,241 341,241 341,242 343,245z","SR":"M348,244 347,243 346,243 344,243 344,244 345,244 344,245 343,245 341,242 341,241 340,241 339,239 339,237 339,237 341,236 341,233 345,234 345,234 347,233 350,234 349,236 349,238 350,240 350,241 349,242 348,244z","FR":"M356,238 355,241 354,243 353,244 352,244 351,244 351,243 350,244 348,244 349,242 350,241 350,240 349,238 349,236 350,234 351,234 353,235 356,237 356,238zM517,113 518,113 522,114 521,116 521,118 520,118 519,118 519,119 517,120 517,122 518,121 519,122 519,123 520,124 519,125 520,127 521,127 521,129 518,130 513,129 509,130 508,132 505,132 502,131 501,132 496,130 495,129 496,128 497,122 494,119 492,118 488,117 487,115 491,114 496,115 495,112 497,113 504,111 505,108 507,108 507,109 509,109 510,110 512,111 513,111 516,112 516,113 517,113zM524,132 526,130 527,133 526,135 524,134 524,133 524,132z","EC":"M291,250 291,252 290,254 287,257 284,258 282,261 282,263 280,264 279,262 278,262 276,262 276,261 277,261 277,260 278,257 278,256 277,258 275,256 276,256 275,253 276,252 277,251 278,249 278,248 279,247 281,246 284,248 284,248 285,249 287,249 288,249 289,250 291,250z","PR":"M316,199 317,199 318,199 317,200 315,200 313,200 313,199 314,199 316,199z","JM":"M284,199 286,199 288,200 288,200 286,200 286,201 284,200 282,199 283,199 284,198 284,199z","CU":"M272,186 274,186 276,186 279,187 280,188 282,188 283,188 286,190 287,191 288,191 290,192 290,192 292,192 294,194 294,194 292,195 290,195 288,195 284,195 286,193 285,193 283,192 282,192 281,190 280,190 277,189 276,189 273,188 272,188 273,187 270,187 268,188 267,188 266,189 265,189 264,189 265,188 266,187 267,187 269,186 271,186 272,186z","ZW":"M587,312 585,312 584,312 583,311 582,311 580,310 578,310 577,308 577,307 576,307 573,304 572,302 571,302 570,299 573,300 574,300 575,300 577,298 579,296 580,296 580,295 582,294 584,293 584,294 587,294 588,295 588,295 590,296 591,296 591,300 591,302 591,304 591,305 591,306 590,307 590,309 587,312z","BW":"M582,311 578,313 575,316 574,317 574,318 572,319 572,320 571,321 570,321 567,321 566,320 565,320 563,321 563,322 561,323 560,324 558,324 557,324 558,322 556,319 555,319 555,311 558,311 558,301 560,301 564,300 566,301 567,300 568,300 570,299 570,299 571,302 572,302 573,304 576,307 577,307 577,308 578,310 580,310 582,311z","NA":"M555,319 555,329 553,330 551,331 550,330 548,330 548,329 547,328 545,329 543,327 542,325 542,322 541,320 540,316 540,313 540,311 538,310 537,308 536,305 535,303 533,300 533,298 534,298 536,297 537,297 539,298 540,298 551,298 553,299 559,300 564,299 567,298 569,298 570,299 570,299 568,300 567,300 566,301 564,300 560,301 558,301 558,311 555,311 555,319z","SN":"M454,212 452,210 451,209 452,209 454,207 454,205 455,204 457,204 458,204 460,204 461,205 463,205 464,208 466,209 466,211 467,213 468,214 468,215 468,215 468,216 466,215 466,216 465,216 463,215 462,215 457,215 456,215 455,215 454,216 453,214 456,214 456,213 457,213 458,212 459,213 460,213 462,212 461,212 460,212 459,212 458,212 457,212 457,212 454,212z","ML":"M468,215 468,215 468,214 467,213 466,211 466,209 467,209 468,207 468,207 470,208 472,207 473,208 474,207 485,207 485,205 485,205 483,193 482,181 486,181 496,187 505,193 506,194 508,195 509,195 509,197 512,197 512,203 510,205 510,207 508,207 504,207 503,208 501,208 499,208 499,208 497,208 494,210 494,210 492,212 491,212 490,213 489,213 488,213 488,215 486,218 486,218 485,220 485,221 484,222 483,222 483,221 482,221 482,221 481,222 479,222 478,221 478,222 477,221 477,220 477,220 476,220 476,219 477,218 476,217 475,216 475,216 474,216 473,216 472,216 472,217 471,217 470,216 469,216 469,216 468,216 468,215z","MR":"M453,192 453,191 464,191 464,187 464,185 467,185 467,178 476,178 476,174 486,181 482,181 483,193 485,205 485,205 485,207 474,207 473,208 472,207 470,208 468,207 468,207 467,209 466,209 464,208 463,205 461,205 460,204 458,204 457,204 455,204 454,205 454,204 455,202 455,200 455,197 454,196 455,194 454,193 453,192z","BJ":"M508,233 505,233 504,231 505,225 504,224 504,223 503,222 502,221 502,220 504,219 504,218 505,218 506,217 507,216 508,216 510,218 510,218 510,220 510,221 510,222 509,224 508,225 508,226 508,228 508,233z","NE":"M541,186 542,191 543,192 543,192 544,193 544,195 542,200 542,204 539,206 538,210 539,211 539,213 540,213 540,214 540,214 539,215 539,215 537,212 536,212 534,214 532,213 530,213 530,213 528,213 526,214 525,214 522,213 520,214 519,214 518,212 515,212 512,212 511,212 511,214 510,215 510,218 508,216 507,216 506,217 506,215 503,214 503,213 501,211 501,210 501,208 503,208 504,207 508,207 510,207 510,205 512,203 512,197 516,196 524,190 533,185 538,186 539,188 541,186z","NG":"M508,233 508,228 508,226 508,225 509,224 510,222 510,221 510,220 510,218 510,218 510,215 511,214 511,212 512,212 515,212 518,212 519,214 520,214 522,213 525,214 526,214 528,213 530,213 530,213 532,213 534,214 536,212 537,212 539,215 539,215 540,216 540,217 540,218 538,220 537,222 537,223 536,224 535,226 534,227 534,228 533,230 533,231 531,232 529,230 528,230 526,232 526,232 524,235 524,237 521,238 520,238 519,238 516,238 515,236 514,234 512,233 510,233 508,233z","CM":"M540,214 541,216 542,218 542,220 543,222 541,222 541,222 539,222 539,224 540,225 542,226 542,227 543,229 542,229 541,232 540,233 540,235 540,236 540,237 542,238 542,239 543,241 544,242 544,243 544,244 544,245 542,244 540,244 536,244 536,244 534,244 533,244 531,244 527,244 527,242 526,240 525,239 524,238 524,238 524,237 524,235 526,232 526,232 528,230 529,230 531,232 533,231 533,230 534,228 534,227 535,226 536,224 537,223 537,222 538,220 540,218 540,217 540,216 539,215 540,214 540,214z","TG":"M502,220 502,221 503,222 504,223 504,224 505,225 504,231 505,233 503,234 502,233 502,231 501,229 502,227 501,226 501,224 501,222 500,220 500,219 502,220z","GH":"M500,219 500,220 501,222 501,224 501,226 502,227 501,229 502,231 502,233 503,234 499,235 497,236 494,237 492,236 492,235 491,233 492,230 493,227 492,223 492,221 492,220 497,219 498,220 499,219 500,219z","CI":"M478,222 478,221 479,222 481,222 482,221 482,221 483,221 483,222 484,222 485,221 486,222 487,223 488,223 489,223 490,222 492,223 493,227 492,230 491,233 492,235 492,236 491,236 489,236 487,236 484,236 482,237 479,238 479,238 479,236 479,235 479,234 478,233 477,233 476,232 477,231 476,230 477,229 477,229 477,227 477,227 477,226 478,226 478,224 477,223 477,222 478,222z","GN":"M462,215 463,215 465,216 466,216 466,215 468,216 468,215 468,216 469,216 469,216 470,216 471,217 472,217 472,216 473,216 474,216 475,216 475,216 476,217 477,218 476,219 476,220 477,220 477,220 477,221 478,222 477,222 477,223 478,224 478,226 477,226 477,227 477,227 477,229 477,229 476,229 475,230 474,230 474,229 474,228 473,226 472,227 472,227 471,227 471,226 470,225 470,224 470,223 469,222 467,222 466,223 466,223 465,223 465,224 463,225 462,224 461,222 460,222 460,222 459,220 459,220 458,219 459,218 460,218 461,218 461,218 462,217 462,216 462,216 462,215z","GW":"M454,216 455,215 456,215 457,215 462,215 462,216 462,216 462,217 461,218 461,218 460,218 459,218 458,219 456,218 455,218 455,217 455,217 454,216 454,216z","LR":"M477,229 476,230 477,231 476,232 477,233 478,233 479,234 479,235 479,236 479,238 478,238 475,237 472,234 470,233 468,231 469,230 469,230 470,228 472,227 472,227 473,226 474,228 474,229 474,230 475,230 476,229 477,229z","SL":"M463,225 465,224 465,223 466,223 466,223 467,222 469,222 470,223 470,224 470,225 471,226 471,227 472,227 470,228 469,230 469,230 468,231 468,231 466,230 464,228 464,227 463,225z","BF":"M485,221 485,220 486,218 486,218 488,215 488,213 489,213 490,213 491,212 492,212 494,210 494,210 497,208 499,208 499,208 501,208 501,210 501,211 503,213 503,214 506,215 506,217 505,218 504,218 504,219 502,220 500,219 499,219 498,220 497,219 492,220 492,221 492,223 490,222 489,223 488,223 487,223 486,222 485,221z","CF":"M576,236 575,236 573,236 571,235 570,236 570,236 569,236 568,236 565,237 563,237 563,237 562,239 560,238 558,238 556,237 554,236 553,237 552,238 551,240 550,240 548,240 546,241 544,244 544,243 544,242 543,241 542,239 542,238 540,237 540,236 540,235 540,233 541,232 542,229 545,229 545,228 546,228 546,229 550,228 551,227 552,226 552,225 553,225 556,225 558,224 560,221 562,220 564,219 564,220 565,222 565,223 565,224 565,225 566,226 568,227 570,228 570,229 572,231 573,232 574,234 576,235 576,236z","CG":"M551,240 551,242 550,243 550,245 549,248 550,249 549,250 549,251 549,252 547,253 546,255 544,258 544,260 544,261 542,262 540,264 540,263 539,262 538,262 537,264 536,263 535,262 534,263 533,264 531,261 533,260 532,258 533,257 535,257 535,255 536,257 539,257 540,256 540,254 540,252 538,250 540,247 539,246 537,246 536,245 536,244 540,244 542,244 544,245 544,244 546,241 548,240 550,240 551,240z","GA":"M531,244 533,244 534,244 536,244 536,244 536,245 537,246 539,246 540,247 538,250 540,252 540,254 540,256 539,257 536,257 535,255 535,257 533,257 532,258 533,260 531,261 528,258 526,256 524,253 524,252 525,251 526,249 526,247 527,247 531,247 531,244z","GQ":"M527,244 531,244 531,247 527,247 526,247 526,247 527,244z","ZM":"M585,273 586,274 588,274 589,275 591,276 592,277 593,279 592,280 592,282 592,284 592,286 591,288 592,289 584,291 584,293 582,294 580,295 580,296 579,296 577,298 575,300 574,300 573,300 570,299 570,299 570,299 569,298 567,298 564,299 563,297 561,295 561,286 567,286 566,285 567,284 566,283 567,281 566,280 567,280 568,281 569,281 571,282 572,283 574,283 576,282 576,284 578,284 579,285 580,287 582,287 582,284 582,284 580,283 579,283 579,280 580,277 579,276 580,274 581,273 584,273 585,273z","MW":"M591,276 594,276 594,277 595,278 596,282 595,284 596,288 597,288 598,289 599,291 599,294 598,295 597,297 596,295 595,293 596,292 596,291 595,290 594,290 592,289 591,288 592,286 592,284 592,282 592,280 593,279 592,277 591,276z","MZ":"M596,282 598,282 601,283 602,282 604,282 605,281 607,281 610,280 612,279 612,279 612,279 612,280 612,283 613,285 613,289 613,291 612,293 611,295 610,296 607,298 604,299 601,302 600,302 598,304 597,305 596,307 598,309 598,311 598,312 599,311 599,314 598,315 599,316 598,317 597,318 595,319 592,320 590,322 591,323 591,323 591,324 589,324 589,323 588,322 588,321 589,318 588,316 587,312 590,309 590,307 591,306 591,305 591,304 591,302 591,300 591,296 590,296 588,295 588,295 587,294 584,294 584,293 584,291 592,289 594,290 595,290 596,291 596,292 595,293 596,295 597,297 598,295 599,294 599,291 598,289 597,288 596,288 595,284 596,282z","SZ":"M589,324 588,326 587,326 585,324 585,323 586,322 586,322 587,321 588,322 589,323 589,324z","AO":"M536,263 535,264 535,265 534,266 534,266 533,264 534,263 535,262 536,263zM534,267 535,267 536,267 537,266 545,266 546,268 547,270 548,271 548,272 550,272 551,272 553,272 553,272 554,270 556,270 556,269 557,269 557,270 560,270 560,272 561,273 561,275 561,276 562,278 562,281 562,280 563,281 565,280 566,280 567,281 566,283 567,284 566,285 567,286 561,286 561,295 563,297 564,299 559,300 553,299 551,298 540,298 539,298 537,297 536,297 534,298 533,298 532,296 533,294 534,291 534,290 535,288 535,286 537,285 538,283 538,281 538,280 537,279 536,277 536,276 536,275 537,274 536,271 535,269 534,268 534,267z","BI":"M585,257 585,258 585,258 585,259 585,260 584,261 583,262 582,262 581,259 581,258 582,258 583,256 585,257z","IL":"M599,159 599,160 598,160 597,162 598,162 597,162 597,163 598,162 598,164 597,168 597,167 595,163 595,163 595,163 596,162 596,162 596,161 597,159 598,158 598,158 598,158 599,158 600,158 600,159 599,159 599,159z","LB":"M600,158 599,158 598,158 598,158 599,156 600,154 600,154 601,154 602,155 600,156 600,158z","MG":"M638,285 638,286 639,288 640,291 640,292 640,294 639,294 638,293 638,294 638,296 638,297 638,298 637,300 636,303 635,307 633,312 632,316 631,319 629,320 626,321 624,320 622,319 622,318 621,316 620,313 620,311 621,309 622,309 622,308 623,306 624,304 623,303 622,301 622,298 623,297 624,295 625,295 626,294 627,294 629,294 630,292 632,290 633,289 633,288 634,288 636,286 636,285 637,283 638,285z","PS":"M598,162 597,163 597,162 598,162 597,162 598,160 599,160 599,162 598,162z","GM":"M454,212 457,212 457,212 458,212 459,212 460,212 461,212 462,212 460,213 459,213 458,212 457,213 456,213 456,214 453,214 454,212z","TN":"M526,166 525,161 523,160 523,159 521,157 521,155 523,154 523,151 523,149 523,147 526,146 528,147 528,148 531,147 531,148 529,149 529,150 530,151 530,153 528,155 529,156 530,156 531,158 532,158 532,160 530,161 530,162 528,163 528,164 528,165 526,166z","DZ":"M476,174 476,173 476,173 476,170 480,168 483,167 485,167 486,165 490,164 490,162 492,162 493,161 496,160 497,159 496,159 495,156 495,154 494,152 497,151 500,150 501,149 504,148 509,148 513,148 515,148 517,147 520,147 522,148 523,147 523,149 523,151 523,154 521,155 521,157 523,159 523,160 525,161 526,166 527,168 527,170 527,172 527,173 527,175 527,176 526,178 528,180 528,181 529,182 530,182 532,183 533,185 524,190 516,196 512,197 509,197 509,195 508,195 506,194 505,193 496,187 486,181 476,174z","JO":"M599,160 599,159 602,160 608,157 609,161 608,161 603,162 606,165 605,166 604,167 602,167 601,168 600,169 597,168 597,168 598,164 598,162 599,162 599,160z","AE":"M643,183 644,182 644,183 646,183 648,183 650,183 652,181 654,179 656,178 656,179 657,181 655,181 655,183 656,183 654,184 654,185 653,186 653,187 653,188 644,186 643,183 643,183z","QA":"M641,181 641,179 642,178 642,178 643,178 643,180 643,182 642,182 641,181z","KW":"M633,167 634,168 634,169 634,171 632,171 632,169 629,169 631,166 633,167z","IQ":"M609,161 608,157 614,154 615,151 615,149 616,148 618,147 619,146 622,146 623,147 624,147 626,150 628,151 628,152 627,154 626,156 628,158 632,160 633,162 632,164 633,164 633,165 635,167 633,167 631,166 629,169 624,169 616,163 612,161 609,161z","OM":"M653,187 653,186 654,185 654,184 656,183 655,183 655,181 657,181 658,183 660,184 662,184 663,184 664,186 665,187 666,187 666,188 665,190 665,190 664,191 662,193 661,193 661,194 660,195 660,197 660,197 659,197 657,198 657,200 656,200 655,200 654,201 654,202 652,203 651,203 649,204 648,204 647,202 644,197 653,194 655,189 653,187zM656,179 656,178 657,177 657,177 657,178 656,179z","VU":"M964,294 966,296 965,296 964,295 964,294zM963,294 963,293 963,291 964,292 965,294 964,293 963,294z","KH":"M785,216 784,213 786,210 790,210 792,210 795,211 796,210 798,210 799,212 799,216 794,218 795,220 792,220 790,221 788,220 786,219 785,216z","TH":"M792,210 790,210 786,210 784,213 785,216 782,215 780,215 780,213 778,213 778,216 776,220 775,222 776,224 777,224 779,227 779,229 781,231 782,231 784,233 783,234 781,234 781,233 778,232 778,232 777,231 776,230 775,228 774,227 773,228 773,227 773,225 774,222 775,220 777,217 776,214 776,213 775,212 773,209 773,208 774,208 775,205 774,203 772,201 770,199 772,198 773,195 775,195 776,194 778,193 779,194 780,196 781,196 781,199 781,201 784,200 784,200 786,200 787,199 789,199 791,202 791,204 793,207 793,209 792,210z","LA":"M798,210 796,210 795,211 792,210 793,209 793,207 791,204 791,202 789,199 787,199 786,200 784,200 784,200 781,201 781,199 781,196 780,196 779,194 778,193 779,192 781,190 781,191 783,191 782,188 784,188 785,190 787,192 790,192 791,195 789,196 789,196 792,198 794,201 796,204 798,206 799,208 798,210z","MM":"M778,193 776,194 775,195 773,195 772,198 770,199 772,201 774,203 775,205 774,208 773,208 773,209 775,212 776,213 776,214 777,217 775,220 774,222 774,220 774,218 773,217 774,214 772,212 772,209 771,205 770,203 768,204 765,206 763,206 762,206 763,202 762,199 760,196 760,195 759,195 757,193 756,190 757,191 757,189 759,188 758,187 759,186 759,183 761,184 763,182 763,180 764,178 764,176 768,174 770,175 770,173 771,172 770,172 772,171 773,173 774,174 774,176 774,178 772,180 771,184 774,183 775,186 776,186 776,189 778,190 779,190 781,189 781,190 779,192 778,193z","VN":"M790,221 792,220 795,220 794,218 799,216 799,212 798,210 799,208 798,206 796,204 794,201 792,198 789,196 789,196 791,195 790,192 787,192 785,190 784,188 785,187 788,187 790,187 793,185 794,186 796,187 796,188 797,189 800,190 796,192 794,195 794,197 796,200 798,204 801,205 802,208 804,213 803,218 801,219 798,221 796,224 792,226 791,224 792,222 790,221z","KP":"M863,133 863,133 863,133 863,133zM863,132 863,132 863,133 862,133 861,134 860,134 860,136 859,137 858,138 857,138 856,139 854,140 854,141 854,141 855,142 856,143 856,143 855,144 853,144 852,145 851,145 850,145 849,145 849,145 848,145 848,145 847,145 846,144 847,143 848,143 848,142 848,141 848,140 846,140 845,139 847,137 850,136 852,134 854,135 856,135 856,133 860,132 861,131 863,132z","KR":"M850,145 851,145 852,145 853,144 855,144 856,143 856,143 859,146 860,148 860,151 859,152 856,153 854,154 851,154 851,153 852,151 850,148 852,148 850,145z","MN":"M744,113 747,113 752,110 756,109 759,110 762,110 763,111 766,111 770,112 773,110 772,108 775,105 778,107 780,107 784,108 784,110 788,111 791,110 794,110 797,110 800,112 801,113 804,113 807,114 810,113 814,112 818,110 819,111 821,112 824,111 823,114 821,116 822,117 823,117 826,118 828,116 830,117 833,119 832,120 830,120 826,120 824,121 822,123 818,124 815,126 812,125 811,125 809,126 810,128 811,128 809,129 807,131 804,132 799,132 795,133 792,134 790,134 787,134 783,132 780,132 776,132 771,131 768,131 766,130 765,127 763,127 760,125 756,125 753,124 752,123 753,120 751,118 747,116 744,115 744,113z","IN":"M770,172 771,172 770,173 770,175 768,174 764,176 764,178 763,180 763,182 761,184 759,183 759,186 758,187 759,188 757,189 756,184 755,184 755,186 753,185 754,183 755,183 757,181 755,180 752,180 750,180 750,178 748,178 746,176 745,178 747,180 745,181 745,182 746,183 746,184 747,186 747,189 747,190 745,190 742,190 742,192 740,194 736,196 733,199 731,201 728,203 728,204 727,205 724,206 723,206 722,208 723,212 723,214 722,216 722,221 720,221 719,224 720,224 717,225 716,227 715,228 713,225 712,221 710,219 709,217 708,215 707,211 707,209 704,206 703,200 702,197 702,193 702,191 698,192 696,192 692,189 694,188 693,186 689,184 691,182 697,182 697,180 695,178 695,176 693,175 696,172 699,172 702,170 704,167 707,164 707,162 709,160 707,159 706,157 705,155 706,154 710,154 714,154 716,151 719,155 719,157 720,158 720,160 718,159 719,162 721,164 725,166 724,167 722,170 725,171 728,172 731,174 735,174 737,176 739,176 742,177 745,177 745,176 745,174 745,173 746,172 747,174 747,175 749,176 751,175 753,176 756,175 756,174 755,173 757,172 760,170 763,169 765,169 767,168 768,170 767,171 770,172z","BD":"M757,189 757,191 756,190 757,193 756,191 756,190 755,188 754,187 751,187 752,188 751,189 750,189 749,189 748,189 747,189 747,186 746,184 746,183 745,182 745,181 747,180 745,178 746,176 748,178 750,178 750,180 752,180 755,180 757,181 755,183 754,183 753,185 755,186 755,184 756,184 757,189z","BT":"M755,173 756,174 756,175 753,176 751,175 749,176 747,175 747,174 748,172 750,171 752,172 754,172 755,173z","NP":"M745,173 745,174 745,176 745,177 742,177 739,176 737,176 735,174 731,174 728,172 725,171 722,170 724,167 725,166 726,166 729,166 732,168 733,169 734,170 736,170 738,172 742,172 745,173z","PK":"M716,151 714,154 710,154 706,154 705,155 706,157 707,159 709,160 707,162 707,164 704,167 702,170 699,172 696,172 693,175 695,176 695,178 697,180 697,182 691,182 689,184 687,184 686,182 684,179 679,180 675,180 671,180 672,177 676,176 676,174 674,174 674,172 672,170 670,169 669,167 674,169 676,168 678,168 679,168 681,168 684,167 684,165 686,163 688,163 688,162 690,162 692,162 692,161 692,160 694,158 695,157 694,156 697,156 698,155 698,154 699,152 699,151 698,150 700,149 703,148 706,148 707,147 709,147 711,148 712,150 716,151z","AF":"M685,146 686,146 688,147 689,147 691,146 692,147 693,146 695,146 695,145 696,144 697,143 698,144 698,145 699,145 698,147 700,148 700,147 702,147 704,146 705,146 708,146 709,147 707,147 706,148 703,148 700,149 698,150 699,151 699,152 698,154 698,155 697,156 694,156 695,157 694,158 692,160 692,161 692,162 690,162 688,162 688,163 686,163 684,165 684,167 681,168 679,168 678,168 676,168 674,169 669,167 672,165 671,163 669,162 669,161 668,158 669,157 668,156 669,154 670,151 673,152 675,152 676,150 678,150 679,149 680,147 682,146 683,145 684,146 685,146z","TJ":"M688,147 690,144 689,142 687,141 688,140 690,140 692,139 693,137 696,136 696,138 696,138 697,138 696,139 693,139 693,140 696,140 699,141 705,140 705,143 706,143 708,143 708,144 708,146 705,146 704,146 702,147 700,147 700,148 698,147 699,145 698,145 698,144 697,143 696,144 695,145 695,146 693,146 692,147 691,146 689,147 688,147z","KG":"M697,133 698,131 700,131 704,132 705,130 706,130 710,131 711,131 716,131 720,131 721,132 723,132 723,133 718,134 717,136 714,136 713,138 710,137 708,138 705,139 705,140 705,140 699,141 696,140 693,140 693,139 696,139 697,138 699,138 703,136 700,135 698,136 696,135 698,133 697,133z","TM":"M646,134 647,133 650,132 652,133 654,135 656,135 659,135 658,134 660,133 663,131 667,133 667,135 668,136 671,135 672,136 673,139 676,141 678,142 681,143 685,144 685,146 684,146 683,145 682,146 680,147 679,149 678,150 676,150 675,152 673,152 670,151 670,149 668,148 664,146 662,146 659,144 657,144 656,145 654,144 652,146 650,147 649,145 650,142 648,141 648,139 646,139 647,136 650,137 652,136 650,135 649,133 647,134 647,136 646,134z","IR":"M635,167 633,165 633,164 632,164 633,162 632,160 628,158 626,156 627,154 628,152 628,151 626,150 624,147 624,147 623,144 623,144 622,140 624,140 625,141 626,142 628,142 629,142 632,140 634,140 634,141 633,142 635,144 636,144 637,146 639,146 641,148 645,148 650,147 650,147 652,146 654,144 656,145 657,144 659,144 662,146 664,146 668,148 670,149 670,151 669,154 668,156 669,157 668,158 669,161 669,162 671,163 672,165 669,167 670,169 672,170 674,172 674,174 676,174 676,176 672,177 671,180 666,180 663,179 659,178 658,175 657,175 655,175 652,176 649,176 646,173 643,173 641,170 639,166 638,167 636,166 635,167z","SY":"M599,159 599,159 600,159 600,158 600,156 602,155 601,154 600,154 600,152 600,150 601,150 602,149 602,148 603,148 606,148 608,148 610,148 613,147 614,147 618,147 616,148 615,149 615,151 614,154 608,157 602,160 599,159z","AM":"M629,142 628,142 627,141 627,140 626,140 625,140 624,140 623,139 621,138 622,137 621,136 625,135 626,136 627,137 626,137 628,138 627,139 628,140 629,140 629,142z","SE":"M531,86 532,85 534,83 535,80 533,78 533,75 535,72 538,72 539,71 538,70 542,66 545,63 547,61 549,61 550,60 555,60 556,58 557,58 561,59 565,61 566,66 566,67 562,67 559,69 559,71 555,73 550,76 548,80 550,82 552,83 550,86 547,87 546,92 544,94 541,94 539,96 536,96 535,94 533,90 531,86z","BY":"M578,94 581,95 582,95 583,95 586,96 586,97 585,98 587,100 588,100 588,101 590,101 591,102 590,102 588,102 587,103 588,104 588,105 588,105 586,105 585,106 585,107 584,107 581,107 580,107 580,107 578,107 576,107 573,106 570,106 568,106 567,107 565,107 565,106 564,104 566,104 566,102 565,102 565,100 568,100 571,99 572,98 574,97 574,96 575,95 578,94z","UA":"M588,105 589,105 590,105 591,105 594,105 596,106 595,107 595,108 597,108 598,109 598,110 602,110 604,110 606,111 607,111 611,112 611,113 610,114 611,116 610,117 608,117 606,118 606,119 604,119 602,120 600,120 597,122 597,123 597,123 596,122 596,122 594,122 593,122 592,122 588,121 588,120 585,121 584,122 582,124 581,124 580,124 578,124 579,123 580,122 580,122 580,121 581,121 581,121 583,121 583,121 583,121 583,120 582,120 582,118 581,118 581,117 580,116 578,116 576,115 575,116 574,116 573,116 572,117 570,117 569,117 568,117 566,117 564,116 563,117 563,116 561,116 562,114 563,114 563,114 563,113 565,110 566,110 567,109 565,107 567,107 568,106 570,106 573,106 576,107 578,107 580,107 580,107 581,107 584,107 585,107 585,106 586,105 588,105z","PL":"M565,100 565,102 566,102 566,104 564,104 565,106 565,107 567,109 566,110 565,110 563,113 563,114 563,114 560,113 558,113 557,113 555,113 554,112 552,113 552,112 551,111 549,111 549,110 547,110 546,110 545,110 545,109 543,109 542,108 541,106 541,105 540,104 539,103 540,102 539,101 541,100 546,99 549,98 552,98 552,99 555,99 558,99 563,99 565,99 565,100z","AT":"M547,116 547,118 545,118 546,118 545,120 544,120 542,120 541,121 538,121 534,120 534,119 531,120 531,120 529,120 528,120 526,119 527,118 527,118 528,118 529,119 529,118 532,118 534,118 535,118 536,118 536,118 536,116 537,116 538,114 540,115 541,114 542,114 544,115 546,114 547,115 547,115 547,116z","HU":"M561,116 563,116 563,117 561,118 560,120 558,121 556,122 554,122 552,122 552,122 551,123 549,122 547,121 546,121 546,120 545,120 546,118 545,118 547,118 547,116 549,117 550,117 552,117 552,116 553,116 555,116 555,116 556,116 557,115 558,115 561,116 561,116z","MD":"M574,116 575,116 576,115 578,116 580,116 581,117 581,118 582,118 582,120 583,120 583,121 583,121 583,121 581,121 581,121 580,121 580,122 580,122 579,123 578,124 578,122 578,121 578,120 576,118 576,117 575,116 574,116z","RO":"M578,124 580,124 581,124 582,124 582,125 581,126 580,125 579,129 578,128 576,127 572,128 571,129 567,128 565,128 564,128 563,127 562,127 563,126 562,126 562,126 560,126 560,124 558,124 558,123 556,122 558,121 560,120 561,118 563,117 564,116 566,117 568,117 569,117 570,117 572,117 573,116 574,116 575,116 576,117 576,118 578,120 578,121 578,122 578,124z","LT":"M574,96 574,97 572,98 571,99 568,100 565,100 565,99 563,99 563,98 563,98 562,97 559,97 558,94 562,94 566,94 569,93 569,94 571,94 574,96z","LV":"M576,90 577,91 577,92 578,94 575,95 574,96 571,94 569,94 569,93 566,94 562,94 558,94 559,92 560,90 563,90 565,92 567,92 568,90 570,89 571,89 574,90 576,90z","EE":"M578,85 578,85 578,85 576,87 577,90 576,90 574,90 571,89 570,89 568,90 568,88 567,88 565,87 565,86 568,85 572,84 575,85 578,85 578,85z","DE":"M539,101 540,102 539,103 540,104 541,105 541,106 542,108 540,108 540,108 539,108 537,109 536,110 534,110 534,111 535,112 536,113 538,114 537,116 536,116 536,118 536,118 535,118 534,118 532,118 529,118 529,119 528,118 527,118 524,117 523,118 521,118 521,116 522,114 518,113 517,113 517,111 517,111 517,109 517,106 518,106 519,105 520,102 519,101 520,101 522,101 523,101 524,100 524,99 524,97 526,98 528,97 528,98 530,99 530,100 533,100 535,99 538,100 539,101z","BG":"M563,127 564,128 565,128 567,128 571,129 572,128 576,127 578,128 579,129 578,130 577,132 578,133 575,133 572,134 572,135 570,136 568,134 566,135 564,135 564,133 562,132 563,132 562,132 563,131 564,130 562,129 562,128 563,127z","GR":"M573,152 573,153 569,153 569,152 565,152 566,151 567,152 570,152 572,152 572,152 573,152zM564,135 566,135 568,134 570,136 572,135 572,134 574,134 573,136 572,137 571,136 569,136 566,137 568,138 566,139 565,139 563,138 563,138 564,140 565,141 564,142 565,143 567,144 567,145 564,145 565,146 563,146 564,149 562,149 560,148 559,145 559,144 558,142 556,141 556,140 557,139 557,138 558,137 558,136 560,136 561,136 563,136 563,135 564,135z","TR":"M624,147 623,147 622,146 619,146 618,147 614,147 613,147 610,148 608,148 606,148 603,148 602,148 602,149 601,150 600,150 599,149 600,148 599,148 596,148 594,149 590,150 588,148 585,148 584,149 582,150 580,148 577,148 575,145 573,144 574,142 573,140 576,138 580,138 581,136 586,136 590,134 593,133 598,133 602,135 606,136 610,136 612,136 615,135 618,134 621,136 622,137 621,138 623,139 624,140 622,140 623,144 623,144 624,147 624,147zM572,134 575,133 578,133 578,134 580,135 580,136 577,136 576,137 573,138 572,137 572,137 573,136 574,134 572,134z","AL":"M558,136 558,137 557,138 557,139 556,140 556,140 555,139 554,138 554,137 554,135 554,134 554,134 554,134 554,133 555,131 555,132 556,132 556,132 557,133 557,134 557,134 557,135 557,136 558,136z","HR":"M546,121 547,121 549,122 551,123 552,122 553,124 554,124 553,125 552,125 550,125 547,124 546,124 545,125 544,124 544,126 545,127 546,128 547,129 548,129 549,130 552,132 551,132 551,132 549,131 547,130 544,129 542,127 543,127 541,126 541,125 540,124 539,126 538,125 538,124 538,124 540,124 540,123 542,124 543,124 543,123 544,123 544,122 546,121z","CH":"M527,118 527,118 526,119 528,120 529,120 529,121 528,121 526,121 525,122 524,122 523,122 522,123 520,123 519,122 518,121 517,122 517,120 519,119 519,118 520,118 521,118 523,118 524,117 527,118z","LU":"M517,111 517,111 517,113 516,113 516,112 516,111 517,111z","BE":"M517,109 517,111 516,111 516,112 513,111 512,111 510,110 509,109 507,109 507,108 509,107 509,107 509,107 511,108 514,107 516,108 517,109z","NL":"M519,101 520,102 519,105 518,106 517,106 517,109 516,108 514,107 511,108 509,107 509,107 511,107 513,102 517,101 519,101z","PT":"M475,134 476,133 477,133 478,134 479,134 480,134 482,134 482,135 481,136 481,138 480,138 480,140 479,140 480,142 480,143 480,144 480,145 479,146 479,147 478,148 477,147 475,148 476,145 475,144 474,143 474,142 474,141 475,140 475,138 476,137 476,136 475,135 475,134z","ES":"M479,147 479,146 480,145 480,144 480,143 480,142 479,140 480,140 480,138 481,138 481,136 482,135 482,134 480,134 479,134 478,134 477,133 476,133 475,134 475,132 474,130 478,128 481,129 485,129 488,129 490,129 495,129 496,130 501,132 502,131 505,132 508,132 508,134 506,136 502,136 502,137 500,138 499,141 500,142 499,144 498,145 496,146 494,148 490,148 488,148 486,149 485,150 484,150 483,149 482,147 479,147z","IE":"M483,100 483,102 481,105 476,106 472,106 474,103 473,100 477,98 479,97 480,98 479,100 481,100 483,100z","NC":"M960,309 963,310 964,312 963,312 962,312 960,310 958,309 956,307 956,306 957,306 958,307 960,308 960,309z","SB":"M950,279 951,280 949,280 948,278 950,279 950,279zM949,277 949,277 947,275 946,273 947,273 948,275 949,277zM947,277 946,278 944,277 943,277 944,276 946,276 946,277 947,277zM943,272 944,273 944,274 942,272 940,272 940,271 940,270 941,271 943,272zM936,270 938,270 937,271 936,270 935,269 935,268 936,270z","NZ":"M991,361 990,363 989,365 987,366 986,365 985,365 987,362 986,361 983,360 983,359 985,358 985,356 985,354 984,352 984,352 983,350 981,348 980,346 981,346 982,347 984,348 985,350 987,353 987,352 988,352 989,354 991,355 993,355 994,354 996,355 995,357 994,359 992,359 992,360 992,361 991,361zM971,371 974,370 975,368 977,366 978,365 978,364 980,362 981,364 981,365 983,364 984,365 984,366 983,367 981,369 980,370 981,372 979,372 976,373 976,375 974,378 972,379 970,380 968,380 966,379 963,378 962,377 964,375 968,373 969,372 971,371z","AU":"M910,363 912,364 912,367 911,368 911,370 910,369 908,371 907,371 906,371 904,369 904,367 902,364 902,363 904,363 907,364 908,364 910,363zM850,340 848,341 845,342 844,343 844,344 841,344 839,344 837,344 835,344 833,344 831,346 831,346 829,346 828,347 826,347 824,347 821,346 820,345 820,343 821,343 821,342 821,341 822,340 821,338 820,335 819,333 820,332 818,330 818,329 817,328 817,326 815,324 815,322 816,324 815,321 816,322 817,323 817,322 816,319 816,319 815,318 815,316 816,315 816,314 816,312 817,310 817,312 818,311 821,310 822,308 824,308 826,307 826,308 828,307 830,306 830,306 831,305 833,306 836,305 837,303 838,302 840,300 840,299 840,298 842,296 843,298 844,297 843,296 844,295 845,295 846,293 847,292 848,291 849,290 849,290 850,290 850,289 852,289 853,288 855,290 857,291 858,291 860,292 860,290 861,288 862,287 862,286 863,285 864,284 866,284 868,284 868,282 866,281 868,281 870,282 871,283 873,284 874,283 876,284 878,283 878,284 879,283 880,284 880,286 879,287 878,287 878,288 877,290 876,291 876,292 879,293 881,294 882,295 884,297 885,297 886,297 887,298 890,299 891,298 892,297 892,296 893,294 894,292 893,290 893,290 893,288 894,286 894,285 894,284 894,283 895,282 895,281 896,280 897,281 897,283 898,283 898,284 899,286 899,287 899,288 900,290 902,289 902,290 904,292 904,293 904,295 904,297 905,297 906,299 906,301 907,303 910,304 912,305 914,307 913,307 915,309 916,312 917,312 918,313 919,312 919,315 921,317 922,318 925,320 925,322 925,324 925,326 927,328 926,330 926,332 925,334 925,336 925,338 924,340 921,342 920,344 920,345 919,348 918,349 917,351 916,353 917,354 915,355 912,355 909,356 908,357 906,358 904,357 902,357 903,355 901,356 899,358 896,357 895,357 893,356 891,356 889,354 888,352 888,350 886,349 884,349 885,348 884,346 883,347 880,348 882,346 882,345 883,343 883,341 880,344 879,345 878,347 876,346 876,344 874,342 872,341 873,341 869,339 868,339 865,338 860,338 856,339 853,340 850,340z","LK":"M727,229 727,232 726,233 723,233 722,231 721,227 723,223 725,224 726,226 727,229z","CN":"M804,200 802,199 802,196 803,195 806,194 808,194 808,195 807,196 806,198 804,200zM723,132 723,131 725,130 722,125 728,124 729,124 731,118 737,119 738,118 738,115 741,115 743,113 744,113 744,115 747,116 751,118 753,120 752,123 753,124 756,125 760,125 763,127 765,127 766,130 768,131 771,131 776,132 780,132 783,132 787,134 790,134 792,134 795,133 799,132 804,132 807,131 809,129 811,128 810,128 809,126 811,125 812,125 815,126 818,124 822,123 824,121 826,120 830,120 832,120 833,119 830,117 828,116 826,118 823,117 822,117 821,116 823,114 824,111 827,112 831,111 831,110 834,106 835,106 835,104 834,104 836,102 840,102 843,102 847,102 850,103 852,106 853,107 854,109 855,112 859,113 863,115 864,117 868,117 870,116 875,115 874,118 872,119 872,122 870,125 866,124 864,125 865,128 864,131 863,131 863,132 861,131 860,132 856,133 856,135 854,135 852,134 850,136 847,137 845,139 841,140 839,141 836,142 838,141 837,140 839,138 838,136 836,137 832,139 831,141 828,141 826,142 828,144 830,145 830,146 832,147 836,145 838,146 840,146 840,147 836,148 835,150 832,151 831,153 834,155 835,157 837,160 839,162 839,164 837,165 838,166 839,167 839,169 838,172 836,172 834,175 832,178 830,182 826,184 822,187 819,187 817,188 816,187 815,189 811,190 808,191 807,194 805,194 804,192 805,191 802,190 800,190 797,189 796,188 796,187 794,186 793,185 790,187 788,187 785,187 784,188 782,188 783,191 781,191 781,190 781,189 779,190 778,190 776,189 776,186 775,186 774,183 771,184 772,180 774,178 774,176 774,174 773,173 772,171 770,172 767,171 768,170 767,168 765,169 763,169 760,170 757,172 755,173 754,172 752,172 750,171 748,172 747,174 746,172 745,173 742,172 738,172 736,170 734,170 733,169 732,168 729,166 726,166 725,166 721,164 719,162 718,159 720,160 720,158 719,157 719,155 716,151 712,150 711,148 709,147 708,146 708,144 708,143 706,143 705,143 705,140 705,140 705,139 708,138 710,137 713,138 714,136 717,136 718,134 723,133 723,132z","CN-TW":"M838,182 837,187 835,189 834,187 834,185 835,182 838,180 839,181 838,182z","IT":"M529,120 531,120 531,120 534,119 534,120 538,121 538,122 539,123 536,123 534,124 534,125 534,126 535,128 538,129 539,131 542,134 544,133 545,134 544,135 547,136 549,136 551,138 551,138 551,139 549,138 547,138 546,140 548,140 547,142 546,142 545,144 544,145 544,144 544,142 545,142 544,140 543,139 542,138 541,137 539,137 538,136 536,135 534,134 531,132 529,131 528,128 527,128 525,127 523,127 522,128 521,129 521,127 520,127 519,125 520,124 519,123 519,122 520,123 522,123 523,122 524,122 525,122 526,121 528,121 529,121 529,120zM541,144 543,144 542,146 542,147 542,148 540,147 538,147 534,146 535,144 538,144 541,144zM524,136 526,136 527,138 527,141 526,141 524,142 523,141 523,138 523,136 524,136z","DK":"M528,97 526,98 524,97 523,96 522,93 523,92 524,91 526,91 527,90 529,90 529,91 528,92 529,93 530,93 530,94 529,94 527,96 528,97zM534,94 535,96 534,98 531,96 530,95 534,94z","GB":"M483,100 481,100 479,100 480,98 479,97 481,97 484,98 483,100zM491,102 491,102 492,100 490,98 490,98 486,98 486,97 487,96 486,95 484,96 484,94 483,92 484,89 486,87 488,87 492,87 489,90 492,90 495,90 494,92 491,94 494,95 494,95 497,98 499,99 500,102 501,103 505,104 504,105 503,106 504,108 502,109 498,109 493,110 492,109 490,110 487,110 485,111 484,111 488,108 490,107 490,107 486,107 485,106 488,105 487,103 487,101 491,102z","IS":"M460,65 459,67 462,69 459,71 451,73 448,74 444,73 437,72 440,71 434,70 438,69 438,68 432,68 434,66 438,66 443,67 447,66 451,67 455,65 460,65z","AZ":"M629,134 630,134 632,136 633,136 633,135 635,134 636,135 638,137 639,137 640,138 638,138 637,141 637,142 636,142 636,144 635,144 633,142 634,141 634,140 632,140 629,142 629,140 628,140 627,139 628,138 626,137 627,137 626,136 625,135 626,135 628,136 629,136 630,136 628,134 629,134zM628,142 626,142 625,141 624,140 625,140 626,140 627,140 627,141 628,142z","GE":"M611,129 611,129 614,130 618,130 622,131 622,132 624,131 626,132 627,133 629,134 628,134 630,136 629,136 628,136 626,135 625,135 621,136 618,134 615,135 616,133 615,132 614,130 612,130 611,129z","PH":"M836,215 834,213 837,213 838,214 837,216 836,215zM840,222 841,222 842,220 843,220 843,222 845,219 844,221 843,222 842,224 842,225 840,223 840,222zM851,227 851,228 852,230 850,233 850,230 848,231 849,233 848,234 845,233 844,231 845,230 843,228 842,229 841,229 839,231 839,230 840,228 842,227 843,226 844,227 846,226 847,225 848,225 848,223 851,224 851,226 851,227zM829,224 826,227 827,225 829,223 830,221 832,218 832,221 831,222 829,224zM840,199 839,200 840,202 840,205 838,206 838,208 838,210 840,210 841,210 844,212 844,213 845,214 845,215 842,214 842,212 841,213 839,212 836,212 835,212 835,210 836,210 835,209 835,210 834,208 833,207 833,204 834,206 834,201 835,199 837,199 839,199 840,199 840,199zM839,218 839,217 840,218 842,218 842,219 841,220 839,221 839,220 839,218zM849,216 849,219 847,219 847,220 848,221 847,222 847,220 846,220 845,218 847,218 847,217 845,215 848,215 849,216z","MY":"M778,232 778,232 781,233 781,234 783,234 784,233 784,233 786,235 787,236 787,238 787,240 787,241 788,242 788,243 790,246 790,246 788,247 785,244 782,242 781,241 780,239 779,237 778,235 779,233 778,232zM828,238 825,238 822,238 821,241 820,242 818,246 816,247 814,246 812,246 810,248 809,247 807,248 805,246 805,244 807,245 809,245 809,242 810,242 814,241 816,239 817,237 818,239 819,238 820,238 821,236 821,235 823,233 824,231 825,231 827,232 827,233 829,234 831,235 831,236 829,236 830,238 828,238z","BN":"M821,235 821,236 820,238 819,238 818,239 817,237 818,236 821,235z","SI":"M538,121 541,121 542,120 544,120 545,120 546,120 546,121 544,122 544,123 543,123 543,124 542,124 540,123 540,124 538,124 539,123 538,122 538,121z","FI":"M579,58 579,60 583,62 581,64 584,67 582,70 585,72 583,74 588,75 586,77 584,78 578,82 578,82 578,82 573,82 568,83 564,84 562,82 559,81 560,79 558,76 560,74 562,73 569,70 571,69 570,68 566,67 566,66 565,61 561,59 557,58 559,57 562,59 566,59 569,59 571,58 573,56 577,55 581,56 579,58z","SK":"M563,114 562,114 561,116 561,116 558,115 557,115 556,116 555,116 555,116 553,116 552,116 552,117 550,117 549,117 547,116 547,115 547,115 548,114 549,114 550,114 550,114 550,114 550,113 551,113 552,112 552,112 552,113 554,112 555,113 557,113 558,113 560,113 563,114z","CZ":"M542,108 543,109 545,109 545,110 546,110 547,110 549,110 549,111 551,111 552,112 552,112 551,113 550,113 550,114 550,114 550,114 549,114 548,114 547,115 546,114 544,115 542,114 541,114 540,115 538,114 536,113 535,112 534,111 534,110 536,110 537,109 539,108 540,108 540,108 542,108z","ER":"M601,210 601,209 602,205 602,203 603,202 605,202 607,200 608,203 609,206 611,207 614,210 616,211 617,213 618,214 620,215 619,215 618,215 617,214 616,213 614,212 614,211 611,210 609,210 609,209 607,210 605,208 604,210 601,210z","JP":"M894,141 892,144 892,147 891,149 891,150 890,152 886,154 881,154 877,157 875,156 875,154 870,154 867,156 864,156 867,158 865,163 863,164 862,163 862,160 861,159 860,158 862,157 864,155 866,154 868,152 874,151 877,151 880,146 882,148 886,145 887,144 889,140 889,137 890,136 893,135 894,139 894,141zM902,128 904,127 904,130 900,131 898,133 893,131 892,134 889,134 888,132 890,130 893,130 894,126 894,124 898,126 900,127 902,128zM868,157 869,155 871,156 872,154 874,155 874,156 873,158 872,157 870,158 870,159 868,158 868,157z","PY":"M338,306 339,308 339,311 342,312 343,311 345,312 346,313 346,316 346,316 347,317 348,316 349,317 349,318 349,320 348,322 348,324 345,326 343,326 340,326 337,325 340,321 340,320 337,319 333,317 331,316 326,312 327,308 327,307 328,304 333,304 336,304 338,305 338,306z","YE":"M644,197 647,202 648,204 646,204 645,206 645,207 642,208 638,209 635,211 634,211 633,211 632,212 630,213 627,213 627,213 626,214 625,214 625,215 624,215 623,215 621,215 620,213 620,212 620,211 619,209 618,208 619,208 619,206 619,206 619,205 620,204 620,202 620,201 622,202 622,202 626,202 626,202 629,202 630,202 631,203 632,202 634,200 636,198 644,197z","SA":"M597,168 600,169 601,168 602,167 604,167 605,166 606,165 603,162 608,161 609,161 612,161 616,163 624,169 629,169 632,169 632,171 634,171 636,173 637,174 637,175 639,176 640,177 639,178 640,179 640,180 641,181 641,181 642,182 643,182 643,183 643,183 644,186 653,188 653,187 655,189 653,194 644,197 636,198 634,200 632,202 631,203 630,202 629,202 626,202 626,202 622,202 622,202 620,201 620,202 620,204 619,205 618,203 618,203 617,202 616,200 614,198 614,196 612,194 611,194 609,191 608,189 608,187 607,184 606,183 604,182 603,181 603,180 603,179 602,178 601,176 599,174 598,172 596,172 597,170 597,170 597,168z","CY":"M591,152 591,152 592,152 593,152 593,152 593,153 593,153 594,153 594,152 594,153 594,153 592,154 590,154 590,152 591,152z","MA":"M494,152 495,154 495,156 496,159 497,159 496,160 493,161 492,162 490,162 490,164 486,165 485,167 483,167 480,168 476,170 476,173 476,173 476,175 474,175 473,175 472,175 471,175 468,175 467,178 467,178 465,181 461,184 460,188 459,189 459,190 453,190 453,190 453,189 454,188 455,187 455,186 456,184 457,182 458,182 459,180 459,179 460,177 462,176 464,173 464,173 465,172 468,172 470,170 471,169 473,167 473,163 474,161 474,160 476,158 479,156 481,155 483,152 484,151 486,151 487,152 490,152 493,152 494,152z","EG":"M602,189 591,189 581,189 569,189 569,179 569,169 569,166 569,165 569,164 570,162 574,162 576,163 579,164 580,164 582,163 584,163 586,162 588,163 589,164 589,163 592,164 594,164 595,163 595,163 597,167 597,168 596,169 596,171 595,173 594,173 593,172 592,171 590,167 590,167 591,170 593,173 595,177 596,179 597,180 599,184 599,184 599,186 602,188 602,189z","LY":"M569,189 569,194 566,194 566,196 555,190 544,185 541,186 539,188 538,186 533,185 532,183 530,182 529,182 528,181 528,180 526,178 527,176 527,175 527,173 527,172 527,170 527,168 526,166 528,165 528,164 528,163 530,162 530,161 532,160 532,158 535,159 536,159 539,159 542,160 544,163 546,163 550,164 553,166 554,165 556,164 555,162 556,160 558,159 560,159 564,159 564,161 566,161 566,161 569,161 570,162 569,164 569,165 569,166 569,169 569,179 569,189z","ET":"M633,228 625,236 621,236 619,238 617,238 616,239 614,239 613,238 611,239 610,240 608,240 607,240 607,240 606,240 602,238 600,238 600,237 600,235 598,235 596,232 595,231 595,230 593,229 592,228 592,227 594,227 594,226 594,223 595,220 596,220 597,219 598,216 600,215 601,212 601,210 604,210 605,208 607,210 609,209 609,210 611,210 614,211 614,212 616,213 617,214 618,215 617,216 616,218 616,218 616,219 618,219 618,219 619,220 618,221 619,222 620,224 621,224 630,228 633,228z","DJ":"M618,215 619,215 620,215 620,216 620,217 619,217 620,218 619,220 618,219 618,219 616,219 616,218 616,218 617,216 618,215z","UG":"M594,253 588,253 586,253 584,253 583,254 582,254 582,252 583,251 583,248 584,247 585,246 586,245 587,244 586,244 586,240 586,240 587,240 589,240 591,240 593,240 594,238 596,240 596,242 597,245 596,247 595,249 594,250 594,253z","RW":"M584,253 586,255 585,256 585,257 585,257 583,256 582,258 581,258 581,256 581,256 581,254 582,254 583,254 584,253z","BA":"M552,132 549,130 548,129 547,129 546,128 545,127 544,126 544,124 545,125 546,124 547,124 550,125 552,125 553,125 553,125 554,125 553,127 554,128 554,129 553,129 553,129 552,130 552,132z","MK":"M562,132 564,133 564,135 563,135 563,136 561,136 560,136 558,136 557,136 557,135 557,134 557,134 558,134 558,133 559,133 560,133 561,132 562,132z","RS":"M552,122 552,122 554,122 556,122 558,123 558,124 560,124 560,126 562,126 562,126 563,126 562,127 563,127 562,128 562,129 564,130 563,131 562,132 563,132 562,132 561,132 560,133 560,132 560,132 560,131 560,132 560,131 559,131 559,130 558,130 558,130 557,130 557,131 556,131 556,131 555,130 554,130 554,130 553,129 554,129 554,128 553,127 554,125 553,125 553,125 554,124 553,124 552,122z","ME":"M556,132 555,132 555,131 554,133 554,134 553,134 552,133 551,132 552,132 552,130 553,129 553,129 554,130 554,130 555,130 556,131 556,131 556,132z","XK":"M557,134 557,133 556,132 556,132 556,131 557,131 557,130 558,130 558,130 559,130 559,131 560,131 560,132 560,131 560,132 560,132 560,133 559,133 558,133 558,134 557,134z","TT":"M329,220 330,220 331,220 331,222 328,222 328,222 329,221 329,220z","SS":"M586,240 583,238 582,237 581,238 580,238 579,238 578,238 576,236 576,235 574,234 573,232 572,231 570,229 570,228 568,227 566,226 567,226 568,225 569,223 570,222 572,221 572,222 574,224 574,224 575,223 577,223 578,224 580,224 581,223 582,223 582,222 583,221 586,223 587,223 588,221 590,219 590,218 589,217 591,217 591,216 592,216 592,218 592,220 594,221 594,222 594,224 594,224 594,226 594,227 592,227 592,228 593,229 595,230 595,231 596,232 598,235 596,236 594,238 593,240 591,240 589,240 587,240 586,240z"};
+
+(function () {
+  if (typeof WORLD === 'undefined') return;
+  const svg = document.getElementById('world-map');
+  const totalEl = document.getElementById('map-total');
+  const panel = document.getElementById('map-panel');
+  if (!svg || !panel) return;
+
+  const SHADES = ['var(--map0)', 'var(--map1)', 'var(--map2)', 'var(--map3)', 'var(--map4)'];
+  const infoEl = document.getElementById('map-info');
+  let mode = 'active';
+  let last = null;
+  let countsByIso = {};
+  let totalCount = 0;
+  let hoverIso = '';
+
+  function countryName(iso) {
+    try {
+      return new Intl.DisplayNames([currentLang || 'en'], { type: 'region' }).of(iso) || iso;
+    } catch (e) {
+      return iso;
+    }
+  }
+
+  function hiColor() {
+    const v = getComputedStyle(document.documentElement).getPropertyValue('--map-hi').trim();
+    return v || '#4ade80';
+  }
+
+  function paint(el, on) {
+    if (!el) return;
+    if (on) {
+      if (!el.dataset.fill) el.dataset.fill = el.getAttribute('fill') || '';
+      el.setAttribute('fill', hiColor());
+    } else if (el.dataset.fill) {
+      el.setAttribute('fill', el.dataset.fill);
+      delete el.dataset.fill;
+    }
+  }
+
+  function renderInfo(iso) {
+    if (!infoEl) return;
+    if (!iso) { infoEl.textContent = t('status.map.hint'); return; }
+    const v = countsByIso[iso] || 0;
+    if (!v) { infoEl.textContent = t('status.map.none', { country: countryName(iso) }); return; }
+    const pct = totalCount ? (v / totalCount) * 100 : 0;
+    infoEl.textContent = t('status.map.country', {
+      country: countryName(iso),
+      n: v.toLocaleString(),
+      pct: pct.toFixed(pct < 10 ? 1 : 0)
+    });
+  }
+
+  function renderGeo(d) {
+    last = d;
+    panel.style.display = '';
+    const counts = (d && d.by_alpha2) || {};
+    countsByIso = counts;
+    totalCount = (d && d.total) || 0;
+    const max = Math.max(1, ...Object.values(counts));
+    let countries = 0;
+    let html = '';
+    for (const iso of Object.keys(WORLD)) {
+      const v = counts[iso] || 0;
+      if (v) countries++;
+      const lvl = v ? Math.min(4, 1 + Math.floor(Math.log(v + 1) / Math.log(max + 1) * 3.999)) : 0;
+      html += '<path d="' + WORLD[iso] + '" data-iso="' + iso + '" fill="' + SHADES[lvl] + '"></path>';
+    }
+    svg.innerHTML = html;
+    hoverIso = '';
+    renderInfo('');
+    const topEl = document.getElementById('map-top');
+    if (topEl) {
+      const rows = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 10);
+      const top = rows.length ? rows[0][1] : 1;
+      topEl.innerHTML = rows.map(([iso, v]) =>
+        '<div class="map-top-row"><span>' + iso + '</span>' +
+        '<span class="bar"><i style="width:' + Math.max(4, (v / top) * 100) + '%"></i></span>' +
+        '<span class="n">' + v.toLocaleString() + '</span></div>').join('');
+    }
+    if (totalEl) totalEl.textContent = t('status.map.total', {
+      n: (d && d.total ? d.total : 0).toLocaleString(),
+      countries: countries
+    });
+  }
+
+  function load() {
+    fetch(API_BASE + '/api/geo?mode=' + mode, { cache: 'no-store', signal: AbortSignal.timeout(8000) })
+      .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
+      .then(renderGeo)
+      .catch(() => { panel.style.display = 'none'; });
+  }
+
+  document.querySelectorAll('.map-tab').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.map-tab').forEach(b => b.classList.toggle('active', b === btn));
+      mode = btn.dataset.mode;
+      load();
+    });
+  });
+
+  svg.addEventListener('mouseover', (e) => {
+    const p = e.target.closest('path[data-iso]');
+    if (!p) return;
+    const iso = p.getAttribute('data-iso');
+    if (iso === hoverIso) return;
+    if (hoverIso) {
+      const prev = svg.querySelector('path[data-iso="' + hoverIso + '"]');
+      if (prev) paint(prev, false);
+    }
+    hoverIso = iso;
+    paint(p, true);
+    renderInfo(iso);
+  });
+
+  svg.addEventListener('mouseleave', () => {
+    if (hoverIso) {
+      const prev = svg.querySelector('path[data-iso="' + hoverIso + '"]');
+      if (prev) paint(prev, false);
+    }
+    hoverIso = '';
+    renderInfo('');
+  });
+
+  document.addEventListener('cgpt:lang', () => {
+    renderInfo(hoverIso);
+    if (last) renderGeo(last);
+  });
+  load();
+  setInterval(load, 60000);
 })();
 </script>
 </body>

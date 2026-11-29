@@ -41,16 +41,13 @@ Train as much as you want.
   ways to send less over the wire. Everything below is **opt-in** - with no flags
   and no environment variables the client behaves exactly as it did in v1, so a
   v1.5 coordinator still serves v1 volunteers.
-  
-## Crowd-Mobile is in development
-- More details soon
 
-# 📊 Crowd-v1 Benchmarks
+# 📊 Crowd-v1.5 Benchmarks
 <p align="center">
   <a href="https://crowdgpt.net">
     <picture>
       <img
-        src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/refs/heads/main/docs/benchmarks/benchmarks.png"
+        src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/refs/heads/main/docs/benchmarks/benchs.webp"
         alt="CrowdGPT"
         width="100%"
         style="width: 100%; max-width: 100%; height: auto; display: block; border-radius: 12px;"
