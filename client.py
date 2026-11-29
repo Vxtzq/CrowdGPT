@@ -4661,6 +4661,7 @@ class Api:
 
     _sinks = ()  # class default: an Api built with __new__ (tests) has no sinks
     max_rounds = 0  # the web entry point sets it from --rounds; 0 = no cap
+    no_update = False  # the web entry point sets it from --no-update
 
     def _add_sink(self, sink):
         self._sinks = [*self._sinks, sink]  # copy-on-write: emit() iterates a stable snapshot
@@ -4814,7 +4815,8 @@ class Api:
         except Exception: pass
         self.emit('log', "Logged out.")
         self.emit('logged_out', {})
-    def _check_updates_between_rounds(self): _check_updates_between_rounds(self.emit)
+    def _check_updates_between_rounds(self):
+        if not self.no_update: _check_updates_between_rounds(self.emit)
 
     def _round_cap_reached(self, round_count):
         if not self.max_rounds or round_count < self.max_rounds: return False
@@ -5804,10 +5806,11 @@ def _open_web_browser(args, url):
     if not opened: log.warning(f"[web] couldn't open a browser; open {url}")
 
 def _apply_cli_settings(api, args):
-    """Server, round cap, backend and VRAM limit from the CLI. They win over the saved choices for this
+    """Server, round cap, update switch, backend and VRAM limit from the CLI. They win over the saved choices for this
     run only; an unset --backend or --vram-gb keeps the saved one."""
     api.server_url = args.server
     api.max_rounds = args.rounds if args.rounds and args.rounds > 0 else 0
+    api.no_update = bool(args.no_update)
     if args.backend: api.selected_backend = args.backend
     if args.vram_gb > 0: api.vram_gb = args.vram_gb
 

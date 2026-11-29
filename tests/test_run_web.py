@@ -131,6 +131,12 @@ class RunWeb(unittest.TestCase):
         api = self.apis[0]
         self.assertEqual((api.selected_backend, api.vram_gb), ("rocm", 6.0))
 
+    def test_no_update_flag_reaches_api(self):
+        self._run("--no-update")
+        self.assertTrue(self.apis[0].no_update)
+        self._run()
+        self.assertFalse(self.apis[1].no_update)
+
     def test_saved_backend_and_vram_kept_without_flags(self):
         self._run()
         api = self.apis[0]
