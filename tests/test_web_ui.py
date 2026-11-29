@@ -243,10 +243,27 @@ class WebOpenUrl(unittest.TestCase):
 class WebStartupMessages(unittest.TestCase):
     TOKEN = "t" * 32
 
-    def _logs(self, sockname, token):
-        with self.assertLogs(cw.log, "INFO") as cm:
+    def _logs(self, sockname, token, addresses=()):
+        from unittest import mock
+        with mock.patch.object(cw, "_machine_addresses", return_value=(set(), set(addresses))), \
+                self.assertLogs(cw.log, "INFO") as cm:
             cw.log_web_startup(sockname, token)
         return [(r.levelname, r.getMessage()) for r in cm.records]
+
+    def test_unspecified_logs_network_urls(self):
+        addrs = {"192.168.1.20", "10.0.0.5", "127.0.1.1", "::1", "fe80::1", "fd00::20"}
+        for bind in ("0.0.0.0", "::"):
+            with self.subTest(bind=bind):
+                msgs = [m for _, m in self._logs((bind, 8765), self.TOKEN, addrs)]
+                self.assertIn("[web] on your network: http://10.0.0.5:8765, http://192.168.1.20:8765, "
+                              "http://[fd00::20]:8765", msgs)
+
+    def test_no_network_line_without_addresses_or_off_wildcard(self):
+        for sockname, addrs in ((("0.0.0.0", 8765), ()), (("0.0.0.0", 8765), {"127.0.1.1"}),
+                                (("192.168.1.20", 8765), {"192.168.1.20"})):
+            with self.subTest(sockname=sockname, addrs=addrs):
+                msgs = [m for _, m in self._logs(sockname, self.TOKEN, addrs)]
+                self.assertFalse(any("on your network" in m for m in msgs), msgs)
 
     def test_loopback_logs_url_only(self):
         self.assertEqual(self._logs(("127.0.0.1", 8765), None),
@@ -627,13 +644,18 @@ class WebTokenAuth(unittest.TestCase):
 
 
 class WebAllowedHosts(unittest.TestCase):
-    def _hosts(self, bind, extra=()):
+    def _hosts(self, bind, extra=(), route=None):
         from unittest import mock
         infos = [(None, None, None, "", ("192.168.1.20", 0)), (None, None, None, "", ("fe80::1", 0, 0, 0))]
         with mock.patch.object(cw.socket, "gethostname", return_value="Box"), \
                 mock.patch.object(cw.socket, "getfqdn", return_value="box.lan"), \
-                mock.patch.object(cw.socket, "getaddrinfo", return_value=infos):
+                mock.patch.object(cw.socket, "getaddrinfo", return_value=infos), \
+                mock.patch.object(cw, "_route_address", return_value=route):
             return cw.web_allowed_hosts(bind, extra)
+
+    def test_wildcard_bind_adds_default_route_address(self):
+        self.assertIn("10.0.0.7", self._hosts("0.0.0.0", route="10.0.0.7"))
+        self.assertNotIn("10.0.0.7", self._hosts("127.0.0.1", route="10.0.0.7"))
 
     def test_loopback_bind(self):
         self.assertEqual(self._hosts("127.0.0.1"), {"localhost", "127.0.0.1", "::1"})
@@ -656,8 +678,15 @@ class WebAllowedHosts(unittest.TestCase):
         from unittest import mock
         with mock.patch.object(cw.socket, "gethostname", return_value="box"), \
                 mock.patch.object(cw.socket, "getfqdn", return_value="box"), \
-                mock.patch.object(cw.socket, "getaddrinfo", side_effect=socket.gaierror):
+                mock.patch.object(cw.socket, "getaddrinfo", side_effect=socket.gaierror), \
+                mock.patch.object(cw, "_route_address", return_value=None):
             self.assertEqual(cw.web_allowed_hosts("0.0.0.0", ()), {"localhost", "127.0.0.1", "::1", "box"})
+
+    def test_route_address_failure_is_none(self):
+        import socket
+        from unittest import mock
+        with mock.patch.object(cw.socket, "socket", side_effect=socket.error):
+            self.assertIsNone(cw._route_address())
 
 
 @unittest.skipUnless(_HAVE_WEB, "needs fastapi, uvicorn and httpx")
