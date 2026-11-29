@@ -738,10 +738,10 @@ html[data-theme="light"] .t-cmd { color: var(--text); }
 .stat-cell .sub { font-size: clamp(12px,1vw,14px); color: var(--text-muted); font-family: var(--mono); }
 .loss-legend { display: flex; gap: 8px 18px; flex-wrap: wrap; margin-top: 12px; font-family: var(--mono); font-size: 11px; color: var(--text-muted); }
 .loss-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
-.activity-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7,11px); gap: 3px; overflow-x: auto; padding-bottom: 4px; }
+.activity-grid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7,11px); gap: 3px; width: max-content; max-width: 100%; min-width: 0; overflow-x: auto; padding-bottom: 4px; box-sizing: border-box; }
 .activity-grid i { width: 11px; height: 11px; border-radius: 2px; background: var(--bg-softer); display: block; }
 .activity-body { display: flex; align-items: center; gap: clamp(18px,3vw,44px); flex-wrap: wrap; }
-.activity-main { flex: 0 0 auto; min-width: 0; }
+.activity-main { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .activity-side { flex: 1 1 220px; min-width: 0; }
 .activity-note { margin: 0 0 12px; font-size: clamp(13px,1vw,14px); color: var(--text-dim); line-height: 1.55; }
 .activity-note b { color: var(--text); font-weight: 600; }
@@ -759,11 +759,6 @@ html[data-theme="light"] { --map0:#e6e7e3; --map1:#bbf7d0; --map2:#4ade80; --map
 .map-info b { color: var(--text); font-weight: 600; }
 .map-body { display: flex; gap: clamp(20px,3vw,40px); align-items: flex-start; flex-wrap: wrap; }
 .map-wrap { flex: 1 1 520px; min-width: 0; }
-.map-side { flex: 0 1 240px; min-width: 0; }
-.map-top-row { display: grid; grid-template-columns: 32px minmax(0,1fr) auto; gap: 8px; align-items: center; font-family: var(--mono); font-size: 11.5px; color: var(--text-dim); margin-bottom: 7px; }
-.map-top-row .bar { height: 5px; border-radius: 3px; background: var(--bg-softer); overflow: hidden; }
-.map-top-row .bar i { display: block; height: 100%; background: var(--accent-dim); }
-.map-top-row .n { color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .flag { font-size: 1.05em; line-height: 1; }
 
 .pool-breakdown-section { margin-bottom: 38px; }
@@ -1150,7 +1145,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
               <span data-i18n="home.hero.install_now">Install now</span>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
             </a>
-<a class="btn btn-primary btn-star" href="https://github.com/Vxtzq/CrowdGPT" target="_blank" rel="noopener noreferrer">
+<a class="btn btn-primary btn-star" href="https://github.com/Crowd-GPT" target="_blank" rel="noopener noreferrer">
               <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.3 3.44 9.8 8.21 11.39.6.11.79-.26.79-.58v-2.23c-3.34.73-4.03-1.42-4.03-1.42-.55-1.39-1.33-1.76-1.33-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49.99.11-.78.42-1.3.76-1.6-2.67-.31-5.47-1.34-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23.96-.27 1.98-.4 3-.4s2.05.13 3.01.4c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.8 5.62-5.48 5.92.43.37.82 1.1.82 2.22v3.29c0 .32.19.69.8.58C20.57 21.8 24 17.3 24 12c0-6.63-5.37-12-12-12z"/></svg>
               <span data-i18n="home.hero.star">Star on GitHub</span>
             </a>
@@ -1206,7 +1201,6 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
           <div class="map-wrap">
             <svg class="world-map" id="world-map" viewBox="0 10 1000 400" role="img" aria-label="Contributors by country"></svg>
           </div>
-          <div class="map-side" id="map-top"></div>
         </div>
         <p class="map-info" id="map-info" data-i18n="status.map.hint">Hover a country</p>
       </div>
@@ -1897,7 +1891,11 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
 <script>
 const HF_STATUS_URL = 'https://huggingface.co/Vxtzq/crowd-v1.5/resolve/main/status.json';
 const HF_LEADERBOARD_URL = 'https://huggingface.co/Vxtzq/crowd-v1.5/resolve/main/leaderboard.json';
-const API_BASE = 'https://server.crowdgpt.net';
+const HF_COUNTRIES_URL = 'https://huggingface.co/Vxtzq/crowd-v1.5/resolve/main/countries.json';
+const API_BASE = new URLSearchParams(location.search).get('api') ||
+  ((location.hostname === 'localhost' || location.hostname === '127.0.0.1')
+    ? 'http://127.0.0.1:5006'
+    : 'https://server.crowdgpt.net');
 
 const TOKEN_GOAL = 100e9;
 
@@ -3588,21 +3586,43 @@ let countryAggPending = null;
 async function loadCountryAgg() {
   if (countryAgg) return countryAgg;
   if (countryAggPending) return countryAggPending;
-  countryAggPending = fetch(API_BASE + '/api/geo?mode=all_time', { cache: 'no-store', signal: AbortSignal.timeout(8000) })
-    .then(r => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
-    .then(d => {
-      const out = {};
-      if (d && d.by_country) {
-        Object.entries(d.by_country).forEach(([cc, v]) => {
-          out[cc] = { tokens: Number(v.tokens) || 0, users: Number(v.contributors) || 0 };
-        });
-      } else if (d && d.by_alpha2) {
-        Object.entries(d.by_alpha2).forEach(([cc, n]) => { out[cc] = { tokens: 0, users: Number(n) || 0 }; });
+  const normalize = (d) => {
+    const out = {};
+    if (d && d.by_country) {
+      Object.entries(d.by_country).forEach(([cc, v]) => {
+        out[cc] = { tokens: Number(v.tokens) || 0, users: Number(v.contributors) || 0 };
+      });
+    } else if (d && d.by_alpha2) {
+      Object.entries(d.by_alpha2).forEach(([cc, n]) => { out[cc] = { tokens: 0, users: Number(n) || 0 }; });
+    }
+    return out;
+  };
+  countryAggPending = (async () => {
+    const apiUrls = [API_BASE + '/api/geo?mode=all_time'];
+    if (API_BASE !== 'https://server.crowdgpt.net') {
+      apiUrls.push('https://server.crowdgpt.net/api/geo?mode=all_time');
+    }
+    let api = null;
+    for (const url of apiUrls) {
+      try {
+        const r = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+        if (!r.ok) continue;
+        const d = await r.json();
+        if (d && d.by_country && Object.keys(d.by_country).length) return normalize(d);
+        if (!api) api = d;
+      } catch (e) {}
+    }
+    try {
+      const r = await fetch(HF_COUNTRIES_URL, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+      if (r.ok) {
+        const d = await r.json();
+        if (d && d.by_country && Object.keys(d.by_country).length) return normalize(d);
       }
-      countryAgg = out;
-      return out;
-    })
-    .catch(() => { countryAggPending = null; return null; });
+    } catch (e) {}
+    if (api) return normalize(api);
+    return null;
+  })().then(out => { countryAgg = out; countryAggPending = null; return out; })
+     .catch(() => { countryAggPending = null; return null; });
   return countryAggPending;
 }
 
