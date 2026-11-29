@@ -1,0 +1,176 @@
+name: windows-setup
+
+# Builds CrowdGPT-Setup.exe (installer/CrowdGPT.iss), optionally signs it,
+# installs it on a clean Windows runner to prove it works, and attaches it to
+# published GitHub releases. The website's download button points at
+#   https://github.com/Vxtzq/CrowdGPT/releases/latest/download/CrowdGPT-Setup.exe
+#
+# Signing is opt-in through repository secrets; without them an unsigned build
+# is produced and everything else still runs.
+#   SignPath (free for OSS, https://signpath.org):
+#     SIGNPATH_API_TOKEN + repository variables SIGNPATH_ORGANIZATION_ID,
+#     SIGNPATH_PROJECT_SLUG, SIGNPATH_POLICY_SLUG (e.g. release-signing)
+#   Any Authenticode certificate as a .pfx:
+#     SIGNING_PFX_BASE64 (base64 of the .pfx) + SIGNING_PFX_PASSWORD
+#   VirusTotal report (informational): VIRUSTOTAL_API_KEY
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "installer/**"
+      - "install.bat"
+      - ".github/workflows/windows-setup.yml"
+
+permissions:
+  contents: write   # attach the .exe to the release
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      HAS_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+      HAS_PFX: ${{ secrets.SIGNING_PFX_BASE64 != '' }}
+      HAS_VT: ${{ secrets.VIRUSTOTAL_API_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Version from client.py
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path client.py -Pattern '^CLIENT_VERSION\s*=\s*"([0-9.]+)"').Matches[0].Groups[1].Value
+          if (-not $v) { throw "CLIENT_VERSION not found" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "CrowdGPT $v"
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build CrowdGPT-Setup.exe
+        shell: pwsh
+        run: |
+          # install.bat must be CRLF (cmd.exe mis-parses labels/blocks in LF batch
+          # files); git stores it LF, so don't rely on the runner's autocrlf.
+          $bat = (Get-Content install.bat -Raw) -replace "`r?`n", "`r`n"
+          [IO.File]::WriteAllText("$PWD\install.bat", $bat, [Text.Encoding]::ASCII)
+          python installer/make_icon.py
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=${{ steps.ver.outputs.version }}" installer\CrowdGPT.iss
+          if ($LASTEXITCODE) { throw "ISCC failed" }
+          Get-Item installer\build\CrowdGPT-Setup.exe | Format-List Name, Length
+
+      # ---- optional signing -------------------------------------------------
+      - name: Upload unsigned build for SignPath
+        if: env.HAS_SIGNPATH == 'true'
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: CrowdGPT-Setup-unsigned
+          path: installer/build/CrowdGPT-Setup.exe
+
+      - name: Sign with SignPath
+        if: env.HAS_SIGNPATH == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: installer/build
+
+      - name: Sign with .pfx certificate
+        if: env.HAS_SIGNPATH != 'true' && env.HAS_PFX == 'true'
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.SIGNING_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+                      Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool.FullName sign /f $pfx /p $env:PFX_PASSWORD /fd SHA256 `
+              /tr http://timestamp.digicert.com /td SHA256 /d "CrowdGPT Setup" installer\build\CrowdGPT-Setup.exe
+          $rc = $LASTEXITCODE
+          Remove-Item $pfx -Force
+          if ($rc) { throw "signtool failed" }
+
+      - name: Signature status
+        shell: pwsh
+        run: |
+          $s = Get-AuthenticodeSignature installer\build\CrowdGPT-Setup.exe
+          "Signature: $($s.Status)  $($s.SignerCertificate.Subject)"
+          (Get-FileHash installer\build\CrowdGPT-Setup.exe -Algorithm SHA256).Hash | Tee-Object installer\build\CrowdGPT-Setup.exe.sha256
+
+      # ---- prove it works on a clean machine ---------------------------------
+      - name: Silent install (CPU backend, no launch)
+        shell: pwsh
+        run: |
+          $p = Start-Process installer\build\CrowdGPT-Setup.exe -Wait -PassThru -ArgumentList `
+               '/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=$env:RUNNER_TEMP\setup.log", `
+               '/ARGS="--no-launch --headless --backend cpu"'
+          Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 5
+          if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
+
+      - name: Check the installation
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA "CrowdGPT"
+          $py  = Join-Path $app ".venv\Scripts\python.exe"
+          $lnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\CrowdGPT.lnk"
+          foreach ($f in "$app\client.py", $py, $lnk) { if (-not (Test-Path $f)) { throw "missing: $f" } }
+          & $py -c "import torch; print('torch', torch.__version__)"
+          if ($LASTEXITCODE) { throw "torch import failed" }
+          & $py "$app\client.py" --help | Select-Object -First 3
+          if ($LASTEXITCODE) { throw "client.py --help failed" }
+          $u = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CrowdGPT"
+          "Add/Remove Programs: $($u.DisplayName) -> $($u.UninstallString)"
+
+      - name: VirusTotal scan (informational)
+        if: env.HAS_VT == 'true'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          VT_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
+        run: |
+          $h = @{ "x-apikey" = $env:VT_KEY }
+          $r = curl.exe -s -H "x-apikey: $env:VT_KEY" -F "file=@installer/build/CrowdGPT-Setup.exe" https://www.virustotal.com/api/v3/files | ConvertFrom-Json
+          $id = $r.data.id
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep 15
+            $a = Invoke-RestMethod -Headers $h "https://www.virustotal.com/api/v3/analyses/$id"
+            if ($a.data.attributes.status -eq "completed") { break }
+          }
+          $s = $a.data.attributes.stats
+          "VirusTotal: malicious=$($s.malicious) suspicious=$($s.suspicious) undetected=$($s.undetected)"
+          "Report: https://www.virustotal.com/gui/file/$(Get-Content installer\build\CrowdGPT-Setup.exe.sha256)"
+
+      # ---- publish -------------------------------------------------------------
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CrowdGPT-Setup
+          path: |
+            installer/build/CrowdGPT-Setup.exe
+            installer/build/CrowdGPT-Setup.exe.sha256
+
+      - name: Attach to release
+        if: github.event_name == 'release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ github.event.release.tag_name }}" `
+             installer/build/CrowdGPT-Setup.exe installer/build/CrowdGPT-Setup.exe.sha256 --clobber
