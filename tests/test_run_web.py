@@ -41,7 +41,7 @@ class _FakeApi:
     def __init__(self, calls):
         self.calls = calls; self.sinks = []; self.events = []
         self.server_url = None; self.max_rounds = 0; self._saved = None
-        self.auth_token = None; self.username = None; self.selected_backend = "cpu"
+        self.auth_token = None; self.username = None; self.selected_backend = "cpu"; self.vram_gb = 4.0
         self.thread = _Thread(calls)
         self.start = mock.MagicMock()
     def _add_sink(self, sink): self.sinks.append(sink)
@@ -76,8 +76,11 @@ class RunWeb(unittest.TestCase):
             mock.patch.object(client, "Api", side_effect=make_api),
             mock.patch.object(client, "start_tokenizer_loader"),
             mock.patch.object(client, "_prewarm_gpu"),
+            mock.patch.object(client, "_load_hw_cache"),
+            mock.patch.object(client, "_start_hw_warmup"),
             mock.patch.object(client, "_start_stall_watchdog"),
             mock.patch.object(client, "_install_stop_signal_handlers"),
+            mock.patch.object(client.webbrowser, "open"),  # never a real browser from the tests
             mock.patch.object(client, "_load_client_html_template", return_value=_TEMPLATE),
             mock.patch.object(client, "_join_upload", side_effect=lambda *a, **k: self.calls.append(("join_upload", k.get("timeout")))),
             mock.patch.object(client, "do_login", return_value=(None, "network")),
@@ -88,7 +91,7 @@ class RunWeb(unittest.TestCase):
         ]
         for p in patches: p.start(); self.addCleanup(p.stop)
         for name in ("CROWDGPT_WEB_HOST", "CROWDGPT_WEB_PORT", "CROWDGPT_WEB_AUTH", "CROWDGPT_WEB_TOKEN",
-                     "CROWDGPT_WEB_ALLOWED_HOSTS", "CROWDGPT_TOKEN", "CROWDGPT_PASSWORD"):
+                     "CROWDGPT_WEB_ALLOWED_HOSTS", "CROWDGPT_WEB_AUTOSTART", "CROWDGPT_TOKEN", "CROWDGPT_PASSWORD"):
             client.os.environ.pop(name, None)
 
     def _run(self, *argv):
@@ -101,6 +104,52 @@ class RunWeb(unittest.TestCase):
         self.assertEqual(names, ["server.start", "api.stop", "thread.join", "join_upload", "server.stop"])
         join_timeout = self.calls[2][1]; upload_timeout = self.calls[3][1]
         self.assertLess(join_timeout + upload_timeout, 120)  # inside compose's stop_grace_period: 2m
+
+    def _run_desktop(self, *argv):
+        with mock.patch.object(client.webbrowser, "open") as opened, \
+             mock.patch.object(client, "_create_window_safe") as window:
+            self.assertEqual(self._run(*argv), 0)
+        window.assert_not_called()
+        return opened
+
+    def test_desktop_opens_browser_once(self):
+        self._run_desktop().assert_called_once_with("http://127.0.0.1:8765/")
+
+    def test_desktop_browser_url_carries_token(self):
+        opened = self._run_desktop("--web-auth", "token", "--web-token", "x" * 20)
+        opened.assert_called_once_with(f"http://127.0.0.1:8765/?token={'x' * 20}")
+
+    def test_no_browser_flag_skips_it(self):
+        self._run_desktop("--no-browser").assert_not_called()
+
+    def test_headless_never_opens_browser(self):
+        self._run_desktop("--headless").assert_not_called()
+
+
+    def test_cli_backend_and_vram_override_saved(self):
+        self._run("--backend", "rocm", "--vram-gb", "6")
+        api = self.apis[0]
+        self.assertEqual((api.selected_backend, api.vram_gb), ("rocm", 6.0))
+
+    def test_no_update_flag_reaches_api(self):
+        self._run("--no-update")
+        self.assertTrue(self.apis[0].no_update)
+        self._run()
+        self.assertFalse(self.apis[1].no_update)
+
+    def test_saved_backend_and_vram_kept_without_flags(self):
+        self._run()
+        api = self.apis[0]
+        self.assertEqual((api.selected_backend, api.vram_gb), ("cpu", 4.0))
+
+    def test_hw_warmup_replaces_prewarm(self):
+        for argv, check_updates in (((), True), (("--headless",), False), (("--no-update",), False)):
+            with self.subTest(argv=argv):
+                client._load_hw_cache.reset_mock(); client._start_hw_warmup.reset_mock()
+                self._run(*argv)
+                client._load_hw_cache.assert_called_once_with()
+                client._start_hw_warmup.assert_called_once_with(self.apis[-1], check_updates)
+        client._prewarm_gpu.assert_not_called()
 
     def test_server_gets_page_sink_and_checks(self):
         self._run("--server", "https://coord.example", "--rounds", "3")
@@ -135,6 +184,20 @@ class RunWeb(unittest.TestCase):
         self.assertIn("login_success", [ev for ev, _ in api.events])
         api.start.assert_not_called()
 
+    def test_headless_starts_training_after_login(self):
+        self._run("--headless", "--token", "tok-cli")
+        api = self.apis[0]
+        self.assertEqual(api.auth_token, "tok-cli")
+        api.start.assert_called_once_with()
+
+    def test_no_web_autostart_flag_keeps_it_idle(self):
+        self._run("--headless", "--no-web-autostart", "--token", "tok-cli")
+        self.apis[0].start.assert_not_called()
+
+    def test_autostart_never_starts_without_login(self):
+        self._run("--headless")  # no credentials, no saved session: the page shows its login
+        self.apis[0].start.assert_not_called()
+
     def test_bad_config_returns_2_before_starting(self):
         self.assertEqual(self._run("--web-port", "0"), 2)
         self.assertEqual((self.apis, self.servers), ([], []))
@@ -143,6 +206,69 @@ class RunWeb(unittest.TestCase):
         client._load_client_html_template.return_value = None
         self.assertEqual(self._run(), 4)
         self.assertEqual(self.servers, [])
+
+
+class OpenWebBrowser(unittest.TestCase):
+    URL = "http://localhost:8765/?token=" + "t" * 32
+
+    def _open(self, **behaviour):
+        with mock.patch.object(client.webbrowser, "open", **behaviour) as opened:
+            client._open_web_browser(_parse("--web"), self.URL)
+        opened.assert_called_once_with(self.URL)
+
+    def test_failure_warns_with_url(self):
+        for behaviour in ({"return_value": False}, {"side_effect": client.webbrowser.Error("none")}):
+            with self.subTest(**{k: repr(v) for k, v in behaviour.items()}):
+                with self.assertLogs(client.log, "WARNING") as cm:
+                    self._open(**behaviour)
+                self.assertEqual(len(cm.records), 1)
+                self.assertIn(self.URL, cm.records[0].getMessage())
+
+    def test_success_is_quiet(self):
+        with self.assertNoLogs(client.log, "WARNING"):
+            self._open(return_value=True)
+
+
+class HwWarmup(unittest.TestCase):
+    """The startup hardware steps run_gui and run_web share."""
+    def setUp(self):
+        for p in (mock.patch.dict(client._BACKEND_CACHE), mock.patch.dict(client._HW_PROBE),
+                  mock.patch.dict(client._WARMUP)):
+            p.start(); self.addCleanup(p.stop)
+
+    def test_load_hw_cache_fills_backend_cache(self):
+        data = {"available": {"cpu": True, "cuda": True}, "gpus": [{"idx": 0}], "preferred": "cuda"}
+        with mock.patch.object(client, "_hw_cache_load", return_value=data):
+            client._load_hw_cache()
+        self.assertIs(client._HW_PROBE["data"], data)
+        self.assertEqual(client._BACKEND_CACHE["available"], {"cpu": True, "cuda": True})
+        self.assertEqual(client._BACKEND_CACHE["gpus"], [{"idx": 0}])
+        self.assertEqual(client._BACKEND_CACHE["preferred"], "cuda")
+
+    def test_load_hw_cache_without_cache_changes_nothing(self):
+        before = dict(client._BACKEND_CACHE)
+        with mock.patch.object(client, "_hw_cache_load", return_value=None):
+            client._load_hw_cache()
+        self.assertEqual(client._BACKEND_CACHE, before)
+
+    def _warmup(self, check_updates, uploading=False):
+        api = object()
+        with mock.patch.object(client, "_probe_backends_now") as probe, \
+             mock.patch.object(client, "check_for_update", return_value=False) as update, \
+             mock.patch.object(client, "_upload_active", return_value=uploading), \
+             mock.patch.object(client, "prune_hf_cache") as prune:
+            client._hw_warmup(api, check_updates)
+        probe.assert_called_once_with(api)
+        prune.assert_called_once_with()
+        self.assertFalse(client._WARMUP["active"])
+        return update
+
+    def test_warmup_probes_checks_updates_and_prunes(self):
+        self._warmup(True).assert_called_once_with()
+
+    def test_warmup_skips_update_check(self):
+        self._warmup(False).assert_not_called()
+        self._warmup(True, uploading=True).assert_not_called()
 
 
 if __name__ == "__main__":

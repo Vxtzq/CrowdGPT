@@ -166,7 +166,68 @@ Then restart:
 
 ---
 
-## 5. Verifying GPU Access & Diagnostics
+## 5. Web UI
+
+The container can serve the same dashboard as the desktop app over HTTP. Turn it on in `.env` and recreate the container:
+
+```dotenv
+CROWDGPT_WEB=1
+```
+
+```bash
+./docker/run.sh auto up -d --force-recreate
+```
+
+`./docker/run.sh … up -d` prints the address (`[run.sh] Web UI: http://localhost:8765`). With plain `docker compose`, find it in the logs:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.<backend>.yml logs crowdgpt | grep '\[web\]'
+```
+
+In web mode the container logs in with your credentials or saved session and starts training, as without the web UI. Set `CROWDGPT_WEB_AUTOSTART=0` to wait for **Start** in the page instead. With no credentials and no saved session, the page shows its login screen and training starts from there. `CROWDGPT_ROUNDS` still applies.
+
+### Variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `CROWDGPT_WEB` | `0` | Set `1` to serve the web UI (adds `--web --no-tui`) |
+| `CROWDGPT_WEB_HOST` | `127.0.0.1` | Bind address. `127.0.0.1` is this machine only; `0.0.0.0` (or `::`) is every interface |
+| `CROWDGPT_WEB_PORT` | `8765` | Port, `1`–`65535` |
+| `CROWDGPT_WEB_AUTH` | `auto` | `auto` asks for a token off loopback, `token` always, `none` never |
+| `CROWDGPT_WEB_TOKEN` | empty | Use this token (at least 16 characters) instead of the generated one |
+| `CROWDGPT_WEB_AUTOSTART` | `1` | Start training after login; `0` waits for **Start** in the page |
+| `CROWDGPT_WEB_ALLOWED_HOSTS` | empty | Extra comma-separated host names the page may be opened under (for a reverse proxy or DNS name); `*` turns the Host check off |
+
+### Choosing where it listens
+
+The Compose file uses host networking, so `CROWDGPT_WEB_HOST` is an address of the host itself.
+
+- **Same machine (default):** keep `127.0.0.1` and open `http://localhost:8765`. No token is asked for.
+- **Another machine, safely:** keep `127.0.0.1` and tunnel over SSH, then open `http://localhost:8765` on your own computer:
+  ```bash
+  ssh -L 8765:127.0.0.1:8765 user@training-box
+  ```
+- **Your LAN:** set `CROWDGPT_WEB_HOST=0.0.0.0`. With `CROWDGPT_WEB_AUTH=auto` the page now asks for a token. Traffic is plain HTTP, so anyone on the network path can read it; prefer the SSH tunnel, or put a TLS reverse proxy in front and list its host name in `CROWDGPT_WEB_ALLOWED_HOSTS`.
+- **Bridge networking** (if you change `network_mode`): publish the port to the host only, as `"127.0.0.1:8765:8765"`, and set `CROWDGPT_WEB_HOST=0.0.0.0` inside the container.
+
+`CROWDGPT_WEB_AUTH=none` with a non-loopback address lets anyone who can reach the port control training. The client logs a warning when you do this.
+
+### The token
+
+- It is generated on first start and saved in `/data/checkpoints/web_token` (owner-only, `0600`), so it survives rebuilds.
+- The log line `[web] open http://…/?token=…` is a ready-to-click link. Opening it stores the token in a cookie and drops it from the address bar.
+- Scripts can send it as `Authorization: Bearer <token>`.
+- **Rotate it:** delete the file and restart, or set `CROWDGPT_WEB_TOKEN`:
+  ```bash
+  ./docker/run.sh auto exec crowdgpt rm /data/checkpoints/web_token
+  ./docker/run.sh auto restart
+  ```
+
+`/healthz` answers without a token; the Compose healthcheck uses it.
+
+---
+
+## 6. Verifying GPU Access & Diagnostics
 
 Run the built-in environment doctor inside the container:
 
@@ -196,7 +257,7 @@ Or run backend-specific checks:
 
 ---
 
-## 6. Updating CrowdGPT
+## 7. Updating CrowdGPT
 
 Because code lives in the image and state lives in `/data`, updating takes two commands and preserves all weights and credentials:
 
@@ -219,7 +280,7 @@ docker run --rm \
 
 ---
 
-## 7. Environment Variables
+## 8. Environment Variables
 
 Set these in `.env` or in your shell:
 
@@ -237,6 +298,7 @@ Set these in `.env` or in your shell:
 | `CROWDGPT_NO_TUI` | `0` | Set `1` to force plain log lines even when attached to a TTY |
 | `CROWDGPT_DEBUG` | `0` | Verbose debug logging |
 | `CROWDGPT_EXTRA_ARGS` | empty | Extra CLI flags appended to `python client.py --headless` |
+| `CROWDGPT_WEB`, `CROWDGPT_WEB_*` | see [Web UI](#5-web-ui) | Serve the dashboard over HTTP: bind address, port, auth mode, token, autostart, allowed hosts |
 | `CROWDGPT_CUDA_NORUNTIME` | `auto` | Auto-falls back to `cuda-noruntime` when `nvidia-container-toolkit` is absent (`1` = force fallback, `0` = force toolkit) |
 | `HSA_OVERRIDE_GFX_VERSION` | empty | ROCm architecture override for consumer Radeon GPUs (e.g. `10.3.0`, `11.0.0`); `./docker/run.sh` also builds bitsandbytes for this target |
 | `BASE_IMAGE` | per GPU (ROCm) | Base image override; for ROCm, `./docker/run.sh` picks 10.2 or 6.4 from the detected GPU unless this is set |
@@ -246,7 +308,7 @@ Set these in `.env` or in your shell:
 
 ---
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 - **NVIDIA Blackwell (RTX 50-series) `ArchIncompatible` (`sm_120`):**
   Build with a CUDA 12.8+ PyTorch image:
@@ -263,6 +325,8 @@ Set these in `.env` or in your shell:
   bitsandbytes failed its self-test and the client is using fp32 AdamW. Make sure the image was built for your GPU (the `bitsandbytes arch:` line from `./docker/run.sh rocm build`), or set `BNB_ROCM_ARCH` explicitly and rebuild.
 - **`cuda-noruntime` only exposes the first GPU (`/dev/nvidia0`):**
   The noruntime fallback creates device nodes for a single GPU. Multi-GPU hosts should install `nvidia-container-toolkit` and use the standard `cuda` overlay, or run one container per GPU with explicit `CUDA_VISIBLE_DEVICES` values.
+- **Web page answers `400 Bad Request`, or asks for a token you didn't expect:**
+  Open it by the address the logs print. A reverse proxy or DNS name must be listed in `CROWDGPT_WEB_ALLOWED_HOSTS`; any non-loopback bind asks for the token under `auto`.
 - **ROCm base image override:**
   `./docker/run.sh` picks a pinned ROCm image from your GPU (see [Image selection](#image-selection)). To use a different one, set `BASE_IMAGE` in `.env` or your shell:
   ```bash

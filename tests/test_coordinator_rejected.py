@@ -251,6 +251,41 @@ class ImportIsolation(unittest.TestCase):
             else: sys.modules.pop("webview", None)
 
 
+class HttpDetailHtml(unittest.TestCase):
+    """Proxy error pages (Cloudflare 502/530) must not dump raw HTML into the log."""
+
+    def _html(self, status, text):
+        r = _response(status, json_error=True); r.text = text
+        return r
+
+    def test_html_page_shows_its_title(self):
+        page = ("<!DOCTYPE html> <html class=\"no-js\" lang=\"en-US\"> <head>\n"
+                "<title>Cloudflare Tunnel error | server.crowdgpt.net | Cloudflare</title>"
+                "<meta charset=\"UTF-8\" /></head><body><div>lots of markup</div></body></html>")
+        self.assertEqual(client._http_detail(self._html(530, page)),
+                         "Cloudflare Tunnel error | server.crowdgpt.net | Cloudflare")
+
+    def test_html_page_without_title_shows_nothing(self):
+        page = "<!DOCTYPE html> <!--[if lt IE 7]> <html class=\"no-js ie6 oldie\" lang=\"en-US\"> <![endif]--> <body>x</body></html>"
+        self.assertEqual(client._http_detail(self._html(502, page)), "")
+
+    def test_metadata_502_log_has_no_markup(self):
+        page = "<!DOCTYPE html><html><head><title>server.crowdgpt.net | 502: Bad gateway</title></head><body></body></html>"
+        responses = [self._html(502, page), _response(200, {"taskId": "t1"}, {"content-type": "application/json"})]
+        emit = _Events()
+        with mock.patch.object(client.time, "sleep"), \
+             mock.patch.object(client.requests, "get", side_effect=responses):
+            client.fetch_task_metadata(SERVER, {}, threading.Event(), emit)
+        logs = [p for k, p in emit.items if k == "log"]
+        self.assertTrue(logs)
+        self.assertFalse(any("<" in str(m) for m in logs), logs)
+        self.assertIn("HTTP 502: server.crowdgpt.net | 502: Bad gateway", " ".join(map(str, logs)))
+
+    def test_plain_text_detail_unchanged(self):
+        r = _response(500, json_error=True); r.text = "upstream timed out"
+        self.assertEqual(client._http_detail(r), "upstream timed out")
+
+
 class FetchRaisesOnRefusal(unittest.TestCase):
     """Both /fl/task fetchers raise CoordinatorRejected once, without retrying."""
 

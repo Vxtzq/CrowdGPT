@@ -59,6 +59,25 @@ class ResolveWebConfig(unittest.TestCase):
         cfg = cw.resolve_web_config(_args(), {"CROWDGPT_WEB_AUTH": " Token "})
         self.assertEqual(cfg.auth, "token")
 
+    def test_autostart_defaults_on_only_when_headless(self):
+        self.assertFalse(cw.resolve_web_config(_args(), {}).autostart)
+        self.assertTrue(cw.resolve_web_config(_args(headless=True), {}).autostart)
+
+    def test_autostart_env_and_flag(self):
+        for raw, want in (("1", True), ("Yes", True), ("on", True), ("0", False), ("false", False), ("OFF", False)):
+            with self.subTest(raw=raw):
+                self.assertIs(cw.resolve_web_config(_args(headless=not want), {"CROWDGPT_WEB_AUTOSTART": raw}).autostart, want)
+        env = {"CROWDGPT_WEB_AUTOSTART": "1"}
+        self.assertFalse(cw.resolve_web_config(_args(web_autostart=False), env).autostart)
+        self.assertTrue(cw.resolve_web_config(_args(web_autostart=True), {"CROWDGPT_WEB_AUTOSTART": "0"}).autostart)
+
+    def test_autostart_empty_env_uses_default(self):
+        self.assertTrue(cw.resolve_web_config(_args(headless=True), {"CROWDGPT_WEB_AUTOSTART": " "}).autostart)
+
+    def test_invalid_autostart(self):
+        with self.assertRaisesRegex(ValueError, "autostart"):
+            cw.resolve_web_config(_args(), {"CROWDGPT_WEB_AUTOSTART": "maybe"})
+
     def test_invalid_auth_mode(self):
         for src in (_args(web_auth="off"), ):
             with self.assertRaisesRegex(ValueError, "auth"):
@@ -206,13 +225,45 @@ class WebUrl(unittest.TestCase):
                 self.assertEqual(cw.web_url(sockname), want)
 
 
+class WebOpenUrl(unittest.TestCase):
+    def test_open_url(self):
+        tok = "t" * 32
+        cases = [
+            (("127.0.0.1", 8765), None, "http://127.0.0.1:8765/"),
+            (("::1", 8765, 0, 0), tok, f"http://[::1]:8765/?token={tok}"),
+            (("0.0.0.0", 9000), tok, f"http://localhost:9000/?token={tok}"),
+            (("::", 9000, 0, 0), None, "http://localhost:9000/"),
+            (("192.168.1.20", 8765), None, "http://192.168.1.20:8765/"),
+        ]
+        for sockname, token, want in cases:
+            with self.subTest(sockname=sockname, token=bool(token)):
+                self.assertEqual(cw.web_open_url(sockname, token), want)
+
+
 class WebStartupMessages(unittest.TestCase):
     TOKEN = "t" * 32
 
-    def _logs(self, sockname, token):
-        with self.assertLogs(cw.log, "INFO") as cm:
+    def _logs(self, sockname, token, addresses=()):
+        from unittest import mock
+        with mock.patch.object(cw, "_machine_addresses", return_value=(set(), set(addresses))), \
+                self.assertLogs(cw.log, "INFO") as cm:
             cw.log_web_startup(sockname, token)
         return [(r.levelname, r.getMessage()) for r in cm.records]
+
+    def test_unspecified_logs_network_urls(self):
+        addrs = {"192.168.1.20", "10.0.0.5", "127.0.1.1", "::1", "fe80::1", "fd00::20"}
+        for bind in ("0.0.0.0", "::"):
+            with self.subTest(bind=bind):
+                msgs = [m for _, m in self._logs((bind, 8765), self.TOKEN, addrs)]
+                self.assertIn("[web] on your network: http://10.0.0.5:8765, http://192.168.1.20:8765, "
+                              "http://[fd00::20]:8765", msgs)
+
+    def test_no_network_line_without_addresses_or_off_wildcard(self):
+        for sockname, addrs in ((("0.0.0.0", 8765), ()), (("0.0.0.0", 8765), {"127.0.1.1"}),
+                                (("192.168.1.20", 8765), {"192.168.1.20"})):
+            with self.subTest(sockname=sockname, addrs=addrs):
+                msgs = [m for _, m in self._logs(sockname, self.TOKEN, addrs)]
+                self.assertFalse(any("on your network" in m for m in msgs), msgs)
 
     def test_loopback_logs_url_only(self):
         self.assertEqual(self._logs(("127.0.0.1", 8765), None),
@@ -323,6 +374,12 @@ class RenderWebHtml(unittest.TestCase):
                        "'closed'", "EventSource.CLOSED"):
             self.assertIn(needle, shim)
 
+    def test_shim_sets_title_from_status(self):
+        out = cw.render_web_html(_HTML, {})
+        shim = out[out.index(_SHIM_MARK):out.index("</script>", out.index(_SHIM_MARK))]
+        for needle in ("document.title='CrowdGPT'", "p.ev==='status'", r"' \u00b7 CrowdGPT'"):
+            self.assertIn(needle, shim)
+
     def test_opts_cannot_close_script(self):
         out = cw.render_web_html(_HTML, {"x": "</script><b>"})
         self.assertNotIn("</script><b>", out)
@@ -414,6 +471,20 @@ class WebApp(unittest.TestCase):
     def test_healthz_running(self):
         api = _FakeApi(); api.thread = _Alive()
         self.assertEqual(self._client(api).get("/healthz").json(), {"ok": True, "status": "running"})
+
+    def _healthz_after_status(self, api, status):
+        from fastapi.testclient import TestClient
+        sink = cw.WebSink()
+        with TestClient(cw.create_web_app(api, {"html": "<html>page</html>", "sink": sink})) as c:
+            sink.send("status", status)
+            return c.get("/healthz").json()
+
+    def test_healthz_reports_last_status_event(self):
+        api = _FakeApi(); api.thread = _Alive()
+        self.assertEqual(self._healthz_after_status(api, "training"), {"ok": True, "status": "training"})
+
+    def test_healthz_idle_when_thread_died_after_status(self):
+        self.assertEqual(self._healthz_after_status(_FakeApi(), "training"), {"ok": True, "status": "idle"})
 
     def test_unknown_and_docs_are_404(self):
         c = self._client()
@@ -519,6 +590,13 @@ class WebTokenAuth(unittest.TestCase):
         self.assertNotIn("set-cookie", r.headers)
         self.assertIn('name="token"', r.text)
 
+    def test_good_query_token_redirects_even_with_cookie(self):
+        c = self._client()
+        c.cookies.set("crowdgpt_web_token", _TOKEN)
+        r = c.get("/", params={"token": _TOKEN}, follow_redirects=False)
+        self.assertEqual(r.status_code, 303)
+        self.assertEqual(r.headers["location"], "/")
+
     def test_cookie_is_accepted(self):
         c = self._client()
         c.cookies.set("crowdgpt_web_token", _TOKEN)
@@ -566,13 +644,18 @@ class WebTokenAuth(unittest.TestCase):
 
 
 class WebAllowedHosts(unittest.TestCase):
-    def _hosts(self, bind, extra=()):
+    def _hosts(self, bind, extra=(), route=None):
         from unittest import mock
         infos = [(None, None, None, "", ("192.168.1.20", 0)), (None, None, None, "", ("fe80::1", 0, 0, 0))]
         with mock.patch.object(cw.socket, "gethostname", return_value="Box"), \
                 mock.patch.object(cw.socket, "getfqdn", return_value="box.lan"), \
-                mock.patch.object(cw.socket, "getaddrinfo", return_value=infos):
+                mock.patch.object(cw.socket, "getaddrinfo", return_value=infos), \
+                mock.patch.object(cw, "_route_address", return_value=route):
             return cw.web_allowed_hosts(bind, extra)
+
+    def test_wildcard_bind_adds_default_route_address(self):
+        self.assertIn("10.0.0.7", self._hosts("0.0.0.0", route="10.0.0.7"))
+        self.assertNotIn("10.0.0.7", self._hosts("127.0.0.1", route="10.0.0.7"))
 
     def test_loopback_bind(self):
         self.assertEqual(self._hosts("127.0.0.1"), {"localhost", "127.0.0.1", "::1"})
@@ -595,8 +678,15 @@ class WebAllowedHosts(unittest.TestCase):
         from unittest import mock
         with mock.patch.object(cw.socket, "gethostname", return_value="box"), \
                 mock.patch.object(cw.socket, "getfqdn", return_value="box"), \
-                mock.patch.object(cw.socket, "getaddrinfo", side_effect=socket.gaierror):
+                mock.patch.object(cw.socket, "getaddrinfo", side_effect=socket.gaierror), \
+                mock.patch.object(cw, "_route_address", return_value=None):
             self.assertEqual(cw.web_allowed_hosts("0.0.0.0", ()), {"localhost", "127.0.0.1", "::1", "box"})
+
+    def test_route_address_failure_is_none(self):
+        import socket
+        from unittest import mock
+        with mock.patch.object(cw.socket, "socket", side_effect=socket.error):
+            self.assertIsNone(cw._route_address())
 
 
 @unittest.skipUnless(_HAVE_WEB, "needs fastapi, uvicorn and httpx")

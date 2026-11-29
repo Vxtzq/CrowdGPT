@@ -69,3 +69,13 @@ until they update once); other code paths such as `install.sh` / `install.bat` o
 
 Nothing to do. If an update is refused you'll see `Update refused: ...` in the log and the client keeps running
 the version you have. Setting `UPDATE_PUBKEYS = []` makes a client refuse all updates.
+
+# The web UI
+
+`crowdgpt --web` (and `CROWDGPT_WEB=1` in Docker) serves the dashboard over plain HTTP, so whoever can open the
+page can start and stop training and log the client in or out. It binds to `127.0.0.1` by default. On any other
+address it asks for a random token under the default `auto` mode, saved owner-only in `checkpoints/web_token`. It also
+rejects requests whose `Host` or `Origin` it doesn't recognise, which blocks DNS-rebinding and cross-site requests
+from other web pages. Neither your account token nor the web token is ever sent to the page in events. There is no TLS: to reach
+it from another machine, prefer an SSH tunnel or a TLS reverse proxy over binding to the network. `CROWDGPT_WEB_AUTH=none`
+off loopback turns all of this off except the Host check. Details: [DOCKER.md](./DOCKER.md#5-web-ui).

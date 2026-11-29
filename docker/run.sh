@@ -166,17 +166,54 @@ fi
 
 compose_files=(-f docker-compose.yml -f "docker-compose.${backend}.yml")
 
+# True for `up` with -d/--detach: the only case where the shell is back before the logs.
+is_detached_up() {
+    local a up=0 detach=0
+    for a in "$@"; do
+        case "$a" in
+            up) up=1 ;;
+            -d|--detach) detach=1 ;;
+        esac
+    done
+    [ "$up" = 1 ] && [ "$detach" = 1 ]
+}
+
+# Where the web UI listens (host networking), and whether it asks for a token
+# (same rule as the client: always for `token`, off loopback for `auto`).
+web_hint() {
+    [ "$(env_or_dotenv CROWDGPT_WEB)" = "1" ] || return 0
+    local host port auth url_host loopback=0 token=""
+    host="$(env_or_dotenv CROWDGPT_WEB_HOST)"; host="${host:-127.0.0.1}"
+    port="$(env_or_dotenv CROWDGPT_WEB_PORT)"; port="${port:-8765}"
+    auth="$(env_or_dotenv CROWDGPT_WEB_AUTH)"; auth="${auth:-auto}"
+    case "$host" in
+        127.*|::1|localhost) url_host=localhost; loopback=1 ;;
+        0.0.0.0|::) url_host=localhost ;;
+        *:*) url_host="[$host]" ;;
+        *) url_host="$host" ;;
+    esac
+    if [ "$auth" = "token" ] || { [ "$auth" = "auto" ] && [ "$loopback" = 0 ]; }; then
+        token=" (token: see logs)"
+    fi
+    echo "[run.sh] Web UI: http://${url_host}:${port}${token}" >&2
+}
+
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
-    exec docker compose "${compose_files[@]}" "$@"
+    compose=(docker compose)
 elif command -v podman-compose >/dev/null 2>&1; then
+    compose=(podman-compose)
     # podman-compose ignores the service-level `ipc:` key, and ROCm crashes on the first
     # GPU allocation without host IPC, so pass it to `podman run` explicitly.
-    podman_args=()
     if [ "$backend" = "rocm" ]; then
-        podman_args+=(--podman-run-args=--ipc=host)
+        compose+=(--podman-run-args=--ipc=host)
     fi
-    exec podman-compose "${podman_args[@]}" "${compose_files[@]}" "$@"
 else
     echo "Error: neither 'docker compose' nor 'podman-compose' was found." >&2
     exit 1
 fi
+
+if ! is_detached_up "$@"; then
+    exec "${compose[@]}" "${compose_files[@]}" "$@"
+fi
+"${compose[@]}" "${compose_files[@]}" "$@"
+web_hint

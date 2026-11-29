@@ -71,6 +71,8 @@ os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
 import re, sys, io, json, time, struct, math, gc, threading, queue, base64, logging, tempfile, atexit, subprocess, hashlib, shutil, ctypes, signal, argparse, datetime, uuid, getpass
 import platform
+from html import unescape as _html_unescape
+import webbrowser
 # pythonw.exe (what CrowdGPT.pyw / the Start-Menu shortcut use) starts with sys.stdout/sys.stderr = None: every print() or
 # logging StreamHandler would raise. Give them a sink.
 for _n in ("stdout", "stderr"):
@@ -1899,6 +1901,9 @@ def _http_detail(response, limit=180):
     except Exception:
         try: detail = response.text or ""
         except Exception: detail = ""
+        if re.match(r"\s*<(?:!doctype|html)", detail, re.I):  # proxy error page: keep only its title
+            title = re.search(r"<title[^>]*>(.*?)</title>", detail, re.I | re.S)
+            detail = _html_unescape(title.group(1)) if title else ""
     detail = re.sub(r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}", "<id>", detail)
     detail = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<ip>", detail)
     detail = " ".join(detail.split())
@@ -4656,6 +4661,7 @@ class Api:
 
     _sinks = ()  # class default: an Api built with __new__ (tests) has no sinks
     max_rounds = 0  # the web entry point sets it from --rounds; 0 = no cap
+    no_update = False  # the web entry point sets it from --no-update
 
     def _add_sink(self, sink):
         self._sinks = [*self._sinks, sink]  # copy-on-write: emit() iterates a stable snapshot
@@ -4809,7 +4815,8 @@ class Api:
         except Exception: pass
         self.emit('log', "Logged out.")
         self.emit('logged_out', {})
-    def _check_updates_between_rounds(self): _check_updates_between_rounds(self.emit)
+    def _check_updates_between_rounds(self):
+        if not self.no_update: _check_updates_between_rounds(self.emit)
 
     def _round_cap_reached(self, round_count):
         if not self.max_rounds or round_count < self.max_rounds: return False
@@ -5524,6 +5531,9 @@ def parse_args():
     p.add_argument("--doctor", action="store_true", help="run read-only environment diagnostics and exit")
     p.add_argument("--json", action="store_true", help="with --doctor, print the report as JSON")
     p.add_argument("--web", action="store_true", help="serve the client UI over HTTP")
+    p.add_argument("--no-browser", action="store_true", help="with --web on a desktop, don't open the browser")
+    p.add_argument("--web-autostart", action=argparse.BooleanOptionalAction, default=None,
+                   help="with --web, start training after login (or env CROWDGPT_WEB_AUTOSTART; default on with --headless)")
     p.add_argument("--web-host", default=None, help="web UI bind address (or env CROWDGPT_WEB_HOST; default 127.0.0.1)")
     p.add_argument("--web-port", type=int, default=None, help="web UI port (or env CROWDGPT_WEB_PORT; default 8765)")
     p.add_argument("--web-auth", default=None, help="web UI auth mode: auto, token or none (or env CROWDGPT_WEB_AUTH; default auto)")
@@ -5788,21 +5798,39 @@ def _load_client_html_template():
         log.error(f"Could not load/download {html_path}: {e}"); return None
     return html_template
 
+def _open_web_browser(args, url):
+    """On a desktop, --web shows the UI in the default browser instead of the window."""
+    if args.headless or args.no_browser: return
+    try: opened = webbrowser.open(url)
+    except webbrowser.Error: opened = False
+    if not opened: log.warning(f"[web] couldn't open a browser; open {url}")
+
+def _apply_cli_settings(api, args):
+    """Server, round cap, update switch, backend and VRAM limit from the CLI. They win over the saved choices for this
+    run only; an unset --backend or --vram-gb keeps the saved one."""
+    api.server_url = args.server
+    api.max_rounds = args.rounds if args.rounds and args.rounds > 0 else 0
+    api.no_update = bool(args.no_update)
+    if args.backend: api.selected_backend = args.backend
+    if args.vram_gb > 0: api.vram_gb = args.vram_gb
+
 def run_web(args, stop_event=None):
     """Serve the client UI over HTTP until SIGINT/SIGTERM (or stop_event), then stop training, wait
-    for it and its upload, and stop the server. CLI credentials log in but never start training."""
+    for it and its upload, and stop the server. CLI credentials log in; training starts only with autostart."""
     cw = _import_crowd_web()
     try: cfg, token = cw.prepare_web(args, os.environ, WEB_TOKEN_FILE)
     except ValueError as e: log.error(f"[web] {e}"); return 2
     html_template = _load_client_html_template()
     if html_template is None: return 4
 
-    api = Api(); api.server_url = args.server
-    api.max_rounds = args.rounds if args.rounds and args.rounds > 0 else 0
+    _load_hw_cache()
+    api = Api(); _apply_cli_settings(api, args)
     if not args.no_tokenizer: start_tokenizer_loader()
-    _prewarm_gpu(api); _start_stall_watchdog()
-    server = cw.start_web(api, cfg, token, render_client_html(html_template),
-                          (cw.cli_credentials(args, os.environ), api._saved, do_login))
+    _start_stall_watchdog()
+    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template),
+                                    (cw.cli_credentials(args, os.environ), api._saved, do_login))
+    _start_hw_warmup(api, not (args.no_update or args.headless))  # headless: main() already checked
+    _open_web_browser(args, open_url)
 
     stop_event = stop_event or threading.Event()
     _install_stop_signal_handlers(stop_event)
@@ -5858,6 +5886,38 @@ def _start_ui_health_watchdog(window, html_getter, api):
                 _restore()
     threading.Thread(target=_loop, daemon=True, name="ui-health").start()
 
+def _load_hw_cache():
+    """Fill the backend cache from the last hardware probe on disk, so the page lists backends at once."""
+    cached = _hw_cache_load()
+    if cached:
+        _HW_PROBE["data"] = cached
+        _BACKEND_CACHE.update(available=dict(cached.get("available") or {"cpu": True}),
+                              gpus=list(cached.get("gpus") or []),
+                              preferred=cached.get("preferred") or "cpu")
+
+def _hw_warmup(api, check_updates):
+    """Probe the hardware, check for an update and prune the HF cache. The heavy part is a CHILD
+    process, so this thread only waits on a pipe (GIL released) and the UI stays live."""
+    _WARMUP["active"] = True
+    try:
+        _probe_backends_now(api)
+    except Exception as e:
+        log.warning(f"[hw] startup probe skipped: {e}")
+    try:
+        if check_updates and not _upload_active():
+            if check_for_update():
+                log.info("[update] new version staged; it applies at the next round boundary")
+    except Exception:
+        pass
+    try:
+        prune_hf_cache()
+    except Exception:
+        pass
+    _WARMUP["active"] = False
+
+def _start_hw_warmup(api, check_updates):
+    threading.Thread(target=_hw_warmup, args=(api, check_updates), daemon=True, name="hw-warmup").start()
+
 def run_gui(args):
     global _GUI_MODE
     if not _WEBVIEW_OK:
@@ -5870,12 +5930,7 @@ def run_gui(args):
         sys.setswitchinterval(0.0005)
     except Exception:
         pass
-    cached = _hw_cache_load()
-    if cached:
-        _HW_PROBE["data"] = cached
-        _BACKEND_CACHE.update(available=dict(cached.get("available") or {"cpu": True}),
-                              gpus=list(cached.get("gpus") or []),
-                              preferred=cached.get("preferred") or "cpu")
+    _load_hw_cache()
     api = Api()
     _start_stall_watchdog()
     kwargs = {"js_api": api, "width": 1000, "height": 720, "min_size": (320, 240)}
@@ -5888,31 +5943,11 @@ def run_gui(args):
     api._add_sink(PywebviewSink(window, api._ui_ready))
     _start_ui_health_watchdog(window, lambda: html_out, api)
 
-    def _warmup():
-        # Runs after first paint. The heavy part is a CHILD process, so this
-        # thread only waits on a pipe (GIL released) — the window stays live.
-        _WARMUP["active"] = True
-        try:
-            _probe_backends_now(api)
-        except Exception as e:
-            log.warning(f"[hw] startup probe skipped: {e}")
-        try:
-            if not args.no_update and not _upload_active():
-                if check_for_update():
-                    log.info("[update] new version staged; it applies at the next round boundary")
-        except Exception:
-            pass
-        try:
-            prune_hf_cache()
-        except Exception:
-            pass
-        _WARMUP["active"] = False
-
     def _on_loaded():
         try: startup()
         except Exception: pass
         api._mark_ui_ready()
-        threading.Thread(target=_warmup, daemon=True, name="hw-warmup").start()
+        _start_hw_warmup(api, not args.no_update)
 
     subscribed = False
     for attr_chain in (("events", "loaded"), ("loaded",)):

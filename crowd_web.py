@@ -45,12 +45,24 @@ class WebConfig(NamedTuple):
     token: Optional[str]
     allowed_hosts: tuple
     any_host: bool
+    autostart: bool = False
 
 def _web_port(raw):
     try: port = 8765 if raw is None else int(raw)
     except (TypeError, ValueError): raise ValueError(f"web port must be a number, got {raw!r}") from None
     if not 1 <= port <= 65535: raise ValueError(f"web port must be 1-65535, got {port}")
     return port
+
+_WEB_BOOLS = {"1": True, "true": True, "yes": True, "on": True,
+              "0": False, "false": False, "no": False, "off": False}
+
+def _web_autostart(raw, headless):
+    """Start training after login: the flag or env value, else on only with --headless."""
+    if raw is None: return bool(headless)
+    if isinstance(raw, bool): return raw
+    value = _WEB_BOOLS.get(str(raw).strip().lower())
+    if value is None: raise ValueError(f"web autostart must be 1 or 0, got {raw!r}")
+    return value
 
 def _web_allowed_hosts(raw):
     hosts = []
@@ -76,7 +88,8 @@ def resolve_web_config(args, env):
     if token is not None and len(token) < WEB_TOKEN_MIN_LEN:
         raise ValueError(f"web token must be at least {WEB_TOKEN_MIN_LEN} characters")
     hosts = _web_allowed_hosts(env.get("CROWDGPT_WEB_ALLOWED_HOSTS"))
-    return WebConfig(host, port, auth, token, hosts, "*" in hosts)
+    autostart = _web_autostart(pick("web_autostart", "CROWDGPT_WEB_AUTOSTART"), getattr(args, "headless", False))
+    return WebConfig(host, port, auth, token, hosts, "*" in hosts, autostart)
 
 def resolve_web_token(override, path):
     """The web UI token: the override, else the saved file, else a new one saved with mode 0600.
@@ -110,14 +123,20 @@ def web_url(sockname):
     host, port = sockname[0], sockname[1]
     return f"http://[{host}]:{port}" if ":" in host else f"http://{host}:{port}"
 
+def web_open_url(sockname, token):
+    """The URL to open in a browser: the bound address (localhost for 0.0.0.0/::), plus ?token= when
+    one is required."""
+    base = web_url(("localhost", *sockname[1:])) if _is_unspecified(sockname[0]) else web_url(sockname)
+    return f"{base}/?token={token}" if token else f"{base}/"
+
 def log_web_startup(sockname, token):
     """Log where the web UI listens, the ready-to-click token URL (once) and exposure warnings.
     Judged on the bound address; off loopback without a token means auth is `none`."""
     url = web_url(sockname)
     log.info(f"[web] listening on {url}")
-    if token:
-        click = web_url(("localhost", *sockname[1:])) if _is_unspecified(sockname[0]) else url
-        log.info(f"[web] open {click}/?token={token}")
+    if token: log.info(f"[web] open {web_open_url(sockname, token)}")
+    if _is_unspecified(sockname[0]) and (urls := _network_urls(sockname[1])):
+        log.info(f"[web] on your network: {', '.join(urls)}")
     if is_loopback(sockname[0]): return
     log.warning(f"[web] {url} is reachable from other machines, not just this one")
     if not token:
@@ -137,6 +156,7 @@ def _import_web_stack():
 # Both the stream and pywebviewready wait for DOMContentLoaded so the page's handlers exist.
 _WEB_SHIM = (
     "<script>window.__CROWD_WEB__=%s;(function(){var d=document.documentElement;d.dataset.web='1';"
+    "document.title='CrowdGPT';"
     "var api=new Proxy({},{get:function(_,n){if(typeof n!=='string'||n==='then')return undefined;"
     "return function(){return fetch('/api/'+encodeURIComponent(n),{method:'POST',credentials:'same-origin',"
     "headers:{'Content-Type':'application/json'},body:JSON.stringify(Array.prototype.slice.call(arguments))})}}});"
@@ -144,7 +164,8 @@ _WEB_SHIM = (
     "document.addEventListener('DOMContentLoaded',function(){"
     "var es=new EventSource('/events');es.onopen=function(){d.dataset.webConn='open'};"
     "es.onerror=function(){d.dataset.webConn=es.readyState===EventSource.CLOSED?'closed':'retrying'};es.onmessage=function(m){var p;try{p=JSON.parse(m.data)}catch(e){return}"
-    "if(window.handleEvent)window.handleEvent(p.ev,p.data)};"
+    "if(window.handleEvent)window.handleEvent(p.ev,p.data);"
+    "if(p.ev==='status')document.title=(window.t?window.t(p.data):p.data)+' \\u00b7 CrowdGPT'};"
     "window.dispatchEvent(new Event('pywebviewready'))})})();</script>"
 )
 
@@ -156,10 +177,12 @@ def render_web_html(html, opts):
     at = m.start() if m else len(html)
     return html[:at] + shim + html[at:]
 
-def _web_status(api):
-    """Coarse training state for /healthz: whether the training thread is alive."""
+def _web_status(api, sink=None):
+    """Training state for /healthz: idle when the training thread is dead, else the last status event
+    (or running before the first one)."""
     t = getattr(api, "thread", None)
-    return "running" if t is not None and t.is_alive() else "idle"
+    if t is None or not t.is_alive(): return "idle"
+    return (sink and sink.last_status) or "running"
 
 # The Api methods client.html calls; nothing else on Api is reachable over HTTP.
 WEB_API_METHODS = frozenset({"get_backends", "set_gpu", "set_vram", "set_backend", "login",
@@ -215,7 +238,11 @@ def _add_events_route(app, sink, heartbeat):
 WEB_AUTH_COOKIE = "crowdgpt_web_token"
 _TOKEN_PAGE = (b"<!doctype html><meta charset=utf-8><title>CrowdGPT</title>"
                b"<form method=get action=/><p>Web UI token: <input name=\"token\" type=password autofocus>"
-               b" <button>Open</button></p></form>")
+               b" <button>Open</button></p></form>"
+               b"<p>Copy the <code>?token=</code> link from the client's log, the line starting with"
+               b" <code>[web] open</code> (Docker: <code>docker logs crowdgpt</code>), or read the"
+               b" <code>checkpoints/web_token</code> file. If <code>CROWDGPT_WEB_TOKEN</code> is set,"
+               b" use that value.</p>")
 
 def _token_matches(candidate, token):
     """Constant-time comparison; an empty or non-ASCII candidate never matches."""
@@ -245,12 +272,13 @@ class _TokenGate:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope["path"] == "/healthz":
             return await self.app(scope, receive, send)
-        if self._authorized({k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}):
-            return await self.app(scope, receive, send)
         query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
         if scope["method"] == "GET" and _token_matches((query.get("token") or [""])[0], self.token):
+            # before the cookie check, so the token leaves the address bar even when the cookie is already set
             cookie = f"{WEB_AUTH_COOKIE}={self.token}; HttpOnly; SameSite=Strict; Path=/"
             return await _respond(send, 303, [(b"location", scope["path"].encode()), (b"set-cookie", cookie.encode())])
+        if self._authorized({k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}):
+            return await self.app(scope, receive, send)
         if scope["path"] == "/":
             return await _respond(send, 401, [(b"content-type", b"text/html; charset=utf-8")], _TOKEN_PAGE)
         await _respond(send, 401)
@@ -312,13 +340,38 @@ def web_allowed_hosts(bind, extra):
     hosts = {*_LOOPBACK_NAMES, *(h.lower() for h in extra)}
     if not _is_unspecified(bind):
         return frozenset(hosts | {bind})
+    names, addresses = _machine_addresses()
+    return frozenset(hosts | names | addresses)
+
+def _route_address():
+    """This machine's IPv4 address on the default route, or None. Connecting a UDP socket sends nothing."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))  # TEST-NET-1: never routed anywhere real
+            return s.getsockname()[0]
+    except OSError: return None
+
+def _machine_addresses():
+    """(names, addresses) of this machine: its hostnames, their addresses and the default route's address.
+    The route covers Docker host networking, where the hostname often resolves to 127.0.1.1 only."""
     names = {n.lower() for n in (socket.gethostname(), socket.getfqdn()) if n}
-    hosts |= names
+    addresses = set()
     for name in names:
         try: infos = socket.getaddrinfo(name, None)
         except OSError: continue
-        hosts |= {info[4][0].lower() for info in infos}
-    return frozenset(hosts)
+        addresses |= {info[4][0].lower() for info in infos}
+    route = _route_address()
+    if route: addresses.add(route)
+    return names, addresses
+
+def _network_urls(port):
+    """URLs other machines can try for a wildcard bind: this machine's non-loopback, non-link-local addresses."""
+    ips = set()
+    for a in _machine_addresses()[1]:
+        try: ip = ipaddress.ip_address(a)
+        except ValueError: continue
+        if not (ip.is_loopback or ip.is_link_local or ip.is_unspecified): ips.add(ip)
+    return [web_url((str(ip), port)) for ip in sorted(ips, key=lambda ip: (ip.version, ip))]
 
 def _hostname(netloc):
     """The lowercased host part of host[:port] or [v6][:port], or None when it doesn't parse."""
@@ -378,8 +431,8 @@ def create_web_app(api, opts):
         return html
 
     @app.get("/healthz")
-    def healthz():
-        return {"ok": True, "status": _web_status(api)}
+    async def healthz():  # on the loop, where the sink's state lives
+        return {"ok": True, "status": _web_status(api, sink)}
 
     return app
 
@@ -434,6 +487,7 @@ class WebSink:
         self._state = {}                        # group -> (seq, frame)
         self._log = deque(maxlen=log_size)      # (seq, frame)
         self._evicted = 0                       # highest seq that has left the log ring
+        self.last_status = None                 # data of the last status event, for /healthz
 
     def bind(self, loop): self._loop = loop
     def unbind(self): self._loop = None
@@ -471,9 +525,10 @@ class WebSink:
         try: payload = json.dumps({"ev": ev, "data": data})
         except (TypeError, ValueError): return
         with contextlib.suppress(RuntimeError):  # the loop closed between the check and the call
-            loop.call_soon_threadsafe(self._publish, ev, payload)
+            loop.call_soon_threadsafe(self._publish, ev, payload, data)
 
-    def _publish(self, ev, payload):
+    def _publish(self, ev, payload, data):
+        if ev == "status": self.last_status = data
         self._seq += 1
         frame = f"id: {self._seq}\ndata: {payload}\n\n"
         self._remember(ev, frame)
@@ -498,14 +553,16 @@ def prepare_web(args, env, token_path):
 
 def start_web(api, cfg, token, html, login):
     """Wire the Api to browsers and start serving: a WebSink, the page with its shim, the app with
-    token and Host/Origin checks, the server thread. Then log in from the CLI without starting
-    training. html has its placeholders filled; login is (creds, saved, do_login). Returns the server."""
+    token and Host/Origin checks, the server thread. Then log in from the CLI, and start training
+    when cfg.autostart. html has its placeholders filled; login is (creds, saved, do_login). Returns the server
+    and the URL to open in a browser."""
     sink = WebSink(); api._add_sink(sink)
     page = render_web_html(html, {"auth": cfg.auth, "loopback": is_loopback(cfg.host)})
     app = create_web_app(api, {"html": page, "sink": sink, "token": token,
                                "allowed_hosts": web_allowed_hosts(cfg.host, cfg.allowed_hosts)})
     server = WebServer(app, cfg.host, cfg.port)
-    log_web_startup(server.start(), token)
+    sockname = server.start()
+    log_web_startup(sockname, token)
     creds, saved, do_login = login
-    web_autologin(api, creds, saved, do_login, autostart=False)
-    return server
+    web_autologin(api, creds, saved, do_login, autostart=cfg.autostart)
+    return server, web_open_url(sockname, token)

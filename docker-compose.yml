@@ -44,6 +44,26 @@ services:
       CROWDGPT_ROUNDS: "${CROWDGPT_ROUNDS:-}"
       CROWDGPT_EXTRA_ARGS: "${CROWDGPT_EXTRA_ARGS:-}"
 
+      # Web UI. With host networking it listens on the host's own address.
+      # Under bridge networking, publish it as "127.0.0.1:8765:8765" so only
+      # the host can reach it, and set CROWDGPT_WEB_HOST=0.0.0.0 here.
+      CROWDGPT_WEB: "${CROWDGPT_WEB:-0}"
+      CROWDGPT_WEB_HOST: "${CROWDGPT_WEB_HOST:-127.0.0.1}"
+      CROWDGPT_WEB_PORT: "${CROWDGPT_WEB_PORT:-8765}"
+      CROWDGPT_WEB_AUTH: "${CROWDGPT_WEB_AUTH:-auto}"
+      CROWDGPT_WEB_TOKEN: "${CROWDGPT_WEB_TOKEN:-}"
+      CROWDGPT_WEB_ALLOWED_HOSTS: "${CROWDGPT_WEB_ALLOWED_HOSTS:-}"
+      CROWDGPT_WEB_AUTOSTART: "${CROWDGPT_WEB_AUTOSTART:-1}"
+
+    # Healthy without the web UI; with it, /healthz must answer on the bind
+    # address (loopback for 0.0.0.0/::, brackets for an IPv6 address).
+    healthcheck:
+      test: ["CMD-SHELL", '[ "$$CROWDGPT_WEB" != "1" ] || { h="$${CROWDGPT_WEB_HOST:-127.0.0.1}"; case "$$h" in 0.0.0.0|::) h=127.0.0.1;; *:*) h="[$$h]";; esac; curl -fsS "http://$$h:$${CROWDGPT_WEB_PORT}/healthz"; }']
+      interval: 30s
+      timeout: 5s
+      start_period: 2m
+      retries: 3
+
     volumes:
       - crowdgpt-data:/data
 

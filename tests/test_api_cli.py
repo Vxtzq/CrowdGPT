@@ -149,5 +149,22 @@ class RoundCap(unittest.TestCase):
         self.assertEqual(self.rounds, self.SAFETY)
 
 
+class NoUpdate(unittest.TestCase):
+    def _check(self, **attrs):
+        api = client.Api.__new__(client.Api)
+        api.emit = _Events()
+        for k, v in attrs.items(): setattr(api, k, v)
+        with mock.patch.object(client, "check_for_update", return_value=False) as check, \
+             mock.patch.object(client, "_upload_active", return_value=False):
+            api._check_updates_between_rounds()
+        return check
+
+    def test_checks_between_rounds_by_default(self):
+        self._check().assert_called_once_with()
+
+    def test_no_update_skips_the_check(self):
+        self._check(no_update=True).assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
