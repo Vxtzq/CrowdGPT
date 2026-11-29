@@ -1,3 +1,4 @@
-CrowdGPT Client v4.4 changelog:
+CrowdGPT Client v4.5 changelog:
 - Auto-update agreement pop-up
+- Fixed the client logging the user out for no reason
 Check GitHub or Discord for more infos
