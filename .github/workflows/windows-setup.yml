@@ -122,14 +122,32 @@ jobs:
       - name: Silent install (CPU backend, no launch)
         shell: pwsh
         run: |
-          $p = Start-Process installer\build\CrowdGPT-Setup.exe -Wait -PassThru -ArgumentList `
+          $p = Start-Process installer\build\CrowdGPT-Setup.exe -PassThru -ArgumentList `
                '/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=$env:RUNNER_TEMP\setup.log", `
                '/ARGS="--no-launch --headless --backend cpu"'
-          Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 5
-          if ($p.ExitCode -ne 0) {
-            Get-Content "$env:TEMP\CrowdGPT-install.log" -Tail 60 -ErrorAction SilentlyContinue
-            throw "Setup exited with $($p.ExitCode)"
+          # Stream the install log while Setup runs, and stop at our own deadline (below
+          # the job's 60 min) so a hang shows where it is stuck instead of going silent.
+          $log = Join-Path $env:TEMP "CrowdGPT-install.log"
+          $shown = 0
+          $deadline = (Get-Date).AddMinutes(25)
+          while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 15
+            $lines = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue)
+            if ($lines.Count -gt $shown) { $lines[$shown..($lines.Count - 1)]; $shown = $lines.Count }
           }
+          if (-not $p.HasExited) {
+            "--- Setup still running after 25 min; processes:"
+            Get-CimInstance Win32_Process |
+              Where-Object { $_.Name -match 'cmd|python|uv|git|powershell|winget|pip|CrowdGPT' } |
+              ForEach-Object { "  $($_.ProcessId) <- $($_.ParentProcessId)  $($_.Name)  $($_.CommandLine)" }
+            Stop-Process -Id $p.Id -Force
+            throw "Setup did not finish within 25 minutes"
+          }
+          $p.WaitForExit()
+          $lines = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue)
+          if ($lines.Count -gt $shown) { $lines[$shown..($lines.Count - 1)] }
+          Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 5
+          if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
 
       - name: Check the installation
         shell: pwsh
