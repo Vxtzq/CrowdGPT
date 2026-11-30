@@ -139,7 +139,9 @@ jobs:
           foreach ($f in "$app\client.py", $py, $lnk) { if (-not (Test-Path $f)) { throw "missing: $f" } }
           & $py -c "import torch; print('torch', torch.__version__)"
           if ($LASTEXITCODE) { throw "torch import failed" }
-          $help = & $py "$app\client.py" --help 2>&1
+          # stdout only: client.py logs to stderr, which must not become error
+          # records under GitHub's $ErrorActionPreference = 'stop'.
+          $help = & $py "$app\client.py" --help
           $rc = $LASTEXITCODE        # read before any pipeline can overwrite it
           $help | Select-Object -First 3
           if ($rc) { throw "client.py --help failed ($rc)" }

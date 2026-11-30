@@ -35,6 +35,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 CreateAppDir=no
 DisableProgramGroupPage=yes
+; Inno's default hides the Welcome page; show it, it explains what Setup downloads.
+DisableWelcomePage=no
 DisableReadyPage=yes
 Uninstallable=no
 CreateUninstallRegKey=no
@@ -92,15 +94,37 @@ begin
   Log('install.bat exit code: ' + IntToStr(BootstrapRC));
 end;
 
+function DescribeRC(): String;
+begin
+  { -1073741510 = 0xC000013A STATUS_CONTROL_C_EXIT: the console window was closed. }
+  if BootstrapRC = -1073741510 then
+    Result := 'the console window was closed before it finished'
+  else
+    Result := 'the installer exited with code ' + IntToStr(BootstrapRC);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
-    WizardForm.StatusLabel.Caption := 'Installing CrowdGPT (see the console window)...';
+    WizardForm.StatusLabel.Caption :=
+      'Installing CrowdGPT: follow the console window, and press a key there when it says so.';
     RunBootstrap();
     if (BootstrapRC <> 0) and not WizardSilent() then
-      MsgBox('The CrowdGPT installer exited with code ' + IntToStr(BootstrapRC) + '.' + #13#10 + #13#10 +
-             'The console window showed the reason. You can retry with:' + #13#10 +
-             '  install.bat --headless', mbError, MB_OK);
+      MsgBox('CrowdGPT was not installed: ' + DescribeRC() + '.' + #13#10 + #13#10 +
+             'The console window showed the reason. Fix it (for example the internet connection) ' +
+             'and run CrowdGPT-Setup.exe again.', mbError, MB_OK);
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  { The Finished page would otherwise claim success after a failed install.bat. }
+  if (CurPageID = wpFinished) and (BootstrapRC <> 0) then begin
+    WizardForm.FinishedLabel.Caption :=
+      'CrowdGPT was not installed: ' + DescribeRC() + '.' + #13#10 + #13#10 +
+      'Fix the problem shown in the console window, then run CrowdGPT-Setup.exe again.';
+    { Caption changes don't resize the label; without this the last line is cut off. }
+    WizardForm.AdjustLabelHeight(WizardForm.FinishedLabel);
   end;
 end;
 
