@@ -436,8 +436,6 @@ html[data-theme="light"] .theme-btn .icon-moon { display: block; }
 .btn-primary:disabled { opacity: .6; cursor: not-allowed; }
 .btn-ghost { background: transparent; color: var(--text); border: 1px solid var(--border-strong); }
 .btn-ghost:hover { border-color: var(--text-muted); text-decoration: none; }
-.win-download { margin: 0 0 14px; }
-.win-download p { margin: 10px 0 0; color: var(--text-dim); font-size: .9em; }
 .btn-hf { background: rgba(255,210,30,.07); color: #e8d48a; border: 1px solid rgba(255,210,30,.32); }
 .btn-hf:hover { background: rgba(255,210,30,.12); border-color: rgba(255,210,30,.5); color: #f5e6a8; text-decoration: none; }
 html[data-theme="light"] .btn-hf { background: rgba(255,210,30,.14); border-color: rgba(190,150,0,.4); color: #7a5a00; }
@@ -1376,10 +1374,6 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
       </div>
 
       <div class="os-panel" data-os="windows">
-        <div class="win-download">
-          <a class="btn btn-green" href="https://github.com/Vxtzq/CrowdGPT/releases/latest/download/CrowdGPT-Setup.exe" data-i18n="install.win.download">Download CrowdGPT-Setup.exe</a>
-          <p data-i18n="install.win.or">or paste this into PowerShell:</p>
-        </div>
         <div class="terminal">
           <div class="terminal-bar">
             <div class="terminal-dots"><span></span><span></span><span></span></div>
@@ -1978,8 +1972,6 @@ const TRANSLATIONS = {
     'install.hero.badge': 'Recommended',
     'install.hero.body': 'Copy this into your terminal. It downloads the installer, auto-detects your hardware, and starts the client.',
     'install.manual': 'Prefer to install manually? <a href="https://github.com/Vxtzq/CrowdGPT#manual-installation" target="_blank" rel="noopener noreferrer">See GitHub →</a>',
-    'install.win.download': 'Download CrowdGPT-Setup.exe',
-    'install.win.or': 'or paste this into PowerShell:',
     'install.how.title': 'How the installer works',
     'install.step1.title': 'Detect hardware.',
     'install.step1.body': 'Installs the right dependencies for your Graphics Card.',
@@ -2226,8 +2218,6 @@ const TRANSLATIONS = {
     'install.hero.badge': 'Recommandé',
     'install.hero.body': "Copiez ceci dans votre terminal. Cela télécharge l'installateur, détecte automatiquement votre matériel et lance le client.",
     'install.manual': 'Vous préférez installer manuellement ? <a href="https://github.com/Vxtzq/CrowdGPT#manual-installation" target="_blank" rel="noopener noreferrer">Voir sur GitHub →</a>',
-    'install.win.download': 'Télécharger CrowdGPT-Setup.exe',
-    'install.win.or': 'ou collez ceci dans PowerShell :',
     'install.how.title': "Comment fonctionne l'installateur",
     'install.step1.title': 'Détecter le matériel.',
     'install.step1.body': 'Installe les bonnes dépendances pour votre carte graphique.',
@@ -2472,8 +2462,6 @@ const TRANSLATIONS = {
     'install.hero.badge': 'Empfohlen',
     'install.hero.body': 'Kopieren Sie dies in Ihr Terminal. Es lädt den Installer herunter, erkennt Ihre Hardware automatisch und startet den Client.',
     'install.manual': 'Möchten Sie lieber manuell installieren? <a href="https://github.com/Vxtzq/CrowdGPT#manual-installation" target="_blank" rel="noopener noreferrer">Auf GitHub ansehen →</a>',
-    'install.win.download': 'CrowdGPT-Setup.exe herunterladen',
-    'install.win.or': 'oder fügen Sie dies in PowerShell ein:',
     'install.how.title': 'So funktioniert der Installer',
     'install.step1.title': 'Hardware erkennen.',
     'install.step1.body': 'Installiert die richtigen Abhängigkeiten für Ihre Grafikkarte.',
@@ -2718,8 +2706,6 @@ const TRANSLATIONS = {
     'install.hero.badge': 'Recomendado',
     'install.hero.body': 'Copia esto en tu terminal. Descarga el instalador, detecta tu hardware automáticamente y arranca el cliente.',
     'install.manual': '¿Prefieres instalar manualmente? <a href="https://github.com/Vxtzq/CrowdGPT#manual-installation" target="_blank" rel="noopener noreferrer">Ver en GitHub →</a>',
-    'install.win.download': 'Descargar CrowdGPT-Setup.exe',
-    'install.win.or': 'o pega esto en PowerShell:',
     'install.how.title': 'Cómo funciona el instalador',
     'install.step1.title': 'Detectar hardware.',
     'install.step1.body': 'Instala las dependencias correctas para tu tarjeta gráfica.',
@@ -2964,8 +2950,6 @@ const TRANSLATIONS = {
     'install.hero.badge': 'Önerilen',
     'install.hero.body': 'Bunu terminalinize yapıştırın. Kurulumu indirir, donanımınızı otomatik algılar ve istemciyi başlatır.',
     'install.manual': 'Manuel kurulumu mu tercih edersiniz? <a href="https://github.com/Vxtzq/CrowdGPT#manual-installation" target="_blank" rel="noopener noreferrer">GitHub\'da görün →</a>',
-    'install.win.download': 'CrowdGPT-Setup.exe’yi indir',
-    'install.win.or': 'veya bunu PowerShell’e yapıştırın:',
     'install.how.title': 'Kurulum nasıl çalışır',
     'install.step1.title': 'Donanımı algıla.',
     'install.step1.body': 'Ekran kartınız için doğru bağımlılıkları yükler.',
@@ -3208,8 +3192,6 @@ const TRANSLATIONS = {
     'install.hero.badge': '推荐',
     'install.hero.body': '把这条命令复制到终端。它会下载安装器、自动识别你的硬件，并启动客户端。',
     'install.manual': '更想手动安装？<a href="https://github.com/Vxtzq/CrowdGPT#manual-installation" target="_blank" rel="noopener noreferrer">查看 GitHub →</a>',
-    'install.win.download': '下载 CrowdGPT-Setup.exe',
-    'install.win.or': '或将此命令粘贴到 PowerShell：',
     'install.how.title': '安装器如何工作',
     'install.step1.title': '检测硬件。',
     'install.step1.body': '为你的显卡安装正确的依赖。',

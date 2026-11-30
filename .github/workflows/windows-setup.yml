@@ -2,8 +2,9 @@ name: windows-setup
 
 # Builds CrowdGPT-Setup.exe (installer/CrowdGPT.iss), optionally signs it,
 # installs it on a clean Windows runner to prove it works, and attaches it to
-# published GitHub releases. The website's download button points at
+# published GitHub releases, where it is always available at
 #   https://github.com/Vxtzq/CrowdGPT/releases/latest/download/CrowdGPT-Setup.exe
+# (meant to be linked from the website once the exe is signed).
 #
 # Signing is opt-in through repository secrets; without them an unsigned build
 # is produced and everything else still runs.
