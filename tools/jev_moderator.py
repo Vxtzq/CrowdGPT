@@ -47,8 +47,6 @@ revision of each pushed file. Files already in the dataset are skipped unless
 ``--overwrite`` (or their size changed). Files in the dataset that are no
 longer selected (e.g. rejected on a later run) are reported, and removed only
 with ``--prune``. ``--dry-run`` lists what would happen without writing.
-The moderator does not check copyright: "accept" means no harmful content,
-not "cleared for redistribution".
 Without ``--push-only`` the push runs after moderating. Needs
 ``pip install huggingface_hub`` and a write token in HF_TOKEN (or an
 ``hf auth login``).
@@ -420,8 +418,7 @@ def dataset_card(source: str, include_review: bool) -> str:
             f"Files from [{source}](https://huggingface.co/datasets/{source}) whose verdict from "
             f"`tools/jev_moderator.py` (a Jev-style one-pass LLM decision model) was {kept}. "
             f"`{MANIFEST}` lists each file with its verdict, scores and source revision.\n\n"
-            f"The moderator screens for sexual, hateful, harmful, personal and junk content. It does not "
-            f"check copyright or licences: files keep the rights they were uploaded with.\n")
+            f"The moderator screens for sexual, hateful, harmful, personal and junk content.\n")
 
 
 def push_clean(target, records: list[dict], read, *, source: str, include_review: bool = False,

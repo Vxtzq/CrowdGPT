@@ -370,10 +370,12 @@ class PushClean(unittest.TestCase):
         self.assertEqual((stats["removed"], t.deleted, t.commits), (0, [], []))
         self.assertEqual(set(t.files), {"a.txt", "b.txt", "README.md"})
 
-    def test_card_claims_no_licence_and_says_so(self):
+    def test_card_has_metadata_but_claims_no_licence(self):
         card = jm.dataset_card("Vxtzq/CrowdGPT-Pending", False)
+        self.assertTrue(card.startswith("---\npretty_name: CrowdGPT clean set\n---\n"))
         self.assertNotIn("license:", card.lower())
-        self.assertIn("does not check copyright", card)
+        self.assertIn("`accept`", card)
+        self.assertIn("`accept` and `review`", jm.dataset_card("x/y", True))
 
     def test_dry_run_without_the_library_or_repo_assumes_empty(self):
         t = jm.DryRunTarget("nobody/does-not-exist-" + "x" * 8)
