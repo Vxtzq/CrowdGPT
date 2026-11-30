@@ -232,12 +232,29 @@ def windows(text: str, size: int, max_windows: int) -> list[tuple[int, str]]:
 
 # ----------------------------------------------------------------- sources
 
-def _get(url: str, timeout: float = 120.0) -> urllib.request.addinfourl:
+RETRY_STATUS = {429, 500, 502, 503, 504}
+
+
+def _get(url: str, timeout: float = 120.0, attempts: int = 6) -> urllib.request.addinfourl:
+    """GET with the HF token if set; rate limits (429) and server hiccups are retried with backoff."""
     req = urllib.request.Request(url, headers={"User-Agent": "crowdgpt-jev-moderator"})
     tok = os.environ.get("HF_TOKEN")
     if tok and url.startswith(HF):
         req.add_header("Authorization", f"Bearer {tok}")
-    return urllib.request.urlopen(req, timeout=timeout)
+    for attempt in range(attempts):
+        try:
+            return urllib.request.urlopen(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            if e.code not in RETRY_STATUS or attempt == attempts - 1:
+                raise
+            try:
+                wait = float(e.headers.get("Retry-After") or 0)
+            except ValueError:
+                wait = 0.0
+            wait = min(120.0, max(wait, 2.0 * 2 ** attempt))
+            print(f"[jev] HTTP {e.code}, retrying in {wait:.0f}s", file=sys.stderr)
+            time.sleep(wait)
+    raise AssertionError("unreachable")
 
 
 def hf_files(repo: str, revision: str) -> tuple[str, list[dict]]:
@@ -518,6 +535,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.error("--push-only needs --push-clean")
     if not a.push_only and not a.model:
         ap.error("--model is required (unless --push-only)")
+    if a.push_clean and not a.local and a.push_clean.strip("/").lower() == a.repo.strip("/").lower():
+        ap.error("--push-clean must be a different dataset than the source (--repo)")
 
     rc = 0 if a.push_only else moderate(a)
     if a.push_clean:

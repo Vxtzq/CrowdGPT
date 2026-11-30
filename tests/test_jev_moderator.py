@@ -372,7 +372,43 @@ class PushClean(unittest.TestCase):
             out = self.write_out(d, [rec("good.txt", "accept", "local"), rec("bad.txt", "reject", "local")])
             argv = ["--local", str(d / "src"), "--out", str(out), "--push-only",
                     "--push-clean", "me/Clean", "--dry-run"]
-            self.assertEqual(jm.main(argv), 0)
+            orig = jm.HubTarget                                       # stay offline
+            jm.HubTarget = lambda *a, **k: (_ for _ in ()).throw(SystemExit("offline"))
+            try:
+                self.assertEqual(jm.main(argv), 0)
+            finally:
+                jm.HubTarget = orig
+
+    def test_cli_refuses_to_push_into_the_source_dataset(self):
+        for target in ("Vxtzq/CrowdGPT-Pending", "vxtzq/crowdgpt-pending"):
+            with self.assertRaises(SystemExit):
+                jm.main(["--push-only", "--push-clean", target])
+
+    def test_rate_limits_are_retried(self):
+        import io
+        import urllib.error
+        calls = []
+
+        def urlopen(req, timeout):
+            calls.append(req.full_url)
+            if len(calls) < 3:
+                raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {"Retry-After": "1"}, None)
+            return io.BytesIO(b"ok")
+
+        sleeps = []
+        orig = jm.urllib.request.urlopen, jm.time.sleep
+        jm.urllib.request.urlopen, jm.time.sleep = urlopen, sleeps.append
+        try:
+            self.assertEqual(jm._get(jm.HF + "/x").read(), b"ok")
+            calls.clear()
+            urlopen_404 = lambda req, timeout: (_ for _ in ()).throw(   # noqa: E731
+                urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None))
+            jm.urllib.request.urlopen = urlopen_404
+            with self.assertRaises(urllib.error.HTTPError):
+                jm._get(jm.HF + "/missing")
+        finally:
+            jm.urllib.request.urlopen, jm.time.sleep = orig
+        self.assertEqual(len(sleeps), 2)                              # 404 is not retried
 
     def test_cli_argument_rules(self):
         with self.assertRaises(SystemExit):
