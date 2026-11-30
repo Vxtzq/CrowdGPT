@@ -439,6 +439,58 @@ def _rocm_torch_index(rocm_ver: str) -> str:
 # Must match the SetCurrentProcessExplicitAppUserModelID() call in client.py.
 WINDOWS_APP_ID = "Vxtzq.CrowdGPT.1"
 
+
+def embedded_ico_bytes(client_py: Path):
+    """The multi-size icon embedded in client.py (_EMBEDDED_ICO_B64), or None."""
+    try:
+        src = Path(client_py).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    m = re.search(r'^_EMBEDDED_ICO_B64\s*=\s*"([A-Za-z0-9+/=]+)"', src, re.M)
+    if not m:
+        return None
+    data = base64.b64decode(m.group(1))
+    return data if data[:4] == b"\x00\x00\x01\x00" else None   # ICONDIR header
+
+
+def _apply_windows_window_icon(title: str, ico_path: str, timeout: float = 15.0) -> bool:
+    """Put the CrowdGPT icon on the installer window (title bar + taskbar).
+
+    pywebview's EdgeChromium backend ignores webview.start(icon=...), so the
+    window would show python.exe's icon. Same WM_SETICON approach as client.py.
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        u.FindWindowW.restype = wintypes.HWND
+        u.FindWindowW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
+        u.LoadImageW.restype = wintypes.HANDLE
+        u.LoadImageW.argtypes = (wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                                 ctypes.c_int, ctypes.c_int, wintypes.UINT)
+        u.SendMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        hwnd = None
+        end = time.time() + timeout
+        while not hwnd and time.time() < end:
+            hwnd = u.FindWindowW(None, title)
+            if not hwnd:
+                time.sleep(0.1)
+        if not hwnd:
+            return False
+        IMAGE_ICON, LR_LOADFROMFILE, WM_SETICON = 1, 0x10, 0x0080
+        SM_CXICON, SM_CYICON, SM_CXSMICON, SM_CYSMICON = 11, 12, 49, 50
+        ok = False
+        for which, mx, my in ((1, SM_CXICON, SM_CYICON), (0, SM_CXSMICON, SM_CYSMICON)):  # BIG, SMALL
+            h = u.LoadImageW(None, ico_path, IMAGE_ICON, u.GetSystemMetrics(mx),
+                             u.GetSystemMetrics(my), LR_LOADFROMFILE)
+            if h:
+                u.SendMessageW(hwnd, WM_SETICON, which, h)
+                ok = True
+        return ok
+    except Exception as e:
+        print(f"[installer] Could not set the window icon: {e}", flush=True)
+        return False
+
 # PowerShell snippet: stamp System.AppUserModel.ID onto an existing .lnk
 # (WScript.Shell can't set it; needs IPropertyStore on the ShellLink object).
 _PS_SET_LNK_APPID = r'''
@@ -1771,12 +1823,8 @@ echo "Done."
             if p.is_file() and p.stat().st_size > 0:
                 return p
         try:
-            src = (app_dir / "client.py").read_text(encoding="utf-8", errors="replace")
-            m = re.search(r'^_EMBEDDED_ICO_B64\s*=\s*"([A-Za-z0-9+/=]+)"', src, re.M)
-            if not m:
-                return None
-            data = base64.b64decode(m.group(1))
-            if data[:4] != b"\x00\x00\x01\x00":       # ICONDIR header
+            data = embedded_ico_bytes(app_dir / "client.py")
+            if not data:
                 return None
             out = app_dir / "icon.ico"
             out.write_bytes(data)
@@ -2032,8 +2080,22 @@ def main():
         print("[installer] No --logo supplied — using 'C' fallback.", flush=True)
 
     # Linux/Qt: pre-create QApplication with a crisp icon before pywebview.start().
-    # Windows/macOS don't use Qt for pywebview; the window icon comes from the
-    # shortcut .ico or from Info.plist respectively.
+    # Windows: EdgeChromium ignores icon=, so it is set on the window once it
+    # exists (below). macOS: the icon comes from Info.plist.
+    win_ico = None
+    if platform.system() == "Windows":
+        data = embedded_ico_bytes(Path(args.repo_dir) / "client.py")
+        if data:
+            import tempfile
+            fd, win_ico = tempfile.mkstemp(suffix=".ico", prefix="crowdgpt-installer-")
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+        try:
+            # Own taskbar group, so the button shows the window icon, not python.exe's.
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Vxtzq.CrowdGPT.Installer")
+        except Exception:
+            pass
     if platform.system() == "Linux":
         _icon_src = args.logo or args.logo_dark
         if _icon_src and os.path.exists(_icon_src):
@@ -2049,6 +2111,9 @@ def main():
     )
     api._window = window
     window.events.closing += lambda: (setattr(api, "cancelled", True), True)[1]
+    if win_ico:
+        threading.Thread(target=_apply_windows_window_icon, args=("CrowdGPT Installer", win_ico),
+                         daemon=True).start()
 
     # Hide the console only after the GUI window has been created. Keep the
     # process alive and restore the same console when the user closes the GUI.
