@@ -10,7 +10,7 @@ name: windows-setup
 #   SignPath (free for OSS, https://signpath.org):
 #     SIGNPATH_API_TOKEN + repository variables SIGNPATH_ORGANIZATION_ID,
 #     SIGNPATH_PROJECT_SLUG, SIGNPATH_POLICY_SLUG (e.g. release-signing)
-#   Any Authenticode certificate as a .pfx:
+#   Any exportable Authenticode certificate as a .pfx (not cloud/HSM-only ones):
 #     SIGNING_PFX_BASE64 (base64 of the .pfx) + SIGNING_PFX_PASSWORD
 #   VirusTotal report (informational): VIRUSTOTAL_API_KEY
 
@@ -26,6 +26,7 @@ on:
 
 permissions:
   contents: write   # attach the .exe to the release
+  actions: read     # SignPath action reads job details and downloads the artifact
 
 jobs:
   build:
@@ -180,6 +181,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}   # via env, not inlined into the script
         run: |
-          gh release upload "${{ github.event.release.tag_name }}" `
+          gh release upload "$env:TAG" `
              installer/build/CrowdGPT-Setup.exe installer/build/CrowdGPT-Setup.exe.sha256 --clobber
