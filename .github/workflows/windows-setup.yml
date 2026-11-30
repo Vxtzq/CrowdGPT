@@ -53,10 +53,12 @@ jobs:
 
       - name: Install Inno Setup
         shell: pwsh
+        # The script needs Inno Setup >= 6.3 (x64compatible); a preinstalled copy
+        # on the runner image may be older, so install/upgrade to the current 6.x.
         run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
-            choco install innosetup -y --no-progress
-          }
+          choco upgrade innosetup -y --no-progress
+          if ($LASTEXITCODE) { throw "choco upgrade innosetup failed" }
+          (Get-Item "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe").VersionInfo.ProductVersion
 
       - name: Build CrowdGPT-Setup.exe
         shell: pwsh
@@ -74,14 +76,14 @@ jobs:
       - name: Upload unsigned build for SignPath
         if: env.HAS_SIGNPATH == 'true'
         id: unsigned
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: CrowdGPT-Setup-unsigned
           path: installer/build/CrowdGPT-Setup.exe
 
       - name: Sign with SignPath
         if: env.HAS_SIGNPATH == 'true'
-        uses: signpath/github-action-submit-signing-request@v1
+        uses: signpath/github-action-submit-signing-request@v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
@@ -123,7 +125,10 @@ jobs:
                '/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=$env:RUNNER_TEMP\setup.log", `
                '/ARGS="--no-launch --headless --backend cpu"'
           Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 5
-          if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
+          if ($p.ExitCode -ne 0) {
+            Get-Content "$env:TEMP\CrowdGPT-install.log" -Tail 60 -ErrorAction SilentlyContinue
+            throw "Setup exited with $($p.ExitCode)"
+          }
 
       - name: Check the installation
         shell: pwsh
@@ -134,8 +139,10 @@ jobs:
           foreach ($f in "$app\client.py", $py, $lnk) { if (-not (Test-Path $f)) { throw "missing: $f" } }
           & $py -c "import torch; print('torch', torch.__version__)"
           if ($LASTEXITCODE) { throw "torch import failed" }
-          & $py "$app\client.py" --help | Select-Object -First 3
-          if ($LASTEXITCODE) { throw "client.py --help failed" }
+          $help = & $py "$app\client.py" --help 2>&1
+          $rc = $LASTEXITCODE        # read before any pipeline can overwrite it
+          $help | Select-Object -First 3
+          if ($rc) { throw "client.py --help failed ($rc)" }
           $u = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CrowdGPT"
           "Add/Remove Programs: $($u.DisplayName) -> $($u.UninstallString)"
 
@@ -159,7 +166,7 @@ jobs:
           "Report: https://www.virustotal.com/gui/file/$(Get-Content installer\build\CrowdGPT-Setup.exe.sha256)"
 
       # ---- publish -------------------------------------------------------------
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: CrowdGPT-Setup
           path: |
