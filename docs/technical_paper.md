@@ -1,5 +1,6 @@
 # ⚠️⚠️Disclaimer: This paper is somewhat AI slop⚠️⚠️
 **As i don't have time to write a full easy to follow technical explanation myself, i let AI do part of the job.**
+**Please don't be mad at the project for this reason**, you can always recode everything by hand (even it rewriting the codebase would take months)😛
 
 AI still provides a faithful explanation of what is going on, what's doable and what's not.
 
