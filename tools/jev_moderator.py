@@ -536,11 +536,17 @@ def main(argv: list[str] | None = None) -> int:
                       help="remove files from the dataset that are no longer selected (e.g. now rejected)")
     push.add_argument("--dry-run", action="store_true", help="show what would be uploaded, write nothing")
     a = ap.parse_args(argv)
-    if a.push_only and not a.push_clean:
-        ap.error("--push-only needs --push-clean")
     if not a.push_only and not a.model:
         ap.error("--model is required (unless --push-only)")
-    if a.push_clean and not a.local and a.push_clean.strip("/").lower() == a.repo.strip("/").lower():
+    push_flags = [f for f, on in (("--push-only", a.push_only), ("--include-review", a.include_review),
+                                  ("--private", a.private), ("--overwrite", a.overwrite),
+                                  ("--prune", a.prune), ("--dry-run", a.dry_run)) if on]
+    if push_flags and not a.push_clean:       # e.g. --dry-run alone would quietly run a real moderation
+        ap.error(f"{', '.join(push_flags)} only appl{'y' if len(push_flags) > 1 else 'ies'} with --push-clean")
+    part = r"[A-Za-z0-9_](?:[\w.-]*[A-Za-z0-9_])?"    # HF: no leading/trailing '-' or '.'
+    if a.push_clean and not re.fullmatch(f"{part}/{part}", a.push_clean, flags=re.ASCII):
+        ap.error(f"--push-clean wants a dataset id like namespace/name, got {a.push_clean!r}")
+    if a.push_clean and not a.local and a.push_clean.lower() == a.repo.strip("/").lower():
         ap.error("--push-clean must be a different dataset than the source (--repo)")
 
     rc = 0 if a.push_only else moderate(a)
@@ -574,12 +580,11 @@ def push_step(a) -> int:
     try:
         stats = push_clean(target, records, read, source=source, include_review=a.include_review,
                            overwrite=a.overwrite, prune=a.prune)
-    except ValueError:
-        raise
-    except Exception as ex:                       # auth, permissions, network: say so plainly
+    except Exception as ex:                       # auth, permissions, network, bad input: say so plainly
         print(f"[jev] push to {a.push_clean} failed: {type(ex).__name__}: {ex}", file=sys.stderr)
-        print(f"[jev] check that HF_TOKEN (or `hf auth login`) is a write token for that namespace; "
-              f"files already committed stay, and a re-run skips them", file=sys.stderr)
+        if not isinstance(ex, ValueError):        # unsafe path / invalid id: the message says it all
+            print(f"[jev] check that HF_TOKEN (or `hf auth login`) is a write token for that namespace; "
+                  f"files already committed stay, and a re-run skips them", file=sys.stderr)
         return 2
     print(json.dumps({"push": a.push_clean, "dry_run": a.dry_run, **stats}))
     return 1 if stats["unreadable"] else 0

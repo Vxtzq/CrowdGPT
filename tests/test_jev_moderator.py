@@ -438,6 +438,23 @@ class PushClean(unittest.TestCase):
             jm.main(["--push-only"])                                  # needs --push-clean
         with self.assertRaises(SystemExit):
             jm.main(["--out", "x.jsonl"])                             # moderation needs --model
+        for flag in ("--dry-run", "--prune", "--overwrite", "--include-review", "--private"):
+            with self.subTest(flag=flag), self.assertRaises(SystemExit):
+                jm.main(["--model", "m", flag])                       # would quietly moderate for real
+        for bad in ("not a repo", "CrowdGPT-Clean", "a/b/c", "me/-x", "me/x.", "/me/x"):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                jm.main(["--push-only", "--push-clean", bad])
+
+    def test_cli_accepts_normal_dataset_ids(self):
+        orig = jm.push_step
+        seen = []
+        jm.push_step = lambda a: seen.append(a.push_clean) or 0
+        try:
+            for ok in ("Vxtzq/CrowdGPT-Clean", "almightyjes/CrowdGPT-Clean-test", "a/b", "org_1/set.v2"):
+                self.assertEqual(jm.main(["--push-only", "--push-clean", ok]), 0)
+        finally:
+            jm.push_step = orig
+        self.assertEqual(len(seen), 4)
 
 
 if __name__ == "__main__":
