@@ -209,6 +209,8 @@ function WaitForSingleObject(hHandle: Longint; dwMilliseconds: DWORD): DWORD;
 function GetExitCodeProcess(hProcess: Longint; var lpExitCode: DWORD): BOOL;
   external 'GetExitCodeProcess@kernel32.dll stdcall';
 function CloseHandle(hObject: Longint): BOOL; external 'CloseHandle@kernel32.dll stdcall';
+function SetEnvironmentString(lpName, lpValue: String): BOOL;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
 function PeekMessageW(var lpMsg: TWinMsg; hWnd: Longint; wMsgFilterMin, wMsgFilterMax, wRemoveMsg: DWORD): BOOL;
   external 'PeekMessageW@user32.dll stdcall';
 function TranslateMessage(var lpMsg: TWinMsg): BOOL; external 'TranslateMessage@user32.dll stdcall';
@@ -255,8 +257,13 @@ begin
   DeleteFile(LogFile);
   LinesShown := 0;
   TextMode := Pos('--headless', InstallArgs()) > 0;
+  { stdout goes to a file, not a console, so Python would encode it with the ANSI
+    code page (cp1252 on most systems). installer.py prints emoji, and the
+    UnicodeEncodeError kills its install thread while the main thread waits
+    forever (seen in CI). UTF-8 also matches how the log file is read. }
+  SetEnvironmentString('PYTHONIOENCODING', 'utf-8');
   { stdin is NUL, so install.bat's final "pause" returns by itself. }
-  Cmd := '"' + ExpandConstant('{cmd}') + '" /c ""' + ExpandConstant('{tmp}\install.bat') + '" ' +
+  Cmd :='"' + ExpandConstant('{cmd}') + '" /c ""' + ExpandConstant('{tmp}\install.bat') + '" ' +
          InstallArgs() + ' < nul > "' + LogFile + '" 2>&1"';
   Log('Running: ' + Cmd);
   SI.cb := 68;   { SizeOf(STARTUPINFOW) in a 32-bit process }
