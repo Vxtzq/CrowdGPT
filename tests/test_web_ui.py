@@ -386,6 +386,33 @@ class RenderWebHtml(unittest.TestCase):
         self.assertIn(_SHIM_MARK, out)
 
 
+_COLOUR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(")
+
+
+class ClientHtmlThemeTokens(unittest.TestCase):
+    """Every colour comes from a CSS token, so a user theme can restyle the whole page."""
+
+    def _style(self):
+        return _TEMPLATE[_TEMPLATE.index("<style>"):_TEMPLATE.index("</style>")]
+
+    def test_colour_literals_only_in_token_definitions(self):
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", self._style()):
+            for decl in body.split(";"):
+                decl = decl.strip()
+                if decl.startswith("--"):
+                    continue
+                with self.subTest(selector=selector.strip(), decl=decl):
+                    self.assertIsNone(_COLOUR.search(decl))
+
+    def test_graph_reads_colours_from_tokens(self):
+        start = _TEMPLATE.index("function drawGraph(")
+        src = _TEMPLATE[start:_TEMPLATE.index("\n", start)]
+        self.assertIsNone(_COLOUR.search(src))
+        for token in ("--accent", "--grid"):
+            self.assertIn(f"'{token}'", src)
+        self.assertIn("getComputedStyle", src)
+
+
 class ImportWebStack(unittest.TestCase):
     _BLOCKED = ("fastapi", "uvicorn")
 
