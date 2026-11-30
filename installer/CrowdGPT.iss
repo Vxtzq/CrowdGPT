@@ -339,10 +339,28 @@ begin
   end;
 end;
 
+function SetEnvironmentVariableW(lpName: String; lpValue: Longint): BOOL;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+procedure ClearInheritedPSModulePath();
+{ Started from a PowerShell 7 prompt (or a CI step running pwsh), Setup inherits
+  pwsh's PSModulePath. install.bat installs uv with Windows PowerShell 5.1, which
+  then tries to load pwsh 7's modules and fails ("The 'Get-ExecutionPolicy'
+  command was found in the module 'Microsoft.PowerShell.Security', but the module
+  could not be loaded" -> "uv install failed"). Without the variable, 5.1 uses its
+  own default module path, as when started from Explorer. Children inherit this. }
+begin
+  if GetEnv('PSModulePath') <> '' then begin
+    Log('Clearing inherited PSModulePath for child processes: ' + GetEnv('PSModulePath'));
+    SetEnvironmentVariableW('PSModulePath', 0);
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Exe: String;
 begin
+  ClearInheritedPSModulePath();
   Exe := RunningCrowdGPT();
   if Exe <> '' then
     Result := 'CrowdGPT is running (' + Exe + ').' + #13#10 + #13#10 +
