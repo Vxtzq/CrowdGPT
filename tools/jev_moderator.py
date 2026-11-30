@@ -413,7 +413,8 @@ def dataset_card(source: str, include_review: bool) -> str:
     # No license field on purpose: the files are user uploads (including published
     # books), so they keep whatever rights they came with.
     kept = "`accept` and `review`" if include_review else "`accept`"
-    return (f"# CrowdGPT clean set\n\n"
+    return (f"---\npretty_name: CrowdGPT clean set\n---\n\n"   # the Hub warns about a card without metadata
+            f"# CrowdGPT clean set\n\n"
             f"Files from [{source}](https://huggingface.co/datasets/{source}) whose verdict from "
             f"`tools/jev_moderator.py` (a Jev-style one-pass LLM decision model) was {kept}. "
             f"`{MANIFEST}` lists each file with its verdict, scores and source revision.\n\n"
@@ -491,7 +492,7 @@ def push_clean(target, records: list[dict], read, *, source: str, include_review
         if "README.md" not in existing:
             extra.append(("README.md", dataset_card(source, include_review).encode("utf-8")))
         removing = stale if prune else []
-        target.commit(extra, "Update moderation manifest" + (f", remove {len(removing)} files" if removing else ""),
+        target.commit(extra, "Update moderation manifest" + (f", remove {len(removing)} file{'s' * (len(removing) != 1)}" if removing else ""),
                       delete=removing)
         stats["commits"] += 1
         stats["removed"] = len(removing)
