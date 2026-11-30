@@ -44,7 +44,11 @@ uploads every file whose latest verdict is ``accept`` (``--include-review``
 adds ``review``; ``reject``/``error`` never go) to the dataset, creating it if
 needed, plus ``moderation/verdicts.jsonl`` with the verdict, scores and source
 revision of each pushed file. Files already in the dataset are skipped unless
-``--overwrite``. ``--dry-run`` lists what would be uploaded without writing.
+``--overwrite`` (or their size changed). Files in the dataset that are no
+longer selected (e.g. rejected on a later run) are reported, and removed only
+with ``--prune``. ``--dry-run`` lists what would happen without writing.
+The moderator does not check copyright: "accept" means no harmful content,
+not "cleared for redistribution".
 Without ``--push-only`` the push runs after moderating. Needs
 ``pip install huggingface_hub`` and a write token in HF_TOKEN (or a
 ``huggingface-cli login``).
@@ -330,31 +334,42 @@ def _safe_repo_path(path: str) -> str:
     return "/".join(parts)
 
 
+KEEP_IN_TARGET = {"README.md", MANIFEST, ".gitattributes"}   # never pruned
+
+
 class HubTarget:
-    """A Hugging Face dataset repo, via huggingface_hub (imported only when pushing)."""
+    """A Hugging Face dataset repo, via huggingface_hub (imported only when pushing).
+
+    ``private`` only applies when the dataset is created; an existing dataset
+    keeps its visibility."""
 
     def __init__(self, repo_id: str, private: bool = False, token: str | None = None):
         try:
-            from huggingface_hub import CommitOperationAdd, HfApi
+            from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi
         except ImportError as e:
             raise SystemExit("--push-clean needs huggingface_hub: pip install huggingface_hub") from e
-        self._add = CommitOperationAdd
+        self._add, self._delete = CommitOperationAdd, CommitOperationDelete
         self.api = HfApi(token=token or os.environ.get("HF_TOKEN"))
         self.repo_id, self.private = repo_id, private
 
     def ensure_repo(self) -> None:
         self.api.create_repo(self.repo_id, repo_type="dataset", private=self.private, exist_ok=True)
 
-    def existing(self) -> set[str]:
-        return set(self.api.list_repo_files(self.repo_id, repo_type="dataset"))
+    def existing(self) -> dict[str, int | None]:
+        """path -> size in bytes of every file in the dataset."""
+        from huggingface_hub.hf_api import RepoFile
+        return {f.path: f.size for f in self.api.list_repo_tree(self.repo_id, repo_type="dataset", recursive=True)
+                if isinstance(f, RepoFile)}
 
-    def commit(self, files: list[tuple[str, bytes]], message: str) -> None:
+    def commit(self, files: list[tuple[str, bytes]], message: str, delete: list[str] = ()) -> None:
         ops = [self._add(path_in_repo=p, path_or_fileobj=data) for p, data in files]
+        ops += [self._delete(path_in_repo=p) for p in delete]
         self.api.create_commit(self.repo_id, repo_type="dataset", operations=ops, commit_message=message)
 
 
 class DryRunTarget:
-    """Prints what would be uploaded; writes nothing."""
+    """Prints what would be uploaded or removed; writes nothing. Reads the real
+    dataset's file list when possible, so the plan matches a real run."""
 
     def __init__(self, repo_id: str):
         self.repo_id, self.commits = repo_id, []
@@ -362,29 +377,53 @@ class DryRunTarget:
     def ensure_repo(self) -> None:
         print(f"[jev] dry run: would create/use dataset {self.repo_id}", file=sys.stderr)
 
-    def existing(self) -> set[str]:
-        return set()
+    def existing(self) -> dict[str, int | None]:
+        try:
+            files = HubTarget(self.repo_id).existing()
+            print(f"[jev] dry run: {self.repo_id} has {len(files)} files", file=sys.stderr)
+            return files
+        except (Exception, SystemExit) as ex:      # missing library, repo or access: assume empty
+            print(f"[jev] dry run: treating {self.repo_id} as empty ({type(ex).__name__})", file=sys.stderr)
+            return {}
 
-    def commit(self, files: list[tuple[str, bytes]], message: str) -> None:
-        self.commits.append((message, [(p, len(d)) for p, d in files]))
-        print(f"[jev] dry run: {message}: {len(files)} files, {sum(len(d) for _, d in files)} bytes",
-              file=sys.stderr)
+    def commit(self, files: list[tuple[str, bytes]], message: str, delete: list[str] = ()) -> None:
+        self.commits.append((message, [(p, len(d)) for p, d in files], list(delete)))
+        print(f"[jev] dry run: {message}: {len(files)} files, {sum(len(d) for _, d in files)} bytes"
+              + (f", removing {len(delete)}" if delete else ""), file=sys.stderr)
 
 
 def dataset_card(source: str, include_review: bool) -> str:
+    # No license field on purpose: the files are user uploads (including published
+    # books), so they keep whatever rights they came with.
     kept = "`accept` and `review`" if include_review else "`accept`"
-    return (f"---\nlicense: mit\n---\n\n# CrowdGPT clean set\n\n"
+    return (f"# CrowdGPT clean set\n\n"
             f"Files from [{source}](https://huggingface.co/datasets/{source}) whose verdict from "
             f"`tools/jev_moderator.py` (a Jev-style one-pass LLM decision model) was {kept}. "
-            f"`{MANIFEST}` lists each file with its verdict, scores and source revision.\n")
+            f"`{MANIFEST}` lists each file with its verdict, scores and source revision.\n\n"
+            f"The moderator screens for sexual, hateful, harmful, personal and junk content. It does not "
+            f"check copyright or licences: files keep the rights they were uploaded with.\n")
 
 
 def push_clean(target, records: list[dict], read, *, source: str, include_review: bool = False,
-               overwrite: bool = False, batch_bytes: int = 256 * 1024 * 1024, batch_files: int = 200) -> dict:
-    """Upload the selected files in commits of bounded size, then the manifest (and a card)."""
+               overwrite: bool = False, prune: bool = False,
+               batch_bytes: int = 256 * 1024 * 1024, batch_files: int = 200) -> dict:
+    """Upload the selected files in commits of bounded size, then the manifest (and a card).
+
+    A file already in the dataset is skipped when its size matches the moderated
+    file (a different size means the source changed, so it is re-uploaded).
+    Files in the dataset that are no longer selected (e.g. rejected on a later
+    run) are removed with ``prune``, otherwise only reported."""
+    stats = {"pushed": 0, "already_there": 0, "unreadable": 0, "commits": 0, "bytes": 0,
+             "stale": 0, "removed": 0}
+    if not records:
+        # Also with --prune: an empty selection (wrong results file, everything
+        # rejected) must never wipe the dataset.
+        print("[jev] nothing selected to push" + ("; not pruning with an empty selection" if prune else ""),
+              file=sys.stderr)
+        return stats
     target.ensure_repo()
     existing = target.existing()
-    stats = {"pushed": 0, "already_there": 0, "unreadable": 0, "commits": 0, "bytes": 0}
+    selected = {_safe_repo_path(r["path"]) for r in records}
     in_repo: set[str] = set()                         # selected files that end up in the dataset
     batch: list[tuple[str, bytes]] = []
     size = 0
@@ -398,7 +437,9 @@ def push_clean(target, records: list[dict], read, *, source: str, include_review
 
     for rec in records:
         path = _safe_repo_path(rec["path"])
-        if path in existing and not overwrite:
+        have = existing.get(path, -1) if path in existing else -1
+        same_size = have is None or rec.get("size") is None or have == rec.get("size")
+        if path in existing and same_size and not overwrite:
             stats["already_there"] += 1
             in_repo.add(path)
             continue
@@ -407,6 +448,8 @@ def push_clean(target, records: list[dict], read, *, source: str, include_review
         except Exception as ex:                       # keep going; the file stays out
             print(f"[jev] skip {path}: {type(ex).__name__}: {ex}", file=sys.stderr)
             stats["unreadable"] += 1
+            if path in existing:
+                in_repo.add(path)                     # an older copy is still there
             continue
         if batch and (size + len(data) > batch_bytes or len(batch) >= batch_files):
             flush()
@@ -417,15 +460,24 @@ def push_clean(target, records: list[dict], read, *, source: str, include_review
         in_repo.add(path)
     flush()
 
-    if stats["pushed"] or MANIFEST not in existing:
+    stale = sorted(p for p in existing if p not in selected and p not in KEEP_IN_TARGET)
+    stats["stale"] = len(stale)
+    if stale and not prune:
+        print(f"[jev] {len(stale)} file(s) in the dataset are no longer selected (e.g. {stale[0]}); "
+              f"--prune removes them", file=sys.stderr)
+
+    if stats["pushed"] or MANIFEST not in existing or (prune and stale):
         keep = ("path", "size", "revision", "verdict", "reason", "scores")
         manifest = "".join(json.dumps({**{k: r.get(k) for k in keep}, "source": source}, ensure_ascii=False) + "\n"
                            for r in records if _safe_repo_path(r["path"]) in in_repo)
         extra = [(MANIFEST, manifest.encode("utf-8"))]
         if "README.md" not in existing:
             extra.append(("README.md", dataset_card(source, include_review).encode("utf-8")))
-        target.commit(extra, "Update moderation manifest")
+        removing = stale if prune else []
+        target.commit(extra, "Update moderation manifest" + (f", remove {len(removing)} files" if removing else ""),
+                      delete=removing)
         stats["commits"] += 1
+        stats["removed"] = len(removing)
     return stats
 
 
@@ -455,8 +507,11 @@ def main(argv: list[str] | None = None) -> int:
     push.add_argument("--push-clean", metavar="REPO", help="HF dataset to upload accepted files to, e.g. Vxtzq/CrowdGPT-Clean")
     push.add_argument("--push-only", action="store_true", help="skip moderation; push from the existing --out file")
     push.add_argument("--include-review", action="store_true", help="also push files with verdict 'review'")
-    push.add_argument("--private", action="store_true", help="create the dataset as private")
+    push.add_argument("--private", action="store_true",
+                      help="create the dataset as private (an existing dataset keeps its visibility)")
     push.add_argument("--overwrite", action="store_true", help="re-upload files already in the dataset")
+    push.add_argument("--prune", action="store_true",
+                      help="remove files from the dataset that are no longer selected (e.g. now rejected)")
     push.add_argument("--dry-run", action="store_true", help="show what would be uploaded, write nothing")
     a = ap.parse_args(argv)
     if a.push_only and not a.push_clean:
@@ -492,8 +547,16 @@ def push_step(a) -> int:
           f"(accept={tally['accept']} review={tally['review']} reject={tally['reject']}; "
           f"{'with' if a.include_review else 'without'} review)", file=sys.stderr)
     target = DryRunTarget(a.push_clean) if a.dry_run else HubTarget(a.push_clean, private=a.private)
-    stats = push_clean(target, records, read, source=source, include_review=a.include_review,
-                       overwrite=a.overwrite)
+    try:
+        stats = push_clean(target, records, read, source=source, include_review=a.include_review,
+                           overwrite=a.overwrite, prune=a.prune)
+    except ValueError:
+        raise
+    except Exception as ex:                       # auth, permissions, network: say so plainly
+        print(f"[jev] push to {a.push_clean} failed: {type(ex).__name__}: {ex}", file=sys.stderr)
+        print(f"[jev] check that HF_TOKEN is a write token for that namespace; files already "
+              f"committed stay, and a re-run skips them", file=sys.stderr)
+        return 2
     print(json.dumps({"push": a.push_clean, "dry_run": a.dry_run, **stats}))
     return 1 if stats["unreadable"] else 0
 

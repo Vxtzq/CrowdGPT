@@ -214,19 +214,24 @@ class FakeTarget:
     """Stands in for HubTarget: records commits, starts with given files."""
 
     def __init__(self, existing=()):
-        self.files = set(existing)
+        # path -> size; a plain set of paths means "size unknown"
+        self.files = dict(existing) if isinstance(existing, dict) else {p: None for p in existing}
         self.commits = []
+        self.deleted = []
         self.ensured = False
 
     def ensure_repo(self):
         self.ensured = True
 
     def existing(self):
-        return set(self.files)
+        return dict(self.files)
 
-    def commit(self, files, message):
+    def commit(self, files, message, delete=()):
         self.commits.append((message, {p: d for p, d in files}))
-        self.files.update(p for p, _ in files)
+        self.files.update({p: len(d) for p, d in files})
+        for p in delete:
+            self.files.pop(p, None)
+            self.deleted.append(p)
 
 
 def rec(path, verdict, rev="abc123"):
@@ -312,6 +317,51 @@ class PushClean(unittest.TestCase):
         for bad in ("../x.txt", "/abs.txt", "a//b.txt", "a/./b.txt"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 jm.push_clean(FakeTarget(), [rec(bad, "accept")], lambda r: b"x", source="s")
+
+    def test_changed_size_is_reuploaded(self):
+        t = FakeTarget(existing={"a.txt": 3, "b.txt": 99, "README.md": 10, jm.MANIFEST: 10})
+        stats = jm.push_clean(t, [rec("a.txt", "accept"), rec("b.txt", "accept")], lambda r: b"new", source="s")
+        self.assertEqual((stats["already_there"], stats["pushed"]), (1, 1))   # a: same size; b: changed
+
+    def test_no_longer_selected_files_are_reported_not_removed(self):
+        t = FakeTarget(existing={"old.txt": 1, "keep.txt": 3, "README.md": 1, jm.MANIFEST: 1, ".gitattributes": 1})
+        stats = jm.push_clean(t, [rec("keep.txt", "accept")], lambda r: b"x", source="s")
+        self.assertEqual((stats["stale"], stats["removed"], t.deleted), (1, 0, []))
+        self.assertIn("old.txt", t.files)
+
+    def test_prune_removes_them_but_keeps_card_manifest_and_attributes(self):
+        t = FakeTarget(existing={"old.txt": 1, "keep.txt": 3, "README.md": 1, jm.MANIFEST: 1, ".gitattributes": 1})
+        stats = jm.push_clean(t, [rec("keep.txt", "accept")], lambda r: b"x", source="s", prune=True)
+        self.assertEqual((stats["removed"], t.deleted), (1, ["old.txt"]))
+        self.assertTrue({"keep.txt", "README.md", jm.MANIFEST, ".gitattributes"} <= set(t.files))
+
+    def test_empty_selection_creates_nothing(self):
+        t = FakeTarget()
+        stats = jm.push_clean(t, [], lambda r: b"x", source="s")
+        self.assertFalse(t.ensured)
+        self.assertEqual((stats["commits"], t.commits), (0, []))
+
+    def test_prune_never_wipes_the_dataset_on_an_empty_selection(self):
+        t = FakeTarget(existing={"a.txt": 1, "b.txt": 1, "README.md": 1})
+        stats = jm.push_clean(t, [], lambda r: b"x", source="s", prune=True)
+        self.assertEqual((stats["removed"], t.deleted, t.commits), (0, [], []))
+        self.assertEqual(set(t.files), {"a.txt", "b.txt", "README.md"})
+
+    def test_card_claims_no_licence_and_says_so(self):
+        card = jm.dataset_card("Vxtzq/CrowdGPT-Pending", False)
+        self.assertNotIn("license:", card.lower())
+        self.assertIn("does not check copyright", card)
+
+    def test_dry_run_without_the_library_or_repo_assumes_empty(self):
+        t = jm.DryRunTarget("nobody/does-not-exist-" + "x" * 8)
+        orig = jm.HubTarget
+        try:
+            def boom(*a, **k):
+                raise SystemExit("--push-clean needs huggingface_hub")
+            jm.HubTarget = boom
+            self.assertEqual(t.existing(), {})
+        finally:
+            jm.HubTarget = orig
 
     def test_cli_push_only_dry_run_from_local_folder(self):
         with tempfile.TemporaryDirectory() as d:
