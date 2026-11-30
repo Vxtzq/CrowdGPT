@@ -100,7 +100,8 @@ begin
     Line := '[Setup] ' + S
   else
     Line := S;
-  SaveStringToFile(LogFile, Line + #13#10, True);
+  { UTF-8: install.bat runs "chcp 65001" and installer.py prints emoji; ANSI would turn them into "?". }
+  SaveStringsToUTF8File(LogFile, [Line], True);
   if not WizardSilent() then begin
     { install.bat prints this right before the CrowdGPT installer window opens. }
     if Pos('Launching installer.py', Line) > 0 then
