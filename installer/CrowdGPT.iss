@@ -120,6 +120,7 @@ procedure CurPageChanged(CurPageID: Integer);
 begin
   { The Finished page would otherwise claim success after a failed install.bat. }
   if (CurPageID = wpFinished) and (BootstrapRC <> 0) then begin
+    WizardForm.FinishedHeadingLabel.Caption := 'CrowdGPT Setup did not finish';
     WizardForm.FinishedLabel.Caption :=
       'CrowdGPT was not installed: ' + DescribeRC() + '.' + #13#10 + #13#10 +
       'Fix the problem shown in the console window, then run CrowdGPT-Setup.exe again.';
