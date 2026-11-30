@@ -9,7 +9,9 @@ name: windows-setup
 # Signing is opt-in through repository secrets; without them an unsigned build
 # is produced and everything else still runs. Once a signing method is set up,
 # the build fails unless the exe ends up with a valid signature (a signing
-# outage must not quietly publish an unsigned release). First one set wins:
+# outage must not quietly publish an unsigned release). Pull requests are never
+# signed, not even ones from branches of this repo (which do get the secrets):
+# only releases and manual runs use the certificate. First one set wins:
 #   SignPath (free for OSS, https://signpath.org):
 #     SIGNPATH_API_TOKEN + repository variables SIGNPATH_ORGANIZATION_ID,
 #     SIGNPATH_PROJECT_SLUG, SIGNPATH_POLICY_SLUG (e.g. release-signing)
@@ -42,9 +44,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     env:
-      HAS_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
-      HAS_AZURE: ${{ secrets.AZURE_CLIENT_SECRET != '' }}
-      HAS_PFX: ${{ secrets.SIGNING_PFX_BASE64 != '' }}
+      # Never sign PR builds: unmerged code must not get the release certificate
+      # (and SignPath's release policy would reject or stall them).
+      HAS_SIGNPATH: ${{ github.event_name != 'pull_request' && secrets.SIGNPATH_API_TOKEN != '' }}
+      HAS_AZURE: ${{ github.event_name != 'pull_request' && secrets.AZURE_CLIENT_SECRET != '' }}
+      HAS_PFX: ${{ github.event_name != 'pull_request' && secrets.SIGNING_PFX_BASE64 != '' }}
       HAS_VT: ${{ secrets.VIRUSTOTAL_API_KEY != '' }}
     steps:
       - uses: actions/checkout@v7
