@@ -2090,6 +2090,8 @@ def main():
             fd, win_ico = tempfile.mkstemp(suffix=".ico", prefix="crowdgpt-installer-")
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
+            import atexit
+            atexit.register(lambda p=win_ico: os.path.exists(p) and os.remove(p))
         try:
             # Own taskbar group, so the button shows the window icon, not python.exe's.
             import ctypes
