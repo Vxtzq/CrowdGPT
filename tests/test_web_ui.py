@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -484,6 +485,81 @@ class ClientHtmlUserTheme(unittest.TestCase):
 
     def test_prompt_leaves_blank_without_wish(self):
         self.assertIn("___", self._js("buildThemePrompt('',{'--bg':['#fff','#000']})"))
+
+
+_FAKE_CTX = (
+    "function fakeCtx(){const ops=[];let path=[];const c={ops,"
+    "beginPath(){path=[]},arc(...a){path.push(a)},clearRect(){ops.push({op:'clear'})},"
+    "fill(){ops.push({op:'fill',style:c.fillStyle,path})},stroke(){ops.push({op:'stroke',style:c.strokeStyle,path})},"
+    "fillText(t){ops.push({op:'text',text:t,style:c.fillStyle})}};return c}"
+)
+_FAV_COLOURS = "{bg:'B',track:'T',accent:'A',muted:'M',text:'X'}"
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class ClientHtmlFavicon(unittest.TestCase):
+    """The tab icon shows training progress as a ring drawn from the theme colours."""
+
+    def _js(self, expr):
+        src = "\n".join(_page_line(p) for p in ("function faviconState(", "function drawFavicon("))
+        out = subprocess.run(["node", "-e", f"{src}\n{_FAKE_CTX}\nprocess.stdout.write(JSON.stringify({expr}))"],
+                             capture_output=True, text=True, timeout=30, check=True)
+        return json.loads(out.stdout)
+
+    def test_state_per_status(self):
+        cases = {
+            "faviconState('idle',5,10)": {"ring": "none", "frac": 0},
+            "faviconState(null,0,0)": {"ring": "none", "frac": 0},
+            "faviconState('training',25,100)": {"ring": "accent", "frac": 0.25},
+            "faviconState('uploading',50,100)": {"ring": "muted", "frac": 0.5},
+            "faviconState('calibrating',1,4)": {"ring": "muted", "frac": 0.25},
+            "faviconState('training',5,0)": {"ring": "accent", "frac": 0},
+            "faviconState('training',150,100)": {"ring": "accent", "frac": 1},
+            "faviconState('training',-3,100)": {"ring": "accent", "frac": 0},
+            "faviconState('training',NaN,100)": {"ring": "accent", "frac": 0},
+        }
+        for expr, want in cases.items():
+            with self.subTest(expr=expr):
+                self.assertEqual(self._js(expr), want)
+
+    def _draw(self, state, glyph="C"):
+        return self._js(f"(()=>{{const c=fakeCtx();drawFavicon(c,64,{state},{_FAV_COLOURS},{json.dumps(glyph)});"
+                        "return c.ops})()")
+
+    def test_progress_arc_starts_at_top_and_follows_fraction(self):
+        ops = self._draw("{ring:'accent',frac:0.25}")
+        arcs = [o for o in ops if o["op"] == "stroke" and o["style"] == "A"]
+        self.assertEqual(len(arcs), 1)
+        _x, _y, _r, start, end = arcs[0]["path"][0]
+        self.assertAlmostEqual(start, -math.pi / 2)
+        self.assertAlmostEqual(end, 0)
+
+    def test_busy_ring_uses_muted_colour_over_track(self):
+        styles = [o["style"] for o in self._draw("{ring:'muted',frac:0.5}") if o["op"] == "stroke"]
+        self.assertEqual(styles, ["T", "M"])
+
+    def test_idle_draws_disc_and_glyph_only(self):
+        ops = self._draw("{ring:'none',frac:0}", glyph="🧠")
+        self.assertFalse([o for o in ops if o["op"] == "stroke"])
+        self.assertIn({"op": "text", "text": "🧠", "style": "X"}, ops)
+        self.assertIn("B", [o["style"] for o in ops if o["op"] == "fill"])
+
+    def test_empty_ring_skips_arc(self):
+        styles = [o["style"] for o in self._draw("{ring:'accent',frac:0}") if o["op"] == "stroke"]
+        self.assertEqual(styles, ["T"])
+
+
+class ClientHtmlFaviconWiring(unittest.TestCase):
+    def test_icon_link_in_head(self):
+        head = _TEMPLATE[:_TEMPLATE.index("</head>")]
+        self.assertRegex(head, r'<link rel="icon" id="favicon"[^>]*>')
+
+    def test_events_reach_the_icon(self):
+        self.assertIn("const _pageHandleEvent=window.handleEvent;", _TEMPLATE)
+
+    def test_theme_changes_redraw_the_icon(self):
+        self.assertIn("new MutationObserver(", _TEMPLATE)
+        self.assertIn("getElementById('user-theme'),{childList:true", _TEMPLATE)
 
 
 class ClientHtmlLookPanel(unittest.TestCase):
