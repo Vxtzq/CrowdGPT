@@ -58,7 +58,7 @@ RedirectionGuard=no
 #endif
 
 [Messages]
-WelcomeLabel2=This will install CrowdGPT, the decentralized AI training client.%n%nSetup downloads git (if missing), uv, Python 3.11 and the CrowdGPT repository, then opens the CrowdGPT installer to detect your GPU and set everything up. A console window shows the progress.%n%nAn internet connection is required.
+WelcomeLabel2=This will install CrowdGPT, the decentralized AI training client.%n%nSetup downloads git (if missing), uv, Python 3.11 and the CrowdGPT repository, then opens the CrowdGPT installer to detect your GPU and set everything up. Progress is shown in this window.%n%nAn internet connection is required.
 
 [Files]
 Source: "..\install.bat"; DestDir: "{tmp}"; Flags: deleteafterinstall
@@ -66,6 +66,8 @@ Source: "..\install.bat"; DestDir: "{tmp}"; Flags: deleteafterinstall
 [Code]
 var
   BootstrapRC: Integer;
+  LogMemo: TNewMemo;
+  LogFile: String;
 
 function InstallArgs(): String;
 begin
@@ -73,46 +75,81 @@ begin
   Result := ExpandConstant('{param:ARGS|}');
 end;
 
+procedure InitializeWizard();
+begin
+  { A log box under the progress bar replaces the console window. }
+  LogMemo := TNewMemo.Create(WizardForm);
+  LogMemo.Parent := WizardForm.InstallingPage;
+  LogMemo.Left := WizardForm.ProgressGauge.Left;
+  LogMemo.Top := WizardForm.ProgressGauge.Top + WizardForm.ProgressGauge.Height + ScaleY(12);
+  LogMemo.Width := WizardForm.ProgressGauge.Width;
+  LogMemo.Height := WizardForm.InstallingPage.ClientHeight - LogMemo.Top - ScaleY(4);
+  LogMemo.ReadOnly := True;
+  LogMemo.WordWrap := False;
+  LogMemo.ScrollBars := ssBoth;
+  LogMemo.Font.Name := 'Consolas';
+  LogMemo.Font.Size := 8;
+  LogMemo.Visible := False;
+end;
+
+procedure OnBootstrapOutput(const S: String; const Error, FirstLine: Boolean);
+var
+  Line: String;
+begin
+  if Error then
+    Line := '[Setup] ' + S
+  else
+    Line := S;
+  SaveStringToFile(LogFile, Line + #13#10, True);
+  if not WizardSilent() then begin
+    { install.bat prints this right before the CrowdGPT installer window opens. }
+    if Pos('Launching installer.py', Line) > 0 then
+      WizardForm.StatusLabel.Caption :=
+        'Continue in the CrowdGPT Installer window. When it says "CrowdGPT is ready", click Close.';
+    LogMemo.Lines.Add(Line);
+    if LogMemo.Lines.Count > 500 then
+      LogMemo.Lines.Delete(0);
+    LogMemo.SelStart := Length(LogMemo.Text);
+    SendMessage(LogMemo.Handle, $00B7, 0, 0);   { EM_SCROLLCARET: follow the newest line }
+  end;
+end;
+
 procedure RunBootstrap();
 var
   Cmd: String;
-  Show: Integer;
 begin
-  Cmd := '/c ""' + ExpandConstant('{tmp}\install.bat') + '" ' + InstallArgs();
-  if WizardSilent() then begin
-    { No keyboard in silent/CI runs: feed NUL so install.bat's final "pause" returns,
-      and keep its console output in %TEMP%\CrowdGPT-install.log. }
-    Cmd := Cmd + ' < nul > "' + ExpandConstant('{%TEMP}\CrowdGPT-install.log') + '" 2>&1';
-    Show := SW_HIDE;
-  end else
-    Show := SW_SHOWNORMAL;
-  Cmd := Cmd + '"';
+  { No console window: ExecAndLogOutput (Inno 6.3+) runs install.bat hidden and hands
+    every output line to OnBootstrapOutput. stdin is NUL, so install.bat's final
+    "pause" returns by itself. The same lines go to %TEMP%\CrowdGPT-install.log. }
+  LogFile := ExpandConstant('{%TEMP}\CrowdGPT-install.log');
+  DeleteFile(LogFile);
+  Cmd := '/c ""' + ExpandConstant('{tmp}\install.bat') + '" ' + InstallArgs() + ' < nul"';
   Log('Running: cmd.exe ' + Cmd);
-  if not Exec(ExpandConstant('{cmd}'), Cmd, ExpandConstant('{tmp}'), Show,
-              ewWaitUntilTerminated, BootstrapRC) then
+  if not ExecAndLogOutput(ExpandConstant('{cmd}'), Cmd, ExpandConstant('{tmp}'), SW_SHOWNORMAL,
+                          ewWaitUntilTerminated, BootstrapRC, @OnBootstrapOutput) then
     BootstrapRC := -1;
   Log('install.bat exit code: ' + IntToStr(BootstrapRC));
 end;
 
 function DescribeRC(): String;
 begin
-  { -1073741510 = 0xC000013A STATUS_CONTROL_C_EXIT: the console window was closed. }
-  if BootstrapRC = -1073741510 then
-    Result := 'the console window was closed before it finished'
-  else
-    Result := 'the installer exited with code ' + IntToStr(BootstrapRC);
+  Result := 'the installer exited with code ' + IntToStr(BootstrapRC);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
     WizardForm.StatusLabel.Caption :=
-      'Installing CrowdGPT: follow the console window, and press a key there when it says so.';
+      'Installing CrowdGPT. Its installer window opens in a moment; details below.';
+    WizardForm.FilenameLabel.Caption := '';
+    WizardForm.ProgressGauge.Style := npbstMarquee;   { duration is unknown }
+    LogMemo.Visible := True;
     RunBootstrap();
+    WizardForm.ProgressGauge.Style := npbstNormal;
     if (BootstrapRC <> 0) and not WizardSilent() then
       MsgBox('CrowdGPT was not installed: ' + DescribeRC() + '.' + #13#10 + #13#10 +
-             'The console window showed the reason. Fix it (for example the internet connection) ' +
-             'and run CrowdGPT-Setup.exe again.', mbError, MB_OK);
+             'The log in the Setup window shows the reason. Fix it (for example the internet ' +
+             'connection) and run CrowdGPT-Setup.exe again.', mbError, MB_OK);
   end;
 end;
 
@@ -123,7 +160,7 @@ begin
     WizardForm.FinishedHeadingLabel.Caption := 'CrowdGPT Setup did not finish';
     WizardForm.FinishedLabel.Caption :=
       'CrowdGPT was not installed: ' + DescribeRC() + '.' + #13#10 + #13#10 +
-      'Fix the problem shown in the console window, then run CrowdGPT-Setup.exe again.';
+      'The full log is in ' + LogFile + '. Fix the problem, then run CrowdGPT-Setup.exe again.';
     { Caption changes don't resize the label; without this the last line is cut off. }
     WizardForm.AdjustLabelHeight(WizardForm.FinishedLabel);
   end;
