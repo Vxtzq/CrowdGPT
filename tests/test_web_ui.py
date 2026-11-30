@@ -7,10 +7,12 @@ Reuses the stubbed client import from test_coordinator_rejected: no torch, no GU
 import argparse
 import asyncio
 import importlib.util
+import json
 import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -411,6 +413,105 @@ class ClientHtmlThemeTokens(unittest.TestCase):
         for token in ("--accent", "--grid"):
             self.assertIn(f"'{token}'", src)
         self.assertIn("getComputedStyle", src)
+
+
+_THEME_FUNCS = ("const THEME_TOKENS=", "function readTokens(", "function sanitizeTheme(",
+                "function buildThemePrompt(")
+
+
+def _page_line(prefix):
+    start = _TEMPLATE.index(prefix)
+    return _TEMPLATE[start:_TEMPLATE.index("\n", start)]
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class ClientHtmlUserTheme(unittest.TestCase):
+    """The pasted theme is reduced to known CSS tokens; the AI prompt describes them."""
+
+    def _js(self, expr):
+        src = "\n".join(_page_line(p) for p in _THEME_FUNCS)
+        out = subprocess.run(["node", "-e", f"{src}\nprocess.stdout.write(JSON.stringify({expr}))"],
+                             capture_output=True, text=True, timeout=30, check=True)
+        return json.loads(out.stdout)
+
+    def _sanitize(self, css):
+        return self._js(f"sanitizeTheme({json.dumps(css)})")
+
+    def test_known_tokens_kept_in_both_blocks(self):
+        got = self._sanitize(":root{ --bg: #000 ; --accent:hotpink }\nbody.dark{--bg:#111}")
+        self.assertEqual(got, {"css": ":root{--bg:#000;--accent:hotpink}\nbody.dark{--bg:#111}", "dropped": 0})
+
+    def test_fonts_with_quotes_allowed(self):
+        got = self._sanitize(":root{--sans:'Comic Neue',sans-serif}")
+        self.assertEqual(got["css"], ":root{--sans:'Comic Neue',sans-serif}")
+
+    def test_hostile_values_dropped(self):
+        for value in ("url(https://x.example/a.png)", "image-set('x.png' 1x)", "expression(alert(1))",
+                      "\\75rl(x)", "</style><script>", "javascript:x", "@import 'x'"):
+            with self.subTest(value=value):
+                got = self._sanitize(":root{--bg:%s}" % value)
+                self.assertNotIn("--bg", got["css"])
+                self.assertGreaterEqual(got["dropped"], 1)
+
+    def test_unknown_tokens_properties_and_selectors_dropped(self):
+        got = self._sanitize(":root{--evil:red;color:red;--bg:#000}\n#btn-stop{display:none}\n"
+                             "@import url(x);\nbody{--text:red}")
+        self.assertEqual(got["css"], ":root{--bg:#000}")
+        self.assertEqual(got["dropped"], 5)
+
+    def test_comments_and_empty_input(self):
+        self.assertEqual(self._sanitize("/* mine */ :root{--bg:/* x */#000}")["css"], ":root{--bg:#000}")
+        self.assertEqual(self._sanitize(""), {"css": "", "dropped": 0})
+
+    def test_read_tokens_from_page_style(self):
+        style = _TEMPLATE[_TEMPLATE.index("<style>") + 7:_TEMPLATE.index("</style>")]
+        got = self._js(f"readTokens({json.dumps(style)})")
+        self.assertEqual(got["--bg"], ["#fafaf9", "#1a1a1e"])
+        self.assertEqual(got["--r"], ["6px", "6px"])
+        self.assertEqual(set(got), set(self._js("Object.keys(THEME_TOKENS)")))
+
+    def test_every_page_token_is_themeable(self):
+        root = re.search(r":root\{([^}]*)\}", _TEMPLATE).group(1)
+        names = {d.split(":")[0].strip() for d in root.split(";") if d.strip()}
+        self.assertEqual(names, set(self._js("Object.keys(THEME_TOKENS)")))
+
+    def test_prompt_lists_tokens_rules_and_wish(self):
+        prompt = self._js("buildThemePrompt('ocean blues',{'--bg':['#fff','#000'],'--accent':['#0a0','#0f0']})")
+        for needle in ("--bg", "#fff", "#000", "--accent", "page background",
+                       ":root", "body.dark", "url(", "ocean blues"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, prompt)
+
+    def test_prompt_leaves_blank_without_wish(self):
+        self.assertIn("___", self._js("buildThemePrompt('',{'--bg':['#fff','#000']})"))
+
+
+class ClientHtmlLookPanel(unittest.TestCase):
+    KEYS = ("look_title", "look_sub", "look_apply", "look_reset", "look_copy", "look_copied", "look_dropped",
+            "look_btn")
+    LANGS = ("en", "fr", "es", "de", "tr")
+
+    def test_header_button_next_to_theme_toggle(self):
+        header = _TEMPLATE[_TEMPLATE.index("<header"):_TEMPLATE.index("</header>")]
+        self.assertLess(header.index('id="btn-look"'), header.index('id="theme-toggle"'))
+
+    def test_panel_markup(self):
+        for el_id in ("look-overlay", "look-css", "look-apply", "look-reset", "look-copy", "look-close"):
+            with self.subTest(el_id=el_id):
+                self.assertIn(f'id="{el_id}"', _TEMPLATE)
+
+    def test_user_theme_style_after_page_style(self):
+        self.assertLess(_TEMPLATE.index("</style>"), _TEMPLATE.index('<style id="user-theme">'))
+
+    def test_saved_theme_resanitized_on_load(self):
+        self.assertIn("sanitizeTheme(localStorage.getItem('crowdgpt-user-theme')", _TEMPLATE)
+
+    def test_strings_in_every_language(self):
+        for lang in self.LANGS:
+            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.M).group(0)
+            for key in self.KEYS:
+                with self.subTest(lang=lang, key=key):
+                    self.assertIn(f"{key}:", table)
 
 
 class ImportWebStack(unittest.TestCase):
