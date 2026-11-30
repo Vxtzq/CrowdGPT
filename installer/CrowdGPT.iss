@@ -69,6 +69,7 @@ Source: "..\install.bat"; DestDir: "{tmp}"; Flags: deleteafterinstall
 var
   BootstrapRC: Integer;
   LogMemo: TNewMemo;
+  PendingLines: TStringList;   { log lines not yet shown (see SyncLog) }
   LogFile: String;
   TextMode: Boolean;
 
@@ -93,6 +94,7 @@ begin
   LogMemo.Font.Name := 'Consolas';
   LogMemo.Font.Size := 8;
   LogMemo.Visible := False;
+  PendingLines := TStringList.Create;
 end;
 
 procedure SetStatus(const Text: String);
@@ -123,29 +125,51 @@ begin
       Result := SI.nPos + SI.nPage >= SI.nMax;
 end;
 
+procedure AppendPendingToLog();
+{ Move buffered lines into the log box and follow the end, like a terminal. }
+begin
+  if PendingLines.Count = 0 then
+    Exit;
+  { Keep at most 500 lines in the box; trim the cheap list, not the edit control. }
+  while PendingLines.Count > 500 do
+    PendingLines.Delete(0);
+  if PendingLines.Count = 500 then
+    LogMemo.Lines.Clear;
+  LogMemo.Lines.AddStrings(PendingLines);
+  PendingLines.Clear;
+  while LogMemo.Lines.Count > 500 do
+    LogMemo.Lines.Delete(0);
+  LogMemo.SelStart := Length(LogMemo.Text);
+  SendMessage(LogMemo.Handle, $00B7, 0, 0);   { EM_SCROLLCARET }
+end;
+
+procedure SyncLog();
+{ Called on every poll. While the user has scrolled up to read, the log box is not
+  touched at all: adding text to an edit control scrolls it to its caret, and any
+  attempt to scroll back flickers or leaves the scroll bar stale. New lines wait
+  in PendingLines and appear as soon as the user is back at the bottom. }
+begin
+  if (PendingLines.Count > 0) and LogAtBottom() then
+    AppendPendingToLog();
+end;
+
 procedure ShowLine(const Line: String);
-var
-  Follow: Boolean;
 begin
   if not WizardSilent() then begin
     { No WebView2: install.bat switches installer.py to text mode, so no window opens. }
     if Pos('Falling back to headless', Line) > 0 then
       TextMode := True;
-    { install.bat prints this right before installer.py starts. }
+    { install.bat prints this right before installer.py starts. The status text is
+      updated even while the user reads older lines. }
     if Pos('Launching installer.py', Line) > 0 then begin
       if TextMode then
         SetStatus('Installing CrowdGPT in text mode; progress is shown below.')
       else
         SetStatus('Continue in the CrowdGPT Installer window. When it says "CrowdGPT is ready", click Close.');
     end;
-    Follow := LogAtBottom();
-    LogMemo.Lines.Add(Line);
-    if LogMemo.Lines.Count > 500 then
-      LogMemo.Lines.Delete(0);
-    if Follow then begin   { like a terminal: follow new lines only when already at the end }
-      LogMemo.SelStart := Length(LogMemo.Text);
-      SendMessage(LogMemo.Handle, $00B7, 0, 0);   { EM_SCROLLCARET }
-    end;
+    PendingLines.Add(Line);
+    if PendingLines.Count > 5000 then
+      PendingLines.Delete(0);
   end;
 end;
 
@@ -244,9 +268,13 @@ begin
   end;
   while WaitForSingleObject(PI.hProcess, 200) = 258 { WAIT_TIMEOUT } do begin
     FlushLog(False);
+    if not WizardSilent() then
+      SyncLog();
     PumpMessages();
   end;
   FlushLog(True);
+  if not WizardSilent() then
+    SyncLog();
   if GetExitCodeProcess(PI.hProcess, Code) then
     BootstrapRC := Code
   else
