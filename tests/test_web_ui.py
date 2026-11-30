@@ -491,7 +491,8 @@ _FAKE_CTX = (
     "function fakeCtx(){const ops=[];let path=[];const c={ops,"
     "beginPath(){path=[]},arc(...a){path.push(a)},clearRect(){ops.push({op:'clear'})},"
     "fill(){ops.push({op:'fill',style:c.fillStyle,path})},stroke(){ops.push({op:'stroke',style:c.strokeStyle,path})},"
-    "fillText(t){ops.push({op:'text',text:t,style:c.fillStyle})}};return c}"
+    "fillText(t){ops.push({op:'text',text:t,style:c.fillStyle})},save(){},restore(){},clip(){ops.push({op:'clip'})},"
+    "drawImage(i){ops.push({op:'image',src:i.src})}};return c}"
 )
 _FAV_COLOURS = "{bg:'B',track:'T',accent:'A',muted:'M',text:'X'}"
 
@@ -549,6 +550,51 @@ class ClientHtmlFavicon(unittest.TestCase):
         self.assertEqual(styles, ["T"])
 
 
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class ClientHtmlFaviconChoice(unittest.TestCase):
+    """The user's tab icon is one emoji, up to two letters, or a small PNG the page drew itself."""
+
+    def _js(self, expr):
+        src = "\n".join(_page_line(p) for p in ("function faviconState(", "function drawFavicon(",
+                                                 "function sanitizeGlyph(", "function parseFaviconPref("))
+        out = subprocess.run(["node", "-e", f"{src}\n{_FAKE_CTX}\nprocess.stdout.write(JSON.stringify({expr}))"],
+                             capture_output=True, text=True, timeout=30, check=True)
+        return json.loads(out.stdout)
+
+    def test_glyph(self):
+        cases = {"C": "C", " 🧠 ": "🧠", "AB": "AB", "ABC": "AB", "👍🏽x": "👍🏽", "👨‍👩‍👧": "👨‍👩‍👧",
+                 "\u0007A": "A", "": "", "   ": ""}
+        for raw, want in cases.items():
+            with self.subTest(raw=raw):
+                self.assertEqual(self._js(f"sanitizeGlyph({json.dumps(raw)})"), want)
+
+    def _pref(self, raw):
+        return self._js(f"parseFaviconPref({json.dumps(raw)})")
+
+    def test_valid_prefs(self):
+        png = "data:image/png;base64,iVBORw0KGgo="
+        self.assertEqual(self._pref('{"type":"emoji","value":"🔥"}'), {"type": "emoji", "value": "🔥"})
+        self.assertEqual(self._pref('{"type":"emoji","value":"ABC"}'), {"type": "emoji", "value": "AB"})
+        self.assertEqual(self._pref(json.dumps({"type": "image", "value": png})), {"type": "image", "value": png})
+
+    def test_bad_prefs_rejected(self):
+        for raw in (None, "", "not json", "[]", '{"type":"emoji","value":""}', '{"type":"other","value":"x"}',
+                    '{"type":"image","value":"data:image/svg+xml;base64,PHN2Zz4="}',
+                    '{"type":"image","value":"javascript:alert(1)"}',
+                    '{"type":"image","value":"data:image/png;base64,<b>"}',
+                    json.dumps({"type": "image", "value": "data:image/png;base64," + "A" * 20000})):
+            with self.subTest(raw=raw):
+                self.assertIsNone(self._pref(raw))
+
+    def test_image_glyph_drawn_clipped_without_text(self):
+        ops = self._js("(()=>{const c=fakeCtx();drawFavicon(c,64,{ring:'accent',frac:0.5},"
+                       f"{_FAV_COLOURS},{{src:'pic'}});return c.ops}})()")
+        kinds = [o["op"] for o in ops]
+        self.assertNotIn("text", kinds)
+        self.assertIn({"op": "image", "src": "pic"}, ops)
+        self.assertLess(kinds.index("clip"), kinds.index("image"))
+
+
 class ClientHtmlFaviconWiring(unittest.TestCase):
     def test_icon_link_in_head(self):
         head = _TEMPLATE[:_TEMPLATE.index("</head>")]
@@ -556,6 +602,23 @@ class ClientHtmlFaviconWiring(unittest.TestCase):
 
     def test_events_reach_the_icon(self):
         self.assertIn("const _pageHandleEvent=window.handleEvent;", _TEMPLATE)
+
+    def test_choice_controls_in_panel(self):
+        panel = _TEMPLATE[_TEMPLATE.index('id="look-overlay"'):_TEMPLATE.index('id="motd-overlay"')]
+        for el_id in ("fav-emoji", "fav-file", "fav-clear", "fav-preview"):
+            with self.subTest(el_id=el_id):
+                self.assertIn(f'id="{el_id}"', panel)
+        self.assertRegex(panel, r'id="fav-file"[^>]*accept="image/png,image/jpeg,image/webp"')
+
+    def test_saved_choice_reparsed_on_load(self):
+        self.assertIn("parseFaviconPref(localStorage.getItem('crowdgpt-favicon'))", _TEMPLATE)
+
+    def test_strings_in_every_language(self):
+        for lang in ("en", "fr", "es", "de", "tr"):
+            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.M).group(0)
+            for key in ("fav_label", "fav_choose", "fav_clear", "fav_bad_file"):
+                with self.subTest(lang=lang, key=key):
+                    self.assertIn(f"{key}:", table)
 
     def test_theme_changes_redraw_the_icon(self):
         self.assertIn("new MutationObserver(", _TEMPLATE)
