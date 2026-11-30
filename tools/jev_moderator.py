@@ -33,8 +33,21 @@ Any OpenAI-compatible server that returns ``top_logprobs`` works (llama.cpp
     python tools/jev_moderator.py --local ./pending --limit 20 ...
 
 The output is one JSON line per file (resumable: files already in --out are
-skipped) plus a summary. Nothing is deleted or uploaded; the verdicts are
-meant for a maintainer to act on.
+skipped) plus a summary. Nothing is deleted.
+
+Publishing the accepted files to a clean dataset (opt-in):
+
+    HF_TOKEN=hf_... python tools/jev_moderator.py --push-only \\
+        --out pending-moderation.jsonl --push-clean Vxtzq/CrowdGPT-Clean
+
+uploads every file whose latest verdict is ``accept`` (``--include-review``
+adds ``review``; ``reject``/``error`` never go) to the dataset, creating it if
+needed, plus ``moderation/verdicts.jsonl`` with the verdict, scores and source
+revision of each pushed file. Files already in the dataset are skipped unless
+``--overwrite``. ``--dry-run`` lists what would be uploaded without writing.
+Without ``--push-only`` the push runs after moderating. Needs
+``pip install huggingface_hub`` and a write token in HF_TOKEN (or a
+``huggingface-cli login``).
 """
 
 from __future__ import annotations
@@ -287,6 +300,135 @@ def moderate_text(client: JevClient, text: str, *, policy: dict[str, str], windo
     return {"verdict": verdict, "reason": reason, "scores": scores, "windows": rows}
 
 
+# ----------------------------------------------------------------- push to a clean dataset
+
+MANIFEST = "moderation/verdicts.jsonl"
+
+
+def load_verdicts(out_path: Path) -> dict[str, dict]:
+    """Latest non-error record per file path from a moderation JSONL file."""
+    latest: dict[str, dict] = {}
+    for line in out_path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if row.get("path") and row.get("verdict") in ("accept", "review", "reject"):
+            latest[row["path"]] = row
+    return latest
+
+
+def select_for_push(verdicts: dict[str, dict], include_review: bool) -> list[dict]:
+    keep = {"accept", "review"} if include_review else {"accept"}
+    return [r for p, r in sorted(verdicts.items()) if r["verdict"] in keep]
+
+
+def _safe_repo_path(path: str) -> str:
+    parts = path.replace("\\", "/").split("/")
+    if not path or path.startswith("/") or any(p in ("", ".", "..") for p in parts):
+        raise ValueError(f"refusing unsafe path: {path!r}")
+    return "/".join(parts)
+
+
+class HubTarget:
+    """A Hugging Face dataset repo, via huggingface_hub (imported only when pushing)."""
+
+    def __init__(self, repo_id: str, private: bool = False, token: str | None = None):
+        try:
+            from huggingface_hub import CommitOperationAdd, HfApi
+        except ImportError as e:
+            raise SystemExit("--push-clean needs huggingface_hub: pip install huggingface_hub") from e
+        self._add = CommitOperationAdd
+        self.api = HfApi(token=token or os.environ.get("HF_TOKEN"))
+        self.repo_id, self.private = repo_id, private
+
+    def ensure_repo(self) -> None:
+        self.api.create_repo(self.repo_id, repo_type="dataset", private=self.private, exist_ok=True)
+
+    def existing(self) -> set[str]:
+        return set(self.api.list_repo_files(self.repo_id, repo_type="dataset"))
+
+    def commit(self, files: list[tuple[str, bytes]], message: str) -> None:
+        ops = [self._add(path_in_repo=p, path_or_fileobj=data) for p, data in files]
+        self.api.create_commit(self.repo_id, repo_type="dataset", operations=ops, commit_message=message)
+
+
+class DryRunTarget:
+    """Prints what would be uploaded; writes nothing."""
+
+    def __init__(self, repo_id: str):
+        self.repo_id, self.commits = repo_id, []
+
+    def ensure_repo(self) -> None:
+        print(f"[jev] dry run: would create/use dataset {self.repo_id}", file=sys.stderr)
+
+    def existing(self) -> set[str]:
+        return set()
+
+    def commit(self, files: list[tuple[str, bytes]], message: str) -> None:
+        self.commits.append((message, [(p, len(d)) for p, d in files]))
+        print(f"[jev] dry run: {message}: {len(files)} files, {sum(len(d) for _, d in files)} bytes",
+              file=sys.stderr)
+
+
+def dataset_card(source: str, include_review: bool) -> str:
+    kept = "`accept` and `review`" if include_review else "`accept`"
+    return (f"---\nlicense: mit\n---\n\n# CrowdGPT clean set\n\n"
+            f"Files from [{source}](https://huggingface.co/datasets/{source}) whose verdict from "
+            f"`tools/jev_moderator.py` (a Jev-style one-pass LLM decision model) was {kept}. "
+            f"`{MANIFEST}` lists each file with its verdict, scores and source revision.\n")
+
+
+def push_clean(target, records: list[dict], read, *, source: str, include_review: bool = False,
+               overwrite: bool = False, batch_bytes: int = 256 * 1024 * 1024, batch_files: int = 200) -> dict:
+    """Upload the selected files in commits of bounded size, then the manifest (and a card)."""
+    target.ensure_repo()
+    existing = target.existing()
+    stats = {"pushed": 0, "already_there": 0, "unreadable": 0, "commits": 0, "bytes": 0}
+    in_repo: set[str] = set()                         # selected files that end up in the dataset
+    batch: list[tuple[str, bytes]] = []
+    size = 0
+
+    def flush() -> None:
+        nonlocal batch, size
+        if batch:
+            target.commit(batch, f"Add {len(batch)} moderated files from {source}")
+            stats["commits"] += 1
+            batch, size = [], 0
+
+    for rec in records:
+        path = _safe_repo_path(rec["path"])
+        if path in existing and not overwrite:
+            stats["already_there"] += 1
+            in_repo.add(path)
+            continue
+        try:
+            data = read(rec)
+        except Exception as ex:                       # keep going; the file stays out
+            print(f"[jev] skip {path}: {type(ex).__name__}: {ex}", file=sys.stderr)
+            stats["unreadable"] += 1
+            continue
+        if batch and (size + len(data) > batch_bytes or len(batch) >= batch_files):
+            flush()
+        batch.append((path, data))
+        size += len(data)
+        stats["pushed"] += 1
+        stats["bytes"] += len(data)
+        in_repo.add(path)
+    flush()
+
+    if stats["pushed"] or MANIFEST not in existing:
+        keep = ("path", "size", "revision", "verdict", "reason", "scores")
+        manifest = "".join(json.dumps({**{k: r.get(k) for k in keep}, "source": source}, ensure_ascii=False) + "\n"
+                           for r in records if _safe_repo_path(r["path"]) in in_repo)
+        extra = [(MANIFEST, manifest.encode("utf-8"))]
+        if "README.md" not in existing:
+            extra.append(("README.md", dataset_card(source, include_review).encode("utf-8")))
+        target.commit(extra, "Update moderation manifest")
+        stats["commits"] += 1
+    return stats
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -296,7 +438,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--revision", default="main")
     ap.add_argument("--cache", type=Path, default=Path(".cache/pending"), help="download cache")
     ap.add_argument("--server", default="http://127.0.0.1:8080", help="OpenAI-compatible server")
-    ap.add_argument("--model", required=True)
+    ap.add_argument("--model", help="model name on the server (required unless --push-only)")
     ap.add_argument("--api-key", default=os.environ.get("OPENAI_API_KEY"))
     ap.add_argument("--out", type=Path, default=Path("pending-moderation.jsonl"))
     ap.add_argument("--files", default="*", help="glob on the file path (default: all)")
@@ -309,8 +451,54 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reject-windows", type=int, default=2)
     ap.add_argument("--min-chars", type=int, default=50,
                     help="files with fewer letters/digits are JUNK without asking the model")
+    push = ap.add_argument_group("publishing the accepted files")
+    push.add_argument("--push-clean", metavar="REPO", help="HF dataset to upload accepted files to, e.g. Vxtzq/CrowdGPT-Clean")
+    push.add_argument("--push-only", action="store_true", help="skip moderation; push from the existing --out file")
+    push.add_argument("--include-review", action="store_true", help="also push files with verdict 'review'")
+    push.add_argument("--private", action="store_true", help="create the dataset as private")
+    push.add_argument("--overwrite", action="store_true", help="re-upload files already in the dataset")
+    push.add_argument("--dry-run", action="store_true", help="show what would be uploaded, write nothing")
     a = ap.parse_args(argv)
+    if a.push_only and not a.push_clean:
+        ap.error("--push-only needs --push-clean")
+    if not a.push_only and not a.model:
+        ap.error("--model is required (unless --push-only)")
 
+    rc = 0 if a.push_only else moderate(a)
+    if a.push_clean:
+        rc = max(rc, push_step(a))
+    return rc
+
+
+def push_step(a) -> int:
+    if not a.out.exists():
+        print(f"[jev] {a.out} not found: moderate first, or point --out at the results", file=sys.stderr)
+        return 2
+    verdicts = load_verdicts(a.out)
+    records = select_for_push(verdicts, a.include_review)
+    tally = {v: sum(1 for r in verdicts.values() if r["verdict"] == v) for v in ("accept", "review", "reject")}
+
+    def read(rec: dict) -> bytes:
+        path = _safe_repo_path(rec["path"])
+        if a.local:
+            return (a.local / path).read_bytes()
+        rev = rec.get("revision")
+        if not rev or rev == "local":
+            raise ValueError("record has no Hugging Face revision")
+        return hf_read(a.repo, rev, path, a.cache)
+
+    source = str(a.local) if a.local else a.repo
+    print(f"[jev] {len(records)} of {len(verdicts)} moderated files to push to {a.push_clean} "
+          f"(accept={tally['accept']} review={tally['review']} reject={tally['reject']}; "
+          f"{'with' if a.include_review else 'without'} review)", file=sys.stderr)
+    target = DryRunTarget(a.push_clean) if a.dry_run else HubTarget(a.push_clean, private=a.private)
+    stats = push_clean(target, records, read, source=source, include_review=a.include_review,
+                       overwrite=a.overwrite)
+    print(json.dumps({"push": a.push_clean, "dry_run": a.dry_run, **stats}))
+    return 1 if stats["unreadable"] else 0
+
+
+def moderate(a) -> int:
     if a.local:
         entries = [{"path": str(p.relative_to(a.local)).replace("\\", "/"), "size": p.stat().st_size}
                    for p in sorted(a.local.rglob("*")) if p.is_file()]

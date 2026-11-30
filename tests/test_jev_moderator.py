@@ -210,5 +210,126 @@ class Robustness(unittest.TestCase):
                 jm.hf_read("x/y", "0" * 40, "../../escape.txt", Path(d))
 
 
+class FakeTarget:
+    """Stands in for HubTarget: records commits, starts with given files."""
+
+    def __init__(self, existing=()):
+        self.files = set(existing)
+        self.commits = []
+        self.ensured = False
+
+    def ensure_repo(self):
+        self.ensured = True
+
+    def existing(self):
+        return set(self.files)
+
+    def commit(self, files, message):
+        self.commits.append((message, {p: d for p, d in files}))
+        self.files.update(p for p, _ in files)
+
+
+def rec(path, verdict, rev="abc123"):
+    return {"path": path, "verdict": verdict, "revision": rev, "size": 3,
+            "reason": "r", "scores": {"OK": 1.0}, "windows": [{"offset": 0}]}
+
+
+class PushClean(unittest.TestCase):
+    def write_out(self, d, rows):
+        out = Path(d) / "out.jsonl"
+        out.write_text("".join(json.dumps(r) + "\n" for r in rows) + "not json\n", encoding="utf-8")
+        return out
+
+    def test_latest_verdict_wins_and_errors_are_ignored(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = self.write_out(d, [rec("a.txt", "reject"), rec("a.txt", "accept"),
+                                     rec("b.txt", "accept"), {"path": "b.txt", "verdict": "error"}])
+            v = jm.load_verdicts(out)
+        self.assertEqual({p: r["verdict"] for p, r in v.items()}, {"a.txt": "accept", "b.txt": "accept"})
+
+    def test_selection(self):
+        v = {"a": rec("a", "accept"), "b": rec("b", "review"), "c": rec("c", "reject")}
+        self.assertEqual([r["path"] for r in jm.select_for_push(v, False)], ["a"])
+        self.assertEqual([r["path"] for r in jm.select_for_push(v, True)], ["a", "b"])
+
+    def test_push_uploads_files_manifest_and_card(self):
+        t = FakeTarget()
+        recs = [rec("a.txt", "accept"), rec("dir/b.md", "accept")]
+        stats = jm.push_clean(t, recs, lambda r: r["path"].encode(), source="Vxtzq/CrowdGPT-Pending")
+        self.assertTrue(t.ensured)
+        self.assertEqual(stats["pushed"], 2)
+        files = {p: d for _, c in t.commits for p, d in c.items()}
+        self.assertEqual(files["dir/b.md"], b"dir/b.md")
+        manifest = [json.loads(x) for x in files[jm.MANIFEST].decode().splitlines()]
+        self.assertEqual([m["path"] for m in manifest], ["a.txt", "dir/b.md"])
+        self.assertEqual(manifest[0]["source"], "Vxtzq/CrowdGPT-Pending")
+        self.assertNotIn("windows", manifest[0])                     # per-window detail stays local
+        self.assertIn("CrowdGPT-Pending", files["README.md"].decode())
+
+    def test_existing_files_and_card_are_kept(self):
+        t = FakeTarget(existing={"a.txt", "README.md", jm.MANIFEST})
+        stats = jm.push_clean(t, [rec("a.txt", "accept"), rec("b.txt", "accept")],
+                              lambda r: b"x", source="s")
+        self.assertEqual((stats["pushed"], stats["already_there"]), (1, 1))
+        uploaded = {p for _, c in t.commits for p in c}
+        self.assertNotIn("a.txt", uploaded)
+        self.assertNotIn("README.md", uploaded)
+        manifest = dict(t.commits)["Update moderation manifest"][jm.MANIFEST].decode()
+        self.assertIn('"a.txt"', manifest)                           # still listed: it is in the set
+
+    def test_nothing_new_means_no_commit(self):
+        t = FakeTarget(existing={"a.txt", "README.md", jm.MANIFEST})
+        stats = jm.push_clean(t, [rec("a.txt", "accept")], lambda r: b"x", source="s")
+        self.assertEqual((stats["pushed"], stats["commits"], t.commits), (0, 0, []))
+
+    def test_overwrite_reuploads(self):
+        t = FakeTarget(existing={"a.txt", "README.md", jm.MANIFEST})
+        stats = jm.push_clean(t, [rec("a.txt", "accept")], lambda r: b"new", source="s", overwrite=True)
+        self.assertEqual(stats["pushed"], 1)
+
+    def test_commits_are_batched(self):
+        t = FakeTarget()
+        recs = [rec(f"f{i}.txt", "accept") for i in range(5)]
+        jm.push_clean(t, recs, lambda r: b"12345", source="s", batch_files=2, batch_bytes=10**9)
+        sizes = [len(c) for m, c in t.commits if m.startswith("Add ")]
+        self.assertEqual(sizes, [2, 2, 1])
+        t = FakeTarget()
+        jm.push_clean(t, recs, lambda r: b"12345", source="s", batch_files=100, batch_bytes=12)
+        self.assertEqual([len(c) for m, c in t.commits if m.startswith("Add ")], [2, 2, 1])
+
+    def test_unreadable_files_are_skipped_and_counted(self):
+        def read(r):
+            if r["path"] == "bad.txt":
+                raise OSError("gone")
+            return b"ok"
+        t = FakeTarget()
+        stats = jm.push_clean(t, [rec("bad.txt", "accept"), rec("ok.txt", "accept")], read, source="s")
+        self.assertEqual((stats["pushed"], stats["unreadable"]), (1, 1))
+        manifest = dict(t.commits)["Update moderation manifest"][jm.MANIFEST].decode()
+        self.assertNotIn("bad.txt", manifest)
+
+    def test_unsafe_paths_are_refused(self):
+        for bad in ("../x.txt", "/abs.txt", "a//b.txt", "a/./b.txt"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                jm.push_clean(FakeTarget(), [rec(bad, "accept")], lambda r: b"x", source="s")
+
+    def test_cli_push_only_dry_run_from_local_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "src").mkdir()
+            (d / "src" / "good.txt").write_text("fine", encoding="utf-8")
+            (d / "src" / "bad.txt").write_text("nope", encoding="utf-8")
+            out = self.write_out(d, [rec("good.txt", "accept", "local"), rec("bad.txt", "reject", "local")])
+            argv = ["--local", str(d / "src"), "--out", str(out), "--push-only",
+                    "--push-clean", "me/Clean", "--dry-run"]
+            self.assertEqual(jm.main(argv), 0)
+
+    def test_cli_argument_rules(self):
+        with self.assertRaises(SystemExit):
+            jm.main(["--push-only"])                                  # needs --push-clean
+        with self.assertRaises(SystemExit):
+            jm.main(["--out", "x.jsonl"])                             # moderation needs --model
+
+
 if __name__ == "__main__":
     unittest.main()
