@@ -7,10 +7,18 @@ name: windows-setup
 # (meant to be linked from the website once the exe is signed).
 #
 # Signing is opt-in through repository secrets; without them an unsigned build
-# is produced and everything else still runs.
+# is produced and everything else still runs. Once a signing method is set up,
+# the build fails unless the exe ends up with a valid signature (a signing
+# outage must not quietly publish an unsigned release). First one set wins:
 #   SignPath (free for OSS, https://signpath.org):
 #     SIGNPATH_API_TOKEN + repository variables SIGNPATH_ORGANIZATION_ID,
 #     SIGNPATH_PROJECT_SLUG, SIGNPATH_POLICY_SLUG (e.g. release-signing)
+#   Azure Artifact Signing (formerly Trusted Signing, ~$10/month):
+#     secrets AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET (an app
+#     registration with the "Artifact Signing Certificate Profile Signer" role on
+#     the signing account) + repository variables AZURE_SIGNING_ENDPOINT (the
+#     account's region, e.g. https://eus.codesigning.azure.net/),
+#     AZURE_SIGNING_ACCOUNT, AZURE_CERT_PROFILE
 #   Any exportable Authenticode certificate as a .pfx (not cloud/HSM-only ones):
 #     SIGNING_PFX_BASE64 (base64 of the .pfx) + SIGNING_PFX_PASSWORD
 #   VirusTotal report (informational): VIRUSTOTAL_API_KEY
@@ -35,6 +43,7 @@ jobs:
     timeout-minutes: 60
     env:
       HAS_SIGNPATH: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+      HAS_AZURE: ${{ secrets.AZURE_CLIENT_SECRET != '' }}
       HAS_PFX: ${{ secrets.SIGNING_PFX_BASE64 != '' }}
       HAS_VT: ${{ secrets.VIRUSTOTAL_API_KEY != '' }}
     steps:
@@ -95,8 +104,41 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: installer/build
 
+      - name: Check Azure Artifact Signing settings
+        if: env.HAS_SIGNPATH != 'true' && env.HAS_AZURE == 'true'
+        shell: pwsh
+        env:
+          TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+          ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          PROFILE: ${{ vars.AZURE_CERT_PROFILE }}
+        run: |
+          $missing = @{ AZURE_TENANT_ID = $env:TENANT; AZURE_CLIENT_ID = $env:CLIENT
+                        AZURE_SIGNING_ENDPOINT = $env:ENDPOINT; AZURE_SIGNING_ACCOUNT = $env:ACCOUNT
+                        AZURE_CERT_PROFILE = $env:PROFILE }.GetEnumerator() |
+                     Where-Object { -not $_.Value } | ForEach-Object Key
+          if ($missing) { throw "AZURE_CLIENT_SECRET is set but these are missing: $($missing -join ', ')" }
+
+      - name: Sign with Azure Artifact Signing
+        if: env.HAS_SIGNPATH != 'true' && env.HAS_AZURE == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERT_PROFILE }}
+          files: ${{ github.workspace }}\installer\build\CrowdGPT-Setup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: CrowdGPT Setup
+          description-url: https://github.com/${{ github.repository }}
+
       - name: Sign with .pfx certificate
-        if: env.HAS_SIGNPATH != 'true' && env.HAS_PFX == 'true'
+        if: env.HAS_SIGNPATH != 'true' && env.HAS_AZURE != 'true' && env.HAS_PFX == 'true'
         shell: pwsh
         env:
           PFX_B64: ${{ secrets.SIGNING_PFX_BASE64 }}
@@ -114,9 +156,14 @@ jobs:
 
       - name: Signature status
         shell: pwsh
+        env:
+          SIGNING: ${{ env.HAS_SIGNPATH == 'true' || env.HAS_AZURE == 'true' || env.HAS_PFX == 'true' }}
         run: |
           $s = Get-AuthenticodeSignature installer\build\CrowdGPT-Setup.exe
           "Signature: $($s.Status)  $($s.SignerCertificate.Subject)"
+          if ($env:SIGNING -eq 'true' -and $s.Status -ne 'Valid') {
+            throw "signing is configured but the exe's signature is '$($s.Status)'; not publishing it"
+          }
           (Get-FileHash installer\build\CrowdGPT-Setup.exe -Algorithm SHA256).Hash | Tee-Object installer\build\CrowdGPT-Setup.exe.sha256
 
       # ---- prove it works on a clean machine ---------------------------------
