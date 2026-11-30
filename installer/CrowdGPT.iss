@@ -48,6 +48,8 @@ OutputBaseFilename=CrowdGPT-Setup
 Compression=lzma2
 SolidCompression=yes
 SetupLogging=yes
+; Two Setups at once would run two install.bat on the same repository.
+SetupMutex=CrowdGPTSetupMutex
 #if Ver >= EncodeVer(6, 7, 0)
 ; Inno Setup 6.7+ enables Windows' RedirectionGuard on Setup by default, and
 ; child processes inherit it: it blocks junctions made by non-elevated users,
@@ -68,6 +70,7 @@ var
   BootstrapRC: Integer;
   LogMemo: TNewMemo;
   LogFile: String;
+  TextMode: Boolean;
 
 function InstallArgs(): String;
 begin
@@ -92,44 +95,230 @@ begin
   LogMemo.Visible := False;
 end;
 
-procedure OnBootstrapOutput(const S: String; const Error, FirstLine: Boolean);
-var
-  Line: String;
+procedure SetStatus(const Text: String);
 begin
-  if Error then
-    Line := '[Setup] ' + S
-  else
-    Line := S;
-  { UTF-8: install.bat runs "chcp 65001" and installer.py prints emoji; ANSI would turn them into "?". }
-  SaveStringsToUTF8File(LogFile, [Line], True);
+  WizardForm.StatusLabel.Caption := Text;
+  Log('Status: ' + Text);
+end;
+
+type
+  TScrollInfo = record
+    cbSize, fMask: DWORD;
+    nMin, nMax, nPage, nPos, nTrackPos: Longint;
+  end;
+
+function GetScrollInfo(hWnd: Longint; nBar: Integer; var lpsi: TScrollInfo): BOOL;
+  external 'GetScrollInfo@user32.dll stdcall';
+
+function LogAtBottom(): Boolean;
+{ True unless the user has scrolled the log up to read something. }
+var
+  SI: TScrollInfo;
+begin
+  Result := True;
+  SI.cbSize := 28;     { SizeOf(SCROLLINFO) }
+  SI.fMask := $17;     { SIF_ALL }
+  if GetScrollInfo(LogMemo.Handle, 1 { SB_VERT }, SI) then
+    if SI.nPage > 0 then
+      Result := SI.nPos + SI.nPage >= SI.nMax;
+end;
+
+procedure ShowLine(const Line: String);
+var
+  Follow: Boolean;
+begin
   if not WizardSilent() then begin
-    { install.bat prints this right before the CrowdGPT installer window opens. }
-    if Pos('Launching installer.py', Line) > 0 then
-      WizardForm.StatusLabel.Caption :=
-        'Continue in the CrowdGPT Installer window. When it says "CrowdGPT is ready", click Close.';
+    { No WebView2: install.bat switches installer.py to text mode, so no window opens. }
+    if Pos('Falling back to headless', Line) > 0 then
+      TextMode := True;
+    { install.bat prints this right before installer.py starts. }
+    if Pos('Launching installer.py', Line) > 0 then begin
+      if TextMode then
+        SetStatus('Installing CrowdGPT in text mode; progress is shown below.')
+      else
+        SetStatus('Continue in the CrowdGPT Installer window. When it says "CrowdGPT is ready", click Close.');
+    end;
+    Follow := LogAtBottom();
     LogMemo.Lines.Add(Line);
     if LogMemo.Lines.Count > 500 then
       LogMemo.Lines.Delete(0);
-    LogMemo.SelStart := Length(LogMemo.Text);
-    SendMessage(LogMemo.Handle, $00B7, 0, 0);   { EM_SCROLLCARET: follow the newest line }
+    if Follow then begin   { like a terminal: follow new lines only when already at the end }
+      LogMemo.SelStart := Length(LogMemo.Text);
+      SendMessage(LogMemo.Handle, $00B7, 0, 0);   { EM_SCROLLCARET }
+    end;
   end;
+end;
+
+{ ---- running install.bat without blocking the wizard -------------------------
+  Exec/ExecAndLogOutput wait inside Setup's UI thread, so the window can neither
+  be moved nor clicked while install.bat runs. Instead start cmd.exe ourselves
+  (CREATE_NO_WINDOW: no console at all, so installer.py has none to re-show),
+  let it write the log file, and poll: new lines -> log box, then pump messages.
+  Setup is a 32-bit process (Setup.e32), hence 32-bit handles and structures. }
+type
+  TStartupInfoW = record
+    cb: DWORD;
+    lpReserved, lpDesktop, lpTitle: Longint;
+    dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags: DWORD;
+    wShowWindow, cbReserved2: Word;
+    lpReserved2, hStdInput, hStdOutput, hStdError: Longint;
+  end;
+  TProcessInformation = record
+    hProcess, hThread: Longint;
+    dwProcessId, dwThreadId: DWORD;
+  end;
+  TWinMsg = record
+    hwnd: Longint;
+    message: DWORD;
+    wParam, lParam: Longint;
+    time: DWORD;
+    ptX, ptY: Longint;
+    lPrivate: DWORD;
+  end;
+
+function CreateProcessW(lpApplicationName: Longint; lpCommandLine: String;
+  lpProcessAttributes, lpThreadAttributes: Longint; bInheritHandles: BOOL; dwCreationFlags: DWORD;
+  lpEnvironment: Longint; lpCurrentDirectory: String; var lpStartupInfo: TStartupInfoW;
+  var lpProcessInformation: TProcessInformation): BOOL; external 'CreateProcessW@kernel32.dll stdcall';
+function WaitForSingleObject(hHandle: Longint; dwMilliseconds: DWORD): DWORD;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function GetExitCodeProcess(hProcess: Longint; var lpExitCode: DWORD): BOOL;
+  external 'GetExitCodeProcess@kernel32.dll stdcall';
+function CloseHandle(hObject: Longint): BOOL; external 'CloseHandle@kernel32.dll stdcall';
+function PeekMessageW(var lpMsg: TWinMsg; hWnd: Longint; wMsgFilterMin, wMsgFilterMax, wRemoveMsg: DWORD): BOOL;
+  external 'PeekMessageW@user32.dll stdcall';
+function TranslateMessage(var lpMsg: TWinMsg): BOOL; external 'TranslateMessage@user32.dll stdcall';
+function DispatchMessageW(var lpMsg: TWinMsg): Longint; external 'DispatchMessageW@user32.dll stdcall';
+
+var
+  LinesShown: Integer;
+
+procedure PumpMessages();
+var
+  M: TWinMsg;
+begin
+  while PeekMessageW(M, 0, 0, 0, 1 { PM_REMOVE }) do begin
+    TranslateMessage(M);
+    DispatchMessageW(M);
+  end;
+end;
+
+procedure FlushLog(Final: Boolean);
+var
+  Lines: TArrayOfString;
+  N, I: Integer;
+begin
+  { UTF-8 aware (install.bat runs "chcp 65001"), and readable while cmd still writes it. }
+  if not LoadStringsFromLockedFile(LogFile, Lines) then
+    Exit;
+  N := GetArrayLength(Lines);
+  if not Final then
+    N := N - 1;            { the last line may still be incomplete }
+  for I := LinesShown to N - 1 do
+    ShowLine(Lines[I]);
+  if N > LinesShown then
+    LinesShown := N;
 end;
 
 procedure RunBootstrap();
 var
+  SI: TStartupInfoW;
+  PI: TProcessInformation;
   Cmd: String;
+  Code: DWORD;
 begin
-  { No console window: ExecAndLogOutput (Inno 6.3+) runs install.bat hidden and hands
-    every output line to OnBootstrapOutput. stdin is NUL, so install.bat's final
-    "pause" returns by itself. The same lines go to %TEMP%\CrowdGPT-install.log. }
   LogFile := ExpandConstant('{%TEMP}\CrowdGPT-install.log');
   DeleteFile(LogFile);
-  Cmd := '/c ""' + ExpandConstant('{tmp}\install.bat') + '" ' + InstallArgs() + ' < nul"';
-  Log('Running: cmd.exe ' + Cmd);
-  if not ExecAndLogOutput(ExpandConstant('{cmd}'), Cmd, ExpandConstant('{tmp}'), SW_SHOWNORMAL,
-                          ewWaitUntilTerminated, BootstrapRC, @OnBootstrapOutput) then
+  LinesShown := 0;
+  TextMode := Pos('--headless', InstallArgs()) > 0;
+  { stdin is NUL, so install.bat's final "pause" returns by itself. }
+  Cmd := '"' + ExpandConstant('{cmd}') + '" /c ""' + ExpandConstant('{tmp}\install.bat') + '" ' +
+         InstallArgs() + ' < nul > "' + LogFile + '" 2>&1"';
+  Log('Running: ' + Cmd);
+  SI.cb := 68;   { SizeOf(STARTUPINFOW) in a 32-bit process }
+  if not CreateProcessW(0, Cmd, 0, 0, False, $08000000 { CREATE_NO_WINDOW }, 0,
+                        ExpandConstant('{tmp}'), SI, PI) then begin
     BootstrapRC := -1;
+    Log('CreateProcess failed: ' + SysErrorMessage(DLLGetLastError));
+    Exit;
+  end;
+  while WaitForSingleObject(PI.hProcess, 200) = 258 { WAIT_TIMEOUT } do begin
+    FlushLog(False);
+    PumpMessages();
+  end;
+  FlushLog(True);
+  if GetExitCodeProcess(PI.hProcess, Code) then
+    BootstrapRC := Code
+  else
+    BootstrapRC := -1;
+  CloseHandle(PI.hThread);
+  CloseHandle(PI.hProcess);
   Log('install.bat exit code: ' + IntToStr(BootstrapRC));
+end;
+
+var
+  PsPaths: TStringList;
+
+procedure OnPsLine(const S: String; const Error, FirstLine: Boolean);
+begin
+  if not Error and (Trim(S) <> '') then
+    PsPaths.Add(Trim(S));
+end;
+
+function RunningCrowdGPT(): String;
+{ Path of a Python process running from a CrowdGPT install, or ''. installer.py
+  deletes and recreates the venv, which fails half-way while the client holds it.
+  Same folders as install.bat / installer.py: %USERPROFILE%\CrowdGPT (repo, venv
+  with --no-integrate) and %LOCALAPPDATA%\CrowdGPT (installed app + venv). }
+var
+  Locator, Svc, Procs, P: Variant;
+  I, RC: Integer;
+  Exe, Repo, App: String;
+begin
+  Result := '';
+  Repo := Lowercase(AddBackslash(ExpandConstant('{%USERPROFILE}')) + 'CrowdGPT\');
+  App := Lowercase(AddBackslash(ExpandConstant('{%LOCALAPPDATA}')) + 'CrowdGPT\');
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Svc := Locator.ConnectServer('.', 'root\CIMV2');
+    Procs := Svc.ExecQuery('SELECT ExecutablePath FROM Win32_Process WHERE Name LIKE ''python%''');
+    for I := 0 to Procs.Count - 1 do begin
+      P := Procs.ItemIndex(I);
+      if not VarIsNull(P.ExecutablePath) then begin
+        Exe := P.ExecutablePath;
+        if (Pos(Repo, Lowercase(Exe)) = 1) or (Pos(App, Lowercase(Exe)) = 1) then begin
+          Result := Exe;
+          Exit;
+        end;
+      end;
+    end;
+  except
+    { WMI (COM) refuses calls made while Windows dispatches an input-synchronous
+      message, e.g. a Next click sent with SendMessage by accessibility or
+      automation tools. Ask PowerShell instead. }
+    Log('WMI process check failed (' + GetExceptionMessage + '); using PowerShell.');
+    PsPaths := TStringList.Create;
+    try
+      if ExecAndLogOutput(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+           '-NoProfile -NonInteractive -Command "Get-Process python*,pythonw* -ErrorAction SilentlyContinue | ForEach-Object { $_.Path }"',
+           '', SW_HIDE, ewWaitUntilTerminated, RC, @OnPsLine) then
+        for I := 0 to PsPaths.Count - 1 do
+          if (Result = '') and ((Pos(Repo, Lowercase(PsPaths[I])) = 1) or (Pos(App, Lowercase(PsPaths[I])) = 1)) then
+            Result := PsPaths[I];
+    finally
+      PsPaths.Free;
+    end;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Exe: String;
+begin
+  Exe := RunningCrowdGPT();
+  if Exe <> '' then
+    Result := 'CrowdGPT is running (' + Exe + ').' + #13#10 + #13#10 +
+              'Close CrowdGPT (also from the system tray), then click Back and Next to continue.';
 end;
 
 function DescribeRC(): String;
@@ -140,8 +329,7 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then begin
-    WizardForm.StatusLabel.Caption :=
-      'Installing CrowdGPT. Its installer window opens in a moment; details below.';
+    SetStatus('Installing CrowdGPT. Its installer window opens in a moment; details below.');
     WizardForm.FilenameLabel.Caption := '';
     WizardForm.ProgressGauge.Style := npbstMarquee;   { duration is unknown }
     LogMemo.Visible := True;
