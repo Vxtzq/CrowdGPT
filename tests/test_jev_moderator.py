@@ -234,8 +234,8 @@ class FakeTarget:
             self.deleted.append(p)
 
 
-def rec(path, verdict, rev="abc123"):
-    return {"path": path, "verdict": verdict, "revision": rev, "size": 3,
+def rec(path, verdict, rev="abc123", size=None):
+    return {"path": path, "verdict": verdict, "revision": rev, "size": size,
             "reason": "r", "scores": {"OK": 1.0}, "windows": [{"offset": 0}]}
 
 
@@ -320,8 +320,31 @@ class PushClean(unittest.TestCase):
 
     def test_changed_size_is_reuploaded(self):
         t = FakeTarget(existing={"a.txt": 3, "b.txt": 99, "README.md": 10, jm.MANIFEST: 10})
-        stats = jm.push_clean(t, [rec("a.txt", "accept"), rec("b.txt", "accept")], lambda r: b"new", source="s")
+        recs = [rec("a.txt", "accept", size=3), rec("b.txt", "accept", size=3)]
+        stats = jm.push_clean(t, recs, lambda r: b"new", source="s")
         self.assertEqual((stats["already_there"], stats["pushed"]), (1, 1))   # a: same size; b: changed
+
+    def test_bytes_that_dont_match_the_moderated_size_are_not_uploaded(self):
+        t = FakeTarget(existing={"a.txt": 99, jm.MANIFEST: 1})
+        recs = [rec("a.txt", "accept", size=3), rec("b.txt", "accept", size=3)]
+        stats = jm.push_clean(t, recs, lambda r: b"truncated", source="s")
+        self.assertEqual((stats["pushed"], stats["unreadable"]), (0, 2))
+        self.assertEqual(t.files["a.txt"], 99)                        # the older copy is left alone
+
+    def test_cache_writes_are_atomic(self):
+        import io
+        orig = jm._get
+        jm._get = lambda url, timeout=0: io.BytesIO(b"data")
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                root = Path(d) / ("0" * 12)
+                root.mkdir()
+                (root / "a.txt.part").write_bytes(b"da")              # left by an interrupted run
+                self.assertEqual(jm.hf_read("x/y", "0" * 40, "a.txt", Path(d)), b"data")
+                self.assertEqual((root / "a.txt").read_bytes(), b"data")
+                self.assertFalse((root / "a.txt.part").exists())
+        finally:
+            jm._get = orig
 
     def test_no_longer_selected_files_are_reported_not_removed(self):
         t = FakeTarget(existing={"old.txt": 1, "keep.txt": 3, "README.md": 1, jm.MANIFEST: 1, ".gitattributes": 1})

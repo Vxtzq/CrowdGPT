@@ -33,7 +33,7 @@ Any OpenAI-compatible server that returns ``top_logprobs`` works (llama.cpp
     python tools/jev_moderator.py --local ./pending --limit 20 ...
 
 The output is one JSON line per file (resumable: files already in --out are
-skipped) plus a summary. Nothing is deleted.
+skipped) plus a summary. Nothing is ever deleted from the source dataset.
 
 Publishing the accepted files to a clean dataset (opt-in):
 
@@ -50,8 +50,8 @@ with ``--prune``. ``--dry-run`` lists what would happen without writing.
 The moderator does not check copyright: "accept" means no harmful content,
 not "cleared for redistribution".
 Without ``--push-only`` the push runs after moderating. Needs
-``pip install huggingface_hub`` and a write token in HF_TOKEN (or a
-``huggingface-cli login``).
+``pip install huggingface_hub`` and a write token in HF_TOKEN (or an
+``hf auth login``).
 """
 
 from __future__ import annotations
@@ -280,7 +280,9 @@ def hf_read(repo: str, sha: str, path: str, cache: Path) -> bytes:
     with _get(f"{HF}/datasets/{repo}/resolve/{sha}/{urllib.parse.quote(path)}", timeout=600) as r:
         data = r.read()
     dst.parent.mkdir(parents=True, exist_ok=True)
-    dst.write_bytes(data)
+    tmp = dst.with_name(dst.name + ".part")       # write-then-rename: an interrupted run leaves
+    tmp.write_bytes(data)                         # no short file that later reads as complete
+    os.replace(tmp, dst)
     return data
 
 
@@ -424,7 +426,7 @@ def dataset_card(source: str, include_review: bool) -> str:
 
 def push_clean(target, records: list[dict], read, *, source: str, include_review: bool = False,
                overwrite: bool = False, prune: bool = False,
-               batch_bytes: int = 256 * 1024 * 1024, batch_files: int = 200) -> dict:
+               batch_bytes: int = 256 * 1024 * 1024, batch_files: int = 100) -> dict:
     """Upload the selected files in commits of bounded size, then the manifest (and a card).
 
     A file already in the dataset is skipped when its size matches the moderated
@@ -463,6 +465,8 @@ def push_clean(target, records: list[dict], read, *, source: str, include_review
             continue
         try:
             data = read(rec)
+            if rec.get("size") is not None and len(data) != rec["size"]:
+                raise ValueError(f"read {len(data)} bytes, moderated file had {rec['size']}")
         except Exception as ex:                       # keep going; the file stays out
             print(f"[jev] skip {path}: {type(ex).__name__}: {ex}", file=sys.stderr)
             stats["unreadable"] += 1
@@ -574,8 +578,8 @@ def push_step(a) -> int:
         raise
     except Exception as ex:                       # auth, permissions, network: say so plainly
         print(f"[jev] push to {a.push_clean} failed: {type(ex).__name__}: {ex}", file=sys.stderr)
-        print(f"[jev] check that HF_TOKEN is a write token for that namespace; files already "
-              f"committed stay, and a re-run skips them", file=sys.stderr)
+        print(f"[jev] check that HF_TOKEN (or `hf auth login`) is a write token for that namespace; "
+              f"files already committed stay, and a re-run skips them", file=sys.stderr)
         return 2
     print(json.dumps({"push": a.push_clean, "dry_run": a.dry_run, **stats}))
     return 1 if stats["unreadable"] else 0
