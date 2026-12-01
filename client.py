@@ -685,6 +685,21 @@ ENGRAM_ACTIVE = os.environ.get("CROWDGPT_ENGRAM", "1") == "1"
 # coordinator only accepts "ngd1" once it ships the decoder, so this stays opt-in.
 DELTA_CODEC = (os.environ.get("CROWDGPT_DELTA_CODEC", "off") or "off").strip().lower()
 
+# The coordinator can dictate the base codec for a round in the task payload
+# (`crossCheck.targetDeltaCodec`), so a fleet of 100 volunteers converges on sparse without
+# CROWDGPT_DELTA_CODEC being set on every machine.  An explicit local value still wins: the
+# person running the box is the one who knows its uplink.  `_effective_codec()` reads this.
+_SERVER_CODEC = {"codec": None, "frac": None}
+CODEC_CAPABILITY = "sparse"          # advertised as X-Client-Delta-Codec
+
+
+def _effective_codec():
+    """Which base codec this round uses: explicit local env > server instruction > dense."""
+    if os.environ.get("CROWDGPT_DELTA_CODEC"):
+        return DELTA_CODEC
+    srv = _SERVER_CODEC.get("codec")
+    return srv if srv in ("off", "sparse", "ngd1") else "off"
+
 LOSS_CHUNK = 256; UPLOAD_BUFFER_MIN = 25; ALLOWED_BATCH_SIZES = [1, 2, 4, 8, 16, 32, 64, 128]
 SAFETY_MARGIN_GB = 1.0; ALLOCATOR_RESERVE_GB = 0.5; MIN_HEADROOM_GB = 0.25
 # The planner's byte estimate is tight enough that a 512 MiB allocation can
@@ -2024,6 +2039,10 @@ def _hardware_headers(force_mode=None):
         "X-Client-Optim-Can-Fp32": "1" if can_fp32 else "0",
         "X-Client-Optim-Can-8bit": "1" if can_8bit else "0",
         "X-Client-Engram":    "1" if ENGRAM_ACTIVE else "0",
+        # Tells the coordinator this client can ship a sparse base block. A deployment that
+        # requires sparse refuses clients that do not advertise it, at /fl/task time, rather
+        # than after a 1.3 GB upload it would throw away.
+        "X-Client-Delta-Codec": CODEC_CAPABILITY,
         "X-Client-Device":    DEVICE_ID,
         "X-Client-Compute-Cap": _cc,   # NEW
         "X-Client-Version":   CLIENT_VERSION,
@@ -3879,19 +3898,34 @@ def _is_server_param(name, lora_paths):
 
 # Sparse-delta state, kept for the life of the process: the error-feedback
 # residual is only correct if it survives between rounds (that is the whole point).
-_SPARSE = {"feedback": None, "cfg": None}
+_SPARSE = {"feedback": None, "cfg": None, "key": ("unset",)}
 
 
-def _sparse_config():
-    """Resolve the sparse codec once; ``None`` means "do not use it"."""
-    if _SPARSE["cfg"] is not None: return _SPARSE["cfg"]
+def _sparse_config(frac=None):
+    """Resolve the sparse codec; ``None`` means "do not use it".
+
+    ``frac`` is the sparsity the coordinator asked for.  ``None`` means "no fraction specified":
+    if the operator set CROWDGPT_DELTA_CODEC the env decides, otherwise the library default
+    applies — *not* "no sparse", which would make a client silently ship dense and be refused.
+    """
+    key = None if frac is None else round(float(frac), 6)
+    if _SPARSE["cfg"] is not None and _SPARSE["key"] == (key,):
+        return _SPARSE["cfg"]
     import crowd_sparse
-    cfg = crowd_sparse.config_from_env()
+    if key is not None:
+        try: cfg = crowd_sparse.SparseConfig(frac=key, error_feedback=True)
+        except (TypeError, ValueError): cfg = crowd_sparse.SparseConfig()
+    elif os.environ.get("CROWDGPT_DELTA_CODEC"):
+        cfg = crowd_sparse.config_from_env()
+    else:
+        cfg = crowd_sparse.SparseConfig()
     if cfg is not None:
-        _SPARSE["feedback"] = crowd_sparse.ErrorFeedback()
+        if _SPARSE["feedback"] is None:
+            _SPARSE["feedback"] = crowd_sparse.ErrorFeedback()
         print(f"🔻 Sparse deltas: top {cfg.frac:.2%} of coordinates, "
-              f"error feedback {'on' if cfg.error_feedback else 'off'}")
-    _SPARSE["cfg"] = cfg
+              f"error feedback {'on' if cfg.error_feedback else 'off'}"
+              f"{' (set by the server)' if key is not None else ''}")
+    _SPARSE["cfg"] = cfg; _SPARSE["key"] = (key,)
     return cfg
 
 
@@ -4102,6 +4136,16 @@ def _cpu_calibration_batch(x, y, full_sl):
 
 def _parse_task_meta(md, emit):
     tid = md.get("taskId"); gs = md.get("globalStep"); sl = MAX_SEQ_LEN; cc_cfg = md.get("crossCheck") or {}
+    # The coordinator's codec instruction, recorded before the cohort checks below so it
+    # applies even in a solo/power pool. It is what makes 100 volunteers go sparse without a
+    # per-machine env var; `_effective_codec()` still lets a local CROWDGPT_DELTA_CODEC win.
+    _srv_codec = str(cc_cfg.get("targetDeltaCodec") or "").strip().lower() or None
+    if _srv_codec != _SERVER_CODEC.get("codec") or cc_cfg.get("targetSparseFrac") != _SERVER_CODEC.get("frac"):
+        _SERVER_CODEC["codec"] = _srv_codec
+        _SERVER_CODEC["frac"] = cc_cfg.get("targetSparseFrac")
+        if _srv_codec:
+            emit('log', f"[CODEC] server asks for {_srv_codec}"
+                        + (f" at {cc_cfg.get('targetSparseFrac'):.1%}" if cc_cfg.get("targetSparseFrac") else ""))
     cohort_mode = bool(cc_cfg.get("enabled", False))
     cc_seed = cc_cfg.get("targetSeed") if cohort_mode else None
     cc_steps = cc_cfg.get("targetLocalSteps") if cohort_mode else None
@@ -4683,9 +4727,13 @@ def run_single_round_wrapper(srv, at, se, emit):
             "lossStd": float(fl_std),
             "lossSamples": int(round_loss_count),
         }
-        _sparse_cfg = _sparse_config() if DELTA_CODEC == "sparse" else None
+        _codec_want = _effective_codec()
+        # A local CROWDGPT_DELTA_CODEC decides everything, including the fraction; otherwise the
+        # server's sparsity applies. Passing None here is "no fraction given", not "no sparse".
+        _frac = None if os.environ.get("CROWDGPT_DELTA_CODEC") else _SERVER_CODEC.get("frac")
+        _sparse_cfg = _sparse_config(_frac) if _codec_want == "sparse" else None
         _codec = ("sparse" if _sparse_cfg is not None
-                  else ("ngd1" if (DELTA_CODEC == "ngd1" and not has_engram) else "off"))
+                  else ("ngd1" if (_codec_want == "ngd1" and not has_engram) else "off"))
         _block = None; _sparse_stats = None; _base_meta = {}
         if _codec == "sparse":
             # Built before the header: the server needs `baseBytes` to find the
