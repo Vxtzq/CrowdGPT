@@ -3901,8 +3901,9 @@ def _sparse_base_block(model, iw_bf16, cfg, feedback):
     Returns ``(block_bytes, stats)``. Every entry carries a **global** index into
     the flat server vector so the server can `index_add_` straight into the weights
     it already holds: it never builds a dense 1.3 GB delta on the receive side.
-    The dropped mass goes back into ``feedback`` and is added to this tensor's next
-    delta, which is what keeps the codec unbiased instead of merely small.
+    With ``cfg.error_feedback`` the dropped mass goes back into ``feedback`` and is
+    added to this tensor's next delta, which is what keeps the codec unbiased instead
+    of merely small.
     """
     import crowd_sparse
     lora = _lora_layers(model)
@@ -3917,10 +3918,11 @@ def _sparse_base_block(model, iw_bf16, cfg, feedback):
             if mod is not None:
                 cur = cur + mod.delta_weight().detach().reshape(-1).to('cpu', torch.float32)
         d = cur - iw_bf16[o:o + s].float()
-        d = feedback.correct(n, d)
+        if cfg.error_feedback: d = feedback.correct(n, d)
         idx, val = crowd_sparse.select(d, cfg)
-        kept = torch.zeros(s, dtype=torch.float32); kept[idx] = val
-        feedback.keep(n, d - kept)
+        if cfg.error_feedback:
+            kept = torch.zeros(s, dtype=torch.float32); kept[idx] = val
+            feedback.keep(n, d - kept)
         total_abs += float(d.abs().sum()); sent_abs += float(val.abs().sum())
         coords += s; emitted += int(idx.numel())
         pairs.append((idx + o, val))

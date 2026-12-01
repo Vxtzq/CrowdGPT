@@ -82,7 +82,7 @@ def config_from_env(env=None):
     try:
         return SparseConfig(frac=frac, min_entries=min_entries, error_feedback=feedback)
     except ValueError:
-        return SparseConfig()
+        return SparseConfig(error_feedback=feedback)
 
 
 HEADER_BYTES = 12  # magic(4) + uint32 entry count + uint32 flat-vector length

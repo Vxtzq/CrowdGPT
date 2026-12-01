@@ -53,6 +53,10 @@ class ConfigTest(unittest.TestCase):
         self.assertFalse(off.error_feedback)
         junk = S.config_from_env({"CROWDGPT_DELTA_CODEC": "sparse", "CROWDGPT_SPARSE_FRAC": "lots"})
         self.assertAlmostEqual(junk.frac, 0.02)
+        bad = S.config_from_env({"CROWDGPT_DELTA_CODEC": "sparse", "CROWDGPT_SPARSE_FRAC": "2",
+                                 "CROWDGPT_SPARSE_FEEDBACK": "0"})
+        self.assertAlmostEqual(bad.frac, 0.02)
+        self.assertFalse(bad.error_feedback)      # a bad fraction must not switch feedback back on
 
 
 class SelectTest(unittest.TestCase):
@@ -217,3 +221,21 @@ class ClientIntegrationTest(unittest.TestCase):
         first, _, _ = S.decode_block(C._sparse_base_block(m, iw, cfg, fb)[0])
         second, _, _ = S.decode_block(C._sparse_base_block(m, iw, cfg, fb)[0])
         self.assertFalse(set(first.tolist()) == set(second.tolist()))
+
+    def test_feedback_off_sends_the_same_entries_and_keeps_no_residual(self):
+        """`CROWDGPT_SPARSE_FEEDBACK=0` must reach the writer, not just the config."""
+        C = self._client()
+        m = self._model()
+        numel = sum(p.numel() for n, p in m.named_parameters() if C._is_server_param(n, []))
+        iw = torch.zeros(numel)
+        with torch.no_grad():
+            for n, p in m.named_parameters():
+                if C._is_server_param(n, []):
+                    p.add_(torch.arange(1, p.numel() + 1, dtype=p.dtype).reshape(p.shape))
+        fb = S.ErrorFeedback()
+        cfg = S.config_from_env({"CROWDGPT_DELTA_CODEC": "sparse", "CROWDGPT_SPARSE_FRAC": "0.3",
+                                 "CROWDGPT_SPARSE_FEEDBACK": "0"})
+        first, _ = C._sparse_base_block(m, iw, cfg, fb)
+        second, stats = C._sparse_base_block(m, iw, cfg, fb)
+        self.assertEqual(first, second)
+        self.assertEqual(stats["feedbackBytes"], 0)
