@@ -224,9 +224,13 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.7"
+CLIENT_VERSION = "4.8"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
+# The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
+# lacks it starts, trains, and only fails the moment the coordinator asks for sparse deltas.
+# It is published and signed alongside client.py so an update can deliver it.
+SPARSE_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/crowd_sparse.py"
 HTML_URL    = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.html"
 VERSION_SIG_URL = VERSION_URL + ".sig"
 
@@ -373,6 +377,11 @@ def _parse_manifest(manifest_bytes):
 
 def _is_sha256(h): return isinstance(h, str) and len(h) == 64 and all(c in "0123456789abcdef" for c in h)
 
+# Files the manifest may pin beyond client.py/client.html. Kept out of _fetch_remote_version's
+# return value on purpose: its three-tuple is consumed in several places, and a manifest without
+# `sha256_clientsparse` (any release before 4.8) must keep working exactly as before.
+_REMOTE_EXTRA = {}
+
 def _fetch_remote_version():
     if not UPDATE_PUBKEYS: return None, None, None
     try:
@@ -385,6 +394,14 @@ def _fetch_remote_version():
         if exp and datetime.datetime.now(datetime.timezone.utc).date() > datetime.date.fromisoformat(exp): return None, None, None
         hash_py, hash_html = m.get("sha256_clientpy", "").lower(), m.get("sha256_clienthtml", "").lower()
         if not (_is_sha256(hash_py) and _is_sha256(hash_html)): return None, None, None
+        # A pinned module the manifest declares must be well formed; one it does not mention is
+        # simply not distributed, which is what every pre-4.8 manifest looks like.
+        hash_sp = m.get("sha256_clientsparse", "").lower()
+        if hash_sp:
+            if not _is_sha256(hash_sp): return None, None, None
+            _REMOTE_EXTRA["crowd_sparse.py"] = hash_sp
+        else:
+            _REMOTE_EXTRA.pop("crowd_sparse.py", None)
         return m["version"], hash_py, hash_html
     except Exception: return None, None, None
 
@@ -402,13 +419,24 @@ def _download_new_client(expected_version, expected_hash_py=None, expected_hash_
     if not any(m in code for m in (f'CLIENT_VERSION = "{expected_version}"', f"CLIENT_VERSION = '{expected_version}'")): return None
     if not html.lstrip().lower().startswith("<!doctype html") and "<html" not in html[:500].lower(): return None
     if not all(ph in html for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__")): return None
-    return code, html
+    want_sparse = _REMOTE_EXTRA.get("crowd_sparse.py")
+    if not want_sparse:
+        return code, html
+    try:
+        sparse = requests.get(SPARSE_URL, timeout=60); sparse.raise_for_status(); sparse = sparse.text
+    except Exception as e:
+        log.warning(f"Could not download crowd_sparse.py: {e}"); return None
+    if hashlib.sha256(sparse.encode('utf-8')).hexdigest() != want_sparse: return None
+    try: compile(sparse, "crowd_sparse.py", "exec")
+    except Exception: return None
+    return code, html, sparse
 
 def _apply_update(new_files):
-    if (not isinstance(new_files, tuple) or len(new_files) != 2 or not all(isinstance(x, str) for x in new_files)): return False
-    code, html = new_files
+    if (not isinstance(new_files, tuple) or len(new_files) not in (2, 3)
+            or not all(isinstance(x, str) for x in new_files)): return False
     base = Path(__file__).resolve().parent
-    targets = {base / "client.py": code, base / "client.html": html}
+    targets = {base / n: c for n, c in zip(("client.py", "client.html", "crowd_sparse.py"),
+                                           new_files)}
     backups, temps, replaced = {}, {}, []
     try:
         for target, content in targets.items():
@@ -3933,7 +3961,17 @@ def _sparse_config(frac=None):
     key = None if frac is None else round(float(frac), 6)
     if _SPARSE["cfg"] is not None and _SPARSE["key"] == (key,):
         return _SPARSE["cfg"]
-    import crowd_sparse
+    try:
+        import crowd_sparse
+    except ImportError:
+        # An install that predates the module: say it once, plainly, instead of a traceback in the
+        # middle of a submit. Returning None makes the caller fall back to a dense delta, which the
+        # coordinator will refuse with 426 and a reason — visible, not fatal.
+        if not _SPARSE.get("_reported"):
+            _SPARSE["_reported"] = True
+            log.error("crowd_sparse.py is missing next to client.py: this install cannot produce "
+                      "sparse deltas. Run the updater, or copy crowd_sparse.py from the repository.")
+        return None
     if key is not None:
         try: cfg = crowd_sparse.SparseConfig(frac=key, error_feedback=True)
         except (TypeError, ValueError): cfg = crowd_sparse.SparseConfig()
