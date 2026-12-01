@@ -436,6 +436,98 @@ def _rocm_torch_index(rocm_ver: str) -> str:
     if vmaj == 5: return "https://download.pytorch.org/whl/rocm5.7"
     return "https://download.pytorch.org/whl/rocm6.1"
 
+# Must match the SetCurrentProcessExplicitAppUserModelID() call in client.py.
+WINDOWS_APP_ID = "Vxtzq.CrowdGPT.1"
+
+
+def embedded_ico_bytes(client_py: Path):
+    """The multi-size icon embedded in client.py (_EMBEDDED_ICO_B64), or None."""
+    try:
+        src = Path(client_py).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    m = re.search(r'^_EMBEDDED_ICO_B64\s*=\s*"([A-Za-z0-9+/=]+)"', src, re.M)
+    if not m:
+        return None
+    data = base64.b64decode(m.group(1))
+    return data if data[:4] == b"\x00\x00\x01\x00" else None   # ICONDIR header
+
+
+def _apply_windows_window_icon(title: str, ico_path: str, timeout: float = 15.0) -> bool:
+    """Put the CrowdGPT icon on the installer window (title bar + taskbar).
+
+    pywebview's EdgeChromium backend ignores webview.start(icon=...), so the
+    window would show python.exe's icon. Same WM_SETICON approach as client.py.
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        u.FindWindowW.restype = wintypes.HWND
+        u.FindWindowW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
+        u.LoadImageW.restype = wintypes.HANDLE
+        u.LoadImageW.argtypes = (wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
+                                 ctypes.c_int, ctypes.c_int, wintypes.UINT)
+        u.SendMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+        hwnd = None
+        end = time.time() + timeout
+        while not hwnd and time.time() < end:
+            hwnd = u.FindWindowW(None, title)
+            if not hwnd:
+                time.sleep(0.1)
+        if not hwnd:
+            return False
+        IMAGE_ICON, LR_LOADFROMFILE, WM_SETICON = 1, 0x10, 0x0080
+        SM_CXICON, SM_CYICON, SM_CXSMICON, SM_CYSMICON = 11, 12, 49, 50
+        ok = False
+        for which, mx, my in ((1, SM_CXICON, SM_CYICON), (0, SM_CXSMICON, SM_CYSMICON)):  # BIG, SMALL
+            h = u.LoadImageW(None, ico_path, IMAGE_ICON, u.GetSystemMetrics(mx),
+                             u.GetSystemMetrics(my), LR_LOADFROMFILE)
+            if h:
+                u.SendMessageW(hwnd, WM_SETICON, which, h)
+                ok = True
+        return ok
+    except Exception as e:
+        print(f"[installer] Could not set the window icon: {e}", flush=True)
+        return False
+
+# PowerShell snippet: stamp System.AppUserModel.ID onto an existing .lnk
+# (WScript.Shell can't set it; needs IPropertyStore on the ShellLink object).
+_PS_SET_LNK_APPID = r'''
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+public static class CrowdLnk {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct PROPERTYKEY { public Guid fmtid; public uint pid; }
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    struct PROPVARIANT { [FieldOffset(0)] public ushort vt; [FieldOffset(8)] public IntPtr p; }
+    [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IPropertyStore {
+        void GetCount(out uint c);
+        void GetAt(uint i, out PROPERTYKEY k);
+        void GetValue(ref PROPERTYKEY k, out PROPVARIANT v);
+        void SetValue(ref PROPERTYKEY k, ref PROPVARIANT v);
+        void Commit();
+    }
+    public static void SetAppId(string lnk, string appId) {
+        object link = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
+        try {
+            IPersistFile pf = (IPersistFile)link;
+            pf.Load(lnk, 2);
+            IPropertyStore ps = (IPropertyStore)link;
+            PROPERTYKEY key = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
+            PROPVARIANT pv = new PROPVARIANT { vt = 31, p = Marshal.StringToCoTaskMemUni(appId) };
+            try { ps.SetValue(ref key, ref pv); ps.Commit(); }
+            finally { Marshal.FreeCoTaskMem(pv.p); }
+            pf.Save(lnk, true);
+        } finally { Marshal.ReleaseComObject(link); }
+    }
+}
+"@
+'''
+
 def run_capture(cmd, **kw):
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=120, **kw)
@@ -1644,20 +1736,14 @@ echo "Done."
             encoding="utf-8",
         )
 
-        # Icon for the shortcut (best-effort: .ico, then .png; SVG can't be used directly)
-        ico_src = None
-        for cand in ("docs/icon.ico", "docs/logo-app.ico",
-                     "icon.ico", "docs/logo-app.png"):
-            p = app_dir / cand
-            if p.exists():
-                ico_src = p
-                break
+        # Icon for the shortcut. A .lnk can only point at .ico/.exe/.dll (a .png
+        # silently falls back to the pythonw.exe icon), and the repo ships no .ico,
+        # so write the multi-size icon embedded in client.py to <app>/icon.ico.
+        # client.py's _find_best_icon() prefers that file too, so window, taskbar,
+        # shortcut and Add/Remove Programs all show the same icon.
+        ico_src = self._ensure_windows_ico(app_dir)
         if ico_src is None:
-            self.log(
-                "No .ico/.png icon in docs/ — shortcut will use default icon. "
-                "Add docs/logo-app.ico for a proper icon.",
-                "warn",
-            )
+            self.log("No .ico icon available — shortcut will use the default icon.", "warn")
 
         def _ps_shortcut(path):
             ps = (
@@ -1669,8 +1755,13 @@ echo "Done."
                 f'$s.WindowStyle = 1\n'
             )
             if ico_src:
-                ps += f'$s.IconLocation = "{ico_src}"\n'
+                ps += f'$s.IconLocation = "{ico_src},0"\n'
             ps += '$s.Save()\n'
+            # client.py calls SetCurrentProcessExplicitAppUserModelID(WINDOWS_APP_ID).
+            # Without the same ID on the shortcut Windows can't match the running
+            # window to it: the taskbar button gets its own group and pinning it
+            # pins pythonw.exe (Python icon / blank icon after relaunch).
+            ps += _PS_SET_LNK_APPID + f'[CrowdLnk]::SetAppId("{path}", "{WINDOWS_APP_ID}")\n'
             return run_capture(["powershell", "-NoProfile", "-ExecutionPolicy",
                                 "Bypass", "-Command", ps])
 
@@ -1684,10 +1775,11 @@ echo "Done."
         else:
             self.log(f"Start Menu shortcut failed: {out[:200]}", "warn")
 
+        desktop_lnk = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop" / "CrowdGPT.lnk"
         try:
-            desktop = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop"
+            desktop = desktop_lnk.parent
             if desktop.exists():
-                desk = desktop / "CrowdGPT.lnk"
+                desk = desktop_lnk
                 rc, _ = _ps_shortcut(desk)
                 if desk.exists():
                     self.log(f"Desktop shortcut: {desk}", "ok")
@@ -1702,6 +1794,7 @@ echo "Done."
                 "echo Uninstalling CrowdGPT...\r\n"
                 f'rmdir /s /q "{app_dir}"\r\n'
                 f'del /q "{lnk}"\r\n'
+                f'if exist "{desktop_lnk}" del /q "{desktop_lnk}"\r\n'
                 f'reg delete "HKCU\\{uninstall_key}" /f >nul 2>&1\r\n'
                 "echo Done.\r\n"
                 "pause\r\n",
@@ -1712,6 +1805,8 @@ echo "Done."
                 winreg.SetValueEx(k, "DisplayVersion",  0, winreg.REG_SZ,    "1.0")
                 winreg.SetValueEx(k, "Publisher",       0, winreg.REG_SZ,    "CrowdGPT Project")
                 winreg.SetValueEx(k, "InstallLocation", 0, winreg.REG_SZ,    str(app_dir))
+                if ico_src:
+                    winreg.SetValueEx(k, "DisplayIcon", 0, winreg.REG_SZ,    str(ico_src))
                 winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ,    str(uninstaller))
                 winreg.SetValueEx(k, "NoModify",        0, winreg.REG_DWORD, 1)
                 winreg.SetValueEx(k, "NoRepair",        0, winreg.REG_DWORD, 1)
@@ -1720,6 +1815,24 @@ echo "Done."
             self.log(f"Registry entry failed (continuing): {e}", "warn")
 
         self.log(f"Launch: Start Menu > CrowdGPT, or double-click {launcher}", "ok")
+
+    def _ensure_windows_ico(self, app_dir: Path):
+        """Return a persistent .ico inside app_dir, writing client.py's embedded one if needed."""
+        for cand in ("icon.ico", "docs/icon.ico", "docs/logo-app.ico"):
+            p = app_dir / cand
+            if p.is_file() and p.stat().st_size > 0:
+                return p
+        try:
+            data = embedded_ico_bytes(app_dir / "client.py")
+            if not data:
+                return None
+            out = app_dir / "icon.ico"
+            out.write_bytes(data)
+            self.log(f"Icon written: {out}", "ok")
+            return out
+        except Exception as e:
+            self.log(f"Could not write icon.ico: {e}", "warn")
+            return None
 
     def _make_icns(self, src: Path, icns_out: Path) -> bool:
         if not which("iconutil"):
@@ -1967,8 +2080,24 @@ def main():
         print("[installer] No --logo supplied — using 'C' fallback.", flush=True)
 
     # Linux/Qt: pre-create QApplication with a crisp icon before pywebview.start().
-    # Windows/macOS don't use Qt for pywebview; the window icon comes from the
-    # shortcut .ico or from Info.plist respectively.
+    # Windows: EdgeChromium ignores icon=, so it is set on the window once it
+    # exists (below). macOS: the icon comes from Info.plist.
+    win_ico = None
+    if platform.system() == "Windows":
+        data = embedded_ico_bytes(Path(args.repo_dir) / "client.py")
+        if data:
+            import tempfile
+            fd, win_ico = tempfile.mkstemp(suffix=".ico", prefix="crowdgpt-installer-")
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+            import atexit
+            atexit.register(lambda p=win_ico: os.path.exists(p) and os.remove(p))
+        try:
+            # Own taskbar group, so the button shows the window icon, not python.exe's.
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Vxtzq.CrowdGPT.Installer")
+        except Exception:
+            pass
     if platform.system() == "Linux":
         _icon_src = args.logo or args.logo_dark
         if _icon_src and os.path.exists(_icon_src):
@@ -1984,6 +2113,9 @@ def main():
     )
     api._window = window
     window.events.closing += lambda: (setattr(api, "cancelled", True), True)[1]
+    if win_ico:
+        threading.Thread(target=_apply_windows_window_icon, args=("CrowdGPT Installer", win_ico),
+                         daemon=True).start()
 
     # Hide the console only after the GUI window has been created. Keep the
     # process alive and restore the same console when the user closes the GUI.
