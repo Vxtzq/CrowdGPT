@@ -106,6 +106,85 @@ class WireTest(unittest.TestCase):
             S.decode_block(S.MAGIC + b"\x01")
 
 
+class ServerDrivenCodecTest(unittest.TestCase):
+    """The coordinator dictates the codec, so 100 volunteers need no env var each.
+
+    The important part is the precedence: a local `CROWDGPT_DELTA_CODEC` must still win,
+    because the operator of a box with a poor uplink is the one who knows its uplink.
+    """
+
+    def setUp(self):
+        import contextlib, io, os
+        self.os = os
+        if "client" in sys.modules:
+            self.C = sys.modules["client"]
+        else:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                import client as _c
+            self.C = _c
+        self._saved = dict(self.C._SERVER_CODEC)
+        self._env = os.environ.pop("CROWDGPT_DELTA_CODEC", None)
+        self.C._SERVER_CODEC.update(codec=None, frac=None)
+
+    def tearDown(self):
+        self.C._SERVER_CODEC.clear(); self.C._SERVER_CODEC.update(self._saved)
+        self.os.environ.pop("CROWDGPT_DELTA_CODEC", None)
+        if self._env is not None:
+            self.os.environ["CROWDGPT_DELTA_CODEC"] = self._env
+
+    def test_dense_until_the_server_says_otherwise(self):
+        self.assertEqual(self.C._effective_codec(), "off")
+        self.C._SERVER_CODEC["codec"] = "sparse"
+        self.assertEqual(self.C._effective_codec(), "sparse")
+
+    def test_a_local_env_value_beats_the_server(self):
+        self.C._SERVER_CODEC["codec"] = "sparse"
+        self.os.environ["CROWDGPT_DELTA_CODEC"] = "off"
+        self.assertEqual(self.C._effective_codec(), "off")
+
+    def test_an_unknown_server_value_does_not_select_a_codec(self):
+        self.C._SERVER_CODEC["codec"] = "whatever"
+        self.assertEqual(self.C._effective_codec(), "off")
+
+    def test_the_server_fraction_reaches_the_config(self):
+        cfg = self.C._sparse_config(0.05)
+        self.assertIsNotNone(cfg)
+        self.assertAlmostEqual(cfg.frac, 0.05)
+        self.assertTrue(cfg.error_feedback)
+        self.assertIsNotNone(self.C._SPARSE["feedback"])
+
+    def test_the_feedback_residual_survives_a_config_lookup(self):
+        """Rebuilding it would silently drop the bias correction between rounds."""
+        before = self.C._sparse_config(0.02)
+        fb = self.C._SPARSE["feedback"]
+        after = self.C._sparse_config(0.02)
+        self.assertIs(before, after)                 # cached for the same fraction
+        self.assertIs(fb, self.C._SPARSE["feedback"])
+
+    def test_a_missing_fraction_still_yields_a_usable_codec(self):
+        """`None` is "no fraction given", not "no sparse": a silent fallback to dense would
+        make every client in the fleet be refused at submit time."""
+        cfg = self.C._sparse_config(None)
+        self.assertIsNotNone(cfg)
+        self.assertGreater(cfg.frac, 0.0)
+
+    def test_the_task_payload_is_where_the_instruction_is_read(self):
+        logs = []
+        md = {"taskId": "t1", "globalStep": 3, "crossCheck": {
+            "enabled": True, "targetSeed": 1, "targetLocalSteps": 500,
+            "targetBatchSize": 2, "targetAccumSteps": 8, "targetAutocast": "bf16",
+            "targetDeltaCodec": "sparse", "targetSparseFrac": 0.02}}
+        self.C._parse_task_meta(md, lambda kind, msg, **kw: logs.append(msg))
+        self.assertEqual(self.C._SERVER_CODEC["codec"], "sparse")
+        self.assertAlmostEqual(self.C._SERVER_CODEC["frac"], 0.02)
+        self.assertEqual(self.C._effective_codec(), "sparse")
+        self.assertTrue(any("CODEC" in m for m in logs), logs)
+
+    def test_the_capability_header_is_advertised(self):
+        """A deployment that requires sparse refuses clients that stay silent, at task time."""
+        self.assertEqual(self.C.CODEC_CAPABILITY, "sparse")
+
+
 class ErrorFeedbackTest(unittest.TestCase):
     def test_correct_adds_the_carried_residual(self):
         fb = S.ErrorFeedback()
