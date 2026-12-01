@@ -1,4 +1,4 @@
-CrowdGPT Client v4.5 changelog:
+CrowdGPT Client v4.7 changelog:
 - Auto-update agreement pop-up
-- Fixed the client logging the user out for no reason
-Check GitHub or Discord for more infos
+- Implemented SparseLoCo
+The server might experience downtimes due to increased users count. Check GitHub or Discord for more infos
