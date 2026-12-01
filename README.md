@@ -33,7 +33,7 @@
   <strong>The best 0$ AI.</strong>
 </p>
 
-# 📢 CrowdGPT v4.7 changelog
+# 📢 CrowdGPT v4.8 changelog
 ## Implemented SparseLoCo to support 50+ clients without blowing up disk
 ## Crowd-v1.5 training run started 🥳
 Train as much as you want.
