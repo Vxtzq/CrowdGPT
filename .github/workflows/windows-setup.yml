@@ -24,11 +24,25 @@ name: windows-setup
 #   Any exportable Authenticode certificate as a .pfx (not cloud/HSM-only ones):
 #     SIGNING_PFX_BASE64 (base64 of the .pfx) + SIGNING_PFX_PASSWORD
 #   VirusTotal report (informational): VIRUSTOTAL_API_KEY
+#
+# Reusing the exe across releases (repository variable SETUP_EXE_REUSE=true):
+# install.bat always installs the newest client from main, so a release that
+# doesn't touch installer/ or install.bat gets the previous release's signed exe
+# re-attached (same file and hash: no new signing request or SignPath approval,
+# and SmartScreen/AV reputation carries over). Anything changed, no earlier exe,
+# or an unsigned one while signing is now set up -> a new exe is built as usual.
+# Without the variable every release builds a new exe. To force a new exe onto
+# an existing release: Actions -> windows-setup -> Run workflow, release_tag.
 
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Build a new exe from this release tag and attach it there (empty: build only)"
+        required: false
+        default: ""
   pull_request:
     paths:
       - "installer/**"
@@ -52,12 +66,51 @@ jobs:
       HAS_VT: ${{ secrets.VIRUSTOTAL_API_KEY != '' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+          fetch-depth: 0   # tags, to compare installer inputs with the previous release
+
+      # ---- reuse the previous release's exe when the installer is unchanged ----
+      - name: Reuse the previous exe if the installer is unchanged
+        id: reuse
+        if: github.event_name == 'release' && vars.SETUP_EXE_REUSE == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          SIGNING: ${{ env.HAS_SIGNPATH == 'true' || env.HAS_AZURE == 'true' || env.HAS_PFX == 'true' }}
+        run: |
+          function Build([string]$why) { "Building a new exe: $why"; "reuse=false" >> $env:GITHUB_OUTPUT; exit 0 }
+          $names = 'CrowdGPT-Setup.exe', 'CrowdGPT-Setup.exe.sha256'
+          $prev = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json |
+                  Where-Object { -not $_.draft -and $_.tag_name -ne $env:TAG } |
+                  Where-Object { $a = @($_.assets.name); @($names | Where-Object { $_ -in $a }).Count -eq 2 } |
+                  Sort-Object { [datetime]$_.published_at } -Descending | Select-Object -First 1
+          if (-not $prev) { Build "no earlier release has the exe" }
+          $p = $prev.tag_name
+          "Previous exe: release $p"
+          git diff --quiet "refs/tags/$p" "refs/tags/$env:TAG" -- installer install.bat
+          if ($LASTEXITCODE -eq 1) { Build "installer/ or install.bat changed since $p" }
+          if ($LASTEXITCODE) { Build "could not compare with $p" }
+          New-Item -ItemType Directory -Force installer\build | Out-Null
+          gh release download $p --pattern $names[0] --pattern $names[1] --dir installer\build --clobber
+          if ($LASTEXITCODE) { Build "could not download the exe from $p" }
+          $want = (Get-Content installer\build\CrowdGPT-Setup.exe.sha256 -Raw).Trim()
+          $have = (Get-FileHash installer\build\CrowdGPT-Setup.exe -Algorithm SHA256).Hash
+          if ($want -ne $have) { Build "the exe from $p doesn't match its .sha256" }
+          $sig = (Get-AuthenticodeSignature installer\build\CrowdGPT-Setup.exe).Status
+          if ($env:SIGNING -eq 'true' -and $sig -ne 'Valid') { Build "the exe from $p is $sig and signing is set up now" }
+          "Reusing the exe from $p (installer unchanged, signature: $sig, sha256 $have)"
+          "reuse=true" >> $env:GITHUB_OUTPUT
+          "REUSED=true" >> $env:GITHUB_ENV
 
       - uses: actions/setup-python@v7
+        if: env.REUSED != 'true'
         with:
           python-version: "3.11"
 
       - name: Version from client.py
+        if: env.REUSED != 'true'
         id: ver
         shell: pwsh
         run: |
@@ -67,6 +120,7 @@ jobs:
           "CrowdGPT $v"
 
       - name: Install Inno Setup
+        if: env.REUSED != 'true'
         shell: pwsh
         # The script needs Inno Setup >= 6.3 (x64compatible); a preinstalled copy
         # on the runner image may be older, so install/upgrade to the current 6.x.
@@ -76,6 +130,7 @@ jobs:
           (Get-Item "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe").VersionInfo.ProductVersion
 
       - name: Build CrowdGPT-Setup.exe
+        if: env.REUSED != 'true'
         shell: pwsh
         run: |
           # install.bat must be CRLF (cmd.exe mis-parses labels/blocks in LF batch
@@ -89,7 +144,7 @@ jobs:
 
       # ---- optional signing -------------------------------------------------
       - name: Upload unsigned build for SignPath
-        if: env.HAS_SIGNPATH == 'true'
+        if: env.REUSED != 'true' && env.HAS_SIGNPATH == 'true'
         id: unsigned
         uses: actions/upload-artifact@v7
         with:
@@ -97,7 +152,7 @@ jobs:
           path: installer/build/CrowdGPT-Setup.exe
 
       - name: Sign with SignPath
-        if: env.HAS_SIGNPATH == 'true'
+        if: env.REUSED != 'true' && env.HAS_SIGNPATH == 'true'
         uses: signpath/github-action-submit-signing-request@v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -109,7 +164,7 @@ jobs:
           output-artifact-directory: installer/build
 
       - name: Check Azure Artifact Signing settings
-        if: env.HAS_SIGNPATH != 'true' && env.HAS_AZURE == 'true'
+        if: env.REUSED != 'true' && env.HAS_SIGNPATH != 'true' && env.HAS_AZURE == 'true'
         shell: pwsh
         env:
           TENANT: ${{ secrets.AZURE_TENANT_ID }}
@@ -125,7 +180,7 @@ jobs:
           if ($missing) { throw "AZURE_CLIENT_SECRET is set but these are missing: $($missing -join ', ')" }
 
       - name: Sign with Azure Artifact Signing
-        if: env.HAS_SIGNPATH != 'true' && env.HAS_AZURE == 'true'
+        if: env.REUSED != 'true' && env.HAS_SIGNPATH != 'true' && env.HAS_AZURE == 'true'
         uses: azure/artifact-signing-action@v2
         with:
           azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
@@ -142,7 +197,7 @@ jobs:
           description-url: https://github.com/${{ github.repository }}
 
       - name: Sign with .pfx certificate
-        if: env.HAS_SIGNPATH != 'true' && env.HAS_AZURE != 'true' && env.HAS_PFX == 'true'
+        if: env.REUSED != 'true' && env.HAS_SIGNPATH != 'true' && env.HAS_AZURE != 'true' && env.HAS_PFX == 'true'
         shell: pwsh
         env:
           PFX_B64: ${{ secrets.SIGNING_PFX_BASE64 }}
@@ -172,6 +227,7 @@ jobs:
 
       # ---- prove it works on a clean machine ---------------------------------
       - name: Silent install (CPU backend, no launch)
+        if: env.REUSED != 'true'
         shell: pwsh
         run: |
           $p = Start-Process installer\build\CrowdGPT-Setup.exe -PassThru -ArgumentList `
@@ -202,6 +258,7 @@ jobs:
           if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
 
       - name: Check the installation
+        if: env.REUSED != 'true'
         shell: pwsh
         run: |
           $app = Join-Path $env:LOCALAPPDATA "CrowdGPT"
@@ -220,7 +277,7 @@ jobs:
           "Add/Remove Programs: $($u.DisplayName) -> $($u.UninstallString)"
 
       - name: VirusTotal scan (informational)
-        if: env.HAS_VT == 'true'
+        if: env.REUSED != 'true' && env.HAS_VT == 'true'
         continue-on-error: true
         shell: pwsh
         env:
@@ -247,11 +304,11 @@ jobs:
             installer/build/CrowdGPT-Setup.exe.sha256
 
       - name: Attach to release
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || inputs.release_tag != ''
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name }}   # via env, not inlined into the script
+          TAG: ${{ github.event.release.tag_name || inputs.release_tag }}   # via env, not inlined into the script
         run: |
           gh release upload "$env:TAG" `
              installer/build/CrowdGPT-Setup.exe installer/build/CrowdGPT-Setup.exe.sha256 --clobber
