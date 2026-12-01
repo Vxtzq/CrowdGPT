@@ -3839,6 +3839,8 @@ class _MultiOpt:
         if saved != now:
             count = lambda layout: [(kind, len(shapes)) for kind, shapes in layout]
             raise ValueError(f"optimizer layout changed: saved {count(saved)}, now {count(now)}")
+        if len(state["optimizers"]) != len(now):
+            raise ValueError(f"checkpoint has optimizer state for {len(state['optimizers'])} of {len(now)} optimizers")
     def load_state_dict(self, state):
         self.check_state_dict(state)
         for o, s in zip(self.opts, state["optimizers"]): o.load_state_dict(s)

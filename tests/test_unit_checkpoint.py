@@ -89,19 +89,26 @@ class UnitCheckpointTest(unittest.TestCase):
         self.assert_round_trip("mps", interval=25, accumulation=8)
 
     def test_changed_optimizer_layout_is_rejected_before_any_restore(self):
-        # Each resume builds a real optimizer that differs from the saved one.
+        # Each resume builds a real optimizer that differs from the saved one,
+        # or reads a file that lost one optimizer state.
+        same = lambda m: [torch.optim.AdamW([m.first]), torch.optim.AdamW([m.second])]
         resumes = {
-            "count": (lambda m: [torch.optim.AdamW([m.first, m.second])], "now [('AdamW', 2)]"),
-            "type": (lambda m: [torch.optim.AdamW([m.first]), torch.optim.SGD([m.second], lr=0.1)], "('SGD', 1)"),
+            "count": (lambda m: [torch.optim.AdamW([m.first, m.second])], "now [('AdamW', 2)]", False),
+            "type": (lambda m: [torch.optim.AdamW([m.first]), torch.optim.SGD([m.second], lr=0.1)], "('SGD', 1)", False),
             "shape": (lambda m: [torch.optim.AdamW([m.first]), torch.optim.AdamW([torch.nn.Parameter(torch.zeros(3))])],
-                      "optimizer layout changed"),
+                      "optimizer layout changed", False),
+            "missing state": (same, "optimizer state for 1 of 2 optimizers", True),
         }
         source, optimizers = self.unit()
         self.update(source, optimizers)
         checkpoint = client.UnitCheckpoint("invalid", 1)
-        for step, (defect, (children, message)) in enumerate(resumes.items(), start=1):
+        for step, (defect, (children, message, drop_state)) in enumerate(resumes.items(), start=1):
             with self.subTest(defect=defect):
                 self.save(checkpoint, source, optimizers, step)
+                if drop_state:
+                    payload = torch.load(checkpoint.path, weights_only=True)
+                    payload["optim_base"]["optimizers"].pop()
+                    torch.save(payload, checkpoint.path)
                 model = TinyModel()
                 fresh = (client._MultiOpt(children(model)), torch.optim.SparseAdam(model.engram.parameters()))
                 with self.assertLogs(client.log, level="WARNING") as logs:
