@@ -16,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CLIENT, HTML = ROOT / "client.py", ROOT / "client.html"
+SPARSE = ROOT / "crowd_sparse.py"
 VERSION_TXT, SIG = ROOT / "docs" / "version.txt", ROOT / "docs" / "version.txt.sig"
 
 
@@ -88,6 +89,13 @@ def cmd_release(a):
         sys.exit("client.html not found: the client updates both files, so both hashes are required.")
     lines = [version, f"sha256_clientpy: {hashlib.sha256(code).hexdigest()}",
              f"sha256_clienthtml: {hashlib.sha256(_client_bytes(HTML)).hexdigest()}"]
+    # crowd_sparse is imported lazily by client.py, so an install without it runs until the
+    # coordinator asks for sparse deltas and only then fails. Pinning it here is what lets the
+    # updater deliver it; the hash covers the same LF-normalised bytes the client verifies.
+    if SPARSE.exists():
+        lines.append(f"sha256_clientsparse: {hashlib.sha256(_client_bytes(SPARSE)).hexdigest()}")
+    else:
+        print("WARNING: crowd_sparse.py not found; the release will not distribute it.")
     if not a.no_expiry:
         lines.append("expires: " + (datetime.date.today() + datetime.timedelta(days=a.expires_days)).isoformat())
     manifest = ("\n".join(lines) + "\n").encode()
@@ -121,6 +129,12 @@ def cmd_verify(a):
     if (hashlib.sha256(_client_bytes()).hexdigest() != m.get("sha256_clientpy")
             or hashlib.sha256(_client_bytes(HTML)).hexdigest() != m.get("sha256_clienthtml")):
         sys.exit("FAIL: client.py/client.html changed after signing (hash mismatch). Run `release` again.")
+    if m.get("sha256_clientsparse"):
+        if not SPARSE.exists():
+            sys.exit("FAIL: the manifest pins crowd_sparse.py but the file is missing.")
+        if hashlib.sha256(_client_bytes(SPARSE)).hexdigest() != m["sha256_clientsparse"]:
+            sys.exit("FAIL: crowd_sparse.py changed after signing (hash mismatch). Run `release` again.")
+        print(f"OK: crowd_sparse.py pinned and matching ({m['sha256_clientsparse'][:12]}…)")
     if m["version"] != _client_version(_client_bytes()):
         sys.exit("FAIL: version.txt and CLIENT_VERSION disagree.")
     print(f"OK: release {m['version']} verifies under the keys embedded in client.py.")
