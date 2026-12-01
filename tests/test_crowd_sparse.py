@@ -20,6 +20,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import numpy as np
+
 import crowd_sparse as S
 
 
@@ -318,3 +320,44 @@ class ClientIntegrationTest(unittest.TestCase):
         second, stats = C._sparse_base_block(m, iw, cfg, fb)
         self.assertEqual(first, second)
         self.assertEqual(stats["feedbackBytes"], 0)
+
+    def test_the_spk2_writer_walks_the_flat_layout_in_order(self):
+        """SPK2 must feed the writer the same flat vector, in the same order, as SPK1.
+
+        The writer aligns its chunks to the flat vector and refuses pieces that do not add
+        up, so a layout regression raises here rather than shipping a delta whose
+        coordinates belong to other weights.
+        """
+        C = self._client()
+        m = self._model()
+        numel = sum(p.numel() for n, p in m.named_parameters() if C._is_server_param(n, []))
+        with torch.no_grad():
+            for n, p in m.named_parameters():
+                if C._is_server_param(n, []):
+                    p.add_(torch.arange(1, p.numel() + 1, dtype=p.dtype).reshape(p.shape) * 0.01)
+        iw = torch.zeros(numel)
+        block, stats = C._spk2_base_block(m, iw, S.SparseConfig(frac=0.5), None)
+        idx, val = S.decode_spk2(block, numel)
+        n_chunks = (numel + S.SPK2_CHUNK - 1) // S.SPK2_CHUNK
+        self.assertEqual(stats["coords"], numel)
+        self.assertEqual(stats["chunks"], n_chunks)
+        self.assertLess(int(idx.max()), numel)
+        self.assertGreaterEqual(stats["emitted"], n_chunks)   # every chunk contributes
+        self.assertLessEqual(stats["emitted"], numel)
+        self.assertEqual(idx.numel(), stats["emitted"])
+
+    def test_spk2_error_feedback_is_carried_between_calls(self):
+        C = self._client()
+        m = self._model()
+        numel = sum(p.numel() for n, p in m.named_parameters() if C._is_server_param(n, []))
+        iw = torch.zeros(numel)
+        with torch.no_grad():
+            for n, p in m.named_parameters():
+                if C._is_server_param(n, []):
+                    p.add_(torch.full_like(p, 0.25))
+        resid = np.zeros(numel, dtype=np.float16)
+        cfg = S.SparseConfig(frac=0.3)
+        first, s1 = C._spk2_base_block(m, iw, cfg, resid)
+        second, s2 = C._spk2_base_block(m, iw, cfg, resid)
+        self.assertNotEqual(first, second)                    # the residual is carried
+        self.assertEqual(s1["emitted"], s2["emitted"])

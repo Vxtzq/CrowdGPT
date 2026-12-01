@@ -691,6 +691,12 @@ DELTA_CODEC = (os.environ.get("CROWDGPT_DELTA_CODEC", "off") or "off").strip().l
 # person running the box is the one who knows its uplink.  `_effective_codec()` reads this.
 _SERVER_CODEC = {"codec": None, "frac": None}
 CODEC_CAPABILITY = "sparse"          # advertised as X-Client-Delta-Codec
+# Which sparse container to write. "sk2" is the SparseLoCo configuration (chunk-wise top-k
+# plus 2-bit values, ~2.25 B/entry); "sk1" is the older global top-k at bf16 (6 B/entry).
+# The coordinator picks the decoder from the block magic, so the two sides need no agreement
+# in advance and either can be upgraded first.
+SPARSE_CONTAINER = (os.environ.get("CROWDGPT_SPARSE_CONTAINER", "sk2") or "sk2").strip().lower()
+if SPARSE_CONTAINER not in ("sk1", "sk2"): SPARSE_CONTAINER = "sk2"
 
 
 def _effective_codec():
@@ -3898,7 +3904,23 @@ def _is_server_param(name, lora_paths):
 
 # Sparse-delta state, kept for the life of the process: the error-feedback
 # residual is only correct if it survives between rounds (that is the whole point).
-_SPARSE = {"feedback": None, "cfg": None, "key": ("unset",)}
+_SPARSE = {"feedback": None, "cfg": None, "key": ("unset",), "residual": None}
+
+
+def _spk2_residual(total):
+    """Flat fp16 error-feedback buffer, allocated once and kept for the process.
+
+    fp16 rather than bf16: the residual holds small numbers (a fraction of one round's
+    delta) and fp16 has three more mantissa bits exactly where they are needed, at the same
+    2 bytes. It is flat, not a per-parameter dict, because the chunk-wise codec rewrites
+    arbitrary 4096-position windows of the flat vector — windows that straddle parameters,
+    which a name-keyed dict cannot address.
+    """
+    r = _SPARSE.get("residual")
+    if r is None or r.size != total:
+        _SPARSE["residual"] = r = np.zeros(int(total), dtype=np.float16)
+        print(f"🔻 Sparse error feedback: {r.size * 2 / 1024 ** 3:.2f} GB fp16 residual")
+    return r
 
 
 def _sparse_config(frac=None):
@@ -3967,6 +3989,40 @@ def _sparse_base_block(model, iw_bf16, cfg, feedback):
              "mass": total_abs, "massSent": sent_abs,
              "feedbackBytes": feedback.bytes()}
     return crowd_sparse.encode_block(pairs, o), stats
+
+
+def _spk2_base_block(model, iw_bf16, cfg, residual):
+    """Encode the flat delta as SPK2: chunk-wise top-k + 2-bit, the SparseLoCo config.
+
+    One pass in `named_parameters()` order — the order the coordinator's flat vector uses.
+    The writer aligns its 4096-parameter chunks to that vector and raises unless the pieces
+    add up to `iw.numel()`, so a layout regression fails loudly here instead of shipping a
+    delta whose coordinates belong to other weights.
+
+    ``residual`` is the flat fp16 error-feedback buffer; the writer adds it before selection
+    and rewrites it as `delta - dequantized`, which is the paper's line 15 (`e ← e + Δ − Δ̂`).
+    """
+    import crowd_sparse
+    lora = _lora_layers(model)
+    total = int(iw_bf16.numel())
+    w = crowd_sparse.SPK2Writer(total, cfg.frac, residual=residual)
+    o = 0
+    for n, p in model.named_parameters():
+        if not _is_server_param(n, lora): continue
+        s = p.numel()
+        cur = p.detach().reshape(-1).to('cpu', torch.float32)
+        if n.endswith('.base.weight'):
+            mod = lora.get(n[:-len('.base.weight')])
+            if mod is not None:
+                cur = cur + mod.delta_weight().detach().reshape(-1).to('cpu', torch.float32)
+        w.feed((cur - iw_bf16[o:o + s].float()).numpy())
+        o += s
+    if o != total:
+        raise RuntimeError(f"delta size mismatch: {o} vs {total}")
+    block = w.finish()                       # must run first: it emits the trailing partial chunk
+    stats = {"emitted": w.entries, "coords": total, "chunks": w.n_chunks,
+             "mass": w.mass_in, "massSent": w.mass_sent}
+    return block, stats
 
 
 def _write_delta_file_sparse(path, header_bytes, block, engram_arrays, level=6, piece=64 * 1024 * 1024):
@@ -4736,9 +4792,14 @@ def run_single_round_wrapper(srv, at, se, emit):
                   else ("ngd1" if (_codec_want == "ngd1" and not has_engram) else "off"))
         _block = None; _sparse_stats = None; _base_meta = {}
         if _codec == "sparse":
-            # Built before the header: the server needs `baseBytes` to find the
-            # engram tail, and the length is only known once the entries exist.
-            _block, _sparse_stats = _sparse_base_block(model, iw, _sparse_cfg, _SPARSE["feedback"])
+            # Built before the header: the server needs `baseBytes` to find the engram tail,
+            # and the length is only known once the entries exist.
+            if SPARSE_CONTAINER == "sk2":
+                _block, _sparse_stats = _spk2_base_block(model, iw, _sparse_cfg,
+                                                         _spk2_residual(int(iw.numel())))
+            else:
+                _block, _sparse_stats = _sparse_base_block(model, iw, _sparse_cfg,
+                                                           _SPARSE["feedback"])
             _base_meta = {"baseCodec": "sparse", "baseBytes": len(_block),
                           "baseCount": _sparse_stats["emitted"]}
         pl = json.dumps({"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "deltaCodec": _codec, **_base_meta, **submit_extra}).encode()
@@ -4748,10 +4809,11 @@ def run_single_round_wrapper(srv, at, se, emit):
                 delta_size = _write_delta_file_sparse(delta_path, struct.pack('<I', len(pl)) + pl,
                                                       _block, (si, sv))
                 _m = (_sparse_stats["massSent"] / _sparse_stats["mass"]) if _sparse_stats["mass"] > 0 else 0.0
-                emit('log', f"[CODEC] sparse {_sparse_cfg.frac:.1%}: {_sparse_stats['emitted']:,}/"
-                            f"{_sparse_stats['coords']:,} entries ({_m:.1%} of |delta|), "
-                            f"{delta_size / (1024 * 1024):.1f} MB, residual "
-                            f"{_sparse_stats['feedbackBytes'] / (1024 * 1024):.1f} MB")
+                _res = _sparse_stats.get("feedbackBytes")
+                emit('log', f"[CODEC] {SPARSE_CONTAINER} {_sparse_cfg.frac:.1%}: "
+                            f"{_sparse_stats['emitted']:,}/{_sparse_stats['coords']:,} entries "
+                            f"({_m:.1%} of |delta|), {delta_size / (1024 * 1024):.1f} MB"
+                            + (f", residual {_res / (1024 * 1024):.0f} MB" if _res is not None else ""))
             elif _codec == "ngd1":
                 delta_size = _write_delta_file_ngd1(delta_path, struct.pack('<I', len(pl)) + pl, model, iw)
                 emit('log', f"[CODEC] ngd1 payload {delta_size / (1024 * 1024):.1f} MB")
