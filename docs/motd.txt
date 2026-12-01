@@ -1,4 +1,5 @@
-CrowdGPT Client v4.7 changelog:
+CrowdGPT Client v4.8 changelog:
 - Auto-update agreement pop-up
 - Implemented SparseLoCo
+- Fixed missing sparse codec on most clients
 The server might experience downtimes due to increased users count. Check GitHub or Discord for more infos
