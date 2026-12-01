@@ -264,24 +264,19 @@ class UnitCheckpoint:
 
     def load(self, model, optimizers):
         if not self.enabled or not self.path.exists(): return None
-        wrapped = bool(optimizers) and isinstance(optimizers[0], _MultiOpt)
-        applying = False
+        applied = False
         try:
             state = torch.load(self.path, map_location="cpu", weights_only=False)
             model_state = state["model"]
-            if wrapped:
-                optimizers[0]._validate_state_dict(state.get("optim_base"))
-                if not isinstance(state.get("optim_engram"), dict):
-                    raise ValueError("missing Engram optimizer state")
-            applying = True
+            if isinstance(optimizers[0], _MultiOpt): optimizers[0].check_state_dict(state["optim_base"])
+            applied = True   # a failure from here on can leave a partial restore, so the round must stop
             model.load_state_dict(model_state, strict=False)
             for opt, key in zip(optimizers, ("optim_base", "optim_engram")):
-                if wrapped or state.get(key): opt.load_state_dict(state[key])
+                opt.load_state_dict(state[key])
             return state.get("counters") or {}
         except Exception as e:
             self.clear()
-            if wrapped and applying:
-                raise RuntimeError(f"Unit checkpoint application failed: {e}") from e
+            if applied: raise RuntimeError(f"Unit checkpoint application failed: {e}") from e
             log.warning(f"Unit checkpoint load failed ({e}); starting the unit over")
             return None
 
@@ -305,8 +300,8 @@ class UnitCheckpoint:
             except OSError: pass
 
     def clear(self):
-        try: self.path.unlink()
-        except OSError: pass
+        try: self.path.unlink(missing_ok=True)
+        except OSError as e: log.warning(f"Could not delete unit checkpoint {self.path}: {e}")
 
 def _ed_recover_x(y, sign):
     if y >= _ED_P: return None
@@ -3827,71 +3822,35 @@ class _OffloadAdamW:
         self.opt.load_state_dict(state)
 
 class _MultiOpt:
-    def __init__(self, opts, *, parameter_names=None):
-        self.opts = [o for o in opts if o is not None]
-        self._parameter_names = parameter_names or {}
-
+    def __init__(self, opts): self.opts = [o for o in opts if o is not None]
     def zero_grad(self, set_to_none=True):
         for o in self.opts: o.zero_grad(set_to_none=set_to_none)
     def step(self):
         for o in self.opts: o.step()
 
-    def _layout(self, opt):
-        kind = type(opt)
-        if isinstance(opt, _MultiOpt):
-            return kind.__module__, kind.__qualname__, tuple(opt._layout(child) for child in opt.opts)
-
-        if isinstance(opt, _OffloadAdamW):
-            groups = (opt.params,)
-        else:
-            groups = (group["params"] for group in opt.param_groups)
-        layout = tuple(
-            tuple((self._parameter_names.get(p), tuple(p.shape), str(p.dtype), p.device.type)
-                  for p in group)
-            for group in groups
-        )
-        return kind.__module__, kind.__qualname__, layout
-
-    def state_dict(self):
-        return {"optimizers": [{"layout": self._layout(opt), "state": opt.state_dict()}
-                               for opt in self.opts]}
-
-    def _validate_state_dict(self, state):
-        entries = state.get("optimizers") if isinstance(state, dict) else None
-        if not isinstance(entries, list) or len(entries) != len(self.opts):
-            raise ValueError("invalid wrapped optimizer list or count")
-        for index, (opt, entry) in enumerate(zip(self.opts, entries)):
-            if not isinstance(entry, dict) or entry.get("layout") != self._layout(opt):
-                raise ValueError(f"incompatible layout for wrapped optimizer {index}")
-            child_state = entry.get("state")
-            if isinstance(opt, _MultiOpt):
-                opt._validate_state_dict(child_state)
-                continue
-            if not isinstance(child_state, dict) or not isinstance(child_state.get("state"), dict):
-                raise ValueError(f"invalid state for wrapped optimizer {index}")
-            groups = child_state.get("param_groups")
-            if not isinstance(groups, list) or len(groups) != len(opt.param_groups):
-                raise ValueError(f"invalid parameter groups for wrapped optimizer {index}")
-            for saved, current in zip(groups, opt.param_groups):
-                params = saved.get("params") if isinstance(saved, dict) else None
-                if not isinstance(params, list) or len(params) != len(current["params"]):
-                    raise ValueError(f"invalid parameter group size for wrapped optimizer {index}")
-                if any(type(param) is not int or param < 0 for param in params):
-                    raise ValueError(f"invalid parameter IDs for wrapped optimizer {index}")
-        return entries
-
+    # Optimizer.load_state_dict maps state to parameters by position and checks only the
+    # group sizes, so record each child's type and parameter shapes and refuse a change.
+    def _layout(self):
+        return [(type(o).__qualname__, [tuple(p.shape) for g in o.param_groups for p in g["params"]])
+                for o in self.opts]
+    def state_dict(self): return {"layout": self._layout(), "optimizers": [o.state_dict() for o in self.opts]}
+    def check_state_dict(self, state):
+        saved, now = state["layout"], self._layout()
+        if saved != now:
+            count = lambda layout: [(kind, len(shapes)) for kind, shapes in layout]
+            raise ValueError(f"optimizer layout changed: saved {count(saved)}, now {count(now)}")
     def load_state_dict(self, state):
-        for opt, entry in zip(self.opts, self._validate_state_dict(state)):
-            opt.load_state_dict(entry["state"])
+        self.check_state_dict(state)
+        for o, s in zip(self.opts, state["optimizers"]): o.load_state_dict(s)
 
 def _build_optimizers(model, lr=1e-4, force_mode=None):
     """force_mode: None = native, "adamw8bit" = force 8bit, "adamw32" = force fp32.
     Must be preserved across OOM-driven rebuilds (_on_step_down) or a client forced into an
     fp32 pool by the server will silently flip back to 8bit after a VRAM step-down."""
-    parameter_names = {p: n for n, p in model.named_parameters() if not n.startswith('engram.')}
+    bp = [p for n, p in model.named_parameters() if not n.startswith('engram.')]
     ep = list(model.engram.parameters())
     groups = {}
-    for p in parameter_names: groups.setdefault(p.device.type, []).append(p)
+    for p in bp: groups.setdefault(p.device.type, []).append(p)
     use_8bit = (_predict_optim(train_backend, force_mode=force_mode) == "adamw8bit"); opts = []
     offload = bool(getattr(model, "optim_offload", False)) and not use_8bit
     for dev_type, ps in groups.items():
@@ -3905,7 +3864,7 @@ def _build_optimizers(model, lr=1e-4, force_mode=None):
             except Exception: o = None
         if o is None: o = torch.optim.AdamW(ps, lr=lr, betas=(0.9, 0.95), weight_decay=0.01, **({} if dev_type in ('cpu', 'cuda') else {"foreach": False}))
         opts.append(o)
-    ob = _MultiOpt(opts, parameter_names=parameter_names)
+    ob = _MultiOpt(opts)
     try: oe = torch.optim.SparseAdam(ep, lr=lr)
     except Exception: oe = torch.optim.AdamW(ep, lr=lr, weight_decay=0.01)
     return ob, oe

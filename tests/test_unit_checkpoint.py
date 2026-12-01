@@ -36,15 +36,14 @@ class UnitCheckpointTest(unittest.TestCase):
         self.enterContext(mock.patch.object(client, "CHECKPOINT_DIR", directory))
         self.batch = torch.tensor([[1, 2], [3, 4]])
 
-    def unit(self, device="cpu", named=False):
+    def unit(self, device="cpu", children=None):
         model = TinyModel(device)
         if device == "mps":
             with mock.patch.object(client, "train_backend", "MPS"):
                 return model, client._build_optimizers(model, force_mode="adamw32")
-        first = torch.optim.AdamW([model.first], lr=0.01)
-        second = torch.optim.AdamW([model.second], lr=0.02)
-        options = {"parameter_names": {p: name for name, p in model.named_parameters()}} if named else {}
-        base = client._MultiOpt([first, second], **options)
+        if children is None:
+            children = [torch.optim.AdamW([model.first], lr=0.01), torch.optim.AdamW([model.second], lr=0.02)]
+        base = client._MultiOpt(children)
         return model, (base, torch.optim.SparseAdam(model.engram.parameters(), lr=0.03))
 
     def update(self, model, optimizers, accumulation=1):
@@ -89,38 +88,27 @@ class UnitCheckpointTest(unittest.TestCase):
     def test_mps_checkpoint_with_engram_and_accumulation(self):
         self.assert_round_trip("mps", interval=25, accumulation=8)
 
-    def test_incompatible_state_is_rejected_before_any_restore(self):
-        source, optimizers = self.unit(named=True)
+    def test_changed_optimizer_layout_is_rejected_before_any_restore(self):
+        # Each resume builds a real optimizer that differs from the saved one.
+        resumes = {
+            "count": (lambda m: [torch.optim.AdamW([m.first, m.second])], "now [('AdamW', 2)]"),
+            "type": (lambda m: [torch.optim.AdamW([m.first]), torch.optim.SGD([m.second], lr=0.1)], "('SGD', 1)"),
+            "shape": (lambda m: [torch.optim.AdamW([m.first]), torch.optim.AdamW([torch.nn.Parameter(torch.zeros(3))])],
+                      "optimizer layout changed"),
+        }
+        source, optimizers = self.unit()
         self.update(source, optimizers)
         checkpoint = client.UnitCheckpoint("invalid", 1)
-        for step, defect in enumerate(("count", "order", "type", "shape", "groups", "missing state"), start=1):
+        for step, (defect, (children, message)) in enumerate(resumes.items(), start=1):
             with self.subTest(defect=defect):
                 self.save(checkpoint, source, optimizers, step)
-                payload = torch.load(checkpoint.path, weights_only=True)
-                entries = payload["optim_base"]["optimizers"]
-                if defect == "count":
-                    entries.pop()
-                elif defect == "order":
-                    entries.reverse()
-                elif defect == "type":
-                    entries[1]["layout"] = ("other.optimizer", "SGD", entries[1]["layout"][2])
-                elif defect == "shape":
-                    kind, name, _ = entries[1]["layout"]
-                    entries[1]["layout"] = (kind, name, ((('second', (3,), 'torch.float32', 'cpu'),),))
-                elif defect == "groups":
-                    entries[1]["state"]["param_groups"].clear()
-                else:
-                    del entries[1]["state"]["state"]
-                torch.save(payload, checkpoint.path)
-
-                model, fresh = self.unit(named=True)
-                with self.assertRaises(ValueError):
-                    fresh[0].load_state_dict(payload["optim_base"])
-                with self.assertLogs(client.log, level="WARNING"):
+                model = TinyModel()
+                fresh = (client._MultiOpt(children(model)), torch.optim.SparseAdam(model.engram.parameters()))
+                with self.assertLogs(client.log, level="WARNING") as logs:
                     self.assertIsNone(checkpoint.load(model, fresh))
+                self.assertIn(message, logs.output[0])
                 self.assertFalse(checkpoint.path.exists())
-                expected, _ = self.unit(named=True)
-                torch.testing.assert_close(model.state_dict(), expected.state_dict())
+                torch.testing.assert_close(model.state_dict(), TinyModel().state_dict())
                 self.assertFalse(any(opt.state for opt in (*fresh[0].opts, fresh[1])))
 
     def test_error_during_application_clears_checkpoint_and_exits(self):
@@ -156,10 +144,28 @@ class UnitCheckpointTest(unittest.TestCase):
         torch.testing.assert_close(restored[0].state_dict(), base.state_dict())
         torch.testing.assert_close(fresh.state_dict(), model.state_dict())
 
-    def test_unset_interval_disables_checkpointing(self):
+    def test_interval_controls_saves_and_disabled_load_ignores_file(self):
         model, optimizers = self.unit()
-        with mock.patch.dict(client.os.environ, clear=True):
-            checkpoint = client.UnitCheckpoint.from_env("disabled")
-        self.save(checkpoint, model, optimizers, 25)
-        self.assertFalse(checkpoint.path.exists())
-        self.assertIsNone(checkpoint.load(model, optimizers))
+        for every, expected in ((0, [None] * 5), (2, [None, 2, 2, 4, 4])):
+            with self.subTest(every=every):
+                checkpoint = client.UnitCheckpoint(f"every-{every}", every)
+                saved = []
+                for step in range(1, 6):
+                    self.save(checkpoint, model, optimizers, step)
+                    exists = checkpoint.path.exists()
+                    saved.append(torch.load(checkpoint.path, weights_only=True)["counters"]["micro_step"] if exists else None)
+                self.assertEqual(saved, expected)
+
+        self.save(client.UnitCheckpoint("disabled", 1), model, optimizers, 1)
+        disabled = client.UnitCheckpoint("disabled", 0)
+        self.assertIsNone(disabled.load(model, optimizers))
+        self.assertTrue(disabled.path.exists())
+
+    def test_clear_reports_a_failed_delete_and_ignores_a_missing_file(self):
+        checkpoint = client.UnitCheckpoint("locked", 1)
+        with self.assertNoLogs(client.log, level="WARNING"):
+            checkpoint.clear()
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("locked")):
+            with self.assertLogs(client.log, level="WARNING") as logs:
+                checkpoint.clear()
+        self.assertIn("Could not delete unit checkpoint", logs.output[0])
