@@ -4121,13 +4121,30 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
     except (TypeError, ValueError): mass_frac = 0.995
     ai, covered, omitted = _engram_select_rows(rn, max_frac=max_frac, mass_frac=mass_frac)
     if len(ai) == 0: return np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
-    # Always report the shape of the trade, so the cap can be tuned from real rounds rather
-    # than guessed: rows kept, bytes, and how much of the round's mass they carry.
+    # Report the shape of the trade on every submission, and above all whether the update mass
+    # is CONCENTRATED or nearly UNIFORM, because the two imply opposite fixes:
+    #
+    #   concentrated -> the cap keeps the learning and drops noise; raise it a little at a time
+    #   uniform      -> nearly every row moved by about the same amount, which is the signature
+    #                   of weight decay rather than of learning. The tail is then mostly a
+    #                   constant shrinkage: dropping rows costs little, and the right fix is to
+    #                   stop transmitting the uniform part -- not to send more rows, and not to
+    #                   quantise it.
+    #
+    # `near` is the share of rows whose update is within 2x the median row: ~0 for a genuine
+    # concentration, 0.5+ for uniform decay. Production reported a 10% cap covering 29% of the
+    # mass, which is neither, so this line is what decides which of the two fixes applies.
+    try:
+        _med = float(rn.median()); _mean = float(rn.mean())
+        _near = float((rn <= 2.0 * _med).float().mean()) if _med > 0 else 0.0
+    except Exception:
+        _med = _mean = _near = 0.0
     _mb = len(ai) * int(table.shape[1]) * 2 / (1024 * 1024)
-    log.info(f"[ENGRAM] uploading {len(ai):,} rows ({len(ai) / max(1, n):.2%} of table, "
-             f"{_mb:.1f} MB) covering {covered:.4%} of update mass"
-             + (f" — cap {max_frac:.1%} rows cut the omitted {omitted:.4%}"
-                if omitted > 1e-4 else ""))
+    log.info(f"[ENGRAM] {len(ai):,} rows ({len(ai) / max(1, n):.2%} of table, {_mb:.1f} MB) "
+             f"cover {covered:.2%} of update mass"
+             + (f" [cap {max_frac:.0%} cut {omitted:.2%}]" if omitted > 1e-4 else "")
+             + f" | row mass median {_med:.3g}, mean/median "
+               f"{(_mean / _med if _med else 0.0):.2f}, {_near:.0%} of rows within 2x median")
     sv = (table[ai] - ref[ai].float()).to(torch.bfloat16).view(torch.int16).detach().cpu().numpy().view(np.uint16)
     return ai.detach().cpu().numpy().astype(np.uint32), sv
 
