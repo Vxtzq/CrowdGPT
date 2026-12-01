@@ -1,0 +1,12 @@
+[package]
+name = "crowdgpt-burn"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license-file = "../LICENSE"
+description = "CrowdGPT training backend on Burn: Vulkan/Metal/WebGPU GPUs that PyTorch cannot drive"
+publish = false
+
+[dependencies]
+burn = { version = "0.22.1", features = ["vulkan", "flex", "fusion", "autotune"] }
+serde_json = "1"
