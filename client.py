@@ -4090,11 +4090,25 @@ def _engram_select_rows(row_mass, max_frac=0.10, mass_frac=0.995):
     return torch.tensor(idx, dtype=torch.long, device=row_mass.device), covered, omitted
 
 def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
-    """Upload the rows that actually moved, not a fixed 10% of the table.
+    """Upload the rows that actually moved, not a fixed slice of the table.
 
-    The row count follows the update mass (`CROWDGPT_ENGRAM_DELTA_MASS`, default
-    0.995) with the old 10% ceiling kept as the default cap, so the upload can
-    shrink but never grows without an explicit `CROWDGPT_ENGRAM_DELTA_MAX_FRAC`.
+    Two separate things, and confusing them is what makes the tuning arbitrary:
+
+    * **which rows** — the mass criterion (`CROWDGPT_ENGRAM_DELTA_MASS`, default 0.995):
+      sort by update mass and keep the smallest prefix covering that share. That is the
+      "every important change is kept" guarantee, and it is what makes the upload shrink
+      when the round is concentrated.
+    * **how many at most** — the byte budget (`CROWDGPT_ENGRAM_DELTA_MAX_FRAC`, default
+      0.10). It is a *ceiling*, not a target, and lowering it is not free: measured on a
+      power-law row-mass distribution — what an engram actually looks like — 2% of the rows
+      covers only 81.8% of the mass and 1% covers 77.8%. The cumulative mass of a power law
+      never ends, so any cap below what 99.5% needs silently discards real update mass while
+      still reporting success.
+
+    So the honest lever is not fewer rows but cheaper ones: a row is 1536 bf16 values =
+    3072 B, and the server applies it as `avg * lr * trust * pw_total` with `pw_total` ~
+    0.005, so the tail tolerates coarse values the same way the base delta does. Quantising
+    the row payload is where the bytes are; dropping rows is where the learning is lost.
     """
     n = table.shape[0]; rn = torch.empty(n, device=table.device)
     ref = iew_bf16.to(table.device) if iew_bf16.device != table.device else iew_bf16
@@ -4107,8 +4121,13 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
     except (TypeError, ValueError): mass_frac = 0.995
     ai, covered, omitted = _engram_select_rows(rn, max_frac=max_frac, mass_frac=mass_frac)
     if len(ai) == 0: return np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
-    if omitted > 1e-4:
-        log.info(f"[ENGRAM] sparse delta covers {covered:.4%} of update mass; omitted {omitted:.4%} (cap {max_frac:.0%} rows)")
+    # Always report the shape of the trade, so the cap can be tuned from real rounds rather
+    # than guessed: rows kept, bytes, and how much of the round's mass they carry.
+    _mb = len(ai) * int(table.shape[1]) * 2 / (1024 * 1024)
+    log.info(f"[ENGRAM] uploading {len(ai):,} rows ({len(ai) / max(1, n):.2%} of table, "
+             f"{_mb:.1f} MB) covering {covered:.4%} of update mass"
+             + (f" — cap {max_frac:.1%} rows cut the omitted {omitted:.4%}"
+                if omitted > 1e-4 else ""))
     sv = (table[ai] - ref[ai].float()).to(torch.bfloat16).view(torch.int16).detach().cpu().numpy().view(np.uint16)
     return ai.detach().cpu().numpy().astype(np.uint32), sv
 
