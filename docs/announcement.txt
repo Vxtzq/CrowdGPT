@@ -1,1 +1,1 @@
-Crowd-v1.5 has released! Start training the new model today.
+Due to a recent surge in user count, the CrowdGPT server can't keep up. We are working on a fix to make the server handle way more clients efficiently. Stay tuned by joining the Discord, training should resume soon.
