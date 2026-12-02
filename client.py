@@ -2166,7 +2166,7 @@ _TLS_HINT = ("Certificate check failed; a TLS-inspecting proxy (for example a co
 def _doctor_http_probe(url, headers=None, timeout=3.0):
     started = time.time()
     try:
-        with requests.get(url, headers=headers or {}, timeout=timeout, stream=True, allow_redirects=True) as response:
+        with requests.get(url, headers=headers or {}, timeout=timeout, stream=True, allow_redirects=not headers) as response:
             status = response.status_code
         return {
             "ok": 200 <= status < 400,
@@ -2376,12 +2376,15 @@ def _doctor_collect_report(args):
     hf = _doctor_http_probe(f"https://huggingface.co/api/models/{HF_MODEL_REPO_ID}")
     _doctor_add(checks, "Network", "hugging-face", "ok" if hf["ok"] else ("fail" if hf.get("tls") else "warn"),
                 f"HTTP {hf['status']} in {hf['ms']} ms" if hf["status"] else hf["error"])
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    coordinator = _doctor_http_probe(args.server.rstrip("/") + "/fl/round_status", headers, timeout=5.0)
+    target = args.server.rstrip("/")
+    saved_server = str(session.get("server") or "").rstrip("/")
+    headers = {"Authorization": f"Bearer {token}"} if token and saved_server == target else {}
+    coordinator = _doctor_http_probe(target + "/fl/round_status", headers, timeout=5.0)
     if coordinator["ok"]:
         coordinator_detail = f"HTTP {coordinator['status']} in {coordinator['ms']} ms"
     elif coordinator["status"] in (401, 403):
-        coordinator_detail = f"reachable, but HTTP {coordinator['status']}; saved session is not authorized"
+        auth_detail = "saved session was rejected" if headers else "no matching saved session was sent"
+        coordinator_detail = f"reachable, HTTP {coordinator['status']} ({auth_detail})"
     else:
         coordinator_detail = f"HTTP {coordinator['status']} in {coordinator['ms']} ms" if coordinator["status"] else coordinator["error"]
     _doctor_add(checks, "Network", "coordinator",
