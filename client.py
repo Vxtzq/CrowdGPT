@@ -670,8 +670,7 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
                 except Exception: pass
         except Exception: pass
         try:
-            upload_active = globals().get("_upload_active")   # not defined yet when this runs at import
-            if not (upload_active and upload_active()):        # a running (slow) upload owns its delta file, however old
+            if not _upload_active():
                 for f in CHECKPOINT_DIR.glob("delta-*.gz"):
                     try:
                         if now - f.stat().st_mtime > STALE_PART_AGE_SEC: f.unlink(); _log(f"[cache] removed stale {f.name}")
@@ -686,9 +685,6 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
                     except Exception: pass
         except Exception: pass
     except Exception as e: log.warning(f"[cache] prune failed: {e}")
-
-try: prune_hf_cache()
-except Exception: pass
 
 DEFAULT_SERVER = "https://server.crowdgpt.net"
 DATASET_REPO_ID = "Vxtzq/CrowdGPT"
@@ -6352,7 +6348,7 @@ def _load_hw_cache():
                               preferred=cached.get("preferred") or "cpu")
 
 def _hw_warmup(api, check_updates):
-    """Probe the hardware, check for an update and prune the HF cache. The heavy part is a CHILD
+    """Probe the hardware and check for an update. The heavy part is a CHILD
     process, so this thread only waits on a pipe (GIL released) and the UI stays live."""
     _WARMUP["active"] = True
     try:
@@ -6365,10 +6361,6 @@ def _hw_warmup(api, check_updates):
             if _m == "ask": _offer_update(api.emit)
             elif _m == "auto" and check_for_update():
                 log.info("[update] new version staged; it applies at the next round boundary")
-    except Exception:
-        pass
-    try:
-        prune_hf_cache()
     except Exception:
         pass
     _WARMUP["active"] = False

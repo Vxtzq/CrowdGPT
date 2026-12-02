@@ -259,11 +259,11 @@ class HwWarmup(unittest.TestCase):
              mock.patch.object(client, "prune_hf_cache") as prune:
             client._hw_warmup(api, check_updates)
         probe.assert_called_once_with(api)
-        prune.assert_called_once_with()
+        prune.assert_not_called()
         self.assertFalse(client._WARMUP["active"])
         return update
 
-    def test_warmup_probes_checks_updates_and_prunes(self):
+    def test_warmup_probes_and_checks_updates(self):
         self._warmup(True).assert_called_once_with()
 
     def test_warmup_skips_update_check(self):
