@@ -224,7 +224,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.8"
+CLIENT_VERSION = "4.9"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 # The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
@@ -2837,10 +2837,21 @@ class StreamingShardDataset:
             except Exception: pass
         self._pft = threading.Thread(target=w, daemon=True); self._pft.start()
 
-    def needs_new_subchunk(self):
+    def needs_new_subchunk(self, bs=1):
+        """Should we move to the next slice of this chunk?
+
+        A cohort never advances: every pool member must read the identical bytes, or the
+        cross-check compares two different shards and its distance means nothing.
+
+        Outside a cohort, advance once this slice has been traversed once. A fixed 500 steps
+        was right while every slice was 10 MiB -- 2 619 392 tokens, 639 steps at bs=2 x 2048 --
+        but the coordinator now sizes the slice to the pool's own step budget, so a 500-step
+        cut would abandon the tail of a bigger slice (and, before, over-read a small one).
+        """
         if self.n == 0: return True
         if self.cohort_mode: return False
-        return self.steps_used >= self.STEPS_PER_SUBCHUNK
+        cover = max(1, int(self.n) // max(1, int(bs)))   # windows in the slice / windows per step
+        return self.steps_used >= max(self.STEPS_PER_SUBCHUNK, cover)
 
     def advance(self, srv=None, fmt="bf16"):
         no = self.off + self.sub_size
@@ -3273,7 +3284,14 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
                 if not chunk: continue
                 if se.is_set() or (hb and hb.should_stop()):
                     r.close()
-                    raise KeyboardInterrupt("Stop requested")
+                    # A heartbeat "task gone / round ended" is not a user stop. Raising
+                    # KeyboardInterrupt here made the caller set stop_event and go idle until
+                    # Start was pressed again — which is what parked clients for hours when a
+                    # round ended mid-download. Only se means the user asked to stop; a round
+                    # that ended just returns None, and the caller starts the next cycle.
+                    if se.is_set(): raise KeyboardInterrupt("Stop requested")
+                    emit('log', "Round ended while downloading weights; asking for the next task.")
+                    return None, None
                 buf.extend(chunk); done += len(chunk)
                 now = time.time()
                 if now - last > 0.25:
@@ -3579,6 +3597,18 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                 if total_waited + retry_after > max_total_wait_s: raise RuntimeError("rate-limit wait budget exceeded")
                 emit("log", f"⏳ {r.status_code} {current}; waiting {retry_after}s")
                 time.sleep(min(retry_after, 3600)); total_waited += retry_after; continue
+            if 400 <= r.status_code < 500:
+                # A refused submit explains itself in the body, and raise_for_status() throws
+                # that away: the operator then sees only "400 Client Error: Bad Request" and
+                # cannot tell which server-side check failed. Cost of not doing this: a full
+                # night where every round was discarded as "Invalid sparse delta" with no
+                # visible reason.
+                try:
+                    detail = r.json().get("detail")
+                except Exception:
+                    detail = None
+                emit("log", f"❌ {r.status_code} refused by {current}: "
+                            f"{detail if detail is not None else r.text[:300]}")
             r.raise_for_status(); return r
         except KeyboardInterrupt: raise
         except Exception as e:
@@ -4041,6 +4071,14 @@ def _spk2_base_block(model, iw_bf16, cfg, residual):
     and rewrites it as `delta - dequantized`, which is the paper's line 15 (`e ← e + Δ − Δ̂`).
     """
     import crowd_sparse
+    if not hasattr(crowd_sparse, "SPK2Writer"):
+        # A 4.7-era module sitting next to a 4.8 client. Every container is decodable by the
+        # coordinator from its magic, so SK1 is always accepted: degrade instead of losing the
+        # whole round to an AttributeError.
+        log.warning("crowd_sparse.py has no SPK2Writer (an older copy of the module) — sending "
+                    "SK1 instead of SK2. Copy crowd_sparse.py from the repository for the 2-bit "
+                    "codec.")
+        return _sparse_base_block(model, iw_bf16, cfg, _SPARSE["feedback"])
     lora = _lora_layers(model)
     total = int(iw_bf16.numel())
     w = crowd_sparse.SPK2Writer(total, cfg.frac, residual=residual)
@@ -4741,7 +4779,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             emit('status', 'calibrating'); ob.zero_grad(set_to_none=True)
             while (micro_step < CAL_MAX_MICRO) and ((time.time() - cs_) < CAL_TIME_BUDGET):
                 if hb.should_stop() or se.is_set(): return
-                if ds.needs_new_subchunk(): ds.advance(srv, "bf16")
+                if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
                 x, y = ds.get_batch(bs, seed=(abs(hash("cal")) % 10000) + micro_step)
                 step_x, step_y, step_sl = _cpu_calibration_batch(x, y, sl) if model.main_device.type == 'cpu' else (x, y, sl)
                 want_preview = ((micro_step + 1) % PREVIEW_EVERY == 0) if train_backend == 'ROCM' else ((micro_step == 0) or ((micro_step + 1) % PREVIEW_EVERY == 0))
@@ -4786,7 +4824,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             ob.zero_grad(set_to_none=True); als = 0.0; accum_count = 0
             for mi in range(as_):
                 if not _inner_continue(): break
-                if ds.needs_new_subchunk(): ds.advance(srv, "bf16")
+                if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
                 sd = (int(cc_seed) * 100_003 + micro_step * 1009) & 0xFFFFFFFF if cohort_mode else (abs(hash("t")) % 10000) + micro_step * 1000 + mi
                 x, y = ds.get_batch(bs, seed=sd)
                 want_preview = (model.main_device.type != 'cpu') and ((micro_step == 0) or ((micro_step + 1) % PREVIEW_EVERY == 0))
