@@ -3284,7 +3284,14 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
                 if not chunk: continue
                 if se.is_set() or (hb and hb.should_stop()):
                     r.close()
-                    raise KeyboardInterrupt("Stop requested")
+                    # A heartbeat "task gone / round ended" is not a user stop. Raising
+                    # KeyboardInterrupt here made the caller set stop_event and go idle until
+                    # Start was pressed again — which is what parked clients for hours when a
+                    # round ended mid-download. Only se means the user asked to stop; a round
+                    # that ended just returns None, and the caller starts the next cycle.
+                    if se.is_set(): raise KeyboardInterrupt("Stop requested")
+                    emit('log', "Round ended while downloading weights; asking for the next task.")
+                    return None, None
                 buf.extend(chunk); done += len(chunk)
                 now = time.time()
                 if now - last > 0.25:
