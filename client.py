@@ -2837,10 +2837,21 @@ class StreamingShardDataset:
             except Exception: pass
         self._pft = threading.Thread(target=w, daemon=True); self._pft.start()
 
-    def needs_new_subchunk(self):
+    def needs_new_subchunk(self, bs=1):
+        """Should we move to the next slice of this chunk?
+
+        A cohort never advances: every pool member must read the identical bytes, or the
+        cross-check compares two different shards and its distance means nothing.
+
+        Outside a cohort, advance once this slice has been traversed once. A fixed 500 steps
+        was right while every slice was 10 MiB -- 2 619 392 tokens, 639 steps at bs=2 x 2048 --
+        but the coordinator now sizes the slice to the pool's own step budget, so a 500-step
+        cut would abandon the tail of a bigger slice (and, before, over-read a small one).
+        """
         if self.n == 0: return True
         if self.cohort_mode: return False
-        return self.steps_used >= self.STEPS_PER_SUBCHUNK
+        cover = max(1, int(self.n) // max(1, int(bs)))   # windows in the slice / windows per step
+        return self.steps_used >= max(self.STEPS_PER_SUBCHUNK, cover)
 
     def advance(self, srv=None, fmt="bf16"):
         no = self.off + self.sub_size
@@ -4761,7 +4772,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             emit('status', 'calibrating'); ob.zero_grad(set_to_none=True)
             while (micro_step < CAL_MAX_MICRO) and ((time.time() - cs_) < CAL_TIME_BUDGET):
                 if hb.should_stop() or se.is_set(): return
-                if ds.needs_new_subchunk(): ds.advance(srv, "bf16")
+                if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
                 x, y = ds.get_batch(bs, seed=(abs(hash("cal")) % 10000) + micro_step)
                 step_x, step_y, step_sl = _cpu_calibration_batch(x, y, sl) if model.main_device.type == 'cpu' else (x, y, sl)
                 want_preview = ((micro_step + 1) % PREVIEW_EVERY == 0) if train_backend == 'ROCM' else ((micro_step == 0) or ((micro_step + 1) % PREVIEW_EVERY == 0))
@@ -4806,7 +4817,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             ob.zero_grad(set_to_none=True); als = 0.0; accum_count = 0
             for mi in range(as_):
                 if not _inner_continue(): break
-                if ds.needs_new_subchunk(): ds.advance(srv, "bf16")
+                if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
                 sd = (int(cc_seed) * 100_003 + micro_step * 1009) & 0xFFFFFFFF if cohort_mode else (abs(hash("t")) % 10000) + micro_step * 1000 + mi
                 x, y = ds.get_batch(bs, seed=sd)
                 want_preview = (model.main_device.type != 'cpu') and ((micro_step == 0) or ((micro_step + 1) % PREVIEW_EVERY == 0))
