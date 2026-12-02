@@ -1,0 +1,314 @@
+name: windows-setup
+
+# Builds CrowdGPT-Setup.exe (installer/CrowdGPT.iss), optionally signs it,
+# installs it on a clean Windows runner to prove it works, and attaches it to
+# published GitHub releases, where it is always available at
+#   https://github.com/Vxtzq/CrowdGPT/releases/latest/download/CrowdGPT-Setup.exe
+# (meant to be linked from the website once the exe is signed).
+#
+# Signing is opt-in through repository secrets; without them an unsigned build
+# is produced and everything else still runs. Once a signing method is set up,
+# the build fails unless the exe ends up with a valid signature (a signing
+# outage must not quietly publish an unsigned release). Pull requests are never
+# signed, not even ones from branches of this repo (which do get the secrets):
+# only releases and manual runs use the certificate. First one set wins:
+#   SignPath (free for OSS, https://signpath.org):
+#     SIGNPATH_API_TOKEN + repository variables SIGNPATH_ORGANIZATION_ID,
+#     SIGNPATH_PROJECT_SLUG, SIGNPATH_POLICY_SLUG (e.g. release-signing)
+#   Azure Artifact Signing (formerly Trusted Signing, ~$10/month):
+#     secrets AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET (an app
+#     registration with the "Artifact Signing Certificate Profile Signer" role on
+#     the signing account) + repository variables AZURE_SIGNING_ENDPOINT (the
+#     account's region, e.g. https://eus.codesigning.azure.net/),
+#     AZURE_SIGNING_ACCOUNT, AZURE_CERT_PROFILE
+#   Any exportable Authenticode certificate as a .pfx (not cloud/HSM-only ones):
+#     SIGNING_PFX_BASE64 (base64 of the .pfx) + SIGNING_PFX_PASSWORD
+#   VirusTotal report (informational): VIRUSTOTAL_API_KEY
+#
+# Reusing the exe across releases (repository variable SETUP_EXE_REUSE=true):
+# install.bat always installs the newest client from main, so a release that
+# doesn't touch installer/ or install.bat gets the previous release's signed exe
+# re-attached (same file and hash: no new signing request or SignPath approval,
+# and SmartScreen/AV reputation carries over). Anything changed, no earlier exe,
+# or an unsigned one while signing is now set up -> a new exe is built as usual.
+# Without the variable every release builds a new exe. To force a new exe onto
+# an existing release: Actions -> windows-setup -> Run workflow, release_tag.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Build a new exe from this release tag and attach it there (empty: build only)"
+        required: false
+        default: ""
+  pull_request:
+    paths:
+      - "installer/**"
+      - "install.bat"
+      - ".github/workflows/windows-setup.yml"
+
+permissions:
+  contents: write   # attach the .exe to the release
+  actions: read     # SignPath action reads job details and downloads the artifact
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      # Never sign PR builds: unmerged code must not get the release certificate
+      # (and SignPath's release policy would reject or stall them).
+      HAS_SIGNPATH: ${{ github.event_name != 'pull_request' && secrets.SIGNPATH_API_TOKEN != '' }}
+      HAS_AZURE: ${{ github.event_name != 'pull_request' && secrets.AZURE_CLIENT_SECRET != '' }}
+      HAS_PFX: ${{ github.event_name != 'pull_request' && secrets.SIGNING_PFX_BASE64 != '' }}
+      HAS_VT: ${{ secrets.VIRUSTOTAL_API_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+          fetch-depth: 0   # tags, to compare installer inputs with the previous release
+
+      # ---- reuse the previous release's exe when the installer is unchanged ----
+      - name: Reuse the previous exe if the installer is unchanged
+        id: reuse
+        if: github.event_name == 'release' && vars.SETUP_EXE_REUSE == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          SIGNING: ${{ env.HAS_SIGNPATH == 'true' || env.HAS_AZURE == 'true' || env.HAS_PFX == 'true' }}
+        run: |
+          function Build([string]$why) { "Building a new exe: $why"; "reuse=false" >> $env:GITHUB_OUTPUT; exit 0 }
+          $names = 'CrowdGPT-Setup.exe', 'CrowdGPT-Setup.exe.sha256'
+          $prev = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json |
+                  Where-Object { -not $_.draft -and $_.tag_name -ne $env:TAG } |
+                  Where-Object { $a = @($_.assets.name); @($names | Where-Object { $_ -in $a }).Count -eq 2 } |
+                  Sort-Object { [datetime]$_.published_at } -Descending | Select-Object -First 1
+          if (-not $prev) { Build "no earlier release has the exe" }
+          $p = $prev.tag_name
+          "Previous exe: release $p"
+          git diff --quiet "refs/tags/$p" "refs/tags/$env:TAG" -- installer install.bat
+          if ($LASTEXITCODE -eq 1) { Build "installer/ or install.bat changed since $p" }
+          if ($LASTEXITCODE) { Build "could not compare with $p" }
+          New-Item -ItemType Directory -Force installer\build | Out-Null
+          gh release download $p --pattern $names[0] --pattern $names[1] --dir installer\build --clobber
+          if ($LASTEXITCODE) { Build "could not download the exe from $p" }
+          $want = (Get-Content installer\build\CrowdGPT-Setup.exe.sha256 -Raw).Trim()
+          $have = (Get-FileHash installer\build\CrowdGPT-Setup.exe -Algorithm SHA256).Hash
+          if ($want -ne $have) { Build "the exe from $p doesn't match its .sha256" }
+          $sig = (Get-AuthenticodeSignature installer\build\CrowdGPT-Setup.exe).Status
+          if ($env:SIGNING -eq 'true' -and $sig -ne 'Valid') { Build "the exe from $p is $sig and signing is set up now" }
+          "Reusing the exe from $p (installer unchanged, signature: $sig, sha256 $have)"
+          "reuse=true" >> $env:GITHUB_OUTPUT
+          "REUSED=true" >> $env:GITHUB_ENV
+
+      - uses: actions/setup-python@v7
+        if: env.REUSED != 'true'
+        with:
+          python-version: "3.11"
+
+      - name: Version from client.py
+        if: env.REUSED != 'true'
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path client.py -Pattern '^CLIENT_VERSION\s*=\s*"([0-9.]+)"').Matches[0].Groups[1].Value
+          if (-not $v) { throw "CLIENT_VERSION not found" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "CrowdGPT $v"
+
+      - name: Install Inno Setup
+        if: env.REUSED != 'true'
+        shell: pwsh
+        # The script needs Inno Setup >= 6.3 (x64compatible); a preinstalled copy
+        # on the runner image may be older, so install/upgrade to the current 6.x.
+        run: |
+          choco upgrade innosetup -y --no-progress
+          if ($LASTEXITCODE) { throw "choco upgrade innosetup failed" }
+          (Get-Item "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe").VersionInfo.ProductVersion
+
+      - name: Build CrowdGPT-Setup.exe
+        if: env.REUSED != 'true'
+        shell: pwsh
+        run: |
+          # install.bat must be CRLF (cmd.exe mis-parses labels/blocks in LF batch
+          # files); git stores it LF, so don't rely on the runner's autocrlf.
+          $bat = (Get-Content install.bat -Raw) -replace "`r?`n", "`r`n"
+          [IO.File]::WriteAllText("$PWD\install.bat", $bat, [Text.Encoding]::ASCII)
+          python installer/make_icon.py
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DAppVersion=${{ steps.ver.outputs.version }}" installer\CrowdGPT.iss
+          if ($LASTEXITCODE) { throw "ISCC failed" }
+          Get-Item installer\build\CrowdGPT-Setup.exe | Format-List Name, Length
+
+      # ---- optional signing -------------------------------------------------
+      - name: Upload unsigned build for SignPath
+        if: env.REUSED != 'true' && env.HAS_SIGNPATH == 'true'
+        id: unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: CrowdGPT-Setup-unsigned
+          path: installer/build/CrowdGPT-Setup.exe
+
+      - name: Sign with SignPath
+        if: env.REUSED != 'true' && env.HAS_SIGNPATH == 'true'
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: installer/build
+
+      - name: Check Azure Artifact Signing settings
+        if: env.REUSED != 'true' && env.HAS_SIGNPATH != 'true' && env.HAS_AZURE == 'true'
+        shell: pwsh
+        env:
+          TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+          ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          PROFILE: ${{ vars.AZURE_CERT_PROFILE }}
+        run: |
+          $missing = @{ AZURE_TENANT_ID = $env:TENANT; AZURE_CLIENT_ID = $env:CLIENT
+                        AZURE_SIGNING_ENDPOINT = $env:ENDPOINT; AZURE_SIGNING_ACCOUNT = $env:ACCOUNT
+                        AZURE_CERT_PROFILE = $env:PROFILE }.GetEnumerator() |
+                     Where-Object { -not $_.Value } | ForEach-Object Key
+          if ($missing) { throw "AZURE_CLIENT_SECRET is set but these are missing: $($missing -join ', ')" }
+
+      - name: Sign with Azure Artifact Signing
+        if: env.REUSED != 'true' && env.HAS_SIGNPATH != 'true' && env.HAS_AZURE == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERT_PROFILE }}
+          files: ${{ github.workspace }}\installer\build\CrowdGPT-Setup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: CrowdGPT Setup
+          description-url: https://github.com/${{ github.repository }}
+
+      - name: Sign with .pfx certificate
+        if: env.REUSED != 'true' && env.HAS_SIGNPATH != 'true' && env.HAS_AZURE != 'true' && env.HAS_PFX == 'true'
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.SIGNING_PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.SIGNING_PFX_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_B64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+                      Sort-Object FullName -Descending | Select-Object -First 1
+          & $signtool.FullName sign /f $pfx /p $env:PFX_PASSWORD /fd SHA256 `
+              /tr http://timestamp.digicert.com /td SHA256 /d "CrowdGPT Setup" installer\build\CrowdGPT-Setup.exe
+          $rc = $LASTEXITCODE
+          Remove-Item $pfx -Force
+          if ($rc) { throw "signtool failed" }
+
+      - name: Signature status
+        shell: pwsh
+        env:
+          SIGNING: ${{ env.HAS_SIGNPATH == 'true' || env.HAS_AZURE == 'true' || env.HAS_PFX == 'true' }}
+        run: |
+          $s = Get-AuthenticodeSignature installer\build\CrowdGPT-Setup.exe
+          "Signature: $($s.Status)  $($s.SignerCertificate.Subject)"
+          if ($env:SIGNING -eq 'true' -and $s.Status -ne 'Valid') {
+            throw "signing is configured but the exe's signature is '$($s.Status)'; not publishing it"
+          }
+          (Get-FileHash installer\build\CrowdGPT-Setup.exe -Algorithm SHA256).Hash | Tee-Object installer\build\CrowdGPT-Setup.exe.sha256
+
+      # ---- prove it works on a clean machine ---------------------------------
+      - name: Silent install (CPU backend, no launch)
+        if: env.REUSED != 'true'
+        shell: pwsh
+        run: |
+          $p = Start-Process installer\build\CrowdGPT-Setup.exe -PassThru -ArgumentList `
+               '/VERYSILENT', '/SUPPRESSMSGBOXES', "/LOG=$env:RUNNER_TEMP\setup.log", `
+               '/ARGS="--no-launch --headless --backend cpu"'
+          # Stream the install log while Setup runs, and stop at our own deadline (below
+          # the job's 60 min) so a hang shows where it is stuck instead of going silent.
+          $log = Join-Path $env:TEMP "CrowdGPT-install.log"
+          $shown = 0
+          $deadline = (Get-Date).AddMinutes(25)
+          while (-not $p.HasExited -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 15
+            $lines = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue)
+            if ($lines.Count -gt $shown) { $lines[$shown..($lines.Count - 1)]; $shown = $lines.Count }
+          }
+          if (-not $p.HasExited) {
+            "--- Setup still running after 25 min; processes:"
+            Get-CimInstance Win32_Process |
+              Where-Object { $_.Name -match 'cmd|python|uv|git|powershell|winget|pip|CrowdGPT' } |
+              ForEach-Object { "  $($_.ProcessId) <- $($_.ParentProcessId)  $($_.Name)  $($_.CommandLine)" }
+            Stop-Process -Id $p.Id -Force
+            throw "Setup did not finish within 25 minutes"
+          }
+          $p.WaitForExit()
+          $lines = @(Get-Content $log -Encoding UTF8 -ErrorAction SilentlyContinue)
+          if ($lines.Count -gt $shown) { $lines[$shown..($lines.Count - 1)] }
+          Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 5
+          if ($p.ExitCode -ne 0) { throw "Setup exited with $($p.ExitCode)" }
+
+      - name: Check the installation
+        if: env.REUSED != 'true'
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA "CrowdGPT"
+          $py  = Join-Path $app ".venv\Scripts\python.exe"
+          $lnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\CrowdGPT.lnk"
+          foreach ($f in "$app\client.py", $py, $lnk) { if (-not (Test-Path $f)) { throw "missing: $f" } }
+          & $py -c "import torch; print('torch', torch.__version__)"
+          if ($LASTEXITCODE) { throw "torch import failed" }
+          # stdout only: client.py logs to stderr, which must not become error
+          # records under GitHub's $ErrorActionPreference = 'stop'.
+          $help = & $py "$app\client.py" --help
+          $rc = $LASTEXITCODE        # read before any pipeline can overwrite it
+          $help | Select-Object -First 3
+          if ($rc) { throw "client.py --help failed ($rc)" }
+          $u = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CrowdGPT"
+          "Add/Remove Programs: $($u.DisplayName) -> $($u.UninstallString)"
+
+      - name: VirusTotal scan (informational)
+        if: env.REUSED != 'true' && env.HAS_VT == 'true'
+        continue-on-error: true
+        shell: pwsh
+        env:
+          VT_KEY: ${{ secrets.VIRUSTOTAL_API_KEY }}
+        run: |
+          $h = @{ "x-apikey" = $env:VT_KEY }
+          $r = curl.exe -s -H "x-apikey: $env:VT_KEY" -F "file=@installer/build/CrowdGPT-Setup.exe" https://www.virustotal.com/api/v3/files | ConvertFrom-Json
+          $id = $r.data.id
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep 15
+            $a = Invoke-RestMethod -Headers $h "https://www.virustotal.com/api/v3/analyses/$id"
+            if ($a.data.attributes.status -eq "completed") { break }
+          }
+          $s = $a.data.attributes.stats
+          "VirusTotal: malicious=$($s.malicious) suspicious=$($s.suspicious) undetected=$($s.undetected)"
+          "Report: https://www.virustotal.com/gui/file/$(Get-Content installer\build\CrowdGPT-Setup.exe.sha256)"
+
+      # ---- publish -------------------------------------------------------------
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CrowdGPT-Setup
+          path: |
+            installer/build/CrowdGPT-Setup.exe
+            installer/build/CrowdGPT-Setup.exe.sha256
+
+      - name: Attach to release
+        if: github.event_name == 'release' || inputs.release_tag != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.release_tag }}   # via env, not inlined into the script
+        run: |
+          gh release upload "$env:TAG" `
+             installer/build/CrowdGPT-Setup.exe installer/build/CrowdGPT-Setup.exe.sha256 --clobber
