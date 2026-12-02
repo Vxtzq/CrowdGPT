@@ -21,7 +21,7 @@ pub const LOSS_CHUNK: usize = 256;
 /// Rows per vocabulary slice: 96 MB at fp32.
 pub const VOCAB_CHUNK: usize = 16_384;
 /// `_chunk_ce`'s `pos_step`.
-const POS_STEP: usize = 64;
+pub const JOB_ROWS: usize = 64;
 /// `nn.LayerNorm`'s default.
 const LN_EPS: f64 = 1e-5;
 const ROPE_BASE: f32 = 10_000.0;
@@ -454,14 +454,28 @@ impl Model {
     }
 
     /// One optimizer step with `_fwl`'s loss; returns the loss before the update.
-    pub fn train_step(&mut self, tokens: &[i64], targets: &[i64], batch: usize, loss_chunk: usize) -> f32 {
-        let loss = self.backward(tokens, targets, batch, loss_chunk);
+    pub fn train_step(
+        &mut self,
+        tokens: &[i64],
+        targets: &[i64],
+        batch: usize,
+        loss_chunk: usize,
+        job_rows: usize,
+    ) -> f32 {
+        let loss = self.backward(tokens, targets, batch, loss_chunk, job_rows);
         self.optimize();
         loss
     }
 
     /// Accumulates the gradients of one batch; `tokens` is `[batch, seq]`, row-major.
-    fn backward(&mut self, tokens: &[i64], targets: &[i64], batch: usize, loss_chunk: usize) -> f32 {
+    fn backward(
+        &mut self,
+        tokens: &[i64],
+        targets: &[i64],
+        batch: usize,
+        loss_chunk: usize,
+        job_rows: usize,
+    ) -> f32 {
         let seq = tokens.len() / batch;
         let config = self.config;
         let dim = config.dim;
@@ -487,7 +501,7 @@ impl Model {
             let rows = hidden.clone().narrow(1, start, len).reshape([batch * len, dim]);
             let row_targets: Vec<i64> =
                 targets.chunks(seq).flat_map(|sequence| sequence[start..start + len].iter().copied()).collect();
-            let (part, grad) = self.head.loss_backward(rows, &row_targets, scale, batch * POS_STEP);
+            let (part, grad) = self.head.loss_backward(rows, &row_targets, scale, job_rows);
             loss += part;
             hidden_grads.push(grad.reshape([batch, len, dim]));
             self.trace.mark(format_args!("step {step_no}: loss chunk, positions {start}..{}", start + len));
@@ -575,7 +589,7 @@ mod tests {
     fn untrained_model_guesses_uniformly() {
         let mut model = Model::init(TINY, TINY.max_seq_len, 300, &Device::flex(), 0);
         let (tokens, targets) = batch();
-        let loss = model.train_step(&tokens, &targets, BATCH, 100);
+        let loss = model.train_step(&tokens, &targets, BATCH, 100, 64);
         assert!((loss - (TINY.vocab_size as f32).ln()).abs() < 0.5, "loss {loss}");
     }
 
@@ -584,9 +598,9 @@ mod tests {
     fn gradients_match_autodiff() {
         let device = Device::flex();
         let (tokens, targets) = batch();
-        for (vocab_chunk, loss_chunk) in [(0, 256), (300, 100), (1, 7), (1000, 64)] {
+        for (vocab_chunk, loss_chunk, job_rows) in [(0, 256, 64), (300, 100, 37), (1, 7, 1), (1000, 64, 1000)] {
             let mut model = Model::init(TINY, TINY.max_seq_len, vocab_chunk, &device, 0);
-            let loss = model.backward(&tokens, &targets, BATCH, loss_chunk);
+            let loss = model.backward(&tokens, &targets, BATCH, loss_chunk, job_rows);
 
             let shape = [BATCH, TINY.max_seq_len];
             let wte = upload(&model.head.weights(), &device).autodiff().require_grad();
