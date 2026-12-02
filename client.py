@@ -224,7 +224,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.8"
+CLIENT_VERSION = "4.9"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 # The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
@@ -3579,6 +3579,18 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                 if total_waited + retry_after > max_total_wait_s: raise RuntimeError("rate-limit wait budget exceeded")
                 emit("log", f"⏳ {r.status_code} {current}; waiting {retry_after}s")
                 time.sleep(min(retry_after, 3600)); total_waited += retry_after; continue
+            if 400 <= r.status_code < 500:
+                # A refused submit explains itself in the body, and raise_for_status() throws
+                # that away: the operator then sees only "400 Client Error: Bad Request" and
+                # cannot tell which server-side check failed. Cost of not doing this: a full
+                # night where every round was discarded as "Invalid sparse delta" with no
+                # visible reason.
+                try:
+                    detail = r.json().get("detail")
+                except Exception:
+                    detail = None
+                emit("log", f"❌ {r.status_code} refused by {current}: "
+                            f"{detail if detail is not None else r.text[:300]}")
             r.raise_for_status(); return r
         except KeyboardInterrupt: raise
         except Exception as e:
@@ -4041,6 +4053,14 @@ def _spk2_base_block(model, iw_bf16, cfg, residual):
     and rewrites it as `delta - dequantized`, which is the paper's line 15 (`e ← e + Δ − Δ̂`).
     """
     import crowd_sparse
+    if not hasattr(crowd_sparse, "SPK2Writer"):
+        # A 4.7-era module sitting next to a 4.8 client. Every container is decodable by the
+        # coordinator from its magic, so SK1 is always accepted: degrade instead of losing the
+        # whole round to an AttributeError.
+        log.warning("crowd_sparse.py has no SPK2Writer (an older copy of the module) — sending "
+                    "SK1 instead of SK2. Copy crowd_sparse.py from the repository for the 2-bit "
+                    "codec.")
+        return _sparse_base_block(model, iw_bf16, cfg, _SPARSE["feedback"])
     lora = _lora_layers(model)
     total = int(iw_bf16.numel())
     w = crowd_sparse.SPK2Writer(total, cfg.frac, residual=residual)
