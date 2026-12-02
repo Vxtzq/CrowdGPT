@@ -79,6 +79,9 @@ os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:False")
 os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
 import re, sys, io, json, time, struct, math, gc, threading, queue, base64, logging, tempfile, atexit, subprocess, hashlib, shutil, ctypes, signal, argparse, datetime, uuid, getpass
+_DOCTOR_ONLY = __name__ == "__main__" and "--doctor" in sys.argv[1:]
+if _DOCTOR_ONLY:
+    sys.dont_write_bytecode = True
 import platform
 from html import unescape as _html_unescape
 import webbrowser
@@ -483,7 +486,8 @@ def _restart_self(resume_training=False):
     else: os.execv(python, args)
 
 CHECKPOINT_DIR = Path(__file__).resolve().parent / "checkpoints"
-CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+if not _DOCTOR_ONLY:
+    CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
 AUTH_TOKEN_FILE = CHECKPOINT_DIR / "auth_token.json"
 GPU_SELECTION_FILE = CHECKPOINT_DIR / "selected_gpu.json"
 DEVICE_ID_FILE = CHECKPOINT_DIR / "device_id.json"
@@ -556,11 +560,12 @@ def _migrate_cwd_checkpoints():
     try: old.rmdir()
     except OSError: pass
 
-try: _migrate_cwd_checkpoints()
-except Exception: pass
-if AUTH_TOKEN_FILE.exists():
-    try: os.chmod(str(AUTH_TOKEN_FILE), 0o600)
-    except OSError: pass
+if not _DOCTOR_ONLY:
+    try: _migrate_cwd_checkpoints()
+    except Exception: pass
+    if AUTH_TOKEN_FILE.exists():
+        try: os.chmod(str(AUTH_TOKEN_FILE), 0o600)
+        except OSError: pass
 
 def _load_or_create_device_id() -> str:
     """Stable per-install ID used to distinguish multiple devices on one account.
@@ -607,8 +612,10 @@ def _load_or_create_device_id() -> str:
             return new_id
     return new_id
 
-DEVICE_ID = _load_or_create_device_id()
-log.info(f"[device] id={DEVICE_ID[:8]}… ({DEVICE_ID_FILE.name})")
+DEVICE_ID = None
+if not _DOCTOR_ONLY:
+    DEVICE_ID = _load_or_create_device_id()
+    log.info(f"[device] id={DEVICE_ID[:8]}… ({DEVICE_ID_FILE.name})")
 
 MAX_CACHED_REVISIONS = 1; MAX_HF_CACHE_GB = 6.0; STALE_PART_AGE_SEC = 60 * 60; STALE_BAK_AGE_SEC = 24 * 60 * 60
 # A half-open download must not stall a training round for an hour. The
@@ -687,8 +694,9 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
         except Exception: pass
     except Exception as e: log.warning(f"[cache] prune failed: {e}")
 
-try: prune_hf_cache()
-except Exception: pass
+if not _DOCTOR_ONLY:
+    try: prune_hf_cache()
+    except Exception: pass
 
 DEFAULT_SERVER = "https://server.crowdgpt.net"
 DATASET_REPO_ID = "Vxtzq/CrowdGPT"
@@ -970,8 +978,6 @@ def _find_best_icon():
             _cleanup_icon.append(fallback)
             return fallback, fallback
     return None, None
-
-ICON_PATH, WINDOWS_ICO_PATH = _find_best_icon()
 
 def set_windows_icon(window_title: str, ico_path: str):
     if sys.platform != "win32" or not ico_path: return
@@ -2247,18 +2253,14 @@ def _doctor_collect_report(args):
         _doctor_add(checks, "System", "cpu", "warn", "could not determine logical CPU count")
     _doctor_add(checks, "System", "ram", "ok" if ram_gb else "warn", f"{ram_gb:.1f} GB" if ram_gb else "could not determine total RAM")
 
-    checkpoint_writable = False
-    checkpoint_error = "unknown error"
-    try:
-        with tempfile.NamedTemporaryFile(dir=CHECKPOINT_DIR, prefix=".doctor-", delete=True) as probe:
-            probe.write(b"ok")
-        checkpoint_writable = True
-    except Exception as exc:
-        checkpoint_error = f"{type(exc).__name__}: {exc}"
+    checkpoint = CHECKPOINT_DIR.resolve()
+    checkpoint_parent = next(path for path in (checkpoint, *checkpoint.parents) if path.exists())
+    checkpoint_writable = checkpoint_parent.is_dir() and os.access(checkpoint_parent, os.W_OK | os.X_OK)
+    checkpoint_error = f"check access to {checkpoint_parent}"
     _doctor_add(checks, "Storage", "checkpoint", "ok" if checkpoint_writable else "fail",
                 f"{CHECKPOINT_DIR} is writable" if checkpoint_writable else f"{CHECKPOINT_DIR} is not writable ({checkpoint_error})")
     try:
-        usage = shutil.disk_usage(str(CHECKPOINT_DIR))
+        usage = shutil.disk_usage(checkpoint_parent)
         _doctor_add(checks, "Storage", "disk", "ok", f"{usage.free / 1024**3:.1f} GB free of {usage.total / 1024**3:.1f} GB")
     except Exception as exc:
         _doctor_add(checks, "Storage", "disk", "warn", f"could not read disk usage: {type(exc).__name__}: {exc}")
@@ -6377,10 +6379,11 @@ def _start_hw_warmup(api, check_updates):
     threading.Thread(target=_hw_warmup, args=(api, check_updates), daemon=True, name="hw-warmup").start()
 
 def run_gui(args):
-    global _GUI_MODE
+    global _GUI_MODE, ICON_PATH, WINDOWS_ICO_PATH
     if not _WEBVIEW_OK:
         log.error(f"GUI unavailable: {_WEBVIEW_ERR}"); return 4
     _GUI_MODE = True
+    ICON_PATH, WINDOWS_ICO_PATH = _find_best_icon()
     # Every pywebview event re-enters Python on the UI thread. A 5 ms GIL slice
     # lets a Python-heavy worker monopolise it; 0.5 ms keeps the pump responsive
     # at no measurable cost to training (torch ops release the GIL anyway).

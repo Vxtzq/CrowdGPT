@@ -53,5 +53,24 @@ class RunLogin(unittest.TestCase):
         self.assertFalse(client.AUTH_TOKEN_FILE.exists())
 
 
+class ReadOnlyDoctor(unittest.TestCase):
+    def test_probes_access_to_missing_checkpoint_dir_without_creating_it(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as tmp, \
+             mock.patch.multiple(client, _doctor_package_version=mock.DEFAULT,
+                                 get_available_backends=mock.DEFAULT, _doctor_update_probe=mock.DEFAULT,
+                                 _doctor_http_probe=mock.DEFAULT, _doctor_self_test=mock.DEFAULT) as probes:
+            probes["get_available_backends"].return_value = {"cpu": True}
+            probes["_doctor_update_probe"].return_value = {"checked": False, "error": ""}
+            probes["_doctor_http_probe"].return_value = {"ok": True, "status": 200, "ms": 1}
+            probes["_doctor_self_test"].return_value = {"status": "ok", "detail": "fixture"}
+            checkpoint = Path(tmp) / "missing" / "checkpoints"
+            with mock.patch.object(client, "CHECKPOINT_DIR", checkpoint):
+                client._doctor_collect_report(argparse.Namespace(server="https://example.invalid", backend="cpu", vram_gb=0))
+            self.assertFalse(checkpoint.parent.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
