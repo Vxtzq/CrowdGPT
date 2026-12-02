@@ -2454,6 +2454,53 @@ def _offload_placement_gain(device, backend_name, bs, sl, act_bytes):
     if (off[0], off[1]) <= (std[0], std[1]): return None
     return std, off
 
+def _cgroup_memory_headroom(root=Path("/sys/fs/cgroup"), membership=Path("/proc/self/cgroup")):
+    """Find the tightest visible memory limit in the process's cgroup v2 hierarchy."""
+    current = root
+    try:
+        for line in membership.read_text().splitlines():
+            if line.startswith("0::"):
+                relative = Path(line[3:].lstrip("/"))
+                if ".." not in relative.parts and (root / relative).is_dir():
+                    current = root / relative
+                break
+    except OSError:
+        pass
+
+    available = None
+    for group in (current, *current.parents):
+        try:
+            limit = int((group / "memory.max").read_text().strip())
+            used = int((group / "memory.current").read_text().strip())
+        except (OSError, ValueError):
+            pass
+        else:
+            inactive = 0
+            try:
+                for line in (group / "memory.stat").read_text().splitlines():
+                    if line.startswith("inactive_file "):
+                        inactive = max(0, int(line.split()[1]))
+                        break
+            except (OSError, ValueError, IndexError):
+                pass
+            headroom = max(0, min(limit, limit - used + inactive))
+            available = headroom if available is None else min(available, headroom)
+        if group == root:
+            break
+    return available
+
+
+def _available_training_ram():
+    """Available host RAM, bounded by the cgroup's reclaimable headroom on Linux."""
+    import psutil
+
+    available = int(psutil.virtual_memory().available)
+    if not sys.platform.startswith("linux"):
+        return available
+    headroom = _cgroup_memory_headroom()
+    return available if headroom is None else min(available, headroom)
+
+
 def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
     """Rung 0 is only used where it was validated: CUDA, fp32 AdamW, stock backprop."""
     if _optim_offload_mode() == "0": return False
@@ -2461,8 +2508,7 @@ def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
     if _predict_optim(backend_name, force_mode=optim_mode) != "adamw32": return False
     if _paradigm_name() not in ("", "backprop"): return False
     try:
-        import psutil
-        avail = int(psutil.virtual_memory().available)
+        avail = _available_training_ram()
     except Exception:
         avail = 0
     need = _optim_offload_host_bytes() + int(OFFLOAD_HOST_MARGIN_GB * 1024 ** 3)
@@ -4546,14 +4592,14 @@ class UserActivityMonitor:
             if self.stop_event.is_set():
                 self._busy_streak = 0
                 continue
-            reasons = self._detect()
+            reasons, ram_low = self._detect()
             if reasons:
                 self._busy_streak += 1
-                if self._busy_streak >= self.samples_needed and not self._fired:
+                if (ram_low or self._busy_streak >= self.samples_needed) and not self._fired:
                     self._fired = True
                     self.stop_event.set()
                     try:
-                        self.emit('log', "🛑 Paused: another app is using the system (" + "; ".join(reasons) + "). Press Start to resume when you're done.")
+                        self.emit("log", "🛑 Paused: " + "; ".join(reasons) + ". Press Start after freeing resources.")
                     except Exception: pass
                     try:
                         self.emit('stopped', {})
@@ -4564,10 +4610,9 @@ class UserActivityMonitor:
     def _detect(self):
         reasons = []
         try:
-            import psutil
-            avail = psutil.virtual_memory().available / 1024**3
+            avail = _available_training_ram() / 1024**3
             if avail < self.ram_floor_gb:
-                reasons.append(f"RAM low: {avail:.1f} GB free")
+                return [f"RAM low: {avail:.1f} GiB available"], True
         except Exception:
             pass
         try:
@@ -4593,7 +4638,7 @@ class UserActivityMonitor:
                     reasons.append(f"VRAM taken by another app: +{grown / 1024**3:.1f} GB")
         except Exception:
             pass
-        return reasons
+        return reasons, False
 
 def run_single_round_wrapper(srv, at, se, emit):
     global train_device, train_backend
