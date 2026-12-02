@@ -1,1 +1,1 @@
-The CrowdGPT server is back on, but we're experiencing issues with aggregations and uploads. Stay tuned by joining the Discord, training should fully resume soon.
+The CrowdGPT server is back on, but might experience issues. Feel free to resume training with the v4.8 client! Stay tuned by joining the Discord.
