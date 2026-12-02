@@ -5105,7 +5105,7 @@ class Api:
         if self._ui_ready.is_set(): return
         self._ui_ready.set()
         log.info("[ui] page loaded; starting emit pump and training thread")
-        try: self.emit('update_policy', {"mode": _update_mode(), "current": CLIENT_VERSION})
+        try: self.get_update_policy()
         except Exception: pass
         saved, resume = self._saved, self._resume
         try:
@@ -5227,9 +5227,12 @@ class Api:
         self.emit('stopped', {})
     # ---- update consent ----
     def get_update_policy(self):
-        self.emit('update_policy', {"mode": _update_mode(), "current": CLIENT_VERSION})
+        self.emit('update_policy', {"mode": "off" if self.no_update else _update_mode(),
+                                    "current": CLIENT_VERSION, "managed": self.no_update})
 
     def set_update_policy(self, mode):
+        if self.no_update:
+            return
         saved = _save_update_mode(mode)
         if not saved: return
         self.emit('log', f"Update policy: {saved}")
@@ -5239,6 +5242,8 @@ class Api:
 
     def update_now(self):
         """'Update now' from the notice: idle -> install and restart; training -> install at the end of the round."""
+        if self.no_update:
+            return
         training = self.thread is not None and self.thread.is_alive()
         if training:
             _UPDATE_APPROVED.set()
@@ -5942,9 +5947,9 @@ _HEADLESS_EXIT_MESSAGES = {
     6: "The coordinator rejected this client's architecture.",
 }
 
-def render_client_html(template):
+def render_client_html(template, *, updates_managed=False):
     """Fill client.html's logo and version placeholders."""
-    return template.replace("__LOGO__", LOGO_URI_LIGHT).replace("__LOGO_DARK__", LOGO_URI_DARK).replace("__VERSION__", CLIENT_VERSION).replace("__UPDATE_MODE__", _update_mode())
+    return template.replace("__LOGO__", LOGO_URI_LIGHT).replace("__LOGO_DARK__", LOGO_URI_DARK).replace("__VERSION__", CLIENT_VERSION).replace("__UPDATE_MODE__", "managed" if updates_managed else _update_mode())
 
 def _import_crowd_web():
     """Import the web UI module on demand: the updater ships only client.py and client.html."""
@@ -6281,7 +6286,7 @@ def run_web(args, stop_event=None):
     api = Api(); _apply_cli_settings(api, args)
     if not args.no_tokenizer: start_tokenizer_loader()
     _start_stall_watchdog()
-    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template),
+    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template, updates_managed=args.no_update),
                                     (cw.cli_credentials(args, os.environ), api._saved, do_login))
     _start_hw_warmup(api, not (args.no_update or args.headless))  # headless: main() already checked
     _open_web_browser(args, open_url)
@@ -6390,13 +6395,14 @@ def run_gui(args):
         pass
     _load_hw_cache()
     api = Api()
+    api.no_update = bool(args.no_update)
     _start_stall_watchdog()
     kwargs = {"js_api": api, "width": 1000, "height": 720, "min_size": (320, 240)}
 
     html_template = _load_client_html_template()
     if html_template is None: return 4
 
-    html_out = render_client_html(html_template)
+    html_out = render_client_html(html_template, updates_managed=args.no_update)
     window = _create_window_safe("CrowdGPT", html_out, kwargs); api.window = window
     api._add_sink(PywebviewSink(window, api._ui_ready))
     _start_ui_health_watchdog(window, lambda: html_out, api)
