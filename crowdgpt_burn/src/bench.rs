@@ -17,7 +17,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use burn::tensor::{Device, Int, Tensor, TensorData};
 use clap::ValueEnum;
 use clap::builder::RangedU64ValueParser;
 use serde_json::json;
@@ -110,21 +109,10 @@ pub struct Args {
     out: Option<PathBuf>,
 }
 
-/// `torch.randint(0, vocab, (bs, sl))`, from the host generator.
-fn random_batch(
-    rng: &mut SplitMix64,
-    vocab: usize,
-    batch: usize,
-    seq: usize,
-    device: &Device,
-) -> (Tensor<2, Int>, Tensor<2, Int>) {
-    let mut draw = || -> Tensor<2, Int> {
-        let ids: Vec<i64> = (0..batch * seq).map(|_| rng.below(vocab as u64) as i64).collect();
-        Tensor::from_data(TensorData::new(ids, [batch, seq]), device)
-    };
-    let inputs = draw();
-    let targets = draw();
-    (inputs, targets)
+/// `torch.randint(0, vocab, (bs, sl))`, for the inputs and the targets.
+fn random_batch(rng: &mut SplitMix64, vocab: usize, len: usize) -> (Vec<i64>, Vec<i64>) {
+    let mut draw = || (0..len).map(|_| rng.below(vocab as u64) as i64).collect();
+    (draw(), draw())
 }
 
 fn round(value: f64, digits: i32) -> f64 {
@@ -167,15 +155,15 @@ pub fn run(args: &Args) -> ExitCode {
     model.trace.mark(format_args!("init: {} parameters uploaded", model.num_params()));
     let mut data = SplitMix64::new(DATA_SEED);
     for _ in 0..args.warmup {
-        let (inputs, targets) = random_batch(&mut data, config.vocab_size, batch, seq, &device);
-        model.train_step(inputs, targets, loss_chunk);
+        let (inputs, targets) = random_batch(&mut data, config.vocab_size, batch * seq);
+        model.train_step(&inputs, &targets, batch, loss_chunk);
     }
     device.sync().expect("device failed during warmup");
     let start = Instant::now();
     let mut losses = Vec::with_capacity(args.steps);
     for _ in 0..args.steps {
-        let (inputs, targets) = random_batch(&mut data, config.vocab_size, batch, seq, &device);
-        losses.push(model.train_step(inputs, targets, loss_chunk));
+        let (inputs, targets) = random_batch(&mut data, config.vocab_size, batch * seq);
+        losses.push(model.train_step(&inputs, &targets, batch, loss_chunk));
     }
     device.sync().expect("device failed during the measured steps");
     let seconds = start.elapsed().as_secs_f64();
