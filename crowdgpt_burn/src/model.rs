@@ -9,19 +9,33 @@
 use std::cell::Cell;
 use std::time::Instant;
 
-use burn::tensor::activation::silu;
+use burn::tensor::activation::{silu, softmax};
 use burn::tensor::module::{attention, layer_norm, linear};
 use burn::tensor::ops::AttentionModuleOptions;
-use burn::tensor::{Device, Gradients, Tensor, TensorData};
+use burn::tensor::{Bool, Device, Gradients, Tensor, TensorData};
 
 use crate::head::Head;
 
-/// As in client.py.
-pub const LOSS_CHUNK: usize = 256;
-/// Rows per vocabulary slice: 96 MB at fp32.
-pub const VOCAB_CHUNK: usize = 16_384;
-/// `_chunk_ce`'s `pos_step`.
-pub const JOB_ROWS: usize = 64;
+/// How the work is split. It changes speed and memory, not the result.
+#[derive(Clone, Copy)]
+pub struct Chunks {
+    /// Vocabulary rows on the device at once; 0 means all of them.
+    pub vocab: usize,
+    /// Positions per loss chunk.
+    pub loss: usize,
+    /// Positions per readout job.
+    pub job_rows: usize,
+    /// Query positions per attention job; 0 means Burn's own attention.
+    pub attn: usize,
+}
+
+impl Default for Chunks {
+    /// As in client.py, except the vocabulary: 96 MB slices.
+    fn default() -> Self {
+        Self { vocab: 16_384, loss: 256, job_rows: 64, attn: 64 }
+    }
+}
+
 /// `nn.LayerNorm`'s default.
 const LN_EPS: f64 = 1e-5;
 const ROPE_BASE: f32 = 10_000.0;
@@ -260,14 +274,16 @@ fn adamw(p: &mut [f32], g: &[f32], m: &mut [f32], v: &mut [f32], opt: &AdamW, st
     });
 }
 
-/// `precompute_freqs`, shaped `[1, 1, seq, head_dim]` to broadcast.
-struct Rope {
+/// What depends only on the positions: RoPE as `[1, 1, seq, head_dim]`, and the
+/// causal mask of each attention chunk.
+struct Positions {
     cos: Tensor<4>,
     sin: Tensor<4>,
+    masks: Vec<Tensor<4, Bool>>,
 }
 
-impl Rope {
-    fn new(head_dim: usize, seq: usize, device: &Device) -> Self {
+impl Positions {
+    fn new(head_dim: usize, seq: usize, attn_chunk: usize, device: &Device) -> Self {
         let half = head_dim / 2;
         let (mut cos, mut sin) = (Vec::with_capacity(seq * head_dim), Vec::with_capacity(seq * head_dim));
         for t in 0..seq {
@@ -279,11 +295,34 @@ impl Rope {
             }
         }
         let shape = [1, 1, seq, head_dim];
+        let starts = if attn_chunk == 0 { (0..0).step_by(1) } else { (0..seq).step_by(attn_chunk) };
+        let masks = starts.map(|start| causal_mask(start, (start + attn_chunk).min(seq), device)).collect();
         Self {
             cos: Tensor::from_data(TensorData::new(cos, shape), device),
             sin: Tensor::from_data(TensorData::new(sin, shape), device),
+            masks,
         }
     }
+}
+
+/// True where queries `start..end` must not look at keys `0..end`.
+fn causal_mask(start: usize, end: usize, device: &Device) -> Tensor<4, Bool> {
+    let future: Vec<bool> = (start..end).flat_map(|row| (0..end).map(move |column| column > row)).collect();
+    Tensor::from_data(TensorData::new(future, [1, 1, end - start, end]), device)
+}
+
+/// `_chunked_attn`: a chunk of queries only needs the keys up to its end.
+fn chunked_attention(q: Tensor<4>, k: Tensor<4>, v: Tensor<4>, masks: &[Tensor<4, Bool>]) -> Tensor<4> {
+    let scale = (q.dims()[3] as f64).sqrt().recip();
+    let mut start = 0;
+    let chunks = masks.iter().map(|mask| {
+        let [_, _, len, end] = mask.dims();
+        let scores = q.clone().narrow(2, start, len).matmul(k.clone().narrow(2, 0, end).swap_dims(2, 3));
+        start = end;
+        let weights = softmax(scores.mul_scalar(scale).mask_fill(mask.clone(), f32::NEG_INFINITY), 3);
+        weights.matmul(v.clone().narrow(2, 0, end))
+    });
+    Tensor::cat(chunks.collect(), 2)
 }
 
 fn rotate_half(x: Tensor<4>) -> Tensor<4> {
@@ -341,19 +380,23 @@ impl BlockTensors {
     }
 
     /// `Block.forward`.
-    fn forward(self, config: &ModelConfig, x: Tensor<3>, rope: &Rope) -> Tensor<3> {
+    fn forward(self, config: &ModelConfig, x: Tensor<3>, positions: &Positions) -> Tensor<3> {
         let ModelConfig { dim, n_heads, n_kv_heads, head_dim, .. } = *config;
         let [b, t, _] = x.dims();
         let h = layer_norm(x.clone(), self.ln1_w, Some(self.ln1_b), LN_EPS);
         let q = proj(h.clone(), self.wq).reshape([b, t, n_heads, head_dim]).swap_dims(1, 2);
         let k = proj(h.clone(), self.wk).reshape([b, t, n_kv_heads, head_dim]).swap_dims(1, 2);
         let v = proj(h, self.wv).reshape([b, t, n_kv_heads, head_dim]).swap_dims(1, 2);
-        let cos = rope.cos.clone().narrow(2, 0, t);
-        let sin = rope.sin.clone().narrow(2, 0, t);
+        let (cos, sin) = (positions.cos.clone(), positions.sin.clone());
         let q = q.clone().mul(cos.clone()).add(rotate_half(q).mul(sin.clone()));
         let k = k.clone().mul(cos).add(rotate_half(k).mul(sin));
-        let options = AttentionModuleOptions { is_causal: true, ..Default::default() };
-        let o = attention(q, expand_kv(k, n_heads), expand_kv(v, n_heads), None, None, options);
+        let (k, v) = (expand_kv(k, n_heads), expand_kv(v, n_heads));
+        let o = if positions.masks.is_empty() {
+            let options = AttentionModuleOptions { is_causal: true, ..Default::default() };
+            attention(q, k, v, None, None, options)
+        } else {
+            chunked_attention(q, k, v, &positions.masks)
+        };
         let x = x.add(proj(o.swap_dims(1, 2).reshape([b, t, dim]), self.wo));
         let h = layer_norm(x.clone(), self.ln2_w, Some(self.ln2_b), LN_EPS);
         let gate = silu(proj(h.clone(), self.w1));
@@ -408,7 +451,8 @@ pub struct Model {
     blocks: Vec<BlockParams>,
     ln_f_w: Param,
     ln_f_b: Param,
-    rope: Rope,
+    positions: Positions,
+    chunks: Chunks,
     device: Device,
     opt: AdamW,
     step: u32,
@@ -418,9 +462,9 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn init(config: ModelConfig, seq: usize, vocab_chunk: usize, device: &Device, seed: u64) -> Self {
+    pub fn init(config: ModelConfig, seq: usize, chunks: Chunks, device: &Device, seed: u64) -> Self {
         let mut rng = SplitMix64::new(seed);
-        let head = Head::init(config.vocab_size, config.dim, vocab_chunk, &mut rng, device);
+        let head = Head::init(config.vocab_size, config.dim, chunks.vocab, &mut rng, device);
         let blocks = (0..config.n_layers).map(|i| BlockParams::init(&config, i, &mut rng, device)).collect();
         Self {
             config,
@@ -428,7 +472,8 @@ impl Model {
             blocks,
             ln_f_w: Param::constant("ln_f.weight".into(), config.dim, 1.0, device),
             ln_f_b: Param::constant("ln_f.bias".into(), config.dim, 0.0, device),
-            rope: Rope::new(config.head_dim, seq, device),
+            positions: Positions::new(config.head_dim, seq, chunks.attn, device),
+            chunks,
             device: device.clone(),
             opt: AdamW::default(),
             step: 0,
@@ -454,28 +499,15 @@ impl Model {
     }
 
     /// One optimizer step with `_fwl`'s loss; returns the loss before the update.
-    pub fn train_step(
-        &mut self,
-        tokens: &[i64],
-        targets: &[i64],
-        batch: usize,
-        loss_chunk: usize,
-        job_rows: usize,
-    ) -> f32 {
-        let loss = self.backward(tokens, targets, batch, loss_chunk, job_rows);
+    pub fn train_step(&mut self, tokens: &[i64], targets: &[i64], batch: usize) -> f32 {
+        let loss = self.backward(tokens, targets, batch);
         self.optimize();
         loss
     }
 
     /// Accumulates the gradients of one batch; `tokens` is `[batch, seq]`, row-major.
-    fn backward(
-        &mut self,
-        tokens: &[i64],
-        targets: &[i64],
-        batch: usize,
-        loss_chunk: usize,
-        job_rows: usize,
-    ) -> f32 {
+    fn backward(&mut self, tokens: &[i64], targets: &[i64], batch: usize) -> f32 {
+        let Chunks { loss: loss_chunk, job_rows, .. } = self.chunks;
         let seq = tokens.len() / batch;
         let config = self.config;
         let dim = config.dim;
@@ -486,7 +518,7 @@ impl Model {
         let mut inputs = Vec::with_capacity(self.blocks.len());
         for block in &self.blocks {
             inputs.push(x.clone());
-            x = block.values(&config).forward(&config, x, &self.rope);
+            x = block.values(&config).forward(&config, x, &self.positions);
         }
         let hidden = layer_norm(x.clone(), self.ln_f_w.value.clone(), Some(self.ln_f_b.value.clone()), LN_EPS);
         self.trace.mark(format_args!("step {step_no}: forward ({} blocks, final norm)", self.blocks.len()));
@@ -522,7 +554,7 @@ impl Model {
         for (index, (block, input)) in self.blocks.iter_mut().zip(inputs).enumerate().rev() {
             let x_leaf = input.autodiff().require_grad();
             let leaves = block.leaves();
-            let out = BlockTensors::from_flat(&config, leaves.clone()).forward(&config, x_leaf.clone(), &self.rope);
+            let out = BlockTensors::from_flat(&config, leaves.clone()).forward(&config, x_leaf.clone(), &self.positions);
             let mut grads = out.mul(grad).sum().backward();
             block.accumulate(&leaves, &mut grads);
             grad = x_leaf.grad_remove(&mut grads).expect("gradient of the block's input");
@@ -587,9 +619,9 @@ mod tests {
 
     #[test]
     fn untrained_model_guesses_uniformly() {
-        let mut model = Model::init(TINY, TINY.max_seq_len, 300, &Device::flex(), 0);
+        let mut model = Model::init(TINY, TINY.max_seq_len, Chunks::default(), &Device::flex(), 0);
         let (tokens, targets) = batch();
-        let loss = model.train_step(&tokens, &targets, BATCH, 100, 64);
+        let loss = model.train_step(&tokens, &targets, BATCH);
         assert!((loss - (TINY.vocab_size as f32).ln()).abs() < 0.5, "loss {loss}");
     }
 
@@ -598,9 +630,16 @@ mod tests {
     fn gradients_match_autodiff() {
         let device = Device::flex();
         let (tokens, targets) = batch();
-        for (vocab_chunk, loss_chunk, job_rows) in [(0, 256, 64), (300, 100, 37), (1, 7, 1), (1000, 64, 1000)] {
-            let mut model = Model::init(TINY, TINY.max_seq_len, vocab_chunk, &device, 0);
-            let loss = model.backward(&tokens, &targets, BATCH, loss_chunk, job_rows);
+        let whole = Positions::new(TINY.head_dim, TINY.max_seq_len, 0, &device);
+        for chunks in [
+            Chunks::default(),
+            Chunks { vocab: 0, loss: 256, job_rows: 64, attn: 0 },
+            Chunks { vocab: 300, loss: 100, job_rows: 37, attn: 33 },
+            Chunks { vocab: 1, loss: 7, job_rows: 1, attn: 1 },
+            Chunks { vocab: 1000, loss: 64, job_rows: 1000, attn: 1000 },
+        ] {
+            let mut model = Model::init(TINY, TINY.max_seq_len, chunks, &device, 0);
+            let loss = model.backward(&tokens, &targets, BATCH);
 
             let shape = [BATCH, TINY.max_seq_len];
             let wte = upload(&model.head.weights(), &device).autodiff().require_grad();
@@ -609,7 +648,7 @@ mod tests {
             let (norm_w, norm_b) = (model.ln_f_w.leaf(), model.ln_f_b.leaf());
             let mut x = embedding(table.clone(), ids(&tokens, shape, &device));
             for leaves in &leaves {
-                x = BlockTensors::from_flat(&TINY, leaves.clone()).forward(&TINY, x, &model.rope);
+                x = BlockTensors::from_flat(&TINY, leaves.clone()).forward(&TINY, x, &whole);
             }
             let hidden = layer_norm(x, norm_w.clone(), Some(norm_b.clone()), LN_EPS);
             let logits = hidden.reshape([tokens.len(), TINY.dim]).matmul(table.transpose());
