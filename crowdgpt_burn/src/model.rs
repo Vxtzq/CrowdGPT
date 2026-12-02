@@ -14,15 +14,7 @@ use burn::tensor::module::{attention, embedding, layer_norm, linear};
 use burn::tensor::ops::AttentionModuleOptions;
 use burn::tensor::{Device, Gradients, Int, Tensor, TensorData};
 
-// As in client.py.
-pub const VOCAB_SIZE: usize = 151_669;
-pub const DIM: usize = 1536;
-pub const N_LAYERS: usize = 24;
-pub const N_HEADS: usize = 16;
-pub const N_KV_HEADS: usize = 4;
-pub const HEAD_DIM: usize = 96;
-pub const MLP_HIDDEN: usize = 2560;
-pub const MAX_SEQ_LEN: usize = 2048;
+/// As in client.py.
 pub const LOSS_CHUNK: usize = 256;
 /// Rows per vocabulary slice: 96 MB at fp32.
 pub const VOCAB_CHUNK: usize = 16_384;
@@ -31,6 +23,48 @@ const POS_STEP: usize = 64;
 /// `nn.LayerNorm`'s default.
 const LN_EPS: f64 = 1e-5;
 const ROPE_BASE: f32 = 10_000.0;
+
+/// The model's shapes; the default is the one the network trains.
+#[derive(Clone, Copy)]
+pub struct ModelConfig {
+    pub vocab_size: usize,
+    pub dim: usize,
+    pub n_layers: usize,
+    pub n_heads: usize,
+    pub n_kv_heads: usize,
+    pub head_dim: usize,
+    pub mlp_hidden: usize,
+    pub max_seq_len: usize,
+}
+
+impl Default for ModelConfig {
+    fn default() -> Self {
+        Self {
+            vocab_size: 151_669,
+            dim: 1536,
+            n_layers: 24,
+            n_heads: 16,
+            n_kv_heads: 4,
+            head_dim: 96,
+            mlp_hidden: 2560,
+            max_seq_len: 2048,
+        }
+    }
+}
+
+impl ModelConfig {
+    /// A toy model; its sizes leave partial chunks on purpose.
+    pub const TINY: Self = Self {
+        vocab_size: 1000,
+        dim: 64,
+        n_layers: 2,
+        n_heads: 4,
+        n_kv_heads: 2,
+        head_dim: 16,
+        mlp_hidden: 128,
+        max_seq_len: 130,
+    };
+}
 
 /// Per-stage progress on stderr when `CROWDGPT_BURN_TRACE=1`. Each line first
 /// waits for the device, so after a stall the last line is the last stage that
@@ -198,25 +232,25 @@ fn adamw(p: &mut [f32], g: &[f32], m: &mut [f32], v: &mut [f32], opt: &AdamW, st
     });
 }
 
-/// `precompute_freqs`, shaped `[1, 1, seq, HEAD_DIM]` to broadcast.
+/// `precompute_freqs`, shaped `[1, 1, seq, head_dim]` to broadcast.
 struct Rope {
     cos: Tensor<4>,
     sin: Tensor<4>,
 }
 
 impl Rope {
-    fn new(seq: usize, device: &Device) -> Self {
-        let half = HEAD_DIM / 2;
-        let (mut cos, mut sin) = (Vec::with_capacity(seq * HEAD_DIM), Vec::with_capacity(seq * HEAD_DIM));
+    fn new(head_dim: usize, seq: usize, device: &Device) -> Self {
+        let half = head_dim / 2;
+        let (mut cos, mut sin) = (Vec::with_capacity(seq * head_dim), Vec::with_capacity(seq * head_dim));
         for t in 0..seq {
-            for i in 0..HEAD_DIM {
-                let inv = 1.0 / ROPE_BASE.powf((2 * (i % half)) as f32 / HEAD_DIM as f32);
+            for i in 0..head_dim {
+                let inv = 1.0 / ROPE_BASE.powf((2 * (i % half)) as f32 / head_dim as f32);
                 let angle = t as f32 * inv;
                 cos.push(angle.cos());
                 sin.push(angle.sin());
             }
         }
-        let shape = [1, 1, seq, HEAD_DIM];
+        let shape = [1, 1, seq, head_dim];
         Self {
             cos: Tensor::from_data(TensorData::new(cos, shape), device),
             sin: Tensor::from_data(TensorData::new(sin, shape), device),
@@ -225,7 +259,7 @@ impl Rope {
 }
 
 fn rotate_half(x: Tensor<4>) -> Tensor<4> {
-    let half = HEAD_DIM / 2;
+    let half = x.dims()[3] / 2;
     let first = x.clone().narrow(3, 0, half);
     let second = x.narrow(3, half, half);
     Tensor::cat(vec![second.neg(), first], 3)
@@ -236,11 +270,11 @@ fn proj(x: Tensor<3>, w: Tensor<2>) -> Tensor<3> {
     linear(x, w.transpose(), None)
 }
 
-/// Each key/value head serves `N_HEADS / N_KV_HEADS` query heads, in
+/// Each key/value head serves `n_heads / n_kv_heads` query heads, in
 /// `_expand_kv`'s order.
-fn expand_kv(x: Tensor<4>) -> Tensor<4> {
-    let [b, _, t, d] = x.dims();
-    x.unsqueeze_dim::<5>(2).repeat_dim(2, N_HEADS / N_KV_HEADS).reshape([b, N_HEADS, t, d])
+fn expand_kv(x: Tensor<4>, n_heads: usize) -> Tensor<4> {
+    let [b, kv, t, d] = x.dims();
+    x.unsqueeze_dim::<5>(2).repeat_dim(2, n_heads / kv).reshape([b, n_heads, t, d])
 }
 
 /// Plain copies for the forward, autodiff leaves for the recompute.
@@ -260,37 +294,39 @@ struct BlockTensors {
 
 impl BlockTensors {
     /// `flat` in `Block.named_parameters()` order.
-    fn from_flat(flat: [Tensor<1>; 11]) -> Self {
+    fn from_flat(config: &ModelConfig, flat: [Tensor<1>; 11]) -> Self {
+        let ModelConfig { dim, n_heads, n_kv_heads, head_dim, mlp_hidden, .. } = *config;
         let [ln1_w, ln1_b, wq, wk, wv, wo, ln2_w, ln2_b, w1, w2, w3] = flat;
         Self {
             ln1_w,
             ln1_b,
-            wq: wq.reshape([N_HEADS * HEAD_DIM, DIM]),
-            wk: wk.reshape([N_KV_HEADS * HEAD_DIM, DIM]),
-            wv: wv.reshape([N_KV_HEADS * HEAD_DIM, DIM]),
-            wo: wo.reshape([DIM, DIM]),
+            wq: wq.reshape([n_heads * head_dim, dim]),
+            wk: wk.reshape([n_kv_heads * head_dim, dim]),
+            wv: wv.reshape([n_kv_heads * head_dim, dim]),
+            wo: wo.reshape([dim, dim]),
             ln2_w,
             ln2_b,
-            w1: w1.reshape([MLP_HIDDEN, DIM]),
-            w2: w2.reshape([MLP_HIDDEN, DIM]),
-            w3: w3.reshape([DIM, MLP_HIDDEN]),
+            w1: w1.reshape([mlp_hidden, dim]),
+            w2: w2.reshape([mlp_hidden, dim]),
+            w3: w3.reshape([dim, mlp_hidden]),
         }
     }
 
     /// `Block.forward`.
-    fn forward(self, x: Tensor<3>, rope: &Rope) -> Tensor<3> {
+    fn forward(self, config: &ModelConfig, x: Tensor<3>, rope: &Rope) -> Tensor<3> {
+        let ModelConfig { dim, n_heads, n_kv_heads, head_dim, .. } = *config;
         let [b, t, _] = x.dims();
         let h = layer_norm(x.clone(), self.ln1_w, Some(self.ln1_b), LN_EPS);
-        let q = proj(h.clone(), self.wq).reshape([b, t, N_HEADS, HEAD_DIM]).swap_dims(1, 2);
-        let k = proj(h.clone(), self.wk).reshape([b, t, N_KV_HEADS, HEAD_DIM]).swap_dims(1, 2);
-        let v = proj(h, self.wv).reshape([b, t, N_KV_HEADS, HEAD_DIM]).swap_dims(1, 2);
+        let q = proj(h.clone(), self.wq).reshape([b, t, n_heads, head_dim]).swap_dims(1, 2);
+        let k = proj(h.clone(), self.wk).reshape([b, t, n_kv_heads, head_dim]).swap_dims(1, 2);
+        let v = proj(h, self.wv).reshape([b, t, n_kv_heads, head_dim]).swap_dims(1, 2);
         let cos = rope.cos.clone().narrow(2, 0, t);
         let sin = rope.sin.clone().narrow(2, 0, t);
         let q = q.clone().mul(cos.clone()).add(rotate_half(q).mul(sin.clone()));
         let k = k.clone().mul(cos).add(rotate_half(k).mul(sin));
         let options = AttentionModuleOptions { is_causal: true, ..Default::default() };
-        let o = attention(q, expand_kv(k), expand_kv(v), None, None, options);
-        let x = x.add(proj(o.swap_dims(1, 2).reshape([b, t, DIM]), self.wo));
+        let o = attention(q, expand_kv(k, n_heads), expand_kv(v, n_heads), None, None, options);
+        let x = x.add(proj(o.swap_dims(1, 2).reshape([b, t, dim]), self.wo));
         let h = layer_norm(x.clone(), self.ln2_w, Some(self.ln2_b), LN_EPS);
         let gate = silu(proj(h.clone(), self.w1));
         x.add(proj(gate.mul(proj(h, self.w2)), self.w3))
@@ -303,27 +339,28 @@ pub struct BlockParams {
 }
 
 impl BlockParams {
-    fn init(index: usize, rng: &mut SplitMix64, device: &Device) -> Self {
+    fn init(config: &ModelConfig, index: usize, rng: &mut SplitMix64, device: &Device) -> Self {
+        let ModelConfig { dim, n_heads, n_kv_heads, head_dim, mlp_hidden, .. } = *config;
         let name = |part: &str| format!("blocks.{index}.{part}");
         Self {
             params: [
-                Param::constant(name("ln_1.weight"), DIM, 1.0, device),
-                Param::constant(name("ln_1.bias"), DIM, 0.0, device),
-                Param::uniform(name("attn.wq.weight"), [N_HEADS * HEAD_DIM, DIM], rng, device),
-                Param::uniform(name("attn.wk.weight"), [N_KV_HEADS * HEAD_DIM, DIM], rng, device),
-                Param::uniform(name("attn.wv.weight"), [N_KV_HEADS * HEAD_DIM, DIM], rng, device),
-                Param::uniform(name("attn.wo.weight"), [DIM, DIM], rng, device),
-                Param::constant(name("ln_2.weight"), DIM, 1.0, device),
-                Param::constant(name("ln_2.bias"), DIM, 0.0, device),
-                Param::uniform(name("mlp.w1.weight"), [MLP_HIDDEN, DIM], rng, device),
-                Param::uniform(name("mlp.w2.weight"), [MLP_HIDDEN, DIM], rng, device),
-                Param::uniform(name("mlp.w3.weight"), [DIM, MLP_HIDDEN], rng, device),
+                Param::constant(name("ln_1.weight"), dim, 1.0, device),
+                Param::constant(name("ln_1.bias"), dim, 0.0, device),
+                Param::uniform(name("attn.wq.weight"), [n_heads * head_dim, dim], rng, device),
+                Param::uniform(name("attn.wk.weight"), [n_kv_heads * head_dim, dim], rng, device),
+                Param::uniform(name("attn.wv.weight"), [n_kv_heads * head_dim, dim], rng, device),
+                Param::uniform(name("attn.wo.weight"), [dim, dim], rng, device),
+                Param::constant(name("ln_2.weight"), dim, 1.0, device),
+                Param::constant(name("ln_2.bias"), dim, 0.0, device),
+                Param::uniform(name("mlp.w1.weight"), [mlp_hidden, dim], rng, device),
+                Param::uniform(name("mlp.w2.weight"), [mlp_hidden, dim], rng, device),
+                Param::uniform(name("mlp.w3.weight"), [dim, mlp_hidden], rng, device),
             ],
         }
     }
 
-    fn values(&self) -> BlockTensors {
-        BlockTensors::from_flat(std::array::from_fn(|i| self.params[i].value.clone()))
+    fn values(&self, config: &ModelConfig) -> BlockTensors {
+        BlockTensors::from_flat(config, std::array::from_fn(|i| self.params[i].value.clone()))
     }
 
     fn leaves(&self) -> [Tensor<1>; 11] {
@@ -338,9 +375,9 @@ impl BlockParams {
 }
 
 /// `(start, len)` ranges of `chunk` rows; 0 means a single slice.
-fn vocab_slices(chunk: usize) -> Vec<(usize, usize)> {
-    let chunk = if chunk == 0 { VOCAB_SIZE } else { chunk.min(VOCAB_SIZE) };
-    (0..VOCAB_SIZE).step_by(chunk).map(|start| (start, chunk.min(VOCAB_SIZE - start))).collect()
+fn vocab_slices(vocab_size: usize, chunk: usize) -> Vec<(usize, usize)> {
+    let chunk = if chunk == 0 { vocab_size } else { chunk.min(vocab_size) };
+    (0..vocab_size).step_by(chunk).map(|start| (start, chunk.min(vocab_size - start))).collect()
 }
 
 /// Each id's row inside the slice (clamped) and a 0/1 mask of the ids in it.
@@ -386,13 +423,13 @@ fn sliced_nll(hidden: Tensor<2>, readout: &[(usize, Tensor<2>)], targets: Tensor
     lse.sub(target_logit.expect("the vocabulary has at least one slice")).sum()
 }
 
-/// `(start, [len, DIM])` views of flat slices.
-fn table(vocab: &[(usize, usize)], flat: &[Tensor<1>]) -> Vec<(usize, Tensor<2>)> {
-    vocab.iter().zip(flat).map(|(&(start, len), rows)| (start, rows.clone().reshape([len, DIM]))).collect()
+/// `(start, [len, dim])` views of flat slices.
+fn table(vocab: &[(usize, usize)], flat: &[Tensor<1>], dim: usize) -> Vec<(usize, Tensor<2>)> {
+    vocab.iter().zip(flat).map(|(&(start, len), rows)| (start, rows.clone().reshape([len, dim]))).collect()
 }
 
-/// `layers` blocks; 24 is the full model.
 pub struct Model {
+    config: ModelConfig,
     /// The tied embedding/readout, as vocabulary slices in row order (the
     /// server's layout).
     wte: Vec<Param>,
@@ -410,27 +447,28 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn init(layers: usize, seq: usize, vocab_chunk: usize, device: &Device, seed: u64) -> Self {
+    pub fn init(config: ModelConfig, seq: usize, vocab_chunk: usize, device: &Device, seed: u64) -> Self {
         let mut rng = SplitMix64::new(seed);
         // lm_head's init, as in client.py. Rows are drawn in order, so the
         // weights don't depend on the slicing.
-        let bound = 1.0 / (DIM as f32).sqrt();
-        let vocab = vocab_slices(vocab_chunk);
+        let bound = 1.0 / (config.dim as f32).sqrt();
+        let vocab = vocab_slices(config.vocab_size, vocab_chunk);
         let wte = vocab
             .iter()
             .map(|&(start, len)| {
-                let master = (0..len * DIM).map(|_| rng.uniform(bound)).collect();
+                let master = (0..len * config.dim).map(|_| rng.uniform(bound)).collect();
                 Param::new(format!("wte.weight[{start}:{}]", start + len), master, device)
             })
             .collect();
-        let blocks = (0..layers).map(|i| BlockParams::init(i, &mut rng, device)).collect();
+        let blocks = (0..config.n_layers).map(|i| BlockParams::init(&config, i, &mut rng, device)).collect();
         Self {
+            config,
             wte,
             vocab,
             blocks,
-            ln_f_w: Param::constant("ln_f.weight".into(), DIM, 1.0, device),
-            ln_f_b: Param::constant("ln_f.bias".into(), DIM, 0.0, device),
-            rope: Rope::new(seq, device),
+            ln_f_w: Param::constant("ln_f.weight".into(), config.dim, 1.0, device),
+            ln_f_b: Param::constant("ln_f.bias".into(), config.dim, 0.0, device),
+            rope: Rope::new(config.head_dim, seq, device),
             device: device.clone(),
             opt: AdamW::default(),
             step: 0,
@@ -471,15 +509,17 @@ impl Model {
     /// One optimizer step with `_fwl`'s loss; returns the loss before the update.
     pub fn train_step(&mut self, tokens: Tensor<2, Int>, targets: Tensor<2, Int>, loss_chunk: usize) -> f32 {
         let [batch, seq] = tokens.dims();
+        let config = self.config;
+        let dim = config.dim;
         let step_no = self.step + 1;
 
         // Forward without a graph; block inputs kept for the recompute.
         let wte_values: Vec<Tensor<1>> = self.wte.iter().map(|param| param.value.clone()).collect();
-        let mut x = embed(&table(&self.vocab, &wte_values), &tokens);
+        let mut x = embed(&table(&self.vocab, &wte_values, dim), &tokens);
         let mut inputs = Vec::with_capacity(self.blocks.len());
         for block in &self.blocks {
             inputs.push(x.clone());
-            x = block.values().forward(x, &self.rope);
+            x = block.values(&config).forward(&config, x, &self.rope);
         }
         let hidden = layer_norm(x.clone(), self.ln_f_w.value.clone(), Some(self.ln_f_b.value.clone()), LN_EPS);
         self.trace.mark(format_args!("step {step_no}: forward ({} blocks, final norm)", self.blocks.len()));
@@ -493,11 +533,11 @@ impl Model {
             let len = loss_chunk.min(seq - start);
             let h = hidden.clone().narrow(1, start, len).autodiff().require_grad();
             let leaves = self.wte_leaves();
-            let readout = table(&self.vocab, &leaves);
+            let readout = table(&self.vocab, &leaves, dim);
             let mut nll: Option<Tensor<1>> = None;
             for offset in (0..len).step_by(POS_STEP) {
                 let count = POS_STEP.min(len - offset);
-                let rows = h.clone().narrow(1, offset, count).reshape([batch * count, DIM]);
+                let rows = h.clone().narrow(1, offset, count).reshape([batch * count, dim]);
                 let target = targets.clone().narrow(1, start + offset, count).reshape([batch * count, 1]);
                 let part = sliced_nll(rows, &readout, target);
                 nll = Some(match nll {
@@ -532,7 +572,7 @@ impl Model {
         for (index, (block, input)) in self.blocks.iter_mut().zip(inputs).enumerate().rev() {
             let x_leaf = input.autodiff().require_grad();
             let leaves = block.leaves();
-            let out = BlockTensors::from_flat(leaves.clone()).forward(x_leaf.clone(), &self.rope);
+            let out = BlockTensors::from_flat(&config, leaves.clone()).forward(&config, x_leaf.clone(), &self.rope);
             let mut grads = out.mul(grad).sum().backward();
             block.accumulate(&leaves, &mut grads);
             grad = x_leaf.grad_remove(&mut grads).expect("gradient of the block's input");
@@ -542,7 +582,7 @@ impl Model {
 
         // The tied weight's embedding side.
         let leaves = self.wte_leaves();
-        let embedded = embed(&table(&self.vocab, &leaves), &tokens);
+        let embedded = embed(&table(&self.vocab, &leaves, dim), &tokens);
         let mut grads = embedded.mul(grad).sum().backward();
         self.wte_accumulate(&leaves, &mut grads);
         self.trace.mark(format_args!("step {step_no}: embedding backward"));
@@ -561,5 +601,26 @@ impl Model {
 fn sample_memory(device: &Device, peak: &mut Option<u64>) {
     if let Some(usage) = device.memory_pool_usage() {
         *peak = Some(peak.map_or(usage.bytes_reserved, |seen| seen.max(usage.bytes_reserved)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TINY: ModelConfig = ModelConfig::TINY;
+
+    #[test]
+    fn untrained_model_guesses_uniformly() {
+        let device = Device::flex();
+        let mut model = Model::init(TINY, TINY.max_seq_len, 300, &device, 0);
+        let mut rng = SplitMix64::new(1);
+        let mut draw = || {
+            let ids: Vec<i64> = (0..TINY.max_seq_len).map(|_| rng.below(TINY.vocab_size as u64) as i64).collect();
+            Tensor::<2, Int>::from_data(TensorData::new(ids, [1, TINY.max_seq_len]), &device)
+        };
+        let (tokens, targets) = (draw(), draw());
+        let loss = model.train_step(tokens, targets, 100);
+        assert!((loss - (TINY.vocab_size as f32).ln()).abs() < 0.5, "loss {loss}");
     }
 }

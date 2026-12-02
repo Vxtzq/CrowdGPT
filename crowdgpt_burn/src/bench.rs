@@ -13,132 +13,113 @@
 //!     CROWDGPT_BURN_TRACE=1 systemd-cat -t crowdgpt-burn \
 //!         crowdgpt-burn bench --layers 1 --seq 128 --steps 1 --warmup 0
 
+use std::path::PathBuf;
+use std::process::ExitCode;
 use std::time::Instant;
 
 use burn::tensor::{Device, Int, Tensor, TensorData};
+use clap::ValueEnum;
+use clap::builder::RangedU64ValueParser;
 use serde_json::json;
 
 use crate::devices::Selector;
-use crate::model::{LOSS_CHUNK, MAX_SEQ_LEN, Model, N_LAYERS, SplitMix64, VOCAB_CHUNK, VOCAB_SIZE};
+use crate::model::{LOSS_CHUNK, Model, ModelConfig, SplitMix64, VOCAB_CHUNK};
 
-/// `PRESETS["real"]` in bench_throughput.py.
-const PRESET_SEQ: usize = MAX_SEQ_LEN;
-const PRESET_BATCH: usize = 1;
 const WEIGHT_SEED: u64 = 0;
 const DATA_SEED: u64 = 1;
 
-const USAGE: &str = "\
-usage: crowdgpt-burn bench [options]
+#[derive(Clone, Copy, ValueEnum)]
+enum Preset {
+    /// The model the network trains
+    Real,
+    /// A toy model, to check a device in seconds
+    Tiny,
+}
 
-  --device auto|gpu:N|cpu
-                        auto: the GPU wgpu ranks first; gpu:N: entry N of
-                        `crowdgpt-burn devices`; cpu: Burn's CPU backend (default: auto)
-  --preset real         the shipped model configuration (default: real)
-  --steps N             measured steps (default: 10)
-  --warmup N            unmeasured steps first (default: 2)
-  --seq N               positions per sequence (default: 2048)
-  --batch N             sequences per step (default: 1)
-  --loss-chunk N        positions per loss chunk (default: 256)
-  --vocab-chunk N       vocabulary rows per slice, 0 for one slice; smaller keeps
-                        GPU jobs short on slow GPUs (default: 16384)
-  --layers N            trim blocks after build (smoke tests only)
-  --round-steps N       steps per round, for the projection (default: 500)
-  --round-seq N         positions per step, for the projection (default: 2048)
-  --devices N           fleet size for the round projection (default: 1)
-  --out PATH            also write the JSON here";
+impl Preset {
+    fn config(self) -> ModelConfig {
+        match self {
+            Self::Real => ModelConfig::default(),
+            Self::Tiny => ModelConfig::TINY,
+        }
+    }
 
-struct Args {
-    device: String,
-    preset: String,
+    fn name(self) -> &'static str {
+        match self {
+            Self::Real => "real",
+            Self::Tiny => "tiny",
+        }
+    }
+}
+
+fn positive() -> RangedU64ValueParser<usize> {
+    RangedU64ValueParser::new().range(1..)
+}
+
+#[derive(clap::Args)]
+pub struct Args {
+    /// auto (the GPU wgpu ranks first), cpu, or gpu:N from `crowdgpt-burn devices`
+    #[arg(long, default_value = "auto")]
+    device: Selector,
+
+    #[arg(long, value_enum, default_value = "real")]
+    preset: Preset,
+
+    /// Measured steps
+    #[arg(long, default_value_t = 10, value_parser = positive())]
     steps: usize,
+
+    /// Unmeasured steps first
+    #[arg(long, default_value_t = 2)]
     warmup: usize,
+
+    /// Positions per sequence [default: the preset's longest]
+    #[arg(long, value_parser = positive())]
     seq: Option<usize>,
-    batch: Option<usize>,
-    loss_chunk: Option<usize>,
+
+    /// Sequences per step
+    #[arg(long, default_value_t = 1, value_parser = positive())]
+    batch: usize,
+
+    /// Positions per loss chunk
+    #[arg(long, default_value_t = LOSS_CHUNK, value_parser = positive())]
+    loss_chunk: usize,
+
+    /// Vocabulary rows per slice, 0 for one slice; smaller keeps GPU jobs short
+    #[arg(long, default_value_t = VOCAB_CHUNK)]
     vocab_chunk: usize,
+
+    /// Trim blocks after build (smoke tests only)
+    #[arg(long)]
     layers: Option<usize>,
+
+    /// Steps per round, for the projection
+    #[arg(long, default_value_t = 500, value_parser = positive())]
     round_steps: usize,
+
+    /// Positions per step, for the projection
+    #[arg(long, default_value_t = 2048, value_parser = positive())]
     round_seq: usize,
+
+    /// Fleet size, for the projection
+    #[arg(long, default_value_t = 1, value_parser = positive())]
     devices: usize,
-    out: Option<String>,
-    help: bool,
+
+    /// Also write the JSON here
+    #[arg(long)]
+    out: Option<PathBuf>,
 }
 
-impl Default for Args {
-    fn default() -> Self {
-        Self {
-            device: "auto".into(),
-            preset: "real".into(),
-            steps: 10,
-            warmup: 2,
-            seq: None,
-            batch: None,
-            loss_chunk: None,
-            vocab_chunk: VOCAB_CHUNK,
-            layers: None,
-            round_steps: 500,
-            round_seq: 2048,
-            devices: 1,
-            out: None,
-            help: false,
-        }
-    }
-}
-
-fn parse(argv: &[String]) -> Result<Args, String> {
-    let mut args = Args::default();
-    let mut rest = argv.iter();
-    while let Some(arg) = rest.next() {
-        let (key, inline) = match arg.split_once('=') {
-            Some((key, value)) => (key, Some(value.to_string())),
-            None => (arg.as_str(), None),
-        };
-        let mut value = || inline.clone().or_else(|| rest.next().cloned()).ok_or(format!("{key} needs a value"));
-        let number = |text: String| text.parse::<usize>().map_err(|_| format!("{key}: not a number: {text:?}"));
-        match key {
-            "-h" | "--help" => args.help = true,
-            "--device" => args.device = value()?,
-            "--preset" => args.preset = value()?,
-            "--steps" => args.steps = number(value()?)?,
-            "--warmup" => args.warmup = number(value()?)?,
-            "--seq" => args.seq = Some(number(value()?)?),
-            "--batch" => args.batch = Some(number(value()?)?),
-            "--loss-chunk" => args.loss_chunk = Some(number(value()?)?),
-            "--vocab-chunk" => args.vocab_chunk = number(value()?)?,
-            "--layers" => args.layers = Some(number(value()?)?),
-            "--round-steps" => args.round_steps = number(value()?)?,
-            "--round-seq" => args.round_seq = number(value()?)?,
-            "--devices" => args.devices = number(value()?)?,
-            "--out" => args.out = Some(value()?),
-            "--overheads" => {
-                return Err("--overheads is not supported: blocks are always recomputed, like the client's default".into());
-            }
-            _ => return Err(format!("unknown option {arg:?}")),
-        }
-    }
-    Selector::parse(&args.device)?;
-    if args.preset != "real" {
-        return Err(format!("--preset must be real, not {:?}", args.preset));
-    }
-    if args.steps == 0 {
-        return Err("--steps must be at least 1".into());
-    }
-    if args.seq.is_some_and(|seq| seq == 0 || seq > MAX_SEQ_LEN) {
-        return Err(format!("--seq must be between 1 and {MAX_SEQ_LEN}"));
-    }
-    if args.batch == Some(0) || args.loss_chunk == Some(0) {
-        return Err("--batch and --loss-chunk must be at least 1".into());
-    }
-    if args.round_steps == 0 || args.round_seq == 0 || args.devices == 0 {
-        return Err("--round-steps, --round-seq and --devices must be at least 1".into());
-    }
-    Ok(args)
-}
-
-/// `torch.randint(0, VOCAB_SIZE, (bs, sl))`, from the host generator.
-fn random_batch(rng: &mut SplitMix64, batch: usize, seq: usize, device: &Device) -> (Tensor<2, Int>, Tensor<2, Int>) {
+/// `torch.randint(0, vocab, (bs, sl))`, from the host generator.
+fn random_batch(
+    rng: &mut SplitMix64,
+    vocab: usize,
+    batch: usize,
+    seq: usize,
+    device: &Device,
+) -> (Tensor<2, Int>, Tensor<2, Int>) {
     let mut draw = || -> Tensor<2, Int> {
-        let ids: Vec<i64> = (0..batch * seq).map(|_| rng.below(VOCAB_SIZE as u64) as i64).collect();
+        let ids: Vec<i64> = (0..batch * seq).map(|_| rng.below(vocab as u64) as i64).collect();
         Tensor::from_data(TensorData::new(ids, [batch, seq]), device)
     };
     let inputs = draw();
@@ -151,38 +132,30 @@ fn round(value: f64, digits: i32) -> f64 {
     (value * scale).round() / scale
 }
 
-pub fn main(argv: &[String]) -> i32 {
-    let args = match parse(argv) {
-        Ok(args) => args,
-        Err(message) => {
-            eprintln!("crowdgpt-burn bench: {message}\n{USAGE}");
-            return 2;
-        }
-    };
-    if args.help {
-        println!("{USAGE}");
-        return 0;
+pub fn run(args: &Args) -> ExitCode {
+    let full = args.preset.config();
+    let seq = args.seq.unwrap_or(full.max_seq_len);
+    if seq > full.max_seq_len {
+        eprintln!("crowdgpt-burn bench: --seq is at most {} for this preset", full.max_seq_len);
+        return ExitCode::from(2);
     }
-
-    let selector = Selector::parse(&args.device).expect("validated by parse");
-    let device_name = selector.label();
-    let device = match selector.open() {
+    let device_name = args.device.label();
+    let device = match args.device.open() {
         Ok(device) => device,
         Err(message) => {
             eprintln!("crowdgpt-burn bench: {message}");
-            return 2;
+            return ExitCode::from(2);
         }
     };
-    let seq = args.seq.unwrap_or(PRESET_SEQ);
-    let batch = args.batch.unwrap_or(PRESET_BATCH);
-    let loss_chunk = args.loss_chunk.unwrap_or(LOSS_CHUNK);
+    let Args { batch, loss_chunk, .. } = *args;
     // As in bench_throughput.py, 0 keeps every block.
     let layers = match args.layers {
-        Some(n) if n > 0 && n < N_LAYERS => n,
-        _ => N_LAYERS,
+        Some(n) if n > 0 && n < full.n_layers => n,
+        _ => full.n_layers,
     };
+    let config = ModelConfig { n_layers: layers, ..full };
 
-    let mut model = Model::init(layers, seq, args.vocab_chunk, &device, WEIGHT_SEED);
+    let mut model = Model::init(config, seq, args.vocab_chunk, &device, WEIGHT_SEED);
     if model.trace.enabled() {
         let tasks = std::env::var("CUBECL_WGPU_MAX_TASKS").unwrap_or_else(|_| "32 (default)".into());
         eprintln!(
@@ -194,14 +167,14 @@ pub fn main(argv: &[String]) -> i32 {
     model.trace.mark(format_args!("init: {} parameters uploaded", model.num_params()));
     let mut data = SplitMix64::new(DATA_SEED);
     for _ in 0..args.warmup {
-        let (inputs, targets) = random_batch(&mut data, batch, seq, &device);
+        let (inputs, targets) = random_batch(&mut data, config.vocab_size, batch, seq, &device);
         model.train_step(inputs, targets, loss_chunk);
     }
     device.sync().expect("device failed during warmup");
     let start = Instant::now();
     let mut losses = Vec::with_capacity(args.steps);
     for _ in 0..args.steps {
-        let (inputs, targets) = random_batch(&mut data, batch, seq, &device);
+        let (inputs, targets) = random_batch(&mut data, config.vocab_size, batch, seq, &device);
         losses.push(model.train_step(inputs, targets, loss_chunk));
     }
     device.sync().expect("device failed during the measured steps");
@@ -217,9 +190,9 @@ pub fn main(argv: &[String]) -> i32 {
         "config": {
             "batch": batch,
             "layers": layers,
-            "preset": args.preset,
+            "preset": args.preset.name(),
             "seq": seq,
-            "trimmedLayers": N_LAYERS - layers,
+            "trimmedLayers": full.n_layers - layers,
         },
         "cuda": null,
         "device": device_name,
@@ -254,9 +227,13 @@ pub fn main(argv: &[String]) -> i32 {
     println!("{text}");
     if let Some(path) = &args.out {
         if let Err(error) = std::fs::write(path, format!("{text}\n")) {
-            eprintln!("crowdgpt-burn bench: cannot write {path}: {error}");
-            return 1;
+            eprintln!("crowdgpt-burn bench: cannot write {}: {error}", path.display());
+            return ExitCode::FAILURE;
         }
     }
-    if tokens_per_second_rounded.is_finite() && tokens_per_second_rounded > 0.0 { 0 } else { 1 }
+    if tokens_per_second_rounded.is_finite() && tokens_per_second_rounded > 0.0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }

@@ -1,14 +1,13 @@
 //! `crowdgpt-burn devices` and the `--device` selector. The JSON is for the
 //! client's GPU picker; `gpu:N` is entry N, like `cuda:N`.
 
+use std::process::ExitCode;
+use std::str::FromStr;
+
 use burn::tensor::{Device, DeviceKind};
 use serde_json::json;
 
-const USAGE: &str = "\
-usage: crowdgpt-burn devices
-
-Prints the GPUs this build can reach as JSON; `--device gpu:N` selects entry N.";
-
+#[derive(Clone, Copy)]
 pub enum Selector {
     /// The GPU wgpu ranks first; `CUBECL_WGPU_DEFAULT_DEVICE` overrides it.
     Auto,
@@ -17,8 +16,10 @@ pub enum Selector {
     Cpu,
 }
 
-impl Selector {
-    pub fn parse(text: &str) -> Result<Self, String> {
+impl FromStr for Selector {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
         match text {
             "auto" => Ok(Self::Auto),
             "cpu" => Ok(Self::Cpu),
@@ -26,10 +27,12 @@ impl Selector {
                 .strip_prefix("gpu:")
                 .and_then(|index| index.parse().ok())
                 .map(Self::Gpu)
-                .ok_or(format!("--device must be auto, cpu or gpu:N, not {text:?}")),
+                .ok_or("expected auto, cpu or gpu:N".into()),
         }
     }
+}
 
+impl Selector {
     /// For the JSON, like `str(torch.device)`.
     pub fn label(&self) -> String {
         match self {
@@ -62,15 +65,7 @@ impl Selector {
     }
 }
 
-pub fn main(argv: &[String]) -> i32 {
-    if let Some(arg) = argv.first() {
-        if arg == "-h" || arg == "--help" {
-            println!("{USAGE}");
-            return 0;
-        }
-        eprintln!("crowdgpt-burn devices: unknown option {arg:?}\n{USAGE}");
-        return 2;
-    }
+pub fn run() -> ExitCode {
     let gpus: Vec<_> = Device::enumerate_physical()
         .into_iter()
         .enumerate()
@@ -84,5 +79,5 @@ pub fn main(argv: &[String]) -> i32 {
         })
         .collect();
     println!("{}", serde_json::to_string_pretty(&gpus).expect("the list serialises"));
-    0
+    ExitCode::SUCCESS
 }
