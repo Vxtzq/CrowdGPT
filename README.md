@@ -163,6 +163,11 @@ crowdgpt --login --user NAME
 
 `--login` also accepts `CROWDGPT_PASSWORD` or `--password`, with the same caveat as above. It saves the session in `checkpoints/auth_token.json` and exits without training.
 
+To recover an account, choose **Forgot password?** in the desktop or web client,
+or open `/auth/reset-password` on your coordinator. Use the email you registered
+with, then sign in again with your new password. The coordinator must have
+password recovery enabled.
+
 
 ## Troubleshooting
 
