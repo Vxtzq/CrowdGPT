@@ -174,6 +174,11 @@ check these paths to find client logs, project files, and simply delete this fol
 
 ### Diagnostics
 
+CrowdGPT also records logs in `logs/client.log` next to the installation, or in the persistent data
+directory when `checkpoints` is a symlink. The log rotates at 5 MiB with three backups. Set
+`CROWDGPT_LOG_FILE=0` to disable it, or use `CROWDGPT_LOG_LEVEL`, `CROWDGPT_LOG_MAX_BYTES`,
+and `CROWDGPT_LOG_BACKUPS` to adjust the defaults.
+
 Before reporting a launch or training problem, run the read-only environment check:
 
 ```bash
