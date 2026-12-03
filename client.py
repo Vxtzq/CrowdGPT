@@ -4172,8 +4172,9 @@ def _engram_select_rows(row_mass, max_frac=0.10, mass_frac=0.995):
 # ~2.3 M tokens a task over 227,865 buckets is ~10 hits per bucket, so the mass is nearly uniform
 # and production logged "22,786 rows (10.00% of table, 66.8 MB) cover 24.68% of update mass
 # [cap 10% cut 75.32%]" on every task. Without a residual that 75% is gone for good. With one it
-# moves to the next task, a row goes out once its accumulated update outranks the others, and
-# every task's update reaches the coordinator -- the contract `crowd_sparse` gives the base delta.
+# stays with its row and goes out the next time that row is sent, so nothing is dropped -- the
+# contract `crowd_sparse` gives the base delta. Which rows are sent is still chosen by this task's
+# update in a shared pool (see `_engram_sparse_delta`), by update + residual when alone in it.
 #
 # On disk, not in RAM: 227,865 x 1536 fp16 is 668 MB, the containers are capped at 16 GiB with a
 # 12.9 GiB peak, and the residual is touched once per task. A file also survives restarts and
@@ -4300,7 +4301,17 @@ def _engram_ef_open(shape, step=None, se=None, emit=None, hb=None, path=None):
     except OSError as e:
         log.warning(f"[ENGRAM] error feedback off for this task: {e}"); return None
 
-def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, residual=None):
+def _engram_pool_is_solo(md):
+    """True only when the task says this client is alone in its pool (a power solo pool). A pool's
+    membership is fixed once it trains, so this is the set the coordinator averages rows over;
+    anything missing or odd counts as shared."""
+    try:
+        cc = (md or {}).get("crossCheck") or {}; sc = (md or {}).get("shardConfig") or {}
+        size = cc.get("cohortSize", sc.get("total"))
+        return size is not None and int(size) == 1
+    except (TypeError, ValueError, AttributeError): return False
+
+def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, residual=None, solo=False):
     """Upload the rows that actually moved, not a fixed slice of the table.
 
     Two separate things, and confusing them is what makes the tuning arbitrary:
@@ -4321,14 +4332,24 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, residual=None)
     0.005, so the tail tolerates coarse values the same way the base delta does. Quantising
     the row payload is where the bytes are; dropping rows is where the learning is lost.
 
-    ``residual`` (an `_EngramResidual`, None for none) adds error feedback: rows are ranked by
-    this task's update plus what earlier tasks did not deliver, a sent row is clipped under the
+    ``residual`` (an `_EngramResidual`, None for none) adds error feedback: a selected row is
+    sent as this task's update plus what earlier tasks did not deliver, clipped under the
     coordinator's row cap, and everything not sent -- unselected rows, the clipped excess, the
     bf16 rounding of sent rows -- goes to the residual's pending file for `settle()` to commit.
+
+    WHICH rows go is still decided by this task's update alone, as without a residual: duo
+    members train the same slice with the same seed, so their updates match but their residuals
+    do not (each comes from its own earlier partners). The coordinator averages a row over the
+    members that sent it, so a row only one of them picked counts at full weight instead of 1/2;
+    ranking by update + residual over-applied the engram 1.4x in duos and 2.7x in pools of 16
+    (simulated with the server's rule). Same rows on both sides keeps each residual at 1/2, and
+    the two copies of a dropped update add back to one. ``solo`` (the client is alone in its pool,
+    `_engram_pool_is_solo`) ranks by update + residual instead: no partner to agree with, and the
+    rows nobody ranks high still get out.
     """
     n = table.shape[0]; rn = torch.empty(n, device=table.device); rd = rn
     ref = iew_bf16.to(table.device) if iew_bf16.device != table.device else iew_bf16
-    if residual is None:
+    if residual is None or not solo:
         for i in range(0, n, chunk): rn[i:i + chunk] = (table[i:i + chunk] - ref[i:i + chunk].float()).abs().sum(dim=1)
     else:
         rd = torch.empty(n, device=table.device)   # this task's own update, for the shape report below
@@ -4367,7 +4388,7 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, residual=None)
     _mb = len(ai) * int(table.shape[1]) * 2 / (1024 * 1024)
     _ef = residual is not None and not residual.failed
     log.info(f"[ENGRAM] {len(ai):,} rows ({len(ai) / max(1, n):.2%} of table, {_mb:.1f} MB) "
-             f"cover {covered:.2%} of update mass{' (incl. carried)' if _ef else ''}"
+             f"cover {covered:.2%} of update mass{' (incl. carried)' if (_ef and solo) else ''}"
              + (f" [cap {max_frac:.0%} cut {omitted:.2%}]" if omitted > 1e-4 else "")
              + f" | row mass median {_med:.3g}, mean/median "
                f"{(_mean / _med if _med else 0.0):.2f}, {_near:.0%} of rows within 2x median")
@@ -5068,7 +5089,7 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         if ENGRAM_ACTIVE and iew is not None:
             eng_ef = _engram_ef_open(tuple(iew.shape), gs, se, emit, hb)
-            si, sv = _engram_sparse_delta(model.engram.table.weight.data, iew, residual=eng_ef)
+            si, sv = _engram_sparse_delta(model.engram.table.weight.data, iew, residual=eng_ef, solo=_engram_pool_is_solo(md))
             if len(si) > 0: emit('log', f"[ENGRAM] uploading {len(si):,} sparse row updates")
         else: si, sv = np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
         iew = None; has_engram = bool(len(si) > 0); engram_sparse_count = int(len(si))

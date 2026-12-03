@@ -7,6 +7,11 @@ through the real `_engram_sparse_delta` on a small table (4,096 x 32) whose rows
 direction plus per-task noise, near-uniform heavy-tailed masses and Poisson hit counts, and
 check the contract the base delta already has: delivered + carried = produced.
 
+Which rows go is decided by this task's update alone, as on main, unless the client is alone in
+its pool: duo members train the same slice with the same seed, so they must pick the same rows
+or the coordinator (which averages a row over the members that sent it) over-applies the rows
+only one of them sent. A solo client ranks rows by update + residual.
+
 Delivered after T tasks is ``1 - |U - S|_1 / |U|_1`` with U the sum of the updates the tasks
 produced and S the sum of the rows the coordinator received (bf16, as decoded).
 
@@ -90,24 +95,24 @@ class EngramErrorFeedbackTests(unittest.TestCase):
         cls = getattr(self.client, "_EngramResidual", None)
         return None if cls is None else cls(self.path, shape, step)
 
-    def _encode(self, table, ref, res):
+    def _encode(self, table, ref, res, solo=False):
         if res is None:
             return self.client._engram_sparse_delta(table, ref)
-        return self.client._engram_sparse_delta(table, ref, residual=res)
+        return self.client._engram_sparse_delta(table, ref, residual=res, solo=solo)
 
     def _carried(self, shape=(N, D)):
         res = self._residual(10 ** 9, shape)
         r = None if res is None else res.read(0, shape[0])
         return torch.zeros(shape) if r is None else torch.from_numpy(r).float()
 
-    def _run(self, tasks, feedback=True, accepted=lambda t: True, stream=None):
+    def _run(self, tasks, feedback=True, accepted=lambda t: True, stream=None, solo=False):
         """Run ``tasks`` tasks; return (delivered after each task, U, S, largest sent row norm)."""
         st = stream or _Stream()
         U = torch.zeros(N, D); S = torch.zeros(N, D); out = []; top = 0.0
         for t in range(tasks):
             d = st.next()
             res = self._residual(t) if feedback else None
-            si, sv = self._encode(st.ref.float() + d, st.ref, res)
+            si, sv = self._encode(st.ref.float() + d, st.ref, res, solo=solo)
             ok = accepted(t)
             if res is not None:
                 res.settle(ok)
@@ -121,8 +126,8 @@ class EngramErrorFeedbackTests(unittest.TestCase):
 
     # -- the stream ----------------------------------------------------------------------------
 
-    def test_feedback_delivers_the_mass_the_cap_drops(self):
-        got, U, S, _ = self._run(20)
+    def test_a_solo_client_delivers_the_mass_the_cap_drops(self):
+        got, U, S, _ = self._run(20, solo=True)
         msg = f"delivered after 1/5/20 tasks: {got[0]:.3f} / {got[4]:.3f} / {got[19]:.3f}"
         # Task 1 has nothing carried: it covers what the cap covers, as before.
         self.assertLess(got[0], 0.35, msg)
@@ -132,6 +137,58 @@ class EngramErrorFeedbackTests(unittest.TestCase):
         self.assertTrue(all(b >= a - 1e-3 for a, b in zip(got, got[1:])), msg)
         lost = float((U - S - self._carried()).abs().sum() / U.abs().sum())
         self.assertLess(lost, 0.01, f"{msg}; lost for good {lost:.4f}")
+
+    def test_in_a_pool_nothing_is_lost_either(self):
+        got, U, S, _ = self._run(20)
+        msg = f"delivered after 1/5/20 tasks: {got[0]:.3f} / {got[4]:.3f} / {got[19]:.3f}"
+        # Rows ranked by this task's update only: the rows that rank high go out with what they
+        # carried, the rest wait. Slower than solo, but nothing is dropped.
+        self.assertLess(got[0], 0.35, msg)
+        self.assertGreater(got[19], got[0] + 0.10, msg)
+        lost = float((U - S - self._carried()).abs().sum() / U.abs().sum())
+        self.assertLess(lost, 0.01, f"{msg}; lost for good {lost:.4f}")
+
+    def test_in_a_pool_the_rows_are_the_ones_main_picks(self):
+        st = _Stream(seed=11)
+        self._run(3, stream=_Stream(seed=12))                            # some residual to carry
+        res = self._residual(3)
+        table = st.ref.float() + st.next()
+        si, _ = self._encode(table, st.ref, res)
+        if res is not None:
+            res.settle(True)
+        plain, _ = self.client._engram_sparse_delta(table, st.ref)
+        self.assertEqual(si.tolist(), plain.tolist())
+
+    def test_duo_members_with_the_same_update_send_the_same_rows(self):
+        # Same slice, same seed: equal updates. Different partners before: different residuals.
+        st = _Stream(seed=13)
+        member = {}
+        for name, seed in (("a", 21), ("b", 22)):
+            self.path = self.tmp / f"{name}.f16"
+            self._run(4, stream=_Stream(seed=seed))                      # each its own history
+            member[name] = self.path
+        d = st.next(); sent = {}
+        for name in ("a", "b"):
+            for solo in (False, True):
+                self.path = member[name]
+                res = self._residual(4)
+                self.assertIsNotNone(res, "client has no engram error feedback")
+                si, sv = self._encode(st.ref.float() + d, st.ref, res, solo=solo)
+                res.settle(False)                                        # keep the history for the other call
+                sent[name, solo] = (si.tolist(), sv)
+        self.assertEqual(sent["a", False][0], sent["b", False][0])
+        # Each sends its own carried mass with them, so the values differ.
+        self.assertFalse(np.array_equal(sent["a", False][1], sent["b", False][1]))
+        # Ranked by update + residual they would pick different rows: what the coordinator over-applies.
+        self.assertNotEqual(sent["a", True][0], sent["b", True][0])
+
+    def test_pool_size_from_the_task(self):
+        solo = self.client._engram_pool_is_solo
+        self.assertTrue(solo({"crossCheck": {"cohortSize": 1}}))
+        self.assertTrue(solo({"shardConfig": {"total": 1}}))
+        self.assertFalse(solo({"crossCheck": {"cohortSize": 2}, "shardConfig": {"total": 1}}))
+        for md in ({}, None, {"crossCheck": None}, {"crossCheck": {"cohortSize": "x"}}, {"crossCheck": {"cohortSize": 0}}):
+            self.assertFalse(solo(md), md)
 
     def test_without_feedback_the_cap_loses_the_same_share_every_task(self):
         got, U, S, _ = self._run(20, feedback=False)
@@ -166,8 +223,8 @@ class EngramErrorFeedbackTests(unittest.TestCase):
         again = self._residual(6)
         self.assertTrue(again.loaded)
         self.assertTrue(torch.equal(torch.from_numpy(again.read(0, N)).float(), before))
-        # The next task, with no new update at all, sends the rows that were held back.
-        si2, sv2 = self._encode(st.ref.float(), st.ref, again)
+        # The next task, with no new update at all, sends the rows that were held back (solo).
+        si2, sv2 = self._encode(st.ref.float(), st.ref, again, solo=True)
         again.settle(True)
         self.assertGreater(len(si2), 0)
         self.assertFalse(set(si.tolist()) & set(si2.tolist()))
@@ -180,7 +237,7 @@ class EngramErrorFeedbackTests(unittest.TestCase):
             d = big if t == 0 else torch.zeros(N, D)
             res = self._residual(t)
             self.assertIsNotNone(res, "client has no engram error feedback")
-            si, sv = self._encode(st.ref.float() + d, st.ref, res)
+            si, sv = self._encode(st.ref.float() + d, st.ref, res, solo=True)
             res.settle(True)
             if len(si):
                 idx, vals = _decode(si, sv)
@@ -192,9 +249,10 @@ class EngramErrorFeedbackTests(unittest.TestCase):
         self.assertLess(float(self._carried().abs().max()), 1e-3)
 
     def test_no_sent_row_exceeds_the_server_cap_on_the_stream(self):
-        stream = _Stream(scale=0.5)                                      # rows of norm ~0.5..20
-        _, _, _, top = self._run(10, stream=stream)
-        self.assertLessEqual(top, SERVER_ROW_NORM_MAX)
+        for solo in (False, True):
+            self.path = self.tmp / f"cap-{solo}.f16"
+            _, _, _, top = self._run(10, stream=_Stream(scale=0.5), solo=solo)   # rows of norm ~0.5..20
+            self.assertLessEqual(top, SERVER_ROW_NORM_MAX, f"solo={solo}")
 
     # -- commit only after the coordinator accepted ----------------------------------------------
 
