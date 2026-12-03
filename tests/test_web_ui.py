@@ -490,17 +490,17 @@ class ClientHtmlUserTheme(unittest.TestCase):
 
 _FAKE_CTX = (
     "function fakeCtx(){const ops=[];let path=[];const c={ops,"
-    "beginPath(){path=[]},arc(...a){path.push(a)},clearRect(){ops.push({op:'clear'})},"
+    "beginPath(){path=[]},moveTo(...a){path.push(a)},lineTo(...a){path.push(a)},closePath(){},clearRect(){ops.push({op:'clear'})},"
     "fill(){ops.push({op:'fill',style:c.fillStyle,path})},stroke(){ops.push({op:'stroke',style:c.strokeStyle,path})},"
     "fillText(t){ops.push({op:'text',text:t,style:c.fillStyle})},save(){},restore(){},clip(){ops.push({op:'clip'})},"
     "drawImage(i){ops.push({op:'image',src:i.src})}};return c}"
 )
-_FAV_COLOURS = "{bg:'B',track:'T',accent:'A',muted:'M',text:'X'}"
+_FAV_COLOURS = "{accent:'A',muted:'M',text:'X'}"
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class ClientHtmlFavicon(unittest.TestCase):
-    """The tab icon shows training progress as a ring drawn from the theme colours."""
+    """The tab icon shows training progress as a hexagon drawn from the theme colours."""
 
     def _js(self, expr):
         src = "\n".join(_page_line(p) for p in ("function faviconState(", "function drawFavicon("))
@@ -524,31 +524,55 @@ class ClientHtmlFavicon(unittest.TestCase):
             with self.subTest(expr=expr):
                 self.assertEqual(self._js(expr), want)
 
-    def _draw(self, state, glyph="C"):
+    def _draw(self, state, glyph=""):
         return self._js(f"(()=>{{const c=fakeCtx();drawFavicon(c,64,{state},{_FAV_COLOURS},{json.dumps(glyph)});"
                         "return c.ops})()")
 
-    def test_progress_arc_starts_at_top_and_follows_fraction(self):
-        ops = self._draw("{ring:'accent',frac:0.25}")
-        arcs = [o for o in ops if o["op"] == "stroke" and o["style"] == "A"]
-        self.assertEqual(len(arcs), 1)
-        _x, _y, _r, start, end = arcs[0]["path"][0]
-        self.assertAlmostEqual(start, -math.pi / 2)
-        self.assertAlmostEqual(end, 0)
+    def _progress_path(self, frac):
+        ops = self._draw(f"{{ring:'accent',frac:{frac}}}")
+        strokes = [o for o in ops if o["op"] == "stroke" and o["style"] == "A"]
+        self.assertEqual(len(strokes), 1)
+        return strokes[0]["path"]
 
-    def test_busy_ring_uses_muted_colour_over_track(self):
+    def test_progress_runs_clockwise_from_top_centre(self):
+        path = self._progress_path(0.25)
+        self.assertAlmostEqual(path[0][0], 32)
+        self.assertLess(path[0][1], 32)
+        # A quarter of the way round a flat-topped hexagon is its right-hand corner.
+        self.assertGreater(path[-1][0], 32)
+        self.assertAlmostEqual(path[-1][1], 32)
+
+    def test_progress_length_follows_fraction(self):
+        def length(path):
+            return sum(math.dist(a, b) for a, b in zip(path, path[1:]))
+        full = length(self._progress_path(1))
+        for frac in (0.05, 0.25, 0.5, 0.7, 0.97):
+            with self.subTest(frac=frac):
+                self.assertAlmostEqual(length(self._progress_path(frac)) / full, frac)
+
+    def test_outline_is_a_flat_topped_hexagon(self):
+        outline = next(o for o in self._draw("{ring:'none',frac:0}") if o["op"] == "stroke")
+        corners = outline["path"][1:-1]
+        self.assertEqual(len(corners), 6)
+        self.assertAlmostEqual(corners[0][1], corners[-1][1])
+        self.assertAlmostEqual(corners[1][1], 32)
+        self.assertAlmostEqual(corners[4][1], 32)
+
+    def test_busy_ring_uses_muted_colour_over_outline(self):
         styles = [o["style"] for o in self._draw("{ring:'muted',frac:0.5}") if o["op"] == "stroke"]
-        self.assertEqual(styles, ["T", "M"])
+        self.assertEqual(styles, ["X", "M"])
 
-    def test_idle_draws_disc_and_glyph_only(self):
+    def test_idle_default_is_the_bare_logo_outline(self):
+        ops = self._draw("{ring:'none',frac:0}")
+        self.assertEqual([(o["op"], o.get("style")) for o in ops], [("clear", None), ("stroke", "X")])
+
+    def test_custom_glyph_is_drawn_inside_the_outline(self):
         ops = self._draw("{ring:'none',frac:0}", glyph="🧠")
-        self.assertFalse([o for o in ops if o["op"] == "stroke"])
         self.assertIn({"op": "text", "text": "🧠", "style": "X"}, ops)
-        self.assertIn("B", [o["style"] for o in ops if o["op"] == "fill"])
 
-    def test_empty_ring_skips_arc(self):
+    def test_empty_ring_skips_progress(self):
         styles = [o["style"] for o in self._draw("{ring:'accent',frac:0}") if o["op"] == "stroke"]
-        self.assertEqual(styles, ["T"])
+        self.assertEqual(styles, ["X"])
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
