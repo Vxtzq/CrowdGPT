@@ -4175,6 +4175,7 @@ def _engram_select_rows(row_mass, max_frac=0.10, mass_frac=0.995):
 # stays with its row and goes out the next time that row is sent, so nothing is dropped -- the
 # contract `crowd_sparse` gives the base delta. Which rows are sent is still chosen by this task's
 # update in a shared pool (see `_engram_sparse_delta`), by update + residual when alone in it.
+# Only solo pools and duos carry a residual (`_engram_ef_mode`); larger pools send as main does.
 #
 # On disk, not in RAM: 227,865 x 1536 fp16 is 668 MB, the containers are capped at 16 GiB with a
 # 12.9 GiB peak, and the residual is touched once per task. A file also survives restarts and
@@ -4185,8 +4186,8 @@ def _engram_select_rows(row_mass, max_frac=0.10, mass_frac=0.995):
 # Committed only once the coordinator accepted the delta: a task writes `<file>.pending`, and the
 # uploader moves it over the residual on acceptance and deletes it otherwise. A refused or failed
 # upload leaves the residual as it was before the task, so the mass it carried goes out next time
-# (that task's own engram update is dropped with the task). CROWDGPT_ENGRAM_EF=0 turns it off and
-# deletes the file.
+# (that task's own engram update is dropped with the task). CROWDGPT_ENGRAM_EF=0 on the client, or
+# crossCheck.engramErrorFeedback = false in the coordinator's task, turns it off and deletes the file.
 _ENGRAM_EF_FILE = "engram_residual.f16"
 _ENGRAM_EF_CHUNK = 8192   # rows per step: 50 MB per fp32 temporary at dim 1536, ~4 live at once
 
@@ -4276,14 +4277,23 @@ class _EngramResidual:
             else: self.pending.unlink(missing_ok=True)
         except OSError as e: log.warning(f"[ENGRAM] error-feedback residual not {'saved' if accepted else 'dropped'}: {e}")
 
+def _engram_ef_path():
+    """Where this process keeps its residual. One file per training process: with per-GPU state
+    folders (#210's `_state_dir()`), this is the line to point at them."""
+    return CHECKPOINT_DIR / _ENGRAM_EF_FILE
+
+def _engram_ef_drop(path=None):
+    """Delete the residual and any pending file: feedback was switched off."""
+    path = Path(path) if path is not None else _engram_ef_path()
+    for p in (path, path.with_name(path.name + ".pending")):
+        try: p.unlink()
+        except OSError: pass
+
 def _engram_ef_open(shape, step=None, se=None, emit=None, hb=None, path=None):
     """The residual for this task's engram tail, or None (feedback off, or not usable now)."""
-    path = Path(path) if path is not None else CHECKPOINT_DIR / _ENGRAM_EF_FILE
+    path = Path(path) if path is not None else _engram_ef_path()
     if not _engram_ef_enabled():
-        for p in (path, path.with_name(path.name + ".pending")):
-            try: p.unlink()
-            except OSError: pass
-        return None
+        _engram_ef_drop(path); return None
     # The previous task's upload decides whether its pending file becomes the residual, so it must
     # be settled before this task reads it. `_submit_delta_background` would wait for it right after
     # anyway; the only change is that this task's encode no longer overlaps the end of that upload.
@@ -4301,15 +4311,50 @@ def _engram_ef_open(shape, step=None, se=None, emit=None, hb=None, path=None):
     except OSError as e:
         log.warning(f"[ENGRAM] error feedback off for this task: {e}"); return None
 
-def _engram_pool_is_solo(md):
-    """True only when the task says this client is alone in its pool (a power solo pool). A pool's
-    membership is fixed once it trains, so this is the set the coordinator averages rows over;
-    anything missing or odd counts as shared."""
+def _engram_pool_size(md):
+    """The pool size the task states (crossCheck.cohortSize, else shardConfig.total), or None. A
+    pool's membership is fixed once it trains, so this is the set the coordinator averages rows over."""
     try:
         cc = (md or {}).get("crossCheck") or {}; sc = (md or {}).get("shardConfig") or {}
         size = cc.get("cohortSize", sc.get("total"))
-        return size is not None and int(size) == 1
-    except (TypeError, ValueError, AttributeError): return False
+        return int(size) if size is not None and int(size) > 0 else None
+    except (TypeError, ValueError, AttributeError): return None
+
+def _engram_pool_is_solo(md):
+    """True only when the task says this client is alone in its pool (a power solo pool);
+    anything missing or odd counts as shared."""
+    return _engram_pool_size(md) == 1
+
+_ENGRAM_EF_MAX_POOL = 2
+
+def _engram_ef_mode(md, cohort_mode):
+    """How this task's engram tail uses the residual, and why not when it does not.
+
+    The coordinator averages a row over the pool members that sent it, so a carried row is only
+    safe where the members agree on which rows to send:
+
+    * "solo": alone in its pool, nobody to agree with: rows ranked by update + residual.
+    * "shared": a duo training one slice with one seed (cohort mode): rows ranked by this task's
+      update, as on main, each sent as update + residual.
+    * "skip": sent exactly as on main, the residual kept for a later task: a pool of 3 or more
+      (rescue seats make those), a pool not in cohort mode, or no pool size in the task.
+    * "off": switched off by CROWDGPT_ENGRAM_EF=0 or by the coordinator
+      (crossCheck.engramErrorFeedback = false); the caller deletes the residual.
+
+    Simulated with the coordinator's averaging rule, duos stay at or below 1.01x of the update
+    every member would send uncapped, even when their data differ completely; pools of 3 with
+    different data reach 1.21x, pools of 16 1.69x. Hence the limit of 2.
+    """
+    if not _engram_ef_enabled(): return "off", None
+    try: server_off = ((md or {}).get("crossCheck") or {}).get("engramErrorFeedback", True) is False
+    except AttributeError: server_off = False
+    if server_off: return "off", "the coordinator turned it off (crossCheck.engramErrorFeedback)"
+    size = _engram_pool_size(md)
+    if size == 1: return "solo", None
+    if size is None: return "skip", "the task states no pool size"
+    if not cohort_mode: return "skip", f"pool of {size} is not training one shared slice"
+    if size > _ENGRAM_EF_MAX_POOL: return "skip", f"pool of {size} (only solo pools and duos carry a residual)"
+    return "shared", None
 
 def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, residual=None, solo=False):
     """Upload the rows that actually moved, not a fixed slice of the table.
@@ -5088,8 +5133,11 @@ def run_single_round_wrapper(srv, at, se, emit):
         _clear_accel_cache(train_device); _trim_heap()
 
         if ENGRAM_ACTIVE and iew is not None:
-            eng_ef = _engram_ef_open(tuple(iew.shape), gs, se, emit, hb)
-            si, sv = _engram_sparse_delta(model.engram.table.weight.data, iew, residual=eng_ef, solo=_engram_pool_is_solo(md))
+            ef_mode, ef_why = _engram_ef_mode(md, cohort_mode)
+            if ef_why: emit('log', f"[ENGRAM] error feedback off for this task: {ef_why}")
+            if ef_mode == "off": _engram_ef_drop()
+            elif ef_mode != "skip": eng_ef = _engram_ef_open(tuple(iew.shape), gs, se, emit, hb)
+            si, sv = _engram_sparse_delta(model.engram.table.weight.data, iew, residual=eng_ef, solo=ef_mode == "solo")
             if len(si) > 0: emit('log', f"[ENGRAM] uploading {len(si):,} sparse row updates")
         else: si, sv = np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
         iew = None; has_engram = bool(len(si) > 0); engram_sparse_count = int(len(si))

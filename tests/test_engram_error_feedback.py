@@ -10,7 +10,8 @@ check the contract the base delta already has: delivered + carried = produced.
 Which rows go is decided by this task's update alone, as on main, unless the client is alone in
 its pool: duo members train the same slice with the same seed, so they must pick the same rows
 or the coordinator (which averages a row over the members that sent it) over-applies the rows
-only one of them sent. A solo client ranks rows by update + residual.
+only one of them sent. A solo client ranks rows by update + residual. Pools of 3 or more send
+as main does (`_engram_ef_mode`): simulated, they over-apply when their members' data differ.
 
 Delivered after T tasks is ``1 - |U - S|_1 / |U|_1`` with U the sum of the updates the tasks
 produced and S the sum of the rows the coordinator received (bf16, as decoded).
@@ -189,6 +190,48 @@ class EngramErrorFeedbackTests(unittest.TestCase):
         self.assertFalse(solo({"crossCheck": {"cohortSize": 2}, "shardConfig": {"total": 1}}))
         for md in ({}, None, {"crossCheck": None}, {"crossCheck": {"cohortSize": "x"}}, {"crossCheck": {"cohortSize": 0}}):
             self.assertFalse(solo(md), md)
+
+    def test_only_solo_pools_and_duos_carry_a_residual(self):
+        if not hasattr(self.client, "_engram_ef_mode"):
+            self.fail("client has no _engram_ef_mode")
+        mode = self.client._engram_ef_mode
+        pool = lambda n, **cc: {"crossCheck": {"enabled": True, "cohortSize": n, **cc}}
+        self.assertEqual(mode(pool(1), True), ("solo", None))
+        self.assertEqual(mode(pool(1), False), ("solo", None))         # nobody to agree with
+        self.assertEqual(mode({"shardConfig": {"total": 1}}, False), ("solo", None))
+        self.assertEqual(mode(pool(2), True), ("shared", None))
+        for md, cohort, why in ((pool(2), False, "pool of 2 is not training one shared slice"),
+                                (pool(3), True, "pool of 3 (only solo pools and duos carry a residual)"),
+                                (pool(16), True, "pool of 16 (only solo pools and duos carry a residual)"),
+                                ({}, True, "the task states no pool size"),
+                                (None, True, "the task states no pool size")):
+            self.assertEqual(mode(md, cohort), ("skip", why), md)
+
+    def test_the_coordinator_or_the_volunteer_can_switch_it_off(self):
+        if not hasattr(self.client, "_engram_ef_mode"):
+            self.fail("client has no _engram_ef_mode")
+        mode = self.client._engram_ef_mode
+        off = {"crossCheck": {"cohortSize": 1, "engramErrorFeedback": False}}
+        self.assertEqual(mode(off, True)[0], "off")
+        self.assertIn("coordinator", mode(off, True)[1])
+        self.assertEqual(mode({"crossCheck": {"cohortSize": 1, "engramErrorFeedback": True}}, True)[0], "solo")
+        os.environ["CROWDGPT_ENGRAM_EF"] = "0"
+        self.assertEqual(mode({"crossCheck": {"cohortSize": 1}}, True), ("off", None))
+        del os.environ["CROWDGPT_ENGRAM_EF"]
+        res = self.client._engram_ef_open((N, D), 0, path=self.path)
+        st = _Stream(seed=8)
+        self._encode(st.ref.float() + st.next(), st.ref, res); res.settle(True)
+        self.assertTrue(self.path.exists())
+        self.client._engram_ef_drop(self.path)
+        self.assertFalse(self.path.exists())
+
+    def test_the_training_loop_follows_the_mode(self):
+        import inspect
+        src = inspect.getsource(self.client.run_single_round_wrapper)
+        self.assertIn("ef_mode, ef_why = _engram_ef_mode(md, cohort_mode)", src)
+        self.assertIn('if ef_mode == "off": _engram_ef_drop()', src)
+        self.assertIn('elif ef_mode != "skip": eng_ef = _engram_ef_open(', src)
+        self.assertIn('residual=eng_ef, solo=ef_mode == "solo")', src)
 
     def test_without_feedback_the_cap_loses_the_same_share_every_task(self):
         got, U, S, _ = self._run(20, feedback=False)
