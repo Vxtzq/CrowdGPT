@@ -3,7 +3,7 @@
 
 use burn::tensor::{Device, IndexingUpdateOp, Int, Tensor, TensorData};
 
-use crate::model::{AdamW, Master, SplitMix64, add_assign, upload};
+use crate::model::{Master, SplitMix64, Update, add_assign, sum_squares, upload};
 
 struct Slice {
     start: usize,
@@ -154,9 +154,13 @@ impl Head {
         (loss, Tensor::cat(hidden_grad, 0))
     }
 
-    pub fn apply(&mut self, opt: &AdamW, step: u32) {
+    pub fn grad_sum_squares(&self) -> f64 {
+        self.slices.iter().map(|slice| sum_squares(&slice.grad)).sum()
+    }
+
+    pub fn apply(&mut self, update: &Update) {
         for slice in &mut self.slices {
-            slice.master.apply(&slice.grad, opt, step);
+            slice.master.apply(&slice.grad, update);
             slice.grad.fill(0.0);
         }
     }
@@ -164,6 +168,11 @@ impl Head {
     #[cfg(test)]
     pub fn weights(&self) -> Vec<f32> {
         self.slices.iter().flat_map(|slice| slice.master.weights.iter().copied()).collect()
+    }
+
+    #[cfg(test)]
+    pub fn exp_avg(&self) -> Vec<f32> {
+        self.slices.iter().flat_map(|slice| slice.master.exp_avg.iter().copied()).collect()
     }
 
     #[cfg(test)]

@@ -90,6 +90,11 @@ impl Engram {
         &self.weights
     }
 
+    #[cfg(test)]
+    pub fn exp_avg(&self) -> &[f32] {
+        &self.exp_avg
+    }
+
     /// Zeros in the rows this step did not touch.
     #[cfg(test)]
     pub fn grad(&self) -> Vec<f32> {

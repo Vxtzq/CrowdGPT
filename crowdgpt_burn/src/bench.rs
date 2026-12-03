@@ -22,7 +22,7 @@ use clap::builder::RangedU64ValueParser;
 use serde_json::json;
 
 use crate::devices::Selector;
-use crate::model::{Chunks, Model, ModelConfig, SplitMix64};
+use crate::model::{Chunks, Model, ModelConfig, Schedule, SplitMix64};
 
 const WEIGHT_SEED: u64 = 0;
 const DATA_SEED: u64 = 1;
@@ -79,6 +79,14 @@ pub struct Args {
     /// Sequences per step
     #[arg(long, default_value_t = 1, value_parser = positive())]
     batch: usize,
+
+    /// Steps per optimizer update; client.py trains with 32
+    #[arg(long, default_value_t = 1, value_parser = positive())]
+    accum: usize,
+
+    /// Clip the base gradients to this norm; client.py trains with 1
+    #[arg(long)]
+    clip_norm: Option<f64>,
 
     /// Positions per loss chunk
     #[arg(long, default_value_t = Chunks::default().loss, value_parser = positive())]
@@ -157,14 +165,15 @@ pub fn run(args: &Args) -> ExitCode {
     let engram_rows = if args.no_engram { 0 } else { full.engram_rows };
     let config = ModelConfig { n_layers: layers, engram_rows, ..full };
 
-    let mut model = Model::init(config, seq, chunks, &device, WEIGHT_SEED);
+    let schedule = Schedule { accum: args.accum, clip_norm: args.clip_norm };
+    let mut model = Model::init(config, seq, chunks, schedule, &device, WEIGHT_SEED);
     if model.trace.enabled() {
         let tasks = std::env::var("CUBECL_WGPU_MAX_TASKS").unwrap_or_else(|_| "32 (default)".into());
         eprintln!(
             "[trace] device={device_name} layers={layers} engram_rows={engram_rows} seq={seq} batch={batch} \
-             loss_chunk={loss_chunk} job_rows={job_rows} \
+             accum={} clip_norm={:?} loss_chunk={loss_chunk} job_rows={job_rows} \
              attn_chunk={attn_chunk} vocab_chunk={} warmup={} steps={} CUBECL_WGPU_MAX_TASKS={tasks}",
-            args.vocab_chunk, args.warmup, args.steps
+            args.accum, args.clip_norm, args.vocab_chunk, args.warmup, args.steps
         );
     }
     model.trace.mark(format_args!("init: {} parameters", model.num_params()));
@@ -173,6 +182,7 @@ pub fn run(args: &Args) -> ExitCode {
         let (inputs, targets) = random_batch(&mut data, config.vocab_size, batch * seq);
         model.train_step(&inputs, &targets, batch);
     }
+    model.finish();
     device.sync().expect("device failed during warmup");
     let start = Instant::now();
     let mut losses = Vec::with_capacity(args.steps);
@@ -180,6 +190,7 @@ pub fn run(args: &Args) -> ExitCode {
         let (inputs, targets) = random_batch(&mut data, config.vocab_size, batch * seq);
         losses.push(model.train_step(&inputs, &targets, batch));
     }
+    model.finish();
     device.sync().expect("device failed during the measured steps");
     let seconds = start.elapsed().as_secs_f64();
 
