@@ -4165,7 +4165,213 @@ def _engram_select_rows(row_mass, max_frac=0.10, mass_frac=0.995):
     if not idx: return torch.empty(0, dtype=torch.long), 0.0, 0.0
     return torch.tensor(idx, dtype=torch.long, device=row_mass.device), covered, omitted
 
-def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
+# ---------------------------------------------------------------------------
+# Engram error feedback
+#
+# The tail ships at most CROWDGPT_ENGRAM_DELTA_MAX_FRAC (10%) of the rows, and the rows are dense:
+# ~2.3 M tokens a task over 227,865 buckets is ~10 hits per bucket, so the mass is nearly uniform
+# and production logged "22,786 rows (10.00% of table, 66.8 MB) cover 24.68% of update mass
+# [cap 10% cut 75.32%]" on every task. Without a residual that 75% is gone for good. With one it
+# stays with its row and goes out the next time that row is sent, so nothing is dropped -- the
+# contract `crowd_sparse` gives the base delta. Which rows are sent is still chosen by this task's
+# update in a shared pool (see `_engram_sparse_delta`), by update + residual when alone in it.
+# Only solo pools and duos carry a residual (`_engram_ef_mode`); larger pools send as main does.
+#
+# On disk, not in RAM: 227,865 x 1536 fp16 is 668 MB, the containers are capped at 16 GiB with a
+# 12.9 GiB peak, and the residual is touched once per task. A file also survives restarts and
+# auto-updates. fp16 for the same reason as `_spk2_residual`: small values, 3 more mantissa bits
+# than bf16. Plain reads and writes rather than np.memmap: a full disk raises OSError (caught,
+# the task runs without feedback) instead of SIGBUS on a page fault, and the file stays out of RSS.
+#
+# Committed only once the coordinator accepted the delta: a task writes `<file>.pending`, and the
+# uploader moves it over the residual on acceptance and deletes it otherwise. A refused or failed
+# upload leaves the residual as it was before the task, so the mass it carried goes out next time
+# (that task's own engram update is dropped with the task). CROWDGPT_ENGRAM_EF=0 on the client, or
+# crossCheck.engramErrorFeedback = false in the coordinator's task, turns it off and deletes the file.
+_ENGRAM_EF_FILE = "engram_residual.f16"
+_ENGRAM_EF_CHUNK = 8192   # rows per step: 50 MB per fp32 temporary at dim 1536, ~4 live at once
+
+def _engram_ef_enabled():
+    return os.environ.get("CROWDGPT_ENGRAM_EF", "1").strip().lower() not in ("0", "false", "no", "off")
+
+def _engram_ef_decay(solo=False):
+    """Share of the carried residual a shared pool keeps from one task to the next
+    (CROWDGPT_ENGRAM_EF_DECAY, default 0.9); 1.0 when alone in the pool.
+
+    In a shared pool the rows are ranked by this task's update only, so a row that rarely ranks
+    high never gets its residual out: over 100 simulated tasks 43% of the rows were never sent,
+    their residuals grew to 50-100x a typical row update, and a row finally sent jumped by up to
+    53x its own update -- many tasks' worth of stale update applied at once. Decaying by 0.9 per
+    task caps a residual at about 10 tasks' worth (simulated: at most 12x a typical row, flushes at
+    most 6.7x), which is what a solo client carries anyway: there the ranking includes the
+    residual and sends every row within 20 tasks, so it needs no decay."""
+    if solo: return 1.0
+    try: return min(1.0, max(0.0, float(os.environ.get("CROWDGPT_ENGRAM_EF_DECAY", "0.9"))))
+    except (TypeError, ValueError): return 0.9
+
+def _engram_row_clip():
+    """L2 cap for a sent row. The coordinator clips every row above ENGRAM_ROW_NORM_MAX (8.0) at
+    submit and again at aggregation, so the excess of a longer row is lost there; clip here, 2%
+    under the cap so bf16 rounding (< 0.2%) cannot push a row back over, and keep the excess."""
+    try: lim = float(os.environ.get("CROWDGPT_ENGRAM_ROW_NORM_MAX", "8.0"))
+    except (TypeError, ValueError): lim = 8.0
+    return 0.98 * (lim if (math.isfinite(lim) and lim > 0) else 8.0)
+
+class _EngramResidual:
+    """What the engram tail has not delivered yet: one fp16 row per bucket, in a file.
+
+    Header (64 B): magic, version, rows, dim, bytes per value, global step of the task that wrote
+    it. A file whose layout does not match the live table, or that was written at a later global
+    step than this task's (a new run, or a coordinator rollback), is deleted: another table's
+    mass carried into this one is noise, not feedback.
+    """
+    MAGIC = b"CGER"; VERSION = 1; HEADER = 64; FMT = "<4sIQIIq"
+
+    def __init__(self, path, shape, step=None):
+        self.path = Path(path); self.pending = self.path.with_name(self.path.name + ".pending")
+        self.rows, self.dim = int(shape[0]), int(shape[1])
+        try: self.step = int(step)
+        except (TypeError, ValueError): self.step = -1
+        self._out = None; self._written = 0; self.ready = False; self._settled = False; self.failed = False
+        try: self.pending.unlink()   # left by a round that died before its upload was decided
+        except FileNotFoundError: pass
+        self.loaded = self._check()
+
+    def _check(self):
+        try:
+            with open(self.path, "rb") as f: h = f.read(self.HEADER)
+            size = self.path.stat().st_size
+        except FileNotFoundError: return False
+        try: magic, ver, rows, dim, width, step = struct.unpack_from(self.FMT, h)
+        except struct.error: magic = None
+        if magic != self.MAGIC or ver != self.VERSION or width != 2: why = "unknown layout"
+        elif (rows, dim) != (self.rows, self.dim): why = f"it is {rows}x{dim}, the table {self.rows}x{self.dim}"
+        elif size != self.HEADER + self.rows * self.dim * 2: why = "truncated"
+        elif self.step >= 0 and step > self.step: why = f"written at global step {step}, this task is at {self.step}"
+        else: return True
+        log.info(f"[ENGRAM] error-feedback residual discarded ({why})")
+        try: self.path.unlink()
+        except OSError: pass
+        return False
+
+    def read(self, i, j):
+        """Rows [i, j) as fp16 (callers add them into fp32 in place: no fp32 copy of the chunk),
+        or None when there is nothing carried (or the file failed)."""
+        if not self.loaded or self.failed: return None
+        try:
+            a = np.fromfile(self.path, dtype="<f2", count=(j - i) * self.dim, offset=self.HEADER + i * self.dim * 2)
+            if a.size != (j - i) * self.dim: raise OSError(f"short read at row {i}")
+        except OSError as e:
+            log.warning(f"[ENGRAM] error feedback off for this task, residual unreadable: {e}")
+            self.failed = True; return None
+        return a.reshape(j - i, self.dim)
+
+    def write(self, rows):
+        """Append the next rows (fp32 tensor or array, table order) to the pending file; ``rows``
+        is clobbered. Never stores NaN/Inf: one diverged task must not poison every later upload,
+        and fp16 overflows at 65504. torch, not numpy, for the fp16 cast: numpy's is ~10x slower."""
+        if self._out is None:
+            self._out = open(self.pending, "wb")
+            self._out.write(struct.pack(self.FMT, self.MAGIC, self.VERSION, self.rows, self.dim, 2, self.step).ljust(self.HEADER, b"\0"))
+        r = torch.as_tensor(rows).detach().to("cpu", torch.float32).nan_to_num_(0.0, 0.0, 0.0).clamp_(-65504.0, 65504.0)
+        self._out.write(memoryview(r.to(torch.float16).numpy()).cast("B")); self._written += int(r.shape[0])
+
+    def finish(self, ok=True):
+        if self._out is not None:
+            try: self._out.close()
+            finally: self._out = None
+        self.ready = bool(ok) and self._written == self.rows
+        if not self.ready: self.settle(False)
+
+    def settle(self, accepted):
+        """Commit the pending residual if the coordinator accepted the delta, else drop it. Once."""
+        if self._settled: return
+        self._settled = True
+        try:
+            if accepted and self.ready: os.replace(self.pending, self.path)
+            else: self.pending.unlink(missing_ok=True)
+        except OSError as e: log.warning(f"[ENGRAM] error-feedback residual not {'saved' if accepted else 'dropped'}: {e}")
+
+def _engram_ef_path():
+    """Where this process keeps its residual. One file per training process: with per-GPU state
+    folders (#210's `_state_dir()`), this is the line to point at them."""
+    return CHECKPOINT_DIR / _ENGRAM_EF_FILE
+
+def _engram_ef_drop(path=None):
+    """Delete the residual and any pending file: feedback was switched off."""
+    path = Path(path) if path is not None else _engram_ef_path()
+    for p in (path, path.with_name(path.name + ".pending")):
+        try: p.unlink()
+        except OSError: pass
+
+def _engram_ef_open(shape, step=None, se=None, emit=None, hb=None, path=None):
+    """The residual for this task's engram tail, or None (feedback off, or not usable now)."""
+    path = Path(path) if path is not None else _engram_ef_path()
+    if not _engram_ef_enabled():
+        _engram_ef_drop(path); return None
+    # The previous task's upload decides whether its pending file becomes the residual, so it must
+    # be settled before this task reads it. `_submit_delta_background` would wait for it right after
+    # anyway; the only change is that this task's encode no longer overlaps the end of that upload.
+    if se is not None and not _wait_for_upload(se, emit, hb=hb): return None
+    if _upload_active(): return None
+    # The pending file sits next to the residual until the upload settles, and this task's delta
+    # file is written to the same directory right after: never let the first crowd out the second.
+    need = int(shape[0]) * int(shape[1]) * 2 + (1 << 30)
+    try: free = shutil.disk_usage(path.parent).free
+    except OSError: free = need
+    if free < need:
+        log.warning(f"[ENGRAM] error feedback off for this task: {free / 2 ** 30:.1f} GB free in {path.parent}, "
+                    f"it needs {need / 2 ** 30:.1f} GB"); return None
+    try: return _EngramResidual(path, shape, step)
+    except OSError as e:
+        log.warning(f"[ENGRAM] error feedback off for this task: {e}"); return None
+
+def _engram_pool_size(md):
+    """The pool size the task states (crossCheck.cohortSize, else shardConfig.total), or None. A
+    pool's membership is fixed once it trains, so this is the set the coordinator averages rows over."""
+    try:
+        cc = (md or {}).get("crossCheck") or {}; sc = (md or {}).get("shardConfig") or {}
+        size = cc.get("cohortSize", sc.get("total"))
+        return int(size) if size is not None and int(size) > 0 else None
+    except (TypeError, ValueError, AttributeError): return None
+
+def _engram_pool_is_solo(md):
+    """True only when the task says this client is alone in its pool (a power solo pool);
+    anything missing or odd counts as shared."""
+    return _engram_pool_size(md) == 1
+
+_ENGRAM_EF_MAX_POOL = 2
+
+def _engram_ef_mode(md, cohort_mode):
+    """How this task's engram tail uses the residual, and why not when it does not.
+
+    The coordinator averages a row over the pool members that sent it, so a carried row is only
+    safe where the members agree on which rows to send:
+
+    * "solo": alone in its pool, nobody to agree with: rows ranked by update + residual.
+    * "shared": a duo training one slice with one seed (cohort mode): rows ranked by this task's
+      update, as on main, each sent as update + residual.
+    * "skip": sent exactly as on main, the residual kept for a later task: a pool of 3 or more
+      (rescue seats make those), a pool not in cohort mode, or no pool size in the task.
+    * "off": switched off by CROWDGPT_ENGRAM_EF=0 or by the coordinator
+      (crossCheck.engramErrorFeedback = false); the caller deletes the residual.
+
+    Simulated with the coordinator's averaging rule, duos stay at or below 1.01x of the update
+    every member would send uncapped, even when their data differ completely; pools of 3 with
+    different data reach 1.21x, pools of 16 1.69x. Hence the limit of 2.
+    """
+    if not _engram_ef_enabled(): return "off", None
+    try: server_off = ((md or {}).get("crossCheck") or {}).get("engramErrorFeedback", True) is False
+    except AttributeError: server_off = False
+    if server_off: return "off", "the coordinator turned it off (crossCheck.engramErrorFeedback)"
+    size = _engram_pool_size(md)
+    if size == 1: return "solo", None
+    if size is None: return "skip", "the task states no pool size"
+    if not cohort_mode: return "skip", f"pool of {size} is not training one shared slice"
+    if size > _ENGRAM_EF_MAX_POOL: return "skip", f"pool of {size} (only solo pools and duos carry a residual)"
+    return "shared", None
+
+def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, residual=None, solo=False):
     """Upload the rows that actually moved, not a fixed slice of the table.
 
     Two separate things, and confusing them is what makes the tuning arbitrary:
@@ -4185,10 +4391,36 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
     3072 B, and the server applies it as `avg * lr * trust * pw_total` with `pw_total` ~
     0.005, so the tail tolerates coarse values the same way the base delta does. Quantising
     the row payload is where the bytes are; dropping rows is where the learning is lost.
+
+    ``residual`` (an `_EngramResidual`, None for none) adds error feedback: a selected row is
+    sent as this task's update plus what earlier tasks did not deliver, clipped under the
+    coordinator's row cap, and everything not sent -- unselected rows, the clipped excess, the
+    bf16 rounding of sent rows -- goes to the residual's pending file for `settle()` to commit.
+    A shared pool keeps 0.9 of the residual per task (`_engram_ef_decay`), which bounds how stale
+    a carried row can get.
+
+    WHICH rows go is still decided by this task's update alone, as without a residual: duo
+    members train the same slice with the same seed, so their updates match but their residuals
+    do not (each comes from its own earlier partners). The coordinator averages a row over the
+    members that sent it, so a row only one of them picked counts at full weight instead of 1/2;
+    ranking by update + residual over-applied the engram 1.4x in duos and 2.7x in pools of 16
+    (simulated with the server's rule). Same rows on both sides keeps each residual at 1/2, and
+    the two copies of a dropped update add back to one. ``solo`` (the client is alone in its pool,
+    `_engram_pool_is_solo`) ranks by update + residual instead: no partner to agree with, and the
+    rows nobody ranks high still get out.
     """
-    n = table.shape[0]; rn = torch.empty(n, device=table.device)
+    n = table.shape[0]; rn = torch.empty(n, device=table.device); rd = rn; decay = _engram_ef_decay(solo)
     ref = iew_bf16.to(table.device) if iew_bf16.device != table.device else iew_bf16
-    for i in range(0, n, chunk): rn[i:i + chunk] = (table[i:i + chunk] - ref[i:i + chunk].float()).abs().sum(dim=1)
+    if residual is None or not solo:
+        for i in range(0, n, chunk): rn[i:i + chunk] = (table[i:i + chunk] - ref[i:i + chunk].float()).abs().sum(dim=1)
+    else:
+        rd = torch.empty(n, device=table.device)   # this task's own update, for the shape report below
+        for i in range(0, n, _ENGRAM_EF_CHUNK):
+            j = min(n, i + _ENGRAM_EF_CHUNK); d = table[i:j].float() - ref[i:j]; rd[i:j] = d.abs().sum(dim=1)
+            r = residual.read(i, j)
+            if r is not None: d += decay * torch.from_numpy(r).to(d.device)
+            rn[i:j] = d.abs().sum(dim=1)
+        if residual.failed: rn = rd
     max_frac = frac
     if max_frac is None:
         try: max_frac = float(os.environ.get("CROWDGPT_ENGRAM_DELTA_MAX_FRAC", "0.10"))
@@ -4211,18 +4443,51 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
     # concentration, 0.5+ for uniform decay. Production reported a 10% cap covering 29% of the
     # mass, which is neither, so this line is what decides which of the two fixes applies.
     try:
-        _med = float(rn.median()); _mean = float(rn.mean())
-        _near = float((rn <= 2.0 * _med).float().mean()) if _med > 0 else 0.0
+        _med = float(rd.median()); _mean = float(rd.mean())
+        _near = float((rd <= 2.0 * _med).float().mean()) if _med > 0 else 0.0
     except Exception:
         _med = _mean = _near = 0.0
     _mb = len(ai) * int(table.shape[1]) * 2 / (1024 * 1024)
+    _ef = residual is not None and not residual.failed
     log.info(f"[ENGRAM] {len(ai):,} rows ({len(ai) / max(1, n):.2%} of table, {_mb:.1f} MB) "
-             f"cover {covered:.2%} of update mass"
+             f"cover {covered:.2%} of update mass{' (incl. carried)' if (_ef and solo) else ''}"
              + (f" [cap {max_frac:.0%} cut {omitted:.2%}]" if omitted > 1e-4 else "")
              + f" | row mass median {_med:.3g}, mean/median "
                f"{(_mean / _med if _med else 0.0):.2f}, {_near:.0%} of rows within 2x median")
+    if _ef:
+        try: return _engram_ef_rows(table, ref, ai, residual, float(rd.sum()), decay)
+        except OSError as e:   # disk full or gone: send this task's rows as before, keep the old residual
+            log.warning(f"[ENGRAM] error feedback off for this task, residual not written: {e}")
     sv = (table[ai] - ref[ai].float()).to(torch.bfloat16).view(torch.int16).detach().cpu().numpy().view(np.uint16)
     return ai.detach().cpu().numpy().astype(np.uint32), sv
+
+def _engram_ef_rows(table, ref, ai, residual, fresh, decay=1.0):
+    """Second pass of `_engram_sparse_delta` under error feedback: build the sent rows from
+    delta + residual, clipped under the coordinator's row cap and rounded to bf16, and write
+    (delta + residual - sent) for every row to the pending residual, in table order."""
+    n, dim = int(table.shape[0]), int(table.shape[1]); k = int(ai.numel()); lim = _engram_row_clip()
+    slot = torch.full((n,), -1, dtype=torch.long); slot[ai.cpu()] = torch.arange(k)
+    out = torch.empty(k, dim, dtype=torch.bfloat16); carried = 0.0; clipped = 0
+    try:
+        for i in range(0, n, _ENGRAM_EF_CHUNK):
+            j = min(n, i + _ENGRAM_EF_CHUNK); c = table[i:j].float() - ref[i:j]
+            r = residual.read(i, j)
+            if residual.failed: raise OSError("residual became unreadable")   # never commit a half-read one
+            if r is not None: c += decay * torch.from_numpy(r).to(c.device)
+            s = slot[i:j]; m = (s >= 0).nonzero().squeeze(1)
+            if m.numel():
+                md = m.to(c.device); rows = c[md]
+                scale = (lim / rows.norm(dim=1, keepdim=True).clamp_min(1e-12)).clamp(max=1.0)
+                clipped += int((scale < 1.0).sum()); q = (rows * scale).to(torch.bfloat16)
+                out[s[m]] = q.cpu(); c[md] = rows - q.float()
+            carried += float(c.abs().sum()); residual.write(c)
+    except BaseException:
+        residual.finish(ok=False); raise
+    residual.finish()
+    log.info(f"[ENGRAM] error feedback: {carried / max(fresh, 1e-12):.2f}x this task's update mass carried "
+             f"to the next task ({residual.rows * residual.dim * 2 / 2 ** 20:.0f} MB on disk)"
+             + (f", {clipped:,} rows clipped to L2 {lim:.2f}" if clipped else ""))
+    return ai.detach().cpu().numpy().astype(np.uint32), out.view(torch.int16).numpy().view(np.uint16)
 
 def _ngd1_frame(n, scales_f16, packed_bits):
     """One NGD1 frame: magic, (count, block) header, fp16 block scales, sign bits, zlib.
@@ -4364,15 +4629,20 @@ def _bg_emit(emit):
         return emit(ev, *a, **k)
     return _e
 
-def _submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=None, timing=None):
+def _submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=None, timing=None, after=None):
     global _upload_thread, _inflight_task_id
     # Only one upload at a time: if the previous one is still running, hold this (already written) delta until it is done.
     # The previous upload itself is never cancelled here. A refusal (hb) before the hand-over discards this delta.
+    # `after(accepted)` runs once on every path, True only if the coordinator accepted the delta, and before the
+    # uploader counts as finished (the engram residual commits on it; the next task waits for that).
     if not _wait_for_upload(se, emit, hb=hb) or (hb is not None and not hb.commit()):
         emit('log', "Coordinator refused this client; delta discarded, no upload." if hb is not None and hb.rejected is not None
              else "Stopped while waiting to upload; delta discarded.")
         try: os.unlink(delta_path)
         except OSError: pass
+        if after is not None:
+            try: after(False)
+            except Exception: pass
         if timing is not None: timing.finish(ok=False, error="upload_not_started")
         return False
     with _upload_lock:
@@ -4389,6 +4659,9 @@ def _submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=
                 try: os.unlink(delta_path)
                 except OSError: pass
             finally:
+                if after is not None:
+                    try: after(ok)
+                    except Exception: pass
                 _upload_timing = None
                 if _inflight_task_id == _tid_up: _inflight_task_id = None
                 if timing is not None: timing.finish(ok=ok, error=None if ok else "upload_failed")
@@ -4610,7 +4883,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     cr = rs["current_round"]; timing.set_round(cr)
     timing.phase("queue", time.monotonic() - round_started)
     hb = HeartbeatManager(srv, h, cr, se, emit); hb.start()
-    model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = None
+    model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = None; eng_ef = None
     micro_step = 0; lval = 10.0; tt = 0; tid = ""; tried_cpu_fallback = False
     cohort_mode = False; cc_seed = cc_steps = cc_bs = cc_accum = cc_autocast = None; cc_optim = "any"
     optim_mode = None
@@ -4877,7 +5150,11 @@ def run_single_round_wrapper(srv, at, se, emit):
         _clear_accel_cache(train_device); _trim_heap()
 
         if ENGRAM_ACTIVE and iew is not None:
-            si, sv = _engram_sparse_delta(model.engram.table.weight.data, iew)
+            ef_mode, ef_why = _engram_ef_mode(md, cohort_mode)
+            if ef_why: emit('log', f"[ENGRAM] error feedback off for this task: {ef_why}")
+            if ef_mode == "off": _engram_ef_drop()
+            elif ef_mode != "skip": eng_ef = _engram_ef_open(tuple(iew.shape), gs, se, emit, hb)
+            si, sv = _engram_sparse_delta(model.engram.table.weight.data, iew, residual=eng_ef, solo=ef_mode == "solo")
             if len(si) > 0: emit('log', f"[ENGRAM] uploading {len(si):,} sparse row updates")
         else: si, sv = np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
         iew = None; has_engram = bool(len(si) > 0); engram_sparse_count = int(len(si))
@@ -4938,7 +5215,8 @@ def run_single_round_wrapper(srv, at, se, emit):
         finally: iw = None; model = None; del si, sv, pl, _block; _clear_accel_cache(train_device); _trim_heap()
         
         upload_size_mb = delta_size / (1024 * 1024); meta = {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "deltaCodec": _codec, **_base_meta, **submit_extra}
-        timing_handoff = _submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused
+        timing_handoff = _submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing,   # discards the delta if refused
+                                                  after=eng_ef.settle if eng_ef is not None else None)
         uck.clear()
         threading.Thread(target=prefetch_latest_hf_weights, args=(se, emit), daemon=True).start()
         if not timing_handoff:
@@ -4947,6 +5225,7 @@ def run_single_round_wrapper(srv, at, se, emit):
         exc_type = type(e); exc_text = f"{type(e).__name__}: {e}"[:200] if isinstance(e, Exception) else ""; raise
     finally:
         rejected = hb.close(); model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = None
+        if eng_ef is not None and not timing_handoff: eng_ef.settle(False)   # never handed to the uploader
         _clear_accel_cache(train_device)
         try: prune_hf_cache()
         except Exception: pass
