@@ -1941,6 +1941,20 @@ def _can_disable_checkpoint(bs, sl, u8, budget_gb, margin=1.25):
     spare = budget - estimate_vram_bytes(bs, sl, u8)
     return spare > margin * _checkpoint_extra_bytes(bs, sl)
 
+def _initial_use_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8):
+    """Activation checkpointing for a freshly built model.
+
+    efa77ee made this VRAM-aware; the line that applied it was lost in merge a459833, so every
+    model since has recomputed every block. Only a fully resident model is a candidate (all
+    blocks and the head on the accelerator, engram table on the host, so nothing else is
+    spending the same spare VRAM), and only when the conservative estimate leaves room for
+    every layer's activations. If it is ever wrong, the first rung of `_train_step_safe`'s OOM
+    ladder turns checkpointing back on and retries the same batch.
+    """
+    if is_cpu or int(gpu_layers) < N_LAYERS or not head_on_gpu or engram_on_gpu: return True
+    try: return not _can_disable_checkpoint(bs, sl, u8, memory_config["ram_gb"])
+    except Exception: return True
+
 def recommend_batch_size(sl=MAX_SEQ_LEN, force_mode=None):
     """force_mode: None = native (8bit if available, else 32); "adamw8bit" = force 8bit (2 bytes/param);
     "adamw32" = force fp32 (8 bytes/param). Forcing matters because 8bit<->fp32 changes the VRAM
@@ -2685,6 +2699,7 @@ class SotaGPT(nn.Module):
         _eng_u8 = u8_override if u8_override is not None else _optimizer_8bit_available(bn)
         self.engram_on_gpu = _engram_gpu_enabled(bn, device, bs, sl, _eng_u8) if ENGRAM_ACTIVE else False
         self.engram_device = device if self.engram_on_gpu else self.cpu_device
+        self.use_ckpt = _initial_use_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8)
         self.wte = nn.Embedding(VOCAB_SIZE, DIM); self.engram = EngramMemory(bn, device, table_device=self.engram_device)
         self.blocks = nn.ModuleList([Block() for _ in range(N_LAYERS)])
         self.ln_f = nn.LayerNorm(DIM); self.lm_head = nn.Linear(DIM, VOCAB_SIZE, bias=False)
