@@ -84,7 +84,7 @@ class EngramErrorFeedbackTests(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp(prefix="engram-ef-"))
         self.path = self.tmp / "engram_residual.f16"
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        for k in ("CROWDGPT_ENGRAM_EF", "CROWDGPT_ENGRAM_DELTA_MAX_FRAC", "CROWDGPT_ENGRAM_DELTA_MASS"):
+        for k in ("CROWDGPT_ENGRAM_EF", "CROWDGPT_ENGRAM_EF_DECAY", "CROWDGPT_ENGRAM_DELTA_MAX_FRAC", "CROWDGPT_ENGRAM_DELTA_MASS"):
             self.addCleanup(os.environ.pop, k, None)
             os.environ.pop(k, None)
 
@@ -139,15 +139,41 @@ class EngramErrorFeedbackTests(unittest.TestCase):
         lost = float((U - S - self._carried()).abs().sum() / U.abs().sum())
         self.assertLess(lost, 0.01, f"{msg}; lost for good {lost:.4f}")
 
-    def test_in_a_pool_nothing_is_lost_either(self):
+    def test_in_a_pool_nothing_is_lost_without_decay(self):
+        # The bookkeeping: with CROWDGPT_ENGRAM_EF_DECAY=1 what is not delivered is all carried.
+        os.environ["CROWDGPT_ENGRAM_EF_DECAY"] = "1"
         got, U, S, _ = self._run(20)
         msg = f"delivered after 1/5/20 tasks: {got[0]:.3f} / {got[4]:.3f} / {got[19]:.3f}"
-        # Rows ranked by this task's update only: the rows that rank high go out with what they
-        # carried, the rest wait. Slower than solo, but nothing is dropped.
         self.assertLess(got[0], 0.35, msg)
         self.assertGreater(got[19], got[0] + 0.10, msg)
         lost = float((U - S - self._carried()).abs().sum() / U.abs().sum())
         self.assertLess(lost, 0.01, f"{msg}; lost for good {lost:.4f}")
+
+    def test_in_a_pool_the_carried_rows_stay_bounded(self):
+        # Rows ranked by this task's update only: a row that rarely ranks high never gets its
+        # residual out, so without decay it piles up; 0.9 per task caps it at 9 tasks' worth.
+        st = _Stream(); own = torch.zeros(N)                         # each row's largest update
+        for _ in range(20): own = torch.maximum(own, st.next().norm(dim=1))
+        os.environ["CROWDGPT_ENGRAM_EF_DECAY"] = "1"
+        self._run(20)
+        piled = float((self._carried().norm(dim=1) / own).max())
+        self.path.unlink()
+        os.environ.pop("CROWDGPT_ENGRAM_EF_DECAY")
+        got, U, S, _ = self._run(20)
+        bounded = float((self._carried().norm(dim=1) / own).max())
+        self.assertGreater(piled, 12, piled)                        # ~20 tasks' worth, never sent
+        self.assertLess(bounded, 9, bounded)                        # 0.9 + 0.81 + ... < 9
+        msg = f"delivered after 1/5/20 tasks: {got[0]:.3f} / {got[4]:.3f} / {got[19]:.3f}"
+        self.assertGreater(got[19], got[0] + 0.10, msg)             # still well above main
+
+    def test_only_a_shared_pool_decays_the_residual(self):
+        decay = self.client._engram_ef_decay
+        self.assertEqual(decay(solo=True), 1.0)
+        self.assertEqual(decay(), 0.9)
+        for raw, want in (("0.5", 0.5), ("2", 1.0), ("-1", 0.0), ("x", 0.9)):
+            os.environ["CROWDGPT_ENGRAM_EF_DECAY"] = raw
+            self.assertEqual(decay(), want, raw)
+            self.assertEqual(decay(solo=True), 1.0, raw)
 
     def test_in_a_pool_the_rows_are_the_ones_main_picks(self):
         st = _Stream(seed=11)
@@ -316,6 +342,7 @@ class EngramErrorFeedbackTests(unittest.TestCase):
         self.assertFalse(res.pending.exists())
 
     def test_failed_uploads_in_a_stream_lose_only_their_own_update(self):
+        os.environ["CROWDGPT_ENGRAM_EF_DECAY"] = "1"   # exact bookkeeping; decay is tested above
         fail = {3, 8, 9, 14}
         got, U, S, _ = self._run(20, accepted=lambda t: t not in fail)
         # What is neither delivered nor carried is exactly the update of the failed tasks.

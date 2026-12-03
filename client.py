@@ -4194,6 +4194,21 @@ _ENGRAM_EF_CHUNK = 8192   # rows per step: 50 MB per fp32 temporary at dim 1536,
 def _engram_ef_enabled():
     return os.environ.get("CROWDGPT_ENGRAM_EF", "1").strip().lower() not in ("0", "false", "no", "off")
 
+def _engram_ef_decay(solo=False):
+    """Share of the carried residual a shared pool keeps from one task to the next
+    (CROWDGPT_ENGRAM_EF_DECAY, default 0.9); 1.0 when alone in the pool.
+
+    In a shared pool the rows are ranked by this task's update only, so a row that rarely ranks
+    high never gets its residual out: over 100 simulated tasks 43% of the rows were never sent,
+    their residuals grew to 50-100x a typical row update, and a row finally sent jumped by up to
+    53x its own update -- many tasks' worth of stale update applied at once. Decaying by 0.9 per
+    task caps a residual at about 10 tasks' worth (simulated: at most 12x a typical row, flushes at
+    most 6.7x), which is what a solo client carries anyway: there the ranking includes the
+    residual and sends every row within 20 tasks, so it needs no decay."""
+    if solo: return 1.0
+    try: return min(1.0, max(0.0, float(os.environ.get("CROWDGPT_ENGRAM_EF_DECAY", "0.9"))))
+    except (TypeError, ValueError): return 0.9
+
 def _engram_row_clip():
     """L2 cap for a sent row. The coordinator clips every row above ENGRAM_ROW_NORM_MAX (8.0) at
     submit and again at aggregation, so the excess of a longer row is lost there; clip here, 2%
@@ -4381,6 +4396,8 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, residual=None,
     sent as this task's update plus what earlier tasks did not deliver, clipped under the
     coordinator's row cap, and everything not sent -- unselected rows, the clipped excess, the
     bf16 rounding of sent rows -- goes to the residual's pending file for `settle()` to commit.
+    A shared pool keeps 0.9 of the residual per task (`_engram_ef_decay`), which bounds how stale
+    a carried row can get.
 
     WHICH rows go is still decided by this task's update alone, as without a residual: duo
     members train the same slice with the same seed, so their updates match but their residuals
@@ -4392,7 +4409,7 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, residual=None,
     `_engram_pool_is_solo`) ranks by update + residual instead: no partner to agree with, and the
     rows nobody ranks high still get out.
     """
-    n = table.shape[0]; rn = torch.empty(n, device=table.device); rd = rn
+    n = table.shape[0]; rn = torch.empty(n, device=table.device); rd = rn; decay = _engram_ef_decay(solo)
     ref = iew_bf16.to(table.device) if iew_bf16.device != table.device else iew_bf16
     if residual is None or not solo:
         for i in range(0, n, chunk): rn[i:i + chunk] = (table[i:i + chunk] - ref[i:i + chunk].float()).abs().sum(dim=1)
@@ -4401,7 +4418,7 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, residual=None,
         for i in range(0, n, _ENGRAM_EF_CHUNK):
             j = min(n, i + _ENGRAM_EF_CHUNK); d = table[i:j].float() - ref[i:j]; rd[i:j] = d.abs().sum(dim=1)
             r = residual.read(i, j)
-            if r is not None: d += torch.from_numpy(r).to(d.device)
+            if r is not None: d += decay * torch.from_numpy(r).to(d.device)
             rn[i:j] = d.abs().sum(dim=1)
         if residual.failed: rn = rd
     max_frac = frac
@@ -4438,13 +4455,13 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, residual=None,
              + f" | row mass median {_med:.3g}, mean/median "
                f"{(_mean / _med if _med else 0.0):.2f}, {_near:.0%} of rows within 2x median")
     if _ef:
-        try: return _engram_ef_rows(table, ref, ai, residual, float(rd.sum()))
+        try: return _engram_ef_rows(table, ref, ai, residual, float(rd.sum()), decay)
         except OSError as e:   # disk full or gone: send this task's rows as before, keep the old residual
             log.warning(f"[ENGRAM] error feedback off for this task, residual not written: {e}")
     sv = (table[ai] - ref[ai].float()).to(torch.bfloat16).view(torch.int16).detach().cpu().numpy().view(np.uint16)
     return ai.detach().cpu().numpy().astype(np.uint32), sv
 
-def _engram_ef_rows(table, ref, ai, residual, fresh):
+def _engram_ef_rows(table, ref, ai, residual, fresh, decay=1.0):
     """Second pass of `_engram_sparse_delta` under error feedback: build the sent rows from
     delta + residual, clipped under the coordinator's row cap and rounded to bf16, and write
     (delta + residual - sent) for every row to the pending residual, in table order."""
@@ -4456,7 +4473,7 @@ def _engram_ef_rows(table, ref, ai, residual, fresh):
             j = min(n, i + _ENGRAM_EF_CHUNK); c = table[i:j].float() - ref[i:j]
             r = residual.read(i, j)
             if residual.failed: raise OSError("residual became unreadable")   # never commit a half-read one
-            if r is not None: c += torch.from_numpy(r).to(c.device)
+            if r is not None: c += decay * torch.from_numpy(r).to(c.device)
             s = slot[i:j]; m = (s >= 0).nonzero().squeeze(1)
             if m.numel():
                 md = m.to(c.device); rows = c[md]
