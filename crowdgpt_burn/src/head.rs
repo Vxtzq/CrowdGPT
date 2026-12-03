@@ -68,19 +68,17 @@ impl Head {
         (slice, row * self.dim..(row + 1) * self.dim)
     }
 
-    pub fn embed(&self, tokens: &[i64], batch: usize) -> Tensor<3> {
+    /// The tokens' rows, one after the other.
+    pub fn embed(&self, tokens: &[i64]) -> Vec<f32> {
         let mut rows = Vec::with_capacity(tokens.len() * self.dim);
         for &id in tokens {
             let (slice, range) = self.row(id);
             rows.extend_from_slice(&self.slices[slice].master.weights[range]);
         }
-        let shape = [batch, tokens.len() / batch, self.dim];
-        Tensor::from_data(TensorData::new(rows, shape), &self.device)
+        rows
     }
 
-    pub fn embed_backward(&mut self, tokens: &[i64], grad: Tensor<3>) {
-        let data = grad.into_data();
-        let grad = data.as_slice::<f32>().expect("fp32 gradient");
+    pub fn embed_backward(&mut self, tokens: &[i64], grad: &[f32]) {
         for (&id, part) in tokens.iter().zip(grad.chunks(self.dim)) {
             let (slice, range) = self.row(id);
             for (total, value) in self.slices[slice].grad[range].iter_mut().zip(part) {

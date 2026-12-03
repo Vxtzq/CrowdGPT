@@ -3,8 +3,8 @@
 //!
 //! The step fits a 4 GB GPU: the forward keeps only block inputs and the
 //! backward recomputes one block at a time; the loss runs in chunks, each with
-//! its own backward; the tied embedding/readout and AdamW stay in host RAM. No
-//! engram yet.
+//! its own backward; the tied embedding/readout, the engram and the optimizers
+//! stay in host RAM.
 
 use std::cell::Cell;
 use std::time::Instant;
@@ -14,6 +14,7 @@ use burn::tensor::module::{attention, layer_norm, linear};
 use burn::tensor::ops::AttentionModuleOptions;
 use burn::tensor::{Bool, Device, Gradients, Tensor, TensorData};
 
+use crate::engram::Engram;
 use crate::head::Head;
 
 /// How the work is split. It changes speed and memory, not the result.
@@ -51,6 +52,8 @@ pub struct ModelConfig {
     pub head_dim: usize,
     pub mlp_hidden: usize,
     pub max_seq_len: usize,
+    /// 0 drops the engram, as `--no-engram` does in client.py.
+    pub engram_rows: usize,
 }
 
 impl Default for ModelConfig {
@@ -64,12 +67,14 @@ impl Default for ModelConfig {
             head_dim: 96,
             mlp_hidden: 2560,
             max_seq_len: 2048,
+            engram_rows: 227_865,
         }
     }
 }
 
 impl ModelConfig {
-    /// A toy model; its sizes leave partial chunks on purpose.
+    /// A toy model; its sizes leave partial chunks, and token pairs that share an
+    /// engram row, on purpose.
     pub const TINY: Self = Self {
         vocab_size: 1000,
         dim: 64,
@@ -79,6 +84,7 @@ impl ModelConfig {
         head_dim: 16,
         mlp_hidden: 128,
         max_seq_len: 130,
+        engram_rows: 200,
     };
 }
 
@@ -138,6 +144,12 @@ impl SplitMix64 {
     pub fn uniform(&mut self, bound: f32) -> f32 {
         let unit = (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32;
         (2.0 * unit - 1.0) * bound
+    }
+
+    /// Box-Muller, mean 0.
+    pub fn normal(&mut self, std: f32) -> f32 {
+        let mut unit = || ((self.next_u64() >> 40) as f32 + 0.5) / (1u64 << 24) as f32;
+        (-2.0 * unit().ln()).sqrt() * (std::f32::consts::TAU * unit()).cos() * std
     }
 
     /// Uniform in `[0, n)`.
@@ -448,6 +460,7 @@ impl BlockParams {
 pub struct Model {
     config: ModelConfig,
     head: Head,
+    engram: Option<Engram>,
     blocks: Vec<BlockParams>,
     ln_f_w: Param,
     ln_f_b: Param,
@@ -466,9 +479,12 @@ impl Model {
         let mut rng = SplitMix64::new(seed);
         let head = Head::init(config.vocab_size, config.dim, chunks.vocab, &mut rng, device);
         let blocks = (0..config.n_layers).map(|i| BlockParams::init(&config, i, &mut rng, device)).collect();
+        // Drawn last, so the other weights don't depend on it.
+        let engram = (config.engram_rows > 0).then(|| Engram::init(config.engram_rows, config.dim, &mut rng));
         Self {
             config,
             head,
+            engram,
             blocks,
             ln_f_w: Param::constant("ln_f.weight".into(), config.dim, 1.0, device),
             ln_f_b: Param::constant("ln_f.bias".into(), config.dim, 0.0, device),
@@ -483,10 +499,11 @@ impl Model {
     }
 
     pub fn num_params(&self) -> usize {
-        self.head.numel() + self.params().map(Param::numel).sum::<usize>()
+        let engram = self.engram.as_ref().map_or(0, Engram::numel);
+        self.head.numel() + engram + self.params().map(Param::numel).sum::<usize>()
     }
 
-    /// `named_parameters()` order after the head, without the engram.
+    /// `named_parameters()` order after the head and the engram.
     fn params(&self) -> impl Iterator<Item = &Param> {
         self.blocks.iter().flat_map(|block| block.params.iter()).chain([&self.ln_f_w, &self.ln_f_b])
     }
@@ -514,7 +531,11 @@ impl Model {
         let step_no = self.step + 1;
 
         // Forward without a graph; block inputs kept for the recompute.
-        let mut x = self.head.embed(tokens, batch);
+        let mut embedded = self.head.embed(tokens);
+        if let Some(engram) = &self.engram {
+            engram.add_to(&mut embedded, tokens, seq);
+        }
+        let mut x = Tensor::from_data(TensorData::new(embedded, [batch, seq, dim]), &self.device);
         let mut inputs = Vec::with_capacity(self.blocks.len());
         for block in &self.blocks {
             inputs.push(x.clone());
@@ -562,7 +583,12 @@ impl Model {
             sample_memory(&self.device, &mut self.peak_reserved);
         }
 
+        let data = grad.into_data();
+        let grad = data.as_slice::<f32>().expect("fp32 gradient");
         self.head.embed_backward(tokens, grad);
+        if let Some(engram) = &mut self.engram {
+            engram.backward(tokens, seq, grad);
+        }
         self.trace.mark(format_args!("step {step_no}: embedding backward, loss {loss:.6}"));
         loss
     }
@@ -571,10 +597,13 @@ impl Model {
         self.step += 1;
         let (opt, step, device) = (self.opt, self.step, self.device.clone());
         self.head.apply(&opt, step);
+        if let Some(engram) = &mut self.engram {
+            engram.apply(opt.lr, step);
+        }
         for param in self.params_mut() {
             param.apply(&opt, step, &device);
         }
-        self.trace.mark(format_args!("step {step}: AdamW on the host and upload"));
+        self.trace.mark(format_args!("step {step}: optimizers on the host and upload"));
     }
 }
 
@@ -606,6 +635,16 @@ mod tests {
         Tensor::from_data(TensorData::new(values.to_vec(), shape), device)
     }
 
+    /// Written apart from `Engram::rows`, as a check on it.
+    fn engram_rows(tokens: &[i64]) -> Vec<i64> {
+        (0..tokens.len())
+            .map(|i| {
+                let previous = if i % TINY.max_seq_len == 0 { 0 } else { tokens[i - 1] };
+                (previous * 1_000_003 + tokens[i]) % TINY.engram_rows as i64
+            })
+            .collect()
+    }
+
     fn floats<const D: usize>(tensor: Tensor<D>) -> Vec<f32> {
         tensor.into_data().as_slice::<f32>().unwrap().to_vec()
     }
@@ -623,6 +662,20 @@ mod tests {
         let (tokens, targets) = batch();
         let loss = model.train_step(&tokens, &targets, BATCH);
         assert!((loss - (TINY.vocab_size as f32).ln()).abs() < 0.5, "loss {loss}");
+    }
+
+    #[test]
+    fn step_updates_only_touched_engram_rows() {
+        let mut model = Model::init(TINY, TINY.max_seq_len, Chunks::default(), &Device::flex(), 0);
+        let weights = |model: &Model| model.engram.as_ref().unwrap().weights().to_vec();
+        let (tokens, targets) = batch();
+        let touched = engram_rows(&tokens);
+        let before = weights(&model);
+        model.train_step(&tokens, &targets, BATCH);
+        let after = weights(&model);
+        for (row, (before, after)) in before.chunks(TINY.dim).zip(after.chunks(TINY.dim)).enumerate() {
+            assert_eq!(before != after, touched.contains(&(row as i64)), "row {row}");
+        }
     }
 
     /// Whatever the chunks, the staged backward equals autodiff over the whole model.
@@ -646,7 +699,11 @@ mod tests {
             let table = wte.clone().reshape([TINY.vocab_size, TINY.dim]);
             let leaves: Vec<_> = model.blocks.iter().map(BlockParams::leaves).collect();
             let (norm_w, norm_b) = (model.ln_f_w.leaf(), model.ln_f_b.leaf());
-            let mut x = embedding(table.clone(), ids(&tokens, shape, &device));
+            let engram = model.engram.as_ref().expect("TINY has an engram");
+            let engram_w = upload(engram.weights(), &device).autodiff().require_grad();
+            let engram_table = engram_w.clone().reshape([TINY.engram_rows, TINY.dim]);
+            let memory = embedding(engram_table, ids(&engram_rows(&tokens), shape, &device));
+            let mut x = embedding(table.clone(), ids(&tokens, shape, &device)).add(memory);
             for leaves in &leaves {
                 x = BlockTensors::from_flat(&TINY, leaves.clone()).forward(&TINY, x, &whole);
             }
@@ -658,6 +715,7 @@ mod tests {
 
             assert_close("loss", &[loss], &[want.into_scalar::<f32>()]);
             assert_close("wte", &model.head.grad(), &floats(wte.grad(&grads).unwrap()));
+            assert_close("engram", &engram.grad(), &floats(engram_w.grad(&grads).unwrap()));
             let want = leaves.iter().flatten().chain([&norm_w, &norm_b]);
             for (param, leaf) in model.params().zip(want) {
                 let got = floats(param.grad.clone().expect("a gradient"));

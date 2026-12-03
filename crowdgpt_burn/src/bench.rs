@@ -100,6 +100,10 @@ pub struct Args {
     #[arg(long)]
     layers: Option<usize>,
 
+    /// Drop the engram, as client.py's --no-engram does
+    #[arg(long)]
+    no_engram: bool,
+
     /// Steps per round, for the projection
     #[arg(long, default_value_t = 500, value_parser = positive())]
     round_steps: usize,
@@ -150,18 +154,20 @@ pub fn run(args: &Args) -> ExitCode {
         Some(n) if n > 0 && n < full.n_layers => n,
         _ => full.n_layers,
     };
-    let config = ModelConfig { n_layers: layers, ..full };
+    let engram_rows = if args.no_engram { 0 } else { full.engram_rows };
+    let config = ModelConfig { n_layers: layers, engram_rows, ..full };
 
     let mut model = Model::init(config, seq, chunks, &device, WEIGHT_SEED);
     if model.trace.enabled() {
         let tasks = std::env::var("CUBECL_WGPU_MAX_TASKS").unwrap_or_else(|_| "32 (default)".into());
         eprintln!(
-            "[trace] device={device_name} layers={layers} seq={seq} batch={batch} loss_chunk={loss_chunk} job_rows={job_rows} \
+            "[trace] device={device_name} layers={layers} engram_rows={engram_rows} seq={seq} batch={batch} \
+             loss_chunk={loss_chunk} job_rows={job_rows} \
              attn_chunk={attn_chunk} vocab_chunk={} warmup={} steps={} CUBECL_WGPU_MAX_TASKS={tasks}",
             args.vocab_chunk, args.warmup, args.steps
         );
     }
-    model.trace.mark(format_args!("init: {} parameters uploaded", model.num_params()));
+    model.trace.mark(format_args!("init: {} parameters", model.num_params()));
     let mut data = SplitMix64::new(DATA_SEED);
     for _ in 0..args.warmup {
         let (inputs, targets) = random_batch(&mut data, config.vocab_size, batch * seq);

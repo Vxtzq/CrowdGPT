@@ -1,0 +1,145 @@
+//! `EngramMemory`: each (previous, current) token pair hashes to a learned row,
+//! added to the current token's embedding. The table stays in host RAM, with
+//! its `torch.optim.SparseAdam`.
+
+use std::collections::HashMap;
+
+use crate::model::SplitMix64;
+
+const INIT_STD: f32 = 0.02;
+
+/// `SparseAdam`'s defaults; unlike the base model's AdamW, no weight decay.
+const BETA1: f64 = 0.9;
+const BETA2: f64 = 0.999;
+const EPS: f64 = 1e-8;
+
+pub struct Engram {
+    dim: usize,
+    weights: Vec<f32>,
+    // Zeroed pages take no RAM until a row is touched.
+    exp_avg: Vec<f32>,
+    exp_avg_sq: Vec<f32>,
+    /// By row; only the rows this step touched.
+    grads: HashMap<usize, Vec<f32>>,
+}
+
+impl Engram {
+    pub fn init(rows: usize, dim: usize, rng: &mut SplitMix64) -> Self {
+        let weights: Vec<f32> = (0..rows * dim).map(|_| rng.normal(INIT_STD)).collect();
+        let (exp_avg, exp_avg_sq) = (vec![0.0; weights.len()], vec![0.0; weights.len()]);
+        Self { dim, weights, exp_avg, exp_avg_sq, grads: HashMap::new() }
+    }
+
+    pub fn numel(&self) -> usize {
+        self.weights.len()
+    }
+
+    /// Row of each position. A sequence's first token has 0 as its previous one.
+    fn rows(&self, tokens: &[i64], seq: usize) -> Vec<usize> {
+        let buckets = (self.weights.len() / self.dim) as i64;
+        tokens
+            .chunks(seq)
+            .flat_map(|sequence| {
+                let previous = std::iter::once(&0).chain(sequence);
+                // Needs 64 bits: the product passes 1.5e11.
+                previous.zip(sequence).map(move |(previous, id)| ((previous * 1_000_003 + id) % buckets) as usize)
+            })
+            .collect()
+    }
+
+    /// Adds each position's row to its embedding.
+    pub fn add_to(&self, embedded: &mut [f32], tokens: &[i64], seq: usize) {
+        for (row, out) in self.rows(tokens, seq).into_iter().zip(embedded.chunks_mut(self.dim)) {
+            for (out, value) in out.iter_mut().zip(&self.weights[row * self.dim..]) {
+                *out += value;
+            }
+        }
+    }
+
+    /// `grad` is the embedding's: the sum passes it on unchanged.
+    pub fn backward(&mut self, tokens: &[i64], seq: usize, grad: &[f32]) {
+        for (row, part) in self.rows(tokens, seq).into_iter().zip(grad.chunks(self.dim)) {
+            let total = self.grads.entry(row).or_insert_with(|| vec![0.0; self.dim]);
+            for (total, value) in total.iter_mut().zip(part) {
+                *total += value;
+            }
+        }
+    }
+
+    /// Untouched rows keep their moments too, while `step` counts every step.
+    pub fn apply(&mut self, lr: f64, step: u32) {
+        let bias_correction1 = 1.0 - BETA1.powi(step as i32);
+        let bias_correction2 = 1.0 - BETA2.powi(step as i32);
+        let step_size = (lr * bias_correction2.sqrt() / bias_correction1) as f32;
+        // Subtracted in f64, as torch does: 1 - 0.999 loses digits in f32.
+        let (rate1, rate2, eps) = ((1.0 - BETA1) as f32, (1.0 - BETA2) as f32, EPS as f32);
+        for (row, grad) in self.grads.drain() {
+            let range = row * self.dim..(row + 1) * self.dim;
+            let (p, m) = (&mut self.weights[range.clone()], &mut self.exp_avg[range.clone()]);
+            let v = &mut self.exp_avg_sq[range];
+            for (i, g) in grad.into_iter().enumerate() {
+                m[i] += (g - m[i]) * rate1;
+                v[i] += (g * g - v[i]) * rate2;
+                p[i] -= step_size * (m[i] / (v[i].sqrt() + eps));
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn weights(&self) -> &[f32] {
+        &self.weights
+    }
+
+    /// Zeros in the rows this step did not touch.
+    #[cfg(test)]
+    pub fn grad(&self) -> Vec<f32> {
+        let mut dense = vec![0.0; self.weights.len()];
+        for (row, grad) in &self.grads {
+            dense[row * self.dim..(row + 1) * self.dim].copy_from_slice(grad);
+        }
+        dense
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Expected values from client.py's formula, in torch.
+    #[test]
+    fn rows_match_client() {
+        let engram = Engram::init(227_865, 1, &mut SplitMix64::new(0));
+        let tokens = [151_668, 151_668, 5, 921, 342, 151_668];
+        assert_eq!(engram.rows(&tokens, 3), [151_668, 67_617, 143_819, 921, 200_640, 127_329]);
+    }
+
+    /// Expected values from `torch.optim.SparseAdam(lr=1e-4)`; row 0 skips the second step.
+    #[test]
+    fn updates_match_torch() {
+        let mut engram = Engram::init(4, 2, &mut SplitMix64::new(0));
+        engram.weights = vec![0.1, -0.2, 0.3, 0.4, -0.5, 0.6, 0.7, -0.8];
+        let steps: [&[(usize, [f32; 2])]; 3] = [
+            &[(0, [0.5, -1.0]), (2, [2.0, 0.25])],
+            &[(2, [-0.75, 3.0])],
+            &[(0, [-0.125, 0.5]), (2, [1.0, -1.5])],
+        ];
+        for (step, touched) in (1..).zip(steps) {
+            engram.grads = touched.iter().map(|(row, grad)| (*row, grad.to_vec())).collect();
+            engram.apply(1e-4, step);
+            assert!(engram.grads.is_empty());
+        }
+        let want = [0.099_859_7, -0.199_877_14, 0.3, 0.4, -0.500_189_36, 0.599_793_67, 0.7, -0.8];
+        for (got, want) in engram.weights.iter().zip(want) {
+            assert!((got - want).abs() < 1e-7, "{got} instead of {want}");
+        }
+    }
+
+    #[test]
+    fn init_is_normal() {
+        let engram = Engram::init(1000, 64, &mut SplitMix64::new(0));
+        let n = engram.weights.len() as f32;
+        let mean = engram.weights.iter().sum::<f32>() / n;
+        let std = (engram.weights.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / n).sqrt();
+        assert!(mean.abs() < 5e-4 && (std - INIT_STD).abs() < 5e-4, "mean {mean}, std {std}");
+    }
+}

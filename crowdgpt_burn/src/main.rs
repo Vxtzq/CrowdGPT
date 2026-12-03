@@ -4,6 +4,7 @@
 
 mod bench;
 mod devices;
+mod engram;
 mod head;
 mod model;
 
