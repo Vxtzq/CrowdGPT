@@ -2791,11 +2791,29 @@ def _fetch_with_retry(url, headers=None, timeout=60, retries=5):
 
 class StreamingShardDataset:
     STEPS_PER_SUBCHUNK = 500
-    def __init__(self, repo_id, ci, ss=10 * 1024 * 1024, tps=65, slot=0, at=None, cohort_mode=False):
-        self.repo_id = repo_id; self.ci = ci; self.sub_size = ss; self.tps = tps; self.auth_token = at
+    COHORT_MAX_SLICE = 64 * 1024 * 1024   # held in RAM as uint32 for the whole task; 4 094 steps at bs 2
+    def __init__(self, repo_id, ci, ss=10 * 1024 * 1024, tps=65, slot=0, at=None, cohort_mode=False, steps=0, bs=0):
+        self.repo_id = repo_id; self.ci = ci; self.sub_size = ss; self.tps = tps; self.auth_token = at; self.slot = int(slot)
         self.cohort_mode = cohort_mode; self._fmt = "chunk_{:04d}.bin"; self.chunk_size = self._discover(ci)
+        # A cohort reads one slice for the whole task, so it is sized to the task (steps x bs windows) when that needs more than the server's slice
+        if cohort_mode: self.sub_size = ss = self.cohort_slice_bytes(ss, self.chunk_size, tps, steps, bs)
         self.off = (slot % max(1, self.chunk_size // ss)) * ss; self.data = None; self.n = 0; self.steps_used = 0   # whole sub-chunks only, never past the end of the file
+        self._pos = 0; self._perm = None
         self._pft = None; self._pfr = None; self._lock = threading.Lock(); self._load(self.off); self._prefetch(self.off + ss)
+
+    @classmethod
+    def cohort_slice_bytes(cls, ss, chunk, tps, steps, bs):
+        """Bytes for a cohort slice: steps x bs windows of tps uint32 tokens, rounded up to a whole MiB.
+
+        Never below the server's slice (a 566-step bs-2 task keeps its 10 MiB, at the same offset),
+        never above COHORT_MAX_SLICE (past that the reading order wraps into a fresh pass), never
+        past the chunk. Every input comes from the task, so every member computes the same size.
+        """
+        mib = 1024 * 1024
+        try: need = max(0, int(steps)) * max(0, int(bs)) * int(tps) * 4
+        except (TypeError, ValueError): need = 0
+        need = -(-need // mib) * mib
+        return max(1, min(int(chunk), max(int(ss), min(need, cls.COHORT_MAX_SLICE))))
 
     def _url(self): return f"https://huggingface.co/datasets/{self.repo_id}/resolve/main/chunks/" + self._fmt.format(self.ci)
 
@@ -2823,12 +2841,12 @@ class StreamingShardDataset:
         return _fetch_with_retry(self._url(), headers={'Range': f'bytes={off}-{end}'}, timeout=120).content
 
     def _set(self, raw):
-        tk = np.frombuffer(raw, dtype=np.uint32); self.data = tk; self.n = len(tk) // self.tps; self.steps_used = 0
+        tk = np.frombuffer(raw, dtype=np.uint32); self.data = tk; self.n = len(tk) // self.tps; self.steps_used = 0; self._perm = None
 
     def _load(self, off): self._set(self._slice(off)); self.off = off
 
     def _prefetch(self, off):
-        if off >= self.chunk_size: return
+        if off >= self.chunk_size or self.cohort_mode: return   # a cohort never advances: the next slice would be downloaded for nothing
         with self._lock: self._pfr = None
         def w():
             try:
@@ -2883,10 +2901,37 @@ class StreamingShardDataset:
         except Exception: pass
         return False
 
-    def get_batch(self, bs, seed=None):
+    def _cohort_windows(self, pos, bs):
+        """Entries pos..pos+bs-1 of the cohort's reading order over the slice's windows.
+
+        Each pass over the slice is a fresh permutation, so a task sees every window once before
+        any repeats (drawing with replacement left ~34% of a 566-step task's windows as repeats).
+        Seeded from the slot -- the cohort seed -- and the pass number through the legacy
+        RandomState, whose stream numpy keeps stable across versions: members on different numpy
+        builds must still pick the same windows in the same order.
+        """
+        out = np.empty(bs, dtype=np.int64)
+        for i in range(bs):
+            ep, j = divmod(pos + i, self.n)
+            if self._perm is None or self._perm[0] != ep:
+                self._perm = (ep, np.random.RandomState([self.slot & 0xFFFFFFFF, ep & 0xFFFFFFFF]).permutation(self.n))
+            out[i] = self._perm[1][j]
+        return out
+
+    def get_batch(self, bs, seed=None, step=None):
+        """bs windows as (inputs, targets).
+
+        Outside a cohort the windows are drawn at random from `seed`. In a cohort `seed` is unused:
+        micro-step k takes entries k*bs.. of the cohort's reading order (`_cohort_windows`), so two
+        members with the same seed and bs read identical batches. Pass `step` so a unit resumed from
+        a checkpoint continues at its own step; without it each call takes the next bs entries.
+        """
         if self.data is None or self.n == 0: self.advance()
         self.steps_used += 1
-        rng = np.random.RandomState(seed); s = rng.randint(0, self.n, size=bs) * self.tps
+        if self.cohort_mode:
+            p = self._pos if step is None else int(step) * bs; self._pos = p + bs
+            s = self._cohort_windows(p, bs) * self.tps
+        else: rng = np.random.RandomState(seed); s = rng.randint(0, self.n, size=bs) * self.tps
         inp = np.stack([self.data[x:x + self.tps - 1] for x in s]); tgt = np.stack([self.data[x + 1:x + self.tps] for x in s])
         return torch.tensor(inp, dtype=torch.long), torch.tensor(tgt, dtype=torch.long)
 
@@ -4697,8 +4742,9 @@ def run_single_round_wrapper(srv, at, se, emit):
         emit('status', 'preparing'); emit('log', "Preparing model...")
         dc = md.get("datasetConfig", {}); sc = md.get("shardConfig", {}); slot = sc.get("slot", 0)
         if cohort_mode: slot = int(cc_seed or 0)   # same for every pool member (identical shard), different for every pool
-        ds = StreamingShardDataset(dc.get("repoId", DATASET_REPO_ID), dc.get("chunkIdx", 0), dc.get("subChunkSize", 10 * 1024 * 1024), dc.get("tokensPerSample", sl + 1), slot, at, cohort_mode=cohort_mode)
-        if cohort_mode: emit('log', f"[COHORT] chunk {ds.ci}: reading bytes {ds.off:,}-{min(ds.off + ds.sub_size, ds.chunk_size) - 1:,} of {ds.chunk_size:,} (same slice for all members)")
+        ds = StreamingShardDataset(dc.get("repoId", DATASET_REPO_ID), dc.get("chunkIdx", 0), dc.get("subChunkSize", 10 * 1024 * 1024), dc.get("tokensPerSample", sl + 1), slot, at, cohort_mode=cohort_mode,
+                                   steps=cc_steps or 0, bs=cc_bs or 0)   # the pool's targets, not a local bs: every member must size the slice alike
+        if cohort_mode: emit('log', f"[COHORT] chunk {ds.ci}: reading bytes {ds.off:,}-{min(ds.off + ds.sub_size, ds.chunk_size) - 1:,} of {ds.chunk_size:,} ({ds.n:,} windows for {cc_steps} steps x bs {cc_bs}, none repeated until all are read; same slice and order for all members)")
 
         _bs_est = recommend_batch_size(sl, force_mode=optim_mode)
         _BS_STATE["declared"] = int(_bs_est)
@@ -4825,8 +4871,8 @@ def run_single_round_wrapper(srv, at, se, emit):
             for mi in range(as_):
                 if not _inner_continue(): break
                 if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
-                sd = (int(cc_seed) * 100_003 + micro_step * 1009) & 0xFFFFFFFF if cohort_mode else (abs(hash("t")) % 10000) + micro_step * 1000 + mi
-                x, y = ds.get_batch(bs, seed=sd)
+                sd = None if cohort_mode else (abs(hash("t")) % 10000) + micro_step * 1000 + mi   # a cohort's order comes from its seed (the slot) and the step
+                x, y = ds.get_batch(bs, seed=sd, step=micro_step)
                 want_preview = (model.main_device.type != 'cpu') and ((micro_step == 0) or ((micro_step + 1) % PREVIEW_EVERY == 0))
                 try: lo, cards = _train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
                 except CohortAbort: return
