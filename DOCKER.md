@@ -326,6 +326,7 @@ Set these in `.env` or in your shell:
   bitsandbytes failed its self-test and the client is using fp32 AdamW. Make sure the image was built for your GPU (the `bitsandbytes arch:` line from `./docker/run.sh rocm build`), or set `BNB_ROCM_ARCH` explicitly and rebuild.
 - **`cuda-noruntime` only exposes the first GPU (`/dev/nvidia0`):**
   The noruntime fallback creates device nodes for a single GPU. Multi-GPU hosts should install `nvidia-container-toolkit` and use the standard `cuda` overlay, or run one container per GPU with explicit `CUDA_VISIBLE_DEVICES` values.
+  Each container trains on one GPU; to pick one of several visible GPUs, pass `--gpu N` through `CROWDGPT_EXTRA_ARGS`. It also gives that client its own device identity (see [Several GPUs in one machine](./README.md#several-gpus-in-one-machine)).
 - **Web page answers `400 Bad Request`, or asks for a token you didn't expect:**
   Open it by the address the logs print. A reverse proxy or DNS name must be listed in `CROWDGPT_WEB_ALLOWED_HOSTS`; any non-loopback bind asks for the token under `auto`.
 - **ROCm base image override:**
