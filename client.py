@@ -2700,6 +2700,9 @@ class SotaGPT(nn.Module):
         self.engram_on_gpu = _engram_gpu_enabled(bn, device, bs, sl, _eng_u8) if ENGRAM_ACTIVE else False
         self.engram_device = device if self.engram_on_gpu else self.cpu_device
         self.use_ckpt = _initial_use_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8)
+        if not self.use_ckpt:
+            log.info(f"[VRAM] activation checkpointing off: the {memory_config['ram_gb']:.1f} GB budget leaves room "
+                     f"for every layer's activations at bs {bs}, seq {sl}")
         self.wte = nn.Embedding(VOCAB_SIZE, DIM); self.engram = EngramMemory(bn, device, table_device=self.engram_device)
         self.blocks = nn.ModuleList([Block() for _ in range(N_LAYERS)])
         self.ln_f = nn.LayerNorm(DIM); self.lm_head = nn.Linear(DIM, VOCAB_SIZE, bias=False)

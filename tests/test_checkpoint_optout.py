@@ -52,6 +52,7 @@ class WiringTest(unittest.TestCase):
         # The regression: SotaGPT never assigned use_ckpt, so `_fwl` always fell back to True.
         src = inspect.getsource(client.SotaGPT.__init__)
         self.assertIn("self.use_ckpt = _initial_use_ckpt(", src)
+        self.assertIn("[VRAM] activation checkpointing off", src)   # visible in the client log
 
     def test_forward_reads_the_model_flag(self):
         self.assertIn("use_ckpt=bool(getattr(m, 'use_ckpt', True))", inspect.getsource(client._fwl))
