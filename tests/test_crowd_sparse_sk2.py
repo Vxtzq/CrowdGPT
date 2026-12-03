@@ -146,6 +146,25 @@ class ExactFeedbackTest(unittest.TestCase):
         np.testing.assert_array_equal(delta - rebuilt, resid)
 
 
+class QuantErrorStatTest(unittest.TestCase):
+    def test_the_writer_reports_the_error_the_decoder_produces(self):
+        """`quant_error` (logged per task as "2-bit error") is the decoded values' relative L2 error."""
+        n = 3 * S.SPK2_CHUNK + 777
+        delta = np.random.default_rng(9).laplace(0, 1e-3, n).astype(np.float32)
+        block, w = _write(delta, 1 / 32)
+        idx, val = S.decode_spk2(block, n)
+        sel = delta[idx.numpy()]
+        want = float(np.linalg.norm(sel - val.numpy()) / np.linalg.norm(sel))
+        self.assertAlmostEqual(w.quant_error, want, places=5)
+        self.assertLess(w.quant_error, 0.15)
+        self.assertEqual(S.SPK2Writer(10, 1 / 32).quant_error, 0.0)
+
+    def test_the_client_logs_it(self):
+        src = (Path(__file__).resolve().parent.parent / "client.py").read_text()
+        self.assertIn('"quantErr": getattr(w, "quant_error", None)', src)
+        self.assertIn("2-bit error {_qe:.1%} of sent values", src)
+
+
 class RoundTripTest(unittest.TestCase):
     """Writer and decoder must agree exactly, or every reader downstream is measuring noise."""
 

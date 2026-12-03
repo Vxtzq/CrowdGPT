@@ -4097,7 +4097,8 @@ def _spk2_base_block(model, iw_bf16, cfg, residual):
         raise RuntimeError(f"delta size mismatch: {o} vs {total}")
     block = w.finish()                       # must run first: it emits the trailing partial chunk
     stats = {"emitted": w.entries, "coords": total, "chunks": w.n_chunks,
-             "mass": w.mass_in, "massSent": w.mass_sent}
+             "mass": w.mass_in, "massSent": w.mass_sent,
+             "quantErr": getattr(w, "quant_error", None)}   # None from an older crowd_sparse.py
     return block, stats
 
 
@@ -4921,10 +4922,11 @@ def run_single_round_wrapper(srv, at, se, emit):
                 delta_size = _write_delta_file_sparse(delta_path, struct.pack('<I', len(pl)) + pl,
                                                       _block, (si, sv))
                 _m = (_sparse_stats["massSent"] / _sparse_stats["mass"]) if _sparse_stats["mass"] > 0 else 0.0
-                _res = _sparse_stats.get("feedbackBytes")
+                _res = _sparse_stats.get("feedbackBytes"); _qe = _sparse_stats.get("quantErr")
                 emit('log', f"[CODEC] {SPARSE_CONTAINER} {_sparse_cfg.frac:.1%}: "
                             f"{_sparse_stats['emitted']:,}/{_sparse_stats['coords']:,} entries "
                             f"({_m:.1%} of |delta|), {delta_size / (1024 * 1024):.1f} MB"
+                            + (f", 2-bit error {_qe:.1%} of sent values" if _qe is not None else "")
                             + (f", residual {_res / (1024 * 1024):.0f} MB" if _res is not None else ""))
             elif _codec == "ngd1":
                 delta_size = _write_delta_file_ngd1(delta_path, struct.pack('<I', len(pl)) + pl, model, iw)

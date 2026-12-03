@@ -358,6 +358,8 @@ class SPK2Writer:
         self.entries = 0
         self.mass_in = 0.0        # sum |delta| fed in (after the residual)
         self.mass_sent = 0.0      # sum |dequantized value| actually transmitted
+        self.sq_sel = 0.0         # sum of squares of the selected values
+        self.sq_err = 0.0         # sum of squares of (selected - what the decoder rebuilds)
         self.m_full = spk2_chunk_entries(self.chunk, self.frac)
         self.m_last = 0
 
@@ -376,6 +378,11 @@ class SPK2Writer:
         self._carry = buf[off:].copy()
         self._carry_off = base + off
         self._expected += v.size
+
+    @property
+    def quant_error(self) -> float:
+        """Relative L2 error of the 2-bit values against the selected ones, over the whole delta."""
+        return (self.sq_err / self.sq_sel) ** 0.5 if self.sq_sel > 0 else 0.0
 
     def finish(self) -> bytes:
         if self._expected != self.total:
@@ -407,6 +414,8 @@ class SPK2Writer:
         cents = np.asarray(cents, dtype="<f2")        # what the block carries: the residual must
         deq = dequantise_2bit(codes, cents)           # subtract what the decoder will rebuild
         self.mass_sent += float(np.abs(deq).sum())
+        sel = d[idx]; err = sel - deq
+        self.sq_sel += float(np.dot(sel, sel)); self.sq_err += float(np.dot(err, err))
         if self.residual is not None:
             d[idx] -= deq
             self.residual[start:start + n] = d        # fp16 buffer: the documented precision
