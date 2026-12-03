@@ -4,7 +4,9 @@
 
 mod bench;
 mod devices;
+mod dump;
 mod engram;
+mod flat;
 mod head;
 mod model;
 
@@ -25,11 +27,14 @@ enum Command {
     Bench(bench::Args),
     /// The GPUs this build can train on, as JSON
     Devices,
+    /// Train on given weights and tokens, for tools/compare_burn.py
+    Dump(dump::Args),
 }
 
 fn main() -> ExitCode {
     match Cli::parse().command {
         Command::Bench(args) => bench::run(&args),
         Command::Devices => devices::run(),
+        Command::Dump(args) => dump::run(&args),
     }
 }

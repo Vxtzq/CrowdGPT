@@ -1,9 +1,12 @@
 //! The tied embedding/readout. It stays in host RAM as vocabulary slices, in
 //! the server's row order; only the slice in use is on the device.
 
+use std::io::{self, Write};
+
 use burn::tensor::{Device, IndexingUpdateOp, Int, Tensor, TensorData};
 
-use crate::model::{Master, SplitMix64, Update, add_assign, sum_squares, upload};
+use crate::flat::{self, Weights};
+use crate::model::{Master, Update, add_assign, sum_squares, upload};
 
 struct Slice {
     start: usize,
@@ -40,7 +43,7 @@ pub struct Head {
 
 impl Head {
     /// `vocab_chunk` rows per slice; 0 means a single slice.
-    pub fn init(vocab: usize, dim: usize, vocab_chunk: usize, rng: &mut SplitMix64, device: &Device) -> Self {
+    pub fn new(vocab: usize, dim: usize, vocab_chunk: usize, weights: &mut Weights, device: &Device) -> Self {
         let chunk = if vocab_chunk == 0 { vocab } else { vocab_chunk.min(vocab) };
         // lm_head's init, as in client.py. Rows are drawn in order, so the
         // weights don't depend on the slicing.
@@ -49,7 +52,7 @@ impl Head {
             .step_by(chunk)
             .map(|start| {
                 let end = (start + chunk).min(vocab);
-                let weights: Vec<f32> = (0..(end - start) * dim).map(|_| rng.uniform(bound)).collect();
+                let weights = weights.take((end - start) * dim, |rng| rng.uniform(bound));
                 let grad = vec![0.0; weights.len()];
                 Slice { start, master: Master::new(format!("wte.weight[{start}:{end}]"), weights), grad }
             })
@@ -163,6 +166,14 @@ impl Head {
             slice.master.apply(&slice.grad, update);
             slice.grad.fill(0.0);
         }
+    }
+
+    pub fn write_weights(&self, out: &mut impl Write) -> io::Result<()> {
+        self.slices.iter().try_for_each(|slice| flat::write(out, &slice.master.weights))
+    }
+
+    pub fn write_grads(&self, out: &mut impl Write) -> io::Result<()> {
+        self.slices.iter().try_for_each(|slice| flat::write(out, &slice.grad))
     }
 
     #[cfg(test)]

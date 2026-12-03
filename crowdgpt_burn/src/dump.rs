@@ -1,0 +1,102 @@
+//! `crowdgpt-burn dump`: the other side of tools/compare_burn.py. It trains on
+//! the weights and tokens in a folder and writes back what it computed.
+//!
+//! In: `config.json`, `weights.f32` (see flat.rs), `tokens.i64` and
+//! `targets.i64` (`[steps, batch, seq]`, little-endian).
+//! Out: `burn_losses.json`, `burn_grads.f32` (the first update's, before
+//! clipping) and `burn_weights.f32`, both laid out like the weights.
+
+use std::error::Error;
+use std::fs::{self, File};
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use serde_json::{Value, json};
+
+use crate::bench::ChunkArgs;
+use crate::devices::Selector;
+use crate::flat::Weights;
+use crate::model::{Model, ModelConfig, Schedule};
+
+#[derive(clap::Args)]
+pub struct Args {
+    /// Folder written by tools/compare_burn.py
+    dir: PathBuf,
+
+    /// auto (the GPU wgpu ranks first), cpu, or gpu:N from `crowdgpt-burn devices`
+    #[arg(long, default_value = "auto")]
+    device: Selector,
+
+    #[command(flatten)]
+    chunks: ChunkArgs,
+}
+
+pub fn run(args: &Args) -> ExitCode {
+    match dump(args) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("crowdgpt-burn dump: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn number(config: &Value, key: &str) -> Result<usize, String> {
+    config[key].as_u64().map(|value| value as usize).ok_or(format!("config.json: {key} is not a whole number"))
+}
+
+fn read_ids(path: &Path) -> Result<Vec<i64>, Box<dyn Error>> {
+    let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(bytes.chunks_exact(8).map(|id| i64::from_le_bytes(id.try_into().expect("8 bytes"))).collect())
+}
+
+fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
+    let file = |name: &str| args.dir.join(name);
+    let text: Value = serde_json::from_slice(&fs::read(file("config.json"))?)?;
+    let config = ModelConfig {
+        vocab_size: number(&text, "vocabSize")?,
+        dim: number(&text, "dim")?,
+        n_layers: number(&text, "nLayers")?,
+        n_heads: number(&text, "nHeads")?,
+        n_kv_heads: number(&text, "nKvHeads")?,
+        head_dim: number(&text, "headDim")?,
+        mlp_hidden: number(&text, "mlpHidden")?,
+        max_seq_len: number(&text, "maxSeqLen")?,
+        engram_rows: number(&text, "engramRows")?,
+    };
+    let (batch, seq) = (number(&text, "batch")?, number(&text, "seq")?);
+    let schedule = Schedule { accum: number(&text, "accum")?, clip_norm: text["clipNorm"].as_f64() };
+    let (tokens, targets) = (read_ids(&file("tokens.i64"))?, read_ids(&file("targets.i64"))?);
+    if batch * seq == 0 || schedule.accum == 0 || tokens.is_empty() {
+        return Err("config.json: batch, seq, accum and the token count must be positive".into());
+    }
+    if tokens.len() != targets.len() || tokens.len() % (batch * seq) != 0 {
+        return Err("tokens.i64 and targets.i64 must hold the same number of whole batches".into());
+    }
+
+    let device = args.device.open()?;
+    let mut weights = Weights::open(&file("weights.f32"))?;
+    let mut model = Model::new(config, seq, args.chunks.chunks(), schedule, &device, &mut weights);
+    if !weights.is_finished()? {
+        return Err("weights.f32 is longer than the model".into());
+    }
+
+    let steps = tokens.len() / (batch * seq);
+    let mut losses = Vec::with_capacity(steps);
+    for (step, (tokens, targets)) in tokens.chunks(batch * seq).zip(targets.chunks(batch * seq)).enumerate() {
+        losses.push(model.backward(tokens, targets, batch));
+        let last = step + 1 == steps;
+        if model.update_due() || last {
+            if step < schedule.accum {
+                let mut out = BufWriter::new(File::create(file("burn_grads.f32"))?);
+                model.write_grads(&mut out)?;
+            }
+            model.optimize();
+        }
+    }
+    let mut out = BufWriter::new(File::create(file("burn_weights.f32"))?);
+    model.write_weights(&mut out)?;
+    fs::write(file("burn_losses.json"), json!(losses).to_string())?;
+    Ok(())
+}

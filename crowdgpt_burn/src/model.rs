@@ -7,6 +7,7 @@
 //! stay in host RAM.
 
 use std::cell::Cell;
+use std::io::{self, Write};
 use std::time::Instant;
 
 use burn::tensor::activation::{silu, softmax};
@@ -15,6 +16,7 @@ use burn::tensor::ops::AttentionModuleOptions;
 use burn::tensor::{Bool, Device, Gradients, Tensor, TensorData};
 
 use crate::engram::Engram;
+use crate::flat::{self, Weights};
 use crate::head::Head;
 
 /// How the work is split. It changes speed and memory, not the result.
@@ -231,14 +233,13 @@ impl Param {
     }
 
     /// `nn.Linear`'s default init.
-    fn uniform(name: String, shape: [usize; 2], rng: &mut SplitMix64, device: &Device) -> Self {
+    fn uniform(name: String, shape: [usize; 2], weights: &mut Weights, device: &Device) -> Self {
         let bound = 1.0 / (shape[1] as f32).sqrt();
-        let master = (0..shape[0] * shape[1]).map(|_| rng.uniform(bound)).collect();
-        Self::new(name, master, device)
+        Self::new(name, weights.take(shape[0] * shape[1], |rng| rng.uniform(bound)), device)
     }
 
-    fn constant(name: String, len: usize, fill: f32, device: &Device) -> Self {
-        Self::new(name, vec![fill; len], device)
+    fn constant(name: String, len: usize, fill: f32, weights: &mut Weights, device: &Device) -> Self {
+        Self::new(name, weights.take(len, |_| fill), device)
     }
 
     pub fn numel(&self) -> usize {
@@ -465,22 +466,22 @@ pub struct BlockParams {
 }
 
 impl BlockParams {
-    fn init(config: &ModelConfig, index: usize, rng: &mut SplitMix64, device: &Device) -> Self {
+    fn new(config: &ModelConfig, index: usize, weights: &mut Weights, device: &Device) -> Self {
         let ModelConfig { dim, n_heads, n_kv_heads, head_dim, mlp_hidden, .. } = *config;
         let name = |part: &str| format!("blocks.{index}.{part}");
         Self {
             params: [
-                Param::constant(name("ln_1.weight"), dim, 1.0, device),
-                Param::constant(name("ln_1.bias"), dim, 0.0, device),
-                Param::uniform(name("attn.wq.weight"), [n_heads * head_dim, dim], rng, device),
-                Param::uniform(name("attn.wk.weight"), [n_kv_heads * head_dim, dim], rng, device),
-                Param::uniform(name("attn.wv.weight"), [n_kv_heads * head_dim, dim], rng, device),
-                Param::uniform(name("attn.wo.weight"), [dim, dim], rng, device),
-                Param::constant(name("ln_2.weight"), dim, 1.0, device),
-                Param::constant(name("ln_2.bias"), dim, 0.0, device),
-                Param::uniform(name("mlp.w1.weight"), [mlp_hidden, dim], rng, device),
-                Param::uniform(name("mlp.w2.weight"), [mlp_hidden, dim], rng, device),
-                Param::uniform(name("mlp.w3.weight"), [dim, mlp_hidden], rng, device),
+                Param::constant(name("ln_1.weight"), dim, 1.0, weights, device),
+                Param::constant(name("ln_1.bias"), dim, 0.0, weights, device),
+                Param::uniform(name("attn.wq.weight"), [n_heads * head_dim, dim], weights, device),
+                Param::uniform(name("attn.wk.weight"), [n_kv_heads * head_dim, dim], weights, device),
+                Param::uniform(name("attn.wv.weight"), [n_kv_heads * head_dim, dim], weights, device),
+                Param::uniform(name("attn.wo.weight"), [dim, dim], weights, device),
+                Param::constant(name("ln_2.weight"), dim, 1.0, weights, device),
+                Param::constant(name("ln_2.bias"), dim, 0.0, weights, device),
+                Param::uniform(name("mlp.w1.weight"), [mlp_hidden, dim], weights, device),
+                Param::uniform(name("mlp.w2.weight"), [mlp_hidden, dim], weights, device),
+                Param::uniform(name("mlp.w3.weight"), [dim, mlp_hidden], weights, device),
             ],
         }
     }
@@ -523,26 +524,28 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn init(
+    /// `weights` is read in the server's order, the engram last.
+    pub fn new(
         config: ModelConfig,
         seq: usize,
         chunks: Chunks,
         schedule: Schedule,
         device: &Device,
-        seed: u64,
+        weights: &mut Weights,
     ) -> Self {
-        let mut rng = SplitMix64::new(seed);
-        let head = Head::init(config.vocab_size, config.dim, chunks.vocab, &mut rng, device);
-        let blocks = (0..config.n_layers).map(|i| BlockParams::init(&config, i, &mut rng, device)).collect();
-        // Drawn last, so the other weights don't depend on it.
-        let engram = (config.engram_rows > 0).then(|| Engram::init(config.engram_rows, config.dim, &mut rng));
+        let dim = config.dim;
+        let head = Head::new(config.vocab_size, dim, chunks.vocab, weights, device);
+        let blocks = (0..config.n_layers).map(|i| BlockParams::new(&config, i, weights, device)).collect();
+        let ln_f_w = Param::constant("ln_f.weight".into(), dim, 1.0, weights, device);
+        let ln_f_b = Param::constant("ln_f.bias".into(), dim, 0.0, weights, device);
+        let engram = (config.engram_rows > 0).then(|| Engram::new(config.engram_rows, dim, weights));
         Self {
             config,
             head,
             engram,
             blocks,
-            ln_f_w: Param::constant("ln_f.weight".into(), config.dim, 1.0, device),
-            ln_f_b: Param::constant("ln_f.bias".into(), config.dim, 0.0, device),
+            ln_f_w,
+            ln_f_b,
             positions: Positions::new(config.head_dim, seq, chunks.attn, device),
             chunks,
             schedule,
@@ -576,10 +579,14 @@ impl Model {
     /// One micro-step with `_fwl`'s loss, and the update when it is due.
     pub fn train_step(&mut self, tokens: &[i64], targets: &[i64], batch: usize) -> f32 {
         let loss = self.backward(tokens, targets, batch);
-        if self.pending == self.schedule.accum {
+        if self.update_due() {
             self.optimize();
         }
         loss
+    }
+
+    pub fn update_due(&self) -> bool {
+        self.pending == self.schedule.accum
     }
 
     /// The update of a last window shorter than `accum`. As in client.py, its
@@ -591,7 +598,7 @@ impl Model {
     }
 
     /// Accumulates the gradients of one batch; `tokens` is `[batch, seq]`, row-major.
-    fn backward(&mut self, tokens: &[i64], targets: &[i64], batch: usize) -> f32 {
+    pub fn backward(&mut self, tokens: &[i64], targets: &[i64], batch: usize) -> f32 {
         let Chunks { loss: loss_chunk, job_rows, .. } = self.chunks;
         let seq = tokens.len() / batch;
         let config = self.config;
@@ -669,7 +676,7 @@ impl Model {
         (self.head.grad_sum_squares() + self.params().map(Param::grad_sum_squares).sum::<f64>()).sqrt()
     }
 
-    fn optimize(&mut self) {
+    pub fn optimize(&mut self) {
         self.step += 1;
         self.pending = 0;
         let grad_scale = self.schedule.clip_norm.map_or(1.0, |max| clip_scale(self.grad_norm(), max));
@@ -683,6 +690,22 @@ impl Model {
             param.apply(&update, &device);
         }
         self.trace.mark(format_args!("update {}: optimizers on the host and upload", update.step));
+    }
+
+    pub fn write_weights(&self, out: &mut impl Write) -> io::Result<()> {
+        self.head.write_weights(out)?;
+        self.params().try_for_each(|param| flat::write(out, &param.master.weights))?;
+        self.engram.iter().try_for_each(|engram| engram.write_weights(out))
+    }
+
+    /// Laid out like the weights.
+    pub fn write_grads(&self, out: &mut impl Write) -> io::Result<()> {
+        self.head.write_grads(out)?;
+        for param in self.params() {
+            let grad = param.grad.clone().expect("a gradient").into_data();
+            flat::write(out, grad.as_slice::<f32>().expect("fp32 gradient"))?;
+        }
+        self.engram.iter().try_for_each(|engram| engram.write_grads(out))
     }
 }
 
@@ -716,7 +739,7 @@ mod tests {
     }
 
     fn model(schedule: Schedule) -> Model {
-        Model::init(TINY, TINY.max_seq_len, Chunks::default(), schedule, &Device::flex(), 0)
+        Model::new(TINY, TINY.max_seq_len, Chunks::default(), schedule, &Device::flex(), &mut Weights::random(0))
     }
 
     /// Every base gradient, head first.
@@ -873,7 +896,7 @@ mod tests {
             Chunks { vocab: 1, loss: 7, job_rows: 1, attn: 1 },
             Chunks { vocab: 1000, loss: 64, job_rows: 1000, attn: 1000 },
         ] {
-            let mut model = Model::init(TINY, TINY.max_seq_len, chunks, EVERY_STEP, &device, 0);
+            let mut model = Model::new(TINY, TINY.max_seq_len, chunks, EVERY_STEP, &device, &mut Weights::random(0));
             let loss = model.backward(&tokens, &targets, BATCH);
 
             let shape = [BATCH, TINY.max_seq_len];

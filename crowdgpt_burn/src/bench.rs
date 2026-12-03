@@ -22,6 +22,7 @@ use clap::builder::RangedU64ValueParser;
 use serde_json::json;
 
 use crate::devices::Selector;
+use crate::flat::Weights;
 use crate::model::{Chunks, Model, ModelConfig, Schedule, SplitMix64};
 
 const WEIGHT_SEED: u64 = 0;
@@ -53,6 +54,32 @@ impl Preset {
 
 fn positive() -> RangedU64ValueParser<usize> {
     RangedU64ValueParser::new().range(1..)
+}
+
+/// How to split the work; see `Chunks`.
+#[derive(Clone, Copy, clap::Args)]
+pub struct ChunkArgs {
+    /// Positions per loss chunk
+    #[arg(long, default_value_t = Chunks::default().loss, value_parser = positive())]
+    loss_chunk: usize,
+
+    /// Positions per readout job: more is faster per position, but a longer job
+    #[arg(long, default_value_t = Chunks::default().job_rows, value_parser = positive())]
+    job_rows: usize,
+
+    /// Vocabulary rows per slice, 0 for one slice; smaller keeps GPU jobs short
+    #[arg(long, default_value_t = Chunks::default().vocab)]
+    vocab_chunk: usize,
+
+    /// Query positions per attention job, 0 for Burn's own attention
+    #[arg(long, default_value_t = Chunks::default().attn)]
+    attn_chunk: usize,
+}
+
+impl ChunkArgs {
+    pub fn chunks(&self) -> Chunks {
+        Chunks { vocab: self.vocab_chunk, loss: self.loss_chunk, job_rows: self.job_rows, attn: self.attn_chunk }
+    }
 }
 
 #[derive(clap::Args)]
@@ -88,21 +115,8 @@ pub struct Args {
     #[arg(long)]
     clip_norm: Option<f64>,
 
-    /// Positions per loss chunk
-    #[arg(long, default_value_t = Chunks::default().loss, value_parser = positive())]
-    loss_chunk: usize,
-
-    /// Positions per readout job: more is faster per position, but a longer job
-    #[arg(long, default_value_t = Chunks::default().job_rows, value_parser = positive())]
-    job_rows: usize,
-
-    /// Vocabulary rows per slice, 0 for one slice; smaller keeps GPU jobs short
-    #[arg(long, default_value_t = Chunks::default().vocab)]
-    vocab_chunk: usize,
-
-    /// Query positions per attention job, 0 for Burn's own attention
-    #[arg(long, default_value_t = Chunks::default().attn)]
-    attn_chunk: usize,
+    #[command(flatten)]
+    chunks: ChunkArgs,
 
     /// Trim blocks after build (smoke tests only)
     #[arg(long)]
@@ -155,8 +169,8 @@ pub fn run(args: &Args) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let Args { batch, loss_chunk, job_rows, vocab_chunk, attn_chunk, .. } = *args;
-    let chunks = Chunks { vocab: vocab_chunk, loss: loss_chunk, job_rows, attn: attn_chunk };
+    let batch = args.batch;
+    let ChunkArgs { loss_chunk, job_rows, vocab_chunk, attn_chunk } = args.chunks;
     // As in bench_throughput.py, 0 keeps every block.
     let layers = match args.layers {
         Some(n) if n > 0 && n < full.n_layers => n,
@@ -166,14 +180,15 @@ pub fn run(args: &Args) -> ExitCode {
     let config = ModelConfig { n_layers: layers, engram_rows, ..full };
 
     let schedule = Schedule { accum: args.accum, clip_norm: args.clip_norm };
-    let mut model = Model::init(config, seq, chunks, schedule, &device, WEIGHT_SEED);
+    let mut weights = Weights::random(WEIGHT_SEED);
+    let mut model = Model::new(config, seq, args.chunks.chunks(), schedule, &device, &mut weights);
     if model.trace.enabled() {
         let tasks = std::env::var("CUBECL_WGPU_MAX_TASKS").unwrap_or_else(|_| "32 (default)".into());
         eprintln!(
             "[trace] device={device_name} layers={layers} engram_rows={engram_rows} seq={seq} batch={batch} \
              accum={} clip_norm={:?} loss_chunk={loss_chunk} job_rows={job_rows} \
-             attn_chunk={attn_chunk} vocab_chunk={} warmup={} steps={} CUBECL_WGPU_MAX_TASKS={tasks}",
-            args.accum, args.clip_norm, args.vocab_chunk, args.warmup, args.steps
+             attn_chunk={attn_chunk} vocab_chunk={vocab_chunk} warmup={} steps={} CUBECL_WGPU_MAX_TASKS={tasks}",
+            args.accum, args.clip_norm, args.warmup, args.steps
         );
     }
     model.trace.mark(format_args!("init: {} parameters", model.num_params()));

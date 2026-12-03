@@ -3,8 +3,9 @@
 //! its `torch.optim.SparseAdam`.
 
 use std::collections::HashMap;
+use std::io::{self, Write};
 
-use crate::model::SplitMix64;
+use crate::flat::{self, Weights};
 
 const INIT_STD: f32 = 0.02;
 
@@ -24,8 +25,8 @@ pub struct Engram {
 }
 
 impl Engram {
-    pub fn init(rows: usize, dim: usize, rng: &mut SplitMix64) -> Self {
-        let weights: Vec<f32> = (0..rows * dim).map(|_| rng.normal(INIT_STD)).collect();
+    pub fn new(rows: usize, dim: usize, weights: &mut Weights) -> Self {
+        let weights = weights.take(rows * dim, |rng| rng.normal(INIT_STD));
         let (exp_avg, exp_avg_sq) = (vec![0.0; weights.len()], vec![0.0; weights.len()]);
         Self { dim, weights, exp_avg, exp_avg_sq, grads: HashMap::new() }
     }
@@ -85,6 +86,17 @@ impl Engram {
         }
     }
 
+    pub fn write_weights(&self, out: &mut impl Write) -> io::Result<()> {
+        flat::write(out, &self.weights)
+    }
+
+    /// Zeros in the rows this step did not touch.
+    pub fn write_grads(&self, out: &mut impl Write) -> io::Result<()> {
+        let zeros = vec![0.0; self.dim];
+        (0..self.weights.len() / self.dim)
+            .try_for_each(|row| flat::write(out, self.grads.get(&row).unwrap_or(&zeros)))
+    }
+
     #[cfg(test)]
     pub fn weights(&self) -> &[f32] {
         &self.weights
@@ -110,10 +122,14 @@ impl Engram {
 mod tests {
     use super::*;
 
+    fn engram(rows: usize, dim: usize) -> Engram {
+        Engram::new(rows, dim, &mut Weights::random(0))
+    }
+
     /// Expected values from client.py's formula, in torch.
     #[test]
     fn rows_match_client() {
-        let engram = Engram::init(227_865, 1, &mut SplitMix64::new(0));
+        let engram = engram(227_865, 1);
         let tokens = [151_668, 151_668, 5, 921, 342, 151_668];
         assert_eq!(engram.rows(&tokens, 3), [151_668, 67_617, 143_819, 921, 200_640, 127_329]);
     }
@@ -121,7 +137,7 @@ mod tests {
     /// Expected values from `torch.optim.SparseAdam(lr=1e-4)`; row 0 skips the second step.
     #[test]
     fn updates_match_torch() {
-        let mut engram = Engram::init(4, 2, &mut SplitMix64::new(0));
+        let mut engram = engram(4, 2);
         engram.weights = vec![0.1, -0.2, 0.3, 0.4, -0.5, 0.6, 0.7, -0.8];
         let steps: [&[(usize, [f32; 2])]; 3] = [
             &[(0, [0.5, -1.0]), (2, [2.0, 0.25])],
@@ -141,7 +157,7 @@ mod tests {
 
     #[test]
     fn init_is_normal() {
-        let engram = Engram::init(1000, 64, &mut SplitMix64::new(0));
+        let engram = engram(1000, 64);
         let n = engram.weights.len() as f32;
         let mean = engram.weights.iter().sum::<f32>() / n;
         let std = (engram.weights.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / n).sqrt();
