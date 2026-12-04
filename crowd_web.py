@@ -472,6 +472,7 @@ WEB_STATE_GROUPS = {
     "started": "train", "stopped": "train", "start_refused": "train",
     "overlay_show": "overlay", "overlay_hide": "overlay", "overlay_progress": "overlay_progress",
     "status": "status", "stats": "stats", "cal_stats": "stats", "model_preview": "preview",
+    "round_note": "round_note",
     "backends": "backends", "vram": "vram", "gpus": "gpus", "meta": "meta",
 }
 
@@ -543,6 +544,8 @@ class WebSink:
             if len(self._log) == self._log.maxlen: self._evicted = self._log[0][0]
             self._log.append((self._seq, frame))
         elif ev in WEB_STATE_GROUPS:
+            if ev == "logged_out":
+                self._state.pop("round_note", None)
             self._state[WEB_STATE_GROUPS[ev]] = (self._seq, frame)
 
 
