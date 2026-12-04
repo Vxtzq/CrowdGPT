@@ -71,6 +71,8 @@ button:disabled{opacity:.4;cursor:not-allowed}
 .panel-head .pv{color:var(--text)}
 .progress-track{height:6px;background:var(--bg-softer);border:1px solid var(--border);border-radius:3px;overflow:hidden}
 .progress-fill{height:100%;width:0%;background:var(--accent);transition:width .4s ease}
+#round-note{margin-top:6px;color:var(--text-dim);font-size:12px;overflow-wrap:anywhere}
+#overlay #round-note{margin:0 0 12px}
 .dash-body{display:grid;grid-template-columns:1fr;gap:12px;flex:1 1 auto;min-height:0}
 @media(min-width:800px){.dash-body{grid-template-columns:1fr 1fr}}
 .col{display:flex;flex-direction:column;gap:12px;min-height:0}
@@ -215,7 +217,8 @@ button:disabled{opacity:.4;cursor:not-allowed}
       </div>
       <div class="panel">
         <div class="panel-head"><span><span data-i18n="round"></span> <span class="pv" id="stat-round">—</span> · <span data-i18n="step"></span> <span class="pv" id="stat-step-cur">0</span>/<span class="pv" id="stat-step-tot">0</span></span><span class="pv" id="progress-text">0%</span></div>
-        <div class="progress-track"><div class="progress-fill" id="progress-bar"></div></div>
+        <div class="progress-track" id="round-progress"><div class="progress-fill" id="progress-bar"></div></div>
+        <p id="round-note" role="status" hidden></p>
       </div>
       <div class="dash-body">
         <div class="col"><div class="panel flex">
@@ -336,10 +339,37 @@ document.getElementById('btn-stop').addEventListener('click',()=>{
 function showLoginError(code){const el=document.getElementById('login-error');el.textContent=t(code);el.classList.add('show');document.getElementById('btn-login').disabled=false}
 function showRegError(code){const el=document.getElementById('reg-error');el.textContent=t(code);el.classList.add('show');document.getElementById('btn-register').disabled=false}
 function mb(b){return (b/1048576).toFixed(1)}
-function overlayShow(d){document.getElementById('overlay').classList.add('show');document.getElementById('overlay-title').textContent=t(d.title_key);const s=document.getElementById('overlay-subtitle');if(d.subtitle_key){s.textContent=t(d.subtitle_key);s.classList.add('show')}else{s.classList.remove('show')}const b=document.getElementById('overlay-bar');b.classList.toggle('indet',!!d.indeterminate);document.getElementById('overlay-fill').style.width=d.indeterminate?'':'0%'}
-function overlayHide(){document.getElementById('overlay').classList.remove('show')}
+function placeRoundNote(inWaitingCard) {
+    const anchor = document.getElementById(inWaitingCard ? 'overlay-subtitle' : 'round-progress');
+    const note = document.getElementById('round-note');
+    if (anchor.nextElementSibling !== note) anchor.after(note);
+}
+function overlayShow(d) {
+    document.getElementById('overlay').classList.add('show');
+    document.getElementById('overlay-title').textContent = t(d.title_key);
+    const subtitle = document.getElementById('overlay-subtitle');
+    if (d.subtitle_key) subtitle.textContent = t(d.subtitle_key);
+    subtitle.classList.toggle('show', !!d.subtitle_key);
+    document.getElementById('overlay-bar').classList.toggle('indet', !!d.indeterminate);
+    document.getElementById('overlay-fill').style.width = d.indeterminate ? '' : '0%';
+    placeRoundNote(d.title_key === 'wait_coord');
+}
+function overlayHide() {
+    document.getElementById('overlay').classList.remove('show');
+    placeRoundNote(false);
+}
 function drawGraph(){const c=document.getElementById('loss-graph');if(!c)return;const empty=document.getElementById('graph-empty');if(lossHistory.length<2){c.classList.add('hidden-graph');if(empty)empty.classList.remove('hidden-empty');return}c.classList.remove('hidden-graph');if(empty)empty.classList.add('hidden-empty');const rect=c.getBoundingClientRect();const W=rect.width,H=rect.height;if(W<10||H<10){requestAnimationFrame(drawGraph);return}const ctx=c.getContext('2d');const dpr=window.devicePixelRatio||1;c.width=Math.round(W*dpr);c.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);const data=lossHistory.slice(-MAXP);const mn=Math.min(...data),mx=Math.max(...data),range=(mx-mn)||1;const pad=6,pH=H-pad*2,pW=W-pad*2,st=pW/(data.length-1);const cs=getComputedStyle(document.body),accent=cs.getPropertyValue('--accent').trim();ctx.strokeStyle=cs.getPropertyValue('--grid').trim();for(let g=1;g<4;g++){const y=pad+pH*g/4;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(pad+pW,y);ctx.stroke()}const pt=i=>[pad+i*st,pad+pH-(data[i]-mn)/range*pH];ctx.beginPath();data.forEach((v,i)=>{const[x,y]=pt(i);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.lineTo(pad+pW,pad+pH);ctx.lineTo(pad,pad+pH);ctx.closePath();const gr=ctx.createLinearGradient(0,0,0,H);ctx.fillStyle=accent;const a0=ctx.fillStyle;gr.addColorStop(0,accent);gr.addColorStop(1,a0[0]==='#'?a0+'00':'transparent');ctx.fillStyle=gr;ctx.globalAlpha=.18;ctx.fill();ctx.globalAlpha=1;ctx.beginPath();data.forEach((v,i)=>{const[x,y]=pt(i);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.strokeStyle=accent;ctx.lineWidth=1.5;ctx.stroke()}
+function roundNote(text) {
+    const note = document.getElementById('round-note');
+    note.textContent = text || '';
+    note.hidden = !text;
+}
 window.handleEvent=function(ev,data){
+    if (ev === 'logged_out') roundNote('');
+    if (ev === 'round_note') {
+        roundNote(data);
+        return;
+    }
 if(ev==='login_success'){document.getElementById('view-login').classList.remove('active');document.getElementById('view-dashboard').classList.add('active');document.body.classList.add('dashboard-active');document.getElementById('user-info').textContent=data.username;window._user=data.username;_trainState='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true;renderFoot();document.getElementById('btn-login').disabled=false;document.getElementById('btn-register').disabled=false;requestAnimationFrame(drawGraph)}
 else if(ev==='login_error'){const code=data.code||'err_invalid_credentials';const map={invalid_credentials:'err_invalid_credentials',login_failed:'err_login_failed',username_taken:'err_username_taken',email_taken:'err_email_taken',weak_password:'err_weak_password',invalid_input:'err_invalid_input',register_failed:'err_register_failed',network:'err_network'};const tk=map[code]||'err_login_failed';const loginActive=document.getElementById('screen-login').classList.contains('active');if(loginActive)showLoginError(tk);else showRegError(tk)}
 else if(ev==='started'){_trainState='starting';document.getElementById('btn-start').disabled=true;document.getElementById('btn-stop').disabled=false}

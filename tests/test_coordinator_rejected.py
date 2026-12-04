@@ -416,6 +416,23 @@ class Heartbeat(unittest.TestCase):
         hb = self._hb({"/fl/heartbeat": _response(200, {"status": "ok", "task": "active"}), "/fl/round_status": _response(200, ROUND_OK)}, tid="t1")
         self.assertFalse(hb.should_stop()); self.assertIsNone(hb.rejected)
 
+    def test_stops_active_round_at_upload_cutoff(self):
+        for maximum, elapsed in ((2.0, 1.95), (3.0, 2.95), (0.20, 0.15), ("0.20", "0.15")):
+            with self.subTest(maximum=maximum, elapsed=elapsed):
+                status = {**ROUND_OK, "max_round_hours": maximum, "round_elapsed_hours": elapsed}
+                hb = self._hb({"/fl/heartbeat": _response(200, {"status": "ok"}),
+                               "/fl/round_status": _response(200, status)})
+                self.assertTrue(hb.should_stop())
+                self.assertIsNone(hb.rejected)
+                self.assertIn(("round_note", "Round 1 reached the 3-minute upload cutoff."), self.emit.items)
+
+    def test_keeps_training_when_more_than_three_minutes_remain(self):
+        status = {**ROUND_OK, "max_round_hours": 0.20, "round_elapsed_hours": 0.149999}
+        hb = self._hb({"/fl/heartbeat": _response(200, {"status": "ok"}),
+                       "/fl/round_status": _response(200, status)})
+        self.assertFalse(hb.should_stop())
+        self.assertNotIn("round_note", self.emit.names())
+
     def test_task_gone_still_stops_without_rejection(self):
         hb = self._hb({"/fl/heartbeat": _response(200, {"status": "ok", "task": "gone"}), "/fl/round_status": _response(200, ROUND_OK)}, tid="t1")
         self.assertTrue(hb.should_stop()); self.assertIsNone(hb.rejected)
@@ -423,6 +440,7 @@ class Heartbeat(unittest.TestCase):
     def test_non_json_heartbeat_still_checks_round(self):
         hb = self._hb({"/fl/heartbeat": _response(200, json_error=True), "/fl/round_status": _response(200, {**ROUND_OK, "current_round": 2})})
         self.assertTrue(hb.should_stop()); self.assertIsNone(hb.rejected)
+        self.assertIn(("round_note", "The coordinator moved on from round 1."), self.emit.items)
 
 
 class HeartbeatRoundClose(unittest.TestCase):
@@ -707,6 +725,17 @@ class WrapperPropagation(unittest.TestCase):
 
     def test_no_rejection_returns_normally(self):
         self.assertIsNone(self._run(lambda *a, **k: None, _NoHeartbeat))
+
+    def test_coordinator_cancels_download_without_cancelling_session(self):
+        class Cutoff(_NoHeartbeat):
+            def should_stop(self): return True
+
+        def interrupt(*a, **k):
+            raise KeyboardInterrupt("Stop requested")
+
+        stop = threading.Event()
+        self.assertFalse(self._run(interrupt, Cutoff, se=stop))
+        self.assertFalse(stop.is_set())
 
 
 class GuiLoop(unittest.TestCase):
@@ -1020,6 +1049,24 @@ class Cli(unittest.TestCase):
         self.assertEqual(rc, 0)
 
 
+class RoundDeadline(unittest.TestCase):
+    def test_waits_for_next_round_at_upload_cutoff(self):
+        next_round = {**ROUND_OK, "current_round": 2}
+        for maximum, elapsed in ((2.0, 1.95), (3.0, 2.95), (0.20, 0.15)):
+            with self.subTest(maximum=maximum, elapsed=elapsed):
+                closing = _response(200, {**ROUND_OK, "max_round_hours": maximum, "round_elapsed_hours": elapsed})
+                emit = _Events()
+                with mock.patch.object(client.time, "sleep"), \
+                     mock.patch.object(client.requests, "get", side_effect=[closing, _response(200, next_round)]) as get:
+                    self.assertEqual(client.wait_for_round(SERVER, {}, _FastEvent(), emit), next_round)
+                self.assertEqual(get.call_count, 2)
+                self.assertTrue(any("upload cutoff" in line for line in emit.logs()))
+
+    def test_starts_when_more_than_three_minutes_remain(self):
+        status = {**ROUND_OK, "round_elapsed_hours": 1.949}
+        with mock.patch.object(client.requests, "get", return_value=_response(200, status)) as get:
+            self.assertEqual(client.wait_for_round(SERVER, {}, threading.Event(), _Events()), status)
+        get.assert_called_once()
 class TrainingRam(unittest.TestCase):
     def test_uses_the_tightest_visible_limit_with_reclaimable_cache(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -1180,6 +1180,16 @@ class WebSinkReplay(unittest.TestCase):
         self.assertEqual([p["ev"] for _, p in self._replay(sink)],
                          ["status", "cal_stats", "logged_out", "overlay_hide", "stopped"])
 
+    def test_round_notice_replays_until_cleared_or_logged_out(self):
+        sink = self._sink()
+        sink.send("round_note", "The coordinator moved on from round 1.")
+        self.assertEqual(self._replay(sink)[-1][1]["data"], "The coordinator moved on from round 1.")
+        sink.send("round_note", "")
+        self.assertEqual(self._replay(sink), [(2, {"ev": "round_note", "data": ""})])
+        sink.send("round_note", "Round 2 reached the 3-minute upload cutoff.")
+        sink.send("logged_out", {})
+        self.assertEqual(self._replay(sink), [(4, {"ev": "logged_out", "data": {}})])
+
     def test_resume_gets_only_what_was_missed(self):
         sink = self._sink()
         sink.send("status", "training")      # 1

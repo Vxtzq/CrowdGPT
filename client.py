@@ -2982,6 +2982,18 @@ def do_register(srv, u, email, p):
         return None, _register_error_code(r)
     except Exception: return None, "network"
 
+ROUND_UPLOAD_RESERVE_MIN = 3
+
+
+def _round_at_upload_cutoff(status):
+    try:
+        remaining_hours = float(status["max_round_hours"]) - float(status["round_elapsed_hours"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+    # Allow for rounding when the coordinator reports decimal hours (3.6 microseconds).
+    return math.isfinite(remaining_hours) and remaining_hours <= ROUND_UPLOAD_RESERVE_MIN / 60 + 1e-9
+
+
 class HeartbeatManager:
     def __init__(self, srv, h, cr, se, emit):
         self.srv = srv; self.h = h; self.cr = cr
@@ -2996,6 +3008,13 @@ class HeartbeatManager:
     def start(self): self._t.start()
     def stop(self): self.shutdown.set()
     def should_stop(self): return self.stop_training.is_set()
+    def _end_round(self, reason):
+        with self._lock:
+            if self._closed or self._handed_over or self.stop_training.is_set():
+                return
+            self.stop_training.set()
+        self.emit("round_note", reason)
+        self.emit("log", reason)
     def _reject(self, reason):
         """Heartbeat thread: record a refusal, unless the round was already closed (then the next round's
         wait_for_round reports it). A refusal after the hand-over is still recorded. Returns whether it was."""
@@ -3032,7 +3051,7 @@ class HeartbeatManager:
                 if not isinstance(hj, dict): hj = {}
                 blocked = hj.get("status") == "blocked"
                 if tid and hj.get("task") == "gone":
-                    self.emit('log', f"Task {tid} no longer exists on the server (restarted or pool closed). Stopping."); self.stop_training.set()
+                    self._end_round(f"The coordinator closed task {tid}.")
                 if blocked:
                     # Record the block at once: the reason lookup below may fail or hang, and until the refusal is
                     # recorded commit() would still hand this round's delta to the uploader.
@@ -3052,9 +3071,10 @@ class HeartbeatManager:
                     return
                 if r.status_code == 200:
                     st = r.json()
-                    if st.get("current_round", self.cr) != self.cr: self.emit('log', "Next round. Stopping."); self.stop_training.set()
-                    rm = (st.get("max_round_hours", 2) - st.get("round_elapsed_hours", 0)) * 60
-                    if rm <= 3: self.emit('log', f"ULTIMATUM: {rm:.0f} min left!"); self.stop_training.set()
+                    if st.get("current_round", self.cr) != self.cr:
+                        self._end_round(f"The coordinator moved on from round {self.cr}.")
+                    elif _round_at_upload_cutoff(st):
+                        self._end_round(f"Round {self.cr} reached the {ROUND_UPLOAD_RESERVE_MIN}-minute upload cutoff.")
             except KeyboardInterrupt:
                 return  # Stop requested: _get_with_failover raises this once se is set
             except Exception: pass
@@ -3063,6 +3083,7 @@ class HeartbeatManager:
 def wait_for_round(srv, h, se, emit):
     overlay_on = False
     last_error = None
+    last_cutoff_round = None
     next_error_log = 0.0
     def show_wait():
         nonlocal overlay_on
@@ -3077,13 +3098,14 @@ def wait_for_round(srv, h, se, emit):
             if r.status_code == 200:
                 last_error = None
                 st = r.json()
-                if st.get("is_aggregating"):
-                    emit('status', 'waiting'); show_wait()
-                    for _ in range(30):
-                        if se.is_set(): hide(); return None
-                        time.sleep(1)
-                    continue
-                if not st.get("in_cooldown", False): hide(); return st
+                if not (st.get("is_aggregating") or st.get("in_cooldown")):
+                    if not _round_at_upload_cutoff(st):
+                        hide()
+                        return st
+                    round_number = st.get("current_round", "—")
+                    if round_number != last_cutoff_round:
+                        emit("log", f"Round {round_number} reached the upload cutoff. Waiting for the next round.")
+                        last_cutoff_round = round_number
                 emit('status', 'waiting'); show_wait()
                 for _ in range(30):
                     if se.is_set(): hide(); return None
@@ -4686,6 +4708,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     if not rs:
         timing.finish(ok=False, error="no_round")
         return
+    emit("round_note", "")
     cr = rs["current_round"]; timing.set_round(cr)
     timing.phase("queue", time.monotonic() - round_started)
     hb = HeartbeatManager(srv, h, cr, se, emit); hb.start()
@@ -4933,8 +4956,12 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         timing.phase("train", time.monotonic() - _train_t0, tokens=tt, steps=micro_step)
 
-        if se.is_set(): emit('log', "Stopped by user. Skipping upload."); return
-        if hb.should_stop(): emit('log', f"Stopped mid-training (round {cr} ended or task gone); discarding partial delta, no upload."); return
+        if se.is_set():
+            emit('log', "Training interrupted. Partial progress was not submitted.")
+            return
+        if hb.should_stop():
+            emit('log', f"Round {cr} ended before local training finished. Partial progress was not submitted.")
+            return
         hb.tid = None
         if cohort_mode and int(micro_step) != int(cc_steps): emit('log', f"[COHORT] only completed {micro_step}/{cc_steps} steps; aborting upload"); return
         if round_loss_count > 0:
@@ -5022,10 +5049,16 @@ def run_single_round_wrapper(srv, at, se, emit):
         threading.Thread(target=prefetch_latest_hf_weights, args=(se, emit), daemon=True).start()
         if not timing_handoff:
             timing.finish(ok=False, error="upload_not_started")
+    except KeyboardInterrupt:
+        exc_type = KeyboardInterrupt
+        if not se.is_set() and hb.should_stop():
+            return False   # A coordinator cutoff ends this attempt, not the training session.
+        raise
     except BaseException as e:
         exc_type = type(e); exc_text = f"{type(e).__name__}: {e}"[:200] if isinstance(e, Exception) else ""; raise
     finally:
         rejected = hb.close(); model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = None
+        emit("overlay_hide", {})
         _clear_accel_cache(train_device)
         try: prune_hf_cache()
         except Exception: pass
