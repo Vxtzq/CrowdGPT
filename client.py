@@ -6944,6 +6944,15 @@ def run_gui(args):
         sys.setswitchinterval(0.0005)
     except Exception:
         pass
+    # Load triton before the window exists. Qt WebEngine pulls Mesa (libgallium / lavapipe) into the
+    # process, and with it the system libLLVM.so. libtriton.so carries its own static LLVM; dlopen'd
+    # after the system one, its static initialisers bind to the wrong LLVM and glibc aborts with
+    # "free(): invalid pointer" the first time training imports triton. Loaded first, both coexist.
+    if sys.platform.startswith("linux"):
+        try:
+            import triton  # noqa: F401
+        except Exception:
+            pass
     _load_hw_cache()
     api = Api()
     api.server_url = args.server
