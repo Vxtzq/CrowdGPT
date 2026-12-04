@@ -105,6 +105,57 @@ cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/Cr
 
 ## 🐳 Docker (Linux - NVIDIA, AMD ROCm, Intel Arc, CPU)
 
+### Run a prebuilt image
+
+Choose one command for your backend. Docker downloads the image on first use.
+
+```bash
+# CPU
+docker run -d --name crowdgpt --network host -v crowdgpt-data:/data -e CROWDGPT_BACKEND=cpu ghcr.io/vxtzq/crowdgpt:cpu-latest
+
+# NVIDIA CUDA (requires NVIDIA Container Toolkit)
+docker run -d --name crowdgpt --network host --gpus all -v crowdgpt-data:/data -e CROWDGPT_BACKEND=cuda ghcr.io/vxtzq/crowdgpt:cuda-latest
+
+# Intel XPU
+docker run -d --name crowdgpt --network host --device /dev/dri --security-opt seccomp=unconfined -v crowdgpt-data:/data -e CROWDGPT_BACKEND=xpu ghcr.io/vxtzq/crowdgpt:xpu-latest
+```
+
+Follow the logs. Press `Ctrl+C` to close the log view.
+
+```bash
+docker logs -f crowdgpt
+```
+
+To sign in to CrowdGPT, enter your password at the prompt. After a successful login, restart the container to load the saved session. See [Accounts & Authentication](./DOCKER.md#4-accounts--authentication) for other login options.
+
+```bash
+docker exec -it --user crowd crowdgpt python client.py --login --user YOUR_USERNAME
+docker restart crowdgpt
+```
+
+Stop and remove the container.
+
+```bash
+docker stop crowdgpt
+docker rm crowdgpt
+```
+
+To remove the downloaded image, use the tag you ran. Here is the command for CUDA.
+
+```bash
+docker image rm ghcr.io/vxtzq/crowdgpt:cuda-latest
+```
+
+To also delete the saved login, checkpoints, and downloaded weights, remove the volume.
+
+```bash
+docker volume rm crowdgpt-data
+```
+
+### Build from source
+
+Use this method for AMD ROCm.
+
 ```bash
 git clone https://github.com/Vxtzq/CrowdGPT.git
 cd CrowdGPT
