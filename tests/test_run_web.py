@@ -5,6 +5,7 @@ The server, Api and process-wide helpers are faked; FastAPI isn't needed.
 
     python -m unittest discover -s tests -v
 """
+import sys
 import tempfile
 import threading
 import unittest
@@ -12,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import crowd_web as cw
-from test_coordinator_rejected import client
+from test_coordinator_rejected import REPO, client
 
 _TEMPLATE = "<html><img src='__LOGO__'><img src='__LOGO_DARK__'>v__VERSION__<script>page()</script></html>"
 
@@ -259,16 +260,44 @@ class HwWarmup(unittest.TestCase):
              mock.patch.object(client, "prune_hf_cache") as prune:
             client._hw_warmup(api, check_updates)
         probe.assert_called_once_with(api)
-        prune.assert_called_once_with()
+        prune.assert_not_called()
         self.assertFalse(client._WARMUP["active"])
         return update
 
-    def test_warmup_probes_checks_updates_and_prunes(self):
+    def test_warmup_probes_and_checks_updates(self):
         self._warmup(True).assert_called_once_with()
 
     def test_warmup_skips_update_check(self):
         self._warmup(False).assert_not_called()
         self._warmup(True, uploading=True).assert_not_called()
+
+
+class DashboardCoordinator(unittest.TestCase):
+    def test_configured_url_is_rendered_with_html_escaping(self):
+        template = f'<input value="{client.DEFAULT_SERVER}"> <input value="{client.DEFAULT_SERVER}">'
+        url = 'https://coordinator.invalid/a?x="1"&y=2'
+        rendered = client.render_client_html(template, url)
+        self.assertEqual(rendered.count('value="https://coordinator.invalid/a?x=&quot;1&quot;&amp;y=2"'), 2)
+
+    def test_desktop_window_uses_the_selected_coordinator(self):
+        url = "https://coordinator.invalid"
+        window = {}
+
+        def create(title, html, kwargs):
+            window.update(html=html, api=kwargs["js_api"])
+            return mock.MagicMock()
+
+        template = (REPO / "client.html").read_text(encoding="utf-8")
+        self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
+        with mock.patch.multiple(client, _WEBVIEW_OK=True, _GUI_MODE=False, webview=mock.DEFAULT,
+                                 _load_hw_cache=mock.DEFAULT, _start_stall_watchdog=mock.DEFAULT,
+                                 _start_ui_health_watchdog=mock.DEFAULT, PywebviewSink=mock.DEFAULT,
+                                 _load_client_html_template=mock.MagicMock(return_value=template),
+                                 _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
+            self.assertEqual(client.run_gui(_parse("--server", url)), 0)
+        self.assertEqual(window["api"].server_url, url)
+        self.assertIn(f'id="login-server" value="{url}"', window["html"])
+        self.assertIn(f'id="reg-server" value="{url}"', window["html"])
 
 
 if __name__ == "__main__":
