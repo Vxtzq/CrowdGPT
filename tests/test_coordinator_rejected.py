@@ -340,6 +340,51 @@ class FetchRaisesOnRefusal(unittest.TestCase):
         self.assertEqual(get.call_count, 2)
 
 
+class RoundEndDuringWeightDownload(unittest.TestCase):
+    """fetch_task itself (issue 188, fixed in 6180045): a heartbeat stop arriving while the coordinator's
+    weight stream is flowing is a round-lifecycle signal, not a user stop — it must close the response,
+    return exactly (None, None) and leave the user's stop event clear, just like the matchmaking wait in
+    the same function. A real user stop (se) mid-stream must still raise KeyboardInterrupt.
+    No coordinator, no tokens, no checkpoint data: the /fl/task response is a fake stream, the heartbeat a fake."""
+
+    class _RoundEndedHeartbeat:
+        """Fake heartbeat that reports the round ended once `round_over` is set."""
+        def __init__(self, round_over): self.round_over = round_over
+        def should_stop(self): return self.round_over.is_set()
+
+    @staticmethod
+    def _fake_stream(past_first_chunk):
+        """A 200 /fl/task response whose body yields one real chunk, then triggers `past_first_chunk`,
+        then yields a second chunk so fetch_task sees the stop condition while streaming."""
+        r = _response(200, headers={"content-length": str(1 << 30)})
+        def chunks(*a, **k):
+            yield b"x" * 16
+            past_first_chunk()
+            yield b"y" * 16
+        r.iter_content.side_effect = chunks
+        return r
+
+    def test_heartbeat_round_end_mid_download_is_not_a_user_stop(self):
+        se = threading.Event(); round_over = threading.Event()
+        r = self._fake_stream(round_over.set)  # the round ends right after the first chunk arrives
+        emit = _Events()
+        with mock.patch.object(client.requests, "get", return_value=r) as get:
+            got = client.fetch_task(SERVER, {}, "bf16", se, emit, hb=self._RoundEndedHeartbeat(round_over))
+        self.assertEqual(got, (None, None), "a round end mid-download must return, not raise")
+        self.assertTrue(r.close.called, "the streamed response must be closed")
+        self.assertFalse(se.is_set(), "the user stop event must stay clear")
+        self.assertEqual(get.call_count, 1)  # no further /fl/task fetch: the caller starts the next cycle
+        self.assertTrue(any("Round ended while downloading weights" in m for m in emit.logs()))
+
+    def test_user_stop_mid_download_still_raises(self):
+        se = threading.Event()
+        r = self._fake_stream(se.set)  # the user presses Stop right after the first chunk arrives
+        with mock.patch.object(client.requests, "get", return_value=r):
+            with self.assertRaises(KeyboardInterrupt):
+                client.fetch_task(SERVER, {}, "bf16", se, _Events(), hb=_NoHeartbeat())
+        self.assertTrue(r.close.called, "the streamed response must be closed")
+
+
 class WaitForRound(unittest.TestCase):
     def setUp(self):
         self.se = threading.Event()
