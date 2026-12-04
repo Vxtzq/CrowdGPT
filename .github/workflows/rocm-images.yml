@@ -1,0 +1,77 @@
+name: rocm-images
+
+# Builds one ROCm image per GPU family and publishes it to GHCR:
+#   rocm-base-<family>-<hash>       PyTorch + bitsandbytes, rebuilt only when its inputs change
+#   rocm-<family>-<version>-b<run>  the CrowdGPT client on top of it
+#   rocm-<family>-latest
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - family: gfx120x
+            targets: "gfx1200 gfx1201"
+    concurrency:
+      group: rocm-images-${{ matrix.family }}
+    env:
+      FAMILY: ${{ matrix.family }}
+      TARGETS: ${{ matrix.targets }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Log in to GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Image names
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          # Same inputs, same tag: the next step then skips the bitsandbytes build.
+          hash=$(cat docker/rocm-base.Dockerfile docker/install-deps.sh <(echo "$TARGETS") | sha256sum | cut -c1-12)
+          {
+            echo "BASE=$image:rocm-base-$FAMILY-$hash"
+            echo "VERSIONED=$image:rocm-$FAMILY-$(head -n 1 docs/version.txt)-b$GITHUB_RUN_NUMBER"
+            echo "LATEST=$image:rocm-$FAMILY-latest"
+          } >> "$GITHUB_ENV"
+          df -h /
+
+      - name: Build the base image if its inputs changed
+        run: |
+          set -euo pipefail
+          if docker manifest inspect "$BASE" >/dev/null 2>&1; then
+            echo "$BASE already published"
+            exit 0
+          fi
+          docker buildx build --push -f docker/rocm-base.Dockerfile \
+            --build-arg GFX_TARGETS="$TARGETS" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            -t "$BASE" docker
+          df -h /
+
+      - name: Build and publish the client image
+        run: |
+          set -euo pipefail
+          docker buildx build --push \
+            --build-arg BASE_IMAGE="$BASE" \
+            --build-arg BACKEND=rocm \
+            --build-arg INSTALL_BITSANDBYTES=0 \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            -t "$VERSIONED" -t "$LATEST" .

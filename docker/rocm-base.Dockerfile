@@ -1,0 +1,51 @@
+# syntax=docker/dockerfile:1.7
+#
+# ROCm base image for one GPU family: PyTorch + bitsandbytes, without the CrowdGPT code.
+# The main Dockerfile builds on top of it through BASE_IMAGE. It replaces rocm/pytorch, which
+# carries every GPU's kernels in a single 12 GB layer (GHCR accepts at most 10 GB per layer).
+#
+#   podman build -f docker/rocm-base.Dockerfile --build-arg GFX_TARGETS="gfx1200 gfx1201" \
+#     -t crowdgpt-rocm-base:gfx120x docker
+
+ARG PYTHON_IMAGE=python:3.12-slim-bookworm
+
+FROM ${PYTHON_IMAGE} AS torch
+# Space-separated GPU targets; each needs a torch "device-<target>" extra in AMD's index.
+ARG GFX_TARGETS
+ARG ROCM_VERSION=10.2.0
+ARG TORCH_VERSION=2.15.0
+ARG ROCM_INDEX=https://stable.repo.amd.com/rocm/whl-next/
+# libgomp1: torch links against it and the slim image does not have it.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libgomp1 \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    [ -n "${GFX_TARGETS}" ] || { echo "GFX_TARGETS is required" >&2; exit 1; }; \
+    extras=""; \
+    for g in ${GFX_TARGETS}; do extras="${extras:+$extras,}device-$g"; done; \
+    python -m pip install --no-cache-dir --index-url "${ROCM_INDEX}" \
+      "torch[${extras}]==${TORCH_VERSION}+rocm${ROCM_VERSION}"
+
+# The ROCm compiler and headers are only needed to build bitsandbytes, so they stay here.
+FROM torch AS bnb
+ARG GFX_TARGETS
+ARG ROCM_VERSION=10.2.0
+ARG ROCM_INDEX=https://stable.repo.amd.com/rocm/whl-next/
+RUN python -m pip install --no-cache-dir --index-url "${ROCM_INDEX}" "rocm[devel]==${ROCM_VERSION}"
+COPY install-deps.sh /usr/local/bin/install-deps.sh
+# install-deps.sh also installs the requirements file; the real one belongs to the main Dockerfile.
+RUN set -eu; \
+    echo packaging > /tmp/requirements.txt; \
+    bash /usr/local/bin/install-deps.sh --backend rocm --bitsandbytes source \
+      --bnb-rocm-arch "$(echo ${GFX_TARGETS} | tr ' ' ';')"; \
+    mkdir /out; \
+    cp -r "$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"/bitsandbytes* /out/
+
+FROM torch
+RUN python -m pip install --no-cache-dir numpy packaging
+COPY --from=bnb /out/ /usr/local/lib/python3.12/site-packages/
+# Fail the build, not the user's first start, when a shared library is missing. Without a GPU
+# bitsandbytes itself picks its CPU library, so load the ROCm one directly.
+RUN python -c "import ctypes, glob, torch; assert torch.version.hip; \
+libs = glob.glob('/usr/local/lib/python3.12/site-packages/bitsandbytes/libbitsandbytes_rocm*.so'); \
+assert len(libs) == 1, libs; ctypes.CDLL(libs[0]); print('ok', torch.__version__, libs[0])"
