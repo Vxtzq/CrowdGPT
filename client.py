@@ -80,7 +80,7 @@ os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
 import re, sys, io, json, time, struct, math, gc, threading, queue, base64, logging, tempfile, atexit, subprocess, hashlib, shutil, ctypes, signal, argparse, datetime, uuid, getpass
 import platform
-from html import unescape as _html_unescape
+from html import escape as _html_escape, unescape as _html_unescape
 import webbrowser
 # pythonw.exe (what CrowdGPT.pyw / the Start-Menu shortcut use) starts with sys.stdout/sys.stderr = None: every print() or
 # logging StreamHandler would raise. Give them a sink.
@@ -6020,8 +6020,10 @@ _HEADLESS_EXIT_MESSAGES = {
     6: "The coordinator rejected this client's architecture.",
 }
 
-def render_client_html(template):
-    """Fill client.html's logo and version placeholders."""
+def render_client_html(template, server=None):
+    """Fill the dashboard template with release metadata and the selected coordinator."""
+    if server is not None:
+        template = template.replace(f'value="{DEFAULT_SERVER}"', f'value="{_html_escape(server)}"')
     return template.replace("__LOGO__", LOGO_URI_LIGHT).replace("__LOGO_DARK__", LOGO_URI_DARK).replace("__VERSION__", CLIENT_VERSION).replace("__UPDATE_MODE__", _update_mode())
 
 def _import_crowd_web():
@@ -6359,7 +6361,7 @@ def run_web(args, stop_event=None):
     api = Api(); _apply_cli_settings(api, args)
     if not args.no_tokenizer: start_tokenizer_loader()
     _start_stall_watchdog()
-    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template),
+    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template, args.server),
                                     (cw.cli_credentials(args, os.environ), api._saved, do_login))
     _start_hw_warmup(api, not (args.no_update or args.headless))  # headless: main() already checked
     _open_web_browser(args, open_url)
@@ -6468,13 +6470,14 @@ def run_gui(args):
         pass
     _load_hw_cache()
     api = Api()
+    api.server_url = args.server
     _start_stall_watchdog()
     kwargs = {"js_api": api, "width": 1000, "height": 720, "min_size": (320, 240)}
 
     html_template = _load_client_html_template()
     if html_template is None: return 4
 
-    html_out = render_client_html(html_template)
+    html_out = render_client_html(html_template, args.server)
     window = _create_window_safe("CrowdGPT", html_out, kwargs); api.window = window
     api._add_sink(PywebviewSink(window, api._ui_ready))
     _start_ui_health_watchdog(window, lambda: html_out, api)
