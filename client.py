@@ -268,15 +268,20 @@ class UnitCheckpoint:
 
     def load(self, model, optimizers):
         if not self.enabled or not self.path.exists(): return None
+        applied = False
         try:
             state = torch.load(self.path, map_location="cpu", weights_only=False)
-            model.load_state_dict(state["model"], strict=False)
+            model_state = state["model"]
+            if isinstance(optimizers[0], _MultiOpt): optimizers[0].check_state_dict(state["optim_base"])
+            applied = True   # a failure from here on can leave a partial restore, so the round must stop
+            model.load_state_dict(model_state, strict=False)
             for opt, key in zip(optimizers, ("optim_base", "optim_engram")):
-                if state.get(key): opt.load_state_dict(state[key])
+                opt.load_state_dict(state[key])
             return state.get("counters") or {}
         except Exception as e:
-            log.warning(f"Unit checkpoint load failed ({e}); starting the unit over")
             self.clear()
+            if applied: raise RuntimeError(f"Unit checkpoint application failed: {e}") from e
+            log.warning(f"Unit checkpoint load failed ({e}); starting the unit over")
             return None
 
     def maybe_save(self, model, optimizers, *, micro_step, tt, loss_sum, loss_sq, loss_count):
@@ -299,8 +304,8 @@ class UnitCheckpoint:
             except OSError: pass
 
     def clear(self):
-        try: self.path.unlink()
-        except OSError: pass
+        try: self.path.unlink(missing_ok=True)
+        except OSError as e: log.warning(f"Could not delete unit checkpoint {self.path}: {e}")
 
 def _ed_recover_x(y, sign):
     if y >= _ED_P: return None
@@ -3937,6 +3942,23 @@ class _MultiOpt:
         for o in self.opts: o.zero_grad(set_to_none=set_to_none)
     def step(self):
         for o in self.opts: o.step()
+
+    # Optimizer.load_state_dict maps state to parameters by position and checks only the
+    # group sizes, so record each child's type and parameter shapes and refuse a change.
+    def _layout(self):
+        return [(type(o).__qualname__, [tuple(p.shape) for g in o.param_groups for p in g["params"]])
+                for o in self.opts]
+    def state_dict(self): return {"layout": self._layout(), "optimizers": [o.state_dict() for o in self.opts]}
+    def check_state_dict(self, state):
+        saved, now = state["layout"], self._layout()
+        if saved != now:
+            count = lambda layout: [(kind, len(shapes)) for kind, shapes in layout]
+            raise ValueError(f"optimizer layout changed: saved {count(saved)}, now {count(now)}")
+        if len(state["optimizers"]) != len(now):
+            raise ValueError(f"checkpoint has optimizer state for {len(state['optimizers'])} of {len(now)} optimizers")
+    def load_state_dict(self, state):
+        self.check_state_dict(state)
+        for o, s in zip(self.opts, state["optimizers"]): o.load_state_dict(s)
 
 def _build_optimizers(model, lr=1e-4, force_mode=None):
     """force_mode: None = native, "adamw8bit" = force 8bit, "adamw32" = force fp32.
