@@ -260,7 +260,7 @@ class UnitCheckpoint:
     """
     def __init__(self, task_id, every):
         safe = re.sub(r"[^0-9A-Za-z_.-]", "_", str(task_id))[:120]
-        self.path = CHECKPOINT_DIR / "unit_resume" / f"{safe}.pt"
+        self.path = _state_dir() / "unit_resume" / f"{safe}.pt"
         self.every = max(0, int(every))
         self._last = 0
 
@@ -501,6 +501,13 @@ AUTH_TOKEN_FILE = CHECKPOINT_DIR / "auth_token.json"
 GPU_SELECTION_FILE = CHECKPOINT_DIR / "selected_gpu.json"
 DEVICE_ID_FILE = CHECKPOINT_DIR / "device_id.json"
 WEB_TOKEN_FILE = CHECKPOINT_DIR / "web_token"
+# Files one training process owns: delta temp files, unit checkpoints, the stall trace, and the suffix of its partial
+# weight downloads. A --gpu worker (_pin_gpu) moves them to checkpoints/gpu-<tag>/ and tags its downloads, so
+# workers sharing one install never append to, prune or overwrite each other's. Without --gpu nothing moves.
+_GPU_PIN = None; _GPU_TAG = ""; _PART_SUFFIX = ".part"
+
+def _state_dir():
+    return CHECKPOINT_DIR / f"gpu-{_GPU_TAG}" if _GPU_TAG else CHECKPOINT_DIR
 
 def _client_log_dir():
     state = CHECKPOINT_DIR.resolve().parent
@@ -1756,7 +1763,52 @@ def get_gpu_list():
     return _get_gpu_list_inline()
 
 
+def _gpu_devices(backend=None):
+    """[(index, name, uuid hex or "")] of the devices --gpu counts: CUDA/ROCm, or XPU with --backend xpu or no CUDA."""
+    for ns in ((getattr(torch, "xpu", None),) if backend == "xpu" else (torch.cuda, getattr(torch, "xpu", None))):
+        try:
+            if ns is None or not ns.is_available(): continue
+            n = int(ns.device_count())
+        except Exception: continue
+        out = []
+        for i in range(n):
+            try:
+                p = ns.get_device_properties(i)
+                out.append((i, str(p.name), re.sub(r"[^0-9a-f]", "", str(getattr(p, "uuid", "") or "").lower())))
+            except Exception: out.append((i, f"device {i}", ""))
+        return out
+    return []
+
+
+def _gpu_worker_id(base, key):
+    """The install's id plus 8 hex of sha256(id|key): 25 characters for the usual 16-character id, never over the
+    coordinator's 32-character [A-Za-z0-9_-] limit (a longer id is cut first, so the suffix always survives)."""
+    return f"{base[:23]}-{hashlib.sha256(f'{base}|{key}'.encode()).hexdigest()[:8]}"
+
+
+def _pin_gpu(idx, backend=None):
+    """--gpu N / CROWDGPT_GPU=N: this process trains on device N only, as a device of its own. The coordinator keys a
+    training client on account + X-Client-Device, so two GPUs running from one install were ONE client to it. Each
+    worker's id is derived from the install's, keyed by the card's UUID when torch reports a usable one (the id
+    follows the card, not its slot), else by the index. Raises RuntimeError naming the visible devices when N is
+    not one of them."""
+    global _GPU_PIN, DEVICE_ID, _GPU_TAG, _PART_SUFFIX
+    devs = _gpu_devices(backend)
+    if not any(i == idx for i, _n, _u in devs):
+        seen = ", ".join(f"{i} = {n}" for i, n, _u in devs) or "none (no CUDA, ROCm or XPU device is visible)"
+        raise RuntimeError(f"--gpu {idx}: there is no GPU {idx}. Available: {seen}")
+    uuids = [u for _i, _n, u in devs]; u = uuids[idx]
+    key = f"uuid:{u}" if u.strip("0") and uuids.count(u) == 1 else f"index:{idx}"   # blank or shared UUIDs: index
+    DEVICE_ID = _gpu_worker_id(_load_or_create_device_id(), key)
+    _GPU_PIN, _GPU_TAG = idx, DEVICE_ID.rsplit("-", 1)[1]
+    _PART_SUFFIX = f".gpu-{_GPU_TAG}.part"
+    _state_dir().mkdir(parents=True, exist_ok=True)
+    log.info(f"[device] GPU {idx} ({devs[idx][1]}): id={DEVICE_ID[:8]}…-{_GPU_TAG} (by {key.split(':')[0]}), files in {_state_dir().name}/")
+    return DEVICE_ID
+
+
 def _load_saved_gpu_idx():
+    if _GPU_PIN is not None: return _GPU_PIN   # --gpu wins over the window's saved choice, for this process only
     try:
         if GPU_SELECTION_FILE.exists():
             v = json.loads(GPU_SELECTION_FILE.read_text()).get("index")
@@ -1824,6 +1876,11 @@ def _pick_directml_device(dml):
     except Exception: pass
     return dml.device(0)
 
+def _pick_xpu_device():
+    if _GPU_PIN is None: return torch.device('xpu')   # unpinned: the current device, as before
+    torch.xpu.set_device(_GPU_PIN)
+    return torch.device(f"xpu:{_GPU_PIN}")
+
 def detect_training_backend(force=None):
     saved_gpu = _load_saved_gpu_idx()
     if force and force != "auto":
@@ -1835,7 +1892,7 @@ def detect_training_backend(force=None):
             return _pick_rocm_device(saved_gpu), "ROCM"
         if n == "mps" and hasattr(torch.backends, 'mps') and torch.backends.mps.is_available(): return torch.device('mps'), "MPS"
         if n == "xpu" and _xpu_available():
-            return torch.device('xpu'), "XPU"
+            return _pick_xpu_device(), "XPU"
         if n == "directml":
             try:
                 import torch_directml
@@ -1847,7 +1904,7 @@ def detect_training_backend(force=None):
         return _pick_rocm_device(saved_gpu), "ROCM"
     if hasattr(torch.backends, 'mps') and torch.backends.mps.is_available(): return torch.device('mps'), "MPS"
     if _xpu_available():
-        return torch.device('xpu'), "XPU"
+        return _pick_xpu_device(), "XPU"
     try:
         import torch_directml
         if torch_directml.is_available(): return _pick_directml_device(torch_directml), "DIRECTML"
@@ -1931,8 +1988,9 @@ def auto_detect_vram_budget():
         except Exception: pass
     if train_backend == "XPU":
         try:
-            total = int(torch.xpu.get_device_properties(0).total_memory); free = total
-            try: free, _t = torch.xpu.mem_get_info(0)
+            idx = train_device.index if train_device is not None and train_device.index is not None else 0
+            total = int(torch.xpu.get_device_properties(idx).total_memory); free = total
+            try: free, _t = torch.xpu.mem_get_info(idx)
             except Exception: pass
             total_gb, free_gb = total / 1024**3, int(free) / 1024**3
             usable = max(0.25, min(total_gb, free_gb) - SAFETY_MARGIN_GB - ALLOCATOR_RESERVE_GB)
@@ -3501,7 +3559,9 @@ def _download_file_with_progress(url, dest, emit, stop_evt, expected_size=None, 
             if expected is None and sz > 10_000_000: return dest
             try: dest.unlink()
             except Exception: pass
-        tmp = dest.with_suffix(dest.suffix + ".part")
+        # The lock above is per process: a --gpu worker downloads into its own .gpu-<tag>.part, so two workers
+        # fetching the same blob never append to one file (the finished copies are identical, either rename wins).
+        tmp = dest.with_suffix(dest.suffix + _PART_SUFFIX)
         last_err = None
         for attempt in range(3):
             if stop_evt.is_set(): raise KeyboardInterrupt("Stop requested")
@@ -3714,8 +3774,9 @@ def fetch_weights_from_hf(md, se, emit):
     iw = _load_safetensors_flat(paths["model"], EXPECTED_MODEL_SIZE, "model weights")
     ie = _load_safetensors_flat(paths["engram"], EXPECTED_ENGRAM_SIZE, "engram weights") if ENGRAM_ACTIVE else None
     try:
-        for p in CHECKPOINT_DIR.rglob("*.part"):
-            busy = _DOWNLOAD_LOCKS.get(p.with_suffix(""))
+        for p in CHECKPOINT_DIR.rglob("*" + _PART_SUFFIX):
+            if _PART_SUFFIX == ".part" and re.search(r"\.gpu-[0-9a-f]{8}\.part$", p.name): continue   # a --gpu worker's
+            busy = _DOWNLOAD_LOCKS.get(p.with_name(p.name[:-len(_PART_SUFFIX)]))
             if busy is not None and busy.locked(): continue   # another thread is still downloading it
             try: p.unlink()
             except Exception: pass
@@ -5333,7 +5394,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             _base_meta = {"baseCodec": "sparse", "baseBytes": len(_block),
                           "baseCount": _sparse_stats["emitted"]}
         pl = json.dumps({"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "deltaCodec": _codec, **_base_meta, **submit_extra}).encode()
-        delta_fd, delta_path = tempfile.mkstemp(prefix="delta-", suffix=".gz", dir=str(CHECKPOINT_DIR)); os.close(delta_fd)
+        delta_fd, delta_path = tempfile.mkstemp(prefix="delta-", suffix=".gz", dir=str(_state_dir())); os.close(delta_fd)
         try:
             if _codec == "sparse":
                 delta_size = _write_delta_file_sparse(delta_path, struct.pack('<I', len(pl)) + pl,
@@ -5572,6 +5633,9 @@ class Api:
             idx = int(idx)
         except (TypeError, ValueError):
             return
+        if _GPU_PIN is not None:   # a --web --gpu worker: its GPU is its identity, and the saved choice is the window's
+            self.emit('log', f"This worker is pinned to GPU {_GPU_PIN} by --gpu; start another worker for GPU {idx}.")
+            self.get_backends(); return
         _save_saved_gpu_idx(idx)
         busy = self.thread is not None and self.thread.is_alive()
         self.emit('log', f"GPU → {idx}" + (" (stopping current round; applies from the next)" if busy else ""))
@@ -6432,6 +6496,9 @@ def parse_args():
     p.add_argument("--anon", action="store_true", help="train without an account")
     p.add_argument("--backend", default=None, choices=["auto", "cpu", "cuda", "rocm", "mps", "xpu", "directml"])
     p.add_argument("--vram-gb", type=float, default=0.0)
+    p.add_argument("--gpu", type=int, metavar="N", default=os.environ.get("CROWDGPT_GPU", "").strip() or None,
+                   help="train on GPU N only (CUDA/ROCm/XPU index) as a device of its own, so one install can run "
+                        "one process per GPU (or env CROWDGPT_GPU)")
     p.add_argument("--rounds", type=int, default=0)
     p.add_argument("--no-tokenizer", action="store_true")
     p.add_argument("--no-update", action="store_true")
@@ -6462,6 +6529,13 @@ def parse_args():
     os.environ["CROWDGPT_DILOCO_INNER"] = str(int(getattr(args, "diloco_inner", 0) or 0))
     if args.json and not args.doctor:
         p.error("--json requires --doctor")
+    if args.gpu is not None:
+        if args.gpu < 0: p.error("--gpu must be 0 or more")
+        if not (args.headless or args.web or args.doctor or args.register or args.login):
+            p.error("--gpu (or CROWDGPT_GPU) needs --headless or --web; the window has its own GPU selector")
+        if args.backend in ("cpu", "mps", "directml"): p.error(f"--gpu picks a CUDA, ROCm or XPU device, not --backend {args.backend}")
+        # One web UI per worker: without --web-port or CROWDGPT_WEB_PORT, GPU N listens on 8765 + N.
+        if args.web and args.web_port is None and not os.environ.get("CROWDGPT_WEB_PORT", "").strip(): args.web_port = 8765 + args.gpu
     return args
 
 def _headless_emit(verbose=False):
@@ -6579,7 +6653,7 @@ def _run_headless(args, emit, dashboard=None, control=None):
             return 2
 
     selected = args.backend if args.backend and args.backend != "auto" else None
-    if selected is None:
+    if selected is None and _GPU_PIN is None:   # a --gpu worker ignores the window's saved backend: it trains on its GPU
         bf = CHECKPOINT_DIR / "selected_backend.json"
         try:
             if bf.exists():
@@ -6654,8 +6728,8 @@ def _start_stall_watchdog(limit_s: float = 8.0):
     if os.environ.get("CROWDGPT_STALL_TRACE", "1") == "0": return
     try:
         import faulthandler
-        CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
-        _STALL_FH = open(CHECKPOINT_DIR / "stall_trace.log", "a", buffering=1)
+        _state_dir().mkdir(parents=True, exist_ok=True)
+        _STALL_FH = open(_state_dir() / "stall_trace.log", "a", buffering=1)
         def _beat():
             while True:
                 try:
@@ -6730,6 +6804,7 @@ def _apply_cli_settings(api, args):
     api.max_rounds = args.rounds if args.rounds and args.rounds > 0 else 0
     api.no_update = bool(args.no_update)
     if args.backend: api.selected_backend = args.backend
+    elif _GPU_PIN is not None: api.selected_backend = "auto"   # likewise: not a CPU/MPS choice saved by the window
     if args.vram_gb > 0: api.vram_gb = args.vram_gb
 
 def run_web(args, stop_event=None):
@@ -7024,6 +7099,10 @@ if __name__ == "__main__":
 
     if args.no_engram and ENGRAM_ACTIVE:
         os.environ["CROWDGPT_ENGRAM"] = "0"; ENGRAM_ACTIVE = False
+
+    if args.gpu is not None and not (args.register or args.login):
+        try: _pin_gpu(args.gpu, args.backend)
+        except RuntimeError as e: log.error(f"[gpu] {e}"); sys.exit(2)
 
     if args.doctor:
         sys.exit(run_doctor(args))

@@ -140,6 +140,17 @@ crowdgpt --headless --rounds 5           # stop after 5 rounds
 
 To use the dashboard in a browser instead of the window, run `crowdgpt --web` (add `--no-browser` on a server, then open the printed address). See [Web UI](./DOCKER.md#5-web-ui) for the settings and remote access.
 
+### Several GPUs in one machine
+
+One client process trains on one GPU. To use more, log in once, then start one headless process per GPU from the same install:
+
+```bash
+crowdgpt --headless --gpu 0      # terminal 1
+crowdgpt --headless --gpu 1      # terminal 2
+```
+
+`--gpu N` (or `CROWDGPT_GPU=N`) picks the CUDA, ROCm or XPU device and gives that process its own device id, derived from the install's id and the card's UUID (or its index), so the coordinator counts each GPU as a separate client. Its delta and resume files go to `checkpoints/gpu-<last 8 characters of its id>/`; the login, settings and weight cache stay shared. With `--web`, GPU N's page listens on port 8765 + N unless `--web-port` is set. Your own GPUs never share a pool (one account per pool); each joins pools with other volunteers. Anonymous clients are told apart by IP address, so this needs an account. Without `--gpu` nothing changes.
+
 Create an account without opening the desktop app:
 
 ```bash
