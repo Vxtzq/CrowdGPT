@@ -816,7 +816,7 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
         except Exception: pass
         try:
             if not _upload_active():
-                for f in CHECKPOINT_DIR.glob("delta-*.gz"):
+                for f in _state_dir().glob("delta-*.gz"):       # a --gpu worker's deltas live in its own folder
                     try:
                         if now - f.stat().st_mtime > STALE_PART_AGE_SEC: f.unlink(); _log(f"[cache] removed stale {f.name}")
                     except Exception: pass
@@ -831,11 +831,7 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
         except Exception: pass
     except Exception as e: log.warning(f"[cache] prune failed: {e}")
 
-if not _DOCTOR_ONLY:
-    try: prune_hf_cache()
-    except Exception: pass
-
-DEFAULT_SERVER = "https://server.crowdgpt.net"
+DEFAULT_SERVER ="https://server.crowdgpt.net"
 DATASET_REPO_ID = "Vxtzq/CrowdGPT"
 TOKENIZER_REPO = "Qwen/Qwen3-0.6B"
 HF_MODEL_REPO_ID = "Vxtzq/Crowd-v1.5"

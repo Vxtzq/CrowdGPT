@@ -316,6 +316,17 @@ class HwWarmup(unittest.TestCase):
         self._warmup(False).assert_not_called()
         self._warmup(True, uploading=True).assert_not_called()
 
+    def test_importing_the_client_does_not_prune(self):
+        # #197: any second process in the install (--help, --login, --doctor, a --gpu worker) ran the
+        # prune at import, before _upload_active exists, and could delete a delta another process was
+        # still uploading. The merge of #196 brought the call back; keep it out of module level.
+        import ast
+        tree = ast.parse((REPO / "client.py").read_text(encoding="utf-8"))
+        calls = [n for stmt in tree.body if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                 for n in ast.walk(stmt)
+                 if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "prune_hf_cache"]
+        self.assertEqual([n.lineno for n in calls], [])
+
 
 class DashboardCoordinator(unittest.TestCase):
     def test_configured_url_is_rendered_with_html_escaping(self):
