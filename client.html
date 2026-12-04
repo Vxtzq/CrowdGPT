@@ -358,13 +358,6 @@ function callApi(name, ...args) {
     return true;
 }
 window.addEventListener('pywebviewready',()=>{
-    if(_updMode==='pending'&&canCall('set_update_policy'))updShowPolicy();
-    callApi('get_backends');
-function showAuthScreen(name){if(name==='register')document.getElementById('reg-server').value=document.getElementById('login-server').value;document.querySelectorAll('.auth-screen').forEach(s=>s.classList.remove('active'));document.getElementById('screen-'+name).classList.add('active');document.getElementById('login-error').classList.remove('show');document.getElementById('reg-error').classList.remove('show')}
-document.getElementById('go-to-register').addEventListener('click',e=>{e.preventDefault();showAuthScreen('register')});
-document.getElementById('go-to-login').addEventListener('click',e=>{e.preventDefault();showAuthScreen('login')});
-function callApi(n,...a){if(window.pywebview&&window.pywebview.api&&window.pywebview.api[n]){window.pywebview.api[n](...a);return true}return false}
-window.addEventListener('pywebviewready',()=>{
     callApi('get_backends');
     if(_updMode==='pending'&&canConfigureUpdates())updShowPolicy();
     renderFoot();

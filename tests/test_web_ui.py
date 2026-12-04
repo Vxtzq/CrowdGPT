@@ -314,6 +314,26 @@ class RenderClientHtml(unittest.TestCase):
         self.assertNotIn(_SHIM_MARK, client.render_client_html(_TEMPLATE))
 
 
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class ClientHtmlScriptParses(unittest.TestCase):
+    """v4.10 shipped a duplicated, unterminated block: the script failed to parse, so every
+    data-i18n label stayed empty and window.handleEvent never existed."""
+
+    def test_inline_scripts_parse(self):
+        blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", _TEMPLATE, re.S)
+        self.assertTrue(blocks)
+        for index, block in enumerate(blocks):
+            with self.subTest(block=index):
+                with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:
+                    fh.write(block)
+                    path = fh.name
+                try:
+                    result = subprocess.run(["node", "--check", path], capture_output=True, text=True, timeout=30)
+                finally:
+                    os.unlink(path)
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+
 class ClientHtmlWebIndicators(unittest.TestCase):
     INDICATORS = {"web-conn": "web_retrying", "web-closed": "web_closed", "web-noauth": "web_noauth",
                   "web-http": "web_http"}

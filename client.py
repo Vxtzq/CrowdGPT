@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """
-CrowdGPT GUI Client v4.5
+CrowdGPT GUI Client v4.11
+v4.11 changes
+  - Fixed: the v4.10 page shipped a duplicated, unterminated script block, so the desktop window rendered with no
+    text at all (every label is filled by the page's i18n script, and window.handleEvent was never defined).
+    client.html parses again and the dashboard text is back.
+
 v4.4 changes
   - Update consent: on first launch the GUI asks once (A never / B ask before updating, with a GitHub link / C automatic);
     nothing installs before the answer. Change it later via "Update settings" in the footer.
@@ -231,7 +236,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.10"
+CLIENT_VERSION = "4.11"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 # The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
