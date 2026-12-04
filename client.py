@@ -562,6 +562,30 @@ def _save_update_mode(mode):
     _write_private(UPDATE_POLICY_FILE, json.dumps({"mode": mode, "chosen_at": int(time.time())}))
     return mode
 
+# ---- desktop appearance (theme, custom CSS, tab icon) ----
+UI_PREFS_FILE = CHECKPOINT_DIR / "ui_prefs.json"
+UI_PREF_KEYS = frozenset({"crowdgpt-theme", "crowdgpt-user-theme", "crowdgpt-favicon"})  # client.html's localStorage keys
+UI_PREF_MAX_CHARS = 65536
+_UI_PREFS_LOCK = threading.Lock()  # pywebview runs every js_api call on its own thread
+
+def _valid_ui_pref(key, value):
+    return isinstance(key, str) and key in UI_PREF_KEYS and isinstance(value, str) and len(value) <= UI_PREF_MAX_CHARS
+
+def _load_ui_prefs():
+    """Saved appearance settings; {} when the file is missing or unreadable."""
+    try: return {k: v for k, v in json.loads(UI_PREFS_FILE.read_text(encoding="utf-8")).items() if _valid_ui_pref(k, v)}
+    except Exception: return {}
+
+def _save_ui_pref(key, value):
+    """Save one appearance setting, or remove it when value is None. Anything invalid is ignored."""
+    if not _valid_ui_pref(key, "" if value is None else value): return
+    with _UI_PREFS_LOCK:
+        prefs = _load_ui_prefs()
+        if value is None: prefs.pop(key, None)
+        else: prefs[key] = value
+        try: _write_private(UI_PREFS_FILE, json.dumps(prefs))
+        except OSError as e: log.warning(f"[ui] could not save appearance settings: {e}")
+
 def _update_blocked():
     return bool(getattr(torch.version, "hip", None)) and os.environ.get("CROWDGPT_ROCM_AUTOUPDATE") != "1"
 
@@ -5435,6 +5459,10 @@ class Api:
         self.stop_event.set()
         self._stop_activity_monitor()
         self.emit('stopped', {})
+    def set_ui_pref(self, key, value):
+        """Called by the desktop page when the theme, custom CSS or tab icon changes."""
+        _save_ui_pref(key, value)
+
     # ---- update consent ----
     def get_update_policy(self):
         self.emit('update_policy', {"mode": "off" if self.no_update else _update_mode(),
@@ -6165,6 +6193,31 @@ def render_client_html(template, server=None):
         template = template.replace(f'value="{DEFAULT_SERVER}"', f'value="{_html_escape(server)}"')
     return template.replace("__LOGO__", LOGO_URI_LIGHT).replace("__LOGO_DARK__", LOGO_URI_DARK).replace("__VERSION__", CLIENT_VERSION).replace("__UPDATE_MODE__", _update_mode())
 
+# Stands in for localStorage in the desktop window, where pywebview's private mode drops it on exit: starts
+# from the saved settings and sends changes to Api.set_ui_pref, one at a time so the last one wins.
+# Other keys last as long as the page.
+_UI_PREFS_SHIM = (
+    "<script>(function(){var saved=%s,keys=%s,mem=new Map(Object.entries(saved)),queue=[],busy=false;"
+    "function flush(){var api=window.pywebview&&window.pywebview.api;"
+    "if(busy||!queue.length||!api||!api.set_ui_pref)return;"
+    "busy=true;var c=queue.shift(),next=function(){busy=false;flush()};"
+    "try{Promise.resolve(api.set_ui_pref(c[0],c[1])).then(next,next)}catch(e){next()}}"
+    "function put(k,v){if(v===null)mem.delete(k);else mem.set(k,v);if(keys.indexOf(k)>=0){queue.push([k,v]);flush()}}"
+    "var store={getItem:function(k){return mem.has(k)?mem.get(k):null},"
+    "setItem:function(k,v){put(k,String(v))},removeItem:function(k){put(k,null)}};"
+    "Object.defineProperty(window,'localStorage',{value:store,configurable:true});"
+    "window.addEventListener('pywebviewready',flush)})();</script>"
+)
+
+def render_gui_html(html):
+    """client.html for the desktop window: html has its placeholders filled already; the saved appearance
+    settings go before the page's first script."""
+    # "<" escaped: saved text can't close the script element
+    shim = _UI_PREFS_SHIM % (json.dumps(_load_ui_prefs()).replace("<", "\\u003c"), json.dumps(sorted(UI_PREF_KEYS)))
+    m = re.search(r"<script", html, re.IGNORECASE)
+    at = m.start() if m else len(html)
+    return html[:at] + shim + html[at:]
+
 def _import_crowd_web():
     """Import the web UI module on demand: the updater ships only client.py and client.html."""
     try:
@@ -6636,7 +6689,7 @@ def run_gui(args):
     html_out = render_client_html(html_template, args.server)
     window = _create_window_safe("CrowdGPT", html_out, kwargs); api.window = window
     api._add_sink(PywebviewSink(window, api._ui_ready))
-    _start_ui_health_watchdog(window, lambda: html_out, api)
+    _start_ui_health_watchdog(window, lambda: render_gui_html(html_out), api)
 
     def _on_loaded():
         try: startup()
