@@ -5183,7 +5183,7 @@ class Api:
         if self._ui_ready.is_set(): return
         self._ui_ready.set()
         log.info("[ui] page loaded; starting emit pump and training thread")
-        try: self.emit('update_policy', {"mode": _update_mode(), "current": CLIENT_VERSION})
+        try: self.get_update_policy()
         except Exception: pass
         saved, resume = self._saved, self._resume
         try:
@@ -5305,9 +5305,12 @@ class Api:
         self.emit('stopped', {})
     # ---- update consent ----
     def get_update_policy(self):
-        self.emit('update_policy', {"mode": _update_mode(), "current": CLIENT_VERSION})
+        self.emit('update_policy', {"mode": "off" if self.no_update else _update_mode(),
+                                    "current": CLIENT_VERSION, "managed": self.no_update})
 
     def set_update_policy(self, mode):
+        if self.no_update:
+            return
         saved = _save_update_mode(mode)
         if not saved: return
         self.emit('log', f"Update policy: {saved}")
@@ -5317,6 +5320,8 @@ class Api:
 
     def update_now(self):
         """'Update now' from the notice: idle -> install and restart; training -> install at the end of the round."""
+        if self.no_update:
+            return
         training = self.thread is not None and self.thread.is_alive()
         if training:
             _UPDATE_APPROVED.set()
