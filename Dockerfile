@@ -38,7 +38,7 @@ WORKDIR /app
 COPY requirements.txt /tmp/requirements.txt
 COPY --chmod=0755 docker/install-deps.sh /usr/local/bin/install-deps.sh
 RUN --mount=type=cache,target=/root/.cache/pip \
-    /usr/local/bin/install-deps.sh \
+    PIP_CACHE_DIR=/root/.cache/pip /usr/local/bin/install-deps.sh \
       --backend "${BACKEND}" \
       --torch-index "${TORCH_INDEX}" \
       --torch-spec "${TORCH_SPEC}" \

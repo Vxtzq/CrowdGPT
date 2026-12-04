@@ -111,13 +111,13 @@ Choose one command for your backend. Docker downloads the image on first use.
 
 ```bash
 # CPU
-docker run -d --name crowdgpt --network host -v crowdgpt-data:/data -e CROWDGPT_BACKEND=cpu ghcr.io/vxtzq/crowdgpt:cpu-latest
+docker run -d --name crowdgpt --init --restart unless-stopped --stop-timeout 120 --shm-size 8g --network host -v crowdgpt-data:/data -e CROWDGPT_BACKEND=cpu ghcr.io/vxtzq/crowdgpt:cpu-latest
 
 # NVIDIA CUDA (requires NVIDIA Container Toolkit)
-docker run -d --name crowdgpt --network host --gpus all -v crowdgpt-data:/data -e CROWDGPT_BACKEND=cuda ghcr.io/vxtzq/crowdgpt:cuda-latest
+docker run -d --name crowdgpt --init --restart unless-stopped --stop-timeout 120 --shm-size 8g --network host --gpus all -v crowdgpt-data:/data -e CROWDGPT_BACKEND=cuda ghcr.io/vxtzq/crowdgpt:cuda-latest
 
 # Intel XPU
-docker run -d --name crowdgpt --network host --device /dev/dri --security-opt seccomp=unconfined -v crowdgpt-data:/data -e CROWDGPT_BACKEND=xpu ghcr.io/vxtzq/crowdgpt:xpu-latest
+docker run -d --name crowdgpt --init --restart unless-stopped --stop-timeout 120 --shm-size 8g --network host --device /dev/dri --security-opt seccomp=unconfined -v crowdgpt-data:/data -e CROWDGPT_BACKEND=xpu ghcr.io/vxtzq/crowdgpt:xpu-latest
 ```
 
 Follow the logs. Press `Ctrl+C` to close the log view.
@@ -133,12 +133,22 @@ docker exec -it --user crowd crowdgpt python client.py --login --user YOUR_USERN
 docker restart crowdgpt
 ```
 
+#### Update or remove the container
+
+To update, pull the same image tag you used to start the container. This example uses CUDA.
+
+```bash
+docker pull ghcr.io/vxtzq/crowdgpt:cuda-latest
+```
+
 Stop and remove the container.
 
 ```bash
 docker stop crowdgpt
 docker rm crowdgpt
 ```
+
+To finish updating, rerun the matching `docker run` command above. Reuse the `crowdgpt-data` volume to keep your saved login, checkpoints, and downloaded weights.
 
 To remove the downloaded image, use the tag you ran. Here is the command for CUDA.
 

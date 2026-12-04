@@ -3,18 +3,26 @@ name: checks
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      skip_checks:
+        description: Publish signed test images even if checks fail
+        type: boolean
+        default: false
 
 jobs:
   checks:
     runs-on: ubuntu-latest
+    outputs:
+      signed_release: ${{ steps.release.outputs.changed }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The site-sync guard diffs against the base commit, which a
           # shallow clone does not have.
           fetch-depth: 0
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
@@ -58,20 +66,45 @@ jobs:
 
       # Fails when client.py / client.html changed after the release was signed,
       # i.e. when clients that are behind would fail the update hash check.
-      # Only on pushes: contributors can't sign, so it would always fail on PRs.
+      # Contributors cannot sign releases in pull requests.
       - name: Release signature matches client files
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: python tools/sign_release.py verify
 
+      - name: Detect signed client release
+        id: release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          BASE_SHA: ${{ github.event.before }}
+        run: |
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            exit 0
+          fi
+          changed=$(git diff --name-only "$BASE_SHA" "$GITHUB_SHA" -- docs/version.txt.sig)
+          if [ -n "$changed" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
   publish:
-    # TODO: Restore the checks dependency once upstream web tests pass again.
-    # needs: checks
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: checks
+    if: >-
+      ${{
+        !cancelled() && github.ref == 'refs/heads/main' && (
+          (github.event_name == 'workflow_dispatch' && inputs.skip_checks) ||
+          (needs.checks.result == 'success' && (
+            github.event_name == 'workflow_dispatch' ||
+            (github.event_name == 'push' && github.repository == 'Vxtzq/CrowdGPT' &&
+             needs.checks.outputs.signed_release == 'true')
+          ))
+        )
+      }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
 
     permissions:
       contents: read
       packages: write
+      id-token: write
 
     strategy:
       fail-fast: false
@@ -83,24 +116,34 @@ jobs:
       queue: max
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
       - name: Publish ${{ matrix.backend }}
         env:
           BACKEND: ${{ matrix.backend }}
+          TEST_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_checks }}
         run: |
           set -euo pipefail
 
           version=$(head -n 1 docs/version.txt)
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          versioned="$image:$BACKEND-$version-b$GITHUB_RUN_NUMBER"
-          latest="$image:$BACKEND-latest"
+          if [[ "$TEST_BUILD" == true ]]; then
+            channel=test
+            versioned="$image:$BACKEND-test-$version-b$GITHUB_RUN_NUMBER"
+            moving_tag="$image:$BACKEND-test"
+          else
+            channel=release
+            versioned="$image:$BACKEND-$version-b$GITHUB_RUN_NUMBER"
+            moving_tag="$image:$BACKEND-latest"
+          fi
 
           image_build() {
             local result
@@ -136,8 +179,16 @@ jobs:
           EOF
           fi
 
-          # Checks may finish out of order across pushes to main.
-          current_build=$(image_build "$latest")
+          digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$versioned")
+          image_ref="$image@$digest"
+          docker run --rm --network none "$image_ref" sh -ec '
+            python -c "import torch"
+            python client.py --help
+          '
+          cosign sign --yes -a "channel=$channel" "$image_ref"
+
+          # Checks may finish out of order across runs.
+          current_build=$(image_build "$moving_tag")
           if (( GITHUB_RUN_NUMBER > current_build )); then
-            docker buildx imagetools create --prefer-index=false --tag "$latest" "$versioned"
+            docker buildx imagetools create --prefer-index=false --tag "$moving_tag" "$image_ref"
           fi

@@ -59,7 +59,7 @@ signature and clients will (safely) refuse the update until you sign again.
 ## What this does and does not protect against
 
 Protects against: a compromised GitHub account/token, a malicious or mistaken commit to `main`, tampering of the
-download in transit. Pushing to the repo is no longer enough to reach users.
+download in transit. Pushing to the repo is no longer enough to deliver an in-app update.
 
 Does **not** protect against: theft of the private key *and* its passphrase; a malicious change that the
 maintainer reviews carelessly and then signs; clients older than the first signed release (they still trust `main`
@@ -69,6 +69,17 @@ until they update once); other code paths such as `install.sh` / `install.bat` o
 
 Nothing to do. If an update is refused you'll see `Update refused: ...` in the log and the client keeps running
 the version you have. Setting `UPDATE_PUBKEYS = []` makes a client refuse all updates.
+
+# Prebuilt Docker images
+
+CI checks the maintainer's signed release manifest and the client files it covers before publishing
+release images. Cosign signs each image digest using the GitHub Actions workflow identity.
+A compromised workflow can still produce a valid image signature.
+
+Cosign verification is a separate step from `docker pull`. For a release image, verify the digest
+against the `Vxtzq/CrowdGPT` publishing workflow on `main` and check for the signed `channel=release`
+annotation. Manual test builds can be published after failed checks. They use separate tags and are
+signed with `channel=test`.
 
 # The web UI
 
