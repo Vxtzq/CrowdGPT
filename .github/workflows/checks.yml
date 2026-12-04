@@ -109,7 +109,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # XPU runtime on Intel Arc is unverified. Keep it in manual test builds.
         backend: [cpu, cuda, xpu]
+        exclude: >-
+          ${{ fromJSON(
+            github.event_name == 'workflow_dispatch' && inputs.skip_checks &&
+            '[]' || '[{"backend":"xpu"}]'
+          ) }}
 
     concurrency:
       group: crowdgpt-publish-${{ matrix.backend }}

@@ -115,9 +115,12 @@ docker run -d --name crowdgpt --init --restart unless-stopped --stop-timeout 120
 
 # NVIDIA CUDA (requires NVIDIA Container Toolkit)
 docker run -d --name crowdgpt --init --restart unless-stopped --stop-timeout 120 --shm-size 8g --network host --gpus all -v crowdgpt-data:/data -e CROWDGPT_BACKEND=cuda ghcr.io/vxtzq/crowdgpt:cuda-latest
+```
 
-# Intel XPU
-docker run -d --name crowdgpt --init --restart unless-stopped --stop-timeout 120 --shm-size 8g --network host --device /dev/dri --security-opt seccomp=unconfined -v crowdgpt-data:/data -e CROWDGPT_BACKEND=xpu ghcr.io/vxtzq/crowdgpt:xpu-latest
+Manual test builds publish `xpu-test`. GPU acceleration on Intel Arc is still unverified.
+
+```bash
+docker run -d --name crowdgpt --init --restart unless-stopped --stop-timeout 120 --shm-size 8g --network host --device /dev/dri --security-opt seccomp=unconfined -v crowdgpt-data:/data -e CROWDGPT_BACKEND=xpu ghcr.io/vxtzq/crowdgpt:xpu-test
 ```
 
 Follow the logs. Press `Ctrl+C` to close the log view.
