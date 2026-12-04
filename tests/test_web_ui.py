@@ -491,6 +491,67 @@ const window = {pywebview: {api: {
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
+class ClientHtmlAuthEvents(unittest.TestCase):
+    """The coordinator's answer to a sign-in arrives as an event; both answers must release the form
+    that submitAuth locked. 4.10/4.11 kept a login_error handler that never did, so one wrong
+    password left Sign in, Create account and Continue anonymously disabled until a restart."""
+
+    def _run(self, script):
+        i18n = _TEMPLATE[_TEMPLATE.index("const I18N={"):_TEMPLATE.index("\nlet lang=")]
+        parts = [i18n] + [re.search(rf"^{prefix}\(.*?^}}", _TEMPLATE, re.M | re.S).group()
+                          for prefix in ("function setPendingAuth", "function actionErrorKey")]
+        parts.append(re.search(r"^window\.handleEvent=function\(ev,data\)\{.*?^\};", _TEMPLATE, re.M | re.S).group())
+        stubs = r"""
+const assert = require('node:assert/strict');
+let pendingAuthRequest = null, _trainState = 'idle';
+const errors = [];
+function element(id) {
+    const classes = new Set();
+    return {id, tagName: id.startsWith('btn-') ? 'BUTTON' : 'A', disabled: false, textContent: '', style: {},
+            classList: {add: c => classes.add(c), remove: c => classes.delete(c), contains: c => classes.has(c)},
+            setAttribute(name, value) { if (name === 'aria-disabled') this.disabled = value === 'true'; }};
+}
+const elements = {};
+const document = {getElementById: id => (elements[id] ||= element(id)), body: element('body')};
+const window = {};
+function showAuthError(key) { errors.push(key); }
+const showLoginError = showAuthError, showRegError = showAuthError;
+function renderFoot() {}
+function drawGraph() {}
+function requestAnimationFrame() {}
+const controls = ['btn-login', 'btn-register', 'btn-anon', 'go-to-login', 'go-to-register'];
+"""
+        result = subprocess.run(["node", "-e", stubs + "\n".join(parts) + "\n" + script],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_rejected_sign_in_releases_the_form(self):
+        self._run(r"""
+setPendingAuth({});
+window.handleEvent('login_error', {code: 'invalid_credentials'});
+assert.equal(pendingAuthRequest, null);
+assert(controls.every(id => !document.getElementById(id).disabled));
+assert.deepEqual(errors, ['err_invalid_credentials']);
+""")
+
+    def test_a_successful_sign_in_releases_the_form(self):
+        self._run(r"""
+setPendingAuth({});
+window.handleEvent('login_success', {username: 'u'});
+assert.equal(pendingAuthRequest, null);
+assert(controls.every(id => !document.getElementById(id).disabled));
+""")
+
+    def test_every_action_error_has_english_text(self):
+        self._run(r"""
+for (const status of [401, 403, 500, 503, 400, undefined]) {
+    const key = actionErrorKey({status});
+    assert.equal(typeof I18N.en[key], 'string', key);
+}
+""")
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
 class ClientHtmlUserTheme(unittest.TestCase):
     """The pasted theme is reduced to known CSS tokens; the AI prompt describes them."""
 
