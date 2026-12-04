@@ -79,8 +79,15 @@ os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:False")
 os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
 import re, sys, io, json, time, struct, math, gc, threading, queue, base64, logging, tempfile, atexit, subprocess, hashlib, shutil, ctypes, signal, argparse, datetime, uuid, getpass
+_DOCTOR_ONLY = __name__ == "__main__" and "--doctor" in sys.argv[1:]
+if _DOCTOR_ONLY:
+    sys.dont_write_bytecode = True
 import platform
 from html import unescape as _html_unescape
+from contextlib import contextmanager
+from logging.handlers import RotatingFileHandler
+
+from html import escape as _html_escape
 import webbrowser
 # pythonw.exe (what CrowdGPT.pyw / the Start-Menu shortcut use) starts with sys.stdout/sys.stderr = None: every print() or
 # logging StreamHandler would raise. Give them a sink.
@@ -268,15 +275,20 @@ class UnitCheckpoint:
 
     def load(self, model, optimizers):
         if not self.enabled or not self.path.exists(): return None
+        applied = False
         try:
             state = torch.load(self.path, map_location="cpu", weights_only=False)
-            model.load_state_dict(state["model"], strict=False)
+            model_state = state["model"]
+            if isinstance(optimizers[0], _MultiOpt): optimizers[0].check_state_dict(state["optim_base"])
+            applied = True   # a failure from here on can leave a partial restore, so the round must stop
+            model.load_state_dict(model_state, strict=False)
             for opt, key in zip(optimizers, ("optim_base", "optim_engram")):
-                if state.get(key): opt.load_state_dict(state[key])
+                opt.load_state_dict(state[key])
             return state.get("counters") or {}
         except Exception as e:
-            log.warning(f"Unit checkpoint load failed ({e}); starting the unit over")
             self.clear()
+            if applied: raise RuntimeError(f"Unit checkpoint application failed: {e}") from e
+            log.warning(f"Unit checkpoint load failed ({e}); starting the unit over")
             return None
 
     def maybe_save(self, model, optimizers, *, micro_step, tt, loss_sum, loss_sq, loss_count):
@@ -299,8 +311,8 @@ class UnitCheckpoint:
             except OSError: pass
 
     def clear(self):
-        try: self.path.unlink()
-        except OSError: pass
+        try: self.path.unlink(missing_ok=True)
+        except OSError as e: log.warning(f"Could not delete unit checkpoint {self.path}: {e}")
 
 def _ed_recover_x(y, sign):
     if y >= _ED_P: return None
@@ -483,17 +495,45 @@ def _restart_self(resume_training=False):
     else: os.execv(python, args)
 
 CHECKPOINT_DIR = Path(__file__).resolve().parent / "checkpoints"
-CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+if not _DOCTOR_ONLY:
+    CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
 AUTH_TOKEN_FILE = CHECKPOINT_DIR / "auth_token.json"
 GPU_SELECTION_FILE = CHECKPOINT_DIR / "selected_gpu.json"
 DEVICE_ID_FILE = CHECKPOINT_DIR / "device_id.json"
 WEB_TOKEN_FILE = CHECKPOINT_DIR / "web_token"
+
+def _client_log_dir():
+    state = CHECKPOINT_DIR.resolve().parent
+    return state / "logs"
+
 
 def _write_private(path, text):
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f: f.write(text)
     try: os.chmod(str(path), 0o600)
     except OSError: pass
+
+@contextmanager
+def _local_file_lock(path):
+    """Serialize cooperating processes on a sibling file that never gets replaced."""
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+b") as lock:
+        if os.name == "nt":
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                # The CRT asks for locks to be released before the file is closed.
+                try:
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            yield
+
+
 
 # ---- update consent (asked once, in the GUI, on a fresh install) ----
 UPDATE_POLICY_FILE = CHECKPOINT_DIR / "update_policy.json"
@@ -580,11 +620,12 @@ def _migrate_cwd_checkpoints():
     try: old.rmdir()
     except OSError: pass
 
-try: _migrate_cwd_checkpoints()
-except Exception: pass
-if AUTH_TOKEN_FILE.exists():
-    try: os.chmod(str(AUTH_TOKEN_FILE), 0o600)
-    except OSError: pass
+if not _DOCTOR_ONLY:
+    try: _migrate_cwd_checkpoints()
+    except Exception: pass
+    if AUTH_TOKEN_FILE.exists():
+        try: os.chmod(str(AUTH_TOKEN_FILE), 0o600)
+        except OSError: pass
 
 def _load_or_create_device_id() -> str:
     """Stable per-install ID used to distinguish multiple devices on one account.
@@ -631,8 +672,76 @@ def _load_or_create_device_id() -> str:
             return new_id
     return new_id
 
-DEVICE_ID = _load_or_create_device_id()
-log.info(f"[device] id={DEVICE_ID[:8]}… ({DEVICE_ID_FILE.name})")
+DEVICE_ID = None
+if not _DOCTOR_ONLY:
+    DEVICE_ID = _load_or_create_device_id()
+    log.info(f"[device] id={DEVICE_ID[:8]}… ({DEVICE_ID_FILE.name})")
+
+_FILE_EVENTS = logging.getLogger("crowdgpt.file_events")
+_FILE_EVENTS.setLevel(logging.INFO)
+_FILE_EVENTS.propagate = False
+_LOG_QUERY_SECRET = re.compile(r"(?i)([?&](?:token|access_token|signature|x-amz-signature|x-goog-signature|x-amz-security-token|sig)=)[^&\s\"']+")
+_LOG_URL_USERINFO = re.compile(r"(https?://)[^/\s]+@", re.IGNORECASE)
+_LOG_BEARER = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+")
+
+
+class _ClientFileLog(RotatingFileHandler):
+    def _open(self):
+        return open(self.baseFilename, self.mode, encoding=self.encoding, errors=self.errors,
+                    opener=lambda path, flags: os.open(path, flags, 0o600))
+
+    def format(self, record):
+        message = super().format(record)
+        message = _LOG_URL_USERINFO.sub(r"\1<redacted>@", message)
+        message = _LOG_QUERY_SECRET.sub(r"\1<redacted>", message)
+        return _LOG_BEARER.sub(r"\1<redacted>", message)
+
+    def emit(self, record):
+        # Each message opens and closes under the same lock, including during rotation.
+        # This lets clients in one installation share the log on Windows and POSIX.
+        try:
+            with _local_file_lock(self.baseFilename + ".lock"):
+                try:
+                    super().emit(record)
+                finally:
+                    if self.stream is not None:
+                        self.stream.close()
+                        self.stream = None
+        except OSError:
+            self.handleError(record)
+
+    def handleError(self, record):
+        # Handler errors must not dump the original, unredacted record.
+        if not getattr(self, "_failed", False):
+            self._failed = True
+            print("CrowdGPT could not write its diagnostic log.", file=sys.stderr)
+
+
+def _configure_file_logging():
+    log_dir = _client_log_dir()
+    if os.environ.get("CROWDGPT_LOG_FILE", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return
+    try:
+        level = os.environ.get("CROWDGPT_LOG_LEVEL", "INFO").upper()
+        if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+            raise ValueError("CROWDGPT_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
+        max_bytes = int(os.environ.get("CROWDGPT_LOG_MAX_BYTES", 5 * 1024 * 1024))
+        backups = int(os.environ.get("CROWDGPT_LOG_BACKUPS", 3))
+        if max_bytes < 1 or backups < 1:
+            raise ValueError("CROWDGPT_LOG_MAX_BYTES and CROWDGPT_LOG_BACKUPS must be positive")
+        log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        handler = _ClientFileLog(log_dir / "client.log", maxBytes=max_bytes, backupCount=backups,
+                                 encoding="utf-8", errors="replace", delay=True)
+        handler.setLevel(level)
+    except (OSError, TypeError, ValueError) as exc:
+        log.warning("Could not enable file logging (%s). Check the settings and %s.",
+                    type(exc).__name__, log_dir)
+        return
+    handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] [pid=%(process)d] %(message)s"))
+    logging.getLogger().addHandler(handler)
+    _FILE_EVENTS.addHandler(handler)
+    if level == "DEBUG": logging.getLogger().setLevel(logging.DEBUG)
+    log.info("[client] v%s", CLIENT_VERSION)
 
 MAX_CACHED_REVISIONS = 1; MAX_HF_CACHE_GB = 6.0; STALE_PART_AGE_SEC = 60 * 60; STALE_BAK_AGE_SEC = 24 * 60 * 60
 # A half-open download must not stall a training round for an hour. The
@@ -694,8 +803,7 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
                 except Exception: pass
         except Exception: pass
         try:
-            upload_active = globals().get("_upload_active")   # not defined yet when this runs at import
-            if not (upload_active and upload_active()):        # a running (slow) upload owns its delta file, however old
+            if not _upload_active():
                 for f in CHECKPOINT_DIR.glob("delta-*.gz"):
                     try:
                         if now - f.stat().st_mtime > STALE_PART_AGE_SEC: f.unlink(); _log(f"[cache] removed stale {f.name}")
@@ -711,8 +819,9 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
         except Exception: pass
     except Exception as e: log.warning(f"[cache] prune failed: {e}")
 
-try: prune_hf_cache()
-except Exception: pass
+if not _DOCTOR_ONLY:
+    try: prune_hf_cache()
+    except Exception: pass
 
 DEFAULT_SERVER = "https://server.crowdgpt.net"
 DATASET_REPO_ID = "Vxtzq/CrowdGPT"
@@ -994,8 +1103,6 @@ def _find_best_icon():
             _cleanup_icon.append(fallback)
             return fallback, fallback
     return None, None
-
-ICON_PATH, WINDOWS_ICO_PATH = _find_best_icon()
 
 def set_windows_icon(window_title: str, ico_path: str):
     if sys.platform != "win32" or not ico_path: return
@@ -2190,7 +2297,7 @@ _TLS_HINT = ("Certificate check failed; a TLS-inspecting proxy (for example a co
 def _doctor_http_probe(url, headers=None, timeout=3.0):
     started = time.time()
     try:
-        with requests.get(url, headers=headers or {}, timeout=timeout, stream=True, allow_redirects=True) as response:
+        with requests.get(url, headers=headers or {}, timeout=timeout, stream=True, allow_redirects=not headers) as response:
             status = response.status_code
         return {
             "ok": 200 <= status < 400,
@@ -2271,18 +2378,14 @@ def _doctor_collect_report(args):
         _doctor_add(checks, "System", "cpu", "warn", "could not determine logical CPU count")
     _doctor_add(checks, "System", "ram", "ok" if ram_gb else "warn", f"{ram_gb:.1f} GB" if ram_gb else "could not determine total RAM")
 
-    checkpoint_writable = False
-    checkpoint_error = "unknown error"
-    try:
-        with tempfile.NamedTemporaryFile(dir=CHECKPOINT_DIR, prefix=".doctor-", delete=True) as probe:
-            probe.write(b"ok")
-        checkpoint_writable = True
-    except Exception as exc:
-        checkpoint_error = f"{type(exc).__name__}: {exc}"
+    checkpoint = CHECKPOINT_DIR.resolve()
+    checkpoint_parent = next(path for path in (checkpoint, *checkpoint.parents) if path.exists())
+    checkpoint_writable = checkpoint_parent.is_dir() and os.access(checkpoint_parent, os.W_OK | os.X_OK)
+    checkpoint_error = f"check access to {checkpoint_parent}"
     _doctor_add(checks, "Storage", "checkpoint", "ok" if checkpoint_writable else "fail",
                 f"{CHECKPOINT_DIR} is writable" if checkpoint_writable else f"{CHECKPOINT_DIR} is not writable ({checkpoint_error})")
     try:
-        usage = shutil.disk_usage(str(CHECKPOINT_DIR))
+        usage = shutil.disk_usage(checkpoint_parent)
         _doctor_add(checks, "Storage", "disk", "ok", f"{usage.free / 1024**3:.1f} GB free of {usage.total / 1024**3:.1f} GB")
     except Exception as exc:
         _doctor_add(checks, "Storage", "disk", "warn", f"could not read disk usage: {type(exc).__name__}: {exc}")
@@ -2400,12 +2503,15 @@ def _doctor_collect_report(args):
     hf = _doctor_http_probe(f"https://huggingface.co/api/models/{HF_MODEL_REPO_ID}")
     _doctor_add(checks, "Network", "hugging-face", "ok" if hf["ok"] else ("fail" if hf.get("tls") else "warn"),
                 f"HTTP {hf['status']} in {hf['ms']} ms" if hf["status"] else hf["error"])
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    coordinator = _doctor_http_probe(args.server.rstrip("/") + "/fl/round_status", headers, timeout=5.0)
+    target = args.server.rstrip("/")
+    saved_server = str(session.get("server") or "").rstrip("/")
+    headers = {"Authorization": f"Bearer {token}"} if token and saved_server == target else {}
+    coordinator = _doctor_http_probe(target + "/fl/round_status", headers, timeout=5.0)
     if coordinator["ok"]:
         coordinator_detail = f"HTTP {coordinator['status']} in {coordinator['ms']} ms"
     elif coordinator["status"] in (401, 403):
-        coordinator_detail = f"reachable, but HTTP {coordinator['status']}; saved session is not authorized"
+        auth_detail = "saved session was rejected" if headers else "no matching saved session was sent"
+        coordinator_detail = f"reachable, HTTP {coordinator['status']} ({auth_detail})"
     else:
         coordinator_detail = f"HTTP {coordinator['status']} in {coordinator['ms']} ms" if coordinator["status"] else coordinator["error"]
     _doctor_add(checks, "Network", "coordinator",
@@ -2478,6 +2584,53 @@ def _offload_placement_gain(device, backend_name, bs, sl, act_bytes):
     if (off[0], off[1]) <= (std[0], std[1]): return None
     return std, off
 
+def _cgroup_memory_headroom(root=Path("/sys/fs/cgroup"), membership=Path("/proc/self/cgroup")):
+    """Find the tightest visible memory limit in the process's cgroup v2 hierarchy."""
+    current = root
+    try:
+        for line in membership.read_text().splitlines():
+            if line.startswith("0::"):
+                relative = Path(line[3:].lstrip("/"))
+                if ".." not in relative.parts and (root / relative).is_dir():
+                    current = root / relative
+                break
+    except OSError:
+        pass
+
+    available = None
+    for group in (current, *current.parents):
+        try:
+            limit = int((group / "memory.max").read_text().strip())
+            used = int((group / "memory.current").read_text().strip())
+        except (OSError, ValueError):
+            pass
+        else:
+            inactive = 0
+            try:
+                for line in (group / "memory.stat").read_text().splitlines():
+                    if line.startswith("inactive_file "):
+                        inactive = max(0, int(line.split()[1]))
+                        break
+            except (OSError, ValueError, IndexError):
+                pass
+            headroom = max(0, min(limit, limit - used + inactive))
+            available = headroom if available is None else min(available, headroom)
+        if group == root:
+            break
+    return available
+
+
+def _available_training_ram():
+    """Available host RAM, bounded by the cgroup's reclaimable headroom on Linux."""
+    import psutil
+
+    available = int(psutil.virtual_memory().available)
+    if not sys.platform.startswith("linux"):
+        return available
+    headroom = _cgroup_memory_headroom()
+    return available if headroom is None else min(available, headroom)
+
+
 def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
     """Rung 0 is only used where it was validated: CUDA, fp32 AdamW, stock backprop."""
     if _optim_offload_mode() == "0": return False
@@ -2485,8 +2638,7 @@ def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
     if _predict_optim(backend_name, force_mode=optim_mode) != "adamw32": return False
     if _paradigm_name() not in ("", "backprop"): return False
     try:
-        import psutil
-        avail = int(psutil.virtual_memory().available)
+        avail = _available_training_ram()
     except Exception:
         avail = 0
     need = _optim_offload_host_bytes() + int(OFFLOAD_HOST_MARGIN_GB * 1024 ** 3)
@@ -2951,6 +3103,18 @@ def do_register(srv, u, email, p):
         return None, _register_error_code(r)
     except Exception: return None, "network"
 
+ROUND_UPLOAD_RESERVE_MIN = 3
+
+
+def _round_at_upload_cutoff(status):
+    try:
+        remaining_hours = float(status["max_round_hours"]) - float(status["round_elapsed_hours"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+    # Allow for rounding when the coordinator reports decimal hours (3.6 microseconds).
+    return math.isfinite(remaining_hours) and remaining_hours <= ROUND_UPLOAD_RESERVE_MIN / 60 + 1e-9
+
+
 class HeartbeatManager:
     def __init__(self, srv, h, cr, se, emit):
         self.srv = srv; self.h = h; self.cr = cr
@@ -2965,6 +3129,13 @@ class HeartbeatManager:
     def start(self): self._t.start()
     def stop(self): self.shutdown.set()
     def should_stop(self): return self.stop_training.is_set()
+    def _end_round(self, reason):
+        with self._lock:
+            if self._closed or self._handed_over or self.stop_training.is_set():
+                return
+            self.stop_training.set()
+        self.emit("round_note", reason)
+        self.emit("log", reason)
     def _reject(self, reason):
         """Heartbeat thread: record a refusal, unless the round was already closed (then the next round's
         wait_for_round reports it). A refusal after the hand-over is still recorded. Returns whether it was."""
@@ -3001,7 +3172,7 @@ class HeartbeatManager:
                 if not isinstance(hj, dict): hj = {}
                 blocked = hj.get("status") == "blocked"
                 if tid and hj.get("task") == "gone":
-                    self.emit('log', f"Task {tid} no longer exists on the server (restarted or pool closed). Stopping."); self.stop_training.set()
+                    self._end_round(f"The coordinator closed task {tid}.")
                 if blocked:
                     # Record the block at once: the reason lookup below may fail or hang, and until the refusal is
                     # recorded commit() would still hand this round's delta to the uploader.
@@ -3021,9 +3192,10 @@ class HeartbeatManager:
                     return
                 if r.status_code == 200:
                     st = r.json()
-                    if st.get("current_round", self.cr) != self.cr: self.emit('log', "Next round. Stopping."); self.stop_training.set()
-                    rm = (st.get("max_round_hours", 2) - st.get("round_elapsed_hours", 0)) * 60
-                    if rm <= 3: self.emit('log', f"ULTIMATUM: {rm:.0f} min left!"); self.stop_training.set()
+                    if st.get("current_round", self.cr) != self.cr:
+                        self._end_round(f"The coordinator moved on from round {self.cr}.")
+                    elif _round_at_upload_cutoff(st):
+                        self._end_round(f"Round {self.cr} reached the {ROUND_UPLOAD_RESERVE_MIN}-minute upload cutoff.")
             except KeyboardInterrupt:
                 return  # Stop requested: _get_with_failover raises this once se is set
             except Exception: pass
@@ -3032,6 +3204,7 @@ class HeartbeatManager:
 def wait_for_round(srv, h, se, emit):
     overlay_on = False
     last_error = None
+    last_cutoff_round = None
     next_error_log = 0.0
     def show_wait():
         nonlocal overlay_on
@@ -3046,13 +3219,14 @@ def wait_for_round(srv, h, se, emit):
             if r.status_code == 200:
                 last_error = None
                 st = r.json()
-                if st.get("is_aggregating"):
-                    emit('status', 'waiting'); show_wait()
-                    for _ in range(30):
-                        if se.is_set(): hide(); return None
-                        time.sleep(1)
-                    continue
-                if not st.get("in_cooldown", False): hide(); return st
+                if not (st.get("is_aggregating") or st.get("in_cooldown")):
+                    if not _round_at_upload_cutoff(st):
+                        hide()
+                        return st
+                    round_number = st.get("current_round", "—")
+                    if round_number != last_cutoff_round:
+                        emit("log", f"Round {round_number} reached the upload cutoff. Waiting for the next round.")
+                        last_cutoff_round = round_number
                 emit('status', 'waiting'); show_wait()
                 for _ in range(30):
                     if se.is_set(): hide(); return None
@@ -3387,6 +3561,7 @@ def fetch_weights_from_hf(md, se, emit):
     need = [j for j in jobs if not j[5]]
     if need:
         emit("status", "downloading"); emit("overlay_show", {"title_key": "dl_weights", "indeterminate": False})
+        emit("log", f"Downloading {', '.join(j[4] for j in need)} from Hugging Face...")
         for role, url, path, size, label, cached, cid in need:
             _download_file_with_progress(url, path, emit, se, expected_size=size, label=label)
             want = expected_sha.get(role)
@@ -3617,10 +3792,12 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
         try:
             r = requests.post(current, json=payload, headers=h, timeout=timeout)
             if r.status_code in (429, 503):
-                retry_after = int(r.headers.get("Retry-After", "60"))
-                if total_waited + retry_after > max_total_wait_s: raise RuntimeError("rate-limit wait budget exceeded")
+                try: retry_after = max(1, int(r.headers.get("Retry-After", "60")))
+                except ValueError: retry_after = 60
+                if total_waited + retry_after > max_total_wait_s: return r
                 emit("log", f"⏳ {r.status_code} {current}; waiting {retry_after}s")
-                time.sleep(min(retry_after, 3600)); total_waited += retry_after; continue
+                if se.wait(min(retry_after, 3600)): raise KeyboardInterrupt("Stop requested")
+                total_waited += retry_after; continue
             if 400 <= r.status_code < 500:
                 # A refused submit explains itself in the body, and raise_for_status() throws
                 # that away: the operator then sees only "400 Client Error: Bad Request" and
@@ -3633,6 +3810,8 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                     detail = None
                 emit("log", f"❌ {r.status_code} refused by {current}: "
                             f"{detail if detail is not None else r.text[:300]}")
+                if r.status_code not in (408, 425):
+                    return r  # The caller needs the coordinator's rejection and its response body.
             r.raise_for_status(); return r
         except KeyboardInterrupt: raise
         except Exception as e:
@@ -3643,7 +3822,8 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                 emit("log", f"POST retry {real_attempts}/{retries} on {nxt}: {e}"); current = nxt
             else:
                 emit("log", f"POST retry {real_attempts}/{retries}: {e}")
-            time.sleep(min(20, 2 ** real_attempts))
+            if se.wait(min(20, 2 ** real_attempts)):
+                raise KeyboardInterrupt("Stop requested")
     raise RuntimeError(f"POST {url} failed: {last_err}")
 
 def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=None,
@@ -3683,6 +3863,8 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
     init_payload = {**meta, "totalBytes": total, "chunkSize": chunk_size, "chunks": chunks, "checksum": checksum}
     emit("log", f"Initializing chunked upload: {chunks} chunks, {total / (1024 * 1024):.1f} MB total")
     r = _post_json_with_retry(f"{srv}/fl/submit/init", init_payload, h, emit, se, timeout=60, retries=4, srv=srv)
+    if r.status_code == 413: raise RuntimeError("CHUNK_TOO_LARGE")
+    if not 200 <= r.status_code < 300: return r
     j = r.json(); upload_id = j.get("uploadId")
     if not upload_id: raise RuntimeError("Server did not return uploadId")
     for idx in range(chunks):
@@ -3904,6 +4086,23 @@ class _MultiOpt:
         for o in self.opts: o.zero_grad(set_to_none=set_to_none)
     def step(self):
         for o in self.opts: o.step()
+
+    # Optimizer.load_state_dict maps state to parameters by position and checks only the
+    # group sizes, so record each child's type and parameter shapes and refuse a change.
+    def _layout(self):
+        return [(type(o).__qualname__, [tuple(p.shape) for g in o.param_groups for p in g["params"]])
+                for o in self.opts]
+    def state_dict(self): return {"layout": self._layout(), "optimizers": [o.state_dict() for o in self.opts]}
+    def check_state_dict(self, state):
+        saved, now = state["layout"], self._layout()
+        if saved != now:
+            count = lambda layout: [(kind, len(shapes)) for kind, shapes in layout]
+            raise ValueError(f"optimizer layout changed: saved {count(saved)}, now {count(now)}")
+        if len(state["optimizers"]) != len(now):
+            raise ValueError(f"checkpoint has optimizer state for {len(state['optimizers'])} of {len(now)} optimizers")
+    def load_state_dict(self, state):
+        self.check_state_dict(state)
+        for o, s in zip(self.opts, state["optimizers"]): o.load_state_dict(s)
 
 def _build_optimizers(model, lr=1e-4, force_mode=None):
     """force_mode: None = native, "adamw8bit" = force 8bit, "adamw32" = force fp32.
@@ -4570,14 +4769,14 @@ class UserActivityMonitor:
             if self.stop_event.is_set():
                 self._busy_streak = 0
                 continue
-            reasons = self._detect()
+            reasons, ram_low = self._detect()
             if reasons:
                 self._busy_streak += 1
-                if self._busy_streak >= self.samples_needed and not self._fired:
+                if (ram_low or self._busy_streak >= self.samples_needed) and not self._fired:
                     self._fired = True
                     self.stop_event.set()
                     try:
-                        self.emit('log', "🛑 Paused: another app is using the system (" + "; ".join(reasons) + "). Press Start to resume when you're done.")
+                        self.emit("log", "🛑 Paused: " + "; ".join(reasons) + ". Press Start after freeing resources.")
                     except Exception: pass
                     try:
                         self.emit('stopped', {})
@@ -4588,10 +4787,9 @@ class UserActivityMonitor:
     def _detect(self):
         reasons = []
         try:
-            import psutil
-            avail = psutil.virtual_memory().available / 1024**3
+            avail = _available_training_ram() / 1024**3
             if avail < self.ram_floor_gb:
-                reasons.append(f"RAM low: {avail:.1f} GB free")
+                return [f"RAM low: {avail:.1f} GiB available"], True
         except Exception:
             pass
         try:
@@ -4617,7 +4815,7 @@ class UserActivityMonitor:
                     reasons.append(f"VRAM taken by another app: +{grown / 1024**3:.1f} GB")
         except Exception:
             pass
-        return reasons
+        return reasons, False
 
 def run_single_round_wrapper(srv, at, se, emit):
     global train_device, train_backend
@@ -4631,6 +4829,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     if not rs:
         timing.finish(ok=False, error="no_round")
         return
+    emit("round_note", "")
     cr = rs["current_round"]; timing.set_round(cr)
     timing.phase("queue", time.monotonic() - round_started)
     hb = HeartbeatManager(srv, h, cr, se, emit); hb.start()
@@ -4663,7 +4862,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             wcfg = md.get("weights") or {}
             if wcfg.get("source") == "huggingface":
                 try:
-                    emit('log', "Downloading weights from Hugging Face..."); iw, ie = fetch_weights_from_hf(md, se, emit)
+                    emit('log', "Checking weights on Hugging Face..."); iw, ie = fetch_weights_from_hf(md, se, emit)
                     prune_hf_cache(log_fn=lambda m: emit('log', m))
                 except (KeyboardInterrupt, AuthRejected): raise
                 except Exception as e:
@@ -4878,8 +5077,12 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         timing.phase("train", time.monotonic() - _train_t0, tokens=tt, steps=micro_step)
 
-        if se.is_set(): emit('log', "Stopped by user. Skipping upload."); return
-        if hb.should_stop(): emit('log', f"Stopped mid-training (round {cr} ended or task gone); discarding partial delta, no upload."); return
+        if se.is_set():
+            emit('log', "Training interrupted. Partial progress was not submitted.")
+            return
+        if hb.should_stop():
+            emit('log', f"Round {cr} ended before local training finished. Partial progress was not submitted.")
+            return
         hb.tid = None
         if cohort_mode and int(micro_step) != int(cc_steps): emit('log', f"[COHORT] only completed {micro_step}/{cc_steps} steps; aborting upload"); return
         if round_loss_count > 0:
@@ -4967,10 +5170,16 @@ def run_single_round_wrapper(srv, at, se, emit):
         threading.Thread(target=prefetch_latest_hf_weights, args=(se, emit), daemon=True).start()
         if not timing_handoff:
             timing.finish(ok=False, error="upload_not_started")
+    except KeyboardInterrupt:
+        exc_type = KeyboardInterrupt
+        if not se.is_set() and hb.should_stop():
+            return False   # A coordinator cutoff ends this attempt, not the training session.
+        raise
     except BaseException as e:
         exc_type = type(e); exc_text = f"{type(e).__name__}: {e}"[:200] if isinstance(e, Exception) else ""; raise
     finally:
         rejected = hb.close(); model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = None
+        emit("overlay_hide", {})
         _clear_accel_cache(train_device)
         try: prune_hf_cache()
         except Exception: pass
@@ -5109,6 +5318,7 @@ class Api:
     def emit(self, ev, data):
         if not self._sinks: return
         if ev in ('log', 'status'):
+            _FILE_EVENTS.info("[%s] %s", ev, data)
             try: print(f"[EMIT {ev}] {data}", flush=True)
             except Exception: pass
         if ev == 'preview_loss':
@@ -5129,7 +5339,7 @@ class Api:
         if self._ui_ready.is_set(): return
         self._ui_ready.set()
         log.info("[ui] page loaded; starting emit pump and training thread")
-        try: self.emit('update_policy', {"mode": _update_mode(), "current": CLIENT_VERSION})
+        try: self.get_update_policy()
         except Exception: pass
         saved, resume = self._saved, self._resume
         try:
@@ -5255,9 +5465,12 @@ class Api:
 
     # ---- update consent ----
     def get_update_policy(self):
-        self.emit('update_policy', {"mode": _update_mode(), "current": CLIENT_VERSION})
+        self.emit('update_policy', {"mode": "off" if self.no_update else _update_mode(),
+                                    "current": CLIENT_VERSION, "managed": self.no_update})
 
     def set_update_policy(self, mode):
+        if self.no_update:
+            return
         saved = _save_update_mode(mode)
         if not saved: return
         self.emit('log', f"Update policy: {saved}")
@@ -5267,6 +5480,8 @@ class Api:
 
     def update_now(self):
         """'Update now' from the notice: idle -> install and restart; training -> install at the end of the round."""
+        if self.no_update:
+            return
         training = self.thread is not None and self.thread.is_alive()
         if training:
             _UPDATE_APPROVED.set()
@@ -5645,6 +5860,8 @@ class TerminalDashboard:
 
     def emit(self, event, data):
         self.handle_event(event, data)
+        if event in ("log", "status"):
+            _FILE_EVENTS.info("[%s] %s", event, data)
 
     def snapshot(self):
         with self._lock:
@@ -5970,8 +6187,10 @@ _HEADLESS_EXIT_MESSAGES = {
     6: "The coordinator rejected this client's architecture.",
 }
 
-def render_client_html(template):
-    """Fill client.html's logo and version placeholders."""
+def render_client_html(template, server=None):
+    """Fill the dashboard template with release metadata and the selected coordinator."""
+    if server is not None:
+        template = template.replace(f'value="{DEFAULT_SERVER}"', f'value="{_html_escape(server)}"')
     return template.replace("__LOGO__", LOGO_URI_LIGHT).replace("__LOGO_DARK__", LOGO_URI_DARK).replace("__VERSION__", CLIENT_VERSION).replace("__UPDATE_MODE__", _update_mode())
 
 # Stands in for localStorage in the desktop window, where pywebview's private mode drops it on exit: starts
@@ -6127,8 +6346,8 @@ def run_headless(args):
     root = logging.getLogger()
     old_handlers = root.handlers[:]
     old_level = root.level
-    root.handlers = [_DashboardLogHandler(dashboard)]
-    root.setLevel(logging.DEBUG if args.debug else logging.INFO)
+    root.handlers = [_DashboardLogHandler(dashboard), *[h for h in old_handlers if isinstance(h, _ClientFileLog)]]
+    root.setLevel(logging.DEBUG if args.debug else old_level)
     control = HeadlessRunControl(dashboard)
     rc = 1
     try:
@@ -6334,7 +6553,7 @@ def run_web(args, stop_event=None):
     api = Api(); _apply_cli_settings(api, args)
     if not args.no_tokenizer: start_tokenizer_loader()
     _start_stall_watchdog()
-    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template),
+    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template, args.server),
                                     (cw.cli_credentials(args, os.environ), api._saved, do_login))
     _start_hw_warmup(api, not (args.no_update or args.headless))  # headless: main() already checked
     _open_web_browser(args, open_url)
@@ -6405,7 +6624,7 @@ def _load_hw_cache():
                               preferred=cached.get("preferred") or "cpu")
 
 def _hw_warmup(api, check_updates):
-    """Probe the hardware, check for an update and prune the HF cache. The heavy part is a CHILD
+    """Probe the hardware and check for an update. The heavy part is a CHILD
     process, so this thread only waits on a pipe (GIL released) and the UI stays live."""
     _WARMUP["active"] = True
     try:
@@ -6420,20 +6639,37 @@ def _hw_warmup(api, check_updates):
                 log.info("[update] new version staged; it applies at the next round boundary")
     except Exception:
         pass
-    try:
-        prune_hf_cache()
-    except Exception:
-        pass
     _WARMUP["active"] = False
 
 def _start_hw_warmup(api, check_updates):
     threading.Thread(target=_hw_warmup, args=(api, check_updates), daemon=True, name="hw-warmup").start()
 
+def _close_after_upload(api, window):
+    """pywebview closing handler. The uploader is a daemon thread, so closing the window while a
+    finished round uploads would kill it and lose the round: keep the window until the upload has
+    landed, then close it. A second close quits at once."""
+    closing = threading.Event()
+
+    def drain():
+        api.stop()
+        api.emit('log', "Finishing the upload before closing. Close the window again to quit now.")
+        _join_upload()
+        window.destroy()
+
+    def on_closing():
+        if closing.is_set() or not _upload_active():
+            return True
+        closing.set()
+        threading.Thread(target=drain, daemon=True, name="close-after-upload").start()
+        return False
+    return on_closing
+
 def run_gui(args):
-    global _GUI_MODE
+    global _GUI_MODE, ICON_PATH, WINDOWS_ICO_PATH
     if not _WEBVIEW_OK:
         log.error(f"GUI unavailable: {_WEBVIEW_ERR}"); return 4
     _GUI_MODE = True
+    ICON_PATH, WINDOWS_ICO_PATH = _find_best_icon()
     # Every pywebview event re-enters Python on the UI thread. A 5 ms GIL slice
     # lets a Python-heavy worker monopolise it; 0.5 ms keeps the pump responsive
     # at no measurable cost to training (torch ops release the GIL anyway).
@@ -6443,14 +6679,15 @@ def run_gui(args):
         pass
     _load_hw_cache()
     api = Api()
+    api.server_url = args.server
     _start_stall_watchdog()
     kwargs = {"js_api": api, "width": 1000, "height": 720, "min_size": (320, 240)}
 
     html_template = _load_client_html_template()
     if html_template is None: return 4
 
-    html_out = render_client_html(html_template)
-    window = _create_window_safe("CrowdGPT", render_gui_html(html_out), kwargs); api.window = window
+    html_out = render_client_html(html_template, args.server)
+    window = _create_window_safe("CrowdGPT", html_out, kwargs); api.window = window
     api._add_sink(PywebviewSink(window, api._ui_ready))
     _start_ui_health_watchdog(window, lambda: render_gui_html(html_out), api)
 
@@ -6489,6 +6726,8 @@ def run_gui(args):
                 icon_kwargs = {}
         except Exception:
             icon_kwargs = {}
+    try: window.events.closing += _close_after_upload(api, window)
+    except AttributeError: pass                # a pywebview without the event closes at once, as before
     webview.start(debug=False, **icon_kwargs)
     return 0
 
@@ -6596,6 +6835,7 @@ if __name__ == "__main__":
 
     if args.doctor:
         sys.exit(run_doctor(args))
+    _configure_file_logging()
     if args.register:
         sys.exit(run_register(args))
     if args.login:
