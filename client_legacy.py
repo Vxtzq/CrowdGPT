@@ -2433,6 +2433,7 @@ def fetch_weights_from_hf(md, se, emit):
     need = [j for j in jobs if not j[5]]
     if need:
         emit("status", "downloading"); emit("overlay_show", {"title_key": "dl_weights", "indeterminate": False})
+        emit("log", f"Downloading {', '.join(j[4] for j in need)} from Hugging Face...")
         for role, url, path, size, label, cached, cid in need:
             _download_file_with_progress(url, path, emit, se, expected_size=size, label=label)
             want = expected_sha.get(role)
@@ -2968,7 +2969,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             wcfg = md.get("weights") or {}
             if wcfg.get("source") == "huggingface":
                 try:
-                    emit('log', "Downloading weights from Hugging Face..."); iw, ie = fetch_weights_from_hf(md, se, emit)
+                    emit('log', "Checking weights on Hugging Face..."); iw, ie = fetch_weights_from_hf(md, se, emit)
                     prune_hf_cache(log_fn=lambda m: emit('log', m))
                 except (KeyboardInterrupt, AuthRejected): raise
                 except Exception as e:
