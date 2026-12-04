@@ -56,6 +56,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
 .auth-switch a{color:var(--accent-dim);cursor:pointer;text-decoration:none}
 .anon-hint{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);font-size:11px;color:var(--text-muted);text-align:center}
 .anon-hint a{color:var(--text-dim);cursor:pointer;text-decoration:none}
+.auth-screen a[aria-disabled=true]{opacity:.4;cursor:not-allowed}
 .dash{display:flex;flex-direction:column;gap:12px;flex:1 1 auto;min-height:0}
 .dash-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .dash-title{font-size:17px;font-weight:600}
@@ -230,6 +231,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
           <div class="panel-content"><div id="model-preview" class="pred-lines"><div class="preview-empty" data-i18n="waiting_preview"></div></div></div>
         </div></div>
       </div>
+      <div class="error-box" id="action-error" role="alert"></div>
       <div class="status-strip"><span class="ss-event" id="status-event"></span></div>
       <div class="controls">
         <button id="btn-start" class="btn-primary" data-i18n="start"></button>
@@ -252,6 +254,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
     <button type="button" class="upd-opt" data-mode="ask"><b id="upd-b"></b><span id="upd-b-d"></span></button>
     <button type="button" class="upd-opt" data-mode="off"><b id="upd-a"></b><span id="upd-a-d"></span></button>
   </div>
+  <div class="error-box" id="upd-error" role="alert"></div>
   <div class="upd-row"><button type="button" class="btn-primary" id="upd-close" style="display:none"></button></div>
 </div></div>
 <div class="upd-ov" id="upd-avail"><div class="upd-card">
@@ -301,6 +304,62 @@ function sanitizeGlyph(text){const s=String(text||'').replace(/[\u0000-\u001f\u0
 function parseFaviconPref(raw){let p;try{p=JSON.parse(raw)}catch(e){return null}if(!p||typeof p!=='object')return null;if(p.type==='emoji'){const v=sanitizeGlyph(p.value);return v?{type:'emoji',value:v}:null}if(p.type==='image'&&typeof p.value==='string'&&p.value.length<=20000&&/^data:image\/png;base64,[A-Za-z0-9+\/]+=*$/.test(p.value))return {type:'image',value:p.value};return null}
 function applyT(){document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.getAttribute('data-i18n')));document.getElementById('status-indicator').textContent=t(statusKey);const lb=document.getElementById('btn-look');if(lb){lb.title=t('look_btn');lb.setAttribute('aria-label',t('look_btn'))}if(window.renderFoot)renderFoot()}
 document.getElementById('lang-select').addEventListener('change',e=>{lang=e.target.value;applyT();try{_updText();renderFoot()}catch(_){}});
+let pendingAuthRequest = null;
+function showAuthScreen(name){document.querySelectorAll('.auth-screen').forEach(s=>s.classList.remove('active'));document.getElementById('screen-'+name).classList.add('active');document.getElementById('login-error').classList.remove('show');document.getElementById('reg-error').classList.remove('show')}
+document.getElementById('go-to-register').addEventListener('click',e=>{e.preventDefault();if (!pendingAuthRequest) showAuthScreen('register')});
+document.getElementById('go-to-login').addEventListener('click',e=>{e.preventDefault();if (!pendingAuthRequest) showAuthScreen('login')});
+function canCall(name) {
+    const web = window.__CROWD_WEB__;
+    if (web && !(web.methods || ['login','register','login_anon','logout','start','stop',
+                                'get_backends','set_backend','set_gpu','set_vram']).includes(name)) return false;
+    return typeof window.pywebview?.api?.[name] === 'function';
+}
+async function invokeApi(name, ...args) {
+    const api = window.pywebview?.api;
+    if (typeof api?.[name] !== 'function') throw new Error('Unavailable');
+    const result = await api[name](...args);
+    if (result?.ok === false) {
+        const error = new Error('HTTP ' + result.status);
+        error.status = result.status;
+        throw error;
+    }
+}
+function actionErrorKey(error) {
+    if (error.status === 401 || error.status === 403) return 'err_web_auth';
+    if (error.status >= 500) return 'err_service_unavailable';
+    return 'err_action';
+}
+function showActionError(name, error) {
+    const key = actionErrorKey(error);
+    if (name === 'start' && _trainState === 'starting') {
+        _trainState = 'idle';
+        document.getElementById('btn-start').disabled = false;
+        document.getElementById('btn-stop').disabled = true;
+    } else if (name === 'stop' && _trainState === 'stopping') {
+        _trainState = 'running';
+        document.getElementById('btn-stop').disabled = false;
+    }
+    const fieldId = {set_backend:'backend-select',set_gpu:'gpu-select',set_vram:'vram-select'}[name];
+    if (fieldId) {
+        const field = document.getElementById(fieldId);
+        if (field.dataset.current !== undefined) field.value = field.dataset.current;
+    }
+    const area = document.getElementById(name === 'set_update_policy' ? 'upd-error' : 'action-error');
+    area.textContent = t(key);
+    area.classList.add('show');
+}
+function callApi(name, ...args) {
+    if (!canCall(name)) {
+        if (name !== 'open_github') showActionError(name, new Error('Unavailable'));
+        return false;
+    }
+    document.getElementById('action-error').classList.remove('show');
+    invokeApi(name, ...args).catch(error => showActionError(name, error));
+    return true;
+}
+window.addEventListener('pywebviewready',()=>{
+    if(_updMode==='pending'&&canCall('set_update_policy'))updShowPolicy();
+    callApi('get_backends');
 function showAuthScreen(name){if(name==='register')document.getElementById('reg-server').value=document.getElementById('login-server').value;document.querySelectorAll('.auth-screen').forEach(s=>s.classList.remove('active'));document.getElementById('screen-'+name).classList.add('active');document.getElementById('login-error').classList.remove('show');document.getElementById('reg-error').classList.remove('show')}
 document.getElementById('go-to-register').addEventListener('click',e=>{e.preventDefault();showAuthScreen('register')});
 document.getElementById('go-to-login').addEventListener('click',e=>{e.preventDefault();showAuthScreen('login')});
@@ -314,9 +373,56 @@ document.getElementById('vram-select').addEventListener('change',e=>{callApi('se
 // v2.1 GPU SELECTOR
 document.getElementById('gpu-select').addEventListener('change',e=>{const v=parseInt(e.target.value,10);if(!isNaN(v))callApi('set_gpu',v)});
 document.getElementById('backend-select').addEventListener('change',e=>{const nb=e.target.value;if(nb===window._currentBackend)return;callApi('set_backend',nb);});
-document.getElementById('btn-login').addEventListener('click',()=>{const srv=document.getElementById('login-server').value.trim();const u=document.getElementById('login-user').value.trim();const p=document.getElementById('login-pass').value;if(!u||!p){showLoginError('err_invalid_credentials');return}document.getElementById('login-error').classList.remove('show');document.getElementById('btn-login').disabled=true;callApi('login',srv,u,p,document.getElementById('login-remember').checked)});
-document.getElementById('btn-register').addEventListener('click',()=>{const srv=document.getElementById('reg-server').value.trim();const u=document.getElementById('reg-user').value.trim();const email=document.getElementById('reg-email').value.trim();const p=document.getElementById('reg-pass').value;if(!u||!email||!p){showRegError('err_invalid_input');return}document.getElementById('reg-error').classList.remove('show');document.getElementById('btn-register').disabled=true;callApi('register',srv,u,email,p,document.getElementById('reg-remember').checked)});
-document.getElementById('btn-anon').addEventListener('click',e=>{e.preventDefault();callApi('login_anon')});
+function setPendingAuth(request) {
+    pendingAuthRequest = request;
+    const pending = request !== null;
+    for (const id of ['btn-login', 'btn-register', 'btn-anon', 'go-to-login', 'go-to-register']) {
+        const control = document.getElementById(id);
+        if (control.tagName === 'BUTTON') control.disabled = pending;
+        else control.setAttribute('aria-disabled', String(pending));
+    }
+}
+async function submitAuth(name, ...args) {
+    if (pendingAuthRequest) return;
+    const request = {};
+    setPendingAuth(request);
+    try {
+        await invokeApi(name, ...args);
+    } catch (error) {
+        if (pendingAuthRequest !== request) return;
+        setPendingAuth(null);
+        showAuthError(actionErrorKey(error));
+    }
+}
+document.getElementById('btn-login').addEventListener('click', e => {
+    e.preventDefault();
+    if (pendingAuthRequest) return;
+    const server = document.getElementById('login-server').value.trim();
+    const username = document.getElementById('login-user').value.trim();
+    const password = document.getElementById('login-pass').value;
+    const remember = document.getElementById('login-remember').checked;
+    if (!username || !password) { showLoginError('err_invalid_credentials'); return; }
+    document.getElementById('login-error').classList.remove('show');
+    submitAuth('login', server, username, password, remember);
+});
+document.getElementById('btn-register').addEventListener('click', e => {
+    e.preventDefault();
+    if (pendingAuthRequest) return;
+    const server = document.getElementById('reg-server').value.trim();
+    const username = document.getElementById('reg-user').value.trim();
+    const email = document.getElementById('reg-email').value.trim();
+    const password = document.getElementById('reg-pass').value;
+    const remember = document.getElementById('reg-remember').checked;
+    if (!username || !email || !password) { showRegError('err_invalid_input'); return; }
+    document.getElementById('reg-error').classList.remove('show');
+    submitAuth('register', server, username, email, password, remember);
+});
+document.getElementById('btn-anon').addEventListener('click', e => {
+    e.preventDefault();
+    if (pendingAuthRequest) return;
+    document.getElementById('login-error').classList.remove('show');
+    submitAuth('login_anon');
+});
 // v2.1 button state machine — prevents lost clicks during teardown
 let _trainState = 'idle';  // 'idle' | 'starting' | 'running' | 'stopping'
 document.getElementById('btn-start').addEventListener('click',()=>{
@@ -336,8 +442,12 @@ document.getElementById('btn-stop').addEventListener('click',()=>{
     document.getElementById('btn-stop').disabled = true;
     callApi('stop');
 });
-function showLoginError(code){const el=document.getElementById('login-error');el.textContent=t(code);el.classList.add('show');document.getElementById('btn-login').disabled=false}
-function showRegError(code){const el=document.getElementById('reg-error');el.textContent=t(code);el.classList.add('show');document.getElementById('btn-register').disabled=false}
+function showLoginError(code){const el=document.getElementById('login-error');el.textContent=t(code);el.classList.add('show')}
+function showRegError(code){const el=document.getElementById('reg-error');el.textContent=t(code);el.classList.add('show')}
+function showAuthError(code) {
+    const login = document.getElementById('screen-login').classList.contains('active');
+    (login ? showLoginError : showRegError)(code);
+}
 function mb(b){return (b/1048576).toFixed(1)}
 function placeRoundNote(inWaitingCard) {
     const anchor = document.getElementById(inWaitingCard ? 'overlay-subtitle' : 'round-progress');
@@ -375,7 +485,7 @@ else if(ev==='login_error'){const code=data.code||'err_invalid_credentials';cons
 else if(ev==='started'){_trainState='starting';document.getElementById('btn-start').disabled=true;document.getElementById('btn-stop').disabled=false}
 else if(ev==='stopped'){_trainState='stopping';document.getElementById('btn-stop').disabled=true}
 else if(ev==='start_refused'){_trainState='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true}
-else if(ev==='logged_out'){document.getElementById('view-dashboard').classList.remove('active');document.getElementById('view-login').classList.add('active');document.body.classList.remove('dashboard-active');document.getElementById('user-info').textContent='';window._user=null;renderFoot();_trainState='idle';statusKey='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true;lossHistory.length=0;['stat-loss','stat-tps','stat-time','stat-round'].forEach(i=>document.getElementById(i).textContent='—');['stat-step-cur','stat-step-tot'].forEach(i=>document.getElementById(i).textContent='0');document.getElementById('progress-bar').style.width='0%';document.getElementById('progress-text').textContent='0%';document.getElementById('graph-last').textContent='';document.getElementById('status-event').textContent='';overlayHide();document.getElementById('login-pass').value='';document.getElementById('btn-login').disabled=false;document.getElementById('btn-register').disabled=false;showAuthScreen('login');applyT();requestAnimationFrame(drawGraph)}
+else if(ev==='logged_out'){document.getElementById('view-dashboard').classList.remove('active');document.getElementById('view-login').classList.add('active');document.body.classList.remove('dashboard-active');document.getElementById('user-info').textContent='';window._user=null;renderFoot();_trainState='idle';statusKey='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true;lossHistory.length=0;['stat-loss','stat-tps','stat-time','stat-round'].forEach(i=>document.getElementById(i).textContent='—');['stat-step-cur','stat-step-tot'].forEach(i=>document.getElementById(i).textContent='0');document.getElementById('progress-bar').style.width='0%';document.getElementById('progress-text').textContent='0%';document.getElementById('graph-last').textContent='';document.getElementById('status-event').textContent='';overlayHide();document.getElementById('login-pass').value='';setPendingAuth(null);showAuthScreen('login');applyT();requestAnimationFrame(drawGraph)}
 else if(ev==='log'){document.getElementById('status-event').textContent=data}
 else if(ev==='backends'){const sel=document.getElementById('backend-select');sel.innerHTML='';window._currentBackend=data.current;const order=[{key:'cuda',label:'CUDA (NVIDIA)'},{key:'rocm',label:'ROCm (AMD)'},{key:'mps',label:'MPS (Apple)'},{key:'xpu',label:'XPU (Intel)'},{key:'directml',label:'DirectML (Windows)'},{key:'cpu',label:'CPU'}];order.forEach(bk=>{const opt=document.createElement('option');opt.value=bk.key;opt.textContent=bk.label;opt.disabled=!data.available[bk.key];if(bk.key===data.current)opt.selected=true;sel.appendChild(opt)});sel.disabled=false}
 else if(ev==='vram'){const vs=document.getElementById('vram-select');if(vs){const vv=String(Math.round(data.current||0));vs.value=[...vs.options].some(o=>o.value===vv)?vv:'0'}}
@@ -408,9 +518,23 @@ function _updText(){const m={'upd-title':'upd_title','upd-sub':'upd_sub','upd-a'
 function updShowPolicy(){_updText();const pending=_updMode==='pending';document.querySelectorAll('#upd-choices .upd-opt').forEach(b=>b.classList.toggle('cur',b.dataset.mode===_updMode));document.getElementById('upd-close').style.display=pending?'none':'';document.getElementById('upd-overlay').classList.add('show')}
 function updHidePolicy(){document.getElementById('upd-overlay').classList.remove('show')}
 function updShowAvail(){_updText();document.getElementById('upd-avail').classList.add('show')}
-document.querySelectorAll('#upd-choices .upd-opt').forEach(b=>b.addEventListener('click',()=>{_updMode=b.dataset.mode;callApi('set_update_policy',_updMode);updHidePolicy();renderFoot()}));
+document.querySelectorAll('#upd-choices .upd-opt').forEach(button=>button.addEventListener('click',async()=>{
+    document.getElementById('upd-error').classList.remove('show');
+    try {
+        await invokeApi('set_update_policy',button.dataset.mode);
+        _updMode=button.dataset.mode;
+        updHidePolicy();
+        renderFoot();
+    } catch(error) {
+        showActionError('set_update_policy',error);
+    }
+}));
 document.getElementById('upd-close').addEventListener('click',updHidePolicy);
-document.getElementById('upd-now').addEventListener('click',()=>{callApi('update_now');document.getElementById('upd-avail').classList.remove('show')});
+document.getElementById('upd-now').addEventListener('click',async()=>{
+    try { await invokeApi('update_now'); }
+    catch(error) { showActionError('update_now',error); }
+    finally { document.getElementById('upd-avail').classList.remove('show'); }
+});
 document.getElementById('upd-later').addEventListener('click',()=>document.getElementById('upd-avail').classList.remove('show'));
 document.getElementById('upd-view').addEventListener('click',()=>{const u=(_updAvail&&_updAvail.url)||'https://github.com/Vxtzq/CrowdGPT/commits/main';if(!callApi('open_github',u))window.open(u,'_blank')});
 function canConfigureUpdates(){
