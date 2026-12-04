@@ -56,6 +56,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
 .auth-switch a{color:var(--accent-dim);cursor:pointer;text-decoration:none}
 .anon-hint{margin-top:10px;padding-top:10px;border-top:1px solid var(--border);font-size:11px;color:var(--text-muted);text-align:center}
 .anon-hint a{color:var(--text-dim);cursor:pointer;text-decoration:none}
+.auth-screen a[aria-disabled=true]{opacity:.4;cursor:not-allowed}
 .dash{display:flex;flex-direction:column;gap:12px;flex:1 1 auto;min-height:0}
 .dash-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .dash-title{font-size:17px;font-weight:600}
@@ -71,6 +72,8 @@ button:disabled{opacity:.4;cursor:not-allowed}
 .panel-head .pv{color:var(--text)}
 .progress-track{height:6px;background:var(--bg-softer);border:1px solid var(--border);border-radius:3px;overflow:hidden}
 .progress-fill{height:100%;width:0%;background:var(--accent);transition:width .4s ease}
+#round-note{margin-top:6px;color:var(--text-dim);font-size:12px;overflow-wrap:anywhere}
+#overlay #round-note{margin:0 0 12px}
 .dash-body{display:grid;grid-template-columns:1fr;gap:12px;flex:1 1 auto;min-height:0}
 @media(min-width:800px){.dash-body{grid-template-columns:1fr 1fr}}
 .col{display:flex;flex-direction:column;gap:12px;min-height:0}
@@ -215,7 +218,8 @@ button:disabled{opacity:.4;cursor:not-allowed}
       </div>
       <div class="panel">
         <div class="panel-head"><span><span data-i18n="round"></span> <span class="pv" id="stat-round">—</span> · <span data-i18n="step"></span> <span class="pv" id="stat-step-cur">0</span>/<span class="pv" id="stat-step-tot">0</span></span><span class="pv" id="progress-text">0%</span></div>
-        <div class="progress-track"><div class="progress-fill" id="progress-bar"></div></div>
+        <div class="progress-track" id="round-progress"><div class="progress-fill" id="progress-bar"></div></div>
+        <p id="round-note" role="status" hidden></p>
       </div>
       <div class="dash-body">
         <div class="col"><div class="panel flex">
@@ -227,6 +231,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
           <div class="panel-content"><div id="model-preview" class="pred-lines"><div class="preview-empty" data-i18n="waiting_preview"></div></div></div>
         </div></div>
       </div>
+      <div class="error-box" id="action-error" role="alert"></div>
       <div class="status-strip"><span class="ss-event" id="status-event"></span></div>
       <div class="controls">
         <button id="btn-start" class="btn-primary" data-i18n="start"></button>
@@ -249,6 +254,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
     <button type="button" class="upd-opt" data-mode="ask"><b id="upd-b"></b><span id="upd-b-d"></span></button>
     <button type="button" class="upd-opt" data-mode="off"><b id="upd-a"></b><span id="upd-a-d"></span></button>
   </div>
+  <div class="error-box" id="upd-error" role="alert"></div>
   <div class="upd-row"><button type="button" class="btn-primary" id="upd-close" style="display:none"></button></div>
 </div></div>
 <div class="upd-ov" id="upd-avail"><div class="upd-card">
@@ -284,6 +290,7 @@ es:{upd_rec:"Recomendado",upd_title:"Actualizaciones automáticas",upd_sub:"Elig
 de:{upd_rec:"Empfohlen",upd_title:"Automatische Updates",upd_sub:"Wähle, wie CrowdGPT neue Versionen erhält. Du kannst das später über den Link Update-Einstellungen unten ändern.",upd_a:"Nie aktualisieren",upd_a_d:"Du behältst diese Version, aber das Netzwerk kann Arbeit ablehnen, wenn es sich ändert. Nicht empfohlen.",upd_b:"Zuerst fragen",upd_b_d:"Du bekommst einen Hinweis mit Link zu den Änderungen auf GitHub und wählst Aktualisieren oder Später.",upd_c:"Automatisch aktualisieren",upd_c_d:"Immer die neueste Version. Signierte Updates werden geprüft und zwischen den Runden installiert.",upd_avail_title:"Update verfügbar",upd_avail_body:"Version {v} ist verfügbar (du hast {c}).",upd_view:"Auf GitHub ansehen",upd_now:"Jetzt aktualisieren",upd_later:"Später",upd_settings:"Update-Einstellungen",upd_close:"Schließen",upd_cur:"Aktuelle Wahl",login_pre:"Anmelden bei ",login_sub:"Willkommen zurück.",register_title_pre:"Tritt ",register_sub:"Erstelle dein Konto.",server_url:"Serveradresse",username:"Benutzername",password:"Passwort",email:"E-Mail",login_btn:"Anmelden",register_btn:"Konto erstellen",no_account:"Kein Konto?",register_link:"Erstellen",have_account:"Bereits registriert?",login_link:"Anmelden",anon_preface:"Anonym bleiben?",anon_link:"Anonym fortfahren",dash_title:"Training",loss:"Verlust",tokens_sec:"Tokens/Sek",time_left:"Rest",round:"Runde",step:"Schritt",loss_history:"Verlauf",waiting_data:"Warte…",model_thoughts:"Vorhersagen",waiting_preview:"Warte…",idle:"Bereit",training:"Training…",waiting:"Warten…",uploading:"Upload…",downloading:"Herunterladen…",preparing:"Vorbereitung…",calibrating:"Kalibrierung…",dl_weights:"Gewichte werden geladen…",wait_coord:"Warte auf Koordinator…",wait_coord_sub:"Kann ein paar Minuten dauern.",start:"Training starten",stop:"Stopp",err_invalid_credentials:"Ungültig.",err_username_taken:"Benutzername vergeben.",err_email_taken:"E-Mail bereits registriert.",err_weak_password:"Passwort ≥6 Zeichen.",err_invalid_input:"Eingabe prüfen.",err_login_failed:"Anmeldung fehlgeschlagen.",err_register_failed:"Registrierung fehlgeschlagen.",err_network:"Server nicht erreichbar.",motd_title:"Systemmeldung",close:"Schließen",remember:"Angemeldet bleiben",not_user:"Nicht {u}?",logout:"Abmelden",anon_session:"Anonymes Training.",login_instead:"Anmelden",web_retrying:"Getrennt, neuer Versuch…",web_closed:"Getrennt, Seite neu laden",web_noauth:"Ohne Authentifizierung",web_http:"Unverschlüsselte HTTP-Verbindung.",look_btn:"Aussehen anpassen",look_title:"Aussehen anpassen",look_sub:"Füge ein Theme ein, das ein beliebiger KI-Chat geschrieben hat. Kopiere den Prompt, ersetze ___ durch deinen Wunsch, füge die Antwort der KI hier ein und klicke auf Anwenden.",look_apply:"Anwenden",look_reset:"Zurücksetzen",look_copy:"Prompt für deine KI kopieren",look_copied:"Prompt kopiert. Füge ihn in deinen KI-Chat ein.",look_dropped:"{n} Zeile(n) ignoriert: nur die aufgeführten CSS-Variablen sind erlaubt.",fav_label:"Tab-Symbol",fav_choose:"Bild wählen…",fav_clear:"Standardsymbol",fav_bad_file:"Nutze ein PNG-, JPEG- oder WebP-Bild unter 2 MB."},
 tr:{upd_rec:"Önerilen",upd_title:"Otomatik güncellemeler",upd_sub:"CrowdGPT'nin yeni sürümleri nasıl alacağını seçin. Bunu sonra alttaki Güncelleme ayarları bağlantısından değiştirebilirsiniz.",upd_a:"Hiç güncelleme",upd_a_d:"Bu sürümü korursunuz, ancak ağ değişirse işiniz reddedilebilir. Önerilmez.",upd_b:"Önce bana sor",upd_b_d:"GitHub'daki değişikliklere bağlantı içeren bir bildirim alırsınız, sonra Güncelle veya Sonra seçersiniz.",upd_c:"Otomatik güncelle",upd_c_d:"Her zaman en son sürüm. İmzalı güncellemeler doğrulanır ve turlar arasında kurulur.",upd_avail_title:"Güncelleme mevcut",upd_avail_body:"{v} sürümü mevcut (sizde {c} var).",upd_view:"GitHub'da gör",upd_now:"Şimdi güncelle",upd_later:"Sonra",upd_settings:"Güncelleme ayarları",upd_close:"Kapat",upd_cur:"Mevcut seçim",login_pre:"Giriş yap: ",login_sub:"Sürüye hoş geldin.",register_title_pre:"Katıl: ",register_sub:"Hesabını oluştur.",server_url:"Sunucu",username:"Kullanıcı adı",password:"Şifre",email:"E-posta",login_btn:"Giriş yap",register_btn:"Hesap oluştur",no_account:"Hesap yok mu?",register_link:"Oluştur",have_account:"Kayıtlı mısın?",login_link:"Giriş yap",anon_preface:"Anonim kal?",anon_link:"Anonim devam et",dash_title:"Eğitim",loss:"Kayıp",tokens_sec:"Token/sn",time_left:"Kalan",round:"Tur",step:"Adım",loss_history:"Geçmiş",waiting_data:"Bekleniyor…",model_thoughts:"Tahminler",waiting_preview:"Bekleniyor…",idle:"Boşta",training:"Eğitiliyor…",waiting:"Bekleniyor…",uploading:"Yükleniyor…",downloading:"İndiriliyor…",preparing:"Hazırlanıyor…",calibrating:"Kalibre ediliyor…",dl_weights:"Ağırlıklar yükleniyor…",wait_coord:"Koordinatör bekleniyor…",wait_coord_sub:"Birkaç dakika sürebilir.",start:"Eğitimi başlat",stop:"Durdur",err_invalid_credentials:"Geçersiz.",err_username_taken:"Kullanıcı adı alınmış.",err_email_taken:"E-posta kayıtlı.",err_weak_password:"Şifre ≥6 karakter.",err_invalid_input:"Girdiyi kontrol et.",err_login_failed:"Giriş başarısız.",err_register_failed:"Kayıt başarısız.",err_network:"Sunucuya ulaşılamıyor.",motd_title:"Sistem Uyarısı",close:"Kapat",remember:"Beni hatırla",not_user:"{u} değil misin?",logout:"Çıkış yap",anon_session:"Anonim eğitim.",login_instead:"Giriş yap",web_retrying:"Bağlantı koptu, yeniden deneniyor…",web_closed:"Bağlantı koptu, sayfayı yenileyin",web_noauth:"Kimlik doğrulama yok",web_http:"Şifrelenmemiş HTTP bağlantısı.",look_btn:"Görünümü özelleştir",look_title:"Görünümü özelleştir",look_sub:"Herhangi bir yapay zekâ sohbetinin yazdığı temayı yapıştırın. İstemi kopyalayın, ___ yerine isteğinizi yazın, yanıtı buraya yapıştırıp Uygula'ya basın.",look_apply:"Uygula",look_reset:"Varsayılana dön",look_copy:"Yapay zekâ için istemi kopyala",look_copied:"İstem kopyalandı. Yapay zekâ sohbetinize yapıştırın.",look_dropped:"{n} satır yok sayıldı: yalnızca listelenen CSS değişkenlerine izin verilir.",fav_label:"Sekme simgesi",fav_choose:"Görsel seç…",fav_clear:"Varsayılan simge",fav_bad_file:"2 MB'tan küçük bir PNG, JPEG veya WebP görseli kullanın."}
 };
+I18N.en.updates_managed = 'Updates managed by the launcher';
 let lang='en',statusKey='idle';
 const lossHistory=[];const MAXP=80;
 function t(k){return (I18N[lang]&&I18N[lang][k])||I18N.en[k]||k}
@@ -297,18 +304,125 @@ function sanitizeGlyph(text){const s=String(text||'').replace(/[\u0000-\u001f\u0
 function parseFaviconPref(raw){let p;try{p=JSON.parse(raw)}catch(e){return null}if(!p||typeof p!=='object')return null;if(p.type==='emoji'){const v=sanitizeGlyph(p.value);return v?{type:'emoji',value:v}:null}if(p.type==='image'&&typeof p.value==='string'&&p.value.length<=20000&&/^data:image\/png;base64,[A-Za-z0-9+\/]+=*$/.test(p.value))return {type:'image',value:p.value};return null}
 function applyT(){document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.getAttribute('data-i18n')));document.getElementById('status-indicator').textContent=t(statusKey);const lb=document.getElementById('btn-look');if(lb){lb.title=t('look_btn');lb.setAttribute('aria-label',t('look_btn'))}if(window.renderFoot)renderFoot()}
 document.getElementById('lang-select').addEventListener('change',e=>{lang=e.target.value;applyT();try{_updText();renderFoot()}catch(_){}});
+let pendingAuthRequest = null;
 function showAuthScreen(name){document.querySelectorAll('.auth-screen').forEach(s=>s.classList.remove('active'));document.getElementById('screen-'+name).classList.add('active');document.getElementById('login-error').classList.remove('show');document.getElementById('reg-error').classList.remove('show')}
+document.getElementById('go-to-register').addEventListener('click',e=>{e.preventDefault();if (!pendingAuthRequest) showAuthScreen('register')});
+document.getElementById('go-to-login').addEventListener('click',e=>{e.preventDefault();if (!pendingAuthRequest) showAuthScreen('login')});
+function canCall(name) {
+    const web = window.__CROWD_WEB__;
+    if (web && !(web.methods || ['login','register','login_anon','logout','start','stop',
+                                'get_backends','set_backend','set_gpu','set_vram']).includes(name)) return false;
+    return typeof window.pywebview?.api?.[name] === 'function';
+}
+async function invokeApi(name, ...args) {
+    const api = window.pywebview?.api;
+    if (typeof api?.[name] !== 'function') throw new Error('Unavailable');
+    const result = await api[name](...args);
+    if (result?.ok === false) {
+        const error = new Error('HTTP ' + result.status);
+        error.status = result.status;
+        throw error;
+    }
+}
+function actionErrorKey(error) {
+    if (error.status === 401 || error.status === 403) return 'err_web_auth';
+    if (error.status >= 500) return 'err_service_unavailable';
+    return 'err_action';
+}
+function showActionError(name, error) {
+    const key = actionErrorKey(error);
+    if (name === 'start' && _trainState === 'starting') {
+        _trainState = 'idle';
+        document.getElementById('btn-start').disabled = false;
+        document.getElementById('btn-stop').disabled = true;
+    } else if (name === 'stop' && _trainState === 'stopping') {
+        _trainState = 'running';
+        document.getElementById('btn-stop').disabled = false;
+    }
+    const fieldId = {set_backend:'backend-select',set_gpu:'gpu-select',set_vram:'vram-select'}[name];
+    if (fieldId) {
+        const field = document.getElementById(fieldId);
+        if (field.dataset.current !== undefined) field.value = field.dataset.current;
+    }
+    const area = document.getElementById(name === 'set_update_policy' ? 'upd-error' : 'action-error');
+    area.textContent = t(key);
+    area.classList.add('show');
+}
+function callApi(name, ...args) {
+    if (!canCall(name)) {
+        if (name !== 'open_github') showActionError(name, new Error('Unavailable'));
+        return false;
+    }
+    document.getElementById('action-error').classList.remove('show');
+    invokeApi(name, ...args).catch(error => showActionError(name, error));
+    return true;
+}
+window.addEventListener('pywebviewready',()=>{
+    if(_updMode==='pending'&&canCall('set_update_policy'))updShowPolicy();
+    callApi('get_backends');
+function showAuthScreen(name){if(name==='register')document.getElementById('reg-server').value=document.getElementById('login-server').value;document.querySelectorAll('.auth-screen').forEach(s=>s.classList.remove('active'));document.getElementById('screen-'+name).classList.add('active');document.getElementById('login-error').classList.remove('show');document.getElementById('reg-error').classList.remove('show')}
 document.getElementById('go-to-register').addEventListener('click',e=>{e.preventDefault();showAuthScreen('register')});
 document.getElementById('go-to-login').addEventListener('click',e=>{e.preventDefault();showAuthScreen('login')});
 function callApi(n,...a){if(window.pywebview&&window.pywebview.api&&window.pywebview.api[n]){window.pywebview.api[n](...a);return true}return false}
-window.addEventListener('pywebviewready',()=>callApi('get_backends'));
+window.addEventListener('pywebviewready',()=>{
+    callApi('get_backends');
+    if(_updMode==='pending'&&canConfigureUpdates())updShowPolicy();
+    renderFoot();
+});
 document.getElementById('vram-select').addEventListener('change',e=>{callApi('set_vram',parseFloat(e.target.value)||0)});
 // v2.1 GPU SELECTOR
 document.getElementById('gpu-select').addEventListener('change',e=>{const v=parseInt(e.target.value,10);if(!isNaN(v))callApi('set_gpu',v)});
 document.getElementById('backend-select').addEventListener('change',e=>{const nb=e.target.value;if(nb===window._currentBackend)return;callApi('set_backend',nb);});
-document.getElementById('btn-login').addEventListener('click',()=>{const srv=document.getElementById('login-server').value.trim();const u=document.getElementById('login-user').value.trim();const p=document.getElementById('login-pass').value;if(!u||!p){showLoginError('err_invalid_credentials');return}document.getElementById('login-error').classList.remove('show');document.getElementById('btn-login').disabled=true;callApi('login',srv,u,p,document.getElementById('login-remember').checked)});
-document.getElementById('btn-register').addEventListener('click',()=>{const srv=document.getElementById('reg-server').value.trim();const u=document.getElementById('reg-user').value.trim();const email=document.getElementById('reg-email').value.trim();const p=document.getElementById('reg-pass').value;if(!u||!email||!p){showRegError('err_invalid_input');return}document.getElementById('reg-error').classList.remove('show');document.getElementById('btn-register').disabled=true;callApi('register',srv,u,email,p,document.getElementById('reg-remember').checked)});
-document.getElementById('btn-anon').addEventListener('click',e=>{e.preventDefault();callApi('login_anon')});
+function setPendingAuth(request) {
+    pendingAuthRequest = request;
+    const pending = request !== null;
+    for (const id of ['btn-login', 'btn-register', 'btn-anon', 'go-to-login', 'go-to-register']) {
+        const control = document.getElementById(id);
+        if (control.tagName === 'BUTTON') control.disabled = pending;
+        else control.setAttribute('aria-disabled', String(pending));
+    }
+}
+async function submitAuth(name, ...args) {
+    if (pendingAuthRequest) return;
+    const request = {};
+    setPendingAuth(request);
+    try {
+        await invokeApi(name, ...args);
+    } catch (error) {
+        if (pendingAuthRequest !== request) return;
+        setPendingAuth(null);
+        showAuthError(actionErrorKey(error));
+    }
+}
+document.getElementById('btn-login').addEventListener('click', e => {
+    e.preventDefault();
+    if (pendingAuthRequest) return;
+    const server = document.getElementById('login-server').value.trim();
+    const username = document.getElementById('login-user').value.trim();
+    const password = document.getElementById('login-pass').value;
+    const remember = document.getElementById('login-remember').checked;
+    if (!username || !password) { showLoginError('err_invalid_credentials'); return; }
+    document.getElementById('login-error').classList.remove('show');
+    submitAuth('login', server, username, password, remember);
+});
+document.getElementById('btn-register').addEventListener('click', e => {
+    e.preventDefault();
+    if (pendingAuthRequest) return;
+    const server = document.getElementById('reg-server').value.trim();
+    const username = document.getElementById('reg-user').value.trim();
+    const email = document.getElementById('reg-email').value.trim();
+    const password = document.getElementById('reg-pass').value;
+    const remember = document.getElementById('reg-remember').checked;
+    if (!username || !email || !password) { showRegError('err_invalid_input'); return; }
+    document.getElementById('reg-error').classList.remove('show');
+    submitAuth('register', server, username, email, password, remember);
+});
+document.getElementById('btn-anon').addEventListener('click', e => {
+    e.preventDefault();
+    if (pendingAuthRequest) return;
+    document.getElementById('login-error').classList.remove('show');
+    submitAuth('login_anon');
+});
 // v2.1 button state machine — prevents lost clicks during teardown
 let _trainState = 'idle';  // 'idle' | 'starting' | 'running' | 'stopping'
 document.getElementById('btn-start').addEventListener('click',()=>{
@@ -328,25 +442,56 @@ document.getElementById('btn-stop').addEventListener('click',()=>{
     document.getElementById('btn-stop').disabled = true;
     callApi('stop');
 });
-function showLoginError(code){const el=document.getElementById('login-error');el.textContent=t(code);el.classList.add('show');document.getElementById('btn-login').disabled=false}
-function showRegError(code){const el=document.getElementById('reg-error');el.textContent=t(code);el.classList.add('show');document.getElementById('btn-register').disabled=false}
+function showLoginError(code){const el=document.getElementById('login-error');el.textContent=t(code);el.classList.add('show')}
+function showRegError(code){const el=document.getElementById('reg-error');el.textContent=t(code);el.classList.add('show')}
+function showAuthError(code) {
+    const login = document.getElementById('screen-login').classList.contains('active');
+    (login ? showLoginError : showRegError)(code);
+}
 function mb(b){return (b/1048576).toFixed(1)}
-function overlayShow(d){document.getElementById('overlay').classList.add('show');document.getElementById('overlay-title').textContent=t(d.title_key);const s=document.getElementById('overlay-subtitle');if(d.subtitle_key){s.textContent=t(d.subtitle_key);s.classList.add('show')}else{s.classList.remove('show')}const b=document.getElementById('overlay-bar');b.classList.toggle('indet',!!d.indeterminate);document.getElementById('overlay-fill').style.width=d.indeterminate?'':'0%'}
-function overlayHide(){document.getElementById('overlay').classList.remove('show')}
+function placeRoundNote(inWaitingCard) {
+    const anchor = document.getElementById(inWaitingCard ? 'overlay-subtitle' : 'round-progress');
+    const note = document.getElementById('round-note');
+    if (anchor.nextElementSibling !== note) anchor.after(note);
+}
+function overlayShow(d) {
+    document.getElementById('overlay').classList.add('show');
+    document.getElementById('overlay-title').textContent = t(d.title_key);
+    const subtitle = document.getElementById('overlay-subtitle');
+    if (d.subtitle_key) subtitle.textContent = t(d.subtitle_key);
+    subtitle.classList.toggle('show', !!d.subtitle_key);
+    document.getElementById('overlay-bar').classList.toggle('indet', !!d.indeterminate);
+    document.getElementById('overlay-fill').style.width = d.indeterminate ? '' : '0%';
+    placeRoundNote(d.title_key === 'wait_coord');
+}
+function overlayHide() {
+    document.getElementById('overlay').classList.remove('show');
+    placeRoundNote(false);
+}
 function drawGraph(){const c=document.getElementById('loss-graph');if(!c)return;const empty=document.getElementById('graph-empty');if(lossHistory.length<2){c.classList.add('hidden-graph');if(empty)empty.classList.remove('hidden-empty');return}c.classList.remove('hidden-graph');if(empty)empty.classList.add('hidden-empty');const rect=c.getBoundingClientRect();const W=rect.width,H=rect.height;if(W<10||H<10){requestAnimationFrame(drawGraph);return}const ctx=c.getContext('2d');const dpr=window.devicePixelRatio||1;c.width=Math.round(W*dpr);c.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);const data=lossHistory.slice(-MAXP);const mn=Math.min(...data),mx=Math.max(...data),range=(mx-mn)||1;const pad=6,pH=H-pad*2,pW=W-pad*2,st=pW/(data.length-1);const cs=getComputedStyle(document.body),accent=cs.getPropertyValue('--accent').trim();ctx.strokeStyle=cs.getPropertyValue('--grid').trim();for(let g=1;g<4;g++){const y=pad+pH*g/4;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(pad+pW,y);ctx.stroke()}const pt=i=>[pad+i*st,pad+pH-(data[i]-mn)/range*pH];ctx.beginPath();data.forEach((v,i)=>{const[x,y]=pt(i);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.lineTo(pad+pW,pad+pH);ctx.lineTo(pad,pad+pH);ctx.closePath();const gr=ctx.createLinearGradient(0,0,0,H);ctx.fillStyle=accent;const a0=ctx.fillStyle;gr.addColorStop(0,accent);gr.addColorStop(1,a0[0]==='#'?a0+'00':'transparent');ctx.fillStyle=gr;ctx.globalAlpha=.18;ctx.fill();ctx.globalAlpha=1;ctx.beginPath();data.forEach((v,i)=>{const[x,y]=pt(i);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.strokeStyle=accent;ctx.lineWidth=1.5;ctx.stroke()}
+function roundNote(text) {
+    const note = document.getElementById('round-note');
+    note.textContent = text || '';
+    note.hidden = !text;
+}
 window.handleEvent=function(ev,data){
+    if (ev === 'logged_out') roundNote('');
+    if (ev === 'round_note') {
+        roundNote(data);
+        return;
+    }
 if(ev==='login_success'){document.getElementById('view-login').classList.remove('active');document.getElementById('view-dashboard').classList.add('active');document.body.classList.add('dashboard-active');document.getElementById('user-info').textContent=data.username;window._user=data.username;_trainState='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true;renderFoot();document.getElementById('btn-login').disabled=false;document.getElementById('btn-register').disabled=false;requestAnimationFrame(drawGraph)}
 else if(ev==='login_error'){const code=data.code||'err_invalid_credentials';const map={invalid_credentials:'err_invalid_credentials',login_failed:'err_login_failed',username_taken:'err_username_taken',email_taken:'err_email_taken',weak_password:'err_weak_password',invalid_input:'err_invalid_input',register_failed:'err_register_failed',network:'err_network'};const tk=map[code]||'err_login_failed';const loginActive=document.getElementById('screen-login').classList.contains('active');if(loginActive)showLoginError(tk);else showRegError(tk)}
 else if(ev==='started'){_trainState='starting';document.getElementById('btn-start').disabled=true;document.getElementById('btn-stop').disabled=false}
 else if(ev==='stopped'){_trainState='stopping';document.getElementById('btn-stop').disabled=true}
 else if(ev==='start_refused'){_trainState='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true}
-else if(ev==='logged_out'){document.getElementById('view-dashboard').classList.remove('active');document.getElementById('view-login').classList.add('active');document.body.classList.remove('dashboard-active');document.getElementById('user-info').textContent='';window._user=null;renderFoot();_trainState='idle';statusKey='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true;lossHistory.length=0;['stat-loss','stat-tps','stat-time','stat-round'].forEach(i=>document.getElementById(i).textContent='—');['stat-step-cur','stat-step-tot'].forEach(i=>document.getElementById(i).textContent='0');document.getElementById('progress-bar').style.width='0%';document.getElementById('progress-text').textContent='0%';document.getElementById('graph-last').textContent='';document.getElementById('status-event').textContent='';overlayHide();document.getElementById('login-pass').value='';document.getElementById('btn-login').disabled=false;document.getElementById('btn-register').disabled=false;showAuthScreen('login');applyT();requestAnimationFrame(drawGraph)}
+else if(ev==='logged_out'){document.getElementById('view-dashboard').classList.remove('active');document.getElementById('view-login').classList.add('active');document.body.classList.remove('dashboard-active');document.getElementById('user-info').textContent='';window._user=null;renderFoot();_trainState='idle';statusKey='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true;lossHistory.length=0;['stat-loss','stat-tps','stat-time','stat-round'].forEach(i=>document.getElementById(i).textContent='—');['stat-step-cur','stat-step-tot'].forEach(i=>document.getElementById(i).textContent='0');document.getElementById('progress-bar').style.width='0%';document.getElementById('progress-text').textContent='0%';document.getElementById('graph-last').textContent='';document.getElementById('status-event').textContent='';overlayHide();document.getElementById('login-pass').value='';setPendingAuth(null);showAuthScreen('login');applyT();requestAnimationFrame(drawGraph)}
 else if(ev==='log'){document.getElementById('status-event').textContent=data}
 else if(ev==='backends'){const sel=document.getElementById('backend-select');sel.innerHTML='';window._currentBackend=data.current;const order=[{key:'cuda',label:'CUDA (NVIDIA)'},{key:'rocm',label:'ROCm (AMD)'},{key:'mps',label:'MPS (Apple)'},{key:'xpu',label:'XPU (Intel)'},{key:'directml',label:'DirectML (Windows)'},{key:'cpu',label:'CPU'}];order.forEach(bk=>{const opt=document.createElement('option');opt.value=bk.key;opt.textContent=bk.label;opt.disabled=!data.available[bk.key];if(bk.key===data.current)opt.selected=true;sel.appendChild(opt)});sel.disabled=false}
 else if(ev==='vram'){const vs=document.getElementById('vram-select');if(vs){const vv=String(Math.round(data.current||0));vs.value=[...vs.options].some(o=>o.value===vv)?vv:'0'}}
 else if(ev==='gpus'){const sel=document.getElementById('gpu-select');if(!sel)return;const gpus=(data&&data.list)||[];if(gpus.length<=1){sel.style.display='none';return}sel.style.display='';sel.innerHTML='';gpus.forEach(g=>{const opt=document.createElement('option');opt.value=String(g.idx);const warn=g.arch_ok?'':'⚠️ ';opt.textContent=`${warn}GPU ${g.idx}: ${g.name} (${g.vram_gb} GB)`;if(g.idx===data.current)opt.selected=true;if(!g.arch_ok)opt.style.color='var(--warn)';sel.appendChild(opt)})}
-else if(ev==='update_policy'){_updMode=data.mode;if(data.mode==='pending')updShowPolicy();renderFoot()}
-else if(ev==='update_available'){_updAvail=data;updShowAvail()}
+else if(ev==='update_policy'){_updMode=data.managed?'managed':data.mode;if(_updMode==='pending'&&canConfigureUpdates())updShowPolicy();renderFoot()}
+else if(ev==='update_available'&&canConfigureUpdates()){_updAvail=data;updShowAvail()}
 else if(ev==='overlay_show'){overlayShow(data)}
 else if(ev==='overlay_progress'){const bar=document.getElementById('overlay-bar');if(data.total>0){bar.classList.remove('indet');const pct=Math.min(100,data.done/data.total*100);document.getElementById('overlay-fill').style.width=pct+'%';document.getElementById('overlay-pct').textContent=pct.toFixed(1)+'%';document.getElementById('overlay-mb').textContent=mb(data.done)+' / '+mb(data.total)+' MB'}}
 else if(ev==='overlay_hide'){overlayHide()}
@@ -366,19 +511,36 @@ else if(ev==='status'){
 }
 };
 const _pageHandleEvent=window.handleEvent;
-(function(){const link=document.getElementById('favicon'),cv=document.createElement('canvas');cv.width=cv.height=64;let st='idle',step=0,target=0,last=0,timer=null;window.favGlyph='';function draw(){last=Date.now();timer=null;const cs=getComputedStyle(document.body),v=n=>cs.getPropertyValue(n).trim();drawFavicon(cv.getContext('2d'),64,faviconState(st,step,target),{accent:v('--accent'),muted:v('--text-muted'),text:v('--text')},window.favGlyph);link.href=cv.toDataURL('image/png')}function soon(){if(!timer)timer=setTimeout(draw,Math.max(0,1000-(Date.now()-last)))}window.favRedraw=soon;window.handleEvent=function(ev,data){_pageHandleEvent(ev,data);if(ev==='status')st=data;else if(ev==='stats'||ev==='cal_stats'){step=Number(data.step);target=Number(ev==='cal_stats'?data.total:data.target)}else return;soon()};const mo=new MutationObserver(soon);mo.observe(document.body,{attributes:true,attributeFilter:['class']});mo.observe(document.getElementById('user-theme'),{childList:true,characterData:true,subtree:true});draw()})();
-var _updMode=(function(){var m='__UPDATE_MODE__';return /^(off|ask|auto|pending)$/.test(m)?m:null})(),_updAvail=null;
-document.addEventListener('DOMContentLoaded',function(){if(_updMode==='pending')updShowPolicy()});
+(function(){const link=document.getElementById('favicon'),cv=document.createElement('canvas');cv.width=cv.height=64;let st='idle',step=0,target=0,last=0,timer=null;window.favGlyph='C';function draw(){last=Date.now();timer=null;const cs=getComputedStyle(document.body),v=n=>cs.getPropertyValue(n).trim();drawFavicon(cv.getContext('2d'),64,faviconState(st,step,target),{bg:v('--bg-soft'),track:v('--border'),accent:v('--accent'),muted:v('--text-muted'),text:v('--text')},window.favGlyph);link.href=cv.toDataURL('image/png')}function soon(){if(!timer)timer=setTimeout(draw,Math.max(0,1000-(Date.now()-last)))}window.favRedraw=soon;window.handleEvent=function(ev,data){_pageHandleEvent(ev,data);if(ev==='status')st=data;else if(ev==='stats'||ev==='cal_stats'){step=Number(data.step);target=Number(ev==='cal_stats'?data.total:data.target)}else return;soon()};const mo=new MutationObserver(soon);mo.observe(document.body,{attributes:true,attributeFilter:['class']});mo.observe(document.getElementById('user-theme'),{childList:true,characterData:true,subtree:true});draw()})();
+var _updMode=(function(){var m='__UPDATE_MODE__';return /^(off|ask|auto|pending|managed)$/.test(m)?m:null})(),_updAvail=null;
+document.addEventListener('DOMContentLoaded',function(){if(_updMode==='pending'&&canConfigureUpdates())updShowPolicy()});
 function _updText(){const m={'upd-title':'upd_title','upd-sub':'upd_sub','upd-a':'upd_a','upd-a-d':'upd_a_d','upd-b':'upd_b','upd-b-d':'upd_b_d','upd-c':'upd_c','upd-c-d':'upd_c_d','upd-rec':'upd_rec','upd-close':'upd_close','upd-avail-title':'upd_avail_title','upd-now':'upd_now','upd-view':'upd_view','upd-later':'upd_later'};for(const id in m){const e=document.getElementById(id);if(e)e.textContent=t(m[id])}if(_updAvail){document.getElementById('upd-avail-body').textContent=t('upd_avail_body').replace('{v}',_updAvail.version).replace('{c}',_updAvail.current)}}
 function updShowPolicy(){_updText();const pending=_updMode==='pending';document.querySelectorAll('#upd-choices .upd-opt').forEach(b=>b.classList.toggle('cur',b.dataset.mode===_updMode));document.getElementById('upd-close').style.display=pending?'none':'';document.getElementById('upd-overlay').classList.add('show')}
 function updHidePolicy(){document.getElementById('upd-overlay').classList.remove('show')}
 function updShowAvail(){_updText();document.getElementById('upd-avail').classList.add('show')}
-document.querySelectorAll('#upd-choices .upd-opt').forEach(b=>b.addEventListener('click',()=>{_updMode=b.dataset.mode;callApi('set_update_policy',_updMode);updHidePolicy();renderFoot()}));
+document.querySelectorAll('#upd-choices .upd-opt').forEach(button=>button.addEventListener('click',async()=>{
+    document.getElementById('upd-error').classList.remove('show');
+    try {
+        await invokeApi('set_update_policy',button.dataset.mode);
+        _updMode=button.dataset.mode;
+        updHidePolicy();
+        renderFoot();
+    } catch(error) {
+        showActionError('set_update_policy',error);
+    }
+}));
 document.getElementById('upd-close').addEventListener('click',updHidePolicy);
-document.getElementById('upd-now').addEventListener('click',()=>{callApi('update_now');document.getElementById('upd-avail').classList.remove('show')});
+document.getElementById('upd-now').addEventListener('click',async()=>{
+    try { await invokeApi('update_now'); }
+    catch(error) { showActionError('update_now',error); }
+    finally { document.getElementById('upd-avail').classList.remove('show'); }
+});
 document.getElementById('upd-later').addEventListener('click',()=>document.getElementById('upd-avail').classList.remove('show'));
 document.getElementById('upd-view').addEventListener('click',()=>{const u=(_updAvail&&_updAvail.url)||'https://github.com/Vxtzq/CrowdGPT/commits/main';if(!callApi('open_github',u))window.open(u,'_blank')});
-function renderFoot(){const f=document.getElementById('app-foot');if(!f)return;const u=window._user;const _us=(window.pywebview&&window.pywebview.api&&window.pywebview.api.get_update_policy)?' · <a id="btn-upd">'+escapeHtml(t('upd_settings'))+'</a>':'';if(!u){f.innerHTML='';return}if(u==='anonymous')f.innerHTML=escapeHtml(t('anon_session'))+' <a id="btn-logout">'+escapeHtml(t('login_instead'))+'</a>'+_us;else f.innerHTML=escapeHtml(t('not_user').replace('{u}',u))+' <a id="btn-logout">'+escapeHtml(t('logout'))+'</a>'+_us}
+function canConfigureUpdates(){
+    return _updMode!=='managed' && !window.__CROWD_WEB__ && typeof window.pywebview?.api?.set_update_policy==='function';
+}
+function renderFoot(){const f=document.getElementById('app-foot');if(!f)return;const u=window._user;const _us=_updMode==='managed'?' · '+escapeHtml(t('updates_managed')):canConfigureUpdates()?' · <a id="btn-upd">'+escapeHtml(t('upd_settings'))+'</a>':'';if(!u){f.innerHTML='';return}if(u==='anonymous')f.innerHTML=escapeHtml(t('anon_session'))+' <a id="btn-logout">'+escapeHtml(t('login_instead'))+'</a>'+_us;else f.innerHTML=escapeHtml(t('not_user').replace('{u}',u))+' <a id="btn-logout">'+escapeHtml(t('logout'))+'</a>'+_us}
 document.getElementById('app-foot').addEventListener('click',e=>{if(e.target&&e.target.id==='btn-logout'){e.preventDefault();callApi('logout')}if(e.target&&e.target.id==='btn-upd'){e.preventDefault();updShowPolicy()}});
 (function(){const KEY='crowdgpt-user-theme',st=document.getElementById('user-theme'),ov=document.getElementById('look-overlay'),ta=document.getElementById('look-css'),msg=document.getElementById('look-msg');function use(css){st.textContent=css;requestAnimationFrame(drawGraph)}try{use(sanitizeTheme(localStorage.getItem('crowdgpt-user-theme')).css)}catch(e){}function save(css){try{if(css)localStorage.setItem(KEY,css);else localStorage.removeItem(KEY)}catch(e){}}const FKEY='crowdgpt-favicon',fe=document.getElementById('fav-emoji'),ff=document.getElementById('fav-file'),fp=document.getElementById('fav-preview');function setFav(pref,store){if(store){try{if(pref)localStorage.setItem(FKEY,JSON.stringify(pref));else localStorage.removeItem(FKEY)}catch(e){}}if(pref&&pref.type==='image'){const im=new Image();im.onload=()=>{window.favGlyph=im;fp.src=pref.value;fp.hidden=false;window.favRedraw()};im.src=pref.value;return}window.favGlyph=pref?pref.value:'';fp.hidden=true;fp.removeAttribute('src');window.favRedraw()}try{const fv=parseFaviconPref(localStorage.getItem('crowdgpt-favicon'));if(fv&&fv.type==='emoji')fe.value=fv.value;setFav(fv,false)}catch(e){}fe.addEventListener('input',()=>{const v=sanitizeGlyph(fe.value);setFav(v?{type:'emoji',value:v}:null,true)});document.getElementById('fav-clear').addEventListener('click',()=>{fe.value='';msg.textContent='';setFav(null,true)});ff.addEventListener('change',()=>{const f=ff.files[0];ff.value='';if(!f)return;const bad=()=>{msg.textContent=t('fav_bad_file')};if(!/^image\/(png|jpeg|webp)$/.test(f.type)||f.size>2097152){bad();return}const url=URL.createObjectURL(f),im=new Image();im.onload=()=>{URL.revokeObjectURL(url);const cv=document.createElement('canvas');cv.width=cv.height=48;const sz=Math.min(im.width,im.height);cv.getContext('2d').drawImage(im,(im.width-sz)/2,(im.height-sz)/2,sz,sz,0,0,48,48);const pref=parseFaviconPref(JSON.stringify({type:'image',value:cv.toDataURL('image/png')}));if(!pref){bad();return}fe.value='';msg.textContent='';setFav(pref,true)};im.onerror=()=>{URL.revokeObjectURL(url);bad()};im.src=url});document.getElementById('btn-look').addEventListener('click',()=>{ta.value=st.textContent;msg.textContent='';ov.classList.add('show')});document.getElementById('look-close').addEventListener('click',()=>ov.classList.remove('show'));document.getElementById('look-apply').addEventListener('click',()=>{const r=sanitizeTheme(ta.value);use(r.css);save(r.css);ta.value=r.css;msg.textContent=r.dropped?t('look_dropped').replace('{n}',r.dropped):''});document.getElementById('look-reset').addEventListener('click',()=>{use('');save('');ta.value='';msg.textContent=''});document.getElementById('look-copy').addEventListener('click',()=>{const p=buildThemePrompt('',readTokens(document.querySelector('style').textContent));const done=()=>{msg.textContent=t('look_copied')};const legacy=()=>{const x=document.createElement('textarea');x.value=p;document.body.appendChild(x);x.select();try{document.execCommand('copy');done()}catch(e){}x.remove()};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(p).then(done,legacy);else legacy()})})();
 function escapeHtml(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}

@@ -24,3 +24,4 @@ orchestrator_state.sqlite3*
 *.jsonl
 *.pem
 users.json
+logs/

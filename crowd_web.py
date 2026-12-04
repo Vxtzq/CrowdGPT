@@ -157,9 +157,11 @@ def _import_web_stack():
 _WEB_SHIM = (
     "<script>window.__CROWD_WEB__=%s;(function(){var d=document.documentElement;d.dataset.web='1';"
     "document.title='CrowdGPT';"
-    "var api=new Proxy({},{get:function(_,n){if(typeof n!=='string'||n==='then')return undefined;"
-    "return function(){return fetch('/api/'+encodeURIComponent(n),{method:'POST',credentials:'same-origin',"
-    "headers:{'Content-Type':'application/json'},body:JSON.stringify(Array.prototype.slice.call(arguments))})}}});"
+    "var api={};window.__CROWD_WEB__.methods.forEach(function(n){api[n]=function(){"
+    "return fetch('/api/'+encodeURIComponent(n),{method:'POST',credentials:'same-origin',"
+    "headers:{'Content-Type':'application/json'},body:JSON.stringify(Array.prototype.slice.call(arguments))})"
+    ".then(function(response){if(!response.ok){var error=new Error('HTTP '+response.status);"
+    "error.status=response.status;throw error}})}});"
     "window.pywebview={api:api};"
     "document.addEventListener('DOMContentLoaded',function(){"
     "var es=new EventSource('/events');es.onopen=function(){d.dataset.webConn='open'};"
@@ -172,7 +174,7 @@ _WEB_SHIM = (
 def render_web_html(html, opts):
     """client.html for a browser: html has its placeholders filled already; the bridge shim goes
     before the page's first script."""
-    shim = _WEB_SHIM % json.dumps(opts).replace("</", "<\\/")
+    shim = _WEB_SHIM % json.dumps({**opts, "methods": sorted(WEB_API_METHODS)}).replace("</", "<\\/")
     m = re.search(r"<script", html, re.IGNORECASE)
     at = m.start() if m else len(html)
     return html[:at] + shim + html[at:]
@@ -470,6 +472,7 @@ WEB_STATE_GROUPS = {
     "started": "train", "stopped": "train", "start_refused": "train",
     "overlay_show": "overlay", "overlay_hide": "overlay", "overlay_progress": "overlay_progress",
     "status": "status", "stats": "stats", "cal_stats": "stats", "model_preview": "preview",
+    "round_note": "round_note",
     "backends": "backends", "vram": "vram", "gpus": "gpus", "meta": "meta",
 }
 
@@ -541,6 +544,8 @@ class WebSink:
             if len(self._log) == self._log.maxlen: self._evicted = self._log[0][0]
             self._log.append((self._seq, frame))
         elif ev in WEB_STATE_GROUPS:
+            if ev == "logged_out":
+                self._state.pop("round_note", None)
             self._state[WEB_STATE_GROUPS[ev]] = (self._seq, frame)
 
 

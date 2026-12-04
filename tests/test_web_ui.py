@@ -362,7 +362,7 @@ class RenderWebHtml(unittest.TestCase):
 
     def test_shim_wires_bridge(self):
         out = cw.render_web_html(_HTML, {})
-        for needle in ("Proxy", "'/api/'", "EventSource('/events')", "handleEvent", "pywebviewready"):
+        for needle in (".methods.forEach", "'/api/'", "response.ok", "EventSource('/events')", "handleEvent", "pywebviewready"):
             self.assertIn(needle, out)
 
     def test_rest_of_page_unchanged(self):
@@ -424,6 +424,50 @@ _THEME_FUNCS = ("const THEME_TOKENS=", "function readTokens(", "function sanitiz
 def _page_line(prefix):
     start = _TEMPLATE.index(prefix)
     return _TEMPLATE[start:_TEMPLATE.index("\n", start)]
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class ClientHtmlAuthRequests(unittest.TestCase):
+    def test_auth_requests_wait_for_result_and_recover_from_transport_failure(self):
+        functions = ("async function invokeApi", "function setPendingAuth", "async function submitAuth")
+        src = "\n".join(re.search(rf"^{prefix}\(.*?^}}", _TEMPLATE, re.M | re.S).group()
+                        for prefix in functions)
+        script = r"""
+let pendingAuthRequest = null;
+const assert = require('node:assert/strict');
+const ids = ['btn-login', 'btn-register', 'btn-anon', 'go-to-login', 'go-to-register'];
+const controls = Object.fromEntries(ids.map(id => [id, {
+    tagName: id.startsWith('btn-') ? 'BUTTON' : 'A',
+    disabled: false,
+    setAttribute(_, value) { this.disabled = value === 'true'; },
+}]));
+const document = {getElementById: id => controls[id]};
+const sent = [];
+const errors = [];
+function showAuthError(key) { errors.push(key); }
+function actionErrorKey(error) { return error.status; }
+const window = {pywebview: {api: {
+    login() { sent.push('login'); },
+    register() { sent.push('register'); return {ok: false, status: 503}; },
+    login_anon() { sent.push('login_anon'); },
+}}};
+(async () => {
+    await submitAuth('login');
+    assert(ids.every(id => controls[id].disabled));
+    await submitAuth('register');
+    await submitAuth('login_anon');
+    assert.deepEqual(sent, ['login']);
+    setPendingAuth(null);
+    assert(ids.every(id => !controls[id].disabled));
+    await submitAuth('register');
+    assert.equal(errors.length, 1);
+    assert(ids.every(id => !controls[id].disabled));
+    await submitAuth('login_anon');
+    assert.deepEqual(sent, ['login', 'register', 'login_anon']);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node", "-e", src + "\n" + script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -1203,6 +1247,16 @@ class WebSinkReplay(unittest.TestCase):
             sink.send(ev, data)
         self.assertEqual([p["ev"] for _, p in self._replay(sink)],
                          ["status", "cal_stats", "logged_out", "overlay_hide", "stopped"])
+
+    def test_round_notice_replays_until_cleared_or_logged_out(self):
+        sink = self._sink()
+        sink.send("round_note", "The coordinator moved on from round 1.")
+        self.assertEqual(self._replay(sink)[-1][1]["data"], "The coordinator moved on from round 1.")
+        sink.send("round_note", "")
+        self.assertEqual(self._replay(sink), [(2, {"ev": "round_note", "data": ""})])
+        sink.send("round_note", "Round 2 reached the 3-minute upload cutoff.")
+        sink.send("logged_out", {})
+        self.assertEqual(self._replay(sink), [(4, {"ev": "logged_out", "data": {}})])
 
     def test_resume_gets_only_what_was_missed(self):
         sink = self._sink()
