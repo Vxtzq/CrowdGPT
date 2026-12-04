@@ -79,8 +79,15 @@ os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:False")
 os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
 import re, sys, io, json, time, struct, math, gc, threading, queue, base64, logging, tempfile, atexit, subprocess, hashlib, shutil, ctypes, signal, argparse, datetime, uuid, getpass
+_DOCTOR_ONLY = __name__ == "__main__" and "--doctor" in sys.argv[1:]
+if _DOCTOR_ONLY:
+    sys.dont_write_bytecode = True
 import platform
 from html import unescape as _html_unescape
+from contextlib import contextmanager
+from logging.handlers import RotatingFileHandler
+
+from html import escape as _html_escape
 import webbrowser
 # pythonw.exe (what CrowdGPT.pyw / the Start-Menu shortcut use) starts with sys.stdout/sys.stderr = None: every print() or
 # logging StreamHandler would raise. Give them a sink.
@@ -268,15 +275,20 @@ class UnitCheckpoint:
 
     def load(self, model, optimizers):
         if not self.enabled or not self.path.exists(): return None
+        applied = False
         try:
             state = torch.load(self.path, map_location="cpu", weights_only=False)
-            model.load_state_dict(state["model"], strict=False)
+            model_state = state["model"]
+            if isinstance(optimizers[0], _MultiOpt): optimizers[0].check_state_dict(state["optim_base"])
+            applied = True   # a failure from here on can leave a partial restore, so the round must stop
+            model.load_state_dict(model_state, strict=False)
             for opt, key in zip(optimizers, ("optim_base", "optim_engram")):
-                if state.get(key): opt.load_state_dict(state[key])
+                opt.load_state_dict(state[key])
             return state.get("counters") or {}
         except Exception as e:
-            log.warning(f"Unit checkpoint load failed ({e}); starting the unit over")
             self.clear()
+            if applied: raise RuntimeError(f"Unit checkpoint application failed: {e}") from e
+            log.warning(f"Unit checkpoint load failed ({e}); starting the unit over")
             return None
 
     def maybe_save(self, model, optimizers, *, micro_step, tt, loss_sum, loss_sq, loss_count):
@@ -299,8 +311,8 @@ class UnitCheckpoint:
             except OSError: pass
 
     def clear(self):
-        try: self.path.unlink()
-        except OSError: pass
+        try: self.path.unlink(missing_ok=True)
+        except OSError as e: log.warning(f"Could not delete unit checkpoint {self.path}: {e}")
 
 def _ed_recover_x(y, sign):
     if y >= _ED_P: return None
@@ -483,7 +495,8 @@ def _restart_self(resume_training=False):
     else: os.execv(python, args)
 
 CHECKPOINT_DIR = Path(__file__).resolve().parent / "checkpoints"
-CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+if not _DOCTOR_ONLY:
+    CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
 AUTH_TOKEN_FILE = CHECKPOINT_DIR / "auth_token.json"
 GPU_SELECTION_FILE = CHECKPOINT_DIR / "selected_gpu.json"
 DEVICE_ID_FILE = CHECKPOINT_DIR / "device_id.json"
@@ -496,11 +509,38 @@ _GPU_PIN = None; _GPU_TAG = ""; _PART_SUFFIX = ".part"
 def _state_dir():
     return CHECKPOINT_DIR / f"gpu-{_GPU_TAG}" if _GPU_TAG else CHECKPOINT_DIR
 
+def _client_log_dir():
+    state = CHECKPOINT_DIR.resolve().parent
+    return state / "logs"
+
+
 def _write_private(path, text):
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f: f.write(text)
     try: os.chmod(str(path), 0o600)
     except OSError: pass
+
+@contextmanager
+def _local_file_lock(path):
+    """Serialize cooperating processes on a sibling file that never gets replaced."""
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+b") as lock:
+        if os.name == "nt":
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                # The CRT asks for locks to be released before the file is closed.
+                try:
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            yield
+
+
 
 # ---- update consent (asked once, in the GUI, on a fresh install) ----
 UPDATE_POLICY_FILE = CHECKPOINT_DIR / "update_policy.json"
@@ -528,6 +568,30 @@ def _save_update_mode(mode):
     if not mode: return None
     _write_private(UPDATE_POLICY_FILE, json.dumps({"mode": mode, "chosen_at": int(time.time())}))
     return mode
+
+# ---- desktop appearance (theme, custom CSS, tab icon) ----
+UI_PREFS_FILE = CHECKPOINT_DIR / "ui_prefs.json"
+UI_PREF_KEYS = frozenset({"crowdgpt-theme", "crowdgpt-user-theme", "crowdgpt-favicon"})  # client.html's localStorage keys
+UI_PREF_MAX_CHARS = 65536
+_UI_PREFS_LOCK = threading.Lock()  # pywebview runs every js_api call on its own thread
+
+def _valid_ui_pref(key, value):
+    return isinstance(key, str) and key in UI_PREF_KEYS and isinstance(value, str) and len(value) <= UI_PREF_MAX_CHARS
+
+def _load_ui_prefs():
+    """Saved appearance settings; {} when the file is missing or unreadable."""
+    try: return {k: v for k, v in json.loads(UI_PREFS_FILE.read_text(encoding="utf-8")).items() if _valid_ui_pref(k, v)}
+    except Exception: return {}
+
+def _save_ui_pref(key, value):
+    """Save one appearance setting, or remove it when value is None. Anything invalid is ignored."""
+    if not _valid_ui_pref(key, "" if value is None else value): return
+    with _UI_PREFS_LOCK:
+        prefs = _load_ui_prefs()
+        if value is None: prefs.pop(key, None)
+        else: prefs[key] = value
+        try: _write_private(UI_PREFS_FILE, json.dumps(prefs))
+        except OSError as e: log.warning(f"[ui] could not save appearance settings: {e}")
 
 def _update_blocked():
     return bool(getattr(torch.version, "hip", None)) and os.environ.get("CROWDGPT_ROCM_AUTOUPDATE") != "1"
@@ -563,11 +627,12 @@ def _migrate_cwd_checkpoints():
     try: old.rmdir()
     except OSError: pass
 
-try: _migrate_cwd_checkpoints()
-except Exception: pass
-if AUTH_TOKEN_FILE.exists():
-    try: os.chmod(str(AUTH_TOKEN_FILE), 0o600)
-    except OSError: pass
+if not _DOCTOR_ONLY:
+    try: _migrate_cwd_checkpoints()
+    except Exception: pass
+    if AUTH_TOKEN_FILE.exists():
+        try: os.chmod(str(AUTH_TOKEN_FILE), 0o600)
+        except OSError: pass
 
 def _load_or_create_device_id() -> str:
     """Stable per-install ID used to distinguish multiple devices on one account.
@@ -614,8 +679,76 @@ def _load_or_create_device_id() -> str:
             return new_id
     return new_id
 
-DEVICE_ID = _load_or_create_device_id()
-log.info(f"[device] id={DEVICE_ID[:8]}… ({DEVICE_ID_FILE.name})")
+DEVICE_ID = None
+if not _DOCTOR_ONLY:
+    DEVICE_ID = _load_or_create_device_id()
+    log.info(f"[device] id={DEVICE_ID[:8]}… ({DEVICE_ID_FILE.name})")
+
+_FILE_EVENTS = logging.getLogger("crowdgpt.file_events")
+_FILE_EVENTS.setLevel(logging.INFO)
+_FILE_EVENTS.propagate = False
+_LOG_QUERY_SECRET = re.compile(r"(?i)([?&](?:token|access_token|signature|x-amz-signature|x-goog-signature|x-amz-security-token|sig)=)[^&\s\"']+")
+_LOG_URL_USERINFO = re.compile(r"(https?://)[^/\s]+@", re.IGNORECASE)
+_LOG_BEARER = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+")
+
+
+class _ClientFileLog(RotatingFileHandler):
+    def _open(self):
+        return open(self.baseFilename, self.mode, encoding=self.encoding, errors=self.errors,
+                    opener=lambda path, flags: os.open(path, flags, 0o600))
+
+    def format(self, record):
+        message = super().format(record)
+        message = _LOG_URL_USERINFO.sub(r"\1<redacted>@", message)
+        message = _LOG_QUERY_SECRET.sub(r"\1<redacted>", message)
+        return _LOG_BEARER.sub(r"\1<redacted>", message)
+
+    def emit(self, record):
+        # Each message opens and closes under the same lock, including during rotation.
+        # This lets clients in one installation share the log on Windows and POSIX.
+        try:
+            with _local_file_lock(self.baseFilename + ".lock"):
+                try:
+                    super().emit(record)
+                finally:
+                    if self.stream is not None:
+                        self.stream.close()
+                        self.stream = None
+        except OSError:
+            self.handleError(record)
+
+    def handleError(self, record):
+        # Handler errors must not dump the original, unredacted record.
+        if not getattr(self, "_failed", False):
+            self._failed = True
+            print("CrowdGPT could not write its diagnostic log.", file=sys.stderr)
+
+
+def _configure_file_logging():
+    log_dir = _client_log_dir()
+    if os.environ.get("CROWDGPT_LOG_FILE", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return
+    try:
+        level = os.environ.get("CROWDGPT_LOG_LEVEL", "INFO").upper()
+        if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+            raise ValueError("CROWDGPT_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
+        max_bytes = int(os.environ.get("CROWDGPT_LOG_MAX_BYTES", 5 * 1024 * 1024))
+        backups = int(os.environ.get("CROWDGPT_LOG_BACKUPS", 3))
+        if max_bytes < 1 or backups < 1:
+            raise ValueError("CROWDGPT_LOG_MAX_BYTES and CROWDGPT_LOG_BACKUPS must be positive")
+        log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        handler = _ClientFileLog(log_dir / "client.log", maxBytes=max_bytes, backupCount=backups,
+                                 encoding="utf-8", errors="replace", delay=True)
+        handler.setLevel(level)
+    except (OSError, TypeError, ValueError) as exc:
+        log.warning("Could not enable file logging (%s). Check the settings and %s.",
+                    type(exc).__name__, log_dir)
+        return
+    handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] [pid=%(process)d] %(message)s"))
+    logging.getLogger().addHandler(handler)
+    _FILE_EVENTS.addHandler(handler)
+    if level == "DEBUG": logging.getLogger().setLevel(logging.DEBUG)
+    log.info("[client] v%s", CLIENT_VERSION)
 
 MAX_CACHED_REVISIONS = 1; MAX_HF_CACHE_GB = 6.0; STALE_PART_AGE_SEC = 60 * 60; STALE_BAK_AGE_SEC = 24 * 60 * 60
 # A half-open download must not stall a training round for an hour. The
@@ -677,9 +810,8 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
                 except Exception: pass
         except Exception: pass
         try:
-            upload_active = globals().get("_upload_active")   # not defined yet when this runs at import
-            if not (upload_active and upload_active()):        # a running (slow) upload owns its delta file, however old
-                for f in _state_dir().glob("delta-*.gz"):       # a --gpu worker's deltas live in its own folder
+            if not _upload_active():
+                for f in CHECKPOINT_DIR.glob("delta-*.gz"):
                     try:
                         if now - f.stat().st_mtime > STALE_PART_AGE_SEC: f.unlink(); _log(f"[cache] removed stale {f.name}")
                     except Exception: pass
@@ -694,8 +826,9 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
         except Exception: pass
     except Exception as e: log.warning(f"[cache] prune failed: {e}")
 
-try: prune_hf_cache()
-except Exception: pass
+if not _DOCTOR_ONLY:
+    try: prune_hf_cache()
+    except Exception: pass
 
 DEFAULT_SERVER = "https://server.crowdgpt.net"
 DATASET_REPO_ID = "Vxtzq/CrowdGPT"
@@ -977,8 +1110,6 @@ def _find_best_icon():
             _cleanup_icon.append(fallback)
             return fallback, fallback
     return None, None
-
-ICON_PATH, WINDOWS_ICO_PATH = _find_best_icon()
 
 def set_windows_icon(window_title: str, ico_path: str):
     if sys.platform != "win32" or not ico_path: return
@@ -1999,6 +2130,20 @@ def _can_disable_checkpoint(bs, sl, u8, budget_gb, margin=1.25):
     spare = budget - estimate_vram_bytes(bs, sl, u8)
     return spare > margin * _checkpoint_extra_bytes(bs, sl)
 
+def _initial_use_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8):
+    """Activation checkpointing for a freshly built model.
+
+    efa77ee made this VRAM-aware; the line that applied it was lost in merge a459833, so every
+    model since has recomputed every block. Only a fully resident model is a candidate (all
+    blocks and the head on the accelerator, engram table on the host, so nothing else is
+    spending the same spare VRAM), and only when the conservative estimate leaves room for
+    every layer's activations. If it is ever wrong, the first rung of `_train_step_safe`'s OOM
+    ladder turns checkpointing back on and retries the same batch.
+    """
+    if is_cpu or int(gpu_layers) < N_LAYERS or not head_on_gpu or engram_on_gpu: return True
+    try: return not _can_disable_checkpoint(bs, sl, u8, memory_config["ram_gb"])
+    except Exception: return True
+
 def recommend_batch_size(sl=MAX_SEQ_LEN, force_mode=None):
     """force_mode: None = native (8bit if available, else 32); "adamw8bit" = force 8bit (2 bytes/param);
     "adamw32" = force fp32 (8 bytes/param). Forcing matters because 8bit<->fp32 changes the VRAM
@@ -2087,9 +2232,8 @@ def _clear_saved_token_if_matches(h):
         try: AUTH_TOKEN_FILE.unlink(missing_ok=True)
         except OSError: pass
 
-def _hardware_headers(force_mode=None):
-    try: bs = recommend_batch_size(MAX_SEQ_LEN, force_mode=force_mode)
-    except Exception: bs = 1
+def _accel_name():
+    """Name of the device this client trains on (the X-Client-Gpu-Name value)."""
     gpu = "UNKNOWN"
     try:
         if train_backend in ("CUDA", "ROCM") and torch.cuda.is_available():
@@ -2100,6 +2244,70 @@ def _hardware_headers(force_mode=None):
             gpu = torch.xpu.get_device_name(dev_idx)
         elif train_backend: gpu = str(train_backend)
     except Exception: pass
+    return gpu
+
+# ---- measured training throughput (X-Client-Tokens-Per-Sec) ----
+# The coordinator sizes a pool's micro-steps from the members' memory budget, which on an
+# iGPU/APU, a Mac or a CPU is most of system RAM, so such a machine was handed hours of
+# training against a 75-minute pool deadline and its work was thrown away. Reporting the
+# tokens/s this machine actually trained at lets the coordinator shorten that pool's task.
+THROUGHPUT_FILE = CHECKPOINT_DIR / "throughput.json"
+THROUGHPUT_MIN_TRAIN_S = 120.0   # shorter runs are mostly warm-up (allocator, kernels, first data)
+THROUGHPUT_EMA = 0.5             # weight of the newest task in the running estimate
+_THROUGHPUT_LOCK = threading.Lock()
+
+def _throughput_key(backend=None, gpu=None):
+    """One estimate per device: a GPU switch or a CPU run must not inherit another device's rate."""
+    return f"{(backend or train_backend or 'UNKNOWN').upper()}|{gpu or _accel_name()}"
+
+def _load_throughput():
+    try:
+        data = json.loads(THROUGHPUT_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("devices"), dict): return data
+    except Exception: pass
+    return {"devices": {}}
+
+def _record_throughput(key, mode, tokens, seconds):
+    """Fold one task's training throughput (tokens trained / training wall-clock, so no weight
+    download and no upload) into the per-device, per-precision estimate and persist it.
+    Returns the new estimate, or None when the run was too short to say anything."""
+    try: tokens, seconds = int(tokens), float(seconds)
+    except (TypeError, ValueError): return None
+    if tokens <= 0 or not math.isfinite(seconds) or seconds < THROUGHPUT_MIN_TRAIN_S: return None
+    rate = tokens / seconds
+    try:
+        with _THROUGHPUT_LOCK:
+            data = _load_throughput()
+            dev = data["devices"].get(key)
+            if not isinstance(dev, dict): dev = data["devices"][key] = {}
+            cur = dev.get(mode)
+            prev = cur.get("tok_s") if isinstance(cur, dict) else None
+            if isinstance(prev, (int, float)) and math.isfinite(prev) and prev > 0:
+                rate = THROUGHPUT_EMA * rate + (1.0 - THROUGHPUT_EMA) * prev
+            dev[mode] = {"tok_s": round(rate, 1), "at": int(time.time())}
+            tmp = THROUGHPUT_FILE.with_name(f"{THROUGHPUT_FILE.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+            os.replace(str(tmp), str(THROUGHPUT_FILE))
+    except Exception as e:
+        log.warning(f"[throughput] could not save {THROUGHPUT_FILE}: {e}")
+    return rate
+
+def _reported_tokens_per_sec(key=None):
+    """The slower of this device's bf16/fp32 estimates, or None before the first measured task.
+    The slower one on purpose: the coordinator only ever uses the value to LOWER a pool's step
+    count, and a bf16 rate quoted for an fp32 pool (about half as fast) would size that task
+    about twice too long -- the timeout this header exists to prevent. A fast card is not
+    affected either way: its step count stays far below what even its fp32 rate allows."""
+    dev = _load_throughput()["devices"].get(key or _throughput_key())
+    if not isinstance(dev, dict): return None
+    rates = [v.get("tok_s") for v in dev.values() if isinstance(v, dict)]
+    rates = [float(r) for r in rates if isinstance(r, (int, float)) and math.isfinite(r) and r > 0]
+    return min(rates) if rates else None
+
+def _hardware_headers(force_mode=None):
+    try: bs = recommend_batch_size(MAX_SEQ_LEN, force_mode=force_mode)
+    except Exception: bs = 1
+    gpu = _accel_name()
     try:
         _ua, _ad = _pick_autocast(train_backend); autocast_str = "bf16" if _ua else "fp32"
     except Exception: autocast_str = "fp32"
@@ -2119,7 +2327,7 @@ def _hardware_headers(force_mode=None):
         except Exception:
             _cc = ""
 
-    return {
+    headers = {
         "X-Client-Backend":   (train_backend or "UNKNOWN").upper(),
         "X-Client-Batch-Size": str(bs),
         "X-Client-Batch-Size-Declared": str(int(_BS_STATE["declared"] or bs)),
@@ -2139,6 +2347,11 @@ def _hardware_headers(force_mode=None):
         "X-Client-Compute-Cap": _cc,   # NEW
         "X-Client-Version":   CLIENT_VERSION,
     }
+    # Measured on this device's own finished tasks; absent until the first one, so a fresh
+    # install keeps today's memory-based sizing.
+    tok_s = _reported_tokens_per_sec(_throughput_key(gpu=gpu))
+    if tok_s: headers["X-Client-Tokens-Per-Sec"] = f"{tok_s:.0f}"
+    return headers
 
 def _doctor_package_version(name):
     """Return an installed distribution version, or None. Optional packages are probed lazily."""
@@ -2224,7 +2437,7 @@ _TLS_HINT = ("Certificate check failed; a TLS-inspecting proxy (for example a co
 def _doctor_http_probe(url, headers=None, timeout=3.0):
     started = time.time()
     try:
-        with requests.get(url, headers=headers or {}, timeout=timeout, stream=True, allow_redirects=True) as response:
+        with requests.get(url, headers=headers or {}, timeout=timeout, stream=True, allow_redirects=not headers) as response:
             status = response.status_code
         return {
             "ok": 200 <= status < 400,
@@ -2305,18 +2518,14 @@ def _doctor_collect_report(args):
         _doctor_add(checks, "System", "cpu", "warn", "could not determine logical CPU count")
     _doctor_add(checks, "System", "ram", "ok" if ram_gb else "warn", f"{ram_gb:.1f} GB" if ram_gb else "could not determine total RAM")
 
-    checkpoint_writable = False
-    checkpoint_error = "unknown error"
-    try:
-        with tempfile.NamedTemporaryFile(dir=CHECKPOINT_DIR, prefix=".doctor-", delete=True) as probe:
-            probe.write(b"ok")
-        checkpoint_writable = True
-    except Exception as exc:
-        checkpoint_error = f"{type(exc).__name__}: {exc}"
+    checkpoint = CHECKPOINT_DIR.resolve()
+    checkpoint_parent = next(path for path in (checkpoint, *checkpoint.parents) if path.exists())
+    checkpoint_writable = checkpoint_parent.is_dir() and os.access(checkpoint_parent, os.W_OK | os.X_OK)
+    checkpoint_error = f"check access to {checkpoint_parent}"
     _doctor_add(checks, "Storage", "checkpoint", "ok" if checkpoint_writable else "fail",
                 f"{CHECKPOINT_DIR} is writable" if checkpoint_writable else f"{CHECKPOINT_DIR} is not writable ({checkpoint_error})")
     try:
-        usage = shutil.disk_usage(str(CHECKPOINT_DIR))
+        usage = shutil.disk_usage(checkpoint_parent)
         _doctor_add(checks, "Storage", "disk", "ok", f"{usage.free / 1024**3:.1f} GB free of {usage.total / 1024**3:.1f} GB")
     except Exception as exc:
         _doctor_add(checks, "Storage", "disk", "warn", f"could not read disk usage: {type(exc).__name__}: {exc}")
@@ -2434,12 +2643,15 @@ def _doctor_collect_report(args):
     hf = _doctor_http_probe(f"https://huggingface.co/api/models/{HF_MODEL_REPO_ID}")
     _doctor_add(checks, "Network", "hugging-face", "ok" if hf["ok"] else ("fail" if hf.get("tls") else "warn"),
                 f"HTTP {hf['status']} in {hf['ms']} ms" if hf["status"] else hf["error"])
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    coordinator = _doctor_http_probe(args.server.rstrip("/") + "/fl/round_status", headers, timeout=5.0)
+    target = args.server.rstrip("/")
+    saved_server = str(session.get("server") or "").rstrip("/")
+    headers = {"Authorization": f"Bearer {token}"} if token and saved_server == target else {}
+    coordinator = _doctor_http_probe(target + "/fl/round_status", headers, timeout=5.0)
     if coordinator["ok"]:
         coordinator_detail = f"HTTP {coordinator['status']} in {coordinator['ms']} ms"
     elif coordinator["status"] in (401, 403):
-        coordinator_detail = f"reachable, but HTTP {coordinator['status']}; saved session is not authorized"
+        auth_detail = "saved session was rejected" if headers else "no matching saved session was sent"
+        coordinator_detail = f"reachable, HTTP {coordinator['status']} ({auth_detail})"
     else:
         coordinator_detail = f"HTTP {coordinator['status']} in {coordinator['ms']} ms" if coordinator["status"] else coordinator["error"]
     _doctor_add(checks, "Network", "coordinator",
@@ -2512,6 +2724,53 @@ def _offload_placement_gain(device, backend_name, bs, sl, act_bytes):
     if (off[0], off[1]) <= (std[0], std[1]): return None
     return std, off
 
+def _cgroup_memory_headroom(root=Path("/sys/fs/cgroup"), membership=Path("/proc/self/cgroup")):
+    """Find the tightest visible memory limit in the process's cgroup v2 hierarchy."""
+    current = root
+    try:
+        for line in membership.read_text().splitlines():
+            if line.startswith("0::"):
+                relative = Path(line[3:].lstrip("/"))
+                if ".." not in relative.parts and (root / relative).is_dir():
+                    current = root / relative
+                break
+    except OSError:
+        pass
+
+    available = None
+    for group in (current, *current.parents):
+        try:
+            limit = int((group / "memory.max").read_text().strip())
+            used = int((group / "memory.current").read_text().strip())
+        except (OSError, ValueError):
+            pass
+        else:
+            inactive = 0
+            try:
+                for line in (group / "memory.stat").read_text().splitlines():
+                    if line.startswith("inactive_file "):
+                        inactive = max(0, int(line.split()[1]))
+                        break
+            except (OSError, ValueError, IndexError):
+                pass
+            headroom = max(0, min(limit, limit - used + inactive))
+            available = headroom if available is None else min(available, headroom)
+        if group == root:
+            break
+    return available
+
+
+def _available_training_ram():
+    """Available host RAM, bounded by the cgroup's reclaimable headroom on Linux."""
+    import psutil
+
+    available = int(psutil.virtual_memory().available)
+    if not sys.platform.startswith("linux"):
+        return available
+    headroom = _cgroup_memory_headroom()
+    return available if headroom is None else min(available, headroom)
+
+
 def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
     """Rung 0 is only used where it was validated: CUDA, fp32 AdamW, stock backprop."""
     if _optim_offload_mode() == "0": return False
@@ -2519,8 +2778,7 @@ def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
     if _predict_optim(backend_name, force_mode=optim_mode) != "adamw32": return False
     if _paradigm_name() not in ("", "backprop"): return False
     try:
-        import psutil
-        avail = int(psutil.virtual_memory().available)
+        avail = _available_training_ram()
     except Exception:
         avail = 0
     need = _optim_offload_host_bytes() + int(OFFLOAD_HOST_MARGIN_GB * 1024 ** 3)
@@ -2743,6 +3001,10 @@ class SotaGPT(nn.Module):
         _eng_u8 = u8_override if u8_override is not None else _optimizer_8bit_available(bn)
         self.engram_on_gpu = _engram_gpu_enabled(bn, device, bs, sl, _eng_u8) if ENGRAM_ACTIVE else False
         self.engram_device = device if self.engram_on_gpu else self.cpu_device
+        self.use_ckpt = _initial_use_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8)
+        if not self.use_ckpt:
+            log.info(f"[VRAM] activation checkpointing off: the {memory_config['ram_gb']:.1f} GB budget leaves room "
+                     f"for every layer's activations at bs {bs}, seq {sl}")
         self.wte = nn.Embedding(VOCAB_SIZE, DIM); self.engram = EngramMemory(bn, device, table_device=self.engram_device)
         self.blocks = nn.ModuleList([Block() for _ in range(N_LAYERS)])
         self.ln_f = nn.LayerNorm(DIM); self.lm_head = nn.Linear(DIM, VOCAB_SIZE, bias=False)
@@ -2849,11 +3111,29 @@ def _fetch_with_retry(url, headers=None, timeout=60, retries=5):
 
 class StreamingShardDataset:
     STEPS_PER_SUBCHUNK = 500
-    def __init__(self, repo_id, ci, ss=10 * 1024 * 1024, tps=65, slot=0, at=None, cohort_mode=False):
-        self.repo_id = repo_id; self.ci = ci; self.sub_size = ss; self.tps = tps; self.auth_token = at
+    COHORT_MAX_SLICE = 64 * 1024 * 1024   # held in RAM as uint32 for the whole task; 4 094 steps at bs 2
+    def __init__(self, repo_id, ci, ss=10 * 1024 * 1024, tps=65, slot=0, at=None, cohort_mode=False, steps=0, bs=0):
+        self.repo_id = repo_id; self.ci = ci; self.sub_size = ss; self.tps = tps; self.auth_token = at; self.slot = int(slot)
         self.cohort_mode = cohort_mode; self._fmt = "chunk_{:04d}.bin"; self.chunk_size = self._discover(ci)
+        # A cohort reads one slice for the whole task, so it is sized to the task (steps x bs windows) when that needs more than the server's slice
+        if cohort_mode: self.sub_size = ss = self.cohort_slice_bytes(ss, self.chunk_size, tps, steps, bs)
         self.off = (slot % max(1, self.chunk_size // ss)) * ss; self.data = None; self.n = 0; self.steps_used = 0   # whole sub-chunks only, never past the end of the file
+        self._pos = 0; self._perm = None
         self._pft = None; self._pfr = None; self._lock = threading.Lock(); self._load(self.off); self._prefetch(self.off + ss)
+
+    @classmethod
+    def cohort_slice_bytes(cls, ss, chunk, tps, steps, bs):
+        """Bytes for a cohort slice: steps x bs windows of tps uint32 tokens, rounded up to a whole MiB.
+
+        Never below the server's slice (a 566-step bs-2 task keeps its 10 MiB, at the same offset),
+        never above COHORT_MAX_SLICE (past that the reading order wraps into a fresh pass), never
+        past the chunk. Every input comes from the task, so every member computes the same size.
+        """
+        mib = 1024 * 1024
+        try: need = max(0, int(steps)) * max(0, int(bs)) * int(tps) * 4
+        except (TypeError, ValueError): need = 0
+        need = -(-need // mib) * mib
+        return max(1, min(int(chunk), max(int(ss), min(need, cls.COHORT_MAX_SLICE))))
 
     def _url(self): return f"https://huggingface.co/datasets/{self.repo_id}/resolve/main/chunks/" + self._fmt.format(self.ci)
 
@@ -2881,12 +3161,12 @@ class StreamingShardDataset:
         return _fetch_with_retry(self._url(), headers={'Range': f'bytes={off}-{end}'}, timeout=120).content
 
     def _set(self, raw):
-        tk = np.frombuffer(raw, dtype=np.uint32); self.data = tk; self.n = len(tk) // self.tps; self.steps_used = 0
+        tk = np.frombuffer(raw, dtype=np.uint32); self.data = tk; self.n = len(tk) // self.tps; self.steps_used = 0; self._perm = None
 
     def _load(self, off): self._set(self._slice(off)); self.off = off
 
     def _prefetch(self, off):
-        if off >= self.chunk_size: return
+        if off >= self.chunk_size or self.cohort_mode: return   # a cohort never advances: the next slice would be downloaded for nothing
         with self._lock: self._pfr = None
         def w():
             try:
@@ -2941,10 +3221,37 @@ class StreamingShardDataset:
         except Exception: pass
         return False
 
-    def get_batch(self, bs, seed=None):
+    def _cohort_windows(self, pos, bs):
+        """Entries pos..pos+bs-1 of the cohort's reading order over the slice's windows.
+
+        Each pass over the slice is a fresh permutation, so a task sees every window once before
+        any repeats (drawing with replacement left ~34% of a 566-step task's windows as repeats).
+        Seeded from the slot -- the cohort seed -- and the pass number through the legacy
+        RandomState, whose stream numpy keeps stable across versions: members on different numpy
+        builds must still pick the same windows in the same order.
+        """
+        out = np.empty(bs, dtype=np.int64)
+        for i in range(bs):
+            ep, j = divmod(pos + i, self.n)
+            if self._perm is None or self._perm[0] != ep:
+                self._perm = (ep, np.random.RandomState([self.slot & 0xFFFFFFFF, ep & 0xFFFFFFFF]).permutation(self.n))
+            out[i] = self._perm[1][j]
+        return out
+
+    def get_batch(self, bs, seed=None, step=None):
+        """bs windows as (inputs, targets).
+
+        Outside a cohort the windows are drawn at random from `seed`. In a cohort `seed` is unused:
+        micro-step k takes entries k*bs.. of the cohort's reading order (`_cohort_windows`), so two
+        members with the same seed and bs read identical batches. Pass `step` so a unit resumed from
+        a checkpoint continues at its own step; without it each call takes the next bs entries.
+        """
         if self.data is None or self.n == 0: self.advance()
         self.steps_used += 1
-        rng = np.random.RandomState(seed); s = rng.randint(0, self.n, size=bs) * self.tps
+        if self.cohort_mode:
+            p = self._pos if step is None else int(step) * bs; self._pos = p + bs
+            s = self._cohort_windows(p, bs) * self.tps
+        else: rng = np.random.RandomState(seed); s = rng.randint(0, self.n, size=bs) * self.tps
         inp = np.stack([self.data[x:x + self.tps - 1] for x in s]); tgt = np.stack([self.data[x + 1:x + self.tps] for x in s])
         return torch.tensor(inp, dtype=torch.long), torch.tensor(tgt, dtype=torch.long)
 
@@ -2985,6 +3292,18 @@ def do_register(srv, u, email, p):
         return None, _register_error_code(r)
     except Exception: return None, "network"
 
+ROUND_UPLOAD_RESERVE_MIN = 3
+
+
+def _round_at_upload_cutoff(status):
+    try:
+        remaining_hours = float(status["max_round_hours"]) - float(status["round_elapsed_hours"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+    # Allow for rounding when the coordinator reports decimal hours (3.6 microseconds).
+    return math.isfinite(remaining_hours) and remaining_hours <= ROUND_UPLOAD_RESERVE_MIN / 60 + 1e-9
+
+
 class HeartbeatManager:
     def __init__(self, srv, h, cr, se, emit):
         self.srv = srv; self.h = h; self.cr = cr
@@ -2999,6 +3318,13 @@ class HeartbeatManager:
     def start(self): self._t.start()
     def stop(self): self.shutdown.set()
     def should_stop(self): return self.stop_training.is_set()
+    def _end_round(self, reason):
+        with self._lock:
+            if self._closed or self._handed_over or self.stop_training.is_set():
+                return
+            self.stop_training.set()
+        self.emit("round_note", reason)
+        self.emit("log", reason)
     def _reject(self, reason):
         """Heartbeat thread: record a refusal, unless the round was already closed (then the next round's
         wait_for_round reports it). A refusal after the hand-over is still recorded. Returns whether it was."""
@@ -3035,7 +3361,7 @@ class HeartbeatManager:
                 if not isinstance(hj, dict): hj = {}
                 blocked = hj.get("status") == "blocked"
                 if tid and hj.get("task") == "gone":
-                    self.emit('log', f"Task {tid} no longer exists on the server (restarted or pool closed). Stopping."); self.stop_training.set()
+                    self._end_round(f"The coordinator closed task {tid}.")
                 if blocked:
                     # Record the block at once: the reason lookup below may fail or hang, and until the refusal is
                     # recorded commit() would still hand this round's delta to the uploader.
@@ -3055,9 +3381,10 @@ class HeartbeatManager:
                     return
                 if r.status_code == 200:
                     st = r.json()
-                    if st.get("current_round", self.cr) != self.cr: self.emit('log', "Next round. Stopping."); self.stop_training.set()
-                    rm = (st.get("max_round_hours", 2) - st.get("round_elapsed_hours", 0)) * 60
-                    if rm <= 3: self.emit('log', f"ULTIMATUM: {rm:.0f} min left!"); self.stop_training.set()
+                    if st.get("current_round", self.cr) != self.cr:
+                        self._end_round(f"The coordinator moved on from round {self.cr}.")
+                    elif _round_at_upload_cutoff(st):
+                        self._end_round(f"Round {self.cr} reached the {ROUND_UPLOAD_RESERVE_MIN}-minute upload cutoff.")
             except KeyboardInterrupt:
                 return  # Stop requested: _get_with_failover raises this once se is set
             except Exception: pass
@@ -3066,6 +3393,7 @@ class HeartbeatManager:
 def wait_for_round(srv, h, se, emit):
     overlay_on = False
     last_error = None
+    last_cutoff_round = None
     next_error_log = 0.0
     def show_wait():
         nonlocal overlay_on
@@ -3080,13 +3408,14 @@ def wait_for_round(srv, h, se, emit):
             if r.status_code == 200:
                 last_error = None
                 st = r.json()
-                if st.get("is_aggregating"):
-                    emit('status', 'waiting'); show_wait()
-                    for _ in range(30):
-                        if se.is_set(): hide(); return None
-                        time.sleep(1)
-                    continue
-                if not st.get("in_cooldown", False): hide(); return st
+                if not (st.get("is_aggregating") or st.get("in_cooldown")):
+                    if not _round_at_upload_cutoff(st):
+                        hide()
+                        return st
+                    round_number = st.get("current_round", "—")
+                    if round_number != last_cutoff_round:
+                        emit("log", f"Round {round_number} reached the upload cutoff. Waiting for the next round.")
+                        last_cutoff_round = round_number
                 emit('status', 'waiting'); show_wait()
                 for _ in range(30):
                     if se.is_set(): hide(); return None
@@ -3423,6 +3752,7 @@ def fetch_weights_from_hf(md, se, emit):
     need = [j for j in jobs if not j[5]]
     if need:
         emit("status", "downloading"); emit("overlay_show", {"title_key": "dl_weights", "indeterminate": False})
+        emit("log", f"Downloading {', '.join(j[4] for j in need)} from Hugging Face...")
         for role, url, path, size, label, cached, cid in need:
             _download_file_with_progress(url, path, emit, se, expected_size=size, label=label)
             want = expected_sha.get(role)
@@ -3654,10 +3984,12 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
         try:
             r = requests.post(current, json=payload, headers=h, timeout=timeout)
             if r.status_code in (429, 503):
-                retry_after = int(r.headers.get("Retry-After", "60"))
-                if total_waited + retry_after > max_total_wait_s: raise RuntimeError("rate-limit wait budget exceeded")
+                try: retry_after = max(1, int(r.headers.get("Retry-After", "60")))
+                except ValueError: retry_after = 60
+                if total_waited + retry_after > max_total_wait_s: return r
                 emit("log", f"⏳ {r.status_code} {current}; waiting {retry_after}s")
-                time.sleep(min(retry_after, 3600)); total_waited += retry_after; continue
+                if se.wait(min(retry_after, 3600)): raise KeyboardInterrupt("Stop requested")
+                total_waited += retry_after; continue
             if 400 <= r.status_code < 500:
                 # A refused submit explains itself in the body, and raise_for_status() throws
                 # that away: the operator then sees only "400 Client Error: Bad Request" and
@@ -3670,6 +4002,8 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                     detail = None
                 emit("log", f"❌ {r.status_code} refused by {current}: "
                             f"{detail if detail is not None else r.text[:300]}")
+                if r.status_code not in (408, 425):
+                    return r  # The caller needs the coordinator's rejection and its response body.
             r.raise_for_status(); return r
         except KeyboardInterrupt: raise
         except Exception as e:
@@ -3680,7 +4014,8 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                 emit("log", f"POST retry {real_attempts}/{retries} on {nxt}: {e}"); current = nxt
             else:
                 emit("log", f"POST retry {real_attempts}/{retries}: {e}")
-            time.sleep(min(20, 2 ** real_attempts))
+            if se.wait(min(20, 2 ** real_attempts)):
+                raise KeyboardInterrupt("Stop requested")
     raise RuntimeError(f"POST {url} failed: {last_err}")
 
 def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=None,
@@ -3720,6 +4055,8 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
     init_payload = {**meta, "totalBytes": total, "chunkSize": chunk_size, "chunks": chunks, "checksum": checksum}
     emit("log", f"Initializing chunked upload: {chunks} chunks, {total / (1024 * 1024):.1f} MB total")
     r = _post_json_with_retry(f"{srv}/fl/submit/init", init_payload, h, emit, se, timeout=60, retries=4, srv=srv)
+    if r.status_code == 413: raise RuntimeError("CHUNK_TOO_LARGE")
+    if not 200 <= r.status_code < 300: return r
     j = r.json(); upload_id = j.get("uploadId")
     if not upload_id: raise RuntimeError("Server did not return uploadId")
     for idx in range(chunks):
@@ -3942,6 +4279,23 @@ class _MultiOpt:
     def step(self):
         for o in self.opts: o.step()
 
+    # Optimizer.load_state_dict maps state to parameters by position and checks only the
+    # group sizes, so record each child's type and parameter shapes and refuse a change.
+    def _layout(self):
+        return [(type(o).__qualname__, [tuple(p.shape) for g in o.param_groups for p in g["params"]])
+                for o in self.opts]
+    def state_dict(self): return {"layout": self._layout(), "optimizers": [o.state_dict() for o in self.opts]}
+    def check_state_dict(self, state):
+        saved, now = state["layout"], self._layout()
+        if saved != now:
+            count = lambda layout: [(kind, len(shapes)) for kind, shapes in layout]
+            raise ValueError(f"optimizer layout changed: saved {count(saved)}, now {count(now)}")
+        if len(state["optimizers"]) != len(now):
+            raise ValueError(f"checkpoint has optimizer state for {len(state['optimizers'])} of {len(now)} optimizers")
+    def load_state_dict(self, state):
+        self.check_state_dict(state)
+        for o, s in zip(self.opts, state["optimizers"]): o.load_state_dict(s)
+
 def _build_optimizers(model, lr=1e-4, force_mode=None):
     """force_mode: None = native, "adamw8bit" = force 8bit, "adamw32" = force fp32.
     Must be preserved across OOM-driven rebuilds (_on_step_down) or a client forced into an
@@ -3969,11 +4323,52 @@ def _build_optimizers(model, lr=1e-4, force_mode=None):
     return ob, oe
 
 def _clip_base_grads(model, max_norm=1.0):
-    """Clip only dense base-model grads; engram rows are sparse and coalesce in SparseAdam."""
-    torch.nn.utils.clip_grad_norm_(
+    """Clip only dense base-model grads; engram rows are sparse and coalesce in SparseAdam.
+
+    Returns the total norm before clipping (a 0-d tensor), which `_NonFiniteGuard` reads.
+    """
+    return torch.nn.utils.clip_grad_norm_(
         [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith('engram.')],
         max_norm,
     )
+
+NONFINITE_STEP_LIMIT = 3
+
+class _NonFiniteGuard:
+    """Never let NaN/Inf reach the weights, and never upload them.
+
+    The coordinator answers a delta containing NaN or Inf by banning the whole sending subnet
+    for 24 hours (`ban_subnet(..., "submitted NaN/Inf delta")`), so one overflow on one machine
+    locks out everyone behind the same /24 or CGNAT. Before this guard a single non-finite
+    micro-batch was clipped to NaN, stepped into every weight, trained on for the rest of the
+    task and uploaded. The clipped norm is already computed, so checking it costs one sync per
+    optimizer step: a non-finite step is skipped (grads dropped, Adam moments untouched), and
+    after NONFINITE_STEP_LIMIT of them the task is abandoned instead of burning the rest of it.
+    """
+    def __init__(self, limit=NONFINITE_STEP_LIMIT):
+        self.limit = int(limit); self.skipped = 0
+
+    def step(self, model, ob, oe, emit=None, micro_step=0):
+        """Clip and step both optimizers if the gradients are finite. False → abandon the task."""
+        gn = _clip_base_grads(model)
+        if gn is None or bool(torch.isfinite(gn)):
+            ob.step(); ob.zero_grad(set_to_none=True)
+            oe.step(); oe.zero_grad(set_to_none=True)
+            return True
+        self.skipped += 1
+        ob.zero_grad(set_to_none=True); oe.zero_grad(set_to_none=True)
+        if emit: emit('log', f"⚠️ Non-finite gradients at micro-step {micro_step}: optimizer step skipped "
+                             f"({self.skipped}/{self.limit})")
+        return self.skipped < self.limit
+
+def _weights_finite(model, chunk=1 << 24):
+    """True when every parameter, engram table included, is finite. Chunked, so the CPU-resident
+    engram table never needs a 350 MB boolean temporary."""
+    for p in model.parameters():
+        flat = p.detach().reshape(-1)
+        for i in range(0, flat.numel(), chunk):
+            if not bool(torch.isfinite(flat[i:i + chunk]).all()): return False
+    return True
 
 def _trim_heap():
     gc.collect()
@@ -4158,7 +4553,8 @@ def _spk2_base_block(model, iw_bf16, cfg, residual):
         raise RuntimeError(f"delta size mismatch: {o} vs {total}")
     block = w.finish()                       # must run first: it emits the trailing partial chunk
     stats = {"emitted": w.entries, "coords": total, "chunks": w.n_chunks,
-             "mass": w.mass_in, "massSent": w.mass_sent}
+             "mass": w.mass_in, "massSent": w.mass_sent,
+             "quantErr": getattr(w, "quant_error", None)}   # None from an older crowd_sparse.py
     return block, stats
 
 
@@ -4607,14 +5003,14 @@ class UserActivityMonitor:
             if self.stop_event.is_set():
                 self._busy_streak = 0
                 continue
-            reasons = self._detect()
+            reasons, ram_low = self._detect()
             if reasons:
                 self._busy_streak += 1
-                if self._busy_streak >= self.samples_needed and not self._fired:
+                if (ram_low or self._busy_streak >= self.samples_needed) and not self._fired:
                     self._fired = True
                     self.stop_event.set()
                     try:
-                        self.emit('log', "🛑 Paused: another app is using the system (" + "; ".join(reasons) + "). Press Start to resume when you're done.")
+                        self.emit("log", "🛑 Paused: " + "; ".join(reasons) + ". Press Start after freeing resources.")
                     except Exception: pass
                     try:
                         self.emit('stopped', {})
@@ -4625,10 +5021,9 @@ class UserActivityMonitor:
     def _detect(self):
         reasons = []
         try:
-            import psutil
-            avail = psutil.virtual_memory().available / 1024**3
+            avail = _available_training_ram() / 1024**3
             if avail < self.ram_floor_gb:
-                reasons.append(f"RAM low: {avail:.1f} GB free")
+                return [f"RAM low: {avail:.1f} GiB available"], True
         except Exception:
             pass
         try:
@@ -4654,7 +5049,7 @@ class UserActivityMonitor:
                     reasons.append(f"VRAM taken by another app: +{grown / 1024**3:.1f} GB")
         except Exception:
             pass
-        return reasons
+        return reasons, False
 
 def run_single_round_wrapper(srv, at, se, emit):
     global train_device, train_backend
@@ -4668,6 +5063,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     if not rs:
         timing.finish(ok=False, error="no_round")
         return
+    emit("round_note", "")
     cr = rs["current_round"]; timing.set_round(cr)
     timing.phase("queue", time.monotonic() - round_started)
     hb = HeartbeatManager(srv, h, cr, se, emit); hb.start()
@@ -4700,7 +5096,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             wcfg = md.get("weights") or {}
             if wcfg.get("source") == "huggingface":
                 try:
-                    emit('log', "Downloading weights from Hugging Face..."); iw, ie = fetch_weights_from_hf(md, se, emit)
+                    emit('log', "Checking weights on Hugging Face..."); iw, ie = fetch_weights_from_hf(md, se, emit)
                     prune_hf_cache(log_fn=lambda m: emit('log', m))
                 except (KeyboardInterrupt, AuthRejected): raise
                 except Exception as e:
@@ -4758,8 +5154,9 @@ def run_single_round_wrapper(srv, at, se, emit):
         emit('status', 'preparing'); emit('log', "Preparing model...")
         dc = md.get("datasetConfig", {}); sc = md.get("shardConfig", {}); slot = sc.get("slot", 0)
         if cohort_mode: slot = int(cc_seed or 0)   # same for every pool member (identical shard), different for every pool
-        ds = StreamingShardDataset(dc.get("repoId", DATASET_REPO_ID), dc.get("chunkIdx", 0), dc.get("subChunkSize", 10 * 1024 * 1024), dc.get("tokensPerSample", sl + 1), slot, at, cohort_mode=cohort_mode)
-        if cohort_mode: emit('log', f"[COHORT] chunk {ds.ci}: reading bytes {ds.off:,}-{min(ds.off + ds.sub_size, ds.chunk_size) - 1:,} of {ds.chunk_size:,} (same slice for all members)")
+        ds = StreamingShardDataset(dc.get("repoId", DATASET_REPO_ID), dc.get("chunkIdx", 0), dc.get("subChunkSize", 10 * 1024 * 1024), dc.get("tokensPerSample", sl + 1), slot, at, cohort_mode=cohort_mode,
+                                   steps=cc_steps or 0, bs=cc_bs or 0)   # the pool's targets, not a local bs: every member must size the slice alike
+        if cohort_mode: emit('log', f"[COHORT] chunk {ds.ci}: reading bytes {ds.off:,}-{min(ds.off + ds.sub_size, ds.chunk_size) - 1:,} of {ds.chunk_size:,} ({ds.n:,} windows for {cc_steps} steps x bs {cc_bs}, none repeated until all are read; same slice and order for all members)")
 
         _bs_est = recommend_batch_size(sl, force_mode=optim_mode)
         _BS_STATE["declared"] = int(_bs_est)
@@ -4831,8 +5228,13 @@ def run_single_round_wrapper(srv, at, se, emit):
             ob, oe = _build_optimizers(model, lr=1e-4, force_mode=optim_mode); emit('log', "   rebuilt optimizers for new placement")
 
         ladder = DegradeLadder(model, on_step_down=_on_step_down)
+        nfg = _NonFiniteGuard()
+        def _abandon_nonfinite():
+            emit('log', f"Training produced non-finite gradients {nfg.skipped} times; abandoning this task "
+                        f"without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h).")
+            uck.clear()
         emit('log', f"Backend: {train_backend} | autocast: {ua} | bs={bs} | accum={as_} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if ENGRAM_ACTIVE else 'off'} | optim={_predict_optim(train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
-        cs_ = time.time(); _train_t0 = time.monotonic(); target_micro_steps = 100
+        cs_ = time.time(); _train_t0 = time.monotonic(); _train_tt0 = tt; target_micro_steps = 100
         if cohort_mode: target_micro_steps = int(cc_steps); emit('status', 'training')
         else:
             CAL_MAX_MICRO = max(CAL_MIN_MICRO, min(as_, CAL_MAX_MICRO_HARD))
@@ -4848,8 +5250,9 @@ def run_single_round_wrapper(srv, at, se, emit):
                 except CohortAbort: return
                 lval = float(lo.item()); micro_step += 1
                 _unscaled = lval * as_
-                last_step_loss = _unscaled
-                round_loss_sum += _unscaled; round_loss_sq_sum += _unscaled * _unscaled; round_loss_count += 1
+                if math.isfinite(_unscaled):   # a NaN would poison the mean the coordinator is sent
+                    last_step_loss = _unscaled
+                    round_loss_sum += _unscaled; round_loss_sq_sum += _unscaled * _unscaled; round_loss_count += 1
                 if cards: emit('model_preview', {'step': micro_step, 'cards': cards})
                 elapsed_cal = max(0.001, time.time() - cs_); current_tps = (tt + step_x.numel()) / elapsed_cal
                 if micro_step >= CAL_MIN_MICRO:
@@ -4860,9 +5263,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                 emit('cal_stats', {'step': micro_step, 'total': target_micro_steps, 'loss': safe_float(lval * as_, 10.0), 'tps': safe_float(current_tps), 'time_left': safe_float((remaining if micro_step >= CAL_MIN_MICRO else 0) / 60.0)})
                 tt += step_x.numel(); del lo, x, y, step_x, step_y
             if hb.should_stop() or se.is_set(): return
-            _clip_base_grads(model)
-            ob.step(); ob.zero_grad(set_to_none=True)
-            oe.step(); oe.zero_grad(set_to_none=True)
+            if not nfg.step(model, ob, oe, emit, micro_step): _abandon_nonfinite(); return
             uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
                            loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
                            loss_count=round_loss_count); gc.collect()
@@ -4886,15 +5287,16 @@ def run_single_round_wrapper(srv, at, se, emit):
             for mi in range(as_):
                 if not _inner_continue(): break
                 if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
-                sd = (int(cc_seed) * 100_003 + micro_step * 1009) & 0xFFFFFFFF if cohort_mode else (abs(hash("t")) % 10000) + micro_step * 1000 + mi
-                x, y = ds.get_batch(bs, seed=sd)
+                sd = None if cohort_mode else (abs(hash("t")) % 10000) + micro_step * 1000 + mi   # a cohort's order comes from its seed (the slot) and the step
+                x, y = ds.get_batch(bs, seed=sd, step=micro_step)
                 want_preview = (model.main_device.type != 'cpu') and ((micro_step == 0) or ((micro_step + 1) % PREVIEW_EVERY == 0))
                 try: lo, cards = _train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
                 except CohortAbort: return
                 lval = float(lo.item()) * as_
-                als += lval; tt += x.numel(); accum_count += 1; micro_step += 1
-                round_loss_sum += lval; round_loss_sq_sum += lval * lval; round_loss_count += 1
-                last_step_loss = lval
+                tt += x.numel(); accum_count += 1; micro_step += 1
+                if math.isfinite(lval):   # a NaN would poison the mean the coordinator is sent
+                    als += lval; round_loss_sum += lval; round_loss_sq_sum += lval * lval; round_loss_count += 1
+                    last_step_loss = lval
                 if cards: emit('model_preview', {'step': micro_step, 'cards': cards})
                 elapsed_total = time.time() - cs_
                 rem_time = (max(0, int(cc_steps) - micro_step) * max(1e-6, elapsed_total / max(1, micro_step))) if cohort_mode else max(1, dl - time.time())
@@ -4906,17 +5308,28 @@ def run_single_round_wrapper(srv, at, se, emit):
                     emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': safe_float(als / max(1, accum_count), 10.0), 'tps': safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': safe_float(max(0, rem_time / 60))})
                 del lo, x, y
             if hb.should_stop() or se.is_set() or accum_count == 0: break
-            _clip_base_grads(model)
-            ob.step(); ob.zero_grad(set_to_none=True)
-            oe.step(); oe.zero_grad(set_to_none=True)
+            if not nfg.step(model, ob, oe, emit, micro_step): _abandon_nonfinite(); return
             uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
                            loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
                            loss_count=round_loss_count)
 
-        timing.phase("train", time.monotonic() - _train_t0, tokens=tt, steps=micro_step)
+        _train_s = time.monotonic() - _train_t0
+        timing.phase("train", _train_s, tokens=tt, steps=micro_step)
+        # Also when the round ended or the pool timed out mid-task: those tokens were trained at
+        # this device's real speed, and a slow device cut off at the deadline is exactly the one
+        # whose next pool needs fewer steps. Not after a Stop/activity pause (another app may have
+        # been competing for the device) nor for runs under THROUGHPUT_MIN_TRAIN_S.
+        _tps = None if se.is_set() else _record_throughput(
+            _throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)
+        if _tps: emit('log', f"[THROUGHPUT] {(tt - _train_tt0) / _train_s:,.0f} tok/s this task ({'bf16' if ua else 'fp32'}); "
+                             f"reporting {(_reported_tokens_per_sec() or _tps):,.0f} tok/s to the coordinator")
 
-        if se.is_set(): emit('log', "Stopped by user. Skipping upload."); return
-        if hb.should_stop(): emit('log', f"Stopped mid-training (round {cr} ended or task gone); discarding partial delta, no upload."); return
+        if se.is_set():
+            emit('log', "Training interrupted. Partial progress was not submitted.")
+            return
+        if hb.should_stop():
+            emit('log', f"Round {cr} ended before local training finished. Partial progress was not submitted.")
+            return
         hb.tid = None
         if cohort_mode and int(micro_step) != int(cc_steps): emit('log', f"[COHORT] only completed {micro_step}/{cc_steps} steps; aborting upload"); return
         if round_loss_count > 0:
@@ -4929,6 +5342,11 @@ def run_single_round_wrapper(srv, at, se, emit):
         _last_str = f"{last_step_loss:.4f}" if last_step_loss is not None else "n/a"
         emit('log', f"Done: {micro_step} micro-steps, loss {fl:.4f} ± {fl_std:.4f} "
                     f"(mean of {round_loss_count}, last {_last_str})")
+        if nfg.skipped: emit('log', f"   {nfg.skipped} optimizer step(s) skipped for non-finite gradients")
+        if not _weights_finite(model):
+            emit('log', "The trained weights contain NaN/Inf; discarding this task without uploading "
+                        "(the coordinator bans the whole subnet for 24 h on a non-finite delta).")
+            uck.clear(); return
         emit('status', 'uploading')
         for _o in (ob, oe):
             try: _o.zero_grad(set_to_none=True)
@@ -4982,10 +5400,11 @@ def run_single_round_wrapper(srv, at, se, emit):
                 delta_size = _write_delta_file_sparse(delta_path, struct.pack('<I', len(pl)) + pl,
                                                       _block, (si, sv))
                 _m = (_sparse_stats["massSent"] / _sparse_stats["mass"]) if _sparse_stats["mass"] > 0 else 0.0
-                _res = _sparse_stats.get("feedbackBytes")
+                _res = _sparse_stats.get("feedbackBytes"); _qe = _sparse_stats.get("quantErr")
                 emit('log', f"[CODEC] {SPARSE_CONTAINER} {_sparse_cfg.frac:.1%}: "
                             f"{_sparse_stats['emitted']:,}/{_sparse_stats['coords']:,} entries "
                             f"({_m:.1%} of |delta|), {delta_size / (1024 * 1024):.1f} MB"
+                            + (f", 2-bit error {_qe:.1%} of sent values" if _qe is not None else "")
                             + (f", residual {_res / (1024 * 1024):.0f} MB" if _res is not None else ""))
             elif _codec == "ngd1":
                 delta_size = _write_delta_file_ngd1(delta_path, struct.pack('<I', len(pl)) + pl, model, iw)
@@ -5004,10 +5423,16 @@ def run_single_round_wrapper(srv, at, se, emit):
         threading.Thread(target=prefetch_latest_hf_weights, args=(se, emit), daemon=True).start()
         if not timing_handoff:
             timing.finish(ok=False, error="upload_not_started")
+    except KeyboardInterrupt:
+        exc_type = KeyboardInterrupt
+        if not se.is_set() and hb.should_stop():
+            return False   # A coordinator cutoff ends this attempt, not the training session.
+        raise
     except BaseException as e:
         exc_type = type(e); exc_text = f"{type(e).__name__}: {e}"[:200] if isinstance(e, Exception) else ""; raise
     finally:
         rejected = hb.close(); model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = None
+        emit("overlay_hide", {})
         _clear_accel_cache(train_device)
         try: prune_hf_cache()
         except Exception: pass
@@ -5146,6 +5571,7 @@ class Api:
     def emit(self, ev, data):
         if not self._sinks: return
         if ev in ('log', 'status'):
+            _FILE_EVENTS.info("[%s] %s", ev, data)
             try: print(f"[EMIT {ev}] {data}", flush=True)
             except Exception: pass
         if ev == 'preview_loss':
@@ -5166,7 +5592,7 @@ class Api:
         if self._ui_ready.is_set(): return
         self._ui_ready.set()
         log.info("[ui] page loaded; starting emit pump and training thread")
-        try: self.emit('update_policy', {"mode": _update_mode(), "current": CLIENT_VERSION})
+        try: self.get_update_policy()
         except Exception: pass
         saved, resume = self._saved, self._resume
         try:
@@ -5289,11 +5715,18 @@ class Api:
         self.stop_event.set()
         self._stop_activity_monitor()
         self.emit('stopped', {})
+    def set_ui_pref(self, key, value):
+        """Called by the desktop page when the theme, custom CSS or tab icon changes."""
+        _save_ui_pref(key, value)
+
     # ---- update consent ----
     def get_update_policy(self):
-        self.emit('update_policy', {"mode": _update_mode(), "current": CLIENT_VERSION})
+        self.emit('update_policy', {"mode": "off" if self.no_update else _update_mode(),
+                                    "current": CLIENT_VERSION, "managed": self.no_update})
 
     def set_update_policy(self, mode):
+        if self.no_update:
+            return
         saved = _save_update_mode(mode)
         if not saved: return
         self.emit('log', f"Update policy: {saved}")
@@ -5303,6 +5736,8 @@ class Api:
 
     def update_now(self):
         """'Update now' from the notice: idle -> install and restart; training -> install at the end of the round."""
+        if self.no_update:
+            return
         training = self.thread is not None and self.thread.is_alive()
         if training:
             _UPDATE_APPROVED.set()
@@ -5681,6 +6116,8 @@ class TerminalDashboard:
 
     def emit(self, event, data):
         self.handle_event(event, data)
+        if event in ("log", "status"):
+            _FILE_EVENTS.info("[%s] %s", event, data)
 
     def snapshot(self):
         with self._lock:
@@ -6006,9 +6443,36 @@ _HEADLESS_EXIT_MESSAGES = {
     6: "The coordinator rejected this client's architecture.",
 }
 
-def render_client_html(template):
-    """Fill client.html's logo and version placeholders."""
+def render_client_html(template, server=None):
+    """Fill the dashboard template with release metadata and the selected coordinator."""
+    if server is not None:
+        template = template.replace(f'value="{DEFAULT_SERVER}"', f'value="{_html_escape(server)}"')
     return template.replace("__LOGO__", LOGO_URI_LIGHT).replace("__LOGO_DARK__", LOGO_URI_DARK).replace("__VERSION__", CLIENT_VERSION).replace("__UPDATE_MODE__", _update_mode())
+
+# Stands in for localStorage in the desktop window, where pywebview's private mode drops it on exit: starts
+# from the saved settings and sends changes to Api.set_ui_pref, one at a time so the last one wins.
+# Other keys last as long as the page.
+_UI_PREFS_SHIM = (
+    "<script>(function(){var saved=%s,keys=%s,mem=new Map(Object.entries(saved)),queue=[],busy=false;"
+    "function flush(){var api=window.pywebview&&window.pywebview.api;"
+    "if(busy||!queue.length||!api||!api.set_ui_pref)return;"
+    "busy=true;var c=queue.shift(),next=function(){busy=false;flush()};"
+    "try{Promise.resolve(api.set_ui_pref(c[0],c[1])).then(next,next)}catch(e){next()}}"
+    "function put(k,v){if(v===null)mem.delete(k);else mem.set(k,v);if(keys.indexOf(k)>=0){queue.push([k,v]);flush()}}"
+    "var store={getItem:function(k){return mem.has(k)?mem.get(k):null},"
+    "setItem:function(k,v){put(k,String(v))},removeItem:function(k){put(k,null)}};"
+    "Object.defineProperty(window,'localStorage',{value:store,configurable:true});"
+    "window.addEventListener('pywebviewready',flush)})();</script>"
+)
+
+def render_gui_html(html):
+    """client.html for the desktop window: html has its placeholders filled already; the saved appearance
+    settings go before the page's first script."""
+    # "<" escaped: saved text can't close the script element
+    shim = _UI_PREFS_SHIM % (json.dumps(_load_ui_prefs()).replace("<", "\\u003c"), json.dumps(sorted(UI_PREF_KEYS)))
+    m = re.search(r"<script", html, re.IGNORECASE)
+    at = m.start() if m else len(html)
+    return html[:at] + shim + html[at:]
 
 def _import_crowd_web():
     """Import the web UI module on demand: the updater ships only client.py and client.html."""
@@ -6148,8 +6612,8 @@ def run_headless(args):
     root = logging.getLogger()
     old_handlers = root.handlers[:]
     old_level = root.level
-    root.handlers = [_DashboardLogHandler(dashboard)]
-    root.setLevel(logging.DEBUG if args.debug else logging.INFO)
+    root.handlers = [_DashboardLogHandler(dashboard), *[h for h in old_handlers if isinstance(h, _ClientFileLog)]]
+    root.setLevel(logging.DEBUG if args.debug else old_level)
     control = HeadlessRunControl(dashboard)
     rc = 1
     try:
@@ -6356,7 +6820,7 @@ def run_web(args, stop_event=None):
     api = Api(); _apply_cli_settings(api, args)
     if not args.no_tokenizer: start_tokenizer_loader()
     _start_stall_watchdog()
-    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template),
+    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template, args.server),
                                     (cw.cli_credentials(args, os.environ), api._saved, do_login))
     _start_hw_warmup(api, not (args.no_update or args.headless))  # headless: main() already checked
     _open_web_browser(args, open_url)
@@ -6427,7 +6891,7 @@ def _load_hw_cache():
                               preferred=cached.get("preferred") or "cpu")
 
 def _hw_warmup(api, check_updates):
-    """Probe the hardware, check for an update and prune the HF cache. The heavy part is a CHILD
+    """Probe the hardware and check for an update. The heavy part is a CHILD
     process, so this thread only waits on a pipe (GIL released) and the UI stays live."""
     _WARMUP["active"] = True
     try:
@@ -6442,20 +6906,37 @@ def _hw_warmup(api, check_updates):
                 log.info("[update] new version staged; it applies at the next round boundary")
     except Exception:
         pass
-    try:
-        prune_hf_cache()
-    except Exception:
-        pass
     _WARMUP["active"] = False
 
 def _start_hw_warmup(api, check_updates):
     threading.Thread(target=_hw_warmup, args=(api, check_updates), daemon=True, name="hw-warmup").start()
 
+def _close_after_upload(api, window):
+    """pywebview closing handler. The uploader is a daemon thread, so closing the window while a
+    finished round uploads would kill it and lose the round: keep the window until the upload has
+    landed, then close it. A second close quits at once."""
+    closing = threading.Event()
+
+    def drain():
+        api.stop()
+        api.emit('log', "Finishing the upload before closing. Close the window again to quit now.")
+        _join_upload()
+        window.destroy()
+
+    def on_closing():
+        if closing.is_set() or not _upload_active():
+            return True
+        closing.set()
+        threading.Thread(target=drain, daemon=True, name="close-after-upload").start()
+        return False
+    return on_closing
+
 def run_gui(args):
-    global _GUI_MODE
+    global _GUI_MODE, ICON_PATH, WINDOWS_ICO_PATH
     if not _WEBVIEW_OK:
         log.error(f"GUI unavailable: {_WEBVIEW_ERR}"); return 4
     _GUI_MODE = True
+    ICON_PATH, WINDOWS_ICO_PATH = _find_best_icon()
     # Every pywebview event re-enters Python on the UI thread. A 5 ms GIL slice
     # lets a Python-heavy worker monopolise it; 0.5 ms keeps the pump responsive
     # at no measurable cost to training (torch ops release the GIL anyway).
@@ -6465,16 +6946,17 @@ def run_gui(args):
         pass
     _load_hw_cache()
     api = Api()
+    api.server_url = args.server
     _start_stall_watchdog()
     kwargs = {"js_api": api, "width": 1000, "height": 720, "min_size": (320, 240)}
 
     html_template = _load_client_html_template()
     if html_template is None: return 4
 
-    html_out = render_client_html(html_template)
+    html_out = render_client_html(html_template, args.server)
     window = _create_window_safe("CrowdGPT", html_out, kwargs); api.window = window
     api._add_sink(PywebviewSink(window, api._ui_ready))
-    _start_ui_health_watchdog(window, lambda: html_out, api)
+    _start_ui_health_watchdog(window, lambda: render_gui_html(html_out), api)
 
     def _on_loaded():
         try: startup()
@@ -6511,6 +6993,8 @@ def run_gui(args):
                 icon_kwargs = {}
         except Exception:
             icon_kwargs = {}
+    try: window.events.closing += _close_after_upload(api, window)
+    except AttributeError: pass                # a pywebview without the event closes at once, as before
     webview.start(debug=False, **icon_kwargs)
     return 0
 
@@ -6622,6 +7106,7 @@ if __name__ == "__main__":
 
     if args.doctor:
         sys.exit(run_doctor(args))
+    _configure_file_logging()
     if args.register:
         sys.exit(run_register(args))
     if args.login:

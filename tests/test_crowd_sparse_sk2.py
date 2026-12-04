@@ -99,6 +99,72 @@ class QuantiserTest(unittest.TestCase):
         self.assertLess(float(np.sqrt((err ** 2).mean())), float(np.sqrt((v ** 2).mean())))
 
 
+class TopKQuantiserTest(unittest.TestCase):
+    """What the quantiser actually sees: the top 128 of a 4096-value chunk, two clusters by sign."""
+
+    @staticmethod
+    def _chunks(draw, n=300, m=128, size=4096):
+        rng = np.random.default_rng(11)
+        for _ in range(n):
+            d = draw(rng, size).astype(np.float32)
+            yield d[np.argpartition(-np.abs(d), m - 1)[:m]]
+
+    def _rel_error(self, draw):
+        num = den = 0.0
+        for v in self._chunks(draw):
+            codes, cents = S.quantise_2bit(v)
+            deq = S.dequantise_2bit(codes, np.asarray(cents, dtype="<f2"))   # the fp16 the block carries
+            num += float(((v - deq) ** 2).sum()); den += float((v ** 2).sum())
+        return (num / den) ** 0.5
+
+    def test_a_two_signed_selection_uses_all_four_codes(self):
+        v = next(self._chunks(lambda r, n: r.laplace(0, 1, n)))
+        codes, cents = S.quantise_2bit(v)
+        self.assertEqual(sorted(set(codes.tolist())), [0, 1, 2, 3])
+        self.assertTrue(np.all(np.diff(cents) > 0))                  # large-, small-, small+, large+
+        self.assertTrue(np.all(np.sign(S.dequantise_2bit(codes, cents)) == np.sign(v)))
+
+    def test_reconstruction_error_on_top_k_values(self):
+        # relative L2 error of the transmitted values; the +-6 sigma bins measured 12.7 / 21.7 /
+        # 33.7 % here because only two of their four codes are ever used
+        for name, draw, ceiling in (("gaussian", lambda r, n: r.normal(0, 1, n), 0.09),
+                                    ("laplace", lambda r, n: r.laplace(0, 1, n), 0.15),
+                                    ("student-t3", lambda r, n: r.standard_t(3, n), 0.30)):
+            with self.subTest(name):
+                self.assertLess(self._rel_error(draw), ceiling)
+
+
+class ExactFeedbackTest(unittest.TestCase):
+    def test_the_residual_holds_exactly_what_the_decoder_does_not_rebuild(self):
+        """Error feedback must subtract the fp16 centroids the block carries, not float32 ones."""
+        n = 2 * S.SPK2_CHUNK
+        delta = np.random.default_rng(5).laplace(0, 1e-3, n).astype(np.float32)
+        resid = np.zeros(n, dtype=np.float32)
+        block, _w = _write(delta, 1 / 32, residual=resid)
+        idx, val = S.decode_spk2(block, n)
+        rebuilt = np.zeros(n, np.float32); rebuilt[idx.numpy()] = val.numpy()
+        np.testing.assert_array_equal(delta - rebuilt, resid)
+
+
+class QuantErrorStatTest(unittest.TestCase):
+    def test_the_writer_reports_the_error_the_decoder_produces(self):
+        """`quant_error` (logged per task as "2-bit error") is the decoded values' relative L2 error."""
+        n = 3 * S.SPK2_CHUNK + 777
+        delta = np.random.default_rng(9).laplace(0, 1e-3, n).astype(np.float32)
+        block, w = _write(delta, 1 / 32)
+        idx, val = S.decode_spk2(block, n)
+        sel = delta[idx.numpy()]
+        want = float(np.linalg.norm(sel - val.numpy()) / np.linalg.norm(sel))
+        self.assertAlmostEqual(w.quant_error, want, places=5)
+        self.assertLess(w.quant_error, 0.15)
+        self.assertEqual(S.SPK2Writer(10, 1 / 32).quant_error, 0.0)
+
+    def test_the_client_logs_it(self):
+        src = (Path(__file__).resolve().parent.parent / "client.py").read_text()
+        self.assertIn('"quantErr": getattr(w, "quant_error", None)', src)
+        self.assertIn("2-bit error {_qe:.1%} of sent values", src)
+
+
 class RoundTripTest(unittest.TestCase):
     """Writer and decoder must agree exactly, or every reader downstream is measuring noise."""
 

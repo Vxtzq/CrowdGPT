@@ -5,12 +5,13 @@ Reuses the stubbed client import from test_coordinator_rejected: no torch, no GU
     python -m unittest discover -s tests -v
 """
 import argparse
+import sys
 import threading
 import unittest
 from unittest import mock
 
 import crowd_web as cw
-from test_coordinator_rejected import SERVER, _Events, _fast_sleep, client
+from test_coordinator_rejected import REPO, SERVER, _Events, _fast_sleep, client
 
 
 def _args(**kw):
@@ -164,6 +165,47 @@ class NoUpdate(unittest.TestCase):
 
     def test_no_update_skips_the_check(self):
         self._check(no_update=True).assert_not_called()
+
+
+class ManagedUpdates(unittest.TestCase):
+    def test_managed_mode_refuses_update_actions(self):
+        api = client.Api()
+        api.no_update = True
+        with mock.patch.object(api, "emit") as emit, \
+             mock.patch.object(client, "_save_update_mode") as save, \
+             mock.patch.object(client, "check_for_update") as update, \
+             mock.patch.object(client.threading, "Thread") as thread:
+            api.get_update_policy()
+            api.set_update_policy("auto")
+            api.update_now()
+        emit.assert_called_once_with("update_policy", {"mode": "off", "current": client.CLIENT_VERSION, "managed": True})
+        save.assert_not_called()
+        update.assert_not_called()
+        thread.assert_not_called()
+        self.assertEqual(client.render_client_html("__UPDATE_MODE__", updates_managed=True), "managed")
+
+    def test_desktop_window_honours_no_update(self):
+        window = {}
+
+        def create(title, html, kwargs):
+            window.update(html=html, api=kwargs["js_api"])
+            return mock.MagicMock()
+
+        template = (REPO / "client.html").read_text(encoding="utf-8")
+        self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
+        with mock.patch("sys.argv", ["client.py", "--no-update"]):
+            args = client.parse_args()
+        with mock.patch.multiple(client, _WEBVIEW_OK=True, _GUI_MODE=False, webview=mock.DEFAULT,
+                                 _load_hw_cache=mock.DEFAULT, _start_stall_watchdog=mock.DEFAULT,
+                                 _start_ui_health_watchdog=mock.DEFAULT, PywebviewSink=mock.DEFAULT,
+                                 _load_client_html_template=mock.MagicMock(return_value=template),
+                                 _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
+            self.assertEqual(client.run_gui(args), 0)
+        self.assertTrue(window["api"].no_update)
+        self.assertIn("var m='managed'", window["html"])
+        with mock.patch.object(client, "_check_updates_between_rounds") as between:
+            window["api"]._check_updates_between_rounds()
+        between.assert_not_called()
 
 
 if __name__ == "__main__":

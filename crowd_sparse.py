@@ -200,9 +200,10 @@ class ErrorFeedback:
 #   * 2-bit quantization of the selected values, "all selected values from the same tensor
 #     together" (§4). Per *chunk* here for the same reason as above, and a 4096-value chunk
 #     is a tighter distribution to fit than a whole tensor.
-#   * The quantizer is Intellect-1's statistical scheme: values centred by their mean, the
-#     range [-6 sigma, 6 sigma] split into 4 uniform bins, each bin transmitting the
-#     **centroid** of the values assigned to it as the lookup table.
+#   * The quantizer transmits a per-chunk table of 4 centroids, each the mean of the values
+#     assigned to it. Intellect-1's statistical binning ([-6 sigma, 6 sigma] in 4 uniform bins)
+#     leaves the outer two codes empty on top-k values, so a two-signed chunk instead gives
+#     each sign two levels split at a Lloyd-Max threshold; see `quantise_2bit`.
 #   * Error feedback subtracts the **dequantized** value (`e = e + delta - Q(topk(e))`), so
 #     the quantization error is carried too, not only the sparsification error.
 #
@@ -230,7 +231,57 @@ def spk2_chunk_entries(chunk_len: int, frac: float) -> int:
     return max(1, min(n, int(round(float(frac) * n))))
 
 
+SPK2_LLOYD_ITERS = 3       # threshold refinements per sign; 3 costs what the old quantizer did
+
+
+def _split_magnitudes(a, iters=SPK2_LLOYD_ITERS):
+    """Two levels for one sign's magnitudes ``a`` → ``(is_large, small_mean, large_mean)``.
+
+    Lloyd-Max for two levels: the threshold sits halfway between the two levels' means.
+    Starting from the mean (already near that fixed point on the heavy-tailed side a top-k
+    selection leaves) and moving the threshold ``iters`` times gets within a fraction of a
+    percent of the converged error, at the cost of a few array sums on ~64 values.
+    """
+    t = float(a.mean()); total = float(a.sum())
+    for _ in range(iters):
+        big = a >= t; nb = int(big.sum())
+        if nb == 0 or nb == a.size: break
+        s_big = float(a[big].sum())
+        t = 0.5 * ((total - s_big) / (a.size - nb) + s_big / nb)
+    big = a >= t; nb = int(big.sum())
+    if nb == 0 or nb == a.size:
+        m = float(a.mean()); return np.ones(a.size, bool), m, m
+    s_big = float(a[big].sum())
+    return big, (total - s_big) / (a.size - nb), s_big / nb
+
+
 def quantise_2bit(vals):
+    """2-bit quantizer for one chunk's selected values → ``(codes, centroids)``.
+
+    The values a chunk sends are its top-k by magnitude, so they form two clusters, one per
+    sign, with nothing near zero. The statistical scheme below puts its inner bin edges at
+    ``mu +- 3 sigma`` of those values, which they never reach: measured on top-128-of-4096
+    chunks, codes 0 and 3 are never used and every value goes out as its sign's mean, i.e.
+    one bit. Here each sign gets two of the four codes instead (code 0/1: large/small
+    negative, 2/3: small/large positive), split by a per-sign Lloyd-Max threshold, and each
+    code still transmits the mean of the values assigned to it. Same bytes, same decoder (it
+    only looks codes up in the per-chunk table); a one-signed chunk, which has no sign split
+    to exploit, keeps the statistical scheme.
+    """
+    v = np.asarray(vals, dtype=np.float32)
+    neg = v < 0
+    n_neg = int(neg.sum())
+    if n_neg == 0 or n_neg == v.size:
+        return _quantise_2bit_stat(v)
+    codes = np.empty(v.size, dtype=np.uint8)
+    big_n, n_small, n_big = _split_magnitudes(-v[neg])
+    big_p, p_small, p_big = _split_magnitudes(v[~neg])
+    codes[neg] = np.where(big_n, 0, 1)
+    codes[~neg] = np.where(big_p, 3, 2)
+    return codes, np.array([-n_big, -n_small, p_small, p_big], dtype=np.float32)
+
+
+def _quantise_2bit_stat(vals):
     """Intellect-1 statistical 2-bit quantizer → ``(codes, centroids)``.
 
     Centre by the mean, split ``[mu - 6 sigma, mu + 6 sigma]`` into four uniform bins, and
@@ -307,6 +358,8 @@ class SPK2Writer:
         self.entries = 0
         self.mass_in = 0.0        # sum |delta| fed in (after the residual)
         self.mass_sent = 0.0      # sum |dequantized value| actually transmitted
+        self.sq_sel = 0.0         # sum of squares of the selected values
+        self.sq_err = 0.0         # sum of squares of (selected - what the decoder rebuilds)
         self.m_full = spk2_chunk_entries(self.chunk, self.frac)
         self.m_last = 0
 
@@ -325,6 +378,11 @@ class SPK2Writer:
         self._carry = buf[off:].copy()
         self._carry_off = base + off
         self._expected += v.size
+
+    @property
+    def quant_error(self) -> float:
+        """Relative L2 error of the 2-bit values against the selected ones, over the whole delta."""
+        return (self.sq_err / self.sq_sel) ** 0.5 if self.sq_sel > 0 else 0.0
 
     def finish(self) -> bytes:
         if self._expected != self.total:
@@ -353,8 +411,11 @@ class SPK2Writer:
             idx = np.argpartition(-np.abs(d), m - 1)[:m].astype(np.int64)   # top-m by |value|
         idx.sort()                                    # ascending offsets: the decoder relies on it
         codes, cents = quantise_2bit(d[idx])
-        deq = dequantise_2bit(codes, cents)
+        cents = np.asarray(cents, dtype="<f2")        # what the block carries: the residual must
+        deq = dequantise_2bit(codes, cents)           # subtract what the decoder will rebuild
         self.mass_sent += float(np.abs(deq).sum())
+        sel = d[idx]; err = sel - deq
+        self.sq_sel += float(np.dot(sel, sel)); self.sq_err += float(np.dot(err, err))
         if self.residual is not None:
             d[idx] -= deq
             self.residual[start:start + n] = d        # fp16 buffer: the documented precision
