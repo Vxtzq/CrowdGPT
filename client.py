@@ -83,7 +83,11 @@ _DOCTOR_ONLY = __name__ == "__main__" and "--doctor" in sys.argv[1:]
 if _DOCTOR_ONLY:
     sys.dont_write_bytecode = True
 import platform
-from html import escape as _html_escape, unescape as _html_unescape
+from html import unescape as _html_unescape
+from contextlib import contextmanager
+from logging.handlers import RotatingFileHandler
+
+from html import escape as _html_escape
 import webbrowser
 # pythonw.exe (what CrowdGPT.pyw / the Start-Menu shortcut use) starts with sys.stdout/sys.stderr = None: every print() or
 # logging StreamHandler would raise. Give them a sink.
@@ -498,11 +502,38 @@ GPU_SELECTION_FILE = CHECKPOINT_DIR / "selected_gpu.json"
 DEVICE_ID_FILE = CHECKPOINT_DIR / "device_id.json"
 WEB_TOKEN_FILE = CHECKPOINT_DIR / "web_token"
 
+def _client_log_dir():
+    state = CHECKPOINT_DIR.resolve().parent
+    return state / "logs"
+
+
 def _write_private(path, text):
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f: f.write(text)
     try: os.chmod(str(path), 0o600)
     except OSError: pass
+
+@contextmanager
+def _local_file_lock(path):
+    """Serialize cooperating processes on a sibling file that never gets replaced."""
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT, 0o600), "r+b") as lock:
+        if os.name == "nt":
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                # The CRT asks for locks to be released before the file is closed.
+                try:
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            yield
+
+
 
 # ---- update consent (asked once, in the GUI, on a fresh install) ----
 UPDATE_POLICY_FILE = CHECKPOINT_DIR / "update_policy.json"
@@ -621,6 +652,72 @@ DEVICE_ID = None
 if not _DOCTOR_ONLY:
     DEVICE_ID = _load_or_create_device_id()
     log.info(f"[device] id={DEVICE_ID[:8]}… ({DEVICE_ID_FILE.name})")
+
+_FILE_EVENTS = logging.getLogger("crowdgpt.file_events")
+_FILE_EVENTS.setLevel(logging.INFO)
+_FILE_EVENTS.propagate = False
+_LOG_QUERY_SECRET = re.compile(r"(?i)([?&](?:token|access_token|signature|x-amz-signature|x-goog-signature|x-amz-security-token|sig)=)[^&\s\"']+")
+_LOG_URL_USERINFO = re.compile(r"(https?://)[^/\s]+@", re.IGNORECASE)
+_LOG_BEARER = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+")
+
+
+class _ClientFileLog(RotatingFileHandler):
+    def _open(self):
+        return open(self.baseFilename, self.mode, encoding=self.encoding, errors=self.errors,
+                    opener=lambda path, flags: os.open(path, flags, 0o600))
+
+    def format(self, record):
+        message = super().format(record)
+        message = _LOG_URL_USERINFO.sub(r"\1<redacted>@", message)
+        message = _LOG_QUERY_SECRET.sub(r"\1<redacted>", message)
+        return _LOG_BEARER.sub(r"\1<redacted>", message)
+
+    def emit(self, record):
+        # Each message opens and closes under the same lock, including during rotation.
+        # This lets clients in one installation share the log on Windows and POSIX.
+        try:
+            with _local_file_lock(self.baseFilename + ".lock"):
+                try:
+                    super().emit(record)
+                finally:
+                    if self.stream is not None:
+                        self.stream.close()
+                        self.stream = None
+        except OSError:
+            self.handleError(record)
+
+    def handleError(self, record):
+        # Handler errors must not dump the original, unredacted record.
+        if not getattr(self, "_failed", False):
+            self._failed = True
+            print("CrowdGPT could not write its diagnostic log.", file=sys.stderr)
+
+
+def _configure_file_logging():
+    log_dir = _client_log_dir()
+    if os.environ.get("CROWDGPT_LOG_FILE", "1").strip().lower() in {"0", "false", "no", "off"}:
+        return
+    try:
+        level = os.environ.get("CROWDGPT_LOG_LEVEL", "INFO").upper()
+        if level not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
+            raise ValueError("CROWDGPT_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
+        max_bytes = int(os.environ.get("CROWDGPT_LOG_MAX_BYTES", 5 * 1024 * 1024))
+        backups = int(os.environ.get("CROWDGPT_LOG_BACKUPS", 3))
+        if max_bytes < 1 or backups < 1:
+            raise ValueError("CROWDGPT_LOG_MAX_BYTES and CROWDGPT_LOG_BACKUPS must be positive")
+        log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        handler = _ClientFileLog(log_dir / "client.log", maxBytes=max_bytes, backupCount=backups,
+                                 encoding="utf-8", errors="replace", delay=True)
+        handler.setLevel(level)
+    except (OSError, TypeError, ValueError) as exc:
+        log.warning("Could not enable file logging (%s). Check the settings and %s.",
+                    type(exc).__name__, log_dir)
+        return
+    handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] [pid=%(process)d] %(message)s"))
+    logging.getLogger().addHandler(handler)
+    _FILE_EVENTS.addHandler(handler)
+    if level == "DEBUG": logging.getLogger().setLevel(logging.DEBUG)
+    log.info("[client] v%s", CLIENT_VERSION)
 
 MAX_CACHED_REVISIONS = 1; MAX_HF_CACHE_GB = 6.0; STALE_PART_AGE_SEC = 60 * 60; STALE_BAK_AGE_SEC = 24 * 60 * 60
 # A half-open download must not stall a training round for an hour. The
@@ -5197,6 +5294,7 @@ class Api:
     def emit(self, ev, data):
         if not self._sinks: return
         if ev in ('log', 'status'):
+            _FILE_EVENTS.info("[%s] %s", ev, data)
             try: print(f"[EMIT {ev}] {data}", flush=True)
             except Exception: pass
         if ev == 'preview_loss':
@@ -5734,6 +5832,8 @@ class TerminalDashboard:
 
     def emit(self, event, data):
         self.handle_event(event, data)
+        if event in ("log", "status"):
+            _FILE_EVENTS.info("[%s] %s", event, data)
 
     def snapshot(self):
         with self._lock:
@@ -6193,8 +6293,8 @@ def run_headless(args):
     root = logging.getLogger()
     old_handlers = root.handlers[:]
     old_level = root.level
-    root.handlers = [_DashboardLogHandler(dashboard)]
-    root.setLevel(logging.DEBUG if args.debug else logging.INFO)
+    root.handlers = [_DashboardLogHandler(dashboard), *[h for h in old_handlers if isinstance(h, _ClientFileLog)]]
+    root.setLevel(logging.DEBUG if args.debug else old_level)
     control = HeadlessRunControl(dashboard)
     rc = 1
     try:
@@ -6660,6 +6760,7 @@ if __name__ == "__main__":
 
     if args.doctor:
         sys.exit(run_doctor(args))
+    _configure_file_logging()
     if args.register:
         sys.exit(run_register(args))
     if args.login:
