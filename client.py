@@ -4262,11 +4262,52 @@ def _build_optimizers(model, lr=1e-4, force_mode=None):
     return ob, oe
 
 def _clip_base_grads(model, max_norm=1.0):
-    """Clip only dense base-model grads; engram rows are sparse and coalesce in SparseAdam."""
-    torch.nn.utils.clip_grad_norm_(
+    """Clip only dense base-model grads; engram rows are sparse and coalesce in SparseAdam.
+
+    Returns the total norm before clipping (a 0-d tensor), which `_NonFiniteGuard` reads.
+    """
+    return torch.nn.utils.clip_grad_norm_(
         [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith('engram.')],
         max_norm,
     )
+
+NONFINITE_STEP_LIMIT = 3
+
+class _NonFiniteGuard:
+    """Never let NaN/Inf reach the weights, and never upload them.
+
+    The coordinator answers a delta containing NaN or Inf by banning the whole sending subnet
+    for 24 hours (`ban_subnet(..., "submitted NaN/Inf delta")`), so one overflow on one machine
+    locks out everyone behind the same /24 or CGNAT. Before this guard a single non-finite
+    micro-batch was clipped to NaN, stepped into every weight, trained on for the rest of the
+    task and uploaded. The clipped norm is already computed, so checking it costs one sync per
+    optimizer step: a non-finite step is skipped (grads dropped, Adam moments untouched), and
+    after NONFINITE_STEP_LIMIT of them the task is abandoned instead of burning the rest of it.
+    """
+    def __init__(self, limit=NONFINITE_STEP_LIMIT):
+        self.limit = int(limit); self.skipped = 0
+
+    def step(self, model, ob, oe, emit=None, micro_step=0):
+        """Clip and step both optimizers if the gradients are finite. False → abandon the task."""
+        gn = _clip_base_grads(model)
+        if gn is None or bool(torch.isfinite(gn)):
+            ob.step(); ob.zero_grad(set_to_none=True)
+            oe.step(); oe.zero_grad(set_to_none=True)
+            return True
+        self.skipped += 1
+        ob.zero_grad(set_to_none=True); oe.zero_grad(set_to_none=True)
+        if emit: emit('log', f"⚠️ Non-finite gradients at micro-step {micro_step}: optimizer step skipped "
+                             f"({self.skipped}/{self.limit})")
+        return self.skipped < self.limit
+
+def _weights_finite(model, chunk=1 << 24):
+    """True when every parameter, engram table included, is finite. Chunked, so the CPU-resident
+    engram table never needs a 350 MB boolean temporary."""
+    for p in model.parameters():
+        flat = p.detach().reshape(-1)
+        for i in range(0, flat.numel(), chunk):
+            if not bool(torch.isfinite(flat[i:i + chunk]).all()): return False
+    return True
 
 def _trim_heap():
     gc.collect()
@@ -5126,6 +5167,11 @@ def run_single_round_wrapper(srv, at, se, emit):
             ob, oe = _build_optimizers(model, lr=1e-4, force_mode=optim_mode); emit('log', "   rebuilt optimizers for new placement")
 
         ladder = DegradeLadder(model, on_step_down=_on_step_down)
+        nfg = _NonFiniteGuard()
+        def _abandon_nonfinite():
+            emit('log', f"Training produced non-finite gradients {nfg.skipped} times; abandoning this task "
+                        f"without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h).")
+            uck.clear()
         emit('log', f"Backend: {train_backend} | autocast: {ua} | bs={bs} | accum={as_} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if ENGRAM_ACTIVE else 'off'} | optim={_predict_optim(train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
         cs_ = time.time(); _train_t0 = time.monotonic(); _train_tt0 = tt; target_micro_steps = 100
         if cohort_mode: target_micro_steps = int(cc_steps); emit('status', 'training')
@@ -5143,8 +5189,9 @@ def run_single_round_wrapper(srv, at, se, emit):
                 except CohortAbort: return
                 lval = float(lo.item()); micro_step += 1
                 _unscaled = lval * as_
-                last_step_loss = _unscaled
-                round_loss_sum += _unscaled; round_loss_sq_sum += _unscaled * _unscaled; round_loss_count += 1
+                if math.isfinite(_unscaled):   # a NaN would poison the mean the coordinator is sent
+                    last_step_loss = _unscaled
+                    round_loss_sum += _unscaled; round_loss_sq_sum += _unscaled * _unscaled; round_loss_count += 1
                 if cards: emit('model_preview', {'step': micro_step, 'cards': cards})
                 elapsed_cal = max(0.001, time.time() - cs_); current_tps = (tt + step_x.numel()) / elapsed_cal
                 if micro_step >= CAL_MIN_MICRO:
@@ -5155,9 +5202,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                 emit('cal_stats', {'step': micro_step, 'total': target_micro_steps, 'loss': safe_float(lval * as_, 10.0), 'tps': safe_float(current_tps), 'time_left': safe_float((remaining if micro_step >= CAL_MIN_MICRO else 0) / 60.0)})
                 tt += step_x.numel(); del lo, x, y, step_x, step_y
             if hb.should_stop() or se.is_set(): return
-            _clip_base_grads(model)
-            ob.step(); ob.zero_grad(set_to_none=True)
-            oe.step(); oe.zero_grad(set_to_none=True)
+            if not nfg.step(model, ob, oe, emit, micro_step): _abandon_nonfinite(); return
             uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
                            loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
                            loss_count=round_loss_count); gc.collect()
@@ -5187,9 +5232,10 @@ def run_single_round_wrapper(srv, at, se, emit):
                 try: lo, cards = _train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
                 except CohortAbort: return
                 lval = float(lo.item()) * as_
-                als += lval; tt += x.numel(); accum_count += 1; micro_step += 1
-                round_loss_sum += lval; round_loss_sq_sum += lval * lval; round_loss_count += 1
-                last_step_loss = lval
+                tt += x.numel(); accum_count += 1; micro_step += 1
+                if math.isfinite(lval):   # a NaN would poison the mean the coordinator is sent
+                    als += lval; round_loss_sum += lval; round_loss_sq_sum += lval * lval; round_loss_count += 1
+                    last_step_loss = lval
                 if cards: emit('model_preview', {'step': micro_step, 'cards': cards})
                 elapsed_total = time.time() - cs_
                 rem_time = (max(0, int(cc_steps) - micro_step) * max(1e-6, elapsed_total / max(1, micro_step))) if cohort_mode else max(1, dl - time.time())
@@ -5201,9 +5247,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                     emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': safe_float(als / max(1, accum_count), 10.0), 'tps': safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': safe_float(max(0, rem_time / 60))})
                 del lo, x, y
             if hb.should_stop() or se.is_set() or accum_count == 0: break
-            _clip_base_grads(model)
-            ob.step(); ob.zero_grad(set_to_none=True)
-            oe.step(); oe.zero_grad(set_to_none=True)
+            if not nfg.step(model, ob, oe, emit, micro_step): _abandon_nonfinite(); return
             uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
                            loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
                            loss_count=round_loss_count)
@@ -5237,6 +5281,11 @@ def run_single_round_wrapper(srv, at, se, emit):
         _last_str = f"{last_step_loss:.4f}" if last_step_loss is not None else "n/a"
         emit('log', f"Done: {micro_step} micro-steps, loss {fl:.4f} ± {fl_std:.4f} "
                     f"(mean of {round_loss_count}, last {_last_str})")
+        if nfg.skipped: emit('log', f"   {nfg.skipped} optimizer step(s) skipped for non-finite gradients")
+        if not _weights_finite(model):
+            emit('log', "The trained weights contain NaN/Inf; discarding this task without uploading "
+                        "(the coordinator bans the whole subnet for 24 h on a non-finite delta).")
+            uck.clear(); return
         emit('status', 'uploading')
         for _o in (ob, oe):
             try: _o.zero_grad(set_to_none=True)
