@@ -80,7 +80,7 @@ os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
 import re, sys, io, json, time, struct, math, gc, threading, queue, base64, logging, tempfile, atexit, subprocess, hashlib, shutil, ctypes, signal, argparse, datetime, uuid, getpass
 import platform
-from html import unescape as _html_unescape
+from html import escape as _html_escape, unescape as _html_unescape
 import webbrowser
 # pythonw.exe (what CrowdGPT.pyw / the Start-Menu shortcut use) starts with sys.stdout/sys.stderr = None: every print() or
 # logging StreamHandler would raise. Give them a sink.
@@ -268,15 +268,20 @@ class UnitCheckpoint:
 
     def load(self, model, optimizers):
         if not self.enabled or not self.path.exists(): return None
+        applied = False
         try:
             state = torch.load(self.path, map_location="cpu", weights_only=False)
-            model.load_state_dict(state["model"], strict=False)
+            model_state = state["model"]
+            if isinstance(optimizers[0], _MultiOpt): optimizers[0].check_state_dict(state["optim_base"])
+            applied = True   # a failure from here on can leave a partial restore, so the round must stop
+            model.load_state_dict(model_state, strict=False)
             for opt, key in zip(optimizers, ("optim_base", "optim_engram")):
-                if state.get(key): opt.load_state_dict(state[key])
+                opt.load_state_dict(state[key])
             return state.get("counters") or {}
         except Exception as e:
-            log.warning(f"Unit checkpoint load failed ({e}); starting the unit over")
             self.clear()
+            if applied: raise RuntimeError(f"Unit checkpoint application failed: {e}") from e
+            log.warning(f"Unit checkpoint load failed ({e}); starting the unit over")
             return None
 
     def maybe_save(self, model, optimizers, *, micro_step, tt, loss_sum, loss_sq, loss_count):
@@ -299,8 +304,8 @@ class UnitCheckpoint:
             except OSError: pass
 
     def clear(self):
-        try: self.path.unlink()
-        except OSError: pass
+        try: self.path.unlink(missing_ok=True)
+        except OSError as e: log.warning(f"Could not delete unit checkpoint {self.path}: {e}")
 
 def _ed_recover_x(y, sign):
     if y >= _ED_P: return None
@@ -2166,7 +2171,7 @@ _TLS_HINT = ("Certificate check failed; a TLS-inspecting proxy (for example a co
 def _doctor_http_probe(url, headers=None, timeout=3.0):
     started = time.time()
     try:
-        with requests.get(url, headers=headers or {}, timeout=timeout, stream=True, allow_redirects=True) as response:
+        with requests.get(url, headers=headers or {}, timeout=timeout, stream=True, allow_redirects=not headers) as response:
             status = response.status_code
         return {
             "ok": 200 <= status < 400,
@@ -2376,12 +2381,15 @@ def _doctor_collect_report(args):
     hf = _doctor_http_probe(f"https://huggingface.co/api/models/{HF_MODEL_REPO_ID}")
     _doctor_add(checks, "Network", "hugging-face", "ok" if hf["ok"] else ("fail" if hf.get("tls") else "warn"),
                 f"HTTP {hf['status']} in {hf['ms']} ms" if hf["status"] else hf["error"])
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    coordinator = _doctor_http_probe(args.server.rstrip("/") + "/fl/round_status", headers, timeout=5.0)
+    target = args.server.rstrip("/")
+    saved_server = str(session.get("server") or "").rstrip("/")
+    headers = {"Authorization": f"Bearer {token}"} if token and saved_server == target else {}
+    coordinator = _doctor_http_probe(target + "/fl/round_status", headers, timeout=5.0)
     if coordinator["ok"]:
         coordinator_detail = f"HTTP {coordinator['status']} in {coordinator['ms']} ms"
     elif coordinator["status"] in (401, 403):
-        coordinator_detail = f"reachable, but HTTP {coordinator['status']}; saved session is not authorized"
+        auth_detail = "saved session was rejected" if headers else "no matching saved session was sent"
+        coordinator_detail = f"reachable, HTTP {coordinator['status']} ({auth_detail})"
     else:
         coordinator_detail = f"HTTP {coordinator['status']} in {coordinator['ms']} ms" if coordinator["status"] else coordinator["error"]
     _doctor_add(checks, "Network", "coordinator",
@@ -2454,6 +2462,53 @@ def _offload_placement_gain(device, backend_name, bs, sl, act_bytes):
     if (off[0], off[1]) <= (std[0], std[1]): return None
     return std, off
 
+def _cgroup_memory_headroom(root=Path("/sys/fs/cgroup"), membership=Path("/proc/self/cgroup")):
+    """Find the tightest visible memory limit in the process's cgroup v2 hierarchy."""
+    current = root
+    try:
+        for line in membership.read_text().splitlines():
+            if line.startswith("0::"):
+                relative = Path(line[3:].lstrip("/"))
+                if ".." not in relative.parts and (root / relative).is_dir():
+                    current = root / relative
+                break
+    except OSError:
+        pass
+
+    available = None
+    for group in (current, *current.parents):
+        try:
+            limit = int((group / "memory.max").read_text().strip())
+            used = int((group / "memory.current").read_text().strip())
+        except (OSError, ValueError):
+            pass
+        else:
+            inactive = 0
+            try:
+                for line in (group / "memory.stat").read_text().splitlines():
+                    if line.startswith("inactive_file "):
+                        inactive = max(0, int(line.split()[1]))
+                        break
+            except (OSError, ValueError, IndexError):
+                pass
+            headroom = max(0, min(limit, limit - used + inactive))
+            available = headroom if available is None else min(available, headroom)
+        if group == root:
+            break
+    return available
+
+
+def _available_training_ram():
+    """Available host RAM, bounded by the cgroup's reclaimable headroom on Linux."""
+    import psutil
+
+    available = int(psutil.virtual_memory().available)
+    if not sys.platform.startswith("linux"):
+        return available
+    headroom = _cgroup_memory_headroom()
+    return available if headroom is None else min(available, headroom)
+
+
 def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
     """Rung 0 is only used where it was validated: CUDA, fp32 AdamW, stock backprop."""
     if _optim_offload_mode() == "0": return False
@@ -2461,8 +2516,7 @@ def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
     if _predict_optim(backend_name, force_mode=optim_mode) != "adamw32": return False
     if _paradigm_name() not in ("", "backprop"): return False
     try:
-        import psutil
-        avail = int(psutil.virtual_memory().available)
+        avail = _available_training_ram()
     except Exception:
         avail = 0
     need = _optim_offload_host_bytes() + int(OFFLOAD_HOST_MARGIN_GB * 1024 ** 3)
@@ -3363,6 +3417,7 @@ def fetch_weights_from_hf(md, se, emit):
     need = [j for j in jobs if not j[5]]
     if need:
         emit("status", "downloading"); emit("overlay_show", {"title_key": "dl_weights", "indeterminate": False})
+        emit("log", f"Downloading {', '.join(j[4] for j in need)} from Hugging Face...")
         for role, url, path, size, label, cached, cid in need:
             _download_file_with_progress(url, path, emit, se, expected_size=size, label=label)
             want = expected_sha.get(role)
@@ -3593,10 +3648,12 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
         try:
             r = requests.post(current, json=payload, headers=h, timeout=timeout)
             if r.status_code in (429, 503):
-                retry_after = int(r.headers.get("Retry-After", "60"))
-                if total_waited + retry_after > max_total_wait_s: raise RuntimeError("rate-limit wait budget exceeded")
+                try: retry_after = max(1, int(r.headers.get("Retry-After", "60")))
+                except ValueError: retry_after = 60
+                if total_waited + retry_after > max_total_wait_s: return r
                 emit("log", f"⏳ {r.status_code} {current}; waiting {retry_after}s")
-                time.sleep(min(retry_after, 3600)); total_waited += retry_after; continue
+                if se.wait(min(retry_after, 3600)): raise KeyboardInterrupt("Stop requested")
+                total_waited += retry_after; continue
             if 400 <= r.status_code < 500:
                 # A refused submit explains itself in the body, and raise_for_status() throws
                 # that away: the operator then sees only "400 Client Error: Bad Request" and
@@ -3609,6 +3666,8 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                     detail = None
                 emit("log", f"❌ {r.status_code} refused by {current}: "
                             f"{detail if detail is not None else r.text[:300]}")
+                if r.status_code not in (408, 425):
+                    return r  # The caller needs the coordinator's rejection and its response body.
             r.raise_for_status(); return r
         except KeyboardInterrupt: raise
         except Exception as e:
@@ -3619,7 +3678,8 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                 emit("log", f"POST retry {real_attempts}/{retries} on {nxt}: {e}"); current = nxt
             else:
                 emit("log", f"POST retry {real_attempts}/{retries}: {e}")
-            time.sleep(min(20, 2 ** real_attempts))
+            if se.wait(min(20, 2 ** real_attempts)):
+                raise KeyboardInterrupt("Stop requested")
     raise RuntimeError(f"POST {url} failed: {last_err}")
 
 def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=None,
@@ -3659,6 +3719,8 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
     init_payload = {**meta, "totalBytes": total, "chunkSize": chunk_size, "chunks": chunks, "checksum": checksum}
     emit("log", f"Initializing chunked upload: {chunks} chunks, {total / (1024 * 1024):.1f} MB total")
     r = _post_json_with_retry(f"{srv}/fl/submit/init", init_payload, h, emit, se, timeout=60, retries=4, srv=srv)
+    if r.status_code == 413: raise RuntimeError("CHUNK_TOO_LARGE")
+    if not 200 <= r.status_code < 300: return r
     j = r.json(); upload_id = j.get("uploadId")
     if not upload_id: raise RuntimeError("Server did not return uploadId")
     for idx in range(chunks):
@@ -3880,6 +3942,23 @@ class _MultiOpt:
         for o in self.opts: o.zero_grad(set_to_none=set_to_none)
     def step(self):
         for o in self.opts: o.step()
+
+    # Optimizer.load_state_dict maps state to parameters by position and checks only the
+    # group sizes, so record each child's type and parameter shapes and refuse a change.
+    def _layout(self):
+        return [(type(o).__qualname__, [tuple(p.shape) for g in o.param_groups for p in g["params"]])
+                for o in self.opts]
+    def state_dict(self): return {"layout": self._layout(), "optimizers": [o.state_dict() for o in self.opts]}
+    def check_state_dict(self, state):
+        saved, now = state["layout"], self._layout()
+        if saved != now:
+            count = lambda layout: [(kind, len(shapes)) for kind, shapes in layout]
+            raise ValueError(f"optimizer layout changed: saved {count(saved)}, now {count(now)}")
+        if len(state["optimizers"]) != len(now):
+            raise ValueError(f"checkpoint has optimizer state for {len(state['optimizers'])} of {len(now)} optimizers")
+    def load_state_dict(self, state):
+        self.check_state_dict(state)
+        for o, s in zip(self.opts, state["optimizers"]): o.load_state_dict(s)
 
 def _build_optimizers(model, lr=1e-4, force_mode=None):
     """force_mode: None = native, "adamw8bit" = force 8bit, "adamw32" = force fp32.
@@ -4546,14 +4625,14 @@ class UserActivityMonitor:
             if self.stop_event.is_set():
                 self._busy_streak = 0
                 continue
-            reasons = self._detect()
+            reasons, ram_low = self._detect()
             if reasons:
                 self._busy_streak += 1
-                if self._busy_streak >= self.samples_needed and not self._fired:
+                if (ram_low or self._busy_streak >= self.samples_needed) and not self._fired:
                     self._fired = True
                     self.stop_event.set()
                     try:
-                        self.emit('log', "🛑 Paused: another app is using the system (" + "; ".join(reasons) + "). Press Start to resume when you're done.")
+                        self.emit("log", "🛑 Paused: " + "; ".join(reasons) + ". Press Start after freeing resources.")
                     except Exception: pass
                     try:
                         self.emit('stopped', {})
@@ -4564,10 +4643,9 @@ class UserActivityMonitor:
     def _detect(self):
         reasons = []
         try:
-            import psutil
-            avail = psutil.virtual_memory().available / 1024**3
+            avail = _available_training_ram() / 1024**3
             if avail < self.ram_floor_gb:
-                reasons.append(f"RAM low: {avail:.1f} GB free")
+                return [f"RAM low: {avail:.1f} GiB available"], True
         except Exception:
             pass
         try:
@@ -4593,7 +4671,7 @@ class UserActivityMonitor:
                     reasons.append(f"VRAM taken by another app: +{grown / 1024**3:.1f} GB")
         except Exception:
             pass
-        return reasons
+        return reasons, False
 
 def run_single_round_wrapper(srv, at, se, emit):
     global train_device, train_backend
@@ -4639,7 +4717,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             wcfg = md.get("weights") or {}
             if wcfg.get("source") == "huggingface":
                 try:
-                    emit('log', "Downloading weights from Hugging Face..."); iw, ie = fetch_weights_from_hf(md, se, emit)
+                    emit('log', "Checking weights on Hugging Face..."); iw, ie = fetch_weights_from_hf(md, se, emit)
                     prune_hf_cache(log_fn=lambda m: emit('log', m))
                 except (KeyboardInterrupt, AuthRejected): raise
                 except Exception as e:
@@ -5947,9 +6025,11 @@ _HEADLESS_EXIT_MESSAGES = {
     6: "The coordinator rejected this client's architecture.",
 }
 
-def render_client_html(template, *, updates_managed=False):
-    """Fill client.html's logo and version placeholders."""
-    return template.replace("__LOGO__", LOGO_URI_LIGHT).replace("__LOGO_DARK__", LOGO_URI_DARK).replace("__VERSION__", CLIENT_VERSION).replace("__UPDATE_MODE__", "managed" if updates_managed else _update_mode())
+def render_client_html(template, server=None):
+    """Fill the dashboard template with release metadata and the selected coordinator."""
+    if server is not None:
+        template = template.replace(f'value="{DEFAULT_SERVER}"', f'value="{_html_escape(server)}"')
+    return template.replace("__LOGO__", LOGO_URI_LIGHT).replace("__LOGO_DARK__", LOGO_URI_DARK).replace("__VERSION__", CLIENT_VERSION).replace("__UPDATE_MODE__", _update_mode())
 
 def _import_crowd_web():
     """Import the web UI module on demand: the updater ships only client.py and client.html."""
@@ -6286,7 +6366,7 @@ def run_web(args, stop_event=None):
     api = Api(); _apply_cli_settings(api, args)
     if not args.no_tokenizer: start_tokenizer_loader()
     _start_stall_watchdog()
-    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template, updates_managed=args.no_update),
+    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template, args.server),
                                     (cw.cli_credentials(args, os.environ), api._saved, do_login))
     _start_hw_warmup(api, not (args.no_update or args.headless))  # headless: main() already checked
     _open_web_browser(args, open_url)
@@ -6395,14 +6475,14 @@ def run_gui(args):
         pass
     _load_hw_cache()
     api = Api()
-    api.no_update = bool(args.no_update)
+    api.server_url = args.server
     _start_stall_watchdog()
     kwargs = {"js_api": api, "width": 1000, "height": 720, "min_size": (320, 240)}
 
     html_template = _load_client_html_template()
     if html_template is None: return 4
 
-    html_out = render_client_html(html_template, updates_managed=args.no_update)
+    html_out = render_client_html(html_template, args.server)
     window = _create_window_safe("CrowdGPT", html_out, kwargs); api.window = window
     api._add_sink(PywebviewSink(window, api._ui_ready))
     _start_ui_health_watchdog(window, lambda: html_out, api)
