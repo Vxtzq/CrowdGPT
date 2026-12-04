@@ -1020,6 +1020,46 @@ class Cli(unittest.TestCase):
         self.assertEqual(rc, 0)
 
 
+class TrainingRam(unittest.TestCase):
+    def test_uses_the_tightest_visible_limit_with_reclaimable_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            membership = root / "membership"
+            membership.write_text("0::/slice/job\n")
+            leaf = root / "slice" / "job"
+            leaf.mkdir(parents=True)
+            for group, limit, usage, inactive in ((leaf, 1000, 850, 40), (leaf.parent, 2000, 1980, 90)):
+                (group / "memory.max").write_text(str(limit))
+                (group / "memory.current").write_text(str(usage))
+                (group / "memory.stat").write_text(f"anon 100\ninactive_file {inactive}\n")
+            self.assertEqual(client._cgroup_memory_headroom(root, membership), 110)
+            (leaf.parent / "memory.max").write_text("max")
+            self.assertEqual(client._cgroup_memory_headroom(root, membership), 190)
+            (leaf / "memory.current").write_text("2000")
+            self.assertEqual(client._cgroup_memory_headroom(root, membership), 0)
+            (leaf / "memory.current").unlink()
+            self.assertIsNone(client._cgroup_memory_headroom(root, membership))
+
+    def test_availability_never_exceeds_either_limit(self):
+        psutil = types.SimpleNamespace(virtual_memory=lambda: types.SimpleNamespace(available=100))
+        with mock.patch.dict(sys.modules, {"psutil": psutil}), \
+             mock.patch.object(client.sys, "platform", "linux"), \
+             mock.patch.object(client, "_cgroup_memory_headroom") as headroom:
+            for limit, expected in ((None, 100), (200, 100), (70, 70)):
+                headroom.return_value = limit
+                self.assertEqual(client._available_training_ram(), expected)
+
+    def test_ram_pressure_pauses_without_waiting_for_more_samples(self):
+        stop = threading.Event()
+        monitor = client.UserActivityMonitor(stop, _Events())
+        monitor.interval_s = 0.01
+        monitor.samples_needed = 9
+        with mock.patch.object(client, "_available_training_ram", return_value=0):
+            monitor.start()
+            try:
+                self.assertTrue(stop.wait(1))
+            finally:
+                monitor.stop()
 class ChunkedHttpResponses(unittest.TestCase):
     def test_finalize_returns_permanent_error_with_details(self):
         stopped = threading.Event()
