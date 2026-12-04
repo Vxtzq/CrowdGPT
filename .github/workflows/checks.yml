@@ -79,12 +79,13 @@ jobs:
 
       # The same filter as docker/install-deps.sh: torch comes from the CPU index, no pywebview.
       # pytest: 14 of the training tests import it and skip without it.
+      # cryptography: the round-certificate tests (test_ng_cert) skip without it.
       - name: Install the client's dependencies (CPU torch)
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           grep -Ev '^\s*(torch|torchvision|torchaudio|torch-directml|pywebview)(\s*[<>=!~].*)?$' \
               requirements.txt > "$RUNNER_TEMP/requirements.ci.txt"
-          pip install -r "$RUNNER_TEMP/requirements.ci.txt" httpx pyyaml pytest
+          pip install -r "$RUNNER_TEMP/requirements.ci.txt" httpx pyyaml pytest cryptography
 
       - name: Unit tests
         run: python -m unittest discover -s tests -v
