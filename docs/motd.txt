@@ -1,5 +1,4 @@
-CrowdGPT Client v4.9 changelog:
-- Fixed clients getting kicked after a round
-- Implemented SparseLoCo
-- Fixed missing sparse codec on most clients
+CrowdGPT Client v4.11 changelog:
+- Fixed bugs introduced by 4.10
+- Merged countless pull requests
 Check GitHub or Discord for more infos
