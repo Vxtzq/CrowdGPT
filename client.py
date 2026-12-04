@@ -6591,6 +6591,26 @@ def _hw_warmup(api, check_updates):
 def _start_hw_warmup(api, check_updates):
     threading.Thread(target=_hw_warmup, args=(api, check_updates), daemon=True, name="hw-warmup").start()
 
+def _close_after_upload(api, window):
+    """pywebview closing handler. The uploader is a daemon thread, so closing the window while a
+    finished round uploads would kill it and lose the round: keep the window until the upload has
+    landed, then close it. A second close quits at once."""
+    closing = threading.Event()
+
+    def drain():
+        api.stop()
+        api.emit('log', "Finishing the upload before closing. Close the window again to quit now.")
+        _join_upload()
+        window.destroy()
+
+    def on_closing():
+        if closing.is_set() or not _upload_active():
+            return True
+        closing.set()
+        threading.Thread(target=drain, daemon=True, name="close-after-upload").start()
+        return False
+    return on_closing
+
 def run_gui(args):
     global _GUI_MODE, ICON_PATH, WINDOWS_ICO_PATH
     if not _WEBVIEW_OK:
@@ -6653,6 +6673,8 @@ def run_gui(args):
                 icon_kwargs = {}
         except Exception:
             icon_kwargs = {}
+    try: window.events.closing += _close_after_upload(api, window)
+    except AttributeError: pass                # a pywebview without the event closes at once, as before
     webview.start(debug=False, **icon_kwargs)
     return 0
 

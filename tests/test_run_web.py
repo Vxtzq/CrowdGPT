@@ -32,6 +32,51 @@ class PickRunner(unittest.TestCase):
                 self.assertIs(client._pick_runner(_parse(*argv)), runner)
 
 
+class CloseDuringUpload(unittest.TestCase):
+    """Closing the desktop window must not kill the daemon uploader in the middle of a finished round."""
+
+    def _closing_handler(self):
+        class _Event(list):
+            def __iadd__(self, handler): self.append(handler); return self
+
+        window = mock.MagicMock()
+        window.events.closing = _Event()
+        self.destroyed = threading.Event()
+        window.destroy.side_effect = self.destroyed.set
+        template = (REPO / "client.html").read_text(encoding="utf-8")
+        self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
+        create = mock.MagicMock(return_value=window)
+        with mock.patch.multiple(client, _WEBVIEW_OK=True, _GUI_MODE=False, webview=mock.DEFAULT,
+                                 _load_hw_cache=mock.DEFAULT, _start_stall_watchdog=mock.DEFAULT,
+                                 _start_ui_health_watchdog=mock.DEFAULT, PywebviewSink=mock.DEFAULT,
+                                 _load_client_html_template=mock.MagicMock(return_value=template),
+                                 _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
+            self.assertEqual(client.run_gui(_parse()), 0)
+        self.assertEqual(len(window.events.closing), 1, "run_gui registered no closing handler")
+        return window.events.closing[0], window, create.call_args[0][2]["js_api"]
+
+    def test_close_waits_for_the_upload_then_closes(self):
+        handler, window, api = self._closing_handler()
+        with mock.patch.object(client, "_upload_active", return_value=True), \
+             mock.patch.object(client, "_join_upload") as join:
+            self.assertFalse(handler())               # keep the window while the upload runs
+            self.assertTrue(self.destroyed.wait(5))
+        join.assert_called_once_with()
+        self.assertTrue(api.stop_event.is_set())      # no new round starts while it drains
+
+    def test_second_close_and_close_without_upload_quit_at_once(self):
+        handler, _, _ = self._closing_handler()
+        with mock.patch.object(client, "_upload_active", return_value=False):
+            self.assertTrue(handler())
+        uploading = threading.Event()
+        with mock.patch.object(client, "_upload_active", return_value=True), \
+             mock.patch.object(client, "_join_upload", side_effect=lambda: uploading.wait(5)):
+            self.assertFalse(handler())
+            self.assertTrue(handler())
+            uploading.set()
+            self.assertTrue(self.destroyed.wait(5))
+
+
 class _Thread:
     def __init__(self, calls): self.calls = calls
     def is_alive(self): return True
