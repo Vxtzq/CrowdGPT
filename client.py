@@ -2166,7 +2166,7 @@ _TLS_HINT = ("Certificate check failed; a TLS-inspecting proxy (for example a co
 def _doctor_http_probe(url, headers=None, timeout=3.0):
     started = time.time()
     try:
-        with requests.get(url, headers=headers or {}, timeout=timeout, stream=True, allow_redirects=True) as response:
+        with requests.get(url, headers=headers or {}, timeout=timeout, stream=True, allow_redirects=not headers) as response:
             status = response.status_code
         return {
             "ok": 200 <= status < 400,
@@ -2376,12 +2376,15 @@ def _doctor_collect_report(args):
     hf = _doctor_http_probe(f"https://huggingface.co/api/models/{HF_MODEL_REPO_ID}")
     _doctor_add(checks, "Network", "hugging-face", "ok" if hf["ok"] else ("fail" if hf.get("tls") else "warn"),
                 f"HTTP {hf['status']} in {hf['ms']} ms" if hf["status"] else hf["error"])
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    coordinator = _doctor_http_probe(args.server.rstrip("/") + "/fl/round_status", headers, timeout=5.0)
+    target = args.server.rstrip("/")
+    saved_server = str(session.get("server") or "").rstrip("/")
+    headers = {"Authorization": f"Bearer {token}"} if token and saved_server == target else {}
+    coordinator = _doctor_http_probe(target + "/fl/round_status", headers, timeout=5.0)
     if coordinator["ok"]:
         coordinator_detail = f"HTTP {coordinator['status']} in {coordinator['ms']} ms"
     elif coordinator["status"] in (401, 403):
-        coordinator_detail = f"reachable, but HTTP {coordinator['status']}; saved session is not authorized"
+        auth_detail = "saved session was rejected" if headers else "no matching saved session was sent"
+        coordinator_detail = f"reachable, HTTP {coordinator['status']} ({auth_detail})"
     else:
         coordinator_detail = f"HTTP {coordinator['status']} in {coordinator['ms']} ms" if coordinator["status"] else coordinator["error"]
     _doctor_add(checks, "Network", "coordinator",
@@ -3409,6 +3412,7 @@ def fetch_weights_from_hf(md, se, emit):
     need = [j for j in jobs if not j[5]]
     if need:
         emit("status", "downloading"); emit("overlay_show", {"title_key": "dl_weights", "indeterminate": False})
+        emit("log", f"Downloading {', '.join(j[4] for j in need)} from Hugging Face...")
         for role, url, path, size, label, cached, cid in need:
             _download_file_with_progress(url, path, emit, se, expected_size=size, label=label)
             want = expected_sha.get(role)
@@ -3639,10 +3643,12 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
         try:
             r = requests.post(current, json=payload, headers=h, timeout=timeout)
             if r.status_code in (429, 503):
-                retry_after = int(r.headers.get("Retry-After", "60"))
-                if total_waited + retry_after > max_total_wait_s: raise RuntimeError("rate-limit wait budget exceeded")
+                try: retry_after = max(1, int(r.headers.get("Retry-After", "60")))
+                except ValueError: retry_after = 60
+                if total_waited + retry_after > max_total_wait_s: return r
                 emit("log", f"⏳ {r.status_code} {current}; waiting {retry_after}s")
-                time.sleep(min(retry_after, 3600)); total_waited += retry_after; continue
+                if se.wait(min(retry_after, 3600)): raise KeyboardInterrupt("Stop requested")
+                total_waited += retry_after; continue
             if 400 <= r.status_code < 500:
                 # A refused submit explains itself in the body, and raise_for_status() throws
                 # that away: the operator then sees only "400 Client Error: Bad Request" and
@@ -3655,6 +3661,8 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                     detail = None
                 emit("log", f"❌ {r.status_code} refused by {current}: "
                             f"{detail if detail is not None else r.text[:300]}")
+                if r.status_code not in (408, 425):
+                    return r  # The caller needs the coordinator's rejection and its response body.
             r.raise_for_status(); return r
         except KeyboardInterrupt: raise
         except Exception as e:
@@ -3665,7 +3673,8 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                 emit("log", f"POST retry {real_attempts}/{retries} on {nxt}: {e}"); current = nxt
             else:
                 emit("log", f"POST retry {real_attempts}/{retries}: {e}")
-            time.sleep(min(20, 2 ** real_attempts))
+            if se.wait(min(20, 2 ** real_attempts)):
+                raise KeyboardInterrupt("Stop requested")
     raise RuntimeError(f"POST {url} failed: {last_err}")
 
 def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=None,
@@ -3705,6 +3714,8 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
     init_payload = {**meta, "totalBytes": total, "chunkSize": chunk_size, "chunks": chunks, "checksum": checksum}
     emit("log", f"Initializing chunked upload: {chunks} chunks, {total / (1024 * 1024):.1f} MB total")
     r = _post_json_with_retry(f"{srv}/fl/submit/init", init_payload, h, emit, se, timeout=60, retries=4, srv=srv)
+    if r.status_code == 413: raise RuntimeError("CHUNK_TOO_LARGE")
+    if not 200 <= r.status_code < 300: return r
     j = r.json(); upload_id = j.get("uploadId")
     if not upload_id: raise RuntimeError("Server did not return uploadId")
     for idx in range(chunks):
@@ -4684,7 +4695,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             wcfg = md.get("weights") or {}
             if wcfg.get("source") == "huggingface":
                 try:
-                    emit('log', "Downloading weights from Hugging Face..."); iw, ie = fetch_weights_from_hf(md, se, emit)
+                    emit('log', "Checking weights on Hugging Face..."); iw, ie = fetch_weights_from_hf(md, se, emit)
                     prune_hf_cache(log_fn=lambda m: emit('log', m))
                 except (KeyboardInterrupt, AuthRejected): raise
                 except Exception as e:

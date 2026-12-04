@@ -1060,6 +1060,49 @@ class TrainingRam(unittest.TestCase):
                 self.assertTrue(stop.wait(1))
             finally:
                 monitor.stop()
+class ChunkedHttpResponses(unittest.TestCase):
+    def test_finalize_returns_permanent_error_with_details(self):
+        stopped = threading.Event()
+        events = _Events()
+        refused = _response(400, {"detail": "Invalid delta"})
+        refused.raise_for_status.side_effect = RuntimeError("400 Client Error")  # as requests does
+        with mock.patch.object(client.requests, "post", return_value=refused) as post:
+            response = client._post_json_with_retry(SERVER + "/fl/submit/finalize", {},
+                                                   {}, events, stopped, srv=SERVER)
+        self.assertIs(response, refused)
+        self.assertIn(f"❌ 400 refused by {SERVER}/fl/submit/finalize: Invalid delta", events.logs())
+        post.assert_called_once()
+
+    def test_transient_client_errors_still_retry(self):
+        success = _response(200, {"status": "success"})
+        for status in (408, 425):
+            with self.subTest(status=status):
+                stopped = mock.Mock(is_set=lambda: False, wait=lambda seconds: False)
+                transient = _response(status)
+                transient.raise_for_status.side_effect = RuntimeError(f"HTTP {status}")
+                with mock.patch.object(client.requests, "post", side_effect=[transient, success]) as post:
+                    response = client._post_json_with_retry(SERVER + "/fl/submit/finalize", {},
+                                                           {}, _Events(), stopped, srv=SERVER)
+                self.assertIs(response, success)
+                self.assertEqual(post.call_count, 2)
+
+    def test_init_rejection_skips_chunks(self):
+        refused = _response(403, {"detail": "Client refused"})
+        refused.raise_for_status.side_effect = RuntimeError("403 Client Error")
+        with tempfile.TemporaryDirectory() as tmp:
+            delta = Path(tmp) / "delta.gz"
+            delta.write_bytes(b"update")
+            with mock.patch.object(client.requests, "post", return_value=refused) as post:
+                self.assertIs(client._chunked_submit_once(SERVER, {}, delta, {}, _Events(),
+                                                         threading.Event(), 64), refused)
+        post.assert_called_once()
+
+    def test_malformed_retry_after_uses_default_and_remains_cancellable(self):
+        stopped = mock.Mock(is_set=lambda: False, wait=lambda seconds: True)
+        retry = _response(429, headers={"Retry-After": "invalid"})
+        with mock.patch.object(client.requests, "post", return_value=retry):
+            with self.assertRaises(KeyboardInterrupt):
+                client._post_json_with_retry(SERVER + "/fl/submit/init", {}, {}, _Events(), stopped)
 
 
 if __name__ == "__main__":
