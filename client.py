@@ -2160,9 +2160,8 @@ def _clear_saved_token_if_matches(h):
         try: AUTH_TOKEN_FILE.unlink(missing_ok=True)
         except OSError: pass
 
-def _hardware_headers(force_mode=None):
-    try: bs = recommend_batch_size(MAX_SEQ_LEN, force_mode=force_mode)
-    except Exception: bs = 1
+def _accel_name():
+    """Name of the device this client trains on (the X-Client-Gpu-Name value)."""
     gpu = "UNKNOWN"
     try:
         if train_backend in ("CUDA", "ROCM") and torch.cuda.is_available():
@@ -2173,6 +2172,70 @@ def _hardware_headers(force_mode=None):
             gpu = torch.xpu.get_device_name(dev_idx)
         elif train_backend: gpu = str(train_backend)
     except Exception: pass
+    return gpu
+
+# ---- measured training throughput (X-Client-Tokens-Per-Sec) ----
+# The coordinator sizes a pool's micro-steps from the members' memory budget, which on an
+# iGPU/APU, a Mac or a CPU is most of system RAM, so such a machine was handed hours of
+# training against a 75-minute pool deadline and its work was thrown away. Reporting the
+# tokens/s this machine actually trained at lets the coordinator shorten that pool's task.
+THROUGHPUT_FILE = CHECKPOINT_DIR / "throughput.json"
+THROUGHPUT_MIN_TRAIN_S = 120.0   # shorter runs are mostly warm-up (allocator, kernels, first data)
+THROUGHPUT_EMA = 0.5             # weight of the newest task in the running estimate
+_THROUGHPUT_LOCK = threading.Lock()
+
+def _throughput_key(backend=None, gpu=None):
+    """One estimate per device: a GPU switch or a CPU run must not inherit another device's rate."""
+    return f"{(backend or train_backend or 'UNKNOWN').upper()}|{gpu or _accel_name()}"
+
+def _load_throughput():
+    try:
+        data = json.loads(THROUGHPUT_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("devices"), dict): return data
+    except Exception: pass
+    return {"devices": {}}
+
+def _record_throughput(key, mode, tokens, seconds):
+    """Fold one task's training throughput (tokens trained / training wall-clock, so no weight
+    download and no upload) into the per-device, per-precision estimate and persist it.
+    Returns the new estimate, or None when the run was too short to say anything."""
+    try: tokens, seconds = int(tokens), float(seconds)
+    except (TypeError, ValueError): return None
+    if tokens <= 0 or not math.isfinite(seconds) or seconds < THROUGHPUT_MIN_TRAIN_S: return None
+    rate = tokens / seconds
+    try:
+        with _THROUGHPUT_LOCK:
+            data = _load_throughput()
+            dev = data["devices"].get(key)
+            if not isinstance(dev, dict): dev = data["devices"][key] = {}
+            cur = dev.get(mode)
+            prev = cur.get("tok_s") if isinstance(cur, dict) else None
+            if isinstance(prev, (int, float)) and math.isfinite(prev) and prev > 0:
+                rate = THROUGHPUT_EMA * rate + (1.0 - THROUGHPUT_EMA) * prev
+            dev[mode] = {"tok_s": round(rate, 1), "at": int(time.time())}
+            tmp = THROUGHPUT_FILE.with_name(f"{THROUGHPUT_FILE.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+            os.replace(str(tmp), str(THROUGHPUT_FILE))
+    except Exception as e:
+        log.warning(f"[throughput] could not save {THROUGHPUT_FILE}: {e}")
+    return rate
+
+def _reported_tokens_per_sec(key=None):
+    """The slower of this device's bf16/fp32 estimates, or None before the first measured task.
+    The slower one on purpose: the coordinator only ever uses the value to LOWER a pool's step
+    count, and a bf16 rate quoted for an fp32 pool (about half as fast) would size that task
+    about twice too long -- the timeout this header exists to prevent. A fast card is not
+    affected either way: its step count stays far below what even its fp32 rate allows."""
+    dev = _load_throughput()["devices"].get(key or _throughput_key())
+    if not isinstance(dev, dict): return None
+    rates = [v.get("tok_s") for v in dev.values() if isinstance(v, dict)]
+    rates = [float(r) for r in rates if isinstance(r, (int, float)) and math.isfinite(r) and r > 0]
+    return min(rates) if rates else None
+
+def _hardware_headers(force_mode=None):
+    try: bs = recommend_batch_size(MAX_SEQ_LEN, force_mode=force_mode)
+    except Exception: bs = 1
+    gpu = _accel_name()
     try:
         _ua, _ad = _pick_autocast(train_backend); autocast_str = "bf16" if _ua else "fp32"
     except Exception: autocast_str = "fp32"
@@ -2192,7 +2255,7 @@ def _hardware_headers(force_mode=None):
         except Exception:
             _cc = ""
 
-    return {
+    headers = {
         "X-Client-Backend":   (train_backend or "UNKNOWN").upper(),
         "X-Client-Batch-Size": str(bs),
         "X-Client-Batch-Size-Declared": str(int(_BS_STATE["declared"] or bs)),
@@ -2212,6 +2275,11 @@ def _hardware_headers(force_mode=None):
         "X-Client-Compute-Cap": _cc,   # NEW
         "X-Client-Version":   CLIENT_VERSION,
     }
+    # Measured on this device's own finished tasks; absent until the first one, so a fresh
+    # install keeps today's memory-based sizing.
+    tok_s = _reported_tokens_per_sec(_throughput_key(gpu=gpu))
+    if tok_s: headers["X-Client-Tokens-Per-Sec"] = f"{tok_s:.0f}"
+    return headers
 
 def _doctor_package_version(name):
     """Return an installed distribution version, or None. Optional packages are probed lazily."""
@@ -4994,7 +5062,7 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         ladder = DegradeLadder(model, on_step_down=_on_step_down)
         emit('log', f"Backend: {train_backend} | autocast: {ua} | bs={bs} | accum={as_} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if ENGRAM_ACTIVE else 'off'} | optim={_predict_optim(train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
-        cs_ = time.time(); _train_t0 = time.monotonic(); target_micro_steps = 100
+        cs_ = time.time(); _train_t0 = time.monotonic(); _train_tt0 = tt; target_micro_steps = 100
         if cohort_mode: target_micro_steps = int(cc_steps); emit('status', 'training')
         else:
             CAL_MAX_MICRO = max(CAL_MIN_MICRO, min(as_, CAL_MAX_MICRO_HARD))
@@ -5075,7 +5143,16 @@ def run_single_round_wrapper(srv, at, se, emit):
                            loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
                            loss_count=round_loss_count)
 
-        timing.phase("train", time.monotonic() - _train_t0, tokens=tt, steps=micro_step)
+        _train_s = time.monotonic() - _train_t0
+        timing.phase("train", _train_s, tokens=tt, steps=micro_step)
+        # Also when the round ended or the pool timed out mid-task: those tokens were trained at
+        # this device's real speed, and a slow device cut off at the deadline is exactly the one
+        # whose next pool needs fewer steps. Not after a Stop/activity pause (another app may have
+        # been competing for the device) nor for runs under THROUGHPUT_MIN_TRAIN_S.
+        _tps = None if se.is_set() else _record_throughput(
+            _throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)
+        if _tps: emit('log', f"[THROUGHPUT] {(tt - _train_tt0) / _train_s:,.0f} tok/s this task ({'bf16' if ua else 'fp32'}); "
+                             f"reporting {(_reported_tokens_per_sec() or _tps):,.0f} tok/s to the coordinator")
 
         if se.is_set():
             emit('log', "Training interrupted. Partial progress was not submitted.")
