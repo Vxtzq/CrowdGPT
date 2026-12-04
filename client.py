@@ -5539,6 +5539,7 @@ class PywebviewSink:
 class Api:
     def __init__(self):
         self.window = None; self.stop_event = threading.Event(); self.thread = None; self._activity_monitor = None
+        self._hw_changed = False   # GPU/backend picked mid-run; _rs applies it before the next round
         self.auth_token = None; self.username = None; self.server_url = DEFAULT_SERVER
         self._lp = 0.0
         self._ui_ready = threading.Event()
@@ -5644,9 +5645,9 @@ class Api:
             self.get_backends(); return
         _save_saved_gpu_idx(idx)
         busy = self.thread is not None and self.thread.is_alive()
-        self.emit('log', f"GPU → {idx}" + (" (stopping current round; applies from the next)" if busy else ""))
+        if busy: self._hw_changed = True   # _rs sets the device up again before the next round
+        self.emit('log', f"GPU → {idx}" + (" (applies from the next round)" if busy else ""))
         self.get_backends()
-        if busy: self.stop_event.set()
 
     def set_vram(self, gb):
         try: gb = max(0.0, float(gb))
@@ -5662,7 +5663,9 @@ class Api:
         try: self._backend_file.write_text(json.dumps({"backend": backend_name}))
         except Exception: pass
         self.get_backends()
-        if self.thread and self.thread.is_alive(): self.stop_event.set()
+        if self.thread and self.thread.is_alive():
+            self._hw_changed = True   # the current round finishes on the old backend
+            self.emit('log', f"Backend → {backend_name} (applies from the next round)")
 
     def login(self, s, u, p, remember=False):
         self.server_url = s or self.server_url
@@ -5785,11 +5788,17 @@ class Api:
         start_tokenizer_loader()
         if _GUI_MODE and _HW_PROBE.get("data") is None:
             hw_probe(warm=True)
+        self._hw_changed = False
         try: _do_backend_setup(self.selected_backend, self.vram_gb, self.emit)
         except Exception as e:
             self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return
         round_count = 0; fails = 0
         while not self.stop_event.is_set():
+            if self._hw_changed:   # GPU or backend picked during the last round: switch between rounds
+                self._hw_changed = False
+                try: _do_backend_setup(self.selected_backend, self.vram_gb, self.emit)
+                except Exception as e:
+                    self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return
             if not _gpu_preflight(self.vram_gb, self.stop_event, self.emit): break
             round_count += 1; apply_vram_override(self.vram_gb)
             self.emit('log', f"{'='*40}\nStarting Round Cycle #{round_count}\n{'='*40}")
