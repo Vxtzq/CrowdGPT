@@ -231,7 +231,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.9"
+CLIENT_VERSION = "4.10"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 # The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
@@ -3706,6 +3706,7 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
             if se.is_set() or (hb and hb.should_stop()): return None, None
             emit('log', f"Task fetch failed: {e}")
             time.sleep(15)
+    return None, None      # stop requested or the round already ended: the caller unpacks (metadata, weights)
 
 
 # =================== LOSS / TRAINING ===================
@@ -6443,11 +6444,12 @@ _HEADLESS_EXIT_MESSAGES = {
     6: "The coordinator rejected this client's architecture.",
 }
 
-def render_client_html(template, server=None):
-    """Fill the dashboard template with release metadata and the selected coordinator."""
+def render_client_html(template, server=None, *, updates_managed=False):
+    """Fill the dashboard template with release metadata and the selected coordinator.
+    updates_managed: a launcher owns updates (--no-update), so the page shows that instead of the update choices."""
     if server is not None:
         template = template.replace(f'value="{DEFAULT_SERVER}"', f'value="{_html_escape(server)}"')
-    return template.replace("__LOGO__", LOGO_URI_LIGHT).replace("__LOGO_DARK__", LOGO_URI_DARK).replace("__VERSION__", CLIENT_VERSION).replace("__UPDATE_MODE__", _update_mode())
+    return template.replace("__LOGO__", LOGO_URI_LIGHT).replace("__LOGO_DARK__", LOGO_URI_DARK).replace("__VERSION__", CLIENT_VERSION).replace("__UPDATE_MODE__", "managed" if updates_managed else _update_mode())
 
 # Stands in for localStorage in the desktop window, where pywebview's private mode drops it on exit: starts
 # from the saved settings and sends changes to Api.set_ui_pref, one at a time so the last one wins.
@@ -6820,7 +6822,7 @@ def run_web(args, stop_event=None):
     api = Api(); _apply_cli_settings(api, args)
     if not args.no_tokenizer: start_tokenizer_loader()
     _start_stall_watchdog()
-    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template, args.server),
+    server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template, args.server, updates_managed=args.no_update),
                                     (cw.cli_credentials(args, os.environ), api._saved, do_login))
     _start_hw_warmup(api, not (args.no_update or args.headless))  # headless: main() already checked
     _open_web_browser(args, open_url)
@@ -6956,14 +6958,15 @@ def run_gui(args):
     _load_hw_cache()
     api = Api()
     api.server_url = args.server
+    api.no_update = bool(args.no_update)
     _start_stall_watchdog()
     kwargs = {"js_api": api, "width": 1000, "height": 720, "min_size": (320, 240)}
 
     html_template = _load_client_html_template()
     if html_template is None: return 4
 
-    html_out = render_client_html(html_template, args.server)
-    window = _create_window_safe("CrowdGPT", html_out, kwargs); api.window = window
+    html_out = render_client_html(html_template, args.server, updates_managed=args.no_update)
+    window = _create_window_safe("CrowdGPT", render_gui_html(html_out), kwargs); api.window = window
     api._add_sink(PywebviewSink(window, api._ui_ready))
     _start_ui_health_watchdog(window, lambda: render_gui_html(html_out), api)
 
