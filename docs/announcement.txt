@@ -1,1 +1,1 @@
-The CrowdGPT server is back on, but is experiencing a in depth revamp. Feel free to attempt training, but expect stops/resets. Stay tuned by joining the Discord.
+The CrowdGPT server is experiencing a full revamp right now. Make sure you're running the latest version of the client. Stay tuned by joining the Discord.
