@@ -105,7 +105,7 @@ cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/Cr
 
 ## 🐳 Docker (Linux - NVIDIA, AMD ROCm, Intel Arc, CPU)
 
-### Run a prebuilt image
+### Run a prebuilt image (Use at your own risk, images are third party)
 
 Choose one command for your backend. Docker downloads the image on first use.
 
