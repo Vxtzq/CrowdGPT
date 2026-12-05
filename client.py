@@ -4183,6 +4183,32 @@ def _add_mtp(model, loss, x, y, loss_scale=1.0):
     return loss + crowd_mtp.mtp_loss(model, x, y, cfg) * float(loss_scale)
 
 
+def _maybe_compile(model, bn, emit=None):
+    """Compile the trunk on MPS when the whole model is resident and not checkpointing.
+
+    Measured on an M1 Max at bs 2: 3-5% per step in steady state, bit-identical loss.
+    Only worth it when there is nothing else competing for memory: with
+    checkpointing on, the compiled graph would hold activations live and undo the
+    recompute, and streamed layers change the graph every step.
+
+    A function is compiled, not the block modules: torch.compile(module) renames
+    the parameters to _orig_mod.* and would corrupt the flat delta layout.
+    CROWDBPT_COMPILE=0 opts out, and any failure falls back to eager.
+    """
+    if bn != "MPS" or os.environ.get("CROWDBPT_COMPILE", "1") == "0":
+        return
+    if getattr(model, "use_ckpt", True) or int(getattr(model, "gpu_layers", 0)) < N_LAYERS:
+        return
+    try:
+        import torch._dynamo as _dynamo
+        _dynamo.config.suppress_errors = True
+        # run_blocks, not forward_features: the engram lookup's torch.unique has a
+        # data-dependent output size, so Dynamo specializes on it and recompiles per batch.
+        model.run_blocks = torch.compile(model.run_blocks, dynamic=False)
+        if emit: emit('log', "[COMPILE] torch.compile enabled for the MPS trunk")
+    except Exception as e:
+        if emit: emit('log', f"[COMPILE] skipped: {e}")
+
 def _build_model(bn, device, iw, ie, emit, bs=1, sl=MAX_SEQ_LEN,
                  u8_override=None, act_bytes_override=None, force_head_cpu=False, optim_offload=False):
     model = SotaGPT(bn, device, gpu_layers=None, bs=bs, sl=sl,
@@ -4193,7 +4219,7 @@ def _build_model(bn, device, iw, ie, emit, bs=1, sl=MAX_SEQ_LEN,
     model.engram.table.to(model.engram_device)
     _attach_paradigm(model, emit)
     _attach_mtp(model, emit)
-    model.train(); return model
+    model.train(); _maybe_compile(model, bn, emit); return model
 
 def _paradigm_name():
     """The v2 paradigm this run selected, or "" for the stock backprop path."""
