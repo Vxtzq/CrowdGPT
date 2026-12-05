@@ -120,10 +120,10 @@ def dust_step(model, x, y, *, cfg: DustConfig = DustConfig(), step: int = 0, los
         for draw in range(start, min(start + cfg.chunk, cfg.population)):
             noise = _draw(layers, rows, seq, cfg=cfg, step=step, draw=draw)
             with torch.no_grad():
-                with _Perturb(layers, noise, +1.0) as plus:
+                with _Perturb(layers, noise, +cfg.sigma) as plus:
                     loss_plus = float(loss_fn(model(x), y))
                 plus_inputs = plus.inputs
-                with _Perturb(layers, noise, -1.0):
+                with _Perturb(layers, noise, -cfg.sigma):
                     loss_minus = float(loss_fn(model(x), y))
             coef = loss_scale * (loss_plus - loss_minus) / (2.0 * cfg.sigma * cfg.population)
             for name, layer in layers.items():

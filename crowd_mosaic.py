@@ -131,7 +131,8 @@ def aggregate(current: dict[str, torch.Tensor], deltas: list[dict[str, torch.Ten
         parts = [d[name].float() for d in clipped if name in d]
         mean = torch.stack(parts).mean(dim=0) if len(parts) > 1 else parts[0]
         prev = state.prev.get(name)
-        step = mean if prev is None else mean + cfg.outer_momentum * (mean - prev)
+        v = mean if prev is None else (cfg.outer_momentum * prev + mean)
+        step = mean + cfg.outer_momentum * v if cfg.outer_momentum > 0.0 else mean
         base = current.get(name)
         if cfg.trust_ratio and base is not None:
             rms_step = torch.sqrt((step.float() ** 2).mean())
@@ -141,7 +142,7 @@ def aggregate(current: dict[str, torch.Tensor], deltas: list[dict[str, torch.Ten
         # MOSAIC uploads are deltas (theta_k - theta), so the merge ADDS them.
         # Subtracting would move the model away from every slice's training.
         out[name] = (base if base is not None else torch.zeros_like(mean)) + cfg.outer_lr * step
-        state.prev[name] = mean.clone()
+        state.prev[name] = v.clone()
     return out, state
 
 
