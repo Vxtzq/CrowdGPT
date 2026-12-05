@@ -117,7 +117,7 @@ docker run -d --name crowdgpt --init --restart unless-stopped --stop-timeout 120
 docker run -d --name crowdgpt --init --restart unless-stopped --stop-timeout 120 --shm-size 8g --network host --gpus all -v crowdgpt-data:/data -e CROWDGPT_BACKEND=cuda ghcr.io/vxtzq/crowdgpt:cuda-latest
 ```
 
-Manual test builds publish `xpu-test`. GPU acceleration on Intel Arc is still unverified.
+The `xpu-test` tag becomes available after the first successful manual test build. GPU acceleration on Intel Arc is still unverified.
 
 ```bash
 docker run -d --name crowdgpt --init --restart unless-stopped --stop-timeout 120 --shm-size 8g --network host --device /dev/dri --security-opt seccomp=unconfined -v crowdgpt-data:/data -e CROWDGPT_BACKEND=xpu ghcr.io/vxtzq/crowdgpt:xpu-test

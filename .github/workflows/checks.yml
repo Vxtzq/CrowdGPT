@@ -168,10 +168,10 @@ jobs:
             fi
           }
 
-          published_build=$(image_build "$versioned")
-          if [[ "$published_build" == 0 ]]; then
-            docker compose -f docker-compose.yml -f "docker-compose.$BACKEND.yml" -f - \
-              build --push crowdgpt <<EOF
+          metadata="$RUNNER_TEMP/crowdgpt-build.json"
+          docker compose -f docker-compose.yml -f "docker-compose.$BACKEND.yml" -f - \
+            build --print --push crowdgpt <<EOF \
+            | docker buildx bake -f - --metadata-file "$metadata" crowdgpt
           services:
             crowdgpt:
               image: "$versioned"
@@ -183,9 +183,8 @@ jobs:
                   org.opencontainers.image.revision: "$GITHUB_SHA"
                   crowdgpt.build-number: "$GITHUB_RUN_NUMBER"
           EOF
-          fi
 
-          digest=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$versioned")
+          digest=$(jq -er '.crowdgpt["containerimage.digest"] | strings | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
           image_ref="$image@$digest"
           docker run --rm --network none "$image_ref" sh -ec '
             python -c "import torch"
