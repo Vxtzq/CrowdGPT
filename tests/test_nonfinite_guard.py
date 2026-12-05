@@ -100,7 +100,8 @@ class UnguardedStepTest(unittest.TestCase):
 class WiringTest(unittest.TestCase):
     def test_both_training_loops_step_through_the_guard(self):
         src = inspect.getsource(client.run_single_round_wrapper)
-        self.assertEqual(src.count("nfg.step(model, ob, oe, emit, micro_step)"), 2)
+        # Trailing arguments (e.g. emb_shared) may change; the result must be checked either way.
+        self.assertEqual(src.count("if not nfg.step(model, ob, oe, emit, micro_step"), 2)
         self.assertNotIn("_clip_base_grads(model)\n", src)   # no unguarded clip-and-step left
 
     def test_non_finite_weights_are_never_encoded(self):
