@@ -140,7 +140,7 @@ def decode_block(raw: bytes) -> tuple[np.ndarray, np.ndarray, int]:
     """
     if raw[:4] != MAGIC:
         raise ValueError(f"not a sparse delta block: {raw[:4]!r}")
-    if len(raw) < 8:
+    if len(raw) < HEADER_BYTES:
         raise ValueError("short sparse delta header")
     count, total = struct.unpack("<II", raw[4:12])
     need = block_bytes(count)

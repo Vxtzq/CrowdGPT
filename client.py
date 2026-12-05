@@ -316,7 +316,7 @@ class UnitCheckpoint:
             log.warning(f"Unit checkpoint load failed ({e}); starting the unit over")
             return None
 
-    def maybe_save(self, model, optimizers, *, micro_step, tt, loss_sum, loss_sq, loss_count):
+    def maybe_save(self, model, optimizers, *, micro_step, tt, loss_sum, loss_sq, loss_count, opt_steps=0):
         if not self.enabled or micro_step - self._last < self.every: return
         self._last = micro_step
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -327,7 +327,7 @@ class UnitCheckpoint:
                         "optim_engram": optimizers[1].state_dict(),
                         "counters": {"micro_step": int(micro_step), "tokens": int(tt),
                                      "loss_sum": float(loss_sum), "loss_sq": float(loss_sq),
-                                     "loss_count": int(loss_count)}},
+                                     "loss_count": int(loss_count), "opt_steps": int(opt_steps)}},
                        tmp)
             os.replace(tmp, self.path)
         except Exception as e:
@@ -3005,7 +3005,7 @@ class SotaGPT(nn.Module):
             head_gpu = int(gpu_layers) >= N_LAYERS; self.loss_chunk_hint = LOSS_CHUNK
         self.gpu_layers = 0 if is_cpu else max(0, min(N_LAYERS, int(gpu_layers)))
         self.gpu_layer_set = set(range(self.gpu_layers))
-        self.head_on_gpu = bool(head_gpu) and not is_cpu
+        self.head_on_gpu = bool(head_gpu) and not is_cpu and not bool(force_head_cpu)
         self.optim_offload = bool(optim_offload) and not is_cpu   # read by _build_optimizers
         _u8 = u8_override if u8_override is not None else (
             has_bitsandbytes() and device is not None and device.type in ('cuda', 'rocm'))
@@ -3210,7 +3210,7 @@ class StreamingShardDataset:
         if self.n == 0: return True
         if self.cohort_mode: return False
         cover = max(1, int(self.n) // max(1, int(bs)))   # windows in the slice / windows per step
-        return self.steps_used >= max(self.STEPS_PER_SUBCHUNK, cover)
+        return self.steps_used >= cover
 
     def advance(self, srv=None, fmt="bf16"):
         no = self.off + self.sub_size
@@ -3953,7 +3953,7 @@ def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
     while True:
         try:
             lo, cards = _fwl(model, x, y, sl, ua, ad, ls, preview=preview, loss_chunk=ladder.loss_chunk)
-            lo = _add_mtp(model, lo, x, y)
+            lo = _add_mtp(model, lo, x, y, loss_scale=ls)
             lo.backward(); return lo, cards
         except RuntimeError as e:
             if not _is_oom(e): raise
@@ -4146,7 +4146,7 @@ def _attach_mtp(model, emit=None):
     return cfg
 
 
-def _add_mtp(model, loss, x, y):
+def _add_mtp(model, loss, x, y, loss_scale=1.0):
     """Fold the multi-token term into the step's loss (no-op when unattached).
 
     Only the whole-trunk path can use it: a MOSAIC/SOLO slice has no readout of
@@ -4157,7 +4157,7 @@ def _add_mtp(model, loss, x, y):
     cfg = _mtp_config()
     if cfg is None: return loss
     import crowd_mtp
-    return loss + crowd_mtp.mtp_loss(model, x, y, cfg)
+    return loss + crowd_mtp.mtp_loss(model, x, y, cfg) * float(loss_scale)
 
 
 def _build_model(bn, device, iw, ie, emit, bs=1, sl=MAX_SEQ_LEN,
@@ -4251,17 +4251,41 @@ class _OffloadAdamW:
     VRAM cost changes (weights + grads on the GPU, 8 instead of 16 bytes per parameter).
     """
     def __init__(self, params, lr=1e-4, betas=(0.9, 0.95), weight_decay=0.01):
-        self.params = list(params)
-        self.device = self.params[0].device if self.params else None
+        raw = list(params)
         self.pinned = True
-        self.host, self._gbuf = [], []
-        for p in self.params:
-            h = self._host_like(p.detach().to("cpu", dtype=torch.float32, copy=True))
-            g = self._host_like(torch.zeros_like(h))
-            h.requires_grad_(True)
-            self.host.append(h); self._gbuf.append(g)
-        self.opt = torch.optim.AdamW(self.host, lr=lr, betas=betas, weight_decay=weight_decay)
+        self.params, self.host, self._gbuf = [], [], []
+        self._by_id = {}
+        host_groups = []
+        if raw and isinstance(raw[0], dict):
+            for grp in raw:
+                h_params = []
+                for p in grp["params"]:
+                    h = self._host_like(p.detach().to("cpu", dtype=torch.float32, copy=True))
+                    g = self._host_like(torch.zeros_like(h))
+                    h.requires_grad_(True)
+                    self._by_id[id(p)] = len(self.params)
+                    self.params.append(p); self.host.append(h); self._gbuf.append(g)
+                    h_params.append(h)
+                if h_params:
+                    host_groups.append({**grp, "params": h_params})
+        else:
+            for p in raw:
+                h = self._host_like(p.detach().to("cpu", dtype=torch.float32, copy=True))
+                g = self._host_like(torch.zeros_like(h))
+                h.requires_grad_(True)
+                self._by_id[id(p)] = len(self.params)
+                self.params.append(p); self.host.append(h); self._gbuf.append(g)
+            host_groups = self.host
+        self.device = self.params[0].device if self.params else None
+        self.opt = torch.optim.AdamW(host_groups, lr=lr, betas=betas, weight_decay=weight_decay)
         self.param_groups = self.opt.param_groups
+
+    @torch.no_grad()
+    def sync_param(self, param):
+        """Copy an in-place GPU parameter mutation (e.g. `_wte_project_step`) back to the host master."""
+        idx = self._by_id.get(id(param))
+        if idx is not None:
+            self.host[idx].copy_(param.detach().to("cpu", dtype=torch.float32))
 
     def _host_like(self, t):
         if not self.pinned: return t
@@ -4300,6 +4324,9 @@ class _MultiOpt:
         for o in self.opts: o.zero_grad(set_to_none=set_to_none)
     def step(self):
         for o in self.opts: o.step()
+    def sync_param(self, param):
+        for o in self.opts:
+            if hasattr(o, "sync_param"): o.sync_param(param)
 
     # Optimizer.load_state_dict maps state to parameters by position and checks only the
     # group sizes, so record each child's type and parameter shapes and refuse a change.
@@ -4318,41 +4345,90 @@ class _MultiOpt:
         self.check_state_dict(state)
         for o, s in zip(self.opts, state["optimizers"]): o.load_state_dict(s)
 
+def _env_float_client(name, default):
+    raw = os.environ.get(name)
+    if raw is None or not str(raw).strip(): return float(default)
+    try:
+        v = float(raw)
+        return v if math.isfinite(v) and v > 0 else float(default)
+    except (TypeError, ValueError):
+        return float(default)
+
 def _build_optimizers(model, lr=1e-4, force_mode=None):
     """force_mode: None = native, "adamw8bit" = force 8bit, "adamw32" = force fp32.
     Must be preserved across OOM-driven rebuilds (_on_step_down) or a client forced into an
     fp32 pool by the server will silently flip back to 8bit after a VRAM step-down."""
-    bp = [p for n, p in model.named_parameters() if not n.startswith('engram.')]
+    base_lr = _env_float_client("CROWDGPT_CLIENT_LR", lr)
+    eng_lr = _env_float_client("CROWDGPT_CLIENT_ENGRAM_LR", lr)
     ep = list(model.engram.parameters())
+    # Exclude 1D parameters (LayerNorm weights/biases) and token embeddings (wte/lm_head)
+    # from weight decay: decaying LayerNorm gains toward 0 and shrinking unseen vocab rows
+    # destabilizes representation scale and amplifies embedding drift.
     groups = {}
-    for p in bp: groups.setdefault(p.device.type, []).append(p)
+    for n, p in model.named_parameters():
+        if n.startswith('engram.'): continue
+        no_decay = (p.dim() < 2) or n.endswith('wte.weight') or n.endswith('lm_head.weight')
+        bucket = groups.setdefault(p.device.type, ([], []))
+        bucket[1 if no_decay else 0].append(p)
     use_8bit = (_predict_optim(train_backend, force_mode=force_mode) == "adamw8bit"); opts = []
     offload = bool(getattr(model, "optim_offload", False)) and not use_8bit
-    for dev_type, ps in groups.items():
+    for dev_type, (decay_ps, nodecay_ps) in groups.items():
+        pgs = []
+        if decay_ps: pgs.append({"params": decay_ps, "weight_decay": 0.01})
+        if nodecay_ps: pgs.append({"params": nodecay_ps, "weight_decay": 0.0})
+        if not pgs: continue
         o = None
         if dev_type == 'cuda' and offload:
-            o = _OffloadAdamW(ps, lr=lr, betas=(0.9, 0.95), weight_decay=0.01)
+            o = _OffloadAdamW(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01)
         elif dev_type == 'cuda' and use_8bit:
             try:
                 import bitsandbytes as bnb
-                o = bnb.optim.AdamW8bit(ps, lr=lr, betas=(0.9, 0.95), weight_decay=0.01)
+                o = bnb.optim.AdamW8bit(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01)
             except Exception: o = None
-        if o is None: o = torch.optim.AdamW(ps, lr=lr, betas=(0.9, 0.95), weight_decay=0.01, **({} if dev_type in ('cpu', 'cuda') else {"foreach": False}))
+        if o is None: o = torch.optim.AdamW(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01, **({} if dev_type in ('cpu', 'cuda') else {"foreach": False}))
         opts.append(o)
     ob = _MultiOpt(opts)
-    try: oe = torch.optim.SparseAdam(ep, lr=lr)
-    except Exception: oe = torch.optim.AdamW(ep, lr=lr, weight_decay=0.01)
+    try: oe = torch.optim.SparseAdam(ep, lr=eng_lr)
+    except Exception: oe = torch.optim.AdamW(ep, lr=eng_lr, weight_decay=0.0)
     return ob, oe
 
-def _clip_base_grads(model, max_norm=1.0):
+def _clip_base_grads(model, max_norm=None):
     """Clip only dense base-model grads; engram rows are sparse and coalesce in SparseAdam.
 
     Returns the total norm before clipping (a 0-d tensor), which `_NonFiniteGuard` reads.
     """
+    clip = _env_float_client("CROWDGPT_CLIENT_GRAD_CLIP", 1.0) if max_norm is None else float(max_norm)
     return torch.nn.utils.clip_grad_norm_(
         [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith('engram.')],
-        max_norm,
+        clip,
     )
+
+def _engram_grads_finite(model):
+    """True when all present engram gradients (sparse or dense) are finite."""
+    eng = getattr(model, "engram", None)
+    if eng is None: return True
+    for p in eng.parameters():
+        g = p.grad
+        if g is None: continue
+        vals = g._values() if g.is_sparse else g
+        if vals.numel() > 0 and not bool(torch.isfinite(vals).all()):
+            return False
+    return True
+
+@torch.no_grad()
+def _rescale_partial_grads(model, accum_target, accum_count):
+    """Rescale gradients accumulated with `loss_scale = 1/accum_target` when only
+    `accum_count < accum_target` micro-steps ran, so gradient clipping sees the true mean."""
+    if accum_count <= 0 or accum_count >= accum_target:
+        return
+    factor = float(accum_target) / float(accum_count)
+    for p in model.parameters():
+        g = p.grad
+        if g is None: continue
+        if g.is_sparse:
+            g._values().mul_(factor)
+        else:
+            g.mul_(factor)
 
 NONFINITE_STEP_LIMIT = 3
 
@@ -4430,17 +4506,22 @@ class _NonFiniteGuard:
     after NONFINITE_STEP_LIMIT of them the task is abandoned instead of burning the rest of it.
     """
     def __init__(self, limit=NONFINITE_STEP_LIMIT):
-        self.limit = int(limit); self.skipped = 0
+        self.limit = int(limit); self.skipped = 0; self.applied = 0
 
     def step(self, model, ob, oe, emit=None, micro_step=0, emb_shared=None):
         """Clip and step both optimizers if the gradients are finite. False → abandon the task."""
         gn = _clip_base_grads(model)
-        if gn is None or bool(torch.isfinite(gn)):
+        if (gn is None or bool(torch.isfinite(gn))) and _engram_grads_finite(model):
             beta = _EMB_SHARED if emb_shared is None else emb_shared
             _m0 = _wte_row_mean(model) if beta < 1.0 else None
             ob.step(); ob.zero_grad(set_to_none=True)
-            _wte_project_step(model, _m0, beta)
+            if beta < 1.0:
+                _wte_project_step(model, _m0, beta)
+                wte = getattr(model, "wte", None)
+                if wte is not None and hasattr(ob, "sync_param"):
+                    ob.sync_param(wte.weight)
             oe.step(); oe.zero_grad(set_to_none=True)
+            self.applied += 1
             return True
         self.skipped += 1
         ob.zero_grad(set_to_none=True); oe.zero_grad(set_to_none=True)
@@ -4684,7 +4765,7 @@ def _write_base_delta_bf16(gz, model, iw_bf16, piece=16 * 1024 * 1024):
         extra = None
         if n.endswith('.base.weight'):
             mod = lora.get(n[:-len('.base.weight')])
-            if mod is not None: extra = mod.delta_weight().detach().reshape(-1).float()
+            if mod is not None: extra = mod.delta_weight().detach().reshape(-1).to('cpu', torch.float32)
         for i in range(0, s, piece):
             cur = flat[i:i + piece].to('cpu', torch.float32)
             if extra is not None: cur = cur + extra[i:i + cur.numel()]
@@ -4823,7 +4904,7 @@ def _write_delta_file_ngd1(path, header_bytes, model, iw_bf16, piece=4_000_000):
         extra = None
         if name.endswith('.base.weight'):
             mod = lora.get(name[:-len('.base.weight')])
-            if mod is not None: extra = mod.delta_weight().detach().reshape(-1).float()
+            if mod is not None: extra = mod.delta_weight().detach().reshape(-1).to('cpu', torch.float32)
         for i in range(0, size, piece):
             cur = flat[i:i + piece].to('cpu', torch.float32)
             if extra is not None: cur = cur + extra[i:i + cur.numel()]
@@ -5268,6 +5349,7 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         _bs_est = recommend_batch_size(sl, force_mode=optim_mode)
         _BS_STATE["declared"] = int(_bs_est)
+        _BS_STATE["downscales"] = 0
         bs = _bs_est
         predegrade = False
         if cohort_mode and cc_bs and int(cc_bs) > 0:
@@ -5337,6 +5419,8 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         ladder = DegradeLadder(model, on_step_down=_on_step_down)
         nfg = _NonFiniteGuard()
+        if _resumed:
+            nfg.applied = int(_resumed.get("opt_steps", 0))
         def _abandon_nonfinite():
             emit('log', f"Training produced non-finite gradients {nfg.skipped} times; abandoning this task "
                         f"without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h).")
@@ -5347,7 +5431,7 @@ def run_single_round_wrapper(srv, at, se, emit):
         else:
             CAL_MAX_MICRO = max(CAL_MIN_MICRO, min(as_, CAL_MAX_MICRO_HARD))
             if model.main_device.type == 'cpu': CAL_MAX_MICRO = 1
-            emit('status', 'calibrating'); ob.zero_grad(set_to_none=True)
+            emit('status', 'calibrating'); ob.zero_grad(set_to_none=True); cal_count = 0
             while (micro_step < CAL_MAX_MICRO) and ((time.time() - cs_) < CAL_TIME_BUDGET):
                 if hb.should_stop() or se.is_set(): return
                 if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
@@ -5356,7 +5440,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                 want_preview = ((micro_step + 1) % PREVIEW_EVERY == 0) if train_backend == 'ROCM' else ((micro_step == 0) or ((micro_step + 1) % PREVIEW_EVERY == 0))
                 try: lo, cards = _train_step(model, step_x, step_y, step_sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
                 except CohortAbort: return
-                lval = float(lo.item()); micro_step += 1
+                lval = float(lo.item()); micro_step += 1; cal_count += 1
                 _unscaled = lval * as_
                 if math.isfinite(_unscaled):   # a NaN would poison the mean the coordinator is sent
                     last_step_loss = _unscaled
@@ -5371,10 +5455,12 @@ def run_single_round_wrapper(srv, at, se, emit):
                 emit('cal_stats', {'step': micro_step, 'total': target_micro_steps, 'loss': safe_float(lval * as_, 10.0), 'tps': safe_float(current_tps), 'time_left': safe_float((remaining if micro_step >= CAL_MIN_MICRO else 0) / 60.0)})
                 tt += step_x.numel(); del lo, x, y, step_x, step_y
             if hb.should_stop() or se.is_set(): return
-            if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
-            uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
-                           loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
-                           loss_count=round_loss_count); gc.collect()
+            if cal_count > 0:
+                _rescale_partial_grads(model, as_, cal_count)
+                if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
+                uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
+                               loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
+                               loss_count=round_loss_count, opt_steps=nfg.applied); gc.collect()
 
         if se.is_set(): return
         if cohort_mode: dl = float('inf'); target_micro_steps = int(cc_steps)
@@ -5416,10 +5502,11 @@ def run_single_round_wrapper(srv, at, se, emit):
                     emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': safe_float(als / max(1, accum_count), 10.0), 'tps': safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': safe_float(max(0, rem_time / 60))})
                 del lo, x, y
             if hb.should_stop() or se.is_set() or accum_count == 0: break
+            _rescale_partial_grads(model, as_, accum_count)
             if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
             uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
                            loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
-                           loss_count=round_loss_count)
+                           loss_count=round_loss_count, opt_steps=nfg.applied)
 
         _train_s = time.monotonic() - _train_t0
         timing.phase("train", _train_s, tokens=tt, steps=micro_step)
@@ -5471,8 +5558,10 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         submit_extra = {
             "paradigm": _paradigm_name() or "backprop",
-            "deltaSchema": "embproj1" if _EMB_SHARED < 1.0 else "plain",
+            "deltaSchema": "embproj1" if _beta_step < 1.0 else "plain",
             "dilocoInner": int(os.environ.get("CROWDGPT_DILOCO_INNER", "0") or 0),
+            "optimizerSteps": int(nfg.applied),
+            "accum": int(as_),
             "crossCheckUsed": cohort_mode,
             "actualSeed": int(cc_seed) if (cohort_mode and cc_seed is not None) else None,
             "actualSteps": int(micro_step),

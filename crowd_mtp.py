@@ -105,7 +105,7 @@ def mtp_loss(model, x, y, cfg: MTPConfig = MTPConfig(), *, hidden=None):
             continue
         # position t predicts y[t + depth]; the main head owns depth 0.
         logits = predict_logits(model, hidden, depth)[:, : y.shape[1] - depth, :]
-        target = y[:, depth:]
+        target = y[:, depth:].to(logits.device)
         loss_k = F.cross_entropy(logits.reshape(-1, vocab), target.reshape(-1))
         total = loss_k if total is None else total + loss_k
         used += 1

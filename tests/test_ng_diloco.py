@@ -114,10 +114,10 @@ class OuterOptimizerTests(unittest.TestCase):
         theta = np.zeros(1, dtype=np.float32)
         first = opt.step(theta, np.array([1.0], dtype=np.float32))
         second = opt.step(first, np.array([1.0], dtype=np.float32))
-        # step 1: prev is zero, so direction = g*(1+m) = 1.5
+        # step 1: v1 = 1.0, nesterov direction = g + 0.5*v1 = 1.5 -> theta = -0.15
         self.assertAlmostEqual(float(first[0]), -0.1 * 1.5, places=5)
-        # step 2: prev == g, so direction = 1 and only lr is applied
-        self.assertAlmostEqual(float(second[0]), -0.15 - 0.1, places=5)
+        # step 2: v2 = 0.5*1.0 + 1.0 = 1.5, nesterov direction = 1.0 + 0.5*1.5 = 1.75
+        self.assertAlmostEqual(float(second[0]), -0.15 - 0.1 * 1.75, places=5)
 
     def test_state_round_trips(self):
         opt = diloco.OuterOptimizer(lr=0.3, momentum=0.8)
