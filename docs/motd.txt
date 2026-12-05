@@ -1,4 +1,4 @@
-CrowdGPT Client v4.11 changelog:
-- Fixed bugs introduced by 4.10
+CrowdGPT Client v4.12 changelog:
+- Fixed bugs introduced by 4.11
 - Merged countless pull requests
 Check GitHub or Discord for more infos
