@@ -47,6 +47,48 @@ class InitialCheckpointingTest(unittest.TestCase):
         self.assertTrue(decide("unknown"))
 
 
+class LossCheckpointingTest(unittest.TestCase):
+    """The loss head is the most expensive recompute; it follows the same memory signal."""
+
+    class _FakeModel:
+        def __init__(self, use_ckpt):
+            self.use_ckpt = use_ckpt
+
+        def head_weight(self, dtype=None):
+            return torch.zeros(4, 8)
+
+        def forward_features(self, x, use_chunked=True, use_ckpt=True, stream_dtype=None, head_w=None):
+            return torch.zeros(x.shape[0], x.shape[1], 8)
+
+    def _run(self, use_ckpt, loss_chunk=4, sl=8):
+        ckpt_calls, ce_calls = [], []
+
+        def fake_ckpt(fn, *a, **k):
+            ckpt_calls.append(fn)
+            return fn(*a)   # checkpoint consumes its own kwargs before calling fn
+
+        def fake_ce(xs, w, ys, pos_step=64):
+            ce_calls.append(pos_step)
+            return torch.zeros((), requires_grad=True)
+
+        m = self._FakeModel(use_ckpt)
+        x = torch.zeros(1, sl, dtype=torch.long)
+        with mock.patch.object(client, "checkpoint", fake_ckpt), \
+             mock.patch.object(client, "_chunk_ce", fake_ce):
+            client._fwl(m, x, x, sl, False, None, loss_chunk=loss_chunk)
+        return ckpt_calls, ce_calls
+
+    def test_loss_chunks_are_not_checkpointed_when_the_model_is_not(self):
+        ckpt_calls, ce_calls = self._run(use_ckpt=False)
+        self.assertEqual(ckpt_calls, [])
+        # With memory to spare, a chunk is projected in one piece instead of 64 positions at a time.
+        self.assertTrue(ce_calls and all(p == 4 for p in ce_calls))
+
+    def test_loss_chunks_are_checkpointed_when_the_model_is(self):
+        ckpt_calls, _ = self._run(use_ckpt=True)
+        self.assertEqual(len(ckpt_calls), 2)
+
+
 class WiringTest(unittest.TestCase):
     def test_model_takes_its_default_from_the_planner(self):
         # The regression: SotaGPT never assigned use_ckpt, so `_fwl` always fell back to True.
@@ -55,7 +97,9 @@ class WiringTest(unittest.TestCase):
         self.assertIn("[VRAM] activation checkpointing off", src)   # visible in the client log
 
     def test_forward_reads_the_model_flag(self):
-        self.assertIn("use_ckpt=bool(getattr(m, 'use_ckpt', True))", inspect.getsource(client._fwl))
+        src = inspect.getsource(client._fwl)
+        self.assertIn("ckpt = bool(getattr(m, 'use_ckpt', True))", src)
+        self.assertIn("use_ckpt=ckpt", src)
 
     def test_oom_ladder_still_turns_checkpointing_back_on_first(self):
         src = inspect.getsource(client._train_step_safe)
