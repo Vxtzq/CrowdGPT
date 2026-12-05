@@ -197,8 +197,8 @@ jobs:
             printf 'Invalid crowdgpt.build-number on %s: %s\n' "$MOVING" "$current" >&2
             exit 1
           fi
-          if (( GITHUB_RUN_NUMBER > current )); then
+          if (( GITHUB_RUN_NUMBER >= current )); then
             docker buildx imagetools create --prefer-index=false --tag "$MOVING" "$CLIENT_REF"
           else
-            echo "$MOVING is already at build $current"
+            echo "$MOVING is already at newer build $current"
           fi
