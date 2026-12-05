@@ -104,7 +104,9 @@ class CheckpointContinuation(unittest.TestCase):
         group = child.param_groups[0]
         self.assertEqual(group["lr"], LR)
         self.assertEqual(tuple(group["betas"]), (0.9, 0.95))
-        self.assertEqual(group["weight_decay"], 0.01)
+        # alpha and beta are 1-D, so since 4.16 they sit in the no-decay group (#222);
+        # test_training_fixes covers the split itself.
+        self.assertEqual(group["weight_decay"], 0.0)
         self.assertEqual((params[0].dtype, params[0].device.type), (torch.float32, "cpu"))
         self.assertIsInstance(oe, torch.optim.SparseAdam)
         self.assertTrue(all(p is q for p, q in zip(oe.param_groups[0]["params"], model.engram.parameters())))
@@ -121,14 +123,14 @@ class CheckpointContinuation(unittest.TestCase):
         micro_steps = ACCUM * 2
         tokens = BATCHES[0].numel() * micro_steps
         checkpoint.maybe_save(model, (ob, oe), micro_step=micro_steps, tt=tokens,
-                              loss_sum=5.0, loss_sq=7.0, loss_count=micro_steps)
+                              loss_sum=5.0, loss_sq=7.0, loss_count=micro_steps, opt_steps=2)
         self.assertTrue(checkpoint.path.exists(), "unit checkpoint was not written")
         self.optimizer_step(model, (ob, oe), 2)                       # step 3, uninterrupted
 
         fresh, (ob2, oe2) = self.new_unit()
         counters = client.UnitCheckpoint("continuation", CKPT_EVERY).load(fresh, (ob2, oe2))
         self.assertEqual(counters, {"micro_step": micro_steps, "tokens": tokens, "loss_sum": 5.0,
-                                    "loss_sq": 7.0, "loss_count": micro_steps})
+                                    "loss_sq": 7.0, "loss_count": micro_steps, "opt_steps": 2})
         self.optimizer_step(fresh, (ob2, oe2), 2)                     # step 3, reloaded
 
         a, b = model.state_dict(), fresh.state_dict()

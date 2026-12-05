@@ -55,7 +55,7 @@ class UnitCheckpointTest(unittest.TestCase):
 
     def save(self, checkpoint, model, optimizers, step):
         checkpoint.maybe_save(model, optimizers, micro_step=step, tt=4 * step,
-                              loss_sum=5, loss_sq=7, loss_count=step)
+                              loss_sum=5, loss_sq=7, loss_count=step, opt_steps=step)
 
     def assert_round_trip(self, device, interval, accumulation):
         model, optimizers = self.unit(device)
@@ -70,7 +70,7 @@ class UnitCheckpointTest(unittest.TestCase):
         resumed = client.UnitCheckpoint("task", interval)
         self.assertEqual(resumed.load(fresh, restored), {
             "micro_step": step, "tokens": 4 * step, "loss_sum": 5, "loss_sq": 7,
-            "loss_count": step,
+            "loss_count": step, "opt_steps": step,
         })
         self.assertEqual(len(restored[0].opts), 2)
         children = (*optimizers[0].opts, optimizers[1])

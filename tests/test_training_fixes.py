@@ -6,15 +6,20 @@ import sys
 import unittest
 from pathlib import Path
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError:  # the stdlib-only CI job
+    np = None
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from crowdgpt_ng import diloco  # noqa: E402
+if np is not None:
+    from crowdgpt_ng import diloco  # noqa: E402
 
 
+@unittest.skipIf(np is None, "numpy is required for the outer-loop tests")
 class DilocoOuterOptimizerRegressionTests(unittest.TestCase):
     """OuterOptimizer must match canonical PyTorch Nesterov / heavy-ball SGD."""
 
