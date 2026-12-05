@@ -74,8 +74,21 @@ for that family's GPUs, plus the client. Images are published for each client re
 | `rocm-<family>-test` | Pre-release builds for testing. Not for normal use. |
 | `rocm-base-<family>-<hash>` | PyTorch and bitsandbytes only, without the client. Used to build the others. |
 
-Compose builds the image locally, so start a prebuilt image with `docker run` or
-`podman run`. The command applies the same settings as `docker-compose.rocm.yml`:
+To run one with Compose, use `docker-compose.rocm-prebuilt.yml` on its own (it does not
+combine with `docker-compose.yml`, and it also works copied out of the repository):
+
+```bash
+docker compose -f docker-compose.rocm-prebuilt.yml up -d
+# podman-compose ignores the ipc key, so pass it yourself:
+podman-compose --podman-run-args=--ipc=host -f docker-compose.rocm-prebuilt.yml up -d
+```
+
+Set `CROWDGPT_IMAGE` (in `.env` or the shell) to pick another family or pin a release, e.g.
+`ghcr.io/vxtzq/crowdgpt:rocm-gfx120x-4.11-b12`. The file fixes the project name to
+`crowdgpt`, so it reuses the `crowdgpt_crowdgpt-data` volume of an existing Compose install.
+
+Without Compose, start it with `docker run` or `podman run`. The command applies the same
+settings as `docker-compose.rocm.yml`:
 
 ```bash
 docker run -d --init --name crowdgpt --pull=always \

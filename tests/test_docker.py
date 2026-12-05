@@ -275,6 +275,10 @@ class ComposeWebTest(unittest.TestCase):
         # The ROCm overlay uses Compose's !reset tag, which PyYAML cannot load.
         rocm = Path(ROOT, "docker-compose.rocm.yml").read_text()
         self.assertIn('CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-1}"', rocm)
+        prebuilt = yaml.safe_load(Path(ROOT, "docker-compose.rocm-prebuilt.yml").read_text())
+        env = prebuilt["services"]["crowdgpt"]["environment"]
+        self.assertEqual(env["CROWDGPT_NO_UPDATE"], "${CROWDGPT_NO_UPDATE:-0}")
+        self.assertEqual(env["CROWDGPT_ROCM_AUTOUPDATE"], "${CROWDGPT_ROCM_AUTOUPDATE:-1}")
 
     def test_web_variables_are_documented(self):
         keys = [k for k in self.service["environment"] if k.startswith("CROWDGPT_WEB")]
