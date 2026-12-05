@@ -4391,14 +4391,19 @@ def _emb_shared_beta(created_ms):
 
 
 def _wte_row_mean(model, rows=8192):
-    """Mean over the rows of wte.weight, in fp64, chunked so no 0.9 GB temporary is built."""
+    """Mean over the rows of wte.weight, chunked so no 0.9 GB temporary is built.
+
+    Accumulated in fp64 where the device supports it: MPS has no float64, and a
+    151 669-row sum in fp32 would lose the low bits the projection is meant to keep.
+    """
     wte = getattr(model, "wte", None)
     if wte is None:
         return None
     w = wte.weight.detach()
-    acc = torch.zeros(w.shape[1], dtype=torch.float64, device=w.device)
+    acc_dtype = torch.float32 if w.device.type == "mps" else torch.float64
+    acc = torch.zeros(w.shape[1], dtype=acc_dtype, device=w.device)
     for i in range(0, w.shape[0], rows):
-        acc += w[i:i + rows].float().sum(0).double()
+        acc += w[i:i + rows].float().sum(0).to(acc_dtype)
     return acc / w.shape[0]
 
 
