@@ -57,7 +57,7 @@ python3 tools/sign_release.py gen-key --out ~/recovery.pem    # once; store it o
 signature and clients will (safely) refuse the update until you sign again.
 
 If checks fail on the push that updates `docs/version.txt.sig`, the release images are skipped.
-After fixing the checks, go to **Actions → checks → Run workflow**, select `main`, and leave
+After fixing the checks, go to **Actions → xpu-cuda-cpu-images → Run workflow**, select `main`, and leave
 `skip_checks` off to publish the current signed release.
 
 ## What this does and does not protect against
@@ -88,7 +88,7 @@ these commands verify the CPU release and pull the same digest.
 IMAGE=ghcr.io/vxtzq/crowdgpt
 DIGEST=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:cpu-latest")
 cosign verify "$IMAGE@$DIGEST" -a channel=release \
-  --certificate-identity "https://github.com/Vxtzq/CrowdGPT/.github/workflows/checks.yml@refs/heads/main" \
+  --certificate-identity "https://github.com/Vxtzq/CrowdGPT/.github/workflows/xpu-cuda-cpu-images.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
   && docker pull "$IMAGE@$DIGEST"
 ```

@@ -3,18 +3,14 @@ name: checks
 on:
   push:
   pull_request:
-  workflow_dispatch:
-    inputs:
-      skip_checks:
-        description: Publish signed test images even if checks fail
-        type: boolean
-        default: false
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
   checks:
     runs-on: ubuntu-latest
-    outputs:
-      signed_release: ${{ steps.release.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,130 +66,3 @@ jobs:
       - name: Release signature matches client files
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: python tools/sign_release.py verify
-
-      - name: Detect signed client release
-        id: release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        env:
-          BASE_SHA: ${{ github.event.before }}
-        run: |
-          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
-            exit 0
-          fi
-          changed=$(git diff --name-only "$BASE_SHA" "$GITHUB_SHA" -- docs/version.txt.sig)
-          if [ -n "$changed" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
-
-  publish:
-    needs: checks
-    if: >-
-      ${{
-        !cancelled() && github.ref == 'refs/heads/main' && (
-          (github.event_name == 'workflow_dispatch' && inputs.skip_checks) ||
-          (needs.checks.result == 'success' && (
-            github.event_name == 'workflow_dispatch' ||
-            (github.event_name == 'push' && github.repository == 'Vxtzq/CrowdGPT' &&
-             needs.checks.outputs.signed_release == 'true')
-          ))
-        )
-      }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-
-    strategy:
-      fail-fast: false
-      matrix:
-        # XPU runtime on Intel Arc is unverified. Keep it in manual test builds.
-        backend: [cpu, cuda, xpu]
-        exclude: >-
-          ${{ fromJSON(
-            github.event_name == 'workflow_dispatch' && inputs.skip_checks &&
-            '[]' || '[{"backend":"xpu"}]'
-          ) }}
-
-    concurrency:
-      group: crowdgpt-publish-${{ matrix.backend }}
-      queue: max
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-
-      - name: Publish ${{ matrix.backend }}
-        env:
-          BACKEND: ${{ matrix.backend }}
-          TEST_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.skip_checks }}
-        run: |
-          set -euo pipefail
-
-          version=$(head -n 1 docs/version.txt)
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          if [[ "$TEST_BUILD" == true ]]; then
-            channel=test
-            versioned="$image:$BACKEND-test-$version-b$GITHUB_RUN_NUMBER"
-            moving_tag="$image:$BACKEND-test"
-          else
-            channel=release
-            versioned="$image:$BACKEND-$version-b$GITHUB_RUN_NUMBER"
-            moving_tag="$image:$BACKEND-latest"
-          fi
-
-          image_build() {
-            local result
-            if result=$(docker buildx imagetools inspect \
-              --format '{{index .Image.Config.Labels "crowdgpt.build-number"}}' "$1" 2>&1); then
-              if [[ ! "$result" =~ ^[1-9][0-9]*$ ]]; then
-                printf 'Invalid crowdgpt.build-number on %s: %s\n' "$1" "$result" >&2
-                return 1
-              fi
-              printf '%s\n' "$result"
-            elif [[ "$result" == *"$1: not found"* ]]; then
-              printf '0\n'
-            else
-              printf '%s\n' "$result" >&2
-              return 1
-            fi
-          }
-
-          metadata="$RUNNER_TEMP/crowdgpt-build.json"
-          docker compose -f docker-compose.yml -f "docker-compose.$BACKEND.yml" -f - \
-            build --print --push crowdgpt <<EOF \
-            | docker buildx bake -f - --metadata-file "$metadata" crowdgpt
-          services:
-            crowdgpt:
-              image: "$versioned"
-              build:
-                network: default
-                labels:
-                  org.opencontainers.image.source: "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-                  org.opencontainers.image.version: "$version"
-                  org.opencontainers.image.revision: "$GITHUB_SHA"
-                  crowdgpt.build-number: "$GITHUB_RUN_NUMBER"
-          EOF
-
-          digest=$(jq -er '.crowdgpt["containerimage.digest"] | strings | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
-          image_ref="$image@$digest"
-          docker run --rm --network none "$image_ref" sh -ec '
-            python -c "import torch"
-            python client.py --help
-          '
-          cosign sign --yes -a "channel=$channel" "$image_ref"
-
-          # Checks may finish out of order across runs.
-          current_build=$(image_build "$moving_tag")
-          if (( GITHUB_RUN_NUMBER >= current_build )); then
-            docker buildx imagetools create --prefer-index=false --tag "$moving_tag" "$image_ref"
-          fi
