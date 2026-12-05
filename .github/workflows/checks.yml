@@ -1,12 +1,13 @@
 name: checks
 
+permissions:
+  contents: read
+
 on:
   push:
   pull_request:
+  # rocm-images.yml runs these checks before it publishes.
   workflow_call:
-
-permissions:
-  contents: read
 
 jobs:
   checks:
