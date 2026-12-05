@@ -47,12 +47,13 @@ class ChunkPacing(unittest.TestCase):
         d.steps_used = 1110
         self.assertIs(d.needs_new_subchunk(2), True)
 
-    def test_the_500_step_floor_still_applies_to_a_tiny_slice(self):
-        # A slice smaller than the floor must not make the client advance every few steps.
+    def test_a_tiny_slice_is_read_once_then_the_client_advances(self):
+        # Since 4.16 there is no 500-step floor: re-reading a small slice overfit it (#222).
+        # 50 windows at bs=2 are covered in 25 steps.
         d = _ds(50, cohort=False)
-        d.steps_used, d.STEPS_PER_SUBCHUNK = 499, 500
+        d.steps_used, d.STEPS_PER_SUBCHUNK = 24, 500
         self.assertIs(d.needs_new_subchunk(2), False)
-        d.steps_used = 500
+        d.steps_used = 25
         self.assertIs(d.needs_new_subchunk(2), True)
 
 
