@@ -56,10 +56,14 @@ python3 tools/sign_release.py gen-key --out ~/recovery.pem    # once; store it o
 **Merge nothing into `client.py` / `client.html` after signing.** Any change, even one character, invalidates the
 signature and clients will (safely) refuse the update until you sign again.
 
+If checks fail on the push that updates `docs/version.txt.sig`, the release images are skipped.
+After fixing the checks, go to **Actions → xpu-cuda-cpu-images → Run workflow**, select `main`, and leave
+`skip_checks` off to publish the current signed release.
+
 ## What this does and does not protect against
 
 Protects against: a compromised GitHub account/token, a malicious or mistaken commit to `main`, tampering of the
-download in transit. Pushing to the repo is no longer enough to reach users.
+download in transit. Pushing to the repo is no longer enough to deliver an in-app update.
 
 Does **not** protect against: theft of the private key *and* its passphrase; a malicious change that the
 maintainer reviews carelessly and then signs; clients older than the first signed release (they still trust `main`
@@ -69,6 +73,28 @@ until they update once); other code paths such as `install.sh` / `install.bat` o
 
 Nothing to do. If an update is refused you'll see `Update refused: ...` in the log and the client keeps running
 the version you have. Setting `UPDATE_PUBKEYS = []` makes a client refuse all updates.
+
+# Prebuilt Docker images
+
+CI checks the maintainer's signed release manifest and the client files it covers before publishing
+release images. Cosign signs each image digest using the GitHub Actions workflow identity.
+Anyone who can push changes to `main` can modify the publishing workflow or its checks
+and get CI to sign an image without the maintainer's release key.
+
+Cosign verification is a separate step from `docker pull`. With Docker Buildx and Cosign installed,
+these commands verify the CPU release and pull the same digest.
+
+```bash
+IMAGE=ghcr.io/vxtzq/crowdgpt
+DIGEST=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:cpu-latest")
+cosign verify "$IMAGE@$DIGEST" -a channel=release \
+  --certificate-identity "https://github.com/Vxtzq/CrowdGPT/.github/workflows/xpu-cuda-cpu-images.yml@refs/heads/main" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+  && docker pull "$IMAGE@$DIGEST"
+```
+
+Manual test builds can be published after failed checks. They use separate tags and are signed with
+`channel=test`.
 
 # The web UI
 

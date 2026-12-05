@@ -1,5 +1,8 @@
 name: checks
 
+permissions:
+  contents: read
+
 on:
   push:
   pull_request:
@@ -10,13 +13,13 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The site-sync guard diffs against the base commit, which a
           # shallow clone does not have.
           fetch-depth: 0
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
 
@@ -60,9 +63,9 @@ jobs:
 
       # Fails when client.py / client.html changed after the release was signed,
       # i.e. when clients that are behind would fail the update hash check.
-      # Only on pushes: contributors can't sign, so it would always fail on PRs.
+      # Contributors cannot sign releases in pull requests.
       - name: Release signature matches client files
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         run: python tools/sign_release.py verify
 
   # The job above stubs torch/numpy/requests, so every test that needs them is skipped there:
