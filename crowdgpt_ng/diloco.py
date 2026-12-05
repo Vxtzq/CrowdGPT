@@ -156,10 +156,11 @@ def average(payloads: Sequence[SparsePayload], total_params: int) -> np.ndarray:
 
 @dataclass
 class OuterOptimizer:
-    """Nesterov momentum on the outer step, as in DiLoCo.
+    """Nesterov / heavy-ball momentum on the outer step, as in DiLoCo (arXiv 2311.08105).
 
-    ``theta <- theta - lr * (grad + momentum * (grad - prev_grad))`` when
-    ``nesterov`` is on, otherwise ``theta <- theta - lr * (momentum * prev_grad + grad)``.
+    Maintains velocity ``v_t = momentum * v_{t-1} + grad``.
+    ``theta <- theta - lr * (grad + momentum * v_t)`` when ``nesterov`` is on,
+    otherwise ``theta <- theta - lr * v_t`` (exact PyTorch ``SGD`` semantics).
     """
 
     lr: float = 0.7
@@ -178,12 +179,12 @@ class OuterOptimizer:
         grad = _as_float32(np.asarray(grad, dtype=np.float32))
         if grad.shape != theta.shape:
             raise DilocoError("gradient shape must match the parameters")
-        prev = np.zeros_like(grad) if self._prev is None else self._prev
+        v = grad.copy() if self._prev is None else (self.momentum * self._prev + grad)
         if self.nesterov:
-            direction = grad + self.momentum * (grad - prev)
+            direction = grad + self.momentum * v
         else:
-            direction = self.momentum * prev + grad
-        self._prev = grad.copy()
+            direction = v
+        self._prev = v.copy()
         return theta - self.lr * direction
 
     def state_dict(self) -> dict:
