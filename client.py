@@ -256,7 +256,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.16"
+CLIENT_VERSION = "4.17"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 # The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
@@ -1372,8 +1372,13 @@ def _hw_probe_subprocess(timeout_s=None, warm=False):
                    "CROWDGPT_DISABLE_BNB": os.environ.get("CROWDGPT_DISABLE_BNB", "0")}}
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    env.pop("PYTHONPATH", None)
-    for extra in (["-I"], []):
+    # Same interpreter environment as the parent. An isolated `-I` child cannot see a
+    # bitsandbytes installed in the user site or reached through PYTHONPATH, so the probe
+    # answered bnb=False while the training process could import it: the capability header
+    # advertised adamw8bit, the coordinator targeted an 8bit pool, and the cohort check
+    # aborted after the 2 GB download. Keep -I only as a fallback for a child that cannot
+    # start at all without isolation.
+    for extra in ([], ["-I"]):
         try:
             proc = subprocess.Popen(
                 [_child_python()] + extra + ["-c", _HW_PROBE_SRC, json.dumps(cfg)],
@@ -1424,9 +1429,18 @@ def _hw_probe_inline_fallback():
 def hw_probe(refresh=False, warm=False, publish=None):
     """Cached verdict, else a child-process probe. Safe from any thread."""
     with _BACKEND_LOCK:
-        if _BACKEND_CACHE["busy"]:
-            return _HW_PROBE.get("data")
-        _BACKEND_CACHE["busy"] = True
+        already = _BACKEND_CACHE["busy"]
+        if not already:
+            _BACKEND_CACHE["busy"] = True
+    if already:
+        # An in-flight probe (usually the UI warm-up) owns the answer. Wait for it instead
+        # of returning None: the first task used to be built while the probe was pending,
+        # so the bnb capability came from an inline import that could disagree with the
+        # probe and abort the round after the weight download.
+        deadline = time.time() + 120.0
+        while _BACKEND_CACHE["busy"] and time.time() < deadline:
+            time.sleep(0.1)
+        return _HW_PROBE.get("data")
     try:
         data = _HW_PROBE.get("data")
         if data is None:
@@ -2047,6 +2061,10 @@ def has_bitsandbytes():
     d = _HW_PROBE.get("data")
     if d is not None and isinstance(d.get("bnb"), bool):
         return bool(d["bnb"])
+    if _GUI_MODE:
+        # No verdict yet: report the conservative answer instead of importing here, so the
+        # header cannot claim 8bit in one environment and the probe deny it in another.
+        return False
     try:
         import bitsandbytes
         return True
@@ -2068,6 +2086,10 @@ def _bnb_optimizer_works():
     if d is not None and isinstance(d.get("bnb8"), bool):
         _BNB_SELFTEST = bool(d["bnb8"])
         return _BNB_SELFTEST
+    if _GUI_MODE:
+        # The child probe owns this verdict; until it lands, do not run a CUDA self-test in
+        # the window process and do not cache an answer that may contradict the probe.
+        return False
     try:
         import bitsandbytes as bnb
         if not hasattr(bnb, "optim") or not hasattr(bnb.optim, "AdamW8bit"):
@@ -2088,9 +2110,10 @@ def _bnb_optimizer_works():
 def _optimizer_8bit_available(backend):
     if backend not in ("CUDA", "ROCM"):
         return False
-    if backend == "ROCM":
-        return _bnb_optimizer_works()
-    return has_bitsandbytes()
+    # Both backends go through the same verdict: an importable bitsandbytes whose AdamW8bit
+    # actually updates a tensor. Import-only on CUDA is what let the header claim 8bit while
+    # the probe (or the first real step) disagreed.
+    return _bnb_optimizer_works()
 
 def _rocm_profile():
     if train_backend != "ROCM":
