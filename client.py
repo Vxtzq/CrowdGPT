@@ -256,7 +256,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.13"
+CLIENT_VERSION = "4.14"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 # The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
@@ -4519,6 +4519,25 @@ def _spk2_residual(total):
     return r
 
 
+def _sparse_reset_feedback():
+    """Drop the residual at the start of every task.
+
+    Each task starts from a fresh server base and a fresh chunk, so the unsent part of the
+    previous task's delta is relative to another base and unrelated data. Carrying it into
+    this task adds a stale, client-specific vector to every upload: two honest members on
+    the same seed and chunk then ship decorrelated deltas, which is exactly the duo-gate
+    false flag (same tokens, same steps, cos ~0.07). The codec encodes a task once, so
+    there is no second round in which the residual could legitimately correct anything.
+    """
+    r = _SPARSE.get("residual")
+    if r is not None: r.fill(0)
+    try:
+        import crowd_sparse
+        _SPARSE["feedback"] = crowd_sparse.ErrorFeedback()
+    except Exception:
+        _SPARSE["feedback"] = None
+
+
 def _sparse_config(frac=None):
     """Resolve the sparse codec; ``None`` means "do not use it".
 
@@ -5166,6 +5185,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             _wait_for_upload(se)
             return
         hb.tid = tid; iw = ie = None
+        _sparse_reset_feedback()
 
         # Fail fast if selected GPU has no matching kernels in installed PyTorch
         if train_backend in ("CUDA", "ROCM") and torch.cuda.is_available():
