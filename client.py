@@ -1,6 +1,20 @@
 #!/usr/bin/env python3
 """
-CrowdGPT GUI Client v4.12
+CrowdGPT GUI Client v4.13
+v4.13 changes
+  - Shared-mode projection on the embedding step. Measured 2026-11-27 -> 2026-12-04, the wte
+    delta is 90.8% rank-1 and ~80% a constant shift every row receives, which grew ||wte||
+    536 -> 970 in a week for 0.24 nat of held-out gain. Every optimizer step now keeps
+    CROWDGPT_EMB_SHARED (default 0.1) of the step's row-mean and 100% of the per-token part.
+    This is a subspace projection, not a magnitude clamp: it never touches the weights on its
+    own and cannot amplify anything (||P|| = 1). CROWDGPT_EMB_SHARED=1 disables it.
+  - The projection starts at CROWDGPT_EMB_SHARED_AT (default 2026-12-05T18:00:00Z, about 6 h
+    after the release), not on install, so the fleet can update first. The switch is keyed to the
+    task's server-side `createdAt`, so every member of a pool computes the same beta; if the
+    coordinator does not send it, beta stays 1.0 and this build behaves exactly like 4.12. From
+    the switch on, set the coordinator's min_client_version to 4.13: a 4.12 delta has 100% of the
+    shared mode while a 4.13 delta has 10%, and the cross-check would flag the pair.
+
 v4.12 changes
   - Fixed: after one failed sign-in (wrong password, coordinator unreachable) Sign in, Create account and Continue
     anonymously stayed disabled until a restart. Dashboard action errors show text instead of their i18n key.
@@ -242,7 +256,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.12"
+CLIENT_VERSION = "4.13"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 # The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
@@ -4342,6 +4356,63 @@ def _clip_base_grads(model, max_norm=1.0):
 
 NONFINITE_STEP_LIMIT = 3
 
+# --- shared-mode projection ---------------------------------------------------------------
+# Measured 2026-11-27 -> 2026-12-04: the wte delta is 90.8% rank-1 and ~80% a constant shift
+# that every one of the 151 669 rows receives, which grew ||wte|| from 536 to 970 for 0.24 nat
+# of held-out gain while the trunk tensors stayed high-rank. Adam has no restoring force on
+# that one direction, so it accumulates. This keeps CROWDGPT_EMB_SHARED of each step's shared
+# component and leaves the per-token part untouched: dW <- dW - (1-beta) * mean_rows(dW).
+# It is a linear projector with ||P|| = 1 (beta on one direction, 1 elsewhere), applied to the
+# step, never to the weights, so enabling it cannot move the model on its own.
+_EMB_SHARED = 0.1
+try:
+    _EMB_SHARED = min(1.0, max(0.0, float(os.environ.get("CROWDGPT_EMB_SHARED", "0.1"))))
+except (TypeError, ValueError):
+    pass
+# Grace period: the projection starts at EMB_SHARED_AT (UTC), about 6 h after the release, so
+# the fleet can update first. The switch is keyed to the task's server-side `createdAt`, which
+# every member of a pool receives identically; a local clock would let two members of one pool
+# straddle the switch and submit one projected and one plain delta.
+_EMB_SHARED_AT = os.environ.get("CROWDGPT_EMB_SHARED_AT", "2026-12-05T18:00:00Z")
+
+
+def _emb_shared_beta(created_ms):
+    """beta for this task, or 1.0 before the switch, when disabled, or when the task has no timestamp."""
+    if _EMB_SHARED >= 1.0:
+        return 1.0
+    try:
+        t0 = datetime.datetime.fromisoformat(
+            _EMB_SHARED_AT.replace("Z", "+00:00")).timestamp() * 1000.0
+        if created_ms is None or float(created_ms) < t0:
+            return 1.0
+    except (TypeError, ValueError):
+        return 1.0
+    return _EMB_SHARED
+
+
+def _wte_row_mean(model, rows=8192):
+    """Mean over the rows of wte.weight, in fp64, chunked so no 0.9 GB temporary is built."""
+    wte = getattr(model, "wte", None)
+    if wte is None:
+        return None
+    w = wte.weight.detach()
+    acc = torch.zeros(w.shape[1], dtype=torch.float64, device=w.device)
+    for i in range(0, w.shape[0], rows):
+        acc += w[i:i + rows].float().sum(0).double()
+    return acc / w.shape[0]
+
+
+def _wte_project_step(model, m0, beta):
+    """Apply only `beta` of the step's shared component; the rest of the step is unchanged."""
+    if m0 is None or beta >= 1.0:
+        return
+    wte = getattr(model, "wte", None)
+    if wte is None:
+        return
+    w = wte.weight
+    dm = (_wte_row_mean(model) - m0) * (1.0 - beta)
+    w.data.sub_(dm.to(w.dtype))
+
 class _NonFiniteGuard:
     """Never let NaN/Inf reach the weights, and never upload them.
 
@@ -4356,11 +4427,14 @@ class _NonFiniteGuard:
     def __init__(self, limit=NONFINITE_STEP_LIMIT):
         self.limit = int(limit); self.skipped = 0
 
-    def step(self, model, ob, oe, emit=None, micro_step=0):
+    def step(self, model, ob, oe, emit=None, micro_step=0, emb_shared=None):
         """Clip and step both optimizers if the gradients are finite. False → abandon the task."""
         gn = _clip_base_grads(model)
         if gn is None or bool(torch.isfinite(gn)):
+            beta = _EMB_SHARED if emb_shared is None else emb_shared
+            _m0 = _wte_row_mean(model) if beta < 1.0 else None
             ob.step(); ob.zero_grad(set_to_none=True)
+            _wte_project_step(model, _m0, beta)
             oe.step(); oe.zero_grad(set_to_none=True)
             return True
         self.skipped += 1
@@ -5160,6 +5234,7 @@ def run_single_round_wrapper(srv, at, se, emit):
         _act_bytes_override = 2 if ua else 4
 
         emit('status', 'preparing'); emit('log', "Preparing model...")
+        _beta_step = _emb_shared_beta(md.get("createdAt"))
         dc = md.get("datasetConfig", {}); sc = md.get("shardConfig", {}); slot = sc.get("slot", 0)
         if cohort_mode: slot = int(cc_seed or 0)   # same for every pool member (identical shard), different for every pool
         ds = StreamingShardDataset(dc.get("repoId", DATASET_REPO_ID), dc.get("chunkIdx", 0), dc.get("subChunkSize", 10 * 1024 * 1024), dc.get("tokensPerSample", sl + 1), slot, at, cohort_mode=cohort_mode,
@@ -5271,7 +5346,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                 emit('cal_stats', {'step': micro_step, 'total': target_micro_steps, 'loss': safe_float(lval * as_, 10.0), 'tps': safe_float(current_tps), 'time_left': safe_float((remaining if micro_step >= CAL_MIN_MICRO else 0) / 60.0)})
                 tt += step_x.numel(); del lo, x, y, step_x, step_y
             if hb.should_stop() or se.is_set(): return
-            if not nfg.step(model, ob, oe, emit, micro_step): _abandon_nonfinite(); return
+            if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
             uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
                            loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
                            loss_count=round_loss_count); gc.collect()
@@ -5316,7 +5391,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                     emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': safe_float(als / max(1, accum_count), 10.0), 'tps': safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': safe_float(max(0, rem_time / 60))})
                 del lo, x, y
             if hb.should_stop() or se.is_set() or accum_count == 0: break
-            if not nfg.step(model, ob, oe, emit, micro_step): _abandon_nonfinite(); return
+            if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
             uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
                            loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
                            loss_count=round_loss_count)
@@ -5371,6 +5446,7 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         submit_extra = {
             "paradigm": _paradigm_name() or "backprop",
+            "deltaSchema": "embproj1" if _EMB_SHARED < 1.0 else "plain",
             "dilocoInner": int(os.environ.get("CROWDGPT_DILOCO_INNER", "0") or 0),
             "crossCheckUsed": cohort_mode,
             "actualSeed": int(cc_seed) if (cohort_mode and cc_seed is not None) else None,
