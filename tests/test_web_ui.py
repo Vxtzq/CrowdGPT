@@ -438,7 +438,7 @@ class ClientHtmlThemeTokens(unittest.TestCase):
 
 
 _THEME_FUNCS = ("const THEME_TOKENS=", "function readTokens(", "function sanitizeTheme(",
-                "function buildThemePrompt(")
+                "function buildThemePrompt(", "function themePlaceholder(", "function themeApplyMessage(")
 
 
 def _page_line(prefix):
@@ -612,6 +612,54 @@ class ClientHtmlUserTheme(unittest.TestCase):
     def test_prompt_leaves_blank_without_wish(self):
         self.assertIn("___", self._js("buildThemePrompt('',{'--bg':['#fff','#000']})"))
 
+    def _i18n_js(self, expr):
+        i18n = _TEMPLATE[_TEMPLATE.index("const I18N={"):_TEMPLATE.index("const THEME_TOKENS=")]
+        src = i18n + "\n".join(_page_line(p) for p in _THEME_FUNCS)
+        out = subprocess.run(["node", "-e", f"{src}\nprocess.stdout.write(JSON.stringify({expr}))"],
+                             capture_output=True, text=True, timeout=30, check=True)
+        return json.loads(out.stdout)
+
+    def _apply_msg(self, css, is_dark, lang="en"):
+        return self._i18n_js(
+            f"((lang={json.dumps(lang)}),themeApplyMessage(sanitizeTheme({json.dumps(css)}),{json.dumps(is_dark)}))"
+        )
+
+    def test_placeholder_matches_active_mode(self):
+        for is_dark, prefix in ((False, ":root{"), (True, "body.dark{")):
+            with self.subTest(is_dark=is_dark):
+                ph = self._js(f"themePlaceholder({json.dumps(is_dark)})")
+                self.assertTrue(ph.startswith(prefix))
+                self.assertEqual(self._sanitize(ph), {"css": ph, "dropped": 0})
+
+    def test_apply_feedback_for_other_mode_and_matching_mode(self):
+        i18n = self._i18n_js("I18N")
+        for lang in ("en", "fr", "es", "de", "tr"):
+            with self.subTest(lang=lang):
+                got = self._i18n_js(
+                    f"((lang={json.dumps(lang)}),["
+                    "themeApplyMessage(sanitizeTheme(':root{--accent:#ff0000}'),true),"
+                    "themeApplyMessage(sanitizeTheme('body.dark{--accent:#ff0000}'),false),"
+                    "themeApplyMessage(sanitizeTheme(':root{--accent:#ff0000}'),false),"
+                    "themeApplyMessage(sanitizeTheme('body.dark{--accent:#ff0000}'),true)])"
+                )
+                self.assertEqual(got, [i18n[lang]["look_saved_light"], i18n[lang]["look_saved_dark"], "", ""])
+        both = ":root{--accent:#ff0000}\nbody.dark{--accent:#00ff00}"
+        self.assertEqual(self._apply_msg(both, False), "")
+        self.assertEqual(self._apply_msg(both, True), "")
+        drop1 = i18n["en"]["look_dropped"].replace("{n}", "1")
+        self.assertEqual(
+            self._apply_msg(":root{--accent:#ff0000;color:red}", True),
+            f"{i18n['en']['look_saved_light']} {drop1}",
+        )
+        self.assertEqual(
+            self._apply_msg("body.dark{--accent:#ff0000;color:red}", False),
+            f"{i18n['en']['look_saved_dark']} {drop1}",
+        )
+        self.assertEqual(self._apply_msg("", True), "")
+        self.assertEqual(self._apply_msg("", False), "")
+        self.assertEqual(self._apply_msg("body{color:red}", True), drop1)
+        self.assertEqual(self._apply_msg("body{color:red}", False), drop1)
+
 
 _FAKE_CTX = (
     "function fakeCtx(){const ops=[];let path=[];const c={ops,"
@@ -777,7 +825,7 @@ class ClientHtmlFaviconWiring(unittest.TestCase):
 
 class ClientHtmlLookPanel(unittest.TestCase):
     KEYS = ("look_title", "look_sub", "look_apply", "look_reset", "look_copy", "look_copied", "look_dropped",
-            "look_btn")
+            "look_saved_light", "look_saved_dark", "look_btn")
     LANGS = ("en", "fr", "es", "de", "tr")
 
     def test_header_button_next_to_theme_toggle(self):
@@ -801,6 +849,20 @@ class ClientHtmlLookPanel(unittest.TestCase):
             for key in self.KEYS:
                 with self.subTest(lang=lang, key=key):
                     self.assertIn(f"{key}:", table)
+
+    def test_help_names_both_selectors_in_every_language(self):
+        for lang in self.LANGS:
+            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.M).group(0)
+            help_text = re.search(r'look_sub:"([^"]*)"', table)
+            with self.subTest(lang=lang):
+                self.assertIsNotNone(help_text)
+                self.assertIn(":root", help_text.group(1))
+                self.assertIn("body.dark", help_text.group(1))
+
+    def test_panel_wires_placeholder_and_live_feedback(self):
+        self.assertIn('id="look-msg" aria-live="polite"', _TEMPLATE)
+        self.assertIn("ta.placeholder=themePlaceholder(", _TEMPLATE)
+        self.assertIn("msg.textContent=themeApplyMessage(", _TEMPLATE)
 
 
 class ImportWebStack(unittest.TestCase):
