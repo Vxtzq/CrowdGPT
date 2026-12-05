@@ -81,9 +81,10 @@ def select(name: str = "backprop", **kwargs) -> "Paradigm":
 def _ce(logits, target):
     import torch
 
+    tgt = target[:, :-1].to(logits.device)
     return torch.nn.functional.cross_entropy(
         logits[:, :-1].float().reshape(-1, logits.shape[-1]),
-        target[:, :-1].reshape(-1))
+        tgt.reshape(-1))
 
 
 @dataclass
@@ -161,11 +162,19 @@ class Paradigm:
                                outer_momentum=self.type.mosaic_outer_momentum)
             splits = model.mosaic_splits
             current = {n: p.detach().clone() for n, p in model.named_parameters()}
-            deltas = [local_delta(model, slices=splits, k=k, x=x, y=y,
-                                  steps=cfg.local_steps, lr=self.type.mosaic_inner_lr,
-                                  loss_chunk=loss_chunk,
-                                  share_trunk=self.type.mosaic_share_trunk)
-                      for k in range(len(splits))]
+            deltas = []
+            for k in range(len(splits)):
+                if k > 0:
+                    # Restore base weights before each slice so slice k does not train
+                    # on slice k-1's in-place mutations (especially shared wte/readout).
+                    with __import__("torch").no_grad():
+                        for n, p in model.named_parameters():
+                            if n in current:
+                                p.copy_(current[n])
+                deltas.append(local_delta(model, slices=splits, k=k, x=x, y=y,
+                                          steps=cfg.local_steps, lr=self.type.mosaic_inner_lr,
+                                          loss_chunk=loss_chunk,
+                                          share_trunk=self.type.mosaic_share_trunk))
             new_w, state = aggregate(current, deltas, cfg=cfg,
                                      state=getattr(model, "_mosaic_state", None))
             with __import__("torch").no_grad():
@@ -185,7 +194,9 @@ class Paradigm:
 
             cfg = DustConfig(population=self.type.dust_population, sigma=self.type.dust_sigma,
                              seed=self.type.dust_seed)
-            return float(dust_step(model, x, y, cfg=cfg, loss_fn=_ce, loss_scale=loss_scale))
+            step_idx = int(self.meta.get("dust_step", 0))
+            self.meta["dust_step"] = step_idx + 1
+            return float(dust_step(model, x, y, cfg=cfg, step=step_idx, loss_fn=_ce, loss_scale=loss_scale))
 
         from crowd_relora import trainable_parameters
 
