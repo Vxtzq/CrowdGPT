@@ -194,6 +194,6 @@ jobs:
 
           # Checks may finish out of order across runs.
           current_build=$(image_build "$moving_tag")
-          if (( GITHUB_RUN_NUMBER > current_build )); then
+          if (( GITHUB_RUN_NUMBER >= current_build )); then
             docker buildx imagetools create --prefer-index=false --tag "$moving_tag" "$image_ref"
           fi
