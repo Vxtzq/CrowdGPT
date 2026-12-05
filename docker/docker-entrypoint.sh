@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-APP_DIR=/app
+APP_DIR="${CROWDGPT_APP_DIR:-/app}"
 DATA_DIR="${CROWDGPT_DATA_DIR:-/data}"
 USER_NAME=crowd
 SELF=/usr/local/bin/docker-entrypoint.sh
@@ -22,7 +22,7 @@ unset _var
 #   CROWDGPT_ENGRAM      - enables/disables engram training (default: 1)
 #   CROWDGPT_PASSWORD    - password for --user login
 #   CROWDGPT_TOKEN       - pre-existing bearer token
-#   CROWDGPT_ROCM_AUTOUPDATE - allows auto-update on ROCm (default: 0)
+#   CROWDGPT_ROCM_AUTOUPDATE - allows auto-update on ROCm (default here: 1)
 
 if [ "$(id -u)" = "0" ]; then
     # 1. Optional NVIDIA device node creation for hosts without nvidia-container-toolkit.
@@ -65,7 +65,58 @@ if [ "$(id -u)" = "0" ]; then
     exec gosu "$USER_NAME" "$SELF" "$@"
 fi
 
-cd "$APP_DIR"
+# Updates are on unless CROWDGPT_NO_UPDATE=1; client.py also needs this to update on ROCm.
+export CROWDGPT_ROCM_AUTOUPDATE="${CROWDGPT_ROCM_AUTOUPDATE:-1}"
+
+# The files the client's signed updater replaces. Everything else comes from the image.
+UPDATABLE=(client.py client.html crowd_sparse.py)
+
+# Prints nothing when the file is missing or has no version.
+client_version() {
+    [ -f "$1" ] || return 0
+    sed -n "s/^CLIENT_VERSION = [\"']\([^\"']*\)[\"'].*/\1/p" "$1" | head -n 1
+}
+
+# The client runs from $DATA_DIR/client so that updates it installs survive a new container.
+# A newer image replaces an older client there; a client the updater installed that is newer
+# than the image is kept.
+prepare_client_dir() {
+    local dir="$1" image_v data_v name src
+    mkdir -p "$dir"
+    image_v=$(client_version "$APP_DIR/client.py")
+    data_v=$(client_version "$dir/client.py")
+    if [ -z "$data_v" ] || { [ "$image_v" != "$data_v" ] &&
+         [ "$(printf '%s\n%s\n' "$image_v" "$data_v" | sort -V | tail -n 1)" = "$image_v" ]; }; then
+        log "installing client ${image_v:-?} from the image into $dir"
+        for name in "${UPDATABLE[@]}"; do
+            rm -f "$dir/$name"
+            if [ -f "$APP_DIR/$name" ]; then
+                cp "$APP_DIR/$name" "$dir/$name.new"
+                mv -f "$dir/$name.new" "$dir/$name"
+            fi
+        done
+    else
+        log "running client $data_v from $dir (the image has ${image_v:-?})"
+    fi
+
+    # Link the rest of the image, replacing the links an older image left.
+    find "$dir" -maxdepth 1 -type l -delete
+    for src in "$APP_DIR"/*; do
+        name=${src##*/}
+        case " ${UPDATABLE[*]} checkpoints __pycache__ " in
+            *" $name "*) continue ;;
+        esac
+        ln -s "$src" "$dir/$name"
+    done
+    ln -s "$DATA_DIR/checkpoints" "$dir/checkpoints"
+}
+
+if [ "${CROWDGPT_NO_UPDATE:-0}" = "1" ]; then
+    cd "$APP_DIR"
+else
+    prepare_client_dir "$DATA_DIR/client"
+    cd "$DATA_DIR/client"
+fi
 
 # If the caller passed an executable command (python, bash, nvidia-smi, rocminfo, ...), run it.
 if [ "$#" -gt 0 ] && [ "${1#-}" = "$1" ] && command -v "$1" >/dev/null 2>&1; then
@@ -92,7 +143,7 @@ fi
 [ -n "${CROWDGPT_VRAM_GB:-}" ]          && args+=(--vram-gb "$CROWDGPT_VRAM_GB")
 [ -n "${CROWDGPT_ROUNDS:-}" ]           && args+=(--rounds "$CROWDGPT_ROUNDS")
 [ -n "${CROWDGPT_USER:-}" ]             && args+=(--user "$CROWDGPT_USER")
-[ "${CROWDGPT_NO_UPDATE:-1}" = "1" ]    && args+=(--no-update)
+[ "${CROWDGPT_NO_UPDATE:-0}" = "1" ]    && args+=(--no-update)
 [ "${CROWDGPT_NO_TOKENIZER:-1}" = "1" ] && args+=(--no-tokenizer)
 [ "${CROWDGPT_NO_TUI:-0}" = "1" ]       && args+=(--no-tui)
 [ "${CROWDGPT_DEBUG:-0}" = "1" ]        && args+=(--debug)
