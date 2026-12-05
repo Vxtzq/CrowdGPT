@@ -6779,15 +6779,28 @@ def _valid_client_html(text):
     """An HTML page carrying the placeholders the updater validates."""
     return "<html" in text[:500].lower() and all(p in text for p in ("__LOGO__", "__LOGO_DARK__", "__VERSION__"))
 
+def _fetch_signed_client_html():
+    """This release's client.html from main, only when the signed manifest pins this exact version.
+
+    The page drives the client through its JS API, so a replacement must be verified the way the
+    updater verifies one: against the sha256 in the signed manifest. Raises ValueError otherwise."""
+    version, _hash_py, hash_html = _fetch_remote_version()
+    if version != CLIENT_VERSION:
+        raise ValueError(f"no signed client.html for {CLIENT_VERSION} (signed release: {version or 'unavailable'})")
+    response = requests.get(HTML_URL, timeout=20); response.raise_for_status()
+    if hashlib.sha256(response.content).hexdigest() != hash_html:
+        raise ValueError("client.html on main does not match the signed release")
+    return response.content.decode("utf-8")
+
 def _load_client_html_template():
-    """client.html next to this file, downloaded first if missing; None (logged) when it can't be
-    loaded or lacks the placeholders the updater validates."""
+    """client.html next to this file, restored from the signed release first if missing; None
+    (logged) when it can't be loaded or lacks the placeholders the updater validates."""
     html_path = Path(__file__).resolve().parent / "client.html"
     tmp_html = html_path.with_name(html_path.name + ".new")
 
     try:
         if not html_path.is_file():
-            response = requests.get(HTML_URL, timeout=20); response.raise_for_status(); downloaded_html = response.text
+            downloaded_html = _fetch_signed_client_html()
             if not _valid_client_html(downloaded_html): raise ValueError("Downloaded client.html failed validation")
             try: tmp_html.write_text(downloaded_html, encoding="utf-8"); os.replace(str(tmp_html), str(html_path))
             finally:
