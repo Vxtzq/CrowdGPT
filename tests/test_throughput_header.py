@@ -130,7 +130,10 @@ class TrainingLoopTest(unittest.TestCase):
                        "_tps = None if se.is_set() else _record_throughput("):
             self.assertTrue(needle in src, f"run_single_round_wrapper lacks {needle!r}")
         # Recorded before the stop/round-ended exits, so a slow device cut off at the deadline counts.
-        self.assertLess(src.index("_record_throughput("), src.index('"Stopped by user. Skipping upload."'))
+        # (#198 reworded both exits' log lines.)
+        for exit_log in ('"Training interrupted. Partial progress was not submitted."',
+                         'ended before local training finished. Partial progress was not submitted."'):
+            self.assertLess(src.index("_record_throughput("), src.index(exit_log))
 
 if __name__ == "__main__":
     unittest.main()

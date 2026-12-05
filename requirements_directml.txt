@@ -16,3 +16,6 @@ pywebview
 # web UI (--web)
 fastapi>=0.110
 uvicorn>=0.29
+# fastapi 0.165's telemetry calls get_logger() with arguments opentelemetry-api 1.46.0 rejects:
+# every web UI request then fails with HTTP 500. Lift once either side fixes it.
+opentelemetry-api<1.46
