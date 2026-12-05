@@ -1,4 +1,4 @@
-CrowdGPT Client v4.15 changelog:
+CrowdGPT Client v4.16 changelog:
 - Trying to make the training dynamics better
 - In depth refactoring of CrowdGPT
 Check GitHub or Discord for more infos
