@@ -1,0 +1,93 @@
+# Runs a prebuilt ROCm image from GHCR instead of building one. Standalone: use this file
+# on its own, not together with docker-compose.yml. It works copied out of the repository
+# too, with an optional .env next to it.
+#
+#   docker compose -f docker-compose.rocm-prebuilt.yml up -d
+#   podman-compose --podman-run-args=--ipc=host -f docker-compose.rocm-prebuilt.yml up -d
+#
+# podman-compose ignores the `ipc:` key below, so pass --ipc=host as shown or the first GPU
+# allocation aborts. The client updates itself; for a new image (new dependencies), `pull`
+# and `up -d` again. /data is kept.
+#
+# CROWDGPT_IMAGE picks the GPU family and version, e.g. rocm-gfx120x-4.11-b12 to pin a
+# release. See DOCKER.md, "Prebuilt images". Build-time variables (BASE_IMAGE, TORCH_INDEX,
+# BNB_ROCM_ARCH) have no effect here, and neither does HSA_OVERRIDE_GFX_VERSION: the image
+# only holds kernels for its own family. Build the image yourself for other GPUs.
+
+# Fixed so the volume is crowdgpt_crowdgpt-data wherever this file lives: the same volume a
+# Compose install from a checkout named CrowdGPT uses, so its login and weights carry over.
+name: crowdgpt
+
+services:
+  crowdgpt:
+    image: "${CROWDGPT_IMAGE:-ghcr.io/vxtzq/crowdgpt:rocm-gfx120x-latest}"
+    pull_policy: always
+    container_name: crowdgpt
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 2m
+    network_mode: host
+
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    security_opt:
+      - seccomp=unconfined
+    # ROCm needs the host IPC namespace (and with it the host's /dev/shm, so no shm_size).
+    ipc: host
+    ulimits:
+      memlock: -1
+
+    environment:
+      HOME: /home/crowd
+      CROWDGPT_DATA_DIR: /data
+      HF_HOME: /data/hf_home
+      TORCH_HOME: /data/torch_home
+      XDG_CACHE_HOME: /data/cache
+
+      HIP_VISIBLE_DEVICES:
+      ROCR_VISIBLE_DEVICES:
+      PYTORCH_HIP_ALLOC_CONF: "expandable_segments:False"
+      MIOPEN_CUSTOM_CACHE_DIR: /data/cache/miopen
+      HIP_CACHE_DIR: /data/cache/hip
+      # The client installs signed releases into /data/client. Set 0 to keep the image's client.
+      CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-1}"
+
+      CROWDGPT_BACKEND: rocm
+      CROWDGPT_ENGRAM: "${CROWDGPT_ENGRAM:-1}"
+      CROWDGPT_ANON: "${CROWDGPT_ANON:-1}"
+      CROWDGPT_NO_UPDATE: "${CROWDGPT_NO_UPDATE:-0}"
+      CROWDGPT_NO_TOKENIZER: "${CROWDGPT_NO_TOKENIZER:-1}"
+      CROWDGPT_NO_TUI: "${CROWDGPT_NO_TUI:-0}"
+      CROWDGPT_DEBUG: "${CROWDGPT_DEBUG:-0}"
+      CROWDGPT_SERVER: "${CROWDGPT_SERVER:-}"
+      CROWDGPT_USER: "${CROWDGPT_USER:-}"
+      CROWDGPT_PASSWORD: "${CROWDGPT_PASSWORD:-}"
+      CROWDGPT_TOKEN: "${CROWDGPT_TOKEN:-}"
+      CROWDGPT_VRAM_GB: "${CROWDGPT_VRAM_GB:-}"
+      CROWDGPT_ROUNDS: "${CROWDGPT_ROUNDS:-}"
+      CROWDGPT_EXTRA_ARGS: "${CROWDGPT_EXTRA_ARGS:-}"
+
+      # Web UI. With host networking it listens on the host's own address.
+      CROWDGPT_WEB: "${CROWDGPT_WEB:-0}"
+      CROWDGPT_WEB_HOST: "${CROWDGPT_WEB_HOST:-127.0.0.1}"
+      CROWDGPT_WEB_PORT: "${CROWDGPT_WEB_PORT:-8765}"
+      CROWDGPT_WEB_AUTH: "${CROWDGPT_WEB_AUTH:-auto}"
+      CROWDGPT_WEB_TOKEN: "${CROWDGPT_WEB_TOKEN:-}"
+      CROWDGPT_WEB_ALLOWED_HOSTS: "${CROWDGPT_WEB_ALLOWED_HOSTS:-}"
+      CROWDGPT_WEB_AUTOSTART: "${CROWDGPT_WEB_AUTOSTART:-1}"
+
+    # Same check as docker-compose.yml: healthy without the web UI; with it, /healthz must
+    # answer on the bind address.
+    healthcheck:
+      test: ["CMD-SHELL", '[ "$$CROWDGPT_WEB" != "1" ] || { h="$${CROWDGPT_WEB_HOST:-127.0.0.1}"; case "$$h" in 0.0.0.0|::) h=127.0.0.1;; *:*) h="[$$h]";; esac; curl -fsS "http://$$h:$${CROWDGPT_WEB_PORT}/healthz"; }']
+      interval: 30s
+      timeout: 5s
+      start_period: 2m
+      retries: 3
+
+    volumes:
+      - crowdgpt-data:/data
+
+volumes:
+  crowdgpt-data:

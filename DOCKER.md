@@ -2,7 +2,8 @@
 
 The Docker setup runs `client.py` in `--headless` mode with an unprivileged user (`crowd`).
 
-- **Application code** lives inside the image at `/app`. Rebuilding the image updates the code immediately.
+- **The image** holds PyTorch, the GPU runtime and the other dependencies, plus the client at the version it was built with.
+- **The client updates itself.** It runs from `/data/client` and installs signed client releases as they come out, so you keep training when a release needs a newer client, without waiting for a new image. See [Updating CrowdGPT](#7-updating-crowdgpt).
 - **Persistent state** lives in the `crowdgpt-data` volume mounted at `/data` (`/app/checkpoints` is symlinked to `/data/checkpoints`), preserving:
   - `checkpoints/auth_token.json` and `checkpoints/device_id.json`
   - `checkpoints/selected_backend.json` and `checkpoints/selected_vram.json`
@@ -73,8 +74,21 @@ for that family's GPUs, plus the client. Images are published for each client re
 | `rocm-<family>-test` | Pre-release builds for testing. Not for normal use. |
 | `rocm-base-<family>-<hash>` | PyTorch and bitsandbytes only, without the client. Used to build the others. |
 
-Compose builds the image locally, so start a prebuilt image with `docker run` or
-`podman run`. The command applies the same settings as `docker-compose.rocm.yml`:
+To run one with Compose, use `docker-compose.rocm-prebuilt.yml` on its own (it does not
+combine with `docker-compose.yml`, and it also works copied out of the repository):
+
+```bash
+docker compose -f docker-compose.rocm-prebuilt.yml up -d
+# podman-compose ignores the ipc key, so pass it yourself:
+podman-compose --podman-run-args=--ipc=host -f docker-compose.rocm-prebuilt.yml up -d
+```
+
+Set `CROWDGPT_IMAGE` (in `.env` or the shell) to pick another family or pin a release, e.g.
+`ghcr.io/vxtzq/crowdgpt:rocm-gfx120x-4.11-b12`. The file fixes the project name to
+`crowdgpt`, so it reuses the `crowdgpt_crowdgpt-data` volume of an existing Compose install.
+
+Without Compose, start it with `docker run` or `podman run`. The command applies the same
+settings as `docker-compose.rocm.yml`:
 
 ```bash
 docker run -d --init --name crowdgpt --pull=always \
@@ -101,9 +115,9 @@ docker run -d --init --name crowdgpt --pull=always \
   prebuilt image.
 - **Logs and the web UI token:** `docker logs -f crowdgpt`. See [Web UI](#5-web-ui).
 
-To update, pull the new image and recreate the container: run the same command again with
-`--replace` (Podman), or `docker rm -f crowdgpt` first (Docker). Your state in `/data` is
-kept.
+The client updates itself while it runs. Pull a new image now and then for new dependencies
+and the modules the updater does not ship: run the same command again with `--replace`
+(Podman), or `docker rm -f crowdgpt` first (Docker). Your state in `/data` is kept.
 
 If your GPU is not listed, or you set `HSA_OVERRIDE_GFX_VERSION`, build the image yourself
 with `./docker/run.sh rocm build`, as described below.
@@ -333,7 +347,29 @@ Or run backend-specific checks:
 
 ## 7. Updating CrowdGPT
 
-Because code lives in the image and state lives in `/data`, updating takes two commands and preserves all weights and credentials:
+### The client updates itself
+
+When a container starts, the entrypoint copies the image's client into `/data/client` and links
+the rest of `/app` next to it, then runs the client from there. The client checks for a new
+signed release at startup and between rounds, installs it and restarts. Updates it installed
+are kept when you recreate the container; a newer image replaces them.
+
+The updater verifies each release's signature and hashes and only replaces `client.py`,
+`client.html` and `crowd_sparse.py`. The other modules (`crowd_web.py`, `crowd_mtp.py`,
+`crowd_paradigm.py`, `crowd_relora.py`) and the Python dependencies come from the image.
+
+To turn updates off, set `CROWDGPT_NO_UPDATE=1`: the container then runs the image's client as
+it is. Choosing **Never update** in the web UI also stops them. To return to the image's client,
+remove the copy and restart:
+
+```bash
+./docker/run.sh auto exec crowdgpt rm -rf /data/client
+./docker/run.sh auto restart
+```
+
+### Updating the image
+
+Rebuild for new dependencies and modules. Your weights and credentials in `/data` are kept:
 
 ```bash
 git pull
@@ -368,7 +404,8 @@ Set these in `.env` or in your shell:
 | `CROWDGPT_OPTIM_OFFLOAD` | `auto` | Keep AdamW state in host RAM so more layers fit on the GPU (`auto`, `1`, `0`) |
 | `CROWDGPT_ROUNDS` | `0` | Stop after N rounds (`0` = unlimited) |
 | `CROWDGPT_ENGRAM` | `1` | Set `0` to disable engram training (~1.4 GB less RAM) |
-| `CROWDGPT_NO_UPDATE` | `1` | Disable in-place auto-update (rebuild image to update instead) |
+| `CROWDGPT_NO_UPDATE` | `0` | Set `1` to turn off client updates and run the image's client as built |
+| `CROWDGPT_ROCM_AUTOUPDATE` | `1` | Set `0` to turn off client updates on ROCm only |
 | `CROWDGPT_NO_TOKENIZER` | `1` | Skip loading tokenizer (`trust_remote_code=True`) in headless mode |
 | `CROWDGPT_NO_TUI` | `0` | Set `1` to force plain log lines even when attached to a TTY |
 | `CROWDGPT_DEBUG` | `0` | Verbose debug logging |

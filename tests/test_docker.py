@@ -20,41 +20,130 @@ except ImportError:
     yaml = None
 
 
-@unittest.skipIf(shutil.which("bash") is None, "needs bash")
-class EntrypointWebTest(unittest.TestCase):
-    def run_entrypoint(self, extra_env):
-        """Run the entrypoint as non-root and return the args it passes to python."""
-        with tempfile.TemporaryDirectory() as tmp:
-            bindir = Path(tmp, "bin")
-            bindir.mkdir()
-            fake = bindir / "python"
-            fake.write_text('#!/bin/sh\nfor a in "$@"; do echo "$a"; done\n')
-            fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
-            env = {
-                "PATH": f"{bindir}:/usr/bin:/bin",
-                "CROWDGPT_DATA_DIR": tmp,
-                # The script does `cd /app`; an exported function makes it a no-op here.
-                "BASH_FUNC_cd%%": "() { :; }",
-                **extra_env,
-            }
-            if os.getuid() == 0:
-                self.skipTest("the root branch re-execs through gosu")
-            out = subprocess.run(
-                ["bash", str(ENTRYPOINT)], env=env, capture_output=True,
-                text=True, timeout=30, check=True,
-            )
-            return out.stdout.split()
+def _fake_app(root, version, files=("client.py", "client.html", "crowd_sparse.py",
+                                     "crowd_web.py", "docs")):
+    """An image /app with a client at `version`; returns its path."""
+    app = Path(root, "app")
+    app.mkdir()
+    for name in files:
+        if name == "docs":
+            Path(app, name).mkdir()
+        elif name == "client.py":
+            Path(app, name).write_text(f'CLIENT_VERSION = "{version}"\n')
+        else:
+            Path(app, name).write_text(f"{name} {version}\n")
+    return app
 
+
+class EntrypointRun:
+    """Runs the entrypoint as non-root against a fake /app and /data and a fake python."""
+
+    def run_entrypoint(self, extra_env, version="4.15", setup=None):
+        """Return (python args, python's cwd, CROWDGPT_ROCM_AUTOUPDATE as python saw it, app, data).
+
+        `setup(app, data)` can prepare both directories before the entrypoint runs."""
+        if os.getuid() == 0:
+            self.skipTest("the root branch re-execs through gosu")
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        app = _fake_app(tmp, version)
+        data = Path(tmp, "data")
+        (data / "checkpoints").mkdir(parents=True)
+        if setup:
+            setup(app, data)
+        bindir = Path(tmp, "bin")
+        bindir.mkdir()
+        fake = bindir / "python"
+        fake.write_text('#!/bin/sh\necho "CWD=$(pwd)"\n'
+                        'echo "ROCM=${CROWDGPT_ROCM_AUTOUPDATE-unset}"\n'
+                        'for a in "$@"; do echo "$a"; done\n')
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        env = {
+            "PATH": f"{bindir}:/usr/bin:/bin",
+            "CROWDGPT_DATA_DIR": str(data),
+            "CROWDGPT_APP_DIR": str(app),
+            **extra_env,
+        }
+        out = subprocess.run(["bash", str(ENTRYPOINT)], env=env, capture_output=True,
+                             text=True, timeout=30, check=True)
+        lines = out.stdout.split()
+        cwd = Path(lines[0].removeprefix("CWD="))
+        rocm = lines[1].removeprefix("ROCM=")
+        return lines[2:], cwd, rocm, app, data
+
+
+@unittest.skipIf(shutil.which("bash") is None, "needs bash")
+class EntrypointWebTest(EntrypointRun, unittest.TestCase):
     def test_web_flag_adds_web_and_no_tui(self):
-        args = self.run_entrypoint({"CROWDGPT_WEB": "1"})
+        args = self.run_entrypoint({"CROWDGPT_WEB": "1"})[0]
         self.assertIn("--web", args)
         self.assertIn("--no-tui", args)
 
     def test_web_off_by_default(self):
-        args = self.run_entrypoint({})
+        args = self.run_entrypoint({})[0]
         self.assertEqual(args[:2], ["client.py", "--headless"])
         self.assertNotIn("--web", args)
         self.assertNotIn("--no-tui", args)
+
+
+@unittest.skipIf(shutil.which("bash") is None, "needs bash")
+class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
+    UPDATABLE = ("client.py", "client.html", "crowd_sparse.py")
+
+    def test_updates_are_on_by_default(self):
+        args, _, rocm, _, _ = self.run_entrypoint({})
+        self.assertNotIn("--no-update", args)
+        self.assertEqual(rocm, "1")
+
+    def test_rocm_opt_out_is_kept(self):
+        self.assertEqual(self.run_entrypoint({"CROWDGPT_ROCM_AUTOUPDATE": "0"})[2], "0")
+
+    def test_first_start_installs_the_image_client_in_data(self):
+        args, cwd, _, app, data = self.run_entrypoint({})
+        client = data / "client"
+        self.assertEqual(cwd.resolve(), client.resolve())
+        for name in self.UPDATABLE:
+            with self.subTest(name=name):
+                f = client / name
+                self.assertTrue(f.is_file() and not f.is_symlink(), name)
+                self.assertEqual(f.read_text(), (app / name).read_text())
+        self.assertEqual(os.readlink(client / "crowd_web.py"), str(app / "crowd_web.py"))
+        self.assertEqual(os.readlink(client / "docs"), str(app / "docs"))
+        self.assertEqual(os.readlink(client / "checkpoints"), str(data / "checkpoints"))
+
+    def test_a_newer_client_in_data_is_kept(self):
+        def setup(app, data):
+            (data / "client").mkdir()
+            (data / "client" / "client.py").write_text('CLIENT_VERSION = "4.16"\n')
+            (data / "client" / "client.html").write_text("updated html\n")
+        _, _, _, _, data = self.run_entrypoint({}, version="4.15", setup=setup)
+        self.assertIn('"4.16"', (data / "client" / "client.py").read_text())
+        self.assertEqual((data / "client" / "client.html").read_text(), "updated html\n")
+
+    def test_a_newer_image_replaces_an_older_client_in_data(self):
+        def setup(app, data):
+            (data / "client").mkdir()
+            (data / "client" / "client.py").write_text('CLIENT_VERSION = "4.9"\n')
+            (data / "client" / "crowd_sparse.py").write_text("old sparse\n")
+        _, _, _, app, data = self.run_entrypoint({}, version="4.15", setup=setup)
+        for name in self.UPDATABLE:
+            with self.subTest(name=name):
+                self.assertEqual((data / "client" / name).read_text(), (app / name).read_text())
+
+    def test_links_from_an_older_image_are_replaced(self):
+        def setup(app, data):
+            (data / "client").mkdir()
+            os.symlink("/nonexistent/crowd_old.py", data / "client" / "crowd_old.py")
+            os.symlink("/nonexistent/crowd_web.py", data / "client" / "crowd_web.py")
+        _, _, _, app, data = self.run_entrypoint({}, setup=setup)
+        self.assertFalse(os.path.lexists(data / "client" / "crowd_old.py"))
+        self.assertEqual(os.readlink(data / "client" / "crowd_web.py"), str(app / "crowd_web.py"))
+
+    def test_no_update_runs_the_image_client(self):
+        args, cwd, _, app, data = self.run_entrypoint({"CROWDGPT_NO_UPDATE": "1"})
+        self.assertIn("--no-update", args)
+        self.assertEqual(cwd.resolve(), app.resolve())
+        self.assertFalse((data / "client").exists())
 
 
 @unittest.skipIf(shutil.which("bash") is None, "needs bash")
@@ -179,6 +268,17 @@ class ComposeWebTest(unittest.TestCase):
     def test_healthcheck_skips_probe_when_web_is_off(self):
         self.assertIsNone(self.probe_url({"CROWDGPT_WEB": "0"}))
 
+
+    def test_updates_are_on_by_default(self):
+        self.assertEqual(self.service["environment"]["CROWDGPT_NO_UPDATE"],
+                         "${CROWDGPT_NO_UPDATE:-0}")
+        # The ROCm overlay uses Compose's !reset tag, which PyYAML cannot load.
+        rocm = Path(ROOT, "docker-compose.rocm.yml").read_text()
+        self.assertIn('CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-1}"', rocm)
+        prebuilt = yaml.safe_load(Path(ROOT, "docker-compose.rocm-prebuilt.yml").read_text())
+        env = prebuilt["services"]["crowdgpt"]["environment"]
+        self.assertEqual(env["CROWDGPT_NO_UPDATE"], "${CROWDGPT_NO_UPDATE:-0}")
+        self.assertEqual(env["CROWDGPT_ROCM_AUTOUPDATE"], "${CROWDGPT_ROCM_AUTOUPDATE:-1}")
 
     def test_web_variables_are_documented(self):
         keys = [k for k in self.service["environment"] if k.startswith("CROWDGPT_WEB")]
