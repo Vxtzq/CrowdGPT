@@ -3,6 +3,8 @@ name: checks
 on:
   push:
   pull_request:
+  # rocm-images.yml runs these checks before it publishes.
+  workflow_call:
 
 jobs:
   checks:
