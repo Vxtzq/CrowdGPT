@@ -53,9 +53,81 @@ CROWDGPT_CUDA_NORUNTIME=1 ./docker/run.sh cuda up -d
 
 ## 3. AMD ROCm
 
+### Prebuilt images
+
+For supported GPU families you can pull a ready-made image instead of building one. That
+skips the local PyTorch install and the bitsandbytes compile, which take the longest in a
+ROCm build.
+
+| Family | GPUs | Image |
+|---|---|---|
+| `gfx120x` (RDNA4) | RX 9060 / 9070 series (`gfx1200`, `gfx1201`) | `ghcr.io/vxtzq/crowdgpt:rocm-gfx120x-latest` |
+
+Each image holds PyTorch 2.15 on ROCm 10.2 (Python 3.12) and bitsandbytes, both built only
+for that family's GPUs, plus the client. Images are published for each client release.
+
+| Tag | Meaning |
+|---|---|
+| `rocm-<family>-latest` | The newest release. Use this one. |
+| `rocm-<family>-<version>-b<build>` | One specific release build, e.g. `rocm-gfx120x-4.11-b12`. Pin this to stay on a version. |
+| `rocm-<family>-test` | Pre-release builds for testing. Not for normal use. |
+| `rocm-base-<family>-<hash>` | PyTorch and bitsandbytes only, without the client. Used to build the others. |
+
+Compose builds the image locally, so start a prebuilt image with `docker run` or
+`podman run`. The command applies the same settings as `docker-compose.rocm.yml`:
+
+```bash
+docker run -d --init --name crowdgpt --pull=always \
+  --network host --ipc=host \
+  --device /dev/kfd --device /dev/dri \
+  --security-opt seccomp=unconfined --ulimit memlock=-1 \
+  --stop-timeout 120 \
+  -v crowdgpt-data:/data \
+  --env-file .env \
+  -e CROWDGPT_BACKEND=rocm \
+  -e PYTORCH_HIP_ALLOC_CONF=expandable_segments:False \
+  -e MIOPEN_CUSTOM_CACHE_DIR=/data/cache/miopen \
+  -e HIP_CACHE_DIR=/data/cache/hip \
+  ghcr.io/vxtzq/crowdgpt:rocm-gfx120x-latest
+```
+
+- **`.env`:** plain `run` does not read `.env` by itself, so `--env-file` passes it in.
+  Write values without quotes (`CROWDGPT_WEB_TOKEN=abc…`, not `"abc…"`), because
+  `--env-file` keeps quotes as part of the value. Drop the flag if you have no `.env`.
+- **Existing state:** Compose names its volume after the project, usually
+  `crowdgpt_crowdgpt-data`. To keep the login, device ID and downloaded weights from a
+  Compose install, mount that volume instead of `crowdgpt-data`.
+- **Build-time variables** (`BASE_IMAGE`, `TORCH_INDEX`, `BNB_ROCM_ARCH`) have no effect on a
+  prebuilt image.
+- **Logs and the web UI token:** `docker logs -f crowdgpt`. See [Web UI](#5-web-ui).
+
+To update, pull the new image and recreate the container: run the same command again with
+`--replace` (Podman), or `docker rm -f crowdgpt` first (Docker). Your state in `/data` is
+kept.
+
+If your GPU is not listed, or you set `HSA_OVERRIDE_GFX_VERSION`, build the image yourself
+with `./docker/run.sh rocm build`, as described below.
+
+<details>
+<summary>Verify an image's signature</summary>
+
+Release images are signed with [cosign](https://docs.sigstore.dev/cosign/) by the
+`rocm-images` workflow of this repository, keyless. To check an image before running it:
+
+```bash
+cosign verify ghcr.io/vxtzq/crowdgpt:rocm-gfx120x-latest -a channel=release \
+  --certificate-identity https://github.com/Vxtzq/CrowdGPT/.github/workflows/rocm-images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Test images are signed with `channel=test` instead. To run exactly what you verified, use
+the digest from the output (`ghcr.io/vxtzq/crowdgpt@sha256:…`) in place of the tag.
+
+</details>
+
 ### Image selection
 
-For the `rocm` backend, `./docker/run.sh` reads the GPU target from the kernel
+When you build the image yourself (`rocm` backend), `./docker/run.sh` reads the GPU target from the kernel
 (`/sys/class/kfd/kfd/topology/nodes/*/properties`, so no ROCm tools are needed on the host)
 and picks the base image:
 
@@ -115,6 +187,7 @@ setting (Podman refuses both together).
 
 | GPU | Image | Status |
 |---|---|---|
+| RX 9070 XT (`gfx1201`, RDNA4) | Prebuilt `rocm-gfx120x` (ROCm 10.2, PyTorch 2.15) | Trained with rootless Podman (`podman run`, client 4.10) |
 | RX 9070 XT (`gfx1201`, RDNA4) | ROCm 10.2, bitsandbytes built for `gfx1201` | Run end to end (login, cohort, 500 training steps with `adamw8bit`, upload) with rootless Podman and `podman-compose` 1.6.0 |
 | RX 7700 XT (`gfx1101`, RDNA3) | ROCm 6.4 (previous default, PyPI bitsandbytes) | Reported working by a user; not yet run on ROCm 10.2 |
 
@@ -127,8 +200,9 @@ and rebuild:
 ```dotenv
 BASE_IMAGE=rocm/pytorch:rocm6.4.4_ubuntu22.04_py3.10_pytorch_release_2.6.0
 TORCH_INDEX=https://download.pytorch.org/whl/rocm6.4
-``` See
-[docs/ROCM_TUNING.md](./docs/ROCM_TUNING.md) for measurements and ROCm tuning variables.
+```
+
+See [docs/ROCM_TUNING.md](./docs/ROCM_TUNING.md) for measurements and ROCm tuning variables.
 
 ---
 
