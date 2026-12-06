@@ -4029,11 +4029,19 @@ def _chunk_ce(xs, w, ys, pos_step=64):
 
 def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=LOSS_CHUNK):
     sd = ad if ua else None; nc = max(1, math.ceil(sl / loss_chunk))
+    ckpt = bool(getattr(m, 'use_ckpt', True))
     def compute():
         w = m.head_weight(sd)
-        xe = m.forward_features(x, use_chunked=True, use_ckpt=bool(getattr(m, 'use_ckpt', True)), stream_dtype=sd, head_w=w)
+        xe = m.forward_features(x, use_chunked=True, use_ckpt=ckpt, stream_dtype=sd, head_w=w)
         y_dev = y.to(xe.device)
-        lo = sum(checkpoint(_chunk_ce, xe[:, i:i + loss_chunk, :], w, y_dev[:, i:i + loss_chunk], use_reentrant=False, preserve_rng_state=False) for i in range(0, sl, loss_chunk)) / nc
+        def loss_chunk_sum(i):
+            args = (xe[:, i:i + loss_chunk, :], w, y_dev[:, i:i + loss_chunk])
+            # Recomputing the loss head is only worth it when memory is tight. With room to
+            # spare, project a whole chunk at once: 64-position slices shrink the
+            # weight-gradient GEMMs and measured ~25% slower on MPS.
+            if ckpt: return checkpoint(_chunk_ce, *args, use_reentrant=False, preserve_rng_state=False)
+            return _chunk_ce(*args, pos_step=loss_chunk)
+        lo = sum(loss_chunk_sum(i) for i in range(0, sl, loss_chunk)) / nc
         return lo, xe, w
     if ua:
         with torch.autocast(device_type=m.main_device.type, dtype=ad): lo, xe, w = compute()
