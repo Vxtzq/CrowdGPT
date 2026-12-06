@@ -62,6 +62,9 @@ ROCm build.
 
 | Family | GPUs | Image |
 |---|---|---|
+| `gfx103x` (RDNA2) | RX 6000 series, Steam Deck, Ryzen 6000 / 7000 iGPUs (`gfx1030` to `gfx1036`) | `ghcr.io/vxtzq/crowdgpt:rocm-gfx103x-latest` |
+| `gfx110x` (RDNA3) | RX 7000 series, Radeon 780M / 760M iGPUs (`gfx1100` to `gfx1103`) | `ghcr.io/vxtzq/crowdgpt:rocm-gfx110x-latest` |
+| `gfx115x` (RDNA3.5) | Ryzen AI 300 (Strix Point), Ryzen AI Max (Strix Halo) iGPUs (`gfx1150` to `gfx1153`) | `ghcr.io/vxtzq/crowdgpt:rocm-gfx115x-latest` |
 | `gfx120x` (RDNA4) | RX 9060 / 9070 series (`gfx1200`, `gfx1201`) | `ghcr.io/vxtzq/crowdgpt:rocm-gfx120x-latest` |
 
 Each image holds PyTorch 2.15 on ROCm 10.2 (Python 3.12) and bitsandbytes, both built only
