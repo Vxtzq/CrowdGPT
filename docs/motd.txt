@@ -1,4 +1,6 @@
-CrowdGPT Client v4.18 changelog:
+CrowdGPT Client v4.19 changelog:
+- Much lower RAM: the engram optimizer now keeps state only for the rows it
+  touched (2.4 GB less per task), and the 32 torch compile workers are gone
+- Freed memory is returned to the OS on Windows too, not only on Linux
 - Merged pull requests
-- Fixed the user being logged out on linux
 Check GitHub or Discord for more infos

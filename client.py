@@ -113,6 +113,11 @@ import os
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:False")
 os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
+# torch._inductor spawns one compile worker per core (up to 32) the first time anything in
+# the process graph-compiles, and each worker carries its own copy of the torch runtime:
+# 32 extra processes, about 0.2 GB of resident memory each, for a pool the client never
+# asked for. One worker still answers any lazy compile; the other 31 are pure overhead.
+os.environ.setdefault("TORCHINDUCTOR_COMPILE_THREADS", "1")
 
 import re, sys, io, json, time, struct, math, gc, threading, queue, base64, logging, tempfile, atexit, subprocess, hashlib, shutil, ctypes, signal, argparse, datetime, uuid, getpass
 _DOCTOR_ONLY = __name__ == "__main__" and "--doctor" in sys.argv[1:]
@@ -267,7 +272,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.18"
+CLIENT_VERSION = "4.19"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 # The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
@@ -4751,6 +4756,106 @@ def _env_float_client(name, default):
     except (TypeError, ValueError):
         return float(default)
 
+class _EngramAdam:
+    """Adam for the sparse engram table, with state only for the rows it has touched.
+
+    torch.optim.SparseAdam allocates two dense float32 tensors the size of the table on its
+    first step (`exp_avg`, `exp_avg_sq`): 2 x 1.4 GB for 227,865 x 1536. A task touches
+    about 10% of the rows, and the optimizer is rebuilt for every task, so that is 2.8 GB
+    of resident memory per task for the 280 MB of state any row will ever read.
+
+    The update and the step counter are the same as SparseAdam's; the moments are kept in a
+    compact (rows_seen, dim) buffer plus a row -> slot array, so the footprint follows the
+    work instead of the size of the n-gram vocabulary. Rows never touched have m = v = 0,
+    and Adam on a zero gradient leaves the parameter unchanged, so storing only touched
+    rows is exact, not an approximation.
+    """
+    def __init__(self, params, lr=1e-4, betas=(0.9, 0.999), eps=1e-8):
+        self.params = list(params)
+        self.lr, self.betas, self.eps = float(lr), betas, float(eps)
+        self.t = 0
+        self.n = 0
+        self.slot_of_row = None
+        self.m = None
+        self.v = None
+
+    def zero_grad(self, set_to_none=True):
+        for p in self.params:
+            if set_to_none or p.grad is None:
+                p.grad = None
+            elif p.grad.is_sparse:
+                p.grad._values().zero_()
+            else:
+                p.grad.zero_()
+
+    def _ensure_capacity(self, need, dim, device):
+        if self.m is None:
+            cap = max(need, 1024)
+            self.m = torch.zeros((cap, dim), dtype=torch.float32, device=device)
+            self.v = torch.zeros((cap, dim), dtype=torch.float32, device=device)
+            return
+        if need <= self.m.shape[0]:
+            return
+        cap = max(need, int(self.m.shape[0]) * 2)
+        m = torch.zeros((cap, dim), dtype=torch.float32, device=device)
+        v = torch.zeros((cap, dim), dtype=torch.float32, device=device)
+        m[:self.n] = self.m[:self.n]
+        v[:self.n] = self.v[:self.n]
+        self.m, self.v = m, v
+
+    @torch.no_grad()
+    def step(self):
+        b1, b2 = self.betas
+        self.t += 1
+        bc1, bc2 = 1.0 - b1 ** self.t, 1.0 - b2 ** self.t
+        lr = self.lr / bc1
+        for p in self.params:
+            g = p.grad
+            if g is None:
+                continue
+            if not g.is_sparse:
+                raise RuntimeError("engram optimizer got a dense gradient; the table must stay sparse=True")
+            g = g.coalesce()
+            rows = g.indices().reshape(-1)
+            if rows.numel() == 0:
+                continue
+            vals = g.values().to(torch.float32)
+            dev = p.device
+            if self.slot_of_row is None or self.slot_of_row.numel() != p.shape[0]:
+                self.slot_of_row = torch.full((p.shape[0],), -1, dtype=torch.int64, device=dev)
+            slots = self.slot_of_row[rows]
+            fresh = slots < 0
+            if bool(fresh.any()):
+                new_rows = rows[fresh]
+                start, count = self.n, int(new_rows.numel())
+                self._ensure_capacity(start + count, p.shape[1], dev)
+                self.slot_of_row[new_rows] = torch.arange(start, start + count, dtype=torch.int64, device=dev)
+                self.n = start + count
+                slots = self.slot_of_row[rows]
+            m = self.m[slots]
+            v = self.v[slots]
+            m.mul_(b1).add_(vals, alpha=1.0 - b1)
+            v.mul_(b2).addcmul_(vals, vals, value=1.0 - b2)
+            self.m[slots] = m
+            self.v[slots] = v
+            denom = (v / bc2).sqrt_().add_(self.eps)
+            p.data.index_copy_(0, rows, (p.data[rows] - (m / denom) * lr).to(p.dtype))
+
+    def state_dict(self):
+        return {"t": self.t, "n": self.n, "slot_of_row": self.slot_of_row,
+                "exp_avg": self.m, "exp_avg_sq": self.v}
+
+    def load_state_dict(self, sd):
+        # A unit checkpoint written by the SparseAdam build has a torch optimizer dict here;
+        # starting the moments over is harmless (they are per task anyway) and cheaper than
+        # translating it.
+        if not isinstance(sd, dict) or "t" not in sd:
+            return
+        self.t, self.n = int(sd["t"]), int(sd["n"])
+        self.slot_of_row = sd["slot_of_row"]
+        self.m, self.v = sd["exp_avg"], sd["exp_avg_sq"]
+
+
 def _build_optimizers(model, lr=1e-4, force_mode=None):
     """force_mode: None = native, "adamw8bit" = force 8bit, "adamw32" = force fp32.
     Must be preserved across OOM-driven rebuilds (_on_step_down) or a client forced into an
@@ -4785,7 +4890,7 @@ def _build_optimizers(model, lr=1e-4, force_mode=None):
         if o is None: o = torch.optim.AdamW(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01, **({} if dev_type in ('cpu', 'cuda') else {"foreach": False}))
         opts.append(o)
     ob = _MultiOpt(opts)
-    try: oe = torch.optim.SparseAdam(ep, lr=eng_lr)
+    try: oe = _EngramAdam(ep, lr=eng_lr)
     except Exception: oe = torch.optim.AdamW(ep, lr=eng_lr, weight_decay=0.0)
     return ob, oe
 
@@ -4935,10 +5040,37 @@ def _weights_finite(model, chunk=1 << 24):
             if not bool(torch.isfinite(flat[i:i + chunk]).all()): return False
     return True
 
+def _rss_gb():
+    """Resident set of this process in GB, or 0.0 where /proc is unavailable."""
+    try:
+        with open(f"/proc/{os.getpid()}/status", "r", encoding="ascii") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) / (1024 * 1024)
+    except OSError:
+        pass
+    return 0.0
+
 def _trim_heap():
+    """Hand freed memory back to the OS.
+
+    Every task allocates and drops about 2.5 GB (the flat base weights plus the engram
+    copy) and the engram optimizer holds two full-size moment tensors. Python's free()
+    returns those blocks to the allocator, not to the system, so without this the
+    process keeps the high-water mark of the biggest task it ever ran. On Windows that
+    is the difference between 12 GB and 30 GB, because the CRT heap never coalesces.
+    """
     gc.collect()
     try:
-        if sys.platform == "darwin":
+        if sys.platform == "win32":
+            # _heapmin merges free blocks inside the CRT heap and releases whole pages;
+            # SetProcessWorkingSetSize(-1, -1) then pushes what is still resident into the
+            # standby list. Together they are the Windows equivalent of malloc_trim.
+            ctypes.CDLL("msvcrt")._heapmin()
+            k32 = ctypes.WinDLL("kernel32")
+            k32.SetProcessWorkingSetSize(k32.GetCurrentProcess(), ctypes.c_size_t(-1),
+                                         ctypes.c_size_t(-1))
+        elif sys.platform == "darwin":
             # macOS has no malloc_trim; this asks every malloc zone to return free pages.
             ctypes.CDLL("/usr/lib/libSystem.B.dylib").malloc_zone_pressure_relief(None, 0)
         else:
@@ -6052,7 +6184,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             try: os.unlink(delta_path)
             except OSError: pass
             raise
-        finally: iw = None; model = None; del si, sv, pl, _block; _clear_accel_cache(train_device); _trim_heap()
+        finally: iw = None; model = None; del si, sv, pl, _block; _clear_accel_cache(train_device)
         
         upload_size_mb = delta_size / (1024 * 1024); meta = {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "deltaCodec": _codec, **_base_meta, **submit_extra}
         timing_handoff = _submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused
@@ -6073,6 +6205,13 @@ def run_single_round_wrapper(srv, at, se, emit):
             except Exception: pass
             multi_runner = None
         rejected = hb.close(); model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = None
+        # Trim only once the model and both optimizers are unreachable: the engram optimizer
+        # owns two full-size moment tensors (2.8 GB for a 350M-parameter table), and trimming
+        # while it was still referenced left that memory resident for the next task to inherit.
+        _rss_before = _rss_gb()
+        _trim_heap()
+        if _rss_before >= 1.0:
+            log.info(f"[MEM] task end: rss {_rss_before:.1f} → {_rss_gb():.1f} GB after trim")
         emit("overlay_hide", {})
         _clear_accel_cache(train_device)
         try: prune_hf_cache()
