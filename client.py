@@ -541,6 +541,7 @@ WEB_TOKEN_FILE = CHECKPOINT_DIR / "web_token"
 # weight downloads. A --gpu worker (_pin_gpu) moves them to checkpoints/gpu-<tag>/ and tags its downloads, so
 # workers sharing one install never append to, prune or overwrite each other's. Without --gpu nothing moves.
 _GPU_PIN = None; _GPU_TAG = ""; _PART_SUFFIX = ".part"
+_MULTI_GPU_INDICES = []
 
 def _state_dir():
     return CHECKPOINT_DIR / f"gpu-{_GPU_TAG}" if _GPU_TAG else CHECKPOINT_DIR
@@ -1853,6 +1854,69 @@ def _pin_gpu(idx, backend=None):
     return DEVICE_ID
 
 
+def _parse_gpus_spec(spec):
+    """Parse --gpus / CROWDGPT_GPUS value ('all' or comma-separated non-negative ints)."""
+    raw = str(spec or "").strip()
+    if not raw:
+        raise ValueError("--gpus requires 'all' or comma-separated GPU indices (e.g. '0,1')")
+    if raw.lower() == "all":
+        return "all"
+    out = []
+    for part in raw.split(","):
+        p = part.strip()
+        if not p:
+            raise ValueError(f"--gpus {spec!r}: empty device index")
+        try:
+            idx = int(p)
+        except ValueError as err:
+            raise ValueError(f"--gpus {spec!r}: {p!r} is not a GPU index") from err
+        if idx < 0:
+            raise ValueError(f"--gpus {spec!r}: GPU indices must be 0 or more")
+        if idx not in out:
+            out.append(idx)
+    if not out:
+        raise ValueError("--gpus requires at least one GPU index")
+    return out
+
+
+def _pin_multi_gpus(spec, backend=None):
+    """--gpus SPEC / CROWDGPT_GPUS: train across multiple local GPUs inside ONE client and ONE
+    pool slot via micro-batch parallelism over TARGET_ACCUM_STEPS. Preserves the single base
+    DEVICE_ID so the whole machine is cross-checked against an independent external peer."""
+    global _GPU_PIN, _MULTI_GPU_INDICES
+    parsed = _parse_gpus_spec(spec)
+    devs = _gpu_devices(backend)
+    avail = {i: (n, u) for i, n, u in devs}
+    if not avail:
+        raise RuntimeError(f"--gpus {spec}: no CUDA, ROCm or XPU device is visible")
+    if parsed == "all":
+        indices = [i for i, _n, _u in devs]
+    else:
+        missing = [i for i in parsed if i not in avail]
+        if missing:
+            seen = ", ".join(f"{i} = {n}" for i, n, _u in devs)
+            raise RuntimeError(f"--gpus {spec}: GPU {missing[0]} not found. Available: {seen}")
+        indices = list(parsed)
+    _MULTI_GPU_INDICES = indices
+    _GPU_PIN = indices[0]
+    names = ", ".join(f"{i}={avail[i][0]}" for i in indices)
+    log.info(f"[device] Multi-GPU single-slot mode ({len(indices)} GPU(s)): {names} (primary={indices[0]})")
+    return list(indices)
+
+
+def _multi_gpu_heterogeneous():
+    """True when --gpus spans multiple CUDA compute capabilities (force fp32 for numeric alignment)."""
+    if len(_MULTI_GPU_INDICES) < 2 or train_backend != "CUDA":
+        return False
+    try:
+        if not torch.cuda.is_available():
+            return False
+        caps = {torch.cuda.get_device_capability(i) for i in _MULTI_GPU_INDICES}
+        return len(caps) > 1
+    except Exception:
+        return False
+
+
 def _load_saved_gpu_idx():
     if _GPU_PIN is not None: return _GPU_PIN   # --gpu wins over the window's saved choice, for this process only
     try:
@@ -2313,7 +2377,10 @@ _THROUGHPUT_LOCK = threading.Lock()
 
 def _throughput_key(backend=None, gpu=None):
     """One estimate per device: a GPU switch or a CPU run must not inherit another device's rate."""
-    return f"{(backend or train_backend or 'UNKNOWN').upper()}|{gpu or _accel_name()}"
+    base = f"{(backend or train_backend or 'UNKNOWN').upper()}|{gpu or _accel_name()}"
+    if len(_MULTI_GPU_INDICES) >= 2:
+        return f"{base}|x{len(_MULTI_GPU_INDICES)}"
+    return base
 
 def _load_throughput():
     try:
@@ -2367,6 +2434,8 @@ def _hardware_headers(force_mode=None):
         _ua, _ad = _pick_autocast(train_backend); autocast_str = "bf16" if _ua else "fp32"
     except Exception: autocast_str = "fp32"
     native, can_fp32, can_8bit = _detect_optim_capability()
+    if _multi_gpu_heterogeneous():
+        autocast_str = "fp32"
 
     # NEW in v2.5: report CUDA compute capability so the coordinator can pool
     # same-arch GPUs together in bf16 and fall back to fp32 only for mixed pools.
@@ -3613,63 +3682,132 @@ def _weight_cache_path(revision, filename):
 _DOWNLOAD_LOCKS = {}
 _DOWNLOAD_LOCKS_GUARD = threading.Lock()
 
+
+@contextmanager
+def _cross_process_lock(lock_path, stop_evt=None, poll_s=0.2):
+    """Advisory cross-process file lock so two local --gpu workers never download the same
+    2 GB weight blob concurrently. Uses os.open (not builtins.open) and honors stop_evt."""
+    lock_path = Path(lock_path)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o600)
+    acquired = False
+    try:
+        if sys.platform == "win32" and msvcrt is not None:
+            if os.fstat(fd).st_size == 0:
+                try:
+                    os.write(fd, b"0")
+                except OSError:
+                    pass
+            while True:
+                if stop_evt is not None and stop_evt.is_set():
+                    raise KeyboardInterrupt("Stop requested")
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    acquired = True
+                    break
+                except OSError:
+                    if stop_evt is not None:
+                        if stop_evt.wait(poll_s):
+                            raise KeyboardInterrupt("Stop requested")
+                    else:
+                        time.sleep(poll_s)
+        else:
+            try:
+                import fcntl
+            except ImportError:
+                fcntl = None
+            if fcntl is not None:
+                while True:
+                    if stop_evt is not None and stop_evt.is_set():
+                        raise KeyboardInterrupt("Stop requested")
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        acquired = True
+                        break
+                    except BlockingIOError:
+                        if stop_evt is not None:
+                            if stop_evt.wait(poll_s):
+                                raise KeyboardInterrupt("Stop requested")
+                        else:
+                            time.sleep(poll_s)
+        yield
+    finally:
+        if acquired:
+            try:
+                if sys.platform == "win32" and msvcrt is not None:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            except Exception:
+                pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
 def _download_file_with_progress(url, dest, emit, stop_evt, expected_size=None, label="file"):
     with _DOWNLOAD_LOCKS_GUARD: lock = _DOWNLOAD_LOCKS.setdefault(Path(dest), threading.Lock())
     with lock:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        expected = int(expected_size) if expected_size is not None else None
-        if dest.exists():
-            sz = dest.stat().st_size
-            if expected is not None and sz == expected: return dest
-            if expected is None and sz > 10_000_000: return dest
-            try: dest.unlink()
-            except Exception: pass
-        # The lock above is per process: a --gpu worker downloads into its own .gpu-<tag>.part, so two workers
-        # fetching the same blob never append to one file (the finished copies are identical, either rename wins).
-        tmp = dest.with_suffix(dest.suffix + _PART_SUFFIX)
-        last_err = None
-        for attempt in range(3):
-            if stop_evt.is_set(): raise KeyboardInterrupt("Stop requested")
-            try: done = tmp.stat().st_size if tmp.exists() else 0
-            except OSError: done = 0
-            if expected is not None and done > expected:
-                # Stale/oversized fragment; a Range request would be unsatisfiable.
-                try: tmp.unlink()
+        with _cross_process_lock(dest.with_name(dest.name + ".lock"), stop_evt):
+            expected = int(expected_size) if expected_size is not None else None
+            if dest.exists():
+                sz = dest.stat().st_size
+                if expected is not None and sz == expected: return dest
+                if expected is None and sz > 10_000_000: return dest
+                try: dest.unlink()
                 except Exception: pass
-                done = 0
-            if expected is not None and done == expected:
-                os.replace(tmp, dest); return dest
-            try:
-                hdrs = {"Range": f"bytes={done}-"} if done > 0 else {}
-                r = requests.get(url, headers=hdrs, stream=True, timeout=(STREAM_CONNECT_TIMEOUT, STREAM_READ_TIMEOUT), allow_redirects=True)
-                if r.status_code == 416:
-                    if expected is not None and done >= expected:
-                        os.replace(tmp, dest); return dest
+            # The lock above serialises processes sharing one cache so a second --gpu worker
+            # reuses the finished blob instead of downloading 2 GB twice; each worker still
+            # writes into its own .gpu-<tag>.part for crash-safe resumption.
+            tmp = dest.with_suffix(dest.suffix + _PART_SUFFIX)
+            last_err = None
+            for attempt in range(3):
+                if stop_evt.is_set(): raise KeyboardInterrupt("Stop requested")
+                try: done = tmp.stat().st_size if tmp.exists() else 0
+                except OSError: done = 0
+                if expected is not None and done > expected:
+                    # Stale/oversized fragment; a Range request would be unsatisfiable.
                     try: tmp.unlink()
                     except Exception: pass
                     done = 0
-                    r.raise_for_status()
-                if r.status_code not in (200, 206): r.raise_for_status()
-                append = r.status_code == 206 and done > 0
-                if not append: done = 0  # server ignored Range (or we had nothing): rewrite
-                remaining = int(r.headers.get("content-length", 0) or 0)
-                total = expected if expected is not None else done + remaining
-                last_emit = 0.0
-                with open(tmp, "ab" if append else "wb") as f:
-                    for chunk in r.iter_content(chunk_size=1024 * 1024):
-                        if stop_evt.is_set(): raise KeyboardInterrupt("Stop requested")
-                        if not chunk: continue
-                        f.write(chunk); done += len(chunk); now = time.time()
-                        if now - last_emit > 0.25: emit("overlay_progress", {"done": done, "total": total}); last_emit = now
-                if expected is not None and done != expected: raise RuntimeError(f"Size mismatch for {label}: got {done}, expected {expected}")
-                os.replace(tmp, dest); return dest
-            except KeyboardInterrupt:
-                # Keep the partial file so a later run can resume from it.
-                raise
-            except Exception as e:
-                last_err = e
-                if attempt < 2: emit("log", f"Download retry {attempt + 1} for {label}: {e}"); time.sleep(5 * (attempt + 1))
-        raise RuntimeError(f"Failed to download {label}: {last_err}")
+                if expected is not None and done == expected:
+                    os.replace(tmp, dest); return dest
+                try:
+                    hdrs = {"Range": f"bytes={done}-"} if done > 0 else {}
+                    r = requests.get(url, headers=hdrs, stream=True, timeout=(STREAM_CONNECT_TIMEOUT, STREAM_READ_TIMEOUT), allow_redirects=True)
+                    if r.status_code == 416:
+                        if expected is not None and done >= expected:
+                            os.replace(tmp, dest); return dest
+                        try: tmp.unlink()
+                        except Exception: pass
+                        done = 0
+                        r.raise_for_status()
+                    if r.status_code not in (200, 206): r.raise_for_status()
+                    append = r.status_code == 206 and done > 0
+                    if not append: done = 0  # server ignored Range (or we had nothing): rewrite
+                    remaining = int(r.headers.get("content-length", 0) or 0)
+                    total = expected if expected is not None else done + remaining
+                    last_emit = 0.0
+                    with open(tmp, "ab" if append else "wb") as f:
+                        for chunk in r.iter_content(chunk_size=1024 * 1024):
+                            if stop_evt.is_set(): raise KeyboardInterrupt("Stop requested")
+                            if not chunk: continue
+                            f.write(chunk); done += len(chunk); now = time.time()
+                            if now - last_emit > 0.25: emit("overlay_progress", {"done": done, "total": total}); last_emit = now
+                    if expected is not None and done != expected: raise RuntimeError(f"Size mismatch for {label}: got {done}, expected {expected}")
+                    os.replace(tmp, dest); return dest
+                except KeyboardInterrupt:
+                    # Keep the partial file so a later run can resume from it.
+                    raise
+                except Exception as e:
+                    last_err = e
+                    if attempt < 2: emit("log", f"Download retry {attempt + 1} for {label}: {e}"); time.sleep(5 * (attempt + 1))
+            raise RuntimeError(f"Failed to download {label}: {last_err}")
 
 def _load_safetensors_flat(path, expected_numel, label="weights"):
     try: from safetensors.torch import load_file
@@ -4281,6 +4419,179 @@ def _train_step(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
     if getattr(model, "paradigm_obj", None) is not None:
         return _paradigm_step_safe(model, x, y, sl, ua, ad, ls, ladder, emit)
     return _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit)
+
+
+@torch.no_grad()
+def _sync_replica_weights(primary, replicas):
+    """Broadcast primary model weights to secondary local GPU replicas."""
+    src_params = list(primary.parameters())
+    devs = set()
+    for rep in replicas:
+        for sp, rp in zip(src_params, rep.parameters()):
+            rp.data.copy_(sp.data, non_blocking=True)
+            if rp.device.type in ("cuda", "xpu"):
+                devs.add(rp.device)
+    for dev in devs:
+        try:
+            if dev.type == "cuda": torch.cuda.synchronize(dev)
+            elif dev.type == "xpu": torch.xpu.synchronize(dev)
+        except Exception:
+            pass
+
+
+@torch.no_grad()
+def _reduce_replica_grads(primary, replicas):
+    """Sum gradients accumulated on secondary local GPU replicas onto the primary model
+    (handling both dense parameters and sparse engram tables), then clear replica grads."""
+    prim_params = list(primary.parameters())
+    for rep in replicas:
+        dev = getattr(rep, "main_device", None)
+        try:
+            if dev is not None and dev.type == "cuda": torch.cuda.synchronize(dev)
+            elif dev is not None and dev.type == "xpu": torch.xpu.synchronize(dev)
+        except Exception:
+            pass
+        for pp, rp in zip(prim_params, rep.parameters()):
+            rg = rp.grad
+            if rg is None:
+                continue
+            rg_t = rg.to(pp.device)
+            if rg_t.is_sparse or (pp.grad is not None and pp.grad.is_sparse):
+                if pp.grad is None:
+                    pp.grad = rg_t.coalesce()
+                else:
+                    pp.grad = (pp.grad + rg_t).coalesce()
+            else:
+                if pp.grad is None:
+                    pp.grad = rg_t.clone() if rg_t is rg else rg_t
+                else:
+                    pp.grad.add_(rg_t)
+            rp.grad = None
+
+
+def _partition_microbatches(batches, num_workers):
+    """Round-robin split of micro-batches across `num_workers` devices."""
+    buckets = [[] for _ in range(max(1, int(num_workers)))]
+    for pos, item in enumerate(batches):
+        buckets[pos % len(buckets)].append(item)
+    return buckets
+
+
+class _MultiGpuMicrobatchRunner:
+    """Runs the micro-batches of one optimizer accumulation window in parallel across multiple
+    local GPUs inside ONE client and ONE pool slot.
+
+    Each GPU processes a disjoint subset of the `TARGET_ACCUM_STEPS` micro-batches on identical
+    weights, then gradients are summed onto the primary GPU before the single AdamW step. This
+    produces the same update as a single-GPU peer while utilizing all local GPUs at once and
+    preserving independent external cross-checking.
+    """
+    def __init__(self, primary, primary_ladder, gpu_indices, bn, bs, sl,
+                 u8_override, act_bytes_override, force_head_cpu, emit):
+        from concurrent.futures import ThreadPoolExecutor
+        self.primary = primary
+        self.replicas = []
+        self._workers = [(primary, primary_ladder)]
+        self._pool = None
+        dev_type = primary.main_device.type
+        for idx in gpu_indices[1:]:
+            if bn in ("CUDA", "ROCM") and not _check_arch_and_warn(emit, idx):
+                emit('log', f"[MULTI-GPU] skipping GPU {idx} (incompatible arch)")
+                continue
+            if ENGRAM_ACTIVE:
+                try:
+                    if _available_training_ram() < 3.0 * 1024 ** 3:
+                        emit('log', f"[MULTI-GPU] low host RAM — stopping replica setup before GPU {idx}")
+                        break
+                except Exception:
+                    pass
+            dev = torch.device(f"{dev_type}:{idx}")
+            try:
+                install_hard_vram_cap(dev, SAFETY_MARGIN_GB)
+                _clear_accel_cache(dev)
+                rep = SotaGPT(
+                    bn, dev, gpu_layers=None, bs=bs, sl=sl,
+                    u8_override=u8_override, act_bytes_override=act_bytes_override,
+                    force_head_cpu=force_head_cpu, optim_offload=False,
+                )
+                rep.engram.table.to(rep.engram_device)
+                _sync_replica_weights(primary, [rep])
+                rep.train()
+                self.replicas.append(rep)
+                self._workers.append((rep, DegradeLadder(rep, on_step_down=None)))
+            except Exception as e:
+                emit('log', f"[MULTI-GPU] could not initialize replica on {dev}: {e}; continuing without it")
+                _clear_accel_cache(dev)
+        if self.replicas:
+            self._pool = ThreadPoolExecutor(max_workers=len(self._workers), thread_name_prefix="crowdgpt-mgpu")
+            used = [getattr(m.main_device, "index", 0) for m, _ in self._workers]
+            emit('log', f"[MULTI-GPU] micro-batch parallelism active across {len(self._workers)} GPUs ({used}) in 1 pool slot")
+
+    @property
+    def active(self):
+        return bool(self.replicas) and self._pool is not None
+
+    def sync(self):
+        if self.replicas:
+            _sync_replica_weights(self.primary, self.replicas)
+
+    def run_window(self, batches, sl, ua, ad, ls, emit, step_fn=None):
+        """Execute `batches` = [(mi, x, y, want_preview), ...] in parallel across all GPUs,
+        reduce grads onto primary, and return [(mi, loss_scalar, numel, cards), ...] sorted by mi."""
+        if not batches:
+            return []
+        fn = step_fn or _train_step
+        buckets = _partition_microbatches(batches, len(self._workers))
+
+        def _worker(w_idx, items):
+            if not items:
+                return []
+            m, lad = self._workers[w_idx]
+            dev = getattr(m, "main_device", None)
+            if dev is not None and dev.type == "cuda" and dev.index is not None:
+                try: torch.cuda.set_device(dev.index)
+                except Exception: pass
+            elif dev is not None and dev.type == "xpu" and dev.index is not None:
+                try: torch.xpu.set_device(dev.index)
+                except Exception: pass
+            if w_idx > 0:
+                for p in m.parameters():
+                    p.grad = None
+            out = []
+            for mi, xb, yb, want_prev in items:
+                lo, cards = fn(m, xb, yb, sl, ua, ad, ls, want_prev, lad, emit)
+                out.append((mi, float(lo.item()), int(xb.numel()), cards))
+                del lo
+            return out
+
+        futs = [self._pool.submit(_worker, idx, b) for idx, b in enumerate(buckets) if b]
+        merged = []
+        err = None
+        for f in futs:
+            try:
+                merged.extend(f.result())
+            except Exception as e:
+                if err is None:
+                    err = e
+        if err is not None:
+            for m, _ in self._workers:
+                for p in m.parameters():
+                    p.grad = None
+            raise err
+        _reduce_replica_grads(self.primary, self.replicas)
+        merged.sort(key=lambda item: item[0])
+        return merged
+
+    def close(self):
+        if self._pool is not None:
+            try: self._pool.shutdown(wait=True, cancel_futures=True)
+            except Exception: pass
+            self._pool = None
+        devs = [getattr(r, "main_device", None) for r in self.replicas]
+        self.replicas.clear()
+        self._workers = self._workers[:1]
+        for dev in devs:
+            _clear_accel_cache(dev)
 
 
 class _OffloadAdamW:
@@ -5294,7 +5605,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     cr = rs["current_round"]; timing.set_round(cr)
     timing.phase("queue", time.monotonic() - round_started)
     hb = HeartbeatManager(srv, h, cr, se, emit); hb.start()
-    model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = None
+    model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = multi_runner = None
     micro_step = 0; lval = 10.0; tt = 0; tid = ""; tried_cpu_fallback = False
     cohort_mode = False; cc_seed = cc_steps = cc_bs = cc_accum = cc_autocast = None; cc_optim = "any"
     optim_mode = None
@@ -5458,6 +5769,14 @@ def run_single_round_wrapper(srv, at, se, emit):
             ob, oe = _build_optimizers(model, lr=1e-4, force_mode=optim_mode); emit('log', "   rebuilt optimizers for new placement")
 
         ladder = DegradeLadder(model, on_step_down=_on_step_down)
+        if (len(_MULTI_GPU_INDICES) >= 2 and getattr(model, "paradigm_obj", None) is None
+                and as_ >= 2 and train_backend in ("CUDA", "ROCM", "XPU")):
+            multi_runner = _MultiGpuMicrobatchRunner(
+                model, ladder, _MULTI_GPU_INDICES, train_backend, bs, sl,
+                _u8_override, _act_bytes_override, predegrade, emit,
+            )
+            if not multi_runner.active:
+                multi_runner.close(); multi_runner = None
         nfg = _NonFiniteGuard()
         if _resumed:
             nfg.applied = int(_resumed.get("opt_steps", 0))
@@ -5516,34 +5835,65 @@ def run_single_round_wrapper(srv, at, se, emit):
         def _outer_continue(): return (not hb.should_stop()) and (not se.is_set()) and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
         def _inner_continue(): return (not hb.should_stop()) and (not se.is_set()) and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
 
+        def _record_step(raw_lo, numel, cards):
+            nonlocal tt, accum_count, micro_step, als, round_loss_sum, round_loss_sq_sum, round_loss_count, last_step_loss, target_micro_steps, last_stats_emit
+            lval = float(raw_lo) * as_
+            tt += numel; accum_count += 1; micro_step += 1
+            if math.isfinite(lval):   # a NaN would poison the mean the coordinator is sent
+                als += lval; round_loss_sum += lval; round_loss_sq_sum += lval * lval; round_loss_count += 1
+                last_step_loss = lval
+            if cards: emit('model_preview', {'step': micro_step, 'cards': cards})
+            elapsed_total = time.time() - cs_
+            rem_time = (max(0, int(cc_steps) - micro_step) * max(1e-6, elapsed_total / max(1, micro_step))) if cohort_mode else max(1, dl - time.time())
+            if not cohort_mode and micro_step > 5:
+                target_micro_steps = max(target_micro_steps, micro_step + int(rem_time / max(elapsed_total / micro_step, 0.001)))
+            at_cohort_end = cohort_mode and micro_step >= int(cc_steps)
+            if time.time() - last_stats_emit > 0.25 or at_cohort_end or (not cohort_mode and time.time() >= dl):
+                last_stats_emit = time.time()
+                emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': safe_float(als / max(1, accum_count), 10.0), 'tps': safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': safe_float(max(0, rem_time / 60))})
+
         while _outer_continue():
             ob.zero_grad(set_to_none=True); als = 0.0; accum_count = 0
-            for mi in range(as_):
-                if not _inner_continue(): break
-                if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
-                sd = None if cohort_mode else (abs(hash("t")) % 10000) + micro_step * 1000 + mi   # a cohort's order comes from its seed (the slot) and the step
-                x, y = ds.get_batch(bs, seed=sd, step=micro_step)
-                want_preview = (model.main_device.type != 'cpu') and ((micro_step == 0) or ((micro_step + 1) % PREVIEW_EVERY == 0))
-                try: lo, cards = _train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
-                except CohortAbort: return
-                lval = float(lo.item()) * as_
-                tt += x.numel(); accum_count += 1; micro_step += 1
-                if math.isfinite(lval):   # a NaN would poison the mean the coordinator is sent
-                    als += lval; round_loss_sum += lval; round_loss_sq_sum += lval * lval; round_loss_count += 1
-                    last_step_loss = lval
-                if cards: emit('model_preview', {'step': micro_step, 'cards': cards})
-                elapsed_total = time.time() - cs_
-                rem_time = (max(0, int(cc_steps) - micro_step) * max(1e-6, elapsed_total / max(1, micro_step))) if cohort_mode else max(1, dl - time.time())
-                if not cohort_mode and micro_step > 5:
-                    target_micro_steps = max(target_micro_steps, micro_step + int(rem_time / max(elapsed_total / micro_step, 0.001)))
-                at_cohort_end = cohort_mode and micro_step >= int(cc_steps)
-                if time.time() - last_stats_emit > 0.25 or at_cohort_end or (not cohort_mode and time.time() >= dl):
-                    last_stats_emit = time.time()
-                    emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': safe_float(als / max(1, accum_count), 10.0), 'tps': safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': safe_float(max(0, rem_time / 60))})
-                del lo, x, y
+            if multi_runner is not None and multi_runner.active:
+                window_batches = []
+                for mi in range(as_):
+                    step_num = micro_step + mi
+                    if hb.should_stop() or se.is_set(): break
+                    if cohort_mode:
+                        if step_num >= cc_step_cap: break
+                    elif time.time() >= dl:
+                        break
+                    if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
+                    sd = None if cohort_mode else (abs(hash("t")) % 10000) + step_num * 1000 + mi
+                    x_b, y_b = ds.get_batch(bs, seed=sd, step=step_num)
+                    want_preview = (model.main_device.type != 'cpu') and ((step_num == 0) or ((step_num + 1) % PREVIEW_EVERY == 0))
+                    window_batches.append((mi, x_b, y_b, want_preview))
+                if not window_batches:
+                    break
+                try:
+                    window_results = multi_runner.run_window(window_batches, sl, ua, ad, ls, emit)
+                except CohortAbort:
+                    return
+                finally:
+                    del window_batches
+                for _mi, raw_lo, numel, cards in window_results:
+                    _record_step(raw_lo, numel, cards)
+            else:
+                for mi in range(as_):
+                    if not _inner_continue(): break
+                    if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
+                    sd = None if cohort_mode else (abs(hash("t")) % 10000) + micro_step * 1000 + mi   # a cohort's order comes from its seed (the slot) and the step
+                    x, y = ds.get_batch(bs, seed=sd, step=micro_step)
+                    want_preview = (model.main_device.type != 'cpu') and ((micro_step == 0) or ((micro_step + 1) % PREVIEW_EVERY == 0))
+                    try: lo, cards = _train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
+                    except CohortAbort: return
+                    _record_step(lo.item(), x.numel(), cards)
+                    del lo, x, y
             if hb.should_stop() or se.is_set() or accum_count == 0: break
             _rescale_partial_grads(model, as_, accum_count)
             if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
+            if multi_runner is not None and multi_runner.active:
+                multi_runner.sync()
             uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
                            loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
                            loss_count=round_loss_count, opt_steps=nfg.applied)
@@ -5586,6 +5936,10 @@ def run_single_round_wrapper(srv, at, se, emit):
         for _o in (ob, oe):
             try: _o.zero_grad(set_to_none=True)
             except Exception: pass
+        if multi_runner is not None:
+            try: multi_runner.close()
+            except Exception: pass
+            multi_runner = None
         ob = oe = ladder = None
         for _p in model.parameters(): _p.grad = None
         _clear_accel_cache(train_device); _trim_heap()
@@ -5669,6 +6023,10 @@ def run_single_round_wrapper(srv, at, se, emit):
     except BaseException as e:
         exc_type = type(e); exc_text = f"{type(e).__name__}: {e}"[:200] if isinstance(e, Exception) else ""; raise
     finally:
+        if multi_runner is not None:
+            try: multi_runner.close()
+            except Exception: pass
+            multi_runner = None
         rejected = hb.close(); model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = None
         emit("overlay_hide", {})
         _clear_accel_cache(train_device)
@@ -6775,6 +7133,9 @@ def parse_args():
     p.add_argument("--gpu", type=int, metavar="N", default=os.environ.get("CROWDGPT_GPU", "").strip() or None,
                    help="train on GPU N only (CUDA/ROCm/XPU index) as a device of its own, so one install can run "
                         "one process per GPU (or env CROWDGPT_GPU)")
+    p.add_argument("--gpus", default=os.environ.get("CROWDGPT_GPUS", "").strip() or None, metavar="SPEC",
+                   help="train across multiple local GPUs in ONE pool slot via micro-batch parallelism "
+                        "(e.g. '0,1' or 'all', or env CROWDGPT_GPUS)")
     p.add_argument("--rounds", type=int, default=0)
     p.add_argument("--no-tokenizer", action="store_true")
     p.add_argument("--no-update", action="store_true")
@@ -6805,6 +7166,8 @@ def parse_args():
     os.environ["CROWDGPT_DILOCO_INNER"] = str(int(getattr(args, "diloco_inner", 0) or 0))
     if args.json and not args.doctor:
         p.error("--json requires --doctor")
+    if args.gpu is not None and args.gpus is not None:
+        p.error("--gpu and --gpus cannot be combined")
     if args.gpu is not None:
         if args.gpu < 0: p.error("--gpu must be 0 or more")
         if not (args.headless or args.web or args.doctor or args.register or args.login):
@@ -6812,6 +7175,15 @@ def parse_args():
         if args.backend in ("cpu", "mps", "directml"): p.error(f"--gpu picks a CUDA, ROCm or XPU device, not --backend {args.backend}")
         # One web UI per worker: without --web-port or CROWDGPT_WEB_PORT, GPU N listens on 8765 + N.
         if args.web and args.web_port is None and not os.environ.get("CROWDGPT_WEB_PORT", "").strip(): args.web_port = 8765 + args.gpu
+    if args.gpus is not None:
+        try:
+            _parse_gpus_spec(args.gpus)
+        except ValueError as err:
+            p.error(str(err))
+        if not (args.headless or args.web or args.doctor or args.register or args.login):
+            p.error("--gpus (or CROWDGPT_GPUS) needs --headless or --web")
+        if args.backend in ("cpu", "mps", "directml"):
+            p.error(f"--gpus picks CUDA, ROCm or XPU devices, not --backend {args.backend}")
     return args
 
 def _headless_emit(verbose=False):
@@ -7459,6 +7831,9 @@ if __name__ == "__main__":
     if args.gpu is not None and not (args.register or args.login):
         try: _pin_gpu(args.gpu, args.backend)
         except RuntimeError as e: log.error(f"[gpu] {e}"); sys.exit(2)
+    elif args.gpus is not None and not (args.register or args.login):
+        try: _pin_multi_gpus(args.gpus, args.backend)
+        except (RuntimeError, ValueError) as e: log.error(f"[gpus] {e}"); sys.exit(2)
 
     if args.doctor:
         sys.exit(run_doctor(args))
