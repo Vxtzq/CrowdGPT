@@ -19,7 +19,12 @@ services:
     restart: unless-stopped
     stop_grace_period: 2m
     shm_size: "8gb"
-    network_mode: host
+
+    # Bridge networking, so it also runs rootless. The web UI is published on the host's
+    # loopback only; set CROWDGPT_WEB_PUBLISH=0.0.0.0 to reach it from your LAN, and list the
+    # host name or address you open it by in CROWDGPT_WEB_ALLOWED_HOSTS.
+    ports:
+      - "${CROWDGPT_WEB_PUBLISH:-127.0.0.1}:${CROWDGPT_WEB_PORT:-8765}:${CROWDGPT_WEB_PORT:-8765}"
 
     environment:
       HOME: /home/crowd
@@ -44,21 +49,20 @@ services:
       CROWDGPT_ROUNDS: "${CROWDGPT_ROUNDS:-}"
       CROWDGPT_EXTRA_ARGS: "${CROWDGPT_EXTRA_ARGS:-}"
 
-      # Web UI. With host networking it listens on the host's own address.
-      # Under bridge networking, publish it as "127.0.0.1:8765:8765" so only
-      # the host can reach it, and set CROWDGPT_WEB_HOST=0.0.0.0 here.
+      # Web UI. It must listen on every interface inside the container, or the published
+      # port cannot reach it; `ports:` above decides who can connect. Because the bind is not
+      # loopback, CROWDGPT_WEB_AUTH=auto asks for a token: open the ?token= link from the logs.
       CROWDGPT_WEB: "${CROWDGPT_WEB:-0}"
-      CROWDGPT_WEB_HOST: "${CROWDGPT_WEB_HOST:-127.0.0.1}"
+      CROWDGPT_WEB_HOST: 0.0.0.0
       CROWDGPT_WEB_PORT: "${CROWDGPT_WEB_PORT:-8765}"
       CROWDGPT_WEB_AUTH: "${CROWDGPT_WEB_AUTH:-auto}"
       CROWDGPT_WEB_TOKEN: "${CROWDGPT_WEB_TOKEN:-}"
       CROWDGPT_WEB_ALLOWED_HOSTS: "${CROWDGPT_WEB_ALLOWED_HOSTS:-}"
       CROWDGPT_WEB_AUTOSTART: "${CROWDGPT_WEB_AUTOSTART:-1}"
 
-    # Healthy without the web UI; with it, /healthz must answer on the bind
-    # address (loopback for 0.0.0.0/::, brackets for an IPv6 address).
+    # Healthy without the web UI; with it, /healthz must answer inside the container.
     healthcheck:
-      test: ["CMD-SHELL", '[ "$$CROWDGPT_WEB" != "1" ] || { h="$${CROWDGPT_WEB_HOST:-127.0.0.1}"; case "$$h" in 0.0.0.0|::) h=127.0.0.1;; *:*) h="[$$h]";; esac; curl -fsS "http://$$h:$${CROWDGPT_WEB_PORT}/healthz"; }']
+      test: ["CMD-SHELL", '[ "$$CROWDGPT_WEB" != "1" ] || curl -fsS "http://127.0.0.1:$${CROWDGPT_WEB_PORT}/healthz"']
       interval: 30s
       timeout: 5s
       start_period: 2m
