@@ -1705,7 +1705,7 @@ StartupNotify=true
 
         for cmd in (["update-desktop-database", str(desktop_dir)],
                     ["gtk-update-icon-cache", "-f", "-t",
-                     str(Path.home() / "icons" / "hicolor")]):
+                     str(Path.home() / ".local" / "share" / "icons" / "hicolor")]):
             run_capture(cmd)
 
         self.log(f"Desktop entry: {desktop}", "ok")

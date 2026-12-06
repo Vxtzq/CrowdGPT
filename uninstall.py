@@ -57,33 +57,40 @@ def app_dir() -> Path:
 
 
 def _bin_dir() -> Path:
-    d = home() / ".local" / "bin"
-    return d if (IS_WIN or IS_MAC and d.parent.exists()) else d
+    return home() / ".local" / "bin"
 
 
 def integration_paths() -> list[Path]:
-    """Launchers, desktop entries, icons, bundles: everything outside the app directory."""
+    """Launchers, desktop entries, icons, bundles: everything outside the app directory.
+
+    The `crowdgpt-uninstall` wrapper is in the list on purpose: it is a shell script
+    pointing into the app directory, so leaving it behind leaves a command that fails
+    with "No such file or directory" forever.
+    """
     if IS_WIN:
         start = Path(os.environ.get("APPDATA") or home()) / "Microsoft" / "Windows" / \
             "Start Menu" / "Programs"
         desktop = Path(os.environ.get("USERPROFILE") or home()) / "Desktop"
-        out = [start / f"{APP_NAME}.lnk", desktop / f"{APP_NAME}.lnk"]
-        return [p for p in out]
+        return [start / f"{APP_NAME}.lnk", desktop / f"{APP_NAME}.lnk"]
     if IS_MAC:
         return [
             _bin_dir() / "crowdgpt",
+            _bin_dir() / "crowdgpt-uninstall",
             home() / "Applications" / f"{APP_NAME}.app",
             maybe_system_bin() / "crowdgpt",
+            maybe_system_bin() / "crowdgpt-uninstall",
             home() / "Library" / "Saved Application State" / "net.crowdgpt.client.savedState",
             home() / "Library" / "Preferences" / "net.crowdgpt.client.plist",
         ]
     icons = home() / ".local" / "share" / "icons" / "hicolor"
     return [
         _bin_dir() / "crowdgpt",
+        _bin_dir() / "crowdgpt-uninstall",
         home() / ".local" / "share" / "applications" / "crowdgpt.desktop",
         icons / "256x256" / "apps" / "crowdgpt.png",
         icons / "scalable" / "apps" / "crowdgpt.svg",
         maybe_system_bin() / "crowdgpt",
+        maybe_system_bin() / "crowdgpt-uninstall",
         Path("/usr/share/applications/crowdgpt.desktop"),
     ]
 
@@ -93,19 +100,27 @@ def maybe_system_bin() -> Path:
     return Path("/usr/local/bin")
 
 
+def _hf_cache() -> Path:
+    """Where the tokenizer and weights were downloaded. Shared, so never removed."""
+    return Path(os.environ.get("HF_HOME") or home() / ".cache" / "huggingface")
+
+
 def looks_like_install(p: Path) -> bool:
     """Never `rm -rf` a directory we did not create.
 
     The app dir is user-writable, and one wrong CROWDGPT_HOME (or a `~` typo) is enough
     to delete a home directory. client.py is the file the installer verifies last, so its
     presence plus the absence of the marker meaning "this is a home dir" is the check.
+    venv/ counts too: the installer builds it before it copies the sources, so a run
+    interrupted early leaves a tree with no client.py but nothing to rescue either.
     """
     try:
         if not p.is_dir():
             return False
         if p == home() or p == Path("/") or p.parent == Path("/"):
             return False
-        return (p / "client.py").is_file() or (p / ".installed-version").exists()
+        return ((p / "client.py").is_file() or (p / ".installed-version").exists()
+                or (p / ".venv").is_dir() or (p / "venv").is_dir())
     except OSError:
         return False
 
@@ -181,12 +196,18 @@ def _windows_self_delete(app: Path, extra: list[Path], log) -> None:
 def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
     app = app_dir()
     if not looks_like_install(app):
+        exists = app.exists()
         log(f"Nothing to remove: {app} is not a CrowdGPT install.")
         # Still clean the launchers, which may outlive a hand-deleted tree.
         for p in integration_paths():
             if p.exists() and (p.is_file() or p.is_symlink()):
-                _rm(p, set(), log) if not dry_run else log(f"  would remove {p}")
-        return 0
+                if dry_run:
+                    log(f"  would remove {p}")
+                else:
+                    _rm(p, set(), log)
+        # A directory that exists but is not an install is a bad CROWDGPT_HOME, not a
+        # no-op: say so instead of pretending the removal worked.
+        return 2 if exists else 0
 
     keep: set[str] = set(KEEP_ON_DATA) if keep_data else set()
     log(f"CrowdGPT install: {app}")
@@ -203,6 +224,7 @@ def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
     if dry_run:
         for child in sorted(app.iterdir()):
             log(f"  would {'keep' if child.name in keep else 'remove'} {child}")
+        log(f"  would keep {_hf_cache()} (shared Hugging Face cache)")
         return 0
 
     if IS_WIN:
@@ -210,6 +232,9 @@ def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
     else:
         _rm(app, keep, log)
         _refresh_caches(log)
+    # The tokenizer and weights live in the Hugging Face cache, shared with every other
+    # project on the machine, so deleting it here would be a favour nobody asked for.
+    log(f"Left alone: {_hf_cache()}")
     return 0
 
 
