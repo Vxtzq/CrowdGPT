@@ -81,7 +81,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Groups follow the shared kernel packages (amd-torch-device-gfx110x, -gfx115x, -gfx12-0)
+        # that AMD's torch wheels pull in, so no family splits one.
         include:
+          - family: gfx103x
+            targets: "gfx1030 gfx1031 gfx1032 gfx1033 gfx1034 gfx1035 gfx1036"
+          - family: gfx110x
+            targets: "gfx1100 gfx1101 gfx1102 gfx1103"
+          - family: gfx115x
+            targets: "gfx1150 gfx1151 gfx1152 gfx1153"
           - family: gfx120x
             targets: "gfx1200 gfx1201"
     concurrency:
