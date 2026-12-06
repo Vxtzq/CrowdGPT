@@ -33,8 +33,11 @@
   <strong>The best 0$ AI.</strong>
 </p>
 
-# 📢 CrowdGPT v4.8 changelog
-## Implemented SparseLoCo to support 50+ clients without blowing up disk
+# 📢 CrowdGPT v4.19 changelog
+- Implemented SparseLoCo to support 100+ clients without blowing up disk
+- Merged many pull requests
+- Revamped the CrowdGPT server to make the training dynamics better
+  
 ## Crowd-v1.5 training run started 🥳
 Train as much as you want.
 - Five training paradigms, multi-token prediction, and two
@@ -115,7 +118,21 @@ docker run -d --name crowdgpt --init --restart unless-stopped --stop-timeout 120
 
 # NVIDIA CUDA (requires NVIDIA Container Toolkit)
 docker run -d --name crowdgpt --init --restart unless-stopped --stop-timeout 120 --shm-size 8g --network host --gpus all -v crowdgpt-data:/data -e CROWDGPT_BACKEND=cuda ghcr.io/vxtzq/crowdgpt:cuda-latest
+
+# AMD ROCm (replace rocm-gfx120x-latest with your GPU family's tag from the table below)
+docker run -d --name crowdgpt --init --restart unless-stopped --stop-timeout 120 --network host --ipc=host --device /dev/kfd --device /dev/dri --security-opt seccomp=unconfined --ulimit memlock=-1 -v crowdgpt-data:/data -e CROWDGPT_BACKEND=rocm -e PYTORCH_HIP_ALLOC_CONF=expandable_segments:False -e MIOPEN_CUSTOM_CACHE_DIR=/data/cache/miopen -e HIP_CACHE_DIR=/data/cache/hip ghcr.io/vxtzq/crowdgpt:rocm-gfx120x-latest
 ```
+
+AMD images are built for one GPU family each. Pick the tag for your card:
+
+| AMD GPU | Tag |
+|---|---|
+| RX 6000 series, Steam Deck, Ryzen 6000 / 7000 iGPUs (RDNA2) | `rocm-gfx103x-latest` |
+| RX 7000 series, Radeon 780M / 760M iGPUs (RDNA3) | `rocm-gfx110x-latest` |
+| Ryzen AI 300 and Ryzen AI Max iGPUs (RDNA3.5) | `rocm-gfx115x-latest` |
+| RX 9060 / 9070 series (RDNA4) | `rocm-gfx120x-latest` |
+
+For other AMD GPUs, [build from source](#build-from-source). The ROCm command uses `--ipc=host` instead of `--shm-size`; see [AMD ROCm](./DOCKER.md#3-amd-rocm) for why, for Podman, and for the Compose file.
 
 The `xpu-test` tag becomes available after the first successful manual test build. GPU acceleration on Intel Arc is still unverified.
 
@@ -138,7 +155,9 @@ docker restart crowdgpt
 
 #### Update or remove the container
 
-To update, pull the same image tag you used to start the container. This example uses CUDA.
+The client inside the container updates itself: it installs signed client releases as they come out and keeps them in the `crowdgpt-data` volume. See [Updating CrowdGPT](./DOCKER.md#7-updating-crowdgpt).
+
+Pull a new image now and then for new dependencies. Pull the same tag you used to start the container. This example uses CUDA.
 
 ```bash
 docker pull ghcr.io/vxtzq/crowdgpt:cuda-latest
@@ -151,7 +170,7 @@ docker stop crowdgpt
 docker rm crowdgpt
 ```
 
-To finish updating, rerun the matching `docker run` command above. Reuse the `crowdgpt-data` volume to keep your saved login, checkpoints, and downloaded weights.
+Then rerun the matching `docker run` command above. Reuse the `crowdgpt-data` volume to keep your saved login, checkpoints, and downloaded weights.
 
 To remove the downloaded image, use the tag you ran. Here is the command for CUDA.
 
@@ -167,7 +186,7 @@ docker volume rm crowdgpt-data
 
 ### Build from source
 
-Use this method for AMD ROCm.
+Use this method for AMD GPUs without a prebuilt image (e.g. RX 5000, Vega, Instinct), or to build the image yourself.
 
 ```bash
 git clone https://github.com/Vxtzq/CrowdGPT.git
@@ -243,7 +262,9 @@ crowdgpt --login --user NAME
 
 The CrowdGPT Windows installation is located at `C:\Users\<User>\AppData\Local\CrowdGPT`
 
-The CrowdGPT Linux installation is located at `/home/<user>/CrowdGPT`
+The CrowdGPT Linux installation is located at `~/.local/share/crowdgpt`
+
+The CrowdGPT MacOS installation is located at `~/Library/Application Support/CrowdGPT`
 
 check these paths to find client logs, project files, and simply delete this folder to uninstall.
 

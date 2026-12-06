@@ -1694,20 +1694,20 @@ StartupNotify=true
         desktop.chmod(0o755)
 
         uninstall = bin_dir / "crowdgpt-uninstall"
-        uninstall.write_text(f"""#!/usr/bin/env bash
-set -e
-echo "Uninstalling CrowdGPT..."
-rm -rf "{self.installed_app_dir}"
-rm -f "{launcher}" "{uninstall}"
-rm -f "{desktop}"
-rm -f "{icon_dir}/crowdgpt.png" "{icon_scalable}/crowdgpt.svg"
-echo "Done."
-""")
+        # Thin wrapper: the logic lives in <app>/uninstall.py so the removal list is the
+        # same list this installer wrote, and so it grows when the layout grows. It calls
+        # the system python3 rather than the app venv: the uninstaller deletes that venv,
+        # and --keep-data leaves the app directory behind for a later second pass.
+        uninstall.write_text(
+            "#!/usr/bin/env bash\n"
+            "# CrowdGPT uninstaller: crowdgpt-uninstall [--yes|--keep-data|--dry-run]\n"
+            f'exec python3 "{self.installed_app_dir}/uninstall.py" "$@"\n'
+        )
         uninstall.chmod(0o755)
 
         for cmd in (["update-desktop-database", str(desktop_dir)],
                     ["gtk-update-icon-cache", "-f", "-t",
-                     str(Path.home() / "icons" / "hicolor")]):
+                     str(Path.home() / ".local" / "share" / "icons" / "hicolor")]):
             run_capture(cmd)
 
         self.log(f"Desktop entry: {desktop}", "ok")
@@ -1788,18 +1788,31 @@ echo "Done."
 
         try:
             uninstall_key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CrowdGPT"
-            uninstaller = app_dir / "uninstall.bat"
-            uninstaller.write_text(
+            uninstaller = app_dir / "uninstall.py"
+            quiet = app_dir / "uninstall-quiet.bat"
+            # A running interpreter cannot delete its own venv, and the uninstaller
+            # deletes that venv, so nothing here may depend on it surviving the run:
+            # try the py launcher, then pythonw on PATH, then the venv as a last resort
+            # (which covers a --keep-data run whose venv is already gone).
+            quiet.write_text(
                 "@echo off\r\n"
-                "echo Uninstalling CrowdGPT...\r\n"
-                f'rmdir /s /q "{app_dir}"\r\n'
-                f'del /q "{lnk}"\r\n'
-                f'if exist "{desktop_lnk}" del /q "{desktop_lnk}"\r\n'
-                f'reg delete "HKCU\\{uninstall_key}" /f >nul 2>&1\r\n'
-                "echo Done.\r\n"
-                "pause\r\n",
+                "where pyw >nul 2>&1 && goto use_pyw\r\n"
+                "where pythonw >nul 2>&1 && goto use_pythonw\r\n"
+                "goto use_venv\r\n"
+                ":use_pyw\r\n"
+                f'start "" pyw -3 "{uninstaller}" --yes\r\n'
+                "exit /b\r\n"
+                ":use_pythonw\r\n"
+                f'start "" pythonw "{uninstaller}" --yes\r\n'
+                "exit /b\r\n"
+                ":use_venv\r\n"
+                f'"{venv_pyw}" "{uninstaller}" --yes\r\n',
                 encoding="ascii",
             )
+            # The Add/Remove entry opens the window: pyw keeps it console-free and, unlike
+            # the venv pythonw, still exists after a --keep-data run.
+            gui_cmd = (f'pyw -3 "{uninstaller}"' if which("py")
+                       else f'"{venv_pyw}" "{uninstaller}"')
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, uninstall_key) as k:
                 winreg.SetValueEx(k, "DisplayName",     0, winreg.REG_SZ,    "CrowdGPT")
                 winreg.SetValueEx(k, "DisplayVersion",  0, winreg.REG_SZ,    "1.0")
@@ -1807,7 +1820,8 @@ echo "Done."
                 winreg.SetValueEx(k, "InstallLocation", 0, winreg.REG_SZ,    str(app_dir))
                 if ico_src:
                     winreg.SetValueEx(k, "DisplayIcon", 0, winreg.REG_SZ,    str(ico_src))
-                winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ,    str(uninstaller))
+                winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ,    gui_cmd)
+                winreg.SetValueEx(k, "QuietUninstallString", 0, winreg.REG_SZ, str(quiet))
                 winreg.SetValueEx(k, "NoModify",        0, winreg.REG_DWORD, 1)
                 winreg.SetValueEx(k, "NoRepair",        0, winreg.REG_DWORD, 1)
             self.log("Registered in Add/Remove Programs", "ok")
@@ -1938,6 +1952,17 @@ echo "Done."
             "LaunchServices.framework/Support/lsregister",
             "-f", str(app_bundle),
         ])
+
+        uninstall = bin_dir / "crowdgpt-uninstall"
+        try:
+            uninstall.write_text(
+                "#!/usr/bin/env bash\n"
+                "# CrowdGPT uninstaller: crowdgpt-uninstall [--yes|--keep-data|--dry-run]\n"
+                f'exec python3 "{self.installed_app_dir}/uninstall.py" "$@"\n')
+            uninstall.chmod(0o755)
+            self.log(f"Uninstall command: {uninstall}", "ok")
+        except OSError as exc:
+            self.log(f"Cannot write {uninstall} ({exc})", "warn")
 
         self.log(f"App bundle: {app_bundle}", "ok")
 

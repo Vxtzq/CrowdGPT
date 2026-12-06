@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+"""CrowdGPT uninstaller — removes the app, its private venv, launchers and shortcuts.
+
+Shipped inside the install, so it always matches the layout the installer created:
+
+  Linux    app  ~/.local/share/crowdgpt      cmd ~/.local/bin/crowdgpt
+                                              desktop ~/.local/share/applications/crowdgpt.desktop
+  macOS    app  ~/Library/Application Support/CrowdGPT
+                                              cmd ~/.local/bin/crowdgpt   bundle ~/Applications/CrowdGPT.app
+  Windows  app  %LOCALAPPDATA%\\CrowdGPT     Start Menu + Desktop shortcuts, HKCU Uninstall key
+
+Usage
+  crowdgpt-uninstall                  GUI (falls back to a console prompt)
+  crowdgpt-uninstall --yes            no questions, remove everything
+  crowdgpt-uninstall --keep-data      keep checkpoints/ and the client state, and
+                                      keep the command so a later run can finish
+  crowdgpt-uninstall --dry-run        print what would be removed, touch nothing
+  crowdgpt-uninstall --list           same as --dry-run without the header
+
+Exit codes: 0 removed or nothing to do, 1 user cancelled, 2 refused (unrecognised app dir).
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+IS_WIN = sys.platform.startswith("win")
+IS_MAC = sys.platform == "darwin"
+APP_NAME = "CrowdGPT"
+
+# Small per-user client state that is worth keeping on request. Everything else in the
+# app directory is code, the private venv, or a weight cache that can be re-downloaded.
+KEEP_ON_DATA = ("checkpoints", "device_id.json", "log.txt", "settings.json",
+                "hw_probe.json", "token.json", "session.json")
+
+# Needed to be able to come back and finish the job: with --keep-data the app directory
+# survives, so the marker must too, and so must the script plus its command, otherwise
+# the kept checkpoints can only be deleted by hand.
+KEEP_TO_FINISH = (".installed-version", "uninstall.py")
+UNINSTALL_CMD = "crowdgpt-uninstall"
+
+
+# ───────────────────────────── layout ─────────────────────────────
+def home() -> Path:
+    return Path.home()
+
+
+def app_dir() -> Path:
+    """Where installer.py put the tree. CROWDGPT_HOME overrides, for custom --dir installs."""
+    override = os.environ.get("CROWDGPT_HOME")
+    if override:
+        return Path(override).expanduser().resolve()
+    if IS_WIN:
+        return Path(os.environ.get("LOCALAPPDATA") or home() / "AppData" / "Local") / APP_NAME
+    if IS_MAC:
+        return home() / "Library" / "Application Support" / APP_NAME
+    return home() / ".local" / "share" / "crowdgpt"
+
+
+def _bin_dir() -> Path:
+    return home() / ".local" / "bin"
+
+
+def integration_paths() -> list[Path]:
+    """Launchers, desktop entries, icons, bundles: everything outside the app directory.
+
+    The `crowdgpt-uninstall` wrapper is in the list on purpose: it is a shell script
+    pointing into the app directory, so leaving it behind leaves a command that fails
+    with "No such file or directory" forever.
+    """
+    if IS_WIN:
+        start = Path(os.environ.get("APPDATA") or home()) / "Microsoft" / "Windows" / \
+            "Start Menu" / "Programs"
+        desktop = Path(os.environ.get("USERPROFILE") or home()) / "Desktop"
+        return [start / f"{APP_NAME}.lnk", desktop / f"{APP_NAME}.lnk"]
+    if IS_MAC:
+        return [
+            _bin_dir() / "crowdgpt",
+            _bin_dir() / "crowdgpt-uninstall",
+            home() / "Applications" / f"{APP_NAME}.app",
+            maybe_system_bin() / "crowdgpt",
+            maybe_system_bin() / "crowdgpt-uninstall",
+            home() / "Library" / "Saved Application State" / "net.crowdgpt.client.savedState",
+            home() / "Library" / "Preferences" / "net.crowdgpt.client.plist",
+        ]
+    icons = home() / ".local" / "share" / "icons" / "hicolor"
+    return [
+        _bin_dir() / "crowdgpt",
+        _bin_dir() / "crowdgpt-uninstall",
+        home() / ".local" / "share" / "applications" / "crowdgpt.desktop",
+        icons / "256x256" / "apps" / "crowdgpt.png",
+        icons / "scalable" / "apps" / "crowdgpt.svg",
+        maybe_system_bin() / "crowdgpt",
+        maybe_system_bin() / "crowdgpt-uninstall",
+        Path("/usr/share/applications/crowdgpt.desktop"),
+    ]
+
+
+def maybe_system_bin() -> Path:
+    """A system-wide launcher only when we may actually delete it without sudo."""
+    return Path("/usr/local/bin")
+
+
+def _hf_cache() -> Path:
+    """Where the tokenizer and weights were downloaded. Shared, so never removed."""
+    return Path(os.environ.get("HF_HOME") or home() / ".cache" / "huggingface")
+
+
+def looks_like_install(p: Path) -> bool:
+    """Never `rm -rf` a directory we did not create.
+
+    The app dir is user-writable, and one wrong CROWDGPT_HOME (or a `~` typo) is enough
+    to delete a home directory. client.py is the file the installer verifies last, so its
+    presence plus the absence of the marker meaning "this is a home dir" is the check.
+    venv/ counts too: the installer builds it before it copies the sources, so a run
+    interrupted early leaves a tree with no client.py but nothing to rescue either.
+    """
+    try:
+        if not p.is_dir():
+            return False
+        if p == home() or p == Path("/") or p.parent == Path("/"):
+            return False
+        return ((p / "client.py").is_file() or (p / ".installed-version").exists()
+                or (p / ".venv").is_dir() or (p / "venv").is_dir())
+    except OSError:
+        return False
+
+
+# ──────────────────────────── deleting ────────────────────────────
+def _rm(path: Path, keep: set[str], log) -> None:
+    if not path.exists() and not path.is_symlink():
+        return
+    if path.is_dir() and not path.is_symlink():
+        if keep:
+            for child in sorted(path.iterdir()):
+                if child.name in keep:
+                    log(f"  kept   {child}")
+                else:
+                    _rm(child, set(), log)
+        else:
+            shutil.rmtree(path, ignore_errors=True)
+            log(f"  removed {path}")
+    else:
+        try:
+            path.unlink()
+            log(f"  removed {path}")
+        except OSError as exc:
+            log(f"  failed  {path} ({exc})")
+
+
+def _refresh_caches(log) -> None:
+    if IS_WIN:
+        return
+    if IS_MAC:
+        cmds = [["/System/Library/Frameworks/CoreServices.framework/Frameworks/"
+                 "LaunchServices.framework/Support/lsregister", "-kill", "-r", "-domain", "local",
+                 "-domain", "user"]]
+    else:
+        cmds = [["update-desktop-database", str(home() / ".local" / "share" / "applications")],
+                ["gtk-update-icon-cache", "-f", "-t", str(home() / ".local" / "share" / "icons" / "hicolor")]]
+    for c in cmds:
+        try:
+            subprocess.run(c, check=False, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=20)
+        except Exception:
+            pass
+
+
+def _windows_self_delete(app: Path, extra: list[Path], log) -> None:
+    """A running interpreter cannot delete its own venv on Windows.
+
+    Hand the deletion to a detached cmd.exe that waits for this process to exit and then
+    retries rmdir a few times (antivirus and the file indexer keep handles open for a
+    second or two).
+    """
+    script = Path(tempfile.gettempdir()) / f"crowdgpt-uninstall-{os.getpid()}.cmd"
+    lines = ["@echo off", "ping -n 3 127.0.0.1 >nul"]
+    for i in range(1, 6):
+        lines.append(f'rmdir /s /q "{app}" 2>nul')
+        lines.append(f"if not exist \"{app}\" goto shortcuts")
+        lines.append("ping -n 2 127.0.0.1 >nul")
+    lines.append(":shortcuts")
+    for p in extra:
+        if p.suffix.lower() == ".lnk":
+            lines.append(f'del /q "{p}" 2>nul')
+    lines += [
+        'reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CrowdGPT" /f >nul 2>&1',
+        'del /q "%~f0"',
+    ]
+    script.write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
+    flags = 0x00000008 | 0x00000200          # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(["cmd.exe", "/c", str(script)], creationflags=flags,
+                     close_fds=True, cwd=tempfile.gettempdir())
+    log("  a background job finishes the deletion in a few seconds")
+
+
+def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
+    app = app_dir()
+    if not looks_like_install(app):
+        exists = app.exists()
+        log(f"Nothing to remove: {app} is not a CrowdGPT install.")
+        # Still clean the launchers, which may outlive a hand-deleted tree.
+        for p in integration_paths():
+            if p.exists() and (p.is_file() or p.is_symlink()):
+                if dry_run:
+                    log(f"  would remove {p}")
+                else:
+                    _rm(p, set(), log)
+        # A directory that exists but is not an install is a bad CROWDGPT_HOME, not a
+        # no-op: say so instead of pretending the removal worked.
+        return 2 if exists else 0
+
+    keep: set[str] = set(KEEP_ON_DATA) | set(KEEP_TO_FINISH) if keep_data else set()
+    log(f"CrowdGPT install: {app}")
+    if keep:
+        log(f"Keeping: {', '.join(sorted(keep))}")
+
+    for p in integration_paths():
+        if p.exists() or p.is_symlink():
+            # The uninstall command is how a keep-data run gets finished later, so it
+            # stays behind when the app directory stays behind.
+            if keep_data and p.name == UNINSTALL_CMD:
+                log(f"  kept   {p}")
+            elif dry_run:
+                log(f"  would remove {p}")
+            else:
+                _rm(p, set(), log)
+
+    if dry_run:
+        for child in sorted(app.iterdir()):
+            log(f"  would {'keep' if child.name in keep else 'remove'} {child}")
+        log(f"  would keep {_hf_cache()} (shared Hugging Face cache)")
+        return 0
+
+    if IS_WIN:
+        _windows_self_delete(app, integration_paths(), log)
+    else:
+        _rm(app, keep, log)
+        _refresh_caches(log)
+    # The tokenizer and weights live in the Hugging Face cache, shared with every other
+    # project on the machine, so deleting it here would be a favour nobody asked for.
+    log(f"Left alone: {_hf_cache()}")
+    return 0
+
+
+# ─────────────────────────────── gui ───────────────────────────────
+def gui() -> int | None:
+    """Small Tk window. Returns None when Tk or a display is unavailable."""
+    try:
+        import tkinter as tk
+        from tkinter import messagebox
+    except Exception:
+        return None
+    try:
+        root = tk.Tk()
+    except Exception:
+        return None
+
+    root.title("Uninstall CrowdGPT")
+    root.resizable(False, False)
+    try:
+        root.eval("tk::PlaceWindow . center")
+    except Exception:
+        pass
+
+    app = app_dir()
+    pad = {"padx": 16, "pady": 6}
+
+    tk.Label(root, text="Remove CrowdGPT from this computer?",
+             font=("TkDefaultFont", 12, "bold")).pack(anchor="w", **pad)
+    tk.Label(root, text=f"{app}", fg="#555").pack(anchor="w", padx=16)
+
+    tk.Label(root, justify="left", text=(
+        "This deletes the application, its private Python environment,\n"
+        "the launch command and the desktop entry. Your downloaded\n"
+        "weights are re-downloadable, so nothing is lost for the network."
+    )).pack(anchor="w", **pad)
+
+    keep_var = tk.BooleanVar(value=False)
+    tk.Checkbutton(root, text="Keep my local training data (checkpoints, device id)",
+                   variable=keep_var).pack(anchor="w", **pad)
+    tk.Label(root, text="Kept data can be removed later by running crowdgpt-uninstall again.",
+             fg="#777").pack(anchor="w", padx=16)
+
+    out = tk.Text(root, height=6, width=64, state="disabled", relief="flat",
+                  background=root.cget("background"))
+    out.pack(**pad)
+
+    def emit(msg: str) -> None:
+        out.configure(state="normal")
+        out.insert("end", msg + "\n")
+        out.see("end")
+        out.configure(state="disabled")
+        root.update_idletasks()
+
+    buttons = tk.Frame(root)
+    buttons.pack(fill="x", padx=16, pady=(0, 14))
+
+    def do_it() -> None:
+        if not messagebox.askyesno("Uninstall CrowdGPT",
+                                   "Delete CrowdGPT now?\n\nThis cannot be undone."):
+            return
+        uninstall_btn.configure(state="disabled")
+        cancel_btn.configure(state="disabled")
+        emit(f"Removing {app} …")
+        try:
+            remove(keep_data=keep_var.get(), log=emit)
+        except Exception as exc:                      # keep the window open on failure
+            emit(f"Error: {exc}")
+            messagebox.showerror("Uninstall failed", str(exc))
+            uninstall_btn.configure(state="normal")
+            cancel_btn.configure(state="normal")
+            return
+        emit("Done.")
+        root.after(900, root.destroy)
+
+    uninstall_btn = tk.Button(buttons, text="Uninstall", command=do_it, default="active")
+    uninstall_btn.pack(side="right")
+    cancel_btn = tk.Button(buttons, text="Cancel", command=root.destroy)
+    cancel_btn.pack(side="right", padx=(0, 8))
+
+    root.mainloop()
+    return 0
+
+
+# ────────────────────────────── cli ──────────────────────────────
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        prog="crowdgpt-uninstall",
+        description="Remove CrowdGPT, its venv, launchers and shortcuts.")
+    ap.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
+    ap.add_argument("--keep-data", action="store_true",
+                    help="keep checkpoints/ and the small client state")
+    ap.add_argument("--dry-run", action="store_true", help="print the plan, remove nothing")
+    ap.add_argument("--list", action="store_true", help="alias of --dry-run")
+    ap.add_argument("--gui", action="store_true", help="force the window even on a tty")
+    ap.add_argument("--no-gui", action="store_true", help="never open a window")
+    args = ap.parse_args(argv)
+
+    dry = args.dry_run or args.list
+    log = print
+
+    if not dry and not args.yes and not args.no_gui and not args.gui:
+        # Desktop launchers start with no terminal; a GUI is the only sane default there.
+        if not sys.stdin.isatty():
+            rc = gui()
+            if rc is not None:
+                return rc
+    elif args.gui and not dry:
+        rc = gui()
+        if rc is not None:
+            return rc
+
+    if dry:
+        return remove(keep_data=args.keep_data, dry_run=True, log=log)
+
+    if not args.yes:
+        log(f"About to remove {app_dir()}")
+        if args.keep_data:
+            log(f"Keeping: {', '.join(KEEP_ON_DATA + KEEP_TO_FINISH)}")
+        try:
+            answer = input("Type 'yes' to continue: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            log("Cancelled.")
+            return 1
+        if answer not in ("y", "yes"):
+            log("Cancelled.")
+            return 1
+
+    return remove(keep_data=args.keep_data, log=log)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except KeyboardInterrupt:
+        sys.exit(1)

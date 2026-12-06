@@ -4772,18 +4772,39 @@ document.addEventListener('keydown', (e) => {
 });
 
 /* ===== OS TABS ===== */
+function selectOS(group, os) {
+  const container = group.parentElement;
+  const tab = container.querySelector(`:scope > .os-tabs > .os-tab[data-os="${os}"]`);
+  const panel = container.querySelector(`:scope > .os-panel[data-os="${os}"]`);
+  if (!tab || !panel) return false;
+  container.querySelectorAll(':scope > .os-tabs > .os-tab').forEach(t => t.classList.remove('active'));
+  container.querySelectorAll(':scope > .os-panel').forEach(p => p.classList.remove('active'));
+  tab.classList.add('active');
+  panel.classList.add('active');
+  return true;
+}
+
 document.querySelectorAll('.os-tabs').forEach(group => {
   group.querySelectorAll('.os-tab').forEach(tab => {
-    tab.addEventListener('click', () => {
-      const os = tab.dataset.os;
-      const container = group.parentElement;
-      container.querySelectorAll(':scope > .os-tabs > .os-tab').forEach(t => t.classList.remove('active'));
-      container.querySelectorAll(':scope > .os-panel').forEach(p => p.classList.remove('active'));
-      tab.classList.add('active');
-      container.querySelector(`:scope > .os-panel[data-os="${os}"]`).classList.add('active');
-    });
+    tab.addEventListener('click', () => selectOS(group, tab.dataset.os));
   });
 });
+
+/* Preselect the visitor's OS, so "copy" never hands out a command their shell rejects.
+   navigator.userAgentData.platform is tried first because the UA string is frozen on recent
+   Chrome ("Linux" on Linux, "Windows" on Windows); the UA is the fallback for Safari/Firefox.
+   Linux is the markup's default, so an unknown platform just keeps it. */
+(function detectOS() {
+  const ua = navigator.userAgent || "";
+  const p = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
+  let os = null;
+  if (/iphone|ipad|ipod/i.test(ua)) os = null;                 // neither command applies
+  else if (/win/i.test(p) || /Windows NT/i.test(ua)) os = "windows";
+  else if (/mac/i.test(p) || /Macintosh|Mac OS X/i.test(ua)) os = "macos";
+  else if (/linux|x11/i.test(p) || /Linux|X11/i.test(ua)) os = "linux";
+  if (!os) return;
+  document.querySelectorAll('.os-tabs').forEach(group => selectOS(group, os));
+})();
 
 /* ===== TERMINAL COPY ===== */
 function copyTerminal(btn) {
