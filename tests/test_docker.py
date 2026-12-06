@@ -258,6 +258,7 @@ class ComposeWebTest(unittest.TestCase):
 
     def test_bridge_networking_publishes_web_port_on_loopback(self):
         self.assertNotIn("network_mode", self.service)
+        self.assertNotIn("network", self.service["build"])
         self.assertEqual(self.service["ports"], [
             "${CROWDGPT_WEB_PUBLISH:-127.0.0.1}:${CROWDGPT_WEB_PORT:-8765}:${CROWDGPT_WEB_PORT:-8765}"])
 
