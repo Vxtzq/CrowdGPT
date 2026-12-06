@@ -1609,7 +1609,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
           <div class="roadmap-step">02</div>
           <div class="roadmap-body">
             <div class="roadmap-top">
-              <h3>Crowd-v1.5</h3>
+              <h3>crowd-v1.6</h3>
               <span class="roadmap-state" data-i18n="status.roadmap.state.active">In progress</span>
             </div>
             <p data-i18n="status.roadmap.v15">The next base model. Same pipeline, rebuilt from scratch with a stricter aggregation and cross-check.</p>
@@ -1824,7 +1824,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
       <div class="contact-card">
         <h3 data-i18n="contact.card4.title">Model Weights</h3>
         <p data-i18n="contact.card4.body">All trained model checkpoints and configuration files are publicly available on HuggingFace.</p>
-        <a href="https://huggingface.co/Vxtzq/crowd-v1.5" target="_blank" class="link" rel="noopener noreferrer">huggingface.co/Vxtzq/crowd-v1.5</a>
+        <a href="https://huggingface.co/Vxtzq/crowd-v1.6" target="_blank" class="link" rel="noopener noreferrer">huggingface.co/Vxtzq/crowd-v1.6</a>
       </div>
     </div>
 
@@ -1889,9 +1889,9 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
 </footer>
 
 <script>
-const HF_STATUS_URL = 'https://huggingface.co/Vxtzq/crowd-v1.5/resolve/main/status.json';
-const HF_LEADERBOARD_URL = 'https://huggingface.co/Vxtzq/crowd-v1.5/resolve/main/leaderboard.json';
-const HF_COUNTRIES_URL = 'https://huggingface.co/Vxtzq/crowd-v1.5/resolve/main/countries.json';
+const HF_STATUS_URL = 'https://huggingface.co/Vxtzq/crowd-v1.6/resolve/main/status.json';
+const HF_LEADERBOARD_URL = 'https://huggingface.co/Vxtzq/crowd-v1.6/resolve/main/leaderboard.json';
+const HF_COUNTRIES_URL = 'https://huggingface.co/Vxtzq/crowd-v1.6/resolve/main/countries.json';
 const API_BASE = new URLSearchParams(location.search).get('api') ||
   ((location.hostname === 'localhost' || location.hostname === '127.0.0.1')
     ? 'http://127.0.0.1:5006'
@@ -4029,8 +4029,8 @@ window.addEventListener('resize', () => requestAnimationFrame(drawLossGraph));
 /* ============================================================
    SERVER LOGS MODAL
    ============================================================ */
-const LOGS_ENDPOINT = 'https://huggingface.co/Vxtzq/crowd-v1.5/raw/main/public_log.json';
-const HF_LOSS_HISTORY_URL = 'https://huggingface.co/Vxtzq/crowd-v1.5/raw/main/loss_history.json';
+const LOGS_ENDPOINT = 'https://huggingface.co/Vxtzq/crowd-v1.6/raw/main/public_log.json';
+const HF_LOSS_HISTORY_URL = 'https://huggingface.co/Vxtzq/crowd-v1.6/raw/main/loss_history.json';
 let logsInterval = null;
 
 function classifyLogEvent(type) {
