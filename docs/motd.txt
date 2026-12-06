@@ -1,4 +1,4 @@
-CrowdGPT Client v4.17 changelog:
-- Trying to make the training dynamics better
-- In depth refactoring of CrowdGPT
+CrowdGPT Client v4.18 changelog:
+- Merged pull requests
+- Fixed the log out bug on linux
 Check GitHub or Discord for more infos
