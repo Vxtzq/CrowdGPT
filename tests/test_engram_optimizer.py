@@ -6,7 +6,10 @@ from __future__ import annotations
 
 import unittest
 
-import torch
+try:  # pragma: no cover - non-torch CI job skips torch-only tests
+    import torch
+except ImportError as _missing:  # pragma: no cover
+    raise unittest.SkipTest(f"needs torch: {_missing}")
 
 import client
 
@@ -97,6 +100,34 @@ class FootprintTest(unittest.TestCase):
         # A checkpoint written by the previous SparseAdam build is ignored, not fatal.
         fresh.load_state_dict({"state": {}, "param_groups": []})
         self.assertEqual(fresh.n, opt.n)
+
+    def test_capacity_never_exceeds_table_row_count(self):
+        # A 500-step task touches nearly all rows of a non-power-of-two table (227,865).
+        # Doubling past p.shape[0] would allocate more memory than dense SparseAdam.
+        rows, dim = 1500, 8
+        emb = _table(rows=rows, dim=dim)
+        opt = client._EngramAdam([emb.weight], lr=1e-3)
+        for start in range(0, rows, 300):
+            idx = torch.arange(start, min(start + 300, rows))
+            emb.weight.grad = _sparse_grad(emb.weight, idx, torch.randn(idx.numel(), dim))
+            opt.step()
+            self.assertLessEqual(opt.m.shape[0], rows)
+            self.assertLessEqual(opt.v.shape[0], rows)
+        self.assertEqual(opt.n, rows)
+        self.assertEqual(opt.m.shape[0], rows)
+
+    def test_load_state_dict_moves_tensors_to_param_device(self):
+        emb = _table(rows=64, dim=8)
+        opt = client._EngramAdam([emb.weight], lr=1e-3)
+        emb.weight.grad = _sparse_grad(emb.weight, torch.tensor([1, 4]), torch.randn(2, 8))
+        opt.step()
+        sd = opt.state_dict()
+        # Verify load_state_dict calls .to(param.device) on every state tensor
+        fresh = client._EngramAdam([_table(rows=64, dim=8).weight], lr=1e-3)
+        fresh.load_state_dict(sd)
+        self.assertEqual(fresh.slot_of_row.device, fresh.params[0].device)
+        self.assertEqual(fresh.m.device, fresh.params[0].device)
+        self.assertEqual(fresh.v.device, fresh.params[0].device)
 
 
 class GuardTest(unittest.TestCase):
