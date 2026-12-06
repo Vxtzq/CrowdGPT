@@ -4817,15 +4817,20 @@ class _EngramAdam:
             else:
                 p.grad.zero_()
 
-    def _ensure_capacity(self, need, dim, device):
+    def _ensure_capacity(self, need, dim, device, max_rows=None):
+        limit = int(max_rows) if max_rows is not None else None
         if self.m is None:
             cap = max(need, 1024)
+            if limit is not None:
+                cap = min(limit, cap)
             self.m = torch.zeros((cap, dim), dtype=torch.float32, device=device)
             self.v = torch.zeros((cap, dim), dtype=torch.float32, device=device)
             return
         if need <= self.m.shape[0]:
             return
         cap = max(need, int(self.m.shape[0]) * 2)
+        if limit is not None:
+            cap = min(limit, cap)
         m = torch.zeros((cap, dim), dtype=torch.float32, device=device)
         v = torch.zeros((cap, dim), dtype=torch.float32, device=device)
         m[:self.n] = self.m[:self.n]
@@ -4857,7 +4862,7 @@ class _EngramAdam:
             if bool(fresh.any()):
                 new_rows = rows[fresh]
                 start, count = self.n, int(new_rows.numel())
-                self._ensure_capacity(start + count, p.shape[1], dev)
+                self._ensure_capacity(start + count, p.shape[1], dev, max_rows=p.shape[0])
                 self.slot_of_row[new_rows] = torch.arange(start, start + count, dtype=torch.int64, device=dev)
                 self.n = start + count
                 slots = self.slot_of_row[rows]
@@ -4880,9 +4885,15 @@ class _EngramAdam:
         # translating it.
         if not isinstance(sd, dict) or "t" not in sd:
             return
+        dev = self.params[0].device if self.params else None
         self.t, self.n = int(sd["t"]), int(sd["n"])
-        self.slot_of_row = sd["slot_of_row"]
-        self.m, self.v = sd["exp_avg"], sd["exp_avg_sq"]
+        slot = sd.get("slot_of_row")
+        m, v = sd.get("exp_avg"), sd.get("exp_avg_sq")
+        if dev is not None:
+            if isinstance(slot, torch.Tensor): slot = slot.to(dev)
+            if isinstance(m, torch.Tensor): m = m.to(dev)
+            if isinstance(v, torch.Tensor): v = v.to(dev)
+        self.slot_of_row, self.m, self.v = slot, m, v
 
 
 def _build_optimizers(model, lr=1e-4, force_mode=None):
