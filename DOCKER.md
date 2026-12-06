@@ -86,6 +86,8 @@ podman-compose --podman-run-args=--ipc=host -f docker-compose.rocm-prebuilt.yml 
 Set `CROWDGPT_IMAGE` (in `.env` or the shell) to pick another family or pin a release, e.g.
 `ghcr.io/vxtzq/crowdgpt:rocm-gfx120x-4.11-b12`. The file fixes the project name to
 `crowdgpt`, so it reuses the `crowdgpt_crowdgpt-data` volume of an existing Compose install.
+Like `docker-compose.yml`, it uses bridge networking and publishes the web UI on the host's
+`127.0.0.1:8765`; see "Choosing where it listens" under Web UI.
 
 Without Compose, start it with `docker run` or `podman run`. The command applies the same
 settings as `docker-compose.rocm.yml`:
