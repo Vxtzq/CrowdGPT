@@ -1,1 +1,1 @@
-The CrowdGPT server is experiencing a full revamp right now. Make sure you're running the latest version of the client. Stay tuned by joining the Discord.
+Somewhat sad news: Crowd-v1.6 is coming, as Crowd-v1.5 is broken. More infos on Discord.
