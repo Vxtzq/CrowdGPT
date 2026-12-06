@@ -3726,10 +3726,6 @@ def _cross_process_lock(lock_path, stop_evt=None, poll_s=0.2):
             os.close(fd)
         except OSError:
             pass
-        try:
-            lock_path.unlink()
-        except OSError:
-            pass
 
 
 def _download_file_with_progress(url, dest, emit, stop_evt, expected_size=None, label="file"):
@@ -5822,6 +5818,23 @@ def run_single_round_wrapper(srv, at, se, emit):
         def _outer_continue(): return (not hb.should_stop()) and (not se.is_set()) and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
         def _inner_continue(): return (not hb.should_stop()) and (not se.is_set()) and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
 
+        def _record_step(raw_lo, numel, cards):
+            nonlocal tt, accum_count, micro_step, als, round_loss_sum, round_loss_sq_sum, round_loss_count, last_step_loss, target_micro_steps, last_stats_emit
+            lval = float(raw_lo) * as_
+            tt += numel; accum_count += 1; micro_step += 1
+            if math.isfinite(lval):   # a NaN would poison the mean the coordinator is sent
+                als += lval; round_loss_sum += lval; round_loss_sq_sum += lval * lval; round_loss_count += 1
+                last_step_loss = lval
+            if cards: emit('model_preview', {'step': micro_step, 'cards': cards})
+            elapsed_total = time.time() - cs_
+            rem_time = (max(0, int(cc_steps) - micro_step) * max(1e-6, elapsed_total / max(1, micro_step))) if cohort_mode else max(1, dl - time.time())
+            if not cohort_mode and micro_step > 5:
+                target_micro_steps = max(target_micro_steps, micro_step + int(rem_time / max(elapsed_total / micro_step, 0.001)))
+            at_cohort_end = cohort_mode and micro_step >= int(cc_steps)
+            if time.time() - last_stats_emit > 0.25 or at_cohort_end or (not cohort_mode and time.time() >= dl):
+                last_stats_emit = time.time()
+                emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': safe_float(als / max(1, accum_count), 10.0), 'tps': safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': safe_float(max(0, rem_time / 60))})
+
         while _outer_continue():
             ob.zero_grad(set_to_none=True); als = 0.0; accum_count = 0
             if multi_runner is not None and multi_runner.active:
@@ -5847,20 +5860,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                 finally:
                     del window_batches
                 for _mi, raw_lo, numel, cards in window_results:
-                    lval = raw_lo * as_
-                    tt += numel; accum_count += 1; micro_step += 1
-                    if math.isfinite(lval):
-                        als += lval; round_loss_sum += lval; round_loss_sq_sum += lval * lval; round_loss_count += 1
-                        last_step_loss = lval
-                    if cards: emit('model_preview', {'step': micro_step, 'cards': cards})
-                    elapsed_total = time.time() - cs_
-                    rem_time = (max(0, int(cc_steps) - micro_step) * max(1e-6, elapsed_total / max(1, micro_step))) if cohort_mode else max(1, dl - time.time())
-                    if not cohort_mode and micro_step > 5:
-                        target_micro_steps = max(target_micro_steps, micro_step + int(rem_time / max(elapsed_total / micro_step, 0.001)))
-                    at_cohort_end = cohort_mode and micro_step >= int(cc_steps)
-                    if time.time() - last_stats_emit > 0.25 or at_cohort_end or (not cohort_mode and time.time() >= dl):
-                        last_stats_emit = time.time()
-                        emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': safe_float(als / max(1, accum_count), 10.0), 'tps': safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': safe_float(max(0, rem_time / 60))})
+                    _record_step(raw_lo, numel, cards)
             else:
                 for mi in range(as_):
                     if not _inner_continue(): break
@@ -5870,20 +5870,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                     want_preview = (model.main_device.type != 'cpu') and ((micro_step == 0) or ((micro_step + 1) % PREVIEW_EVERY == 0))
                     try: lo, cards = _train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
                     except CohortAbort: return
-                    lval = float(lo.item()) * as_
-                    tt += x.numel(); accum_count += 1; micro_step += 1
-                    if math.isfinite(lval):   # a NaN would poison the mean the coordinator is sent
-                        als += lval; round_loss_sum += lval; round_loss_sq_sum += lval * lval; round_loss_count += 1
-                        last_step_loss = lval
-                    if cards: emit('model_preview', {'step': micro_step, 'cards': cards})
-                    elapsed_total = time.time() - cs_
-                    rem_time = (max(0, int(cc_steps) - micro_step) * max(1e-6, elapsed_total / max(1, micro_step))) if cohort_mode else max(1, dl - time.time())
-                    if not cohort_mode and micro_step > 5:
-                        target_micro_steps = max(target_micro_steps, micro_step + int(rem_time / max(elapsed_total / micro_step, 0.001)))
-                    at_cohort_end = cohort_mode and micro_step >= int(cc_steps)
-                    if time.time() - last_stats_emit > 0.25 or at_cohort_end or (not cohort_mode and time.time() >= dl):
-                        last_stats_emit = time.time()
-                        emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': safe_float(als / max(1, accum_count), 10.0), 'tps': safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': safe_float(max(0, rem_time / 60))})
+                    _record_step(lo.item(), x.numel(), cards)
                     del lo, x, y
             if hb.should_stop() or se.is_set() or accum_count == 0: break
             _rescale_partial_grads(model, as_, accum_count)
