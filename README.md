@@ -259,7 +259,9 @@ crowdgpt --login --user NAME
 
 The CrowdGPT Windows installation is located at `C:\Users\<User>\AppData\Local\CrowdGPT`
 
-The CrowdGPT Linux installation is located at `/home/<user>/CrowdGPT`
+The CrowdGPT Linux installation is located at `~/.local/share/crowdgpt`
+
+The CrowdGPT MacOS installation is located at `~/Library/Application Support/CrowdGPT`
 
 check these paths to find client logs, project files, and simply delete this folder to uninstall.
 
