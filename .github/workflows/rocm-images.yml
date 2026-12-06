@@ -148,7 +148,7 @@ jobs:
                --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null; then
             echo "reusing $BASE ($digest)"
           else
-            docker buildx build --push -f docker/rocm-base.Dockerfile \
+            docker buildx build --push --provenance=false -f docker/rocm-base.Dockerfile \
               --build-arg GFX_TARGETS="$TARGETS" \
               --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
               --metadata-file "$RUNNER_TEMP/base.json" \
@@ -164,7 +164,7 @@ jobs:
       - name: Build the client image
         run: |
           set -euo pipefail
-          docker buildx build --push \
+          docker buildx build --push --provenance=false \
             --build-arg BASE_IMAGE="$BASE_REF" \
             --build-arg BACKEND=rocm \
             --build-arg INSTALL_BITSANDBYTES=0 \
