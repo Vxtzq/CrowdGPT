@@ -33,8 +33,11 @@
   <strong>The best 0$ AI.</strong>
 </p>
 
-# 📢 CrowdGPT v4.8 changelog
-## Implemented SparseLoCo to support 50+ clients without blowing up disk
+# 📢 CrowdGPT v4.19 changelog
+- Implemented SparseLoCo to support 100+ clients without blowing up disk
+- Merged many pull requests
+- Revamped the CrowdGPT server to make the training dynamics better
+  
 ## Crowd-v1.5 training run started 🥳
 Train as much as you want.
 - Five training paradigms, multi-token prediction, and two
