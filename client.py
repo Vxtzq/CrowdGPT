@@ -2268,6 +2268,29 @@ def _initial_use_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8
     try: return not _can_disable_checkpoint(bs, sl, u8, memory_config["ram_gb"])
     except Exception: return True
 
+def _loss_head_extra_bytes(bs, sl):
+    """Conservative extra memory for skipping loss-head checkpointing.
+
+    Without checkpointing `_chunk_ce`, all `sl // loss_chunk` chunks' logits/log-softmax
+    tensors stay live until `lo.backward()` (~`bs * sl * VOCAB_SIZE * 4` bytes worst case;
+    measured +0.90 GB peak on M1 Max at bs=2, sl=2048).
+    """
+    return max(0, int(bs) * int(sl) * VOCAB_SIZE * 4)
+
+def _can_disable_loss_checkpoint(bs, sl, u8, budget_gb, margin=1.25):
+    budget = int(max(0.0, float(budget_gb)) * 1024 ** 3)
+    spare = budget - estimate_vram_bytes(bs, sl, u8)
+    return spare > margin * _loss_head_extra_bytes(bs, sl)
+
+def _initial_use_loss_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8):
+    """Decoupled loss-head checkpointing: lets 24–32 GB unified-memory Macs and 16–24 GB
+    fp32 cards skip the expensive vocab-head recompute (and use `pos_step=loss_chunk`) even
+    when the 24 transformer blocks still need checkpointing.
+    """
+    if is_cpu or int(gpu_layers) < N_LAYERS or not head_on_gpu or engram_on_gpu: return True
+    try: return not _can_disable_loss_checkpoint(bs, sl, u8, memory_config["ram_gb"])
+    except Exception: return True
+
 def recommend_batch_size(sl=MAX_SEQ_LEN, force_mode=None):
     """force_mode: None = native (8bit if available, else 32); "adamw8bit" = force 8bit (2 bytes/param);
     "adamw32" = force fp32 (8 bytes/param). Forcing matters because 8bit<->fp32 changes the VRAM
@@ -3131,9 +3154,13 @@ class SotaGPT(nn.Module):
         self.engram_on_gpu = _engram_gpu_enabled(bn, device, bs, sl, _eng_u8) if ENGRAM_ACTIVE else False
         self.engram_device = device if self.engram_on_gpu else self.cpu_device
         self.use_ckpt = _initial_use_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8)
+        self.use_loss_ckpt = False if not self.use_ckpt else _initial_use_loss_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8)
         if not self.use_ckpt:
             log.info(f"[VRAM] activation checkpointing off: the {memory_config['ram_gb']:.1f} GB budget leaves room "
                      f"for every layer's activations at bs {bs}, seq {sl}")
+        elif not self.use_loss_ckpt:
+            log.info(f"[VRAM] loss-head checkpointing off: the {memory_config['ram_gb']:.1f} GB budget leaves room "
+                     f"for un-checkpointed loss head at bs {bs}, seq {sl} (blocks stay checkpointed)")
         self.wte = nn.Embedding(VOCAB_SIZE, DIM); self.engram = EngramMemory(bn, device, table_device=self.engram_device)
         self.blocks = nn.ModuleList([Block() for _ in range(N_LAYERS)])
         self.ln_f = nn.LayerNorm(DIM); self.lm_head = nn.Linear(DIM, VOCAB_SIZE, bias=False)
@@ -4072,6 +4099,7 @@ def _chunk_ce(xs, w, ys, pos_step=64):
 def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=LOSS_CHUNK):
     sd = ad if ua else None; nc = max(1, math.ceil(sl / loss_chunk))
     ckpt = bool(getattr(m, 'use_ckpt', True))
+    loss_ckpt = bool(getattr(m, 'use_loss_ckpt', ckpt))
     def compute():
         w = m.head_weight(sd)
         xe = m.forward_features(x, use_chunked=True, use_ckpt=ckpt, stream_dtype=sd, head_w=w)
@@ -4081,7 +4109,7 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=LOSS_CHUNK):
             # Recomputing the loss head is only worth it when memory is tight. With room to
             # spare, project a whole chunk at once: 64-position slices shrink the
             # weight-gradient GEMMs and measured ~25% slower on MPS.
-            if ckpt: return checkpoint(_chunk_ce, *args, use_reentrant=False, preserve_rng_state=False)
+            if loss_ckpt: return checkpoint(_chunk_ce, *args, use_reentrant=False, preserve_rng_state=False)
             return _chunk_ce(*args, pos_step=loss_chunk)
         lo = sum(loss_chunk_sum(i) for i in range(0, sl, loss_chunk)) / nc
         return lo, xe, w
@@ -4189,8 +4217,9 @@ def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
             emit('log', f"💥 OOM detected: {str(e).splitlines()[0]}"); _clear_accel_cache(model.accel_device)
             # Checkpointing is the cheapest rung: restore it before giving up GPU
             # residency or lowering the batch size.
-            if not getattr(model, 'use_ckpt', True):
+            if not getattr(model, 'use_ckpt', True) or not getattr(model, 'use_loss_ckpt', True):
                 model.use_ckpt = True
+                model.use_loss_ckpt = True
                 for p in model.parameters(): p.grad = None
                 emit('log', "   re-enabled activation checkpointing; retrying same batch")
                 continue
