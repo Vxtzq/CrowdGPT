@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
 """
-CrowdGPT GUI Client v4.13
+CrowdGPT GUI Client v4.18
+v4.18 changes
+  - The client never logs the user out by itself: a session the server refuses (401 confirmed three times by /auth/me) no longer
+    deletes the saved session or returns to the login page; it waits (30 s up to 5 min) and resumes alone. Only Logout signs out.
+  - Remember me is checked by default (client.html), so a restart no longer shows the login page.
+  - A page reload puts the signed-in session back, and one evaluate_js call that never returns can no longer wedge the event
+    pump (frozen login button while training carries on).
+  - Linux watchdog: a page showing the login form while signed in (web view reset on its own) is detected within about 12 s and
+    the session is put back. On Qt a reload cannot bring the pywebview bridge back (QtWebEngine hit pthread_create EAGAIN /
+    bad_alloc, then "Registered new object after initialization"): the client restarts itself and resumes training, at most twice.
+
+v4.17 and older: see git history.
 v4.13 changes
   - Shared-mode projection on the embedding step. Measured 2026-11-27 -> 2026-12-04, the wte
     delta is 90.8% rank-1 and ~80% a constant shift every row receives, which grew ||wte||
@@ -256,7 +267,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.17"
+CLIENT_VERSION = "4.18"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 # The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
@@ -3507,6 +3518,18 @@ def _auth_really_rejected(srv, h, emit=None):
         if i < 2: time.sleep(3)
     return True
 
+def _wait_auth_rejected(se, emit, state=[0.0, 30.0]):
+    """The coordinator really refuses this session (three 401s from /auth/me). The user is never logged out for it:
+    the saved session stays on disk and the dashboard stays up; the client keeps asking, backing off from 30 s to 5 min,
+    so it resumes by itself once the server accepts the token again. Only the Logout button signs out."""
+    now = time.time()
+    if now - state[0] > 600: state[1] = 30.0           # a quiet spell resets the backoff
+    state[0] = now
+    emit('status', 'waiting')
+    emit('log', f"⚠️ The server is not accepting your session right now (401). Staying signed in and retrying in {int(state[1])}s. "
+                "If this persists, press Logout and sign in again.")
+    se.wait(state[1]); state[1] = min(300.0, state[1] * 2)
+
 def fetch_task_metadata(srv, h, se, emit, hb=None):
     bad_4xx = 0
     while not se.is_set() and (not hb or not hb.should_stop()):
@@ -3518,9 +3541,7 @@ def fetch_task_metadata(srv, h, se, emit, hb=None):
                 if not _auth_really_rejected(srv, h, emit):
                     emit('log', "⚠️ HTTP 401 on the task request, but your session is still valid on the server (proxy hiccup?). Retrying...")
                     se.wait(10); continue
-                emit('log', "⚠️ auth rejected (401, confirmed by /auth/me) — clearing the saved session")
-                _clear_saved_token_if_matches(h)
-                emit('login_error', {'code': 'session_expired'}); raise AuthRejected("auth rejected: HTTP 401")
+                _wait_auth_rejected(se, emit); continue
             if r.status_code == 403:
                 detail = _http_detail(r)
                 emit('log', f"⛔ coordinator rejected the task request (403): {detail or 'forbidden'}")
@@ -3679,10 +3700,7 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
                     emit('overlay_hide', {})
                     emit('log', "⚠️ HTTP 401 on the weights download, but your session is still valid on the server (proxy hiccup?). Retrying...")
                     se.wait(10); continue
-                emit('log', "⚠️ auth rejected (401, confirmed by /auth/me) — clearing the saved session")
-                _clear_saved_token_if_matches(h)
-                emit('login_error', {'code': 'session_expired'})
-                raise AuthRejected("auth rejected: HTTP 401")
+                emit('overlay_hide', {}); _wait_auth_rejected(se, emit); continue
             if r.status_code == 403:
                 detail = _http_detail(r); r.close(); emit('overlay_hide', {})
                 emit('log', f"⛔ coordinator rejected the task request (403): {detail or 'forbidden'}")
@@ -5120,8 +5138,7 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
             code = r.status_code; detail = _http_detail(r)
             if code == 401:
                 if _auth_really_rejected(srv, h, emit):
-                    _clear_saved_token_if_matches(h)
-                    emit("log", f"❌ Round lost — session expired during upload (HTTP 401): {detail}")
+                    emit("log", f"❌ Round lost — the server refused your session during the upload (HTTP 401): {detail}. You stay signed in.")
                 else:
                     emit("log", f"❌ Round lost — upload got HTTP 401 but your session is still valid (proxy hiccup?): {detail}")
             elif code == 403:
@@ -5734,7 +5751,25 @@ class PywebviewSink:
     def __init__(self, window, ready_event):
         self.window, self._ready = window, ready_event
         self._queue = queue.Queue(maxsize=2048)
+        self._stuck = []     # evaluate_js calls that never returned
         threading.Thread(target=self._pump, daemon=True, name="ui-emit").start()
+
+    def _eval(self, script, timeout=20.0):
+        """evaluate_js with a deadline. One call that never returns (a web view that is reloading or has lost its
+        surface) used to wedge the only pump thread for good: the page then never got another event, so a login
+        button stayed frozen while training carried on in the background."""
+        self._stuck = [t for t in self._stuck if t.is_alive()]
+        if len(self._stuck) >= 4: return False        # the view is not answering: drop instead of piling up threads
+        box = {}
+        def _run():
+            try: self.window.evaluate_js(script)
+            except Exception as e: box["e"] = e
+        th = threading.Thread(target=_run, daemon=True, name="ui-eval"); th.start(); th.join(timeout)
+        if th.is_alive():
+            self._stuck.append(th); log.warning(f"[ui] evaluate_js did not return within {timeout:.0f}s; skipping this event"); return False
+        if "e" in box: log.warning(f"Emit failed: {box['e']}"); return False
+        return True
+
 
     def send(self, ev, data):
         try: script = f"window.handleEvent({json.dumps(ev)}, {json.dumps(data)});"
@@ -5747,8 +5782,7 @@ class PywebviewSink:
         time.sleep(0.1)
         while True:
             script = self._queue.get()
-            try: self.window.evaluate_js(script)
-            except Exception as e: log.warning(f"Emit failed: {e}")
+            self._eval(script)
 
 
 class Api:
@@ -5811,7 +5845,18 @@ class Api:
             except Exception as e: log.warning(f"Emit to {type(sink).__name__} failed: {e}")
 
     def _mark_ui_ready(self):
-        if self._ui_ready.is_set(): return
+        if self._ui_ready.is_set():
+            # The page loaded AGAIN (a reload, a recovered web view): it starts on the login screen, so put the
+            # session back instead of leaving a login form over a client that is still signed in and training.
+            # The first 8 s are the normal double notification (loaded event + fallback timer), not a reload.
+            if time.time() - getattr(self, "_ui_ready_at", 0.0) > 8.0 and (self.auth_token or self.username):
+                try:
+                    self.emit('login_success', {'username': self.username or 'anonymous', 'autologin': True})
+                    self.get_backends()
+                    if self.thread is not None and self.thread.is_alive(): self.emit('started', {})
+                except Exception as e: log.warning(f"[ui] could not restore the session after a page reload: {e}")
+            return
+        self._ui_ready_at = time.time()
         self._ui_ready.set()
         log.info("[ui] page loaded; starting emit pump and training thread")
         try: self.get_update_policy()
@@ -7083,6 +7128,20 @@ def _pick_runner(args):
     if args.web: return run_web
     return run_headless if args.headless else run_gui
 
+_UI_STATE_JS = ("(function(){var l=document.getElementById('view-login');"
+                "return (l&&l.classList.contains('active')?'L':'-')+'|'+"
+                "((window.pywebview&&window.pywebview.api)?'B':'-');})()")
+
+def _ui_session_gap(js_result, has_session):
+    """What a live page needs when Python holds a signed-in session but the page may not know it.
+
+    'restore': the page shows the login form although the client is signed in (the web view reset itself,
+               e.g. WebKitGTK recovering its web process): replay the login event.
+    'reload':  the same, and the pywebview bridge is gone too (the login button does nothing): reload the page.
+    None:      nothing to do."""
+    if not has_session or not isinstance(js_result, str) or not js_result.startswith("L"): return None
+    return "restore" if js_result.endswith("B") else "reload"
+
 def _start_ui_health_watchdog(window, html_getter, api):
     """Linux/WebKitGTK: the web process can die or lose its surface after hours (the window turns white and
     stays white). Probe the page every few seconds; two failed probes in a row reload it and restore the
@@ -7104,6 +7163,25 @@ def _start_ui_health_watchdog(window, html_getter, api):
                 time.sleep(1.0)
                 if _probe(): break
             if getattr(api, "auth_token", None) or getattr(api, "username", None):
+                # Qt (QtWebEngine): after load_html the pywebview bridge is not re-registered ("Registered new object
+                # after initialization, existing clients won't be notified!"), so the page shows but its buttons do
+                # nothing. Only a new process fixes that: restart and resume (the same path an update uses).
+                box = {}
+                def _bridge():
+                    try: box["r"] = window.evaluate_js(_UI_STATE_JS)
+                    except Exception: pass
+                th = threading.Thread(target=_bridge, daemon=True); th.start(); th.join(10.0)
+                if isinstance(box.get("r"), str) and box["r"].endswith("-"):
+                    n = int(os.environ.get("CROWDGPT_UI_RESTARTS", "0") or 0)
+                    if n < 2:
+                        os.environ["CROWDGPT_UI_RESTARTS"] = str(n + 1)
+                        try: api.emit('log', "[ui] the window lost its link to the client after the reload; restarting the client and resuming training.")
+                        except Exception: pass
+                        log.warning("[ui] pywebview bridge missing after reload; restarting the client with resume")
+                        try: api.stop_event.set()
+                        except Exception: pass
+                        time.sleep(2.0)
+                        _restart_self(resume_training=True)
                 api.emit('login_success', {'username': api.username or 'anonymous', 'autologin': True})
             try: api.get_backends()
             except Exception: pass
@@ -7112,10 +7190,34 @@ def _start_ui_health_watchdog(window, html_getter, api):
         except Exception as e: log.warning(f"[ui] reload failed: {e}")
     def _loop():
         api._ui_ready.wait(); time.sleep(20.0)
-        bad = reloads = 0
+        bad = reloads = gap = 0
         while reloads < 8:
             time.sleep(6.0)
-            if _probe(): bad = 0; continue
+            if _probe():
+                bad = 0
+                # The page is alive but may be sitting on the login form over a session that is still signed in and
+                # training (it reset itself). Two checks in a row (about 12 s) before acting.
+                box = {}
+                def _state():
+                    try: box["r"] = window.evaluate_js(_UI_STATE_JS)
+                    except Exception: pass
+                th = threading.Thread(target=_state, daemon=True); th.start(); th.join(10.0)
+                has = bool(getattr(api, "auth_token", None) or getattr(api, "username", None))
+                what = _ui_session_gap(box.get("r"), has)
+                gap = gap + 1 if what else 0
+                if gap >= 2:
+                    gap = 0; reloads += 1
+                    log.warning(f"[ui] page shows the login form while signed in ({what}); putting the session back ({reloads}/8)")
+                    try: api.emit('log', "[ui] the window went back to the login form; restoring your session. Training was not interrupted.")
+                    except Exception: pass
+                    if what == "reload": _restore()
+                    else:
+                        try:
+                            api.emit('login_success', {'username': api.username or 'anonymous', 'autologin': True})
+                            api.get_backends()
+                            if api.thread is not None and api.thread.is_alive(): api.emit('started', {})
+                        except Exception as e: log.warning(f"[ui] restore failed: {e}")
+                continue
             bad += 1
             if bad >= 4:
                 reloads += 1; bad = 0
