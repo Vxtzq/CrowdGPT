@@ -25,6 +25,12 @@ def decide(budget_gb, *, is_cpu=False, gpu_layers=None, head_on_gpu=True, engram
         return client._initial_use_ckpt(is_cpu, layers, head_on_gpu, engram_on_gpu, BS, SL, u8)
 
 
+def decide_loss(budget_gb, *, is_cpu=False, gpu_layers=None, head_on_gpu=True, engram_on_gpu=False, u8=False):
+    layers = client.N_LAYERS if gpu_layers is None else gpu_layers
+    with mock.patch.dict(client.memory_config, {"ram_gb": budget_gb}):
+        return client._initial_use_loss_ckpt(is_cpu, layers, head_on_gpu, engram_on_gpu, BS, SL, u8)
+
+
 class InitialCheckpointingTest(unittest.TestCase):
     def test_large_cards_train_without_recompute(self):
         # ~21 GB is what a 24 GB card leaves after the client's 1.5 GB margins; 29.9 a 32 GB card.
@@ -88,6 +94,41 @@ class LossCheckpointingTest(unittest.TestCase):
         ckpt_calls, _ = self._run(use_ckpt=True)
         self.assertEqual(len(ckpt_calls), 2)
 
+    def test_decoupled_loss_head_skips_recompute_while_blocks_stay_checkpointed(self):
+        # 24 GB and 32 GB Macs (fp32 AdamW, u8=False) miss full block opt-out,
+        # but have plenty of spare RAM to skip the loss-head recompute.
+        self.assertTrue(decide(17.0, u8=False))
+        self.assertFalse(decide_loss(17.0, u8=False))
+        self.assertTrue(decide(23.0, u8=False))
+        self.assertFalse(decide_loss(23.0, u8=False))
+        # 12 GB / 16 GB / 18 GB budgets stay fully checkpointed.
+        self.assertTrue(decide_loss(9.07, u8=False))
+        self.assertTrue(decide_loss(12.5, u8=False))
+        # Non-resident / CPU / engram-on-GPU / bad budget keep loss checkpointing on.
+        self.assertTrue(decide_loss(80.0, is_cpu=True))
+        self.assertTrue(decide_loss(80.0, gpu_layers=client.N_LAYERS - 1))
+        self.assertTrue(decide_loss(80.0, head_on_gpu=False))
+        self.assertTrue(decide_loss(80.0, engram_on_gpu=True))
+        self.assertTrue(decide_loss("unknown"))
+
+        ckpt_calls, ce_calls, block_ckpts = [], [], []
+        m = self._FakeModel(use_ckpt=True)
+        m.use_loss_ckpt = False
+        orig_ff = m.forward_features
+
+        def track_ff(x, use_chunked=True, use_ckpt=True, stream_dtype=None, head_w=None):
+            block_ckpts.append(use_ckpt)
+            return orig_ff(x, use_chunked=use_chunked, use_ckpt=use_ckpt, stream_dtype=stream_dtype, head_w=head_w)
+
+        m.forward_features = track_ff
+        x = torch.zeros(1, 8, dtype=torch.long)
+        with mock.patch.object(client, "checkpoint", lambda fn, *a, **k: (ckpt_calls.append(fn), fn(*a))[1]), \
+             mock.patch.object(client, "_chunk_ce", lambda xs, w, ys, pos_step=64: (ce_calls.append(pos_step), torch.zeros((), requires_grad=True))[1]):
+            client._fwl(m, x, x, 8, False, None, loss_chunk=4)
+        self.assertEqual(block_ckpts, [True])
+        self.assertEqual(ckpt_calls, [])
+        self.assertEqual(ce_calls, [4, 4])
+
 
 class WiringTest(unittest.TestCase):
     def test_model_takes_its_default_from_the_planner(self):
@@ -104,6 +145,7 @@ class WiringTest(unittest.TestCase):
     def test_oom_ladder_still_turns_checkpointing_back_on_first(self):
         src = inspect.getsource(client._train_step_safe)
         self.assertLess(src.index("model.use_ckpt = True"), src.index("for p in model.parameters(): p.grad = None"))
+        self.assertLess(src.index("model.use_loss_ckpt = True"), src.index("for p in model.parameters(): p.grad = None"))
 
 
 if __name__ == "__main__":
