@@ -324,12 +324,17 @@ class FetchRaisesOnRefusal(unittest.TestCase):
             with self.subTest(fetcher=name):
                 self._assert_rejected(fn, _resp_426(), 426, "Client 3.1 is too old; update to 9.9+")
 
-    def test_metadata_401_still_auth_rejected(self):
+    def test_metadata_401_waits_and_keeps_session(self):
+        # Since 623dd4e a confirmed 401 no longer logs the user out: the client keeps the saved session and
+        # backs off (_wait_auth_rejected) until the server accepts it again. The fake wait sets the stop event,
+        # since the real one blocks for 30 s to 5 min and the 401 never clears, so the loop would never end.
         with mock.patch.object(client.requests, "get", return_value=_response(401)), \
-             mock.patch.object(client, "_clear_saved_token_if_matches") as clear_token:
-            with self.assertRaises(client.AuthRejected):
-                client.fetch_task_metadata(SERVER, {}, self.se, _Events())
-        clear_token.assert_called_once()
+             mock.patch.object(client, "_clear_saved_token_if_matches") as clear_token, \
+             mock.patch.object(client, "_wait_auth_rejected", side_effect=lambda se, emit: se.set()) as wait:
+            got = client.fetch_task_metadata(SERVER, {}, self.se, _Events())
+        self.assertIsNone(got)
+        wait.assert_called_once()
+        clear_token.assert_not_called()
 
     def test_metadata_transient_error_still_retried(self):
         responses = [_response(503), _response(200, {"taskId": "t1"}, {"content-type": "application/json"})]
