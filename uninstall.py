@@ -12,7 +12,8 @@ Shipped inside the install, so it always matches the layout the installer create
 Usage
   crowdgpt-uninstall                  GUI (falls back to a console prompt)
   crowdgpt-uninstall --yes            no questions, remove everything
-  crowdgpt-uninstall --keep-data      keep checkpoints/ and the small client state
+  crowdgpt-uninstall --keep-data      keep checkpoints/ and the client state, and
+                                      keep the command so a later run can finish
   crowdgpt-uninstall --dry-run        print what would be removed, touch nothing
   crowdgpt-uninstall --list           same as --dry-run without the header
 
@@ -37,6 +38,12 @@ APP_NAME = "CrowdGPT"
 # app directory is code, the private venv, or a weight cache that can be re-downloaded.
 KEEP_ON_DATA = ("checkpoints", "device_id.json", "log.txt", "settings.json",
                 "hw_probe.json", "token.json", "session.json")
+
+# Needed to be able to come back and finish the job: with --keep-data the app directory
+# survives, so the marker must too, and so must the script plus its command, otherwise
+# the kept checkpoints can only be deleted by hand.
+KEEP_TO_FINISH = (".installed-version", "uninstall.py")
+UNINSTALL_CMD = "crowdgpt-uninstall"
 
 
 # ───────────────────────────── layout ─────────────────────────────
@@ -209,14 +216,18 @@ def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
         # no-op: say so instead of pretending the removal worked.
         return 2 if exists else 0
 
-    keep: set[str] = set(KEEP_ON_DATA) if keep_data else set()
+    keep: set[str] = set(KEEP_ON_DATA) | set(KEEP_TO_FINISH) if keep_data else set()
     log(f"CrowdGPT install: {app}")
     if keep:
         log(f"Keeping: {', '.join(sorted(keep))}")
 
     for p in integration_paths():
         if p.exists() or p.is_symlink():
-            if dry_run:
+            # The uninstall command is how a keep-data run gets finished later, so it
+            # stays behind when the app directory stays behind.
+            if keep_data and p.name == UNINSTALL_CMD:
+                log(f"  kept   {p}")
+            elif dry_run:
                 log(f"  would remove {p}")
             else:
                 _rm(p, set(), log)
@@ -274,6 +285,8 @@ def gui() -> int | None:
     keep_var = tk.BooleanVar(value=False)
     tk.Checkbutton(root, text="Keep my local training data (checkpoints, device id)",
                    variable=keep_var).pack(anchor="w", **pad)
+    tk.Label(root, text="Kept data can be removed later by running crowdgpt-uninstall again.",
+             fg="#777").pack(anchor="w", padx=16)
 
     out = tk.Text(root, height=6, width=64, state="disabled", relief="flat",
                   background=root.cget("background"))
@@ -350,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.yes:
         log(f"About to remove {app_dir()}")
         if args.keep_data:
-            log(f"Keeping: {', '.join(KEEP_ON_DATA)}")
+            log(f"Keeping: {', '.join(KEEP_ON_DATA + KEEP_TO_FINISH)}")
         try:
             answer = input("Type 'yes' to continue: ").strip().lower()
         except (EOFError, KeyboardInterrupt):

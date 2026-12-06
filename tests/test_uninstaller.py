@@ -120,7 +120,21 @@ class RemoveTest(_Base):
     def test_keep_data_leaves_nothing_else(self):
         self.lines(keep_data=True)
         left = {p.name for p in self.app.iterdir()}
-        self.assertEqual(left, set(uninstall.KEEP_ON_DATA))
+        self.assertEqual(left, set(uninstall.KEEP_ON_DATA) | set(uninstall.KEEP_TO_FINISH))
+
+    def test_keep_data_leaves_a_second_pass_possible(self):
+        # The kept app directory must still be recognisable as an install, and the
+        # uninstall command must still exist, or the checkpoints can only go by hand.
+        self.lines(keep_data=True)
+        self.assertTrue((self.app / "uninstall.py").is_file())
+        self.assertTrue((self.app / ".installed-version").is_file())
+        self.assertTrue((self.root / "bin" / "crowdgpt-uninstall").is_file())
+        self.assertFalse((self.root / "bin" / "crowdgpt").exists())
+        self.assertTrue(uninstall.looks_like_install(self.app))
+        rc = uninstall.main(["--yes"])
+        self.assertEqual(rc, 0)
+        self.assertFalse(self.app.exists())
+        self.assertFalse((self.root / "bin" / "crowdgpt-uninstall").exists())
 
     def test_dry_run_touches_nothing(self):
         before = sorted(str(p) for p in self.root.rglob("*"))
