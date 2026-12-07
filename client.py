@@ -2039,9 +2039,14 @@ def install_hard_vram_cap(device, safety_gb=SAFETY_MARGIN_GB):
     try:
         idx = device.index if device.index is not None else 0
         props = torch.cuda.get_device_properties(idx); total = int(props.total_memory)
+        mx250_trial = os.environ.get("CROWDGPT_MX250_RESERVE075") == "1" and "MX250" in props.name.upper()
+        if mx250_trial:
+            safety_gb = 0.75
         cap_bytes = max(int(MIN_HEADROOM_GB * 1024**3), total - int(safety_gb * 1024**3))
         frac = max(0.05, min(1.0, cap_bytes / total))
         torch.cuda.set_per_process_memory_fraction(frac, idx)
+        if mx250_trial:
+            log.info("MX250: CUDA limit %.0f MiB (768 MiB reserve)", cap_bytes / 1024**2)
         return cap_bytes / 1024**3
     except Exception: return None
 
@@ -2993,6 +2998,7 @@ def _sdpa_supports_gqa():
     except Exception: return False
 
 _SDPA_GQA = _sdpa_supports_gqa()
+_MX250_ATTN_DEVICE = None
 
 class GroupedQueryAttention(nn.Module):
     def __init__(self):
@@ -3021,7 +3027,10 @@ class GroupedQueryAttention(nn.Module):
         if not gqa: k, v = _expand_kv(k), _expand_kv(v)
         if q.dtype != v.dtype or k.dtype != v.dtype: q, k = q.to(v.dtype), k.to(v.dtype)
         gk = {"enable_gqa": True} if gqa else {}
-        if _is_directml(q): o = F.scaled_dot_product_attention(q.contiguous().cpu(), k.contiguous().cpu(), v.contiguous().cpu(), is_causal=True, **gk).to(q.device)
+        if _MX250_ATTN_DEVICE == q.device and q.dtype == torch.float32:
+            from mx250_tiled import tiled_attention
+            o = tiled_attention(q, k, v)
+        elif _is_directml(q): o = F.scaled_dot_product_attention(q.contiguous().cpu(), k.contiguous().cpu(), v.contiguous().cpu(), is_causal=True, **gk).to(q.device)
         elif q.device.type == 'cuda' and getattr(torch.version, 'hip', None):
             if os.environ.get('CROWDGPT_ROCM_SDPA', _rocm_sdpa_default()) != '0':
                 try: o = F.scaled_dot_product_attention(q, k, v, dropout_p=0.0, is_causal=True, **gk)
@@ -3211,7 +3220,9 @@ class SotaGPT(nn.Module):
             x = F.embedding(idx.to(dev), head_w)
             if x.dtype != torch.float32: x = x.float()
         else:
-            x = F.embedding(idx.to(wdev), self.wte.weight)
+            sparse_input = (_MX250_ATTN_DEVICE is not None and dev == _MX250_ATTN_DEVICE
+                            and wdev.type == "cpu" and head_w is self.wte.weight)
+            x = F.embedding(idx.to(wdev), self.wte.weight, sparse=sparse_input)
             if x.device != dev: x = x.to(dev)
         if ENGRAM_ACTIVE:
             eng = self.engram(idx)
@@ -3254,7 +3265,10 @@ class SotaGPT(nn.Module):
                 src = ft[o:o + s].view(p.shape)
                 if p.device.type == 'privateuseone':
                     src = src.to(device='cpu', dtype=p.dtype).contiguous(); src = src.to(device=p.device)
-                else: src = src.to(device=p.device, dtype=p.dtype)
+                elif p.device.type != 'cpu':
+                    src = src.to(device=p.device, dtype=p.dtype)
+                # copy_ converts directly into an existing CPU parameter. A separate
+                # FP32 conversion of the tied vocabulary weight costs ~889 MiB here.
                 p.data.copy_(src); o += s
 
 def _fetch_with_retry(url, headers=None, timeout=60, retries=5):
@@ -4101,6 +4115,28 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=LOSS_CHUNK):
     ckpt = bool(getattr(m, 'use_ckpt', True))
     loss_ckpt = bool(getattr(m, 'use_loss_ckpt', ckpt))
     def compute():
+        # Only read lm_head when the MX250 path is enabled; other models need not have one.
+        host_weight = m.lm_head.weight if _MX250_ATTN_DEVICE is not None else None
+        if (host_weight is not None and m.main_device == _MX250_ATTN_DEVICE
+                and not ua and host_weight.device.type == "cpu" and host_weight.dtype == torch.float32
+                and m.wte.weight is host_weight and sl == x.shape[1] and sl % loss_chunk == 0
+                and y.min().item() >= 0 and y.max().item() < len(host_weight)):
+            from mx250_head import StreamedCrossEntropy
+            if not getattr(m, "_mx250_stream_reported", False):
+                log.info("MX250 vocabulary streaming active: up to 512 rows per block, %.0f MiB head weight in RAM",
+                         host_weight.numel() * host_weight.element_size() / 1024**2)
+                m._mx250_stream_reported = True
+            xe = m.forward_features(x, use_chunked=True, use_ckpt=ckpt, stream_dtype=None, head_w=host_weight)
+            from mx250_budget import choose_rows, gpu_available, BudgetError
+            try:
+                rows = choose_rows(gpu_available(xe.device), 512, 16 * (xe.numel() // xe.size(-1) + xe.size(-1)))
+            except BudgetError as exc:
+                raise CohortAbort(str(exc)) from exc
+            if rows != getattr(m, "_mx250_last_rows", None):
+                log.info("MX250 vocabulary block now %d rows", rows)
+                m._mx250_last_rows = rows
+            lo = StreamedCrossEntropy.apply(xe, host_weight, y, rows)
+            return lo, xe, host_weight
         w = m.head_weight(sd)
         xe = m.forward_features(x, use_chunked=True, use_ckpt=ckpt, stream_dtype=sd, head_w=w)
         y_dev = y.to(xe.device)
@@ -4129,7 +4165,7 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=LOSS_CHUNK):
                 for b, p in items:
                     if p < 9 or p >= T: continue
                     start = max(0, p - 9); ctx_ids = x[b, start:p + 1].tolist(); target_id = int(y[b, p].item())
-                    hidden = xe[b, p, :].unsqueeze(0).to(w.dtype); logits = F.linear(hidden, w).float()
+                    hidden = xe[b, p, :].unsqueeze(0).to(w.device, dtype=w.dtype); logits = F.linear(hidden, w).float()
                     probs = torch.softmax(logits[0], dim=-1); prob, pred = torch.max(probs, dim=0); pred_id = int(pred.item())
                     cards.append({'context': decode_ids(ctx_ids), 'target': decode_one(target_id), 'pred': decode_one(pred_id), 'match': bool(pred_id == target_id), 'prob': safe_float(prob.item()), 'target_id': int(target_id), 'pred_id': int(pred_id)})
         except Exception: cards = []
@@ -4168,7 +4204,8 @@ def _oom_rung_changes_placement(stage):
     return int(stage) not in (4, 5)
 
 class DegradeLadder:
-    def __init__(self, model, on_step_down=None):
+    def __init__(self, model, on_step_down=None, *, allow_cpu_fallback=True):
+        self.allow_cpu_fallback = allow_cpu_fallback
         self.model = model; self.stage = 0
         base_chunk = getattr(model, 'loss_chunk_hint', LOSS_CHUNK)
         self.loss_chunk = min(base_chunk, 128) if model.backend_name == "ROCM" else base_chunk
@@ -4197,6 +4234,8 @@ class DegradeLadder:
                 self.loss_chunk = new; emit('log', f"🔻 VRAM rung 5: LOSS_CHUNK {old} → {new}")
             elif s == 6:
                 if m.main_device.type == 'cpu': return False
+                if not self.allow_cpu_fallback:
+                    raise CohortAbort("GPU memory exhausted. This cohort cannot switch to CPU during a round.")
                 emit('log', "🔻 VRAM rung 6: hard fallback — CPU-only"); m.to_cpu_only(); self.loss_chunk = 16
             else: return False
             break
@@ -4211,10 +4250,19 @@ def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
         try:
             lo, cards = _fwl(model, x, y, sl, ua, ad, ls, preview=preview, loss_chunk=ladder.loss_chunk)
             lo = _add_mtp(model, lo, x, y, loss_scale=ls)
-            lo.backward(); return lo, cards
+            lo.backward()
+            if getattr(model, "_mx250_stream_reported", False) and not getattr(model, "_mx250_micro_reported", False):
+                emit("log", "MX250 first micro-step OK: forward and backward completed.")
+                model._mx250_micro_reported = True
+            return lo, cards
         except RuntimeError as e:
             if not _is_oom(e): raise
             emit('log', f"💥 OOM detected: {str(e).splitlines()[0]}"); _clear_accel_cache(model.accel_device)
+            if _MX250_ATTN_DEVICE is not None:
+                import traceback
+                for frame in traceback.extract_tb(e.__traceback__)[-8:]:
+                    emit('log', f"MX250 OOM location: {Path(frame.filename).name}:{frame.lineno} {frame.name}: {frame.line or ''}")
+                raise CohortAbort("MX250: CUDA memory exhausted; stopping this round before an incomplete update.") from e
             # Checkpointing is the cheapest rung: restore it before giving up GPU
             # residency or lowering the batch size.
             if not getattr(model, 'use_ckpt', True) or not getattr(model, 'use_loss_ckpt', True):
@@ -4597,7 +4645,7 @@ class _MultiGpuMicrobatchRunner:
                 _sync_replica_weights(primary, [rep])
                 rep.train()
                 self.replicas.append(rep)
-                self._workers.append((rep, DegradeLadder(rep, on_step_down=None)))
+                self._workers.append((rep, DegradeLadder(rep, allow_cpu_fallback=primary_ladder.allow_cpu_fallback)))
             except Exception as e:
                 emit('log', f"[MULTI-GPU] could not initialize replica on {dev}: {e}; continuing without it")
                 _clear_accel_cache(dev)
@@ -4839,6 +4887,9 @@ class _EngramAdam:
 
     @torch.no_grad()
     def step(self):
+        if getattr(self, "_mx250_page_mode", False):
+            from mx250_engram_pages import step
+            return step(self)
         b1, b2 = self.betas
         self.t += 1
         bc1, bc2 = 1.0 - b1 ** self.t, 1.0 - b2 ** self.t
@@ -4866,18 +4917,33 @@ class _EngramAdam:
                 self.slot_of_row[new_rows] = torch.arange(start, start + count, dtype=torch.int64, device=dev)
                 self.n = start + count
                 slots = self.slot_of_row[rows]
-            m = self.m[slots]
-            v = self.v[slots]
-            m.mul_(b1).add_(vals, alpha=1.0 - b1)
-            v.mul_(b2).addcmul_(vals, vals, value=1.0 - b2)
-            self.m[slots] = m
-            self.v[slots] = v
-            denom = (v / bc2).sqrt_().add_(self.eps)
-            p.data.index_copy_(0, rows, (p.data[rows] - (m / denom) * lr).to(p.dtype))
+            # Coalesced rows are unique. Tiles update disjoint rows with the same step count.
+            if _MX250_ATTN_DEVICE is not None:
+                from mx250_budget import host_available, gpu_available, choose_rows, BudgetError
+                available = host_available() if dev.type == "cpu" else gpu_available(dev)
+                try:
+                    block_rows = choose_rows(available, 1024, 8 * 4 * p.shape[1])
+                except BudgetError as exc:
+                    raise CohortAbort(str(exc)) from exc
+            else:
+                block_rows = len(rows)
+            for start in range(0, len(rows), block_rows):
+                pick = slice(start, start + block_rows)
+                batch_slots, batch_rows, batch_vals = slots[pick], rows[pick], vals[pick]
+                m = self.m[batch_slots]
+                v = self.v[batch_slots]
+                m.mul_(b1).add_(batch_vals, alpha=1.0 - b1)
+                v.mul_(b2).addcmul_(batch_vals, batch_vals, value=1.0 - b2)
+                self.m[batch_slots] = m
+                self.v[batch_slots] = v
+                denom = (v / bc2).sqrt_().add_(self.eps)
+                p.data.index_copy_(0, batch_rows, (p.data[batch_rows] - (m / denom) * lr).to(p.dtype))
 
     def state_dict(self):
+        pages = getattr(self, "_engram_pages", None)
+        m, v = pages.state(self.n) if pages is not None else (self.m, self.v)
         return {"t": self.t, "n": self.n, "slot_of_row": self.slot_of_row,
-                "exp_avg": self.m, "exp_avg_sq": self.v}
+                "exp_avg": m, "exp_avg_sq": v}
 
     def load_state_dict(self, sd):
         # A unit checkpoint written by the SparseAdam build has a torch optimizer dict here;
@@ -4893,6 +4959,7 @@ class _EngramAdam:
             if isinstance(slot, torch.Tensor): slot = slot.to(dev)
             if isinstance(m, torch.Tensor): m = m.to(dev)
             if isinstance(v, torch.Tensor): v = v.to(dev)
+        self._engram_pages = None
         self.slot_of_row, self.m, self.v = slot, m, v
 
 
@@ -4953,6 +5020,10 @@ def _engram_grads_finite(model):
         g = p.grad
         if g is None: continue
         vals = g._values() if g.is_sparse else g
+        if getattr(model, "_mx250_stream_reported", False) and g.is_sparse and vals.device.type == "cpu":
+            if any(not bool(torch.isfinite(block).all()) for block in vals.split(128, dim=0)):
+                return False
+            continue
         if vals.numel() > 0 and not bool(torch.isfinite(vals).all()):
             return False
     return True
@@ -5052,17 +5123,45 @@ class _NonFiniteGuard:
 
     def step(self, model, ob, oe, emit=None, micro_step=0, emb_shared=None):
         """Clip and step both optimizers if the gradients are finite. False → abandon the task."""
+        active = getattr(model, "_mx250_stream_reported", False)
+        if active:
+            import mx250_budget as budget
+            def phase(label):
+                torch.cuda.synchronize(model.main_device)
+                log.info("MX250 Update %d: %s", micro_step, label)
+            phase("memory planning")
+            try:
+                disk, chunk = budget.plan_update(ob, oe, model.main_device)
+            except budget.BudgetError as exc:
+                raise CohortAbort(str(exc)) from exc
+            phase("gradient norm")
         gn = _clip_base_grads(model)
         if (gn is None or bool(torch.isfinite(gn))) and _engram_grads_finite(model):
             beta = _EMB_SHARED if emb_shared is None else emb_shared
+            if active: phase("gradients checked, row mean before update")
             _m0 = _wte_row_mean(model) if beta < 1.0 else None
-            ob.step(); ob.zero_grad(set_to_none=True)
+            if active:
+                for opt in ob.opts:
+                    if budget.is_cpu_adam(opt):
+                        phase("CPU AdamW")
+                        budget.step_cpu(opt, disk, chunk)
+                    else:
+                        phase(type(opt).__name__ + " " + str(opt.param_groups[0]["params"][0].device))
+                        opt.step()
+                phase("base update done")
+            else:
+                ob.step()
+            ob.zero_grad(set_to_none=True)
             if beta < 1.0:
                 _wte_project_step(model, _m0, beta)
                 wte = getattr(model, "wte", None)
                 if wte is not None and hasattr(ob, "sync_param"):
                     ob.sync_param(wte.weight)
+            if active:
+                phase("Engram update")
             oe.step(); oe.zero_grad(set_to_none=True)
+            if active:
+                phase("weight update complete")
             self.applied += 1
             return True
         self.skipped += 1
@@ -5515,6 +5614,19 @@ def _cpu_calibration_batch(x, y, full_sl):
     limit = max(8, min(128, limit)); step_sl = max(1, min(int(full_sl), int(x.shape[1]), int(y.shape[1]), limit))
     return x[:, :step_sl].contiguous(), y[:, :step_sl].contiguous(), step_sl
 
+def _cohort_optimizer(target, emit):
+    if target in ("adamw_fp32", "adamw32"):
+        if _predict_optim(train_backend) == "adamw8bit":
+            emit('log', "[COHORT] pool forces fp32 (client native=adamw8bit, downgrading)")
+        return "adamw32"
+    if target in ("adamw8bit", "adamw8"):
+        if not _optimizer_8bit_available(train_backend):
+            raise CohortAbort(f"This task requires AdamW8bit. The selected {train_backend} backend cannot run it.")
+        return "adamw8bit"
+    if target and target != "any":
+        emit('log', f"[COHORT] unknown targetOptimizer={target!r} — using native")
+    return None
+
 def _parse_task_meta(md, emit):
     tid = md.get("taskId"); gs = md.get("globalStep"); sl = MAX_SEQ_LEN; cc_cfg = md.get("crossCheck") or {}
     # The coordinator's codec instruction, recorded before the cohort checks below so it
@@ -5847,6 +5959,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             if not _check_arch_and_warn(emit, _dev_idx):
                 raise ArchIncompatible(f"GPU {_dev_idx} has no matching kernels in installed PyTorch")
 
+        optim_mode = _cohort_optimizer(cc_optim, emit)
         _weights_t0 = time.monotonic()
         if USE_HF_WEIGHTS:
             wcfg = md.get("weights") or {}
@@ -5864,6 +5977,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = _parse_task_meta(md, emit)
             hb.tid = tid
             if not tid: emit('log', "Coordinator task metadata missing taskId."); return
+            optim_mode = _cohort_optimizer(cc_optim, emit)
             bbl = EXPECTED_MODEL_SIZE * 2; ebl = EXPECTED_ENGRAM_SIZE * 2
             needed = bbl + (ebl if ENGRAM_ACTIVE else 0)
             if len(wb) < needed: raise RuntimeError(f"Incomplete coordinator payload: got {len(wb)}, expected {needed}")
@@ -5874,23 +5988,6 @@ def run_single_round_wrapper(srv, at, se, emit):
         if ie is not None:
             _weight_bytes += int(ie.numel() * 2)
         timing.phase("weights", time.monotonic() - _weights_t0, bytes=_weight_bytes)
-
-        # v2: resolve optimizer mode from server's target (asymmetric forcing — fp32 pools accept any,
-        # 8bit pools require native 8bit). If we can't honor the target, abort rather than submit a
-        # delta that will silently fail cross-check or poison the aggregation.
-        if cc_optim and cc_optim != "any":
-            _native, _can_fp32, _can_8bit = _detect_optim_capability()
-            if cc_optim in ("adamw_fp32", "adamw32"):
-                optim_mode = "adamw32"
-                if _native == "adamw8bit":
-                    emit('log', f"[COHORT] pool forces fp32 (client native={_native}, downgrading)")
-            elif cc_optim in ("adamw8bit", "adamw8"):
-                if not _can_8bit:
-                    emit('log', f"[COHORT] server requires adamw8bit but client cannot (backend={train_backend}, bnb={has_bitsandbytes()}) — aborting round")
-                    return
-                optim_mode = "adamw8bit"
-            else:
-                emit('log', f"[COHORT] unknown targetOptimizer={cc_optim!r} — using native")
 
         # Resolve autocast BEFORE model build so the VRAM planner sees the
         # ACTUAL activation dtype, not the client's native one.
@@ -5956,8 +6053,12 @@ def run_single_round_wrapper(srv, at, se, emit):
                     emit('log', f"Model build OOM at bs={bs}; skipping this round (try a lower --vram-gb)"); break
                 _BS_STATE["downscales"] += 1
                 bs = max(1, bs // 2); emit('log', f"Model build OOM → bs={bs}")
-        if model is None: return
-        if cohort_mode and cc_bs and bs < int(cc_bs): emit('log', f"[COHORT] OOM at target bs={cc_bs}; aborting round"); return
+        if model is None:
+            if cohort_mode:
+                raise CohortAbort(f"Insufficient memory to build the model at cohort batch size {bs}.")
+            return
+        if cohort_mode and cc_bs and bs < int(cc_bs):
+            raise CohortAbort(f"Insufficient memory for the required cohort batch size {cc_bs}.")
 
         iew = ie.view(model.engram.table.weight.shape) if (ENGRAM_ACTIVE and ie is not None) else None; ie = None; _trim_heap()
         mbt = bs * sl; as_ = int(cc_accum) if (cohort_mode and cc_accum) else max(1, round(131072 / mbt))
@@ -5976,8 +6077,6 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         def _on_step_down(_ladder):
             nonlocal ob, oe
-            if cohort_mode and _ladder.stage >= 6:
-                raise CohortAbort("OOM: would require CPU-only fallback in cohort mode")
             if not _oom_rung_changes_placement(_ladder.stage):
                 emit('log', "   reduced loss chunk; keeping optimizer state")
                 return
@@ -5985,7 +6084,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             # with the wrong optimizer for the pool, silently failing cross-check
             ob, oe = _build_optimizers(model, lr=1e-4, force_mode=optim_mode); emit('log', "   rebuilt optimizers for new placement")
 
-        ladder = DegradeLadder(model, on_step_down=_on_step_down)
+        ladder = DegradeLadder(model, on_step_down=_on_step_down, allow_cpu_fallback=not cohort_mode)
         if (len(_MULTI_GPU_INDICES) >= 2 and getattr(model, "paradigm_obj", None) is None
                 and as_ >= 2 and train_backend in ("CUDA", "ROCM", "XPU")):
             multi_runner = _MultiGpuMicrobatchRunner(
@@ -6014,8 +6113,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                 x, y = ds.get_batch(bs, seed=(abs(hash("cal")) % 10000) + micro_step)
                 step_x, step_y, step_sl = _cpu_calibration_batch(x, y, sl) if model.main_device.type == 'cpu' else (x, y, sl)
                 want_preview = ((micro_step + 1) % PREVIEW_EVERY == 0) if train_backend == 'ROCM' else ((micro_step == 0) or ((micro_step + 1) % PREVIEW_EVERY == 0))
-                try: lo, cards = _train_step(model, step_x, step_y, step_sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
-                except CohortAbort: return
+                lo, cards = _train_step(model, step_x, step_y, step_sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
                 lval = float(lo.item()); micro_step += 1; cal_count += 1
                 _unscaled = lval * as_
                 if math.isfinite(_unscaled):   # a NaN would poison the mean the coordinator is sent
@@ -6089,8 +6187,6 @@ def run_single_round_wrapper(srv, at, se, emit):
                     break
                 try:
                     window_results = multi_runner.run_window(window_batches, sl, ua, ad, ls, emit)
-                except CohortAbort:
-                    return
                 finally:
                     del window_batches
                 for _mi, raw_lo, numel, cards in window_results:
@@ -6102,8 +6198,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                     sd = None if cohort_mode else (abs(hash("t")) % 10000) + micro_step * 1000 + mi   # a cohort's order comes from its seed (the slot) and the step
                     x, y = ds.get_batch(bs, seed=sd, step=micro_step)
                     want_preview = (model.main_device.type != 'cpu') and ((micro_step == 0) or ((micro_step + 1) % PREVIEW_EVERY == 0))
-                    try: lo, cards = _train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
-                    except CohortAbort: return
+                    lo, cards = _train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
                     _record_step(lo.item(), x.numel(), cards)
                     del lo, x, y
             if hb.should_stop() or se.is_set() or accum_count == 0: break
@@ -6313,6 +6408,33 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
     emit('meta', {'backend': train_backend}); emit('log', f"Backend: {train_backend} ({train_device})")
     auto_detect_vram_budget(); memory_config["auto_gb"] = memory_config["ram_gb"]; apply_vram_override(vram_gb)
     emit('log', f"Placement budget: {memory_config['ram_gb']:.2f} GB"); install_hard_vram_cap(train_device, SAFETY_MARGIN_GB)
+    global _MX250_ATTN_DEVICE
+    _MX250_ATTN_DEVICE = None
+    if (os.environ.get("CROWDGPT_MX250_ATTN64") == "1" and train_backend == "CUDA"
+            and "MX250" in torch.cuda.get_device_name(train_device).upper()):
+        from mx250_tiled import verify
+        device = torch.device("cuda", train_device.index if train_device.index is not None else torch.cuda.current_device())
+        phase = "attention-64"
+        try:
+            verify(device)
+            phase = "vocabulary"
+            from mx250_head import verify as verify_head
+            verify_head(device)
+            phase = "CPU AdamW"
+            from mx250_budget import verify as verify_cpu_adam
+            verify_cpu_adam()
+            phase = "Engram file pages"
+            from mx250_engram_pages import verify as verify_pages
+            verify_pages(_EngramAdam)
+            emit("log", "MX250 Engram file-page test OK: four updates matched the reference.")
+            emit("log", "MX250 CPU AdamW test OK: three updates in RAM and on file matched PyTorch.")
+        except Exception as exc:
+            emit('log', f"MX250 self-test {phase} failed: {exc}")
+            raise
+        _MX250_ATTN_DEVICE = device
+        torch.cuda.empty_cache()
+        emit('log', "MX250 attention-64 test OK: output and Q/K/V gradients checked.")
+        emit('log', "MX250 vocabulary test OK: loss and tied-weight gradients checked.")
     if train_backend == "ROCM":
         prof = _rocm_profile()
         emit('log', "ROCm profile: gfx=%s arch_supported=%s bf16=%s bnb8=%s budget=%.2f GB" % (
@@ -6657,6 +6779,10 @@ class Api:
                 else:                                          # 403: the reason may be temporary (e.g. a timed subnet block)
                     self.emit('log', f"⛔ The coordinator refused to hand out work ({e}). Training stopped — press Start again once this is resolved.")
                 self.emit('status', 'idle'); return            # idle last: Start must not be re-enabled while the check runs
+            except CohortAbort as e:
+                self.emit('log', f"Training stopped: {e} Choose another backend or retry when compatible work is available.")
+                self.emit('status', 'idle')
+                return
             except ArchIncompatible as e:
                 self.emit('status', 'idle'); self.emit('log', f"⛔ Cannot train: {e}. Fix the PyTorch/GPU mismatch above, or pick a different GPU/backend, then press Start again."); break
             except KeyboardInterrupt: self.stop_event.set(); break
@@ -7562,6 +7688,10 @@ def _run_headless(args, emit, dashboard=None, control=None):
         except AuthRejected: return 2
         except CoordinatorRejected:
             _join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None)); return 7   # let an earlier round's upload finish; if the user quit, wait at most 15s (a second Ctrl+C force-quits)
+        except CohortAbort as e:
+            emit('log', f"Training stopped: {e}")
+            _join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None))
+            return 6
         except ArchIncompatible: return 6
         except KeyboardInterrupt:
             if control.quit_event.is_set():
