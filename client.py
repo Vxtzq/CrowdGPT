@@ -4497,10 +4497,11 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=LOSS_CHUNK):
         y_dev = y.to(xe.device)
         def loss_chunk_sum(i):
             args = (xe[:, i:i + loss_chunk, :], w, y_dev[:, i:i + loss_chunk])
-            # Recomputing the loss head is only worth it when memory is tight. With room to
-            # spare, project a whole chunk at once: 64-position slices shrink the
-            # weight-gradient GEMMs and measured ~25% slower on MPS.
-            if loss_ckpt: return checkpoint(_chunk_ce, *args, use_reentrant=False, preserve_rng_state=False)
+            # Recomputing the loss head is only worth it when memory is tight. Either way,
+            # project a whole chunk at once: 64-position slices shrink the weight-gradient
+            # GEMMs and measured ~25% slower on MPS. They save no peak memory under
+            # checkpointing either, since backward rebuilds the whole chunk's logits.
+            if loss_ckpt: return checkpoint(_chunk_ce, *args, loss_chunk, use_reentrant=False, preserve_rng_state=False)
             return _chunk_ce(*args, pos_step=loss_chunk)
         lo = sum(loss_chunk_sum(i) for i in range(0, sl, loss_chunk)) / nc
         return lo, xe, w

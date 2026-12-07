@@ -94,6 +94,13 @@ class LossCheckpointingTest(unittest.TestCase):
         ckpt_calls, _ = self._run(use_ckpt=True)
         self.assertEqual(len(ckpt_calls), 2)
 
+    def test_checkpointed_loss_chunks_are_projected_whole(self):
+        # The recompute rebuilds the whole chunk's logits in backward anyway, so
+        # 64-position slices save no peak memory; they only shrink the GEMMs.
+        # Measured on an M1 Max (bs 2, seq 2048): 1558 -> 1159 ms, peak 3.81 -> 3.83 GiB.
+        _, ce_calls = self._run(use_ckpt=True)
+        self.assertEqual(ce_calls, [4, 4])
+
     def test_decoupled_loss_head_skips_recompute_while_blocks_stay_checkpointed(self):
         # 24 GB and 32 GB Macs (fp32 AdamW, u8=False) miss full block opt-out,
         # but have plenty of spare RAM to skip the loss-head recompute.
