@@ -137,6 +137,125 @@ def run(model, client, dev, backend, sl: int, bs: int, steps: int, warmup: int, 
     }
 
 
+PROFILE_PHASES = (
+    ("embed.fwd", "token + engram embedding, forward"),
+    ("blocks.fwd", "transformer blocks, forward"),
+    ("head.fwd", "final norm, vocab projection and cross-entropy, forward"),
+    ("head.bwd", "loss, vocab projection and final norm, backward (incl. loss-checkpoint recompute)"),
+    ("blocks.bwd", "transformer blocks, backward (incl. activation-checkpoint recompute)"),
+    ("embed.bwd", "embedding + engram, backward"),
+    ("optim.base", "AdamW step on the dense weights"),
+    ("optim.engram", "engram optimizer step"),
+    ("zero_grad", "clearing gradients"),
+)
+
+
+def timed_splitk_backward(client, dev, sink: dict):
+    """``_SplitKLinear.backward`` with the input- and weight-gradient halves timed apart."""
+
+    def backward(ctx, g):
+        x, w = ctx.saved_tensors
+        _sync(dev); t0 = time.perf_counter()
+        gx = client._splitk_grad_x(g, w) if ctx.needs_input_grad[0] else None
+        _sync(dev); t1 = time.perf_counter()
+        gw = g.reshape(-1, g.shape[-1]).t() @ x.reshape(-1, x.shape[-1]) if ctx.needs_input_grad[1] else None
+        _sync(dev); t2 = time.perf_counter()
+        sink["head.bwd.gradInput"] += t1 - t0
+        sink["head.bwd.gradWeight"] += t2 - t1
+        sink["calls"] += 1
+        return gx, gw
+
+    return backward
+
+
+def profile(model, client, dev, backend, sl: int, bs: int, steps: int, loss_chunk: int) -> dict:
+    """Where one training step's wall-clock goes, phase by phase.
+
+    The device is synchronised at every phase boundary so each phase is charged
+    for its own GPU work. That removes overlap between phases, so the phases add
+    up to a little more than an unprofiled step: compare shares, not totals.
+    On MPS the vocab projection's backward is split further into the input
+    gradient (the split-K path) and the weight gradient.
+    """
+    autocast = client._pick_autocast(backend)
+    ob, oe = client._build_optimizers(model, 1e-4)
+    acc = {name: 0.0 for name, _ in PROFILE_PHASES}
+    head_split = {"head.bwd.gradInput": 0.0, "head.bwd.gradWeight": 0.0, "calls": 0}
+    clock = {"t": 0.0}
+
+    def mark(name):
+        _sync(dev)
+        now = time.perf_counter()
+        acc[name] += now - clock["t"]
+        clock["t"] = now
+
+    orig_embed, orig_run_blocks = model.embed, model.run_blocks
+
+    def embed(*a, **kw):
+        out = orig_embed(*a, **kw)
+        mark("embed.fwd")
+        if out.requires_grad:
+            out.register_hook(lambda g: mark("blocks.bwd"))
+        return out
+
+    def run_blocks(*a, **kw):
+        out = orig_run_blocks(*a, **kw)
+        mark("blocks.fwd")
+        if out.requires_grad:
+            out.register_hook(lambda g: mark("head.bwd"))
+        return out
+
+    split_cls = client._SplitKLinear
+    orig_backward = split_cls.backward
+    timed_backward = timed_splitk_backward(client, dev, head_split)
+
+    model.embed, model.run_blocks = embed, run_blocks
+    split_cls.backward = staticmethod(timed_backward)
+    try:
+        for i in range(steps + 1):            # the first step is a warm-up and is not counted
+            if i == 1:
+                for k in acc: acc[k] = 0.0
+                for k in ("head.bwd.gradInput", "head.bwd.gradWeight"): head_split[k] = 0.0
+                head_split["calls"] = 0
+            x = torch.randint(0, client.VOCAB_SIZE, (bs, sl), device=dev)
+            y = torch.randint(0, client.VOCAB_SIZE, (bs, sl), device=dev)
+            _sync(dev); clock["t"] = time.perf_counter()
+            loss, _ = client._fwl(model, x, y, sl, autocast[0], autocast[1], 1.0, False, loss_chunk)
+            mark("head.fwd")
+            loss.backward()
+            mark("embed.bwd")
+            ob.step(); mark("optim.base")
+            oe.step(); mark("optim.engram")
+            ob.zero_grad(set_to_none=True); oe.zero_grad(set_to_none=True); mark("zero_grad")
+    finally:
+        split_cls.backward = orig_backward
+        del model.embed, model.run_blocks     # back to the class methods
+
+    total = sum(acc.values()) or 1e-9
+    phases = {name: {"msPerStep": round(1000 * acc[name] / steps, 2),
+                     "pct": round(100 * acc[name] / total, 1), "what": what}
+              for name, what in PROFILE_PHASES}
+    out = {"steps": steps, "msPerStepProfiled": round(1000 * total / steps, 2), "phases": phases,
+           "note": "device synchronised at every boundary; shares are meaningful, totals run slightly high"}
+    if head_split["calls"]:
+        out["headBackwardSplit"] = {k: round(1000 * head_split[k] / steps, 2)
+                                    for k in ("head.bwd.gradInput", "head.bwd.gradWeight")}
+        out["headBackwardSplit"]["unit"] = "ms per step"
+    return out
+
+
+def format_profile(prof: dict) -> str:
+    lines = [f"Profile ({prof['steps']} steps, {prof['msPerStepProfiled']:.0f} ms/step with syncs)"]
+    for name, row in prof["phases"].items():
+        bar = "#" * int(round(row["pct"] / 2))
+        lines.append(f"  {name:<13} {row['msPerStep']:>9.1f} ms {row['pct']:>5.1f}%  {bar}")
+    split = prof.get("headBackwardSplit")
+    if split:
+        lines.append(f"  head.bwd split: input grad (split-K) {split['head.bwd.gradInput']:.1f} ms, "
+                     f"weight grad {split['head.bwd.gradWeight']:.1f} ms")
+    return "\n".join(lines)
+
+
 def overheads(model, client, dev, backend, sl: int, bs: int, steps: int, loss_chunk: int) -> dict:
     """N2.5: what checkpointing and streamed blocks cost per step."""
 
@@ -179,6 +298,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--attn", default=None,
                         help="attention policy: auto / fastest / legacy / sdpa / sdpa_expanded / chunked "
                              "(sets CROWDGPT_ATTN)")
+    parser.add_argument("--profile", action="store_true",
+                        help="also break a step into phases (embed / blocks / head / optimizer); "
+                             "table on stderr, numbers under \"profile\" in the JSON")
     parser.add_argument("--no-ckpt", action="store_true",
                         help="force activation checkpointing off (only if the model fits)")
     parser.add_argument("--round-steps", type=int, default=500)
@@ -213,6 +335,9 @@ def main(argv: list[str] | None = None) -> int:
     }
     if args.overheads:
         result["overheads"] = overheads(model, client, dev, backend, cfg["seq"], cfg["batch"], args.steps, loss_chunk)
+    if args.profile:
+        result["profile"] = profile(model, client, dev, backend, cfg["seq"], cfg["batch"], args.steps, loss_chunk)
+        print(format_profile(result["profile"]), file=sys.stderr)
     text = json.dumps(result, indent=2, sort_keys=True)
     print(text)
     if args.out:

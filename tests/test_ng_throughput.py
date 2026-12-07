@@ -82,5 +82,70 @@ class SmokeTests(unittest.TestCase):
         self.assertIn("tokensPerGpuDay", result)
 
 
+_SMALL = dict(DIM=64, N_LAYERS=2, N_HEADS=4, N_KV_HEADS=2, HEAD_DIM=16, MLP_HIDDEN=128,
+              VOCAB_SIZE=512, MAX_SEQ_LEN=32, ENG_NUM_BUCKETS=64)
+_SMALL_CFG = {"dim": 64, "nLayers": 2, "nHeads": 4, "nKvHeads": 2, "headDim": 16,
+              "mlpHidden": 128, "vocabSize": 512, "maxSeqLen": 32}
+
+
+@_NEEDS_STACK
+class ProfileTests(unittest.TestCase):
+    """``--profile`` on a toy-sized model: phases, the MPS head split, and clean-up."""
+
+    def _run(self, force_splitk=False):
+        from unittest import mock
+        import bench_throughput as bt
+
+        client = bt.load_client_module(REPO_ROOT)
+        with mock.patch.multiple(client, **_SMALL), mock.patch.dict(client.MODEL_CONFIG, _SMALL_CFG):
+            torch.manual_seed(0)
+            dev = torch.device("cpu")
+            model = client.SotaGPT("CPU", dev, gpu_layers=None, bs=2, sl=16, u8_override=False)
+            model.train()
+            patches = []
+            if force_splitk:   # CPU never takes the MPS split-K path; force it to test the split timing
+                patches.append(mock.patch.object(client, "_head_linear",
+                                                 lambda x, w: client._SplitKLinear.apply(x, w)))
+            for p in patches: p.start()
+            try:
+                prof = bt.profile(model, client, dev, "CPU", 16, 2, 2, 16)
+            finally:
+                for p in patches: p.stop()
+        return client, model, prof
+
+    def test_every_phase_is_reported(self):
+        import bench_throughput as bt
+        _, model, prof = self._run()
+        self.assertEqual(list(prof["phases"]), [name for name, _ in bt.PROFILE_PHASES])
+        self.assertTrue(all(row["msPerStep"] >= 0 for row in prof["phases"].values()))
+        self.assertAlmostEqual(sum(row["pct"] for row in prof["phases"].values()), 100, delta=1)
+        self.assertGreater(prof["phases"]["blocks.bwd"]["msPerStep"], 0)
+        self.assertNotIn("headBackwardSplit", prof)
+        self.assertIn("blocks.fwd", bt.format_profile(prof))
+
+    def test_instrumentation_is_removed_afterwards(self):
+        client, model, _ = self._run(force_splitk=True)
+        self.assertNotIn("embed", model.__dict__)
+        self.assertNotIn("run_blocks", model.__dict__)
+        self.assertEqual(client._SplitKLinear.backward.__qualname__, "_SplitKLinear.backward")
+
+    def test_split_k_head_backward_is_split_and_exact(self):
+        from unittest import mock
+        import bench_throughput as bt
+        client, _, prof = self._run(force_splitk=True)
+        split = prof["headBackwardSplit"]
+        self.assertGreaterEqual(split["head.bwd.gradInput"], 0)
+        self.assertGreaterEqual(split["head.bwd.gradWeight"], 0)
+        # The timed backward must return exactly what the real one does.
+        x = torch.randn(3, 5, 8, requires_grad=True); w = torch.randn(40, 8, requires_grad=True)
+        client._SplitKLinear.apply(x, w).square().sum().backward()
+        want = (x.grad.clone(), w.grad.clone()); x.grad = w.grad = None
+        sink = {"head.bwd.gradInput": 0.0, "head.bwd.gradWeight": 0.0, "calls": 0}
+        timed = bt.timed_splitk_backward(client, torch.device("cpu"), sink)
+        with mock.patch.object(client._SplitKLinear, "backward", staticmethod(timed)):
+            client._SplitKLinear.apply(x, w).square().sum().backward()
+        self.assertEqual(sink["calls"], 1)
+        self.assertTrue(torch.equal(x.grad, want[0]) and torch.equal(w.grad, want[1]))
+
 if __name__ == "__main__":
     unittest.main()
