@@ -82,6 +82,7 @@ class SmokeTests(unittest.TestCase):
         self.assertIn("tokensPerGpuDay", result)
 
 
+@_NEEDS_STACK
 class VramBudgetTests(unittest.TestCase):
     """The client plans placement and checkpointing from its memory budget; the bench must be able to too."""
 
@@ -120,6 +121,7 @@ class VramBudgetTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.bt.set_vram_budget(self.client, "CPU", "lots")
 
+    @_NEEDS_RAM   # builds the real model, like SmokeTests
     def test_build_reports_budget_and_placement(self):
         _, _, _, cfg = self.bt.build("real", seq=16, batch=1, layers=1, device="cpu", vram="9")
         self.assertEqual(cfg["vramBudgetGb"], 9.0)
