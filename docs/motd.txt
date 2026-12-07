@@ -1,5 +1,5 @@
-CrowdGPT Client v4.20 changelog:
-- Much lower RAM
-- Fixed training bugs
-- Added multi-GPU support
+CrowdGPT Client v4.23 changelog:
+- Much lower RAM usage and faster training
+- Increased learning rate
+- Multi-GPU support
 Check GitHub or Discord for more infos
