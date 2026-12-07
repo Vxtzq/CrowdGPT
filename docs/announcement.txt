@@ -1,1 +1,1 @@
-Somewhat sad news: Crowd-v1.6 is coming, as Crowd-v1.5 is broken. More infos on Discord.
+Crowd-v1.6 is here, and it seems to learn properly. More infos on Discord.
