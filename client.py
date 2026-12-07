@@ -3143,7 +3143,9 @@ except AttributeError:            # torch < 2.3: nothing can be compiling
     def _torch_is_compiling(): return False
 
 def _attn_key(device):
-    return (device.type, device.index)
+    # The model selects on torch.device("mps"), but its tensors report mps:0.
+    index = device.index if device.index is not None or device.type == "cpu" else 0
+    return (device.type, index)
 
 def _attn_default_order(device):
     """The kernels the old inline dispatch tried on ``device``, in its order."""
