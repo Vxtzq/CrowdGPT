@@ -60,8 +60,14 @@ PRESETS = {"real": {"seq": 2048, "batch": 1}}
 
 
 def _sync(device: torch.device) -> None:
-    if device.type in ("cuda", "xpu"):
+    # MPS queues work asynchronously too: without this, Apple-silicon timings
+    # stop the clock before the GPU has finished and overstate tokens/s.
+    if device.type == "cuda":
         torch.cuda.synchronize()
+    elif device.type == "xpu":
+        torch.xpu.synchronize()
+    elif device.type == "mps":
+        torch.mps.synchronize()
 
 
 def build(preset: str, seq: int | None, batch: int | None, layers: int | None,
@@ -71,14 +77,22 @@ def build(preset: str, seq: int | None, batch: int | None, layers: int | None,
     dev, backend = client.detect_training_backend(device)
     sl = seq or cfg["seq"]
     bs = batch or cfg["batch"]
+    autocast = client._pick_autocast(backend)
+    attention = client._select_attention(dev, sl, autocast)
     model = client.SotaGPT(backend, dev, gpu_layers=None, bs=bs, sl=sl, u8_override=False)
     trimmed = 0
     if layers and layers < len(model.blocks):
         trimmed = len(model.blocks) - layers
         model.blocks = model.blocks[:layers]
     model.train()
+    # Same call as client._build_model: a no-op unless CROWDGPT_COMPILE=1 (or --compile).
+    client._apply_block_compile(model, bs, sl, autocast)
+    report = client._ATTN_REPORT.get(client._attn_key(dev), {})
     return model, dev, backend, {"seq": sl, "batch": bs, "preset": preset, "layers": len(model.blocks),
-                                 "trimmedLayers": trimmed}
+                                 "trimmedLayers": trimmed, "attention": attention,
+                                 "attentionPolicy": report.get("policy"), "attentionTried": report.get("tried"),
+                                 "compile": getattr(model, "_compile_status", "off"),
+                                 "compiledBlocks": len(getattr(model, "_compiled_blocks", ()))}
 
 
 def step(model, client, dev, backend, sl: int, bs: int, opt, autocast: tuple[bool, torch.dtype], loss_chunk: int):
@@ -162,15 +176,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--loss-chunk", type=int, default=None)
     parser.add_argument("--layers", type=int, default=None, help="trim blocks after build (smoke tests only)")
     parser.add_argument("--overheads", action="store_true", help="also measure checkpointing cost")
+    parser.add_argument("--attn", default=None,
+                        help="attention policy: auto / fastest / legacy / sdpa / sdpa_expanded / chunked "
+                             "(sets CROWDGPT_ATTN)")
+    parser.add_argument("--compile", nargs="?", const="inductor", default=None, metavar="BACKEND",
+                        help="torch.compile the resident blocks (sets CROWDGPT_COMPILE=1; "
+                             "optional backend, default inductor)")
+    parser.add_argument("--no-ckpt", action="store_true",
+                        help="force activation checkpointing off (only if the model fits)")
     parser.add_argument("--round-steps", type=int, default=500)
     parser.add_argument("--round-seq", type=int, default=2048)
     parser.add_argument("--devices", type=int, default=1, help="fleet size for the round projection")
     parser.add_argument("--out", default=None)
     args = parser.parse_args(argv)
+    import os
+    if args.attn:
+        os.environ["CROWDGPT_ATTN"] = args.attn
+    if args.compile:
+        os.environ["CROWDGPT_COMPILE"] = "1"
+        os.environ["CROWDGPT_COMPILE_BACKEND"] = args.compile
 
     model, dev, backend, cfg = build(args.preset, args.seq, args.batch, args.layers, args.device)
     client = load_client_module(REPO)
     loss_chunk = args.loss_chunk or client.LOSS_CHUNK
+    if args.no_ckpt:
+        model.use_ckpt = False
+        model.use_loss_ckpt = False
+    cfg["checkpointing"] = bool(getattr(model, "use_ckpt", True))
     throughput = run(model, client, dev, backend, cfg["seq"], cfg["batch"], args.steps, args.warmup, loss_chunk)
     result = {
         "schema": "ng-throughput-1",
