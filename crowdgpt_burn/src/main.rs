@@ -10,6 +10,7 @@ mod flat;
 mod head;
 mod model;
 mod spk2;
+mod upload;
 
 use std::process::ExitCode;
 

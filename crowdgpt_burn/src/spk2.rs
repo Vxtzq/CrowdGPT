@@ -33,8 +33,7 @@ pub struct Writer {
     m_full: usize,
     /// Set by a short last chunk.
     m_last: Option<usize>,
-    /// Positions sent, `baseCount` in the submission.
-    pub entries: usize,
+    entries: usize,
 }
 
 impl Writer {
@@ -71,7 +70,8 @@ impl Writer {
         self.partial.extend_from_slice(chunks.remainder());
     }
 
-    pub fn finish(mut self) -> Vec<u8> {
+    /// The block, and the positions it sends (`baseCount` in the submission).
+    pub fn finish(mut self) -> (Vec<u8>, usize) {
         assert_eq!(self.fed, self.total, "the delta does not cover the flat vector");
         if !self.partial.is_empty() {
             let chunk = std::mem::take(&mut self.partial);
@@ -83,7 +83,7 @@ impl Writer {
             out.extend(u32::try_from(field).expect("SPK2 fields are 32-bit").to_le_bytes());
         }
         out.extend(self.body);
-        out
+        (out, self.entries)
     }
 
     /// One chunk: offsets, codes, centroids. Returns the entries sent.
@@ -217,7 +217,7 @@ mod tests {
         for cut in cuts.windows(2) {
             writer.feed(&values[cut[0]..cut[1]]);
         }
-        writer.finish()
+        writer.finish().0
     }
 
     fn fnv1a(bytes: &[u8]) -> u64 {

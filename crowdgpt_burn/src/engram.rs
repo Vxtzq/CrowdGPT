@@ -106,9 +106,12 @@ impl Engram {
             .try_for_each(|row| flat::write(out, self.grads.get(&row).unwrap_or(&zeros)))
     }
 
-    #[cfg(test)]
     pub fn weights(&self) -> &[f32] {
         &self.weights
+    }
+
+    pub fn dim(&self) -> usize {
+        self.dim
     }
 
     #[cfg(test)]

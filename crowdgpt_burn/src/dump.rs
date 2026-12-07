@@ -4,9 +4,10 @@
 //! In: `config.json`, `weights.f32` (see flat.rs), `tokens.i64` and
 //! `targets.i64` (`[steps, batch, seq]`, little-endian).
 //! Out: `burn_losses.json`, `burn_grads.f32` (the first update's, before
-//! clipping) and `burn_weights.f32`, both laid out like the weights; with
+//! clipping) and `burn_weights.f32`, both laid out like the weights. With
 //! `sparseFrac` in the config, `burn_delta.spk2`, the base model's delta as
-//! client.py would send it.
+//! client.py would send it; with `submit` too, the files a task submits,
+//! `burn_upload_sparse.gz` and `burn_upload_off.gz` (dense).
 
 use std::error::Error;
 use std::fs::{self, File};
@@ -21,6 +22,7 @@ use crate::devices::Selector;
 use crate::flat::Weights;
 use crate::model::{Model, ModelConfig, Schedule};
 use crate::spk2;
+use crate::upload::{self, DeltaFile, EngramRows, Report};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -51,6 +53,18 @@ fn number(config: &Value, key: &str) -> Result<usize, String> {
 
 fn float(config: &Value, key: &str) -> Result<f64, String> {
     config[key].as_f64().ok_or(format!("config.json: {key} is not a number"))
+}
+
+/// `submit` in config.json: what the header reports besides the delta.
+fn report(submit: &Value) -> Result<Report, String> {
+    let bad = |key: &str| format!("config.json: submit.{key} is missing or of the wrong kind");
+    Ok(Report {
+        task_id: submit.get("taskId").cloned().ok_or_else(|| bad("taskId"))?,
+        loss: submit["loss"].as_f64().ok_or_else(|| bad("loss"))?,
+        local_steps: submit["localSteps"].as_u64().ok_or_else(|| bad("localSteps"))?,
+        tokens: submit["tokensProcessed"].as_u64().ok_or_else(|| bad("tokensProcessed"))?,
+        extra: submit["extra"].as_object().cloned().ok_or_else(|| bad("extra"))?,
+    })
 }
 
 fn read_ids(path: &Path) -> Result<Vec<i64>, Box<dyn Error>> {
@@ -114,14 +128,36 @@ fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
     model.write_weights(&mut out)?;
     fs::write(file("burn_losses.json"), json!(losses).to_string())?;
 
-    if let Some(frac) = text["sparseFrac"].as_f64() {
-        let mut start = Weights::open(&file("weights.f32"))?;
-        let mut writer = spk2::Writer::new(model.base_weights().map(<[f32]>::len).sum(), frac);
-        for piece in model.base_weights().flat_map(|weights| weights.chunks(1 << 20)) {
-            let before = start.take(piece.len(), |_| unreachable!("read from the file"));
-            writer.feed(&piece.iter().zip(&before).map(|(after, before)| after - before).collect::<Vec<_>>());
-        }
-        fs::write(file("burn_delta.spk2"), writer.finish())?;
+    let Some(frac) = text["sparseFrac"].as_f64() else { return Ok(()) };
+    // Each piece of the base model, with what weights.f32 had there; the engram follows.
+    let pieces = || model.base_weights().flat_map(|weights| weights.chunks(1 << 20));
+    let before = |start: &mut Weights, len| start.take(len, |_| unreachable!("read from the file"));
+    let mut start = Weights::open(&file("weights.f32"))?;
+    let mut writer = spk2::Writer::new(pieces().map(<[f32]>::len).sum(), frac);
+    for piece in pieces() {
+        let before = before(&mut start, piece.len());
+        writer.feed(&piece.iter().zip(&before).map(|(after, before)| after - before).collect::<Vec<_>>());
     }
+    let (block, entries) = writer.finish();
+    fs::write(file("burn_delta.spk2"), &block)?;
+
+    let Some(submit) = text.get("submit") else { return Ok(()) };
+    let report = report(submit)?;
+    let engram = model.engram().map_or_else(EngramRows::default, |engram| {
+        let before = before(&mut start, engram.weights().len());
+        upload::engram_rows(engram.weights(), &before, engram.dim(), upload::ENGRAM_MAX_FRAC, upload::ENGRAM_MASS)
+    });
+    let header = upload::header(&report, "sparse", Some((block.len(), entries)), engram.rows.len());
+    let mut delta = DeltaFile::new(BufWriter::new(File::create(file("burn_upload_sparse.gz"))?), &header)?;
+    delta.write_block(&block)?;
+    delta.finish(&engram)?;
+
+    let header = upload::header(&report, "off", None, engram.rows.len());
+    let mut delta = DeltaFile::new(BufWriter::new(File::create(file("burn_upload_off.gz"))?), &header)?;
+    let mut start = Weights::open(&file("weights.f32"))?;
+    for piece in pieces() {
+        delta.write_dense(piece, &before(&mut start, piece.len()))?;
+    }
+    delta.finish(&engram)?;
     Ok(())
 }

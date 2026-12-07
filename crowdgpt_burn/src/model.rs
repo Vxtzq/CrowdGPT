@@ -752,6 +752,10 @@ impl Model {
         }
     }
 
+    pub fn engram(&self) -> Option<&Engram> {
+        self.engram.as_ref()
+    }
+
     /// The server's flat vector, in pieces: everything but the engram.
     pub fn base_weights(&self) -> impl Iterator<Item = &[f32]> {
         self.head.weights_by_slice().chain(self.params().map(|param| param.master.weights.as_slice()))

@@ -4,8 +4,9 @@
 Both train on the same weights and tokens: the client through its own model,
 loss, optimizers and update step (`_NonFiniteGuard.step`, as a round runs it),
 Burn through ``crowdgpt-burn dump``. Losses, the first update's gradients and
-the change in the weights must match, and Burn's SPK2 delta must be the bytes
-crowd_sparse.py writes for the same delta.
+the change in the weights must match. From Burn's weights, its SPK2 delta must
+be the bytes crowd_sparse.py writes, and its delta files, sparse and dense,
+the ones client.py submits.
 
     python tools/compare_burn.py
     python tools/compare_burn.py --preset real --layers 1 --seq 128
@@ -20,6 +21,7 @@ from __future__ import annotations
 import argparse
 import gc
 import json
+import math
 import os
 import subprocess
 import sys
@@ -239,6 +241,87 @@ def compare_spk2(work: Path, tensors: list[tuple[str, int]], frac: float) -> lis
     return lines
 
 
+def submit_report(args, config, losses: list[float]) -> dict:
+    """What a submission reports besides its delta, from the client's losses as a round computes it."""
+    mean = sum(losses) / len(losses)
+    std = max(0.0, sum(x * x for x in losses) / len(losses) - mean * mean) ** 0.5
+    steps, updates = args.steps, -(-args.steps // args.accum)
+    extra = {
+        "paradigm": "backprop", "deltaSchema": "embproj1" if args.emb_shared < 1.0 else "plain", "dilocoInner": 0,
+        "optimizerSteps": updates, "accum": args.accum, "crossCheckUsed": True, "actualSeed": None,
+        "actualSteps": steps, "actualBatchSize": args.batch, "declaredBatchSize": args.batch, "oomDownscales": 0,
+        "lastLoss": losses[-1], "lossStd": std, "lossSamples": len(losses),
+    }
+    return {"taskId": "compare-burn", "loss": mean, "localSteps": steps,
+            "tokensProcessed": steps * args.batch * config["seq"], "extra": extra}
+
+
+def unpack(content: bytes) -> tuple[dict, bytes]:
+    """A delta file's header and what follows it."""
+    length = int.from_bytes(content[:4], "little")
+    return json.loads(content[4:4 + length]), content[4 + length:]
+
+
+def compare_upload(client, args, config, work: Path, tensors: list[tuple[str, int]]) -> list[str]:
+    """Burn's delta files against the ones client.py writes from Burn's weights, unpacked: the
+    header's values, then the bytes after it."""
+    import gzip
+    import struct
+
+    base = sum(size for name, size in tensors if name != "engram")
+    start, final = (np.memmap(work / name, "<f4", mode="r") for name in ("weights.f32", "burn_weights.f32"))
+    model = client.SotaGPT("CPU", torch.device("cpu"), gpu_layers=None, bs=args.batch, sl=config["seq"], u8_override=False)
+    offset = 0
+    with torch.no_grad():
+        for _, p in server_params(client, model):
+            p.copy_(torch.from_numpy(np.array(final[offset:offset + p.numel()])).view(p.shape))
+            offset += p.numel()
+    si, sv = np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
+    if config["engramRows"]:
+        table = model.engram.table.weight
+        with torch.no_grad():
+            table.copy_(torch.from_numpy(np.array(final[base:])).view(table.shape))
+        si, sv = client._engram_sparse_delta(table.data, torch.from_numpy(np.array(start[base:])).view(table.shape))
+    # The SPK2 block is Burn's, checked against crowd_sparse.py on its own.
+    block = (work / "burn_delta.spk2").read_bytes()
+    _, chunks, _, m_full, m_last = struct.unpack("<IIIII", block[4:24])
+    submit = config["submit"]
+
+    def header(codec: str, base_meta: dict) -> bytes:
+        # As run_single_round_wrapper builds `pl`.
+        pl = json.dumps({"taskId": submit["taskId"], "loss": submit["loss"], "localSteps": submit["localSteps"],
+                         "tokensProcessed": submit["tokensProcessed"], "loraRank": 0, "isDelta": True,
+                         "weightFormat": "bf16", "hasEngram": bool(len(si) > 0), "engramSparseCount": int(len(si)),
+                         "deltaCodec": codec, **base_meta, **submit["extra"]}).encode()
+        return struct.pack("<I", len(pl)) + pl
+
+    lines = []
+    for codec in ("sparse", "off"):
+        path = work / f"client_upload_{codec}.gz"
+        if codec == "sparse":
+            meta = {"baseCodec": "sparse", "baseBytes": len(block), "baseCount": m_full * (chunks - 1) + m_last}
+            client._write_delta_file_sparse(path, header(codec, meta), block, (si, sv))
+        else:
+            client._write_delta_file(path, header(codec, {}), model, torch.from_numpy(np.array(start[:base])), (si, sv))
+        (got_meta, got), (want_meta, want) = (unpack(gzip.decompress(file.read_bytes()))
+                                              for file in (work / f"burn_upload_{codec}.gz", path))
+        # Floats as read back by serde_json may be an ulp off.
+        off = sorted(key for key in got_meta.keys() | want_meta.keys()
+                     if key not in got_meta or key not in want_meta or not (
+                         math.isclose(got_meta[key], want_meta[key], rel_tol=1e-12)
+                         if isinstance(want_meta[key], float) else got_meta[key] == want_meta[key]))
+        if off:
+            lines.append(f"FAIL upload {codec}: header fields unlike client.py's: {', '.join(off)}")
+        elif got != want:
+            first = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
+            lines.append(f"FAIL upload {codec}: unlike client.py's from byte {first:,} after the header "
+                         f"({len(got):,} against {len(want):,})")
+        else:
+            lines.append(f"ok   upload {codec}: header and the {len(got):,} bytes after it as client.py's; "
+                         f"{len(si):,} engram rows")
+    return lines
+
+
 def report(errors: dict[str, list[tuple[str, float]]], tolerances: dict[str, float], rows: int) -> bool:
     passed = True
     for what, entries in errors.items():
@@ -303,17 +386,19 @@ def main(argv: list[str] | None = None) -> int:
         work = Path(folder)
         tensors = train(client, args, config, work, full_layers)
         gc.collect()
+        config["submit"] = submit_report(args, config, json.loads((work / "torch_losses.json").read_text()))
+        (work / "config.json").write_text(json.dumps(config))
         command = [str(args.binary), "dump", str(work), "--device", args.device, *args.burn_args.split()]
         subprocess.run(command, check=True)
         errors = compare(work, tensors)
-        spk2 = compare_spk2(work, tensors, args.sparse_frac)
+        spk2 = compare_spk2(work, tensors, args.sparse_frac) + compare_upload(client, args, config, work, tensors)
         losses = json.loads((work / "torch_losses.json").read_text())
         burn_losses = json.loads((work / "burn_losses.json").read_text())
     for i, (t, b) in enumerate(zip(losses, burn_losses)):
         print(f"step {i}: loss torch {t:.6f} burn {b:.6f}")
     passed = report(errors, TOLERANCE[args.preset], args.rows)
     print("\n".join(spk2))
-    return 0 if passed and spk2[0].startswith("ok") else 1
+    return 0 if passed and not any(line.startswith("FAIL") for line in spk2) else 1
 
 
 if __name__ == "__main__":
