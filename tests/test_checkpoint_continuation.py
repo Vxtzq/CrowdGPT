@@ -56,6 +56,12 @@ def named_optimizer_state(model, optimizers):
     out = {}
     for opt in optimizers:
         for child in _children(opt):
+            if isinstance(child, client._EngramAdam):
+                # Since 4.19 the engram table has its own Adam, with one compact state for all its parameters.
+                st = child.state_dict()
+                for p in child.params:
+                    out[by_id[id(p)]] = {k: (v.clone() if isinstance(v, torch.Tensor) else v) for k, v in st.items()}
+                continue
             for group in child.param_groups:
                 for p in group["params"]:
                     st = child.state.get(p) or {}
@@ -65,8 +71,14 @@ def named_optimizer_state(model, optimizers):
 
 
 def group_hyperparams(optimizers):
-    return [{k: v for k, v in group.items() if k != "params"}
-            for opt in optimizers for child in _children(opt) for group in child.param_groups]
+    out = []
+    for opt in optimizers:
+        for child in _children(opt):
+            if isinstance(child, client._EngramAdam):
+                out.append({"lr": child.lr, "betas": tuple(child.betas), "eps": child.eps})
+            else:
+                out.extend({k: v for k, v in group.items() if k != "params"} for group in child.param_groups)
+    return out
 
 
 class CheckpointContinuation(unittest.TestCase):
@@ -89,7 +101,7 @@ class CheckpointContinuation(unittest.TestCase):
             opt.step()
             opt.zero_grad(set_to_none=True)
 
-    def test_builder_makes_one_fp32_adamw_in_registration_order_and_sparseadam(self):
+    def test_builder_makes_one_fp32_adamw_in_registration_order_and_engram_adam(self):
         model, (ob, oe) = self.new_unit()
         names = [n for n, _ in model.named_parameters() if not n.startswith("engram.")]
         params = [p for n, p in model.named_parameters() if not n.startswith("engram.")]
@@ -108,8 +120,11 @@ class CheckpointContinuation(unittest.TestCase):
         # test_training_fixes covers the split itself.
         self.assertEqual(group["weight_decay"], 0.0)
         self.assertEqual((params[0].dtype, params[0].device.type), (torch.float32, "cpu"))
-        self.assertIsInstance(oe, torch.optim.SparseAdam)
-        self.assertTrue(all(p is q for p, q in zip(oe.param_groups[0]["params"], model.engram.parameters())))
+        # 4.19 replaced SparseAdam with _EngramAdam (moments only for the rows a task touches)
+        self.assertIsInstance(oe, client._EngramAdam)
+        engram_params = list(model.engram.parameters())
+        self.assertEqual(len(oe.params), len(engram_params))
+        self.assertTrue(all(p is q for p, q in zip(oe.params, engram_params)))
         # the two same-shape parameters receive different gradients, so a swap would show
         model.backward(BATCHES[0])
         self.assertEqual(model.alpha.grad.shape, model.beta.grad.shape)
