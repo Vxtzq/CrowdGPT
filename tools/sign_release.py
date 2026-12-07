@@ -19,6 +19,13 @@ CLIENT, HTML = ROOT / "client.py", ROOT / "client.html"
 SPARSE = ROOT / "crowd_sparse.py"
 VERSION_TXT, SIG = ROOT / "docs" / "version.txt", ROOT / "docs" / "version.txt.sig"
 
+# Modules the low-memory MX250 path fetches at first use. Each must be pinned here, because the
+# client refuses to install one the signed manifest does not carry. Same LF-normalised hashing.
+EXTRA = {"mx250_tiled.py": "sha256_mx250tiled",
+         "mx250_head.py": "sha256_mx250head",
+         "mx250_budget.py": "sha256_mx250budget",
+         "mx250_engram_pages.py": "sha256_mx250engrampages"}
+
 
 def _crypto():
     try:
@@ -96,6 +103,12 @@ def cmd_release(a):
         lines.append(f"sha256_clientsparse: {hashlib.sha256(_client_bytes(SPARSE)).hexdigest()}")
     else:
         print("WARNING: crowd_sparse.py not found; the release will not distribute it.")
+    for fname, key in EXTRA.items():
+        p = ROOT / fname
+        if p.exists():
+            lines.append(f"{key}: {hashlib.sha256(_client_bytes(p)).hexdigest()}")
+        else:
+            print(f"WARNING: {fname} not found; the release will not distribute it.")
     if not a.no_expiry:
         lines.append("expires: " + (datetime.date.today() + datetime.timedelta(days=a.expires_days)).isoformat())
     manifest = ("\n".join(lines) + "\n").encode()
@@ -135,6 +148,16 @@ def cmd_verify(a):
         if hashlib.sha256(_client_bytes(SPARSE)).hexdigest() != m["sha256_clientsparse"]:
             sys.exit("FAIL: crowd_sparse.py changed after signing (hash mismatch). Run `release` again.")
         print(f"OK: crowd_sparse.py pinned and matching ({m['sha256_clientsparse'][:12]}…)")
+    for fname, key in EXTRA.items():
+        want = m.get(key)
+        if not want:
+            continue
+        p = ROOT / fname
+        if not p.exists():
+            sys.exit(f"FAIL: the manifest pins {fname} but the file is missing.")
+        if hashlib.sha256(_client_bytes(p)).hexdigest() != want:
+            sys.exit(f"FAIL: {fname} changed after signing (hash mismatch). Run `release` again.")
+        print(f"OK: {fname} pinned and matching ({want[:12]}…)")
     if m["version"] != _client_version(_client_bytes()):
         sys.exit("FAIL: version.txt and CLIENT_VERSION disagree.")
     print(f"OK: release {m['version']} verifies under the keys embedded in client.py.")

@@ -435,6 +435,45 @@ def _is_sha256(h): return isinstance(h, str) and len(h) == 64 and all(c in "0123
 # `sha256_clientsparse` (any release before 4.8) must keep working exactly as before.
 _REMOTE_EXTRA = {}
 
+# Modules the low-memory MX250 path imports lazily, each pinned by its own manifest key. They are
+# fetched at first use rather than through the updater: the updater delivers exactly
+# client.py/client.html/crowd_sparse.py, and it is the *old* client that runs during an update,
+# so a release that introduces new modules cannot ship them through that path. Nothing here is
+# executed unless the signed manifest pins its hash.
+_EXTRA_MODULES = {
+    "mx250_tiled.py": "sha256_mx250tiled",
+    "mx250_head.py": "sha256_mx250head",
+    "mx250_budget.py": "sha256_mx250budget",
+    "mx250_engram_pages.py": "sha256_mx250engrampages",
+}
+EXTRA_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/"
+
+def _ensure_extra_modules():
+    """Download any pinned module that is missing next to client.py, then let the caller import it."""
+    base = Path(__file__).resolve().parent
+    missing = [n for n in _EXTRA_MODULES if not (base / n).exists()]
+    if not missing: return
+    _fetch_remote_version()      # (re)reads the signed manifest into _REMOTE_EXTRA
+    for name in missing:
+        want = _REMOTE_EXTRA.get(name)
+        if not want:
+            raise RuntimeError(
+                f"{name} is missing and the signed release does not pin it. Copy it next to "
+                f"client.py from the repository, or ship it with a signed release.")
+        try:
+            r = requests.get(EXTRA_URL + name, timeout=60); r.raise_for_status(); src = r.text
+        except Exception as e:
+            raise RuntimeError(f"could not download {name}: {e}") from e
+        if hashlib.sha256(src.encode('utf-8')).hexdigest() != want:
+            raise RuntimeError(f"{name} does not match the hash in the signed release")
+        try: compile(src, name, "exec")
+        except Exception as e:
+            raise RuntimeError(f"{name} does not compile: {e}") from e
+        tmp = base / (name + ".new")
+        tmp.write_text(src, encoding="utf-8")
+        os.replace(tmp, base / name)
+        log.info(f"installed {name} ({want[:12]}… from the signed release)")
+
 def _fetch_remote_version():
     if not UPDATE_PUBKEYS: return None, None, None
     try:
@@ -449,12 +488,14 @@ def _fetch_remote_version():
         if not (_is_sha256(hash_py) and _is_sha256(hash_html)): return None, None, None
         # A pinned module the manifest declares must be well formed; one it does not mention is
         # simply not distributed, which is what every pre-4.8 manifest looks like.
-        hash_sp = m.get("sha256_clientsparse", "").lower()
-        if hash_sp:
-            if not _is_sha256(hash_sp): return None, None, None
-            _REMOTE_EXTRA["crowd_sparse.py"] = hash_sp
-        else:
-            _REMOTE_EXTRA.pop("crowd_sparse.py", None)
+        for _fname, _key in {"crowd_sparse.py": "sha256_clientsparse",
+                             **_EXTRA_MODULES}.items():
+            _h = m.get(_key, "").lower()
+            if _h:
+                if not _is_sha256(_h): return None, None, None
+                _REMOTE_EXTRA[_fname] = _h
+            else:
+                _REMOTE_EXTRA.pop(_fname, None)
         return m["version"], hash_py, hash_html
     except Exception: return None, None, None
 
@@ -6412,6 +6453,7 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
     _MX250_ATTN_DEVICE = None
     if (os.environ.get("CROWDGPT_MX250_ATTN64") == "1" and train_backend == "CUDA"
             and "MX250" in torch.cuda.get_device_name(train_device).upper()):
+        _ensure_extra_modules()      # the four mx250_*.py modules, pinned by the signed release
         from mx250_tiled import verify
         device = torch.device("cuda", train_device.index if train_device.index is not None else torch.cuda.current_device())
         phase = "attention-64"
