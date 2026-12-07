@@ -135,7 +135,7 @@ class SelectTest(_Clean):
 
     def test_fastest_times_every_candidate(self):
         os.environ["CROWDGPT_ATTN"] = "fastest"
-        fake = {"sdpa": 0.03, "sdpa_expanded": 0.02, "chunked": 0.01, "sdpa_chunkbwd": 0.04}
+        fake = {"sdpa": 0.03, "sdpa_expanded": 0.02, "chunked": 0.01, "sdpa_chunkbwd": 0.04, "flash_metal": 0.05}
         with mock.patch.object(client, "_attn_probe", side_effect=lambda n, *a, **kw: fake[n]):
             self.assertEqual(client._select_attention(CPU, 64), "chunked")
         self.assertEqual(set(client._ATTN_REPORT[("cpu", None)]["tried"]), set(fake))
