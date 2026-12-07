@@ -82,6 +82,51 @@ class SmokeTests(unittest.TestCase):
         self.assertIn("tokensPerGpuDay", result)
 
 
+class VramBudgetTests(unittest.TestCase):
+    """The client plans placement and checkpointing from its memory budget; the bench must be able to too."""
+
+    def setUp(self):
+        from unittest import mock
+        import bench_throughput as bt
+        self.bt = bt
+        self.client = bt.load_client_module(REPO_ROOT)
+        patch = mock.patch.dict(self.client.memory_config, {"ram_gb": 12, "is_auto_detected": False})
+        patch.start(); self.addCleanup(patch.stop)
+        self.addCleanup(self.client.memory_config.pop, "auto_gb", None)
+
+    def test_default_keeps_the_built_in_budget(self):
+        self.assertEqual(self.bt.set_vram_budget(self.client, "CPU", None), 12)
+        self.assertEqual(self.client.memory_config["ram_gb"], 12)
+
+    def test_explicit_budget_in_gb(self):
+        self.assertEqual(self.bt.set_vram_budget(self.client, "CPU", "7.5"), 7.5)
+        self.assertEqual(self.client.memory_config["ram_gb"], 7.5)
+
+    def test_auto_detects_like_the_client(self):
+        from unittest import mock
+
+        def detect():
+            self.assertEqual(self.client.train_backend, "MPS")   # detection reads the global backend
+            self.client.memory_config["ram_gb"] = 47.0
+
+        with mock.patch.object(self.client, "auto_detect_vram_budget", detect), \
+             mock.patch.object(self.client, "train_backend", None), \
+             mock.patch.object(self.client, "apply_vram_override") as override:
+            self.assertEqual(self.bt.set_vram_budget(self.client, "MPS", "auto"), 47.0)
+        override.assert_called_once_with(0.0)                      # CROWDGPT_VRAM_GB still caps it
+        self.assertEqual(self.client.memory_config["auto_gb"], 47.0)
+
+    def test_rejects_nonsense(self):
+        with self.assertRaises(SystemExit):
+            self.bt.set_vram_budget(self.client, "CPU", "lots")
+
+    def test_build_reports_budget_and_placement(self):
+        _, _, _, cfg = self.bt.build("real", seq=16, batch=1, layers=1, device="cpu", vram="9")
+        self.assertEqual(cfg["vramBudgetGb"], 9.0)
+        for key in ("gpuLayers", "headOnGpu", "lossCheckpointing"):
+            self.assertIn(key, cfg)
+
+
 _SMALL = dict(DIM=64, N_LAYERS=2, N_HEADS=4, N_KV_HEADS=2, HEAD_DIM=16, MLP_HIDDEN=128,
               VOCAB_SIZE=512, MAX_SEQ_LEN=32, ENG_NUM_BUCKETS=64)
 _SMALL_CFG = {"dim": 64, "nLayers": 2, "nHeads": 4, "nKvHeads": 2, "headDim": 16,

@@ -70,11 +70,39 @@ def _sync(device: torch.device) -> None:
         torch.mps.synchronize()
 
 
+def set_vram_budget(client, backend: str, vram: str | None) -> float:
+    """The memory budget the placement planner sees, in GB.
+
+    The client detects it at startup (`_do_backend_setup`), and it decides how many
+    blocks stay on the device and whether activations and the loss head are
+    checkpointed. None keeps the client's built-in default (12 GB), which is what
+    this bench always used; "auto" detects it as the client does (CROWDGPT_VRAM_GB
+    still caps it); a number sets it.
+    """
+    if vram is None:
+        return float(client.memory_config["ram_gb"])
+    if str(vram).strip().lower() == "auto":
+        client.train_backend = backend
+        client.auto_detect_vram_budget()
+        client.memory_config["auto_gb"] = client.memory_config["ram_gb"]
+        client.apply_vram_override(0.0)
+        return float(client.memory_config["ram_gb"])
+    try:
+        gb = float(vram)
+    except ValueError:
+        gb = 0.0
+    if not gb > 0:
+        raise SystemExit(f"--vram must be 'auto' or a size in GB, got {vram!r}")
+    client.memory_config["ram_gb"] = gb
+    return gb
+
+
 def build(preset: str, seq: int | None, batch: int | None, layers: int | None,
-          device: str | None = None) -> tuple[object, torch.device, str, dict]:
+          device: str | None = None, vram: str | None = None) -> tuple[object, torch.device, str, dict]:
     client = load_client_module(REPO)
     cfg = dict(PRESETS[preset])
     dev, backend = client.detect_training_backend(device)
+    budget = set_vram_budget(client, backend, vram)
     sl = seq or cfg["seq"]
     bs = batch or cfg["batch"]
     autocast = client._pick_autocast(backend)
@@ -92,7 +120,10 @@ def build(preset: str, seq: int | None, batch: int | None, layers: int | None,
                                  "trimmedLayers": trimmed, "attention": attention,
                                  "attentionPolicy": report.get("policy"), "attentionTried": report.get("tried"),
                                  "compile": getattr(model, "_compile_status", "off"),
-                                 "compiledBlocks": len(getattr(model, "_compiled_blocks", ()))}
+                                 "compiledBlocks": len(getattr(model, "_compiled_blocks", ())),
+                                 "vramBudgetGb": budget, "gpuLayers": model.gpu_layers,
+                                 "headOnGpu": bool(model.head_on_gpu),
+                                 "lossCheckpointing": bool(getattr(model, "use_loss_ckpt", True))}
 
 
 def step(model, client, dev, backend, sl: int, bs: int, opt, autocast: tuple[bool, torch.dtype], loss_chunk: int):
@@ -303,6 +334,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", action="store_true",
                         help="also break a step into phases (embed / blocks / head / optimizer); "
                              "table on stderr, numbers under \"profile\" in the JSON")
+    parser.add_argument("--vram", default=None, metavar="auto|GB",
+                        help="memory budget for placement and checkpointing: 'auto' detects it like the "
+                             "client, a number sets it (default: the client's built-in 12 GB)")
     parser.add_argument("--no-ckpt", action="store_true",
                         help="force activation checkpointing off (only if the model fits)")
     parser.add_argument("--round-steps", type=int, default=500)
@@ -314,7 +348,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.attn:
         os.environ["CROWDGPT_ATTN"] = args.attn
 
-    model, dev, backend, cfg = build(args.preset, args.seq, args.batch, args.layers, args.device)
+    model, dev, backend, cfg = build(args.preset, args.seq, args.batch, args.layers, args.device, args.vram)
     client = load_client_module(REPO)
     loss_chunk = args.loss_chunk or client.LOSS_CHUNK
     if args.no_ckpt:
