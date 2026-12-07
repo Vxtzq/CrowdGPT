@@ -228,7 +228,7 @@ def parse_crowdgpt_task_crosscheck(
     if raw_warmup is not None and not isinstance(raw_warmup, bool):
         try:
             _w_val = int(raw_warmup)
-            if 0 <= _w_val <= 500:
+            if 0 <= _w_val <= 32:
                 cc_warmup = _w_val
         except (TypeError, ValueError):
             pass

@@ -2547,6 +2547,9 @@ def _hardware_headers(force_mode=None):
         # Tells the coordinator this client honors crossCheck.targetWarmupSteps (linear warmup
         # across the first N optimizer steps of each cold-start pool).
         "X-Client-Target-Warmup": "1",
+        # Tells the coordinator whether this client runs compiled blocks or eager fallback
+        # (DirectML / unsupported torch / compile failure) so strict matchmaking groups like peers.
+        "X-Client-Compiled": "1" if _predict_compiled() else "0",
         "X-Client-Device":    DEVICE_ID,
         "X-Client-Compute-Cap": _cc,   # NEW
         "X-Client-Version":   CLIENT_VERSION,
@@ -3363,24 +3366,41 @@ def _streamed_block_cached(block, params, dev, dtype, x, cos, sin, use_chunked):
     return torch.func.functional_call(block, params, (x, cos, sin, use_chunked))
 
 # ---------------------------------------------------------------------------
-# Opt-in torch.compile of the resident transformer blocks.
+# Default-on torch.compile of the resident transformer blocks.
 #
-# CROWDGPT_COMPILE=1 compiles every block that lives on the training device for
-# the whole step. Streamed blocks (weights copied in from RAM per step) stay
-# eager: functional_call swaps their parameters each call, which a compiled
-# graph would have to re-guard. The head, loss and engram are not compiled.
-# CROWDGPT_COMPILE_BACKEND picks the backend (default inductor; aot_eager
-# checks the plumbing without generating kernels). nn.Module.compile keeps the
-# parameter names, so checkpoints and the delta layout are unchanged.
+# Resident blocks on the training device are compiled automatically on supported
+# backends (CUDA/ROCm/MPS/CPU); DirectML and older PyTorch fall back to eager.
+# Streamed blocks (weights copied in from RAM per step) stay eager: functional_call
+# swaps their parameters each call, which a compiled graph would have to re-guard.
+# The head, loss and engram are not compiled. CROWDGPT_COMPILE_BACKEND picks the
+# backend (default inductor; aot_eager checks the plumbing without generating
+# kernels). nn.Module.compile keeps parameter names, so checkpoints and delta
+# layout are unchanged.
 # ---------------------------------------------------------------------------
 
+_COMPILE_RUNTIME_OK = None   # None = untested, True = compiled ok, False = eager fallback
+
 def _compile_requested(device=None):
-    """Block compilation is always on, on every device: there is no flag.
+    """Block compilation is always on, on every supported device (no opt-in flag).
 
     Measured +17% tokens/s on an M1 Max (bs 2, seq 2048, MPS, inductor). A failure
     at the warm-up leaves the blocks eager, so a device that cannot compile still
     trains.
     """
+    return True
+
+def _predict_compiled(device=None):
+    """Whether this client is expected to run compiled blocks (for X-Client-Compiled)."""
+    dev = train_device if device is None else device
+    if _COMPILE_RUNTIME_OK is False:
+        return False
+    if not _compile_requested(dev):
+        return False
+    if dev is not None and _is_directml_device(dev):
+        return False
+    nn_mod = getattr(nn, "Module", None)
+    if nn_mod is None or not hasattr(nn_mod, "compile"):
+        return False
     return True
 
 def _compile_backend():
@@ -3399,16 +3419,21 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
 
     Returns True when the blocks run compiled. Any failure leaves them eager.
     """
+    global _COMPILE_RUNTIME_OK
     say = (lambda m: emit('log', m)) if emit else log.info
     model._compiled_blocks = set(); model._compile_status = "off"
     dev = model.main_device if model.main_device is not None else torch.device("cpu")
-    if not _compile_requested(dev): return False
+    if not _compile_requested(dev):
+        _COMPILE_RUNTIME_OK = False; return False
     if _is_directml_device(dev):
+        _COMPILE_RUNTIME_OK = False
         model._compile_status = "unsupported (DirectML)"; say("⚙️ torch.compile skipped: DirectML is not supported"); return False
     if not hasattr(nn.Module, "compile"):
+        _COMPILE_RUNTIME_OK = False
         model._compile_status = "unsupported (torch too old)"; say(f"⚙️ torch.compile skipped: torch {torch.__version__} has no nn.Module.compile"); return False
     ids = _resident_block_ids(model)
     if not ids:
+        _COMPILE_RUNTIME_OK = False
         model._compile_status = "no resident blocks"; say("⚙️ torch.compile skipped: every block is streamed from RAM"); return False
     backend = _compile_backend()
     try:
@@ -3416,6 +3441,7 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
         model._compiled_blocks = set(ids)
         t0 = time.perf_counter()
         _warm_compiled_block(model, ids[0], bs, sl, autocast)
+        _COMPILE_RUNTIME_OK = True
         model._compile_status = f"on ({backend})"
         say(f"⚙️ torch.compile ({backend}): {len(ids)}/{len(model.blocks)} blocks compiled, "
             f"first compile took {time.perf_counter() - t0:.1f} s")
@@ -3423,10 +3449,12 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
     except Exception as exc:
         if _is_oom(exc):
             _clear_accel_cache(dev)
+            _COMPILE_RUNTIME_OK = True
             model._compile_status = f"on ({backend}, warm-up skipped)"
             say(f"⚙️ torch.compile ({backend}): warm-up ran out of memory; compiling on the first step instead")
             return True
         for i in ids: _set_block_compiled(model.blocks[i], False)
+        _COMPILE_RUNTIME_OK = False
         model._compiled_blocks = set(); model._compile_status = f"failed ({type(exc).__name__})"
         say(f"⚠️ torch.compile ({backend}) failed, running eager: {type(exc).__name__}: {str(exc).splitlines()[0][:200] if str(exc) else ''}")
         return False
@@ -5995,7 +6023,7 @@ def _cohort_optimizer(target, emit):
 
 DEFAULT_CLIENT_LR = 1e-4
 MAX_TARGET_LR = 1e-2
-MAX_TARGET_WARMUP_STEPS = 500
+MAX_TARGET_WARMUP_STEPS = 32
 
 def _parse_target_warmup_steps(md, default=0, emit=None):
     """Parse and validate `crossCheck.targetWarmupSteps` from task metadata.
