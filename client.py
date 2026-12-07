@@ -2500,6 +2500,9 @@ def _hardware_headers(force_mode=None):
         # requires sparse refuses clients that do not advertise it, at /fl/task time, rather
         # than after a 1.3 GB upload it would throw away.
         "X-Client-Delta-Codec": CODEC_CAPABILITY,
+        # Tells the coordinator this client honors crossCheck.targetLr (so mixed rolling-upgrade
+        # cohorts with older clients automatically stay on 1e-4 instead of failing cross-check).
+        "X-Client-Target-Lr": "1",
         "X-Client-Device":    DEVICE_ID,
         "X-Client-Compute-Cap": _cc,   # NEW
         "X-Client-Version":   CLIENT_VERSION,
@@ -4963,12 +4966,18 @@ class _EngramAdam:
         self.slot_of_row, self.m, self.v = slot, m, v
 
 
-def _build_optimizers(model, lr=1e-4, force_mode=None):
+def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
     """force_mode: None = native, "adamw8bit" = force 8bit, "adamw32" = force fp32.
-    Must be preserved across OOM-driven rebuilds (_on_step_down) or a client forced into an
-    fp32 pool by the server will silently flip back to 8bit after a VRAM step-down."""
-    base_lr = _env_float_client("CROWDGPT_CLIENT_LR", lr)
-    eng_lr = _env_float_client("CROWDGPT_CLIENT_ENGRAM_LR", lr)
+    force_lr: True when a cross-checked cohort receives an explicit server `targetLr`
+    (prevents a local `CROWDGPT_CLIENT_*LR` env var from diverging from cohort peers).
+    Both must be preserved across OOM-driven rebuilds (_on_step_down) or a client will
+    silently flip back to native/1e-4 after a VRAM step-down and fail cross-check."""
+    if force_lr:
+        base_lr = float(lr)
+        eng_lr = float(lr)
+    else:
+        base_lr = _env_float_client("CROWDGPT_CLIENT_LR", lr)
+        eng_lr = _env_float_client("CROWDGPT_CLIENT_ENGRAM_LR", lr)
     ep = list(model.engram.parameters())
     # Exclude 1D parameters (LayerNorm weights/biases) and token embeddings (wte/lm_head)
     # from weight decay: decaying LayerNorm gains toward 0 and shrinking unseen vocab rows
@@ -5627,6 +5636,35 @@ def _cohort_optimizer(target, emit):
         emit('log', f"[COHORT] unknown targetOptimizer={target!r} — using native")
     return None
 
+DEFAULT_CLIENT_LR = 1e-4
+MAX_TARGET_LR = 1e-2
+
+def _parse_target_lr(md, default=DEFAULT_CLIENT_LR, emit=None):
+    """Parse and validate `crossCheck.targetLr` from task metadata.
+
+    Returns `(lr, from_server)`. Missing (legacy coordinator) or out-of-range
+    values fall back cleanly to `(default, False)`.
+    """
+    cc_cfg = (md or {}).get("crossCheck") or {}
+    raw = cc_cfg.get("targetLr")
+    if raw is None:
+        return float(default), False
+    if isinstance(raw, bool):
+        if emit is not None:
+            emit('log', f"[COHORT] ignoring invalid targetLr={raw!r} — using {default:g}")
+        return float(default), False
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        if emit is not None:
+            emit('log', f"[COHORT] ignoring invalid targetLr={raw!r} — using {default:g}")
+        return float(default), False
+    if not math.isfinite(val) or val <= 0.0 or val > MAX_TARGET_LR:
+        if emit is not None:
+            emit('log', f"[COHORT] ignoring out-of-range targetLr={raw!r} — using {default:g}")
+        return float(default), False
+    return val, True
+
 def _parse_task_meta(md, emit):
     tid = md.get("taskId"); gs = md.get("globalStep"); sl = MAX_SEQ_LEN; cc_cfg = md.get("crossCheck") or {}
     # The coordinator's codec instruction, recorded before the cohort checks below so it
@@ -5649,7 +5687,8 @@ def _parse_task_meta(md, emit):
     if cohort_mode and (cc_seed is None or cc_steps is None or cc_bs is None or cc_accum is None or cc_autocast is None):
         emit('log', "⚠️ Cross-check metadata incomplete; disabling cohort mode for this round")
         cohort_mode = False; cc_seed = cc_steps = cc_bs = cc_accum = cc_autocast = None
-    if cohort_mode: emit('log', f"[COHORT] ENABLED: seed={cc_seed} steps={cc_steps} bs_target={cc_bs} accum={cc_accum} autocast={cc_autocast} optim={cc_optim}")
+    _cc_lr, _cc_lr_from_srv = _parse_target_lr(md, emit=None)
+    if cohort_mode: emit('log', f"[COHORT] ENABLED: seed={cc_seed} steps={cc_steps} bs_target={cc_bs} accum={cc_accum} autocast={cc_autocast} optim={cc_optim} lr={_cc_lr:g}")
     else: emit('log', "[COHORT] disabled (server will use Krum for this shard)")
     return tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim
 
@@ -5937,6 +5976,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = multi_runner = None
     micro_step = 0; lval = 10.0; tt = 0; tid = ""; tried_cpu_fallback = False
     cohort_mode = False; cc_seed = cc_steps = cc_bs = cc_accum = cc_autocast = None; cc_optim = "any"
+    cc_lr = DEFAULT_CLIENT_LR; cc_lr_from_srv = False
     optim_mode = None
     round_loss_sum = 0.0; round_loss_sq_sum = 0.0; round_loss_count = 0
     last_step_loss = None
@@ -5945,6 +5985,7 @@ def run_single_round_wrapper(srv, at, se, emit):
         emit('log', "Fetching task metadata..."); md = fetch_task_metadata(srv, h, se, emit, hb=hb)
         if md is None: return
         tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = _parse_task_meta(md, emit)
+        cc_lr, cc_lr_from_srv = _parse_target_lr(md, emit=emit)
         if not tid: return
         if tid == _inflight_task_id and _upload_active():
             emit('log', f"⏳ Task {tid} is the one whose delta is still uploading; waiting for it to land before taking new work.")
@@ -5975,6 +6016,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             md, wb = fetch_task(srv, h, "bf16", se, emit, hb=hb)
             if md is None: return
             tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = _parse_task_meta(md, emit)
+            cc_lr, cc_lr_from_srv = _parse_target_lr(md, emit=emit)
             hb.tid = tid
             if not tid: emit('log', "Coordinator task metadata missing taskId."); return
             optim_mode = _cohort_optimizer(cc_optim, emit)
@@ -6062,7 +6104,10 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         iew = ie.view(model.engram.table.weight.shape) if (ENGRAM_ACTIVE and ie is not None) else None; ie = None; _trim_heap()
         mbt = bs * sl; as_ = int(cc_accum) if (cohort_mode and cc_accum) else max(1, round(131072 / mbt))
-        ls = 1.0 / as_; ob, oe = _build_optimizers(model, lr=1e-4, force_mode=optim_mode)
+        _force_lr = bool(cohort_mode and cc_lr_from_srv)
+        if _force_lr and (os.environ.get("CROWDGPT_CLIENT_LR") or os.environ.get("CROWDGPT_CLIENT_ENGRAM_LR")):
+            emit('log', f"[COHORT] honoring server targetLr={cc_lr:g} (ignoring local CROWDGPT_CLIENT_*LR override)")
+        ls = 1.0 / as_; ob, oe = _build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr)
         if any(isinstance(o, _OffloadAdamW) and not o.pinned for o in ob.opts):
             emit('log', "[OFFLOAD] page-locked RAM unavailable; using plain RAM (slower optimizer step)")
         uck = UnitCheckpoint.from_env(tid)
@@ -6080,9 +6125,9 @@ def run_single_round_wrapper(srv, at, se, emit):
             if not _oom_rung_changes_placement(_ladder.stage):
                 emit('log', "   reduced loss chunk; keeping optimizer state")
                 return
-            # Preserve optim_mode: flipping back to native mid-round would submit a delta trained
-            # with the wrong optimizer for the pool, silently failing cross-check
-            ob, oe = _build_optimizers(model, lr=1e-4, force_mode=optim_mode); emit('log', "   rebuilt optimizers for new placement")
+            # Preserve optim_mode and targetLr: flipping back to native/1e-4 mid-round would
+            # submit a delta trained with wrong hyperparameters, silently failing cross-check
+            ob, oe = _build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr); emit('log', "   rebuilt optimizers for new placement")
 
         ladder = DegradeLadder(model, on_step_down=_on_step_down, allow_cpu_fallback=not cohort_mode)
         if (len(_MULTI_GPU_INDICES) >= 2 and getattr(model, "paradigm_obj", None) is None
@@ -6100,7 +6145,10 @@ def run_single_round_wrapper(srv, at, se, emit):
             emit('log', f"Training produced non-finite gradients {nfg.skipped} times; abandoning this task "
                         f"without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h).")
             uck.clear()
-        emit('log', f"Backend: {train_backend} | autocast: {ua} | bs={bs} | accum={as_} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if ENGRAM_ACTIVE else 'off'} | optim={_predict_optim(train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
+        _active_lr = (ob.opts[0].param_groups[0]["lr"]
+                      if getattr(ob, "opts", None) and getattr(ob.opts[0], "param_groups", None)
+                      else cc_lr)
+        emit('log', f"Backend: {train_backend} | autocast: {ua} | bs={bs} | accum={as_} | lr={_active_lr:g} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if ENGRAM_ACTIVE else 'off'} | optim={_predict_optim(train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
         cs_ = time.time(); _train_t0 = time.monotonic(); _train_tt0 = tt; target_micro_steps = 100
         if cohort_mode: target_micro_steps = int(cc_steps); emit('status', 'training')
         else:
