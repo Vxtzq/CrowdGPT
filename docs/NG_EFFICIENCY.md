@@ -70,16 +70,18 @@ kernel that passes the check, forward+backward at the training length),
 `legacy` (the old dispatch verbatim) or one of `sdpa`, `sdpa_expanded`,
 `chunked`. The log line `⚡ Attention kernel: …` says which one ran.
 
-`CROWDGPT_COMPILE=1` compiles the blocks resident on the training device
-(streamed blocks, the head and the loss stay eager). `CROWDGPT_COMPILE_BACKEND`
-defaults to `inductor`; `aot_eager` checks the plumbing without generating
-kernels. A compile failure at the warm-up leaves every block eager.
+Block compilation is **always on, on every device** (there is no flag). It
+compiles the blocks resident on the training device (streamed blocks, the head
+and the loss stay eager). `CROWDGPT_COMPILE_BACKEND` defaults to `inductor`;
+`aot_eager` checks the plumbing without generating kernels. A compile failure at
+the warm-up leaves every block eager, so a device that cannot compile still
+trains. Measured on an M1 Max (bs 2, seq 2048, MPS, AC power): 592 tok/s eager
+vs 694 tok/s compiled, +17%.
 
 ```bash
 python tools/bench_throughput.py --steps 20                       # baseline
 python tools/bench_throughput.py --steps 20 --attn fastest        # kernel pick
-python tools/bench_throughput.py --steps 20 --compile             # inductor
-python tools/bench_throughput.py --steps 20 --compile --no-ckpt   # if it fits
+python tools/bench_throughput.py --steps 20 --no-ckpt             # if it fits
 ```
 
 `config.attention`, `config.attentionTried` and `config.compile` in the JSON

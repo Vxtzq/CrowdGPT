@@ -3,7 +3,7 @@
 The forward used to re-decide the kernel on every call. Now ``_select_attention``
 checks the candidates once at model build and the forward calls the chosen one.
 The default ("auto") must pick what the old inline dispatch ran, so the fleet's
-numerics do not move; ``CROWDGPT_COMPILE=1`` compiles resident blocks only.
+numerics do not move; block compilation is always on and covers resident blocks only.
 
 Run:  python3 -m unittest discover -s tests -v
 """
@@ -38,7 +38,7 @@ class _Clean(unittest.TestCase):
         client._reset_attention_choice()
         self._env = mock.patch.dict(os.environ, {}, clear=False)
         self._env.start()
-        for k in ("CROWDGPT_ATTN", "CROWDGPT_COMPILE", "CROWDGPT_COMPILE_BACKEND", "CROWDGPT_ROCM_SDPA"):
+        for k in ("CROWDGPT_ATTN", "CROWDGPT_COMPILE_BACKEND", "CROWDGPT_ROCM_SDPA"):
             os.environ.pop(k, None)
 
     def tearDown(self):
@@ -202,14 +202,20 @@ class _StubModel:
 
 @unittest.skipUnless(hasattr(torch.nn.Module, "compile"), "needs nn.Module.compile")
 class CompileTest(_Clean):
-    def test_off_by_default(self):
+    def test_compile_is_always_on(self):
+        # No flag: every device compiles, and a failure at the warm-up falls back to eager.
+        for dev in (None, torch.device("cpu"), torch.device("mps")):
+            self.assertTrue(client._compile_requested(dev))
+
+    def test_default_path_compiles(self):
+        os.environ["CROWDGPT_COMPILE_BACKEND"] = "aot_eager"
         m = _StubModel()
-        self.assertFalse(client._apply_block_compile(m, 1, 16))
-        self.assertEqual(m._compile_status, "off")
-        self.assertTrue(all(b._compiled_call_impl is None for b in m.blocks))
+        with mock.patch.multiple(client, **SMALL):
+            self.assertTrue(client._apply_block_compile(m, 1, 16))
+        self.assertEqual(m._compiled_blocks, {0, 1, 2})
 
     def test_compiled_blocks_match_eager_and_keep_parameter_names(self):
-        os.environ.update(CROWDGPT_COMPILE="1", CROWDGPT_COMPILE_BACKEND="aot_eager")
+        os.environ["CROWDGPT_COMPILE_BACKEND"] = "aot_eager"
         with mock.patch.multiple(client, **SMALL):
             m = _StubModel()
             names = [n for n, _ in m.blocks.named_parameters()]
@@ -225,7 +231,6 @@ class CompileTest(_Clean):
                 self.assertTrue(torch.allclose(got, want, atol=1e-5))
 
     def test_failed_compile_reverts_to_eager(self):
-        os.environ.update(CROWDGPT_COMPILE="1")
         m = _StubModel()
         logs = []
         with mock.patch.object(client, "_warm_compiled_block", side_effect=RuntimeError("no C++ compiler")):
@@ -236,7 +241,7 @@ class CompileTest(_Clean):
         self.assertTrue(any("running eager" in s for s in logs), logs)
 
     def test_only_resident_blocks_compile_and_streamed_ones_revert(self):
-        os.environ.update(CROWDGPT_COMPILE="1", CROWDGPT_COMPILE_BACKEND="aot_eager")
+        os.environ["CROWDGPT_COMPILE_BACKEND"] = "aot_eager"
         m = _StubModel(n=4, device=torch.device("meta"), resident={0, 1, 2})
         with mock.patch.object(client, "_warm_compiled_block"):
             self.assertTrue(client._apply_block_compile(m, 1, 16))
@@ -251,7 +256,6 @@ class CompileTest(_Clean):
         self.assertTrue(all(b._compiled_call_impl is None for b in m.blocks))
 
     def test_directml_is_skipped(self):
-        os.environ.update(CROWDGPT_COMPILE="1")
         m = _StubModel()
         with mock.patch.object(client, "_is_directml_device", return_value=True):
             self.assertFalse(client._apply_block_compile(m, 1, 16))

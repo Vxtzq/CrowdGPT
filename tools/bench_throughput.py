@@ -85,7 +85,7 @@ def build(preset: str, seq: int | None, batch: int | None, layers: int | None,
         trimmed = len(model.blocks) - layers
         model.blocks = model.blocks[:layers]
     model.train()
-    # Same call as client._build_model: a no-op unless CROWDGPT_COMPILE=1 (or --compile).
+    # Same call as client._build_model: compilation is always on.
     client._apply_block_compile(model, bs, sl, autocast)
     report = client._ATTN_REPORT.get(client._attn_key(dev), {})
     return model, dev, backend, {"seq": sl, "batch": bs, "preset": preset, "layers": len(model.blocks),
@@ -179,9 +179,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--attn", default=None,
                         help="attention policy: auto / fastest / legacy / sdpa / sdpa_expanded / chunked "
                              "(sets CROWDGPT_ATTN)")
-    parser.add_argument("--compile", nargs="?", const="inductor", default=None, metavar="BACKEND",
-                        help="torch.compile the resident blocks (sets CROWDGPT_COMPILE=1; "
-                             "optional backend, default inductor)")
     parser.add_argument("--no-ckpt", action="store_true",
                         help="force activation checkpointing off (only if the model fits)")
     parser.add_argument("--round-steps", type=int, default=500)
@@ -192,9 +189,6 @@ def main(argv: list[str] | None = None) -> int:
     import os
     if args.attn:
         os.environ["CROWDGPT_ATTN"] = args.attn
-    if args.compile:
-        os.environ["CROWDGPT_COMPILE"] = "1"
-        os.environ["CROWDGPT_COMPILE_BACKEND"] = args.compile
 
     model, dev, backend, cfg = build(args.preset, args.seq, args.batch, args.layers, args.device)
     client = load_client_module(REPO)
