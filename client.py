@@ -2544,6 +2544,9 @@ def _hardware_headers(force_mode=None):
         # Tells the coordinator this client honors crossCheck.targetLr (so mixed rolling-upgrade
         # cohorts with older clients automatically stay on 1e-4 instead of failing cross-check).
         "X-Client-Target-Lr": "1",
+        # Tells the coordinator this client honors crossCheck.targetWarmupSteps (linear warmup
+        # across the first N optimizer steps of each cold-start pool).
+        "X-Client-Target-Warmup": "1",
         "X-Client-Device":    DEVICE_ID,
         "X-Client-Compute-Cap": _cc,   # NEW
         "X-Client-Version":   CLIENT_VERSION,
@@ -5157,6 +5160,29 @@ def _wte_project_step(model, m0, beta):
     dm = (_wte_row_mean(model) - m0) * (1.0 - beta)
     w.data.sub_(dm.to(w.dtype))
 
+def _warmup_lr_scale(opt_step_idx, warmup_steps):
+    """Linear LR warmup factor in `(0, 1]` for cold-start AdamW pools.
+
+    `opt_step_idx` is 0-based (number of optimizer steps already applied in this task).
+    Returns `1.0` whenever `warmup_steps <= 0`.
+    """
+    ws = int(warmup_steps or 0)
+    if ws <= 0:
+        return 1.0
+    return min(1.0, (max(0, int(opt_step_idx)) + 1) / float(ws))
+
+def _set_optimizers_lr(ob, oe, base_lr, eng_lr):
+    """Apply scalar learning rates to `_MultiOpt` (AdamW / AdamW8bit / _OffloadAdamW) and engram opt."""
+    if ob is not None:
+        for opt in getattr(ob, "opts", ()) or ():
+            for g in getattr(opt, "param_groups", ()) or ():
+                g["lr"] = float(base_lr)
+    if oe is not None:
+        if hasattr(oe, "lr"):
+            oe.lr = float(eng_lr)
+        for g in getattr(oe, "param_groups", ()) or ():
+            g["lr"] = float(eng_lr)
+
 class _NonFiniteGuard:
     """Never let NaN/Inf reach the weights, and never upload them.
 
@@ -5168,8 +5194,11 @@ class _NonFiniteGuard:
     optimizer step: a non-finite step is skipped (grads dropped, Adam moments untouched), and
     after NONFINITE_STEP_LIMIT of them the task is abandoned instead of burning the rest of it.
     """
-    def __init__(self, limit=NONFINITE_STEP_LIMIT):
+    def __init__(self, limit=NONFINITE_STEP_LIMIT, warmup_steps=0, base_lr=None, eng_lr=None):
         self.limit = int(limit); self.skipped = 0; self.applied = 0
+        self.warmup_steps = max(0, int(warmup_steps or 0))
+        self.base_lr = float(base_lr) if base_lr is not None else None
+        self.eng_lr = float(eng_lr) if eng_lr is not None else self.base_lr
 
     def step(self, model, ob, oe, emit=None, micro_step=0, emb_shared=None):
         """Clip and step both optimizers if the gradients are finite. False → abandon the task."""
@@ -5187,6 +5216,9 @@ class _NonFiniteGuard:
             phase("gradient norm")
         gn = _clip_base_grads(model)
         if (gn is None or bool(torch.isfinite(gn))) and _engram_grads_finite(model):
+            if self.warmup_steps > 0 and self.base_lr is not None:
+                scale = _warmup_lr_scale(self.applied, self.warmup_steps)
+                _set_optimizers_lr(ob, oe, self.base_lr * scale, self.eng_lr * scale)
             beta = _EMB_SHARED if emb_shared is None else emb_shared
             if active: phase("gradients checked, row mean before update")
             _m0 = _wte_row_mean(model) if beta < 1.0 else None
@@ -5679,6 +5711,35 @@ def _cohort_optimizer(target, emit):
 
 DEFAULT_CLIENT_LR = 1e-4
 MAX_TARGET_LR = 1e-2
+MAX_TARGET_WARMUP_STEPS = 500
+
+def _parse_target_warmup_steps(md, default=0, emit=None):
+    """Parse and validate `crossCheck.targetWarmupSteps` from task metadata.
+
+    Returns `(warmup_steps, from_server)`. Missing (legacy coordinator) or invalid
+    values fall back cleanly to `(default, False)`.
+    """
+    cc_cfg = (md or {}).get("crossCheck") or {}
+    raw = cc_cfg.get("targetWarmupSteps")
+    if raw is None:
+        return int(default), False
+    if isinstance(raw, bool):
+        if emit is not None:
+            emit('log', f"[COHORT] ignoring invalid targetWarmupSteps={raw!r} — using {default}")
+        return int(default), False
+    try:
+        if isinstance(raw, float) and (not math.isfinite(raw) or not raw.is_integer()):
+            raise ValueError("non-integer")
+        val = int(raw)
+    except (TypeError, ValueError):
+        if emit is not None:
+            emit('log', f"[COHORT] ignoring invalid targetWarmupSteps={raw!r} — using {default}")
+        return int(default), False
+    if val < 0 or val > MAX_TARGET_WARMUP_STEPS:
+        if emit is not None:
+            emit('log', f"[COHORT] ignoring out-of-range targetWarmupSteps={raw!r} — using {default}")
+        return int(default), False
+    return val, True
 
 def _parse_target_lr(md, default=DEFAULT_CLIENT_LR, emit=None):
     """Parse and validate `crossCheck.targetLr` from task metadata.
@@ -5729,7 +5790,8 @@ def _parse_task_meta(md, emit):
         emit('log', "⚠️ Cross-check metadata incomplete; disabling cohort mode for this round")
         cohort_mode = False; cc_seed = cc_steps = cc_bs = cc_accum = cc_autocast = None
     _cc_lr, _cc_lr_from_srv = _parse_target_lr(md, emit=None)
-    if cohort_mode: emit('log', f"[COHORT] ENABLED: seed={cc_seed} steps={cc_steps} bs_target={cc_bs} accum={cc_accum} autocast={cc_autocast} optim={cc_optim} lr={_cc_lr:g}")
+    _cc_warmup, _ = _parse_target_warmup_steps(md, emit=None)
+    if cohort_mode: emit('log', f"[COHORT] ENABLED: seed={cc_seed} steps={cc_steps} bs_target={cc_bs} accum={cc_accum} autocast={cc_autocast} optim={cc_optim} lr={_cc_lr:g} warmup={_cc_warmup}")
     else: emit('log', "[COHORT] disabled (server will use Krum for this shard)")
     return tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim
 
@@ -6018,6 +6080,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     micro_step = 0; lval = 10.0; tt = 0; tid = ""; tried_cpu_fallback = False
     cohort_mode = False; cc_seed = cc_steps = cc_bs = cc_accum = cc_autocast = None; cc_optim = "any"
     cc_lr = DEFAULT_CLIENT_LR; cc_lr_from_srv = False
+    cc_warmup = 0; cc_warmup_from_srv = False
     optim_mode = None
     round_loss_sum = 0.0; round_loss_sq_sum = 0.0; round_loss_count = 0
     last_step_loss = None
@@ -6027,6 +6090,7 @@ def run_single_round_wrapper(srv, at, se, emit):
         if md is None: return
         tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = _parse_task_meta(md, emit)
         cc_lr, cc_lr_from_srv = _parse_target_lr(md, emit=emit)
+        cc_warmup, cc_warmup_from_srv = _parse_target_warmup_steps(md, emit=emit)
         if not tid: return
         if tid == _inflight_task_id and _upload_active():
             emit('log', f"⏳ Task {tid} is the one whose delta is still uploading; waiting for it to land before taking new work.")
@@ -6058,6 +6122,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             if md is None: return
             tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = _parse_task_meta(md, emit)
             cc_lr, cc_lr_from_srv = _parse_target_lr(md, emit=emit)
+            cc_warmup, cc_warmup_from_srv = _parse_target_warmup_steps(md, emit=emit)
             hb.tid = tid
             if not tid: emit('log', "Coordinator task metadata missing taskId."); return
             optim_mode = _cohort_optimizer(cc_optim, emit)
@@ -6149,6 +6214,12 @@ def run_single_round_wrapper(srv, at, se, emit):
         if _force_lr and (os.environ.get("CROWDGPT_CLIENT_LR") or os.environ.get("CROWDGPT_CLIENT_ENGRAM_LR")):
             emit('log', f"[COHORT] honoring server targetLr={cc_lr:g} (ignoring local CROWDGPT_CLIENT_*LR override)")
         ls = 1.0 / as_; ob, oe = _build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr)
+        # Capture peak LRs BEFORE UnitCheckpoint.load (which may restore a mid-warmup lr into param_groups)
+        _peak_base_lr = (ob.opts[0].param_groups[0]["lr"]
+                         if getattr(ob, "opts", None) and getattr(ob.opts[0], "param_groups", None)
+                         else cc_lr)
+        _peak_eng_lr = (float(oe.lr) if hasattr(oe, "lr")
+                        else (oe.param_groups[0]["lr"] if getattr(oe, "param_groups", None) else _peak_base_lr))
         if any(isinstance(o, _OffloadAdamW) and not o.pinned for o in ob.opts):
             emit('log', "[OFFLOAD] page-locked RAM unavailable; using plain RAM (slower optimizer step)")
         uck = UnitCheckpoint.from_env(tid)
@@ -6179,17 +6250,14 @@ def run_single_round_wrapper(srv, at, se, emit):
             )
             if not multi_runner.active:
                 multi_runner.close(); multi_runner = None
-        nfg = _NonFiniteGuard()
+        nfg = _NonFiniteGuard(warmup_steps=cc_warmup, base_lr=_peak_base_lr, eng_lr=_peak_eng_lr)
         if _resumed:
             nfg.applied = int(_resumed.get("opt_steps", 0))
         def _abandon_nonfinite():
             emit('log', f"Training produced non-finite gradients {nfg.skipped} times; abandoning this task "
                         f"without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h).")
             uck.clear()
-        _active_lr = (ob.opts[0].param_groups[0]["lr"]
-                      if getattr(ob, "opts", None) and getattr(ob.opts[0], "param_groups", None)
-                      else cc_lr)
-        emit('log', f"Backend: {train_backend} | autocast: {ua} | bs={bs} | accum={as_} | lr={_active_lr:g} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if ENGRAM_ACTIVE else 'off'} | optim={_predict_optim(train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
+        emit('log', f"Backend: {train_backend} | autocast: {ua} | bs={bs} | accum={as_} | lr={_peak_base_lr:g} | warmup={cc_warmup} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if ENGRAM_ACTIVE else 'off'} | optim={_predict_optim(train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
         cs_ = time.time(); _train_t0 = time.monotonic(); _train_tt0 = tt; target_micro_steps = 100
         if cohort_mode: target_micro_steps = int(cc_steps); emit('status', 'training')
         else:
