@@ -126,28 +126,58 @@ def build(preset: str, seq: int | None, batch: int | None, layers: int | None,
                                  "lossCheckpointing": bool(getattr(model, "use_loss_ckpt", True))}
 
 
-def step(model, client, dev, backend, sl: int, bs: int, opt, autocast: tuple[bool, torch.dtype], loss_chunk: int):
-    x = torch.randint(0, client.VOCAB_SIZE, (bs, sl), device=dev)
-    y = torch.randint(0, client.VOCAB_SIZE, (bs, sl), device=dev)
+def default_accum(bs: int, sl: int) -> int:
+    """Micro-steps per optimizer step, as the client picks it outside a cohort (a cohort's
+    coordinator sends ``targetAccumSteps``): 131072 tokens per optimizer step."""
+    return max(1, round(131072 / (bs * sl)))
+
+
+def micro_step(model, client, sl: int, bs: int, autocast: tuple[bool, torch.dtype], loss_chunk: int,
+               accum: int) -> float:
+    """One micro-step as the client runs it: host batches, loss scaled by 1/accum, gradients
+    accumulated, no optimizer step."""
+    x = torch.randint(0, client.VOCAB_SIZE, (bs, sl))
+    y = torch.randint(0, client.VOCAB_SIZE, (bs, sl))
     enabled, dtype = autocast
-    opt.zero_grad(set_to_none=True)
-    loss, _ = client._fwl(model, x, y, sl, enabled, dtype, 1.0, False, loss_chunk)
+    loss, _ = client._fwl(model, x, y, sl, enabled, dtype, 1.0 / accum, False, loss_chunk)
     loss.backward()
-    opt.step()
-    return float(loss.detach())
+    return loss.item() * accum
 
 
-def run(model, client, dev, backend, sl: int, bs: int, steps: int, warmup: int, loss_chunk: int) -> dict:
-    autocast = client._pick_autocast(backend)
-    ob, oe = client._build_optimizers(model, 1e-4)
-    opt = client._MultiOpt([ob, oe])
-    for _ in range(warmup):
-        step(model, client, dev, backend, sl, bs, opt, autocast, loss_chunk)
+def window_end(model, client, dev, ob, oe, guard) -> float:
+    """The client's once-per-window update (clip, finite check, both optimizers); seconds."""
     _sync(dev)
     start = time.perf_counter()
-    losses = [step(model, client, dev, backend, sl, bs, opt, autocast, loss_chunk) for _ in range(steps)]
+    guard.step(model, ob, oe)
+    ob.zero_grad(set_to_none=True); oe.zero_grad(set_to_none=True)
     _sync(dev)
-    seconds = time.perf_counter() - start
+    return time.perf_counter() - start
+
+
+def run(model, client, dev, backend, sl: int, bs: int, steps: int, warmup: int, loss_chunk: int,
+        accum: int = 1) -> dict:
+    """Throughput of the client's training loop.
+
+    The client steps the optimizer once per ``accum`` micro-steps. Timing a whole window would
+    take minutes, so the micro-steps and one window end are timed apart and each micro-step is
+    charged 1/accum of the window end.
+    """
+    autocast = client._pick_autocast(backend)
+    ob, oe = client._build_optimizers(model, 1e-4)
+    guard = client._NonFiniteGuard()
+    ob.zero_grad(set_to_none=True); oe.zero_grad(set_to_none=True)
+    if warmup:
+        for _ in range(warmup):
+            micro_step(model, client, sl, bs, autocast, loss_chunk, accum)
+        window_end(model, client, dev, ob, oe, guard)      # allocates the Adam state
+    _sync(dev)
+    start = time.perf_counter()
+    losses = [micro_step(model, client, sl, bs, autocast, loss_chunk, accum) for _ in range(steps)]
+    _sync(dev)
+    micro = (time.perf_counter() - start) / steps
+    end = window_end(model, client, dev, ob, oe, guard)
+    per_step = micro + end / accum
+    seconds = per_step * steps
     tokens = steps * bs * sl
     peak = None
     if dev.type in ("cuda", "xpu"):
@@ -156,6 +186,9 @@ def run(model, client, dev, backend, sl: int, bs: int, steps: int, warmup: int, 
         "steps": steps,
         "batch": bs,
         "seq": sl,
+        "accum": accum,
+        "microStepSeconds": round(micro, 6),
+        "windowEndSeconds": round(end, 6),
         "seconds": round(seconds, 4),
         "tokens": tokens,
         "tokensPerSecond": round(tokens / seconds, 2),
@@ -200,7 +233,7 @@ def summarize_compare(runs: dict[str, list[float]], baseline: str) -> dict:
 
 
 def compare_attention(model, client, dev, backend, sl: int, bs: int, kernels: list[str], *,
-                      rounds: int, steps: int, warmup: int, loss_chunk: int) -> dict:
+                      rounds: int, steps: int, warmup: int, loss_chunk: int, accum: int = 1) -> dict:
     """Time each kernel ``rounds`` times, interleaved (A B A B), in one process.
 
     Each arm records which kernels the forward actually called; an arm that ran
@@ -215,7 +248,7 @@ def compare_attention(model, client, dev, backend, sl: int, bs: int, kernels: li
                 for name, fn in real.items():
                     client._ATTN_KERNELS[name] = (lambda name, fn: lambda *a, **k: (calls.add(name), fn(*a, **k))[1])(name, fn)
                 use_attention(client, model, kernel)
-                res = run(model, client, dev, backend, sl, bs, steps, warmup, loss_chunk)
+                res = run(model, client, dev, backend, sl, bs, steps, warmup, loss_chunk, accum=accum)
                 if calls != {kernel}:
                     raise RuntimeError(f"--compare-attn: the {kernel} arm ran {sorted(calls) or 'no kernel'}")
                 runs[kernel].append(res["tokensPerSecond"]); seen[kernel] |= calls
@@ -358,14 +391,14 @@ def format_profile(prof: dict) -> str:
     return "\n".join(lines)
 
 
-def overheads(model, client, dev, backend, sl: int, bs: int, steps: int, loss_chunk: int) -> dict:
+def overheads(model, client, dev, backend, sl: int, bs: int, steps: int, loss_chunk: int, accum: int = 1) -> dict:
     """N2.5: what checkpointing and streamed blocks cost per step."""
 
     original = bool(getattr(model, "use_ckpt", True))
     out: dict[str, object] = {}
     for label, flag in (("withCheckpointing", True), ("withoutCheckpointing", False)):
         model.use_ckpt = flag
-        out[label] = run(model, client, dev, backend, sl, bs, steps, 0, loss_chunk)["tokensPerSecond"]
+        out[label] = run(model, client, dev, backend, sl, bs, steps, 0, loss_chunk, accum=accum)["tokensPerSecond"]
     model.use_ckpt = original
     if out["withoutCheckpointing"]:
         # Positive means checkpointing costs throughput (the expected sign).
@@ -395,6 +428,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seq", type=int, default=None)
     parser.add_argument("--batch", type=int, default=None)
     parser.add_argument("--loss-chunk", type=int, default=None)
+    parser.add_argument("--accum", type=int, default=None,
+                        help="micro-steps per optimizer step (default: the client's, 131072 tokens; "
+                             "a cohort's coordinator may set another)")
     parser.add_argument("--layers", type=int, default=None, help="trim blocks after build (smoke tests only)")
     parser.add_argument("--overheads", action="store_true", help="also measure checkpointing cost")
     parser.add_argument("--attn", default=None,
@@ -431,9 +467,12 @@ def main(argv: list[str] | None = None) -> int:
         model.use_ckpt = False
         model.use_loss_ckpt = False
     cfg["checkpointing"] = bool(getattr(model, "use_ckpt", True))
+    accum = args.accum if args.accum is not None else default_accum(cfg["batch"], cfg["seq"])
+    if accum < 1:
+        raise SystemExit("--accum must be >= 1")
     if kernels:
         cmp = compare_attention(model, client, dev, backend, cfg["seq"], cfg["batch"], kernels,
-                                rounds=args.rounds, steps=steps, warmup=warmup, loss_chunk=loss_chunk)
+                                rounds=args.rounds, steps=steps, warmup=warmup, loss_chunk=loss_chunk, accum=accum)
         print(format_compare(cmp), file=sys.stderr)
         text = json.dumps({"schema": "ng-throughput-compare-1", "device": str(dev), "backend": backend,
                            "torch": torch.__version__, "config": cfg, "compare": cmp}, indent=2, sort_keys=True)
@@ -441,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.out:
             Path(args.out).write_text(text + "\n", encoding="utf-8")
         return 0
-    throughput = run(model, client, dev, backend, cfg["seq"], cfg["batch"], steps, warmup, loss_chunk)
+    throughput = run(model, client, dev, backend, cfg["seq"], cfg["batch"], steps, warmup, loss_chunk, accum=accum)
     result = {
         "schema": "ng-throughput-1",
         "device": str(dev),
@@ -456,7 +495,7 @@ def main(argv: list[str] | None = None) -> int:
                               devices=args.devices),
     }
     if args.overheads:
-        result["overheads"] = overheads(model, client, dev, backend, cfg["seq"], cfg["batch"], steps, loss_chunk)
+        result["overheads"] = overheads(model, client, dev, backend, cfg["seq"], cfg["batch"], steps, loss_chunk, accum)
     if args.profile:
         result["profile"] = profile(model, client, dev, backend, cfg["seq"], cfg["batch"], steps, loss_chunk)
         print(format_profile(result["profile"]), file=sys.stderr)

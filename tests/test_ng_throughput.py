@@ -288,5 +288,86 @@ class CompareTests(unittest.TestCase):
             self.assertIn(word, text)
 
 
+@_NEEDS_STACK
+class AccumTests(unittest.TestCase):
+    """The client steps the optimizer once per accumulation window, not once per micro-step.
+
+    Stepping it every micro-step made the bench read ~4% slow on an M1 Max (1165 vs 1208 tok/s
+    at bs 2, seq 2048, where the window is 32 micro-steps).
+    """
+
+    def _toy(self):
+        from unittest import mock
+        import bench_throughput as bt
+        client = bt.load_client_module(REPO_ROOT)
+        patches = [mock.patch.multiple(client, **_SMALL), mock.patch.dict(client.MODEL_CONFIG, _SMALL_CFG)]
+        for p in patches: p.start(); self.addCleanup(p.stop)
+        torch.manual_seed(0)
+        model = client.SotaGPT("CPU", torch.device("cpu"), gpu_layers=None, bs=2, sl=16, u8_override=False)
+        model.train()
+        return bt, client, model
+
+    def _run(self, accum, steps=3, warmup=0):
+        from unittest import mock
+        bt, client, model = self._toy()
+        fwl, guard = client._fwl, client._NonFiniteGuard.step
+        calls = {"fwl": [], "guard": 0}
+        def spy_fwl(m, x, y, sl, ua, ad, ls, *a, **k):
+            calls["fwl"].append((x.device.type, ls)); return fwl(m, x, y, sl, ua, ad, ls, *a, **k)
+        def spy_guard(self_, *a, **k):
+            calls["guard"] += 1; return guard(self_, *a, **k)
+        with mock.patch.object(client, "_fwl", spy_fwl), mock.patch.object(client._NonFiniteGuard, "step", spy_guard):
+            res = bt.run(model, client, torch.device("cpu"), "CPU", 16, 2, steps, warmup, 16, accum=accum)
+        return res, calls
+
+    def test_default_window_is_the_clients(self):
+        import bench_throughput as bt
+        self.assertEqual(bt.default_accum(2, 2048), 32)     # 131072 tokens per optimizer step
+        self.assertEqual(bt.default_accum(1, 2048), 64)
+        self.assertEqual(bt.default_accum(64, 4096), 1)
+
+    def test_optimizer_steps_once_per_window_not_per_micro_step(self):
+        res, calls = self._run(accum=4, steps=3)
+        self.assertEqual(len(calls["fwl"]), 3)
+        self.assertEqual(calls["guard"], 1)                 # the window end, timed once on its own
+        res, calls = self._run(accum=4, steps=3, warmup=2)
+        self.assertEqual(len(calls["fwl"]), 5)
+        self.assertEqual(calls["guard"], 2)                 # warm-up window end allocates the Adam state
+
+    def test_micro_steps_look_like_the_clients(self):
+        _, calls = self._run(accum=4)
+        self.assertEqual({c for c in calls["fwl"]}, {("cpu", 0.25)})   # host batches, loss scaled by 1/window
+
+    def test_throughput_charges_each_micro_step_its_share_of_the_window_end(self):
+        res, _ = self._run(accum=4)
+        self.assertEqual(res["accum"], 4)
+        per_step = res["microStepSeconds"] + res["windowEndSeconds"] / 4
+        self.assertAlmostEqual(res["tokensPerSecond"], 2 * 16 / per_step, delta=0.01 * res["tokensPerSecond"])
+        self.assertAlmostEqual(res["tokensPerSecond"], res["tokens"] / res["seconds"], delta=0.01 * res["tokensPerSecond"])
+
+    def test_cli_defaults_to_the_clients_window(self):
+        from unittest import mock
+        import bench_throughput as bt
+        _, client, model = self._toy()
+        out = {"tokensPerSecond": 1.0, "tokensPerGpuDay": 1}
+        for argv, want in (([], 32), (["--accum", "1"], 1)):
+            with mock.patch.object(bt, "build", return_value=(model, torch.device("cpu"), "CPU", {"seq": 2048, "batch": 2})), \
+                    mock.patch.object(bt, "run", return_value=out) as run, mock.patch("sys.stdout"):
+                bt.main(argv)
+            self.assertEqual(run.call_args.kwargs["accum"], want, argv)
+
+    def test_compare_arms_use_the_window_too(self):
+        from unittest import mock
+        bt, client, model = self._toy()
+        with mock.patch.object(bt, "run", return_value={"tokensPerSecond": 1.0}) as run, \
+                mock.patch.object(bt, "use_attention"):
+            try:
+                bt.compare_attention(model, client, torch.device("cpu"), "CPU", 16, 2, ["sdpa", "sdpa_expanded"],
+                                     rounds=1, steps=1, warmup=0, loss_chunk=16, accum=8)
+            except RuntimeError:
+                pass                                        # the fake run calls no kernel; only the argument matters
+        self.assertEqual(run.call_args.kwargs["accum"], 8)
+
+
 if __name__ == "__main__":
     unittest.main()
