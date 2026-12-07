@@ -29,7 +29,7 @@ def _load_warmup_helpers():
     """Extract pure warmup helpers from client.py so stdlib-only CI runs them without torch."""
     src = CLIENT_PATH.read_text(encoding="utf-8")
     tree = ast.parse(src, filename=str(CLIENT_PATH))
-    ns = {"math": math, "MAX_TARGET_WARMUP_STEPS": 500}
+    ns = {"math": math, "MAX_TARGET_WARMUP_STEPS": 32}
     for name in ("_parse_target_warmup_steps", "_warmup_lr_scale"):
         fn_src = None
         for node in tree.body:
@@ -56,7 +56,7 @@ class ParseAndScaleWarmupTests(unittest.TestCase):
 
     def test_invalid_warmup_rejected_safely(self):
         parse_fn, _ = _load_warmup_helpers()
-        for bad in (-1, 501, True, False, 1.5, float("nan"), "ten"):
+        for bad in (-1, 33, 501, True, False, 1.5, float("nan"), "ten"):
             logs = []
             steps, from_srv = parse_fn(
                 {"crossCheck": {"enabled": True, "targetWarmupSteps": bad}},
@@ -174,12 +174,41 @@ class WarmupRuntimeTests(unittest.TestCase):
                     f"Mismatch on {k} after mid-warmup checkpoint resume",
                 )
 
+    def test_predict_compiled_and_header_reflect_runtime_state(self):
+        import client
+
+        prev_ok = client._COMPILE_RUNTIME_OK
+        prev_dev = client.train_device
+        try:
+            client._COMPILE_RUNTIME_OK = None
+            client.train_device = torch.device("cpu")
+            expected = hasattr(torch.nn.Module, "compile")
+            self.assertEqual(client._predict_compiled(), expected)
+            self.assertEqual(
+                client._hardware_headers().get("X-Client-Compiled"),
+                "1" if expected else "0",
+            )
+            # Runtime compile failure flips header to "0" so subsequent matchmaking pairs with eager peers.
+            client._COMPILE_RUNTIME_OK = False
+            self.assertFalse(client._predict_compiled())
+            self.assertEqual(client._hardware_headers().get("X-Client-Compiled"), "0")
+            # DirectML is never compiled regardless of runtime flag.
+            client._COMPILE_RUNTIME_OK = None
+            from types import SimpleNamespace
+            self.assertFalse(client._predict_compiled(device=SimpleNamespace(type="privateuseone")))
+        finally:
+            client._COMPILE_RUNTIME_OK = prev_ok
+            client.train_device = prev_dev
+
 
 class ClientWarmupContractTests(unittest.TestCase):
     def test_client_advertises_warmup_capability_and_wires_nfg(self):
         src = CLIENT_PATH.read_text(encoding="utf-8")
         ast.parse(src, filename=str(CLIENT_PATH))
         self.assertIn('"X-Client-Target-Warmup": "1"', src)
+        self.assertIn('"X-Client-Compiled":', src)
+        self.assertIn("MAX_TARGET_WARMUP_STEPS = 32", src)
+        self.assertNotIn("CROWDGPT_COMPILE=1 compiles every block", src)
         self.assertIn("def _parse_target_warmup_steps(", src)
         self.assertIn("def _warmup_lr_scale(", src)
         self.assertIn("_NonFiniteGuard(warmup_steps=cc_warmup, base_lr=_peak_base_lr, eng_lr=_peak_eng_lr)", src)
@@ -202,6 +231,23 @@ class ClientWarmupContractTests(unittest.TestCase):
             }
         )
         self.assertEqual(spec.target_warmup_steps, 10)
+
+        over_cap = hb.parse_crowdgpt_task_crosscheck(
+            {
+                "taskId": "t1b",
+                "globalStep": 1,
+                "crossCheck": {
+                    "enabled": True,
+                    "targetSeed": 1,
+                    "targetLocalSteps": 100,
+                    "targetBatchSize": 2,
+                    "targetAccumSteps": 8,
+                    "targetAutocast": "fp32",
+                    "targetWarmupSteps": 33,
+                },
+            }
+        )
+        self.assertEqual(over_cap.target_warmup_steps, 0)
 
         legacy = hb.parse_crowdgpt_task_crosscheck(
             {
