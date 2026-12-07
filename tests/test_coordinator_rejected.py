@@ -788,6 +788,37 @@ class WrapperPropagation(unittest.TestCase):
         self.assertFalse(stop.is_set())
 
 
+class CohortHardware(unittest.TestCase):
+    def test_cpu_fallback_obeys_the_task_policy(self):
+        for allowed in (False, True):
+            with self.subTest(allowed=allowed), mock.patch.object(client, "_clear_accel_cache"):
+                model = mock.Mock(backend_name="CUDA", loss_chunk_hint=16)
+                model.main_device.type = "cuda"
+                ladder = client.DegradeLadder(model, allow_cpu_fallback=allowed)
+                ladder.stage = 5
+                if allowed:
+                    self.assertTrue(ladder.step_down(_Events()))
+                    model.to_cpu_only.assert_called_once()
+                else:
+                    with self.assertRaises(client.CohortAbort):
+                        ladder.step_down(_Events())
+                    model.to_cpu_only.assert_not_called()
+
+    def test_optimizer_negotiation(self):
+        for available in (False, True):
+            with mock.patch.object(client, "_optimizer_8bit_available", return_value=available):
+                for name in ("adamw_fp32", "adamw32"):
+                    self.assertEqual(client._cohort_optimizer(name, _Events()), "adamw32")
+                for name in ("any", None, "future-mode"):
+                    self.assertIsNone(client._cohort_optimizer(name, _Events()))
+                for name in ("adamw8", "adamw8bit"):
+                    if available:
+                        self.assertEqual(client._cohort_optimizer(name, _Events()), "adamw8bit")
+                    else:
+                        with self.assertRaises(client.CohortAbort):
+                            client._cohort_optimizer(name, _Events())
+
+
 class GuiLoop(unittest.TestCase):
     """Api._rs (the GUI training loop) must stop instead of announcing 'Round complete' and relaunching."""
 
@@ -851,6 +882,37 @@ class GuiLoop(unittest.TestCase):
         if reason: self.assertIn(reason, final[0])
         self.assertEqual(self.api._check_updates_between_rounds.call_count, 1 if update_check else 0)
         return final[0]
+
+    def test_cpu_8bit_task_stops_before_loading_weights(self):
+        meta = {"taskId": "unit", "weights": {"source": "huggingface"},
+                "crossCheck": {"enabled": True, "targetSeed": 1, "targetLocalSteps": 125,
+                               "targetBatchSize": 2, "targetAccumSteps": 8,
+                               "targetAutocast": "fp32", "targetOptimizer": "adamw8bit"}}
+        with mock.patch.object(client, "train_backend", "CPU"), \
+             mock.patch.object(client, "fetch_weights_from_hf") as hf, \
+             mock.patch.object(client, "fetch_task") as coordinator:
+            self._run_real_round(_response(200, meta, {"content-type": "application/json"}))
+        self.assertEqual(self.rounds, 1)
+        hf.assert_not_called()
+        coordinator.assert_not_called()
+        self.assertIn(("status", "idle"), self.events.items)
+        self.assertTrue(any("AdamW8bit" in msg and "CPU" in msg for msg in self.events.logs()))
+        self.assertFalse(any("Round complete" in msg for msg in self.events.logs()))
+        self.patched["_submit_delta_background"].assert_not_called()
+
+    def test_replacement_task_is_checked_before_decoding_weights(self):
+        new_task = {"taskId": "two", "crossCheck": {"enabled": True, "targetSeed": 2,
+                    "targetLocalSteps": 125, "targetBatchSize": 2, "targetAccumSteps": 8,
+                    "targetAutocast": "fp32", "targetOptimizer": "adamw8"}}
+        with mock.patch.object(client, "train_backend", "CPU"), \
+             mock.patch.object(client, "fetch_task", return_value=(new_task, b"")) as fetch, \
+             mock.patch.object(client, "_bf16_from_bytes") as decode:
+            self._run_real_round(_response(200, {"taskId": "one"}, {"content-type": "application/json"}))
+        fetch.assert_called_once()
+        decode.assert_not_called()
+        self.assertEqual(self.rounds, 1)
+        self.assertTrue(any("AdamW8bit" in msg for msg in self.events.logs()))
+        self.patched["_submit_delta_background"].assert_not_called()
 
     def test_fl_task_403_stops_loop_and_shows_reason(self):
         for raw, shown in REASONS_403:
@@ -1000,6 +1062,16 @@ class Cli(unittest.TestCase):
         if not real_submit: m["_submit_delta_background"].assert_not_called()
         m["_clear_saved_token_if_matches"].assert_not_called()
         return rc
+
+    def test_cohort_memory_abort_drains_earlier_upload_and_exits_6(self):
+        with mock.patch.object(client, "run_single_round_wrapper",
+                               side_effect=client.CohortAbort("GPU memory exhausted")) as run, \
+             mock.patch.object(client, "_join_upload") as drain:
+            rc = self._run_cli({}, rounds=2)
+        self.assertEqual(rc, 6)
+        run.assert_called_once()
+        drain.assert_called_once()
+        self.assertTrue(any("GPU memory exhausted" in msg for msg in self.events.logs()))
 
     def test_round_status_403_exits_7(self):
         rc = self._run_cli({"/fl/round_status": _resp_403("subnet temporarily blacklisted")})
