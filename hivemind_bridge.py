@@ -133,6 +133,8 @@ class CrowdGPTCrossCheckSpec:
     target_autocast: str | None
     target_optimizer: str
     effective_slot: int
+    target_lr: float | None = None
+    target_warmup_steps: int = 0
 
 
 def build_crowdgpt_client_hardware_headers(
@@ -212,6 +214,24 @@ def parse_crowdgpt_task_crosscheck(
     cc_accum = cc_cfg.get("targetAccumSteps") if cohort_mode else None
     cc_autocast = cc_cfg.get("targetAutocast") if cohort_mode else None
     cc_optim = str((cc_cfg.get("targetOptimizer") if cohort_mode else None) or "any")
+    raw_lr = cc_cfg.get("targetLr")
+    cc_lr: float | None = None
+    if raw_lr is not None and not isinstance(raw_lr, bool):
+        try:
+            _lr_val = float(raw_lr)
+            if math.isfinite(_lr_val) and 0.0 < _lr_val <= 1e-2:
+                cc_lr = _lr_val
+        except (TypeError, ValueError):
+            pass
+    raw_warmup = cc_cfg.get("targetWarmupSteps")
+    cc_warmup = 0
+    if raw_warmup is not None and not isinstance(raw_warmup, bool):
+        try:
+            _w_val = int(raw_warmup)
+            if 0 <= _w_val <= 32:
+                cc_warmup = _w_val
+        except (TypeError, ValueError):
+            pass
 
     if cohort_mode and (
         cc_seed is None
@@ -240,6 +260,8 @@ def parse_crowdgpt_task_crosscheck(
         target_autocast=str(cc_autocast) if cc_autocast is not None else None,
         target_optimizer=cc_optim,
         effective_slot=effective_slot,
+        target_lr=cc_lr,
+        target_warmup_steps=cc_warmup,
     )
 
 

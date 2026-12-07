@@ -61,6 +61,33 @@ CPU, trimmed (2 of 24 blocks, `seq 64`, `bs 2`), torch 2.6.0+cu124 on 16 cores:
 That CPU row is a methodology check: checkpointing costs real throughput, and
 the harness measures it. It says nothing about accelerator throughput.
 
+## Attention kernel and torch.compile (opt-in)
+
+The attention kernel is picked once per device at model build, not on every
+forward. `CROWDGPT_ATTN` sets the policy: `auto` (default, the order the old
+inline dispatch used, so numerics are unchanged), `fastest` (times each
+kernel that passes the check, forward+backward at the training length),
+`legacy` (the old dispatch verbatim) or one of `sdpa`, `sdpa_expanded`,
+`chunked`. The log line `⚡ Attention kernel: …` says which one ran.
+
+Block compilation is **always on, on every device** (there is no flag). It
+compiles the blocks resident on the training device (streamed blocks, the head
+and the loss stay eager). `CROWDGPT_COMPILE_BACKEND` defaults to `inductor`;
+`aot_eager` checks the plumbing without generating kernels. A compile failure at
+the warm-up leaves every block eager, so a device that cannot compile still
+trains. Measured on an M1 Max (bs 2, seq 2048, MPS, AC power): 592 tok/s eager
+vs 694 tok/s compiled, +17%.
+
+```bash
+python tools/bench_throughput.py --steps 20                       # baseline
+python tools/bench_throughput.py --steps 20 --attn fastest        # kernel pick
+python tools/bench_throughput.py --steps 20 --no-ckpt             # if it fits
+```
+
+`config.attention`, `config.attentionTried` and `config.compile` in the JSON
+record what ran. Before this change the harness did not synchronise MPS, so
+earlier Apple-silicon tokens/s from it are optimistic.
+
 ## What is not measured yet
 
 - **GPU/ROCm overheads.** The local RTX 4060 Ti is occupied by another
