@@ -104,6 +104,7 @@ class ProfileTests(unittest.TestCase):
             model.train()
             patches = []
             if force_splitk:   # CPU never takes the MPS split-K path; force it to test the split timing
+                model.use_loss_ckpt = False   # the fused head (tight memory) has no backward to split
                 patches.append(mock.patch.object(client, "_head_linear",
                                                  lambda x, w: client._SplitKLinear.apply(x, w)))
             for p in patches: p.start()

@@ -140,8 +140,8 @@ def run(model, client, dev, backend, sl: int, bs: int, steps: int, warmup: int, 
 PROFILE_PHASES = (
     ("embed.fwd", "token + engram embedding, forward"),
     ("blocks.fwd", "transformer blocks, forward"),
-    ("head.fwd", "final norm, vocab projection and cross-entropy, forward"),
-    ("head.bwd", "loss, vocab projection and final norm, backward (incl. loss-checkpoint recompute)"),
+    ("head.fwd", "final norm, vocab projection and cross-entropy, forward (incl. the fused head's gradients)"),
+    ("head.bwd", "loss, vocab projection and final norm, backward"),
     ("blocks.bwd", "transformer blocks, backward (incl. activation-checkpoint recompute)"),
     ("embed.bwd", "embedding + engram, backward"),
     ("optim.base", "AdamW step on the dense weights"),
@@ -176,6 +176,8 @@ def profile(model, client, dev, backend, sl: int, bs: int, steps: int, loss_chun
     up to a little more than an unprofiled step: compare shares, not totals.
     On MPS the vocab projection's backward is split further into the input
     gradient (the split-K path) and the weight gradient.
+    The fused head (used when loss checkpointing is on) computes those gradients
+    in forward, so they land in head.fwd and there is no split to report.
     """
     autocast = client._pick_autocast(backend)
     ob, oe = client._build_optimizers(model, 1e-4)

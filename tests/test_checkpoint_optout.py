@@ -67,7 +67,7 @@ class LossCheckpointingTest(unittest.TestCase):
             return torch.zeros(x.shape[0], x.shape[1], 8)
 
     def _run(self, use_ckpt, loss_chunk=4, sl=8):
-        ckpt_calls, ce_calls = [], []
+        ckpt_calls, ce_calls, fused_calls = [], [], []
 
         def fake_ckpt(fn, *a, **k):
             ckpt_calls.append(fn)
@@ -77,29 +77,33 @@ class LossCheckpointingTest(unittest.TestCase):
             ce_calls.append(pos_step)
             return torch.zeros((), requires_grad=True)
 
+        def fake_fused(xe, w, y, chunk):
+            fused_calls.append(chunk)
+            return torch.zeros((), requires_grad=True)
+
         m = self._FakeModel(use_ckpt)
         x = torch.zeros(1, sl, dtype=torch.long)
         with mock.patch.object(client, "checkpoint", fake_ckpt), \
-             mock.patch.object(client, "_chunk_ce", fake_ce):
+             mock.patch.object(client, "_chunk_ce", fake_ce), \
+             mock.patch.object(client, "_fused_head_loss", fake_fused):
             client._fwl(m, x, x, sl, False, None, loss_chunk=loss_chunk)
-        return ckpt_calls, ce_calls
+        return ckpt_calls, ce_calls, fused_calls
 
     def test_loss_chunks_are_not_checkpointed_when_the_model_is_not(self):
-        ckpt_calls, ce_calls = self._run(use_ckpt=False)
+        ckpt_calls, ce_calls, fused_calls = self._run(use_ckpt=False)
         self.assertEqual(ckpt_calls, [])
+        self.assertEqual(fused_calls, [])
         # With memory to spare, a chunk is projected in one piece instead of 64 positions at a time.
         self.assertTrue(ce_calls and all(p == 4 for p in ce_calls))
 
-    def test_loss_chunks_are_checkpointed_when_the_model_is(self):
-        ckpt_calls, _ = self._run(use_ckpt=True)
-        self.assertEqual(len(ckpt_calls), 2)
-
-    def test_checkpointed_loss_chunks_are_projected_whole(self):
-        # The recompute rebuilds the whole chunk's logits in backward anyway, so
-        # 64-position slices save no peak memory; they only shrink the GEMMs.
-        # Measured on an M1 Max (bs 2, seq 2048): 1558 -> 1159 ms, peak 3.81 -> 3.83 GiB.
-        _, ce_calls = self._run(use_ckpt=True)
-        self.assertEqual(ce_calls, [4, 4])
+    def test_tight_memory_uses_the_fused_head_instead_of_a_recompute(self):
+        # The fused head computes its gradients in forward: one projection per chunk
+        # and one chunk of logits live. M1 Max, bs 2, seq 2048: 979 ms / 2.99 GiB
+        # against 1160 ms / 3.83 GiB for checkpointed chunks.
+        ckpt_calls, ce_calls, fused_calls = self._run(use_ckpt=True)
+        self.assertEqual(ckpt_calls, [])
+        self.assertEqual(ce_calls, [])
+        self.assertEqual(fused_calls, [4])
 
     def test_decoupled_loss_head_skips_recompute_while_blocks_stay_checkpointed(self):
         # 24 GB and 32 GB Macs (fp32 AdamW, u8=False) miss full block opt-out,
@@ -130,6 +134,7 @@ class LossCheckpointingTest(unittest.TestCase):
         m.forward_features = track_ff
         x = torch.zeros(1, 8, dtype=torch.long)
         with mock.patch.object(client, "checkpoint", lambda fn, *a, **k: (ckpt_calls.append(fn), fn(*a))[1]), \
+             mock.patch.object(client, "_fused_head_loss", lambda *a: self.fail("fused head with memory to spare")), \
              mock.patch.object(client, "_chunk_ce", lambda xs, w, ys, pos_step=64: (ce_calls.append(pos_step), torch.zeros((), requires_grad=True))[1]):
             client._fwl(m, x, x, 8, False, None, loss_chunk=4)
         self.assertEqual(block_ckpts, [True])
