@@ -3065,7 +3065,7 @@ _MX250_ATTN_DEVICE = None
 #            once on a small batch; the fleet keeps its numerics
 #   fastest  time every candidate that passes the check and keep the quickest
 #   legacy   the old inline dispatch, verbatim
-#   sdpa | sdpa_expanded | chunked   force one kernel (checked, then auto order)
+#   sdpa | sdpa_expanded | chunked | sdpa_chunkbwd   force one kernel (checked, then auto order)
 # ---------------------------------------------------------------------------
 
 def _expand_kv_heads(t, nh):
@@ -3084,6 +3084,49 @@ def _attn_sdpa(q, k, v):
 def _attn_sdpa_expanded(q, k, v):
     nh = q.size(1)
     return F.scaled_dot_product_attention(q, _expand_kv_heads(k, nh), _expand_kv_heads(v, nh), is_causal=True)
+
+_ATTN_BWD_CHUNK = 512   # query rows per backward step; 256: 79 ms, 512: 56, 1024: 61 (M1 Max)
+
+class _SdpaChunkedBackward(torch.autograd.Function):
+    """SDPA's causal forward with a backward that recomputes the probabilities per query chunk.
+
+    MPS, M1 Max, bs 2, seq 2048, 16/4 heads, hd 96: SDPA's forward is 7 ms but its
+    backward 77 ms, and it keeps ~800 MiB per block for that backward. This keeps q, k,
+    v and the output (294 MiB per compiled block) and recomputes each chunk's
+    probabilities against only the keys it can see, skipping the masked half: 56 ms
+    forward+backward. Grouped KV heads are folded into the row axis instead of copied.
+    """
+
+    @staticmethod
+    def forward(ctx, q, k, v, cs):
+        o = F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)
+        ctx.save_for_backward(q, k, v, o); ctx.cs = cs
+        return o
+
+    @staticmethod
+    def backward(ctx, do):
+        q, k, v, o = ctx.saved_tensors; cs = ctx.cs
+        B, H, T, D = q.shape; KV = k.size(1); R = H // KV; scale = 1.0 / math.sqrt(D)
+        qg = q.reshape(B, KV, R, T, D); dog = do.reshape(B, KV, R, T, D)
+        delta = (do * o).sum(-1, keepdim=True).reshape(B, KV, R, T, 1)
+        dq = torch.empty_like(qg); dk = torch.zeros_like(k); dv = torch.zeros_like(v)
+        for i in range(0, T, cs):
+            e = min(i + cs, T); n = e - i
+            qs = qg[:, :, :, i:e].reshape(B, KV, R * n, D)
+            dos = dog[:, :, :, i:e].reshape(B, KV, R * n, D)
+            ke, ve = k[:, :, :e], v[:, :, :e]
+            s = (qs @ ke.transpose(-2, -1)).mul_(scale).view(B, KV, R, n, e)
+            s.masked_fill_(~torch.ones(n, e, dtype=torch.bool, device=q.device).tril(i), float("-inf"))
+            p = torch.softmax(s, -1).view(B, KV, R * n, e)
+            dv[:, :, :e] += p.transpose(-2, -1) @ dos
+            ds = dos @ ve.transpose(-2, -1)                     # dP, then dS in place
+            ds.sub_(delta[:, :, :, i:e].reshape(B, KV, R * n, 1)).mul_(p).mul_(scale)
+            dq[:, :, :, i:e] = (ds @ ke).view(B, KV, R, n, D)
+            dk[:, :, :e] += ds.transpose(-2, -1) @ qs
+        return dq.view_as(q), dk, dv, None
+
+def _attn_sdpa_chunkbwd(q, k, v, cs=None):
+    return _SdpaChunkedBackward.apply(q, k, v, cs or _ATTN_BWD_CHUNK)
 
 def _attn_chunked(q, k, v, cs=64):
     """Causal attention in 64-row query chunks with an fp32 softmax."""
@@ -3133,8 +3176,9 @@ def _attn_legacy(q, k, v):
 _ATTN_KERNELS = {
     "sdpa": _attn_sdpa, "sdpa_expanded": _attn_sdpa_expanded, "chunked": _attn_chunked,
     "sdpa_host": _attn_sdpa_host, "mx250": _attn_mx250, "legacy": _attn_legacy,
+    "sdpa_chunkbwd": _attn_sdpa_chunkbwd,
 }
-_ATTN_FORCEABLE = ("sdpa", "sdpa_expanded", "chunked")
+_ATTN_FORCEABLE = ("sdpa", "sdpa_expanded", "chunked", "sdpa_chunkbwd")
 _ATTN_CHOICE = {}    # (device.type, device.index) -> kernel name
 _ATTN_REPORT = {}    # same key -> what _select_attention measured, for logs and the bench
 
@@ -3154,6 +3198,8 @@ def _attn_default_order(device):
     if device.type == 'cuda' and getattr(torch.version, 'hip', None):
         if os.environ.get('CROWDGPT_ROCM_SDPA', _rocm_sdpa_default()) != '0': return ["sdpa", "chunked"]
         return ["chunked"]
+    # MPS: SDPA's own backward is 77 ms of 84 per block; same forward, chunked backward.
+    if device.type == 'mps' and _SDPA_GQA: return ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"]
     return ["sdpa", "sdpa_expanded"]
 
 def _attention_kernel(device):
