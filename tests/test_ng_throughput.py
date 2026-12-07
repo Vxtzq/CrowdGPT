@@ -195,5 +195,98 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(sink["calls"], 1)
         self.assertTrue(torch.equal(x.grad, want[0]) and torch.equal(w.grad, want[1]))
 
+@_NEEDS_STACK
+class CompareTests(unittest.TestCase):
+    """``--compare-attn``: one build, interleaved arms, and proof of which kernel ran."""
+
+    def _toy(self):
+        from unittest import mock
+        import bench_throughput as bt
+        client = bt.load_client_module(REPO_ROOT)
+        patches = [mock.patch.multiple(client, **_SMALL), mock.patch.dict(client.MODEL_CONFIG, _SMALL_CFG)]
+        for p in patches: p.start(); self.addCleanup(p.stop)
+        client._reset_attention_choice(); self.addCleanup(client._reset_attention_choice)
+        torch.manual_seed(0)
+        model = client.SotaGPT("CPU", torch.device("cpu"), gpu_layers=None, bs=2, sl=16, u8_override=False)
+        model.train()
+        return bt, client, model
+
+    def test_summary_flags_a_difference_smaller_than_the_noise(self):
+        import bench_throughput as bt
+        s = bt.summarize_compare({"a": [100.0, 102.0], "b": [112.0, 113.0]}, baseline="a")
+        self.assertEqual(s["a"]["median"], 101.0)
+        self.assertEqual(s["a"]["spread"], 2.0)
+        self.assertAlmostEqual(s["b"]["deltaPct"], 11.39, places=2)
+        self.assertTrue(s["b"]["conclusive"])
+        noisy = bt.summarize_compare({"a": [100.0, 110.0], "b": [104.0, 108.0]}, baseline="a")
+        self.assertFalse(noisy["b"]["conclusive"])
+        self.assertNotIn("deltaPct", noisy["a"])
+
+    def test_arms_are_interleaved_and_each_runs_its_kernel(self):
+        bt, client, model = self._toy()
+        ran = []
+        real_run = bt.run
+        def fake_run(*a, **k):
+            ran.append(client._attention_kernel(next(model.parameters()).device))
+            return real_run(*a, **k)
+        from unittest import mock
+        with mock.patch.object(bt, "run", fake_run):
+            out = bt.compare_attention(model, client, torch.device("cpu"), "CPU", 16, 2,
+                                       ["sdpa", "sdpa_expanded"], rounds=2, steps=1, warmup=0, loss_chunk=16)
+        self.assertEqual(ran, ["sdpa", "sdpa_expanded", "sdpa", "sdpa_expanded"])
+        self.assertEqual(list(out["runs"]), ["sdpa", "sdpa_expanded"])
+        self.assertTrue(all(len(v) == 2 and all(t > 0 for t in v) for v in out["runs"].values()))
+        self.assertEqual(out["kernelsSeen"], {"sdpa": ["sdpa"], "sdpa_expanded": ["sdpa_expanded"]})
+        self.assertIn("conclusive", out["summary"]["sdpa_expanded"])
+
+    def test_an_arm_that_runs_another_kernel_is_an_error(self):
+        # The bug this guards against: the selection was stored under one device key and
+        # looked up under another, so every arm silently ran the same kernel.
+        from unittest import mock
+        bt, client, model = self._toy()
+        with mock.patch.object(bt, "use_attention", lambda *a, **k: None), \
+                self.assertRaisesRegex(RuntimeError, "sdpa_expanded"):
+            bt.compare_attention(model, client, torch.device("cpu"), "CPU", 16, 2,
+                                 ["sdpa", "sdpa_expanded"], rounds=1, steps=1, warmup=0, loss_chunk=16)
+
+    def test_unknown_kernel_is_rejected(self):
+        import bench_throughput as bt
+        client = bt.load_client_module(REPO_ROOT)
+        with self.assertRaises(SystemExit):
+            bt.parse_compare_attn(client, "sdpa,warp_drive")
+        with self.assertRaises(SystemExit):
+            bt.parse_compare_attn(client, "sdpa")             # one arm compares nothing
+        self.assertEqual(bt.parse_compare_attn(client, "sdpa, chunked"), ["sdpa", "chunked"])
+
+    def test_cli_checks_the_kernels_before_the_slow_build(self):
+        from unittest import mock
+        import bench_throughput as bt
+        with mock.patch.object(bt, "build", side_effect=AssertionError("built")), \
+                self.assertRaises(SystemExit):
+            bt.main(["--compare-attn", "sdpa,warp_drive"])
+
+    def test_cli_compare_uses_short_runs_and_skips_the_main_run(self):
+        from unittest import mock
+        import bench_throughput as bt
+        _, client, model = self._toy()
+        cfg = {"seq": 16, "batch": 2}
+        fake = {"runs": {"sdpa": [1.0], "chunked": [2.0]}, "summary": bt.summarize_compare(
+            {"sdpa": [1.0], "chunked": [2.0]}, baseline="sdpa")}
+        with mock.patch.object(bt, "build", return_value=(model, torch.device("cpu"), "CPU", cfg)), \
+                mock.patch.object(bt, "run", side_effect=AssertionError("main run")), \
+                mock.patch.object(bt, "compare_attention", return_value=fake) as cmp, \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            self.assertEqual(bt.main(["--compare-attn", "sdpa,chunked"]), 0)
+        kw = cmp.call_args.kwargs
+        self.assertEqual((kw["rounds"], kw["steps"], kw["warmup"]), (2, 3, 1))
+
+    def test_report_names_every_arm(self):
+        import bench_throughput as bt
+        runs = {"a": [100.0, 102.0], "b": [112.0, 113.0]}
+        text = bt.format_compare({"runs": runs, "summary": bt.summarize_compare(runs, baseline="a")})
+        for word in ("a", "b", "+11.4%", "conclusive"):
+            self.assertIn(word, text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -168,6 +168,75 @@ def run(model, client, dev, backend, sl: int, bs: int, steps: int, warmup: int, 
     }
 
 
+def parse_compare_attn(client, spec: str) -> list[str]:
+    kernels = [k.strip() for k in spec.split(",") if k.strip()]
+    unknown = [k for k in kernels if k not in client._ATTN_KERNELS]
+    if unknown:
+        raise SystemExit(f"--compare-attn: unknown kernel(s) {', '.join(unknown)}; "
+                         f"known: {', '.join(sorted(client._ATTN_KERNELS))}")
+    if len(kernels) < 2:
+        raise SystemExit("--compare-attn needs at least two kernels, e.g. sdpa,sdpa_chunkbwd")
+    return kernels
+
+
+def use_attention(client, model, kernel: str) -> None:
+    """Make the forward run ``kernel``: set it for the device the blocks' tensors live on."""
+    dev = next(model.blocks[0].parameters()).device
+    client._ATTN_CHOICE[client._attn_key(dev)] = kernel
+    torch._dynamo.reset()            # compiled blocks baked in the old kernel; retrace on next call
+
+
+def summarize_compare(runs: dict[str, list[float]], baseline: str) -> dict:
+    """Median and spread (max - min) per arm; the change against ``baseline`` counts only
+    when it is at least three times the larger of the two spreads."""
+    out = {name: {"median": float(np.median(v)), "spread": float(max(v) - min(v))} for name, v in runs.items()}
+    base = out[baseline]
+    for name, s in out.items():
+        if name == baseline: continue
+        diff = s["median"] - base["median"]
+        s["deltaPct"] = round(100 * diff / base["median"], 2)
+        s["conclusive"] = abs(diff) >= 3 * max(s["spread"], base["spread"])
+    return out
+
+
+def compare_attention(model, client, dev, backend, sl: int, bs: int, kernels: list[str], *,
+                      rounds: int, steps: int, warmup: int, loss_chunk: int) -> dict:
+    """Time each kernel ``rounds`` times, interleaved (A B A B), in one process.
+
+    Each arm records which kernels the forward actually called; an arm that ran
+    anything else is an error, not a result.
+    """
+    runs = {k: [] for k in kernels}; seen = {k: set() for k in kernels}
+    real = dict(client._ATTN_KERNELS)
+    try:
+        for _ in range(rounds):
+            for kernel in kernels:
+                calls = set()
+                for name, fn in real.items():
+                    client._ATTN_KERNELS[name] = (lambda name, fn: lambda *a, **k: (calls.add(name), fn(*a, **k))[1])(name, fn)
+                use_attention(client, model, kernel)
+                res = run(model, client, dev, backend, sl, bs, steps, warmup, loss_chunk)
+                if calls != {kernel}:
+                    raise RuntimeError(f"--compare-attn: the {kernel} arm ran {sorted(calls) or 'no kernel'}")
+                runs[kernel].append(res["tokensPerSecond"]); seen[kernel] |= calls
+    finally:
+        client._ATTN_KERNELS.update(real)
+        torch._dynamo.reset()
+    return {"rounds": rounds, "steps": steps, "warmup": warmup, "runs": runs,
+            "kernelsSeen": {k: sorted(v) for k, v in seen.items()},
+            "summary": summarize_compare(runs, baseline=kernels[0])}
+
+
+def format_compare(cmp: dict) -> str:
+    lines = [f"{'kernel':16}{'runs (tok/s)':>26}{'median':>10}{'spread':>9}  vs first"]
+    for name, s in cmp["summary"].items():
+        runs = ", ".join(f"{t:.1f}" for t in cmp["runs"][name])
+        verdict = "" if "deltaPct" not in s else \
+            f"{s['deltaPct']:+.1f}%  {'conclusive' if s['conclusive'] else 'inconclusive (within 3x the noise)'}"
+        lines.append(f"{name:16}{runs:>26}{s['median']:10.1f}{s['spread']:9.1f}  {verdict}")
+    return "\n".join(lines)
+
+
 PROFILE_PHASES = (
     ("embed.fwd", "token + engram embedding, forward"),
     ("blocks.fwd", "transformer blocks, forward"),
@@ -321,8 +390,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", default=None, help="cpu / cuda / rocm (default: auto)")
     parser.add_argument("--preset", choices=sorted(PRESETS), default="real")
-    parser.add_argument("--steps", type=int, default=10)
-    parser.add_argument("--warmup", type=int, default=2)
+    parser.add_argument("--steps", type=int, default=None, help="timed steps (default 10; 3 per arm with --compare-attn)")
+    parser.add_argument("--warmup", type=int, default=None, help="untimed steps first (default 2; 1 per arm with --compare-attn)")
     parser.add_argument("--seq", type=int, default=None)
     parser.add_argument("--batch", type=int, default=None)
     parser.add_argument("--loss-chunk", type=int, default=None)
@@ -339,6 +408,10 @@ def main(argv: list[str] | None = None) -> int:
                              "client, a number sets it (default: the client's built-in 12 GB)")
     parser.add_argument("--no-ckpt", action="store_true",
                         help="force activation checkpointing off (only if the model fits)")
+    parser.add_argument("--compare-attn", default=None, metavar="K1,K2[,...]",
+                        help="A/B attention kernels in one process: build once, then interleave the arms "
+                             "(--rounds times each) and check each arm ran its kernel; the first is the baseline")
+    parser.add_argument("--rounds", type=int, default=2, help="runs per arm with --compare-attn")
     parser.add_argument("--round-steps", type=int, default=500)
     parser.add_argument("--round-seq", type=int, default=2048)
     parser.add_argument("--devices", type=int, default=1, help="fleet size for the round projection")
@@ -347,15 +420,28 @@ def main(argv: list[str] | None = None) -> int:
     import os
     if args.attn:
         os.environ["CROWDGPT_ATTN"] = args.attn
+    client = load_client_module(REPO)
+    kernels = parse_compare_attn(client, args.compare_attn) if args.compare_attn else None
+    steps = args.steps if args.steps is not None else (3 if kernels else 10)
+    warmup = args.warmup if args.warmup is not None else (1 if kernels else 2)
 
     model, dev, backend, cfg = build(args.preset, args.seq, args.batch, args.layers, args.device, args.vram)
-    client = load_client_module(REPO)
     loss_chunk = args.loss_chunk or client.LOSS_CHUNK
     if args.no_ckpt:
         model.use_ckpt = False
         model.use_loss_ckpt = False
     cfg["checkpointing"] = bool(getattr(model, "use_ckpt", True))
-    throughput = run(model, client, dev, backend, cfg["seq"], cfg["batch"], args.steps, args.warmup, loss_chunk)
+    if kernels:
+        cmp = compare_attention(model, client, dev, backend, cfg["seq"], cfg["batch"], kernels,
+                                rounds=args.rounds, steps=steps, warmup=warmup, loss_chunk=loss_chunk)
+        print(format_compare(cmp), file=sys.stderr)
+        text = json.dumps({"schema": "ng-throughput-compare-1", "device": str(dev), "backend": backend,
+                           "torch": torch.__version__, "config": cfg, "compare": cmp}, indent=2, sort_keys=True)
+        print(text)
+        if args.out:
+            Path(args.out).write_text(text + "\n", encoding="utf-8")
+        return 0
+    throughput = run(model, client, dev, backend, cfg["seq"], cfg["batch"], steps, warmup, loss_chunk)
     result = {
         "schema": "ng-throughput-1",
         "device": str(dev),
@@ -370,9 +456,9 @@ def main(argv: list[str] | None = None) -> int:
                               devices=args.devices),
     }
     if args.overheads:
-        result["overheads"] = overheads(model, client, dev, backend, cfg["seq"], cfg["batch"], args.steps, loss_chunk)
+        result["overheads"] = overheads(model, client, dev, backend, cfg["seq"], cfg["batch"], steps, loss_chunk)
     if args.profile:
-        result["profile"] = profile(model, client, dev, backend, cfg["seq"], cfg["batch"], args.steps, loss_chunk)
+        result["profile"] = profile(model, client, dev, backend, cfg["seq"], cfg["batch"], steps, loss_chunk)
         print(format_profile(result["profile"]), file=sys.stderr)
     text = json.dumps(result, indent=2, sort_keys=True)
     print(text)
