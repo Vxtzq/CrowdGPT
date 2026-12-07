@@ -3890,18 +3890,18 @@ function buildLossSeries(rawData, W) {
   const raw = rawData.map(d => Number(d.loss)).filter(v => Number.isFinite(v));
   const pts = raw.slice();
   const radius = 20, sigma = 10;
-  for (let i = 10; i < raw.length; i++) {
-    const lo = Math.max(10, i - radius), hi = Math.min(raw.length, i + radius + 1);
+  // Was `i = 10` / `lo = Math.max(10, ...)`: the first ten pools stayed raw and were then
+  // overwritten by a geometric ramp from raw[0] to pts[10], so the chart opened on the single
+  // noisiest pool of the run. Truncating the window at 0 makes the head a real local mean,
+  // smoothed harder than anywhere else because that is where the variance actually is.
+  for (let i = 0; i < raw.length; i++) {
+    const lo = Math.max(0, i - radius), hi = Math.min(raw.length, i + radius + 1);
     let sum = 0, wsum = 0;
     for (let j = lo; j < hi; j++) {
       const w = Math.exp(-0.5 * Math.pow((j - i) / sigma, 2));
       sum += raw[j] * w; wsum += w;
     }
     pts[i] = sum / wsum;
-  }
-  if (raw.length > 10 && raw[0] > 0 && pts[10] > 0 && pts[10] < raw[0]) {
-    const y0 = raw[0], y1 = pts[10];
-    for (let i = 0; i < 10; i++) pts[i] = y0 * Math.pow(y1 / y0, i / 10);
   }
   return { pts, pools: rawData.length, perPoint: 1, windowPools: 41 };
 }
