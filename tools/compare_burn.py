@@ -2,8 +2,10 @@
 """Compare crowdgpt-burn with client.py, number by number.
 
 Both train on the same weights and tokens: the client through its own model,
-loss and optimizers, Burn through ``crowdgpt-burn dump``. Losses, the first
-update's gradients and the change in the weights must match.
+loss, optimizers and update step (`_NonFiniteGuard.step`, as a round runs it),
+Burn through ``crowdgpt-burn dump``. Losses, the first update's gradients and
+the change in the weights must match, and Burn's SPK2 delta must be the bytes
+crowd_sparse.py writes for the same delta.
 
     python tools/compare_burn.py
     python tools/compare_burn.py --preset real --layers 1 --seq 128
@@ -18,6 +20,7 @@ from __future__ import annotations
 import argparse
 import gc
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -62,6 +65,8 @@ def configure(client, args) -> dict:
         "mlpHidden": client.MLP_HIDDEN, "maxSeqLen": client.MAX_SEQ_LEN,
         "engramRows": 0 if args.no_engram else client.ENG_NUM_BUCKETS,
         "batch": args.batch, "seq": args.seq or client.MAX_SEQ_LEN, "accum": args.accum, "clipNorm": args.clip_norm,
+        "lr": args.lr, "warmupSteps": args.warmup, "embShared": args.emb_shared,
+        "sparseFrac": args.sparse_frac,
     }
 
 
@@ -121,7 +126,9 @@ def train(client, args, config, work: Path, full_layers: int) -> list[tuple[str,
     targets.tofile(work / "targets.i64")
     (work / "config.json").write_text(json.dumps(config))
 
-    base, sparse = client._build_optimizers(model, lr=1e-4)
+    # As a cohort round with a server-set lr: fp32 AdamW, the same lr for the engram.
+    base, sparse = client._build_optimizers(model, lr=args.lr, force_mode="adamw32", force_lr=True)
+    guard = client._NonFiniteGuard(warmup_steps=args.warmup, base_lr=args.lr, eng_lr=args.lr)
     losses = []
     for step in range(args.steps):
         x, y = torch.from_numpy(tokens[step]), torch.from_numpy(targets[step])
@@ -136,11 +143,10 @@ def train(client, args, config, work: Path, full_layers: int) -> list[tuple[str,
                 grads.append(table.grad.coalesce().to_dense())
             write(work / "torch_grads.f32", grads)
             del grads
-        if args.clip_norm:
-            client._clip_base_grads(model, args.clip_norm)
-        for optimizer in (base, sparse):
-            optimizer.step()
-            optimizer.zero_grad(set_to_none=True)
+        client._rescale_partial_grads(model, args.accum, step % args.accum + 1)
+        guard.step(model, base, sparse, None, step + 1, args.emb_shared)
+        if guard.skipped:
+            raise SystemExit(f"step {step}: the client skipped an update for non-finite gradients")
     write(work / "torch_weights.f32", [p for _, p in params] + ([table] if config["engramRows"] else []))
     (work / "torch_losses.json").write_text(json.dumps(losses))
     return layout(client, model, config)
@@ -181,6 +187,58 @@ def compare(work: Path, tensors: list[tuple[str, int]]) -> dict[str, list[tuple[
     return errors
 
 
+def compare_spk2(work: Path, tensors: list[tuple[str, int]], frac: float) -> list[str]:
+    """Burn's SPK2 block against crowd_sparse.py's for the same delta, chunk by chunk.
+
+    Chunks must be byte-equal, except where magnitudes tie at the cut: numpy's pick
+    there depends on the CPU, Burn's is the lowest offsets, and such a chunk must be
+    crowd_sparse.py's encoding of that pick. Returns the report, "FAIL" first on failure.
+    """
+    import crowd_sparse as cs
+
+    base = sum(size for name, size in tensors if name != "engram")
+    start, final = (np.memmap(work / name, "<f4", mode="r")[:base] for name in ("weights.f32", "burn_weights.f32"))
+    writer = cs.SPK2Writer(base, frac, residual=np.zeros(base, np.float16))
+    for offset in range(0, base, 1 << 24):
+        writer.feed(final[offset:offset + (1 << 24)] - start[offset:offset + (1 << 24)])
+    want, got = writer.finish(), (work / "burn_delta.spk2").read_bytes()
+    cs.decode_spk2(got, base)  # the server's decoder takes it
+    if got[:cs.SPK2_HEADER] != want[:cs.SPK2_HEADER]:
+        return [f"FAIL spk2: header {got[:cs.SPK2_HEADER].hex()} instead of {want[:cs.SPK2_HEADER].hex()}"]
+
+    chunk, chunks, _, m_full, m_last = np.frombuffer(got[4:cs.SPK2_HEADER], "<u4").astype(int)
+
+    def values(raw: bytes, m: int) -> np.ndarray:
+        dense = np.zeros(chunk, np.float32)
+        codes = cs.unpack_2bit(raw[2 * m:2 * m + (m + 3) // 4], m)
+        dense[np.frombuffer(raw[:2 * m], "<u2")] = cs.dequantise_2bit(codes, np.frombuffer(raw[-8:], "<f2"))
+        return dense
+
+    ties, wrong, moved, pos = 0, [], 0.0, cs.SPK2_HEADER
+    for c in range(chunks):
+        m = m_last if c == chunks - 1 else m_full
+        end = pos + 2 * m + (m + 3) // 4 + 2 * cs.SPK2_LEVELS
+        if got[pos:end] != want[pos:end]:
+            d = (final[c * chunk:(c + 1) * chunk] - start[c * chunk:(c + 1) * chunk]) + np.float32(0)
+            size = np.sort(np.abs(d))[::-1]
+            lowest = np.sort(np.argsort(-np.abs(d), kind="stable")[:m])
+            codes, centroids = cs.quantise_2bit(d[lowest])
+            expected = lowest.astype("<u2").tobytes() + cs.pack_2bit(codes) + np.asarray(centroids, "<f2").tobytes()
+            if m < d.size and size[m - 1] == size[m] and got[pos:end] == expected:
+                ties += 1
+                moved += float(np.sum((values(got[pos:end], m) - values(want[pos:end], m)) ** 2))
+            else:
+                wrong.append(c)
+        pos = end
+    norm = float(np.sum(cs.decode_spk2(want, base)[1].numpy().astype(np.float64) ** 2))
+    verdict = "FAIL" if wrong or pos != len(got) else "ok"
+    lines = [f"{verdict:4} spk2: {chunks - ties - len(wrong)}/{chunks} chunks equal to crowd_sparse.py's, "
+             f"{ties} with a tie at the cut, {len(wrong)} wrong" + (f" (first {wrong[0]})" if wrong else "")]
+    if ties:
+        lines.append(f"       ties move {(moved / norm) ** 0.5:.2e} of the sent delta's norm")
+    return lines
+
+
 def report(errors: dict[str, list[tuple[str, float]]], tolerances: dict[str, float], rows: int) -> bool:
     passed = True
     for what, entries in errors.items():
@@ -205,6 +263,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--steps", type=int, default=5, help="micro-steps")
     parser.add_argument("--accum", type=int, default=2, help="micro-steps per update")
     parser.add_argument("--clip-norm", type=float, default=1.0, help="0 turns clipping off")
+    parser.add_argument("--lr", type=float, default=None, help="as the server's targetLr [default: the client's]")
+    parser.add_argument("--warmup", type=int, default=0, help="updates of linear lr warmup, as targetWarmupSteps")
+    parser.add_argument("--emb-shared", type=float, default=None,
+                        help="share of the embedding's common shift each update keeps [default: the client's]")
+    parser.add_argument("--sparse-frac", type=float, default=None,
+                        help="share of positions SPK2 sends, as targetSparseFrac [default: the client's]")
     parser.add_argument("--no-engram", action="store_true")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--model", type=Path, default=None, help="base weights, as the client downloads them")
@@ -222,6 +286,13 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--model needs --engram or --no-engram")
 
     client = load_client_module()
+    args.lr = args.lr or client.DEFAULT_CLIENT_LR
+    args.emb_shared = client._EMB_SHARED if args.emb_shared is None else args.emb_shared
+    if args.sparse_frac is None:
+        import crowd_sparse
+        args.sparse_frac = crowd_sparse.SparseConfig().frac
+    # The client always clips, so "off" is a limit no gradient reaches.
+    os.environ["CROWDGPT_CLIENT_GRAD_CLIP"] = str(args.clip_norm or 1e30)
     full_layers = client.N_LAYERS
     config = configure(client, args)
     if config["seq"] > client.LOSS_CHUNK and config["seq"] % client.LOSS_CHUNK:
@@ -235,11 +306,14 @@ def main(argv: list[str] | None = None) -> int:
         command = [str(args.binary), "dump", str(work), "--device", args.device, *args.burn_args.split()]
         subprocess.run(command, check=True)
         errors = compare(work, tensors)
+        spk2 = compare_spk2(work, tensors, args.sparse_frac)
         losses = json.loads((work / "torch_losses.json").read_text())
         burn_losses = json.loads((work / "burn_losses.json").read_text())
     for i, (t, b) in enumerate(zip(losses, burn_losses)):
         print(f"step {i}: loss torch {t:.6f} burn {b:.6f}")
-    return 0 if report(errors, TOLERANCE[args.preset], args.rows) else 1
+    passed = report(errors, TOLERANCE[args.preset], args.rows)
+    print("\n".join(spk2))
+    return 0 if passed and spk2[0].startswith("ok") else 1
 
 
 if __name__ == "__main__":

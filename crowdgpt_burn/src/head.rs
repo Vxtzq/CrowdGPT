@@ -54,7 +54,8 @@ impl Head {
                 let end = (start + chunk).min(vocab);
                 let weights = weights.take((end - start) * dim, |rng| rng.uniform(bound));
                 let grad = vec![0.0; weights.len()];
-                Slice { start, master: Master::new(format!("wte.weight[{start}:{end}]"), weights), grad }
+                let master = Master::new(format!("wte.weight[{start}:{end}]"), weights, false);
+                Slice { start, master, grad }
             })
             .collect();
         Self { dim, slices, device: device.clone() }
@@ -164,12 +165,35 @@ impl Head {
     pub fn apply(&mut self, update: &Update) {
         for slice in &mut self.slices {
             slice.master.apply(&slice.grad, update);
-            slice.grad.fill(0.0);
+        }
+        self.zero_grad();
+    }
+
+    pub fn zero_grad(&mut self) {
+        self.slices.iter_mut().for_each(|slice| slice.grad.fill(0.0));
+    }
+
+    /// `_wte_row_mean`, in f64 throughout.
+    pub fn row_mean(&self) -> Vec<f64> {
+        let mut total = vec![0.0; self.dim];
+        for row in self.slices.iter().flat_map(|slice| slice.master.weights.chunks(self.dim)) {
+            total.iter_mut().zip(row).for_each(|(total, x)| *total += f64::from(*x));
+        }
+        let rows = (self.numel() / self.dim) as f64;
+        total.into_iter().map(|total| total / rows).collect()
+    }
+
+    /// `_wte_project_step`: of the update's shift shared by every row, keeps `beta`.
+    pub fn keep_shared_shift(&mut self, mean_before: &[f64], beta: f64) {
+        let mean_after = self.row_mean();
+        let shift: Vec<f32> = mean_after.iter().zip(mean_before).map(|(a, b)| ((a - b) * (1.0 - beta)) as f32).collect();
+        for row in self.slices.iter_mut().flat_map(|slice| slice.master.weights.chunks_mut(self.dim)) {
+            row.iter_mut().zip(&shift).for_each(|(x, shift)| *x -= shift);
         }
     }
 
-    pub fn write_weights(&self, out: &mut impl Write) -> io::Result<()> {
-        self.slices.iter().try_for_each(|slice| flat::write(out, &slice.master.weights))
+    pub fn weights_by_slice(&self) -> impl Iterator<Item = &[f32]> {
+        self.slices.iter().map(|slice| slice.master.weights.as_slice())
     }
 
     pub fn write_grads(&self, out: &mut impl Write) -> io::Result<()> {

@@ -176,13 +176,32 @@ impl Default for AdamW {
     }
 }
 
-/// When the optimizers run, and on what.
+/// When the optimizers run, and how.
 #[derive(Clone, Copy)]
 pub struct Schedule {
     /// Micro-steps per update.
     pub accum: usize,
     /// Largest norm of the base gradients; the engram's are never clipped.
     pub clip_norm: Option<f64>,
+    /// The server's `targetLr`, for the base model and the engram alike.
+    pub lr: f64,
+    /// Updates over which the lr rises linearly, the server's `targetWarmupSteps`.
+    pub warmup: u32,
+    /// Share of the embedding's shared shift each update keeps, `_emb_shared_beta`; 1 is off.
+    pub emb_shared: f64,
+}
+
+impl Schedule {
+    /// client.py's, for a task the server sets nothing on.
+    pub const CLIENT: Self = Self { accum: 32, clip_norm: Some(1.0), lr: 1e-4, warmup: 0, emb_shared: 0.1 };
+}
+
+/// After this many skipped updates the task is abandoned, as `NONFINITE_STEP_LIMIT`.
+pub const NONFINITE_STEP_LIMIT: u32 = 3;
+
+/// `_warmup_lr_scale`; `applied` counts the updates done.
+fn warmup_scale(applied: u32, warmup: u32) -> f64 {
+    if warmup == 0 { 1.0 } else { (f64::from(applied + 1) / f64::from(warmup)).min(1.0) }
 }
 
 /// One AdamW update.
@@ -202,20 +221,26 @@ fn clip_scale(norm: f64, max_norm: f64) -> f32 {
 /// fp32 weights and AdamW moments, in host RAM.
 pub struct Master {
     name: String,
+    /// Only matrices decay: `_build_optimizers` spares norms and the embedding.
+    decays: bool,
     pub weights: Vec<f32>,
     pub exp_avg: Vec<f32>,
     exp_avg_sq: Vec<f32>,
 }
 
 impl Master {
-    pub fn new(name: String, weights: Vec<f32>) -> Self {
+    pub fn new(name: String, weights: Vec<f32>, decays: bool) -> Self {
         let n = weights.len();
-        Self { name, weights, exp_avg: vec![0.0; n], exp_avg_sq: vec![0.0; n] }
+        Self { name, decays, weights, exp_avg: vec![0.0; n], exp_avg_sq: vec![0.0; n] }
     }
 
     pub fn apply(&mut self, grad: &[f32], update: &Update) {
         assert_eq!(grad.len(), self.weights.len(), "{}", self.name);
-        adamw(&mut self.weights, grad, &mut self.exp_avg, &mut self.exp_avg_sq, update);
+        let mut update = *update;
+        if !self.decays {
+            update.opt.weight_decay = 0.0;
+        }
+        adamw(&mut self.weights, grad, &mut self.exp_avg, &mut self.exp_avg_sq, &update);
     }
 }
 
@@ -227,19 +252,20 @@ pub struct Param {
 }
 
 impl Param {
-    fn new(name: String, weights: Vec<f32>, device: &Device) -> Self {
-        let value = upload(&weights, device);
-        Self { master: Master::new(name, weights), value, grad: None }
+    fn new(master: Master, device: &Device) -> Self {
+        let value = upload(&master.weights, device);
+        Self { master, value, grad: None }
     }
 
-    /// `nn.Linear`'s default init.
+    /// A matrix with `nn.Linear`'s default init.
     fn uniform(name: String, shape: [usize; 2], weights: &mut Weights, device: &Device) -> Self {
         let bound = 1.0 / (shape[1] as f32).sqrt();
-        Self::new(name, weights.take(shape[0] * shape[1], |rng| rng.uniform(bound)), device)
+        Self::new(Master::new(name, weights.take(shape[0] * shape[1], |rng| rng.uniform(bound)), true), device)
     }
 
+    /// A vector: a norm's weight or bias.
     fn constant(name: String, len: usize, fill: f32, weights: &mut Weights, device: &Device) -> Self {
-        Self::new(name, weights.take(len, |_| fill), device)
+        Self::new(Master::new(name, weights.take(len, |_| fill), false), device)
     }
 
     pub fn numel(&self) -> usize {
@@ -512,9 +538,10 @@ pub struct Model {
     chunks: Chunks,
     schedule: Schedule,
     device: Device,
-    opt: AdamW,
     /// Updates done.
     step: u32,
+    /// Updates skipped for non-finite gradients.
+    skipped: u32,
     micro_step: usize,
     /// Micro-steps since the last update.
     pending: usize,
@@ -550,8 +577,8 @@ impl Model {
             chunks,
             schedule,
             device: device.clone(),
-            opt: AdamW::default(),
             step: 0,
+            skipped: 0,
             micro_step: 0,
             pending: 0,
             peak_reserved: None,
@@ -576,7 +603,7 @@ impl Model {
             .chain([&mut self.ln_f_w, &mut self.ln_f_b])
     }
 
-    /// One micro-step with `_fwl`'s loss, and the update when it is due.
+    /// One micro-step with `_fwl`'s loss, and the update when it is due; see `abandoned`.
     pub fn train_step(&mut self, tokens: &[i64], targets: &[i64], batch: usize) -> f32 {
         let loss = self.backward(tokens, targets, batch);
         if self.update_due() {
@@ -589,12 +616,16 @@ impl Model {
         self.pending == self.schedule.accum
     }
 
-    /// The update of a last window shorter than `accum`. As in client.py, its
-    /// gradients are still divided by `accum`.
+    /// The update of a last window shorter than `accum`.
     pub fn finish(&mut self) {
         if self.pending > 0 {
             self.optimize();
         }
+    }
+
+    /// Too many skipped updates: client.py gives the task up.
+    pub fn abandoned(&self) -> bool {
+        self.skipped >= NONFINITE_STEP_LIMIT
     }
 
     /// Accumulates the gradients of one batch; `tokens` is `[batch, seq]`, row-major.
@@ -676,25 +707,58 @@ impl Model {
         (self.head.grad_sum_squares() + self.params().map(Param::grad_sum_squares).sum::<f64>()).sqrt()
     }
 
-    pub fn optimize(&mut self) {
+    /// `_rescale_partial_grads`, then `_NonFiniteGuard.step`. False when non-finite
+    /// gradients made it skip the update: they are dropped and the moments kept.
+    pub fn optimize(&mut self) -> bool {
+        // Gradients are divided by `accum`: a short window is brought to its mean.
+        let window = std::mem::take(&mut self.pending);
+        let Schedule { accum, clip_norm, lr, warmup, emb_shared } = self.schedule;
+        let mean_scale = if (1..accum).contains(&window) { accum as f64 / window as f64 } else { 1.0 };
+        let norm = self.grad_norm() * mean_scale;
+        if !norm.is_finite() || !self.engram.as_ref().is_none_or(Engram::grads_finite) {
+            self.skipped += 1;
+            self.drop_grads();
+            self.trace.mark(format_args!("update skipped: non-finite gradients ({})", self.skipped));
+            return false;
+        }
+        let clip = clip_norm.map_or(1.0, |max| clip_scale(norm, max));
+        let lr = lr * warmup_scale(self.step, warmup);
         self.step += 1;
-        self.pending = 0;
-        let grad_scale = self.schedule.clip_norm.map_or(1.0, |max| clip_scale(self.grad_norm(), max));
-        let update = Update { opt: self.opt, step: self.step, grad_scale };
+        let opt = AdamW { lr, ..AdamW::default() };
+        let update = Update { opt, step: self.step, grad_scale: mean_scale as f32 * clip };
         let device = self.device.clone();
+        let mean_before = (emb_shared < 1.0).then(|| self.head.row_mean());
         self.head.apply(&update);
+        if let Some(mean_before) = mean_before {
+            self.head.keep_shared_shift(&mean_before, emb_shared);
+        }
         if let Some(engram) = &mut self.engram {
-            engram.apply(update.opt.lr, update.step);
+            engram.apply(lr, update.step, mean_scale as f32);
         }
         for param in self.params_mut() {
             param.apply(&update, &device);
         }
         self.trace.mark(format_args!("update {}: optimizers on the host and upload", update.step));
+        true
+    }
+
+    fn drop_grads(&mut self) {
+        self.head.zero_grad();
+        if let Some(engram) = &mut self.engram {
+            engram.zero_grad();
+        }
+        for param in self.params_mut() {
+            param.grad = None;
+        }
+    }
+
+    /// The server's flat vector, in pieces: everything but the engram.
+    pub fn base_weights(&self) -> impl Iterator<Item = &[f32]> {
+        self.head.weights_by_slice().chain(self.params().map(|param| param.master.weights.as_slice()))
     }
 
     pub fn write_weights(&self, out: &mut impl Write) -> io::Result<()> {
-        self.head.write_weights(out)?;
-        self.params().try_for_each(|param| flat::write(out, &param.master.weights))?;
+        self.base_weights().try_for_each(|piece| flat::write(out, piece))?;
         self.engram.iter().try_for_each(|engram| engram.write_weights(out))
     }
 
@@ -725,7 +789,7 @@ mod tests {
 
     const TINY: ModelConfig = ModelConfig::TINY;
     const BATCH: usize = 2;
-    const EVERY_STEP: Schedule = Schedule { accum: 1, clip_norm: None };
+    const EVERY_STEP: Schedule = Schedule { accum: 1, clip_norm: None, emb_shared: 1.0, ..Schedule::CLIENT };
 
     fn batch() -> (Vec<i64>, Vec<i64>) {
         batch_from(1)
@@ -809,7 +873,7 @@ mod tests {
     #[test]
     fn accumulation_matches_a_larger_batch() {
         let (first, second) = (batch_from(1), batch_from(2));
-        let mut split = model(Schedule { accum: 2, clip_norm: None });
+        let mut split = model(Schedule { accum: 2, ..EVERY_STEP });
         let losses = [&first, &second].map(|(tokens, targets)| split.backward(tokens, targets, BATCH));
         let mut whole = model(EVERY_STEP);
         let want = whole.backward(&[first.0, second.0].concat(), &[first.1, second.1].concat(), 2 * BATCH);
@@ -821,7 +885,7 @@ mod tests {
 
     #[test]
     fn updates_come_every_accum_steps_and_at_the_end() {
-        let mut model = model(Schedule { accum: 3, clip_norm: None });
+        let mut model = model(Schedule { accum: 3, ..EVERY_STEP });
         let (tokens, targets) = batch();
         let updates = (0..4).map(|_| {
             model.train_step(&tokens, &targets, BATCH);
@@ -834,23 +898,26 @@ mod tests {
         assert_eq!(model.step, 2);
     }
 
+    /// Clipping and both optimizers see the window's mean, not its sum over `accum`.
     #[test]
-    fn a_short_last_window_is_still_divided_by_accum() {
+    fn a_short_last_window_is_brought_to_its_mean() {
         let (tokens, targets) = batch();
-        let grads = [1, 4].map(|accum| {
-            let mut model = model(Schedule { accum, clip_norm: None });
+        let [short, whole] = [4, 1].map(|accum| {
+            let mut model = model(Schedule { accum, clip_norm: Some(1e-3), ..EVERY_STEP });
             model.backward(&tokens, &targets, BATCH);
-            base_grads(&model)
+            model.finish();
+            model
         });
-        let quarter: Vec<f32> = grads[0].iter().map(|grad| grad / 4.0).collect();
-        assert_close("base", &grads[1], &quarter);
+        assert_close("base", &seen_by_adamw(&short), &seen_by_adamw(&whole));
+        let engram = |model: &Model| model.engram.as_ref().unwrap().exp_avg().to_vec();
+        assert_close("engram", &engram(&short), &engram(&whole));
     }
 
     #[test]
     fn clipping_rescales_the_base_gradients_only() {
         let (tokens, targets) = batch();
         for max_norm in [1e-3, 1e6] {
-            let mut model = model(Schedule { accum: 1, clip_norm: Some(max_norm) });
+            let mut model = model(Schedule { clip_norm: Some(max_norm), ..EVERY_STEP });
             model.backward(&tokens, &targets, BATCH);
             let (base, engram) = (base_grads(&model), model.engram.as_ref().unwrap().grad());
             model.optimize();
@@ -870,10 +937,132 @@ mod tests {
         assert!(clip_scale(f64::NAN, 1.0).is_nan());
     }
 
+    /// Zero gradients leave AdamW only its weight decay, `1 - lr * 0.01`.
+    fn decay_only_update(model: &mut Model) -> bool {
+        let device = model.device.clone();
+        for param in model.params_mut() {
+            param.grad = Some(Tensor::zeros([param.numel()], &device));
+        }
+        model.optimize()
+    }
+
+    fn is_matrix(name: &str) -> bool {
+        name.contains(".attn.") || name.contains(".mlp.")
+    }
+
+    #[test]
+    fn only_matrices_decay() {
+        let mut model = model(EVERY_STEP);
+        let wte = model.head.weights();
+        let before: Vec<Vec<f32>> = model.params().map(|param| param.master.weights.clone()).collect();
+        assert!(decay_only_update(&mut model));
+        assert_eq!(model.head.weights(), wte);
+        let decay = (1.0 - 1e-4 * 0.01) as f32;
+        for (param, before) in model.params().zip(before) {
+            let name = &param.master.name;
+            let want: Vec<f32> = before.iter().map(|w| if is_matrix(name) { w * decay } else { *w }).collect();
+            assert_eq!(param.master.weights, want, "{name}");
+        }
+    }
+
+    /// Expected values from `_warmup_lr_scale`.
+    #[test]
+    fn warmup_scale_matches_client() {
+        let cases = [(0, 0), (5, 0), (0, 4), (1, 4), (3, 4), (9, 4)];
+        let got = cases.map(|(applied, warmup)| warmup_scale(applied, warmup));
+        assert_eq!(got, [1.0, 1.0, 0.25, 0.5, 1.0, 1.0]);
+    }
+
+    /// A skipped update does not move the warmup on.
+    #[test]
+    fn warmup_counts_applied_updates() {
+        let mut model = model(Schedule { warmup: 4, ..EVERY_STEP });
+        let matrix = |model: &Model| model.params().find(|p| is_matrix(&p.master.name)).unwrap().master.weights.clone();
+        let mut want = matrix(&model);
+        for scale in [0.25, 0.5] {
+            let decay = (1.0 - 1e-4 * scale * 0.01) as f32;
+            want.iter_mut().for_each(|w| *w *= decay);
+            assert!(decay_only_update(&mut model));
+            let (tokens, targets) = batch();
+            model.backward(&tokens, &targets, BATCH);
+            model.ln_f_w.grad = Some(Tensor::full([TINY.dim], f32::NAN, &model.device));
+            assert!(!model.optimize());
+        }
+        assert_eq!(matrix(&model), want);
+    }
+
+    /// Odd attempts break the base gradients, even ones the engram's.
+    #[test]
+    fn non_finite_gradients_skip_the_update() {
+        let mut model = model(EVERY_STEP);
+        let (tokens, targets) = batch();
+        let weights = |model: &Model| {
+            let mut out = Vec::new();
+            model.write_weights(&mut out).unwrap();
+            out
+        };
+        let before = weights(&model);
+        for skipped in 1..=NONFINITE_STEP_LIMIT {
+            assert!(!model.abandoned());
+            model.backward(&tokens, &targets, BATCH);
+            if skipped % 2 == 0 {
+                let nan = vec![f32::NAN; TINY.max_seq_len * TINY.dim];
+                model.engram.as_mut().unwrap().backward(&tokens[..TINY.max_seq_len], TINY.max_seq_len, &nan);
+            } else {
+                model.ln_f_b.grad = Some(Tensor::full([TINY.dim], f32::INFINITY, &model.device));
+            }
+            assert!(!model.optimize());
+            assert_eq!((model.step, model.skipped), (0, skipped));
+            assert!(model.params().all(|param| param.grad.is_none()));
+            assert!(model.head.grad().iter().all(|g| *g == 0.0));
+            assert!(model.engram.as_ref().unwrap().grad().iter().all(|g| *g == 0.0));
+        }
+        assert!(model.abandoned());
+        assert_eq!(weights(&model), before);
+        assert!(model.params().all(|param| param.master.exp_avg.iter().all(|m| *m == 0.0)));
+    }
+
+    /// Of the update's shift shared by every row, `emb_shared` stays; the rest of the update is kept.
+    #[test]
+    fn the_embedding_keeps_a_share_of_its_shared_shift() {
+        let (tokens, targets) = batch();
+        let mut models = [1.0, 0.1].map(|emb_shared| model(Schedule { emb_shared, ..EVERY_STEP }));
+        let before = models[0].head.weights();
+        let [plain, projected] = models.each_mut().map(|model| {
+            model.backward(&tokens, &targets, BATCH);
+            assert!(model.optimize());
+            model.head.weights()
+        });
+        let rows = before.len() / TINY.dim;
+        let column_mean = |a: &[f32], b: &[f32]| -> Vec<f32> {
+            let mut mean = vec![0.0f64; TINY.dim];
+            for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                mean[i % TINY.dim] += f64::from(a - b) / rows as f64;
+            }
+            mean.into_iter().map(|m| m as f32).collect()
+        };
+        // Subtracting one shift from weights of a similar size rounds the same way
+        // each time, so the means keep up to an ulp of the largest weight.
+        let ulp = f32::EPSILON * before.iter().fold(0f32, |max, w| max.max(w.abs()));
+        let assert_within = |what: &str, got: &[f32], want: &[f32]| {
+            let error = got.iter().zip(want).fold(0f32, |max, (a, b)| max.max((a - b).abs()));
+            assert!(error <= ulp, "{what}: error {error} against {ulp}");
+        };
+        let shared = column_mean(&plain, &before);
+        let kept: Vec<f32> = shared.iter().map(|s| s * 0.1).collect();
+        assert!(kept.iter().any(|s| s.abs() > 100.0 * ulp), "too small a shift to test");
+        assert_within("kept shift", &column_mean(&projected, &before), &kept);
+        let removed = column_mean(&projected, &plain);
+        for (row, (projected, plain)) in projected.chunks(TINY.dim).zip(plain.chunks(TINY.dim)).enumerate() {
+            let diff: Vec<f32> = projected.iter().zip(plain).map(|(a, b)| a - b).collect();
+            assert_within(&format!("row {row}"), &diff, &removed);
+        }
+    }
+
     /// Expected values from `clip_grad_norm_` (to 1) and `torch.optim.AdamW`.
     #[test]
     fn clipped_updates_match_torch() {
-        let mut master = Master::new("test".into(), vec![0.5, -2.0, 1e-3]);
+        let mut master = Master::new("test".into(), vec![0.5, -2.0, 1e-3], true);
         for (step, grad) in (1..).zip([[3.0, 4.0, 0.0], [0.01, -0.02, 0.03], [-5.0, 12.0, 1.0]]) {
             let grad_scale = clip_scale(norm(&grad), 1.0);
             master.apply(&grad, &Update { opt: AdamW::default(), step, grad_scale });

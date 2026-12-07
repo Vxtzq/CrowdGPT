@@ -1,6 +1,6 @@
 //! `EngramMemory`: each (previous, current) token pair hashes to a learned row,
 //! added to the current token's embedding. The table stays in host RAM, with
-//! its `torch.optim.SparseAdam`.
+//! client.py's `_EngramAdam`.
 
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -9,7 +9,7 @@ use crate::flat::{self, Weights};
 
 const INIT_STD: f32 = 0.02;
 
-/// `SparseAdam`'s defaults; unlike the base model's AdamW, no weight decay.
+/// `_EngramAdam`'s defaults; unlike the base model's AdamW, no weight decay.
 const BETA1: f64 = 0.9;
 const BETA2: f64 = 0.999;
 const EPS: f64 = 1e-8;
@@ -67,21 +67,30 @@ impl Engram {
         }
     }
 
+    pub fn grads_finite(&self) -> bool {
+        self.grads.values().flatten().all(|g| g.is_finite())
+    }
+
+    pub fn zero_grad(&mut self) {
+        self.grads.clear();
+    }
+
     /// Untouched rows keep their moments too, while `step` counts every step.
-    pub fn apply(&mut self, lr: f64, step: u32) {
-        let bias_correction1 = 1.0 - BETA1.powi(step as i32);
-        let bias_correction2 = 1.0 - BETA2.powi(step as i32);
-        let step_size = (lr * bias_correction2.sqrt() / bias_correction1) as f32;
+    /// Unlike `SparseAdam`, eps is added after the bias correction of `v`.
+    pub fn apply(&mut self, lr: f64, step: u32, grad_scale: f32) {
+        let step_size = (lr / (1.0 - BETA1.powi(step as i32))) as f32;
+        let bias_correction2 = (1.0 - BETA2.powi(step as i32)) as f32;
         // Subtracted in f64, as torch does: 1 - 0.999 loses digits in f32.
-        let (rate1, rate2, eps) = ((1.0 - BETA1) as f32, (1.0 - BETA2) as f32, EPS as f32);
+        let (beta1, beta2, rate1, rate2) = (BETA1 as f32, BETA2 as f32, (1.0 - BETA1) as f32, (1.0 - BETA2) as f32);
         for (row, grad) in self.grads.drain() {
             let range = row * self.dim..(row + 1) * self.dim;
             let (p, m) = (&mut self.weights[range.clone()], &mut self.exp_avg[range.clone()]);
             let v = &mut self.exp_avg_sq[range];
             for (i, g) in grad.into_iter().enumerate() {
-                m[i] += (g - m[i]) * rate1;
-                v[i] += (g * g - v[i]) * rate2;
-                p[i] -= step_size * (m[i] / (v[i].sqrt() + eps));
+                let g = g * grad_scale;
+                m[i] = m[i] * beta1 + g * rate1;
+                v[i] = v[i] * beta2 + g * g * rate2;
+                p[i] -= m[i] / ((v[i] / bias_correction2).sqrt() + EPS as f32) * step_size;
             }
         }
     }
@@ -134,22 +143,23 @@ mod tests {
         assert_eq!(engram.rows(&tokens, 3), [151_668, 67_617, 143_819, 921, 200_640, 127_329]);
     }
 
-    /// Expected values from `torch.optim.SparseAdam(lr=1e-4)`; row 0 skips the second step.
+    /// Expected values from client.py's `_EngramAdam(lr=1e-4)`. Rows 0 and 1 skip
+    /// the second step; row 1's gradients are small enough for eps to matter.
     #[test]
-    fn updates_match_torch() {
+    fn updates_match_client() {
         let mut engram = engram(4, 2);
         engram.weights = vec![0.1, -0.2, 0.3, 0.4, -0.5, 0.6, 0.7, -0.8];
         let steps: [&[(usize, [f32; 2])]; 3] = [
-            &[(0, [0.5, -1.0]), (2, [2.0, 0.25])],
+            &[(0, [0.5, -1.0]), (1, [1e-7, -3e-8]), (2, [2.0, 0.25])],
             &[(2, [-0.75, 3.0])],
-            &[(0, [-0.125, 0.5]), (2, [1.0, -1.5])],
+            &[(0, [-0.125, 0.5]), (1, [-2e-7, 5e-8]), (2, [1.0, -1.5])],
         ];
         for (step, touched) in (1..).zip(steps) {
             engram.grads = touched.iter().map(|(row, grad)| (*row, grad.to_vec())).collect();
-            engram.apply(1e-4, step);
+            engram.apply(1e-4, step, 1.0);
             assert!(engram.grads.is_empty());
         }
-        let want = [0.099_859_7, -0.199_877_14, 0.3, 0.4, -0.500_189_36, 0.599_793_67, 0.7, -0.8];
+        let want = [0.099_859_7, -0.199_877_14, 0.299_938_29, 0.400_055_59, -0.500_189_36, 0.599_793_67, 0.7, -0.8];
         for (got, want) in engram.weights.iter().zip(want) {
             assert!((got - want).abs() < 1e-7, "{got} instead of {want}");
         }

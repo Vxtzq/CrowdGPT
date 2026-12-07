@@ -179,7 +179,7 @@ pub fn run(args: &Args) -> ExitCode {
     let engram_rows = if args.no_engram { 0 } else { full.engram_rows };
     let config = ModelConfig { n_layers: layers, engram_rows, ..full };
 
-    let schedule = Schedule { accum: args.accum, clip_norm: args.clip_norm };
+    let schedule = Schedule { accum: args.accum, clip_norm: args.clip_norm, ..Schedule::CLIENT };
     let mut weights = Weights::random(WEIGHT_SEED);
     let mut model = Model::new(config, seq, args.chunks.chunks(), schedule, &device, &mut weights);
     if model.trace.enabled() {
@@ -207,6 +207,10 @@ pub fn run(args: &Args) -> ExitCode {
     }
     model.finish();
     device.sync().expect("device failed during the measured steps");
+    if model.abandoned() {
+        eprintln!("crowdgpt-burn bench: non-finite gradients; client.py would have abandoned the task");
+        return ExitCode::FAILURE;
+    }
     let seconds = start.elapsed().as_secs_f64();
 
     // Keys sorted, as json.dumps(sort_keys=True) writes them.

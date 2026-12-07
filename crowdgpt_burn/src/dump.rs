@@ -4,7 +4,9 @@
 //! In: `config.json`, `weights.f32` (see flat.rs), `tokens.i64` and
 //! `targets.i64` (`[steps, batch, seq]`, little-endian).
 //! Out: `burn_losses.json`, `burn_grads.f32` (the first update's, before
-//! clipping) and `burn_weights.f32`, both laid out like the weights.
+//! clipping) and `burn_weights.f32`, both laid out like the weights; with
+//! `sparseFrac` in the config, `burn_delta.spk2`, the base model's delta as
+//! client.py would send it.
 
 use std::error::Error;
 use std::fs::{self, File};
@@ -18,6 +20,7 @@ use crate::bench::ChunkArgs;
 use crate::devices::Selector;
 use crate::flat::Weights;
 use crate::model::{Model, ModelConfig, Schedule};
+use crate::spk2;
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -46,6 +49,10 @@ fn number(config: &Value, key: &str) -> Result<usize, String> {
     config[key].as_u64().map(|value| value as usize).ok_or(format!("config.json: {key} is not a whole number"))
 }
 
+fn float(config: &Value, key: &str) -> Result<f64, String> {
+    config[key].as_f64().ok_or(format!("config.json: {key} is not a number"))
+}
+
 fn read_ids(path: &Path) -> Result<Vec<i64>, Box<dyn Error>> {
     let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
     Ok(bytes.chunks_exact(8).map(|id| i64::from_le_bytes(id.try_into().expect("8 bytes"))).collect())
@@ -66,7 +73,13 @@ fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
         engram_rows: number(&text, "engramRows")?,
     };
     let (batch, seq) = (number(&text, "batch")?, number(&text, "seq")?);
-    let schedule = Schedule { accum: number(&text, "accum")?, clip_norm: text["clipNorm"].as_f64() };
+    let schedule = Schedule {
+        accum: number(&text, "accum")?,
+        clip_norm: text["clipNorm"].as_f64(),
+        lr: float(&text, "lr")?,
+        warmup: number(&text, "warmupSteps")? as u32,
+        emb_shared: float(&text, "embShared")?,
+    };
     let (tokens, targets) = (read_ids(&file("tokens.i64"))?, read_ids(&file("targets.i64"))?);
     if batch * seq == 0 || schedule.accum == 0 || tokens.is_empty() {
         return Err("config.json: batch, seq, accum and the token count must be positive".into());
@@ -92,11 +105,23 @@ fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
                 let mut out = BufWriter::new(File::create(file("burn_grads.f32"))?);
                 model.write_grads(&mut out)?;
             }
-            model.optimize();
+            if !model.optimize() {
+                return Err(format!("update at step {step} skipped: non-finite gradients").into());
+            }
         }
     }
     let mut out = BufWriter::new(File::create(file("burn_weights.f32"))?);
     model.write_weights(&mut out)?;
     fs::write(file("burn_losses.json"), json!(losses).to_string())?;
+
+    if let Some(frac) = text["sparseFrac"].as_f64() {
+        let mut start = Weights::open(&file("weights.f32"))?;
+        let mut writer = spk2::Writer::new(model.base_weights().map(<[f32]>::len).sum(), frac);
+        for piece in model.base_weights().flat_map(|weights| weights.chunks(1 << 20)) {
+            let before = start.take(piece.len(), |_| unreachable!("read from the file"));
+            writer.feed(&piece.iter().zip(&before).map(|(after, before)| after - before).collect::<Vec<_>>());
+        }
+        fs::write(file("burn_delta.spk2"), writer.finish())?;
+    }
     Ok(())
 }

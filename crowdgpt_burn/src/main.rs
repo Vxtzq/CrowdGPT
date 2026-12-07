@@ -9,6 +9,7 @@ mod engram;
 mod flat;
 mod head;
 mod model;
+mod spk2;
 
 use std::process::ExitCode;
 

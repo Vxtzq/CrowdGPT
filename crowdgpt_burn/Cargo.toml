@@ -10,4 +10,5 @@ publish = false
 [dependencies]
 burn = { version = "0.22.1", features = ["vulkan", "flex", "fusion", "autotune"] }
 clap = { version = "4", features = ["derive"] }
+half = "2"
 serde_json = "1"
