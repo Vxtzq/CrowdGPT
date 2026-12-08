@@ -1020,7 +1020,7 @@ def _load_tokenizer_worker():
         candidates = [TOKENIZER_REPO, "Qwen/Qwen3-0.6B", "Vxtzq/Crowd-v1.6"]
         for repo in candidates:
             try:
-                tok = AutoTokenizer.from_pretrained(repo, trust_remote_code=True)
+                tok = AutoTokenizer.from_pretrained(repo, trust_remote_code=False)
                 if len(tok) >= 151000:
                     TOKENIZER = tok; log.info(f"Tokenizer loaded: {repo} ({len(tok)} tokens)"); return
             except Exception: continue
