@@ -66,9 +66,10 @@ jobs:
 
       # Fails when client.py / client.html changed after the release was signed,
       # i.e. when clients that are behind would fail the update hash check.
-      # Contributors cannot sign releases in pull requests.
+      # Contributors cannot sign releases in pull requests, nor on their forks, where every
+      # pushed branch that touches the client would fail here.
       - name: Release signature matches client files
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !github.event.repository.fork
         run: python tools/sign_release.py verify
 
   # The job above stubs torch/numpy/requests, so every test that needs them is skipped there:
