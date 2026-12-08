@@ -88,6 +88,17 @@ impl ModelConfig {
         max_seq_len: 130,
         engram_rows: 200,
     };
+
+    /// Weights in the server's flat vector: the head, the blocks and the final norm.
+    pub fn base_numel(&self) -> usize {
+        let Self { vocab_size, dim, n_layers, n_heads, n_kv_heads, head_dim, mlp_hidden, .. } = *self;
+        let attention = (n_heads + 2 * n_kv_heads) * head_dim * dim + dim * dim;
+        vocab_size * dim + n_layers * (4 * dim + attention + 3 * mlp_hidden * dim) + 2 * dim
+    }
+
+    pub fn engram_numel(&self) -> usize {
+        self.engram_rows * self.dim
+    }
 }
 
 /// Per-stage progress on stderr when `CROWDGPT_BURN_TRACE=1`. Each line first
@@ -849,6 +860,16 @@ mod tests {
         let scale = want.iter().fold(0f32, |max, x| max.max(x.abs()));
         let error = got.iter().zip(want).fold(0f32, |max, (a, b)| max.max((a - b).abs()));
         assert!(scale > 0.0 && error <= 1e-4 * scale, "{what}: error {error} against {scale}");
+    }
+
+    #[test]
+    fn sizes_match_model_and_client() {
+        let engram = model(EVERY_STEP).engram.as_ref().map_or(0, Engram::numel);
+        assert_eq!(engram, TINY.engram_numel());
+        assert_eq!(model(EVERY_STEP).num_params(), TINY.base_numel() + TINY.engram_numel());
+        // client.py's EXPECTED_MODEL_SIZE and EXPECTED_ENGRAM_SIZE.
+        assert_eq!(ModelConfig::default().base_numel(), 657_787_392);
+        assert_eq!(ModelConfig::default().engram_numel(), 350_000_640);
     }
 
     #[test]

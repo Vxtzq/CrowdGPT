@@ -13,6 +13,7 @@ mod model;
 mod net;
 mod spk2;
 mod upload;
+mod weights;
 
 use std::process::ExitCode;
 

@@ -105,7 +105,7 @@ fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
     let device = args.device.open()?;
     let mut weights = Weights::open(&file("weights.f32"))?;
     let mut model = Model::new(config, seq, args.chunks.chunks(), schedule, &device, &mut weights);
-    if !weights.is_finished()? {
+    if !weights.is_finished() {
         return Err("weights.f32 is longer than the model".into());
     }
 
