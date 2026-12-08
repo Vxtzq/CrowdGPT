@@ -143,10 +143,15 @@ fn tensor(path: &Path, len: usize) -> Result<Stream> {
     Ok(Stream { from: Box::new(file.take((end - start) as u64)), format, len })
 }
 
+/// client.py's `CHECKPOINT_DIR`, where its installer puts it.
+pub fn checkpoint_dir() -> Option<PathBuf> {
+    let app = if cfg!(any(target_os = "macos", windows)) { "CrowdGPT" } else { "crowdgpt" };
+    Some(dirs::data_local_dir()?.join(app).join("checkpoints"))
+}
+
 /// The folder of cached files.
 pub fn cache_dir() -> Option<PathBuf> {
-    let app = if cfg!(any(target_os = "macos", windows)) { "CrowdGPT" } else { "crowdgpt" };
-    Some(dirs::data_local_dir()?.join(app).join("checkpoints").join("hf_weights").join("blobs"))
+    Some(checkpoint_dir()?.join("hf_weights").join("blobs"))
 }
 
 /// The task's weights from Hugging Face, as its `weights` names them: cached files when they

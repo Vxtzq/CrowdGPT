@@ -639,6 +639,16 @@ impl Model {
         self.skipped >= NONFINITE_STEP_LIMIT
     }
 
+    /// Updates done, `optimizerSteps` in the submission.
+    pub fn updates(&self) -> u32 {
+        self.step
+    }
+
+    /// Updates skipped for non-finite gradients.
+    pub fn skipped(&self) -> u32 {
+        self.skipped
+    }
+
     /// Accumulates the gradients of one batch; `tokens` is `[batch, seq]`, row-major.
     pub fn backward(&mut self, tokens: &[i64], targets: &[i64], batch: usize) -> f32 {
         let Chunks { loss: loss_chunk, job_rows, .. } = self.chunks;

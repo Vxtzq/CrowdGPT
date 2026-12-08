@@ -1,6 +1,5 @@
-//! crowdgpt-burn: CrowdGPT training on Burn, for GPUs PyTorch can't drive
-//! (Vulkan, Metal, WebGPU). The Python client keeps the protocol, the data and
-//! the uploads.
+//! crowdgpt-burn: the CrowdGPT client in Rust, training on Burn, for GPUs
+//! PyTorch can't drive (Vulkan, Metal, WebGPU).
 
 mod bench;
 mod data;
@@ -12,6 +11,7 @@ mod head;
 mod model;
 mod net;
 mod spk2;
+mod task;
 mod upload;
 mod weights;
 
@@ -34,6 +34,8 @@ enum Command {
     Devices,
     /// Train on given weights and tokens, for tools/compare_burn.py
     Dump(dump::Args),
+    /// Train a saved task and write its delta file, without the coordinator
+    Task(task::Args),
 }
 
 fn main() -> ExitCode {
@@ -41,5 +43,6 @@ fn main() -> ExitCode {
         Command::Bench(args) => bench::run(&args),
         Command::Devices => devices::run(),
         Command::Dump(args) => dump::run(&args),
+        Command::Task(args) => task::run(&args),
     }
 }
