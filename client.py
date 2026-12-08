@@ -3398,6 +3398,8 @@ def _predict_compiled(device=None):
         return False
     if dev is not None and _is_directml_device(dev):
         return False
+    if dev is not None and _inductor_skip_reason(dev):
+        return False
     nn_mod = getattr(nn, "Module", None)
     if nn_mod is None or not hasattr(nn_mod, "compile"):
         return False
@@ -3405,6 +3407,23 @@ def _predict_compiled(device=None):
 
 def _compile_backend():
     return (os.environ.get("CROWDGPT_COMPILE_BACKEND") or "inductor").strip()
+
+def _inductor_skip_reason(dev, autocast=(False, None)):
+    """Why inductor would leave the blocks eager on this CUDA device, or None.
+
+    Triton needs compute capability 7.0+. Below 8.0, inductor skips bf16 graphs with only a
+    warning, so a warm-up under bf16 autocast passes and the blocks still run eager (dynamo then
+    keeps that code eager for the rest of the process, fp32 calls included).
+    """
+    if getattr(dev, "type", None) != "cuda" or getattr(torch.version, "hip", None) or _compile_backend() != "inductor":
+        return None
+    try: major, minor = torch.cuda.get_device_capability(dev)
+    except Exception: return None
+    if major < 7:
+        return f"Triton needs CUDA compute capability 7.0+, this GPU is {major}.{minor}"
+    if autocast and autocast[0] and autocast[1] is torch.bfloat16 and major < 8:
+        return f"inductor does not compile bf16 below compute capability 8.0, this GPU is {major}.{minor}"
+    return None
 
 def _set_block_compiled(block, on, backend="inductor"):
     if on: block.compile(backend=backend, dynamic=False)
@@ -3431,6 +3450,10 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
     if not hasattr(nn.Module, "compile"):
         _COMPILE_RUNTIME_OK = False
         model._compile_status = "unsupported (torch too old)"; say(f"⚙️ torch.compile skipped: torch {torch.__version__} has no nn.Module.compile"); return False
+    reason = _inductor_skip_reason(dev, autocast)
+    if reason:
+        _COMPILE_RUNTIME_OK = False
+        model._compile_status = f"unsupported ({reason})"; say(f"⚙️ torch.compile skipped: {reason}; the blocks run eager"); return False
     ids = _resident_block_ids(model)
     if not ids:
         _COMPILE_RUNTIME_OK = False
@@ -4822,7 +4845,10 @@ def _add_mtp(model, loss, x, y, loss_scale=1.0):
 
 
 def _build_model(bn, device, iw, ie, emit, bs=1, sl=MAX_SEQ_LEN,
-                 u8_override=None, act_bytes_override=None, force_head_cpu=False, optim_offload=False):
+                 u8_override=None, act_bytes_override=None, force_head_cpu=False, optim_offload=False,
+                 autocast=None):
+    # autocast: what the round trains with (None = this backend's native choice). The compile
+    # warm-up must use it: a cohort that forces fp32 would otherwise warm up a bf16 graph.
     # Before the weights land on the device, so the check has memory to spare. Cached per device.
     _select_attention(device, sl, _pick_autocast(bn), emit)
     model = SotaGPT(bn, device, gpu_layers=None, bs=bs, sl=sl,
@@ -4834,7 +4860,7 @@ def _build_model(bn, device, iw, ie, emit, bs=1, sl=MAX_SEQ_LEN,
     _attach_paradigm(model, emit)
     _attach_mtp(model, emit)
     model.train()
-    _apply_block_compile(model, bs, sl, _pick_autocast(bn), emit)
+    _apply_block_compile(model, bs, sl, _pick_autocast(bn) if autocast is None else autocast, emit)
     return model
 
 def _paradigm_name():
@@ -6500,7 +6526,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                 model = _build_model(
                     train_backend, train_device, iw, ie, emit, bs=bs, sl=sl,
                     u8_override=_u8_override, act_bytes_override=_act_bytes_override,
-                    force_head_cpu=predegrade, optim_offload=offload,
+                    force_head_cpu=predegrade, optim_offload=offload, autocast=(ua, ad),
                 )
                 break
             except RuntimeError as e:

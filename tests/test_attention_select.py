@@ -262,5 +262,99 @@ class CompileTest(_Clean):
         self.assertIn("DirectML", m._compile_status)
 
 
+CUDA0 = torch.device("cuda", 0)
+
+
+def _gpu(cap, hip=None):
+    """Pretend the CUDA device has compute capability ``cap`` (no GPU needed: nothing runs on it)."""
+    return (mock.patch.object(torch.cuda, "get_device_capability", return_value=cap),
+            mock.patch.object(torch.version, "hip", hip))
+
+
+@unittest.skipUnless(hasattr(torch.nn.Module, "compile"), "needs nn.Module.compile")
+class InductorSupportTest(_Clean):
+    """Inductor cannot compile for every CUDA card, and on some it skips without an error.
+
+    Below compute capability 7.0 Triton refuses the card. Below 8.0 inductor skips bf16 graphs
+    with a warning, so a warm-up under bf16 autocast used to pass, the client logged the blocks
+    as compiled and sent X-Client-Compiled: 1, and they ran eager.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self._ok = client._COMPILE_RUNTIME_OK
+
+    def tearDown(self):
+        client._COMPILE_RUNTIME_OK = self._ok
+        super().tearDown()
+
+    def _apply(self, cap, autocast, hip=None):
+        m = _StubModel(device=CUDA0)
+        logs = []
+        cap_patch, hip_patch = _gpu(cap, hip)
+        with cap_patch, hip_patch, mock.patch.object(client, "_warm_compiled_block") as warm:
+            ok = client._apply_block_compile(m, 1, 16, autocast, emit=lambda kind, msg: logs.append(msg))
+        return ok, m, warm, logs
+
+    def test_gpu_without_triton_stays_eager_and_says_so(self):
+        for autocast in ((False, None), (True, torch.bfloat16)):
+            ok, m, warm, logs = self._apply((6, 1), autocast)
+            self.assertFalse(ok)
+            warm.assert_not_called()
+            self.assertTrue(all(b._compiled_call_impl is None for b in m.blocks))
+            self.assertTrue(m._compile_status.startswith("unsupported"))
+            self.assertTrue(any("7.0" in s and "6.1" in s for s in logs), logs)
+            self.assertFalse(client._predict_compiled(device=CUDA0))
+
+    def test_header_is_eager_before_the_first_build(self):
+        client._COMPILE_RUNTIME_OK = None
+        for cap, expected in (((6, 1), False), ((7, 5), True), ((8, 6), True)):
+            cap_patch, hip_patch = _gpu(cap)
+            with cap_patch, hip_patch:
+                self.assertEqual(client._predict_compiled(device=CUDA0), expected, cap)
+
+    def test_bf16_below_cc8_stays_eager_but_fp32_compiles(self):
+        ok, m, warm, logs = self._apply((7, 5), (True, torch.bfloat16))
+        self.assertFalse(ok)
+        warm.assert_not_called()
+        self.assertTrue(any("bf16" in s and "7.5" in s for s in logs), logs)
+        ok, m, warm, _ = self._apply((7, 5), (False, None))
+        self.assertTrue(ok)
+        warm.assert_called_once()
+        self.assertEqual(m._compiled_blocks, {0, 1, 2})
+
+    def test_bf16_compiles_from_cc8_and_rocm_is_not_checked(self):
+        for cap, hip in (((8, 6), None), ((6, 0), "6.2")):
+            ok, m, warm, _ = self._apply(cap, (True, torch.bfloat16), hip=hip)
+            self.assertTrue(ok, (cap, hip))
+            warm.assert_called_once()
+
+    def test_other_backends_are_not_checked(self):
+        os.environ["CROWDGPT_COMPILE_BACKEND"] = "aot_eager"
+        ok, _, warm, _ = self._apply((6, 1), (False, None))
+        self.assertTrue(ok)
+        warm.assert_called_once()
+
+    def test_build_model_warms_up_with_the_round_autocast(self):
+        with mock.patch.object(client, "SotaGPT", return_value=mock.MagicMock()), \
+             mock.patch.object(client, "_select_attention"), \
+             mock.patch.object(client, "_attach_paradigm"), mock.patch.object(client, "_attach_mtp"), \
+             mock.patch.object(client, "_pick_autocast", return_value=(True, torch.bfloat16)), \
+             mock.patch.object(client, "_apply_block_compile") as compile_:
+            client._build_model("CUDA", CPU, None, None, lambda *a: None, bs=2, sl=16, autocast=(False, None))
+            self.assertEqual(compile_.call_args.args[3], (False, None))
+            client._build_model("CUDA", CPU, None, None, lambda *a: None, bs=2, sl=16)
+            self.assertEqual(compile_.call_args.args[3], (True, torch.bfloat16))
+
+    def test_the_round_builds_with_the_autocast_it_trains_with(self):
+        import ast
+        tree = ast.parse(Path(client.__file__).read_text(encoding="utf-8"))
+        fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "run_single_round_wrapper")
+        calls = [n for n in ast.walk(fn) if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "_build_model"]
+        self.assertTrue(calls)
+        for call in calls:
+            self.assertEqual({k.arg: ast.unparse(k.value) for k in call.keywords}.get("autocast"), "(ua, ad)")
+
+
 if __name__ == "__main__":
     unittest.main()
