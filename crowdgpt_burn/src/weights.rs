@@ -354,7 +354,7 @@ async fn resume(client: &Client, url: &str, part: &Path, dest: &Path, size: Opti
     Ok(fs::rename(part, dest)?)
 }
 
-fn sha256(path: &Path) -> io::Result<String> {
+pub fn sha256(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 8 << 20];

@@ -12,6 +12,8 @@ use reqwest::header::{CONTENT_LENGTH, RANGE};
 
 pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
+pub const HUB: &str = "https://huggingface.co";
+
 /// Where a task's text comes from: its `datasetConfig` and cohort targets.
 pub struct Source {
     pub repo_id: String,
@@ -39,9 +41,9 @@ fn slice(source: &Source, chunk_bytes: u64) -> Range<u64> {
     start..(start + size).min(chunk_bytes)
 }
 
-/// Downloads the task's slice.
-pub async fn load(client: &reqwest::Client, source: &Source) -> Result<Windows> {
-    let (url, chunk_bytes) = locate(client, source).await?;
+/// Downloads the task's slice from `hub`.
+pub async fn load(client: &reqwest::Client, hub: &str, source: &Source) -> Result<Windows> {
+    let (url, chunk_bytes) = locate(client, hub, source).await?;
     let range = slice(source, chunk_bytes);
     let bytes = fetch(client, &url, range).await?;
     let tokens = bytes.chunks_exact(4).map(|token| u32::from_le_bytes(token.try_into().expect("4 bytes"))).collect();
@@ -49,10 +51,10 @@ pub async fn load(client: &reqwest::Client, source: &Source) -> Result<Windows> 
 }
 
 /// The chunk's address and size, under either of the names the dataset has used.
-async fn locate(client: &reqwest::Client, source: &Source) -> Result<(String, u64)> {
+async fn locate(client: &reqwest::Client, hub: &str, source: &Source) -> Result<(String, u64)> {
     let mut last = String::new();
     for name in [format!("chunk_{:04}.bin", source.chunk), format!("chunk_{}.bin", source.chunk)] {
-        let url = format!("https://huggingface.co/datasets/{}/resolve/main/chunks/{name}", source.repo_id);
+        let url = format!("{hub}/datasets/{}/resolve/main/chunks/{name}", source.repo_id);
         for _ in 0..2 {
             match client.head(&url).timeout(Duration::from_secs(30)).send().await {
                 Ok(response) if response.status().is_success() => {

@@ -7,7 +7,6 @@ use std::fs::{self, File};
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Instant;
 
@@ -104,7 +103,7 @@ pub struct Task {
 }
 
 /// Python's `bool()` of a JSON value.
-fn truthy(value: &Value) -> bool {
+pub fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(value) => *value,
@@ -305,14 +304,14 @@ pub struct Trainer {
 }
 
 impl Trainer {
-    /// Trains `task` from `start` on `windows` and writes its delta file. Checks `stop`
+    /// Trains `task` from `start` on `windows` and writes its delta file. Asks `stop`
     /// before each micro-step.
     pub fn run(
         &self,
         task: &Task,
         start: &Start,
         mut windows: Windows,
-        stop: &AtomicBool,
+        stop: impl Fn() -> bool,
         mut events: impl FnMut(Event),
     ) -> Result<Delta, Stop> {
         let mut weights = start.weights()?;
@@ -334,7 +333,7 @@ impl Trainer {
         let (mut update_loss, mut update_steps) = (0.0, 0_u32);
         let mut step = 0;
         while step < task.steps {
-            if stop.load(Ordering::Relaxed) {
+            if stop() {
                 events(Event::Trained { tokens: step * row_tokens, seconds: started.elapsed().as_secs_f64() });
                 return Err(Stop::Skip("Training interrupted. Partial progress was not submitted.".into()));
             }
@@ -517,25 +516,41 @@ fn run_file(args: &Args) -> Result<Delta, Stop> {
     let client = net::client().map_err(Stop::failed)?;
     let (start, windows) = runtime.block_on(async {
         let start = weights::from_hf(&client, &cache, &metadata, &config).await?;
-        data::Result::Ok((start, data::load(&client, &task.data).await?))
+        data::Result::Ok((start, data::load(&client, data::HUB, &task.data).await?))
     })?;
 
-    let stop = AtomicBool::new(false);
-    let mut shown = Instant::now();
-    let show = |event: Event| match event {
-        Event::Step { step, steps, loss, tokens_per_sec, seconds_left }
-            if shown.elapsed().as_secs() >= 5 || step == steps =>
-        {
-            shown = Instant::now();
-            let minutes = seconds_left / 60.0;
-            eprintln!("step {step}/{steps} | loss {loss:.4} | {tokens_per_sec:.0} tok/s | {minutes:.0} min left");
-        }
-        Event::Step { .. } => {}
-        Event::Trained { tokens, seconds } => eprintln!("Trained {tokens} tokens in {seconds:.0} s"),
-    };
+    let mut progress = Progress::default();
     // A panic, such as running out of GPU memory, ends the task, not the program.
-    thread::scope(|scope| scope.spawn(|| trainer.run(&task, &start, windows, &stop, show)).join())
+    let train = || trainer.run(&task, &start, windows, || false, |event| progress.show(&event));
+    thread::scope(|scope| scope.spawn(train).join())
         .unwrap_or_else(|_| Err(Stop::failed("training failed (see the panic above)")))
+}
+
+/// Logs training's progress every 5 s, and its end.
+pub struct Progress {
+    shown: Instant,
+}
+
+impl Default for Progress {
+    fn default() -> Self {
+        Self { shown: Instant::now() }
+    }
+}
+
+impl Progress {
+    pub fn show(&mut self, event: &Event) {
+        match *event {
+            Event::Step { step, steps, loss, tokens_per_sec, seconds_left }
+                if self.shown.elapsed().as_secs() >= 5 || step == steps =>
+            {
+                self.shown = Instant::now();
+                let minutes = seconds_left / 60.0;
+                eprintln!("step {step}/{steps} | loss {loss:.4} | {tokens_per_sec:.0} tok/s | {minutes:.0} min left");
+            }
+            Event::Step { .. } => {}
+            Event::Trained { tokens, seconds } => eprintln!("Trained {tokens} tokens in {seconds:.0} s"),
+        }
+    }
 }
 
 /// crowdgpt-burn's own folder for delta files: client.py removes the `delta-*.gz` in its
@@ -545,7 +560,7 @@ pub fn delta_dir() -> Option<PathBuf> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::io::Read;
 
     use half::bf16;
@@ -554,7 +569,7 @@ mod tests {
 
     use super::*;
 
-    fn cross(changes: Value) -> Value {
+    pub fn cross(changes: Value) -> Value {
         let mut cross = json!({
             "enabled": true, "targetSeed": 7, "targetLocalSteps": 500, "targetBatchSize": 2,
             "targetAccumSteps": 8, "targetAutocast": "fp32",
@@ -674,14 +689,19 @@ mod tests {
         assert!(aborted(cross(json!({"targetBatchSize": 0}))));
     }
 
-    const TINY: ModelConfig = ModelConfig::TINY;
+    pub const TINY: ModelConfig = ModelConfig::TINY;
 
-    /// A tiny pool task, with its start weights as the coordinator sends them; `poison`
-    /// turns one weight to NaN.
-    fn tiny(changes: Value, poison: Option<usize>) -> (Task, Start) {
+    /// A tiny pool task's metadata, with `changes` to its targets.
+    pub fn metadata(changes: Value) -> Value {
         let mut metadata = cross(changes);
         metadata["createdAt"] = json!(1.8e12);
         metadata["datasetConfig"] = json!({"tokensPerSample": TINY.max_seq_len + 1});
+        metadata
+    }
+
+    /// The coordinator's payload: `metadata` and the tiny model's start weights; `poison`
+    /// turns one weight to NaN.
+    pub fn payload(metadata: &Value, poison: Option<usize>) -> Vec<u8> {
         let mut bytes = Vec::new();
         let (random, device) = (&mut Weights::random(1), &Device::flex());
         let model = Model::new(TINY, TINY.max_seq_len, Chunks::default(), Schedule::CLIENT, device, random);
@@ -694,15 +714,20 @@ mod tests {
         let mut payload = (text.len() as u32).to_le_bytes().to_vec();
         payload.extend(text.as_bytes());
         payload.extend(values.iter().flat_map(|value| bf16::from_f32(*value).to_le_bytes()));
-        let (metadata, start) = weights::from_payload(payload, &TINY).unwrap();
+        payload
+    }
+
+    /// A tiny pool task, with its start weights as the coordinator sends them.
+    fn tiny(changes: Value, poison: Option<usize>) -> (Task, Start) {
+        let (metadata, start) = weights::from_payload(payload(&metadata(changes), poison), &TINY).unwrap();
         (Task::parse(&metadata, TINY).unwrap(), start)
     }
 
-    fn windows(task: &Task, tokens: &[u32]) -> Windows {
+    pub fn windows(task: &Task, tokens: &[u32]) -> Windows {
         Windows::new(tokens.to_vec(), TINY.max_seq_len + 1, task.seed.into()).unwrap()
     }
 
-    fn text(windows: usize) -> Vec<u32> {
+    pub fn text(windows: usize) -> Vec<u32> {
         let mut rng = crate::model::SplitMix64::new(2);
         (0..windows * (TINY.max_seq_len + 1)).map(|_| rng.below(TINY.vocab_size as u64) as u32).collect()
     }
@@ -713,7 +738,7 @@ mod tests {
         dir
     }
 
-    fn trainer(dir: &Path) -> Trainer {
+    pub fn trainer(dir: &Path) -> Trainer {
         Trainer { device: Device::flex(), chunks: Chunks::default(), dir: dir.to_owned() }
     }
 
@@ -722,7 +747,7 @@ mod tests {
     /// Trains into `dir`: the result, and the events on the way.
     fn train(dir: &Path, task: &Task, start: &Start, windows: Windows, stop: bool) -> Trained {
         let mut events = Vec::new();
-        let result = trainer(dir).run(task, start, windows, &AtomicBool::new(stop), |event| events.push(event));
+        let result = trainer(dir).run(task, start, windows, || stop, |event| events.push(event));
         (result, events)
     }
 
@@ -879,7 +904,7 @@ mod tests {
         let view = TensorView::new(Dtype::F32, vec![bytes.len() / 4], &bytes).unwrap();
         fs::write(&path, safetensors::serialize([("weights", view)], None).unwrap()).unwrap();
         let start = Start::Files(vec![(path.clone(), bytes.len() / 4)]);
-        let failed = trainer(&dir).run(&task, &start, windows(&task, &text(3)), &AtomicBool::new(false), |event| {
+        let failed = trainer(&dir).run(&task, &start, windows(&task, &text(3)), || false, |event| {
             if let Event::Trained { .. } = event {
                 fs::remove_file(&path).unwrap();
             }

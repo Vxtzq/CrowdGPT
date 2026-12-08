@@ -27,19 +27,29 @@ Names in `code` are client.py's.
   - offloads the optimizer;
   - or falls back to the CPU (`DegradeLadder`, `_cohort_predegrade`, `_optim_offload_ok`).
 
-  crowdgpt-burn has a single placement (see model.rs). A panic during training fails the task, and running out of GPU memory is such a panic. So `oomDownscales` is always 0.
+  crowdgpt-burn has a single placement (see model.rs). Running out of GPU memory is a panic, and a panic during training stops training (exit code 6), as it would come back every round. So `oomDownscales` is always 0.
 - **Batch size.** It is always the pool's `targetBatchSize`.
   - `declaredBatchSize` reports the same value: crowdgpt-burn has no local estimate like `recommend_batch_size`.
+  - For the same reason the task request declares 2 (`X-Client-Batch-Size` and `X-Client-Batch-Size-Declared`), the server's default `targetBatchSize`.
   - With a `targetBatchSize` of 0 (the server's per-client mode), training stops.
-- **Delta files** go to `checkpoints/crowdgpt-burn/`. client.py deletes the `delta-*.gz` files in `checkpoints/` that are older than an hour, even one still being uploaded.
+- **Backend.** `X-Client-Backend` is `BURN-` and Burn's runtime: `BURN-VULKAN` or `BURN-CPU`. client.py's names are PyTorch's runtimes (`CUDA`, `ROCM`, `MPS`, ...). The coordinator pools only clients with the same backend, so crowdgpt-burn trains alongside other crowdgpt-burn clients on the same runtime.
+- **Version.** `X-Client-Version` is 4.23, the client.py release whose protocol crowdgpt-burn speaks.
+- **GPU memory** is declared with `--vram-gb`, 8 GB by default; client.py measures it. The coordinator gives a pool 500 steps per 8 GB of its smallest member's memory.
+- **GPU name.** `X-Client-Gpu-Name` is the adapter's name from wgpu, which can differ from torch's. `X-Client-Compute-Cap` is empty, as client.py sends it off CUDA.
+- **Own state.** The saved session (`auth_token.json`), the install's id (`device_id.json`) and the measured speed (`throughput.json`) are crowdgpt-burn's own, in `checkpoints/crowdgpt-burn/`. To the coordinator it is another device, and the two clients' speeds don't mix.
+- **Delta files** go to `checkpoints/crowdgpt-burn/` too. client.py deletes the `delta-*.gz` files in `checkpoints/` that are older than an hour, even one crowdgpt-burn is still uploading. crowdgpt-burn removes its own the same way.
+- **Signing in.** `crowdgpt-burn run` takes `--user` with `--password` (or `CROWDGPT_PASSWORD`), `--token` (or `CROWDGPT_TOKEN`), the saved session, or `--anon`. It never asks for a password and saves no session.
+- **Between rounds** the wait doubles after each failed round, from 10 s to 5 min, as client.html's loop does. `client.py --headless` always waits 10 s.
+- **Stopping.** At the first Ctrl+C every wait and download ends; some of client.py's retries sleep through it. As in client.py, an upload gets 15 s more. SIGTERM is not handled: it ends crowdgpt-burn at once, while client.py treats it as Ctrl+C.
+- **Upload timeouts.** Every upload request may wait 900 s for the server. client.py waits 60 s for `/fl/submit/init`, 300 s for a chunk, 600 s for a direct upload and 900 s for `/fl/submit/finalize`.
 - **State folder.** `checkpoints` is the folder where the installer puts client.py:
   - `~/.local/share/crowdgpt` on Linux;
   - `~/Library/Application Support/CrowdGPT` on macOS;
   - `%LOCALAPPDATA%\CrowdGPT` on Windows.
 
   A client.py run from a git checkout keeps its own `checkpoints` folder next to it, and then the two clients don't share the weight cache.
-- **Task fields** are read only as JSON numbers. client.py's `int()` and `float()` also accept numeric strings. The server sends numbers.
-- **Logs** go to stderr, with different wording. Training progress comes as events (`task::Event`) for the interface.
+- **Server fields** are read only as JSON numbers: the task's and the round status's. client.py's `int()` and `float()` also accept numeric strings. The server sends numbers.
+- **Logs** go to stderr, with different wording. A server's reason that is not a string is shown as JSON, not as Python's `str` of it. Training progress comes as events (`task::Event`) for the interface.
 - **No `torch.compile`.** client.py compiles the blocks by default (`X-Client-Compiled`). This only changes rounding.
 
 ## Same math, other last bits
@@ -52,25 +62,19 @@ Names in `code` are client.py's.
 
 ## Not ported yet
 
-- **Protocol:**
-  - login and `/auth/me`;
-  - round status;
-  - the task request with its `X-Client-*` headers;
-  - the heartbeat;
-  - weights from the coordinator when Hugging Face has none;
-  - the upload, direct or chunked, and its retries;
-  - the measured speed (`throughput.json`, `X-Client-Tokens-Per-Sec`);
-  - the prefetch after an upload (`prefetch_latest_hf_weights`);
-  - removal of stale delta files.
 - **Interface:**
   - client.html in a webview;
-  - model previews (`model_preview`);
+  - signing in and registering there, and saving the session (`--login`, `--register`);
+  - model previews (`model_preview`, `--no-tokenizer`);
   - download progress;
-  - self-update.
+  - self-update (`--no-update`);
+  - the activity pause (`CROWDGPT_ACTIVITY_PAUSE*`): training pauses while the machine is busy with its CPU, RAM or VRAM.
+- **GPU check before a task** (`_gpu_preflight`): on CUDA and ROCm, client.py waits while another program holds the GPU's memory (`CROWDGPT_MIN_FREE_VRAM_GB`).
 - **Environment options.** Each one has client.py's default for now.
   - Training: `CROWDGPT_CLIENT_LR`, `CROWDGPT_CLIENT_ENGRAM_LR`, `CROWDGPT_CLIENT_GRAD_CLIP`, `CROWDGPT_EMB_SHARED`, `CROWDGPT_EMB_SHARED_AT` and `CROWDGPT_ENGRAM`. `bench` has `--no-engram`.
   - Delta: `CROWDGPT_DELTA_CODEC` with crowd_sparse's `CROWDGPT_SPARSE_*` options, `CROWDGPT_SPARSE_CONTAINER` (SK1), `CROWDGPT_ENGRAM_DELTA_MAX_FRAC` and `CROWDGPT_ENGRAM_DELTA_MASS`. `CROWDGPT_DILOCO_INNER` is only reported.
   - Weights: `CROWDGPT_PREFETCH`.
+  - Coordinators: `CROWDGPT_ORCHESTRATORS`, further coordinators to move on to when one can't be reached. crowdgpt-burn already moves on, but knows only `--server`.
   - Mid-task checkpoints: `CROWDGPT_UNIT_CHECKPOINT_EVERY` (`UnitCheckpoint`), off by default.
 - **Several GPUs:** `--gpu` workers and `CROWDGPT_GPUS`.
 - **Weight cache housekeeping:**
@@ -79,5 +83,5 @@ Names in `code` are client.py's.
 
 ## Not on the roadmap yet
 
-- **Activity pause.** It is on by default (`CROWDGPT_ACTIVITY_PAUSE*`): training pauses while the machine is busy with its CPU, RAM or VRAM.
+- **Other modes of client.py:** `--dry-run`, `--doctor`, `--web`, the terminal dashboard (`--tui`), `--debug` and the per-round timings (`TimingRecorder`).
 - **Experimental paradigms.** `--paradigm` and `CROWDGPT_PARADIGM` select solo, relora, dust or mosaic; crowdgpt-burn always reports `"paradigm": "backprop"`.

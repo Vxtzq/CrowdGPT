@@ -42,6 +42,15 @@ impl Selector {
         }
     }
 
+    /// `X-Client-Backend`: Burn and the runtime it trains on. The coordinator pools only
+    /// clients whose names match, as kernels round differently.
+    pub fn backend(&self) -> &'static str {
+        match self {
+            Self::Cpu => "BURN-CPU",
+            Self::Auto | Self::Gpu(_) => "BURN-VULKAN",
+        }
+    }
+
     pub fn open(&self) -> Result<Device, String> {
         match *self {
             Self::Auto => Ok(Device::wgpu(DeviceKind::DefaultDevice)),
@@ -63,6 +72,11 @@ impl Selector {
             }
         }
     }
+}
+
+/// The device's name, as `X-Client-Gpu-Name` sends it; `CPU` for Burn's CPU backend.
+pub fn name(device: &Device) -> String {
+    device.identity().map_or_else(|| "CPU".into(), |identity| identity.name)
 }
 
 pub fn run() -> ExitCode {
