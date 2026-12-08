@@ -913,6 +913,10 @@ DEFAULT_SERVER ="https://server.crowdgpt.net"
 DATASET_REPO_ID = "Vxtzq/CrowdGPT"
 TOKENIZER_REPO = "Qwen/Qwen3-0.6B"
 HF_MODEL_REPO_ID = "Vxtzq/Crowd-v1.6"
+# The run's public status, the same file the website's home page shows. It's served by Hugging Face,
+# so the dashboard can poll it without adding load on the coordinator.
+NETWORK_STATUS_URL = f"https://huggingface.co/{HF_MODEL_REPO_ID}/resolve/main/status.json"
+NETWORK_STATUS_INTERVAL = 300.0
 USE_HF_WEIGHTS = True
 UPLOAD_CHUNK_BYTES = 64 * 1024 * 1024
 MAX_DIRECT_UPLOAD_BYTES = 80 * 1024 * 1024
@@ -6921,6 +6925,17 @@ def _check_updates_between_rounds(emit):
         if check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); _restart_self(resume_training=True)
     except Exception: pass
 
+def _fetch_network_status():
+    """{"step": globalStep, "gpus": activeGpus} from NETWORK_STATUS_URL, or None if it can't be read."""
+    try:
+        r = requests.get(NETWORK_STATUS_URL, timeout=10)
+        if r.status_code != 200: return None
+        d = r.json()
+        step, gpus = d.get("globalStep"), d.get("activeGpus")
+    except Exception: return None
+    if not all(type(v) is int and v >= 0 for v in (step, gpus)): return None
+    return {"step": step, "gpus": gpus}
+
 class PywebviewSink:
     """Delivers Api events to the desktop window: a bounded queue drained by one thread once the page has loaded."""
     def __init__(self, window, ready_event):
@@ -6998,6 +7013,19 @@ class Api:
 
     def _add_sink(self, sink):
         self._sinks = [*self._sinks, sink]  # copy-on-write: emit() iterates a stable snapshot
+
+    def start_network_status(self, interval=None):
+        """Show the run's epoch and active GPUs on the dashboard: fetch them now, then every
+        NETWORK_STATUS_INTERVAL seconds. Called by the window and the web UI; a second call does nothing."""
+        if getattr(self, "_network_stop", None) is not None: return
+        self._network_stop = stop = threading.Event()
+        wait = NETWORK_STATUS_INTERVAL if interval is None else interval
+        def _loop():
+            while True:
+                st = _fetch_network_status()
+                if st is not None: self.emit('network', st)
+                if stop.wait(wait): return
+        threading.Thread(target=_loop, name="network-status", daemon=True).start()
 
     def emit(self, ev, data):
         if not self._sinks: return
@@ -8308,6 +8336,7 @@ def run_web(args, stop_event=None):
     _start_stall_watchdog()
     server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template, args.server, updates_managed=args.no_update),
                                     (cw.cli_credentials(args, os.environ), api._saved, do_login))
+    api.start_network_status()
     _start_hw_warmup(api, not (args.no_update or args.headless))  # headless: main() already checked
     _open_web_browser(args, open_url)
 
@@ -8515,6 +8544,7 @@ def run_gui(args):
         try: startup()
         except Exception: pass
         api._mark_ui_ready()
+        api.start_network_status()
         _start_hw_warmup(api, not args.no_update)
 
     subscribed = False

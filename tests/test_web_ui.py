@@ -1401,6 +1401,14 @@ class WebSinkReplay(unittest.TestCase):
         sink.send("logged_out", {})
         self.assertEqual(self._replay(sink), [(4, {"ev": "logged_out", "data": {}})])
 
+    def test_network_status_replays_the_latest(self):
+        sink = self._sink()
+        sink.send("network", {"step": 821, "gpus": 30})
+        sink.send("log", "a")
+        sink.send("network", {"step": 822, "gpus": 29})
+        self.assertEqual(self._replay(sink), [(2, {"ev": "log", "data": "a"}),
+                                              (3, {"ev": "network", "data": {"step": 822, "gpus": 29}})])
+
     def test_resume_gets_only_what_was_missed(self):
         sink = self._sink()
         sink.send("status", "training")      # 1
