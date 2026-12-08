@@ -1757,11 +1757,14 @@ name = "crowdgpt-burn"
 version = "0.1.0"
 dependencies = [
  "burn",
+ "chrono",
  "clap",
  "dirs 7.0.0",
  "flate2",
  "half",
+ "log",
  "rand_mt",
+ "ratatui",
  "reqwest",
  "rpassword",
  "safetensors 0.8.0",

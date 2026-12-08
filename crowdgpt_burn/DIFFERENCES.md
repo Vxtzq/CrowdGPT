@@ -40,7 +40,7 @@ Names in `code` are client.py's.
 - **Delta files** go to `checkpoints/crowdgpt-burn/` too. client.py deletes the `delta-*.gz` files in `checkpoints/` that are older than an hour, even one crowdgpt-burn is still uploading. crowdgpt-burn removes its own the same way.
 - **Signing in.** `crowdgpt-burn login` and `crowdgpt-burn register` are commands, not client.py's `--login` and `--register` options; like them they save the session and ask for a password that isn't given. `crowdgpt-burn run` takes `--user` with `--password` (or `CROWDGPT_PASSWORD`), `--token` (or `CROWDGPT_TOKEN`), the saved session, or `--anon`. It never asks for a password.
 - **Between rounds** the wait doubles after each failed round, from 10 s to 5 min, as client.html's loop does. `client.py --headless` always waits 10 s.
-- **Stopping.** At the first Ctrl+C or SIGTERM every wait and download ends; some of client.py's retries sleep through it. As in client.py, an upload gets 15 s more.
+- **Stopping.** At the first Ctrl+C or SIGTERM every wait and download ends; some of client.py's retries sleep through it. As in client.py, an upload gets 15 s more. The dashboard's s, which stops and starts training, ends them the same way.
 - **Upload timeouts.** Every upload request may wait 900 s for the server. client.py waits 60 s for `/fl/submit/init`, 300 s for a chunk, 600 s for a direct upload and 900 s for `/fl/submit/finalize`.
 - **State folder.** `checkpoints` is the folder where the installer puts client.py:
   - `~/.local/share/crowdgpt` on Linux;
@@ -49,7 +49,12 @@ Names in `code` are client.py's.
 
   A client.py run from a git checkout keeps its own `checkpoints` folder next to it, and then the two clients don't share the weight cache.
 - **Server fields** are read only as JSON numbers: the task's and the round status's. client.py's `int()` and `float()` also accept numeric strings. The server sends numbers.
-- **Logs** go to stderr, with different wording. A server's reason that is not a string is shown as JSON, not as Python's `str` of it. Training progress comes as events (`task::Event`) for the interface.
+- **Logs** are lines like client.py's (`12:00:00 [INFO] ...`, and `[status]`, `[train]` and `[progress]` without the dashboard), with different wording. Only crowdgpt-burn's own lines show, not its libraries'. A server's reason that is not a string is shown as JSON, not as Python's `str` of it.
+- **Terminal dashboard.**
+  - It has no "Model predictions" panel, as previews are not ported: Activity takes the whole right column.
+  - It opens once the session and the device are ready. An error before that is a plain line.
+  - When it closes after a refusal or a task this client can't train, the reason is printed again. client.py prints a fixed message per exit code.
+  - The terminal's raw mode makes Ctrl+C a key, which does what the signal does. q counts as the first Ctrl+C: another quits at once. In client.py two more Ctrl+C are needed after q.
 - **No `torch.compile`.** client.py compiles the blocks by default (`X-Client-Compiled`). This only changes rounding.
 
 ## Same math, other last bits
@@ -66,7 +71,6 @@ Names in `code` are client.py's.
   - client.html in a webview;
   - signing in and registering there;
   - model previews (`model_preview`, `--no-tokenizer`);
-  - download progress;
   - self-update (`--no-update`);
   - the activity pause (`CROWDGPT_ACTIVITY_PAUSE*`): training pauses while the machine is busy with its CPU, RAM or VRAM.
 - **GPU check before a task** (`_gpu_preflight`): on CUDA and ROCm, client.py waits while another program holds the GPU's memory (`CROWDGPT_MIN_FREE_VRAM_GB`).
@@ -77,11 +81,12 @@ Names in `code` are client.py's.
   - Coordinators: `CROWDGPT_ORCHESTRATORS`, further coordinators to move on to when one can't be reached. crowdgpt-burn already moves on, but knows only `--server`.
   - Mid-task checkpoints: `CROWDGPT_UNIT_CHECKPOINT_EVERY` (`UnitCheckpoint`), off by default.
 - **Several GPUs:** `--gpu` workers and `CROWDGPT_GPUS`.
+- **The log file** `logs/client.log` and its options (`CROWDGPT_LOG_FILE`, `CROWDGPT_LOG_LEVEL`, `CROWDGPT_LOG_MAX_BYTES`, `CROWDGPT_LOG_BACKUPS`).
 - **Weight cache housekeeping:**
   - the old `hf_weights/<revision>/` layout;
   - `*.bak` and `*.new` files next to client.py.
 
 ## Not on the roadmap yet
 
-- **Other modes of client.py:** `--dry-run`, `--doctor`, `--web`, the terminal dashboard (`--tui`), `--debug` and the per-round timings (`TimingRecorder`).
+- **Other modes of client.py:** `--dry-run`, `--doctor`, `--web`, `--debug` and the per-round timings (`TimingRecorder`).
 - **Experimental paradigms.** `--paradigm` and `CROWDGPT_PARADIGM` select solo, relora, dust or mosaic; crowdgpt-burn always reports `"paradigm": "backprop"`.

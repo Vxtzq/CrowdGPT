@@ -3,6 +3,7 @@
 //! background while the next round starts.
 
 use std::fs;
+use std::io::{self, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -13,6 +14,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
 use crate::bench::ChunkArgs;
 use crate::coordinator::{self, Coordinator, DEFAULT_SERVER, Flag, Refused, secs, shown};
+use crate::dashboard::{Dashboard, Header, Key};
 use crate::data;
 use crate::devices::{self, Selector};
 use crate::heartbeat::Heartbeat;
@@ -20,7 +22,8 @@ use crate::model::ModelConfig;
 use crate::net;
 use crate::state::{self, Throughput};
 use crate::submit::{Then, Uploader};
-use crate::task::{self, Event, Progress, Stop, Task, Trainer};
+use crate::task::{self, Event, Stop, Task, Trainer};
+use crate::view::{self, Status, Step};
 use crate::weights;
 
 /// Declared as this client's batch size: the server's default `targetBatchSize`. It trains
@@ -66,6 +69,22 @@ pub struct Args {
 
     #[command(flatten)]
     chunks: ChunkArgs,
+
+    /// Force the full-screen terminal dashboard
+    #[arg(long)]
+    tui: bool,
+
+    /// Use plain log lines instead of the dashboard
+    #[arg(long)]
+    no_tui: bool,
+}
+
+impl Args {
+    /// As client.py's `_tui_enabled`: on a terminal unless asked otherwise.
+    fn dashboard(&self) -> bool {
+        let term = std::env::var("TERM").unwrap_or_default().to_lowercase();
+        !self.no_tui && (self.tui || (term != "dumb" && term != "unknown" && io::stdout().is_terminal()))
+    }
 }
 
 /// How a run ends: client.py's headless exit codes.
@@ -101,6 +120,62 @@ impl From<Refused> for End {
     }
 }
 
+/// The user's say over the run: Ctrl+C, SIGTERM and the dashboard's keys, as client.py's
+/// `HeadlessRunControl`.
+#[derive(Clone, Default)]
+struct Control {
+    /// Ends waits and training: set to quit, and to pause.
+    stop: Flag,
+    quit: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+}
+
+impl Control {
+    /// The first stops training; the second quits at once.
+    fn quit(&self) {
+        if self.quit.swap(true, Ordering::Relaxed) {
+            if let Some(dashboard) = view::detach() {
+                dashboard.stop();
+            }
+            std::process::exit(130);
+        }
+        log::info!("Stopping: the current micro-step ends, and an upload gets 15 s more. Ctrl+C again quits now.");
+        self.stop.set();
+    }
+
+    fn quitting(&self) -> bool {
+        self.quit.load(Ordering::Relaxed)
+    }
+
+    /// Stops training at the next safe step, or starts it again.
+    fn toggle(&self) {
+        if self.quitting() {
+            return;
+        }
+        let paused = !self.paused.fetch_not(Ordering::Relaxed);
+        view::paused(paused);
+        if paused {
+            self.stop.set();
+            log::info!("Training stopped at the next safe step. Press s to start again.");
+        } else {
+            self.stop.clear();
+            log::info!("Training started.");
+        }
+    }
+
+    fn paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+
+    /// Waits while paused; whether to go on.
+    async fn resume(&self) -> bool {
+        while self.paused() && !self.quitting() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        !self.quitting()
+    }
+}
+
 /// What the rounds share.
 struct Client {
     coordinator: Coordinator,
@@ -119,8 +194,7 @@ struct Client {
     uploader: Uploader,
     /// Downloads the next weights after each upload.
     prefetch: bool,
-    /// The user's stop.
-    stop: Flag,
+    control: Control,
 }
 
 impl Client {
@@ -156,61 +230,76 @@ impl Client {
             .collect()
     }
 
-    /// Runs rounds until `max` (0: no limit), the user's stop, or a refusal.
-    async fn rounds(&mut self, max: u64) -> Exit {
+    /// Runs rounds until `max` (0: no limit), the user's quit, or a refusal; returns why it
+    /// ended early.
+    async fn rounds(&mut self, max: u64) -> (Exit, Option<String>) {
         let (mut count, mut fails) = (0, 0);
-        let exit = loop {
+        let (exit, reason) = loop {
+            if !self.control.resume().await {
+                break (Exit::Done, None);
+            }
             count += 1;
-            eprintln!("Round {count}{}", if max > 0 { format!("/{max}") } else { String::new() });
+            log::info!("Round {count}{}", if max > 0 { format!("/{max}") } else { String::new() });
             match self.round().await {
                 Ok(()) => fails = 0,
                 Err(End::Task(Stop::Skip(reason))) => {
-                    eprintln!("{reason}");
+                    log::info!("{reason}");
                     fails = 0;
                 }
                 Err(End::Task(Stop::Failed(error))) => {
-                    eprintln!("Round failed: {error}");
+                    log::error!("Round failed: {error}");
                     fails += 1;
                 }
                 Err(End::Task(Stop::Abort(reason))) => {
-                    eprintln!("Training stopped: {reason}");
-                    break Exit::Aborted;
+                    break (Exit::Aborted, Some(format!("Training stopped: {reason}")));
                 }
                 Err(End::Refused(reason)) => {
-                    eprintln!("The coordinator refused to hand out work ({reason}). Training stopped.");
-                    break Exit::Refused;
+                    let reason = format!("The coordinator refused to hand out work ({reason}). Training stopped.");
+                    break (Exit::Refused, Some(reason));
                 }
             }
-            if self.stop.is_set() || (max > 0 && count >= max) {
-                break Exit::Done;
+            if self.control.quitting() {
+                break (Exit::Done, None);
+            }
+            // As client.py: a round the user paused is not counted against `max`.
+            if self.control.paused() {
+                continue;
+            }
+            if max > 0 && count >= max {
+                break (Exit::Done, None);
             }
             // Every retry downloads the weights again.
             let wait = if fails == 0 { 10 } else { (10 << (fails - 1).min(5)).min(300) };
             if fails == 0 {
-                eprintln!("Round complete. Next round in {wait}s...");
+                log::info!("Round complete. Next round in {wait}s...");
             } else {
-                eprintln!("Round failed ({fails} in a row). Retrying in {wait}s...");
+                log::info!("Round failed ({fails} in a row). Retrying in {wait}s...");
             }
-            if self.stop.sleep(secs(f64::from(wait))).await {
-                break Exit::Done;
+            if self.control.stop.sleep(secs(f64::from(wait))).await && self.control.quitting() {
+                break (Exit::Done, None);
             }
         };
+        if let Some(reason) = &reason {
+            log::info!("{reason}");
+        }
         // The last delta uploads to the end, unless the user is quitting.
-        self.uploader.finish(self.stop.is_set().then(|| secs(15.0))).await;
-        exit
+        self.uploader.finish(self.control.stop.is_set().then(|| secs(15.0))).await;
+        (exit, reason)
     }
 
     async fn round(&mut self) -> Result<(), End> {
-        let Some(status) = self.coordinator.wait_for_round(&self.stop).await? else { return Ok(()) };
-        let heartbeat = Heartbeat::start(self.coordinator.clone(), status["current_round"].clone(), &self.stop);
-        let result = self.task(&heartbeat).await;
+        view::status(Status::Waiting);
+        let stop = &self.control.stop;
+        let Some(status) = self.coordinator.wait_for_round(stop).await? else { return Ok(()) };
+        let heartbeat = Heartbeat::start(self.coordinator.clone(), status["current_round"].clone(), stop);
+        let result = self.task(&heartbeat, status["current_round"].as_u64().unwrap_or(0)).await;
         let rejected = heartbeat.close().await;
         if !self.uploader.active() {
             remove_stale_deltas(&self.trainer.dir);
         }
         match (rejected, result) {
             // The heartbeat's refusal ends training whatever else ended the round, unless the user did.
-            (Some(reason), result) if !self.stop.is_set() => match result {
+            (Some(reason), result) if !self.control.stop.is_set() => match result {
                 Err(End::Refused(reason)) => Err(End::Refused(reason)),
                 Err(End::Task(stop @ (Stop::Failed(_) | Stop::Abort(_)))) => {
                     Err(End::Refused(format!("{reason} (the round had also failed: {stop})")))
@@ -222,38 +311,39 @@ impl Client {
     }
 
     /// The round's task: its metadata and weights, training, and its delta to the uploader.
-    async fn task(&mut self, heartbeat: &Heartbeat) -> Result<(), End> {
+    async fn task(&mut self, heartbeat: &Heartbeat, round: u64) -> Result<(), End> {
         let hardware = self.hardware();
-        eprintln!("Fetching task metadata...");
+        log::info!("Fetching task metadata...");
         let Some(metadata) = self.coordinator.task_metadata(&hardware, &heartbeat.end).await? else { return Ok(()) };
         let mut task = Task::parse(&metadata, self.config)?;
         if self.uploader.uploading(&task.id) {
             let id = shown(&task.id);
-            eprintln!(
+            log::info!(
                 "Task {id} is the one whose delta is still uploading; waiting for it to land before taking new \
                  work."
             );
-            self.uploader.wait(&self.stop).await;
+            self.uploader.wait(&self.control.stop).await;
             return Ok(());
         }
         heartbeat.track(Some(&task.id));
 
         let mut start = None;
         if metadata["weights"]["source"] == "huggingface" {
-            eprintln!("Checking weights on Hugging Face...");
-            match self.stop.unless(weights::from_hf(&self.http, &self.cache, &metadata, &self.config)).await {
+            log::info!("Checking weights on Hugging Face...");
+            let files = weights::from_hf(&self.http, &self.cache, &metadata, &self.config);
+            match self.control.stop.unless(files).await {
                 None => return Ok(()),
                 Some(Ok(files)) => start = Some(files),
                 Some(Err(error)) => {
-                    eprintln!("Hugging Face weight download failed: {error}");
-                    eprintln!("Falling back to coordinator weight stream...");
+                    log::info!("Hugging Face weight download failed: {error}");
+                    log::info!("Falling back to coordinator weight stream...");
                 }
             }
         }
         let start = match start {
             Some(start) => start,
             None => {
-                eprintln!("Downloading weights from coordinator...");
+                log::info!("Downloading weights from coordinator...");
                 let payload = self.coordinator.task_payload(&hardware, &self.config, &heartbeat.end).await?;
                 let Some((metadata, start)) = payload else { return Ok(()) };
                 task = Task::parse(&metadata, self.config)?;
@@ -261,22 +351,24 @@ impl Client {
                 start
             }
         };
-        let Some(windows) = self.stop.unless(data::load(&self.http, &self.hub, &task.data)).await else {
+        view::status(Status::Preparing);
+        let Some(windows) = self.control.stop.unless(data::load(&self.http, &self.hub, &task.data)).await else {
             return Ok(());
         };
         let windows = windows.map_err(Stop::from)?;
         let (chunk, count, steps, batch) = (task.data.chunk, windows.len(), task.steps, task.batch);
-        eprintln!("[COHORT] chunk {chunk}: {count} windows for {steps} steps x bs {batch}, in the pool's order");
+        log::info!("[COHORT] chunk {chunk}: {count} windows for {steps} steps x bs {batch}, in the pool's order");
 
         let task_id = task.id.clone();
         let (trainer, stop) = (Arc::clone(&self.trainer), heartbeat.end.clone());
         let training = tokio::task::spawn_blocking(move || {
-            let (mut progress, mut trained) = (Progress::default(), None);
-            let result = trainer.run(&task, &start, windows, || stop.is_set(), |event| {
-                if let Event::Trained { tokens, seconds } = event {
-                    trained = Some((tokens, seconds));
+            let mut trained = None;
+            let result = trainer.run(&task, &start, windows, || stop.is_set(), |event| match event {
+                Event::Status(status) => view::status(status),
+                Event::Step { step, steps, loss, tokens_per_sec, seconds_left } => {
+                    view::step(Step { step, steps, loss, tokens_per_sec, minutes_left: seconds_left / 60.0, round });
                 }
-                progress.show(&event);
+                Event::Trained { tokens, seconds } => trained = Some((tokens, seconds)),
             });
             (result, trained)
         });
@@ -287,19 +379,20 @@ impl Client {
         // whose next pool needs fewer steps. Not after the user's stop, as another program may
         // have been competing for the device.
         if let Some((tokens, seconds)) = trained
-            && !self.stop.is_set()
+            && !self.control.stop.is_set()
             && let Some(rate) = self.throughput.record(tokens, seconds)
         {
             let reported = self.throughput.reported().unwrap_or(rate);
             let this = tokens as f64 / seconds;
-            eprintln!(
+            log::info!(
                 "[THROUGHPUT] {this:.0} tok/s this task (fp32); reporting {reported:.0} tok/s to the coordinator"
             );
         }
         let delta = result?;
         heartbeat.track(None);
         let then = self.prefetch.then(|| {
-            let (http, cache, config, stop) = (self.http.clone(), self.cache.clone(), self.config, self.stop.clone());
+            let (http, cache, config) = (self.http.clone(), self.cache.clone(), self.config);
+            let stop = self.control.stop.clone();
             Box::pin(async move {
                 // Never asks the coordinator, so it takes no pool place.
                 let _ = stop.unless(weights::prefetch(&http, &cache, &config)).await;
@@ -319,7 +412,7 @@ fn remove_stale_deltas(dir: &Path) {
         let age = entry.metadata().and_then(|file| file.modified()).ok().and_then(|modified| modified.elapsed().ok());
         let stale = name.starts_with("delta-") && name.ends_with(".gz") && age.is_some_and(|age| age > STALE_DELTA);
         if stale && fs::remove_file(entry.path()).is_ok() {
-            eprintln!("[cache] removed stale {name}");
+            log::info!("[cache] removed stale {name}");
         }
     }
 }
@@ -348,28 +441,47 @@ async fn token(args: &Args, dir: &Path) -> Result<Option<String>, String> {
     }
 }
 
-/// The first Ctrl+C or SIGTERM stops training, as in client.py; the second quits at once.
-fn quit_on_signals(stop: &Flag) {
-    let (seen, stop) = (Arc::new(AtomicBool::new(false)), stop.clone());
-    let on_signal = move || {
-        if seen.swap(true, Ordering::Relaxed) {
-            std::process::exit(130);
-        }
-        eprintln!("Stopping: the current micro-step ends, and an upload gets 15 s more. Ctrl+C again quits now.");
-        stop.set();
-    };
+/// Ctrl+C and SIGTERM quit, as in client.py.
+fn quit_on_signals(control: &Control) {
     #[cfg(unix)]
     if let Ok(mut terminate) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-        let on_signal = on_signal.clone();
+        let control = control.clone();
         tokio::spawn(async move {
             while terminate.recv().await.is_some() {
-                on_signal();
+                control.quit();
             }
         });
     }
+    let control = control.clone();
     tokio::spawn(async move {
         while tokio::signal::ctrl_c().await.is_ok() {
-            on_signal();
+            control.quit();
+        }
+    });
+}
+
+/// Opens the dashboard if it is wanted and the terminal takes it; its keys act on `control`.
+fn open_dashboard(args: &Args, dir: &Path, backend: &str, control: &Control) {
+    if !args.dashboard() {
+        return;
+    }
+    let username = args.user.clone().or_else(|| state::saved_username(dir)).unwrap_or("saved session".into());
+    let header = Header { username, server: args.server.clone(), backend: backend.into() };
+    let (dashboard, mut keys) = match Dashboard::start(header) {
+        Ok(started) => started,
+        Err(error) => {
+            log::warn!("Terminal dashboard unavailable ({error}); using plain logs.");
+            return;
+        }
+    };
+    view::attach(dashboard);
+    let control = control.clone();
+    tokio::spawn(async move {
+        while let Some(key) = keys.recv().await {
+            match key {
+                Key::Toggle => control.toggle(),
+                Key::Quit => control.quit(),
+            }
         }
     });
 }
@@ -396,7 +508,7 @@ async fn start(args: &Args) -> Exit {
     let (backend, gpu) = (args.device.backend(), devices::name(&device));
     let device_id = state::device_id(&dir);
     let short: String = device_id.chars().take(8).collect();
-    eprintln!("Training on {gpu} ({backend}), device id {short}…, coordinator {}", args.server);
+    log::info!("Training on {gpu} ({backend}), device id {short}…, coordinator {}", args.server);
     let (coordinator, http) = match (Coordinator::new(&args.server, token.as_deref(), &device_id), net::client()) {
         (Ok(coordinator), Ok(http)) => (coordinator, http),
         (Err(error), _) => {
@@ -408,8 +520,9 @@ async fn start(args: &Args) -> Exit {
             return Exit::Failed;
         }
     };
-    let stop = Flag::default();
-    quit_on_signals(&stop);
+    let control = Control::default();
+    quit_on_signals(&control);
+    open_dashboard(args, &dir, backend, &control);
     let config = ModelConfig::default();
     let mut client = Client {
         coordinator,
@@ -424,9 +537,21 @@ async fn start(args: &Args) -> Exit {
         vram_gb: args.vram_gb,
         uploader: Uploader::default(),
         prefetch: true,
-        stop,
+        control,
     };
-    client.rounds(args.rounds).await
+    let (exit, reason) = client.rounds(args.rounds).await;
+    // Unless a panic closed it already.
+    if let Some(dashboard) = view::detach() {
+        dashboard.stop();
+        if let Some(summary) = dashboard.summary() {
+            println!("{summary}");
+        }
+        // It took the reason along.
+        if let Some(reason) = reason {
+            log::error!("{reason}");
+        }
+    }
+    exit
 }
 
 pub fn run(args: &Args) -> ExitCode {
@@ -445,6 +570,7 @@ pub fn run(args: &Args) -> ExitCode {
 mod tests {
     use std::fs::File;
     use std::sync::Mutex;
+    use std::thread;
     use std::time::{Instant, SystemTime};
 
     use serde_json::{Value, json};
@@ -474,7 +600,7 @@ mod tests {
             throughput: Throughput { path: dir.join("throughput.json"), key: "BURN-CPU|CPU".into() },
             uploader: Uploader::default(),
             prefetch: false,
-            stop: Flag::default(),
+            control: Control::default(),
         }
     }
 
@@ -488,11 +614,22 @@ mod tests {
 
     /// The same, taking `upload` to answer an upload.
     fn slow_coordinator(metadata: Value, tokens: &[u32], upload: Duration) -> (Server, Arc<Mutex<Vec<Vec<u8>>>>) {
+        busy_coordinator(metadata, tokens, upload, || false)
+    }
+
+    /// The same, aggregating while `busy`.
+    fn busy_coordinator(
+        metadata: Value,
+        tokens: &[u32],
+        upload: Duration,
+        busy: impl Fn() -> bool + Send + 'static,
+    ) -> (Server, Arc<Mutex<Vec<Vec<u8>>>>) {
         let payload = payload(&metadata, None);
         let chunk: Vec<u8> = tokens.iter().flat_map(|token| token.to_le_bytes()).collect();
         let deltas = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&deltas);
         let server = Server::new(move |request| match request.path() {
+            "/fl/round_status" if busy() => fake::Reply::json(200, json!({"current_round": 1, "is_aggregating": true})),
             "/fl/round_status" => fake::Reply::json(200, json!({"current_round": 1, "max_round_hours": 2, "round_elapsed_hours": 0})),
             "/fl/heartbeat" => fake::Reply::json(200, json!({"status": "ok", "task": "active"})),
             "/fl/task" if request.target.contains("skip_weights=true") => fake::Reply::json(200, metadata.clone()),
@@ -523,7 +660,7 @@ mod tests {
         let tokens = text(7);
         let (server, deltas) = coordinator(metadata.clone(), &tokens);
         let dir = scratch("round");
-        assert_eq!(block_on(client(&server, &dir).rounds(1)), Exit::Done);
+        assert_eq!(block_on(client(&server, &dir).rounds(1)).0, Exit::Done);
 
         let (metadata, start) = weights::from_payload(payload(&metadata, None), &TINY).unwrap();
         let task = Task::parse(&metadata, TINY).unwrap();
@@ -568,28 +705,33 @@ mod tests {
     fn rounds_stop_like_client() {
         let dir = scratch("stop");
         let (server, _) = coordinator(metadata(json!({"targetOptimizer": "adamw8bit"})), &text(7));
-        assert_eq!(block_on(client(&server, &dir).rounds(0)), Exit::Aborted);
+        let (exit, reason) = block_on(client(&server, &dir).rounds(0));
+        let want = "Training stopped: This task requires AdamW8bit, which crowdgpt-burn cannot run.";
+        assert_eq!((exit, reason.as_deref()), (Exit::Aborted, Some(want)));
         assert!(!server.targets().contains(&"GET /fl/task?format=bf16".into()));
 
         let (server, deltas) = coordinator(metadata(json!({"targetAutocast": "bf16"})), &text(7));
-        assert_eq!(block_on(client(&server, &dir).rounds(2)), Exit::Done);
+        assert_eq!(block_on(client(&server, &dir).rounds(2)).0, Exit::Done);
         let targets = server.targets();
         assert_eq!(targets.iter().filter(|target| target.contains("skip_weights")).count(), 2);
         assert!(!targets.contains(&"GET /fl/task?format=bf16".into()) && deltas.lock().unwrap().is_empty());
 
         let banned = Server::new(|_| fake::Reply::json(403, json!({"detail": "client banned"})));
-        assert_eq!(block_on(client(&banned, &dir).rounds(0)), Exit::Refused);
+        let (exit, reason) = block_on(client(&banned, &dir).rounds(0));
+        let want = "The coordinator refused to hand out work (coordinator rejected: HTTP 403 — client banned). \
+                    Training stopped.";
+        assert_eq!((exit, reason.as_deref()), (Exit::Refused, Some(want)));
         let blocked = Server::new(|request| match request.path() {
             "/fl/round_status" => fake::Reply::json(200, json!({"current_round": 1})),
             "/fl/heartbeat" => fake::Reply::json(200, json!({"status": "blocked"})),
             _ => fake::Reply::new(404, ""),
         });
-        assert_eq!(block_on(client(&blocked, &dir).rounds(2)), Exit::Refused);
+        assert_eq!(block_on(client(&blocked, &dir).rounds(2)).0, Exit::Refused);
 
         let stopped = client(&banned, &dir);
-        stopped.stop.set();
+        stopped.control.quit();
         let asked = banned.requests().len();
-        assert_eq!(block_on({ stopped }.rounds(0)), Exit::Done);
+        assert_eq!(block_on({ stopped }.rounds(0)).0, Exit::Done);
         assert_eq!(banned.requests().len(), asked);
     }
 
@@ -599,7 +741,7 @@ mod tests {
     fn uploading_tasks_are_not_trained_again() {
         let metadata = metadata(json!({"targetLocalSteps": 2, "targetAccumSteps": 1}));
         let (server, deltas) = slow_coordinator(metadata, &text(7), Duration::from_millis(400));
-        assert_eq!(block_on(client(&server, &scratch("again")).rounds(2)), Exit::Done);
+        assert_eq!(block_on(client(&server, &scratch("again")).rounds(2)).0, Exit::Done);
         let targets = server.targets();
         let count = |target: &str| targets.iter().filter(|got| *got == target).count();
         assert_eq!(count("GET /fl/task?format=bf16&skip_weights=true"), 2);
@@ -626,7 +768,7 @@ mod tests {
             }
             _ => fake::Reply::new(404, ""),
         });
-        assert_eq!(block_on(client(&server, &scratch("gone")).rounds(1)), Exit::Done);
+        assert_eq!(block_on(client(&server, &scratch("gone")).rounds(1)).0, Exit::Done);
         let targets = server.targets();
         assert!(targets.contains(&"GET /fl/heartbeat?taskId=t".into()));
         assert!(!targets.iter().any(|target| target.contains("chunk_0000") || target == "POST /fl/submit"));
@@ -652,14 +794,69 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn sigterm_stops_like_ctrl_c() {
-        let stop = Flag::default();
+        let control = Control::default();
         let stopped = block_on(async {
-            quit_on_signals(&stop);
+            quit_on_signals(&control);
             let pid = std::process::id().to_string();
             assert!(std::process::Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
-            stop.sleep(Duration::from_secs(5)).await
+            control.stop.sleep(Duration::from_secs(5)).await
         });
-        assert!(stopped);
+        assert!(stopped && control.quitting());
+    }
+
+    /// s stops training and waits until it is pressed again, as client.py's
+    /// `HeadlessRunControl`; a quit ends the wait, and the keys do nothing after it.
+    #[test]
+    fn pauses_like_client() {
+        let dir = scratch("pause");
+        let (server, deltas) = coordinator(metadata(json!({"targetLocalSteps": 2, "targetAccumSteps": 1})), &text(7));
+        let mut paused = client(&server, &dir);
+        let control = paused.control.clone();
+        control.toggle();
+        assert!(control.paused() && control.stop.is_set());
+        let (exit, asked) = thread::scope(|scope| {
+            let resume = scope.spawn(|| {
+                thread::sleep(Duration::from_millis(600));
+                let asked = server.requests().len();
+                control.toggle();
+                asked
+            });
+            (block_on(paused.rounds(1)), resume.join().unwrap())
+        });
+        assert_eq!((exit, asked), ((Exit::Done, None), 0));
+        assert!(!control.paused() && !control.stop.is_set());
+        assert_eq!(deltas.lock().unwrap().len(), 1);
+
+        // A round paused while it waits for the coordinator doesn't count: training goes on
+        // once started again.
+        let pressed = Arc::new(AtomicBool::new(false));
+        let busy = Arc::clone(&pressed);
+        let metadata = metadata(json!({"targetLocalSteps": 2, "targetAccumSteps": 1}));
+        let (server, deltas) = busy_coordinator(metadata, &text(7), Duration::ZERO, move || !busy.load(Ordering::Relaxed));
+        let mut waiting = client(&server, &dir);
+        let control = waiting.control.clone();
+        let exit = thread::scope(|scope| {
+            scope.spawn(|| {
+                while server.requests().is_empty() {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                control.toggle();
+                pressed.store(true, Ordering::Relaxed);
+                thread::sleep(Duration::from_millis(300));
+                control.toggle();
+            });
+            block_on(waiting.rounds(1))
+        });
+        assert_eq!((exit, deltas.lock().unwrap().len()), ((Exit::Done, None), 1));
+
+        let quit = client(&server, &dir);
+        quit.control.toggle();
+        quit.control.quit();
+        quit.control.toggle();
+        assert!(quit.control.paused() && quit.control.stop.is_set());
+        let asked = server.requests().len();
+        assert_eq!(block_on({ quit }.rounds(0)), (Exit::Done, None));
+        assert_eq!(server.requests().len(), asked);
     }
 
     #[test]
@@ -682,7 +879,7 @@ mod tests {
         File::options().write(true).open(&old).unwrap().set_modified(hours_ago(2)).unwrap();
         let metadata = metadata(json!({"targetLocalSteps": 2, "targetAccumSteps": 1}));
         let (server, deltas) = slow_coordinator(metadata, &text(7), Duration::from_millis(400));
-        assert_eq!(block_on(client(&server, &dir).rounds(1)), Exit::Done);
+        assert_eq!(block_on(client(&server, &dir).rounds(1)).0, Exit::Done);
         assert!(old.exists() && deltas.lock().unwrap().len() == 1);
     }
 }

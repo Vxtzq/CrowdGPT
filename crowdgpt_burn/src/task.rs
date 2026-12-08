@@ -19,6 +19,7 @@ use crate::devices::Selector;
 use crate::flat::Weights;
 use crate::model::{Chunks, Model, ModelConfig, Schedule};
 use crate::upload::{self, DeltaFile, EngramRows, Report};
+use crate::view::Status;
 use crate::weights::{self, Start};
 use crate::{net, spk2};
 
@@ -121,12 +122,12 @@ fn target_lr(raw: &Value) -> f64 {
         Value::Number(number) => match number.as_f64() {
             Some(lr) if lr > 0.0 && lr <= MAX_LR => lr,
             _ => {
-                eprintln!("[COHORT] ignoring out-of-range targetLr={raw} — using {LR}");
+                log::info!("[COHORT] ignoring out-of-range targetLr={raw} — using {LR}");
                 LR
             }
         },
         _ => {
-            eprintln!("[COHORT] ignoring invalid targetLr={raw} — using {LR}");
+            log::info!("[COHORT] ignoring invalid targetLr={raw} — using {LR}");
             LR
         }
     }
@@ -144,7 +145,7 @@ fn target_warmup(raw: &Value) -> u32 {
     match whole {
         Some(steps) if (0..=MAX_WARMUP as i64).contains(&steps) => steps as u32,
         _ => {
-            eprintln!("[COHORT] ignoring invalid targetWarmupSteps={raw} — using 0");
+            log::info!("[COHORT] ignoring invalid targetWarmupSteps={raw} — using 0");
             0
         }
     }
@@ -190,7 +191,7 @@ impl Task {
                 return Err(Stop::Abort("This task requires AdamW8bit, which crowdgpt-burn cannot run.".into()));
             }
             None | Some("" | "any" | "adamw_fp32" | "adamw32") => {}
-            Some(other) => eprintln!("[COHORT] unknown targetOptimizer={other:?} — using AdamW fp32"),
+            Some(other) => log::info!("[COHORT] unknown targetOptimizer={other:?} — using AdamW fp32"),
         }
         if cross["targetAutocast"] == "bf16" {
             return Err(Stop::Skip("[COHORT] the pool trains in bf16, crowdgpt-burn in fp32 only".into()));
@@ -250,6 +251,9 @@ impl Task {
 
 /// What training tells as it goes.
 pub enum Event {
+    /// Training begins, and later its delta file is written: client.py's `training` and
+    /// `uploading` statuses.
+    Status(Status),
     /// After each micro-step. `loss` is the mean of this update's micro-steps so far.
     Step { step: u64, steps: u64, loss: f64, tokens_per_sec: f64, seconds_left: f64 },
     /// The training's pace when it ends, stopped or not, unless it was abandoned: what
@@ -322,10 +326,11 @@ impl Trainer {
         let Schedule { accum, lr, warmup, .. } = task.schedule;
         let engram = if model.engram().is_some() { "on" } else { "off" };
         let (seed, steps, batch) = (task.seed, task.steps, task.batch);
-        eprintln!(
+        log::info!(
             "Training: seed {seed}, {steps} micro-steps at batch {batch} | accum {accum} | lr {lr} | warmup {warmup} \
              | fp32 | engram {engram}"
         );
+        events(Event::Status(Status::Training));
 
         let started = Instant::now();
         let row_tokens = (task.batch * task.seq) as u64;
@@ -369,9 +374,9 @@ impl Trainer {
         let (loss, loss_std) = losses.summary();
         let last = losses.last.map_or("n/a".into(), |last| format!("{last:.4}"));
         let count = losses.count;
-        eprintln!("Done: {} micro-steps, loss {loss:.4} ± {loss_std:.4} (mean of {count}, last {last})", task.steps);
+        log::info!("Done: {} micro-steps, loss {loss:.4} ± {loss_std:.4} (mean of {count}, last {last})", task.steps);
         if model.skipped() > 0 {
-            eprintln!("   {} optimizer step(s) skipped for non-finite gradients", model.skipped());
+            log::info!("   {} optimizer step(s) skipped for non-finite gradients", model.skipped());
         }
         let finite = |weights: &[f32]| weights.iter().all(|weight| weight.is_finite());
         if !model.base_weights().all(finite) || !model.engram().is_none_or(|engram| finite(engram.weights())) {
@@ -381,6 +386,7 @@ impl Trainer {
                     .into(),
             ));
         }
+        events(Event::Status(Status::Uploading));
 
         let Value::Object(extra) = json!({
             "paradigm": "backprop",
@@ -439,7 +445,7 @@ fn write_delta(model: &Model, start: &Start, task: &Task, report: &Report, file:
                 writer.feed(&piece.iter().zip(&old).map(|(new, old)| new - old).collect::<Vec<_>>());
             }
             let (block, entries) = writer.finish();
-            eprintln!("[CODEC] SPK2 {:.1}%: {entries} of {} positions", frac * 100.0, task.config.base_numel());
+            log::info!("[CODEC] SPK2 {:.1}%: {entries} of {} positions", frac * 100.0, task.config.base_numel());
             Some((block, entries))
         }
         Codec::Off => {
@@ -452,7 +458,7 @@ fn write_delta(model: &Model, start: &Start, task: &Task, report: &Report, file:
         upload::engram_rows(engram.weights(), &old, engram.dim(), upload::ENGRAM_MAX_FRAC, upload::ENGRAM_MASS)
     });
     if !engram.rows.is_empty() {
-        eprintln!("[ENGRAM] uploading {} sparse row updates", engram.rows.len());
+        log::info!("[ENGRAM] uploading {} sparse row updates", engram.rows.len());
     }
 
     let base = block.as_ref().map(|(block, entries)| (block.len(), *entries));
@@ -547,7 +553,7 @@ impl Progress {
                 let minutes = seconds_left / 60.0;
                 eprintln!("step {step}/{steps} | loss {loss:.4} | {tokens_per_sec:.0} tok/s | {minutes:.0} min left");
             }
-            Event::Step { .. } => {}
+            Event::Status(_) | Event::Step { .. } => {}
             Event::Trained { tokens, seconds } => eprintln!("Trained {tokens} tokens in {seconds:.0} s"),
         }
     }
@@ -828,10 +834,12 @@ pub mod tests {
 
         let steps = events.iter().filter_map(|event| match event {
             Event::Step { step, .. } => Some(*step),
-            Event::Trained { .. } => None,
+            Event::Status(_) | Event::Trained { .. } => None,
         });
         assert_eq!(steps.collect::<Vec<_>>(), [1, 2, 3, 4, 5]);
-        assert!(matches!(events.last(), Some(Event::Trained { tokens: 1300, .. })));
+        assert!(matches!(events.first(), Some(Event::Status(Status::Training))));
+        let end = &events[events.len() - 2..];
+        assert!(matches!(end, [Event::Trained { tokens: 1300, .. }, Event::Status(Status::Uploading)]));
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -864,7 +872,7 @@ pub mod tests {
         let dir = scratch("stop");
         let (stopped, events) = train(&dir, &task, &start, windows(&task, &text(5)), true);
         assert!(matches!(stopped, Err(Stop::Skip(_))));
-        assert!(matches!(events[..], [Event::Trained { tokens: 0, .. }]));
+        assert!(matches!(events[..], [Event::Status(Status::Training), Event::Trained { tokens: 0, .. }]));
         assert!(!dir.exists());
     }
 
@@ -876,8 +884,9 @@ pub mod tests {
         let dir = scratch("gradients");
         let (abandoned, events) = train(&dir, &task, &start, windows(&task, &text(9)), false);
         assert!(matches!(abandoned, Err(Stop::Skip(reason)) if reason.contains("3 times")));
-        assert_eq!(events.len(), 6);
-        assert!(events.iter().all(|event| matches!(event, Event::Step { .. })));
+        assert_eq!(events.len(), 7);
+        assert!(matches!(events[0], Event::Status(Status::Training)));
+        assert!(events[1..].iter().all(|event| matches!(event, Event::Step { .. })));
         assert!(!dir.exists());
     }
 
@@ -888,8 +897,9 @@ pub mod tests {
         let tokens = vec![5; 3 * (TINY.max_seq_len + 1)];
         let (task, start) = tiny(json!({"targetLocalSteps": 2}), Some(TINY.base_numel() + 100 * TINY.dim));
         let dir = scratch("weights");
-        let discarded = train(&dir, &task, &start, windows(&task, &tokens), false).0;
+        let (discarded, events) = train(&dir, &task, &start, windows(&task, &tokens), false);
         assert!(matches!(discarded, Err(Stop::Skip(reason)) if reason.contains("NaN/Inf")));
+        assert!(matches!(events.last(), Some(Event::Trained { .. })));
         assert!(!dir.exists());
     }
 

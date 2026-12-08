@@ -9,10 +9,13 @@ publish = false
 
 [dependencies]
 burn = { version = "0.22.1", features = ["vulkan", "flex", "fusion", "autotune"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
 dirs = "7"
 flate2 = "1"
 half = "2"
+log = "0.4"
+ratatui = "0.30"
 rand_mt = { version = "6", default-features = false }
 reqwest = "0.13"
 rpassword = "7"

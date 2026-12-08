@@ -17,6 +17,7 @@ use crate::coordinator::{Coordinator, Flag, Reply, query, retry_after, secs, sho
 use crate::data::Result;
 use crate::heartbeat::Heartbeat;
 use crate::task::{Delta, truthy};
+use crate::view::{self, Status};
 use crate::weights;
 
 const MIB: u64 = 1 << 20;
@@ -82,13 +83,14 @@ impl Uploader {
         let mut told = false;
         while self.active() && !heartbeat.rejected() {
             if !told {
-                eprintln!("Previous upload still in progress; this round's delta will upload right after it.");
+                log::info!("Previous upload still in progress; this round's delta will upload right after it.");
+                view::status(Status::Waiting);
                 told = true;
             }
             tokio::time::sleep(secs(0.5)).await;
         }
         if !heartbeat.commit() {
-            eprintln!("Coordinator refused this client; delta discarded, no upload.");
+            log::info!("Coordinator refused this client; delta discarded, no upload.");
             let _ = fs::remove_file(&delta.path);
             return;
         }
@@ -106,11 +108,11 @@ impl Uploader {
 
 /// Uploads `delta` and deletes it; returns whether the server counted it.
 pub async fn upload(coordinator: &Coordinator, delta: &Delta) -> bool {
-    eprintln!("Uploading {:.1} MB delta to server (in background)...", delta.bytes as f64 / MIB as f64);
+    log::info!("Uploading {:.1} MB delta to server (in background)...", delta.bytes as f64 / MIB as f64);
     let accepted = match send(coordinator, delta).await {
         Ok(reply) => report(coordinator, &reply).await,
         Err(error) => {
-            eprintln!("Upload failed: {error}");
+            log::info!("Upload failed: {error}");
             false
         }
     };
@@ -129,7 +131,7 @@ async fn send(coordinator: &Coordinator, delta: &Delta) -> Result<Reply> {
                 // Too large, too many or a server hiccup: chunks get through.
                 Ok(reply) if matches!(reply.status.as_u16(), 413 | 429 | 500 | 502 | 503 | 504) => break,
                 Ok(reply) => return Ok(reply),
-                Err(error) if attempt == 2 => eprintln!("Direct submit failed: {error}; trying chunked upload"),
+                Err(error) if attempt == 2 => log::info!("Direct submit failed: {error}; trying chunked upload"),
                 Err(_) => tokio::time::sleep(secs(f64::from(1 << attempt))).await,
             }
         }
@@ -139,7 +141,7 @@ async fn send(coordinator: &Coordinator, delta: &Delta) -> Result<Reply> {
         match chunked(coordinator, delta, size).await {
             Err(Failure::TooLarge) if size > MIN_CHUNK => {
                 size = (size / 2).max(MIN_CHUNK);
-                eprintln!("Chunk too large. Reducing to {} MB and retrying.", size / MIB);
+                log::info!("Chunk too large. Reducing to {} MB and retrying.", size / MIB);
             }
             Err(Failure::TooLarge) => return Err("the server refuses even 8 MB chunks (HTTP 413)".into()),
             Err(Failure::Other(error)) => return Err(error),
@@ -177,7 +179,7 @@ async fn chunked(coordinator: &Coordinator, delta: &Delta, size: u64) -> std::re
         ("chunks".into(), json!(chunks)),
         ("checksum".into(), json!(checksum)),
     ]);
-    eprintln!("Initializing chunked upload: {chunks} chunks, {:.1} MB total", total as f64 / MIB as f64);
+    log::info!("Initializing chunked upload: {chunks} chunks, {:.1} MB total", total as f64 / MIB as f64);
     let reply = coordinator.post_json("/fl/submit/init", &Value::Object(init), 4).await?;
     if reply.status == 413 {
         return Err(Failure::TooLarge);
@@ -208,7 +210,7 @@ async fn chunked(coordinator: &Coordinator, delta: &Delta, size: u64) -> std::re
                 Ok(reply) if !reply.status.is_client_error() && !reply.status.is_server_error() => break,
                 Ok(reply) if reply.status == 429 => {
                     let wait = retry_after(&reply.headers, 60);
-                    eprintln!("Server rate-limited chunk {}/{chunks}; waiting {wait}s", index + 1);
+                    log::info!("Server rate-limited chunk {}/{chunks}; waiting {wait}s", index + 1);
                     tokio::time::sleep(secs(wait.min(3600) as f64)).await;
                     continue;
                 }
@@ -219,13 +221,13 @@ async fn chunked(coordinator: &Coordinator, delta: &Delta, size: u64) -> std::re
             if attempt >= CHUNK_TRIES {
                 return Err(format!("chunk {}/{chunks}: {error}", index + 1).into());
             }
-            eprintln!("Chunk {}/{chunks} retry {attempt}: {error}", index + 1);
+            log::info!("Chunk {}/{chunks} retry {attempt}: {error}", index + 1);
             tokio::time::sleep(secs(2_f64.powi(attempt as i32).min(20.0))).await;
         }
         let (done, all) = (end as f64 / MIB as f64, total as f64 / MIB as f64);
-        eprintln!("  chunk {}/{chunks} ({done:.1}/{all:.1} MB)", index + 1);
+        log::info!("  chunk {}/{chunks} ({done:.1}/{all:.1} MB)", index + 1);
     }
-    eprintln!("Finalizing chunked upload...");
+    log::info!("Finalizing chunked upload...");
     Ok(coordinator.post_json("/fl/submit/finalize", &json!({"uploadId": upload_id}), 2).await?)
 }
 
@@ -235,10 +237,10 @@ async fn report(coordinator: &Coordinator, reply: &Reply) -> bool {
         let answer = reply.json();
         if truthy(&answer["duplicate"]) {
             let reason = answer.get("reason").map_or("duplicate".into(), shown);
-            eprintln!("Not counted by server ({reason})");
+            log::info!("Not counted by server ({reason})");
             return false;
         }
-        eprintln!("Submitted successfully!");
+        log::info!("Submitted successfully!");
         return true;
     }
     let (code, detail) = (reply.status.as_u16(), reply.detail());
@@ -246,12 +248,12 @@ async fn report(coordinator: &Coordinator, reply: &Reply) -> bool {
     match code {
         401 if coordinator.session_rejected().await => {
             let detail = format!("{detail}. You stay signed in.");
-            eprintln!("Round lost — the server refused your session during the upload (HTTP 401): {detail}");
+            log::info!("Round lost — the server refused your session during the upload (HTTP 401): {detail}");
         }
-        401 => eprintln!("Round lost — upload got HTTP 401 but your session is still valid (proxy hiccup?): {detail}"),
-        403 => eprintln!("Round lost — coordinator rejected the upload (HTTP 403): {}", or("forbidden")),
-        426 => eprintln!("Round lost — client update required (HTTP 426): {}", or("update the client")),
-        _ => eprintln!("Round lost — submit failed (HTTP {code}): {detail}"),
+        401 => log::info!("Round lost — upload got HTTP 401 but your session is still valid (proxy hiccup?): {detail}"),
+        403 => log::info!("Round lost — coordinator rejected the upload (HTTP 403): {}", or("forbidden")),
+        426 => log::info!("Round lost — client update required (HTTP 426): {}", or("update the client")),
+        _ => log::info!("Round lost — submit failed (HTTP {code}): {detail}"),
     }
     false
 }

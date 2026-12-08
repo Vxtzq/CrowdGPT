@@ -5,6 +5,7 @@ mod account;
 mod bench;
 mod client;
 mod coordinator;
+mod dashboard;
 mod data;
 mod devices;
 mod dump;
@@ -21,6 +22,7 @@ mod state;
 mod submit;
 mod task;
 mod upload;
+mod view;
 mod weights;
 
 use std::process::ExitCode;
@@ -53,6 +55,7 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    view::init();
     match Cli::parse().command {
         Command::Bench(args) => bench::run(&args),
         Command::Devices => devices::run(),

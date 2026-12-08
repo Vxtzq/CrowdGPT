@@ -75,7 +75,7 @@ async fn run(coordinator: Coordinator, round: Value, beat: Arc<Mutex<Beat>>, end
         let beat = lock();
         if !beat.closed && !beat.handed_over && !end.is_set() {
             end.set();
-            eprintln!("{reason}");
+            log::info!("{reason}");
         }
     };
     // Records a refusal unless the round is closed; then the next round's wait meets it.
@@ -93,7 +93,7 @@ async fn run(coordinator: Coordinator, round: Value, beat: Arc<Mutex<Beat>>, end
         } else {
             "Stopping without upload."
         };
-        eprintln!("coordinator refused this client during the round: {detail}. {tail}");
+        log::info!("coordinator refused this client during the round: {detail}. {tail}");
     };
 
     while !shutdown.is_set() {

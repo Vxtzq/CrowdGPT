@@ -91,6 +91,12 @@ pub fn saved_token(dir: &Path, server: &str) -> Option<String> {
     (!saved_server.is_empty() && saved_server == server.trim_end_matches('/')).then(|| token.to_owned())
 }
 
+/// The saved session's account, whatever its server, as client.py's dashboard names it.
+pub fn saved_username(dir: &Path) -> Option<String> {
+    let saved: Value = serde_json::from_slice(&fs::read(dir.join("auth_token.json")).ok()?).ok()?;
+    saved["username"].as_str().filter(|username| !username.is_empty()).map(str::to_owned)
+}
+
 /// The training speed measured on this device's tasks, which `X-Client-Tokens-Per-Sec`
 /// reports so that the coordinator gives a slow device fewer steps.
 pub struct Throughput {
@@ -131,7 +137,7 @@ impl Throughput {
             fs::rename(&temporary, &self.path)
         });
         if let Err(error) = saved {
-            eprintln!("[throughput] could not save {}: {error}", self.path.display());
+            log::info!("[throughput] could not save {}: {error}", self.path.display());
         }
         Some(rate)
     }

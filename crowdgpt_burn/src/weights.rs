@@ -23,6 +23,7 @@ use crate::data::Result;
 use crate::flat::{Format, Stream, Weights};
 use crate::model::ModelConfig;
 use crate::net;
+use crate::view::{self, Overlay, Status};
 
 /// The repo of the files a task's `weights` names without an address.
 const MODEL_REPO: &str = "Vxtzq/Crowd-v1.6";
@@ -164,7 +165,7 @@ pub async fn from_hf(client: &Client, cache: &Path, task: &Value, config: &Model
     let revision = hf["revision"].as_str().filter(|revision| !revision.is_empty()).unwrap_or("main");
     let direct = net::builder().redirect(Policy::none()).build()?;
     fs::create_dir_all(cache)?;
-    let (mut files, mut hits) = (Vec::new(), 0);
+    let (mut files, mut hits, mut overlay) = (Vec::new(), 0, None);
     for (role, len) in roles(config) {
         let info = &hf["files"][role.name()];
         let url = info["url"].as_str().map_or_else(|| resolve_url(revision, role), str::to_owned);
@@ -177,10 +178,14 @@ pub async fn from_hf(client: &Client, cache: &Path, task: &Value, config: &Model
         let path = cache.join(blob_name(role, id.as_deref(), size, revision));
         if is_cached(&path, size) {
             hits += 1;
-            eprintln!("{} unchanged on Hugging Face: using the cached copy", role.file());
+            log::info!("{} unchanged on Hugging Face: using the cached copy", role.file());
         } else {
-            eprintln!("Downloading {} from Hugging Face...", role.file());
-            download(client, &url, &path, size).await?;
+            if overlay.is_none() {
+                view::status(Status::Downloading);
+                overlay = Some(view::show(Overlay::DownloadWeights));
+            }
+            log::info!("Downloading {} from Hugging Face...", role.file());
+            download(client, &url, &path, size, true).await?;
             if let Some(want) = info["sha256"].as_str().filter(|want| !want.is_empty()) {
                 let got = tokio::task::spawn_blocking({
                     let path = path.clone();
@@ -197,7 +202,7 @@ pub async fn from_hf(client: &Client, cache: &Path, task: &Value, config: &Model
         File::options().write(true).open(&path).and_then(|file| file.set_modified(SystemTime::now())).ok();
         files.push((path, len));
     }
-    eprintln!("Weight cache: {hits}/{} hit", files.len());
+    log::info!("Weight cache: {hits}/{} hit", files.len());
     let start = Start::Files(files);
     start.weights()?;
     remove_parts(cache);
@@ -222,7 +227,7 @@ pub async fn prefetch(client: &Client, cache: &Path, config: &ModelConfig) -> Re
         if fs::metadata(&path).is_ok_and(|file| size.is_none_or(|size| file.len() == size)) {
             continue;
         }
-        download(client, &url, &path, size).await?;
+        download(client, &url, &path, size, false).await?;
     }
     Ok(())
 }
@@ -280,8 +285,9 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 /// Downloads `url` to `dest` through `dest.part`, resuming what an interrupted download left
-/// there. Three tries, 5 and 10 s apart.
-async fn download(client: &Client, url: &str, dest: &Path, size: Option<u64>) -> Result<()> {
+/// there. Three tries, 5 and 10 s apart. `shown`: its progress is reported, unlike a
+/// prefetch's, which runs behind training.
+async fn download(client: &Client, url: &str, dest: &Path, size: Option<u64>, shown: bool) -> Result<()> {
     let _lock = lock(&with_suffix(dest, ".lock")).await?;
     // Whoever held the lock may have just finished it.
     if is_cached(dest, size) {
@@ -291,10 +297,10 @@ async fn download(client: &Client, url: &str, dest: &Path, size: Option<u64>) ->
     let part = with_suffix(dest, ".part");
     let mut attempt = 0;
     loop {
-        match resume(client, url, &part, dest, size).await {
+        match resume(client, url, &part, dest, size, shown).await {
             Ok(()) => return Ok(()),
             Err(error) if attempt == 2 => return Err(format!("failed to download {url}: {error}").into()),
-            Err(error) => eprintln!("Download retry {} for {url}: {error}", attempt + 1),
+            Err(error) => log::info!("Download retry {} for {url}: {error}", attempt + 1),
         }
         attempt += 1;
         tokio::time::sleep(RETRY_WAIT * attempt).await;
@@ -315,7 +321,7 @@ async fn lock(path: &Path) -> io::Result<File> {
 }
 
 /// One try: the bytes `part` lacks, then `part` renamed to `dest`.
-async fn resume(client: &Client, url: &str, part: &Path, dest: &Path, size: Option<u64>) -> Result<()> {
+async fn resume(client: &Client, url: &str, part: &Path, dest: &Path, size: Option<u64>, shown: bool) -> Result<()> {
     let mut done = fs::metadata(part).map_or(0, |file| file.len());
     if size.is_some_and(|size| done > size) {
         fs::remove_file(part)?;
@@ -338,11 +344,15 @@ async fn resume(client: &Client, url: &str, part: &Path, dest: &Path, size: Opti
     if !append {
         done = 0;
     }
+    let total = size.unwrap_or(done + response.content_length().unwrap_or(0));
     let file = tokio::fs::OpenOptions::new().create(true).write(true).append(append).truncate(!append).open(part).await?;
     let mut out = BufWriter::with_capacity(1 << 20, file);
     while let Some(chunk) = response.chunk().await? {
         out.write_all(&chunk).await?;
         done += chunk.len() as u64;
+        if shown {
+            view::progress(done, total);
+        }
     }
     out.flush().await?;
     drop(out);
@@ -407,7 +417,7 @@ pub fn prune(cache: &Path) {
         let name = file_name(&path);
         if name.ends_with(".part") && now.duration_since(modified).is_ok_and(|idle| idle > STALE_PART) {
             if fs::remove_file(&path).is_ok() {
-                eprintln!("[cache] removed stale {name}");
+                log::info!("[cache] removed stale {name}");
             }
         } else if name.ends_with(".safetensors") {
             blobs.push((path, len, modified));
@@ -423,14 +433,14 @@ pub fn prune(cache: &Path) {
             *count += 1;
             kept.push((path, len, modified));
         } else if fs::remove_file(&path).is_ok() {
-            eprintln!("[cache] pruned old {role} weights ({} MB)", len >> 20);
+            log::info!("[cache] pruned old {role} weights ({} MB)", len >> 20);
         }
     }
     let mut total = kept.iter().map(|&(_, len, _)| len).sum::<u64>();
     while total > MAX_CACHE && kept.len() > 1 {
         let (path, len, _) = kept.pop().expect("more than one file");
         if fs::remove_file(&path).is_ok() {
-            eprintln!("[cache] pruned {} for size cap ({} MB)", file_name(&path), len >> 20);
+            log::info!("[cache] pruned {} for size cap ({} MB)", file_name(&path), len >> 20);
             total -= len;
         }
     }
@@ -633,25 +643,25 @@ mod tests {
         let client = client();
 
         fs::write(&part, &body[..1000]).unwrap();
-        run(download(&client, &url, &dest, size)).unwrap();
+        run(download(&client, &url, &dest, size, true)).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), body);
         assert_eq!(names(&dir), ["f.safetensors", "f.safetensors.lock"]);
         assert_eq!(server.take(), ["get /f from 1000"]);
         // A cached file is kept.
-        run(download(&client, &url, &dest, size)).unwrap();
+        run(download(&client, &url, &dest, size, true)).unwrap();
         assert_eq!(server.take(), Vec::<String>::new());
         // A complete part is only renamed; an oversized one is started over.
         fs::rename(&dest, &part).unwrap();
-        run(download(&client, &url, &dest, size)).unwrap();
+        run(download(&client, &url, &dest, size, true)).unwrap();
         assert_eq!(server.take(), Vec::<String>::new());
         fs::remove_file(&dest).unwrap();
         fs::write(&part, vec![0; body.len() + 1]).unwrap();
-        run(download(&client, &url, &dest, size)).unwrap();
+        run(download(&client, &url, &dest, size, true)).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), body);
         assert_eq!(server.take(), ["get /f"]);
         // A file of the wrong size is replaced; of an unknown size, it is taken whole.
         fs::write(&dest, &body[..10]).unwrap();
-        run(download(&client, &url, &dest, None)).unwrap();
+        run(download(&client, &url, &dest, None, true)).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), body);
         fs::remove_dir_all(&dir).ok();
     }
@@ -663,7 +673,7 @@ mod tests {
         let dir = scratch("ignored");
         let dest = dir.join("f.safetensors");
         fs::write(dir.join("f.safetensors.part"), vec![9; 1000]).unwrap();
-        run(download(&client(), &format!("{}/f", server.url), &dest, Some(body.len() as u64))).unwrap();
+        run(download(&client(), &format!("{}/f", server.url), &dest, Some(body.len() as u64), true)).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), body);
         assert_eq!(server.take(), ["get /f from 1000"]);
         fs::remove_dir_all(&dir).ok();
@@ -674,7 +684,7 @@ mod tests {
         let server = Server::new(HashMap::from([("/f", vec![1; 3000])]), true);
         let dir = scratch("short");
         let dest = dir.join("f.safetensors");
-        assert!(run(download(&client(), &format!("{}/f", server.url), &dest, Some(4000))).is_err());
+        assert!(run(download(&client(), &format!("{}/f", server.url), &dest, Some(4000), true)).is_err());
         assert_eq!(server.take(), ["get /f", "get /f from 3000", "get /f"]);
         assert!(!dest.exists());
         fs::remove_dir_all(&dir).ok();

@@ -16,6 +16,7 @@ use crate::data::Result;
 use crate::model::ModelConfig;
 use crate::net;
 use crate::task::truthy;
+use crate::view::{self, Overlay, Status};
 use crate::weights::{self, Start};
 
 pub const DEFAULT_SERVER: &str = "https://server.crowdgpt.net";
@@ -46,6 +47,10 @@ impl Flag {
 
     pub fn set(&self) {
         self.own.store(true, Ordering::Relaxed);
+    }
+
+    pub fn clear(&self) {
+        self.own.store(false, Ordering::Relaxed);
     }
 
     pub fn is_set(&self) -> bool {
@@ -277,7 +282,7 @@ impl Quiet {
     fn say(&mut self, message: String) {
         let now = Instant::now();
         if self.last.as_ref() != Some(&message) || self.next.is_none_or(|next| now >= next) {
-            eprintln!("{message} — retrying in 10s");
+            log::info!("{message} — retrying in 10s");
             self.next = Some(now + Duration::from_secs(30));
         }
         self.last = Some(message);
@@ -347,7 +352,7 @@ impl Coordinator {
                 Err(error) => {
                     let next = (at + 1) % self.urls.len();
                     let on = if next == at { String::new() } else { format!(" on {}", self.urls[next]) };
-                    eprintln!("GET retry {}/4{on}: {error}", attempt + 1);
+                    log::info!("GET retry {}/4{on}: {error}", attempt + 1);
                     (at, last) = (next, Some(error));
                 }
             }
@@ -380,7 +385,7 @@ impl Coordinator {
                             if waited + wait > MAX_RETRY_WAIT {
                                 return Ok(reply);
                             }
-                            eprintln!("{status} {url}; waiting {wait}s");
+                            log::info!("{status} {url}; waiting {wait}s");
                             tokio::time::sleep(secs(wait.min(3600) as f64)).await;
                             waited += wait;
                             continue;
@@ -391,7 +396,7 @@ impl Coordinator {
                                 Value::Null => String::from_utf8_lossy(&reply.body).chars().take(300).collect(),
                                 detail => shown(detail),
                             };
-                            eprintln!("{status} refused by {url}: {detail}");
+                            log::info!("{status} refused by {url}: {detail}");
                             if !matches!(status, 408 | 425) {
                                 return Ok(reply);
                             }
@@ -411,7 +416,7 @@ impl Coordinator {
             }
             let next = (at + 1) % self.urls.len();
             let on = if next == at { String::new() } else { format!(" on {}", self.urls[next]) };
-            eprintln!("POST retry {attempts}/{retries}{on}: {error}");
+            log::info!("POST retry {attempts}/{retries}{on}: {error}");
             at = next;
             tokio::time::sleep(secs(2_f64.powi(attempts as i32).min(20.0))).await;
         }
@@ -420,7 +425,7 @@ impl Coordinator {
     /// Waits until a round takes tasks: open, not aggregating or cooling down, and not in
     /// its upload minutes. Returns its status; `None` when stopped.
     pub async fn wait_for_round(&self, stop: &Flag) -> std::result::Result<Option<Value>, Refused> {
-        let (mut quiet, mut cutoff_round) = (Quiet::default(), None);
+        let (mut quiet, mut cutoff_round, mut overlay) = (Quiet::default(), None, None);
         while !stop.is_set() {
             let timeout = Some(Duration::from_secs(30));
             let response = match self.get("/fl/round_status", &HeaderMap::new(), timeout, stop).await {
@@ -453,16 +458,18 @@ impl Coordinator {
                         }
                         let round = status.get("current_round").map_or("—".into(), shown);
                         if cutoff_round.as_ref() != Some(&round) {
-                            eprintln!("Round {round} reached the upload cutoff. Waiting for the next round.");
+                            log::info!("Round {round} reached the upload cutoff. Waiting for the next round.");
                             cutoff_round = Some(round);
                         }
                     }
+                    view::status(Status::Waiting);
+                    overlay.get_or_insert_with(|| view::show(Overlay::WaitCoordinator));
                     stop.sleep(secs(30.0)).await;
                 }
                 403 => {
                     let detail = reply.detail();
                     let shown = if detail.is_empty() { "forbidden" } else { &detail };
-                    eprintln!("coordinator refused the round status request (403): {shown}");
+                    log::info!("coordinator refused the round status request (403): {shown}");
                     return Err(refused("coordinator rejected", 403, &detail));
                 }
                 status => {
@@ -494,7 +501,7 @@ impl Coordinator {
                 Ok(reply) => reply,
                 Err(_) if stop.is_set() => return Ok(None),
                 Err(error) => {
-                    eprintln!("Task metadata fetch failed: {error}");
+                    log::info!("Task metadata fetch failed: {error}");
                     stop.sleep(secs(10.0)).await;
                     continue;
                 }
@@ -507,7 +514,7 @@ impl Coordinator {
             let detail = reply.detail();
             if let Some(fill) = pool_wait(&reply.headers) {
                 let waiting = if detail.is_empty() { "waiting for available work".into() } else { detail };
-                eprintln!("{}", if fill.is_empty() { waiting } else { fill });
+                log::info!("{}", if fill.is_empty() { waiting } else { fill });
                 stop.sleep(secs(10.0)).await;
                 continue;
             }
@@ -525,33 +532,33 @@ impl Coordinator {
                         Some(metadata) if metadata["status"] == "wait" => {
                             let (fill, size) = (&metadata["poolFill"], &metadata["poolSize"]);
                             if truthy(fill) && truthy(size) {
-                                eprintln!("Pool matchmaking {}/{} (waiting for peers)", shown(fill), shown(size));
+                                log::info!("Pool matchmaking {}/{} (waiting for peers)", shown(fill), shown(size));
                             } else if truthy(&metadata["message"]) {
-                                eprintln!("{}", shown(&metadata["message"]));
+                                log::info!("{}", shown(&metadata["message"]));
                             }
                             stop.sleep(secs(10.0)).await;
                         }
                         Some(metadata) => return Ok(Some(metadata)),
                         None => {
-                            eprintln!("Task metadata fetch failed: Invalid task metadata response");
+                            log::info!("Task metadata fetch failed: Invalid task metadata response");
                             stop.sleep(secs(10.0)).await;
                         }
                     }
                 }
                 429 | 503 | 504 => {
-                    eprintln!("[wait] /fl/task HTTP {status}{detail} — retrying in 10s");
+                    log::info!("[wait] /fl/task HTTP {status}{detail} — retrying in 10s");
                     stop.sleep(secs(10.0)).await;
                 }
                 400..500 => {
                     rejected += 1;
-                    eprintln!("[wait] /fl/task HTTP {status}{detail} (attempt {rejected}/3)");
+                    log::info!("[wait] /fl/task HTTP {status}{detail} (attempt {rejected}/3)");
                     if rejected >= 3 {
                         return Ok(None);
                     }
                     stop.sleep(secs(5.0)).await;
                 }
                 _ => {
-                    eprintln!("[wait] /fl/task HTTP {status}{detail} — retrying in 10s");
+                    log::info!("[wait] /fl/task HTTP {status}{detail} — retrying in 10s");
                     stop.sleep(secs(10.0)).await;
                 }
             }
@@ -568,11 +575,13 @@ impl Coordinator {
         stop: &Flag,
     ) -> std::result::Result<Option<(Value, Start)>, Refused> {
         while !stop.is_set() {
+            view::status(Status::Downloading);
+            let overlay = view::show(Overlay::DownloadWeights);
             let mut response = match self.get("/fl/task?format=bf16", hardware, None, stop).await {
                 Ok(response) => response,
                 Err(_) if stop.is_set() => return Ok(None),
                 Err(error) => {
-                    eprintln!("Task fetch failed: {error}");
+                    log::info!("Task fetch failed: {error}");
                     stop.sleep(secs(15.0)).await;
                     continue;
                 }
@@ -581,7 +590,7 @@ impl Coordinator {
                 let reply = match Reply::read(response).await {
                     Ok(reply) => reply,
                     Err(error) => {
-                        eprintln!("Task fetch failed: {error}");
+                        log::info!("Task fetch failed: {error}");
                         stop.sleep(secs(15.0)).await;
                         continue;
                     }
@@ -590,39 +599,44 @@ impl Coordinator {
                 if reply.status != StatusCode::UNAUTHORIZED {
                     let detail = reply.detail();
                     let detail = if detail.is_empty() { detail } else { format!(": {detail}") };
-                    eprintln!("[wait] /fl/task HTTP {}{detail} — retrying in 10s", reply.status.as_u16());
+                    log::info!("[wait] /fl/task HTTP {}{detail} — retrying in 10s", reply.status.as_u16());
                     stop.sleep(secs(10.0)).await;
                 }
                 continue;
             }
             if let Some(fill) = pool_wait(response.headers()) {
                 if !fill.is_empty() {
-                    eprintln!("{fill}");
+                    log::info!("{fill}");
                 }
                 stop.sleep(secs(10.0)).await;
                 continue;
             }
-            let mut payload = Vec::with_capacity(response.content_length().unwrap_or(0) as usize);
+            let total = response.content_length().unwrap_or(0);
+            let mut payload = Vec::with_capacity(total as usize);
             let complete = loop {
                 match response.chunk().await {
                     Ok(Some(_)) if stop.is_set() => {
-                        eprintln!("Stopped while downloading the weights.");
+                        log::info!("Stopped while downloading the weights.");
                         return Ok(None);
                     }
-                    Ok(Some(chunk)) => payload.extend_from_slice(&chunk),
+                    Ok(Some(chunk)) => {
+                        payload.extend_from_slice(&chunk);
+                        view::progress(payload.len() as u64, total);
+                    }
                     Ok(None) => break Ok(()),
                     Err(error) => break Err(error),
                 }
             };
+            drop(overlay);
             let task = complete.map_err(Into::into).and_then(|()| {
                 let weights = payload.len();
                 let task = weights::from_payload(payload, config);
-                task.inspect(|_| eprintln!("/fl/task inline: metadata OK, {weights} bytes"))
+                task.inspect(|_| log::info!("/fl/task inline: metadata OK, {weights} bytes"))
             });
             match task {
                 Ok(task) => return Ok(Some(task)),
                 Err(error) => {
-                    eprintln!("Task fetch failed: {error}; retrying");
+                    log::info!("Task fetch failed: {error}; retrying");
                     stop.sleep(secs(5.0)).await;
                 }
             }
@@ -638,12 +652,12 @@ impl Coordinator {
             401 => self.after_401(what, stop).await,
             403 => {
                 let shown = if detail.is_empty() { "forbidden" } else { &detail };
-                eprintln!("coordinator rejected {what} (403): {shown}");
+                log::info!("coordinator rejected {what} (403): {shown}");
                 return Err(refused("coordinator rejected", 403, &detail));
             }
             426 => {
                 let shown = if detail.is_empty() { "install a newer client" } else { &detail };
-                eprintln!("update required by the coordinator: {shown}");
+                log::info!("update required by the coordinator: {shown}");
                 return Err(refused("update required", 426, &detail));
             }
             _ => {}
@@ -655,7 +669,9 @@ impl Coordinator {
     /// with a growing backoff. The session stays: only the user signs out.
     async fn after_401(&self, what: &str, stop: &Flag) {
         if !self.session_rejected().await {
-            eprintln!("HTTP 401 on {what}, but your session is still valid on the server (proxy hiccup?). Retrying...");
+            log::info!(
+                "HTTP 401 on {what}, but your session is still valid on the server (proxy hiccup?). Retrying..."
+            );
             stop.sleep(secs(10.0)).await;
             return;
         }
@@ -669,7 +685,8 @@ impl Coordinator {
             backoff.wait = (wait * 2.0).min(300.0);
             wait
         };
-        eprintln!(
+        view::status(Status::Waiting);
+        log::info!(
             "The server is not accepting your session right now (401). Staying signed in and retrying in {wait}s."
         );
         stop.sleep(secs(wait)).await;
@@ -749,7 +766,12 @@ pub async fn login(server: &str, user: &str, password: &str) -> std::result::Res
 
 /// `/auth/register`: the new account's session token, or why there is none, in client.py's
 /// codes.
-pub async fn register(server: &str, user: &str, email: &str, password: &str) -> std::result::Result<String, &'static str> {
+pub async fn register(
+    server: &str,
+    user: &str,
+    email: &str,
+    password: &str,
+) -> std::result::Result<String, &'static str> {
     let body = json!({"username": user, "password": password, "email": email});
     match auth(server, "register", body).await {
         Some((StatusCode::OK, body)) => match serde_json::from_slice(&body) {
@@ -765,7 +787,8 @@ pub async fn register(server: &str, user: &str, email: &str, password: &str) -> 
 fn register_error(status: u16, body: &[u8]) -> &'static str {
     let said = match serde_json::from_slice::<Value>(body) {
         Ok(Value::Object(reply)) => {
-            let fields = ["detail", "error", "code", "message"].map(|key| reply.get(key).map_or_else(String::new, shown));
+            let field = |key| reply.get(key).map_or_else(String::new, shown);
+            let fields = ["detail", "error", "code", "message"].map(field);
             fields.join(" ").to_lowercase()
         }
         _ => String::new(),
