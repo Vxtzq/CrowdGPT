@@ -96,11 +96,11 @@ class OrderTest(unittest.TestCase):
         self.addCleanup(client._reset_attention_choice)
 
     def test_mps_prefers_the_chunked_backward(self):
-        with mock.patch.object(client, "_SDPA_GQA", True):
+        with mock.patch.object(client, "_SDPA_GQA", True), mock.patch.object(client, "_FLASH_METAL_OK", False):
             self.assertEqual(client._attn_default_order(MPS), ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"])
 
     def test_mps_without_grouped_sdpa_keeps_the_old_order(self):
-        with mock.patch.object(client, "_SDPA_GQA", False):
+        with mock.patch.object(client, "_SDPA_GQA", False), mock.patch.object(client, "_FLASH_METAL_OK", False):
             self.assertEqual(client._attn_default_order(MPS), ["sdpa", "sdpa_expanded"])
 
     def test_other_devices_are_unchanged(self):

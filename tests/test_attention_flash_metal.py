@@ -6,7 +6,8 @@ log-sum-exp; no T x T matrix and no partial buffers. M1 Max, bs 2, seq 2048, 16/
 hd 96, fp32: ~41 ms forward+backward vs 58 for sdpa_chunkbwd and 85 for SDPA.
 
 Inside compiled blocks sdpa_chunkbwd's PyTorch backward is fused by inductor (44 ms), so
-the end-to-end gain is +2-4%: opt-in (CROWDGPT_ATTN=flash_metal or fastest), not the default.
+the end-to-end gain over it is +3.7% (production-shaped run, M1 Max): the MPS default when the
+shader compiles and the head dim is 96; CROWDGPT_ATTN=sdpa_chunkbwd restores the previous one.
 Anything it does not cover (not MPS, not fp32, head dim != 96, T not a multiple of 32)
 falls back to the chunked-backward SDPA kernel, so the forward never fails over a shape.
 
@@ -138,10 +139,20 @@ class OrderTest(unittest.TestCase):
         self.assertIs(client._ATTN_KERNELS["flash_metal"], client._attn_flash_metal)
         self.assertIn("flash_metal", client._ATTN_FORCEABLE)
 
-    def test_opt_in_only_mps_default_is_unchanged(self):
-        # +2-4% end to end over sdpa_chunkbwd on an M1 Max (compiled blocks): not yet the default.
+    def test_default_on_mps_ahead_of_the_chunked_backward(self):
+        # +3.7% end to end over sdpa_chunkbwd on an M1 Max (production shape, 3 rounds).
         with mock.patch.object(client, "_SDPA_GQA", True), mock.patch.object(client, "_FLASH_METAL_OK", True), \
                 mock.patch.object(client, "HEAD_DIM", 96):
+            self.assertEqual(client._attn_default_order(MPS), ["flash_metal", "sdpa_chunkbwd", "sdpa", "sdpa_expanded"])
+
+    def test_not_the_default_when_the_shader_is_unavailable(self):
+        with mock.patch.object(client, "_SDPA_GQA", True), mock.patch.object(client, "_FLASH_METAL_OK", False), \
+                mock.patch.object(client, "HEAD_DIM", 96):
+            self.assertEqual(client._attn_default_order(MPS), ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"])
+
+    def test_not_the_default_for_other_head_dims(self):
+        with mock.patch.object(client, "_SDPA_GQA", True), mock.patch.object(client, "_FLASH_METAL_OK", True), \
+                mock.patch.object(client, "HEAD_DIM", 64):
             self.assertEqual(client._attn_default_order(MPS), ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"])
 
     def test_fastest_policy_times_it_on_mps(self):

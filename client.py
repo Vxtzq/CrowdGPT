@@ -3511,8 +3511,12 @@ def _attn_default_order(device):
         if os.environ.get('CROWDGPT_ROCM_SDPA', _rocm_sdpa_default()) != '0': return ["sdpa", "chunked"]
         return ["chunked"]
     # MPS: SDPA's own backward is 77 ms of 84 per block; same forward, chunked backward.
-    # flash_metal is opt-in (CROWDGPT_ATTN=flash_metal or fastest): +2-4% over this in compiled blocks.
-    if device.type == 'mps' and _SDPA_GQA: return ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"]
+    # flash_metal goes first where its shader compiles: +3.7% over sdpa_chunkbwd end to end
+    # (M1 Max, production shape). The setup check still verifies it before training uses it.
+    if device.type == 'mps':
+        order = ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"] if _SDPA_GQA else ["sdpa", "sdpa_expanded"]
+        if _FLASH_METAL_OK and HEAD_DIM == 96: order = ["flash_metal"] + order
+        return order
     return ["sdpa", "sdpa_expanded"]
 
 def _attention_kernel(device):
