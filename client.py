@@ -402,6 +402,8 @@ def ed25519_verify(public_key, message, signature):
 
 class AuthRejected(Exception): pass
 class CohortAbort(Exception): pass
+class CohortMemoryAbort(CohortAbort):
+    """A cohort round ran out of accelerator memory (the round cannot fall back to CPU)."""
 class ArchIncompatible(Exception): pass
 class CoordinatorRejected(Exception):
     def __init__(self, message, status=None): super().__init__(message); self.status = status   # HTTP 403 or 426
@@ -2080,9 +2082,10 @@ def install_hard_vram_cap(device, safety_gb=SAFETY_MARGIN_GB):
     try:
         idx = device.index if device.index is not None else 0
         props = torch.cuda.get_device_properties(idx); total = int(props.total_memory)
-        mx250_trial = os.environ.get("CROWDGPT_MX250_RESERVE075") == "1" and "MX250" in props.name.upper()
+        mx250_trial = (_LOW_VRAM_INDEX == idx or (os.environ.get("CROWDGPT_MX250_RESERVE075") == "1"
+                                                 and "MX250" in props.name.upper()))
         if mx250_trial:
-            safety_gb = 0.75
+            safety_gb = LOW_VRAM_RESERVE_GB
         cap_bytes = max(int(MIN_HEADROOM_GB * 1024**3), total - int(safety_gb * 1024**3))
         frac = max(0.05, min(1.0, cap_bytes / total))
         torch.cuda.set_per_process_memory_fraction(frac, idx)
@@ -3049,6 +3052,40 @@ def _sdpa_supports_gqa():
 
 _SDPA_GQA = _sdpa_supports_gqa()
 _MX250_ATTN_DEVICE = None
+# Low-VRAM CUDA mode (the path first tested on the GeForce MX250): 64-query attention tiles, the tied
+# vocabulary weight in RAM, chunked CPU AdamW and paged Engram moments (mx250_*.py modules).
+LOW_VRAM_GB = 2.0             # the "VRAM <= 2 GB" choice turns the mode on
+LOW_VRAM_AUTO_MAX_GB = 4.5    # a cohort OOM on a CUDA card up to this size switches to the mode
+LOW_VRAM_RESERVE_GB = 0.75    # CUDA reserve in the mode (the stock reserve leaves too little on 2 GiB)
+_LOW_VRAM_INDEX = None        # CUDA device index the mode was set up for
+
+def _low_vram_env():
+    v = os.environ.get("CROWDGPT_LOW_VRAM", "").strip().lower()
+    if v in ("1", "true", "yes", "on"): return True
+    if v in ("0", "false", "no", "off"): return False
+    return None
+
+def _low_vram_reason(vram_gb, device_name):
+    """Why the low-VRAM mode should run on this CUDA device, or None. CROWDGPT_LOW_VRAM=0 always wins."""
+    env = _low_vram_env()
+    if env is False: return None
+    if env: return "CROWDGPT_LOW_VRAM=1"
+    if os.environ.get("CROWDGPT_MX250_ATTN64") == "1": return "CROWDGPT_MX250_ATTN64=1"
+    try: gb = float(vram_gb or 0)
+    except (TypeError, ValueError): gb = 0.0
+    if 0 < gb <= LOW_VRAM_GB: return f"VRAM <= {LOW_VRAM_GB:g} GB selected"
+    if "MX250" in str(device_name or "").upper(): return "GeForce MX250 detected"
+    return None
+
+def _low_vram_fallback_ok():
+    """True when a cohort OOM should switch this client to the low-VRAM mode for the next round:
+    CUDA, mode not yet active, not disabled, and a card small enough that the OOM is not just another app."""
+    if train_backend != "CUDA" or _MX250_ATTN_DEVICE is not None or _low_vram_env() is False: return False
+    try:
+        idx = train_device.index if train_device.index is not None else torch.cuda.current_device()
+        total = int(torch.cuda.get_device_properties(idx).total_memory)
+    except Exception: return False
+    return total <= LOW_VRAM_AUTO_MAX_GB * 1024**3
 
 # ---------------------------------------------------------------------------
 # Attention kernels, picked once per device instead of on every forward.
@@ -4590,7 +4627,7 @@ class DegradeLadder:
             elif s == 6:
                 if m.main_device.type == 'cpu': return False
                 if not self.allow_cpu_fallback:
-                    raise CohortAbort("GPU memory exhausted. This cohort cannot switch to CPU during a round.")
+                    raise CohortMemoryAbort("GPU memory exhausted. This cohort cannot switch to CPU during a round.")
                 emit('log', "🔻 VRAM rung 6: hard fallback — CPU-only"); m.to_cpu_only(); self.loss_chunk = 16
             else: return False
             break
@@ -6343,7 +6380,9 @@ class UserActivityMonitor:
         reasons = []
         try:
             avail = _available_training_ram() / 1024**3
-            if avail < self.ram_floor_gb:
+            # The low-VRAM mode keeps the vocabulary and optimizer state in RAM on purpose and plans each
+            # update against free RAM itself, so the floor would stop every round on a small laptop.
+            if _MX250_ATTN_DEVICE is None and avail < self.ram_floor_gb:
                 return [f"RAM low: {avail:.1f} GiB available"], True
         except Exception:
             pass
@@ -6515,10 +6554,10 @@ def run_single_round_wrapper(srv, at, se, emit):
                 bs = max(1, bs // 2); emit('log', f"Model build OOM → bs={bs}")
         if model is None:
             if cohort_mode:
-                raise CohortAbort(f"Insufficient memory to build the model at cohort batch size {bs}.")
+                raise CohortMemoryAbort(f"Insufficient memory to build the model at cohort batch size {bs}.")
             return
         if cohort_mode and cc_bs and bs < int(cc_bs):
-            raise CohortAbort(f"Insufficient memory for the required cohort batch size {cc_bs}.")
+            raise CohortMemoryAbort(f"Insufficient memory for the required cohort batch size {cc_bs}.")
 
         iew = ie.view(model.engram.table.weight.shape) if (ENGRAM_ACTIVE and ie is not None) else None; ie = None; _trim_heap()
         mbt = bs * sl; as_ = int(cc_accum) if (cohort_mode and cc_accum) else max(1, round(131072 / mbt))
@@ -6876,12 +6915,17 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
     train_device, train_backend = detect_training_backend(selected_backend)
     emit('meta', {'backend': train_backend}); emit('log', f"Backend: {train_backend} ({train_device})")
     auto_detect_vram_budget(); memory_config["auto_gb"] = memory_config["ram_gb"]; apply_vram_override(vram_gb)
+    global _MX250_ATTN_DEVICE, _LOW_VRAM_INDEX
+    _MX250_ATTN_DEVICE = None; _LOW_VRAM_INDEX = None
+    low_vram = None
+    if train_backend == "CUDA":
+        low_vram = _low_vram_reason(vram_gb, torch.cuda.get_device_name(train_device))
+        if low_vram:
+            _LOW_VRAM_INDEX = train_device.index if train_device.index is not None else torch.cuda.current_device()
     emit('log', f"Placement budget: {memory_config['ram_gb']:.2f} GB"); install_hard_vram_cap(train_device, SAFETY_MARGIN_GB)
-    global _MX250_ATTN_DEVICE
-    _MX250_ATTN_DEVICE = None
     _reset_attention_choice()      # a new backend gets a fresh kernel pick at model build
-    if (os.environ.get("CROWDGPT_MX250_ATTN64") == "1" and train_backend == "CUDA"
-            and "MX250" in torch.cuda.get_device_name(train_device).upper()):
+    if low_vram:
+        emit('log', f"Low-VRAM mode on ({low_vram}); set CROWDGPT_LOW_VRAM=0 to turn it off.")
         _ensure_extra_modules()      # the four mx250_*.py modules, pinned by the signed release
         from mx250_tiled import verify
         device = torch.device("cuda", train_device.index if train_device.index is not None else torch.cuda.current_device())
@@ -7250,6 +7294,14 @@ class Api:
                 else:                                          # 403: the reason may be temporary (e.g. a timed subnet block)
                     self.emit('log', f"⛔ The coordinator refused to hand out work ({e}). Training stopped — press Start again once this is resolved.")
                 self.emit('status', 'idle'); return            # idle last: Start must not be re-enabled while the check runs
+            except CohortMemoryAbort as e:
+                if not _low_vram_fallback_ok():
+                    self.emit('log', f"Training stopped: {e} Choose another backend or retry when compatible work is available.")
+                    self.emit('status', 'idle')
+                    return
+                self.emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {LOW_VRAM_GB:g} GB) from the next round.")
+                self.set_vram(LOW_VRAM_GB); self.emit('vram', {'current': self.vram_gb})
+                self._hw_changed = True; fails += 1
             except CohortAbort as e:
                 self.emit('log', f"Training stopped: {e} Choose another backend or retry when compatible work is available.")
                 self.emit('status', 'idle')
@@ -7950,7 +8002,8 @@ def parse_args():
     p.add_argument("--token", default=None, help="auth token (or env CROWDGPT_TOKEN)")
     p.add_argument("--anon", action="store_true", help="train without an account")
     p.add_argument("--backend", default=None, choices=["auto", "cpu", "cuda", "rocm", "mps", "xpu", "directml"])
-    p.add_argument("--vram-gb", type=float, default=0.0)
+    p.add_argument("--vram-gb", type=float, default=0.0,
+                   help="max VRAM to use in GB (0 = auto); 2 or less turns on the low-VRAM mode on CUDA")
     p.add_argument("--gpu", type=int, metavar="N", default=os.environ.get("CROWDGPT_GPU", "").strip() or None,
                    help="train on GPU N only (CUDA/ROCm/XPU index) as a device of its own, so one install can run "
                         "one process per GPU (or env CROWDGPT_GPU)")
@@ -8160,6 +8213,14 @@ def _run_headless(args, emit, dashboard=None, control=None):
         except CoordinatorRejected:
             _join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None)); return 7   # let an earlier round's upload finish; if the user quit, wait at most 15s (a second Ctrl+C force-quits)
         except CohortAbort as e:
+            if isinstance(e, CohortMemoryAbort) and _low_vram_fallback_ok():
+                emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {LOW_VRAM_GB:g} GB) for the next round.")
+                args.vram_gb = LOW_VRAM_GB
+                try: _do_backend_setup(selected, args.vram_gb, emit)
+                except Exception: return 3
+                round_count -= 1
+                stop_event.wait(timeout=10.0)
+                continue
             emit('log', f"Training stopped: {e}")
             _join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None))
             return 6
