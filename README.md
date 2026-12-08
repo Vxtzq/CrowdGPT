@@ -259,7 +259,7 @@ crowdgpt --login --user NAME
 `--login` also accepts `CROWDGPT_PASSWORD` or `--password`, with the same caveat as above. It saves the session in `checkpoints/auth_token.json` and exits without training.
 
 
-## Troubleshooting
+## Files, logs and settings
 
 The CrowdGPT Windows installation is located at `C:\Users\<User>\AppData\Local\CrowdGPT`
 
@@ -267,7 +267,13 @@ The CrowdGPT Linux installation is located at `~/.local/share/crowdgpt`
 
 The CrowdGPT MacOS installation is located at `~/Library/Application Support/CrowdGPT`
 
-check these paths to find client logs, project files, and simply delete this folder to uninstall.
+Client logs and project files are in these folders.
+
+### Uninstall
+
+Run `crowdgpt-uninstall` (on Windows: Settings → Apps → CrowdGPT). It removes the install folder, the `crowdgpt` command and the shortcuts. `--keep-data` keeps `checkpoints/` (login, downloaded weights) and the settings, `--dry-run` only prints what it would remove.
+
+Installs from before December 6, 2026 have an older `crowdgpt-uninstall` that ignores these options and always deletes everything, `checkpoints/` included ([#248](https://github.com/Vxtzq/CrowdGPT/issues/248)). Run the installer again first: it keeps `checkpoints/` and replaces the uninstaller.
 
 ### Diagnostics
 
