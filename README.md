@@ -72,9 +72,9 @@ Instead of one datacenter doing all the work, CrowdGPT distributes training acro
 
 ### How it works
 
-1. The client asks the server for a task and is placed in a pool of 3 volunteers with compatible hardware.
+1. The client asks the server for a task and is placed in a pool of volunteers with compatible hardware (currently 2, `poolSize` in `/fl/round_status`).
 2. It downloads the current weights from Hugging Face and trains on its shard of the dataset. All members of a pool get the same shard, seed and step count.
-3. It uploads the weight delta. The server compares the 3 deltas of each pool, drops outliers, and merges the rest into the global model at the end of the round.
+3. It uploads the weight delta. The server merges the deltas into the global model at the end of the round. Comparing a pool's deltas to drop outliers is not on yet (`objectiveGate` in `/fl/round_status`).
 4. The new weights are published to [Vxtzq/Crowd-v1](https://huggingface.co/Vxtzq/Crowd-v1) and the next round starts.
 
 The current model, Crowd-v1, is a 658M-parameter decoder (24 layers, 2048-token context, Qwen3 tokenizer) with an engram lookup table. The client runs no code from the server: it only receives weights and data. New code reaches your machine through the client's own update from this repo, see [Updates](#updates). More in [ARCHITECTURE.md](./docs/ARCHITECTURE.md).
@@ -346,7 +346,7 @@ When releasing a client change, bump `CLIENT_VERSION` in `client.py` to a strict
 
 ## 🔧 Troubleshooting
 
-- **Stuck on "Pool matchmaking 1/3 (waiting for peers)"**: each round is trained by a pool of 3 clients with compatible hardware and precision. When few people are online, waiting is normal.
+- **Stuck on "Pool matchmaking (waiting for peers)"**: each round is trained by a pool of clients with compatible hardware and precision. When few people are online, waiting is normal.
 - **GPU not used**: check the `Backend:` line in the log. GTX 10xx and older need the cu126 PyTorch build (see `requirements_cuda.txt`). `--backend` forces a specific one.
 - **Out of memory**: `--vram-gb` limits how much VRAM the client plans to use. Layers that don't fit are streamed from RAM.
 - **Files**: login, settings and downloaded weights are in `checkpoints/` next to `client.py` (`~/.local/share/crowdgpt` on Linux, `~/Library/Application Support/CrowdGPT` on macOS, `%LOCALAPPDATA%\CrowdGPT` on Windows).
