@@ -15,6 +15,7 @@ flate2 = "1"
 half = "2"
 rand_mt = { version = "6", default-features = false }
 reqwest = "0.13"
+rpassword = "7"
 safetensors = "0.8"
 serde_json = "1"
 sha2 = "0.11"

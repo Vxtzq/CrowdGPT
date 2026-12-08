@@ -1,6 +1,7 @@
 //! crowdgpt-burn: the CrowdGPT client in Rust, training on Burn, for GPUs
 //! PyTorch can't drive (Vulkan, Metal, WebGPU).
 
+mod account;
 mod bench;
 mod client;
 mod coordinator;
@@ -41,6 +42,10 @@ enum Command {
     Devices,
     /// Train on given weights and tokens, for tools/compare_burn.py
     Dump(dump::Args),
+    /// Log in and save the session for `run`, as client.py --login does
+    Login(account::LoginArgs),
+    /// Create an account and save its session for `run`, as client.py --register does
+    Register(account::RegisterArgs),
     /// Train in the coordinator's rounds, as client.py --headless does
     Run(client::Args),
     /// Train a saved task and write its delta file, without the coordinator
@@ -52,6 +57,8 @@ fn main() -> ExitCode {
         Command::Bench(args) => bench::run(&args),
         Command::Devices => devices::run(),
         Command::Dump(args) => dump::run(&args),
+        Command::Login(args) => account::login(&args),
+        Command::Register(args) => account::register(&args),
         Command::Run(args) => client::run(&args),
         Command::Task(args) => task::run(&args),
     }

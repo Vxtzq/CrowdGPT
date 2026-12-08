@@ -724,21 +724,67 @@ fn metadata(body: &[u8]) -> Option<Value> {
     serde_json::from_slice(body.get(4..4 + length)?).ok()
 }
 
+/// POSTs `body` to an `/auth/` endpoint: the status and the reply, `None` when the
+/// coordinator can't be reached.
+async fn auth(server: &str, endpoint: &str, body: Value) -> Option<(StatusCode, Vec<u8>)> {
+    let http = builder().build().ok()?;
+    let url = format!("{}/auth/{endpoint}", server.trim_end_matches('/'));
+    let request = http.post(url).header(CONTENT_TYPE, "application/json").body(body.to_string());
+    let response = request.timeout(Duration::from_secs(30)).send().await.ok()?;
+    Some((response.status(), response.bytes().await.ok()?.into()))
+}
+
+fn token(reply: &Value) -> Option<String> {
+    reply["token"].as_str().filter(|token| !token.is_empty()).map(str::to_owned)
+}
+
 /// `/auth/login`: the session's token, or why there is none.
-pub async fn login(server: &str, user: &str, password: &str) -> std::result::Result<String, String> {
-    let http = builder().build().map_err(|error| error.to_string())?;
-    let body = json!({"username": user, "password": password}).to_string();
-    let url = format!("{}/auth/login", server.trim_end_matches('/'));
-    let request = http.post(url).header(CONTENT_TYPE, "application/json").body(body).timeout(Duration::from_secs(30));
-    match request.send().await {
-        Ok(response) if response.status() == StatusCode::OK => {
-            let body = response.bytes().await.ok();
-            let reply: Value = body.and_then(|body| serde_json::from_slice(&body).ok()).unwrap_or_default();
-            let token = reply["token"].as_str().filter(|token| !token.is_empty());
-            token.map(str::to_owned).ok_or("the reply has no token".into())
+pub async fn login(server: &str, user: &str, password: &str) -> std::result::Result<String, &'static str> {
+    match auth(server, "login", json!({"username": user, "password": password})).await {
+        Some((StatusCode::OK, body)) => token(&serde_json::from_slice(&body).unwrap_or_default()).ok_or("no_token"),
+        Some(_) => Err("invalid_credentials"),
+        None => Err("network"),
+    }
+}
+
+/// `/auth/register`: the new account's session token, or why there is none, in client.py's
+/// codes.
+pub async fn register(server: &str, user: &str, email: &str, password: &str) -> std::result::Result<String, &'static str> {
+    let body = json!({"username": user, "password": password, "email": email});
+    match auth(server, "register", body).await {
+        Some((StatusCode::OK, body)) => match serde_json::from_slice(&body) {
+            Ok(reply @ Value::Object(_)) => token(&reply).ok_or("register_failed"),
+            _ => Err("server_error"),
+        },
+        Some((status, body)) => Err(register_error(status.as_u16(), &body)),
+        None => Err("network"),
+    }
+}
+
+/// client.py's `_register_error_code`: what the reply says, else what its status means.
+fn register_error(status: u16, body: &[u8]) -> &'static str {
+    let said = match serde_json::from_slice::<Value>(body) {
+        Ok(Value::Object(reply)) => {
+            let fields = ["detail", "error", "code", "message"].map(|key| reply.get(key).map_or_else(String::new, shown));
+            fields.join(" ").to_lowercase()
         }
-        Ok(_) => Err("invalid_credentials".into()),
-        Err(_) => Err("network".into()),
+        _ => String::new(),
+    };
+    let says = |subject: &str, words: &[&str]| said.contains(subject) && words.iter().any(|word| said.contains(word));
+    if says("username", &["exist", "taken", "already"]) {
+        "username_taken"
+    } else if says("email", &["exist", "taken", "already", "registered"]) {
+        "email_taken"
+    } else if says("password", &["weak", "short", "6", "length"]) {
+        "weak_password"
+    } else {
+        match status {
+            429 => "rate_limited",
+            409 => "account_conflict",
+            400 => "invalid_input",
+            500.. => "server_error",
+            _ => "register_failed",
+        }
     }
 }
 
@@ -1049,9 +1095,50 @@ mod tests {
             _ => json(401, json!({"detail": "Invalid credentials"})),
         });
         assert_eq!(block_on(login(&format!("{}/", server.url), "u", "right")), Ok("abc".into()));
-        assert_eq!(block_on(login(&server.url, "u", "wrong")), Err("invalid_credentials".into()));
+        assert_eq!(block_on(login(&server.url, "u", "wrong")), Err("invalid_credentials"));
         let request = &server.requests()[0];
         assert_eq!((request.target.as_str(), request.json()), ("/auth/login", json!({"username": "u", "password": "right"})));
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert_eq!(block_on(login(&format!("http://127.0.0.1:{port}"), "u", "right")), Err("network"));
+    }
+
+    /// Expected from client.py's `_register_error_code` and `do_register`.
+    #[test]
+    fn registrations_like_client() {
+        let codes = [
+            (400, json!({"detail": "Username taken"}), "username_taken"),
+            (400, json!({"detail": "Email registered"}), "email_taken"),
+            (400, json!({"detail": "Password too short"}), "weak_password"),
+            (400, json!({"detail": "Username 3-20 chars"}), "invalid_input"),
+            (400, json!({"detail": "Invalid email"}), "invalid_input"),
+            (429, json!({"detail": "Too many registrations from this IP; try again later"}), "rate_limited"),
+            (403, json!({"detail": "Username belongs to a suspended account"}), "register_failed"),
+            (409, json!({"detail": "conflict"}), "account_conflict"),
+            (400, json!(["username", "taken"]), "invalid_input"),
+            (400, json!({"error": "USERNAME_EXISTS"}), "username_taken"),
+            (400, json!({"code": 6, "message": "password"}), "weak_password"),
+            (418, json!({"detail": null}), "register_failed"),
+        ];
+        for (status, body, code) in codes {
+            assert_eq!(register_error(status, body.to_string().as_bytes()), code, "{body}");
+        }
+        assert_eq!(register_error(502, b"<html>Bad gateway</html>"), "server_error");
+        assert_eq!(register_error(500, br#"{"detail": "Internal Server Error"}"#), "server_error");
+
+        let server = scripted(vec![
+            json(200, json!({"token": "abc", "uuid": "x", "username": "u"})),
+            json(400, json!({"detail": "Username taken"})),
+            json(200, json!({"uuid": "x"})),
+            fake::Reply::new(200, "not json"),
+            json(200, json!(["token"])),
+        ]);
+        let register = || block_on(register(&server.url, "u", "u@x.org", "secret"));
+        assert_eq!(register(), Ok("abc".into()));
+        let request = &server.requests()[0];
+        let sent = json!({"username": "u", "password": "secret", "email": "u@x.org"});
+        assert_eq!((request.target.as_str(), request.json()), ("/auth/register", sent));
+        let failures = [register(), register(), register(), register()];
+        assert_eq!(failures, [Err("username_taken"), Err("register_failed"), Err("server_error"), Err("server_error")]);
     }
 
     #[test]

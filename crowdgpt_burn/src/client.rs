@@ -340,9 +340,11 @@ async fn token(args: &Args, dir: &Path) -> Result<Option<String>, String> {
             token.map(Some).map_err(|error| format!("[auth] login failed: {error}"))
         }
         (Some(_), None) => Err("[auth] --user requires --password or CROWDGPT_PASSWORD.".into()),
-        (None, _) => state::saved_token(dir, &args.server)
-            .map(Some)
-            .ok_or("[auth] no saved session for this server; pass --user and --password, --token, or --anon.".into()),
+        (None, _) => state::saved_token(dir, &args.server).map(Some).ok_or(
+            "[auth] no saved session for this server; run `crowdgpt-burn login` or `crowdgpt-burn register`, or \
+             pass --user and --password, --token, or --anon."
+                .into(),
+        ),
     }
 }
 

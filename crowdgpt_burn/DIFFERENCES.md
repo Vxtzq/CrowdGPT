@@ -38,7 +38,7 @@ Names in `code` are client.py's.
 - **GPU name.** `X-Client-Gpu-Name` is the adapter's name from wgpu, which can differ from torch's. `X-Client-Compute-Cap` is empty, as client.py sends it off CUDA.
 - **Own state.** The saved session (`auth_token.json`), the install's id (`device_id.json`) and the measured speed (`throughput.json`) are crowdgpt-burn's own, in `checkpoints/crowdgpt-burn/`. To the coordinator it is another device, and the two clients' speeds don't mix.
 - **Delta files** go to `checkpoints/crowdgpt-burn/` too. client.py deletes the `delta-*.gz` files in `checkpoints/` that are older than an hour, even one crowdgpt-burn is still uploading. crowdgpt-burn removes its own the same way.
-- **Signing in.** `crowdgpt-burn run` takes `--user` with `--password` (or `CROWDGPT_PASSWORD`), `--token` (or `CROWDGPT_TOKEN`), the saved session, or `--anon`. It never asks for a password and saves no session.
+- **Signing in.** `crowdgpt-burn login` and `crowdgpt-burn register` are commands, not client.py's `--login` and `--register` options; like them they save the session and ask for a password that isn't given. `crowdgpt-burn run` takes `--user` with `--password` (or `CROWDGPT_PASSWORD`), `--token` (or `CROWDGPT_TOKEN`), the saved session, or `--anon`. It never asks for a password.
 - **Between rounds** the wait doubles after each failed round, from 10 s to 5 min, as client.html's loop does. `client.py --headless` always waits 10 s.
 - **Stopping.** At the first Ctrl+C or SIGTERM every wait and download ends; some of client.py's retries sleep through it. As in client.py, an upload gets 15 s more.
 - **Upload timeouts.** Every upload request may wait 900 s for the server. client.py waits 60 s for `/fl/submit/init`, 300 s for a chunk, 600 s for a direct upload and 900 s for `/fl/submit/finalize`.
@@ -64,7 +64,7 @@ Names in `code` are client.py's.
 
 - **Interface:**
   - client.html in a webview;
-  - signing in and registering there, and saving the session (`--login`, `--register`);
+  - signing in and registering there;
   - model previews (`model_preview`, `--no-tokenizer`);
   - download progress;
   - self-update (`--no-update`);

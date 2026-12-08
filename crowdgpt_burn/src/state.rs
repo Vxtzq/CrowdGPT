@@ -15,12 +15,17 @@ const MIN_TRAIN_S: f64 = 120.0;
 /// The newest task's weight in the speed estimate.
 const EMA: f64 = 0.5;
 
-fn write_new(path: &Path, text: &str) -> io::Result<File> {
+/// Options to open a file only its owner may read.
+fn private() -> fs::OpenOptions {
     let mut options = File::options();
-    options.write(true).create_new(true);
+    options.write(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path)?;
+    options
+}
+
+fn write_new(path: &Path, text: &str) -> io::Result<File> {
+    let mut file = private().create_new(true).open(path)?;
     file.write_all(text.as_bytes())?;
     file.sync_all()?;
     Ok(file)
@@ -65,6 +70,17 @@ pub fn device_id(dir: &Path) -> String {
         }
     }
     id
+}
+
+/// Saves the session `run` trains with on `server`.
+pub fn save_token(dir: &Path, server: &str, username: &str, token: &str) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let mut file = private().create(true).truncate(true).open(dir.join("auth_token.json"))?;
+    // A file from before keeps its mode.
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    let session = json!({"token": token, "username": username, "server": server, "remember": true});
+    file.write_all(session.to_string().as_bytes())
 }
 
 /// The saved session's token, when it is for `server`.
@@ -174,6 +190,17 @@ mod tests {
         assert_eq!(saved_token(&dir, "https://b"), None);
         fs::write(dir.join("auth_token.json"), json!({"token": "", "server": "https://a"}).to_string()).unwrap();
         assert_eq!(saved_token(&dir, "https://a"), None);
+
+        save_token(&dir, "https://b/", "u", "tok2").unwrap();
+        assert_eq!(saved_token(&dir, "https://b").as_deref(), Some("tok2"));
+        let saved: Value = serde_json::from_slice(&fs::read(dir.join("auth_token.json")).unwrap()).unwrap();
+        assert_eq!(saved, json!({"token": "tok2", "username": "u", "server": "https://b/", "remember": true}));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(dir.join("auth_token.json")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 
     /// Expected from client.py's `_record_throughput` and `_reported_tokens_per_sec`.
