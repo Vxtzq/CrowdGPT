@@ -40,7 +40,7 @@ Names in `code` are client.py's.
 - **Delta files** go to `checkpoints/crowdgpt-burn/` too. client.py deletes the `delta-*.gz` files in `checkpoints/` that are older than an hour, even one crowdgpt-burn is still uploading. crowdgpt-burn removes its own the same way.
 - **Signing in.** `crowdgpt-burn run` takes `--user` with `--password` (or `CROWDGPT_PASSWORD`), `--token` (or `CROWDGPT_TOKEN`), the saved session, or `--anon`. It never asks for a password and saves no session.
 - **Between rounds** the wait doubles after each failed round, from 10 s to 5 min, as client.html's loop does. `client.py --headless` always waits 10 s.
-- **Stopping.** At the first Ctrl+C every wait and download ends; some of client.py's retries sleep through it. As in client.py, an upload gets 15 s more. SIGTERM is not handled: it ends crowdgpt-burn at once, while client.py treats it as Ctrl+C.
+- **Stopping.** At the first Ctrl+C or SIGTERM every wait and download ends; some of client.py's retries sleep through it. As in client.py, an upload gets 15 s more.
 - **Upload timeouts.** Every upload request may wait 900 s for the server. client.py waits 60 s for `/fl/submit/init`, 300 s for a chunk, 600 s for a direct upload and 900 s for `/fl/submit/finalize`.
 - **State folder.** `checkpoints` is the folder where the installer puts client.py:
   - `~/.local/share/crowdgpt` on Linux;

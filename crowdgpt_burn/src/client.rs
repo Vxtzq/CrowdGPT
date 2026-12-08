@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
@@ -345,16 +346,30 @@ async fn token(args: &Args, dir: &Path) -> Result<Option<String>, String> {
     }
 }
 
-/// The first Ctrl+C stops training; the second quits at once.
-async fn quit_on_ctrl_c(stop: Flag) {
-    if tokio::signal::ctrl_c().await.is_err() {
-        return;
+/// The first Ctrl+C or SIGTERM stops training, as in client.py; the second quits at once.
+fn quit_on_signals(stop: &Flag) {
+    let (seen, stop) = (Arc::new(AtomicBool::new(false)), stop.clone());
+    let on_signal = move || {
+        if seen.swap(true, Ordering::Relaxed) {
+            std::process::exit(130);
+        }
+        eprintln!("Stopping: the current micro-step ends, and an upload gets 15 s more. Ctrl+C again quits now.");
+        stop.set();
+    };
+    #[cfg(unix)]
+    if let Ok(mut terminate) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        let on_signal = on_signal.clone();
+        tokio::spawn(async move {
+            while terminate.recv().await.is_some() {
+                on_signal();
+            }
+        });
     }
-    eprintln!("Stopping: the current micro-step ends, and an upload gets 15 s more. Ctrl+C again quits now.");
-    stop.set();
-    if tokio::signal::ctrl_c().await.is_ok() {
-        std::process::exit(130);
-    }
+    tokio::spawn(async move {
+        while tokio::signal::ctrl_c().await.is_ok() {
+            on_signal();
+        }
+    });
 }
 
 async fn start(args: &Args) -> Exit {
@@ -392,7 +407,7 @@ async fn start(args: &Args) -> Exit {
         }
     };
     let stop = Flag::default();
-    tokio::spawn(quit_on_ctrl_c(stop.clone()));
+    quit_on_signals(&stop);
     let config = ModelConfig::default();
     let mut client = Client {
         coordinator,
@@ -630,6 +645,19 @@ mod tests {
         };
         let want = ["2000", "2002", "1234"].map(|rate| Some(rate.to_owned()));
         assert_eq!([2000.5, 2001.5, 1234.4].map(reported), want);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sigterm_stops_like_ctrl_c() {
+        let stop = Flag::default();
+        let stopped = block_on(async {
+            quit_on_signals(&stop);
+            let pid = std::process::id().to_string();
+            assert!(std::process::Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
+            stop.sleep(Duration::from_secs(5)).await
+        });
+        assert!(stopped);
     }
 
     #[test]
