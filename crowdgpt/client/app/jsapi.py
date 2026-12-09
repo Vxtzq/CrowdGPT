@@ -3,7 +3,7 @@ import json, logging, os, queue, threading, time
 
 from ..core import launcher, errors, config, storage, filelog
 from ..model import tokenizer
-from ..device import hardware, placement, autopause
+from ..device import hardware, placement, autopause, backend_setup
 from ..transfer import network, upload
 from . import update_policy
 from ..training import rounds
@@ -314,17 +314,17 @@ class Api:
         if hardware._GUI_MODE and hardware._HW_PROBE.get("data") is None:
             hardware.hw_probe(warm=True)
         self._hw_changed = False
-        try: rounds._do_backend_setup(self.selected_backend, self.vram_gb, self.emit)
+        try: backend_setup._do_backend_setup(self.selected_backend, self.vram_gb, self.emit)
         except Exception as e:
             self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return
         round_count = 0; fails = 0
         while not self.stop_event.is_set():
             if self._hw_changed:   # GPU or backend picked during the last round: switch between rounds
                 self._hw_changed = False
-                try: rounds._do_backend_setup(self.selected_backend, self.vram_gb, self.emit)
+                try: backend_setup._do_backend_setup(self.selected_backend, self.vram_gb, self.emit)
                 except Exception as e:
                     self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return
-            if not rounds._gpu_preflight(self.vram_gb, self.stop_event, self.emit): break
+            if not backend_setup._gpu_preflight(self.vram_gb, self.stop_event, self.emit): break
             round_count += 1; placement.apply_vram_override(self.vram_gb)
             self.emit('log', f"{'='*40}\nStarting Round Cycle #{round_count}\n{'='*40}")
             try: rounds.run_single_round_wrapper(self.server_url, self.auth_token, self.stop_event, self.emit)

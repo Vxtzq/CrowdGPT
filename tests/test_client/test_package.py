@@ -33,7 +33,7 @@ def _sha(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-CONFIG, TRAIN = "crowdgpt/client/core/config.py", "crowdgpt/client/training/train.py"
+CONFIG, TRAIN = "crowdgpt/client/core/config.py", "crowdgpt/client/training/trainstep.py"
 
 
 class LayoutTest(unittest.TestCase):
@@ -149,13 +149,13 @@ class EnsurePackageTest(unittest.TestCase):
 
     def test_a_download_that_does_not_match_its_pin_installs_nothing(self):
         self.files[TRAIN] += "\nimport os  # tampered\n"      # served, but not what was signed
-        with self.assertRaisesRegex(RuntimeError, "train.py does not match the hash"):
+        with self.assertRaisesRegex(RuntimeError, "trainstep.py does not match the hash"):
             client._ensure_package()
         self.assertEqual(self.on_disk(), {})
 
     def test_a_module_the_release_does_not_pin_is_refused(self):
         del self.pins[TRAIN]
-        with self.assertRaisesRegex(RuntimeError, "train.py is required and the signed release does not pin it"):
+        with self.assertRaisesRegex(RuntimeError, "trainstep.py is required and the signed release does not pin it"):
             client._ensure_package()
         self.assertEqual(self.on_disk(), {})
 

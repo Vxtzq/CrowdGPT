@@ -1,0 +1,54 @@
+"""Reads a task's cross-check settings: seed, steps, batch size, optimizer, autocast."""
+import os
+
+from ..core import errors, config
+from ..device import hardware, placement
+from . import learning_rate
+
+
+def _cpu_calibration_batch(x, y, full_sl):
+    try: limit = int(os.environ.get("CROWDGPT_CPU_CAL_TOKENS", "32"))
+    except (TypeError, ValueError): limit = 32
+    limit = max(8, min(128, limit)); step_sl = max(1, min(int(full_sl), int(x.shape[1]), int(y.shape[1]), limit))
+    return x[:, :step_sl].contiguous(), y[:, :step_sl].contiguous(), step_sl
+
+def _cohort_optimizer(target, emit):
+    if target in ("adamw_fp32", "adamw32"):
+        if placement._predict_optim(hardware.train_backend) == "adamw8bit":
+            emit('log', "[COHORT] pool forces fp32 (client native=adamw8bit, downgrading)")
+        return "adamw32"
+    if target in ("adamw8bit", "adamw8"):
+        if not placement._optimizer_8bit_available(hardware.train_backend):
+            raise errors.CohortAbort(f"This task requires AdamW8bit. The selected {hardware.train_backend} backend cannot run it.")
+        return "adamw8bit"
+    if target and target != "any":
+        emit('log', f"[COHORT] unknown targetOptimizer={target!r} — using native")
+    return None
+
+def _parse_task_meta(md, emit):
+    tid = md.get("taskId"); gs = md.get("globalStep"); sl = config.MAX_SEQ_LEN; cc_cfg = md.get("crossCheck") or {}
+    # The coordinator's codec instruction, recorded before the cohort checks below so it
+    # applies even in a solo/power pool. It is what makes 100 volunteers go sparse without a
+    # per-machine env var; `_effective_codec()` still lets a local CROWDGPT_DELTA_CODEC win.
+    _srv_codec = str(cc_cfg.get("targetDeltaCodec") or "").strip().lower() or None
+    if _srv_codec != config._SERVER_CODEC.get("codec") or cc_cfg.get("targetSparseFrac") != config._SERVER_CODEC.get("frac"):
+        config._SERVER_CODEC["codec"] = _srv_codec
+        config._SERVER_CODEC["frac"] = cc_cfg.get("targetSparseFrac")
+        if _srv_codec:
+            emit('log', f"[CODEC] server asks for {_srv_codec}"
+                        + (f" at {cc_cfg.get('targetSparseFrac'):.1%}" if cc_cfg.get("targetSparseFrac") else ""))
+    cohort_mode = bool(cc_cfg.get("enabled", False))
+    cc_seed = cc_cfg.get("targetSeed") if cohort_mode else None
+    cc_steps = cc_cfg.get("targetLocalSteps") if cohort_mode else None
+    cc_bs = cc_cfg.get("targetBatchSize") if cohort_mode else None
+    cc_accum = cc_cfg.get("targetAccumSteps") if cohort_mode else None
+    cc_autocast = cc_cfg.get("targetAutocast") if cohort_mode else None
+    cc_optim = (cc_cfg.get("targetOptimizer") if cohort_mode else None) or "any"
+    if cohort_mode and (cc_seed is None or cc_steps is None or cc_bs is None or cc_accum is None or cc_autocast is None):
+        emit('log', "⚠️ Cross-check metadata incomplete; disabling cohort mode for this round")
+        cohort_mode = False; cc_seed = cc_steps = cc_bs = cc_accum = cc_autocast = None
+    _cc_lr, _cc_lr_from_srv = learning_rate._parse_target_lr(md, emit=None)
+    _cc_warmup, _ = learning_rate._parse_target_warmup_steps(md, emit=None)
+    if cohort_mode: emit('log', f"[COHORT] ENABLED: seed={cc_seed} steps={cc_steps} bs_target={cc_bs} accum={cc_accum} autocast={cc_autocast} optim={cc_optim} lr={_cc_lr:g} warmup={_cc_warmup}")
+    else: emit('log', "[COHORT] disabled (server will use Krum for this shard)")
+    return tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim

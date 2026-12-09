@@ -6,7 +6,7 @@ import torch
 
 from ..core import launcher, errors, config, storage, telemetry
 from ..device import hardware, placement
-from ..model import transformer
+from ..model import compiling
 
 
 def _http_detail(response, limit=180):
@@ -92,7 +92,7 @@ def _hardware_headers(force_mode=None):
         "X-Client-Target-Warmup": "1",
         # Tells the coordinator whether this client runs compiled blocks or eager fallback
         # (DirectML / unsupported torch / compile failure) so strict matchmaking groups like peers.
-        "X-Client-Compiled": "1" if transformer._predict_compiled() else "0",
+        "X-Client-Compiled": "1" if compiling._predict_compiled() else "0",
         "X-Client-Device":    storage.DEVICE_ID,
         "X-Client-Compute-Cap": _cc,   # NEW
         "X-Client-Version":   launcher.CLIENT_VERSION,

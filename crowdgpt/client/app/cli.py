@@ -3,7 +3,7 @@ import argparse, ctypes, getpass, json, logging, os, signal, sys, threading, tim
 
 from ..core import launcher, errors, config, storage, filelog
 from ..model import tokenizer
-from ..device import hardware, placement
+from ..device import hardware, placement, backend_setup
 from ..transfer import network, upload
 from . import update_policy, webpage, doctor, jsapi, tui, gui
 from ..training import rounds
@@ -213,7 +213,7 @@ def _run_headless(args, emit, dashboard=None, control=None):
         except Exception: pass
     if selected is None: selected = hardware.get_best_default_backend()
 
-    try: rounds._do_backend_setup(selected, args.vram_gb, emit)
+    try: backend_setup._do_backend_setup(selected, args.vram_gb, emit)
     except Exception: return 3
     if dashboard: dashboard.update_context(backend=selected)
 
@@ -234,7 +234,7 @@ def _run_headless(args, emit, dashboard=None, control=None):
             control.wait_while_paused()
             if control.quit_event.is_set(): break
             continue
-        if not rounds._gpu_preflight(args.vram_gb, stop_event, emit): break
+        if not backend_setup._gpu_preflight(args.vram_gb, stop_event, emit): break
         round_count += 1; placement.apply_vram_override(args.vram_gb)
         log.info(f"Round {round_count}" + (f"/{max_rounds}" if max_rounds else ""))
         try: rounds.run_single_round_wrapper(args.server, auth_token, stop_event, emit)

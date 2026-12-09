@@ -217,22 +217,34 @@ PACKAGE_FILES = (
     "crowdgpt/client/core/filelog.py", "crowdgpt/client/core/launcher.py",
     "crowdgpt/client/core/storage.py", "crowdgpt/client/core/telemetry.py",
     "crowdgpt/client/device/__init__.py", "crowdgpt/client/device/autopause.py",
-    "crowdgpt/client/device/hardware.py", "crowdgpt/client/device/placement.py",
-    "crowdgpt/client/model/__init__.py", "crowdgpt/client/model/attention.py",
-    "crowdgpt/client/model/tokenizer.py", "crowdgpt/client/model/transformer.py",
-    "crowdgpt/client/training/__init__.py", "crowdgpt/client/training/lowmem/__init__.py",
-    "crowdgpt/client/training/lowmem/mx250/__init__.py", "crowdgpt/client/training/lowmem/mx250/budget.py",
-    "crowdgpt/client/training/lowmem/mx250/engram_pages.py", "crowdgpt/client/training/lowmem/mx250/head.py",
-    "crowdgpt/client/training/lowmem/mx250/tiled.py", "crowdgpt/client/training/mtp.py",
-    "crowdgpt/client/training/multigpu.py", "crowdgpt/client/training/optim.py",
+    "crowdgpt/client/device/backend_setup.py", "crowdgpt/client/device/hardware.py",
+    "crowdgpt/client/device/placement.py", "crowdgpt/client/model/__init__.py",
+    "crowdgpt/client/model/attention.py", "crowdgpt/client/model/compiling.py",
+    "crowdgpt/client/model/engram.py", "crowdgpt/client/model/kernels.py",
+    "crowdgpt/client/model/param_layout.py", "crowdgpt/client/model/rotary.py",
+    "crowdgpt/client/model/swiglu.py", "crowdgpt/client/model/tokenizer.py",
+    "crowdgpt/client/model/transformer.py", "crowdgpt/client/model/transformer_block.py",
+    "crowdgpt/client/training/__init__.py", "crowdgpt/client/training/adamw.py",
+    "crowdgpt/client/training/cross_entropy.py", "crowdgpt/client/training/engram_adam.py",
+    "crowdgpt/client/training/gradients.py", "crowdgpt/client/training/guard.py",
+    "crowdgpt/client/training/heap.py", "crowdgpt/client/training/learning_rate.py",
+    "crowdgpt/client/training/lowmem/__init__.py", "crowdgpt/client/training/lowmem/mx250/__init__.py",
+    "crowdgpt/client/training/lowmem/mx250/budget.py", "crowdgpt/client/training/lowmem/mx250/engram_pages.py",
+    "crowdgpt/client/training/lowmem/mx250/head.py", "crowdgpt/client/training/lowmem/mx250/tiled.py",
+    "crowdgpt/client/training/model_build.py", "crowdgpt/client/training/mtp.py",
+    "crowdgpt/client/training/mtp_hook.py", "crowdgpt/client/training/multigpu.py",
+    "crowdgpt/client/training/offload_adamw.py", "crowdgpt/client/training/paradigm_hook.py",
     "crowdgpt/client/training/paradigms/__init__.py", "crowdgpt/client/training/paradigms/dust.py",
     "crowdgpt/client/training/paradigms/mosaic.py", "crowdgpt/client/training/paradigms/registry.py",
     "crowdgpt/client/training/paradigms/relora.py", "crowdgpt/client/training/paradigms/solo.py",
-    "crowdgpt/client/training/rounds.py", "crowdgpt/client/training/train.py",
+    "crowdgpt/client/training/projection.py", "crowdgpt/client/training/rounds.py",
+    "crowdgpt/client/training/task_meta.py", "crowdgpt/client/training/trainstep.py",
+    "crowdgpt/client/training/unit_checkpoint.py", "crowdgpt/client/training/warmup.py",
     "crowdgpt/client/transfer/__init__.py", "crowdgpt/client/transfer/dataset.py",
-    "crowdgpt/client/transfer/deltas.py", "crowdgpt/client/transfer/network.py",
-    "crowdgpt/client/transfer/sparse.py", "crowdgpt/client/transfer/upload.py",
-    "crowdgpt/client/transfer/weights.py",
+    "crowdgpt/client/transfer/dense_delta.py", "crowdgpt/client/transfer/engram_delta.py",
+    "crowdgpt/client/transfer/network.py", "crowdgpt/client/transfer/ngd1.py",
+    "crowdgpt/client/transfer/sparse.py", "crowdgpt/client/transfer/sparse_delta.py",
+    "crowdgpt/client/transfer/upload.py", "crowdgpt/client/transfer/weights.py",
 )
 # Manifest key that pins each package file, e.g.
 # "crowdgpt/client/training/train.py" -> "sha256_pkg_client_training_train".
@@ -428,17 +440,19 @@ del _stream_name, _stream
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
 
 from crowdgpt.client.core import errors, config, storage, filelog, telemetry
-from crowdgpt.client.device import hardware, placement, autopause
-from crowdgpt.client.model import tokenizer, attention, transformer
-from crowdgpt.client.transfer import network, dataset, upload, weights, deltas
-from crowdgpt.client.training import optim, train, multigpu, rounds
+from crowdgpt.client.device import hardware, placement, autopause, backend_setup
+from crowdgpt.client.model import tokenizer, rotary, kernels, attention, swiglu, transformer_block, engram, param_layout, compiling, transformer
+from crowdgpt.client.transfer import network, dataset, upload, weights, dense_delta, sparse_delta, engram_delta, ngd1
+from crowdgpt.client.training import offload_adamw, engram_adam, adamw, gradients, projection, warmup, guard, cross_entropy, mtp_hook, paradigm_hook, model_build, trainstep, unit_checkpoint, heap, multigpu, learning_rate, task_meta, rounds
 from crowdgpt.client.app import webviewlib, update_policy, icons, webpage, doctor, jsapi, tui, gui, cli
 
 _MODULES = (
     webviewlib, errors, config, storage, filelog, tokenizer, hardware, telemetry, placement,
-    attention, transformer, network, dataset, upload, weights, optim, train, multigpu,
-    deltas, autopause, update_policy, rounds, icons, webpage, doctor, jsapi, tui,
-    gui, cli,
+    rotary, kernels, attention, swiglu, transformer_block, engram, param_layout, compiling, transformer,
+    network, dataset, upload, weights, offload_adamw, engram_adam, adamw, gradients, projection,
+    warmup, guard, cross_entropy, mtp_hook, paradigm_hook, model_build, trainstep, unit_checkpoint, heap,
+    multigpu, dense_delta, sparse_delta, engram_delta, ngd1, autopause, update_policy, learning_rate, task_meta,
+    backend_setup, rounds, icons, webpage, doctor, jsapi, tui, gui, cli,
 )
 
 def _owners(name):

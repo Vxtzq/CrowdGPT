@@ -4,7 +4,25 @@ import torch
 from ..core import config
 from ..device import hardware, placement
 from ..model import transformer
-from . import train
+from . import trainstep
+
+
+@torch.no_grad()
+def _sync_replica_weights(primary, replicas):
+    """Broadcast primary model weights to secondary local GPU replicas."""
+    src_params = list(primary.parameters())
+    devs = set()
+    for rep in replicas:
+        for sp, rp in zip(src_params, rep.parameters()):
+            rp.data.copy_(sp.data, non_blocking=True)
+            if rp.device.type in ("cuda", "xpu"):
+                devs.add(rp.device)
+    for dev in devs:
+        try:
+            if dev.type == "cuda": torch.cuda.synchronize(dev)
+            elif dev.type == "xpu": torch.xpu.synchronize(dev)
+        except Exception:
+            pass
 
 
 @torch.no_grad()
@@ -83,10 +101,10 @@ class _MultiGpuMicrobatchRunner:
                     force_head_cpu=force_head_cpu, optim_offload=False,
                 )
                 rep.engram.table.to(rep.engram_device)
-                train._sync_replica_weights(primary, [rep])
+                _sync_replica_weights(primary, [rep])
                 rep.train()
                 self.replicas.append(rep)
-                self._workers.append((rep, train.DegradeLadder(rep, allow_cpu_fallback=primary_ladder.allow_cpu_fallback)))
+                self._workers.append((rep, trainstep.DegradeLadder(rep, allow_cpu_fallback=primary_ladder.allow_cpu_fallback)))
             except Exception as e:
                 emit('log', f"[MULTI-GPU] could not initialize replica on {dev}: {e}; continuing without it")
                 hardware._clear_accel_cache(dev)
@@ -101,14 +119,14 @@ class _MultiGpuMicrobatchRunner:
 
     def sync(self):
         if self.replicas:
-            train._sync_replica_weights(self.primary, self.replicas)
+            _sync_replica_weights(self.primary, self.replicas)
 
     def run_window(self, batches, sl, ua, ad, ls, emit, step_fn=None):
         """Execute `batches` = [(mi, x, y, want_preview), ...] in parallel across all GPUs,
         reduce grads onto primary, and return [(mi, loss_scalar, numel, cards), ...] sorted by mi."""
         if not batches:
             return []
-        fn = step_fn or train._train_step
+        fn = step_fn or trainstep._train_step
         buckets = _partition_microbatches(batches, len(self._workers))
 
         def _worker(w_idx, items):

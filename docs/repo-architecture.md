@@ -55,13 +55,20 @@ The code is in `crowdgpt/client/`:
 | Area | Modules |
 |---|---|
 | `core/` | `config` (hyperparameters, tunables), `errors`, `storage` (`checkpoints/`, session, device id), `filelog`, `telemetry` (timing, tokens per second), `launcher` (access to what `client.py` keeps) |
-| `device/` | `hardware` (backends, GPU selection and pinning), `placement` (memory budget, batch size, which layers fit on the GPU), `autopause` |
-| `model/` | `attention` (rotary positions, kernels, grouped-query attention), `transformer` (blocks, engram memory, `SotaGPT`), `tokenizer` |
-| `transfer/` | `network` (coordinator API), `dataset` (token shards), `weights` (base-weight download and cache), `deltas` (delta containers), `sparse` (sparse codec), `upload` |
-| `training/` | `rounds` (one round end to end), `train` (one step: loss, out-of-memory ladder), `optim`, `multigpu`, `mtp` (multi-token prediction) |
+| `device/` | `hardware` (backends, GPU selection and pinning), `placement` (memory budget, batch size, which layers fit on the GPU), `backend_setup` (prepare the backend before a round), `autopause` |
+| `model/` | `rotary` (position tables), `kernels` (attention kernels and the per-device choice), `attention` (grouped-query attention), `swiglu`, `transformer_block`, `engram` (hashed bigram memory), `param_layout` (the server's flat parameter layout), `compiling` (`torch.compile` of resident blocks), `transformer` (`SotaGPT`: embedding, block runner, final norm), `tokenizer` |
+| `transfer/` | `network` (coordinator API), `dataset` (token shards), `weights` (base-weight download and cache), `dense_delta`, `sparse_delta`, `engram_delta`, `ngd1` (delta containers), `sparse` (sparse codec), `upload` |
+| `training/` | `rounds` (one round end to end, with the accumulation loop), `task_meta` and `learning_rate` (what the coordinator sets for a task), `model_build`, `cross_entropy` (forward and chunked loss), `trainstep` (backward with the out-of-memory ladder), `multigpu` |
+| `training/` (optimizer step) | `adamw` (builds the optimizers), `offload_adamw`, `engram_adam`, `gradients` (clipping, finiteness), `guard` (guarded step), `warmup`, `projection` (embedding projection) |
+| `training/` (other) | `mtp` and `mtp_hook` (multi-token prediction), `paradigm_hook`, `unit_checkpoint`, `heap` |
 | `training/paradigms/` | `registry` (the `CROWDGPT_PARADIGM` switch), `solo`, `mosaic`, `relora`, `dust` |
 | `training/lowmem/mx250/` | Low-memory path for 2 GiB cards: `tiled` attention, streamed `head`, memory `budget`, `engram_pages` |
 | `app/` | `cli` (arguments, runners, `main()`), `tui`, `gui`, `web` (FastAPI web UI), `jsapi` (the API the dashboard calls), `webpage`, `icons`, `doctor`, `update_policy`, `webviewlib` |
+
+Each step of the model and of the training pipeline has its own module. Three steps are methods of
+`SotaGPT` (token embedding, block runner, final LayerNorm) and one is the loop inside the round
+function (gradient accumulation); they live with their owner, in `model/transformer.py` and
+`training/rounds.py`.
 
 Two rules hold this together, and `tests/test_client/test_package.py` enforces both:
 
