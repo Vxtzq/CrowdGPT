@@ -259,6 +259,65 @@ crowdgpt --login --user NAME
 `--login` also accepts `CROWDGPT_PASSWORD` or `--password`, with the same caveat as above. It saves the session in `checkpoints/auth_token.json` and exits without training.
 
 
+## Run locally through UV
+
+[uv](https://docs.astral.sh/uv/) sets up the environment from `pyproject.toml` and `uv.lock`, and
+runs the client from a checkout. This is meant for working on the code; to simply contribute
+compute, the one-command installer above is easier.
+
+**1. Install uv** (once)
+
+| Platform | Command |
+|---|---|
+| Linux, macOS | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
+| Windows (PowerShell) | `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 \| iex"` |
+
+**2. Install the project and its dependencies** (from the repository root; creates `.venv/`)
+
+| Platform | Command |
+|---|---|
+| Linux, NVIDIA | `uv sync --extra cuda` |
+| Linux, AMD (ROCm) | `uv sync --extra rocm` |
+| Linux, Intel Arc | `uv sync --extra xpu` |
+| Linux, no GPU | `uv sync --extra cpu` |
+| macOS (Apple Silicon uses its GPU through this build) | `uv sync --extra cpu` |
+| Windows, NVIDIA | `uv sync --extra cuda` |
+| Windows, Intel Arc | `uv sync --extra xpu` |
+| Windows, no GPU | `uv sync --extra cpu` |
+
+Pick exactly one of `cpu`, `cuda`, `rocm`, `xpu`. Add `--extra web` for the web UI and
+`--extra gui` for the desktop window in the same command, for example
+`uv sync --extra cuda --extra web`. Run the same command again after a `git pull` to update the
+environment. Windows with an AMD GPU (DirectML) is not covered: use `install.bat` there.
+
+**3. Run the client** (same on every platform; the arguments are those of `python client.py`)
+
+| Purpose | Command |
+|---|---|
+| Terminal, without an account | `uv run crowdgpt --headless --anon` |
+| Terminal, with your account | `uv run crowdgpt --headless --user YOUR_USERNAME` (password from `--password` or the `CROWDGPT_PASSWORD` variable) |
+| Web UI | `uv run crowdgpt --headless --web` |
+| Desktop window | `uv run crowdgpt` |
+| Diagnostics | `uv run crowdgpt --doctor` |
+| Tests | `uv run pytest` |
+
+`uv run` uses the extras chosen in the last `uv sync`.
+
+**4. Docker** does not use uv: the image installs its own dependencies. On a Linux host, from the
+repository root (`auto` detects the GPU; or name it: `cuda`, `rocm`, `xpu`, `cpu`):
+
+| Purpose | Command |
+|---|---|
+| Build the image | `./docker/run.sh auto build` |
+| Start | `./docker/run.sh auto up -d` |
+| Follow the logs | `./docker/run.sh auto logs -f` |
+| Rebuild after `git pull` and restart | `./docker/run.sh auto build && ./docker/run.sh auto up -d --force-recreate` |
+| Apply changed `.env` settings | `./docker/run.sh auto up -d --force-recreate` |
+| Stop | `./docker/run.sh auto down` |
+
+A running container also updates its own client between rounds, without a rebuild. See
+[DOCKER.md](DOCKER.md) for prebuilt images, accounts and the web UI.
+
 ## Files, logs and settings
 
 The CrowdGPT Windows installation is located at `C:\Users\<User>\AppData\Local\CrowdGPT`
