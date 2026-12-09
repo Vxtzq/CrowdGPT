@@ -36,9 +36,15 @@ What someone running or operating the client can notice.
   otherwise updated clients cannot fetch their package.
 - The update no longer has a third file (`crowd_sparse.py`): the sparse codec is part of the
   package.
-- Known gap: package files are fetched from `main` while the manifest is fetched separately, so
-  a client updating during the minutes between a push and the manifest's publication retries
-  until both agree.
+- A failed fetch never needs a repair by hand. The fetch is retried after 5, 15, 30, 60, 120 and
+  300 seconds, keeping the files already verified; nothing unverified is ever written, so a later
+  start simply repeats the check. This also covers the minutes during which `main` and the
+  manifest are out of step. If a newer release was published before this one got its package,
+  `client.py` installs that release's signed `client.py` and restarts; this path does not consult
+  the update policy, because the client cannot start otherwise.
+- Known limits: the desktop launchers do not restart the client, so after the retries run out a
+  volunteer has to start it again; and while it retries (up to about 9 minutes) no window is
+  shown.
 
 **New options and commands**
 
@@ -72,7 +78,7 @@ What someone running or operating the client can notice.
 
 | Before | After |
 |---|---|
-| `client.py`, 8,681 lines | `client.py`, 540 lines (trust root, package check, compatibility facade) and `crowdgpt/client/`, about 145 files |
+| `client.py`, 8,681 lines | `client.py`, 583 lines (trust root, package check, compatibility facade) and `crowdgpt/client/`, about 145 files |
 | `crowd_web.py`, `crowd_sparse.py`, `crowd_mtp.py`, paradigm and MX250 files in the root | `crowdgpt/client/app/`, `transfer/`, `training/`, `training/paradigms/`, `training/lowmem/mx250/` |
 | `crowdgpt_ng/` | `crowdgpt/ng/` (imports change from `crowdgpt_ng` to `crowdgpt.ng`) |
 | `hivemind_bridge.py`, loss-check files | `crowdgpt/hivemind/` |
@@ -101,11 +107,11 @@ of the round function. Cross-module names are written `module.name`.
   import each other; shared helpers are in `tests/support/`.
 - Runs under pytest as well as unittest: parallel by default, quiet output (the code under
   test logs to a file), coverage with `--cov`.
-- New tests: package layout and import direction, update files and package pins, the recorded
+- New tests: package layout and import direction, update files and package pins, package fetch failures, the recorded
   run (one real task replayed on a small seeded model), the fake coordinator and three complete
   offline rounds, the profiler, ROCm install hints.
-- Counts: 1,049 passed with torch, plus one failure that exists on upstream `main`
-  (`test_gradient_accumulation_scale_is_applied_for_self_assigning_paradigms`); 772 under
+- Counts: 1,070 passed with torch, plus one failure that exists on upstream `main`
+  (`test_gradient_accumulation_scale_is_applied_for_self_assigning_paradigms`); 793 under
   unittest without torch.
 
 **Tooling**
@@ -135,8 +141,9 @@ of the round function. Cross-module names are written `module.name`.
 |---|---|
 | Weight hash of a seeded 4-step run, before and after the split | identical |
 | Throughput, old against new client, ROCm bf16, two runs each | 4,973 and 4,939 against 4,935 and 4,911 tok/s |
-| One full real task on ROCm (861 steps, bf16), upload replaced by a capture | completed, 5,628 tok/s, delta encoded |
-| Update from a single-file install, simulated with a locally signed release | 143 files fetched and verified; a tampered file refused |
+| One full real task on ROCm (861 steps, bf16) at the final code, profiler on, upload replaced by a capture | completed, 5,652 tok/s, delta encoded, no out-of-memory event |
+| Update from a single-file install, simulated with a locally signed release | 145 files fetched and verified; a second start makes no request; a tampered file refused |
+| Update with network faults injected (manifest unreachable, failure mid-download, kill mid-write, releases out of step) | recovers by itself in every case; 21 tests |
 | Offline rounds: small model in eight variants, real model in bf16 and fp32 | all pass |
 
 Not verified: Windows, macOS, the desktop window, DirectML, Intel XPU, and an upload accepted by
