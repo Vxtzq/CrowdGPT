@@ -1,6 +1,6 @@
 # Project metadata for working on CrowdGPT from a checkout, with uv (https://docs.astral.sh/uv/):
 #
-#     uv sync --extra cpu                 # or: --extra cuda / rocm / xpu; add --extra web, --extra gui
+#     uv sync --extra cpu                 # or: --extra cuda / rocm / xpu; add --extra web, --extra gui (+ gui-qt on Linux)
 #     uv run crowdgpt --headless --anon   # the client; same arguments as `python client.py`
 #     uv run pytest                       # the tests, in parallel; add --cov for coverage
 #     uv run crowdgpt-offline-round       # one complete round offline, against a fake coordinator
@@ -43,6 +43,9 @@ xpu = ["torch>=2.6.0 ; sys_platform == 'linux' or sys_platform == 'win32'", "tri
 # The web UI (--web) and the desktop window (pywebview needs a GUI toolkit on Linux).
 web = ["fastapi>=0.110", "uvicorn>=0.29", "opentelemetry-api<1.46"]
 gui = ["pywebview"]
+# Linux only, with gui: pywebview has no window backend of its own there. This adds Qt, as install.sh
+# does (about 200 MB). A separate extra, not a platform marker on gui, to keep the torch resolution unsplit.
+gui-qt = ["pywebview[qt]"]
 
 [project.scripts]
 crowdgpt = "crowdgpt.__main__:main"

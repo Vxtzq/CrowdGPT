@@ -287,7 +287,8 @@ compute, the one-command installer above is easier.
 
 Pick exactly one of `cpu`, `cuda`, `rocm`, `xpu`. Add `--extra web` for the web UI and
 `--extra gui` for the desktop window in the same command, for example
-`uv sync --extra cuda --extra web`. Run the same command again after a `git pull` to update the
+`uv sync --extra cuda --extra web`. On Linux the desktop window also needs a Qt backend (about
+200 MB): `uv sync --extra rocm --extra gui --extra gui-qt`. Run the same command again after a `git pull` to update the
 environment. Windows with an AMD GPU (DirectML) is not covered: use `install.bat` there.
 
 **3. Run the client** (same on every platform; the arguments are those of `python client.py`)
