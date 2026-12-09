@@ -2,7 +2,8 @@
 import os
 
 from ..core import errors, config
-from ..device import hardware, placement
+from ..transfer import delta_codec
+from ..device import device_state, optim_capability
 from . import learning_rate
 
 
@@ -14,12 +15,12 @@ def _cpu_calibration_batch(x, y, full_sl):
 
 def _cohort_optimizer(target, emit):
     if target in ("adamw_fp32", "adamw32"):
-        if placement._predict_optim(hardware.train_backend) == "adamw8bit":
+        if optim_capability._predict_optim(device_state.train_backend) == "adamw8bit":
             emit('log', "[COHORT] pool forces fp32 (client native=adamw8bit, downgrading)")
         return "adamw32"
     if target in ("adamw8bit", "adamw8"):
-        if not placement._optimizer_8bit_available(hardware.train_backend):
-            raise errors.CohortAbort(f"This task requires AdamW8bit. The selected {hardware.train_backend} backend cannot run it.")
+        if not optim_capability._optimizer_8bit_available(device_state.train_backend):
+            raise errors.CohortAbort(f"This task requires AdamW8bit. The selected {device_state.train_backend} backend cannot run it.")
         return "adamw8bit"
     if target and target != "any":
         emit('log', f"[COHORT] unknown targetOptimizer={target!r} — using native")
@@ -31,9 +32,9 @@ def _parse_task_meta(md, emit):
     # applies even in a solo/power pool. It is what makes 100 volunteers go sparse without a
     # per-machine env var; `_effective_codec()` still lets a local CROWDGPT_DELTA_CODEC win.
     _srv_codec = str(cc_cfg.get("targetDeltaCodec") or "").strip().lower() or None
-    if _srv_codec != config._SERVER_CODEC.get("codec") or cc_cfg.get("targetSparseFrac") != config._SERVER_CODEC.get("frac"):
-        config._SERVER_CODEC["codec"] = _srv_codec
-        config._SERVER_CODEC["frac"] = cc_cfg.get("targetSparseFrac")
+    if _srv_codec != delta_codec._SERVER_CODEC.get("codec") or cc_cfg.get("targetSparseFrac") != delta_codec._SERVER_CODEC.get("frac"):
+        delta_codec._SERVER_CODEC["codec"] = _srv_codec
+        delta_codec._SERVER_CODEC["frac"] = cc_cfg.get("targetSparseFrac")
         if _srv_codec:
             emit('log', f"[CODEC] server asks for {_srv_codec}"
                         + (f" at {cc_cfg.get('targetSparseFrac'):.1%}" if cc_cfg.get("targetSparseFrac") else ""))

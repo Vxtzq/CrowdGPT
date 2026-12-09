@@ -1,15 +1,14 @@
-"""Terminal dashboard for headless runs."""
-import datetime, logging, math, os, sys, threading, time
+"""The terminal dashboard."""
+import datetime, logging, os, sys, threading, time
 from collections import deque
 
-from ..core import config, filelog
+from . import richlib, tui_text
+from ..core import filelog, config
 
 try:
     import msvcrt
 except Exception:
     msvcrt = None
-
-log = logging.getLogger("client")
 
 
 try:
@@ -18,21 +17,6 @@ try:
 except Exception:
     termios = tty = select = None
     _POSIX_KEYS = False
-
-try:
-    from rich.console import Console, Group
-    from rich.layout import Layout
-    from rich.live import Live
-    from rich.panel import Panel
-    from rich.table import Table
-    from rich.text import Text
-    from rich import box as rich_box
-    _RICH_OK = True
-except Exception:
-    # Rich is optional; the client still runs with plain line logs.
-    Console = Group = Layout = Live = Panel = Table = Text = None
-    rich_box = None
-    _RICH_OK = False
 
 
 _TUI_STATUS = {
@@ -53,57 +37,6 @@ _TUI_OVERLAY = {
     "uploading": "Uploading delta",
 }
 
-def _num_or_none(value):
-    try:
-        number = float(value)
-        return number if math.isfinite(number) else None
-    except (TypeError, ValueError):
-        return None
-
-def _fmt_int(value):
-    return f"{int(value):,}" if value else "0"
-
-def _fmt_eta(minutes):
-    value = _num_or_none(minutes)
-    if value is None or value < 0:
-        return "—"
-    total = int(round(value * 60))
-    hours, rem = divmod(total, 3600)
-    mins, secs = divmod(rem, 60)
-    if hours:
-        return f"{hours}h {mins:02d}m"
-    if mins:
-        return f"{mins}m {secs:02d}s"
-    return f"{secs}s"
-
-def _bar_text(percent, width):
-    pct = max(0.0, min(100.0, float(percent or 0.0)))
-    usable = max(8, width)
-    filled = int(round(usable * pct / 100.0))
-    bar = Text()
-    bar.append("█" * filled, style="green")
-    bar.append("░" * (usable - filled), style="grey37")
-    return bar
-
-def _area_chart(values, width, rows=6):
-    """A compact filled loss chart that uses vertical terminal space."""
-    if not values:
-        return [Text("—", style="dim")]
-    points = list(values)[-max(8, width):]
-    low, high = min(points), max(points)
-    span = (high - low) or 1.0
-    flat = high == low
-    blocks = " ▁▂▃▄▅▆▇█"
-    chart = []
-    for row in range(rows - 1, -1, -1):
-        line = Text()
-        for value in points:
-            level = rows * 4 if flat else int(round((value - low) / span * rows * 8))
-            cell = max(0, min(8, level - row * 8))
-            line.append(blocks[cell], style="green" if cell else "grey19")
-        chart.append(line)
-    return chart
-
 class _DashboardLogHandler(logging.Handler):
     def __init__(self, dashboard):
         super().__init__()
@@ -115,50 +48,13 @@ class _DashboardLogHandler(logging.Handler):
         except Exception:
             pass  # a display failure must never break training
 
-class HeadlessRunControl:
-    """Coordinates the TUI keys with the headless training loop."""
-
-    def __init__(self, dashboard=None):
-        self.dashboard = dashboard
-        self.quit_event = threading.Event()
-        self.pause_event = threading.Event()
-        self.halt_event = threading.Event()
-
-    def request_quit(self, announce=True):
-        if self.quit_event.is_set():
-            return
-        self.quit_event.set()
-        self.halt_event.set()
-        if announce:  # never log from a signal handler; logging can deadlock
-            log.info("Stopping at the next safe step…")
-
-    def toggle(self):
-        if self.quit_event.is_set():
-            return
-        if self.pause_event.is_set():
-            self.pause_event.clear()
-            self.halt_event.clear()
-            if self.dashboard:
-                self.dashboard.set_paused(False)
-            log.info("Training started.")
-        else:
-            self.pause_event.set()
-            self.halt_event.set()
-            if self.dashboard:
-                self.dashboard.set_paused(True)
-            log.info("Training stopped at the next safe step. Press s to start again.")
-
-    def wait_while_paused(self):
-        while not self.quit_event.is_set() and self.pause_event.is_set():
-            self.quit_event.wait(0.2)
-
 class TerminalDashboard:
     """Full-screen terminal view over the same events as the GUI."""
 
     def __init__(self, console=None, refresh_per_second=8):
-        if not _RICH_OK:
+        if not richlib._RICH_OK:
             raise RuntimeError("rich is not installed")
-        self.console = console or Console()
+        self.console = console or richlib.Console()
         self.refresh_per_second = refresh_per_second
         self._live = None
         self._lock = threading.RLock()
@@ -211,12 +107,12 @@ class TerminalDashboard:
             elif event == "status":
                 self.status = str(data).lower()
             elif event in ("stats", "cal_stats"):
-                step = _num_or_none(payload.get("step"))
-                target = _num_or_none(payload.get("target", payload.get("total")))
-                loss = _num_or_none(payload.get("loss"))
-                tps = _num_or_none(payload.get("tps"))
-                time_left = _num_or_none(payload.get("time_left"))
-                round_no = _num_or_none(payload.get("round"))
+                step = tui_text._num_or_none(payload.get("step"))
+                target = tui_text._num_or_none(payload.get("target", payload.get("total")))
+                loss = tui_text._num_or_none(payload.get("loss"))
+                tps = tui_text._num_or_none(payload.get("tps"))
+                time_left = tui_text._num_or_none(payload.get("time_left"))
+                round_no = tui_text._num_or_none(payload.get("round"))
                 if step is not None:
                     self.step = int(step)
                 if target is not None:
@@ -235,7 +131,7 @@ class TerminalDashboard:
             elif event == "model_preview":
                 cards = payload.get("cards") or []
                 self._previews = [dict(card) for card in cards if isinstance(card, dict)][:8]
-                step = _num_or_none(payload.get("step"))
+                step = tui_text._num_or_none(payload.get("step"))
                 if step is not None:
                     self._preview_step = int(step)
             elif event == "overlay_show":
@@ -244,8 +140,8 @@ class TerminalDashboard:
                 self.overlay_done = 0
                 self.overlay_total = 0
             elif event == "overlay_progress":
-                self.overlay_done = _num_or_none(payload.get("done")) or 0
-                self.overlay_total = _num_or_none(payload.get("total")) or 0
+                self.overlay_done = tui_text._num_or_none(payload.get("done")) or 0
+                self.overlay_total = tui_text._num_or_none(payload.get("total")) or 0
             elif event == "overlay_hide":
                 self.overlay_title = ""
                 self.overlay_done = 0
@@ -300,7 +196,7 @@ class TerminalDashboard:
             if snap["overlay_total"] > 0:
                 overlay += f" {100.0 * snap['overlay_done'] / snap['overlay_total']:.0f}%"
             status_text = overlay
-        title = Text()
+        title = richlib.Text()
         title.append("CrowdGPT", style="bold cyan")
         title.append("  terminal trainer", style="dim")
         title.append(f"   {snap['username']}", style="bold")
@@ -308,25 +204,25 @@ class TerminalDashboard:
             title.append(f" · {snap['server']}", style="dim")
         if snap["backend"]:
             title.append(f" · {snap['backend']}", style="dim")
-        row = Table.grid(expand=True)
+        row = richlib.Table.grid(expand=True)
         row.add_column(ratio=1)
         row.add_column(justify="right")
-        row.add_row(title, Text(f"● {status_text}", style=status_style))
-        return Panel(row, box=rich_box.ROUNDED, border_style="cyan", padding=(0, 1))
+        row.add_row(title, richlib.Text(f"● {status_text}", style=status_style))
+        return richlib.Panel(row, box=richlib.rich_box.ROUNDED, border_style="cyan", padding=(0, 1))
 
     def _training_panel(self, snap, width):
         target = snap["target"]
         step = snap["step"]
         pct = (100.0 * step / target) if target > 0 else 0.0
-        step_line = Text()
+        step_line = richlib.Text()
         step_line.append("Step ", style="dim")
-        step_line.append(_fmt_int(step), style="bold")
-        step_line.append(f" / {_fmt_int(target)}", style="dim")
+        step_line.append(tui_text._fmt_int(step), style="bold")
+        step_line.append(f" / {tui_text._fmt_int(target)}", style="dim")
         step_line.append(f"   {pct:5.1f}%", style="bold green")
         if snap["round"]:
             step_line.append(f"   round {snap['round']}", style="dim")
-        bar = _bar_text(pct, max(12, width - 8))
-        metrics = Text()
+        bar = tui_text._bar_text(pct, max(12, width - 8))
+        metrics = richlib.Text()
         metrics.append("loss ", style="dim")
         metrics.append(f"{snap['loss']:.4f}" if snap["loss"] is not None else "—", style="bold yellow")
         if snap["best_loss"] is not None:
@@ -335,26 +231,26 @@ class TerminalDashboard:
         metrics.append("   tps ", style="dim")
         metrics.append(f"{snap['tps']:.0f}" if snap["tps"] is not None else "—", style="cyan")
         metrics.append("   eta ", style="dim")
-        metrics.append(_fmt_eta(snap["time_left"]), style="cyan")
+        metrics.append(tui_text._fmt_eta(snap["time_left"]), style="cyan")
         if target <= 0 and not snap["losses"]:
-            body = Group(Text("Waiting for a training assignment…", style="dim italic"), bar)
+            body = richlib.Group(richlib.Text("Waiting for a training assignment…", style="dim italic"), bar)
         else:
-            body = Group(step_line, bar, metrics)
-        return Panel(body, title="Training", box=rich_box.ROUNDED, border_style="green", padding=(0, 1))
+            body = richlib.Group(step_line, bar, metrics)
+        return richlib.Panel(body, title="Training", box=richlib.rich_box.ROUNDED, border_style="green", padding=(0, 1))
 
     def _graph_panel(self, snap, width, rows=6):
         losses = snap["losses"]
         if losses:
-            chart = _area_chart(losses, max(16, width - 4), rows=rows)
-            axis = Text()
+            chart = tui_text._area_chart(losses, max(16, width - 4), rows=rows)
+            axis = richlib.Text()
             axis.append(f"min {min(losses):.4f}", style="dim")
             axis.append(f"   max {max(losses):.4f}", style="dim")
             axis.append(f"   latest {losses[-1]:.4f}", style="bold yellow")
-            body = Group(*chart, axis)
+            body = richlib.Group(*chart, axis)
         else:
-            body = Text("Waiting for the first loss value…", style="dim italic")
+            body = richlib.Text("Waiting for the first loss value…", style="dim italic")
         point_label = "point" if len(losses) == 1 else "points"
-        return Panel(body, title=f"Loss history · {len(losses)} {point_label}", box=rich_box.ROUNDED, border_style="yellow", padding=(0, 1))
+        return richlib.Panel(body, title=f"Loss history · {len(losses)} {point_label}", box=richlib.rich_box.ROUNDED, border_style="yellow", padding=(0, 1))
 
     @staticmethod
     def _clip(text, limit, *, tail=False):
@@ -377,8 +273,8 @@ class TerminalDashboard:
             prediction = self._clip(card.get("pred", ""), 10)
             target = self._clip(card.get("target", ""), 10)
             match = bool(card.get("match"))
-            prob = _num_or_none(card.get("prob"))
-            line = Text(no_wrap=True, overflow="ellipsis")
+            prob = tui_text._num_or_none(card.get("prob"))
+            line = richlib.Text(no_wrap=True, overflow="ellipsis")
             line.append("✓ " if match else "✗ ", style="bold green" if match else "bold red")
             line.append(context, style="white")
             line.append(" → ", style="dim")
@@ -390,11 +286,11 @@ class TerminalDashboard:
                 line.append(f" {prob * 100:.1f}%", style="cyan")
             lines.append(line)
         if not lines:
-            lines = [Text("Waiting for the first model prediction…", style="dim italic")]
+            lines = [richlib.Text("Waiting for the first model prediction…", style="dim italic")]
         title = "Model predictions"
         if snap["previews"]:
-            title += f" · step {_fmt_int(self._preview_step)}"
-        return Panel(Group(*lines), title=title, box=rich_box.ROUNDED, border_style="magenta", padding=(0, 1))
+            title += f" · step {tui_text._fmt_int(self._preview_step)}"
+        return richlib.Panel(richlib.Group(*lines), title=title, box=richlib.rich_box.ROUNDED, border_style="magenta", padding=(0, 1))
 
     def _activity_panel(self, snap, wide, width):
         logs = snap["logs"]
@@ -402,18 +298,18 @@ class TerminalDashboard:
         message_limit = max(12, width - 12)
         lines = []
         for timestamp, level, message in logs[-limit:]:
-            line = Text(no_wrap=True, overflow="ellipsis")
+            line = richlib.Text(no_wrap=True, overflow="ellipsis")
             line.append(datetime.datetime.fromtimestamp(timestamp).strftime("%H:%M:%S "), style="dim")
             style = "red" if level in ("ERROR", "CRITICAL") else "yellow" if level == "WARNING" else "white"
             line.append(self._clip(message, message_limit, tail=True), style=style)
             lines.append(line)
         if not lines:
-            lines = [Text("No activity yet.", style="dim italic")]
-        return Panel(Group(*lines), title="Activity", box=rich_box.ROUNDED, border_style="blue", padding=(0, 1))
+            lines = [richlib.Text("No activity yet.", style="dim italic")]
+        return richlib.Panel(richlib.Group(*lines), title="Activity", box=richlib.rich_box.ROUNDED, border_style="blue", padding=(0, 1))
 
     def render(self):
-        if not _RICH_OK:
-            return Text("rich is not installed", style="red")
+        if not richlib._RICH_OK:
+            return richlib.Text("rich is not installed", style="red")
         try:
             snap = self.snapshot()
             width = self.console.width or 100
@@ -429,37 +325,37 @@ class TerminalDashboard:
             activity = self._activity_panel(snap, wide, column_width)
             idle = snap["status"] in ("idle", "stopped", "error")
             action = "start" if snap["paused"] or idle else "stop"
-            footer = Text(f"[s] {action} training   [q] quit   ·   Ctrl+C quit   ·   --no-tui for plain logs", style="dim")
+            footer = richlib.Text(f"[s] {action} training   [q] quit   ·   Ctrl+C quit   ·   --no-tui for plain logs", style="dim")
 
-            layout = Layout()
+            layout = richlib.Layout()
             layout.split_column(
-                Layout(header, name="header", size=3),
-                Layout(name="body"),
-                Layout(footer, name="footer", size=1),
+                richlib.Layout(header, name="header", size=3),
+                richlib.Layout(name="body"),
+                richlib.Layout(footer, name="footer", size=1),
             )
             if wide:
                 layout["body"].split_row(
-                    Layout(name="left", ratio=1),
-                    Layout(name="right", ratio=1),
+                    richlib.Layout(name="left", ratio=1),
+                    richlib.Layout(name="right", ratio=1),
                 )
                 layout["left"].split_column(
-                    Layout(training, name="training", ratio=1),
-                    Layout(graph, name="graph", ratio=2),
+                    richlib.Layout(training, name="training", ratio=1),
+                    richlib.Layout(graph, name="graph", ratio=2),
                 )
                 layout["right"].split_column(
-                    Layout(predictions, name="predictions", ratio=1),
-                    Layout(activity, name="activity", ratio=1),
+                    richlib.Layout(predictions, name="predictions", ratio=1),
+                    richlib.Layout(activity, name="activity", ratio=1),
                 )
             else:
                 layout["body"].split_column(
-                    Layout(training, name="training", ratio=3),
-                    Layout(graph, name="graph", ratio=2),
-                    Layout(predictions, name="predictions", ratio=3),
-                    Layout(activity, name="activity", ratio=2),
+                    richlib.Layout(training, name="training", ratio=3),
+                    richlib.Layout(graph, name="graph", ratio=2),
+                    richlib.Layout(predictions, name="predictions", ratio=3),
+                    richlib.Layout(activity, name="activity", ratio=2),
                 )
             return layout
         except Exception as exc:
-            return Panel(Text(f"Dashboard render error: {exc}", style="red"), title="CrowdGPT")
+            return richlib.Panel(richlib.Text(f"Dashboard render error: {exc}", style="red"), title="CrowdGPT")
 
     def bind_controls(self, on_toggle, on_quit):
         """Read single keys from the terminal without blocking Rich's refresh."""
@@ -533,7 +429,7 @@ class TerminalDashboard:
     def start(self):
         if self._live is not None:
             return
-        self._live = Live(
+        self._live = richlib.Live(
             get_renderable=self.render,
             console=self.console,
             refresh_per_second=self.refresh_per_second,
@@ -563,17 +459,17 @@ class TerminalDashboard:
             step, target, loss = self.step, self.target, self.loss
             round_no = self.round
         if step or target or losses:
-            summary = Text()
+            summary = richlib.Text()
             summary.append(f"Round {round_no} · ", style="dim")
-            summary.append(f"{_fmt_int(step)} / {_fmt_int(target)} steps", style="bold")
+            summary.append(f"{tui_text._fmt_int(step)} / {tui_text._fmt_int(target)} steps", style="bold")
             if loss is not None:
                 summary.append(f" · last loss {loss:.4f}", style="yellow")
-            self.console.print(Panel(summary, title="CrowdGPT session summary", box=rich_box.ROUNDED, border_style="cyan"))
+            self.console.print(richlib.Panel(summary, title="CrowdGPT session summary", box=richlib.rich_box.ROUNDED, border_style="cyan"))
 
 def _tui_enabled(args):
     if getattr(args, "no_tui", False):
         return False
-    if not _RICH_OK:
+    if not richlib._RICH_OK:
         return False
     if getattr(args, "tui", False):
         return True

@@ -4,8 +4,8 @@ import torch
 import torch.nn as nn
 
 from ..core import config
-from ..device import hardware
-from . import kernels
+from ..device import device_state, accel
+from . import kernel_select
 
 log = logging.getLogger("client")
 
@@ -36,12 +36,12 @@ def _compile_requested(device=None):
 
 def _predict_compiled(device=None):
     """Whether this client is expected to run compiled blocks (for X-Client-Compiled)."""
-    dev = hardware.train_device if device is None else device
+    dev = device_state.train_device if device is None else device
     if _COMPILE_RUNTIME_OK is False:
         return False
     if not _compile_requested(dev):
         return False
-    if dev is not None and hardware._is_directml_device(dev):
+    if dev is not None and accel._is_directml_device(dev):
         return False
     nn_mod = getattr(nn, "Module", None)
     if nn_mod is None or not hasattr(nn_mod, "compile"):
@@ -70,7 +70,7 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
     dev = model.main_device if model.main_device is not None else torch.device("cpu")
     if not _compile_requested(dev):
         _COMPILE_RUNTIME_OK = False; return False
-    if hardware._is_directml_device(dev):
+    if accel._is_directml_device(dev):
         _COMPILE_RUNTIME_OK = False
         model._compile_status = "unsupported (DirectML)"; say("⚙️ torch.compile skipped: DirectML is not supported"); return False
     if not hasattr(nn.Module, "compile"):
@@ -92,8 +92,8 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
             f"first compile took {time.perf_counter() - t0:.1f} s")
         return True
     except Exception as exc:
-        if hardware._is_oom(exc):
-            hardware._clear_accel_cache(dev)
+        if accel._is_oom(exc):
+            accel._clear_accel_cache(dev)
             _COMPILE_RUNTIME_OK = True
             model._compile_status = f"on ({backend}, warm-up skipped)"
             say(f"⚙️ torch.compile ({backend}): warm-up ran out of memory; compiling on the first step instead")
@@ -117,4 +117,4 @@ def _warm_compiled_block(model, i, bs, sl, autocast):
         with torch.autocast(device_type=dev.type, dtype=autocast[1]): out = block(x, cos, sin, True)
     else: out = block(x, cos, sin, True)
     torch.autograd.grad(out.float().sum(), [x] + params)
-    kernels._device_sync(dev)
+    kernel_select._device_sync(dev)

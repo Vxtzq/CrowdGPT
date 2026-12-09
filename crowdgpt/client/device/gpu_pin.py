@@ -1,0 +1,132 @@
+"""Pinning a worker to one GPU (--gpu) or to several (--gpus), and the saved GPU choice."""
+import hashlib, json, logging, re
+import torch
+
+from ..core import storage, device_id
+from . import device_state
+
+log = logging.getLogger("client")
+
+
+def _gpu_devices(backend=None):
+    """[(index, name, uuid hex or "")] of the devices --gpu counts: CUDA/ROCm, or XPU with --backend xpu or no CUDA."""
+    for ns in ((getattr(torch, "xpu", None),) if backend == "xpu" else (torch.cuda, getattr(torch, "xpu", None))):
+        try:
+            if ns is None or not ns.is_available(): continue
+            n = int(ns.device_count())
+        except Exception: continue
+        out = []
+        for i in range(n):
+            try:
+                p = ns.get_device_properties(i)
+                out.append((i, str(p.name), re.sub(r"[^0-9a-f]", "", str(getattr(p, "uuid", "") or "").lower())))
+            except Exception: out.append((i, f"device {i}", ""))
+        return out
+    return []
+
+
+def _gpu_worker_id(base, key):
+    """The install's id plus 8 hex of sha256(id|key): 25 characters for the usual 16-character id, never over the
+    coordinator's 32-character [A-Za-z0-9_-] limit (a longer id is cut first, so the suffix always survives)."""
+    return f"{base[:23]}-{hashlib.sha256(f'{base}|{key}'.encode()).hexdigest()[:8]}"
+
+
+def _pin_gpu(idx, backend=None):
+    """--gpu N / CROWDGPT_GPU=N: this process trains on device N only, as a device of its own. The coordinator keys a
+    training client on account + X-Client-Device, so two GPUs running from one install were ONE client to it. Each
+    worker's id is derived from the install's, keyed by the card's UUID when torch reports a usable one (the id
+    follows the card, not its slot), else by the index. Raises RuntimeError naming the visible devices when N is
+    not one of them."""
+    devs = _gpu_devices(backend)
+    if not any(i == idx for i, _n, _u in devs):
+        seen = ", ".join(f"{i} = {n}" for i, n, _u in devs) or "none (no CUDA, ROCm or XPU device is visible)"
+        raise RuntimeError(f"--gpu {idx}: there is no GPU {idx}. Available: {seen}")
+    uuids = [u for _i, _n, u in devs]; u = uuids[idx]
+    key = f"uuid:{u}" if u.strip("0") and uuids.count(u) == 1 else f"index:{idx}"   # blank or shared UUIDs: index
+    device_id.DEVICE_ID = _gpu_worker_id(device_id._load_or_create_device_id(), key)
+    storage._GPU_PIN, storage._GPU_TAG = idx, device_id.DEVICE_ID.rsplit("-", 1)[1]
+    storage._PART_SUFFIX = f".gpu-{storage._GPU_TAG}.part"
+    storage._state_dir().mkdir(parents=True, exist_ok=True)
+    log.info(f"[device] GPU {idx} ({devs[idx][1]}): id={device_id.DEVICE_ID[:8]}…-{storage._GPU_TAG} (by {key.split(':')[0]}), files in {storage._state_dir().name}/")
+    return device_id.DEVICE_ID
+
+
+def _parse_gpus_spec(spec):
+    """Parse --gpus / CROWDGPT_GPUS value ('all' or comma-separated non-negative ints)."""
+    raw = str(spec or "").strip()
+    if not raw:
+        raise ValueError("--gpus requires 'all' or comma-separated GPU indices (e.g. '0,1')")
+    if raw.lower() == "all":
+        return "all"
+    out = []
+    for part in raw.split(","):
+        p = part.strip()
+        if not p:
+            raise ValueError(f"--gpus {spec!r}: empty device index")
+        try:
+            idx = int(p)
+        except ValueError as err:
+            raise ValueError(f"--gpus {spec!r}: {p!r} is not a GPU index") from err
+        if idx < 0:
+            raise ValueError(f"--gpus {spec!r}: GPU indices must be 0 or more")
+        if idx not in out:
+            out.append(idx)
+    if not out:
+        raise ValueError("--gpus requires at least one GPU index")
+    return out
+
+
+def _pin_multi_gpus(spec, backend=None):
+    """--gpus SPEC / CROWDGPT_GPUS: train across multiple local GPUs inside ONE client and ONE
+    pool slot via micro-batch parallelism over TARGET_ACCUM_STEPS. Preserves the single base
+    DEVICE_ID so the whole machine is cross-checked against an independent external peer."""
+    parsed = _parse_gpus_spec(spec)
+    devs = _gpu_devices(backend)
+    avail = {i: (n, u) for i, n, u in devs}
+    if not avail:
+        raise RuntimeError(f"--gpus {spec}: no CUDA, ROCm or XPU device is visible")
+    if parsed == "all":
+        indices = [i for i, _n, _u in devs]
+    else:
+        missing = [i for i in parsed if i not in avail]
+        if missing:
+            seen = ", ".join(f"{i} = {n}" for i, n, _u in devs)
+            raise RuntimeError(f"--gpus {spec}: GPU {missing[0]} not found. Available: {seen}")
+        indices = list(parsed)
+    storage._MULTI_GPU_INDICES = indices
+    storage._GPU_PIN = indices[0]
+    names = ", ".join(f"{i}={avail[i][0]}" for i in indices)
+    log.info(f"[device] Multi-GPU single-slot mode ({len(indices)} GPU(s)): {names} (primary={indices[0]})")
+    return list(indices)
+
+
+def _multi_gpu_heterogeneous():
+    """True when --gpus spans multiple CUDA compute capabilities (force fp32 for numeric alignment)."""
+    if len(storage._MULTI_GPU_INDICES) < 2 or device_state.train_backend != "CUDA":
+        return False
+    try:
+        if not torch.cuda.is_available():
+            return False
+        caps = {torch.cuda.get_device_capability(i) for i in storage._MULTI_GPU_INDICES}
+        return len(caps) > 1
+    except Exception:
+        return False
+
+
+def _load_saved_gpu_idx():
+    if storage._GPU_PIN is not None: return storage._GPU_PIN   # --gpu wins over the window's saved choice, for this process only
+    try:
+        if storage.GPU_SELECTION_FILE.exists():
+            v = json.loads(storage.GPU_SELECTION_FILE.read_text()).get("index")
+            if v is not None:
+                return int(v)
+    except Exception:
+        pass
+    return None
+
+
+def _save_saved_gpu_idx(idx):
+    try:
+        storage.GPU_SELECTION_FILE.write_text(json.dumps({"index": int(idx)}))
+    except Exception:
+        pass

@@ -1,7 +1,7 @@
 """Attaches the alternative training paradigm selected with CROWDGPT_PARADIGM."""
 import os
 
-from ..core import config
+from ..core import envvars
 
 
 def _attach_paradigm(model, emit=None):
@@ -11,7 +11,7 @@ def _attach_paradigm(model, emit=None):
     stock backprop round completely unchanged — that is the default path and it
     must stay bit-identical for the existing fleet.
     """
-    name = config._paradigm_name()
+    name = envvars._paradigm_name()
     if not name or name == "backprop":
         return None
     try:

@@ -3,7 +3,7 @@ import json, os, threading, time
 import torch
 
 from ..core import launcher, storage
-from ..device import hardware
+from ..device import device_state
 from ..transfer import upload
 
 
@@ -26,7 +26,7 @@ def _update_mode():
         m = _UPDATE_ALIASES.get(str(json.loads(UPDATE_POLICY_FILE.read_text(encoding="utf-8")).get("mode", "")).lower())
         if m: return m
     except Exception: pass
-    return "pending" if hardware._GUI_MODE else "auto"
+    return "pending" if device_state._GUI_MODE else "auto"
 
 def _save_update_mode(mode):
     mode = _UPDATE_ALIASES.get(str(mode).strip().lower())

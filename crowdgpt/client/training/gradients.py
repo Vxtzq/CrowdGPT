@@ -1,7 +1,7 @@
 """Gradient clipping, finiteness check and rescaling of a partial accumulation window."""
 import torch
 
-from ..core import config
+from ..core import envvars
 
 
 def _clip_base_grads(model, max_norm=None):
@@ -9,7 +9,7 @@ def _clip_base_grads(model, max_norm=None):
 
     Returns the total norm before clipping (a 0-d tensor), which `_NonFiniteGuard` reads.
     """
-    clip = config._env_float_client("CROWDGPT_CLIENT_GRAD_CLIP", 1.0) if max_norm is None else float(max_norm)
+    clip = envvars._env_float_client("CROWDGPT_CLIENT_GRAD_CLIP", 1.0) if max_norm is None else float(max_norm)
     return torch.nn.utils.clip_grad_norm_(
         [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith('engram.')],
         clip,

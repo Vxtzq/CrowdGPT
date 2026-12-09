@@ -4,8 +4,8 @@ from html import escape as _html_escape
 from pathlib import Path
 import requests
 
-from ..core import launcher, config, storage
-from . import update_policy, icons
+from ..core import launcher, ui_prefs, config
+from . import logos, update_policy
 
 log = logging.getLogger("client")
 
@@ -15,7 +15,7 @@ def render_client_html(template, server=None, *, updates_managed=False):
     updates_managed: a launcher owns updates (--no-update), so the page shows that instead of the update choices."""
     if server is not None:
         template = template.replace(f'value="{config.DEFAULT_SERVER}"', f'value="{_html_escape(server)}"')
-    return template.replace("__LOGO__", icons.LOGO_URI_LIGHT).replace("__LOGO_DARK__", icons.LOGO_URI_DARK).replace("__VERSION__", launcher.CLIENT_VERSION).replace("__UPDATE_MODE__", "managed" if updates_managed else update_policy._update_mode())
+    return template.replace("__LOGO__", logos.LOGO_URI_LIGHT).replace("__LOGO_DARK__", logos.LOGO_URI_DARK).replace("__VERSION__", launcher.CLIENT_VERSION).replace("__UPDATE_MODE__", "managed" if updates_managed else update_policy._update_mode())
 
 # Stands in for localStorage in the desktop window, where pywebview's private mode drops it on exit: starts
 # from the saved settings and sends changes to Api.set_ui_pref, one at a time so the last one wins.
@@ -37,7 +37,7 @@ def render_gui_html(html):
     """client.html for the desktop window: html has its placeholders filled already; the saved appearance
     settings go before the page's first script."""
     # "<" escaped: saved text can't close the script element
-    shim = _UI_PREFS_SHIM % (json.dumps(storage._load_ui_prefs()).replace("<", "\\u003c"), json.dumps(sorted(storage.UI_PREF_KEYS)))
+    shim = _UI_PREFS_SHIM % (json.dumps(ui_prefs._load_ui_prefs()).replace("<", "\\u003c"), json.dumps(sorted(ui_prefs.UI_PREF_KEYS)))
     m = re.search(r"<script", html, re.IGNORECASE)
     at = m.start() if m else len(html)
     return html[:at] + shim + html[at:]

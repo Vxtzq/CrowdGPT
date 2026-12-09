@@ -5,8 +5,8 @@ from pathlib import Path
 import requests
 import torch
 
-from ..core import launcher, config, storage
-from ..device import hardware, placement
+from ..core import launcher, storage, config
+from ..device import device_state, gpu_pin, hwprobe, vram_budget, optim_capability, batch_sizing
 
 
 def _doctor_package_version(name):
@@ -198,27 +198,27 @@ def _doctor_collect_report(args):
         package_versions[name] = version
         _doctor_add(checks, "Packages", name, "ok" if version else "info", version or "not installed (optional)")
 
-    available = hardware.get_available_backends()
+    available = hwprobe.get_available_backends()
     available_names = [name for name, present in available.items() if present]
     _doctor_add(checks, "Backend", "available", "ok" if available_names else "fail", ", ".join(available_names) or "none")
     requested = (getattr(args, "backend", None) or "auto").lower()
     if requested == "auto":
-        selected = hardware.get_best_default_backend()
+        selected = hwprobe.get_best_default_backend()
         _doctor_add(checks, "Backend", "requested", "ok", f"auto -> {selected}")
     elif available.get(requested):
         selected = requested
         _doctor_add(checks, "Backend", "requested", "ok", f"{requested} is available")
     else:
-        selected = hardware.get_best_default_backend()
+        selected = hwprobe.get_best_default_backend()
         _doctor_add(checks, "Backend", "requested", "fail", f"{requested} requested but not available; best fallback is {selected}")
 
     device = None
     gpu_index = 0
     gpus = []
     if selected in ("cuda", "rocm"):
-        gpus = hardware.get_gpu_list()
+        gpus = hwprobe.get_gpu_list()
         if gpus:
-            saved = hardware._load_saved_gpu_idx()
+            saved = gpu_pin._load_saved_gpu_idx()
             gpu_index = saved if any(g["idx"] == saved for g in gpus) else gpus[0]["idx"]
             chosen = next(g for g in gpus if g["idx"] == gpu_index)
             if not chosen["arch_ok"]:
@@ -241,26 +241,26 @@ def _doctor_collect_report(args):
     elif selected == "cpu":
         device = torch.device("cpu")
 
-    old_backend, old_device = hardware.train_backend, hardware.train_device
+    old_backend, old_device = device_state.train_backend, device_state.train_device
     try:
-        hardware.train_backend, hardware.train_device = selected.upper(), device
-        placement.auto_detect_vram_budget()
-        hardware.memory_config["auto_gb"] = hardware.memory_config["ram_gb"]
-        placement.apply_vram_override(getattr(args, "vram_gb", 0.0) or 0.0)
+        device_state.train_backend, device_state.train_device = selected.upper(), device
+        vram_budget.auto_detect_vram_budget()
+        device_state.memory_config["auto_gb"] = device_state.memory_config["ram_gb"]
+        vram_budget.apply_vram_override(getattr(args, "vram_gb", 0.0) or 0.0)
     except Exception as exc:
         _doctor_add(checks, "Backend", "memory", "warn", f"could not estimate memory budget: {type(exc).__name__}: {exc}")
     finally:
-        hardware.train_backend, hardware.train_device = old_backend, old_device
+        device_state.train_backend, device_state.train_device = old_backend, old_device
 
     _doctor_add(checks, "Backend", "selected", "ok" if selected in available_names else "fail", f"{selected} on {device or 'directml'}")
-    _doctor_add(checks, "Backend", "budget", "ok", f"{hardware.memory_config.get('ram_gb', 0.0):.2f} GB")
+    _doctor_add(checks, "Backend", "budget", "ok", f"{device_state.memory_config.get('ram_gb', 0.0):.2f} GB")
     batch_size = None
     try:
-        batch_size = placement.recommend_batch_size(config.MAX_SEQ_LEN)
+        batch_size = batch_sizing.recommend_batch_size(config.MAX_SEQ_LEN)
         _doctor_add(checks, "Backend", "batch-size", "ok" if batch_size else "warn", f"{batch_size} sequences of {config.MAX_SEQ_LEN} tokens")
     except Exception as exc:
         _doctor_add(checks, "Backend", "batch-size", "warn", f"could not estimate: {type(exc).__name__}: {exc}")
-    _doctor_add(checks, "Backend", "optimizer", "ok", placement._predict_optim(selected.upper()))
+    _doctor_add(checks, "Backend", "optimizer", "ok", optim_capability._predict_optim(selected.upper()))
 
     session, token = _doctor_session_probe()
     if session["present"]:
@@ -333,9 +333,9 @@ def _doctor_collect_report(args):
             "selected": selected,
             "device": str(device) if device is not None else "directml",
             "gpus": gpus,
-            "memory_budget_gb": hardware.memory_config.get("ram_gb"),
+            "memory_budget_gb": device_state.memory_config.get("ram_gb"),
             "batch_size": batch_size,
-            "optimizer": placement._predict_optim(selected.upper()),
+            "optimizer": optim_capability._predict_optim(selected.upper()),
         },
         "session": session,
         "update": update,

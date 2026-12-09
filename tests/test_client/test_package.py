@@ -178,12 +178,12 @@ class ClientNamespaceTest(unittest.TestCase):
     def test_reads_follow_the_owning_module(self):
         self.assertIs(client.MAX_SEQ_LEN, client.config.MAX_SEQ_LEN)
         self.assertIs(client.run_single_round_wrapper, client.rounds.run_single_round_wrapper)
-        saved = client.hardware.train_backend
+        saved = client.device_state.train_backend
         try:
-            client.hardware.train_backend = "set-by-the-package"
+            client.device_state.train_backend = "set-by-the-package"
             self.assertEqual(client.train_backend, "set-by-the-package")
         finally:
-            client.hardware.train_backend = saved
+            client.device_state.train_backend = saved
 
     def test_unknown_names_raise(self):
         with self.assertRaises(AttributeError):

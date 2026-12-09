@@ -1,6 +1,5 @@
-"""Model hyperparameters, repository names, tunables and delta-codec selection."""
-import math, os
-import numpy as np
+"""Model hyperparameters, repository names and numeric tunables."""
+import os
 
 
 DEFAULT_SERVER ="https://server.crowdgpt.net"
@@ -22,30 +21,6 @@ MAX_SEQ_LEN = MODEL_CONFIG["maxSeqLen"]; MLP_HIDDEN = MODEL_CONFIG["mlpHidden"]
 ENG_NUM_BUCKETS = 227865
 
 ENGRAM_ACTIVE = os.environ.get("CROWDGPT_ENGRAM", "1") == "1"
-# Opt-in 1-bit delta container (see _ngd1_compress). "off" keeps the dense gzip path; a
-# coordinator only accepts "ngd1" once it ships the decoder, so this stays opt-in.
-DELTA_CODEC = (os.environ.get("CROWDGPT_DELTA_CODEC", "off") or "off").strip().lower()
-
-# The coordinator can dictate the base codec for a round in the task payload
-# (`crossCheck.targetDeltaCodec`), so a fleet of 100 volunteers converges on sparse without
-# CROWDGPT_DELTA_CODEC being set on every machine.  An explicit local value still wins: the
-# person running the box is the one who knows its uplink.  `_effective_codec()` reads this.
-_SERVER_CODEC = {"codec": None, "frac": None}
-CODEC_CAPABILITY = "sparse"          # advertised as X-Client-Delta-Codec
-# Which sparse container to write. "sk2" is the SparseLoCo configuration (chunk-wise top-k
-# plus 2-bit values, ~2.25 B/entry); "sk1" is the older global top-k at bf16 (6 B/entry).
-# The coordinator picks the decoder from the block magic, so the two sides need no agreement
-# in advance and either can be upgraded first.
-SPARSE_CONTAINER = (os.environ.get("CROWDGPT_SPARSE_CONTAINER", "sk2") or "sk2").strip().lower()
-if SPARSE_CONTAINER not in ("sk1", "sk2"): SPARSE_CONTAINER = "sk2"
-
-
-def _effective_codec():
-    """Which base codec this round uses: explicit local env > server instruction > dense."""
-    if os.environ.get("CROWDGPT_DELTA_CODEC"):
-        return DELTA_CODEC
-    srv = _SERVER_CODEC.get("codec")
-    return srv if srv in ("off", "sparse", "ngd1") else "off"
 
 LOSS_CHUNK = 256; UPLOAD_BUFFER_MIN = 25; ALLOWED_BATCH_SIZES = [1, 2, 4, 8, 16, 32, 64, 128]
 SAFETY_MARGIN_GB = 1.0; ALLOCATOR_RESERVE_GB = 0.5; MIN_HEADROOM_GB = 0.25
@@ -75,37 +50,3 @@ EXPECTED_ENGRAM_SIZE = ENG_NUM_BUCKETS * DIM
 EXPECTED_MODEL_BYTES = EXPECTED_MODEL_SIZE * 2
 EXPECTED_ENGRAM_BYTES = EXPECTED_ENGRAM_SIZE * 2
 EXPECTED_WEIGHT_BYTES = EXPECTED_MODEL_BYTES + EXPECTED_ENGRAM_BYTES
-
-def safe_float(v, default=0.0):
-    try:
-        if v is None or math.isnan(v) or math.isinf(v): return default
-        return float(v)
-    except Exception: return default
-
-def sanitize_for_json(obj):
-    if isinstance(obj, dict): return {str(k): sanitize_for_json(v) for k, v in obj.items()}
-    if isinstance(obj, (list, tuple)): return [sanitize_for_json(v) for v in obj]
-    if isinstance(obj, (int, float, str, bool, type(None))):
-        if isinstance(obj, float) and (math.isnan(obj) or math.isinf(obj)): return 0.0
-        return obj
-    try:
-        if isinstance(obj, np.integer): return int(obj)
-        if isinstance(obj, np.floating):
-            v = float(obj); return 0.0 if math.isnan(v) or math.isinf(v) else v
-        if isinstance(obj, np.bool_): return bool(obj)
-        if isinstance(obj, np.ndarray): return obj.tolist()
-    except ImportError: pass
-    return str(obj)
-
-def _paradigm_name():
-    """The v2 paradigm this run selected, or "" for the stock backprop path."""
-    return (os.environ.get("CROWDGPT_PARADIGM", "") or "").strip().lower()
-
-def _env_float_client(name, default):
-    raw = os.environ.get(name)
-    if raw is None or not str(raw).strip(): return float(default)
-    try:
-        v = float(raw)
-        return v if math.isfinite(v) and v > 0 else float(default)
-    except (TypeError, ValueError):
-        return float(default)

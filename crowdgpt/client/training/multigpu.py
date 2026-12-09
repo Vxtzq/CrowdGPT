@@ -2,9 +2,9 @@
 import torch
 
 from ..core import config
-from ..device import hardware, placement
+from ..device import accel, hardware, vram_budget, offload_plan
 from ..model import transformer
-from . import trainstep
+from . import degrade_ladder, trainstep
 
 
 @torch.no_grad()
@@ -86,15 +86,15 @@ class _MultiGpuMicrobatchRunner:
                 continue
             if config.ENGRAM_ACTIVE:
                 try:
-                    if placement._available_training_ram() < 3.0 * 1024 ** 3:
+                    if offload_plan._available_training_ram() < 3.0 * 1024 ** 3:
                         emit('log', f"[MULTI-GPU] low host RAM — stopping replica setup before GPU {idx}")
                         break
                 except Exception:
                     pass
             dev = torch.device(f"{dev_type}:{idx}")
             try:
-                placement.install_hard_vram_cap(dev, config.SAFETY_MARGIN_GB)
-                hardware._clear_accel_cache(dev)
+                vram_budget.install_hard_vram_cap(dev, config.SAFETY_MARGIN_GB)
+                accel._clear_accel_cache(dev)
                 rep = transformer.SotaGPT(
                     bn, dev, gpu_layers=None, bs=bs, sl=sl,
                     u8_override=u8_override, act_bytes_override=act_bytes_override,
@@ -104,10 +104,10 @@ class _MultiGpuMicrobatchRunner:
                 _sync_replica_weights(primary, [rep])
                 rep.train()
                 self.replicas.append(rep)
-                self._workers.append((rep, trainstep.DegradeLadder(rep, allow_cpu_fallback=primary_ladder.allow_cpu_fallback)))
+                self._workers.append((rep, degrade_ladder.DegradeLadder(rep, allow_cpu_fallback=primary_ladder.allow_cpu_fallback)))
             except Exception as e:
                 emit('log', f"[MULTI-GPU] could not initialize replica on {dev}: {e}; continuing without it")
-                hardware._clear_accel_cache(dev)
+                accel._clear_accel_cache(dev)
         if self.replicas:
             self._pool = ThreadPoolExecutor(max_workers=len(self._workers), thread_name_prefix="crowdgpt-mgpu")
             used = [getattr(m.main_device, "index", 0) for m, _ in self._workers]
@@ -177,4 +177,4 @@ class _MultiGpuMicrobatchRunner:
         self.replicas.clear()
         self._workers = self._workers[:1]
         for dev in devs:
-            hardware._clear_accel_cache(dev)
+            accel._clear_accel_cache(dev)

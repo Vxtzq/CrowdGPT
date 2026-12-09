@@ -52,23 +52,158 @@ already-installed client is guaranteed to receive:
 
 The code is in `crowdgpt/client/`:
 
-| Area | Modules |
-|---|---|
-| `core/` | `config` (hyperparameters, tunables), `errors`, `storage` (`checkpoints/`, session, device id), `filelog`, `telemetry` (timing, tokens per second), `launcher` (access to what `client.py` keeps) |
-| `device/` | `hardware` (backends, GPU selection and pinning), `placement` (memory budget, batch size, which layers fit on the GPU), `backend_setup` (prepare the backend before a round), `autopause` |
-| `model/` | `rotary` (position tables), `kernels` (attention kernels and the per-device choice), `attention` (grouped-query attention), `swiglu`, `transformer_block`, `engram` (hashed bigram memory), `param_layout` (the server's flat parameter layout), `compiling` (`torch.compile` of resident blocks), `transformer` (`SotaGPT`: embedding, block runner, final norm), `tokenizer` |
-| `transfer/` | `network` (coordinator API), `dataset` (token shards), `weights` (base-weight download and cache), `dense_delta`, `sparse_delta`, `engram_delta`, `ngd1` (delta containers), `sparse` (sparse codec), `upload` |
-| `training/` | `rounds` (one round end to end, with the accumulation loop), `task_meta` and `learning_rate` (what the coordinator sets for a task), `model_build`, `cross_entropy` (forward and chunked loss), `trainstep` (backward with the out-of-memory ladder), `multigpu` |
-| `training/` (optimizer step) | `adamw` (builds the optimizers), `offload_adamw`, `engram_adam`, `gradients` (clipping, finiteness), `guard` (guarded step), `warmup`, `projection` (embedding projection) |
-| `training/` (other) | `mtp` and `mtp_hook` (multi-token prediction), `paradigm_hook`, `unit_checkpoint`, `heap` |
-| `training/paradigms/` | `registry` (the `CROWDGPT_PARADIGM` switch), `solo`, `mosaic`, `relora`, `dust` |
-| `training/lowmem/mx250/` | Low-memory path for 2 GiB cards: `tiled` attention, streamed `head`, memory `budget`, `engram_pages` |
-| `app/` | `cli` (arguments, runners, `main()`), `tui`, `gui`, `web` (FastAPI web UI), `jsapi` (the API the dashboard calls), `webpage`, `icons`, `doctor`, `update_policy`, `webviewlib` |
+Each module has one responsibility, stated in its first line:
 
-Each step of the model and of the training pipeline has its own module. Three steps are methods of
-`SotaGPT` (token embedding, block runner, final LayerNorm) and one is the loop inside the round
-function (gradient accumulation); they live with their owner, in `model/transformer.py` and
-`training/rounds.py`.
+**`core/`** — Shared foundations
+
+| Module | Responsibility |
+|---|---|
+| `config` | Model hyperparameters, repository names and numeric tunables |
+| `device_id` | The persistent identifier of this machine |
+| `envvars` | Small readers for environment settings |
+| `errors` | Exceptions shared by the networking, training and UI layers |
+| `filelog` | Rotating client log file with secrets redacted |
+| `jsonsafe` | Make floats and nested values safe to serialise as JSON |
+| `launcher` | Handle on client.py, the entry point |
+| `migration` | One-time move of a checkpoints folder left in the working directory by old versions |
+| `phase_timing` | Opt-in per-round phase timing log |
+| `storage` | Where the client keeps its files: the checkpoints folder, per-worker state folders, private writes, file locks |
+| `throughput` | The measured tokens-per-second estimate reported to the coordinator |
+| `ui_prefs` | Dashboard preferences kept on disk (theme, favicon) |
+
+**`device/`** — The machine the client runs on
+
+| Module | Responsibility |
+|---|---|
+| `accel` | Accelerator helpers: out-of-memory detection, cache release, DirectML checks, autocast choice |
+| `autopause` | Pause training while another application is using the machine |
+| `backend_setup` | Selects and prepares the training backend before a round (and the MX250 self-tests) |
+| `batch_sizing` | The batch size the client declares for this device |
+| `device_state` | The device and backend the client currently trains on, and its memory budget |
+| `gpu_pin` | Pinning a worker to one GPU (--gpu) or to several (--gpus), and the saved GPU choice |
+| `hardware` | Choosing the training device: per-backend picks and architecture warnings |
+| `hwprobe` | Hardware probe in a child process, its on-disk cache, and the list of usable backends and GPUs |
+| `memory_estimate` | Byte estimates for a batch, and whether activation and loss-head checkpointing can be turned off |
+| `offload_plan` | Whether to keep optimizer state in host RAM, and how much host RAM is available for it |
+| `optim_capability` | Whether 8-bit AdamW (bitsandbytes) works here, and which optimizer the client will use |
+| `placement` | Which blocks, and whether the head, go on the GPU within the memory budget |
+| `vram_budget` | How much device memory the client may use: detection, shared-memory ceiling, hard cap, user override |
+
+**`model/`** — The model
+
+| Module | Responsibility |
+|---|---|
+| `attention` | Grouped-query attention: 16 query heads over 4 key/value heads, rotary positions, causal |
+| `compiling` | torch.compile of the blocks that live on the device, with warm-up and fallback to eager |
+| `engram` | Engram memory: a hashed bigram embedding table added to the token embedding |
+| `kernel_select` | Choosing an attention kernel per device, by probing, and demoting one that fails |
+| `kernels` | The attention kernels: SDPA, expanded, chunked, host, tiled |
+| `param_layout` | Which parameters occupy a slot in the server's flat vector (and which are local only) |
+| `rotary` | Rotary position tables and the half-rotation they are applied with |
+| `swiglu` | The SwiGLU feed-forward layer |
+| `tokenizer` | Background tokenizer load and token decoding for the prediction preview |
+| `transformer` | SotaGPT: token embedding, block runner with activation checkpointing, final LayerNorm, base-weight loading |
+| `transformer_block` | One pre-norm transformer block, and running a block whose weights are streamed from RAM |
+
+**`transfer/`** — Everything that crosses the network
+
+| Module | Responsibility |
+|---|---|
+| `accounts` | Login, registration, the saved session token, and what to do when the coordinator rejects it |
+| `chunked_upload` | Chunked submission of a delta file |
+| `client_headers` | The X-Client-* headers that describe this machine to the coordinator |
+| `dataset` | Streaming token-shard dataset |
+| `delta_codec` | Which delta codec this round uses: local setting, coordinator instruction, or dense |
+| `dense_delta` | Dense weight delta: trained minus base in bf16, gzip container |
+| `download` | Resumable file download with progress, deduplicated across processes by a lock file |
+| `engram_delta` | Sparse engram delta: only the rows that carry the update mass |
+| `heartbeat` | Heartbeat to the coordinator while a task runs, and the upload cutoff of a round |
+| `hf_cache` | Pruning old weight revisions and stale partial files |
+| `ngd1` | 1-bit delta container |
+| `round_wait` | Waiting for a round to open |
+| `sparse` | Sparse top-k deltas with error feedback — the transfer cut, client side |
+| `sparse_delta` | Sparse weight delta containers (sk1 / sk2) with error feedback between rounds |
+| `task_fetch` | Fetching a task: its metadata, and the weights when the coordinator serves them |
+| `transport` | HTTP plumbing: retries, orchestrator failover, error detail, file hashes |
+| `upload` | The single background uploader and the upload of one delta file |
+| `weights` | Base weights from Hugging Face: content-addressed cache, safetensors loading, prefetch |
+
+**`training/`** — Training
+
+| Module | Responsibility |
+|---|---|
+| `adamw` | Builds the dense and engram optimizers for a model |
+| `cross_entropy` | Forward pass and chunked cross-entropy over the tied output head |
+| `degrade_ladder` | The out-of-memory ladder: the placements to fall back to, in order |
+| `engram_adam` | Sparse Adam for the engram table, with state only for the rows it has touched |
+| `gradients` | Gradient clipping, finiteness check and rescaling of a partial accumulation window |
+| `guard` | Guarded optimizer step: never let NaN or Inf reach the weights or the upload |
+| `head_projection` | The vocabulary projection, with its input gradient summed in slices on MPS |
+| `heap` | Resident-memory reading and heap trimming between tasks |
+| `learning_rate` | Learning rate and warmup length, as set per pool by the coordinator |
+| `model_build` | Builds the model for a task: placement, base weights, optional objectives |
+| `mtp` | Multi-token prediction: extra heads that must predict tokens 2..k ahead |
+| `mtp_hook` | Attaches the optional multi-token prediction objective (crowdgpt.client.training.mtp) |
+| `multigpu` | Replica runner that spreads the micro-batches of one accumulation window over several GPUs |
+| `offload_adamw` | AdamW whose moments and fp32 master copy live in host RAM (optimizer offload) |
+| `paradigm_hook` | Attaches the alternative training paradigm selected with CROWDGPT_PARADIGM |
+| `projection` | Shared-mode projection of the embedding step |
+| `rounds` | One training round end to end: task, model build, calibration, accumulation loop, delta, upload hand-off |
+| `task_meta` | Reads a task's cross-check settings: seed, steps, batch size, optimizer, autocast |
+| `trainstep` | One training step: backward with out-of-memory recovery, or the attached paradigm's step |
+| `unit_checkpoint` | Opt-in mid-task checkpoint of model, optimizers and counters |
+| `warmup` | Linear learning-rate warmup |
+
+**`training/paradigms/`** — Alternative training methods
+
+| Module | Responsibility |
+|---|---|
+| `dust` | DUST as a selectable v2 paradigm: perturbation-only gradients |
+| `mosaic` | MOSAIC: module-sharded local learning with infrequent, clipped uploads |
+| `registry` | One runtime switch for the v2 training paradigms |
+| `relora` | ReLoRA: high-rank training through low-rank updates (arXiv 2307.05695) |
+| `solo` | SOLO — shared-output local learning for the Crowd-v1 client |
+
+**`training/lowmem/mx250/`** — Low-memory path for 2 GiB cards
+
+| Module | Responsibility |
+|---|---|
+| `budget` | Experimental memory planner for the MX250 |
+| `engram_pages` | Bound the temporary RAM for sparse CPU Engram updates |
+| `head` | Streamed FP32 vocabulary projection and cross-entropy for the GeForce MX250 |
+| `tiled` | Causal FP32 attention in tiles of 64 query positions for the GeForce MX250 (2 GiB) |
+
+**`app/`** — Front ends
+
+| Module | Responsibility |
+|---|---|
+| `account_cli` | --register and --login from the command line |
+| `arguments` | Command-line arguments |
+| `cli` | Picks the runner for the given arguments; main() |
+| `doctor` | `--doctor` diagnostics report |
+| `event_sink` | Delivers client events to the pywebview page |
+| `gui` | The desktop window: pywebview start-up and shutdown |
+| `headless` | The headless runner: terminal events, stop signals, the round loop |
+| `hw_warmup` | Hardware warm-up at desktop start: cached probe, background refresh, update check |
+| `icons` | The embedded application icon and the icon files made from it |
+| `jsapi` | The API object the dashboard page calls (pywebview js_api and the web UI) |
+| `logos` | The embedded logo, as data URIs for the dashboard page |
+| `richlib` | Optional import of rich; the client runs with plain line logs without it |
+| `run_control` | Pause, resume and stop of a headless run |
+| `stall_watchdog` | Dumps thread stacks when the UI thread stalls |
+| `tui` | The terminal dashboard |
+| `tui_text` | Text formatting for the terminal dashboard: numbers, durations, bars, charts |
+| `ui_watchdog` | Detects a dashboard page that lost its session and restores it |
+| `update_policy` | Update consent (off / ask / auto) and the between-rounds update check |
+| `web` | Web UI for the CrowdGPT client: config, token, the FastAPI app, its server thread and the event stream |
+| `web_runner` | The web UI runner (--web) |
+| `webpage` | client.html template loading and rendering |
+| `webviewlib` | Optional pywebview import |
+| `win_icon` | Setting the window and taskbar icon on Windows |
+
+Three steps of the model are methods of `SotaGPT` (token embedding, block runner, final LayerNorm)
+and gradient accumulation is the loop inside the round function; they live with their owner, in
+`model/transformer.py` and `training/rounds.py`.
 
 Two rules hold this together, and `tests/test_client/test_package.py` enforces both:
 

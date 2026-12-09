@@ -1,0 +1,129 @@
+"""Choosing an attention kernel per device, by probing, and demoting one that fails."""
+import logging, math, os, time
+import torch
+
+from ..core import config
+from ..device import accel
+from . import kernels
+
+log = logging.getLogger("client")
+
+
+_ATTN_CHOICE = {}    # (device.type, device.index) -> kernel name
+_ATTN_REPORT = {}    # same key -> what _select_attention measured, for logs and the bench
+
+def _attn_key(device):
+    return (device.type, device.index)
+
+def _attn_default_order(device):
+    """The kernels the old inline dispatch tried on ``device``, in its order."""
+    if kernels._MX250_ATTN_DEVICE is not None and device == kernels._MX250_ATTN_DEVICE: return ["mx250"]
+    if accel._is_directml_device(device): return ["sdpa_host"]
+    if device.type == 'cuda' and getattr(torch.version, 'hip', None):
+        if os.environ.get('CROWDGPT_ROCM_SDPA', kernels._rocm_sdpa_default()) != '0': return ["sdpa", "chunked"]
+        return ["chunked"]
+    return ["sdpa", "sdpa_expanded"]
+
+def _attention_kernel(device):
+    """The kernel name for ``device``; the default order's first entry until selected."""
+    key = _attn_key(device)
+    name = _ATTN_CHOICE.get(key)
+    if name is None:
+        name = _ATTN_CHOICE[key] = _attn_default_order(device)[0]
+    return name
+
+def _attn_demote(device, failed, exc):
+    """A kernel raised at a shape the setup check did not cover: move down the order."""
+    order = _attn_default_order(device)
+    rest = order[order.index(failed) + 1:] if failed in order else [n for n in order if n != failed]
+    if not rest: return None
+    _ATTN_CHOICE[_attn_key(device)] = rest[0]
+    log.warning(f"[ATTN] {failed} failed on {device} ({type(exc).__name__}: {exc}); using {rest[0]} from now on")
+    return rest[0]
+
+def _device_sync(device):
+    try:
+        if device.type == "cuda": torch.cuda.synchronize(device)
+        elif device.type == "mps": torch.mps.synchronize()
+        elif device.type == "xpu": torch.xpu.synchronize(device)
+    except Exception: pass
+
+def _attn_probe(name, device, sl, dtype, timed=False, reps=3):
+    """Run ``name`` forward+backward on one sequence; check it against an fp32 CPU reference.
+
+    Returns seconds per fwd+bwd when ``timed`` else 0.0. Raises when the kernel
+    fails or its output disagrees with the reference.
+    """
+    fn = kernels._ATTN_KERNELS[name]
+    g = torch.Generator().manual_seed(1234)
+    tc = min(int(sl), 256)                    # correctness on a short sequence
+    q0 = torch.randn(1, config.N_HEADS, tc, config.HEAD_DIM, generator=g)
+    k0 = torch.randn(1, config.N_KV_HEADS, tc, config.HEAD_DIM, generator=g)
+    v0 = torch.randn(1, config.N_KV_HEADS, tc, config.HEAD_DIM, generator=g)
+    ref = kernels._attn_sdpa_expanded(q0, k0, v0)
+    q, k, v = (t.to(device, dtype=dtype) for t in (q0, k0, v0))
+    out = fn(q, k, v).float().cpu()
+    tol = 2e-3 if dtype == torch.float32 else 6e-2
+    err = (out - ref).abs().max().item()
+    if not math.isfinite(err) or err > tol:
+        raise ValueError(f"max |diff| {err:.3g} vs the fp32 reference (tolerance {tol:g})")
+    # Then the training length, forward and backward, which is where kernels fail.
+    # Inputs come from a private CPU generator: the global RNG (cohort seeds) is untouched.
+    full = [torch.randn(1, h, sl, config.HEAD_DIM, generator=g).to(device, dtype=dtype) for h in (config.N_HEADS, config.N_KV_HEADS, config.N_KV_HEADS)]
+    def once():
+        qf, kf, vf = (t.detach().requires_grad_(True) for t in full)
+        o = fn(qf, kf, vf)
+        torch.autograd.grad(o.float().sum(), (qf, kf, vf))
+    once(); _device_sync(device)
+    if not timed: return 0.0
+    times = []
+    for _ in range(reps):
+        t0 = time.perf_counter(); once(); _device_sync(device); times.append(time.perf_counter() - t0)
+    return sorted(times)[len(times) // 2]
+
+def _select_attention(device, sl=config.MAX_SEQ_LEN, autocast=(False, None), emit=None):
+    """Pick the attention kernel for ``device`` once, before training. Returns its name."""
+    if device is None: device = torch.device("cpu")
+    key = _attn_key(device)
+    if key in _ATTN_REPORT: return _ATTN_CHOICE[key]
+    say = (lambda m: emit('log', m)) if emit else log.info
+    mode = (os.environ.get("CROWDGPT_ATTN") or "auto").strip().lower()
+    order = _attn_default_order(device)
+    dtype = autocast[1] if autocast and autocast[0] and autocast[1] is not None else torch.float32
+    report = {"policy": mode, "device": str(device), "dtype": str(dtype), "tried": {}}
+    if mode == "legacy" or order[0] in ("mx250", "sdpa_host"):
+        # MX250 runs its own self-test at setup; DirectML has a single path.
+        name = "legacy" if mode == "legacy" else order[0]
+        _ATTN_CHOICE[key] = name; report["kernel"] = name; _ATTN_REPORT[key] = report
+        say(f"⚡ Attention kernel: {name} ({mode})")
+        return name
+    if mode == "fastest": candidates = list(dict.fromkeys(order + list(kernels._ATTN_FORCEABLE)))
+    elif mode in kernels._ATTN_FORCEABLE: candidates = list(dict.fromkeys([mode] + order))
+    else:
+        if mode != "auto": say(f"⚠️ CROWDGPT_ATTN={mode!r} is not a known policy; using auto")
+        mode = report["policy"] = "auto"; candidates = order
+    timed = mode == "fastest"; passed = {}
+    for name in candidates:
+        try:
+            passed[name] = _attn_probe(name, device, sl, dtype, timed=timed)
+            report["tried"][name] = round(passed[name], 5) if timed else "ok"
+            if not timed: break
+        except Exception as exc:
+            report["tried"][name] = f"{type(exc).__name__}: {str(exc)[:160]}"
+            accel._clear_accel_cache(device)
+    if passed:
+        name = min(passed, key=passed.get) if timed else next(iter(passed))
+    else:
+        name = order[0]    # nothing passed the check: keep the old behaviour and its runtime fallback
+        say(f"⚠️ No attention kernel passed the setup check on {device}; keeping {name}")
+    _ATTN_CHOICE[key] = name; report["kernel"] = name; _ATTN_REPORT[key] = report
+    if timed:
+        cells = ", ".join(f"{n} {t * 1000:.1f} ms" if isinstance(t, float) else f"{n} failed"
+                          for n, t in report["tried"].items())
+        say(f"⚡ Attention kernel: {name} (fastest of {cells}; fwd+bwd, 1 x {sl} tokens)")
+    else:
+        say(f"⚡ Attention kernel: {name} ({mode})")
+    return name
+
+def _reset_attention_choice():
+    _ATTN_CHOICE.clear(); _ATTN_REPORT.clear()

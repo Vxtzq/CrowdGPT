@@ -1,8 +1,8 @@
 """Builds the dense and engram optimizers for a model."""
 import torch
 
-from ..core import config
-from ..device import hardware, placement
+from ..device import device_state, optim_capability
+from ..core import envvars
 from . import offload_adamw, engram_adam
 
 
@@ -44,8 +44,8 @@ def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
         base_lr = float(lr)
         eng_lr = float(lr)
     else:
-        base_lr = config._env_float_client("CROWDGPT_CLIENT_LR", lr)
-        eng_lr = config._env_float_client("CROWDGPT_CLIENT_ENGRAM_LR", lr)
+        base_lr = envvars._env_float_client("CROWDGPT_CLIENT_LR", lr)
+        eng_lr = envvars._env_float_client("CROWDGPT_CLIENT_ENGRAM_LR", lr)
     ep = list(model.engram.parameters())
     # Exclude 1D parameters (LayerNorm weights/biases) and token embeddings (wte/lm_head)
     # from weight decay: decaying LayerNorm gains toward 0 and shrinking unseen vocab rows
@@ -56,7 +56,7 @@ def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
         no_decay = (p.dim() < 2) or n.endswith('wte.weight') or n.endswith('lm_head.weight')
         bucket = groups.setdefault(p.device.type, ([], []))
         bucket[1 if no_decay else 0].append(p)
-    use_8bit = (placement._predict_optim(hardware.train_backend, force_mode=force_mode) == "adamw8bit"); opts = []
+    use_8bit = (optim_capability._predict_optim(device_state.train_backend, force_mode=force_mode) == "adamw8bit"); opts = []
     offload = bool(getattr(model, "optim_offload", False)) and not use_8bit
     for dev_type, (decay_ps, nodecay_ps) in groups.items():
         pgs = []

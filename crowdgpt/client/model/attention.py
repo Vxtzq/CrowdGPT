@@ -2,8 +2,8 @@
 import torch.nn as nn
 
 from ..core import config
-from ..device import hardware
-from . import rotary, kernels
+from ..device import accel
+from . import rotary, kernels, kernel_select
 
 
 class GroupedQueryAttention(nn.Module):
@@ -24,15 +24,15 @@ class GroupedQueryAttention(nn.Module):
         q = q * ct + rotary.rotate_half(q) * st
         k = k * ct + rotary.rotate_half(k) * st
         if q.dtype != v.dtype or k.dtype != v.dtype: q, k = q.to(v.dtype), k.to(v.dtype)
-        name = kernels._attention_kernel(q.device)
+        name = kernel_select._attention_kernel(q.device)
         if kernels._torch_is_compiling():
             # Inside a compiled block: one straight-line call, no try/except to break the graph.
             o = kernels._ATTN_KERNELS[name](q, k, v)
         else:
             try: o = kernels._ATTN_KERNELS[name](q, k, v)
             except (TypeError, NotImplementedError, RuntimeError) as exc:
-                if hardware._is_oom(exc) or name == "legacy": raise
-                nxt = kernels._attn_demote(q.device, name, exc)
+                if accel._is_oom(exc) or name == "legacy": raise
+                nxt = kernel_select._attn_demote(q.device, name, exc)
                 if nxt is None: raise
                 o = kernels._ATTN_KERNELS[nxt](q, k, v)
         return self.wo(o.transpose(1, 2).contiguous().view(B, T, C))

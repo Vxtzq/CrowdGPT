@@ -4,47 +4,11 @@ import torch
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
-from ..core import errors, config
+from ..core import errors, config, jsonsafe
 from ..model import tokenizer, kernels
+from . import head_projection
 
 log = logging.getLogger("client")
-
-
-def _splitk_grad_x(g, w, k_step=16384, force=False):
-    """``g @ w`` summed over K slices instead of one long reduction.
-
-    The head's input gradient is (chunk x 151 669) @ (151 669 x 1536): a tiny
-    output over a K of 151 669. Measured on an M1 Max, that single GEMM runs at
-    0.78 TFLOPS while the same FLOPs in slices of at most 32k run at 6.1-6.5,
-    worth ~2 s of a 6.8 s step. Splitting adds fp32 summation-order noise only
-    (max |diff| 3e-2 on values of magnitude ~400). Other devices keep one GEMM.
-    """
-    if not force and (g.device.type != "mps" or w.shape[0] <= k_step):
-        return g @ w
-    acc = torch.zeros(*g.shape[:-1], w.shape[1], dtype=g.dtype, device=g.device)
-    for k in range(0, w.shape[0], k_step):
-        acc += g[..., k:k + k_step] @ w[k:k + k_step]
-    return acc
-
-
-class _SplitKLinear(torch.autograd.Function):
-    """F.linear whose input gradient goes through ``_splitk_grad_x``."""
-    @staticmethod
-    def forward(ctx, x, w):
-        ctx.save_for_backward(x, w)
-        return F.linear(x, w)
-
-    @staticmethod
-    def backward(ctx, g):
-        x, w = ctx.saved_tensors
-        gx = _splitk_grad_x(g, w) if ctx.needs_input_grad[0] else None
-        gw = g.reshape(-1, g.shape[-1]).t() @ x.reshape(-1, x.shape[-1]) if ctx.needs_input_grad[1] else None
-        return gx, gw
-
-
-def _head_linear(x, w):
-    """The vocab projection: split-K on MPS, plain F.linear everywhere else."""
-    return _SplitKLinear.apply(x, w) if x.device.type == "mps" else F.linear(x, w)
 
 
 def _chunk_ce(xs, w, ys, pos_step=64):
@@ -57,7 +21,7 @@ def _chunk_ce(xs, w, ys, pos_step=64):
     B, T, _ = xs.shape
     total = torch.zeros((), dtype=torch.float32, device=xs.device)
     for i in range(0, T, pos_step):
-        logits = _head_linear(xs[:, i:i + pos_step].to(w.dtype), w)
+        logits = head_projection._head_linear(xs[:, i:i + pos_step].to(w.dtype), w)
         total = total + F.cross_entropy(
             logits.reshape(-1, config.VOCAB_SIZE).float(),
             ys[:, i:i + pos_step].reshape(-1),
@@ -122,6 +86,6 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=config.LOSS_CHUN
                     start = max(0, p - 9); ctx_ids = x[b, start:p + 1].tolist(); target_id = int(y[b, p].item())
                     hidden = xe[b, p, :].unsqueeze(0).to(w.device, dtype=w.dtype); logits = F.linear(hidden, w).float()
                     probs = torch.softmax(logits[0], dim=-1); prob, pred = torch.max(probs, dim=0); pred_id = int(pred.item())
-                    cards.append({'context': tokenizer.decode_ids(ctx_ids), 'target': tokenizer.decode_one(target_id), 'pred': tokenizer.decode_one(pred_id), 'match': bool(pred_id == target_id), 'prob': config.safe_float(prob.item()), 'target_id': int(target_id), 'pred_id': int(pred_id)})
+                    cards.append({'context': tokenizer.decode_ids(ctx_ids), 'target': tokenizer.decode_one(target_id), 'pred': tokenizer.decode_one(pred_id), 'match': bool(pred_id == target_id), 'prob': jsonsafe.safe_float(prob.item()), 'target_id': int(target_id), 'pred_id': int(pred_id)})
         except Exception: cards = []
     return lo * ls, cards

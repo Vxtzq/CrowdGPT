@@ -1,0 +1,122 @@
+"""How much device memory the client may use: detection, shared-memory ceiling, hard cap, user override."""
+import logging, os, subprocess
+import torch
+
+from ..core import config
+from . import device_state
+
+log = logging.getLogger("client")
+
+
+def install_hard_vram_cap(device, safety_gb=config.SAFETY_MARGIN_GB):
+    if device is not None and device.type == "mps":
+        # torch's default MPS limit is 1.7x Metal's recommended working set (above physical RAM on
+        # most Macs), so an oversized batch swaps instead of raising the OOM that the degrade ladder catches.
+        try:
+            torch.mps.set_per_process_memory_fraction(1.0)
+            return torch.mps.recommended_max_memory() / 1024**3
+        except Exception as e:
+            log.warning("MPS memory cap not set: %s", e); return None
+    if device is None or device.type != "cuda": return None
+    try:
+        idx = device.index if device.index is not None else 0
+        props = torch.cuda.get_device_properties(idx); total = int(props.total_memory)
+        mx250_trial = os.environ.get("CROWDGPT_MX250_RESERVE075") == "1" and "MX250" in props.name.upper()
+        if mx250_trial:
+            safety_gb = 0.75
+        cap_bytes = max(int(config.MIN_HEADROOM_GB * 1024**3), total - int(safety_gb * 1024**3))
+        frac = max(0.05, min(1.0, cap_bytes / total))
+        torch.cuda.set_per_process_memory_fraction(frac, idx)
+        if mx250_trial:
+            log.info("MX250: CUDA limit %.0f MiB (768 MiB reserve)", cap_bytes / 1024**2)
+        return cap_bytes / 1024**3
+    except Exception: return None
+
+UMA_VRAM_SHARE_DEFAULT = 0.75
+
+def _uma_ram_ceiling_gb(idx, total_bytes):
+    """System-RAM ceiling for a unified-memory GPU, or None for discrete cards.
+
+    On an APU the VRAM pool *is* system RAM, so `mem_get_info` reports the whole
+    machine as free VRAM. Measured on a 30.5 GB Strix Halo (gfx1150): the naive
+    budget was 30.34 GB of 32 GB and `recommend_batch_size` picked 16, leaving
+    nothing for the compositor. Cap the budget by a share of physical RAM.
+    """
+    integrated = False
+    try: integrated = bool(getattr(torch.cuda.get_device_properties(idx), "is_integrated", False))
+    except Exception: pass
+    try:
+        import psutil
+        total_ram = float(psutil.virtual_memory().total)
+    except Exception: return None
+    if not integrated:
+        # Only treat a card as unified-memory when torch says so, or it is a known gfx115x APU.
+        # A size heuristic (VRAM >= 0.9 x RAM) wrongly capped discrete cards on low-RAM PCs.
+        try: integrated = str(torch.cuda.get_device_properties(idx).gcnArchName or "").startswith("gfx115")
+        except Exception: pass
+    if not integrated: return None
+    share = UMA_VRAM_SHARE_DEFAULT
+    try: share = float(os.environ.get("CROWDGPT_UMA_VRAM_SHARE", share) or share)
+    except Exception: pass
+    share = max(0.4, min(1.0, share))
+    return total_ram * share / 1024**3
+
+def auto_detect_vram_budget():
+    if device_state.train_backend in ("CUDA", "ROCM") and torch.cuda.is_available():
+        try:
+            idx = device_state.train_device.index if device_state.train_device is not None and device_state.train_device.index is not None else 0
+            fb, tb = torch.cuda.mem_get_info(idx)
+            total_gb = tb / 1024**3; free_gb = fb / 1024**3
+            usable = max(0.25, min(total_gb, free_gb) - config.SAFETY_MARGIN_GB - config.ALLOCATOR_RESERVE_GB)
+            ceiling = _uma_ram_ceiling_gb(idx, tb)
+            if ceiling is not None: usable = max(0.25, min(usable, ceiling - config.SAFETY_MARGIN_GB))
+            device_state.memory_config.update({"ram_gb": round(usable, 2), "is_auto_detected": True,
+                                  "unified": ceiling is not None}); return
+        except Exception: pass
+    if device_state.train_backend == "MPS":
+        try:
+            out = subprocess.check_output(["sysctl", "-n", "hw.memsize"]).decode().strip()
+            total_gb = int(out) / 1024**3
+            share = UMA_VRAM_SHARE_DEFAULT
+            try: share = max(0.4, min(1.0, float(os.environ.get("CROWDGPT_UMA_VRAM_SHARE", share) or share)))
+            except ValueError: pass
+            ceiling_gb = total_gb * share
+            # Metal's recommended working set is the most the GPU can hold without paging (~78% of RAM).
+            try: ceiling_gb = min(ceiling_gb, torch.mps.recommended_max_memory() / 1024**3)
+            except Exception as e: log.warning("MPS recommended_max_memory unavailable: %s", e)
+            usable = max(0.5, ceiling_gb - config.SAFETY_MARGIN_GB)
+            device_state.memory_config.update({"ram_gb": round(usable, 2), "is_auto_detected": True}); return
+        except Exception: pass
+    if device_state.train_backend == "XPU":
+        try:
+            idx = device_state.train_device.index if device_state.train_device is not None and device_state.train_device.index is not None else 0
+            total = int(torch.xpu.get_device_properties(idx).total_memory); free = total
+            try: free, _t = torch.xpu.mem_get_info(idx)
+            except Exception: pass
+            total_gb, free_gb = total / 1024**3, int(free) / 1024**3
+            usable = max(0.25, min(total_gb, free_gb) - config.SAFETY_MARGIN_GB - config.ALLOCATOR_RESERVE_GB)
+            device_state.memory_config.update({"ram_gb": round(usable, 2), "is_auto_detected": True}); return
+        except Exception: pass
+    if device_state.train_backend == "DIRECTML": device_state.memory_config.update({"ram_gb": 1.5, "is_auto_detected": True}); return
+    try:
+        import psutil
+        usable = max(0.5, psutil.virtual_memory().available / 1024**3 - config.SAFETY_MARGIN_GB)
+        device_state.memory_config.update({"ram_gb": round(usable, 2), "is_auto_detected": True})
+    except Exception: pass
+
+def apply_vram_override(user_gb=0.0):
+    if "auto_gb" not in device_state.memory_config: return
+    auto = float(device_state.memory_config["auto_gb"]); cap, src = 0.0, ""
+    try:
+        if user_gb and float(user_gb) > 0: cap, src = float(user_gb), "UI"
+        else:
+            v = os.environ.get("CROWDGPT_VRAM_GB", "").strip()
+            if v: src = "CROWDGPT_VRAM_GB"
+            else:
+                v = os.environ.get("CROWDBPT_VRAM_GB", "").strip()
+                if v: src = "CROWDBPT_VRAM_GB (deprecated)"
+            if v and float(v) > 0: cap = float(v)
+    except ValueError: pass
+    new = min(auto, cap) if cap > 0 else auto
+    device_state.memory_config["ram_gb"] = round(new, 2)
+    if cap > 0: device_state.memory_config["is_auto_detected"] = False

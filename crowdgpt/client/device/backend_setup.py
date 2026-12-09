@@ -3,8 +3,8 @@ import os, time
 import torch
 
 from ..core import launcher, config
-from . import hardware, placement
-from ..model import kernels
+from . import device_state, accel, hardware, vram_budget, memory_estimate
+from ..model import kernels, kernel_select
 from ..training import engram_adam
 
 
@@ -13,7 +13,7 @@ def _gpu_preflight(vram_gb, se, emit):
     taking a task, downloading ~2 GB of weights and failing (a full GPU cannot even create a cuBLAS handle).
     Also refreshes the auto placement budget, which was measured once at Start and stayed tiny after the other
     process exited. CROWDGPT_MIN_FREE_VRAM_GB sets the floor (default 1.0, 0 disables). Returns False only if stopped."""
-    if hardware.train_backend not in ("CUDA", "ROCM"): return True
+    if device_state.train_backend not in ("CUDA", "ROCM"): return True
     try:
         if not torch.cuda.is_available(): return True
         need = float(os.environ.get("CROWDGPT_MIN_FREE_VRAM_GB", "1.0") or 1.0)
@@ -22,19 +22,19 @@ def _gpu_preflight(vram_gb, se, emit):
     waited = False; last_log = 0.0
     while not se.is_set():
         try:
-            idx = hardware.train_device.index if hardware.train_device is not None and hardware.train_device.index is not None else 0
-            hardware._clear_accel_cache(hardware.train_device)
+            idx = device_state.train_device.index if device_state.train_device is not None and device_state.train_device.index is not None else 0
+            accel._clear_accel_cache(device_state.train_device)
             free, total = torch.cuda.mem_get_info(idx)
         except Exception: return True
         free_gb = free / 1024**3
         if free_gb >= need:
             if waited: emit('log', f"✅ GPU memory is free again ({free_gb:.1f} GB) — resuming.")
-            if "auto_gb" in hardware.memory_config:
-                before = hardware.memory_config.get("ram_gb")
+            if "auto_gb" in device_state.memory_config:
+                before = device_state.memory_config.get("ram_gb")
                 try:
-                    placement.auto_detect_vram_budget(); hardware.memory_config["auto_gb"] = hardware.memory_config["ram_gb"]; placement.apply_vram_override(vram_gb)
-                    if before != hardware.memory_config.get("ram_gb"):
-                        emit('log', f"Placement budget updated: {before} → {hardware.memory_config['ram_gb']:.2f} GB")
+                    vram_budget.auto_detect_vram_budget(); device_state.memory_config["auto_gb"] = device_state.memory_config["ram_gb"]; vram_budget.apply_vram_override(vram_gb)
+                    if before != device_state.memory_config.get("ram_gb"):
+                        emit('log', f"Placement budget updated: {before} → {device_state.memory_config['ram_gb']:.2f} GB")
                 except Exception: pass
             return True
         waited = True
@@ -50,16 +50,16 @@ def _gpu_preflight(vram_gb, se, emit):
     return False
 
 def _do_backend_setup(selected_backend, vram_gb, emit):
-    hardware.train_device, hardware.train_backend = hardware.detect_training_backend(selected_backend)
-    emit('meta', {'backend': hardware.train_backend}); emit('log', f"Backend: {hardware.train_backend} ({hardware.train_device})")
-    placement.auto_detect_vram_budget(); hardware.memory_config["auto_gb"] = hardware.memory_config["ram_gb"]; placement.apply_vram_override(vram_gb)
-    emit('log', f"Placement budget: {hardware.memory_config['ram_gb']:.2f} GB"); placement.install_hard_vram_cap(hardware.train_device, config.SAFETY_MARGIN_GB)
+    device_state.train_device, device_state.train_backend = hardware.detect_training_backend(selected_backend)
+    emit('meta', {'backend': device_state.train_backend}); emit('log', f"Backend: {device_state.train_backend} ({device_state.train_device})")
+    vram_budget.auto_detect_vram_budget(); device_state.memory_config["auto_gb"] = device_state.memory_config["ram_gb"]; vram_budget.apply_vram_override(vram_gb)
+    emit('log', f"Placement budget: {device_state.memory_config['ram_gb']:.2f} GB"); vram_budget.install_hard_vram_cap(device_state.train_device, config.SAFETY_MARGIN_GB)
     kernels._MX250_ATTN_DEVICE = None
-    kernels._reset_attention_choice()      # a new backend gets a fresh kernel pick at model build
-    if (os.environ.get("CROWDGPT_MX250_ATTN64") == "1" and hardware.train_backend == "CUDA"
-            and "MX250" in torch.cuda.get_device_name(hardware.train_device).upper()):
+    kernel_select._reset_attention_choice()      # a new backend gets a fresh kernel pick at model build
+    if (os.environ.get("CROWDGPT_MX250_ATTN64") == "1" and device_state.train_backend == "CUDA"
+            and "MX250" in torch.cuda.get_device_name(device_state.train_device).upper()):
         from ..training.lowmem.mx250.tiled import verify
-        device = torch.device("cuda", hardware.train_device.index if hardware.train_device.index is not None else torch.cuda.current_device())
+        device = torch.device("cuda", device_state.train_device.index if device_state.train_device.index is not None else torch.cuda.current_device())
         phase = "attention-64"
         try:
             verify(device)
@@ -81,7 +81,7 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
         torch.cuda.empty_cache()
         emit('log', "MX250 attention-64 test OK: output and Q/K/V gradients checked.")
         emit('log', "MX250 vocabulary test OK: loss and tied-weight gradients checked.")
-    if hardware.train_backend == "ROCM":
-        prof = placement._rocm_profile()
+    if device_state.train_backend == "ROCM":
+        prof = memory_estimate._rocm_profile()
         emit('log', "ROCm profile: gfx=%s arch_supported=%s bf16=%s bnb8=%s budget=%.2f GB" % (
-            prof.get("gfx") or "?", prof.get("arch_supported"), prof.get("bf16"), prof.get("bnb8"), hardware.memory_config["ram_gb"]))
+            prof.get("gfx") or "?", prof.get("arch_supported"), prof.get("bf16"), prof.get("bnb8"), device_state.memory_config["ram_gb"]))

@@ -5,9 +5,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
+from . import param_layout, rotary, kernels, transformer_block, engram, compiling
 from ..core import config
-from ..device import hardware, placement
-from . import rotary, kernels, transformer_block, engram, param_layout, compiling
+from ..device import device_state, optim_capability, memory_estimate, placement
 
 log = logging.getLogger("client")
 
@@ -20,7 +20,7 @@ class SotaGPT(nn.Module):
         is_cpu = (device is None) or (device.type == 'cpu')
         if gpu_layers is None:
             u8 = u8_override if u8_override is not None else (
-                placement.has_bitsandbytes() and device is not None and device.type in ('cuda',))
+                optim_capability.has_bitsandbytes() and device is not None and device.type in ('cuda',))
             head_gpu, gpu_layers, self.loss_chunk_hint = placement._plan_placement(
                 device, bn, placement._placement_budget_gb(), bs=bs, sl=sl,
                 u8=u8, act_bytes=act_bytes_override, offload=optim_offload,
@@ -32,27 +32,27 @@ class SotaGPT(nn.Module):
         self.head_on_gpu = bool(head_gpu) and not is_cpu and not bool(force_head_cpu)
         self.optim_offload = bool(optim_offload) and not is_cpu   # read by _build_optimizers
         _u8 = u8_override if u8_override is not None else (
-            placement.has_bitsandbytes() and device is not None and device.type in ('cuda', 'rocm'))
+            optim_capability.has_bitsandbytes() and device is not None and device.type in ('cuda', 'rocm'))
         # Caching streamed parameter copies removes the duplicate H2D copy that
         # checkpoint recompute would otherwise repeat. It costs ~849 MB on the
         # default model, so only do it when the budget leaves real headroom.
         self.cache_streamed_params = False
         if not is_cpu and self.gpu_layers < config.N_LAYERS:
             try:
-                spare = hardware.memory_config["ram_gb"] * 1024 ** 3 - placement.estimate_vram_bytes(bs, sl, _u8)
+                spare = device_state.memory_config["ram_gb"] * 1024 ** 3 - memory_estimate.estimate_vram_bytes(bs, sl, _u8)
                 self.cache_streamed_params = spare > 2.5 * 1024 ** 3
             except Exception:
                 self.cache_streamed_params = False
-        _eng_u8 = u8_override if u8_override is not None else placement._optimizer_8bit_available(bn)
-        self.engram_on_gpu = placement._engram_gpu_enabled(bn, device, bs, sl, _eng_u8) if config.ENGRAM_ACTIVE else False
+        _eng_u8 = u8_override if u8_override is not None else optim_capability._optimizer_8bit_available(bn)
+        self.engram_on_gpu = memory_estimate._engram_gpu_enabled(bn, device, bs, sl, _eng_u8) if config.ENGRAM_ACTIVE else False
         self.engram_device = device if self.engram_on_gpu else self.cpu_device
-        self.use_ckpt = placement._initial_use_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8)
-        self.use_loss_ckpt = False if not self.use_ckpt else placement._initial_use_loss_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8)
+        self.use_ckpt = memory_estimate._initial_use_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8)
+        self.use_loss_ckpt = False if not self.use_ckpt else memory_estimate._initial_use_loss_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8)
         if not self.use_ckpt:
-            log.info(f"[VRAM] activation checkpointing off: the {hardware.memory_config['ram_gb']:.1f} GB budget leaves room "
+            log.info(f"[VRAM] activation checkpointing off: the {device_state.memory_config['ram_gb']:.1f} GB budget leaves room "
                      f"for every layer's activations at bs {bs}, seq {sl}")
         elif not self.use_loss_ckpt:
-            log.info(f"[VRAM] loss-head checkpointing off: the {hardware.memory_config['ram_gb']:.1f} GB budget leaves room "
+            log.info(f"[VRAM] loss-head checkpointing off: the {device_state.memory_config['ram_gb']:.1f} GB budget leaves room "
                      f"for un-checkpointed loss head at bs {bs}, seq {sl} (blocks stay checkpointed)")
         self.wte = nn.Embedding(config.VOCAB_SIZE, config.DIM); self.engram = engram.EngramMemory(bn, device, table_device=self.engram_device)
         self.blocks = nn.ModuleList([transformer_block.Block() for _ in range(config.N_LAYERS)])

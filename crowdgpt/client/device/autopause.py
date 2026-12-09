@@ -2,7 +2,7 @@
 import os, threading
 import torch
 
-from . import hardware, placement
+from . import hardware, offload_plan
 
 
 def _activity_pause_enabled():
@@ -91,7 +91,7 @@ class UserActivityMonitor:
     def _detect(self):
         reasons = []
         try:
-            avail = placement._available_training_ram() / 1024**3
+            avail = offload_plan._available_training_ram() / 1024**3
             if avail < self.ram_floor_gb:
                 return [f"RAM low: {avail:.1f} GiB available"], True
         except Exception:

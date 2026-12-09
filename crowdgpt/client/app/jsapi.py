@@ -1,53 +1,14 @@
-"""The API object the dashboard page calls (pywebview js_api and the web UI) and its event sink."""
-import json, logging, os, queue, threading, time
+"""The API object the dashboard page calls (pywebview js_api and the web UI)."""
+import json, logging, os, threading, time
 
-from ..core import launcher, errors, config, storage, filelog
+from ..core import launcher, errors, storage, ui_prefs, filelog, config, jsonsafe
+from ..transfer import accounts, upload
+from ..device import device_state, gpu_pin, hwprobe, vram_budget, autopause, backend_setup
 from ..model import tokenizer
-from ..device import hardware, placement, autopause, backend_setup
-from ..transfer import network, upload
 from . import update_policy
 from ..training import rounds
 
 log = logging.getLogger("client")
-
-
-class PywebviewSink:
-    """Delivers Api events to the desktop window: a bounded queue drained by one thread once the page has loaded."""
-    def __init__(self, window, ready_event):
-        self.window, self._ready = window, ready_event
-        self._queue = queue.Queue(maxsize=2048)
-        self._stuck = []     # evaluate_js calls that never returned
-        threading.Thread(target=self._pump, daemon=True, name="ui-emit").start()
-
-    def _eval(self, script, timeout=20.0):
-        """evaluate_js with a deadline. One call that never returns (a web view that is reloading or has lost its
-        surface) used to wedge the only pump thread for good: the page then never got another event, so a login
-        button stayed frozen while training carried on in the background."""
-        self._stuck = [t for t in self._stuck if t.is_alive()]
-        if len(self._stuck) >= 4: return False        # the view is not answering: drop instead of piling up threads
-        box = {}
-        def _run():
-            try: self.window.evaluate_js(script)
-            except Exception as e: box["e"] = e
-        th = threading.Thread(target=_run, daemon=True, name="ui-eval"); th.start(); th.join(timeout)
-        if th.is_alive():
-            self._stuck.append(th); log.warning(f"[ui] evaluate_js did not return within {timeout:.0f}s; skipping this event"); return False
-        if "e" in box: log.warning(f"Emit failed: {box['e']}"); return False
-        return True
-
-
-    def send(self, ev, data):
-        try: script = f"window.handleEvent({json.dumps(ev)}, {json.dumps(data)});"
-        except Exception: return
-        try: self._queue.put_nowait(script)
-        except queue.Full: pass
-
-    def _pump(self):
-        self._ready.wait()
-        time.sleep(0.1)
-        while True:
-            script = self._queue.get()
-            self._eval(script)
 
 
 class Api:
@@ -103,7 +64,7 @@ class Api:
             n = time.time()
             if n - getattr(self, "_last_stats_emit", 0.0) < 0.10: return
             self._last_stats_emit = n
-        try: data = config.sanitize_for_json(data)
+        try: data = jsonsafe.sanitize_for_json(data)
         except Exception: return
         for sink in self._sinks:
             try: sink.send(ev, data)
@@ -143,13 +104,13 @@ class Api:
 
     def get_backends(self):
         """Non-blocking. Serve the cache; a cold cache is filled by a child process."""
-        cached = hardware._BACKEND_CACHE.get("available")
+        cached = hwprobe._BACKEND_CACHE.get("available")
         probing = cached is None
         self.emit('backends', {'available': cached or {"cpu": True},
                                'current': self.selected_backend, 'probing': probing})
         self.emit('vram', {'current': self.vram_gb})
-        gpus = hardware._BACKEND_CACHE.get("gpus") or []
-        saved = hardware._load_saved_gpu_idx()
+        gpus = hwprobe._BACKEND_CACHE.get("gpus") or []
+        saved = gpu_pin._load_saved_gpu_idx()
         if not gpus:
             current = 0
         elif saved is None or not any(g["idx"] == saved for g in gpus):
@@ -158,7 +119,7 @@ class Api:
             current = saved
         self.emit('gpus', {'list': gpus, 'current': current})
         if probing:
-            hardware.probe_backends_async(self)
+            hwprobe.probe_backends_async(self)
 
     def set_gpu(self, idx):
         try:
@@ -168,7 +129,7 @@ class Api:
         if storage._GPU_PIN is not None:   # a --web --gpu worker: its GPU is its identity, and the saved choice is the window's
             self.emit('log', f"This worker is pinned to GPU {storage._GPU_PIN} by --gpu; start another worker for GPU {idx}.")
             self.get_backends(); return
-        hardware._save_saved_gpu_idx(idx)
+        gpu_pin._save_saved_gpu_idx(idx)
         busy = self.thread is not None and self.thread.is_alive()
         if busy: self._hw_changed = True   # _rs sets the device up again before the next round
         self.emit('log', f"GPU → {idx}" + (" (applies from the next round)" if busy else ""))
@@ -180,7 +141,7 @@ class Api:
         self.vram_gb = gb
         try: self._vram_file.write_text(json.dumps({"vram_gb": gb}))
         except Exception: pass
-        placement.apply_vram_override(gb); busy = self.thread is not None and self.thread.is_alive()
+        vram_budget.apply_vram_override(gb); busy = self.thread is not None and self.thread.is_alive()
         self.emit('log', f"VRAM limit: {'Auto' if gb <= 0 else f'{gb:g} GB'}" + (" (applies from the next round)" if busy else ""))
 
     def set_backend(self, backend_name):
@@ -197,10 +158,10 @@ class Api:
         threading.Thread(target=self._do_login, args=(u, p, bool(remember)), daemon=True).start()
 
     def _do_login(self, u, p, remember=False):
-        tok, err = network.do_login(self.server_url, u, p)
+        tok, err = accounts.do_login(self.server_url, u, p)
         if tok:
             self.auth_token = tok; self.username = u
-            try: storage._save_auth_token(self.server_url, u, tok, remember)
+            try: accounts._save_auth_token(self.server_url, u, tok, remember)
             except Exception: pass
             self.emit('login_success', {'username': u})
         else: self.emit('login_error', {'code': err or 'login_failed'})
@@ -210,10 +171,10 @@ class Api:
         threading.Thread(target=self._do_register, args=(u, email, p, bool(remember)), daemon=True).start()
 
     def _do_register(self, u, email, p, remember=False):
-        tok, err = network.do_register(self.server_url, u, email, p)
+        tok, err = accounts.do_register(self.server_url, u, email, p)
         if tok:
             self.auth_token = tok; self.username = u
-            try: storage._save_auth_token(self.server_url, u, tok, remember)
+            try: accounts._save_auth_token(self.server_url, u, tok, remember)
             except Exception: pass
             self.emit('login_success', {'username': u})
         else: self.emit('login_error', {'code': _GUI_REGISTER_CODES.get(err, err or 'register_failed')})
@@ -251,7 +212,7 @@ class Api:
         self.emit('stopped', {})
     def set_ui_pref(self, key, value):
         """Called by the desktop page when the theme, custom CSS or tab icon changes."""
-        storage._save_ui_pref(key, value)
+        ui_prefs._save_ui_pref(key, value)
 
     # ---- update consent ----
     def get_update_policy(self):
@@ -311,8 +272,8 @@ class Api:
 
     def _rs(self):
         tokenizer.start_tokenizer_loader()
-        if hardware._GUI_MODE and hardware._HW_PROBE.get("data") is None:
-            hardware.hw_probe(warm=True)
+        if device_state._GUI_MODE and hwprobe._HW_PROBE.get("data") is None:
+            hwprobe.hw_probe(warm=True)
         self._hw_changed = False
         try: backend_setup._do_backend_setup(self.selected_backend, self.vram_gb, self.emit)
         except Exception as e:
@@ -325,7 +286,7 @@ class Api:
                 except Exception as e:
                     self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return
             if not backend_setup._gpu_preflight(self.vram_gb, self.stop_event, self.emit): break
-            round_count += 1; placement.apply_vram_override(self.vram_gb)
+            round_count += 1; vram_budget.apply_vram_override(self.vram_gb)
             self.emit('log', f"{'='*40}\nStarting Round Cycle #{round_count}\n{'='*40}")
             try: rounds.run_single_round_wrapper(self.server_url, self.auth_token, self.stop_event, self.emit)
             except errors.AuthRejected:

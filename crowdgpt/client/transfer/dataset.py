@@ -1,23 +1,13 @@
 """Streaming token-shard dataset."""
 import json, logging, struct, threading, time
-import http.client
 import numpy as np
 import requests
-from requests.exceptions import ChunkedEncodingError
 import torch
 
-from . import network
+from . import transport, client_headers
 
 log = logging.getLogger("client")
 
-
-def _fetch_with_retry(url, headers=None, timeout=60, retries=5):
-    for a in range(retries):
-        try:
-            r = requests.get(url, headers=headers, timeout=timeout, allow_redirects=True); r.raise_for_status(); return r
-        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout, ChunkedEncodingError, http.client.IncompleteRead):
-            if a < retries - 1: time.sleep(2 ** (a + 1))
-            else: raise
 
 class StreamingShardDataset:
     STEPS_PER_SUBCHUNK = 500
@@ -68,7 +58,7 @@ class StreamingShardDataset:
 
     def _slice(self, off):
         end = min(off + self.sub_size, self.chunk_size) - 1
-        return _fetch_with_retry(self._url(), headers={'Range': f'bytes={off}-{end}'}, timeout=120).content
+        return transport._fetch_with_retry(self._url(), headers={'Range': f'bytes={off}-{end}'}, timeout=120).content
 
     def _set(self, raw):
         tk = np.frombuffer(raw, dtype=np.uint32); self.data = tk; self.n = len(tk) // self.tps; self.steps_used = 0; self._perm = None
@@ -116,7 +106,7 @@ class StreamingShardDataset:
         if not srv or self.cohort_mode: return False
         try:
             h = {"Authorization": f"Bearer {self.auth_token}"} if self.auth_token else {}
-            r = requests.get(f"{srv}/fl/task?format={fmt}&skip_weights=true", headers={**h, **network._hardware_headers()}, timeout=30)
+            r = requests.get(f"{srv}/fl/task?format={fmt}&skip_weights=true", headers={**h, **client_headers._hardware_headers()}, timeout=30)
             if r.status_code != 200: return False
             ct = (r.headers.get("content-type") or "").lower()
             if "json" in ct: md = r.json()

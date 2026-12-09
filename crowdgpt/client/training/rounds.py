@@ -3,33 +3,36 @@ import gc, json, logging, math, os, struct, tempfile, threading, time
 import numpy as np
 import torch
 
-from ..core import launcher, errors, config, storage, telemetry
+from ..core import launcher, phase_timing, errors, storage, device_id, config, jsonsafe, throughput, envvars
+from ..transfer import (
+    delta_codec, dataset, heartbeat, round_wait, task_fetch, dense_delta, sparse_delta, engram_delta,
+    ngd1, upload, hf_cache, weights,
+)
+from ..device import device_state, accel, hardware, optim_capability, batch_sizing, placement, offload_plan
 from ..model import tokenizer
-from ..device import hardware, placement
-from ..transfer import network, dataset, upload, weights, dense_delta, sparse_delta, engram_delta, ngd1
 from . import (
-    offload_adamw, adamw, gradients, projection, guard, model_build, trainstep, unit_checkpoint, heap,
-    multigpu, learning_rate, task_meta,
+    degrade_ladder, trainstep, model_build, multigpu, offload_adamw, adamw, unit_checkpoint, gradients,
+    projection, guard, heap, learning_rate, task_meta,
 )
 
 log = logging.getLogger("client")
 
 
 def run_single_round_wrapper(srv, at, se, emit):
-    timing = telemetry.TimingRecorder.from_env()
+    timing = phase_timing.TimingRecorder.from_env()
     round_started = time.monotonic()
     timing_handoff = False
     h = {"Authorization": f"Bearer {at}"} if at else {}
-    if storage.DEVICE_ID: h["X-Client-Device"] = storage.DEVICE_ID
+    if device_id.DEVICE_ID: h["X-Client-Device"] = device_id.DEVICE_ID
     h["X-Client-Version"] = launcher.CLIENT_VERSION   # the server version-gates /fl/submit too
-    emit('status', 'waiting'); rs = network.wait_for_round(srv, h, se, emit)
+    emit('status', 'waiting'); rs = round_wait.wait_for_round(srv, h, se, emit)
     if not rs:
         timing.finish(ok=False, error="no_round")
         return
     emit("round_note", "")
     cr = rs["current_round"]; timing.set_round(cr)
     timing.phase("queue", time.monotonic() - round_started)
-    hb = network.HeartbeatManager(srv, h, cr, se, emit); hb.start()
+    hb = heartbeat.HeartbeatManager(srv, h, cr, se, emit); hb.start()
     model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = multi_runner = None
     micro_step = 0; lval = 10.0; tt = 0; tid = ""; tried_cpu_fallback = False
     cohort_mode = False; cc_seed = cc_steps = cc_bs = cc_accum = cc_autocast = None; cc_optim = "any"
@@ -40,7 +43,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     last_step_loss = None
     exc_type = None; exc_text = ""
     try:
-        emit('log', "Fetching task metadata..."); md = network.fetch_task_metadata(srv, h, se, emit, hb=hb)
+        emit('log', "Fetching task metadata..."); md = task_fetch.fetch_task_metadata(srv, h, se, emit, hb=hb)
         if md is None: return
         tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = task_meta._parse_task_meta(md, emit)
         cc_lr, cc_lr_from_srv = learning_rate._parse_target_lr(md, emit=emit)
@@ -54,8 +57,8 @@ def run_single_round_wrapper(srv, at, se, emit):
         sparse_delta._sparse_reset_feedback()
 
         # Fail fast if selected GPU has no matching kernels in installed PyTorch
-        if hardware.train_backend in ("CUDA", "ROCM") and torch.cuda.is_available():
-            _dev_idx = hardware.train_device.index if (hardware.train_device is not None and hardware.train_device.index is not None) else 0
+        if device_state.train_backend in ("CUDA", "ROCM") and torch.cuda.is_available():
+            _dev_idx = device_state.train_device.index if (device_state.train_device is not None and device_state.train_device.index is not None) else 0
             if not hardware._check_arch_and_warn(emit, _dev_idx):
                 raise errors.ArchIncompatible(f"GPU {_dev_idx} has no matching kernels in installed PyTorch")
 
@@ -66,13 +69,13 @@ def run_single_round_wrapper(srv, at, se, emit):
             if wcfg.get("source") == "huggingface":
                 try:
                     emit('log', "Checking weights on Hugging Face..."); iw, ie = weights.fetch_weights_from_hf(md, se, emit)
-                    weights.prune_hf_cache(log_fn=lambda m: emit('log', m))
+                    hf_cache.prune_hf_cache(log_fn=lambda m: emit('log', m))
                 except (KeyboardInterrupt, errors.AuthRejected): raise
                 except Exception as e:
                     emit('log', f"Hugging Face weight download failed: {e}"); emit('log', "Falling back to coordinator weight stream..."); iw = ie = None
         if iw is None or (config.ENGRAM_ACTIVE and ie is None):
             emit('log', "Downloading weights from coordinator...")
-            md, wb = weights.fetch_task(srv, h, "bf16", se, emit, hb=hb)
+            md, wb = task_fetch.fetch_task(srv, h, "bf16", se, emit, hb=hb)
             if md is None: return
             tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = task_meta._parse_task_meta(md, emit)
             cc_lr, cc_lr_from_srv = learning_rate._parse_target_lr(md, emit=emit)
@@ -93,11 +96,11 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         # Resolve autocast BEFORE model build so the VRAM planner sees the
         # ACTUAL activation dtype, not the client's native one.
-        _ua, _ad = hardware._pick_autocast(hardware.train_backend)
+        _ua, _ad = accel._pick_autocast(device_state.train_backend)
         if cohort_mode and cc_autocast and cc_autocast != "any":
             wants_bf16 = (cc_autocast == "bf16")
             if wants_bf16 and not _ua:
-                emit('log', f"[COHORT] cannot reach bf16 on {hardware.train_backend} — aborting round"); return
+                emit('log', f"[COHORT] cannot reach bf16 on {device_state.train_backend} — aborting round"); return
             elif not wants_bf16 and _ua:
                 emit('log', f"[COHORT] server requires fp32 — disabling autocast"); _ua, _ad = False, None
         ua, ad = _ua, _ad
@@ -114,9 +117,9 @@ def run_single_round_wrapper(srv, at, se, emit):
                                    steps=cc_steps or 0, bs=cc_bs or 0)   # the pool's targets, not a local bs: every member must size the slice alike
         if cohort_mode: emit('log', f"[COHORT] chunk {ds.ci}: reading bytes {ds.off:,}-{min(ds.off + ds.sub_size, ds.chunk_size) - 1:,} of {ds.chunk_size:,} ({ds.n:,} windows for {cc_steps} steps x bs {cc_bs}, none repeated until all are read; same slice and order for all members)")
 
-        _bs_est = placement.recommend_batch_size(sl, force_mode=optim_mode)
-        placement._BS_STATE["declared"] = int(_bs_est)
-        placement._BS_STATE["downscales"] = 0
+        _bs_est = batch_sizing.recommend_batch_size(sl, force_mode=optim_mode)
+        batch_sizing._BS_STATE["declared"] = int(_bs_est)
+        batch_sizing._BS_STATE["downscales"] = 0
         bs = _bs_est
         predegrade = False
         if cohort_mode and cc_bs and int(cc_bs) > 0:
@@ -126,9 +129,9 @@ def run_single_round_wrapper(srv, at, se, emit):
             bs = int(cc_bs)
 
         offload = False
-        if placement._optim_offload_ok(hardware.train_backend, hardware.train_device, optim_mode, emit):
-            gain = placement._offload_placement_gain(hardware.train_device, hardware.train_backend, bs, sl, _act_bytes_override)
-            if placement._optim_offload_mode() == "1" or gain:
+        if offload_plan._optim_offload_ok(device_state.train_backend, device_state.train_device, optim_mode, emit):
+            gain = offload_plan._offload_placement_gain(device_state.train_device, device_state.train_backend, bs, sl, _act_bytes_override)
+            if offload_plan._optim_offload_mode() == "1" or gain:
                 offload = True
                 if gain:
                     (sh, sn), (oh, on) = gain
@@ -138,22 +141,22 @@ def run_single_round_wrapper(srv, at, se, emit):
         model = None
         while bs >= 1:
             try:
-                hardware._clear_accel_cache(hardware.train_device)
+                accel._clear_accel_cache(device_state.train_device)
                 model = model_build._build_model(
-                    hardware.train_backend, hardware.train_device, iw, ie, emit, bs=bs, sl=sl,
+                    device_state.train_backend, device_state.train_device, iw, ie, emit, bs=bs, sl=sl,
                     u8_override=_u8_override, act_bytes_override=_act_bytes_override,
                     force_head_cpu=predegrade, optim_offload=offload,
                 )
                 break
             except RuntimeError as e:
-                if not hardware._is_oom(e): raise
+                if not accel._is_oom(e): raise
                 if model: del model; model = None
-                hardware._clear_accel_cache(hardware.train_device)
+                accel._clear_accel_cache(device_state.train_device)
                 if offload:
                     offload = False; emit('log', "[OFFLOAD] model build OOM; retrying with the standard placement"); continue
                 if bs == 1 or (cohort_mode and cc_bs and bs <= int(cc_bs)):
                     emit('log', f"Model build OOM at bs={bs}; skipping this round (try a lower --vram-gb)"); break
-                placement._BS_STATE["downscales"] += 1
+                batch_sizing._BS_STATE["downscales"] += 1
                 bs = max(1, bs // 2); emit('log', f"Model build OOM → bs={bs}")
         if model is None:
             if cohort_mode:
@@ -188,18 +191,18 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         def _on_step_down(_ladder):
             nonlocal ob, oe
-            if not trainstep._oom_rung_changes_placement(_ladder.stage):
+            if not degrade_ladder._oom_rung_changes_placement(_ladder.stage):
                 emit('log', "   reduced loss chunk; keeping optimizer state")
                 return
             # Preserve optim_mode and targetLr: flipping back to native/1e-4 mid-round would
             # submit a delta trained with wrong hyperparameters, silently failing cross-check
             ob, oe = adamw._build_optimizers(model, lr=cc_lr, force_mode=optim_mode, force_lr=_force_lr); emit('log', "   rebuilt optimizers for new placement")
 
-        ladder = trainstep.DegradeLadder(model, on_step_down=_on_step_down, allow_cpu_fallback=not cohort_mode)
+        ladder = degrade_ladder.DegradeLadder(model, on_step_down=_on_step_down, allow_cpu_fallback=not cohort_mode)
         if (len(storage._MULTI_GPU_INDICES) >= 2 and getattr(model, "paradigm_obj", None) is None
-                and as_ >= 2 and hardware.train_backend in ("CUDA", "ROCM", "XPU")):
+                and as_ >= 2 and device_state.train_backend in ("CUDA", "ROCM", "XPU")):
             multi_runner = multigpu._MultiGpuMicrobatchRunner(
-                model, ladder, storage._MULTI_GPU_INDICES, hardware.train_backend, bs, sl,
+                model, ladder, storage._MULTI_GPU_INDICES, device_state.train_backend, bs, sl,
                 _u8_override, _act_bytes_override, predegrade, emit,
             )
             if not multi_runner.active:
@@ -211,7 +214,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             emit('log', f"Training produced non-finite gradients {nfg.skipped} times; abandoning this task "
                         f"without uploading (a NaN/Inf delta gets the whole subnet banned for 24 h).")
             uck.clear()
-        emit('log', f"Backend: {hardware.train_backend} | autocast: {ua} | bs={bs} | accum={as_} | lr={_peak_base_lr:g} | warmup={cc_warmup} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if config.ENGRAM_ACTIVE else 'off'} | optim={placement._predict_optim(hardware.train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
+        emit('log', f"Backend: {device_state.train_backend} | autocast: {ua} | bs={bs} | accum={as_} | lr={_peak_base_lr:g} | warmup={cc_warmup} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if config.ENGRAM_ACTIVE else 'off'} | optim={optim_capability._predict_optim(device_state.train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
         cs_ = time.time(); _train_t0 = time.monotonic(); _train_tt0 = tt; target_micro_steps = 100
         if cohort_mode: target_micro_steps = int(cc_steps); emit('status', 'training')
         else:
@@ -223,7 +226,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                 if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
                 x, y = ds.get_batch(bs, seed=(abs(hash("cal")) % 10000) + micro_step)
                 step_x, step_y, step_sl = task_meta._cpu_calibration_batch(x, y, sl) if model.main_device.type == 'cpu' else (x, y, sl)
-                want_preview = ((micro_step + 1) % tokenizer.PREVIEW_EVERY == 0) if hardware.train_backend == 'ROCM' else ((micro_step == 0) or ((micro_step + 1) % tokenizer.PREVIEW_EVERY == 0))
+                want_preview = ((micro_step + 1) % tokenizer.PREVIEW_EVERY == 0) if device_state.train_backend == 'ROCM' else ((micro_step == 0) or ((micro_step + 1) % tokenizer.PREVIEW_EVERY == 0))
                 lo, cards = trainstep._train_step(model, step_x, step_y, step_sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
                 lval = float(lo.item()); micro_step += 1; cal_count += 1
                 _unscaled = lval * as_
@@ -237,7 +240,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                     sps_micro = eta_elapsed / micro_step; rh = max(0.1, rs.get("max_round_hours", 2.0) - rs.get("round_elapsed_hours", 0))
                     remaining = max(60, (rh * 3600) - eta_elapsed - (config.UPLOAD_BUFFER_MIN * 60))
                     target_micro_steps = micro_step + int(remaining / sps_micro)
-                emit('cal_stats', {'step': micro_step, 'total': target_micro_steps, 'loss': config.safe_float(lval * as_, 10.0), 'tps': config.safe_float(current_tps), 'time_left': config.safe_float((remaining if micro_step >= config.CAL_MIN_MICRO else 0) / 60.0)})
+                emit('cal_stats', {'step': micro_step, 'total': target_micro_steps, 'loss': jsonsafe.safe_float(lval * as_, 10.0), 'tps': jsonsafe.safe_float(current_tps), 'time_left': jsonsafe.safe_float((remaining if micro_step >= config.CAL_MIN_MICRO else 0) / 60.0)})
                 tt += step_x.numel(); del lo, x, y, step_x, step_y
             if hb.should_stop() or se.is_set(): return
             if cal_count > 0:
@@ -276,7 +279,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             at_cohort_end = cohort_mode and micro_step >= int(cc_steps)
             if time.time() - last_stats_emit > 0.25 or at_cohort_end or (not cohort_mode and time.time() >= dl):
                 last_stats_emit = time.time()
-                emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': config.safe_float(als / max(1, accum_count), 10.0), 'tps': config.safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': config.safe_float(max(0, rem_time / 60))})
+                emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': jsonsafe.safe_float(als / max(1, accum_count), 10.0), 'tps': jsonsafe.safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': jsonsafe.safe_float(max(0, rem_time / 60))})
 
         while _outer_continue():
             ob.zero_grad(set_to_none=True); als = 0.0; accum_count = 0
@@ -327,10 +330,10 @@ def run_single_round_wrapper(srv, at, se, emit):
         # this device's real speed, and a slow device cut off at the deadline is exactly the one
         # whose next pool needs fewer steps. Not after a Stop/activity pause (another app may have
         # been competing for the device) nor for runs under THROUGHPUT_MIN_TRAIN_S.
-        _tps = None if se.is_set() else telemetry._record_throughput(
-            telemetry._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)
+        _tps = None if se.is_set() else throughput._record_throughput(
+            throughput._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)
         if _tps: emit('log', f"[THROUGHPUT] {(tt - _train_tt0) / _train_s:,.0f} tok/s this task ({'bf16' if ua else 'fp32'}); "
-                             f"reporting {(telemetry._reported_tokens_per_sec() or _tps):,.0f} tok/s to the coordinator")
+                             f"reporting {(throughput._reported_tokens_per_sec() or _tps):,.0f} tok/s to the coordinator")
 
         if se.is_set():
             emit('log', "Training interrupted. Partial progress was not submitted.")
@@ -365,7 +368,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             multi_runner = None
         ob = oe = ladder = None
         for _p in model.parameters(): _p.grad = None
-        hardware._clear_accel_cache(hardware.train_device); heap._trim_heap()
+        accel._clear_accel_cache(device_state.train_device); heap._trim_heap()
 
         if config.ENGRAM_ACTIVE and iew is not None:
             si, sv = engram_delta._engram_sparse_delta(model.engram.table.weight.data, iew)
@@ -374,7 +377,7 @@ def run_single_round_wrapper(srv, at, se, emit):
         iew = None; has_engram = bool(len(si) > 0); engram_sparse_count = int(len(si))
 
         submit_extra = {
-            "paradigm": config._paradigm_name() or "backprop",
+            "paradigm": envvars._paradigm_name() or "backprop",
             "deltaSchema": "embproj1" if _beta_step < 1.0 else "plain",
             "dilocoInner": int(os.environ.get("CROWDGPT_DILOCO_INNER", "0") or 0),
             "optimizerSteps": int(nfg.applied),
@@ -383,16 +386,16 @@ def run_single_round_wrapper(srv, at, se, emit):
             "actualSeed": int(cc_seed) if (cohort_mode and cc_seed is not None) else None,
             "actualSteps": int(micro_step),
             "actualBatchSize": int(bs),
-            "declaredBatchSize": int(placement._BS_STATE["declared"] or bs),
-            "oomDownscales": int(placement._BS_STATE["downscales"]),
+            "declaredBatchSize": int(batch_sizing._BS_STATE["declared"] or bs),
+            "oomDownscales": int(batch_sizing._BS_STATE["downscales"]),
             "lastLoss": float(last_step_loss) if last_step_loss is not None else None,
             "lossStd": float(fl_std),
             "lossSamples": int(round_loss_count),
         }
-        _codec_want = config._effective_codec()
+        _codec_want = delta_codec._effective_codec()
         # A local CROWDGPT_DELTA_CODEC decides everything, including the fraction; otherwise the
         # server's sparsity applies. Passing None here is "no fraction given", not "no sparse".
-        _frac = None if os.environ.get("CROWDGPT_DELTA_CODEC") else config._SERVER_CODEC.get("frac")
+        _frac = None if os.environ.get("CROWDGPT_DELTA_CODEC") else delta_codec._SERVER_CODEC.get("frac")
         _sparse_cfg = sparse_delta._sparse_config(_frac) if _codec_want == "sparse" else None
         _codec = ("sparse" if _sparse_cfg is not None
                   else ("ngd1" if (_codec_want == "ngd1" and not has_engram) else "off"))
@@ -400,7 +403,7 @@ def run_single_round_wrapper(srv, at, se, emit):
         if _codec == "sparse":
             # Built before the header: the server needs `baseBytes` to find the engram tail,
             # and the length is only known once the entries exist.
-            if config.SPARSE_CONTAINER == "sk2":
+            if delta_codec.SPARSE_CONTAINER == "sk2":
                 _block, _sparse_stats = sparse_delta._spk2_base_block(model, iw, _sparse_cfg,
                                                          sparse_delta._spk2_residual(int(iw.numel())))
             else:
@@ -416,7 +419,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                                                       _block, (si, sv))
                 _m = (_sparse_stats["massSent"] / _sparse_stats["mass"]) if _sparse_stats["mass"] > 0 else 0.0
                 _res = _sparse_stats.get("feedbackBytes"); _qe = _sparse_stats.get("quantErr")
-                emit('log', f"[CODEC] {config.SPARSE_CONTAINER} {_sparse_cfg.frac:.1%}: "
+                emit('log', f"[CODEC] {delta_codec.SPARSE_CONTAINER} {_sparse_cfg.frac:.1%}: "
                             f"{_sparse_stats['emitted']:,}/{_sparse_stats['coords']:,} entries "
                             f"({_m:.1%} of |delta|), {delta_size / (1024 * 1024):.1f} MB"
                             + (f", 2-bit error {_qe:.1%} of sent values" if _qe is not None else "")
@@ -430,7 +433,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             try: os.unlink(delta_path)
             except OSError: pass
             raise
-        finally: iw = None; model = None; del si, sv, pl, _block; hardware._clear_accel_cache(hardware.train_device)
+        finally: iw = None; model = None; del si, sv, pl, _block; accel._clear_accel_cache(device_state.train_device)
         
         upload_size_mb = delta_size / (1024 * 1024); meta = {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "deltaCodec": _codec, **_base_meta, **submit_extra}
         timing_handoff = upload._submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused
@@ -459,8 +462,8 @@ def run_single_round_wrapper(srv, at, se, emit):
         if _rss_before >= 1.0:
             log.info(f"[MEM] task end: rss {_rss_before:.1f} → {heap._rss_gb():.1f} GB after trim")
         emit("overlay_hide", {})
-        hardware._clear_accel_cache(hardware.train_device)
-        try: weights.prune_hf_cache()
+        accel._clear_accel_cache(device_state.train_device)
+        try: hf_cache.prune_hf_cache()
         except Exception: pass
         if not timing_handoff:
             timing.finish(ok=False, error=(exc_type.__name__ if exc_type else "aborted"))
