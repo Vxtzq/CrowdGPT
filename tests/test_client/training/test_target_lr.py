@@ -100,7 +100,7 @@ class BuildOptimizersTargetLrTests(unittest.TestCase):
                 "targetLr": 2e-4,
             },
         }
-        got = client._parse_task_meta(md, lambda _k, m: logs.append(m))
+        got = client.task_meta._parse_task_meta(md, lambda _k, m: logs.append(m))
         self.assertEqual(len(got), 10)
         self.assertTrue(any("lr=0.0002" in m for m in logs), f"Expected lr in logs: {logs}")
 
@@ -112,7 +112,7 @@ class BuildOptimizersTargetLrTests(unittest.TestCase):
             os.environ,
             {"CROWDGPT_CLIENT_LR": "9e-4", "CROWDGPT_CLIENT_ENGRAM_LR": "8e-4"},
         ):
-            ob_cohort, oe_cohort = client._build_optimizers(
+            ob_cohort, oe_cohort = client.adamw._build_optimizers(
                 m, lr=2e-4, force_mode="adamw32", force_lr=True
             )
             lrs_cohort = [g["lr"] for o in ob_cohort.opts for g in o.param_groups]
@@ -120,7 +120,7 @@ class BuildOptimizersTargetLrTests(unittest.TestCase):
             self.assertAlmostEqual(oe_cohort.lr, 2e-4)
 
             # Without force_lr (legacy server / non-cohort), env override keeps working
-            ob_env, oe_env = client._build_optimizers(
+            ob_env, oe_env = client.adamw._build_optimizers(
                 m, lr=2e-4, force_mode="adamw32", force_lr=False
             )
             lrs_env = [g["lr"] for o in ob_env.opts for g in o.param_groups]

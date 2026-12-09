@@ -40,9 +40,9 @@ class UmaBudgetTests(unittest.TestCase):
     """An APU reports its whole shared pool as VRAM; the budget must leave the OS room."""
 
     def setUp(self):
-        self._saved = (client.train_backend, client.train_device, dict(client.memory_config),
+        self._saved = (client.device_state.train_backend, client.device_state.train_device, dict(client.device_state.memory_config),
                        getattr(client.torch, "cuda", None))
-        client.train_device = None
+        client.device_state.train_device = None
         self._env = mock.patch.dict("os.environ", {}, clear=False)
         self._env.start()
         mock.patch.dict("os.environ", {}, clear=False).start()
@@ -50,53 +50,53 @@ class UmaBudgetTests(unittest.TestCase):
     def tearDown(self):
         self._env.stop()
         backend, device, cfg, cuda = self._saved
-        client.train_backend = backend
-        client.train_device = device
-        client.memory_config.clear()
-        client.memory_config.update(cfg)
+        client.device_state.train_backend = backend
+        client.device_state.train_device = device
+        client.device_state.memory_config.clear()
+        client.device_state.memory_config.update(cfg)
         client.torch.cuda = cuda
 
     def _budget(self, total_gb, free_gb, ram_gb, integrated, arch="gfx1150"):
-        client.train_backend = "ROCM"
+        client.device_state.train_backend = "ROCM"
         client.torch.cuda = _cuda(total_gb, free_gb, integrated=integrated, arch=arch)
         with mock.patch.dict(sys.modules, {"psutil": _fake_psutil(ram_gb)}):
-            client.auto_detect_vram_budget()
-        return client.memory_config["ram_gb"], client.memory_config.get("unified")
+            client.vram_budget.auto_detect_vram_budget()
+        return client.device_state.memory_config["ram_gb"], client.device_state.memory_config.get("unified")
 
     def test_discrete_card_keeps_mem_get_info_budget(self):
         budget, unified = self._budget(24.0, 23.5, 64.0, integrated=False, arch="gfx1100")
         self.assertFalse(unified)
-        self.assertAlmostEqual(budget, 23.5 - client.SAFETY_MARGIN_GB - client.ALLOCATOR_RESERVE_GB, places=2)
+        self.assertAlmostEqual(budget, 23.5 - client.config.SAFETY_MARGIN_GB - client.config.ALLOCATOR_RESERVE_GB, places=2)
 
     def test_apu_budget_is_capped_by_system_ram(self):
         # Measured shape: 32 GB pool, 31.84 GB free, 30.48 GB RAM.
         budget, unified = self._budget(32.0, 31.84, 30.48, integrated=True)
         self.assertTrue(unified)
-        ceiling = 30.48 * client.UMA_VRAM_SHARE_DEFAULT - client.SAFETY_MARGIN_GB
+        ceiling = 30.48 * client.vram_budget.UMA_VRAM_SHARE_DEFAULT - client.config.SAFETY_MARGIN_GB
         self.assertAlmostEqual(budget, ceiling, places=2)
         self.assertLess(budget, 30.34)  # the uncapped value that produced batch 16
 
     def test_apu_share_is_configurable_and_clamped(self):
         with mock.patch.dict("os.environ", {"CROWDGPT_UMA_VRAM_SHARE": "0.5"}):
             budget, _ = self._budget(32.0, 31.84, 30.48, integrated=True)
-        self.assertAlmostEqual(budget, 30.48 * 0.5 - client.SAFETY_MARGIN_GB, places=2)
+        self.assertAlmostEqual(budget, 30.48 * 0.5 - client.config.SAFETY_MARGIN_GB, places=2)
         with mock.patch.dict("os.environ", {"CROWDGPT_UMA_VRAM_SHARE": "0.1"}):
             clamped, _ = self._budget(32.0, 31.84, 30.48, integrated=True)
-        self.assertAlmostEqual(clamped, 30.48 * 0.4 - client.SAFETY_MARGIN_GB, places=2)
+        self.assertAlmostEqual(clamped, 30.48 * 0.4 - client.config.SAFETY_MARGIN_GB, places=2)
 
     def test_integrated_flag_is_optional(self):
         """Older torch builds lack is_integrated; fall back to the pool/RAM comparison."""
-        client.train_backend = "ROCM"
+        client.device_state.train_backend = "ROCM"
         client.torch.cuda = _cuda(32.0, 31.84, integrated=False)
         with mock.patch.dict(sys.modules, {"psutil": _fake_psutil(30.48)}):
-            ceiling = client._uma_ram_ceiling_gb(0, int(32.0 * GiB))
+            ceiling = client.vram_budget._uma_ram_ceiling_gb(0, int(32.0 * GiB))
         self.assertIsNotNone(ceiling)
-        self.assertAlmostEqual(ceiling, 30.48 * client.UMA_VRAM_SHARE_DEFAULT, places=2)
+        self.assertAlmostEqual(ceiling, 30.48 * client.vram_budget.UMA_VRAM_SHARE_DEFAULT, places=2)
 
     def test_no_psutil_means_no_ceiling(self):
         with mock.patch.dict(sys.modules, {"psutil": None}):
             client.torch.cuda = _cuda(32.0, 31.84, integrated=True)
-            self.assertIsNone(client._uma_ram_ceiling_gb(0, int(32.0 * GiB)))
+            self.assertIsNone(client.vram_budget._uma_ram_ceiling_gb(0, int(32.0 * GiB)))
 
 
 class UnifiedBudgetTests(unittest.TestCase):
@@ -109,31 +109,31 @@ class UnifiedBudgetTests(unittest.TestCase):
     """
 
     def _bs(self, *, unified, frac, ram_gb):
-        saved_backend, saved_mem = client.train_backend, dict(client.memory_config)
+        saved_backend, saved_mem = client.device_state.train_backend, dict(client.device_state.memory_config)
         try:
-            client.train_backend = "ROCM"
-            client.memory_config.clear()
-            client.memory_config.update({"ram_gb": ram_gb, "unified": unified})
+            client.device_state.train_backend = "ROCM"
+            client.device_state.memory_config.clear()
+            client.device_state.memory_config.update({"ram_gb": ram_gb, "unified": unified})
             env = {"CROWDGPT_ROCM_VRAM_FRACTION": frac, "CROWDGPT_ROCM_BATCH": ""}
             with mock.patch.dict(os.environ, env, clear=False):
-                return client.recommend_batch_size(force_mode="adamw8bit")
+                return client.batch_sizing.recommend_batch_size(force_mode="adamw8bit")
         finally:
-            client.train_backend = saved_backend
-            client.memory_config.clear()
-            client.memory_config.update(saved_mem)
+            client.device_state.train_backend = saved_backend
+            client.device_state.memory_config.clear()
+            client.device_state.memory_config.update(saved_mem)
 
     def test_unified_budget_is_not_discounted_twice(self):
         # Size the budget so the largest batch fits exactly once: at 0.85 of that
         # budget it would no longer fit, which is precisely what the old code did.
-        biggest = max(client.ALLOWED_BATCH_SIZES)
-        need = client.estimate_vram_bytes(biggest, client.MAX_SEQ_LEN, True) / GiB
+        biggest = max(client.config.ALLOWED_BATCH_SIZES)
+        need = client.memory_estimate.estimate_vram_bytes(biggest, client.config.MAX_SEQ_LEN, True) / GiB
         ram_gb = round(need * 1.02, 2)
         self.assertEqual(self._bs(unified=True, frac="0.85", ram_gb=ram_gb), biggest)
         self.assertLess(self._bs(unified=False, frac="0.85", ram_gb=ram_gb), biggest)
 
     def test_discrete_card_still_honours_the_fraction(self):
         bs = self._bs(unified=False, frac="0.5", ram_gb=20.0)
-        fits = client.estimate_vram_bytes(bs, client.MAX_SEQ_LEN, True)
+        fits = client.memory_estimate.estimate_vram_bytes(bs, client.config.MAX_SEQ_LEN, True)
         self.assertLessEqual(fits, int(10.0 * GiB))
 
 
@@ -141,15 +141,15 @@ class RocmSdpaDefaultTests(unittest.TestCase):
     """gfx115x has no enabled flash/mem-efficient backend, and chunked attention is faster."""
 
     def setUp(self):
-        self._saved = (client._ROCM_SDPA_DEFAULT, getattr(client.torch, "cuda", None))
+        self._saved = (client.kernels._ROCM_SDPA_DEFAULT, getattr(client.torch, "cuda", None))
 
     def tearDown(self):
-        client._ROCM_SDPA_DEFAULT, client.torch.cuda = self._saved
+        client.kernels._ROCM_SDPA_DEFAULT, client.torch.cuda = self._saved
 
     def _default(self, arch):
-        client._ROCM_SDPA_DEFAULT = None
+        client.kernels._ROCM_SDPA_DEFAULT = None
         client.torch.cuda = _cuda(32.0, 31.0, arch=arch)
-        return client._rocm_sdpa_default()
+        return client.kernels._rocm_sdpa_default()
 
     def test_apu_targets_prefer_the_chunked_kernel(self):
         for arch in ("gfx1150", "gfx1150:sramecc+:xnack-", "gfx1151"):
@@ -160,14 +160,14 @@ class RocmSdpaDefaultTests(unittest.TestCase):
             self.assertEqual(self._default(arch), "1", arch)
 
     def test_unsupported_arch_string_falls_back_to_sdpa(self):
-        client._ROCM_SDPA_DEFAULT = None
+        client.kernels._ROCM_SDPA_DEFAULT = None
         client.torch.cuda = SimpleNamespace(get_device_properties=lambda idx=0: (_ for _ in ()).throw(RuntimeError("no device")))
-        self.assertEqual(client._rocm_sdpa_default(), "1")
+        self.assertEqual(client.kernels._rocm_sdpa_default(), "1")
 
     def test_value_is_cached_after_the_first_probe(self):
         self.assertEqual(self._default("gfx1150"), "0")
         client.torch.cuda = _cuda(32.0, 31.0, arch="gfx1100")
-        self.assertEqual(client._rocm_sdpa_default(), "0")
+        self.assertEqual(client.kernels._rocm_sdpa_default(), "0")
 
 
 class InstallerRocmIndexTests(unittest.TestCase):

@@ -30,7 +30,7 @@ class EquivalenceTest(unittest.TestCase):
     def test_matches_sparse_adam_step_for_step(self):
         a, b = _table(), _table()
         ref = torch.optim.SparseAdam([a.weight], lr=1e-3, betas=(0.9, 0.999), eps=1e-8)
-        mine = client._EngramAdam([b.weight], lr=1e-3, betas=(0.9, 0.999), eps=1e-8)
+        mine = client.engram_adam._EngramAdam([b.weight], lr=1e-3, betas=(0.9, 0.999), eps=1e-8)
         gen = torch.Generator().manual_seed(7)
         for _ in range(8):
             idx = torch.randint(0, 512, (40,), generator=gen)
@@ -45,7 +45,7 @@ class EquivalenceTest(unittest.TestCase):
     def test_untouched_rows_never_move(self):
         emb = _table()
         before = emb.weight.clone()
-        opt = client._EngramAdam([emb.weight], lr=1e-2)
+        opt = client.engram_adam._EngramAdam([emb.weight], lr=1e-2)
         idx = torch.tensor([3, 3, 9])
         emb.weight.grad = _sparse_grad(emb.weight, idx, torch.randn(3, 8))
         opt.step()
@@ -55,7 +55,7 @@ class EquivalenceTest(unittest.TestCase):
     def test_repeated_rows_coalesce_like_sparse_adam(self):
         a, b = _table(), _table()
         ref = torch.optim.SparseAdam([a.weight], lr=1e-2)
-        mine = client._EngramAdam([b.weight], lr=1e-2)
+        mine = client.engram_adam._EngramAdam([b.weight], lr=1e-2)
         idx = torch.tensor([5, 5, 5, 11])
         vals = torch.randn(4, 8)
         for opt, param in ((ref, a.weight), (mine, b.weight)):
@@ -68,7 +68,7 @@ class FootprintTest(unittest.TestCase):
     def test_state_follows_touched_rows_not_table_size(self):
         rows, dim, touched = 20_000, 16, 128
         emb = _table(rows=rows, dim=dim)
-        opt = client._EngramAdam([emb.weight], lr=1e-3)
+        opt = client.engram_adam._EngramAdam([emb.weight], lr=1e-3)
         idx = torch.arange(touched)
         emb.weight.grad = _sparse_grad(emb.weight, idx, torch.randn(touched, dim))
         opt.step()
@@ -79,7 +79,7 @@ class FootprintTest(unittest.TestCase):
 
     def test_capacity_grows_without_losing_moments(self):
         emb = _table(rows=4096, dim=8)
-        opt = client._EngramAdam([emb.weight], lr=1e-3)
+        opt = client.engram_adam._EngramAdam([emb.weight], lr=1e-3)
         for start in (0, 2000, 4000):
             idx = torch.arange(start, min(start + 100, 4096))
             emb.weight.grad = _sparse_grad(emb.weight, idx, torch.randn(idx.numel(), 8))
@@ -89,11 +89,11 @@ class FootprintTest(unittest.TestCase):
 
     def test_slot_map_survives_a_state_dict(self):
         emb = _table()
-        opt = client._EngramAdam([emb.weight], lr=1e-3)
+        opt = client.engram_adam._EngramAdam([emb.weight], lr=1e-3)
         emb.weight.grad = _sparse_grad(emb.weight, torch.tensor([1, 2, 3]), torch.randn(3, 8))
         opt.step()
         sd = opt.state_dict()
-        fresh = client._EngramAdam([_table().weight], lr=1e-3)
+        fresh = client.engram_adam._EngramAdam([_table().weight], lr=1e-3)
         fresh.load_state_dict(sd)
         self.assertEqual(fresh.n, opt.n)
         self.assertEqual(fresh.t, 1)
@@ -106,7 +106,7 @@ class FootprintTest(unittest.TestCase):
         # Doubling past p.shape[0] would allocate more memory than dense SparseAdam.
         rows, dim = 1500, 8
         emb = _table(rows=rows, dim=dim)
-        opt = client._EngramAdam([emb.weight], lr=1e-3)
+        opt = client.engram_adam._EngramAdam([emb.weight], lr=1e-3)
         for start in range(0, rows, 300):
             idx = torch.arange(start, min(start + 300, rows))
             emb.weight.grad = _sparse_grad(emb.weight, idx, torch.randn(idx.numel(), dim))
@@ -118,12 +118,12 @@ class FootprintTest(unittest.TestCase):
 
     def test_load_state_dict_moves_tensors_to_param_device(self):
         emb = _table(rows=64, dim=8)
-        opt = client._EngramAdam([emb.weight], lr=1e-3)
+        opt = client.engram_adam._EngramAdam([emb.weight], lr=1e-3)
         emb.weight.grad = _sparse_grad(emb.weight, torch.tensor([1, 4]), torch.randn(2, 8))
         opt.step()
         sd = opt.state_dict()
         # Verify load_state_dict calls .to(param.device) on every state tensor
-        fresh = client._EngramAdam([_table(rows=64, dim=8).weight], lr=1e-3)
+        fresh = client.engram_adam._EngramAdam([_table(rows=64, dim=8).weight], lr=1e-3)
         fresh.load_state_dict(sd)
         self.assertEqual(fresh.slot_of_row.device, fresh.params[0].device)
         self.assertEqual(fresh.m.device, fresh.params[0].device)
@@ -133,13 +133,13 @@ class FootprintTest(unittest.TestCase):
 class GuardTest(unittest.TestCase):
     def test_dense_gradient_is_refused(self):
         emb = _table()
-        opt = client._EngramAdam([emb.weight], lr=1e-3)
+        opt = client.engram_adam._EngramAdam([emb.weight], lr=1e-3)
         emb.weight.grad = torch.randn_like(emb.weight)
         with self.assertRaises(RuntimeError):
             opt.step()
 
     def test_bias_correction_uses_a_global_step(self):
-        opt = client._EngramAdam([_table().weight], lr=1e-3)
+        opt = client.engram_adam._EngramAdam([_table().weight], lr=1e-3)
         self.assertEqual(opt.t, 0)
         emb = opt.params[0]
         emb.grad = _sparse_grad(emb, torch.tensor([0]), torch.ones(1, 8))

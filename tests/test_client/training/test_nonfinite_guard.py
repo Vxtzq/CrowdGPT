@@ -50,18 +50,18 @@ def all_finite(m):
 class GuardTest(unittest.TestCase):
     def test_clip_returns_the_pre_clip_norm(self):
         m = Tiny(); backward(m)
-        n = client._clip_base_grads(m)
+        n = client.gradients._clip_base_grads(m)
         self.assertTrue(torch.is_tensor(n) and math.isfinite(float(n)) and float(n) > 0)
 
     def test_a_finite_step_is_taken(self):
         m = Tiny(); ob, oe = optimizers(m); before = m.lin.weight.detach().clone()
         backward(m)
-        self.assertTrue(client._NonFiniteGuard().step(m, ob, oe))
+        self.assertTrue(client.guard._NonFiniteGuard().step(m, ob, oe))
         self.assertFalse(torch.equal(before, m.lin.weight))
 
     def test_a_nan_batch_is_skipped_and_the_weights_stay_finite(self):
         m = Tiny(); ob, oe = optimizers(m); before = [p.detach().clone() for p in m.parameters()]
-        g = client._NonFiniteGuard(); logs = []
+        g = client.guard._NonFiniteGuard(); logs = []
         backward(m, poison=True)
         self.assertTrue(g.step(m, ob, oe, emit=lambda k, v: logs.append(v), micro_step=7))
         self.assertEqual(g.skipped, 1)
@@ -73,7 +73,7 @@ class GuardTest(unittest.TestCase):
         self.assertTrue(all_finite(m))
 
     def test_repeated_nan_batches_abandon_the_task(self):
-        m = Tiny(); ob, oe = optimizers(m); g = client._NonFiniteGuard(limit=3)
+        m = Tiny(); ob, oe = optimizers(m); g = client.guard._NonFiniteGuard(limit=3)
         results = []
         for _ in range(3):
             backward(m, poison=True); results.append(g.step(m, ob, oe))
@@ -82,9 +82,9 @@ class GuardTest(unittest.TestCase):
 
     def test_weights_finite_checks_every_parameter_in_chunks(self):
         m = Tiny()
-        self.assertTrue(client._weights_finite(m, chunk=5))
+        self.assertTrue(client.guard._weights_finite(m, chunk=5))
         with torch.no_grad(): m.engram.table.weight[15, 7] = float("inf")
-        self.assertFalse(client._weights_finite(m, chunk=5))
+        self.assertFalse(client.guard._weights_finite(m, chunk=5))
 
 
 class UnguardedStepTest(unittest.TestCase):
@@ -92,25 +92,25 @@ class UnguardedStepTest(unittest.TestCase):
         """The step `main` takes: clip, then step. Every dense weight becomes NaN."""
         m = Tiny(); ob, oe = optimizers(m)
         backward(m, poison=True)
-        client._clip_base_grads(m); ob.step(); oe.step()
+        client.gradients._clip_base_grads(m); ob.step(); oe.step()
         self.assertTrue(bool(torch.isnan(m.lin.weight).all()))
         self.assertFalse(all_finite(m))
 
 
 class WiringTest(unittest.TestCase):
     def test_both_training_loops_step_through_the_guard(self):
-        src = inspect.getsource(client.run_single_round_wrapper)
+        src = inspect.getsource(client.rounds.run_single_round_wrapper)
         # Trailing arguments (e.g. emb_shared) may change; the result must be checked either way.
         self.assertEqual(src.count("if not nfg.step(model, ob, oe, emit, micro_step"), 2)
         self.assertNotIn("_clip_base_grads(model)\n", src)   # no unguarded clip-and-step left
 
     def test_non_finite_weights_are_never_encoded(self):
-        src = inspect.getsource(client.run_single_round_wrapper)
+        src = inspect.getsource(client.rounds.run_single_round_wrapper)
         self.assertLess(src.index("if not guard._weights_finite(model):"), src.index("delta_encode.encode("))
         self.assertLess(src.index("if not guard._weights_finite(model):"), src.index("_submit_delta_background("))
 
     def test_non_finite_losses_stay_out_of_the_reported_mean(self):
-        src = inspect.getsource(client.run_single_round_wrapper)
+        src = inspect.getsource(client.rounds.run_single_round_wrapper)
         self.assertEqual(src.count("if math.isfinite(lval):"), 1)
         self.assertEqual(src.count("if math.isfinite(_unscaled):"), 1)
 

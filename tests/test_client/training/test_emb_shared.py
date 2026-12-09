@@ -27,7 +27,7 @@ def _model():
 class WteSharedMpsTest(unittest.TestCase):
     def test_row_mean_uses_a_dtype_mps_supports(self):
         m = _model().to("mps")
-        got = client._wte_row_mean(m)
+        got = client.projection._wte_row_mean(m)
         torch.mps.synchronize()
         self.assertEqual(got.device.type, "mps")
         want = m.wte.weight.detach().float().mean(0)
@@ -35,13 +35,13 @@ class WteSharedMpsTest(unittest.TestCase):
 
     def test_project_step_runs_on_mps(self):
         m = _model().to("mps")
-        m0 = client._wte_row_mean(m).clone()
+        m0 = client.projection._wte_row_mean(m).clone()
         with torch.no_grad():
             m.wte.weight[0] += 1.0
-        before = client._wte_row_mean(m).clone()
-        client._wte_project_step(m, m0, beta=0.5)
+        before = client.projection._wte_row_mean(m).clone()
+        client.projection._wte_project_step(m, m0, beta=0.5)
         torch.mps.synchronize()
-        after = client._wte_row_mean(m)
+        after = client.projection._wte_row_mean(m)
         # Only beta of the step's shared component is kept.
         self.assertTrue(torch.allclose(before - after, (before - m0) * 0.5, atol=1e-5))
 
@@ -49,7 +49,7 @@ class WteSharedMpsTest(unittest.TestCase):
 class WteSharedCpuTest(unittest.TestCase):
     def test_row_mean_is_the_column_mean(self):
         m = _model()
-        got = client._wte_row_mean(m)
+        got = client.projection._wte_row_mean(m)
         want = m.wte.weight.detach().double().mean(0)
         self.assertTrue(torch.allclose(got.float().cpu(), want.float().cpu(), atol=1e-6))
 

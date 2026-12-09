@@ -103,8 +103,8 @@ class WarmupRuntimeTests(unittest.TestCase):
 
         torch.manual_seed(0)
         m = self._tiny_model()
-        ob, oe = client._build_optimizers(m, lr=2e-4, force_mode="adamw32", force_lr=True)
-        nfg = client._NonFiniteGuard(warmup_steps=4, base_lr=2e-4, eng_lr=2e-4)
+        ob, oe = client.adamw._build_optimizers(m, lr=2e-4, force_mode="adamw32", force_lr=True)
+        nfg = client.guard._NonFiniteGuard(warmup_steps=4, base_lr=2e-4, eng_lr=2e-4)
         idx = torch.tensor([1, 2, 3])
 
         # Step 0 -> 1/4 * 2e-4 = 5e-5
@@ -138,8 +138,8 @@ class WarmupRuntimeTests(unittest.TestCase):
         batches = [torch.tensor([i % 16, (i + 3) % 16, (i + 7) % 16]) for i in range(6)]
 
         # Uninterrupted 6-step run with warmup=4
-        ob_f, oe_f = client._build_optimizers(m_full, lr=2e-4, force_mode="adamw32", force_lr=True)
-        nfg_f = client._NonFiniteGuard(warmup_steps=4, base_lr=2e-4, eng_lr=2e-4)
+        ob_f, oe_f = client.adamw._build_optimizers(m_full, lr=2e-4, force_mode="adamw32", force_lr=True)
+        nfg_f = client.guard._NonFiniteGuard(warmup_steps=4, base_lr=2e-4, eng_lr=2e-4)
         for bx in batches:
             self._step_once(m_full, nfg_f, ob_f, oe_f, bx)
 
@@ -147,9 +147,9 @@ class WarmupRuntimeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             m_res = self._tiny_model()
             m_res.load_state_dict(init_sd)
-            ob_r, oe_r = client._build_optimizers(m_res, lr=2e-4, force_mode="adamw32", force_lr=True)
-            nfg_r = client._NonFiniteGuard(warmup_steps=4, base_lr=2e-4, eng_lr=2e-4)
-            uck = client.UnitCheckpoint("t_warm", 1)
+            ob_r, oe_r = client.adamw._build_optimizers(m_res, lr=2e-4, force_mode="adamw32", force_lr=True)
+            nfg_r = client.guard._NonFiniteGuard(warmup_steps=4, base_lr=2e-4, eng_lr=2e-4)
+            uck = client.unit_checkpoint.UnitCheckpoint("t_warm", 1)
             uck.path = Path(tmp) / "t_warm.pt"
             for bx in batches[:2]:
                 self._step_once(m_res, nfg_r, ob_r, oe_r, bx)
@@ -158,14 +158,14 @@ class WarmupRuntimeTests(unittest.TestCase):
 
             # Fresh model + optimizers (peak captured BEFORE load, matching client.py!)
             m_res2 = self._tiny_model()
-            ob_r2, oe_r2 = client._build_optimizers(m_res2, lr=2e-4, force_mode="adamw32", force_lr=True)
+            ob_r2, oe_r2 = client.adamw._build_optimizers(m_res2, lr=2e-4, force_mode="adamw32", force_lr=True)
             peak_b = ob_r2.opts[0].param_groups[0]["lr"]
             peak_e = float(oe_r2.lr)
-            uck2 = client.UnitCheckpoint("t_warm", 1)
+            uck2 = client.unit_checkpoint.UnitCheckpoint("t_warm", 1)
             uck2.path = uck.path
             resumed = uck2.load(m_res2, [ob_r2, oe_r2])
             self.assertIsNotNone(resumed)
-            nfg_r2 = client._NonFiniteGuard(warmup_steps=4, base_lr=peak_b, eng_lr=peak_e)
+            nfg_r2 = client.guard._NonFiniteGuard(warmup_steps=4, base_lr=peak_b, eng_lr=peak_e)
             nfg_r2.applied = int(resumed["opt_steps"])
             for bx in batches[2:]:
                 self._step_once(m_res2, nfg_r2, ob_r2, oe_r2, bx)
@@ -179,28 +179,28 @@ class WarmupRuntimeTests(unittest.TestCase):
     def test_predict_compiled_and_header_reflect_runtime_state(self):
         import client
 
-        prev_ok = client._COMPILE_RUNTIME_OK
-        prev_dev = client.train_device
+        prev_ok = client.compiling._COMPILE_RUNTIME_OK
+        prev_dev = client.device_state.train_device
         try:
-            client._COMPILE_RUNTIME_OK = None
-            client.train_device = torch.device("cpu")
+            client.compiling._COMPILE_RUNTIME_OK = None
+            client.device_state.train_device = torch.device("cpu")
             expected = hasattr(torch.nn.Module, "compile")
-            self.assertEqual(client._predict_compiled(), expected)
+            self.assertEqual(client.compiling._predict_compiled(), expected)
             self.assertEqual(
-                client._hardware_headers().get("X-Client-Compiled"),
+                client.client_headers._hardware_headers().get("X-Client-Compiled"),
                 "1" if expected else "0",
             )
             # Runtime compile failure flips header to "0" so subsequent matchmaking pairs with eager peers.
-            client._COMPILE_RUNTIME_OK = False
-            self.assertFalse(client._predict_compiled())
-            self.assertEqual(client._hardware_headers().get("X-Client-Compiled"), "0")
+            client.compiling._COMPILE_RUNTIME_OK = False
+            self.assertFalse(client.compiling._predict_compiled())
+            self.assertEqual(client.client_headers._hardware_headers().get("X-Client-Compiled"), "0")
             # DirectML is never compiled regardless of runtime flag.
-            client._COMPILE_RUNTIME_OK = None
+            client.compiling._COMPILE_RUNTIME_OK = None
             from types import SimpleNamespace
-            self.assertFalse(client._predict_compiled(device=SimpleNamespace(type="privateuseone")))
+            self.assertFalse(client.compiling._predict_compiled(device=SimpleNamespace(type="privateuseone")))
         finally:
-            client._COMPILE_RUNTIME_OK = prev_ok
-            client.train_device = prev_dev
+            client.compiling._COMPILE_RUNTIME_OK = prev_ok
+            client.device_state.train_device = prev_dev
 
 
 class ClientWarmupContractTests(unittest.TestCase):

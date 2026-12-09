@@ -18,13 +18,13 @@ class TinyModel(torch.nn.Module):
         super().__init__()
         self.first = torch.nn.Parameter(torch.tensor(1.0, device=device))
         self.second = torch.nn.Parameter(torch.tensor(2.0))
-        with mock.patch.multiple(client, ENGRAM_ACTIVE=True, ENG_NUM_BUCKETS=16, DIM=4):
-            self.engram = client.EngramMemory(device.upper(), torch.device(device))
+        with mock.patch.multiple(client.config, ENGRAM_ACTIVE=True, ENG_NUM_BUCKETS=16, DIM=4):
+            self.engram = client.engram.EngramMemory(device.upper(), torch.device(device))
         with torch.no_grad():
             self.engram.table.weight.fill_(0.1)
 
     def backward(self, batch, scale=1):
-        with mock.patch.multiple(client, ENG_NUM_BUCKETS=16, DIM=4):
+        with mock.patch.multiple(client.config, ENG_NUM_BUCKETS=16, DIM=4):
             memory = self.engram(batch).sum()
         loss = self.first.square() + self.second.to(self.first.device).square() + memory
         (loss * scale).backward()
@@ -33,17 +33,17 @@ class TinyModel(torch.nn.Module):
 class UnitCheckpointTest(unittest.TestCase):
     def setUp(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(mock.patch.object(client, "CHECKPOINT_DIR", directory))
+        self.enterContext(mock.patch.object(client.storage, "CHECKPOINT_DIR", directory))
         self.batch = torch.tensor([[1, 2], [3, 4]])
 
     def unit(self, device="cpu", children=None):
         model = TinyModel(device)
         if device == "mps":
-            with mock.patch.object(client, "train_backend", "MPS"):
-                return model, client._build_optimizers(model, force_mode="adamw32")
+            with mock.patch.object(client.device_state, "train_backend", "MPS"):
+                return model, client.adamw._build_optimizers(model, force_mode="adamw32")
         if children is None:
             children = [torch.optim.AdamW([model.first], lr=0.01), torch.optim.AdamW([model.second], lr=0.02)]
-        base = client._MultiOpt(children)
+        base = client.adamw._MultiOpt(children)
         return model, (base, torch.optim.SparseAdam(model.engram.parameters(), lr=0.03))
 
     def update(self, model, optimizers, accumulation=1):
@@ -60,14 +60,14 @@ class UnitCheckpointTest(unittest.TestCase):
     def assert_round_trip(self, device, interval, accumulation):
         model, optimizers = self.unit(device)
         with mock.patch.dict(client.os.environ, {"CROWDGPT_UNIT_CHECKPOINT_EVERY": str(interval)}):
-            checkpoint = client.UnitCheckpoint.from_env("task")
+            checkpoint = client.unit_checkpoint.UnitCheckpoint.from_env("task")
         for step in range(accumulation, interval + accumulation, accumulation):
             self.update(model, optimizers, accumulation)
             self.save(checkpoint, model, optimizers, step)
             self.assertEqual(checkpoint.path.exists(), step >= interval)
 
         fresh, restored = self.unit(device)
-        resumed = client.UnitCheckpoint("task", interval)
+        resumed = client.unit_checkpoint.UnitCheckpoint("task", interval)
         self.assertEqual(resumed.load(fresh, restored), {
             "micro_step": step, "tokens": 4 * step, "loss_sum": 5, "loss_sq": 7,
             "loss_count": step, "opt_steps": step,
@@ -101,7 +101,7 @@ class UnitCheckpointTest(unittest.TestCase):
         }
         source, optimizers = self.unit()
         self.update(source, optimizers)
-        checkpoint = client.UnitCheckpoint("invalid", 1)
+        checkpoint = client.unit_checkpoint.UnitCheckpoint("invalid", 1)
         for step, (defect, (children, message, drop_state)) in enumerate(resumes.items(), start=1):
             with self.subTest(defect=defect):
                 self.save(checkpoint, source, optimizers, step)
@@ -110,7 +110,7 @@ class UnitCheckpointTest(unittest.TestCase):
                     payload["optim_base"]["optimizers"].pop()
                     torch.save(payload, checkpoint.path)
                 model = TinyModel()
-                fresh = (client._MultiOpt(children(model)), torch.optim.SparseAdam(model.engram.parameters()))
+                fresh = (client.adamw._MultiOpt(children(model)), torch.optim.SparseAdam(model.engram.parameters()))
                 with self.assertLogs(client.log, level="WARNING") as logs:
                     self.assertIsNone(checkpoint.load(model, fresh))
                 self.assertIn(message, logs.output[0])
@@ -120,7 +120,7 @@ class UnitCheckpointTest(unittest.TestCase):
 
     def test_error_during_application_clears_checkpoint_and_exits(self):
         model, optimizers = self.unit()
-        checkpoint = client.UnitCheckpoint("apply-error", 1)
+        checkpoint = client.unit_checkpoint.UnitCheckpoint("apply-error", 1)
         self.save(checkpoint, model, optimizers, 1)
         fresh, restored = self.unit()
         with mock.patch.object(restored[1], "load_state_dict", side_effect=RuntimeError("device error")):
@@ -133,7 +133,7 @@ class UnitCheckpointTest(unittest.TestCase):
         base = torch.optim.AdamW([model.first, model.second], lr=0.01)
         optimizers = (base, engram)
         self.update(model, optimizers)
-        checkpoint = client.UnitCheckpoint("plain", 1)
+        checkpoint = client.unit_checkpoint.UnitCheckpoint("plain", 1)
         self.save(checkpoint, model, optimizers, 1)
         original = checkpoint.path.read_bytes()
         payload = torch.load(checkpoint.path, weights_only=True)
@@ -155,7 +155,7 @@ class UnitCheckpointTest(unittest.TestCase):
         model, optimizers = self.unit()
         for every, expected in ((0, [None] * 5), (2, [None, 2, 2, 4, 4])):
             with self.subTest(every=every):
-                checkpoint = client.UnitCheckpoint(f"every-{every}", every)
+                checkpoint = client.unit_checkpoint.UnitCheckpoint(f"every-{every}", every)
                 saved = []
                 for step in range(1, 6):
                     self.save(checkpoint, model, optimizers, step)
@@ -163,13 +163,13 @@ class UnitCheckpointTest(unittest.TestCase):
                     saved.append(torch.load(checkpoint.path, weights_only=True)["counters"]["micro_step"] if exists else None)
                 self.assertEqual(saved, expected)
 
-        self.save(client.UnitCheckpoint("disabled", 1), model, optimizers, 1)
-        disabled = client.UnitCheckpoint("disabled", 0)
+        self.save(client.unit_checkpoint.UnitCheckpoint("disabled", 1), model, optimizers, 1)
+        disabled = client.unit_checkpoint.UnitCheckpoint("disabled", 0)
         self.assertIsNone(disabled.load(model, optimizers))
         self.assertTrue(disabled.path.exists())
 
     def test_clear_reports_a_failed_delete_and_ignores_a_missing_file(self):
-        checkpoint = client.UnitCheckpoint("locked", 1)
+        checkpoint = client.unit_checkpoint.UnitCheckpoint("locked", 1)
         with self.assertNoLogs(client.log, level="WARNING"):
             checkpoint.clear()
         with mock.patch.object(Path, "unlink", side_effect=PermissionError("locked")):

@@ -94,21 +94,21 @@ def _fake(modules: int = 4):
 def test_unset_paradigm_leaves_the_stock_path(monkeypatch):
     monkeypatch.delenv("CROWDGPT_PARADIGM", raising=False)
     model = _fake()
-    assert client()._attach_paradigm(model) is None
+    assert client().paradigm_hook._attach_paradigm(model) is None
     assert getattr(model, "paradigm_obj", None) is None
-    assert client()._paradigm_name() == ""
+    assert client().envvars._paradigm_name() == ""
 
 
 def test_backprop_by_name_is_also_the_stock_path(monkeypatch):
     monkeypatch.setenv("CROWDGPT_PARADIGM", "backprop")
     model = _fake()
-    assert client()._attach_paradigm(model) is None
+    assert client().paradigm_hook._attach_paradigm(model) is None
 
 
 def test_solo_attaches_modules_and_heads(monkeypatch):
     monkeypatch.setenv("CROWDGPT_PARADIGM", "solo")
     model = _fake(4)
-    par = client()._attach_paradigm(model)
+    par = client().paradigm_hook._attach_paradigm(model)
     assert par is not None and par.name == "solo"
     assert model.paradigm_obj is par
     assert model.solo_splits == [(0, 2), (2, 4)]
@@ -118,7 +118,7 @@ def test_solo_attaches_modules_and_heads(monkeypatch):
 def test_relora_attaches_adapters(monkeypatch):
     monkeypatch.setenv("CROWDGPT_PARADIGM", "relora")
     model = _fake(2)
-    par = client()._attach_paradigm(model)
+    par = client().paradigm_hook._attach_paradigm(model)
     assert par is not None and par.name == "relora"
     names = [n for n, _ in model.named_parameters()]
     assert sum(1 for n in names if ".A" in n or ".B" in n) == 4
@@ -128,7 +128,7 @@ def test_unknown_paradigm_falls_back_instead_of_crashing(monkeypatch):
     monkeypatch.setenv("CROWDGPT_PARADIGM", "nonsense")
     logs = []
     model = _fake()
-    assert client()._attach_paradigm(model, lambda kind, msg: logs.append(msg)) is None
+    assert client().paradigm_hook._attach_paradigm(model, lambda kind, msg: logs.append(msg)) is None
     assert getattr(model, "paradigm_obj", None) is None
     assert any("could not attach" in m for m in logs)
 
@@ -142,7 +142,7 @@ def test_train_step_dispatches_to_the_attached_paradigm():
 
     model = _fake()
     model.paradigm_obj = _P()
-    loss, cards = client()._train_step(model, None, None, 8, False, None, 1.0, False, _Ladder(), None)
+    loss, cards = client().trainstep._train_step(model, None, None, 8, False, None, 1.0, False, _Ladder(), None)
     assert float(loss.item()) == pytest.approx(0.25)
     assert cards == []
 
@@ -158,7 +158,7 @@ def test_gradient_accumulation_scale_is_applied_for_self_assigning_paradigms():
 
     model = _fake(1)
     model.paradigm_obj = _P()
-    client()._train_step(model, None, None, 8, False, None, 0.25, False, _Ladder(), None)
+    client().trainstep._train_step(model, None, None, 8, False, None, 0.25, False, _Ladder(), None)
     for name, p in model.named_parameters():
         if name.startswith("blocks."):
             assert torch.allclose(p.grad, torch.full_like(p.grad, 0.25)), name

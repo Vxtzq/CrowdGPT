@@ -22,34 +22,34 @@ CUDA = torch.device("cuda")
 class PlannerTest(unittest.TestCase):
     def test_offload_keeps_more_on_the_gpu_on_a_small_card(self):
         budget = 4.88  # what an 8 GB card leaves after the client's safety margins
-        std = client._plan_placement(CUDA, "CUDA", budget, bs=2, sl=2048, u8=False, act_bytes=4)
-        off = client._plan_placement(CUDA, "CUDA", budget, bs=2, sl=2048, u8=False, act_bytes=4, offload=True)
+        std = client.placement._plan_placement(CUDA, "CUDA", budget, bs=2, sl=2048, u8=False, act_bytes=4)
+        off = client.placement._plan_placement(CUDA, "CUDA", budget, bs=2, sl=2048, u8=False, act_bytes=4, offload=True)
         self.assertGreater((off[0], off[1]), (std[0], std[1]))
 
     def test_offload_is_a_no_op_when_everything_already_fits(self):
-        std = client._plan_placement(CUDA, "CUDA", 60.0, bs=2, sl=2048, u8=False, act_bytes=4)
-        off = client._plan_placement(CUDA, "CUDA", 60.0, bs=2, sl=2048, u8=False, act_bytes=4, offload=True)
-        self.assertEqual(std[:2], (True, client.N_LAYERS))
+        std = client.placement._plan_placement(CUDA, "CUDA", 60.0, bs=2, sl=2048, u8=False, act_bytes=4)
+        off = client.placement._plan_placement(CUDA, "CUDA", 60.0, bs=2, sl=2048, u8=False, act_bytes=4, offload=True)
+        self.assertEqual(std[:2], (True, client.config.N_LAYERS))
         self.assertEqual(off[:2], std[:2])
 
     def test_gain_helper(self):
-        with mock.patch.object(client, "_placement_budget_gb", return_value=60.0):
-            self.assertIsNone(client._offload_placement_gain(CUDA, "CUDA", 2, 2048, 4))
-        with mock.patch.object(client, "_placement_budget_gb", return_value=4.88):
-            self.assertIsNotNone(client._offload_placement_gain(CUDA, "CUDA", 2, 2048, 4))
+        with mock.patch.object(client.placement, "_placement_budget_gb", return_value=60.0):
+            self.assertIsNone(client.offload_plan._offload_placement_gain(CUDA, "CUDA", 2, 2048, 4))
+        with mock.patch.object(client.placement, "_placement_budget_gb", return_value=4.88):
+            self.assertIsNotNone(client.offload_plan._offload_placement_gain(CUDA, "CUDA", 2, 2048, 4))
 
 
 class ModeTest(unittest.TestCase):
     def test_mode_parsing(self):
         for raw, want in (("", "auto"), ("auto", "auto"), ("1", "1"), ("0", "0"), (" AUTO ", "auto"), ("yes", "auto")):
             with mock.patch.dict(os.environ, {"CROWDGPT_OPTIM_OFFLOAD": raw}):
-                self.assertEqual(client._optim_offload_mode(), want)
+                self.assertEqual(client.offload_plan._optim_offload_mode(), want)
 
     def test_off_switch_and_non_cuda_are_refused(self):
         with mock.patch.dict(os.environ, {"CROWDGPT_OPTIM_OFFLOAD": "0"}):
-            self.assertFalse(client._optim_offload_ok("CUDA", CUDA, "adamw32"))
-        self.assertFalse(client._optim_offload_ok("ROCM", CUDA, "adamw32"))
-        self.assertFalse(client._optim_offload_ok("CPU", torch.device("cpu"), "adamw32"))
+            self.assertFalse(client.offload_plan._optim_offload_ok("CUDA", CUDA, "adamw32"))
+        self.assertFalse(client.offload_plan._optim_offload_ok("ROCM", CUDA, "adamw32"))
+        self.assertFalse(client.offload_plan._optim_offload_ok("CPU", torch.device("cpu"), "adamw32"))
 
 
 @unittest.skipUnless(torch.cuda.is_available(), "needs a CUDA device")
@@ -59,7 +59,7 @@ class EquivalenceTest(unittest.TestCase):
         ref = [torch.randn(64, 32, device="cuda", requires_grad=True), torch.randn(32, device="cuda", requires_grad=True)]
         off = [p.detach().clone().requires_grad_(True) for p in ref]
         o_ref = torch.optim.AdamW(ref, lr=1e-3, betas=(0.9, 0.95), weight_decay=0.01)
-        o_off = client._OffloadAdamW(off, lr=1e-3, betas=(0.9, 0.95), weight_decay=0.01)
+        o_off = client.offload_adamw._OffloadAdamW(off, lr=1e-3, betas=(0.9, 0.95), weight_decay=0.01)
         for step in range(5):
             g = [torch.randn_like(p) for p in ref]
             for p, gg in zip(ref, g): p.grad = gg.clone()

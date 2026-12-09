@@ -126,7 +126,7 @@ class ClientTorchRuntimeTests(unittest.TestCase):
                 self.engram.table = nn.Embedding(8, 8, sparse=True)
 
         m = TinyModel()
-        ob, _oe = client._build_optimizers(m, lr=1e-4, force_mode="adamw32")
+        ob, _oe = client.adamw._build_optimizers(m, lr=1e-4, force_mode="adamw32")
         decay_ids, nodecay_ids = set(), set()
         for opt in ob.opts:
             for g in opt.param_groups:
@@ -143,7 +143,7 @@ class ClientTorchRuntimeTests(unittest.TestCase):
 
         m = nn.Linear(4, 4, bias=False)
         m.weight.grad = torch.ones_like(m.weight) * 0.25  # 2 of 8 micro-steps
-        client._rescale_partial_grads(m, accum_target=8, accum_count=2)
+        client.gradients._rescale_partial_grads(m, accum_target=8, accum_count=2)
         self.assertTrue(torch.allclose(m.weight.grad, torch.ones_like(m.weight)))
 
     def test_engram_grads_finite_catches_sparse_nan(self):
@@ -155,9 +155,9 @@ class ClientTorchRuntimeTests(unittest.TestCase):
         idx = torch.tensor([1, 2])
         loss = m.engram.table(idx).sum()
         loss.backward()
-        self.assertTrue(client._engram_grads_finite(m))
+        self.assertTrue(client.gradients._engram_grads_finite(m))
         m.engram.table.weight.grad._values()[0, 0] = float("nan")
-        self.assertFalse(client._engram_grads_finite(m))
+        self.assertFalse(client.gradients._engram_grads_finite(m))
 
 
 if __name__ == "__main__":

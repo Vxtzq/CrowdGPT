@@ -102,7 +102,7 @@ class InnerOptimizerTest(unittest.TestCase):
 
     def test_sgd_builder_is_nesterov_and_engram_has_its_own_lr(self):
         model = _TinyModel()
-        ob, oe = client._build_optimizers(model, lr=8e-4, inner="sgd_nesterov", engram_lr=3e-3)
+        ob, oe = client.adamw._build_optimizers(model, lr=8e-4, inner="sgd_nesterov", engram_lr=3e-3)
         sgd = ob.opts[0]
         self.assertIsInstance(sgd, torch.optim.SGD)
         self.assertEqual(sgd.param_groups[0]["momentum"], 0.9)
@@ -112,7 +112,7 @@ class InnerOptimizerTest(unittest.TestCase):
 
     def test_adamw_builder_keeps_the_old_hyperparameters(self):
         model = _TinyModel()
-        ob, oe = client._build_optimizers(model, lr=1e-4, force_mode="adamw32", inner="adamw",
+        ob, oe = client.adamw._build_optimizers(model, lr=1e-4, force_mode="adamw32", inner="adamw",
                                           engram_lr=1e-4)
         opt = ob.opts[0]
         self.assertIsInstance(opt, torch.optim.AdamW)
@@ -121,9 +121,9 @@ class InnerOptimizerTest(unittest.TestCase):
 
     def test_vram_estimate_for_sgd_state(self):
         """SGD carries one momentum tensor (4 B/param): between 8-bit and fp32 AdamW."""
-        e8 = client.estimate_vram_bytes(2, 2048, True)
-        esgd = client.estimate_vram_bytes(2, 2048, "sgd")
-        e32 = client.estimate_vram_bytes(2, 2048, False)
+        e8 = client.memory_estimate.estimate_vram_bytes(2, 2048, True)
+        esgd = client.memory_estimate.estimate_vram_bytes(2, 2048, "sgd")
+        e32 = client.memory_estimate.estimate_vram_bytes(2, 2048, False)
         self.assertLess(e8, esgd)
         self.assertLess(esgd, e32)
         per_param = client._opt_state_bytes_per_param
@@ -168,7 +168,7 @@ class TaskMetaTest(unittest.TestCase):
         cc = {"enabled": True, "targetSeed": 1, "targetLocalSteps": 500, "targetBatchSize": 2,
               "targetAccumSteps": 32, "targetAutocast": "bf16", "targetOptimizer": "any",
               "targetOptimizerSteps": 2}
-        got = client._parse_task_meta(self._meta(cc), lambda k, m: logs.append(m))
+        got = client.task_meta._parse_task_meta(self._meta(cc), lambda k, m: logs.append(m))
         self.assertEqual(got[3], True)
         self.assertEqual(got[4], 1)         # targetSeed
         self.assertEqual(got[5], 500)       # targetLocalSteps
@@ -177,12 +177,12 @@ class TaskMetaTest(unittest.TestCase):
     def test_missing_field_is_legacy(self):
         cc = {"enabled": True, "targetSeed": 1, "targetLocalSteps": 500, "targetBatchSize": 2,
               "targetAccumSteps": 32, "targetAutocast": "bf16"}
-        got = client._parse_task_meta(self._meta(cc), lambda k, m: None)
+        got = client.task_meta._parse_task_meta(self._meta(cc), lambda k, m: None)
         self.assertEqual(got[7], 32)      # accum comes from the payload
 
     def test_incomplete_cohort_metadata_disables_cohort(self):
         cc = {"enabled": True, "targetLocalSteps": 500, "targetOptimizerSteps": 2}
-        got = client._parse_task_meta(self._meta(cc), lambda k, m: None)
+        got = client.task_meta._parse_task_meta(self._meta(cc), lambda k, m: None)
         self.assertFalse(got[3])
 
     def test_planner_reserves_momentum_for_sgd(self):
@@ -191,9 +191,9 @@ class TaskMetaTest(unittest.TestCase):
         if dev.type == "cpu":
             self.skipTest("placement planner returns early on CPU")
         budget = 40.0
-        _, n32, _ = client._plan_placement(dev, "CUDA", budget, bs=2, sl=2048, u8=False)
-        _, nsgd, _ = client._plan_placement(dev, "CUDA", budget, bs=2, sl=2048, u8="sgd")
-        _, n8, _ = client._plan_placement(dev, "CUDA", budget, bs=2, sl=2048, u8=True)
+        _, n32, _ = client.placement._plan_placement(dev, "CUDA", budget, bs=2, sl=2048, u8=False)
+        _, nsgd, _ = client.placement._plan_placement(dev, "CUDA", budget, bs=2, sl=2048, u8="sgd")
+        _, n8, _ = client.placement._plan_placement(dev, "CUDA", budget, bs=2, sl=2048, u8=True)
         self.assertLessEqual(nsgd, n32)      # 4 B/param plans no better than 8 B/param
         self.assertGreaterEqual(nsgd, n8)    # and no better than 2 B/param
 
@@ -202,7 +202,7 @@ class TaskMetaTest(unittest.TestCase):
         """The real builders must run a step on the device, incl. SparseAdam on the engram."""
         dev = torch.device("cuda")
         model = _TinyModel().to(dev)
-        ob, oe = client._build_optimizers(model, lr=8e-4, inner="sgd_nesterov", engram_lr=1e-3)
+        ob, oe = client.adamw._build_optimizers(model, lr=8e-4, inner="sgd_nesterov", engram_lr=1e-3)
         ids = torch.randint(0, 4, (1, 3), device=dev)
         out = model.wte(ids).sum() + model.blocks[0](model.wte(ids)).sum()
         out.backward()

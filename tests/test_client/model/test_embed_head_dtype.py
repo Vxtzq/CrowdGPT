@@ -32,8 +32,8 @@ C = _import_client()
 
 class EmbedHeadDtypeTest(unittest.TestCase):
     def setUp(self):
-        self._engram = C.ENGRAM_ACTIVE
-        C.ENGRAM_ACTIVE = False
+        self._engram = C.config.ENGRAM_ACTIVE
+        C.config.ENGRAM_ACTIVE = False
         torch.manual_seed(0)
         self.model = types.SimpleNamespace(
             main_device=torch.device("cpu"),
@@ -44,11 +44,11 @@ class EmbedHeadDtypeTest(unittest.TestCase):
         self.idx = torch.randint(0, 32, (4, 6))
 
     def tearDown(self):
-        C.ENGRAM_ACTIVE = self._engram
+        C.config.ENGRAM_ACTIVE = self._engram
 
     def test_a_bf16_head_copy_does_not_change_the_embedding(self):
-        want = C.SotaGPT.embed(self.model, self.idx)
-        got = C.SotaGPT.embed(self.model, self.idx,
+        want = C.transformer.SotaGPT.embed(self.model, self.idx)
+        got = C.transformer.SotaGPT.embed(self.model, self.idx,
                             head_w=self.model.wte.weight.to(torch.bfloat16))
         self.assertTrue(
             torch.equal(got, want),
@@ -57,8 +57,8 @@ class EmbedHeadDtypeTest(unittest.TestCase):
         )
 
     def test_an_fp32_head_copy_is_still_reused(self):
-        want = C.SotaGPT.embed(self.model, self.idx)
-        got = C.SotaGPT.embed(self.model, self.idx, head_w=self.model.wte.weight)
+        want = C.transformer.SotaGPT.embed(self.model, self.idx)
+        got = C.transformer.SotaGPT.embed(self.model, self.idx, head_w=self.model.wte.weight)
         self.assertTrue(torch.equal(got, want))
 
 

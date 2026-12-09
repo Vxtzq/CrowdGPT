@@ -23,7 +23,7 @@ class SplitKGradXTest(unittest.TestCase):
     def test_unsplit_matches_matmul(self):
         g = torch.randn(4, 32)
         w = torch.randn(32, 8)
-        self.assertTrue(torch.allclose(client._splitk_grad_x(g, w, k_step=8), g @ w))
+        self.assertTrue(torch.allclose(client.head_projection._splitk_grad_x(g, w, k_step=8), g @ w))
 
     def test_split_matches_one_gemm(self):
         torch.manual_seed(0)
@@ -31,13 +31,13 @@ class SplitKGradXTest(unittest.TestCase):
         w = torch.randn(97, 11)
         want = g @ w
         for k_step in (8, 16, 96, 100):
-            got = client._splitk_grad_x(g, w, k_step=k_step, force=True)
+            got = client.head_projection._splitk_grad_x(g, w, k_step=k_step, force=True)
             self.assertTrue(torch.allclose(got, want, atol=1e-4), (k_step, (got - want).abs().max()))
 
     def test_three_dimensional_input(self):
         g = torch.randn(2, 6, 40)
         w = torch.randn(40, 7)
-        got = client._splitk_grad_x(g, w, k_step=16, force=True)
+        got = client.head_projection._splitk_grad_x(g, w, k_step=16, force=True)
         self.assertEqual(got.shape, (2, 6, 7))
         self.assertTrue(torch.allclose(got, g @ w, atol=1e-4))
 
@@ -50,7 +50,7 @@ class SplitKLinearTest(unittest.TestCase):
 
         x1 = x.detach().clone().requires_grad_(True)
         w1 = w.detach().clone().requires_grad_(True)
-        out = client._SplitKLinear.apply(x1, w1)
+        out = client.head_projection._SplitKLinear.apply(x1, w1)
         out.sum().backward()
 
         x2 = x.detach().clone().requires_grad_(True)
@@ -65,7 +65,7 @@ class SplitKLinearTest(unittest.TestCase):
     def test_head_linear_uses_the_plain_path_off_mps(self):
         x = torch.randn(2, 8)
         w = torch.randn(4, 8)
-        self.assertTrue(torch.allclose(client._head_linear(x, w), x @ w.t()))
+        self.assertTrue(torch.allclose(client.head_projection._head_linear(x, w), x @ w.t()))
 
 
 if __name__ == "__main__":

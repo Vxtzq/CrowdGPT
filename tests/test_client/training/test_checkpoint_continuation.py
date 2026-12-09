@@ -34,7 +34,7 @@ class TinyModel(torch.nn.Module):
         gen = torch.Generator().manual_seed(20261204)
         self.alpha = torch.nn.Parameter(torch.randn(8, generator=gen))
         self.beta = torch.nn.Parameter(torch.randn(8, generator=gen) + 3.0)
-        self.engram = client.EngramMemory("CPU", torch.device("cpu"), table_device="cpu")
+        self.engram = client.engram.EngramMemory("CPU", torch.device("cpu"), table_device="cpu")
         with torch.no_grad():
             rows = torch.arange(64, dtype=torch.float32).view(16, 4)
             self.engram.table.weight.copy_((rows - 32.0) / 32.0)
@@ -47,7 +47,7 @@ class TinyModel(torch.nn.Module):
 
 
 def _children(opt):
-    return opt.opts if isinstance(opt, client._MultiOpt) else [opt]
+    return opt.opts if isinstance(opt, client.adamw._MultiOpt) else [opt]
 
 
 def named_optimizer_state(model, optimizers):
@@ -56,7 +56,7 @@ def named_optimizer_state(model, optimizers):
     out = {}
     for opt in optimizers:
         for child in _children(opt):
-            if isinstance(child, client._EngramAdam):
+            if isinstance(child, client.engram_adam._EngramAdam):
                 # Since 4.19 the engram table has its own Adam, with one compact state for all its parameters.
                 st = child.state_dict()
                 for p in child.params:
@@ -74,7 +74,7 @@ def group_hyperparams(optimizers):
     out = []
     for opt in optimizers:
         for child in _children(opt):
-            if isinstance(child, client._EngramAdam):
+            if isinstance(child, client.engram_adam._EngramAdam):
                 out.append({"lr": child.lr, "betas": tuple(child.betas), "eps": child.eps})
             else:
                 out.extend({k: v for k, v in group.items() if k != "params"} for group in child.param_groups)
@@ -84,14 +84,14 @@ def group_hyperparams(optimizers):
 class CheckpointContinuation(unittest.TestCase):
     def setUp(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(mock.patch.object(client, "CHECKPOINT_DIR", directory))
+        self.enterContext(mock.patch.object(client.storage, "CHECKPOINT_DIR", directory))
         # a CPU run; Engram knobs are module globals read by EngramMemory.__init__/forward
-        self.enterContext(mock.patch.multiple(client, train_backend="CPU", ENGRAM_ACTIVE=True,
-                                              ENG_NUM_BUCKETS=16, DIM=4))
+        self.enterContext(mock.patch.multiple(client.device_state, train_backend="CPU"))
+        self.enterContext(mock.patch.multiple(client.config, ENGRAM_ACTIVE=True, ENG_NUM_BUCKETS=16, DIM=4))
 
     def new_unit(self):
         model = TinyModel()
-        return model, client._build_optimizers(model, lr=LR, force_mode="adamw32")
+        return model, client.adamw._build_optimizers(model, lr=LR, force_mode="adamw32")
 
     @staticmethod
     def optimizer_step(model, optimizers, step_index):
@@ -106,7 +106,7 @@ class CheckpointContinuation(unittest.TestCase):
         names = [n for n, _ in model.named_parameters() if not n.startswith("engram.")]
         params = [p for n, p in model.named_parameters() if not n.startswith("engram.")]
         self.assertEqual(names, ["alpha", "beta"])
-        self.assertIsInstance(ob, client._MultiOpt)
+        self.assertIsInstance(ob, client.adamw._MultiOpt)
         self.assertEqual(len(ob.opts), 1, "expected one CPU device group")
         child = ob.opts[0]
         self.assertIs(type(child), torch.optim.AdamW)
@@ -121,7 +121,7 @@ class CheckpointContinuation(unittest.TestCase):
         self.assertEqual(group["weight_decay"], 0.0)
         self.assertEqual((params[0].dtype, params[0].device.type), (torch.float32, "cpu"))
         # 4.19 replaced SparseAdam with _EngramAdam (moments only for the rows a task touches)
-        self.assertIsInstance(oe, client._EngramAdam)
+        self.assertIsInstance(oe, client.engram_adam._EngramAdam)
         engram_params = list(model.engram.parameters())
         self.assertEqual(len(oe.params), len(engram_params))
         self.assertTrue(all(p is q for p, q in zip(oe.params, engram_params)))
@@ -132,7 +132,7 @@ class CheckpointContinuation(unittest.TestCase):
 
     def test_reloaded_step_is_bitwise_equal_to_uninterrupted_step(self):
         model, (ob, oe) = self.new_unit()
-        checkpoint = client.UnitCheckpoint("continuation", CKPT_EVERY)
+        checkpoint = client.unit_checkpoint.UnitCheckpoint("continuation", CKPT_EVERY)
         self.optimizer_step(model, (ob, oe), 0)
         self.optimizer_step(model, (ob, oe), 1)
         micro_steps = ACCUM * 2
@@ -143,7 +143,7 @@ class CheckpointContinuation(unittest.TestCase):
         self.optimizer_step(model, (ob, oe), 2)                       # step 3, uninterrupted
 
         fresh, (ob2, oe2) = self.new_unit()
-        counters = client.UnitCheckpoint("continuation", CKPT_EVERY).load(fresh, (ob2, oe2))
+        counters = client.unit_checkpoint.UnitCheckpoint("continuation", CKPT_EVERY).load(fresh, (ob2, oe2))
         self.assertEqual(counters, {"micro_step": micro_steps, "tokens": tokens, "loss_sum": 5.0,
                                     "loss_sq": 7.0, "loss_count": micro_steps, "opt_steps": 2})
         self.optimizer_step(fresh, (ob2, oe2), 2)                     # step 3, reloaded

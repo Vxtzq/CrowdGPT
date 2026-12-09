@@ -192,10 +192,10 @@ class WireTest(unittest.TestCase):
         finally:
             sys.stdout, sys.stderr = saved
 
-        self.assertIn("mtp_projs.", C._LOCAL_ONLY_PREFIXES)
+        self.assertIn("mtp_projs.", C.param_layout._LOCAL_ONLY_PREFIXES)
         m = _Tiny()
         M.attach(m, M.MTPConfig(tokens=2))
         names = [n for n, _ in m.named_parameters()]
         self.assertTrue(any(n.startswith("mtp_projs.") for n in names))
-        kept = [n for n in names if C._is_server_param(n, {})]
+        kept = [n for n in names if C.param_layout._is_server_param(n, {})]
         self.assertFalse(any(n.startswith("mtp_projs.") for n in kept))

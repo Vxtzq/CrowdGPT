@@ -20,15 +20,15 @@ BS, SL = 2, 2048          # the cohort batch and sequence every pool trains at
 
 
 def decide(budget_gb, *, is_cpu=False, gpu_layers=None, head_on_gpu=True, engram_on_gpu=False, u8=True):
-    layers = client.N_LAYERS if gpu_layers is None else gpu_layers
-    with mock.patch.dict(client.memory_config, {"ram_gb": budget_gb}):
-        return client._initial_use_ckpt(is_cpu, layers, head_on_gpu, engram_on_gpu, BS, SL, u8)
+    layers = client.config.N_LAYERS if gpu_layers is None else gpu_layers
+    with mock.patch.dict(client.device_state.memory_config, {"ram_gb": budget_gb}):
+        return client.memory_estimate._initial_use_ckpt(is_cpu, layers, head_on_gpu, engram_on_gpu, BS, SL, u8)
 
 
 def decide_loss(budget_gb, *, is_cpu=False, gpu_layers=None, head_on_gpu=True, engram_on_gpu=False, u8=False):
-    layers = client.N_LAYERS if gpu_layers is None else gpu_layers
-    with mock.patch.dict(client.memory_config, {"ram_gb": budget_gb}):
-        return client._initial_use_loss_ckpt(is_cpu, layers, head_on_gpu, engram_on_gpu, BS, SL, u8)
+    layers = client.config.N_LAYERS if gpu_layers is None else gpu_layers
+    with mock.patch.dict(client.device_state.memory_config, {"ram_gb": budget_gb}):
+        return client.memory_estimate._initial_use_loss_ckpt(is_cpu, layers, head_on_gpu, engram_on_gpu, BS, SL, u8)
 
 
 class InitialCheckpointingTest(unittest.TestCase):
@@ -44,7 +44,7 @@ class InitialCheckpointingTest(unittest.TestCase):
 
     def test_only_a_fully_resident_model_is_a_candidate(self):
         self.assertTrue(decide(80.0, is_cpu=True))
-        self.assertTrue(decide(80.0, gpu_layers=client.N_LAYERS - 4))
+        self.assertTrue(decide(80.0, gpu_layers=client.config.N_LAYERS - 4))
         self.assertTrue(decide(80.0, head_on_gpu=False))
         # an engram table on the GPU spends the same spare VRAM; never stack the two
         self.assertTrue(decide(80.0, engram_on_gpu=True))
@@ -79,9 +79,9 @@ class LossCheckpointingTest(unittest.TestCase):
 
         m = self._FakeModel(use_ckpt)
         x = torch.zeros(1, sl, dtype=torch.long)
-        with mock.patch.object(client, "checkpoint", fake_ckpt), \
-             mock.patch.object(client, "_chunk_ce", fake_ce):
-            client._fwl(m, x, x, sl, False, None, loss_chunk=loss_chunk)
+        with mock.patch.object(client.cross_entropy, "checkpoint", fake_ckpt), \
+             mock.patch.object(client.cross_entropy, "_chunk_ce", fake_ce):
+            client.cross_entropy._fwl(m, x, x, sl, False, None, loss_chunk=loss_chunk)
         return ckpt_calls, ce_calls
 
     def test_loss_chunks_are_not_checkpointed_when_the_model_is_not(self):
@@ -106,7 +106,7 @@ class LossCheckpointingTest(unittest.TestCase):
         self.assertTrue(decide_loss(12.5, u8=False))
         # Non-resident / CPU / engram-on-GPU / bad budget keep loss checkpointing on.
         self.assertTrue(decide_loss(80.0, is_cpu=True))
-        self.assertTrue(decide_loss(80.0, gpu_layers=client.N_LAYERS - 1))
+        self.assertTrue(decide_loss(80.0, gpu_layers=client.config.N_LAYERS - 1))
         self.assertTrue(decide_loss(80.0, head_on_gpu=False))
         self.assertTrue(decide_loss(80.0, engram_on_gpu=True))
         self.assertTrue(decide_loss("unknown"))
@@ -122,9 +122,9 @@ class LossCheckpointingTest(unittest.TestCase):
 
         m.forward_features = track_ff
         x = torch.zeros(1, 8, dtype=torch.long)
-        with mock.patch.object(client, "checkpoint", lambda fn, *a, **k: (ckpt_calls.append(fn), fn(*a))[1]), \
-             mock.patch.object(client, "_chunk_ce", lambda xs, w, ys, pos_step=64: (ce_calls.append(pos_step), torch.zeros((), requires_grad=True))[1]):
-            client._fwl(m, x, x, 8, False, None, loss_chunk=4)
+        with mock.patch.object(client.cross_entropy, "checkpoint", lambda fn, *a, **k: (ckpt_calls.append(fn), fn(*a))[1]), \
+             mock.patch.object(client.cross_entropy, "_chunk_ce", lambda xs, w, ys, pos_step=64: (ce_calls.append(pos_step), torch.zeros((), requires_grad=True))[1]):
+            client.cross_entropy._fwl(m, x, x, 8, False, None, loss_chunk=4)
         self.assertEqual(block_ckpts, [True])
         self.assertEqual(ckpt_calls, [])
         self.assertEqual(ce_calls, [4, 4])
@@ -133,17 +133,17 @@ class LossCheckpointingTest(unittest.TestCase):
 class WiringTest(unittest.TestCase):
     def test_model_takes_its_default_from_the_planner(self):
         # The regression: SotaGPT never assigned use_ckpt, so `_fwl` always fell back to True.
-        src = inspect.getsource(client.SotaGPT.__init__)
+        src = inspect.getsource(client.transformer.SotaGPT.__init__)
         self.assertIn("self.use_ckpt = memory_estimate._initial_use_ckpt(", src)
         self.assertIn("[VRAM] activation checkpointing off", src)   # visible in the client log
 
     def test_forward_reads_the_model_flag(self):
-        src = inspect.getsource(client._fwl)
+        src = inspect.getsource(client.cross_entropy._fwl)
         self.assertIn("ckpt = bool(getattr(m, 'use_ckpt', True))", src)
         self.assertIn("use_ckpt=ckpt", src)
 
     def test_oom_ladder_still_turns_checkpointing_back_on_first(self):
-        src = inspect.getsource(client._train_step_safe)
+        src = inspect.getsource(client.trainstep._train_step_safe)
         self.assertLess(src.index("model.use_ckpt = True"), src.index("for p in model.parameters(): p.grad = None"))
         self.assertLess(src.index("model.use_loss_ckpt = True"), src.index("for p in model.parameters(): p.grad = None"))
 

@@ -109,7 +109,7 @@ class RecordedWindowOrderTest(unittest.TestCase):
         cls.dataset = _read("recording.json")["dataset"]
 
     def _dataset(self):
-        ds = object.__new__(self.client.StreamingShardDataset)   # no download: only what the order needs
+        ds = object.__new__(self.client.dataset.StreamingShardDataset)   # no download: only what the order needs
         ds.n = self.dataset["windows"]; ds.slot = self.dataset["slot"]; ds._perm = None
         return ds
 
