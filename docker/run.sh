@@ -164,7 +164,22 @@ if [ "$backend" = "rocm" ]; then
     configure_rocm
 fi
 
-compose_files=(-f docker-compose.yml -f "docker-compose.${backend}.yml")
+# The Compose files live in docker/, so Compose would name the project "docker" and read
+# docker/.env. Keep what a root-level file gave: the project (and so the crowdgpt-data
+# volume) named after the checkout, and the .env at the repository root.
+project_name() {
+    local name
+    name="$(env_or_dotenv COMPOSE_PROJECT_NAME)"
+    if [ -z "$name" ]; then
+        name="$(basename -- "$ROOT_DIR" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0-9_-')"
+        while [ "${name#[-_]}" != "$name" ]; do name="${name#[-_]}"; done
+    fi
+    printf '%s' "${name:-crowdgpt}"
+}
+
+compose_files=(-p "$(project_name)")
+[ -f .env ] && compose_files+=(--env-file .env)
+compose_files+=(-f docker/docker-compose.yml -f "docker/docker-compose.${backend}.yml")
 
 # True for `up` with -d/--detach: the only case where the shell is back before the logs.
 is_detached_up() {

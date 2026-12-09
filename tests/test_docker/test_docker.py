@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ENTRYPOINT = ROOT / "docker" / "docker-entrypoint.sh"
-COMPOSE = ROOT / "docker-compose.yml"
+COMPOSE = ROOT / "docker" / "docker-compose.yml"
 RUN_SH = ROOT / "docker" / "run.sh"
 DOCS = (ROOT / "DOCKER.md", ROOT / ".env.example")
 
@@ -285,9 +285,9 @@ class ComposeWebTest(unittest.TestCase):
         self.assertEqual(self.service["environment"]["CROWDGPT_NO_UPDATE"],
                          "${CROWDGPT_NO_UPDATE:-0}")
         # The ROCm overlay uses Compose's !reset tag, which PyYAML cannot load.
-        rocm = Path(ROOT, "docker-compose.rocm.yml").read_text()
+        rocm = Path(ROOT, "docker", "docker-compose.rocm.yml").read_text()
         self.assertIn('CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-1}"', rocm)
-        prebuilt = yaml.safe_load(Path(ROOT, "docker-compose.rocm-prebuilt.yml").read_text())
+        prebuilt = yaml.safe_load(Path(ROOT, "docker", "docker-compose.rocm-prebuilt.yml").read_text())
         env = prebuilt["services"]["crowdgpt"]["environment"]
         self.assertEqual(env["CROWDGPT_NO_UPDATE"], "${CROWDGPT_NO_UPDATE:-0}")
         self.assertEqual(env["CROWDGPT_ROCM_AUTOUPDATE"], "${CROWDGPT_ROCM_AUTOUPDATE:-1}")

@@ -60,9 +60,9 @@ jobs:
       - name: Docker Compose overlays validate
         run: |
           for overlay in cuda cuda-noruntime rocm xpu cpu; do
-            docker compose -f docker-compose.yml -f "docker-compose.${overlay}.yml" config -q
+            docker compose -f docker/docker-compose.yml -f "docker/docker-compose.${overlay}.yml" config -q
           done
-          docker compose -f docker-compose.rocm-prebuilt.yml config -q
+          docker compose -f docker/docker-compose.rocm-prebuilt.yml config -q
 
       # Fails when client.py / client.html changed after the release was signed,
       # i.e. when clients that are behind would fail the update hash check.

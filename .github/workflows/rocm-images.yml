@@ -164,7 +164,7 @@ jobs:
       - name: Build the client image
         run: |
           set -euo pipefail
-          docker buildx build --push --provenance=false \
+          docker buildx build --push --provenance=false -f docker/Dockerfile \
             --build-arg BASE_IMAGE="$BASE_REF" \
             --build-arg BACKEND=rocm \
             --build-arg INSTALL_BITSANDBYTES=0 \

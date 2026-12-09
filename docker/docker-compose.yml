@@ -1,8 +1,14 @@
+# Paths are relative to this directory, so the build context is the repository root.
+# docker/run.sh passes the project name and the root .env; when calling Compose directly, add
+# `--env-file .env`, and `-p <name>` if your checkout is not named CrowdGPT (the volume is
+# <project>_crowdgpt-data).
+name: crowdgpt
+
 services:
   crowdgpt:
     build:
-      context: .
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: docker/Dockerfile
       network: host
       args:
         BASE_IMAGE: "${BASE_IMAGE:-pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime}"

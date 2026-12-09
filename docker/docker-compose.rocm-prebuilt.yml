@@ -1,9 +1,9 @@
 # Runs a prebuilt ROCm image from GHCR instead of building one. Standalone: use this file
 # on its own, not together with docker-compose.yml. It works copied out of the repository
-# too, with an optional .env next to it.
+# too. Compose reads the .env next to this file; from the repository root, add `--env-file .env`.
 #
-#   docker compose -f docker-compose.rocm-prebuilt.yml up -d
-#   podman-compose --podman-run-args=--ipc=host -f docker-compose.rocm-prebuilt.yml up -d
+#   docker compose -f docker/docker-compose.rocm-prebuilt.yml up -d
+#   podman-compose --podman-run-args=--ipc=host -f docker/docker-compose.rocm-prebuilt.yml up -d
 #
 # podman-compose ignores the `ipc:` key below, so pass --ipc=host as shown or the first GPU
 # allocation aborts. The client updates itself; for a new image (new dependencies), `pull`
