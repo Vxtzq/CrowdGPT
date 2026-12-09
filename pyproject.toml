@@ -61,7 +61,7 @@ Repository = "https://github.com/Vxtzq/CrowdGPT"
 
 # Installed by `uv sync` unless --no-dev is given: what the tests need on top of the client.
 [dependency-groups]
-dev = ["pytest", "pytest-xdist", "pytest-cov", "httpx", "pyyaml", "cryptography"]
+dev = ["pytest", "pytest-xdist", "pytest-cov", "httpx", "pyyaml", "cryptography", "ruff"]
 
 [tool.uv]
 conflicts = [[{ extra = "cpu" }, { extra = "cuda" }, { extra = "rocm" }, { extra = "xpu" }]]
