@@ -32,7 +32,6 @@ Code is placed as `crowdgpt/<domain>/<area>/<module>.py`: the domain is who it i
 | `client.py` | The entry point. Installed clients download it by this exact path when they update, and launchers run it by name. |
 | `client.html` | The dashboard page; downloaded next to `client.py` by the same updater. |
 | `installer.py`, `uninstall.py`, `install.sh`, `install.bat`, `detect_amd_gpu.ps1` | The documented install commands and the launchers of existing installs point at them. |
-| `install_old.sh`, `install_old.bat` | The previous installer, kept for GPUs that need the ROCm 6.0 wheels (see `docs/ROCM_TUNING.md`). |
 | `requirements*.txt` | Read by the installer and the Docker image, one file per PyTorch build. |
 | `pyproject.toml`, `uv.lock` | Project metadata for working from a checkout with uv. |
 

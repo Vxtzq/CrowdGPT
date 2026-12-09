@@ -1111,11 +1111,39 @@ class InstallerAPI:
                 return True
         return False
 
+    def _rocminfo(self) -> str:
+        """Output of `rocminfo`, read once; empty when the tool is missing or fails."""
+        if getattr(self, "_rocminfo_out", None) is None:
+            out = ""
+            if which("rocminfo"):
+                rc, text = run_capture(["rocminfo"])
+                if rc == 0:
+                    out = text
+            self._rocminfo_out = out
+        return self._rocminfo_out
+
     def _is_gfx906(self) -> bool:
-        if not which("rocminfo"):
-            return False
-        rc, out = run_capture(["rocminfo"])
-        return rc == 0 and "gfx906" in out
+        return "gfx906" in self._rocminfo()
+
+    def _rocm_arch_hint(self):
+        """Tell the user which HSA_OVERRIDE_GFX_VERSION their card may need (Linux ROCm)."""
+        archs = sorted(set(re.findall(r"gfx[0-9a-f]+", self._rocminfo())))
+        gfx = archs[0] if archs else ""
+        if gfx == "gfx906":
+            self.log("gfx906 detected (MI50 / Radeon VII): newer ROCm wheels (6.4+) drop its kernels, "
+                     "so PyTorch comes from the rocm6.0 index whatever ROCm the host has.", "warn")
+            self.log("If torch cannot see the GPU, try: export HSA_OVERRIDE_GFX_VERSION=9.0.6", "warn")
+        elif gfx.startswith("gfx103"):
+            self.log("RX 6000 (Navi 2x): you may need: export HSA_OVERRIDE_GFX_VERSION=10.3.0", "warn")
+        elif gfx.startswith("gfx110"):
+            self.log("RX 7000 (Navi 3x): you may need: export HSA_OVERRIDE_GFX_VERSION=11.0.0", "warn")
+        elif gfx.startswith("gfx120"):
+            pass
+        elif not gfx:
+            self.log("Could not read the GPU architecture. If torch cannot see the GPU, try "
+                     "HSA_OVERRIDE_GFX_VERSION matching your card.", "warn")
+        else:
+            self.log(f"GPU architecture: {gfx}. Check AMD's ROCm compatibility matrix.", "warn")
 
     def _detect_nvidia(self, forced):
         """Linux NVIDIA detection."""
@@ -1205,6 +1233,7 @@ class InstallerAPI:
         if not rocm_ver and not Path("/opt/rocm").exists() and not which("rocm-smi"):
             return False
 
+        self._rocm_arch_hint()
         if self._is_gfx906():
             self.backend = "amd"
             self.torch_index = "https://download.pytorch.org/whl/rocm6.0"
