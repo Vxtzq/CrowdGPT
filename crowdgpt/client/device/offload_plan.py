@@ -2,8 +2,8 @@
 import os, sys
 from pathlib import Path
 
-from ..core import config, envvars
-from . import optim_capability, memory_estimate, placement
+from crowdgpt.client.core import config, envvars
+from crowdgpt.client.device import optim_capability, memory_estimate, placement
 
 
 def _optim_offload_mode():

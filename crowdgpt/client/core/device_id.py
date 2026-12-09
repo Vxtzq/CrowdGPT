@@ -1,7 +1,7 @@
 """The persistent identifier of this machine."""
 import json, logging, os, time, uuid
 
-from . import launcher, storage
+from crowdgpt.client.core import launcher, storage
 
 log = logging.getLogger("client")
 

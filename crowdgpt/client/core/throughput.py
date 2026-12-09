@@ -1,8 +1,8 @@
 """The measured tokens-per-second estimate reported to the coordinator."""
 import json, logging, math, os, threading, time
 
-from . import storage
-from ..device import device_state, hardware
+from crowdgpt.client.core import storage
+from crowdgpt.client.device import device_state, hardware
 
 log = logging.getLogger("client")
 

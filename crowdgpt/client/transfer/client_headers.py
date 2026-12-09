@@ -1,10 +1,10 @@
 """The X-Client-* headers that describe this machine to the coordinator."""
 import torch
 
-from ..core import launcher, device_id, config, throughput
-from . import delta_codec
-from ..device import device_state, accel, gpu_pin, hardware, optim_capability, batch_sizing
-from ..model import compiling
+from crowdgpt.client.core import launcher, device_id, config, throughput
+from crowdgpt.client.transfer import delta_codec
+from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, optim_capability, batch_sizing
+from crowdgpt.client.model import compiling
 
 
 def _hardware_headers(force_mode=None):

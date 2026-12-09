@@ -1,10 +1,10 @@
 """The dashboard API's training control: start, stop, and the loop that runs the rounds."""
 import threading, time
-from ..core import errors, storage
-from ..device import device_state, hwprobe, vram_budget, autopause, backend_setup
-from ..model import tokenizer
-from . import update_policy
-from ..training import rounds
+from crowdgpt.client.core import errors, storage
+from crowdgpt.client.device import device_state, hwprobe, vram_budget, autopause, backend_setup
+from crowdgpt.client.model import tokenizer
+from crowdgpt.client.app import update_policy
+from crowdgpt.client.training import rounds
 
 
 class TrainingControl:

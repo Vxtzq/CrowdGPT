@@ -3,7 +3,7 @@ import os
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import launcher
+from crowdgpt.client.core import launcher
 
 try:
     import msvcrt

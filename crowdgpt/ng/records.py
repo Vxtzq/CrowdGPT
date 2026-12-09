@@ -22,7 +22,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
-from .protocol import ProtocolError, canonical_bytes, decimal_str
+from crowdgpt.ng.protocol import ProtocolError, canonical_bytes, decimal_str
 
 LEGACY_SCHEMA = "ng-legacy-1"
 

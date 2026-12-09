@@ -2,7 +2,7 @@
 import os
 import torch
 
-from . import device_state, hwprobe
+from crowdgpt.client.device import device_state, hwprobe
 
 
 def has_bitsandbytes():

@@ -5,7 +5,7 @@ import torch.nn as nn
 try:
     # Optional helper module (ReLoRA paradigm). The auto-updater only ships client.py and
     # client.html, so a missing training/paradigms/relora.py must never stop the stock client from starting.
-    from ..training.paradigms.relora import LoRALinear as _LoRALinear
+    from crowdgpt.client.training.paradigms.relora import LoRALinear as _LoRALinear
 except Exception:
     class _LoRALinear(nn.Module):  # never instantiated: isinstance() is simply always False
         pass

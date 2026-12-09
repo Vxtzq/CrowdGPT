@@ -1,7 +1,7 @@
 """Detects a dashboard page that lost its session and restores it."""
 import logging, os, sys, threading, time
 
-from ..core import launcher
+from crowdgpt.client.core import launcher
 
 log = logging.getLogger("client")
 

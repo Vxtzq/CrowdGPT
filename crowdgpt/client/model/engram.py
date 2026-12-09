@@ -2,7 +2,7 @@
 import torch
 import torch.nn as nn
 
-from ..core import config
+from crowdgpt.client.core import config
 
 
 class EngramMemory(nn.Module):

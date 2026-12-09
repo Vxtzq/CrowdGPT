@@ -2,7 +2,7 @@
 import atexit, base64, os, struct, sys, tempfile
 from pathlib import Path
 
-from ..core import launcher
+from crowdgpt.client.core import launcher
 
 
 # ---- embedded assets (v2.8): used when docs/*.svg / icon.ico are missing or no SVG renderer is installed ----

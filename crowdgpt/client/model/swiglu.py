@@ -2,7 +2,7 @@
 import torch.nn as nn
 import torch.nn.functional as F
 
-from ..core import config
+from crowdgpt.client.core import config
 
 
 class SwiGLU(nn.Module):

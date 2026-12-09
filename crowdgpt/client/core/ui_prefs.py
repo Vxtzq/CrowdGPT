@@ -1,7 +1,7 @@
 """Dashboard preferences kept on disk (theme, favicon)."""
 import json, logging, threading
 
-from . import storage
+from crowdgpt.client.core import storage
 
 log = logging.getLogger("client")
 

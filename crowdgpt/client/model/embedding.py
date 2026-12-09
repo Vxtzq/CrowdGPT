@@ -2,8 +2,8 @@
 import torch
 import torch.nn.functional as F
 
-from . import kernels
-from ..core import config
+from crowdgpt.client.model import kernels
+from crowdgpt.client.core import config
 
 
 def embed(model, idx, head_w=None):

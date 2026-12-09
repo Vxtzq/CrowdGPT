@@ -1,7 +1,7 @@
 """Gradient clipping, finiteness check and rescaling of a partial accumulation window."""
 import torch
 
-from ..core import envvars
+from crowdgpt.client.core import envvars
 
 
 def _clip_base_grads(model, max_norm=None):

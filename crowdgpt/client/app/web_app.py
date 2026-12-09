@@ -5,7 +5,7 @@ import inspect
 import json
 import re
 
-from . import web_auth, web_hosts
+from crowdgpt.client.app import web_auth, web_hosts
 
 
 def _import_web_stack():

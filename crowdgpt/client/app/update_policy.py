@@ -2,9 +2,9 @@
 import json, os, threading, time
 import torch
 
-from ..core import launcher, storage
-from ..device import device_state
-from ..transfer import upload
+from crowdgpt.client.core import launcher, storage
+from crowdgpt.client.device import device_state
+from crowdgpt.client.transfer import upload
 
 
 # ---- update consent (asked once, in the GUI, on a fresh install) ----

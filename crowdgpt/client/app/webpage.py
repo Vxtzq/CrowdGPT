@@ -4,8 +4,8 @@ from html import escape as _html_escape
 from pathlib import Path
 import requests
 
-from ..core import launcher, ui_prefs, config
-from . import logos, update_policy
+from crowdgpt.client.core import launcher, ui_prefs, config
+from crowdgpt.client.app import logos, update_policy
 
 log = logging.getLogger("client")
 

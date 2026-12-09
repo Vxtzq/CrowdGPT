@@ -60,7 +60,7 @@ class LayoutTest(unittest.TestCase):
         order = {m: i for i, m in enumerate(names)}
         for name in names:
             for node in ast.parse(module_source(name)).body:
-                if not (isinstance(node, ast.ImportFrom) and node.level): continue
+                if not (isinstance(node, ast.ImportFrom) and (node.module or "").startswith("crowdgpt.client")): continue
                 for alias in node.names:
                     if alias.name not in order: continue          # an optional leaf module, not one of the ordered ones
                     with self.subTest(module=name, imports=alias.name):

@@ -2,10 +2,10 @@
 import os, time
 import torch
 
-from ..core import launcher, config
-from . import device_state, accel, hardware, vram_budget, memory_estimate
-from ..model import kernels, kernel_select
-from ..training import engram_adam
+from crowdgpt.client.core import launcher, config
+from crowdgpt.client.device import device_state, accel, hardware, vram_budget, memory_estimate
+from crowdgpt.client.model import kernels, kernel_select
+from crowdgpt.client.training import engram_adam
 
 
 def _gpu_preflight(vram_gb, se, emit):
@@ -58,19 +58,19 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
     kernel_select._reset_attention_choice()      # a new backend gets a fresh kernel pick at model build
     if (os.environ.get("CROWDGPT_MX250_ATTN64") == "1" and device_state.train_backend == "CUDA"
             and "MX250" in torch.cuda.get_device_name(device_state.train_device).upper()):
-        from ..training.lowmem.mx250.tiled import verify
+        from crowdgpt.client.training.lowmem.mx250.tiled import verify
         device = torch.device("cuda", device_state.train_device.index if device_state.train_device.index is not None else torch.cuda.current_device())
         phase = "attention-64"
         try:
             verify(device)
             phase = "vocabulary"
-            from ..training.lowmem.mx250.head import verify as verify_head
+            from crowdgpt.client.training.lowmem.mx250.head import verify as verify_head
             verify_head(device)
             phase = "CPU AdamW"
-            from ..training.lowmem.mx250.budget import verify as verify_cpu_adam
+            from crowdgpt.client.training.lowmem.mx250.budget import verify as verify_cpu_adam
             verify_cpu_adam()
             phase = "Engram file pages"
-            from ..training.lowmem.mx250.engram_pages import verify as verify_pages
+            from crowdgpt.client.training.lowmem.mx250.engram_pages import verify as verify_pages
             verify_pages(engram_adam._EngramAdam)
             emit("log", "MX250 Engram file-page test OK: four updates matched the reference.")
             emit("log", "MX250 CPU AdamW test OK: three updates in RAM and on file matched PyTorch.")

@@ -4,9 +4,9 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from . import rotary, transformer_block, engram, embedding, block_runner, base_weights, residency
-from ..core import config, profiler
-from ..device import device_state, optim_capability, memory_estimate, placement
+from crowdgpt.client.model import rotary, transformer_block, engram, embedding, block_runner, base_weights, residency
+from crowdgpt.client.core import config, profiler
+from crowdgpt.client.device import device_state, optim_capability, memory_estimate, placement
 
 log = logging.getLogger("client")
 

@@ -2,7 +2,7 @@
 import math, threading
 import requests
 
-from . import transport
+from crowdgpt.client.transfer import transport
 
 
 ROUND_UPLOAD_RESERVE_MIN = 3

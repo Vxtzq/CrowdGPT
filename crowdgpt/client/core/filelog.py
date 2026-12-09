@@ -2,7 +2,7 @@
 import logging, os, re, sys
 from logging.handlers import RotatingFileHandler
 
-from . import launcher, storage
+from crowdgpt.client.core import launcher, storage
 
 log = logging.getLogger("client")
 

@@ -3,8 +3,8 @@ import gc, logging, os, re
 import requests
 import torch
 
-from ..core import storage, config
-from . import download, transport, upload
+from crowdgpt.client.core import storage, config
+from crowdgpt.client.transfer import download, transport, upload
 
 log = logging.getLogger("client")
 

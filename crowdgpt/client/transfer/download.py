@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import requests
 
-from ..core import storage
+from crowdgpt.client.core import storage
 
 try:
     import msvcrt

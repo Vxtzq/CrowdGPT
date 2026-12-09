@@ -4,8 +4,8 @@ import numpy as np
 import requests
 import torch
 
-from ..core import config
-from . import transport, client_headers
+from crowdgpt.client.core import config
+from crowdgpt.client.transfer import transport, client_headers
 
 log = logging.getLogger("client")
 

@@ -1,7 +1,7 @@
 """Setting the window and taskbar icon on Windows."""
 import ctypes, logging, os, sys, time
 
-from . import icons
+from crowdgpt.client.app import icons
 
 log = logging.getLogger("client")
 

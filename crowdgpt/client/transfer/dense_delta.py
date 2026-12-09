@@ -3,7 +3,7 @@ import gzip, os
 import numpy as np
 import torch
 
-from ..model import param_layout
+from crowdgpt.client.model import param_layout
 
 
 def _bf16_from_bytes(buf, offset, nbytes):

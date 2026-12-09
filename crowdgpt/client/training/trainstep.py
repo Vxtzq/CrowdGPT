@@ -2,10 +2,10 @@
 from pathlib import Path
 import torch
 
-from ..core import errors, config, profiler
-from ..device import accel
-from ..model import kernels
-from . import cross_entropy, mtp_hook
+from crowdgpt.client.core import errors, config, profiler
+from crowdgpt.client.device import accel
+from crowdgpt.client.model import kernels
+from crowdgpt.client.training import cross_entropy, mtp_hook
 
 
 def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit):

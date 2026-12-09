@@ -2,8 +2,8 @@
 import logging, os, subprocess
 import torch
 
-from ..core import config
-from . import device_state
+from crowdgpt.client.core import config
+from crowdgpt.client.device import device_state
 
 log = logging.getLogger("client")
 

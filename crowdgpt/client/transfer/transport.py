@@ -5,7 +5,7 @@ import http.client
 import requests
 from requests.exceptions import ChunkedEncodingError
 
-from ..core import config
+from crowdgpt.client.core import config
 
 
 def _http_detail(response, limit=180):

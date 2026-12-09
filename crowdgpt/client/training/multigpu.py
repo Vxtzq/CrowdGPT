@@ -1,10 +1,10 @@
 """Replica runner that spreads the micro-batches of one accumulation window over several GPUs."""
 import torch
 
-from ..core import config
-from ..device import accel, hardware, vram_budget, offload_plan
-from ..model import transformer
-from . import degrade_ladder, trainstep
+from crowdgpt.client.core import config
+from crowdgpt.client.device import accel, hardware, vram_budget, offload_plan
+from crowdgpt.client.model import transformer
+from crowdgpt.client.training import degrade_ladder, trainstep
 
 
 @torch.no_grad()

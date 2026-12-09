@@ -1,7 +1,7 @@
 """`--doctor`: print the diagnostics report and set the exit code."""
 import json
 
-from . import doctor_report
+from crowdgpt.client.app import doctor_report
 
 
 def _doctor_render_text(report):

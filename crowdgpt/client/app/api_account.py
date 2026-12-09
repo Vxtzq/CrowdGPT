@@ -1,7 +1,7 @@
 """The dashboard API's account actions: sign in, register, anonymous, sign out."""
 import threading
-from ..core import storage
-from ..transfer import accounts
+from crowdgpt.client.core import storage
+from crowdgpt.client.transfer import accounts
 
 
 class AccountActions:

@@ -4,7 +4,7 @@ The package is intentionally dependency-light so the orchestrator, the client,
 and an offline auditor can share one definition of a round.
 """
 
-from .protocol import (
+from crowdgpt.ng.protocol import (
     SCHEMA_VERSION,
     CheckpointRef,
     EvalResult,

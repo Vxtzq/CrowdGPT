@@ -1,9 +1,9 @@
 """Builds the dense and engram optimizers for a model."""
 import torch
 
-from ..device import device_state, optim_capability
-from ..core import envvars
-from . import offload_adamw, engram_adam
+from crowdgpt.client.device import device_state, optim_capability
+from crowdgpt.client.core import envvars
+from crowdgpt.client.training import offload_adamw, engram_adam
 
 
 class _MultiOpt:

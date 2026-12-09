@@ -1,9 +1,9 @@
 """Picks the runner for the given arguments; main()."""
 import ctypes, logging, os, sys
 
-from ..core import launcher, filelog, config, profiler
-from ..device import gpu_pin
-from . import doctor, update_policy, arguments, headless, web_runner, gui, account_cli
+from crowdgpt.client.core import launcher, filelog, config, profiler
+from crowdgpt.client.device import gpu_pin
+from crowdgpt.client.app import doctor, update_policy, arguments, headless, web_runner, gui, account_cli
 
 log = logging.getLogger("client")
 

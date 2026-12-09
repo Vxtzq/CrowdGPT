@@ -3,8 +3,8 @@ import math, os
 import torch
 import torch.nn.functional as F
 
-from ..core import config
-from ..device import accel
+from crowdgpt.client.core import config
+from crowdgpt.client.device import accel
 
 
 def _sdpa_supports_gqa():
@@ -70,7 +70,7 @@ def _attn_mx250(q, k, v):
     """MX250 64-row tiled kernel (verified at setup); fp32 only, SDPA otherwise."""
     if q.dtype == torch.float32:
         if not _SDPA_GQA: k, v = _expand_kv_heads(k, q.size(1)), _expand_kv_heads(v, q.size(1))
-        from ..training.lowmem.mx250.tiled import tiled_attention
+        from crowdgpt.client.training.lowmem.mx250.tiled import tiled_attention
         return tiled_attention(q, k, v)
     return _attn_sdpa(q, k, v)
 
@@ -80,7 +80,7 @@ def _attn_legacy(q, k, v):
     if not gqa: k, v = _expand_kv_heads(k, nh), _expand_kv_heads(v, nh)
     gk = {"enable_gqa": True} if gqa else {}
     if _MX250_ATTN_DEVICE == q.device and q.dtype == torch.float32:
-        from ..training.lowmem.mx250.tiled import tiled_attention
+        from crowdgpt.client.training.lowmem.mx250.tiled import tiled_attention
         return tiled_attention(q, k, v)
     if accel._is_directml(q):
         return F.scaled_dot_product_attention(q.contiguous().cpu(), k.contiguous().cpu(), v.contiguous().cpu(), is_causal=True, **gk).to(q.device)

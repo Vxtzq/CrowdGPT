@@ -1,8 +1,8 @@
 """Waiting for a round to open."""
 import time
 
-from ..core import errors
-from . import transport, heartbeat
+from crowdgpt.client.core import errors
+from crowdgpt.client.transfer import transport, heartbeat
 
 
 def wait_for_round(srv, h, se, emit):

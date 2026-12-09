@@ -1,8 +1,8 @@
 """Sparse Adam for the engram table, with state only for the rows it has touched."""
 import torch
 
-from ..core import errors
-from ..model import kernels
+from crowdgpt.client.core import errors
+from crowdgpt.client.model import kernels
 
 
 class _EngramAdam:
@@ -60,7 +60,7 @@ class _EngramAdam:
     @torch.no_grad()
     def step(self):
         if getattr(self, "_mx250_page_mode", False):
-            from .lowmem.mx250.engram_pages import step
+            from crowdgpt.client.training.lowmem.mx250.engram_pages import step
             return step(self)
         b1, b2 = self.betas
         self.t += 1
@@ -91,7 +91,7 @@ class _EngramAdam:
                 slots = self.slot_of_row[rows]
             # Coalesced rows are unique. Tiles update disjoint rows with the same step count.
             if kernels._MX250_ATTN_DEVICE is not None:
-                from .lowmem.mx250.budget import host_available, gpu_available, choose_rows, BudgetError
+                from crowdgpt.client.training.lowmem.mx250.budget import host_available, gpu_available, choose_rows, BudgetError
                 available = host_available() if dev.type == "cpu" else gpu_available(dev)
                 try:
                     block_rows = choose_rows(available, 1024, 8 * 4 * p.shape[1])

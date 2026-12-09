@@ -1,7 +1,7 @@
 """The dashboard API's device settings: backends, GPU, memory budget."""
 import json
-from ..core import storage
-from ..device import gpu_pin, hwprobe, vram_budget
+from crowdgpt.client.core import storage
+from crowdgpt.client.device import gpu_pin, hwprobe, vram_budget
 
 
 class DeviceSettings:

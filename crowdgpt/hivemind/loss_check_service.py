@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 try:  # copied next to it in the CrowdGPT repository
-    from . import loss_check as lc  # type: ignore[no-redef]
+    from crowdgpt.hivemind import loss_check as lc  # type: ignore[no-redef]
 except ImportError:  # inside HiveMind
     from hivemind.swarm import crowdgpt_loss_check as lc
 

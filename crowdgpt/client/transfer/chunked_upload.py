@@ -2,8 +2,8 @@
 import math, os, time
 import requests
 
-from ..core import config
-from . import transport
+from crowdgpt.client.core import config
+from crowdgpt.client.transfer import transport
 
 
 def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):

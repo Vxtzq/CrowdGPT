@@ -1,12 +1,12 @@
 """The headless runner: terminal events, stop signals, the round loop."""
 import json, logging, os, signal, time
 
-from ..core import errors, storage, filelog
-from ..transfer import accounts, task_fetch, upload
-from ..model import tokenizer
-from ..device import hwprobe, vram_budget, backend_setup
-from . import update_policy, tui, run_control
-from ..training import rounds
+from crowdgpt.client.core import errors, storage, filelog
+from crowdgpt.client.transfer import accounts, task_fetch, upload
+from crowdgpt.client.model import tokenizer
+from crowdgpt.client.device import hwprobe, vram_budget, backend_setup
+from crowdgpt.client.app import update_policy, tui, run_control
+from crowdgpt.client.training import rounds
 
 log = logging.getLogger("client")
 

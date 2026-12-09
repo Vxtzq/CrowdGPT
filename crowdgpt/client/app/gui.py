@@ -1,9 +1,9 @@
 """The desktop window: pywebview start-up and shutdown."""
 import base64, logging, os, sys, threading, time
 
-from . import webviewlib, icons, win_icon, event_sink, jsapi, webpage, stall_watchdog, hw_warmup, ui_watchdog
-from ..device import device_state
-from ..transfer import upload
+from crowdgpt.client.app import webviewlib, icons, win_icon, event_sink, jsapi, webpage, stall_watchdog, hw_warmup, ui_watchdog
+from crowdgpt.client.device import device_state
+from crowdgpt.client.transfer import upload
 
 log = logging.getLogger("client")
 

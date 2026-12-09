@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 import torch
 
-from .solo import chunked_solo_ce, split_layers
+from crowdgpt.client.training.paradigms.solo import chunked_solo_ce, split_layers
 
 
 class MosaicError(ValueError):
@@ -310,7 +310,7 @@ def fit_head(model, *, slices, k: int, x, y, steps: int = 20, lr: float = 1e-2,
 
 def attach(model, cfg: MosaicConfig = MosaicConfig()) -> dict:
     """Attach SOLO heads for the non-terminal slices; returns a description."""
-    from .solo import build_solo_heads
+    from crowdgpt.client.training.paradigms.solo import build_solo_heads
 
     splits = split_layers(len(model.blocks), cfg.slices)
     dim = model.wte.weight.shape[1]

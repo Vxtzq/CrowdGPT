@@ -1,7 +1,7 @@
 """Dumps thread stacks when the UI thread stalls."""
 import logging, os, threading, time
 
-from ..core import storage
+from crowdgpt.client.core import storage
 
 log = logging.getLogger("client")
 

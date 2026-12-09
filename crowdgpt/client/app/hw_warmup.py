@@ -2,10 +2,10 @@
 import logging, os, threading, time
 import torch
 
-from ..core import launcher
-from ..device import device_state, hwprobe, hardware
-from ..transfer import upload
-from . import update_policy
+from crowdgpt.client.core import launcher
+from crowdgpt.client.device import device_state, hwprobe, hardware
+from crowdgpt.client.transfer import upload
+from crowdgpt.client.app import update_policy
 
 log = logging.getLogger("client")
 

@@ -3,7 +3,7 @@ import os, struct, zlib
 import numpy as np
 import torch
 
-from ..model import param_layout
+from crowdgpt.client.model import param_layout
 
 
 def _ngd1_frame(n, scales_f16, packed_bits):

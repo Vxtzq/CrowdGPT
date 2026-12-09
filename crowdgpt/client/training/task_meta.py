@@ -1,10 +1,10 @@
 """Reads a task's cross-check settings: seed, steps, batch size, optimizer, autocast."""
 import os
 
-from ..core import errors, config
-from ..transfer import delta_codec
-from ..device import device_state, optim_capability
-from . import learning_rate
+from crowdgpt.client.core import errors, config
+from crowdgpt.client.transfer import delta_codec
+from crowdgpt.client.device import device_state, optim_capability
+from crowdgpt.client.training import learning_rate
 
 
 def _cpu_calibration_batch(x, y, full_sl):

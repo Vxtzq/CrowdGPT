@@ -8,7 +8,7 @@ def _mtp_config():
     """``CROWDGPT_MTP_TOKENS`` resolved once. None keeps the stock path untouched."""
     if not _MTP["loaded"]:
         try:
-            from . import mtp as crowd_mtp
+            from crowdgpt.client.training import mtp as crowd_mtp
             _MTP["cfg"] = crowd_mtp.config_from_env()
         except Exception as exc:
             # A broken import must not stop a volunteer training next-token only.
@@ -23,7 +23,7 @@ def _attach_mtp(model, emit=None):
     cfg = _mtp_config()
     if cfg is None: return None
     try:
-        from . import mtp as crowd_mtp
+        from crowdgpt.client.training import mtp as crowd_mtp
         info = crowd_mtp.attach(model, cfg)
     except Exception as exc:
         if emit: emit('log', f"⚠️ MTP could not attach ({exc}); training next-token only")
@@ -42,5 +42,5 @@ def _add_mtp(model, loss, x, y, loss_scale=1.0):
     """
     cfg = _mtp_config()
     if cfg is None: return loss
-    from . import mtp as crowd_mtp
+    from crowdgpt.client.training import mtp as crowd_mtp
     return loss + crowd_mtp.mtp_loss(model, x, y, cfg) * float(loss_scale)

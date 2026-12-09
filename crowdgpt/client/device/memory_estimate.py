@@ -2,8 +2,8 @@
 import os
 import torch
 
-from ..core import config
-from . import device_state, optim_capability
+from crowdgpt.client.core import config
+from crowdgpt.client.device import device_state, optim_capability
 
 
 def _rocm_profile():

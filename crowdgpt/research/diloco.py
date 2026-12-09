@@ -21,7 +21,7 @@ from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 
-from ..ng.diloco import (
+from crowdgpt.ng.diloco import (
     DEFAULT_BUDGET_BYTES,
     OuterOptimizer,
     SparsePayload,

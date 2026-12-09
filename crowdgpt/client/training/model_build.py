@@ -1,9 +1,9 @@
 """Builds the model for a task: placement, base weights, optional objectives."""
 
-from ..core import config, errors
-from ..device import device_state, accel, batch_sizing
-from ..model import kernel_select, compiling, transformer
-from . import mtp_hook, paradigm_hook
+from crowdgpt.client.core import config, errors
+from crowdgpt.client.device import device_state, accel, batch_sizing
+from crowdgpt.client.model import kernel_select, compiling, transformer
+from crowdgpt.client.training import mtp_hook, paradigm_hook
 
 
 def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,

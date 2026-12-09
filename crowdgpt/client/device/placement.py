@@ -1,8 +1,8 @@
 """Which blocks, and whether the head, go on the GPU within the memory budget."""
 import os
 
-from ..core import config
-from . import device_state, memory_estimate
+from crowdgpt.client.core import config
+from crowdgpt.client.device import device_state, memory_estimate
 
 
 def _placement_budget_gb():

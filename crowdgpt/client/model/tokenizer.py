@@ -1,7 +1,7 @@
 """Background tokenizer load and token decoding for the prediction preview."""
 import logging, threading
 
-from ..core import config
+from crowdgpt.client.core import config
 
 log = logging.getLogger("client")
 

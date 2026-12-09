@@ -2,7 +2,7 @@
 import json, time
 import requests
 
-from ..core import storage, config
+from crowdgpt.client.core import storage, config
 
 
 def _save_auth_token(server, username, token, remember=True):

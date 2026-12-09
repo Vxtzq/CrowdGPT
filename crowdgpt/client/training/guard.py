@@ -2,8 +2,8 @@
 import logging
 import torch
 
-from ..core import errors
-from . import gradients, projection, warmup
+from crowdgpt.client.core import errors
+from crowdgpt.client.training import gradients, projection, warmup
 
 log = logging.getLogger("client")
 
@@ -31,7 +31,7 @@ class _NonFiniteGuard:
         """Clip and step both optimizers if the gradients are finite. False → abandon the task."""
         active = getattr(model, "_mx250_stream_reported", False)
         if active:
-            from .lowmem.mx250 import budget
+            from crowdgpt.client.training.lowmem.mx250 import budget
             def phase(label):
                 torch.cuda.synchronize(model.main_device)
                 log.info("MX250 Update %d: %s", micro_step, label)

@@ -1,8 +1,8 @@
 """The API object the dashboard page calls (pywebview js_api and the web UI)."""
 import json, logging, os, threading, time
-from ..core import storage, ui_prefs, filelog, config, jsonsafe
+from crowdgpt.client.core import storage, ui_prefs, filelog, config, jsonsafe
 
-from . import api_account, api_devices, api_training, api_updates
+from crowdgpt.client.app import api_account, api_devices, api_training, api_updates
 
 log = logging.getLogger("client")
 

@@ -131,7 +131,7 @@ def plan_update(base, engram, device):
         if g is None or not g.is_sparse:
             continue
         if len(engram.params) == 1 and p.device.type == "cpu" and p.dtype == torch.float32 and g.sparse_dim() == 1 and g.dense_dim() == 1:
-            from .engram_pages import plan
+            from crowdgpt.client.training.lowmem.mx250.engram_pages import plan
             eng_cpu, eng_file_growth = plan(engram, p, g)
             engram._mx250_page_mode = True
             log.info("MX250 Engram file plan: working budget %d MiB, file growth up to %d MiB, pages of 128 rows",

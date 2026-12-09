@@ -6,7 +6,7 @@ import secrets
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from . import web_asgi
+from crowdgpt.client.app import web_asgi
 
 
 def _write_private(path, text):

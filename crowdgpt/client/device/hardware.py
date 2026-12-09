@@ -2,8 +2,8 @@
 import logging
 import torch
 
-from ..core import storage
-from . import device_state, accel, gpu_pin
+from crowdgpt.client.core import storage
+from crowdgpt.client.device import device_state, accel, gpu_pin
 
 log = logging.getLogger("client")
 

@@ -105,7 +105,7 @@ class Paradigm:
             return {"paradigm": "backprop", "trainable": "all"}
 
         if self.name == "solo":
-            from .solo import build_solo_heads, split_layers
+            from crowdgpt.client.training.paradigms.solo import build_solo_heads, split_layers
 
             splits = split_layers(len(model.blocks), self.type.solo_modules)
             dim = model.wte.weight.shape[1]
@@ -115,20 +115,20 @@ class Paradigm:
             return {"paradigm": "solo", "splits": splits, "heads": len(splits) - 1}
 
         if self.name == "dust":
-            from .dust import linear_layers
+            from crowdgpt.client.training.paradigms.dust import linear_layers
 
             return {"paradigm": "dust", "layers": len(linear_layers(model)),
                     "population": self.type.dust_population, "sigma": self.type.dust_sigma}
 
         if self.name == "mosaic":
-            from .mosaic import MosaicConfig, attach as mosaic_attach
+            from crowdgpt.client.training.paradigms.mosaic import MosaicConfig, attach as mosaic_attach
 
             return mosaic_attach(model, MosaicConfig(slices=self.type.mosaic_slices,
                                                     local_steps=self.type.mosaic_local_steps,
                                                     outer_lr=self.type.mosaic_outer_lr,
                                                     outer_momentum=self.type.mosaic_outer_momentum))
 
-        from .relora import attach
+        from crowdgpt.client.training.paradigms.relora import attach
 
         n = attach(model, rank=self.type.relora_rank, alpha=self.type.relora_alpha)
         return {"paradigm": "relora", "adapters": n, "rank": self.type.relora_rank}
@@ -143,7 +143,7 @@ class Paradigm:
             return float(loss.detach())
 
         if self.name == "solo":
-            from .solo import solo_step
+            from crowdgpt.client.training.paradigms.solo import solo_step
 
             loss, _ = solo_step(model, x, y, splits=model.solo_splits,
                                 loss_scale=loss_scale, loss_chunk=loss_chunk)
@@ -154,7 +154,7 @@ class Paradigm:
             # weights, uploads only its own delta, and the coordinator clips and
             # averages them into one outer step. Slower per call than the other
             # paradigms (H x slices), which is the method's actual cost.
-            from .mosaic import MosaicConfig, aggregate, local_delta
+            from crowdgpt.client.training.paradigms.mosaic import MosaicConfig, aggregate, local_delta
 
             cfg = MosaicConfig(slices=self.type.mosaic_slices,
                                local_steps=self.type.mosaic_local_steps,
@@ -190,7 +190,7 @@ class Paradigm:
                 return float(_ce(model(x), y))
 
         if self.name == "dust":
-            from .dust import DustConfig, dust_step
+            from crowdgpt.client.training.paradigms.dust import DustConfig, dust_step
 
             cfg = DustConfig(population=self.type.dust_population, sigma=self.type.dust_sigma,
                              seed=self.type.dust_seed)
@@ -198,7 +198,7 @@ class Paradigm:
             self.meta["dust_step"] = step_idx + 1
             return float(dust_step(model, x, y, cfg=cfg, step=step_idx, loss_fn=_ce, loss_scale=loss_scale))
 
-        from .relora import trainable_parameters
+        from crowdgpt.client.training.paradigms.relora import trainable_parameters
 
         loss = _ce(model(x), y) * loss_scale
         loss.backward()
@@ -212,7 +212,7 @@ class Paradigm:
         if self.name == "relora":
             return lambda name: ".A" in name or ".B" in name
         if self.name == "solo":
-            from .solo import is_uploaded_param
+            from crowdgpt.client.training.paradigms.solo import is_uploaded_param
 
             return is_uploaded_param
         return lambda name: not name.startswith("engram.")
@@ -220,6 +220,6 @@ class Paradigm:
 
 def merge_and_restart(model) -> int:
     """ReLoRA's merge step; a no-op for other paradigms."""
-    from .relora import merge
+    from crowdgpt.client.training.paradigms.relora import merge
 
     return merge(model)

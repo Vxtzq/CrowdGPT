@@ -2,7 +2,7 @@
 import os, threading
 import torch
 
-from . import hardware, offload_plan
+from crowdgpt.client.device import hardware, offload_plan
 
 
 def _activity_pause_enabled():

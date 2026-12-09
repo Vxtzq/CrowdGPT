@@ -2,8 +2,8 @@
 import gc, os, threading, time
 import requests
 
-from ..core import config
-from . import accounts, transport, chunked_upload
+from crowdgpt.client.core import config
+from crowdgpt.client.transfer import accounts, transport, chunked_upload
 
 
 # ---- v3.1: background uploader (max 1 upload in flight; training continues meanwhile) ----

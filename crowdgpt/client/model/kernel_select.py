@@ -2,9 +2,9 @@
 import logging, math, os, time
 import torch
 
-from ..core import config
-from ..device import accel
-from . import kernels
+from crowdgpt.client.core import config
+from crowdgpt.client.device import accel
+from crowdgpt.client.model import kernels
 
 log = logging.getLogger("client")
 

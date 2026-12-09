@@ -2,8 +2,8 @@
 import logging, shutil, time
 from pathlib import Path
 
-from ..core import launcher, storage
-from . import upload
+from crowdgpt.client.core import launcher, storage
+from crowdgpt.client.transfer import upload
 
 log = logging.getLogger("client")
 

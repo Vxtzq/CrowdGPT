@@ -2,8 +2,8 @@
 import torch
 import torch.nn as nn
 
-from ..core import config
-from . import attention, swiglu
+from crowdgpt.client.core import config
+from crowdgpt.client.model import attention, swiglu
 
 
 class Block(nn.Module):

@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .eval import EvalError, EvalReport, evaluate, load_manifest, verify_shards
+from crowdgpt.ng.eval import EvalError, EvalReport, evaluate, load_manifest, verify_shards
 
 GATE_SOURCE = "loss-gate"
 MAX_GATE_BODY_BYTES = 8192

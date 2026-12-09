@@ -1,10 +1,10 @@
 """The web UI runner (--web)."""
 import logging, os, threading, webbrowser
 
-from ..core import storage
-from ..transfer import accounts, upload
-from ..model import tokenizer
-from . import jsapi, webpage, headless, stall_watchdog, hw_warmup
+from crowdgpt.client.core import storage
+from crowdgpt.client.transfer import accounts, upload
+from crowdgpt.client.model import tokenizer
+from crowdgpt.client.app import jsapi, webpage, headless, stall_watchdog, hw_warmup
 
 log = logging.getLogger("client")
 
@@ -12,7 +12,7 @@ log = logging.getLogger("client")
 def _import_crowd_web():
     """Import the web UI module on demand: the updater ships only client.py and client.html."""
     try:
-        from . import web as crowd_web
+        from crowdgpt.client.app import web as crowd_web
     except ImportError as err:
         raise RuntimeError("the web UI module crowdgpt/client/app/web.py is missing: reinstall or update CrowdGPT") from err
     return crowd_web
@@ -38,7 +38,7 @@ def run_web(args, stop_event=None):
     """Serve the client UI over HTTP until SIGINT/SIGTERM (or stop_event), then stop training, wait
     for it and its upload, and stop the server. CLI credentials log in; training starts only with autostart."""
     cw = _import_crowd_web()
-    from . import web_login
+    from crowdgpt.client.app import web_login
     try: cfg, token = cw.prepare_web(args, os.environ, storage.WEB_TOKEN_FILE)
     except ValueError as e: log.error(f"[web] {e}"); return 2
     html_template = webpage._load_client_html_template()

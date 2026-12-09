@@ -1,8 +1,8 @@
 """The dashboard API's update actions."""
 import logging, threading, time
-from ..core import launcher
-from ..transfer import upload
-from . import update_policy
+from crowdgpt.client.core import launcher
+from crowdgpt.client.transfer import upload
+from crowdgpt.client.app import update_policy
 
 log = logging.getLogger("client")
 

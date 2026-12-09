@@ -1,5 +1,5 @@
 """Whether a round trains in bf16: what the device can do, and what the pool requires."""
-from ..device import accel
+from crowdgpt.client.device import accel
 
 
 def resolve(backend, cohort_mode, cc_autocast, emit):

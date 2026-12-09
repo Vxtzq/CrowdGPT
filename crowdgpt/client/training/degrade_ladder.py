@@ -1,7 +1,7 @@
 """The out-of-memory ladder: the placements to fall back to, in order."""
 
-from ..core import errors, config
-from ..device import accel
+from crowdgpt.client.core import errors, config
+from crowdgpt.client.device import accel
 
 
 def _oom_rung_changes_placement(stage):

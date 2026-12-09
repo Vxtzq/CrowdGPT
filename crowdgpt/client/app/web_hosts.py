@@ -4,7 +4,7 @@ import ipaddress
 import socket
 from urllib.parse import urlsplit
 
-from . import web_asgi, web_config
+from crowdgpt.client.app import web_asgi, web_config
 
 log = logging.getLogger(__name__)
 

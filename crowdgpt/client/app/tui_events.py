@@ -1,6 +1,6 @@
 """The terminal dashboard's event handling: client events become dashboard state."""
 import time
-from . import tui_text
+from crowdgpt.client.app import tui_text
 
 
 class DashboardEvents:

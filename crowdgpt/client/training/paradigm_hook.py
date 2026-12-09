@@ -1,7 +1,7 @@
 """Attaches the alternative training paradigm selected with CROWDGPT_PARADIGM."""
 import os
 
-from ..core import envvars
+from crowdgpt.client.core import envvars
 
 
 def _attach_paradigm(model, emit=None):
@@ -15,7 +15,7 @@ def _attach_paradigm(model, emit=None):
     if not name or name == "backprop":
         return None
     try:
-        from .paradigms import registry as cp
+        from crowdgpt.client.training.paradigms import registry as cp
         par = cp.select(
             name,
             solo_modules=int(os.environ.get("CROWDGPT_SOLO_MODULES", "2") or 2),

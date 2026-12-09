@@ -1,8 +1,8 @@
 """The batch size the client declares for this device."""
 import os
 
-from ..core import config
-from . import device_state, optim_capability, memory_estimate
+from crowdgpt.client.core import config
+from crowdgpt.client.device import device_state, optim_capability, memory_estimate
 
 
 def recommend_batch_size(sl=config.MAX_SEQ_LEN, force_mode=None):

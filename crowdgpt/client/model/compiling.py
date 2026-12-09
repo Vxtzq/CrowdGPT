@@ -3,9 +3,9 @@ import logging, os, time
 import torch
 import torch.nn as nn
 
-from ..core import config
-from ..device import device_state, accel
-from . import kernel_select
+from crowdgpt.client.core import config
+from crowdgpt.client.device import device_state, accel
+from crowdgpt.client.model import kernel_select
 
 log = logging.getLogger("client")
 

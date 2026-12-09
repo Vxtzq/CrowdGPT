@@ -2,8 +2,8 @@
 import logging, os, re
 import torch
 
-from ..core import storage
-from . import adamw
+from crowdgpt.client.core import storage
+from crowdgpt.client.training import adamw
 
 log = logging.getLogger("client")
 

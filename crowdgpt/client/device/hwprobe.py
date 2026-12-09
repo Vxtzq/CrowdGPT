@@ -2,8 +2,8 @@
 import hashlib, json, logging, os, platform, subprocess, sys, tempfile, threading, time
 import torch
 
-from ..core import launcher, storage
-from . import device_state, accel, gpu_pin
+from crowdgpt.client.core import launcher, storage
+from crowdgpt.client.device import device_state, accel, gpu_pin
 
 log = logging.getLogger("client")
 

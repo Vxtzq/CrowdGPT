@@ -1,10 +1,10 @@
 """The terminal dashboard."""
 import logging, os, sys, threading, time
 from collections import deque
-from . import richlib, tui_text
-from ..core import filelog, config
+from crowdgpt.client.app import richlib, tui_text
+from crowdgpt.client.core import filelog, config
 
-from . import tui_events, tui_keys, tui_panels
+from crowdgpt.client.app import tui_events, tui_keys, tui_panels
 
 
 class _DashboardLogHandler(logging.Handler):

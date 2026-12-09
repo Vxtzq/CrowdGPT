@@ -2,8 +2,8 @@
 import json, os, struct, tempfile
 import numpy as np
 
-from ..core import config, storage
-from . import delta_codec, dense_delta, sparse_delta, engram_delta, ngd1
+from crowdgpt.client.core import config, storage
+from crowdgpt.client.transfer import delta_codec, dense_delta, sparse_delta, engram_delta, ngd1
 
 
 def encode(model, iw, iew, task_fields, submit_extra, emit):

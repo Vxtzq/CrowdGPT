@@ -3,7 +3,7 @@ import gzip, logging, os
 import numpy as np
 import torch
 
-from ..model import param_layout
+from crowdgpt.client.model import param_layout
 
 log = logging.getLogger("client")
 
@@ -42,7 +42,7 @@ def _sparse_reset_feedback():
     r = _SPARSE.get("residual")
     if r is not None: r.fill(0)
     try:
-        from . import sparse as crowd_sparse
+        from crowdgpt.client.transfer import sparse as crowd_sparse
         _SPARSE["feedback"] = crowd_sparse.ErrorFeedback()
     except Exception:
         _SPARSE["feedback"] = None
@@ -59,7 +59,7 @@ def _sparse_config(frac=None):
     if _SPARSE["cfg"] is not None and _SPARSE["key"] == (key,):
         return _SPARSE["cfg"]
     try:
-        from . import sparse as crowd_sparse
+        from crowdgpt.client.transfer import sparse as crowd_sparse
     except ImportError:
         # An install that predates the module: say it once, plainly, instead of a traceback in the
         # middle of a submit. Returning None makes the caller fall back to a dense delta, which the
@@ -96,7 +96,7 @@ def _sparse_base_block(model, iw_bf16, cfg, feedback):
     added to this tensor's next delta, which is what keeps the codec unbiased instead
     of merely small.
     """
-    from . import sparse as crowd_sparse
+    from crowdgpt.client.transfer import sparse as crowd_sparse
     lora = param_layout._lora_layers(model)
     o = 0; pairs = []
     total_abs = sent_abs = 0.0; coords = 0; emitted = 0
@@ -137,7 +137,7 @@ def _spk2_base_block(model, iw_bf16, cfg, residual):
     ``residual`` is the flat fp16 error-feedback buffer; the writer adds it before selection
     and rewrites it as `delta - dequantized`, which is the paper's line 15 (`e ← e + Δ − Δ̂`).
     """
-    from . import spk2 as crowd_sparse
+    from crowdgpt.client.transfer import spk2 as crowd_sparse
     if not hasattr(crowd_sparse, "SPK2Writer"):
         # A 4.7-era module sitting next to a 4.8 client. Every container is decodable by the
         # coordinator from its magic, so SK1 is always accepted: degrade instead of losing the

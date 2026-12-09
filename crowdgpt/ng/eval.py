@@ -21,7 +21,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
-from .protocol import (
+from crowdgpt.ng.protocol import (
     EvalResult,
     ProtocolError,
     canonical_bytes,

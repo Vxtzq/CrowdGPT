@@ -2,13 +2,13 @@
 import gc, logging, math, os, threading, time
 import torch
 
-from ..core import launcher, phase_timing, profiler, errors, storage, device_id, config, jsonsafe, throughput, envvars
-from ..transfer import (
+from crowdgpt.client.core import launcher, phase_timing, profiler, errors, storage, device_id, config, jsonsafe, throughput, envvars
+from crowdgpt.client.transfer import (
     dataset, heartbeat, round_wait, task_fetch, dense_delta, sparse_delta, delta_encode, upload, hf_cache, weights,
 )
-from ..device import device_state, memory_probe, accel, hardware, optim_capability, batch_sizing, placement, offload_plan
-from ..model import tokenizer
-from . import (
+from crowdgpt.client.device import device_state, memory_probe, accel, hardware, optim_capability, batch_sizing, placement, offload_plan
+from crowdgpt.client.model import tokenizer
+from crowdgpt.client.training import (
     degrade_ladder, trainstep, model_build, multigpu, offload_adamw, adamw, unit_checkpoint, gradients,
     projection, guard, heap, learning_rate, task_meta, round_autocast, loss_summary,
 )

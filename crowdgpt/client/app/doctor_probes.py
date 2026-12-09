@@ -4,7 +4,7 @@ import importlib.metadata as importlib_metadata
 from pathlib import Path
 import requests
 import torch
-from ..core import launcher, storage
+from crowdgpt.client.core import launcher, storage
 
 
 def _doctor_package_version(name):

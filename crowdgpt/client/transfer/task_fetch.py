@@ -1,8 +1,8 @@
 """Fetching a task: its metadata, and the weights when the coordinator serves them."""
 import json, struct, time
 
-from ..core import errors, config
-from . import download, accounts, transport, client_headers
+from crowdgpt.client.core import errors, config
+from crowdgpt.client.transfer import download, accounts, transport, client_headers
 
 
 def fetch_task_metadata(srv, h, se, emit, hb=None):

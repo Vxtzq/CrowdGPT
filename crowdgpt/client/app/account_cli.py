@@ -1,7 +1,7 @@
 """--register and --login from the command line."""
 import getpass, logging, os, sys
 
-from ..transfer import accounts
+from crowdgpt.client.transfer import accounts
 
 log = logging.getLogger("client")
 

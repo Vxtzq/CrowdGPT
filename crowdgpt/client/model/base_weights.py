@@ -1,7 +1,7 @@
 """Loads the server's flat weight vector into a model's parameters."""
 import torch
 
-from . import param_layout
+from crowdgpt.client.model import param_layout
 
 
 def load_base_weights(model, fw):

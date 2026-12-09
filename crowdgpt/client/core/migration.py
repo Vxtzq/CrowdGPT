@@ -2,7 +2,7 @@
 import logging, os, shutil
 from pathlib import Path
 
-from . import launcher, storage
+from crowdgpt.client.core import launcher, storage
 
 log = logging.getLogger("client")
 

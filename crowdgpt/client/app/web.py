@@ -2,7 +2,7 @@
 import threading
 import time
 
-from . import web_app, web_auth, web_config, web_hosts, web_login, web_sink
+from crowdgpt.client.app import web_app, web_auth, web_config, web_hosts, web_login, web_sink
 
 
 class WebServer:

@@ -1,7 +1,7 @@
 """Text formatting for the terminal dashboard: numbers, durations, bars, charts."""
 import math
 
-from . import richlib
+from crowdgpt.client.app import richlib
 
 
 def _num_or_none(value):

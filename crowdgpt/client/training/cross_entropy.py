@@ -4,9 +4,9 @@ import torch
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
-from ..core import errors, config, jsonsafe, profiler
-from ..model import tokenizer, kernels
-from . import head_projection
+from crowdgpt.client.core import errors, config, jsonsafe, profiler
+from crowdgpt.client.model import tokenizer, kernels
+from crowdgpt.client.training import head_projection
 
 log = logging.getLogger("client")
 
@@ -40,13 +40,13 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=config.LOSS_CHUN
                 and not ua and host_weight.device.type == "cpu" and host_weight.dtype == torch.float32
                 and m.wte.weight is host_weight and sl == x.shape[1] and sl % loss_chunk == 0
                 and y.min().item() >= 0 and y.max().item() < len(host_weight)):
-            from .lowmem.mx250.head import StreamedCrossEntropy
+            from crowdgpt.client.training.lowmem.mx250.head import StreamedCrossEntropy
             if not getattr(m, "_mx250_stream_reported", False):
                 log.info("MX250 vocabulary streaming active: up to 512 rows per block, %.0f MiB head weight in RAM",
                          host_weight.numel() * host_weight.element_size() / 1024**2)
                 m._mx250_stream_reported = True
             xe = m.forward_features(x, use_chunked=True, use_ckpt=ckpt, stream_dtype=None, head_w=host_weight)
-            from .lowmem.mx250.budget import choose_rows, gpu_available, BudgetError
+            from crowdgpt.client.training.lowmem.mx250.budget import choose_rows, gpu_available, BudgetError
             try:
                 rows = choose_rows(gpu_available(xe.device), 512, 16 * (xe.numel() // xe.size(-1) + xe.size(-1)))
             except BudgetError as exc:

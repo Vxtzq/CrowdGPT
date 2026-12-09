@@ -1,8 +1,8 @@
 """Runs a range of blocks, with activation checkpointing, streaming the ones that are not on the device."""
 from torch.utils.checkpoint import checkpoint
 
-from ..core import profiler
-from . import transformer_block
+from crowdgpt.client.core import profiler
+from crowdgpt.client.model import transformer_block
 
 
 def run_blocks(model, x, start=0, stop=None, use_chunked=True, use_ckpt=True, stream_dtype=None):
