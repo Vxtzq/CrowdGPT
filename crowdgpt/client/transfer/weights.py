@@ -52,8 +52,8 @@ def fetch_weights_from_hf(md, se, emit):
     if wcfg.get("source") != "huggingface": raise RuntimeError("Task metadata does not advertise Hugging Face weights.")
     revision = wcfg.get("revision") or "main"; files = wcfg.get("files") or {}
     model_info = files.get("model") or {}; engram_info = files.get("engram") or {}
-    model_url = model_info.get("url") or f"https://huggingface.co/{config.HF_MODEL_REPO_ID}/resolve/{revision}/model_bf16.safetensors"
-    engram_url = engram_info.get("url") or f"https://huggingface.co/{config.HF_MODEL_REPO_ID}/resolve/{revision}/engram_bf16.safetensors"
+    model_url = model_info.get("url") or f"{config.HF_ENDPOINT}/{config.HF_MODEL_REPO_ID}/resolve/{revision}/model_bf16.safetensors"
+    engram_url = engram_info.get("url") or f"{config.HF_ENDPOINT}/{config.HF_MODEL_REPO_ID}/resolve/{revision}/engram_bf16.safetensors"
     # SHA-256 published by the coordinator (from the HF LFS listing); None/absent -> not verified
     expected_sha = {"model": (model_info.get("sha256") or "").lower() or None,
                     "engram": (engram_info.get("sha256") or "").lower() or None}
@@ -112,14 +112,14 @@ def prefetch_latest_hf_weights(se=None, emit=None):
     try:
         if os.environ.get("CROWDGPT_PREFETCH", "1") == "0": return
         if se is not None and not upload._wait_for_upload(se): return     # let the delta upload finish first
-        r = requests.get(f"https://huggingface.co/api/models/{config.HF_MODEL_REPO_ID}", timeout=15)
+        r = requests.get(f"{config.HF_ENDPOINT}/api/models/{config.HF_MODEL_REPO_ID}", timeout=15)
         if not r.ok: return
         revision = r.json().get("sha")
         if not revision: return
         for role, fn, active in (("model", "model_bf16.safetensors", True),
                                  ("engram", "engram_bf16.safetensors", bool(config.ENGRAM_ACTIVE))):
             if not active or (se is not None and se.is_set()): continue
-            url = f"https://huggingface.co/{config.HF_MODEL_REPO_ID}/resolve/{revision}/{fn}"
+            url = f"{config.HF_ENDPOINT}/{config.HF_MODEL_REPO_ID}/resolve/{revision}/{fn}"
             cid, size = _hf_head_identity(url)
             path = _weight_blob_path(role, cid, size, revision)
             if path.exists() and (size is None or path.stat().st_size == int(size)): continue

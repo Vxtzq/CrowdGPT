@@ -4,6 +4,7 @@ import numpy as np
 import requests
 import torch
 
+from ..core import config
 from . import transport, client_headers
 
 log = logging.getLogger("client")
@@ -35,12 +36,12 @@ class StreamingShardDataset:
         need = -(-need // mib) * mib
         return max(1, min(int(chunk), max(int(ss), min(need, cls.COHORT_MAX_SLICE))))
 
-    def _url(self): return f"https://huggingface.co/datasets/{self.repo_id}/resolve/main/chunks/" + self._fmt.format(self.ci)
+    def _url(self): return f"{config.HF_ENDPOINT}/datasets/{self.repo_id}/resolve/main/chunks/" + self._fmt.format(self.ci)
 
     def _discover(self, idx):
         last = "no response"
         for fmt in ("chunk_{:04d}.bin", "chunk_{:d}.bin"):
-            url = f"https://huggingface.co/datasets/{self.repo_id}/resolve/main/chunks/" + fmt.format(idx)
+            url = f"{config.HF_ENDPOINT}/datasets/{self.repo_id}/resolve/main/chunks/" + fmt.format(idx)
             for _ in range(2):
                 try:
                     r = requests.head(url, allow_redirects=True, timeout=30)

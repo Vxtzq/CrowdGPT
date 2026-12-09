@@ -115,6 +115,35 @@ timestamp so that a whole pool changes together).
 - For a real end-to-end check, `uv run crowdgpt --headless --anon` trains one task against the
   coordinator; stop it before the upload if the code is not a released version.
 
+### A complete round, offline
+
+`uv run crowdgpt-offline-round` (or `python scripts/offline_round.py`) runs the unmodified client
+through one whole round without the network:
+
+1. A copy of `client.py` and its package is made in a temporary folder, with its own
+   `checkpoints/`.
+2. Base weights and a token shard are prepared: a small seeded model and random tokens
+   (`--profile tiny`, the default, a few seconds on the CPU), or the real weights from
+   `checkpoints/hf_weights/blobs` (`--profile full`, about a minute on a GPU).
+3. A fake coordinator starts on `127.0.0.1`
+   ([tests/support/fake_coordinator.py](../tests/support/fake_coordinator.py)). It also serves the
+   weights and the shard: the client is pointed at it through `HF_ENDPOINT`.
+4. The client runs with `--headless --anon --rounds 1 --server http://127.0.0.1:PORT`: round
+   status, task, weights, shard, training, delta encoding, upload.
+5. The fake coordinator decodes the uploaded delta and compares it with the task: task id, seed,
+   steps, batch size, accumulation, optimizer steps, codec, sizes, finite and non-zero values.
+6. A summary is printed; the exit status is 0 only if every check passed.
+
+`--scenario` makes the coordinator misbehave: `wait`, `submit-503`, `bad-chunk`, `refused`,
+`update-required`. `--upload chunked` and `--codec dense` choose the other upload and codec paths,
+and anything after `--` goes to the client (`-- --gpu 1`). `tests/test_e2e/test_offline_round.py`
+runs three of these rounds with the small model.
+
+What it does not show: the fake coordinator is written from what the client expects, so a passing
+run means the client's whole path works, not that the real coordinator would accept the result.
+The tokens are random, so the loss stays near its starting value; a falling loss is what the
+recorded run below and a real task are for.
+
 ### The recorded run
 
 `tests/test_client/training/test_recorded_run.py` replays one real task offline. The fixture in

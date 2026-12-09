@@ -269,6 +269,7 @@ Tools run by hand by maintainers and operators. None is imported by the client.
 | `hivemind_eval_service.py` | HiveMind evaluation service adapter. |
 | `jev_moderator.py` | Moderation of the dataset review queue. |
 | `rocm_client_push.py` | Push the client to a ROCm test machine. |
+| `offline_round.py` | Run the client through one complete round offline, against the fake coordinator in `tests/support/fake_coordinator.py`. Also the `crowdgpt-offline-round` command. See [TUNING-MODEL-TRAINING.md](TUNING-MODEL-TRAINING.md). |
 | `capture_training_run.py` | Record one real task without uploading it, and cut the recording into the fixture of the recorded-run test. See [TUNING-MODEL-TRAINING.md](TUNING-MODEL-TRAINING.md). |
 
 ## `tests/`
@@ -283,6 +284,7 @@ tests/
     core/ device/ model/ transfer/ training/ app/
     training/paradigms/
   test_hivemind/  test_ng/  test_research/
+  test_e2e/                complete rounds against the fake coordinator
   test_scripts/   test_install/  test_docker/  test_site/
 ```
 

@@ -3,6 +3,7 @@
 #     uv sync --extra cpu                 # or: --extra cuda / rocm / xpu; add --extra web, --extra gui
 #     uv run crowdgpt --headless --anon   # the client; same arguments as `python client.py`
 #     uv run pytest                       # the tests, in parallel; add --cov for coverage
+#     uv run crowdgpt-offline-round       # one complete round offline, against a fake coordinator
 #
 # Volunteers do not need this file: install.sh / install.bat build their environment from
 # requirements*.txt and the client updates itself in place. Only an editable install (what uv does
@@ -45,6 +46,8 @@ gui = ["pywebview"]
 
 [project.scripts]
 crowdgpt = "crowdgpt.__main__:main"
+# One complete round offline, against a fake coordinator on localhost: scripts/offline_round.py
+crowdgpt-offline-round = "crowdgpt.__main__:offline_round"
 
 [project.urls]
 Homepage = "https://crowdgpt.net"

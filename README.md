@@ -300,8 +300,16 @@ environment. Windows with an AMD GPU (DirectML) is not covered: use `install.bat
 | Desktop window | `uv run crowdgpt` |
 | Diagnostics | `uv run crowdgpt --doctor` |
 | Tests | `uv run pytest` |
+| One complete round offline, small model on the CPU | `uv run crowdgpt-offline-round` |
+| The same with the real model, from the weights the client has cached | `uv run crowdgpt-offline-round --profile full` |
 
 `uv run` uses the extras chosen in the last `uv sync`.
+
+`crowdgpt-offline-round` starts a fake coordinator on localhost and runs the unmodified client
+against it for one round: task, weights, data, training, delta, upload. It needs no account and
+no network, and nothing leaves the machine. `--scenario` replays a misbehaving coordinator (a lost
+chunk, a 503, a refusal); `--help` lists the options. Run `uv sync` once after a `git pull` that
+adds the command.
 
 **4. Docker** does not use uv: the image installs its own dependencies. On a Linux host, from the
 repository root (`auto` detects the GPU; or name it: `cuda`, `rocm`, `xpu`, `cpu`):

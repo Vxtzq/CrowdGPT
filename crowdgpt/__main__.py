@@ -18,5 +18,14 @@ def main():
     runpy.run_path(str(client), run_name="__main__")
 
 
+def offline_round():
+    """`crowdgpt-offline-round`: one complete round against a fake coordinator on localhost (scripts/offline_round.py)."""
+    script = Path(__file__).resolve().parent.parent / "scripts" / "offline_round.py"
+    if not script.is_file():
+        sys.exit(f"{script} not found: this command needs a checkout of the repository (uv sync, or pip install -e .).")
+    sys.argv[0] = str(script)
+    runpy.run_path(str(script), run_name="__main__")
+
+
 if __name__ == "__main__":
     main()
