@@ -34,8 +34,8 @@ What someone running or operating the client can notice.
 - `scripts/sign_release.py` writes those pins and refuses a release whose package version differs
   from `CLIENT_VERSION`. **A release from this branch must be signed with the new script**,
   otherwise updated clients cannot fetch their package.
-- The update no longer has a third file (`crowd_sparse.py`): the sparse codec is part of the
-  package.
+- The update no longer fetches separate helper files (`crowd_sparse.py`, `mx250_*.py`): they are
+  part of the package.
 - A failed fetch never needs a repair by hand. The fetch is retried after 5, 15, 30, 60, 120 and
   300 seconds, keeping the files already verified; nothing unverified is ever written, so a later
   start simply repeats the check. This also covers the minutes during which `main` and the
@@ -66,8 +66,8 @@ What someone running or operating the client can notice.
 
 - When the desktop window cannot open because `pywebview` is missing, the error now says which
   command to use instead.
-- `installer.py` picks the ROCm 6.0 wheel index for old AMD cards (gfx906 / MI50) itself;
-  `install_old.sh` and `install_old.bat` are removed.
+- `install_old.sh` and `install_old.bat` are removed: `installer.py` already picks the ROCm 6.0
+  wheel index for old AMD cards (gfx906 / MI50), and now logs why.
 - Docker: `Dockerfile` and the compose files moved to `docker/`. Commands become
   `./docker/run.sh auto up -d`, or `docker compose -f docker/docker-compose.yml ...`. A running
   container updates the `crowdgpt/` package along with `client.py`.
