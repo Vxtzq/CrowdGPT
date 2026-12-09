@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from crowdgpt.client.app import web as cw
+from crowdgpt.client.app import web_app
 from support.stub_client import client
 
 THEME, CSS, ICON = "crowdgpt-theme", "crowdgpt-user-theme", "crowdgpt-favicon"
@@ -61,7 +62,7 @@ class UiPrefsStorage(_PrefsCase):
 
     def test_not_callable_over_http(self):
         self.assertTrue(callable(client.Api.set_ui_pref))
-        self.assertNotIn("set_ui_pref", cw.WEB_API_METHODS)
+        self.assertNotIn("set_ui_pref", web_app.WEB_API_METHODS)
 
 
 class RenderGuiHtml(_PrefsCase):

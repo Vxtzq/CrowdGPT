@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 from crowdgpt.client.app import web as cw
+from crowdgpt.client.app import web_login
 from support.stub_client import REPO, SERVER, _Events, _fast_sleep, client
 
 
@@ -31,8 +32,8 @@ class CliLogin(unittest.TestCase):
         self.do_login = mock.MagicMock(return_value=("tok-pw", None))
 
     def _login(self, env=None, saved=None, autostart=False, **kw):
-        creds = cw.cli_credentials(_args(**kw), env or {})
-        return cw.web_autologin(self.api, creds, saved, self.do_login, autostart=autostart)
+        creds = web_login.cli_credentials(_args(**kw), env or {})
+        return web_login.web_autologin(self.api, creds, saved, self.do_login, autostart=autostart)
 
     def _success(self):
         return [d for ev, d in self.api.emit.items if ev == "login_success"]

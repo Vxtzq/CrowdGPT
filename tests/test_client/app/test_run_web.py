@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from crowdgpt.client.app import web as cw
+from crowdgpt.client.app import web_app, web_sink
 from support.stub_client import REPO, _TEMPLATE, _parse, client
 
 
@@ -125,7 +126,7 @@ class RunWeb(unittest.TestCase):
             mock.patch.object(client, "do_login", return_value=(None, "network")),
             mock.patch.object(client, "WEB_TOKEN_FILE", self.token_file),
             mock.patch.object(cw, "WebServer", side_effect=make_server),
-            mock.patch.object(cw, "create_web_app", side_effect=make_app),
+            mock.patch.object(web_app, "create_web_app", side_effect=make_app),
             mock.patch.dict(client.os.environ, {}, clear=False),
         ]
         for p in patches: p.start(); self.addCleanup(p.stop)
@@ -196,7 +197,7 @@ class RunWeb(unittest.TestCase):
         self.assertEqual((api.server_url, api.max_rounds), ("https://coord.example", 3))
         self.assertEqual(len(api.sinks), 1)
         self.assertIs(opts["sink"], api.sinks[0])
-        self.assertIsInstance(opts["sink"], cw.WebSink)
+        self.assertIsInstance(opts["sink"], web_sink.WebSink)
         self.assertIn("window.__CROWD_WEB__", opts["html"])
         self.assertIn("v" + client.CLIENT_VERSION, opts["html"])
         self.assertNotIn("__LOGO__", opts["html"])

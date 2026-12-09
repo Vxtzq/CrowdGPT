@@ -20,6 +20,7 @@ import unittest
 from pathlib import Path
 
 from crowdgpt.client.app import web as cw
+from crowdgpt.client.app import web_app, web_auth, web_config, web_hosts, web_sink
 from support.stub_client import _load_client, client
 from support.web import _drain, _LoopThread, _subscribe
 
@@ -32,7 +33,7 @@ def _args(**kw):
 
 class ResolveWebConfig(unittest.TestCase):
     def test_defaults(self):
-        cfg = cw.resolve_web_config(_args(), {})
+        cfg = web_config.resolve_web_config(_args(), {})
         self.assertEqual(cfg.host, "127.0.0.1")
         self.assertEqual(cfg.port, 8765)
         self.assertEqual(cfg.auth, "auto")
@@ -43,81 +44,81 @@ class ResolveWebConfig(unittest.TestCase):
     def test_env_used_when_no_flag(self):
         env = {"CROWDGPT_WEB_HOST": "0.0.0.0", "CROWDGPT_WEB_PORT": "9000",
                "CROWDGPT_WEB_AUTH": "token", "CROWDGPT_WEB_TOKEN": "e" * 16}
-        cfg = cw.resolve_web_config(_args(), env)
+        cfg = web_config.resolve_web_config(_args(), env)
         self.assertEqual((cfg.host, cfg.port, cfg.auth, cfg.token), ("0.0.0.0", 9000, "token", "e" * 16))
 
     def test_flag_beats_env(self):
         env = {"CROWDGPT_WEB_HOST": "0.0.0.0", "CROWDGPT_WEB_PORT": "9000",
                "CROWDGPT_WEB_AUTH": "token", "CROWDGPT_WEB_TOKEN": "e" * 16}
         args = _args(web_host="::1", web_port=8000, web_auth="none", web_token="f" * 20)
-        cfg = cw.resolve_web_config(args, env)
+        cfg = web_config.resolve_web_config(args, env)
         self.assertEqual((cfg.host, cfg.port, cfg.auth, cfg.token), ("::1", 8000, "none", "f" * 20))
 
     def test_empty_env_counts_as_unset(self):
         env = {"CROWDGPT_WEB_HOST": "", "CROWDGPT_WEB_PORT": "", "CROWDGPT_WEB_AUTH": "",
                "CROWDGPT_WEB_TOKEN": "", "CROWDGPT_WEB_ALLOWED_HOSTS": ""}
-        cfg = cw.resolve_web_config(_args(), env)
+        cfg = web_config.resolve_web_config(_args(), env)
         self.assertEqual((cfg.host, cfg.port, cfg.auth, cfg.token), ("127.0.0.1", 8765, "auto", None))
 
     def test_auth_mode_is_case_insensitive(self):
-        cfg = cw.resolve_web_config(_args(), {"CROWDGPT_WEB_AUTH": " Token "})
+        cfg = web_config.resolve_web_config(_args(), {"CROWDGPT_WEB_AUTH": " Token "})
         self.assertEqual(cfg.auth, "token")
 
     def test_autostart_defaults_on_only_when_headless(self):
-        self.assertFalse(cw.resolve_web_config(_args(), {}).autostart)
-        self.assertTrue(cw.resolve_web_config(_args(headless=True), {}).autostart)
+        self.assertFalse(web_config.resolve_web_config(_args(), {}).autostart)
+        self.assertTrue(web_config.resolve_web_config(_args(headless=True), {}).autostart)
 
     def test_autostart_env_and_flag(self):
         for raw, want in (("1", True), ("Yes", True), ("on", True), ("0", False), ("false", False), ("OFF", False)):
             with self.subTest(raw=raw):
-                self.assertIs(cw.resolve_web_config(_args(headless=not want), {"CROWDGPT_WEB_AUTOSTART": raw}).autostart, want)
+                self.assertIs(web_config.resolve_web_config(_args(headless=not want), {"CROWDGPT_WEB_AUTOSTART": raw}).autostart, want)
         env = {"CROWDGPT_WEB_AUTOSTART": "1"}
-        self.assertFalse(cw.resolve_web_config(_args(web_autostart=False), env).autostart)
-        self.assertTrue(cw.resolve_web_config(_args(web_autostart=True), {"CROWDGPT_WEB_AUTOSTART": "0"}).autostart)
+        self.assertFalse(web_config.resolve_web_config(_args(web_autostart=False), env).autostart)
+        self.assertTrue(web_config.resolve_web_config(_args(web_autostart=True), {"CROWDGPT_WEB_AUTOSTART": "0"}).autostart)
 
     def test_autostart_empty_env_uses_default(self):
-        self.assertTrue(cw.resolve_web_config(_args(headless=True), {"CROWDGPT_WEB_AUTOSTART": " "}).autostart)
+        self.assertTrue(web_config.resolve_web_config(_args(headless=True), {"CROWDGPT_WEB_AUTOSTART": " "}).autostart)
 
     def test_invalid_autostart(self):
         with self.assertRaisesRegex(ValueError, "autostart"):
-            cw.resolve_web_config(_args(), {"CROWDGPT_WEB_AUTOSTART": "maybe"})
+            web_config.resolve_web_config(_args(), {"CROWDGPT_WEB_AUTOSTART": "maybe"})
 
     def test_invalid_auth_mode(self):
         for src in (_args(web_auth="off"), ):
             with self.assertRaisesRegex(ValueError, "auth"):
-                cw.resolve_web_config(src, {})
+                web_config.resolve_web_config(src, {})
         with self.assertRaisesRegex(ValueError, "auth"):
-            cw.resolve_web_config(_args(), {"CROWDGPT_WEB_AUTH": "nope"})
+            web_config.resolve_web_config(_args(), {"CROWDGPT_WEB_AUTH": "nope"})
 
     def test_port_out_of_range(self):
         for bad in (0, -1, 65536):
             with self.subTest(port=bad), self.assertRaisesRegex(ValueError, "port"):
-                cw.resolve_web_config(_args(web_port=bad), {})
+                web_config.resolve_web_config(_args(web_port=bad), {})
         for bad in ("0", "70000", "abc"):
             with self.subTest(env_port=bad), self.assertRaisesRegex(ValueError, "port"):
-                cw.resolve_web_config(_args(), {"CROWDGPT_WEB_PORT": bad})
+                web_config.resolve_web_config(_args(), {"CROWDGPT_WEB_PORT": bad})
 
     def test_port_bounds_accepted(self):
-        self.assertEqual(cw.resolve_web_config(_args(web_port=1), {}).port, 1)
-        self.assertEqual(cw.resolve_web_config(_args(web_port=65535), {}).port, 65535)
+        self.assertEqual(web_config.resolve_web_config(_args(web_port=1), {}).port, 1)
+        self.assertEqual(web_config.resolve_web_config(_args(web_port=65535), {}).port, 65535)
 
     def test_short_token_rejected(self):
         with self.assertRaisesRegex(ValueError, "16"):
-            cw.resolve_web_config(_args(web_token="x" * 15), {})
+            web_config.resolve_web_config(_args(web_token="x" * 15), {})
         with self.assertRaisesRegex(ValueError, "16"):
-            cw.resolve_web_config(_args(), {"CROWDGPT_WEB_TOKEN": "1234"})
+            web_config.resolve_web_config(_args(), {"CROWDGPT_WEB_TOKEN": "1234"})
 
     def test_token_of_16_accepted(self):
-        self.assertEqual(cw.resolve_web_config(_args(web_token="x" * 16), {}).token, "x" * 16)
+        self.assertEqual(web_config.resolve_web_config(_args(web_token="x" * 16), {}).token, "x" * 16)
 
     def test_allowed_hosts_parsed(self):
         env = {"CROWDGPT_WEB_ALLOWED_HOSTS": " Crowd.Example.com , ,box.lan,crowd.example.com "}
-        cfg = cw.resolve_web_config(_args(), env)
+        cfg = web_config.resolve_web_config(_args(), env)
         self.assertEqual(cfg.allowed_hosts, ("crowd.example.com", "box.lan"))
         self.assertFalse(cfg.any_host)
 
     def test_allowed_hosts_star(self):
-        cfg = cw.resolve_web_config(_args(), {"CROWDGPT_WEB_ALLOWED_HOSTS": "box.lan, *"})
+        cfg = web_config.resolve_web_config(_args(), {"CROWDGPT_WEB_ALLOWED_HOSTS": "box.lan, *"})
         self.assertTrue(cfg.any_host)
 
 
@@ -149,33 +150,33 @@ class ResolveWebToken(unittest.TestCase):
 
     def test_override_wins_over_saved_file(self):
         self.path.write_text("saved-token-from-file-123")
-        self.assertEqual(cw.resolve_web_token("override-token-abcdef", self.path), "override-token-abcdef")
+        self.assertEqual(web_auth.resolve_web_token("override-token-abcdef", self.path), "override-token-abcdef")
         self.assertEqual(self.path.read_text(), "saved-token-from-file-123")
 
     def test_override_does_not_create_file(self):
-        cw.resolve_web_token("override-token-abcdef", self.path)
+        web_auth.resolve_web_token("override-token-abcdef", self.path)
         self.assertFalse(self.path.exists())
 
     def test_saved_file_used_and_stripped(self):
         self.path.write_text("saved-token-from-file-123\n")
-        self.assertEqual(cw.resolve_web_token(None, self.path), "saved-token-from-file-123")
+        self.assertEqual(web_auth.resolve_web_token(None, self.path), "saved-token-from-file-123")
 
     def test_generated_when_no_file(self):
-        token = cw.resolve_web_token(None, self.path)
+        token = web_auth.resolve_web_token(None, self.path)
         self.assertGreaterEqual(len(token), 40)
         self.assertEqual(self.path.read_text().strip(), token)
 
     def test_generated_file_mode_0600(self):
-        cw.resolve_web_token(None, self.path)
+        web_auth.resolve_web_token(None, self.path)
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
 
     def test_generated_token_reused(self):
-        first = cw.resolve_web_token(None, self.path)
-        self.assertEqual(cw.resolve_web_token(None, self.path), first)
+        first = web_auth.resolve_web_token(None, self.path)
+        self.assertEqual(web_auth.resolve_web_token(None, self.path), first)
 
     def test_empty_file_regenerated(self):
         self.path.write_text("  \n")
-        token = cw.resolve_web_token(None, self.path)
+        token = web_auth.resolve_web_token(None, self.path)
         self.assertTrue(token)
         self.assertEqual(self.path.read_text().strip(), token)
 
@@ -193,27 +194,27 @@ class IsLoopback(unittest.TestCase):
     def test_table(self):
         for host, want in HOSTS.items():
             with self.subTest(host=host):
-                self.assertIs(cw.is_loopback(host), want)
+                self.assertIs(web_config.is_loopback(host), want)
 
     def test_variants(self):
         cases = {"127.8.9.10": True, "LocalHost": True, "[::1]": True, " ::1 ": True,
                  "::ffff:127.0.0.1": True, "example.com": False, "": False}
         for host, want in cases.items():
             with self.subTest(host=host):
-                self.assertIs(cw.is_loopback(host), want)
+                self.assertIs(web_config.is_loopback(host), want)
 
 
 class AuthRequired(unittest.TestCase):
     def test_matrix(self):
-        for mode in cw.WEB_AUTH_MODES:
+        for mode in web_config.WEB_AUTH_MODES:
             for host, loop in HOSTS.items():
                 want = {"token": True, "none": False, "auto": not loop}[mode]
                 with self.subTest(mode=mode, host=host):
-                    self.assertIs(cw.auth_required(mode, host), want)
+                    self.assertIs(web_config.auth_required(mode, host), want)
 
     def test_unknown_mode_rejected(self):
         with self.assertRaises(ValueError):
-            cw.auth_required("open", "127.0.0.1")
+            web_config.auth_required("open", "127.0.0.1")
 
 
 class WebUrl(unittest.TestCase):
@@ -226,7 +227,7 @@ class WebUrl(unittest.TestCase):
         ]
         for sockname, want in cases:
             with self.subTest(sockname=sockname):
-                self.assertEqual(cw.web_url(sockname), want)
+                self.assertEqual(web_hosts.web_url(sockname), want)
 
 
 class WebOpenUrl(unittest.TestCase):
@@ -241,7 +242,7 @@ class WebOpenUrl(unittest.TestCase):
         ]
         for sockname, token, want in cases:
             with self.subTest(sockname=sockname, token=bool(token)):
-                self.assertEqual(cw.web_open_url(sockname, token), want)
+                self.assertEqual(web_hosts.web_open_url(sockname, token), want)
 
 
 class WebStartupMessages(unittest.TestCase):
@@ -249,9 +250,9 @@ class WebStartupMessages(unittest.TestCase):
 
     def _logs(self, sockname, token, addresses=()):
         from unittest import mock
-        with mock.patch.object(cw, "_machine_addresses", return_value=(set(), set(addresses))), \
-                self.assertLogs(cw.log, "INFO") as cm:
-            cw.log_web_startup(sockname, token)
+        with mock.patch.object(web_hosts, "_machine_addresses", return_value=(set(), set(addresses))), \
+                self.assertLogs(web_hosts.log, "INFO") as cm:
+            web_hosts.log_web_startup(sockname, token)
         return [(r.levelname, r.getMessage()) for r in cm.records]
 
     def test_unspecified_logs_network_urls(self):
@@ -370,43 +371,43 @@ class ClientHtmlWebIndicators(unittest.TestCase):
 
 class RenderWebHtml(unittest.TestCase):
     def test_placeholders_replaced(self):
-        out = cw.render_web_html(_HTML, {})
+        out = web_app.render_web_html(_HTML, {})
         for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__", "__UPDATE_MODE__"):
             self.assertNotIn(ph, out)
 
     def test_shim_once_before_first_page_script(self):
-        out = cw.render_web_html(_HTML, {})
+        out = web_app.render_web_html(_HTML, {})
         self.assertEqual(out.count(_SHIM_MARK), 1)
         page_script = out.lower().index("<script", out.index(_SHIM_MARK))
         self.assertLess(out.index(_SHIM_MARK), page_script)
         self.assertEqual(out.lower().count("<script"), _TEMPLATE.lower().count("<script") + 1)
 
     def test_shim_wires_bridge(self):
-        out = cw.render_web_html(_HTML, {})
+        out = web_app.render_web_html(_HTML, {})
         for needle in (".methods.forEach", "'/api/'", "response.ok", "EventSource('/events')", "handleEvent", "pywebviewready"):
             self.assertIn(needle, out)
 
     def test_rest_of_page_unchanged(self):
-        out = cw.render_web_html(_HTML, {})
+        out = web_app.render_web_html(_HTML, {})
         start = out.index("<script")
         end = out.index("</script>", start) + len("</script>")
         self.assertEqual(out[:start] + out[end:], _HTML)
 
     def test_shim_tracks_connection_state(self):
-        out = cw.render_web_html(_HTML, {})
+        out = web_app.render_web_html(_HTML, {})
         shim = out[out.index(_SHIM_MARK):out.index("</script>", out.index(_SHIM_MARK))]
         for needle in ("dataset.web", "dataset.webConn", "onopen", "onerror", "'open'", "'retrying'",
                        "'closed'", "EventSource.CLOSED"):
             self.assertIn(needle, shim)
 
     def test_shim_sets_title_from_status(self):
-        out = cw.render_web_html(_HTML, {})
+        out = web_app.render_web_html(_HTML, {})
         shim = out[out.index(_SHIM_MARK):out.index("</script>", out.index(_SHIM_MARK))]
         for needle in ("document.title='CrowdGPT'", "p.ev==='status'", r"' \u00b7 CrowdGPT'"):
             self.assertIn(needle, shim)
 
     def test_opts_cannot_close_script(self):
-        out = cw.render_web_html(_HTML, {"x": "</script><b>"})
+        out = web_app.render_web_html(_HTML, {"x": "</script><b>"})
         self.assertNotIn("</script><b>", out)
         self.assertIn(_SHIM_MARK, out)
 
@@ -883,7 +884,7 @@ class ImportWebStack(unittest.TestCase):
 
     def test_raises_clear_error_without_web_stack(self):
         with self.assertRaisesRegex(RuntimeError, "pip install fastapi uvicorn"):
-            cw._import_web_stack()
+            web_app._import_web_stack()
 
     def test_client_imports_without_web_stack(self):
         mod, tmp = _load_client()
@@ -943,7 +944,7 @@ class _Alive:
 class WebApp(unittest.TestCase):
     def _client(self, api=None):
         from fastapi.testclient import TestClient
-        app = cw.create_web_app(api or _FakeApi(), {"html": "<html>page</html>"})
+        app = web_app.create_web_app(api or _FakeApi(), {"html": "<html>page</html>"})
         return TestClient(app)
 
     def test_root_serves_page(self):
@@ -963,8 +964,8 @@ class WebApp(unittest.TestCase):
 
     def _healthz_after_status(self, api, status):
         from fastapi.testclient import TestClient
-        sink = cw.WebSink()
-        with TestClient(cw.create_web_app(api, {"html": "<html>page</html>", "sink": sink})) as c:
+        sink = web_sink.WebSink()
+        with TestClient(web_app.create_web_app(api, {"html": "<html>page</html>", "sink": sink})) as c:
             sink.send("status", status)
             return c.get("/healthz").json()
 
@@ -1006,7 +1007,7 @@ class WebApiDispatch(unittest.TestCase):
     def setUp(self):
         from fastapi.testclient import TestClient
         self.api = _RecordingApi()
-        self.c = TestClient(cw.create_web_app(self.api, {"html": "x"}))
+        self.c = TestClient(web_app.create_web_app(self.api, {"html": "x"}))
 
     def test_allowed_calls_arrive_with_args(self):
         cases = [
@@ -1053,8 +1054,8 @@ class WebTokenAuth(unittest.TestCase):
     def _client(self, token=_TOKEN):
         from fastapi.testclient import TestClient
         self.api = _RecordingApi()
-        opts = {"html": "<html>page</html>", "sink": cw.WebSink(), "token": token}
-        return TestClient(cw.create_web_app(self.api, opts))
+        opts = {"html": "<html>page</html>", "sink": web_sink.WebSink(), "token": token}
+        return TestClient(web_app.create_web_app(self.api, opts))
 
     def test_no_auth_needed_leaves_routes_open(self):
         c = self._client(token=None)
@@ -1136,11 +1137,11 @@ class WebAllowedHosts(unittest.TestCase):
     def _hosts(self, bind, extra=(), route=None):
         from unittest import mock
         infos = [(None, None, None, "", ("192.168.1.20", 0)), (None, None, None, "", ("fe80::1", 0, 0, 0))]
-        with mock.patch.object(cw.socket, "gethostname", return_value="Box"), \
-                mock.patch.object(cw.socket, "getfqdn", return_value="box.lan"), \
-                mock.patch.object(cw.socket, "getaddrinfo", return_value=infos), \
-                mock.patch.object(cw, "_route_address", return_value=route):
-            return cw.web_allowed_hosts(bind, extra)
+        with mock.patch.object(web_hosts.socket, "gethostname", return_value="Box"), \
+                mock.patch.object(web_hosts.socket, "getfqdn", return_value="box.lan"), \
+                mock.patch.object(web_hosts.socket, "getaddrinfo", return_value=infos), \
+                mock.patch.object(web_hosts, "_route_address", return_value=route):
+            return web_hosts.web_allowed_hosts(bind, extra)
 
     def test_wildcard_bind_adds_default_route_address(self):
         self.assertIn("10.0.0.7", self._hosts("0.0.0.0", route="10.0.0.7"))
@@ -1165,17 +1166,17 @@ class WebAllowedHosts(unittest.TestCase):
     def test_lookup_failure_keeps_names(self):
         import socket
         from unittest import mock
-        with mock.patch.object(cw.socket, "gethostname", return_value="box"), \
-                mock.patch.object(cw.socket, "getfqdn", return_value="box"), \
-                mock.patch.object(cw.socket, "getaddrinfo", side_effect=socket.gaierror), \
-                mock.patch.object(cw, "_route_address", return_value=None):
-            self.assertEqual(cw.web_allowed_hosts("0.0.0.0", ()), {"localhost", "127.0.0.1", "::1", "box"})
+        with mock.patch.object(web_hosts.socket, "gethostname", return_value="box"), \
+                mock.patch.object(web_hosts.socket, "getfqdn", return_value="box"), \
+                mock.patch.object(web_hosts.socket, "getaddrinfo", side_effect=socket.gaierror), \
+                mock.patch.object(web_hosts, "_route_address", return_value=None):
+            self.assertEqual(web_hosts.web_allowed_hosts("0.0.0.0", ()), {"localhost", "127.0.0.1", "::1", "box"})
 
     def test_route_address_failure_is_none(self):
         import socket
         from unittest import mock
-        with mock.patch.object(cw.socket, "socket", side_effect=socket.error):
-            self.assertIsNone(cw._route_address())
+        with mock.patch.object(web_hosts.socket, "socket", side_effect=socket.error):
+            self.assertIsNone(web_hosts._route_address())
 
 
 @unittest.skipUnless(_HAVE_WEB, "needs fastapi, uvicorn and httpx")
@@ -1184,7 +1185,7 @@ class WebHostOriginChecks(unittest.TestCase):
         from fastapi.testclient import TestClient
         self.api = _RecordingApi()
         opts = {"html": "x", "allowed_hosts": allowed, **extra}
-        return TestClient(cw.create_web_app(self.api, opts), base_url=base)
+        return TestClient(web_app.create_web_app(self.api, opts), base_url=base)
 
     def test_same_origin_post_accepted(self):
         r = self._client().post("/api/stop", json=[], headers={"Origin": "http://127.0.0.1:8765"})
@@ -1233,7 +1234,7 @@ class WebServerThread(unittest.TestCase):
         import json
         import time
         import urllib.request
-        app = cw.create_web_app(_FakeApi(), {"html": "x"})
+        app = web_app.create_web_app(_FakeApi(), {"html": "x"})
         srv = cw.WebServer(app, "127.0.0.1", 0)
         host, port = srv.start(timeout=5)[:2]
         self.addCleanup(srv.stop)
@@ -1249,8 +1250,8 @@ class WebServerThread(unittest.TestCase):
     def test_stop_closes_open_event_stream(self):
         import time
         import urllib.request
-        sink = cw.WebSink()
-        srv = cw.WebServer(cw.create_web_app(_FakeApi(), {"html": "x", "sink": sink}), "127.0.0.1", 0)
+        sink = web_sink.WebSink()
+        srv = cw.WebServer(web_app.create_web_app(_FakeApi(), {"html": "x", "sink": sink}), "127.0.0.1", 0)
         port = srv.start(timeout=5)[1]
         self.addCleanup(srv.stop, 1)
         stream = urllib.request.urlopen(f"http://127.0.0.1:{port}/events", timeout=10)
@@ -1265,7 +1266,7 @@ class WebServerThread(unittest.TestCase):
 
     def test_sink_close_ends_streams(self):
         loop = _LoopThread(); self.addCleanup(loop.close)
-        sink = cw.WebSink(); sink.bind(loop.loop)
+        sink = web_sink.WebSink(); sink.bind(loop.loop)
         q = loop.run(_subscribe(sink))
         sink.close()
         self.assertIsNone(loop.run(asyncio.wait_for(q.get(), 1)))
@@ -1287,14 +1288,14 @@ class WebSinkFanOut(unittest.TestCase):
         self.addCleanup(self.lt.close)
 
     def test_send_before_bind_is_noop(self):
-        sink = cw.WebSink()
+        sink = web_sink.WebSink()
         sink.send("log", "early")  # no loop yet: must not raise
         sink.bind(self.lt.loop)
         q = self.lt.run(_subscribe(sink))
         self.assertEqual(self.lt.run(_drain(q)), [])
 
     def test_two_subscribers_same_events_in_order(self):
-        sink = cw.WebSink()
+        sink = web_sink.WebSink()
         sink.bind(self.lt.loop)
         a, b = self.lt.run(_subscribe(sink)), self.lt.run(_subscribe(sink))
         for i in range(5): sink.send("log", f"line {i}")  # from this thread, not the loop's
@@ -1305,7 +1306,7 @@ class WebSinkFanOut(unittest.TestCase):
 
     def test_stalled_subscriber_drops_oldest_and_blocks_nobody(self):
         import time
-        sink = cw.WebSink(queue_size=4)
+        sink = web_sink.WebSink(queue_size=4)
         sink.bind(self.lt.loop)
         stalled, live = self.lt.run(_subscribe(sink)), self.lt.run(_subscribe(sink))
         t0 = time.monotonic()
@@ -1317,7 +1318,7 @@ class WebSinkFanOut(unittest.TestCase):
         self.assertEqual([p["data"] for _, p in _frames(self.lt.run(_drain(stalled)))], [99, 100, 101, 102])
 
     def test_unsubscribe_stops_delivery(self):
-        sink = cw.WebSink()
+        sink = web_sink.WebSink()
         sink.bind(self.lt.loop)
         q = self.lt.run(_subscribe(sink))
         self.assertEqual(sink.subscriber_count(), 1)
@@ -1337,7 +1338,7 @@ class WebSinkReplay(unittest.TestCase):
         self.addCleanup(self.lt.close)
 
     def _sink(self, **kw):
-        sink = cw.WebSink(**kw)
+        sink = web_sink.WebSink(**kw)
         sink.bind(self.lt.loop)
         return sink
 
@@ -1427,8 +1428,8 @@ class WebEventsStream(unittest.TestCase):
     def test_stream_frames_heartbeat_and_disconnect(self):
         import json
         import urllib.request
-        sink = cw.WebSink()
-        app = cw.create_web_app(_FakeApi(), {"html": "x", "sink": sink, "heartbeat": 0.1})
+        sink = web_sink.WebSink()
+        app = web_app.create_web_app(_FakeApi(), {"html": "x", "sink": sink, "heartbeat": 0.1})
         srv = cw.WebServer(app, "127.0.0.1", 0)
         port = srv.start(timeout=5)[1]
         self.addCleanup(srv.stop)
@@ -1466,8 +1467,8 @@ class WebEventsStream(unittest.TestCase):
 
     def test_stream_replays_from_last_event_id(self):
         import urllib.request
-        sink = cw.WebSink()
-        app = cw.create_web_app(_FakeApi(), {"html": "x", "sink": sink, "heartbeat": 0.1})
+        sink = web_sink.WebSink()
+        app = web_app.create_web_app(_FakeApi(), {"html": "x", "sink": sink, "heartbeat": 0.1})
         srv = cw.WebServer(app, "127.0.0.1", 0)
         port = srv.start(timeout=5)[1]
         self.addCleanup(srv.stop)

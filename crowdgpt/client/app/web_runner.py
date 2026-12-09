@@ -38,6 +38,7 @@ def run_web(args, stop_event=None):
     """Serve the client UI over HTTP until SIGINT/SIGTERM (or stop_event), then stop training, wait
     for it and its upload, and stop the server. CLI credentials log in; training starts only with autostart."""
     cw = _import_crowd_web()
+    from . import web_login
     try: cfg, token = cw.prepare_web(args, os.environ, storage.WEB_TOKEN_FILE)
     except ValueError as e: log.error(f"[web] {e}"); return 2
     html_template = webpage._load_client_html_template()
@@ -48,7 +49,7 @@ def run_web(args, stop_event=None):
     if not args.no_tokenizer: tokenizer.start_tokenizer_loader()
     stall_watchdog._start_stall_watchdog()
     server, open_url = cw.start_web(api, cfg, token, webpage.render_client_html(html_template, args.server, updates_managed=args.no_update),
-                                    (cw.cli_credentials(args, os.environ), api._saved, accounts.do_login))
+                                    (web_login.cli_credentials(args, os.environ), api._saved, accounts.do_login))
     hw_warmup._start_hw_warmup(api, not (args.no_update or args.headless))  # headless: main() already checked
     _open_web_browser(args, open_url)
 

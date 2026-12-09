@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 
 from crowdgpt.client.app import web as cw
+from crowdgpt.client.app import web_app
 
 _TEMPLATE = (Path(__file__).resolve().parents[3] / "client.html").read_text(encoding="utf-8")
 
@@ -158,7 +159,7 @@ assert.deepEqual(calls, [['get_backends'], ['set_update_policy', 'ask'], ['set_u
 """)
 
     def test_web_bridge_never_opens_a_dead_policy_modal(self):
-        methods = json.dumps(sorted(cw.WEB_API_METHODS))
+        methods = json.dumps(sorted(web_app.WEB_API_METHODS))
         self._run("pending", r"""
 const methods = """ + methods + r""";
 window.__CROWD_WEB__ = {auth: 'none', loopback: true, methods};

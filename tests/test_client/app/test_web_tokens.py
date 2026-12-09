@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from crowdgpt.client.app import web as cw
+from crowdgpt.client.app import web_sink
 from support.stub_client import client
 from support.web import _drain, _LoopThread, _subscribe
 
@@ -28,7 +29,7 @@ class NoTokenInEvents(unittest.TestCase):
     def setUp(self):
         self.lt = _LoopThread()
         self.addCleanup(self.lt.close)
-        self.sink = cw.WebSink(queue_size=1024)
+        self.sink = web_sink.WebSink(queue_size=1024)
         self.sink.bind(self.lt.loop)
         self.q = self.lt.run(_subscribe(self.sink))
         tmp = tempfile.TemporaryDirectory()
