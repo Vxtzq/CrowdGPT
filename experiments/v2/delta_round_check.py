@@ -17,7 +17,7 @@ sys.path.insert(0, "/app/crowdgpt/CrowdGPT")
 
 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
     import client as C
-import crowd_paradigm as CP
+from crowdgpt.client.training.paradigms import registry as CP
 
 DIM, VOCAB, LAYERS = 16, 32, 4
 DEV = torch.device("cpu")

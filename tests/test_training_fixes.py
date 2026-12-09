@@ -18,7 +18,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 if np is not None:
-    from crowdgpt_ng import diloco  # noqa: E402
+    from crowdgpt.ng import diloco  # noqa: E402
 
 
 @unittest.skipIf(np is None, "numpy is required for the outer-loop tests")
@@ -69,9 +69,9 @@ class ClientSourceContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.client_src = client_source()
-        cls.dust_src = (REPO_ROOT / "crowd_dust.py").read_text(encoding="utf-8")
-        cls.mtp_src = (REPO_ROOT / "crowd_mtp.py").read_text(encoding="utf-8")
-        cls.sparse_src = (REPO_ROOT / "crowd_sparse.py").read_text(encoding="utf-8")
+        cls.dust_src = (REPO_ROOT / "crowdgpt/client/training/paradigms/dust.py").read_text(encoding="utf-8")
+        cls.mtp_src = (REPO_ROOT / "crowdgpt/client/training/mtp.py").read_text(encoding="utf-8")
+        cls.sparse_src = (REPO_ROOT / "crowdgpt/client/transfer/sparse.py").read_text(encoding="utf-8")
 
     def test_modified_modules_parse_cleanly(self):
         for src in (self.client_src, self.dust_src, self.mtp_src, self.sparse_src):

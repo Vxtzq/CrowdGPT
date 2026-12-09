@@ -53,7 +53,7 @@ def _quiet():
 with _quiet():
     import client as C
 
-import crowd_paradigm as CP
+from crowdgpt.client.training.paradigms import registry as CP
 
 
 class _Block(nn.Module):

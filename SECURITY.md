@@ -10,7 +10,7 @@ A client only installs an update that was signed by the maintainer's private key
 |---|---|---|
 | **Private key** | The maintainer's secret. Only it can create valid signatures. | Maintainer's computer only, passphrase-protected. Never on GitHub. |
 | **Public key** | Can *check* a signature but not make one. | Built into `client.py` (`UPDATE_PUBKEYS`). |
-| **`docs/version.txt`** | The release manifest: version, SHA-256 of `client.py`, of `client.html` and of every module of the `crowdgpt_client/` package, expiry date. | This repo |
+| **`docs/version.txt`** | The release manifest: version, SHA-256 of `client.py`, of `client.html` and of every file of the `crowdgpt/client/` package, expiry date. | This repo |
 | **`docs/version.txt.sig`** | The signature of `version.txt`. | This repo |
 
 A SHA-256 hash is a fingerprint of a file: change one character and the fingerprint changes completely.
@@ -24,9 +24,9 @@ The signature covers `version.txt`, so it covers those fingerprints. It says: *"
 4. Check the version is newer than the running one (no downgrades).
 5. Download `client.py` and `client.html` and check each matches the SHA-256 in the signed manifest. **Mismatch: stop.**
 6. Install (with backup and rollback), then restart.
-7. On start, `client.py` checks that the `crowdgpt_client/` package next to it has its own version. If not (an update
-   delivers `client.py`, not the package), it downloads the modules the signed manifest pins for that version and
-   checks each against its SHA-256 before writing any of them. **Mismatch or unpinned module: stop.**
+7. On start, `client.py` checks that the `crowdgpt/client/` package next to it has its own version. If not (an update
+   delivers `client.py`, not the package), it downloads the files the signed manifest pins for that version and
+   checks each against its SHA-256 before writing any of them. **Mismatch or unpinned file: stop.**
 
 An attacker who edits `client.py` breaks the hash. If they also edit the hash in `version.txt`, the signature breaks.
 To pass both they would need the private key.
@@ -46,17 +46,17 @@ drop the compromised key from the list). Keys must be in clients *before* they a
 
 ```bash
 pip install cryptography                      # on your own computer only
-python3 tools/sign_release.py gen-key --out ~/release.pem     # once
-python3 tools/sign_release.py gen-key --out ~/recovery.pem    # once; store it offline
+python3 scripts/sign_release.py gen-key --out ~/release.pem     # once
+python3 scripts/sign_release.py gen-key --out ~/recovery.pem    # once; store it offline
 # paste both printed lines into UPDATE_PUBKEYS in client.py
 
 # every release:
-#   1. bump CLIENT_VERSION in client.py and __version__ in crowdgpt_client/__init__.py (same value)
-#   2. python3 sign.py            (hashes the client files, signs, self-verifies; asks for the passphrase once)
-#   3. git add client.py client.html crowdgpt_client docs/version.txt docs/version.txt.sig && git commit && git push
+#   1. bump CLIENT_VERSION in client.py and __version__ in crowdgpt/client/__init__.py (same value)
+#   2. python3 scripts/sign.py            (hashes the client files, signs, self-verifies; asks for the passphrase once)
+#   3. git add client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && git commit && git push
 ```
 
-**Merge nothing into `client.py` / `client.html` / `crowdgpt_client/` after signing.** Any change, even one character, invalidates the
+**Merge nothing into `client.py` / `client.html` / `crowdgpt/client/` after signing.** Any change, even one character, invalidates the
 signature and clients will (safely) refuse the update until you sign again.
 
 If checks fail on the push that updates `docs/version.txt.sig`, the release images are skipped.

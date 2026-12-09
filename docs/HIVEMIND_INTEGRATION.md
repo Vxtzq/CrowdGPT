@@ -5,11 +5,11 @@ useful soon, so they are no longer treated as dead code.
 
 ## What each module is for
 
-- `hivemind_bridge.py`: exact CrowdGPT delta pack/unpack, chunked Multi-Krum,
+- `crowdgpt/hivemind/bridge.py`: exact CrowdGPT delta pack/unpack, chunked Multi-Krum,
   and the loss-ratchet gate.
-- `hivemind_loss_check.py`: the `CrowdV1` evaluator, signed `LossCheckReceipt`,
+- `crowdgpt/hivemind/loss_check.py`: the `CrowdV1` evaluator, signed `LossCheckReceipt`,
   spot-check selection, and receipt verification.
-- `hivemind_loss_check_service.py`: the FastAPI-side `LossCheckCoordinator`
+- `crowdgpt/hivemind/loss_check_service.py`: the FastAPI-side `LossCheckCoordinator`
   with persisted jobs, verification slots, and receipt handling.
 
 ## Where NG should meet them
@@ -18,14 +18,14 @@ useful soon, so they are no longer treated as dead code.
   `LossCheckReceipt` before adding another receipt format.
 - The evaluator sidecar can wrap `LossCheckCoordinator` instead of maintaining a
   separate `eval_service` implementation forever.
-- `hivemind_bridge` is a candidate for delta/Multi-Krum compatibility tests, not
+- `crowdgpt.hivemind.bridge` is a candidate for delta/Multi-Krum compatibility tests, not
   a second client path.
 - Do not delete or bypass the modules; wire them behind an explicit adapter and
   keep the existing three-user verification pool.
 
 ## Evaluation adapter
 
-`tools/hivemind_eval_service.py` is the additive adapter between deployment
+`scripts/hivemind_eval_service.py` is the additive adapter between deployment
 configuration and the existing coordinator. It does not reimplement job state,
 receipt verification, or decisions: those stay in `LossCheckCoordinator`.
 
@@ -49,7 +49,7 @@ It provides:
 | `CROWDGPT_HIVEMIND_STATE_PATH` | No | JSON state file; default `.crowdgpt_hivemind/eval_state.json`. |
 | `CROWDGPT_HIVEMIND_EVALUATOR_KEYS` | Yes | `{"eval-a": "<hex>", ...}` or `eval-a:<hex>,eval-b:<hex>`. |
 | `CROWDGPT_HIVEMIND_SERVER_SECRET` | Yes | `hex:<hex>` or a literal string; at least 16 bytes. |
-| `CROWDGPT_HIVEMIND_MODEL_FACTORY` | No | `module:attr` factory for CPU recomputation; defaults to `hivemind_loss_check.CrowdV1`. |
+| `CROWDGPT_HIVEMIND_MODEL_FACTORY` | No | `module:attr` factory for CPU recomputation; defaults to `crowdgpt.hivemind.loss_check.CrowdV1`. |
 | `CROWDGPT_HIVEMIND_EVAL_FN` | No | `module:attr` evaluator answering `POST /eval`; absent means the route returns 503. |
 | `CROWDGPT_HIVEMIND_ROUTE_PREFIX` | No | Route prefix; default `/fl/loss_check`. |
 
@@ -67,7 +67,7 @@ loader(job) -> (base, candidate, heldout)
 
 `FileJobLoader` resolves each URL as a plain path or `file://` and accepts:
 
-- weights via `hivemind_loss_check.load_flat_safetensors` (key `weights`/`flat`,
+- weights via `crowdgpt.hivemind.loss_check.load_flat_safetensors` (key `weights`/`flat`,
   or a single-tensor file);
 - held-out tokens via `.npy`, `.json` (list of ids), or raw little-endian
   `uint32` bytes. `heldout_range` (`start-end`, inclusive) applies only to raw
@@ -113,7 +113,7 @@ The adapter now serves the same path (default prefix `/fl/loss_check`), so one
 process answers both protocols and the coordinator needs no code change:
 
 ```python
-from tools import hivemind_eval_service as hes
+from scripts import hivemind_eval_service as hes
 
 def evaluate(payload):                     # round, globalStep, checkpoint
     return {"loss": 2.913, "ciLow": 2.88, "ciHigh": 2.95, "windows": 8,
@@ -144,7 +144,7 @@ with the standard library alone; the FastAPI route is a thin wrapper.
 ### Router caveat
 
 The adapter wires the two handlers itself instead of calling
-`hivemind_loss_check_service.fastapi_router`. That factory imports `Request`
+`crowdgpt.hivemind.loss_check_service.fastapi_router`. That factory imports `Request`
 inside its own body, and the module uses `from __future__ import annotations`;
 current FastAPI resolves the string annotation against module globals, does not
 find `Request`, and answers `POST /receipt` with 422. Moving `Request`/`Response`

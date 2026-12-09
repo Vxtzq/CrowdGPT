@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import crowd_web as cw
+from crowdgpt.client.app import web as cw
 from test_coordinator_rejected import REPO, client
 
 _TEMPLATE = "<html><img src='__LOGO__'><img src='__LOGO_DARK__'>v__VERSION__<script>page()</script></html>"

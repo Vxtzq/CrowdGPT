@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _client_files import REPO, client_source  # noqa: E402
 
 CLIENT = REPO / "client.py"
-SOURCE = client_source()   # client.py and the crowdgpt_client modules as one text
+SOURCE = client_source()   # client.py and the crowdgpt.client modules as one text
 TREE = ast.parse(SOURCE)
 
 
@@ -53,7 +53,7 @@ class MultiGpuSpecTests(unittest.TestCase):
         log.addHandler(logging.NullHandler())
         self.ns = _load(("_parse_gpus_spec", "_pin_multi_gpus", "_partition_microbatches"), {
             "log": log,
-            "storage": SimpleNamespace(_GPU_PIN=None, _MULTI_GPU_INDICES=[]),   # the pin state lives in crowdgpt_client.storage
+            "storage": SimpleNamespace(_GPU_PIN=None, _MULTI_GPU_INDICES=[]),   # the pin state lives in crowdgpt.client.core.storage
             "_gpu_devices": lambda backend=None: [
                 (0, "RTX 4090 A", "aaa"),
                 (1, "RTX 4090 B", "bbb"),

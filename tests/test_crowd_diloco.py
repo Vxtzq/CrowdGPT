@@ -19,7 +19,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from crowd_diloco import DilocoConfig, DilocoCoordinator, DilocoRoundError  # noqa: E402
+from crowdgpt.research.diloco import DilocoConfig, DilocoCoordinator, DilocoRoundError  # noqa: E402
 
 N = 16
 

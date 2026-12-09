@@ -16,7 +16,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import crowd_mtp as M
+from crowdgpt.client.training import mtp as M
 
 
 class _Tiny(torch.nn.Module):

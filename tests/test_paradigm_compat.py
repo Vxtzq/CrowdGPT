@@ -42,7 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _client_files import client_source  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import crowd_paradigm as CP  # noqa: E402
+from crowdgpt.client.training.paradigms import registry as CP  # noqa: E402
 from test_client_delta_layout import (  # noqa: E402
     DIM,
     LAYERS,
@@ -162,7 +162,7 @@ def test_selector_names_the_three_the_author_asked_for():
 
 def test_mosaic_slices_are_name_based_so_relora_wrapping_cannot_break_them():
     """``slice_of`` matches ``blocks.<idx>.``, which survives ``LoRALinear``."""
-    from crowd_mosaic import slice_of
+    from crowdgpt.client.training.paradigms.mosaic import slice_of
 
     splits = [(0, 2), (2, LAYERS)]
     assert slice_of("blocks.0.lin.weight", splits) == 0

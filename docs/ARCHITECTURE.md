@@ -20,48 +20,43 @@ The client trains for 1 hour, then sends back the trained model to the server as
 
 **The client is therefore 100% auditable, opensource, and safe to use** (no arbitrary code coming from server is ever executed)
 
+## Repository layout
+| Path | What it holds |
+|---|---|
+| `client.py`, `client.html` | The client's entry point and its dashboard page. Installed clients fetch these two by name when they update, so they stay in the root. |
+| `crowdgpt/client/` | The client's code (see below). |
+| `crowdgpt/hivemind/` | HiveMind integration: protocol bridge and the held-out loss check. |
+| `crowdgpt/ng/` | The next-generation protocol: records, round certificates, evaluation, DiLoCo and EGGROLL prototypes. |
+| `crowdgpt/research/` | Modules that are tested but not wired into the client (DiLoCo round loop, LLM-JEPA loss). |
+| `installer.py`, `uninstall.py`, `install.sh`, `install.bat` | Installation. They stay in the root: the install commands and the launchers of existing installs point at them. |
+| `scripts/` | Maintainer and operator tools: release signing, benchmarks, evaluation services. |
+| `experiments/`, `research/` | One-off experiment scripts and the write-ups of their results. |
+| `tests/`, `docs/`, `docker/` | Tests, the public site and documentation, container files. |
+
+`pyproject.toml` describes the `crowdgpt` package for development (`pip install -e ".[dev]"`).
+Volunteers are not installed that way: the installer builds an environment from `requirements*.txt`
+and the client updates itself in place.
+
 ## Client code layout
 `client.py` is the entry point: the file the installer and the updater fetch by name. It keeps the
 release version, the signed-manifest check and the self-update, and it checks the
-`crowdgpt_client/` package next to it against the signed release before importing it. Everything
-else is in that package, one module per concern, listed here in import order (a module only imports
-modules above it; `tests/test_client_package.py` enforces this):
+`crowdgpt/client/` package next to it against the signed release before importing it. Everything
+else is in that package, laid out as `<area>/<module>.py`:
 
-| Module | Contents |
+| Area | Modules |
 |---|---|
-| `errors` | exceptions shared by the layers below |
-| `config` | model hyperparameters, repository names, tunables |
-| `storage` | `checkpoints/`, session token, device id, UI preferences, file locks |
-| `filelog` | rotating log file with secrets redacted |
-| `tokenizer` | tokenizer load and token decoding for the preview |
-| `hardware` | backend and GPU discovery, device selection and pinning |
-| `telemetry` | per-round timing and the tokens-per-second estimate |
-| `placement` | memory budget, batch-size sizing, which layers fit on the GPU |
-| `attention` | rotary positions, attention kernels, grouped-query attention |
-| `transformer` | blocks, engram memory, `SotaGPT`, block compilation, flat parameter layout |
-| `network` | coordinator API: login, heartbeat, rounds, retry and failover |
-| `dataset` | streaming token-shard dataset |
-| `upload` | chunked delta upload and the background uploader |
-| `weights` | base-weight download and cache |
-| `optim` | optimizers, gradient clipping, non-finite guard, warmup |
-| `train` | one training step: loss, OOM ladder, MTP and paradigm hooks |
-| `multigpu` | micro-batches of one window over several GPUs |
-| `deltas` | weight-delta containers (dense, sparse, 1-bit, engram) |
-| `autopause` | pause while another application uses the machine |
-| `update_policy` | update consent and the between-rounds update check |
-| `rounds` | one training round end to end |
-| `icons` | embedded icon and logo, window icons |
-| `webpage` | `client.html` loading and rendering |
-| `doctor` | `--doctor` report |
-| `jsapi` | the API object the dashboard page calls |
-| `tui` | terminal dashboard |
-| `gui` | desktop window |
-| `cli` | argument parsing, runners, `main()` |
+| `core/` | `config` (hyperparameters, tunables), `errors`, `storage` (`checkpoints/`, session, device id), `filelog`, `telemetry` (timing, tokens per second), `launcher` (access to what `client.py` keeps) |
+| `device/` | `hardware` (backends, GPU selection and pinning), `placement` (memory budget, batch size, which layers fit on the GPU), `autopause` |
+| `model/` | `attention` (rotary positions, kernels, grouped-query attention), `transformer` (blocks, engram memory, `SotaGPT`), `tokenizer` |
+| `transfer/` | `network` (coordinator API), `dataset` (token shards), `weights` (base-weight download and cache), `deltas` (delta containers), `sparse` (sparse codec), `upload` |
+| `training/` | `rounds` (one round end to end), `train` (one step: loss, OOM ladder), `optim`, `multigpu`, `mtp` (multi-token prediction) |
+| `training/paradigms/` | `registry` (the `CROWDGPT_PARADIGM` switch), `solo`, `mosaic`, `relora`, `dust` |
+| `training/lowmem/mx250/` | Low-memory path for 2 GiB cards: `tiled` attention, streamed `head`, memory `budget`, `engram_pages` |
+| `app/` | `cli` (arguments, runners, `main()`), `tui`, `gui`, `web` (FastAPI web UI), `jsapi` (the API the dashboard calls), `webpage`, `icons`, `doctor`, `update_policy`, `webviewlib` |
 
-Two small modules tie the package to `client.py`: `launcher` gives the package access to the names
-`client.py` keeps (version, manifest, update), and `webviewlib` imports pywebview before torch.
-`client.<name>` still resolves names that live in the package, so tools and tests that
-`import client` keep working.
+The modules split out of `client.py` import each other in one direction only;
+`tests/test_client_package.py` enforces the order. `client.<name>` still resolves names that live
+in the package, so tools and tests that `import client` keep working.
 
 ## Website
 The public site is `docs/`: GitHub Pages publishes this repository's `main`

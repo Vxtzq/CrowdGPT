@@ -18,7 +18,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-import crowd_web as cw
+from crowdgpt.client.app import web as cw
 
 _TEMPLATE = (Path(__file__).resolve().parent.parent / "client.html").read_text(encoding="utf-8")
 

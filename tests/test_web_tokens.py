@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import crowd_web as cw
+from crowdgpt.client.app import web as cw
 from test_coordinator_rejected import client
 from test_web_ui import _drain, _LoopThread, _subscribe
 

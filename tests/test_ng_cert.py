@@ -9,7 +9,7 @@ try:
 except Exception:  # pragma: no cover
     cryptography = None
 
-from crowdgpt_ng import protocol
+from crowdgpt.ng import protocol
 
 
 @unittest.skipIf(cryptography is None, "cryptography not installed")

@@ -1,12 +1,12 @@
 # Toy linear-regression spike
 
-`crowdgpt_ng/eggroll.py` is a dependency-free toy prototype of the EGGROLL /
+`crowdgpt/ng/eggroll.py` is a dependency-free toy prototype of the EGGROLL /
 low-rank evolution-strategies idea. It is a mechanism check, not a 658M-model
 result and not a production optimizer.
 
 Command:
 
-    .venv/bin/python tools/bench_eggroll.py --steps 100 --population 32 --rank 2 --lr 0.05
+    .venv/bin/python scripts/bench_eggroll.py --steps 100 --population 32 --rank 2 --lr 0.05
 
 Measured on the toy linear-regression task:
 
@@ -33,7 +33,7 @@ verification.
 
 # Small Transformer benchmark
 
-`tools/bench_eggroll_model.py` extends the spike above from a four-parameter
+`scripts/bench_eggroll_model.py` extends the spike above from a four-parameter
 linear model to a runnable small Transformer LM trained only by EGGROLL-style
 low-rank evolution strategies (no gradients, no dense parameter deltas). It is
 still a **scaled-down mechanism benchmark**: the 658M production model is not
@@ -57,7 +57,7 @@ than of data difficulty.
 
 Run on one NVIDIA GeForce RTX 4060 Ti, torch 2.6.0+cu124, Python 3.12:
 
-    python3 tools/bench_eggroll_model.py --device cuda --dim 64 --layers 2 \
+    python3 scripts/bench_eggroll_model.py --device cuda --dim 64 --layers 2 \
         --heads 4 --seq 32 --vocab 64 --batch 4 --population 32 --rank 4 \
         --sigma 0.02 --lr 0.05 --steps 60 --seed 1
 

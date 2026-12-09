@@ -1,4 +1,4 @@
-"""Helpers for tests that need client.py together with its crowdgpt_client package.
+"""Helpers for tests that need client.py together with its crowdgpt.client package.
 
 Standard library only. client.py is the entry point and the package holds the code, so a test
 that loads a private copy has to copy both, and a test that reads the client's source has to look
@@ -10,7 +10,8 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-PACKAGE = "crowdgpt_client"
+PACKAGE = "crowdgpt"
+CLIENT_PACKAGE = REPO / PACKAGE / "client"
 
 
 def copy_client(dest, repo=REPO):
@@ -44,8 +45,12 @@ def private_package():
 
 
 def module_path(name):
-    """Path of client.py ("client") or of one package module ("rounds")."""
-    return REPO / "client.py" if name == "client" else REPO / PACKAGE / f"{name}.py"
+    """Path of client.py ("client") or of one client module, by name ("rounds") or by path ("training/rounds")."""
+    if name == "client":
+        return REPO / "client.py"
+    found = [p for p in CLIENT_PACKAGE.rglob("*.py") if p.with_suffix("").as_posix().endswith("/" + name)]
+    assert len(found) == 1, (name, found)
+    return found[0]
 
 
 def module_source(name):
@@ -54,5 +59,5 @@ def module_source(name):
 
 def client_source():
     """client.py and every package module as one text, for checks on what the client's code contains."""
-    files = [REPO / "client.py"] + sorted((REPO / PACKAGE).glob("*.py"))
+    files = [REPO / "client.py"] + sorted(CLIENT_PACKAGE.rglob("*.py"))
     return "\n".join(f.read_text(encoding="utf-8") for f in files)

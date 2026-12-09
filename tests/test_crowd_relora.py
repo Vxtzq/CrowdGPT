@@ -18,7 +18,7 @@ import torch
 import torch.nn as nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from crowd_relora import (  # noqa: E402
+from crowdgpt.client.training.paradigms.relora import (  # noqa: E402
     LoRALinear,
     ReLoRASchedule,
     attach,

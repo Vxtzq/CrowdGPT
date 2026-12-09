@@ -68,9 +68,9 @@ fi
 # Updates are on unless CROWDGPT_NO_UPDATE=1; client.py also needs this to update on ROCm.
 export CROWDGPT_ROCM_AUTOUPDATE="${CROWDGPT_ROCM_AUTOUPDATE:-1}"
 
-# What the client's signed updater replaces: three files, and the crowdgpt_client package that
-# client.py brings to its own version at start. Everything else comes from the image.
-UPDATABLE=(client.py client.html crowd_sparse.py crowdgpt_client)
+# What the client's signed updater replaces: client.py and client.html, and the crowdgpt package
+# whose client code client.py brings to its own version at start. Everything else comes from the image.
+UPDATABLE=(client.py client.html crowdgpt)
 
 # Prints nothing when the file is missing or has no version.
 client_version() {

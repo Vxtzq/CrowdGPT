@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import crowd_web as cw
+from crowdgpt.client.app import web as cw
 from test_coordinator_rejected import client
 
 THEME, CSS, ICON = "crowdgpt-theme", "crowdgpt-user-theme", "crowdgpt-favicon"

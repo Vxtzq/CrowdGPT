@@ -20,7 +20,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from crowd_paradigm import (PARADIGMS, PENDING, Paradigm, ParadigmConfig,
+from crowdgpt.client.training.paradigms.registry import (PARADIGMS, PENDING, Paradigm, ParadigmConfig,
                             ParadigmError, merge_and_restart, select)
 from test_crowd_solo import _FakeModel, _batch
 
@@ -100,7 +100,7 @@ def test_mosaic_ships_the_measured_optimum_and_uses_it(monkeypatch):
     local-step count matters by 0.46 (H=1 6.2730 vs H=5 5.8121), so shipping the
     old defaults would ship the untuned method.
     """
-    import crowd_mosaic
+    from crowdgpt.client.training.paradigms import mosaic as crowd_mosaic
 
     cfg = ParadigmConfig(name="mosaic")
     assert cfg.mosaic_local_steps == 5

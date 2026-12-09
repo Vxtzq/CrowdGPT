@@ -21,7 +21,7 @@ import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from crowd_dust import DustConfig, DustError, derive_seed, dust_step, linear_layers  # noqa: E402
+from crowdgpt.client.training.paradigms.dust import DustConfig, DustError, derive_seed, dust_step, linear_layers  # noqa: E402
 
 V, D = 64, 32
 

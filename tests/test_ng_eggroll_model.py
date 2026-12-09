@@ -1,4 +1,4 @@
-"""Tests for tools/bench_eggroll_model.py (small Transformer EGGROLL benchmark).
+"""Tests for scripts/bench_eggroll_model.py (small Transformer EGGROLL benchmark).
 
 The tool needs a real PyTorch. CI stubs torch, so every test here is skipped
 cleanly when torch is absent or non-functional; the same suite runs locally on
@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-TOOL = REPO / "tools" / "bench_eggroll_model.py"
+TOOL = REPO / "scripts" / "bench_eggroll_model.py"
 
 
 def _real_torch():

@@ -1,4 +1,4 @@
-"""Tests for the DiLoCo-style outer loop (``crowdgpt_ng/diloco.py``).
+"""Tests for the DiLoCo-style outer loop (``crowdgpt/ng/diloco.py``).
 
 No model is involved: the module is the update rule and the byte budget, so
 the tests are arithmetic. If the outer step cannot drive a quadratic to its
@@ -22,7 +22,7 @@ except ImportError:  # pragma: no cover - the stdlib-only CI job
     np = None
 
 if np is not None:
-    from crowdgpt_ng import diloco
+    from crowdgpt.ng import diloco
 
 
 @unittest.skipIf(np is None, "numpy is required for the outer-loop tests")

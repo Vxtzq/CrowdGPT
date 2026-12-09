@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import numpy as np
 
-import crowd_sparse as S
+from crowdgpt.client.transfer import sparse as S
 
 
 def _delta(values):

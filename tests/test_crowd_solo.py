@@ -34,7 +34,7 @@ import torch.nn as nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from crowd_solo import (  # noqa: E402
+from crowdgpt.client.training.paradigms.solo import (  # noqa: E402
     DEFAULT_MODULES,
     SoloHead,
     build_solo_heads,
@@ -295,7 +295,7 @@ def test_loss_scale_scales_both_local_and_terminal_gradients():
 # --- module-parallel replicas -------------------------------------------------
 
 def test_uploaded_for_module_keeps_only_its_own_blocks():
-    from crowd_solo import uploaded_for_module
+    from crowdgpt.client.training.paradigms.solo import uploaded_for_module
 
     splits = [(0, 6), (6, 12), (12, 18), (18, 24)]
     assert uploaded_for_module("blocks.3.mlp.down.weight", splits, 0)
@@ -305,7 +305,7 @@ def test_uploaded_for_module_keeps_only_its_own_blocks():
 
 
 def test_uploaded_for_module_gives_the_readout_to_the_terminal_module():
-    from crowd_solo import uploaded_for_module
+    from crowdgpt.client.training.paradigms.solo import uploaded_for_module
 
     splits = [(0, 6), (6, 12)]
     for name in ("lm_head.weight", "wte.weight", "ln_f.weight"):
@@ -314,7 +314,7 @@ def test_uploaded_for_module_gives_the_readout_to_the_terminal_module():
 
 
 def test_uploaded_for_module_never_ships_heads_or_engrams():
-    from crowd_solo import uploaded_for_module
+    from crowdgpt.client.training.paradigms.solo import uploaded_for_module
 
     splits = [(0, 6), (6, 12)]
     for module in (0, 1):
@@ -323,7 +323,7 @@ def test_uploaded_for_module_never_ships_heads_or_engrams():
 
 
 def test_uploaded_for_module_without_a_module_is_the_old_behaviour():
-    from crowd_solo import uploaded_for_module
+    from crowdgpt.client.training.paradigms.solo import uploaded_for_module
 
     assert uploaded_for_module("blocks.19.attn.qkv.weight", None, None)
     assert uploaded_for_module("lm_head.weight", None, None)
@@ -332,7 +332,7 @@ def test_uploaded_for_module_without_a_module_is_the_old_behaviour():
 def test_solo_module_step_rejects_a_bad_module_index():
     import pytest
 
-    from crowd_solo import solo_module_step
+    from crowdgpt.client.training.paradigms.solo import solo_module_step
 
     model = _FakeModel(modules=2)
     x, y = _batch(2, 4)
@@ -343,7 +343,7 @@ def test_solo_module_step_rejects_a_bad_module_index():
 
 
 def test_solo_module_step_trains_one_module_and_skips_the_rest():
-    from crowd_solo import solo_module_step
+    from crowdgpt.client.training.paradigms.solo import solo_module_step
 
     model = _FakeModel(modules=2)
     x, y = _batch(2, 4)

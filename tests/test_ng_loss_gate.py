@@ -21,8 +21,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 try:  # the evaluator modules need numpy; the stdlib-only CI job does not have it
-    from crowdgpt_ng import loss_gate as lg  # noqa: E402
-    from crowdgpt_ng.eval import EvalError, EvalReport, uniform_logits  # noqa: E402
+    from crowdgpt.ng import loss_gate as lg  # noqa: E402
+    from crowdgpt.ng.eval import EvalError, EvalReport, uniform_logits  # noqa: E402
 except ImportError:  # pragma: no cover - CI path
     lg = None  # type: ignore[assignment]
     EvalError = EvalReport = uniform_logits = None  # type: ignore[assignment]
@@ -192,7 +192,7 @@ class FetchTests(unittest.TestCase):
 class ScorerTests(unittest.TestCase):
     def _manifest(self, root: Path, tokens: int = 2048, seq_len: int = 32, stride: int = 16) -> Path:
         import numpy as np
-        from crowdgpt_ng.eval import build_manifest
+        from crowdgpt.ng.eval import build_manifest
 
         shard = root / "shard-000.bin"
         (np.arange(tokens, dtype=np.uint32) % 64).tofile(shard)
@@ -239,7 +239,7 @@ class GateRouteTests(unittest.TestCase):
     def test_gate_route_answers_and_refuses(self):
         from fastapi.testclient import TestClient
 
-        import tools.hivemind_eval_service as hes
+        import scripts.hivemind_eval_service as hes
 
         config = hes.ServiceConfig(
             state_path=Path(tempfile.mkdtemp()) / "state.json",

@@ -3,7 +3,7 @@ import os, sys, time
 import numpy as np, torch, torch.nn as nn
 
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT")
-import crowd_paradigm as CP
+from crowdgpt.client.training.paradigms import registry as CP
 
 V, D, L, H, T, B = 4096, 128, 4, 4, 256, 8
 DEV = torch.device(os.environ.get("PE_DEV", "cuda"))

@@ -1,11 +1,11 @@
-"""client.py and its crowdgpt_client package.
+"""client.py and the crowdgpt.client package.
 
 client.py is the entry point the installer and the updater ship by name; the code lives in the
 package next to it. These tests cover what holds the two together:
 
-  - every module of the package is listed in PACKAGE_MODULES (an unlisted one is not pinned by the
+  - every file of the package is listed in PACKAGE_FILES (an unlisted one is not pinned by the
     signed manifest, so an updated install would never receive it) and the versions agree;
-  - a module only imports modules listed before it, so the package has no import cycle;
+  - a module only imports modules that come before it, so the package has no import cycle;
   - `_ensure_package` fetches a missing or stale package against the signed manifest's hashes,
     and never touches the network when the package already matches;
   - `client.<name>` still reads, assigns and patches names that moved into the package.
@@ -24,7 +24,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_coordinator_rejected as tcr  # noqa: E402
-from _client_files import PACKAGE, REPO, module_source  # noqa: E402
+from _client_files import CLIENT_PACKAGE, REPO, module_source  # noqa: E402
 
 client = tcr.client   # no tearDownModule here: test_coordinator_rejected owns the loader's temporary folder
 
@@ -33,32 +33,51 @@ def _sha(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+CONFIG, TRAIN = "crowdgpt/client/core/config.py", "crowdgpt/client/training/train.py"
+
+
 class LayoutTest(unittest.TestCase):
-    def test_every_module_is_listed_and_pinned(self):
-        on_disk = {p.stem for p in (REPO / PACKAGE).glob("*.py")}
-        self.assertEqual(on_disk, set(client.PACKAGE_MODULES))
-        self.assertEqual(len(client.PACKAGE_MODULES), len(set(client.PACKAGE_MODULES)))
-        self.assertEqual(set(client._PACKAGE_PINS), {f"{PACKAGE}/{m}.py" for m in on_disk})
+    def test_every_file_is_listed_and_pinned(self):
+        on_disk = {p.relative_to(REPO).as_posix() for p in CLIENT_PACKAGE.rglob("*.py")} | {"crowdgpt/__init__.py"}
+        self.assertEqual(on_disk, set(client.PACKAGE_FILES))
+        self.assertEqual(len(client.PACKAGE_FILES), len(set(client.PACKAGE_FILES)))
+        self.assertIn(client.PACKAGE_VERSION_FILE, client.PACKAGE_FILES)
         keys = list(client._PACKAGE_PINS.values())
-        self.assertEqual(len(keys), len(set(keys)))
-        self.assertTrue(all(re.fullmatch(r"sha256_pkg_[a-z_]+", k) for k in keys), keys)
+        self.assertEqual(len(keys), len(set(keys)), "two files share a manifest key")
+        self.assertTrue(all(re.fullmatch(r"sha256_pkg_[a-z0-9_]+", k) for k in keys), keys)
+
+    def test_every_folder_is_a_package(self):
+        for folder in {p.parent for p in CLIENT_PACKAGE.rglob("*.py")}:
+            self.assertTrue((folder / "__init__.py").is_file(), folder)
 
     def test_package_version_is_the_client_version(self):
         self.assertEqual(client._package_version(REPO), client.CLIENT_VERSION)
 
-    def test_a_module_imports_only_modules_listed_before_it(self):
-        order = {m: i for i, m in enumerate(client.PACKAGE_MODULES)}
-        for name in client.PACKAGE_MODULES:
+    def test_a_module_imports_only_modules_that_come_before_it(self):
+        # client._MODULES is the import order; launcher comes first and is bound by client.py.
+        names = ["launcher"] + [m.__name__.rsplit(".", 1)[1] for m in client._MODULES]
+        self.assertEqual(len(names), len(set(names)))
+        order = {m: i for i, m in enumerate(names)}
+        for name in names:
             for node in ast.parse(module_source(name)).body:
-                if isinstance(node, ast.ImportFrom) and node.level:
-                    self.assertFalse(node.module, f"{name}: import siblings as `from . import x`")
-                    for alias in node.names:
-                        with self.subTest(module=name, imports=alias.name):
-                            self.assertLess(order[alias.name], order[name])
+                if not (isinstance(node, ast.ImportFrom) and node.level): continue
+                for alias in node.names:
+                    if alias.name not in order: continue          # an optional leaf module, not one of the ordered ones
+                    with self.subTest(module=name, imports=alias.name):
+                        self.assertLess(order[alias.name], order[name])
+
+    def test_the_signing_tool_pins_the_same_files(self):
+        # scripts/sign_release.py evaluates client.py's own declarations instead of importing the client.
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("sign_release_under_test", REPO / "scripts" / "sign_release.py")
+        tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(tool)
+        self.assertEqual(tool._package_pins(), client._PACKAGE_PINS)
+        self.assertEqual(tool._package_version(), client.CLIENT_VERSION)
 
     def test_client_py_does_not_import_the_package_before_checking_it(self):
         src = module_source("client")
-        self.assertLess(src.index("\n_ensure_package()\n"), src.index("from crowdgpt_client import"))
+        self.assertLess(src.index("\n_ensure_package()\n"), src.index("from crowdgpt"))
 
 
 class EnsurePackageTest(unittest.TestCase):
@@ -79,7 +98,7 @@ class EnsurePackageTest(unittest.TestCase):
             return self.remote_version, "0" * 64, "0" * 64
 
         def get(url, timeout=None):
-            name = url[len(client.EXTRA_URL):]
+            name = url[len(client.PACKAGE_URL):]
             self.downloads.append(name)
             return mock.Mock(content=self.files[name].encode("utf-8"), raise_for_status=lambda: None)
 
@@ -90,11 +109,11 @@ class EnsurePackageTest(unittest.TestCase):
             p.start(); self.addCleanup(p.stop)
 
     def install(self, version=None, skip=()):
-        (self.home / PACKAGE).mkdir(exist_ok=True)
         for name, text in self.files.items():
             if name in skip: continue
-            if version and name.endswith("__init__.py"):
+            if version and name == client.PACKAGE_VERSION_FILE:
                 text = re.sub(r'__version__ = "[^"]+"', f'__version__ = "{version}"', text)
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True)
             (self.home / name).write_text(text, encoding="utf-8")
 
     def on_disk(self):
@@ -117,25 +136,25 @@ class EnsurePackageTest(unittest.TestCase):
 
     def test_a_stale_package_only_downloads_what_changed(self):
         self.install(version="0.1")
-        (self.home / PACKAGE / "config.py").write_text("old\n", encoding="utf-8")
+        (self.home / CONFIG).write_text("old\n", encoding="utf-8")
         client._ensure_package()
-        self.assertEqual(sorted(self.downloads), [f"{PACKAGE}/__init__.py", f"{PACKAGE}/config.py"])
+        self.assertEqual(sorted(self.downloads), sorted([client.PACKAGE_VERSION_FILE, CONFIG]))
         self.assertEqual(self.on_disk(), self.files)
 
     def test_one_missing_module_is_fetched(self):
-        self.install(skip=(f"{PACKAGE}/train.py",))
+        self.install(skip=(TRAIN,))
         client._ensure_package()
-        self.assertEqual(self.downloads, [f"{PACKAGE}/train.py"])
+        self.assertEqual(self.downloads, [TRAIN])
         self.assertEqual(self.on_disk(), self.files)
 
     def test_a_download_that_does_not_match_its_pin_installs_nothing(self):
-        self.files[f"{PACKAGE}/train.py"] += "\nimport os  # tampered\n"      # served, but not what was signed
+        self.files[TRAIN] += "\nimport os  # tampered\n"      # served, but not what was signed
         with self.assertRaisesRegex(RuntimeError, "train.py does not match the hash"):
             client._ensure_package()
         self.assertEqual(self.on_disk(), {})
 
     def test_a_module_the_release_does_not_pin_is_refused(self):
-        del self.pins[f"{PACKAGE}/train.py"]
+        del self.pins[TRAIN]
         with self.assertRaisesRegex(RuntimeError, "train.py is required and the signed release does not pin it"):
             client._ensure_package()
         self.assertEqual(self.on_disk(), {})

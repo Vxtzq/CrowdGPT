@@ -20,11 +20,11 @@ except ImportError:
     yaml = None
 
 
-PACKAGE = "crowdgpt_client"   # client.py's package: copied with it, never linked
+PACKAGE = "crowdgpt"   # holds client.py's code: copied with it, never linked
+VERSION_FILE = f"{PACKAGE}/client/__init__.py"
 
 
-def _fake_app(root, version, files=("client.py", "client.html", "crowd_sparse.py",
-                                     "crowd_web.py", "docs")):
+def _fake_app(root, version, files=("client.py", "client.html", "requirements.txt", "docs")):
     """An image /app with a client at `version`; returns its path."""
     app = Path(root, "app")
     app.mkdir()
@@ -35,8 +35,8 @@ def _fake_app(root, version, files=("client.py", "client.html", "crowd_sparse.py
             Path(app, name).write_text(f'CLIENT_VERSION = "{version}"\n')
         else:
             Path(app, name).write_text(f"{name} {version}\n")
-    Path(app, PACKAGE).mkdir()
-    Path(app, PACKAGE, "__init__.py").write_text(f'__version__ = "{version}"\n')
+    Path(app, PACKAGE, "client").mkdir(parents=True)
+    Path(app, VERSION_FILE).write_text(f'__version__ = "{version}"\n')
     return app
 
 
@@ -93,7 +93,7 @@ class EntrypointWebTest(EntrypointRun, unittest.TestCase):
 
 @unittest.skipIf(shutil.which("bash") is None, "needs bash")
 class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
-    UPDATABLE = ("client.py", "client.html", "crowd_sparse.py")
+    UPDATABLE = ("client.py", "client.html")
 
     def test_updates_are_on_by_default(self):
         args, _, rocm, _, _ = self.run_entrypoint({})
@@ -114,8 +114,8 @@ class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
                 self.assertEqual(f.read_text(), (app / name).read_text())
         # The package is a real copy: client.py brings it to its own version, and must not write into the image.
         self.assertTrue((client / PACKAGE).is_dir() and not (client / PACKAGE).is_symlink())
-        self.assertEqual((client / PACKAGE / "__init__.py").read_text(), (app / PACKAGE / "__init__.py").read_text())
-        self.assertEqual(os.readlink(client / "crowd_web.py"), str(app / "crowd_web.py"))
+        self.assertEqual((client / VERSION_FILE).read_text(), (app / VERSION_FILE).read_text())
+        self.assertEqual(os.readlink(client / "requirements.txt"), str(app / "requirements.txt"))
         self.assertEqual(os.readlink(client / "docs"), str(app / "docs"))
         self.assertEqual(os.readlink(client / "checkpoints"), str(data / "checkpoints"))
 
@@ -132,25 +132,24 @@ class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
         def setup(app, data):
             (data / "client").mkdir()
             (data / "client" / "client.py").write_text('CLIENT_VERSION = "4.9"\n')
-            (data / "client" / "crowd_sparse.py").write_text("old sparse\n")
-            (data / "client" / PACKAGE).mkdir()
-            (data / "client" / PACKAGE / "__init__.py").write_text('__version__ = "4.9"\n')
-            (data / "client" / PACKAGE / "removed_since.py").write_text("old module\n")
+            (data / "client" / PACKAGE / "client").mkdir(parents=True)
+            (data / "client" / VERSION_FILE).write_text('__version__ = "4.9"\n')
+            (data / "client" / PACKAGE / "client" / "removed_since.py").write_text("old module\n")
         _, _, _, app, data = self.run_entrypoint({}, version="4.15", setup=setup)
         for name in self.UPDATABLE:
             with self.subTest(name=name):
                 self.assertEqual((data / "client" / name).read_text(), (app / name).read_text())
-        self.assertEqual((data / "client" / PACKAGE / "__init__.py").read_text(), '__version__ = "4.15"\n')
-        self.assertFalse((data / "client" / PACKAGE / "removed_since.py").exists())
+        self.assertEqual((data / "client" / VERSION_FILE).read_text(), '__version__ = "4.15"\n')
+        self.assertFalse((data / "client" / PACKAGE / "client" / "removed_since.py").exists())
 
     def test_links_from_an_older_image_are_replaced(self):
         def setup(app, data):
             (data / "client").mkdir()
             os.symlink("/nonexistent/crowd_old.py", data / "client" / "crowd_old.py")
-            os.symlink("/nonexistent/crowd_web.py", data / "client" / "crowd_web.py")
+            os.symlink("/nonexistent/requirements.txt", data / "client" / "requirements.txt")
         _, _, _, app, data = self.run_entrypoint({}, setup=setup)
         self.assertFalse(os.path.lexists(data / "client" / "crowd_old.py"))
-        self.assertEqual(os.readlink(data / "client" / "crowd_web.py"), str(app / "crowd_web.py"))
+        self.assertEqual(os.readlink(data / "client" / "requirements.txt"), str(app / "requirements.txt"))
 
     def test_no_update_runs_the_image_client(self):
         args, cwd, _, app, data = self.run_entrypoint({"CROWDGPT_NO_UPDATE": "1"})

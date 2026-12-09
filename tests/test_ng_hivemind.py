@@ -12,8 +12,8 @@ try:
     import numpy as np
     import torch
 
-    import hivemind_bridge
-    import hivemind_loss_check
+    from crowdgpt.hivemind import bridge as hivemind_bridge
+    from crowdgpt.hivemind import loss_check as hivemind_loss_check
 except Exception:  # pragma: no cover - optional stack
     np = None
     torch = None

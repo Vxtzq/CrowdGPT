@@ -1,4 +1,4 @@
-"""Tests for server-driven crossCheck.targetLr handling in client.py and hivemind_bridge.py."""
+"""Tests for server-driven crossCheck.targetLr handling in client.py and crowdgpt/hivemind/bridge.py."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from _client_files import client_source  # noqa: E402
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-import hivemind_bridge as hb
+from crowdgpt.hivemind import bridge as hb
 
 try:
     import torch
@@ -30,7 +30,7 @@ CLIENT_PATH = REPO_ROOT / "client.py"
 
 def _load_parse_target_lr():
     """Extract _parse_target_lr from client.py so stdlib-only CI runs it without torch."""
-    src = client_source()   # client.py and the crowdgpt_client modules as one text
+    src = client_source()   # client.py and the crowdgpt.client modules as one text
     tree = ast.parse(src)
     fn_src = None
     for node in tree.body:

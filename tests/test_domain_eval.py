@@ -1,4 +1,4 @@
-"""Stdlib-only tests for tools/domain_eval.py helpers (the model path needs real torch and weights)."""
+"""Stdlib-only tests for scripts/domain_eval.py helpers (the model path needs real torch and weights)."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import sys
 import unittest
 
 REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO / "tools"))
+sys.path.insert(0, str(REPO / "scripts"))
 
 import domain_eval as de  # noqa: E402
 

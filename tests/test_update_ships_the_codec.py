@@ -1,9 +1,10 @@
-"""The updater must be able to deliver crowd_sparse.py, and must not change what it did before.
+"""What the updater delivers, and what happens when the sparse codec cannot be imported.
 
-This is the most dangerous code in the client — a wrong updater strands or bricks the fleet —
-so the two behaviours that matter are pinned here: a manifest that pins the module produces a
-three-file update, and a manifest that does not (every release before 4.8) produces exactly the
-two-file update it always did.
+This is the most dangerous code in the client — a wrong updater strands or bricks the fleet. An
+update is client.py and client.html, nothing else: the sparse codec used to travel as a third
+file, and is now a module of the crowdgpt.client package, which client.py brings to its own
+version at start (tests/test_client_package.py). A manifest that still carries the old
+`sha256_clientsparse` key must not bring the third file back.
 """
 import hashlib
 import sys
@@ -22,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 CODE = 'CLIENT_VERSION = "9.9"\nprint("hi")\n'
 HTML = "<!doctype html><html>__LOGO__ __LOGO_DARK__ __VERSION__</html>"
 SPARSE = "class SparseConfig:\n    def __init__(self, frac=0.03, error_feedback=True):\n        pass\n"
+CODEC = "crowdgpt.client.transfer.sparse"
 SHA = lambda s: hashlib.sha256(s.encode("utf-8")).hexdigest()
 
 
@@ -35,7 +37,7 @@ class _Resp:
 
 
 class _Requests:
-    """Serves the three files by URL suffix, and can be told to serve a wrong one."""
+    """Serves files by URL suffix."""
     def __init__(self, files):
         self.files = files
 
@@ -56,70 +58,57 @@ class UpdateShipsTheCodecTest(unittest.TestCase):
         self.C.requests, _, self.C.__file__ = self._saved
         self.C._REMOTE_EXTRA.clear()
 
-    def _http(self, sparse=SPARSE):
-        files = {"client.py": CODE, "client.html": HTML}
-        if sparse is not None:
-            files["crowd_sparse.py"] = sparse
-        self.C.requests = _Requests(files)
+    def _http(self):
+        self.C.requests = _Requests({"client.py": CODE, "client.html": HTML})
 
-    def test_a_manifest_pinning_the_module_yields_a_three_file_update(self):
+    def test_an_update_is_two_files(self):
         self._http()
-        self.C._REMOTE_EXTRA["crowd_sparse.py"] = SHA(SPARSE)
         got = self.C._download_new_client("9.9", SHA(CODE), SHA(HTML))
-        self.assertIsNotNone(got)
-        self.assertEqual(len(got), 3)
-        self.assertEqual(got[2], SPARSE)
+        self.assertEqual(got, (CODE, HTML))
 
-    def test_a_manifest_without_the_module_still_yields_two_files(self):
-        """Every release before 4.8 looks like this and must keep working unchanged."""
+    def test_an_old_style_pin_does_not_bring_back_a_third_file(self):
+        self._http()                                      # serves no crowd_sparse.py: asking for it would fail
+        self.C._REMOTE_EXTRA["crowd_sparse.py"] = SHA(SPARSE)
+        self.assertEqual(self.C._download_new_client("9.9", SHA(CODE), SHA(HTML)), (CODE, HTML))
+
+    def test_a_tampered_client_is_refused(self):
         self._http()
-        self.C._REMOTE_EXTRA.pop("crowd_sparse.py", None)
-        got = self.C._download_new_client("9.9", SHA(CODE), SHA(HTML))
-        self.assertEqual(len(got), 2)
+        self.assertIsNone(self.C._download_new_client("9.9", SHA(CODE + "# injected\n"), SHA(HTML)))
 
-    def test_a_tampered_module_is_refused(self):
-        self._http(sparse=SPARSE + "# injected\n")
-        self.C._REMOTE_EXTRA["crowd_sparse.py"] = SHA(SPARSE)
-        self.assertIsNone(self.C._download_new_client("9.9", SHA(CODE), SHA(HTML)))
-
-    def test_a_module_that_does_not_compile_is_refused(self):
-        broken = "def (:\n"
-        self._http(sparse=broken)
-        self.C._REMOTE_EXTRA["crowd_sparse.py"] = SHA(broken)
-        self.assertIsNone(self.C._download_new_client("9.9", SHA(CODE), SHA(HTML)))
-
-    def test_apply_update_writes_three_files_and_keeps_backups(self):
+    def test_apply_update_writes_two_files_and_keeps_backups(self):
         import tempfile
         tmp = Path(tempfile.mkdtemp())
         self.C.__file__ = str(tmp / "client.py")          # _apply_update writes next to this
         (tmp / "client.py").write_text("old\n")
-        ok = self.C._apply_update((CODE, HTML, SPARSE))
-        self.assertTrue(ok)
+        self.assertTrue(self.C._apply_update((CODE, HTML)))
         self.assertEqual((tmp / "client.py").read_text(), CODE)
         self.assertEqual((tmp / "client.html").read_text(), HTML)
-        self.assertEqual((tmp / "crowd_sparse.py").read_text(), SPARSE)
         self.assertTrue((tmp / "client.py.bak").exists())
+        self.assertEqual(sorted(f.name for f in tmp.iterdir()), ["client.html", "client.py", "client.py.bak"])
 
-    def test_apply_update_still_accepts_two_files(self):
+    def test_apply_update_refuses_a_third_file(self):
         import tempfile
         tmp = Path(tempfile.mkdtemp())
         self.C.__file__ = str(tmp / "client.py")
-        self.assertTrue(self.C._apply_update((CODE, HTML)))
-        self.assertFalse((tmp / "crowd_sparse.py").exists())
+        self.assertFalse(self.C._apply_update((CODE, HTML, SPARSE)))
+        self.assertEqual(list(tmp.iterdir()), [])
 
     def test_a_missing_codec_module_degrades_with_one_message_not_a_traceback(self):
         """It must not raise at submit time; it must fall back and say so once."""
-        saved = sys.modules.get("crowd_sparse")
-        sys.modules["crowd_sparse"] = None               # makes `import crowd_sparse` raise
+        package = sys.modules.get(CODEC.rpartition(".")[0])
+        saved, attr = sys.modules.get(CODEC), getattr(package, "sparse", None)
+        sys.modules[CODEC] = None                        # makes importing the codec raise
+        if attr is not None: del package.sparse          # `from . import sparse` would find it there
         try:
             self.C._SPARSE.update(cfg=None, key=("unset",), _reported=False)
             self.assertIsNone(self.C._sparse_config(0.03))
             self.assertTrue(self.C._SPARSE.get("_reported"))
         finally:
             if saved is not None:
-                sys.modules["crowd_sparse"] = saved
+                sys.modules[CODEC] = saved
             else:
-                sys.modules.pop("crowd_sparse", None)
+                sys.modules.pop(CODEC, None)
+            if attr is not None: package.sparse = attr
             self.C._SPARSE.update(cfg=None, key=("unset",), _reported=False)
 
 

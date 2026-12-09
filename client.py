@@ -133,17 +133,13 @@ for _n in ("stdout", "stderr"):
 import requests
 
 log = logging.getLogger("client")
-# crowdgpt_client reads its paths from here, so "next to client.py" keeps meaning what it did
+# crowdgpt.client reads its paths from here, so "next to client.py" keeps meaning what it did
 # when the client was this one file.
 CLIENT_FILE = Path(__file__)
 
 CLIENT_VERSION = "4.23"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
-# The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
-# lacks it starts, trains, and only fails the moment the coordinator asks for sparse deltas.
-# It is published and signed alongside client.py so an update can deliver it.
-SPARSE_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/crowd_sparse.py"
 HTML_URL    = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.html"
 VERSION_SIG_URL = VERSION_URL + ".sig"
 
@@ -203,20 +199,44 @@ def ed25519_verify(public_key, message, signature):
     except Exception: return False
 
 
-# The client's code lives in the crowdgpt_client package next to this file. This file stays the
+# The client's code lives in the crowdgpt/client package next to this file. This file stays the
 # entry point and keeps the trust root (release version, signed manifest, self-update), because it
 # is what the installer and every already-installed updater fetch by name.
-PACKAGE = "crowdgpt_client"
-PACKAGE_MODULES = (
-    "__init__", "launcher",
-    "webviewlib", "errors", "config", "storage", "filelog", "tokenizer", "hardware",
-    "telemetry", "placement", "attention", "transformer", "network", "dataset", "upload",
-    "weights", "optim", "train", "multigpu", "deltas", "autopause", "update_policy",
-    "rounds", "icons", "webpage", "doctor", "jsapi", "tui", "gui",
-    "cli",
+PACKAGE = "crowdgpt"
+PACKAGE_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/"
+PACKAGE_VERSION_FILE = "crowdgpt/client/__init__.py"
+PACKAGE_FILES = (
+    "crowdgpt/__init__.py", "crowdgpt/client/__init__.py",
+    "crowdgpt/client/app/__init__.py", "crowdgpt/client/app/cli.py",
+    "crowdgpt/client/app/doctor.py", "crowdgpt/client/app/gui.py",
+    "crowdgpt/client/app/icons.py", "crowdgpt/client/app/jsapi.py",
+    "crowdgpt/client/app/tui.py", "crowdgpt/client/app/update_policy.py",
+    "crowdgpt/client/app/web.py", "crowdgpt/client/app/webpage.py",
+    "crowdgpt/client/app/webviewlib.py", "crowdgpt/client/core/__init__.py",
+    "crowdgpt/client/core/config.py", "crowdgpt/client/core/errors.py",
+    "crowdgpt/client/core/filelog.py", "crowdgpt/client/core/launcher.py",
+    "crowdgpt/client/core/storage.py", "crowdgpt/client/core/telemetry.py",
+    "crowdgpt/client/device/__init__.py", "crowdgpt/client/device/autopause.py",
+    "crowdgpt/client/device/hardware.py", "crowdgpt/client/device/placement.py",
+    "crowdgpt/client/model/__init__.py", "crowdgpt/client/model/attention.py",
+    "crowdgpt/client/model/tokenizer.py", "crowdgpt/client/model/transformer.py",
+    "crowdgpt/client/training/__init__.py", "crowdgpt/client/training/lowmem/__init__.py",
+    "crowdgpt/client/training/lowmem/mx250/__init__.py", "crowdgpt/client/training/lowmem/mx250/budget.py",
+    "crowdgpt/client/training/lowmem/mx250/engram_pages.py", "crowdgpt/client/training/lowmem/mx250/head.py",
+    "crowdgpt/client/training/lowmem/mx250/tiled.py", "crowdgpt/client/training/mtp.py",
+    "crowdgpt/client/training/multigpu.py", "crowdgpt/client/training/optim.py",
+    "crowdgpt/client/training/paradigms/__init__.py", "crowdgpt/client/training/paradigms/dust.py",
+    "crowdgpt/client/training/paradigms/mosaic.py", "crowdgpt/client/training/paradigms/registry.py",
+    "crowdgpt/client/training/paradigms/relora.py", "crowdgpt/client/training/paradigms/solo.py",
+    "crowdgpt/client/training/rounds.py", "crowdgpt/client/training/train.py",
+    "crowdgpt/client/transfer/__init__.py", "crowdgpt/client/transfer/dataset.py",
+    "crowdgpt/client/transfer/deltas.py", "crowdgpt/client/transfer/network.py",
+    "crowdgpt/client/transfer/sparse.py", "crowdgpt/client/transfer/upload.py",
+    "crowdgpt/client/transfer/weights.py",
 )
-# Manifest key that pins each package file, e.g. "crowdgpt_client/train.py" -> "sha256_pkg_train".
-_PACKAGE_PINS = {f"{PACKAGE}/{m}.py": "sha256_pkg_" + m.strip("_") for m in PACKAGE_MODULES}
+# Manifest key that pins each package file, e.g.
+# "crowdgpt/client/training/train.py" -> "sha256_pkg_client_training_train".
+_PACKAGE_PINS = {f: "sha256_pkg_" + re.sub(r"[^a-z0-9]+", "_", f[len(PACKAGE) + 1:-3]).strip("_") for f in PACKAGE_FILES}
 
 def _parse_version(v):
     try: return tuple(int(x) for x in str(v).strip().split("-")[0].split(".")[:4])
@@ -242,49 +262,8 @@ def _parse_manifest(manifest_bytes):
 
 def _is_sha256(h): return isinstance(h, str) and len(h) == 64 and all(c in "0123456789abcdef" for c in h)
 
-# Files the manifest may pin beyond client.py/client.html. Kept out of _fetch_remote_version's
-# return value on purpose: its three-tuple is consumed in several places, and a manifest without
-# `sha256_clientsparse` (any release before 4.8) must keep working exactly as before.
+# sha256 of each package file, as pinned by the signed manifest that was read last.
 _REMOTE_EXTRA = {}
-
-# Modules the low-memory MX250 path imports lazily, each pinned by its own manifest key. They are
-# fetched at first use rather than through the updater: the updater delivers exactly
-# client.py/client.html/crowd_sparse.py, and it is the *old* client that runs during an update,
-# so a release that introduces new modules cannot ship them through that path. Nothing here is
-# executed unless the signed manifest pins its hash.
-_EXTRA_MODULES = {
-    "mx250_tiled.py": "sha256_mx250tiled",
-    "mx250_head.py": "sha256_mx250head",
-    "mx250_budget.py": "sha256_mx250budget",
-    "mx250_engram_pages.py": "sha256_mx250engrampages",
-}
-EXTRA_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/"
-
-def _ensure_extra_modules():
-    """Download any pinned module that is missing next to client.py, then let the caller import it."""
-    base = Path(__file__).resolve().parent
-    missing = [n for n in _EXTRA_MODULES if not (base / n).exists()]
-    if not missing: return
-    _fetch_remote_version()      # (re)reads the signed manifest into _REMOTE_EXTRA
-    for name in missing:
-        want = _REMOTE_EXTRA.get(name)
-        if not want:
-            raise RuntimeError(
-                f"{name} is missing and the signed release does not pin it. Copy it next to "
-                f"client.py from the repository, or ship it with a signed release.")
-        try:
-            r = requests.get(EXTRA_URL + name, timeout=60); r.raise_for_status(); src = r.text
-        except Exception as e:
-            raise RuntimeError(f"could not download {name}: {e}") from e
-        if hashlib.sha256(src.encode('utf-8')).hexdigest() != want:
-            raise RuntimeError(f"{name} does not match the hash in the signed release")
-        try: compile(src, name, "exec")
-        except Exception as e:
-            raise RuntimeError(f"{name} does not compile: {e}") from e
-        tmp = base / (name + ".new")
-        tmp.write_text(src, encoding="utf-8")
-        os.replace(tmp, base / name)
-        log.info(f"installed {name} ({want[:12]}… from the signed release)")
 
 def _fetch_remote_version():
     if not UPDATE_PUBKEYS: return None, None, None
@@ -298,10 +277,9 @@ def _fetch_remote_version():
         if exp and datetime.datetime.now(datetime.timezone.utc).date() > datetime.date.fromisoformat(exp): return None, None, None
         hash_py, hash_html = m.get("sha256_clientpy", "").lower(), m.get("sha256_clienthtml", "").lower()
         if not (_is_sha256(hash_py) and _is_sha256(hash_html)): return None, None, None
-        # A pinned module the manifest declares must be well formed; one it does not mention is
-        # simply not distributed, which is what every pre-4.8 manifest looks like.
-        for _fname, _key in {"crowd_sparse.py": "sha256_clientsparse",
-                             **_EXTRA_MODULES, **_PACKAGE_PINS}.items():
+        # A package file the manifest pins must be well formed; a manifest that pins none of them
+        # (any release before the package existed) still describes client.py and client.html.
+        for _fname, _key in _PACKAGE_PINS.items():
             _h = m.get(_key, "").lower()
             if _h:
                 if not _is_sha256(_h): return None, None, None
@@ -325,24 +303,13 @@ def _download_new_client(expected_version, expected_hash_py=None, expected_hash_
     if not any(m in code for m in (f'CLIENT_VERSION = "{expected_version}"', f"CLIENT_VERSION = '{expected_version}'")): return None
     if not html.lstrip().lower().startswith("<!doctype html") and "<html" not in html[:500].lower(): return None
     if not all(ph in html for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__")): return None
-    want_sparse = _REMOTE_EXTRA.get("crowd_sparse.py")
-    if not want_sparse:
-        return code, html
-    try:
-        sparse = requests.get(SPARSE_URL, timeout=60); sparse.raise_for_status(); sparse = sparse.text
-    except Exception as e:
-        log.warning(f"Could not download crowd_sparse.py: {e}"); return None
-    if hashlib.sha256(sparse.encode('utf-8')).hexdigest() != want_sparse: return None
-    try: compile(sparse, "crowd_sparse.py", "exec")
-    except Exception: return None
-    return code, html, sparse
+    return code, html
 
 def _apply_update(new_files):
-    if (not isinstance(new_files, tuple) or len(new_files) not in (2, 3)
+    if (not isinstance(new_files, tuple) or len(new_files) != 2
             or not all(isinstance(x, str) for x in new_files)): return False
     base = Path(__file__).resolve().parent
-    targets = {base / n: c for n, c in zip(("client.py", "client.html", "crowd_sparse.py"),
-                                           new_files)}
+    targets = {base / n: c for n, c in zip(("client.py", "client.html"), new_files)}
     backups, temps, replaced = {}, {}, []
     try:
         for target, content in targets.items():
@@ -390,25 +357,25 @@ def _restart_self(resume_training=False):
 
 def _package_version(base):
     """`__version__` of the package on disk, read without importing it."""
-    try: text = (base / PACKAGE / "__init__.py").read_text(encoding="utf-8")
+    try: text = (base / PACKAGE_VERSION_FILE).read_text(encoding="utf-8")
     except OSError: return None
     m = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.M)
     return m.group(1) if m else None
 
 def _ensure_package():
-    """Make crowdgpt_client/ match this client.py, fetching what is missing or stale.
+    """Make crowdgpt/client match this client.py, fetching what is missing or stale.
 
-    An update is applied by the *previous* client, which delivers client.py, client.html and
-    crowd_sparse.py and nothing else. So this file checks its own package before importing it: a
-    package of another version (or none, on the first update from a single-file client) is replaced
-    by the files the signed manifest pins, the same rule as `_ensure_extra_modules`. A checkout or a
+    An update is applied by the *previous* client, which delivers client.py and client.html and
+    nothing else. So this file checks its own package before importing it: a package of another
+    version (or none, on the first update from a single-file client) is replaced by the files the
+    signed manifest pins, each checked against its hash before any is written. A checkout or a
     fresh install already has the matching package and never reaches the network here.
     """
     base = Path(__file__).resolve().parent
     if _package_version(base) == CLIENT_VERSION and all((base / f).is_file() for f in _PACKAGE_PINS): return
     if _fetch_remote_version()[0] != CLIENT_VERSION:
         raise RuntimeError(
-            f"the {PACKAGE}/ folder next to client.py is missing or is not version {CLIENT_VERSION}, and the "
+            f"the {PACKAGE}/client folder next to client.py is missing or is not version {CLIENT_VERSION}, and the "
             f"signed release could not be read or describes another version. Reinstall, or copy {PACKAGE}/ "
             f"from the repository at this version.")
     fetched = {}
@@ -422,7 +389,7 @@ def _ensure_package():
         except OSError: pass
         try:
             # The bytes as served: the hash must not depend on the charset the server declares.
-            r = requests.get(EXTRA_URL + name, timeout=60); r.raise_for_status(); code = r.content
+            r = requests.get(PACKAGE_URL + name, timeout=60); r.raise_for_status(); code = r.content
         except Exception as e:
             raise RuntimeError(f"could not download {name}: {e}") from e
         if hashlib.sha256(code).hexdigest() != want:
@@ -431,23 +398,23 @@ def _ensure_package():
         except Exception as e:
             raise RuntimeError(f"{name} does not compile: {e}") from e
         fetched[name] = code
-    (base / PACKAGE).mkdir(exist_ok=True)
-    # __init__.py carries the version this check reads, so it is written last: an interrupted
-    # run leaves the old version in place and the next start repeats the whole check.
-    for name in sorted(fetched, key=lambda n: n.endswith("__init__.py")):
+    # The file that carries the version this check reads is written last: an interrupted run
+    # leaves the old version in place and the next start repeats the whole check.
+    for name in sorted(fetched, key=lambda n: n == PACKAGE_VERSION_FILE):
+        (base / name).parent.mkdir(parents=True, exist_ok=True)
         tmp = base / (name + ".new")
         tmp.write_bytes(fetched[name])
         os.replace(tmp, base / name)
-    if fetched: log.info(f"installed {len(fetched)} {PACKAGE} module(s) from the signed release")
+    if fetched: log.info(f"installed {len(fetched)} {PACKAGE} file(s) from the signed release")
 
 _ensure_package()
 # The package checked above is the one to import, also when this file was loaded by path.
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from crowdgpt_client import launcher as _launcher
+from crowdgpt.client.core import launcher as _launcher
 _launcher.bind(globals())
-from crowdgpt_client import webviewlib      # before torch, as in the single-file client
+from crowdgpt.client.app import webviewlib      # before torch, as in the single-file client
 import torch
 
 for _stream_name in ("stdout", "stderr"):
@@ -460,12 +427,12 @@ for _stream_name in ("stdout", "stderr"):
 del _stream_name, _stream
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
 
-from crowdgpt_client import (
-    webviewlib, errors, config, storage, filelog, tokenizer, hardware, telemetry, placement,
-    attention, transformer, network, dataset, upload, weights, optim, train, multigpu,
-    deltas, autopause, update_policy, rounds, icons, webpage, doctor, jsapi, tui,
-    gui, cli,
-)
+from crowdgpt.client.core import errors, config, storage, filelog, telemetry
+from crowdgpt.client.device import hardware, placement, autopause
+from crowdgpt.client.model import tokenizer, attention, transformer
+from crowdgpt.client.transfer import network, dataset, upload, weights, deltas
+from crowdgpt.client.training import optim, train, multigpu, rounds
+from crowdgpt.client.app import webviewlib, update_policy, icons, webpage, doctor, jsapi, tui, gui, cli
 
 _MODULES = (
     webviewlib, errors, config, storage, filelog, tokenizer, hardware, telemetry, placement,
@@ -478,7 +445,7 @@ def _owners(name):
     """The package modules whose namespace holds `name`."""
     return [m for m in _MODULES if name in vars(m)]
 
-# `client.<name>` for names that moved into crowdgpt_client, so tools and tests that use the client
+# `client.<name>` for names that moved into crowdgpt.client, so tools and tests that use the client
 # as a module see what they saw when it was one file:
 #   - reading a name gives the current value from the module that defines it;
 #   - assigning or deleting it does so there (and in every module that imports it, for a shared

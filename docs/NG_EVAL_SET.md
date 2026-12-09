@@ -30,7 +30,7 @@ comparing rounds, not as a claim about generalisation.
 ## Build it
 
 ```bash
-python tools/build_eval_manifest.py --out eval/ng-eval-v1 --target-tokens 5000000 --shards 4
+python scripts/build_eval_manifest.py --out eval/ng-eval-v1 --target-tokens 5000000 --shards 4
 ```
 
 The builder pins the dataset revision, tokenizes with the corpus tokenizer,
@@ -43,11 +43,11 @@ someone's cache proves nothing.
 
 ```bash
 # 1. the harness itself must reproduce a number known in advance
-python tools/reproduce_eval.py --model uniform
+python scripts/reproduce_eval.py --model uniform
 #    → loss 11.929284 = ln(151669)
 
 # 2. the real checkpoint (downloads model_bf16 + engram_bf16 from HF)
-python tools/reproduce_eval.py --model client --count 64
+python scripts/reproduce_eval.py --model client --count 64
 ```
 
 `--model uniform` scores uniform logits, whose loss is exactly

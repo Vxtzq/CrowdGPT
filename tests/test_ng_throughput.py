@@ -1,4 +1,4 @@
-"""Tests for the throughput harness (``tools/bench_throughput.py``).
+"""Tests for the throughput harness (``scripts/bench_throughput.py``).
 
 The harness drives ``client.py``'s production training step, so these tests
 check the parts that must not drift: the projection arithmetic and one real
@@ -16,8 +16,8 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-if str(REPO_ROOT / "tools") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "tools"))
+if str(REPO_ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 try:
     import numpy  # noqa: F401

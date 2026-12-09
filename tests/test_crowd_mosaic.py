@@ -19,7 +19,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from crowd_mosaic import (MosaicConfig, MosaicError, aggregate, attach, fit_head, local_delta,  # noqa: E402
+from crowdgpt.client.training.paradigms.mosaic import (MosaicConfig, MosaicError, aggregate, attach, fit_head, local_delta,  # noqa: E402
                           median_clip, slice_of)
 from test_crowd_solo import _FakeModel, _batch  # noqa: E402
 

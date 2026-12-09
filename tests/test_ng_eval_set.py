@@ -17,22 +17,22 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-if str(REPO_ROOT / "tools") not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT / "tools"))
+if str(REPO_ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 try:
     import numpy as np
 except ImportError:  # pragma: no cover - CI without numpy
     np = None
 
-try:  # needs numpy (crowdgpt_ng.eval); the stdlib-only CI job does not have it
+try:  # needs numpy (crowdgpt.ng.eval); the stdlib-only CI job does not have it
     import build_eval_manifest
 except ImportError:  # pragma: no cover - CI path
     build_eval_manifest = None
 
 
 def _write_manifest(root: Path, *, tokens: int = 4096, seq_len: int = 64, stride: int = 32) -> Path:
-    from crowdgpt_ng.eval import build_manifest
+    from crowdgpt.ng.eval import build_manifest
 
     shard = root / "eval" / "synthetic" / "shard-000.bin"
     shard.parent.mkdir(parents=True, exist_ok=True)
@@ -96,7 +96,7 @@ class ReproduceTests(unittest.TestCase):
         self.assertEqual(result["manifest_sha256"], result["manifest_sha256"].lower())
 
     def test_tampered_shard_is_rejected_before_scoring(self):
-        from crowdgpt_ng.eval import EvalError
+        from crowdgpt.ng.eval import EvalError
 
         shard = self.root / "eval" / "synthetic" / "shard-000.bin"
         raw = bytearray(shard.read_bytes())

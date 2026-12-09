@@ -341,7 +341,7 @@ While the dashboard is running:
 
 The client checks for updates on start and between rounds. An update is only installed if its manifest is signed with the maintainer's key, so a compromised repository or account can't push code to clients. `--no-update` skips the check. Headless and web runs install signed updates automatically, the desktop app asks first. Set `CROWDGPT_UPDATE_POLICY=off` to stay on the version you have. Details in [SECURITY.md](./SECURITY.md).
 
-When releasing a client change, bump `CLIENT_VERSION` in `client.py` and `__version__` in `crowdgpt_client/__init__.py` to the same strictly newer value and re-sign `docs/version.txt` (the client fetches `docs/version.txt.sig`). Clients ignore a version they already run, so re-signing the same version will not reach anyone.
+When releasing a client change, bump `CLIENT_VERSION` in `client.py` and `__version__` in `crowdgpt/client/__init__.py` to the same strictly newer value and re-sign `docs/version.txt` (the client fetches `docs/version.txt.sig`). Clients ignore a version they already run, so re-signing the same version will not reach anyone.
 
 
 ## 🔧 Troubleshooting
@@ -466,7 +466,7 @@ the wire. Backprop path only — a MOSAIC or SOLO slice has no readout of its ow
   
 ### Pre-flight a coordinator before a real round
 
-`tools/rocm_client_push.py --url <coordinator> --token <token>` syncs the current
+`scripts/rocm_client_push.py --url <coordinator> --token <token>` syncs the current
 client to the ROCm test box, runs `--doctor`, then `--dry-run` — which exercises
 auth and `GET /fl/task?skip_weights=true` and returns before any training or
 upload, so exit 0 means a real round will get that far. (Bulk file transfer goes

@@ -38,7 +38,7 @@ import torch.nn as nn
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-import crowd_mosaic as mosaic_mod  # noqa: E402
+from crowdgpt.client.training.paradigms import mosaic as mosaic_mod  # noqa: E402
 
 V, D, L, H, T, B = 4096, 1024, 24, 16, 512, 4
 DEV = torch.device(os.environ.get("SOLO_DEV") or ("cuda" if torch.cuda.is_available() else "cpu"))
@@ -318,7 +318,7 @@ def run_solo(tokens, modules=2, lr=3e-4, eval_every=500_000):
     and it persists across steps. This separates "splitting the model costs
     accuracy" from "MOSAIC's outer aggregation costs accuracy".
     """
-    import crowd_paradigm as CP
+    from crowdgpt.client.training.paradigms import registry as CP
 
     torch.manual_seed(0)
     model = build().to(DEV)

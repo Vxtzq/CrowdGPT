@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _client_files import client_source  # noqa: E402
 
-import crowd_sparse as S
+from crowdgpt.client.transfer import sparse as S
 
 
 def _write(delta, frac, total=None, residual=None, pieces=None):

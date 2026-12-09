@@ -15,7 +15,7 @@ until an evaluator answers.
 | `POST {prefix}/eval` | coordinator → evaluator | `{round, globalStep, checkpoint}` | `{loss, ciLow, ciHigh, …}` | publish `heldoutLoss` in `status.json` |
 | `POST {prefix}/gate` | coordinator → evaluator | `{step, round, previousAcceptedLoss, candidate{modelUrl, engramUrl, modelSha256, …}}` | `{loss, ciLow, ciHigh, windows, …}` | decide accept / reject, and roll back in `enforce` |
 
-`tools/hivemind_eval_service.py` serves both from the same process, plus the
+`scripts/hivemind_eval_service.py` serves both from the same process, plus the
 HiveMind job/receipt routes. `/gate` downloads the staged candidate, verifies
 the declared SHA-256, and scores it on `ng-eval-v1` with `client.py`'s own
 model, so the gate measures the same forward pass the swarm trains. If it
@@ -42,8 +42,8 @@ export CROWDGPT_HIVEMIND_EVALUATOR_KEYS=<64 hex chars>
 export CROWDGPT_HIVEMIND_SERVER_SECRET=<32+ bytes>
 export CROWDGPT_EVAL_MANIFEST=eval/ng-eval-v1/manifest.json
 export CROWDGPT_EVAL_COUNT=64
-python tools/hivemind_eval_service.py --print-config   # gate block must not say "missing"
-python tools/hivemind_eval_service.py --serve --host 0.0.0.0 --port 8099
+python scripts/hivemind_eval_service.py --print-config   # gate block must not say "missing"
+python scripts/hivemind_eval_service.py --serve --host 0.0.0.0 --port 8099
 ```
 
 Coordinator:
@@ -106,7 +106,7 @@ Both are one request and need no deploy.
   reachable from the evaluator host) or a digest mismatch. The coordinator
   treats it as "evaluator unavailable".
 - **Rejections on a healthy model** — compare `loss` for the same round with
-  `python tools/reproduce_eval.py --model client --count 64`. If the two
+  `python scripts/reproduce_eval.py --model client --count 64`. If the two
   disagree, the evaluator is scoring a different checkpoint than the one that
   was published; stop and fix that before trusting any rejection.
 - **A rejected round that should have passed** — check `LOSS_TOLERANCE`; a

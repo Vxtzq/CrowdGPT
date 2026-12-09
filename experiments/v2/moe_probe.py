@@ -31,7 +31,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import crowd_mosaic  # noqa: E402  (production merge rule: mean + outer_lr*step)
+from crowdgpt.client.training.paradigms import mosaic as crowd_mosaic  # noqa: E402  (production merge rule: mean + outer_lr*step)
 
 DEV = torch.device(os.environ.get("SOLO_DEV", "cuda" if torch.cuda.is_available() else "cpu"))
 

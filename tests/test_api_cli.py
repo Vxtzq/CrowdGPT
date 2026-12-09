@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest import mock
 
-import crowd_web as cw
+from crowdgpt.client.app import web as cw
 from test_coordinator_rejected import REPO, SERVER, _Events, _fast_sleep, client
 
 

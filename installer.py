@@ -443,10 +443,10 @@ WINDOWS_APP_ID = "Vxtzq.CrowdGPT.1"
 def embedded_ico_bytes(client_py: Path):
     """The multi-size icon embedded in the client (_EMBEDDED_ICO_B64), or None.
 
-    It is in crowdgpt_client/icons.py next to client.py; a single-file client has it in client.py.
+    It is in crowdgpt/client/app/icons.py next to client.py; a single-file client has it in client.py.
     """
     client_py = Path(client_py)
-    for source in (client_py.parent / "crowdgpt_client" / "icons.py", client_py):
+    for source in (client_py.parent / "crowdgpt" / "client" / "app" / "icons.py", client_py):
         try:
             src = source.read_text(encoding="utf-8", errors="replace")
         except OSError:

@@ -19,7 +19,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import crowd_web as cw
+from crowdgpt.client.app import web as cw
 from test_coordinator_rejected import _load_client, client
 
 
@@ -890,16 +890,25 @@ class ImportWebStack(unittest.TestCase):
         self.assertTrue(callable(mod.parse_args))
 
 
+WEB_MODULE = "crowdgpt.client.app.web"
+
+
 class ImportCrowdWeb(unittest.TestCase):
-    """The updater ships only client.py and client.html, so crowd_web.py may be missing."""
+    """A broken or missing web UI module must not stop the client from starting."""
     def setUp(self):
         missing = object()
-        saved = sys.modules.get("crowd_web", missing)
-        sys.modules["crowd_web"] = None  # an import of it raises ImportError
+        saved = sys.modules.get(WEB_MODULE, missing)
+        sys.modules[WEB_MODULE] = None  # an import of it raises ImportError
+
+        # `from . import web` is satisfied by the attribute on the package once anything imported it.
+        package = sys.modules.get(WEB_MODULE.rpartition(".")[0])
+        had = getattr(package, "web", missing)
+        if had is not missing: del package.web
 
         def restore():
-            if saved is missing: sys.modules.pop("crowd_web", None)
-            else: sys.modules["crowd_web"] = saved
+            if saved is missing: sys.modules.pop(WEB_MODULE, None)
+            else: sys.modules[WEB_MODULE] = saved
+            if had is not missing: package.web = had
         self.addCleanup(restore)
 
     def test_client_runs_without_crowd_web(self):
@@ -909,7 +918,7 @@ class ImportCrowdWeb(unittest.TestCase):
         with mock.patch("sys.argv", ["client.py", "--headless"]):
             self.assertTrue(mod.parse_args().headless)
         self.assertIn("<", mod.render_client_html("<html>__VERSION__</html>"))
-        with self.assertRaisesRegex(RuntimeError, "crowd_web.py"):
+        with self.assertRaisesRegex(RuntimeError, "app/web.py"):
             mod._import_crowd_web()
 
     def test_client_has_no_web_code_left(self):
