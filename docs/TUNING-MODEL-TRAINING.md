@@ -142,6 +142,8 @@ The report has three parts:
   full device, other programs holding memory, steps more than twice as long as the median, or
   an unusual share of time spent reading batches or in the optimizer.
 
+Full description, with the file format and every rule: [PROFILING-MEMORY-USAGE.md](PROFILING-MEMORY-USAGE.md).
+
 Code: sections and report in [core/profiler.py](../crowdgpt/client/core/profiler.py) (`diagnose`
 holds the hotspot rules), device readings in
 [device/memory_probe.py](../crowdgpt/client/device/memory_probe.py).

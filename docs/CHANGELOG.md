@@ -44,7 +44,7 @@ What someone running or operating the client can notice.
 
 - `--profile-log PATH` (or `CROWDGPT_PROFILE_LOG`): profiles each round. Time per section of the
   training step, a memory sample per second, and a report naming what slows the round down. Off
-  by default.
+  by default. See `docs/PROFILING-MEMORY-USAGE.md`.
 - `HF_ENDPOINT`: the address weights and token shards are fetched from, previously written in
   the code. It is the variable Hugging Face's own tools read, so a mirror set there now applies
   to the client too.
@@ -74,12 +74,12 @@ What someone running or operating the client can notice.
 |---|---|
 | `client.py`, 8,681 lines | `client.py`, 540 lines (trust root, package check, compatibility facade) and `crowdgpt/client/`, about 145 files |
 | `crowd_web.py`, `crowd_sparse.py`, `crowd_mtp.py`, paradigm and MX250 files in the root | `crowdgpt/client/app/`, `transfer/`, `training/`, `training/paradigms/`, `training/lowmem/mx250/` |
-| `crowdgpt_ng/` | `crowdgpt/ng/` |
+| `crowdgpt_ng/` | `crowdgpt/ng/` (imports change from `crowdgpt_ng` to `crowdgpt.ng`) |
 | `hivemind_bridge.py`, loss-check files | `crowdgpt/hivemind/` |
 | `crowd_diloco.py`, `crowd_jepa.py` | `crowdgpt/research/` |
 | `tools/`, `sign.py` | `scripts/` |
 | `Dockerfile`, `docker-compose*.yml` | `docker/` |
-| `client_legacy.py` | removed |
+| `client_legacy.py`, `install_old.sh`, `install_old.bat` | removed |
 
 The client package has six areas with one-way imports, enforced by a test:
 
@@ -110,8 +110,15 @@ of the round function. Cross-module names are written `module.name`.
 
 **Tooling**
 
-- `pyproject.toml` and `uv.lock` for development installs; `crowdgpt` and
-  `crowdgpt-offline-round` console commands. Volunteers do not need them.
+- The [uv](https://docs.astral.sh/uv/) package manager for local development: `pyproject.toml`
+  and `uv.lock` describe the project, `uv sync --extra <cpu|cuda|rocm|xpu>` creates an isolated
+  `.venv/` with pinned versions, and `uv run` executes inside it without activating anything.
+  `crowdgpt` and `crowdgpt-offline-round` are console commands of that environment. Volunteers
+  do not need any of it: the installers and Docker images still use `requirements*.txt`.
+- Under uv the desktop window's Qt backend (`pywebview[qt]`) is a default dependency. On Linux
+  `pywebview` has no window backend of its own, so `uv run crowdgpt` failed there with "You must
+  have either QT or GTK"; `install.sh` already installed Qt for the same reason.
+- `ruff` is in the development dependencies. It is not configured or enforced yet.
 - CI workflows follow the moved paths (`scripts/`, `docker/`).
 
 **Documentation**
