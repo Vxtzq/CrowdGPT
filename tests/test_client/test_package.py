@@ -102,7 +102,9 @@ class EnsurePackageTest(unittest.TestCase):
             self.downloads.append(name)
             return mock.Mock(content=self.files[name].encode("utf-8"), raise_for_status=lambda: None)
 
+        # No waiting between attempts here: retries are covered in test_package_fetch.py.
         for target, attr, new in ((client, "__file__", str(self.home / "client.py")),
+                                  (client, "_PACKAGE_RETRY_DELAYS", ()),
                                   (client, "_fetch_remote_version", mock.Mock(side_effect=fetch)),
                                   (client.requests, "get", get)):
             p = mock.patch.object(target, attr, new)
@@ -161,8 +163,8 @@ class EnsurePackageTest(unittest.TestCase):
 
     def test_a_release_of_another_version_is_not_used(self):
         # Its hashes describe other files than the ones this client.py needs.
-        self.remote_version = "999.0"
-        with self.assertRaisesRegex(RuntimeError, "missing or is not version"):
+        self.remote_version = "0.1"
+        with self.assertRaisesRegex(RuntimeError, "missing or is not version .* describes version 0.1"):
             client._ensure_package()
         self.assertEqual(self.downloads, [])
 

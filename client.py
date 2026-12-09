@@ -119,7 +119,7 @@ os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 # asked for. One worker still answers any lazy compile; the other 31 are pure overhead.
 os.environ.setdefault("TORCHINDUCTOR_COMPILE_THREADS", "1")
 
-import sys, io, re, base64, collections, datetime, hashlib, logging, shutil, subprocess, types
+import sys, io, re, base64, collections, datetime, hashlib, logging, shutil, subprocess, time, types
 _DOCTOR_ONLY = __name__ == "__main__" and "--doctor" in sys.argv[1:]
 if _DOCTOR_ONLY:
     sys.dont_write_bytecode = True
@@ -408,6 +408,10 @@ def _package_version(base):
     m = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.M)
     return m.group(1) if m else None
 
+# Seconds to wait before each new attempt when the package cannot be fetched. Together they outlast
+# the few minutes during which the CDN may still serve a manifest and files of two different pushes.
+_PACKAGE_RETRY_DELAYS = (5, 15, 30, 60, 120, 300)
+
 def _ensure_package():
     """Make crowdgpt/client match this client.py, fetching what is missing or stale.
 
@@ -416,23 +420,51 @@ def _ensure_package():
     version (or none, on the first update from a single-file client) is replaced by the files the
     signed manifest pins, each checked against its hash before any is written. A checkout or a
     fresh install already has the matching package and never reaches the network here.
+
+    The previous client is gone by now, so a failure here must not need a repair by hand: the fetch
+    is tried again with growing pauses (files already checked are kept), and when it gives up nothing
+    on disk is trusted that was not verified, so the next start simply repeats the check.
     """
     base = Path(__file__).resolve().parent
     if _package_version(base) == CLIENT_VERSION and all((base / f).is_file() for f in _PACKAGE_PINS): return
-    if _fetch_remote_version()[0] != CLIENT_VERSION:
+    fetched = {}
+    for delay in _PACKAGE_RETRY_DELAYS + (None,):
+        try: return _install_package(base, fetched)
+        except RuntimeError as e:
+            if delay is None:
+                raise RuntimeError(
+                    f"{e}. CrowdGPT {CLIENT_VERSION} cannot start without its {PACKAGE}/client folder. Nothing "
+                    f"needs to be repaired: start the client again later (when the network is back, or the "
+                    f"release is fully published) and it will fetch the folder by itself.") from e
+            log.warning(f"{PACKAGE} package: {e}; trying again in {delay} s")
+            time.sleep(delay)
+
+def _install_package(base, fetched):
+    """One attempt of `_ensure_package`. `fetched` keeps the verified downloads between attempts."""
+    remote, hash_py, hash_html = _fetch_remote_version()
+    if remote and _parse_version(remote) > _parse_version(CLIENT_VERSION):
+        # A newer release was published before this one got its package: the files of this version
+        # are no longer served. Take the entry point of that release, as the updater would have.
+        downloaded = _download_new_client(remote, hash_py, hash_html)
+        if downloaded and _apply_update(downloaded):
+            log.warning(f"release {remote} replaced {CLIENT_VERSION} before its package was fetched; restarting as {remote}")
+            _restart_self(os.environ.get("CROWDGPT_RESUME_TRAINING") == "1")
+        raise RuntimeError(f"the signed release is now version {remote} and its client.py could not be installed")
+    if remote != CLIENT_VERSION:
         raise RuntimeError(
             f"the {PACKAGE}/client folder next to client.py is missing or is not version {CLIENT_VERSION}, and the "
-            f"signed release could not be read or describes another version. Reinstall, or copy {PACKAGE}/ "
-            f"from the repository at this version.")
-    fetched = {}
+            f"signed release " + (f"describes version {remote}" if remote else "could not be read (no network, or not published yet)"))
     for name in _PACKAGE_PINS:
         want = _REMOTE_EXTRA.get(name)
         if not want:
             raise RuntimeError(f"{name} is required and the signed release does not pin it")
         target = base / name
         try:
-            if hashlib.sha256(target.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == want: continue
+            if hashlib.sha256(target.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == want:
+                fetched.pop(name, None); continue
         except OSError: pass
+        if name in fetched and hashlib.sha256(fetched[name]).hexdigest() == want: continue
+        fetched.pop(name, None)
         try:
             # The bytes as served: the hash must not depend on the charset the server declares.
             r = requests.get(PACKAGE_URL + name, timeout=60); r.raise_for_status(); code = r.content
@@ -445,12 +477,22 @@ def _ensure_package():
             raise RuntimeError(f"{name} does not compile: {e}") from e
         fetched[name] = code
     # The file that carries the version this check reads is written last: an interrupted run
-    # leaves the old version in place and the next start repeats the whole check.
-    for name in sorted(fetched, key=lambda n: n == PACKAGE_VERSION_FILE):
-        (base / name).parent.mkdir(parents=True, exist_ok=True)
-        tmp = base / (name + ".new")
-        tmp.write_bytes(fetched[name])
-        os.replace(tmp, base / name)
+    # leaves the old version in place and the next start repeats the whole check. Each file is
+    # flushed to disk before it takes its name, so a power cut cannot leave an empty module
+    # under a version file that says the package is complete.
+    try:
+        for name in sorted(fetched, key=lambda n: n == PACKAGE_VERSION_FILE):
+            (base / name).parent.mkdir(parents=True, exist_ok=True)
+            tmp = base / (name + ".new")
+            with open(tmp, "wb") as f:
+                f.write(fetched[name]); f.flush(); os.fsync(f.fileno())
+            os.replace(tmp, base / name)
+    except OSError as e:
+        raise RuntimeError(f"could not write {name}: {e}") from e
+    # A run that was killed between writing a file and renaming it left its temporary copy behind.
+    for stale in (base / PACKAGE).rglob("*.py.new"):
+        try: stale.unlink()
+        except OSError: pass
     if fetched: log.info(f"installed {len(fetched)} {PACKAGE} file(s) from the signed release")
 
 _ensure_package()
