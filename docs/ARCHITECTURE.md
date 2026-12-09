@@ -38,7 +38,7 @@ The client trains for 1 hour, then sends back the trained model to the server as
 [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv sync --extra cpu                 # or --extra cuda / --extra rocm; add --extra web, --extra gui
+uv sync --extra cpu                 # or --extra cuda / rocm / xpu; add --extra web, --extra gui
 uv run crowdgpt --headless --anon   # same arguments as `python client.py`
 uv run pytest                       # or: uv run python -m unittest discover -s tests
 ```

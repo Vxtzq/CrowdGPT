@@ -1,6 +1,6 @@
 # Project metadata for working on CrowdGPT from a checkout, with uv (https://docs.astral.sh/uv/):
 #
-#     uv sync --extra cpu                 # or: --extra cuda / --extra rocm; add --extra web, --extra gui
+#     uv sync --extra cpu                 # or: --extra cuda / rocm / xpu; add --extra web, --extra gui
 #     uv run crowdgpt --headless --anon   # the client; same arguments as `python client.py`
 #     uv run pytest                       # the tests
 #
@@ -37,6 +37,8 @@ cpu = ["torch>=2.6.0"]
 cuda = ["torch>=2.6.0 ; sys_platform != 'darwin'"]
 # triton-rocm is torch's own dependency; it is listed so that it can be pinned to the ROCm index.
 rocm = ["torch>=2.6.0 ; sys_platform == 'linux'", "triton-rocm ; sys_platform == 'linux'"]
+# Intel Arc / Data Center GPUs. triton-xpu is listed for the same reason as triton-rocm.
+xpu = ["torch>=2.6.0 ; sys_platform == 'linux' or sys_platform == 'win32'", "triton-xpu ; sys_platform == 'linux' and platform_machine == 'x86_64'"]
 # The web UI (--web) and the desktop window (pywebview needs a GUI toolkit on Linux).
 web = ["fastapi>=0.110", "uvicorn>=0.29", "opentelemetry-api<1.46"]
 gui = ["pywebview"]
@@ -53,17 +55,19 @@ Repository = "https://github.com/Vxtzq/CrowdGPT"
 dev = ["pytest", "httpx", "pyyaml", "cryptography", "fastapi>=0.110", "uvicorn>=0.29", "opentelemetry-api<1.46"]
 
 [tool.uv]
-conflicts = [[{ extra = "cpu" }, { extra = "cuda" }, { extra = "rocm" }]]
+conflicts = [[{ extra = "cpu" }, { extra = "cuda" }, { extra = "rocm" }, { extra = "xpu" }]]
 
 [tool.uv.sources]
 torch = [
     { index = "pytorch-cpu", extra = "cpu" },
     { index = "pytorch-cuda", extra = "cuda" },
     { index = "pytorch-rocm", extra = "rocm" },
+    { index = "pytorch-xpu", extra = "xpu" },
 ]
 triton-rocm = [{ index = "pytorch-rocm", extra = "rocm" }]
+triton-xpu = [{ index = "pytorch-xpu", extra = "xpu" }]
 
-# The same indexes as requirements.txt, requirements_cuda.txt and requirements_rocm.txt.
+# The same indexes as requirements.txt, requirements_cuda.txt and requirements_rocm.txt, plus Intel's.
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
@@ -77,6 +81,11 @@ explicit = true
 [[tool.uv.index]]
 name = "pytorch-rocm"
 url = "https://download.pytorch.org/whl/rocm7.2"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-xpu"
+url = "https://download.pytorch.org/whl/xpu"
 explicit = true
 
 [tool.setuptools]
