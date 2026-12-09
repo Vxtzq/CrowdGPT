@@ -32,15 +32,15 @@ class _Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.path = Path(self.tmp.name) / "throughput.json"
-        self.real_path = getattr(client, "THROUGHPUT_FILE", None)
+        self.real_path = getattr(client.throughput, "THROUGHPUT_FILE", None)
         # create=True: on a client without the feature the attribute does not exist.
-        patcher = mock.patch.object(client, "THROUGHPUT_FILE", self.path, create=True)
+        patcher = mock.patch.object(client.throughput, "THROUGHPUT_FILE", self.path, create=True)
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(self.tmp.cleanup)
 
     def fn(self, name):
-        f = getattr(client, name, None)
+        f = getattr(client.throughput, name, None)
         if f is None:
             self.fail(f"client.{name} not found")
         return f
@@ -53,26 +53,26 @@ class _Base(unittest.TestCase):
 class HeaderTest(_Base):
     def test_absent_before_any_measured_task(self):
         self.assertFalse(self.path.exists())
-        self.assertNotIn(HEADER, client._hardware_headers())
+        self.assertNotIn(HEADER, client.client_headers._hardware_headers())
 
     def test_present_after_one_task(self):
         self.record("fp32", 450.0)
-        self.assertEqual(client._hardware_headers().get(HEADER), "450")
+        self.assertEqual(client.client_headers._hardware_headers().get(HEADER), "450")
 
     def test_slower_precision_is_reported(self):
         self.record("bf16", 4267.0)
-        self.assertEqual(client._hardware_headers().get(HEADER), "4267")
+        self.assertEqual(client.client_headers._hardware_headers().get(HEADER), "4267")
         self.record("fp32", 2001.0)
-        self.assertEqual(client._hardware_headers().get(HEADER), "2001")
+        self.assertEqual(client.client_headers._hardware_headers().get(HEADER), "2001")
 
     def test_estimate_follows_recent_tasks(self):
         self.record("fp32", 400.0)
         self.record("fp32", 500.0)
-        self.assertEqual(client._hardware_headers().get(HEADER), "450")
+        self.assertEqual(client.client_headers._hardware_headers().get(HEADER), "450")
 
     def test_another_device_does_not_leak_in(self):
         self.record("fp32", 150.0, key="CPU|CPU")
-        self.assertNotIn(HEADER, client._hardware_headers())
+        self.assertNotIn(HEADER, client.client_headers._hardware_headers())
 
 
 class ShortRunTest(_Base):
@@ -83,18 +83,18 @@ class ShortRunTest(_Base):
                                 (4096, float("nan")), (4096, float("inf")), (None, 600.0)):
             self.assertIsNone(record(key, "bf16", tokens, seconds), (tokens, seconds))
         self.assertFalse(self.path.exists())
-        self.assertNotIn(HEADER, client._hardware_headers())
+        self.assertNotIn(HEADER, client.client_headers._hardware_headers())
 
     def test_a_short_run_does_not_move_an_existing_estimate(self):
         self.record("fp32", 450.0)
         self.fn("_record_throughput")(self.fn("_throughput_key")(), "fp32", 4096 * 2, 3.0)
-        self.assertEqual(client._hardware_headers().get(HEADER), "450")
+        self.assertEqual(client.client_headers._hardware_headers().get(HEADER), "450")
 
 
 class PersistenceTest(_Base):
     def test_value_is_saved_next_to_the_other_state_files(self):
         # CHECKPOINT_DIR, beside device_id.json and auth_token.json (a volume in Docker).
-        self.assertEqual(self.real_path, client.CHECKPOINT_DIR / "throughput.json")
+        self.assertEqual(self.real_path, client.storage.CHECKPOINT_DIR / "throughput.json")
         self.record("fp32", 450.0)
         self.assertTrue(self.path.exists())
         self.assertEqual([p.name for p in Path(self.tmp.name).iterdir()], ["throughput.json"])
@@ -115,14 +115,14 @@ class PersistenceTest(_Base):
 
     def test_corrupt_file_is_ignored_and_replaced(self):
         self.path.write_text("{not json", encoding="utf-8")
-        self.assertNotIn(HEADER, client._hardware_headers())
+        self.assertNotIn(HEADER, client.client_headers._hardware_headers())
         self.record("fp32", 300.0)
-        self.assertEqual(client._hardware_headers().get(HEADER), "300")
+        self.assertEqual(client.client_headers._hardware_headers().get(HEADER), "300")
 
 
 class TrainingLoopTest(unittest.TestCase):
     def test_training_loop_records_tokens_over_training_time(self):
-        src = inspect.getsource(client.run_single_round_wrapper)
+        src = inspect.getsource(client.rounds.run_single_round_wrapper)
         for needle in ("_train_tt0 = tt",
                        "_train_s = time.monotonic() - _train_t0",
                        'throughput._record_throughput(\n            throughput._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)',

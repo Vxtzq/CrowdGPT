@@ -27,30 +27,30 @@ def _args(**kw):
 
 class RunLogin(unittest.TestCase):
     def setUp(self):
-        client.AUTH_TOKEN_FILE.unlink(missing_ok=True)
-        self.addCleanup(client.AUTH_TOKEN_FILE.unlink, missing_ok=True)
+        client.storage.AUTH_TOKEN_FILE.unlink(missing_ok=True)
+        self.addCleanup(client.storage.AUTH_TOKEN_FILE.unlink, missing_ok=True)
 
     def test_success_saves_a_session_that_headless_and_the_app_can_reuse(self):
-        with mock.patch.object(client, "do_login", return_value=("tok-123", None)) as login:
-            self.assertEqual(client.run_login(_args()), 0)
+        with mock.patch.object(client.accounts, "do_login", return_value=("tok-123", None)) as login:
+            self.assertEqual(client.account_cli.run_login(_args()), 0)
         login.assert_called_once_with(SERVER, "alice", "hunter22")
-        saved = json.loads(client.AUTH_TOKEN_FILE.read_text())
+        saved = json.loads(client.storage.AUTH_TOKEN_FILE.read_text())
         self.assertEqual(saved, {"token": "tok-123", "username": "alice", "server": SERVER, "remember": True})
 
     def test_rejected_login_keeps_the_previous_session(self):
-        client._save_auth_token(SERVER, "alice", "old-token", True)
-        with mock.patch.object(client, "do_login", return_value=(None, "invalid_credentials")):
-            self.assertEqual(client.run_login(_args(password="wrong")), 1)
-        self.assertEqual(json.loads(client.AUTH_TOKEN_FILE.read_text())["token"], "old-token")
+        client.accounts._save_auth_token(SERVER, "alice", "old-token", True)
+        with mock.patch.object(client.accounts, "do_login", return_value=(None, "invalid_credentials")):
+            self.assertEqual(client.account_cli.run_login(_args(password="wrong")), 1)
+        self.assertEqual(json.loads(client.storage.AUTH_TOKEN_FILE.read_text())["token"], "old-token")
 
     def test_without_a_password_or_terminal_it_fails_instead_of_hanging(self):
         env = {k: v for k, v in os.environ.items() if k != "CROWDGPT_PASSWORD"}
         with mock.patch.dict(os.environ, env, clear=True), \
                 mock.patch("sys.stdin", io.StringIO("")), \
-                mock.patch.object(client, "do_login") as login:
-            self.assertEqual(client.run_login(_args(password=None)), 2)
+                mock.patch.object(client.accounts, "do_login") as login:
+            self.assertEqual(client.account_cli.run_login(_args(password=None)), 2)
         login.assert_not_called()
-        self.assertFalse(client.AUTH_TOKEN_FILE.exists())
+        self.assertFalse(client.storage.AUTH_TOKEN_FILE.exists())
 
 
 class DiagnosticLogs(unittest.TestCase):
@@ -61,7 +61,7 @@ class DiagnosticLogs(unittest.TestCase):
 
         with TemporaryDirectory() as tmp:
             path = Path(tmp) / "client.log"
-            handler = client._ClientFileLog(path, maxBytes=185, backupCount=2, encoding="utf-8", delay=True)
+            handler = client.filelog._ClientFileLog(path, maxBytes=185, backupCount=2, encoding="utf-8", delay=True)
             self.addCleanup(handler.close)
             for _ in range(4):
                 handler.handle(logging.LogRecord("crowdgpt", logging.INFO, "", 0,
@@ -84,9 +84,9 @@ class DiagnosticLogs(unittest.TestCase):
 
         calls = []
         msvcrt = SimpleNamespace(LK_LOCK="lock", LK_UNLCK="unlock", locking=lambda fd, mode, size: calls.append(mode))
-        with TemporaryDirectory() as tmp, mock.patch.object(client, "msvcrt", msvcrt), \
+        with TemporaryDirectory() as tmp, mock.patch.object(client.storage, "msvcrt", msvcrt), \
              mock.patch.object(client.os, "name", "nt"):
-            with client._local_file_lock(os.path.join(tmp, "client.log.lock")):
+            with client.storage._local_file_lock(os.path.join(tmp, "client.log.lock")):
                 calls.append("write")
         self.assertEqual(calls, ["lock", "write", "unlock"])
 class ReadOnlyDoctor(unittest.TestCase):
@@ -95,33 +95,37 @@ class ReadOnlyDoctor(unittest.TestCase):
         from tempfile import TemporaryDirectory
 
         with TemporaryDirectory() as tmp, \
-             mock.patch.multiple(client, _doctor_package_version=mock.DEFAULT,
-                                 get_available_backends=mock.DEFAULT, _doctor_update_probe=mock.DEFAULT,
-                                 _doctor_http_probe=mock.DEFAULT, _doctor_self_test=mock.DEFAULT) as probes:
+             mock.patch.multiple(client.doctor_probes, _doctor_package_version=mock.DEFAULT,
+                                 _doctor_update_probe=mock.DEFAULT,
+                                 _doctor_http_probe=mock.DEFAULT, _doctor_self_test=mock.DEFAULT) as probes, \
+             mock.patch.multiple(client.hwprobe, get_available_backends=mock.DEFAULT) as hw_probes:
+            probes.update(hw_probes)
             probes["get_available_backends"].return_value = {"cpu": True}
             probes["_doctor_update_probe"].return_value = {"checked": False, "error": ""}
             probes["_doctor_http_probe"].return_value = {"ok": True, "status": 200, "ms": 1}
             probes["_doctor_self_test"].return_value = {"status": "ok", "detail": "fixture"}
             checkpoint = Path(tmp) / "missing" / "checkpoints"
-            with mock.patch.object(client, "CHECKPOINT_DIR", checkpoint):
-                client._doctor_collect_report(argparse.Namespace(server="https://example.invalid", backend="cpu", vram_gb=0))
+            with mock.patch.object(client.storage, "CHECKPOINT_DIR", checkpoint):
+                client.doctor_report._doctor_collect_report(argparse.Namespace(server="https://example.invalid", backend="cpu", vram_gb=0))
             self.assertFalse(checkpoint.parent.exists())
 class SafeDiagnostics(unittest.TestCase):
     def test_only_sends_saved_session_to_its_coordinator(self):
         target = "https://saved.invalid"
         session = {"present": True, "username": "fixture", "server": target}
         response = {"ok": True, "status": 200, "ms": 1, "error": None}
-        with mock.patch.multiple(client, _doctor_package_version=mock.DEFAULT,
-                                 get_available_backends=mock.DEFAULT, _doctor_update_probe=mock.DEFAULT,
+        with mock.patch.multiple(client.doctor_probes, _doctor_package_version=mock.DEFAULT,
+                                 _doctor_update_probe=mock.DEFAULT,
                                  _doctor_self_test=mock.DEFAULT) as probes, \
-             mock.patch.object(client, "_doctor_session_probe", return_value=(session, "fixture-token")), \
-             mock.patch.object(client, "_doctor_http_probe", return_value=response) as http:
+             mock.patch.multiple(client.hwprobe, get_available_backends=mock.DEFAULT) as hw_probes, \
+             mock.patch.object(client.doctor_probes, "_doctor_session_probe", return_value=(session, "fixture-token")), \
+             mock.patch.object(client.doctor_probes, "_doctor_http_probe", return_value=response) as http:
+            probes.update(hw_probes)
             probes["get_available_backends"].return_value = {"cpu": True}
             probes["_doctor_update_probe"].return_value = {"checked": False, "error": ""}
             probes["_doctor_self_test"].return_value = {"status": "ok", "detail": "fixture"}
             for server, headers in ((target + "/", {"Authorization": "Bearer fixture-token"}),
                                     ("https://other.invalid", {})):
-                client._doctor_collect_report(argparse.Namespace(server=server, backend="cpu", vram_gb=0))
+                client.doctor_report._doctor_collect_report(argparse.Namespace(server=server, backend="cpu", vram_gb=0))
                 http.assert_called_with(server.rstrip("/") + "/fl/round_status", headers, timeout=5.0)
 
 
@@ -131,7 +135,7 @@ class SafeDiagnostics(unittest.TestCase):
         target = "https://saved.invalid/fl/round_status"
         headers = {"Authorization": "Bearer fixture-token"}
         with mock.patch.object(client.requests, "get", return_value=_response(302)) as get:
-            client._doctor_http_probe(target, headers)
+            client.doctor_probes._doctor_http_probe(target, headers)
         get.assert_called_once_with(target, headers=headers, timeout=3.0, stream=True, allow_redirects=False)
 
 

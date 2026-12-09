@@ -18,7 +18,7 @@ class _Sink:
 
 
 def _bare_api():
-    api = client.Api.__new__(client.Api)  # skip __init__: no backend probing, no files
+    api = client.jsapi.Api.__new__(client.jsapi.Api)  # skip __init__: no backend probing, no files
     api._lp = 0.0
     return api
 
@@ -65,7 +65,7 @@ class PywebviewSinkPump(unittest.TestCase):
     def test_waits_for_ready_then_evaluates_same_script(self):
         window, ready, done = mock.Mock(), threading.Event(), threading.Event()
         window.evaluate_js.side_effect = lambda s: done.set()
-        sink = client.PywebviewSink(window, ready)
+        sink = client.event_sink.PywebviewSink(window, ready)
         sink.send("status", {"a": 1})
         self.assertFalse(done.wait(0.3), "pump must wait for the page to load")
         ready.set()

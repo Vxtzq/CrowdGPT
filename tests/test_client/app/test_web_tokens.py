@@ -37,20 +37,20 @@ class NoTokenInEvents(unittest.TestCase):
         self.tmp = Path(tmp.name)
         for patcher in (
             mock.patch("builtins.print"),
-            mock.patch.object(client, "AUTH_TOKEN_FILE", self.tmp / "auth_token.json"),
-            mock.patch.object(client, "_save_auth_token"),
-            mock.patch.object(client, "do_login", return_value=(AUTH_MARKER, None)),
-            mock.patch.object(client, "get_available_backends", return_value={"cpu": True}),
-            mock.patch.object(client, "get_gpu_list", return_value=[]),
-            mock.patch.object(client, "_load_saved_gpu_idx", return_value=None),
-            mock.patch.object(client, "apply_vram_override"),
+            mock.patch.object(client.storage, "AUTH_TOKEN_FILE", self.tmp / "auth_token.json"),
+            mock.patch.object(client.accounts, "_save_auth_token"),
+            mock.patch.object(client.accounts, "do_login", return_value=(AUTH_MARKER, None)),
+            mock.patch.object(client.hwprobe, "get_available_backends", return_value={"cpu": True}),
+            mock.patch.object(client.hwprobe, "get_gpu_list", return_value=[]),
+            mock.patch.object(client.gpu_pin, "_load_saved_gpu_idx", return_value=None),
+            mock.patch.object(client.vram_budget, "apply_vram_override"),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.api = self._api()
 
     def _api(self):
-        api = client.Api.__new__(client.Api)  # skip __init__: no backend probing, no files
+        api = client.jsapi.Api.__new__(client.jsapi.Api)  # skip __init__: no backend probing, no files
         api._lp = 0.0
         api.stop_event, api.thread, api._activity_monitor = threading.Event(), None, None
         api.auth_token, api.username, api.server_url = None, None, "https://coord.example"
@@ -69,7 +69,7 @@ class NoTokenInEvents(unittest.TestCase):
         api._mark_ui_ready()                       # restored session: sets auth_token, emits login_success
         api._do_login("alice", "pw")               # fresh login: sets auth_token, emits login_success
         self.assertEqual(api.auth_token, AUTH_MARKER)
-        with mock.patch.object(client, "do_login", return_value=(None, "bad_credentials")):
+        with mock.patch.object(client.accounts, "do_login", return_value=(None, "bad_credentials")):
             api._do_login("alice", "wrong")        # login_error
         api.get_backends()                         # backends, vram, gpus
         api.set_vram(4)                            # log

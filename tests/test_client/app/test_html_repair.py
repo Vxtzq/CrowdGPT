@@ -45,7 +45,7 @@ class SignedRepair(unittest.TestCase):
     def _load(self, manifest, served=PAGE):
         with mock.patch.object(client, "_fetch_remote_version", return_value=manifest) as fetch, \
              mock.patch.object(client.requests, "get", return_value=_Response(served)) as get:
-            return client._load_client_html_template(), fetch, get
+            return client.webpage._load_client_html_template(), fetch, get
 
     def test_signed_page_for_this_version_is_installed(self):
         page, _fetch, get = self._load((client.CLIENT_VERSION, "0" * 64, PAGE_HASH))

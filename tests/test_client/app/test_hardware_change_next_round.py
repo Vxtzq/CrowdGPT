@@ -22,7 +22,7 @@ ROUNDS = 3
 
 class HardwareChangeMidRound(unittest.TestCase):
     def setUp(self):
-        api = self.api = client.Api.__new__(client.Api)
+        api = self.api = client.jsapi.Api.__new__(client.jsapi.Api)
         api.emit = self.events = _Events()
         api.stop_event = threading.Event()
         api.auth_token = "tok"; api.server_url = SERVER
@@ -32,10 +32,13 @@ class HardwareChangeMidRound(unittest.TestCase):
         api.thread = mock.MagicMock(); api.thread.is_alive.return_value = True   # a run is in progress
         api.get_backends = mock.MagicMock()
         api._check_updates_between_rounds = mock.MagicMock()
-        p = mock.patch.multiple(client, _do_backend_setup=mock.DEFAULT, apply_vram_override=mock.DEFAULT,
-                                _gpu_preflight=mock.DEFAULT, _save_saved_gpu_idx=mock.DEFAULT,
-                                start_tokenizer_loader=mock.DEFAULT, _GPU_PIN=None)
-        self.patched = p.start(); self.addCleanup(p.stop)
+        self.patched = {}
+        for p in (mock.patch.multiple(client.backend_setup, _do_backend_setup=mock.DEFAULT, _gpu_preflight=mock.DEFAULT),
+                  mock.patch.multiple(client.vram_budget, apply_vram_override=mock.DEFAULT),
+                  mock.patch.multiple(client.gpu_pin, _save_saved_gpu_idx=mock.DEFAULT),
+                  mock.patch.multiple(client.tokenizer, start_tokenizer_loader=mock.DEFAULT),
+                  mock.patch.multiple(client.storage, _GPU_PIN=None)):
+            self.patched.update(p.start()); self.addCleanup(p.stop)
         self.patched["_gpu_preflight"].return_value = True
         p = mock.patch.object(client.time, "sleep", side_effect=_fast_sleep(api.stop_event)); p.start(); self.addCleanup(p.stop)
 
@@ -51,7 +54,7 @@ class HardwareChangeMidRound(unittest.TestCase):
             if len(outcome) >= ROUNDS:
                 se.set()
 
-        with mock.patch.object(client, "run_single_round_wrapper", side_effect=round_fn):
+        with mock.patch.object(client.rounds, "run_single_round_wrapper", side_effect=round_fn):
             self.api._rs()
         return outcome
 

@@ -7,6 +7,7 @@ touches a real folder), and every HTTP call is mocked. No GPU, no training, no n
     python -m unittest discover -s tests -v
 """
 import argparse
+import contextlib
 import importlib.util
 import io
 import json
@@ -82,7 +83,7 @@ class _FastEvent(threading.Event):
     def wait(self, timeout=None): return super().wait(0.01 if timeout else timeout)
 
 
-class _FastHeartbeat(client.HeartbeatManager):
+class _FastHeartbeat(client.heartbeat.HeartbeatManager):
     """The real heartbeat logic, polling every 10 ms instead of 15 s."""
     def __init__(self, *a, **k): super().__init__(*a, **k); self.shutdown = _FastEvent()
 
@@ -158,12 +159,12 @@ class HttpDetailHtml(unittest.TestCase):
         page = ("<!DOCTYPE html> <html class=\"no-js\" lang=\"en-US\"> <head>\n"
                 "<title>Cloudflare Tunnel error | server.crowdgpt.net | Cloudflare</title>"
                 "<meta charset=\"UTF-8\" /></head><body><div>lots of markup</div></body></html>")
-        self.assertEqual(client._http_detail(self._html(530, page)),
+        self.assertEqual(client.transport._http_detail(self._html(530, page)),
                          "Cloudflare Tunnel error | server.crowdgpt.net | Cloudflare")
 
     def test_html_page_without_title_shows_nothing(self):
         page = "<!DOCTYPE html> <!--[if lt IE 7]> <html class=\"no-js ie6 oldie\" lang=\"en-US\"> <![endif]--> <body>x</body></html>"
-        self.assertEqual(client._http_detail(self._html(502, page)), "")
+        self.assertEqual(client.transport._http_detail(self._html(502, page)), "")
 
     def test_metadata_502_log_has_no_markup(self):
         page = "<!DOCTYPE html><html><head><title>server.crowdgpt.net | 502: Bad gateway</title></head><body></body></html>"
@@ -171,7 +172,7 @@ class HttpDetailHtml(unittest.TestCase):
         emit = _Events()
         with mock.patch.object(client.time, "sleep"), \
              mock.patch.object(client.requests, "get", side_effect=responses):
-            client.fetch_task_metadata(SERVER, {}, threading.Event(), emit)
+            client.task_fetch.fetch_task_metadata(SERVER, {}, threading.Event(), emit)
         logs = [p for k, p in emit.items if k == "log"]
         self.assertTrue(logs)
         self.assertFalse(any("<" in str(m) for m in logs), logs)
@@ -179,7 +180,7 @@ class HttpDetailHtml(unittest.TestCase):
 
     def test_plain_text_detail_unchanged(self):
         r = _response(500, json_error=True); r.text = "upstream timed out"
-        self.assertEqual(client._http_detail(r), "upstream timed out")
+        self.assertEqual(client.transport._http_detail(r), "upstream timed out")
 
 
 class FetchRaisesOnRefusal(unittest.TestCase):
@@ -194,8 +195,8 @@ class FetchRaisesOnRefusal(unittest.TestCase):
     def _assert_rejected(self, fn, response, status, reason):
         emit = _Events()
         with mock.patch.object(client.requests, "get", return_value=response) as get, \
-             mock.patch.object(client, "_clear_saved_token_if_matches") as clear_token:
-            with self.assertRaises(client.CoordinatorRejected) as cm:
+             mock.patch.object(client.accounts, "_clear_saved_token_if_matches") as clear_token:
+            with self.assertRaises(client.errors.CoordinatorRejected) as cm:
                 fn(emit)
         self.assertEqual(get.call_count, 1, "a refusal must not be retried")
         clear_token.assert_not_called()  # 403/426 are not auth failures: keep the session
@@ -205,8 +206,8 @@ class FetchRaisesOnRefusal(unittest.TestCase):
         return emit
 
     def _fetchers(self):
-        return {"metadata": lambda e: client.fetch_task_metadata(SERVER, {}, self.se, e),
-                "weight_stream": lambda e: client.fetch_task(SERVER, {}, "bf16", self.se, e)}
+        return {"metadata": lambda e: client.task_fetch.fetch_task_metadata(SERVER, {}, self.se, e),
+                "weight_stream": lambda e: client.task_fetch.fetch_task(SERVER, {}, "bf16", self.se, e)}
 
     def test_403_carries_server_reason(self):
         for name, fn in self._fetchers().items():
@@ -225,9 +226,9 @@ class FetchRaisesOnRefusal(unittest.TestCase):
         # backs off (_wait_auth_rejected) until the server accepts it again. The fake wait sets the stop event,
         # since the real one blocks for 30 s to 5 min and the 401 never clears, so the loop would never end.
         with mock.patch.object(client.requests, "get", return_value=_response(401)), \
-             mock.patch.object(client, "_clear_saved_token_if_matches") as clear_token, \
-             mock.patch.object(client, "_wait_auth_rejected", side_effect=lambda se, emit: se.set()) as wait:
-            got = client.fetch_task_metadata(SERVER, {}, self.se, _Events())
+             mock.patch.object(client.accounts, "_clear_saved_token_if_matches") as clear_token, \
+             mock.patch.object(client.accounts, "_wait_auth_rejected", side_effect=lambda se, emit: se.set()) as wait:
+            got = client.task_fetch.fetch_task_metadata(SERVER, {}, self.se, _Events())
         self.assertIsNone(got)
         wait.assert_called_once()
         clear_token.assert_not_called()
@@ -236,7 +237,7 @@ class FetchRaisesOnRefusal(unittest.TestCase):
         responses = [_response(503), _response(200, {"taskId": "t1"}, {"content-type": "application/json"})]
         with mock.patch.object(client.time, "sleep"), \
              mock.patch.object(client.requests, "get", side_effect=responses) as get:
-            md = client.fetch_task_metadata(SERVER, {}, self.se, _Events())
+            md = client.task_fetch.fetch_task_metadata(SERVER, {}, self.se, _Events())
         self.assertEqual(md, {"taskId": "t1"})
         self.assertEqual(get.call_count, 2)
 
@@ -270,7 +271,7 @@ class RoundEndDuringWeightDownload(unittest.TestCase):
         r = self._fake_stream(round_over.set)  # the round ends right after the first chunk arrives
         emit = _Events()
         with mock.patch.object(client.requests, "get", return_value=r) as get:
-            got = client.fetch_task(SERVER, {}, "bf16", se, emit, hb=self._RoundEndedHeartbeat(round_over))
+            got = client.task_fetch.fetch_task(SERVER, {}, "bf16", se, emit, hb=self._RoundEndedHeartbeat(round_over))
         self.assertEqual(got, (None, None), "a round end mid-download must return, not raise")
         self.assertTrue(r.close.called, "the streamed response must be closed")
         self.assertFalse(se.is_set(), "the user stop event must stay clear")
@@ -282,7 +283,7 @@ class RoundEndDuringWeightDownload(unittest.TestCase):
         r = self._fake_stream(se.set)  # the user presses Stop right after the first chunk arrives
         with mock.patch.object(client.requests, "get", return_value=r):
             with self.assertRaises(KeyboardInterrupt):
-                client.fetch_task(SERVER, {}, "bf16", se, _Events(), hb=_NoHeartbeat())
+                client.task_fetch.fetch_task(SERVER, {}, "bf16", se, _Events(), hb=_NoHeartbeat())
         self.assertTrue(r.close.called, "the streamed response must be closed")
 
 
@@ -290,14 +291,14 @@ class WaitForRound(unittest.TestCase):
     def setUp(self):
         self.se = threading.Event()
         p = mock.patch.object(client.time, "sleep", side_effect=_fast_sleep(self.se)); p.start(); self.addCleanup(p.stop)
-        p = mock.patch.object(client, "_clear_saved_token_if_matches"); self.clear_token = p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(client.accounts, "_clear_saved_token_if_matches"); self.clear_token = p.start(); self.addCleanup(p.stop)
 
     def test_403_raises_with_reason(self):
         for raw, shown in REASONS_403:
             with self.subTest(reason=raw):
                 with mock.patch.object(client.requests, "get", return_value=_resp_403(raw)) as get:
-                    with self.assertRaises(client.CoordinatorRejected) as cm:
-                        client.wait_for_round(SERVER, {}, self.se, _Events())
+                    with self.assertRaises(client.errors.CoordinatorRejected) as cm:
+                        client.round_wait.wait_for_round(SERVER, {}, self.se, _Events())
                 self.assertEqual(get.call_count, 1)
                 self.assertEqual(cm.exception.status, 403)
                 self.assertIn(shown, str(cm.exception))
@@ -309,8 +310,8 @@ class WaitForRound(unittest.TestCase):
         cooldown = _response(200, {**ROUND_OK, "in_cooldown": True})
         emit = _Events()
         with mock.patch.object(client.requests, "get", side_effect=[cooldown, _resp_403("subnet temporarily blacklisted")]):
-            with self.assertRaises(client.CoordinatorRejected):
-                client.wait_for_round(SERVER, {}, self.se, emit)
+            with self.assertRaises(client.errors.CoordinatorRejected):
+                client.round_wait.wait_for_round(SERVER, {}, self.se, emit)
         names = emit.names()
         self.assertIn("overlay_show", names)
         self.assertGreater(names.index("overlay_hide"), names.index("overlay_show"))
@@ -319,7 +320,7 @@ class WaitForRound(unittest.TestCase):
         seq = [ConnectionError("down"), _response(429), _response(500), _response(502), _response(503),
                _response(504), _response(200, ROUND_OK)]
         with mock.patch.object(client.requests, "get", side_effect=seq) as get:
-            st = client.wait_for_round(SERVER, {}, self.se, _Events())
+            st = client.round_wait.wait_for_round(SERVER, {}, self.se, _Events())
         self.assertEqual(st, ROUND_OK)
         self.assertEqual(get.call_count, len(seq))
         self.assertFalse(self.se.is_set())
@@ -330,7 +331,7 @@ class Heartbeat(unittest.TestCase):
 
     def _hb(self, routes, tid=None):
         self.se = threading.Event(); self.emit = _Events()
-        hb = client.HeartbeatManager(SERVER, {}, 1, self.se, self.emit); hb.tid = tid
+        hb = client.heartbeat.HeartbeatManager(SERVER, {}, 1, self.se, self.emit); hb.tid = tid
         def stop_after(resp):  # end the polling loop after the first round_status check
             def _r(n): hb.shutdown.set(); return resp
             return _r
@@ -394,7 +395,7 @@ class HeartbeatRoundClose(unittest.TestCase):
 
     def setUp(self):
         self.emit = _Events(); self.in_request = threading.Event(); self.release = threading.Event()
-        self.hb = client.HeartbeatManager(SERVER, {}, 1, threading.Event(), self.emit)
+        self.hb = client.heartbeat.HeartbeatManager(SERVER, {}, 1, threading.Event(), self.emit)
         self.hb.shutdown = _FastEvent()  # poll every 10 ms
 
     def _start(self, round_status, heartbeat=None):
@@ -465,7 +466,7 @@ class HeartbeatRoundClose(unittest.TestCase):
     def test_close_on_unstarted_or_own_thread_does_not_hang(self):
         self.assertIsNone(self.hb.close())  # never started: no join
         result = []
-        hb2 = client.HeartbeatManager(SERVER, {}, 1, threading.Event(), self.emit)
+        hb2 = client.heartbeat.HeartbeatManager(SERVER, {}, 1, threading.Event(), self.emit)
         hb2._t = threading.Thread(target=lambda: result.append(hb2.close()), daemon=True)
         hb2.start(); hb2._t.join(5)  # close() from the heartbeat thread itself must not self-join
         self.assertFalse(hb2._t.is_alive()); self.assertEqual(result, [None])
@@ -492,7 +493,7 @@ class UploadHandOver(unittest.TestCase):
         self.delta = self.dir / "delta-this-round.gz"; self.delta.write_bytes(b"delta")
         self.token_file = self.dir / "auth_token.json"; self.token_file.write_text('{"token": "tok"}')
         self.se = threading.Event(); self.emit = _Events()
-        self.hb = client.HeartbeatManager(SERVER, {}, 1, self.se, self.emit)  # not started: _reject() stands in for its thread
+        self.hb = client.heartbeat.HeartbeatManager(SERVER, {}, 1, self.se, self.emit)  # not started: _reject() stands in for its thread
         self.uploaded = []; self.upload_gate = threading.Event(); self.upload_entered = threading.Event()
         def fake_upload(srv, h, path, size, meta, emit, se):
             self.uploaded.append(path); self.upload_entered.set(); self.upload_gate.wait(5)
@@ -504,7 +505,7 @@ class UploadHandOver(unittest.TestCase):
         self.addCleanup(self.upload_gate.set)
 
     def _submit(self):
-        client._submit_delta_background(SERVER, {}, str(self.delta), 5, {}, self.emit, self.se, hb=self.hb)
+        client.upload._submit_delta_background(SERVER, {}, str(self.delta), 5, {}, self.emit, self.se, hb=self.hb)
 
     def _assert_discarded(self):
         self.assertEqual(self.uploaded, [], "no new upload may start after a refusal")
@@ -522,25 +523,25 @@ class UploadHandOver(unittest.TestCase):
         prev_done = threading.Event()
         prev = threading.Thread(target=lambda: prev_done.wait(5), daemon=True); prev.start()
         self.addCleanup(lambda: (prev_done.set(), prev.join(5)))
-        client._upload_thread = prev
+        client.upload._upload_thread = prev
         waiting = threading.Event()
         def emit(ev, data=None):
             self.emit(ev, data)
             if ev == "log" and "Previous upload still in progress" in str(data): waiting.set()
-        t = threading.Thread(target=lambda: client._submit_delta_background(SERVER, {}, str(self.delta), 5, {}, emit, self.se, hb=self.hb))
+        t = threading.Thread(target=lambda: client.upload._submit_delta_background(SERVER, {}, str(self.delta), 5, {}, emit, self.se, hb=self.hb))
         t.start()
         self.assertTrue(waiting.wait(5))
         self.hb._reject("coordinator rejected: HTTP 403 — subnet temporarily blacklisted")
         t.join(5); self.assertFalse(t.is_alive())
         self._assert_discarded()
         # the previous round's upload is neither cancelled nor robbed of its file
-        self.assertTrue(prev.is_alive()); self.assertIs(client._upload_thread, prev); self.assertTrue(prev_file.exists())
+        self.assertTrue(prev.is_alive()); self.assertIs(client.upload._upload_thread, prev); self.assertTrue(prev_file.exists())
 
     def test_handed_over_file_is_left_to_the_uploader(self):
         self._submit()
         self.assertTrue(self.upload_entered.wait(5), "the uploader thread never started")
         self.assertEqual(self.uploaded, [str(self.delta)])
-        uploader = client._upload_thread
+        uploader = client.upload._upload_thread
         self.assertTrue(self.hb._reject("coordinator rejected: after hand-over"))  # still reported...
         self.assertEqual(self.hb.close(), "coordinator rejected: after hand-over")
         self.assertTrue(self.delta.exists(), "a handed-over file belongs to the uploader")  # ...but the upload is untouched
@@ -553,7 +554,7 @@ class DeltaFileOwnership(unittest.TestCase):
 
     def setUp(self):
         self.ckpt = Path(tempfile.mkdtemp(prefix="crowdgpt-ckpt-", dir=_TMP))
-        p = mock.patch.object(client, "CHECKPOINT_DIR", self.ckpt); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(client.storage, "CHECKPOINT_DIR", self.ckpt); p.start(); self.addCleanup(p.stop)
         self.old_delta = self.ckpt / "delta-previous-round.gz"; self.old_delta.write_bytes(b"prev")
         two_hours_ago = time.time() - 2 * 3600
         os.utime(self.old_delta, (two_hours_ago, two_hours_ago))
@@ -562,29 +563,29 @@ class DeltaFileOwnership(unittest.TestCase):
     def _active_upload(self):
         t = threading.Thread(target=lambda: threading.Event.wait(self.finish, 10), daemon=True); t.start()
         self.addCleanup(lambda: (self.finish.set(), t.join(5)))
-        p = mock.patch.object(client, "_upload_thread", t); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(client.upload, "_upload_thread", t); p.start(); self.addCleanup(p.stop)
         return t
 
     def test_prune_keeps_an_old_delta_while_an_upload_runs(self):
         self._active_upload()
-        client.prune_hf_cache()
+        client.hf_cache.prune_hf_cache()
         self.assertTrue(self.old_delta.exists(), "a slow upload's file must not be pruned under it")
 
     def test_prune_still_removes_stale_deltas_when_idle(self):
         fresh = self.ckpt / "delta-fresh.gz"; fresh.write_bytes(b"new")
-        with mock.patch.object(client, "_upload_thread", None):
-            client.prune_hf_cache()
+        with mock.patch.object(client.upload, "_upload_thread", None):
+            client.hf_cache.prune_hf_cache()
         self.assertFalse(self.old_delta.exists()); self.assertTrue(fresh.exists())
 
     def test_refused_round_cleanup_keeps_the_previous_upload_file(self):
         # the wrapper's finally runs the real prune_hf_cache() before raising the refusal
         self._active_upload()
         hb_cls = WrapperPropagation._RejectedHeartbeat
-        with mock.patch.object(client, "wait_for_round", return_value=ROUND_OK), \
-             mock.patch.object(client, "HeartbeatManager", hb_cls), \
-             mock.patch.object(client, "fetch_task_metadata", return_value=None):
-            with self.assertRaises(client.CoordinatorRejected):
-                client.run_single_round_wrapper(SERVER, "tok", threading.Event(), _Events())
+        with mock.patch.object(client.round_wait, "wait_for_round", return_value=ROUND_OK), \
+             mock.patch.object(client.heartbeat, "HeartbeatManager", hb_cls), \
+             mock.patch.object(client.task_fetch, "fetch_task_metadata", return_value=None):
+            with self.assertRaises(client.errors.CoordinatorRejected):
+                client.rounds.run_single_round_wrapper(SERVER, "tok", threading.Event(), _Events())
         self.assertTrue(self.old_delta.exists())
 
     def test_real_uploader_deletes_its_file_after_success_or_failure(self):
@@ -593,7 +594,7 @@ class DeltaFileOwnership(unittest.TestCase):
                 delta = self.ckpt / f"delta-upload-{status}.gz"; delta.write_bytes(b"delta")
                 emit = _Events()
                 with mock.patch.object(client.requests, "post", return_value=_response(status, {"detail": "bad"} if status != 200 else {})):
-                    client._upload_delta_file(SERVER, {}, str(delta), 5, {}, emit, threading.Event())
+                    client.upload._upload_delta_file(SERVER, {}, str(delta), 5, {}, emit, threading.Event())
                 self.assertFalse(delta.exists(), "the uploader owns the file and removes it when done")
                 self.assertTrue(any(expected_log in l for l in emit.logs()), emit.logs())
 
@@ -606,12 +607,12 @@ class WrapperPropagation(unittest.TestCase):
         def should_stop(self): return True
 
     def _run(self, fetch_md, hb_cls, se=None):
-        with mock.patch.object(client, "wait_for_round", return_value=ROUND_OK), \
-             mock.patch.object(client, "HeartbeatManager", hb_cls), \
-             mock.patch.object(client, "prune_hf_cache"), \
-             mock.patch.object(client, "_submit_delta_background") as submit, \
-             mock.patch.object(client, "fetch_task_metadata", side_effect=fetch_md):
-            try: return client.run_single_round_wrapper(SERVER, "tok", se or threading.Event(), _Events())
+        with mock.patch.object(client.round_wait, "wait_for_round", return_value=ROUND_OK), \
+             mock.patch.object(client.heartbeat, "HeartbeatManager", hb_cls), \
+             mock.patch.object(client.hf_cache, "prune_hf_cache"), \
+             mock.patch.object(client.upload, "_submit_delta_background") as submit, \
+             mock.patch.object(client.task_fetch, "fetch_task_metadata", side_effect=fetch_md):
+            try: return client.rounds.run_single_round_wrapper(SERVER, "tok", se or threading.Event(), _Events())
             finally: submit.assert_not_called()
 
     def _raised(self, *a, **k):
@@ -622,7 +623,7 @@ class WrapperPropagation(unittest.TestCase):
     def test_heartbeat_abort_keyboardinterrupt_raises(self):
         # fetch_task aborts a weight download with KeyboardInterrupt when hb.should_stop() (se not set)
         def abort(*a, **k): raise KeyboardInterrupt("Stop requested")
-        self.assertIs(self._raised(abort, self._RejectedHeartbeat), client.CoordinatorRejected)
+        self.assertIs(self._raised(abort, self._RejectedHeartbeat), client.errors.CoordinatorRejected)
 
     def test_user_stop_wins(self):
         se = threading.Event(); se.set()
@@ -630,21 +631,21 @@ class WrapperPropagation(unittest.TestCase):
         self.assertIs(self._raised(abort, self._RejectedHeartbeat, se=se), KeyboardInterrupt)
 
     def test_early_return_raises(self):
-        with self.assertRaises(client.CoordinatorRejected) as cm:
+        with self.assertRaises(client.errors.CoordinatorRejected) as cm:
             self._run(lambda *a, **k: None, self._RejectedHeartbeat)
         self.assertEqual(cm.exception.status, 403)
         self.assertIn("subnet temporarily blacklisted", str(cm.exception))
 
     def test_other_error_is_named_and_chained(self):
         def boom(*a, **k): raise RuntimeError("mid-round failure")
-        with self.assertRaises(client.CoordinatorRejected) as cm:
+        with self.assertRaises(client.errors.CoordinatorRejected) as cm:
             self._run(boom, self._RejectedHeartbeat)
         self.assertIn("subnet temporarily blacklisted", str(cm.exception))
         self.assertIn("the round had also failed: RuntimeError: mid-round failure", str(cm.exception))
         self.assertIsInstance(cm.exception.__context__, RuntimeError)  # original traceback kept
 
     def test_other_exits_are_never_replaced(self):
-        for original in (client.CoordinatorRejected("update required: HTTP 426", status=426), SystemExit("exit"), GeneratorExit("gen")):
+        for original in (client.errors.CoordinatorRejected("update required: HTTP 426", status=426), SystemExit("exit"), GeneratorExit("gen")):
             with self.subTest(kind=type(original).__name__):
                 def boom(*a, **k): raise original
                 try: self._run(boom, self._RejectedHeartbeat)
@@ -665,8 +666,8 @@ class WrapperPropagation(unittest.TestCase):
         self.assertIs(self._raised(boom, self._RejectedHeartbeat, se=se), RuntimeError)
 
     def test_auth_rejected_wins(self):
-        def boom(*a, **k): raise client.AuthRejected("auth rejected: HTTP 401")
-        with self.assertRaises(client.AuthRejected):
+        def boom(*a, **k): raise client.errors.AuthRejected("auth rejected: HTTP 401")
+        with self.assertRaises(client.errors.AuthRejected):
             self._run(boom, self._RejectedHeartbeat)
 
     def test_no_rejection_returns_normally(self):
@@ -687,32 +688,32 @@ class WrapperPropagation(unittest.TestCase):
 class CohortHardware(unittest.TestCase):
     def test_cpu_fallback_obeys_the_task_policy(self):
         for allowed in (False, True):
-            with self.subTest(allowed=allowed), mock.patch.object(client, "_clear_accel_cache"):
+            with self.subTest(allowed=allowed), mock.patch.object(client.accel, "_clear_accel_cache"):
                 model = mock.Mock(backend_name="CUDA", loss_chunk_hint=16)
                 model.main_device.type = "cuda"
-                ladder = client.DegradeLadder(model, allow_cpu_fallback=allowed)
+                ladder = client.degrade_ladder.DegradeLadder(model, allow_cpu_fallback=allowed)
                 ladder.stage = 5
                 if allowed:
                     self.assertTrue(ladder.step_down(_Events()))
                     model.to_cpu_only.assert_called_once()
                 else:
-                    with self.assertRaises(client.CohortAbort):
+                    with self.assertRaises(client.errors.CohortAbort):
                         ladder.step_down(_Events())
                     model.to_cpu_only.assert_not_called()
 
     def test_optimizer_negotiation(self):
         for available in (False, True):
-            with mock.patch.object(client, "_optimizer_8bit_available", return_value=available):
+            with mock.patch.object(client.optim_capability, "_optimizer_8bit_available", return_value=available):
                 for name in ("adamw_fp32", "adamw32"):
-                    self.assertEqual(client._cohort_optimizer(name, _Events()), "adamw32")
+                    self.assertEqual(client.task_meta._cohort_optimizer(name, _Events()), "adamw32")
                 for name in ("any", None, "future-mode"):
-                    self.assertIsNone(client._cohort_optimizer(name, _Events()))
+                    self.assertIsNone(client.task_meta._cohort_optimizer(name, _Events()))
                 for name in ("adamw8", "adamw8bit"):
                     if available:
-                        self.assertEqual(client._cohort_optimizer(name, _Events()), "adamw8bit")
+                        self.assertEqual(client.task_meta._cohort_optimizer(name, _Events()), "adamw8bit")
                     else:
-                        with self.assertRaises(client.CohortAbort):
-                            client._cohort_optimizer(name, _Events())
+                        with self.assertRaises(client.errors.CohortAbort):
+                            client.task_meta._cohort_optimizer(name, _Events())
 
 
 class GuiLoop(unittest.TestCase):
@@ -723,17 +724,20 @@ class GuiLoop(unittest.TestCase):
     def setUp(self):
         self.token_file = Path(_TMP) / "auth_token.json"
         self.token_file.write_text('{"token": "tok"}')
-        self.api = client.Api.__new__(client.Api)  # skip __init__: no backend probing, no saved-session files
+        self.api = client.jsapi.Api.__new__(client.jsapi.Api)  # skip __init__: no backend probing, no saved-session files
         self.api.emit = self.events = _Events()
         self.api.stop_event = threading.Event()
         self.api.auth_token = "tok"; self.api.server_url = SERVER
         self.api.selected_backend = "cpu"; self.api.vram_gb = 0.0
         self.api._check_updates_between_rounds = mock.MagicMock()
         self.rounds = 0
-        p = mock.patch.multiple(client, _do_backend_setup=mock.DEFAULT, apply_vram_override=mock.DEFAULT,
-                                prune_hf_cache=mock.DEFAULT, _submit_delta_background=mock.DEFAULT,
-                                AUTH_TOKEN_FILE=self.token_file)
-        self.patched = p.start(); self.addCleanup(p.stop)
+        self.patched = {}
+        for p in (mock.patch.multiple(client.backend_setup, _do_backend_setup=mock.DEFAULT),
+                  mock.patch.multiple(client.vram_budget, apply_vram_override=mock.DEFAULT),
+                  mock.patch.multiple(client.hf_cache, prune_hf_cache=mock.DEFAULT),
+                  mock.patch.multiple(client.upload, _submit_delta_background=mock.DEFAULT),
+                  mock.patch.multiple(client.storage, AUTH_TOKEN_FILE=self.token_file)):
+            self.patched.update(p.start()); self.addCleanup(p.stop)
         self.sleep = _fast_sleep(self.api.stop_event)
         p = mock.patch.object(client.time, "sleep", side_effect=self.sleep); p.start(); self.addCleanup(p.stop)
 
@@ -742,22 +746,22 @@ class GuiLoop(unittest.TestCase):
             self.rounds += 1
             if self.rounds >= self.MAX_ROUNDS: self.api.stop_event.set()
             return round_fn(*a, **k)
-        with mock.patch.object(client, "run_single_round_wrapper", side_effect=wrapper):
+        with mock.patch.object(client.rounds, "run_single_round_wrapper", side_effect=wrapper):
             self.api._rs()
 
     def _run_real_round(self, response):
         """Drive the real run_single_round_wrapper up to the /fl/task request, answered with `response`."""
-        real = client.run_single_round_wrapper
-        with mock.patch.object(client, "wait_for_round", return_value=ROUND_OK), \
-             mock.patch.object(client, "HeartbeatManager", _NoHeartbeat), \
+        real = client.rounds.run_single_round_wrapper
+        with mock.patch.object(client.round_wait, "wait_for_round", return_value=ROUND_OK), \
+             mock.patch.object(client.heartbeat, "HeartbeatManager", _NoHeartbeat), \
              mock.patch.object(client.requests, "get", return_value=response):
             self._run(real)
 
     def _run_routed(self, routes, hb_cls=None):
         self.router = _Router(routes)
         with mock.patch.object(client.requests, "get", side_effect=self.router), \
-             mock.patch.object(client, "HeartbeatManager", hb_cls or client.HeartbeatManager):
-            self._run(client.run_single_round_wrapper)
+             mock.patch.object(client.heartbeat, "HeartbeatManager", hb_cls or client.heartbeat.HeartbeatManager):
+            self._run(client.rounds.run_single_round_wrapper)
 
     def _final_message(self):
         return [l for l in self.events.logs() if l.startswith("⛔") and "Training stopped" in l]
@@ -784,9 +788,9 @@ class GuiLoop(unittest.TestCase):
                 "crossCheck": {"enabled": True, "targetSeed": 1, "targetLocalSteps": 125,
                                "targetBatchSize": 2, "targetAccumSteps": 8,
                                "targetAutocast": "fp32", "targetOptimizer": "adamw8bit"}}
-        with mock.patch.object(client, "train_backend", "CPU"), \
-             mock.patch.object(client, "fetch_weights_from_hf") as hf, \
-             mock.patch.object(client, "fetch_task") as coordinator:
+        with mock.patch.object(client.device_state, "train_backend", "CPU"), \
+             mock.patch.object(client.weights, "fetch_weights_from_hf") as hf, \
+             mock.patch.object(client.task_fetch, "fetch_task") as coordinator:
             self._run_real_round(_response(200, meta, {"content-type": "application/json"}))
         self.assertEqual(self.rounds, 1)
         hf.assert_not_called()
@@ -800,9 +804,9 @@ class GuiLoop(unittest.TestCase):
         new_task = {"taskId": "two", "crossCheck": {"enabled": True, "targetSeed": 2,
                     "targetLocalSteps": 125, "targetBatchSize": 2, "targetAccumSteps": 8,
                     "targetAutocast": "fp32", "targetOptimizer": "adamw8"}}
-        with mock.patch.object(client, "train_backend", "CPU"), \
-             mock.patch.object(client, "fetch_task", return_value=(new_task, b"")) as fetch, \
-             mock.patch.object(client, "_bf16_from_bytes") as decode:
+        with mock.patch.object(client.device_state, "train_backend", "CPU"), \
+             mock.patch.object(client.task_fetch, "fetch_task", return_value=(new_task, b"")) as fetch, \
+             mock.patch.object(client.dense_delta, "_bf16_from_bytes") as decode:
             self._run_real_round(_response(200, {"taskId": "one"}, {"content-type": "application/json"}))
         fetch.assert_called_once()
         decode.assert_not_called()
@@ -855,7 +859,7 @@ class GuiLoop(unittest.TestCase):
         self._assert_stopped_keeping_session("client blocked by the coordinator")
 
     def test_auth_rejected_still_logs_out(self):
-        def boom(*a, **k): raise client.AuthRejected("auth rejected: HTTP 401")
+        def boom(*a, **k): raise client.errors.AuthRejected("auth rejected: HTTP 401")
         self._run(boom)
         self.assertEqual(self.rounds, 1)
         self.assertIn("logged_out", self.events.names())
@@ -863,7 +867,7 @@ class GuiLoop(unittest.TestCase):
         self.assertFalse(self.token_file.exists())
 
     def test_arch_incompatible_still_stops(self):
-        def boom(*a, **k): raise client.ArchIncompatible("GPU 0 has no matching kernels")
+        def boom(*a, **k): raise client.errors.ArchIncompatible("GPU 0 has no matching kernels")
         self._run(boom)
         self.assertEqual(self.rounds, 1)
         self.assertNotIn("logged_out", self.events.names())
@@ -889,7 +893,7 @@ class Cli(unittest.TestCase):
         # heartbeat receives a 403. The refusal must still give exit 7; the started upload and its file are untouched.
         main, made = threading.current_thread(), []
         hb_entered, committed = threading.Event(), threading.Event()
-        class HB(client.HeartbeatManager):
+        class HB(client.heartbeat.HeartbeatManager):
             def __init__(s, *a, **k): super().__init__(*a, **k); s.shutdown = _FastEvent(); made.append(s)
             def commit(s):
                 ok = super().commit(); committed.set(); return ok
@@ -907,18 +911,18 @@ class Cli(unittest.TestCase):
             # stands in for a finished training run: write the delta, hand it over, end the round
             self.assertTrue(threading.Event.wait(hb_entered, 5), "heartbeat check never started")
             delta.write_bytes(b"delta")
-            client._submit_delta_background(srv, h, str(delta), 5, {}, emit, se, hb=hb)
+            client.upload._submit_delta_background(srv, h, str(delta), 5, {}, emit, se, hb=hb)
             return None
-        real_join = client._join_upload
+        real_join = client.upload._join_upload
         def join_upload(*a, **k): upload_gate.set(); return real_join(*a, **k)
         self.addCleanup(lambda: (upload_gate.set(), delta.unlink(missing_ok=True)))
-        with mock.patch.object(client, "fetch_task_metadata", side_effect=end_of_training), \
-             mock.patch.object(client, "_upload_delta_file", side_effect=fake_upload), \
-             mock.patch.object(client, "_upload_thread", None), \
-             mock.patch.object(client, "_join_upload", side_effect=join_upload):
+        with mock.patch.object(client.task_fetch, "fetch_task_metadata", side_effect=end_of_training), \
+             mock.patch.object(client.upload, "_upload_delta_file", side_effect=fake_upload), \
+             mock.patch.object(client.upload, "_upload_thread", None), \
+             mock.patch.object(client.upload, "_join_upload", side_effect=join_upload):
             rc = self._run_cli({"/fl/round_status": round_status, "/fl/heartbeat": _response(200, {"status": "ok"})},
                                rounds=1, hb_cls=HB, real_submit=True)
-            uploader = client._upload_thread
+            uploader = client.upload._upload_thread
         self.assertEqual(rc, 7, "a refusal received before the last round closed must not end in success")
         self.assertEqual(uploaded, [str(delta)], "the delta was handed over before the refusal")
         self.assertEqual(file_seen_by_uploader, [True], "the handed-over file must not be deleted by the round")
@@ -938,21 +942,26 @@ class Cli(unittest.TestCase):
         self.assertIsNone(self.hbs[0].rejected)
 
     def _run_cli(self, routes, rounds=1, hb_cls=None, real_submit=False):
-        control = client.HeadlessRunControl(None)
+        control = client.run_control.HeadlessRunControl(None)
         control.halt_event = _FastEvent()  # the 10 s pause between CLI rounds becomes 10 ms
         if callable(routes): routes = routes(control.halt_event)
         self.router = _Router(routes); self.events = _Events()
         args = argparse.Namespace(password=None, token="tok", anon=False, user=None, server=SERVER, backend="cpu",
                                   vram_gb=0.0, no_tokenizer=True, dry_run=False, rounds=rounds, no_update=True)
-        patched = dict(_do_backend_setup=mock.DEFAULT, apply_vram_override=mock.DEFAULT, prune_hf_cache=mock.DEFAULT,
-                       _check_updates_between_rounds=mock.DEFAULT, _clear_saved_token_if_matches=mock.DEFAULT)
-        if not real_submit: patched["_submit_delta_background"] = mock.DEFAULT
-        with mock.patch.multiple(client, **patched) as m, \
-             mock.patch.object(client.signal, "signal") as sig, \
+        patched = {client.backend_setup: dict(_do_backend_setup=mock.DEFAULT),
+                   client.vram_budget: dict(apply_vram_override=mock.DEFAULT),
+                   client.hf_cache: dict(prune_hf_cache=mock.DEFAULT),
+                   client.update_policy: dict(_check_updates_between_rounds=mock.DEFAULT),
+                   client.accounts: dict(_clear_saved_token_if_matches=mock.DEFAULT)}
+        if not real_submit: patched[client.upload] = dict(_submit_delta_background=mock.DEFAULT)
+        m = {}
+        with contextlib.ExitStack() as stack, \
+             mock.patch.object(client.headless.signal, "signal") as sig, \
              mock.patch.object(client.time, "sleep", side_effect=(sleep := _fast_sleep(control.halt_event))), \
              mock.patch.object(client.requests, "get", side_effect=self.router), \
-             mock.patch.object(client, "HeartbeatManager", hb_cls or client.HeartbeatManager):
-            rc = client._run_headless(args, self.events, control=control)
+             mock.patch.object(client.heartbeat, "HeartbeatManager", hb_cls or client.heartbeat.HeartbeatManager):
+            for module, names in patched.items(): m.update(stack.enter_context(mock.patch.multiple(module, **names)))
+            rc = client.headless._run_headless(args, self.events, control=control)
         self.assertTrue(sig.called)  # handlers were "installed" on the mock, not in the test process
         self.assertFalse(sleep.expired(), "hit the test deadline instead of stopping")
         if not real_submit: m["_submit_delta_background"].assert_not_called()
@@ -960,9 +969,9 @@ class Cli(unittest.TestCase):
         return rc
 
     def test_cohort_memory_abort_drains_earlier_upload_and_exits_6(self):
-        with mock.patch.object(client, "run_single_round_wrapper",
-                               side_effect=client.CohortAbort("GPU memory exhausted")) as run, \
-             mock.patch.object(client, "_join_upload") as drain:
+        with mock.patch.object(client.rounds, "run_single_round_wrapper",
+                               side_effect=client.errors.CohortAbort("GPU memory exhausted")) as run, \
+             mock.patch.object(client.upload, "_join_upload") as drain:
             rc = self._run_cli({}, rounds=2)
         self.assertEqual(rc, 6)
         run.assert_called_once()
@@ -1008,7 +1017,7 @@ class Cli(unittest.TestCase):
 
     def _capturing_hb(self, join_timeout=None):
         made = self.hbs = []
-        class HB(client.HeartbeatManager):
+        class HB(client.heartbeat.HeartbeatManager):
             def __init__(s, *a, **k):
                 super().__init__(*a, **k); s.shutdown = _FastEvent(); made.append(s)
                 if join_timeout is not None: s.JOIN_TIMEOUT = join_timeout
@@ -1048,10 +1057,10 @@ class Cli(unittest.TestCase):
         prev = threading.Thread(target=previous_upload, daemon=True); prev.start(); self.assertTrue(started.wait(5))
         self.addCleanup(lambda: (finish.set(), prev.join(5), prev_file.unlink(missing_ok=True)))
         joining = []
-        real_join = client._join_upload
+        real_join = client.upload._join_upload
         def join_upload(*a, **k):  # the CLI must be waiting for the upload before it may finish
             joining.append(1); finish.set(); return real_join(*a, **k)
-        with mock.patch.object(client, "_upload_thread", prev), mock.patch.object(client, "_join_upload", side_effect=join_upload):
+        with mock.patch.object(client.upload, "_upload_thread", prev), mock.patch.object(client.upload, "_join_upload", side_effect=join_upload):
             rc = self._run_cli({"/fl/round_status": _resp_403("subnet temporarily blacklisted")})
         self.assertEqual(rc, 7)
         self.assertEqual(joining, [1])
@@ -1076,14 +1085,14 @@ class RoundDeadline(unittest.TestCase):
                 emit = _Events()
                 with mock.patch.object(client.time, "sleep"), \
                      mock.patch.object(client.requests, "get", side_effect=[closing, _response(200, next_round)]) as get:
-                    self.assertEqual(client.wait_for_round(SERVER, {}, _FastEvent(), emit), next_round)
+                    self.assertEqual(client.round_wait.wait_for_round(SERVER, {}, _FastEvent(), emit), next_round)
                 self.assertEqual(get.call_count, 2)
                 self.assertTrue(any("upload cutoff" in line for line in emit.logs()))
 
     def test_starts_when_more_than_three_minutes_remain(self):
         status = {**ROUND_OK, "round_elapsed_hours": 1.949}
         with mock.patch.object(client.requests, "get", return_value=_response(200, status)) as get:
-            self.assertEqual(client.wait_for_round(SERVER, {}, threading.Event(), _Events()), status)
+            self.assertEqual(client.round_wait.wait_for_round(SERVER, {}, threading.Event(), _Events()), status)
         get.assert_called_once()
 class TrainingRam(unittest.TestCase):
     def test_uses_the_tightest_visible_limit_with_reclaimable_cache(self):
@@ -1097,29 +1106,29 @@ class TrainingRam(unittest.TestCase):
                 (group / "memory.max").write_text(str(limit))
                 (group / "memory.current").write_text(str(usage))
                 (group / "memory.stat").write_text(f"anon 100\ninactive_file {inactive}\n")
-            self.assertEqual(client._cgroup_memory_headroom(root, membership), 110)
+            self.assertEqual(client.offload_plan._cgroup_memory_headroom(root, membership), 110)
             (leaf.parent / "memory.max").write_text("max")
-            self.assertEqual(client._cgroup_memory_headroom(root, membership), 190)
+            self.assertEqual(client.offload_plan._cgroup_memory_headroom(root, membership), 190)
             (leaf / "memory.current").write_text("2000")
-            self.assertEqual(client._cgroup_memory_headroom(root, membership), 0)
+            self.assertEqual(client.offload_plan._cgroup_memory_headroom(root, membership), 0)
             (leaf / "memory.current").unlink()
-            self.assertIsNone(client._cgroup_memory_headroom(root, membership))
+            self.assertIsNone(client.offload_plan._cgroup_memory_headroom(root, membership))
 
     def test_availability_never_exceeds_either_limit(self):
         psutil = types.SimpleNamespace(virtual_memory=lambda: types.SimpleNamespace(available=100))
         with mock.patch.dict(sys.modules, {"psutil": psutil}), \
              mock.patch.object(client.sys, "platform", "linux"), \
-             mock.patch.object(client, "_cgroup_memory_headroom") as headroom:
+             mock.patch.object(client.offload_plan, "_cgroup_memory_headroom") as headroom:
             for limit, expected in ((None, 100), (200, 100), (70, 70)):
                 headroom.return_value = limit
-                self.assertEqual(client._available_training_ram(), expected)
+                self.assertEqual(client.offload_plan._available_training_ram(), expected)
 
     def test_ram_pressure_pauses_without_waiting_for_more_samples(self):
         stop = threading.Event()
-        monitor = client.UserActivityMonitor(stop, _Events())
+        monitor = client.autopause.UserActivityMonitor(stop, _Events())
         monitor.interval_s = 0.01
         monitor.samples_needed = 9
-        with mock.patch.object(client, "_available_training_ram", return_value=0):
+        with mock.patch.object(client.offload_plan, "_available_training_ram", return_value=0):
             monitor.start()
             try:
                 self.assertTrue(stop.wait(1))
@@ -1132,7 +1141,7 @@ class ChunkedHttpResponses(unittest.TestCase):
         refused = _response(400, {"detail": "Invalid delta"})
         refused.raise_for_status.side_effect = RuntimeError("400 Client Error")  # as requests does
         with mock.patch.object(client.requests, "post", return_value=refused) as post:
-            response = client._post_json_with_retry(SERVER + "/fl/submit/finalize", {},
+            response = client.transport._post_json_with_retry(SERVER + "/fl/submit/finalize", {},
                                                    {}, events, stopped, srv=SERVER)
         self.assertIs(response, refused)
         self.assertIn(f"❌ 400 refused by {SERVER}/fl/submit/finalize: Invalid delta", events.logs())
@@ -1146,7 +1155,7 @@ class ChunkedHttpResponses(unittest.TestCase):
                 transient = _response(status)
                 transient.raise_for_status.side_effect = RuntimeError(f"HTTP {status}")
                 with mock.patch.object(client.requests, "post", side_effect=[transient, success]) as post:
-                    response = client._post_json_with_retry(SERVER + "/fl/submit/finalize", {},
+                    response = client.transport._post_json_with_retry(SERVER + "/fl/submit/finalize", {},
                                                            {}, _Events(), stopped, srv=SERVER)
                 self.assertIs(response, success)
                 self.assertEqual(post.call_count, 2)
@@ -1158,7 +1167,7 @@ class ChunkedHttpResponses(unittest.TestCase):
             delta = Path(tmp) / "delta.gz"
             delta.write_bytes(b"update")
             with mock.patch.object(client.requests, "post", return_value=refused) as post:
-                self.assertIs(client._chunked_submit_once(SERVER, {}, delta, {}, _Events(),
+                self.assertIs(client.chunked_upload._chunked_submit_once(SERVER, {}, delta, {}, _Events(),
                                                          threading.Event(), 64), refused)
         post.assert_called_once()
 
@@ -1167,7 +1176,7 @@ class ChunkedHttpResponses(unittest.TestCase):
         retry = _response(429, headers={"Retry-After": "invalid"})
         with mock.patch.object(client.requests, "post", return_value=retry):
             with self.assertRaises(KeyboardInterrupt):
-                client._post_json_with_retry(SERVER + "/fl/submit/init", {}, {}, _Events(), stopped)
+                client.transport._post_json_with_retry(SERVER + "/fl/submit/init", {}, {}, _Events(), stopped)
 
 
 if __name__ == "__main__":

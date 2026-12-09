@@ -100,7 +100,7 @@ class CliLogin(unittest.TestCase):
         self.api.start.assert_not_called()
 
     def test_cli_credentials_are_not_saved(self):
-        with mock.patch.object(client, "_save_auth_token") as save:
+        with mock.patch.object(client.accounts, "_save_auth_token") as save:
             for kw in ({"token": "t"}, {"user": "u", "password": "p"}, {"anon": True}):
                 with self.subTest(kw=kw):
                     self.api = _FakeApi()
@@ -112,15 +112,16 @@ class RoundCap(unittest.TestCase):
     SAFETY = 6  # a regression fails instead of looping forever
 
     def setUp(self):
-        self.api = client.Api.__new__(client.Api)
+        self.api = client.jsapi.Api.__new__(client.jsapi.Api)
         self.api.emit = self.events = _Events()
         self.api.stop_event = threading.Event()
         self.api.auth_token = "tok"; self.api.server_url = SERVER
         self.api.selected_backend = "cpu"; self.api.vram_gb = 0.0
         self.api._check_updates_between_rounds = mock.MagicMock()
-        p = mock.patch.multiple(client, _do_backend_setup=mock.DEFAULT, apply_vram_override=mock.DEFAULT,
-                                _gpu_preflight=mock.DEFAULT)
-        self.patched = p.start(); self.addCleanup(p.stop)
+        self.patched = {}
+        for p in (mock.patch.multiple(client.backend_setup, _do_backend_setup=mock.DEFAULT, _gpu_preflight=mock.DEFAULT),
+                  mock.patch.multiple(client.vram_budget, apply_vram_override=mock.DEFAULT)):
+            self.patched.update(p.start()); self.addCleanup(p.stop)
         self.patched["_gpu_preflight"].return_value = True
         p = mock.patch.object(client.time, "sleep", side_effect=_fast_sleep(self.api.stop_event))
         p.start(); self.addCleanup(p.stop)
@@ -131,7 +132,7 @@ class RoundCap(unittest.TestCase):
             self.rounds += 1
             if self.rounds >= self.SAFETY: self.api.stop_event.set()
             if fail: raise RuntimeError("boom")
-        with mock.patch.object(client, "run_single_round_wrapper", side_effect=round_fn):
+        with mock.patch.object(client.rounds, "run_single_round_wrapper", side_effect=round_fn):
             self.api._rs()
 
     def test_stops_after_max_rounds(self):
@@ -153,11 +154,11 @@ class RoundCap(unittest.TestCase):
 
 class NoUpdate(unittest.TestCase):
     def _check(self, **attrs):
-        api = client.Api.__new__(client.Api)
+        api = client.jsapi.Api.__new__(client.jsapi.Api)
         api.emit = _Events()
         for k, v in attrs.items(): setattr(api, k, v)
         with mock.patch.object(client, "check_for_update", return_value=False) as check, \
-             mock.patch.object(client, "_upload_active", return_value=False):
+             mock.patch.object(client.upload, "_upload_active", return_value=False):
             api._check_updates_between_rounds()
         return check
 
@@ -170,12 +171,12 @@ class NoUpdate(unittest.TestCase):
 
 class ManagedUpdates(unittest.TestCase):
     def test_managed_mode_refuses_update_actions(self):
-        api = client.Api()
+        api = client.jsapi.Api()
         api.no_update = True
         with mock.patch.object(api, "emit") as emit, \
-             mock.patch.object(client, "_save_update_mode") as save, \
+             mock.patch.object(client.update_policy, "_save_update_mode") as save, \
              mock.patch.object(client, "check_for_update") as update, \
-             mock.patch.object(client.threading, "Thread") as thread:
+             mock.patch.object(client.api_updates.threading, "Thread") as thread:
             api.get_update_policy()
             api.set_update_policy("auto")
             api.update_now()
@@ -183,7 +184,7 @@ class ManagedUpdates(unittest.TestCase):
         save.assert_not_called()
         update.assert_not_called()
         thread.assert_not_called()
-        self.assertEqual(client.render_client_html("__UPDATE_MODE__", updates_managed=True), "managed")
+        self.assertEqual(client.webpage.render_client_html("__UPDATE_MODE__", updates_managed=True), "managed")
 
     def test_desktop_window_honours_no_update(self):
         window = {}
@@ -195,16 +196,19 @@ class ManagedUpdates(unittest.TestCase):
         template = (REPO / "client.html").read_text(encoding="utf-8")
         self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
         with mock.patch("sys.argv", ["client.py", "--no-update"]):
-            args = client.parse_args()
-        with mock.patch.multiple(client, _WEBVIEW_OK=True, _GUI_MODE=False, webview=mock.DEFAULT,
-                                 _load_hw_cache=mock.DEFAULT, _start_stall_watchdog=mock.DEFAULT,
-                                 _start_ui_health_watchdog=mock.DEFAULT, PywebviewSink=mock.DEFAULT,
-                                 _load_client_html_template=mock.MagicMock(return_value=template),
-                                 _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
-            self.assertEqual(client.run_gui(args), 0)
+            args = client.arguments.parse_args()
+        with mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT), \
+             mock.patch.multiple(client.device_state, _GUI_MODE=False), \
+             mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
+             mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
+             mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
+             mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
+             mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)), \
+             mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
+            self.assertEqual(client.gui.run_gui(args), 0)
         self.assertTrue(window["api"].no_update)
         self.assertIn("var m='managed'", window["html"])
-        with mock.patch.object(client, "_check_updates_between_rounds") as between:
+        with mock.patch.object(client.update_policy, "_check_updates_between_rounds") as between:
             window["api"]._check_updates_between_rounds()
         between.assert_not_called()
 

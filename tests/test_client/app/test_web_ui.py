@@ -126,7 +126,7 @@ class WebFlags(unittest.TestCase):
     def _parse(self, argv):
         from unittest import mock
         with mock.patch("sys.argv", ["client.py", *argv]), mock.patch.dict("os.environ", {}, clear=False):
-            return client.parse_args()
+            return client.arguments.parse_args()
 
     def test_flags_parse(self):
         a = self._parse(["--web", "--web-host", "::", "--web-port", "9001",
@@ -181,7 +181,7 @@ class ResolveWebToken(unittest.TestCase):
         self.assertEqual(self.path.read_text().strip(), token)
 
     def test_default_path_is_checkpoint_web_token(self):
-        self.assertEqual(client.WEB_TOKEN_FILE, client.CHECKPOINT_DIR / "web_token")
+        self.assertEqual(client.storage.WEB_TOKEN_FILE, client.storage.CHECKPOINT_DIR / "web_token")
 
 
 HOSTS = {  # host -> loopback?
@@ -296,24 +296,24 @@ class WebStartupMessages(unittest.TestCase):
 
 _TEMPLATE = (Path(__file__).resolve().parents[3] / "client.html").read_text(encoding="utf-8")
 _SHIM_MARK = "window.__CROWD_WEB__="
-_HTML = client.render_client_html(_TEMPLATE)
+_HTML = client.webpage.render_client_html(_TEMPLATE)
 
 
 class RenderClientHtml(unittest.TestCase):
     def test_placeholders_replaced(self):
-        out = client.render_client_html(_TEMPLATE)
+        out = client.webpage.render_client_html(_TEMPLATE)
         for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__", "__UPDATE_MODE__"):
             self.assertNotIn(ph, out)
 
     def test_matches_previous_gui_output(self):
-        want = (_TEMPLATE.replace("__LOGO__", client.LOGO_URI_LIGHT)
-                .replace("__LOGO_DARK__", client.LOGO_URI_DARK)
+        want = (_TEMPLATE.replace("__LOGO__", client.logos.LOGO_URI_LIGHT)
+                .replace("__LOGO_DARK__", client.logos.LOGO_URI_DARK)
                 .replace("__VERSION__", client.CLIENT_VERSION)
-                .replace("__UPDATE_MODE__", client._update_mode()))
-        self.assertEqual(client.render_client_html(_TEMPLATE), want)
+                .replace("__UPDATE_MODE__", client.update_policy._update_mode()))
+        self.assertEqual(client.webpage.render_client_html(_TEMPLATE), want)
 
     def test_no_shim_in_gui_output(self):
-        self.assertNotIn(_SHIM_MARK, client.render_client_html(_TEMPLATE))
+        self.assertNotIn(_SHIM_MARK, client.webpage.render_client_html(_TEMPLATE))
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -889,7 +889,7 @@ class ImportWebStack(unittest.TestCase):
     def test_client_imports_without_web_stack(self):
         mod, tmp = _load_client()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        self.assertTrue(callable(mod.parse_args))
+        self.assertTrue(callable(mod.arguments.parse_args))
 
 
 WEB_MODULE = "crowdgpt.client.app.web"
@@ -918,10 +918,10 @@ class ImportCrowdWeb(unittest.TestCase):
         mod, tmp = _load_client()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         with mock.patch("sys.argv", ["client.py", "--headless"]):
-            self.assertTrue(mod.parse_args().headless)
-        self.assertIn("<", mod.render_client_html("<html>__VERSION__</html>"))
+            self.assertTrue(mod.arguments.parse_args().headless)
+        self.assertIn("<", mod.webpage.render_client_html("<html>__VERSION__</html>"))
         with self.assertRaisesRegex(RuntimeError, "app/web.py"):
-            mod._import_crowd_web()
+            mod.web_runner._import_crowd_web()
 
     def test_client_has_no_web_code_left(self):
         for name in ("WebSink", "WebServer", "create_web_app", "render_web_html", "resolve_web_config",

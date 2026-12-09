@@ -37,7 +37,7 @@ class TimingTests(unittest.TestCase):
     def test_unset_is_inert(self):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("CROWDGPT_TIMING_LOG", None)
-            recorder = self.client.TimingRecorder.from_env()
+            recorder = self.client.phase_timing.TimingRecorder.from_env()
             recorder.set_round(7)
             recorder.phase("queue", 1.25, bytes=10, tokens=20)
             recorder.finish(ok=True)
@@ -47,7 +47,7 @@ class TimingTests(unittest.TestCase):
     def test_set_writes_one_row_per_phase(self):
         path = self.tmp / "nested" / "timing.jsonl"
         with mock.patch.dict(os.environ, {"CROWDGPT_TIMING_LOG": str(path)}):
-            recorder = self.client.TimingRecorder.from_env()
+            recorder = self.client.phase_timing.TimingRecorder.from_env()
             recorder.set_round(338)
             recorder.phase("queue", 0.5)
             recorder.phase("weights", 2.0, bytes=2_015_576_064)
@@ -70,7 +70,7 @@ class TimingTests(unittest.TestCase):
     def test_rows_contain_no_identity_fields(self):
         path = self.tmp / "timing.jsonl"
         with mock.patch.dict(os.environ, {"CROWDGPT_TIMING_LOG": str(path)}):
-            recorder = self.client.TimingRecorder.from_env()
+            recorder = self.client.phase_timing.TimingRecorder.from_env()
             recorder.set_round(1)
             recorder.phase("queue", 0.1, bytes=1, tokens=2, ok=True)
             recorder.finish(ok=True)
@@ -85,7 +85,7 @@ class TimingTests(unittest.TestCase):
     def test_write_failure_does_not_raise(self):
         blocker = self.tmp / "not-a-directory"
         blocker.write_text("x", encoding="utf-8")
-        recorder = self.client.TimingRecorder(path=blocker / "timing.jsonl", round_id=1)
+        recorder = self.client.phase_timing.TimingRecorder(path=blocker / "timing.jsonl", round_id=1)
         recorder.phase("queue", 0.1)
         recorder.finish(ok=False, error="OverflowError")
         self.assertTrue(recorder.enabled)
