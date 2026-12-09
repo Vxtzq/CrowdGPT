@@ -27,7 +27,7 @@ What someone running or operating the client can notice.
 **Self-update**
 
 - `client.py` is now a small entry point; the code lives in the `crowdgpt/client/` package.
-  Installed clients only know how to update `client.py` and `client.html`, so the new `client.py`
+  Installed clients only know how to update `client.py`, `client.html` and `crowd_sparse.py`, so the new `client.py`
   checks the package on start-up and, when it is missing or of another version, downloads each
   package file and verifies it against a hash pinned in the signed manifest
   (`sha256_pkg_<path>` keys in `docs/version.txt`). A file that does not match is refused.
@@ -52,7 +52,7 @@ What someone running or operating the client can notice.
   training step, a memory sample per second, and a report naming what slows the round down. Off
   by default. See `docs/PROFILING-MEMORY-USAGE.md`.
 - `HF_ENDPOINT`: the address weights and token shards are fetched from, previously written in
-  the code. It is the variable Hugging Face's own tools read, so a mirror set there now applies
+  the code in seven places; six now read the setting (`--doctor` still probes huggingface.co). It is the variable Hugging Face's own tools read, so a mirror set there now applies
   to the client too.
 - `uv run crowdgpt`: the client from a checkout, through `pyproject.toml` and `uv.lock`
   (extras `cpu`, `cuda`, `rocm`, `xpu`). The web UI and the desktop window, with its Qt backend,
@@ -78,7 +78,7 @@ What someone running or operating the client can notice.
 
 | Before | After |
 |---|---|
-| `client.py`, 8,681 lines | `client.py`, 583 lines (trust root, package check, compatibility facade) and `crowdgpt/client/`, about 145 files |
+| `client.py`, 8,681 lines | `client.py`, 582 lines (trust root, package check, compatibility facade) and `crowdgpt/client/`, about 145 files |
 | `crowd_web.py`, `crowd_sparse.py`, `crowd_mtp.py`, paradigm and MX250 files in the root | `crowdgpt/client/app/`, `transfer/`, `training/`, `training/paradigms/`, `training/lowmem/mx250/` |
 | `crowdgpt_ng/` | `crowdgpt/ng/` (imports change from `crowdgpt_ng` to `crowdgpt.ng`) |
 | `hivemind_bridge.py`, loss-check files | `crowdgpt/hivemind/` |
