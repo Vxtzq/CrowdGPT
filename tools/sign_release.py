@@ -6,7 +6,7 @@
     python tools/sign_release.py verify                                          # re-check what you are about to push
 (`release` uses ~/release.pem unless you pass --key.  Asks for the passphrase once.)
 
-`release` reads CLIENT_VERSION, hashes client.py and client.html, writes docs/version.txt
+`release` reads CLIENT_VERSION, hashes client.py, client.html and the crowdgpt_client modules, writes docs/version.txt
 (line 1 = version, then sha256_clientpy:, sha256_clienthtml:, expires:) and signs those exact bytes
 into docs/version.txt.sig.
 Needs:  pip install cryptography      (not a client dependency)
@@ -43,6 +43,25 @@ def _pub_b64(priv):
 
 def _client_bytes(path=CLIENT):
     return path.read_bytes().replace(b"\r\n", b"\n")      # repo stores LF (.gitattributes)
+
+
+def _client_manifest_code(src: str):
+    """client.py's own manifest code (constants, Ed25519, parsing), run without importing the client."""
+    import types
+    mod = types.ModuleType("client_verify"); mod.__dict__.update(base64=base64, hashlib=hashlib, datetime=datetime, UPDATE_PUBKEYS=[])
+    start, end = src.index("_ED_P = 2 **"), src.index("def _fetch_remote_version")
+    exec(src[start:end], mod.__dict__)
+    return mod
+
+
+def _package_pins():
+    """{"crowdgpt_client/<module>.py": manifest key}, as client.py itself declares it."""
+    return dict(_client_manifest_code(CLIENT.read_text(encoding="utf-8"))._PACKAGE_PINS)
+
+
+def _package_version():
+    m = re.search(rb'^__version__\s*=\s*"([^"]+)"', _client_bytes(ROOT / "crowdgpt_client" / "__init__.py"), re.M)
+    return m.group(1).decode() if m else None
 
 
 def _client_version(code: bytes):
@@ -109,6 +128,17 @@ def cmd_release(a):
             lines.append(f"{key}: {hashlib.sha256(_client_bytes(p)).hexdigest()}")
         else:
             print(f"WARNING: {fname} not found; the release will not distribute it.")
+    # client.py imports the crowdgpt_client package and refuses to start without the version it
+    # was released with, so every module is pinned: an install that updates from an older client
+    # receives client.py alone and fetches the rest against these hashes.
+    if _package_version() != version:
+        sys.exit(f"STOP: crowdgpt_client/__init__.py says __version__ = {_package_version()!r} but client.py is "
+                 f"{version}. They must be equal, or an updated client cannot tell its package is stale.")
+    for fname, key in _package_pins().items():
+        p = ROOT / fname
+        if not p.exists():
+            sys.exit(f"STOP: {fname} is listed in PACKAGE_MODULES in client.py but the file is missing.")
+        lines.append(f"{key}: {hashlib.sha256(_client_bytes(p)).hexdigest()}")
     if not a.no_expiry:
         lines.append("expires: " + (datetime.date.today() + datetime.timedelta(days=a.expires_days)).isoformat())
     manifest = ("\n".join(lines) + "\n").encode()
@@ -122,16 +152,14 @@ def cmd_release(a):
     print(f"Signed release {version}\n{manifest.decode()}")
     print(f"signing key: {_pub_b64(priv)}")
     cmd_verify(a)      # prove a real client would accept it before you push
-    print("Now: git add client.py client.html docs/version.txt docs/version.txt.sig && git commit && git push  (and merge nothing into client.py afterwards)")
+    print("Now: git add client.py client.html crowdgpt_client docs/version.txt docs/version.txt.sig && git commit && git push  "
+          "(and merge nothing into client.py or crowdgpt_client/ afterwards)")
 
 
 def cmd_verify(a):
     """Verify with the client's own code path, so a green result means a real client would accept it."""
     src = CLIENT.read_text(encoding="utf-8")
-    import types
-    mod = types.ModuleType("client_verify"); mod.__dict__.update(base64=base64, hashlib=hashlib, datetime=datetime, UPDATE_PUBKEYS=[])
-    start, end = src.index("_ED_P = 2 **"), src.index("def _fetch_remote_version")
-    exec(src[start:end], mod.__dict__)
+    mod = _client_manifest_code(src)
     keys = _embedded_keys(src)
     if not keys:
         sys.exit("FAIL: UPDATE_PUBKEYS in client.py is empty.")
@@ -158,6 +186,18 @@ def cmd_verify(a):
         if hashlib.sha256(_client_bytes(p)).hexdigest() != want:
             sys.exit(f"FAIL: {fname} changed after signing (hash mismatch). Run `release` again.")
         print(f"OK: {fname} pinned and matching ({want[:12]}…)")
+    for fname, key in mod._PACKAGE_PINS.items():
+        want = m.get(key)
+        if not want:
+            sys.exit(f"FAIL: the manifest does not pin {fname}; a client updated to this release could not fetch it.")
+        p = ROOT / fname
+        if not p.exists():
+            sys.exit(f"FAIL: the manifest pins {fname} but the file is missing.")
+        if hashlib.sha256(_client_bytes(p)).hexdigest() != want:
+            sys.exit(f"FAIL: {fname} changed after signing (hash mismatch). Run `release` again.")
+    print(f"OK: {len(mod._PACKAGE_PINS)} crowdgpt_client modules pinned and matching")
+    if _package_version() != m["version"]:
+        sys.exit("FAIL: crowdgpt_client/__init__.py __version__ and version.txt disagree.")
     if m["version"] != _client_version(_client_bytes()):
         sys.exit("FAIL: version.txt and CLIENT_VERSION disagree.")
     print(f"OK: release {m['version']} verifies under the keys embedded in client.py.")

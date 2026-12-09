@@ -19,6 +19,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _client_files import client_source  # noqa: E402
 
 import crowd_sparse as S
 
@@ -160,7 +162,7 @@ class QuantErrorStatTest(unittest.TestCase):
         self.assertEqual(S.SPK2Writer(10, 1 / 32).quant_error, 0.0)
 
     def test_the_client_logs_it(self):
-        src = (Path(__file__).resolve().parent.parent / "client.py").read_text()
+        src = client_source()
         self.assertIn('"quantErr": getattr(w, "quant_error", None)', src)
         self.assertIn("2-bit error {_qe:.1%} of sent values", src)
 

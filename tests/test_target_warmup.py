@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _client_files import client_source  # noqa: E402
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -27,8 +29,8 @@ CLIENT_PATH = REPO_ROOT / "client.py"
 
 def _load_warmup_helpers():
     """Extract pure warmup helpers from client.py so stdlib-only CI runs them without torch."""
-    src = CLIENT_PATH.read_text(encoding="utf-8")
-    tree = ast.parse(src, filename=str(CLIENT_PATH))
+    src = client_source()   # client.py and the crowdgpt_client modules as one text
+    tree = ast.parse(src)
     ns = {"math": math, "MAX_TARGET_WARMUP_STEPS": 32}
     for name in ("_parse_target_warmup_steps", "_warmup_lr_scale"):
         fn_src = None
@@ -203,8 +205,8 @@ class WarmupRuntimeTests(unittest.TestCase):
 
 class ClientWarmupContractTests(unittest.TestCase):
     def test_client_advertises_warmup_capability_and_wires_nfg(self):
-        src = CLIENT_PATH.read_text(encoding="utf-8")
-        ast.parse(src, filename=str(CLIENT_PATH))
+        src = client_source()
+        ast.parse(src)
         self.assertIn('"X-Client-Target-Warmup": "1"', src)
         self.assertIn('"X-Client-Compiled":', src)
         self.assertIn("MAX_TARGET_WARMUP_STEPS = 32", src)

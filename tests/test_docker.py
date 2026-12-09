@@ -20,6 +20,9 @@ except ImportError:
     yaml = None
 
 
+PACKAGE = "crowdgpt_client"   # client.py's package: copied with it, never linked
+
+
 def _fake_app(root, version, files=("client.py", "client.html", "crowd_sparse.py",
                                      "crowd_web.py", "docs")):
     """An image /app with a client at `version`; returns its path."""
@@ -32,6 +35,8 @@ def _fake_app(root, version, files=("client.py", "client.html", "crowd_sparse.py
             Path(app, name).write_text(f'CLIENT_VERSION = "{version}"\n')
         else:
             Path(app, name).write_text(f"{name} {version}\n")
+    Path(app, PACKAGE).mkdir()
+    Path(app, PACKAGE, "__init__.py").write_text(f'__version__ = "{version}"\n')
     return app
 
 
@@ -107,6 +112,9 @@ class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
                 f = client / name
                 self.assertTrue(f.is_file() and not f.is_symlink(), name)
                 self.assertEqual(f.read_text(), (app / name).read_text())
+        # The package is a real copy: client.py brings it to its own version, and must not write into the image.
+        self.assertTrue((client / PACKAGE).is_dir() and not (client / PACKAGE).is_symlink())
+        self.assertEqual((client / PACKAGE / "__init__.py").read_text(), (app / PACKAGE / "__init__.py").read_text())
         self.assertEqual(os.readlink(client / "crowd_web.py"), str(app / "crowd_web.py"))
         self.assertEqual(os.readlink(client / "docs"), str(app / "docs"))
         self.assertEqual(os.readlink(client / "checkpoints"), str(data / "checkpoints"))
@@ -125,10 +133,15 @@ class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
             (data / "client").mkdir()
             (data / "client" / "client.py").write_text('CLIENT_VERSION = "4.9"\n')
             (data / "client" / "crowd_sparse.py").write_text("old sparse\n")
+            (data / "client" / PACKAGE).mkdir()
+            (data / "client" / PACKAGE / "__init__.py").write_text('__version__ = "4.9"\n')
+            (data / "client" / PACKAGE / "removed_since.py").write_text("old module\n")
         _, _, _, app, data = self.run_entrypoint({}, version="4.15", setup=setup)
         for name in self.UPDATABLE:
             with self.subTest(name=name):
                 self.assertEqual((data / "client" / name).read_text(), (app / name).read_text())
+        self.assertEqual((data / "client" / PACKAGE / "__init__.py").read_text(), '__version__ = "4.15"\n')
+        self.assertFalse((data / "client" / PACKAGE / "removed_since.py").exists())
 
     def test_links_from_an_older_image_are_replaced(self):
         def setup(app, data):

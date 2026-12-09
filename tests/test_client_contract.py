@@ -29,7 +29,7 @@ class _Resp:
 class VersionHeaderTest(unittest.TestCase):
     def test_round_headers_carry_client_version(self):
         src = inspect.getsource(client.run_single_round_wrapper)
-        self.assertIn('h["X-Client-Version"] = CLIENT_VERSION', src)
+        self.assertIn('h["X-Client-Version"] = launcher.CLIENT_VERSION', src)
 
 
 class ChunkDiscoveryTest(unittest.TestCase):

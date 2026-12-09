@@ -441,16 +441,21 @@ WINDOWS_APP_ID = "Vxtzq.CrowdGPT.1"
 
 
 def embedded_ico_bytes(client_py: Path):
-    """The multi-size icon embedded in client.py (_EMBEDDED_ICO_B64), or None."""
-    try:
-        src = Path(client_py).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-    m = re.search(r'^_EMBEDDED_ICO_B64\s*=\s*"([A-Za-z0-9+/=]+)"', src, re.M)
-    if not m:
-        return None
-    data = base64.b64decode(m.group(1))
-    return data if data[:4] == b"\x00\x00\x01\x00" else None   # ICONDIR header
+    """The multi-size icon embedded in the client (_EMBEDDED_ICO_B64), or None.
+
+    It is in crowdgpt_client/icons.py next to client.py; a single-file client has it in client.py.
+    """
+    client_py = Path(client_py)
+    for source in (client_py.parent / "crowdgpt_client" / "icons.py", client_py):
+        try:
+            src = source.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        m = re.search(r'^_EMBEDDED_ICO_B64\s*=\s*"([A-Za-z0-9+/=]+)"', src, re.M)
+        if m:
+            data = base64.b64decode(m.group(1))
+            return data if data[:4] == b"\x00\x00\x01\x00" else None   # ICONDIR header
+    return None
 
 
 def _apply_windows_window_icon(title: str, ico_path: str, timeout: float = 15.0) -> bool:

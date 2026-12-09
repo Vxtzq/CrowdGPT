@@ -106,8 +106,8 @@ class WiringTest(unittest.TestCase):
 
     def test_non_finite_weights_are_never_encoded(self):
         src = inspect.getsource(client.run_single_round_wrapper)
-        self.assertLess(src.index("if not _weights_finite(model):"), src.index("_engram_sparse_delta("))
-        self.assertLess(src.index("if not _weights_finite(model):"), src.index("_submit_delta_background("))
+        self.assertLess(src.index("if not train._weights_finite(model):"), src.index("_engram_sparse_delta("))
+        self.assertLess(src.index("if not train._weights_finite(model):"), src.index("_submit_delta_background("))
 
     def test_non_finite_losses_stay_out_of_the_reported_mean(self):
         src = inspect.getsource(client.run_single_round_wrapper)

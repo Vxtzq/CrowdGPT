@@ -11,6 +11,8 @@ from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _client_files import client_source  # noqa: E402
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -28,8 +30,8 @@ CLIENT_PATH = REPO_ROOT / "client.py"
 
 def _load_parse_target_lr():
     """Extract _parse_target_lr from client.py so stdlib-only CI runs it without torch."""
-    src = CLIENT_PATH.read_text(encoding="utf-8")
-    tree = ast.parse(src, filename=str(CLIENT_PATH))
+    src = client_source()   # client.py and the crowdgpt_client modules as one text
+    tree = ast.parse(src)
     fn_src = None
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name == "_parse_target_lr":
@@ -128,8 +130,8 @@ class BuildOptimizersTargetLrTests(unittest.TestCase):
 
 class ClientTargetLrContractTests(unittest.TestCase):
     def test_client_advertises_capability_and_preserves_lr_on_step_down(self):
-        src = CLIENT_PATH.read_text(encoding="utf-8")
-        ast.parse(src, filename=str(CLIENT_PATH))
+        src = client_source()
+        ast.parse(src)
         self.assertIn('"X-Client-Target-Lr": "1"', src)
         # Both initial optimizer build and _on_step_down rebuild must pass cc_lr and _force_lr
         self.assertGreaterEqual(

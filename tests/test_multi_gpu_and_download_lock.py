@@ -25,8 +25,11 @@ try:
 except ImportError:
     msvcrt = None
 
-CLIENT = Path(__file__).resolve().parents[1] / "client.py"
-SOURCE = CLIENT.read_text(encoding="utf-8")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _client_files import REPO, client_source  # noqa: E402
+
+CLIENT = REPO / "client.py"
+SOURCE = client_source()   # client.py and the crowdgpt_client modules as one text
 TREE = ast.parse(SOURCE)
 
 
@@ -50,8 +53,7 @@ class MultiGpuSpecTests(unittest.TestCase):
         log.addHandler(logging.NullHandler())
         self.ns = _load(("_parse_gpus_spec", "_pin_multi_gpus", "_partition_microbatches"), {
             "log": log,
-            "_GPU_PIN": None,
-            "_MULTI_GPU_INDICES": [],
+            "storage": SimpleNamespace(_GPU_PIN=None, _MULTI_GPU_INDICES=[]),   # the pin state lives in crowdgpt_client.storage
             "_gpu_devices": lambda backend=None: [
                 (0, "RTX 4090 A", "aaa"),
                 (1, "RTX 4090 B", "bbb"),
@@ -76,12 +78,12 @@ class MultiGpuSpecTests(unittest.TestCase):
     def test_pin_multi_gpus_sets_primary_and_indices(self):
         pin = self.ns["_pin_multi_gpus"]
         self.assertEqual(pin("1,2"), [1, 2])
-        self.assertEqual(self.ns["_GPU_PIN"], 1)
-        self.assertEqual(self.ns["_MULTI_GPU_INDICES"], [1, 2])
+        self.assertEqual(self.ns["storage"]._GPU_PIN, 1)
+        self.assertEqual(self.ns["storage"]._MULTI_GPU_INDICES, [1, 2])
 
         self.assertEqual(pin("all"), [0, 1, 2])
-        self.assertEqual(self.ns["_GPU_PIN"], 0)
-        self.assertEqual(self.ns["_MULTI_GPU_INDICES"], [0, 1, 2])
+        self.assertEqual(self.ns["storage"]._GPU_PIN, 0)
+        self.assertEqual(self.ns["storage"]._MULTI_GPU_INDICES, [0, 1, 2])
 
     def test_pin_multi_gpus_rejects_missing_index(self):
         with self.assertRaises(RuntimeError) as cm:
@@ -187,7 +189,7 @@ os.close(fd)
             "contextmanager": contextlib.contextmanager, "msvcrt": msvcrt,
             "_DOWNLOAD_LOCKS": {},
             "_DOWNLOAD_LOCKS_GUARD": threading.Lock(),
-            "_PART_SUFFIX": ".part",
+            "storage": SimpleNamespace(_PART_SUFFIX=".part"),
             "STREAM_CONNECT_TIMEOUT": 5,
             "STREAM_READ_TIMEOUT": 5,
             "requests": SimpleNamespace(get=fake_get),
@@ -197,7 +199,7 @@ os.close(fd)
         dl_ns2 = dict(dl_ns)
         dl_ns2["_DOWNLOAD_LOCKS"] = {}
         dl_ns2["_DOWNLOAD_LOCKS_GUARD"] = threading.Lock()
-        dl_ns2["_PART_SUFFIX"] = ".gpu-b.part"
+        dl_ns2["storage"] = SimpleNamespace(_PART_SUFFIX=".gpu-b.part")
         _load(("_cross_process_lock", "_download_file_with_progress"), dl_ns2)
 
         out = []

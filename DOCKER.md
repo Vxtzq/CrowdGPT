@@ -358,7 +358,8 @@ signed release at startup and between rounds, installs it and restarts. Updates 
 are kept when you recreate the container; a newer image replaces them.
 
 The updater verifies each release's signature and hashes and only replaces `client.py`,
-`client.html` and `crowd_sparse.py`. The other modules (`crowd_web.py`, `crowd_mtp.py`,
+`client.html` and `crowd_sparse.py`; the updated `client.py` then brings its `crowdgpt_client/`
+package to the same release, checked against the same signed hashes. The other modules (`crowd_web.py`, `crowd_mtp.py`,
 `crowd_paradigm.py`, `crowd_relora.py`) and the Python dependencies come from the image.
 
 To turn updates off, set `CROWDGPT_NO_UPDATE=1`: the container then runs the image's client as

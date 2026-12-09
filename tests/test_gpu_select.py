@@ -31,6 +31,8 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _client_files import copy_client, private_package  # noqa: E402
 BASE_ID = "0123456789abcdef"
 UUID_A = "6a7c1b3e-5f21-4c8e-9d0a-1b2c3d4e5f60"
 UUID_B = "f0e1d2c3-b4a5-4697-8879-6a5b4c3d2e1f"
@@ -62,7 +64,7 @@ def _new_home(base_id=BASE_ID):
 
 def _load(home):
     """Import client.py as a process started from `home` would: its checkpoints/ is home/checkpoints."""
-    shutil.copy(REPO / "client.py", home)
+    copy_client(home)
     saved_stdio, saved_cwd, saved_env = (sys.stdout, sys.stderr), os.getcwd(), dict(os.environ)
     root = logging.getLogger(); saved_handlers, saved_level = list(root.handlers), root.level
     spec = importlib.util.spec_from_file_location(f"crowdgpt_client_gpu_{next(_SEQ)}", home / "client.py")
@@ -71,8 +73,11 @@ def _load(home):
         # client.py rewraps sys.stdout/stderr at import; hand it throwaway streams and restore the real ones.
         sys.stdout, sys.stderr = (io.TextIOWrapper(_NeverClosedBytesIO(), encoding="utf-8") for _ in range(2))
         os.chdir(home)
-        spec.loader.exec_module(mod)
+        sys.modules[spec.name] = mod   # client.py finds itself there to forward `client.X = ...`
+        with private_package():
+            spec.loader.exec_module(mod)
     finally:
+        sys.modules.pop(spec.name, None)
         os.chdir(saved_cwd)
         sys.stdout, sys.stderr = saved_stdio
         root.handlers[:] = saved_handlers; root.setLevel(saved_level)
@@ -142,7 +147,7 @@ class GpuFlag(unittest.TestCase):
 
     def test_out_of_range_index_exits_2_from_the_command_line(self):
         # The real entry point on this machine: no stub, so torch sees no GPU at all.
-        shutil.copy(REPO / "client.py", self.home)
+        copy_client(self.home)
         r = subprocess.run([sys.executable, str(self.home / "client.py"), "--headless", "--gpu", "64"],
                            cwd=self.home, env=_clean_env(), capture_output=True, text=True, timeout=300)
         self.assertEqual(r.returncode, 2, r.stderr[-2000:])

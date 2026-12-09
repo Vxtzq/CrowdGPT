@@ -24,6 +24,8 @@ import zlib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _client_files import copy_client, private_package  # noqa: E402
 
 try:
     import numpy as _np
@@ -74,7 +76,7 @@ def _load_real_client():
     and torch must be the real ones, since the numeric tests call into them.
     """
     tmp = tempfile.mkdtemp(prefix="crowdgpt-codec-")
-    shutil.copy(REPO / "client.py", tmp)
+    copy_client(tmp)
     saved_stdio, saved_cwd, saved_env = (sys.stdout, sys.stderr), os.getcwd(), set(os.environ)
     root = logging.getLogger()
     saved_handlers, saved_level = list(root.handlers), root.level
@@ -90,11 +92,14 @@ def _load_real_client():
         sys.stdout, sys.stderr = fakes
         # Import migrates $CWD/checkpoints; run from the temp dir so a real profile is untouched.
         os.chdir(tmp)
-        spec.loader.exec_module(mod)
+        sys.modules[spec.name] = mod   # client.py finds itself there to forward `client.X = ...`
+        with private_package():
+            spec.loader.exec_module(mod)
     except ImportError:
         shutil.rmtree(tmp, ignore_errors=True)
         return None
     finally:
+        sys.modules.pop(spec.name, None)
         os.chdir(saved_cwd)
         sys.stdout, sys.stderr = saved_stdio
         root.handlers[:] = saved_handlers

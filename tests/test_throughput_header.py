@@ -125,9 +125,9 @@ class TrainingLoopTest(unittest.TestCase):
         src = inspect.getsource(client.run_single_round_wrapper)
         for needle in ("_train_tt0 = tt",
                        "_train_s = time.monotonic() - _train_t0",
-                       '_record_throughput(\n            _throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)',
+                       'telemetry._record_throughput(\n            telemetry._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)',
                        # skipped after a Stop/activity pause
-                       "_tps = None if se.is_set() else _record_throughput("):
+                       "_tps = None if se.is_set() else telemetry._record_throughput("):
             self.assertTrue(needle in src, f"run_single_round_wrapper lacks {needle!r}")
         # Recorded before the stop/round-ended exits, so a slow device cut off at the deadline counts.
         # (#198 reworded both exits' log lines.)

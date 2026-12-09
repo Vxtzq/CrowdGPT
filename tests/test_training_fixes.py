@@ -12,6 +12,8 @@ except ImportError:  # the stdlib-only CI job
     np = None
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _client_files import client_source  # noqa: E402
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -66,7 +68,7 @@ class ClientSourceContractTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.client_src = (REPO_ROOT / "client.py").read_text(encoding="utf-8")
+        cls.client_src = client_source()
         cls.dust_src = (REPO_ROOT / "crowd_dust.py").read_text(encoding="utf-8")
         cls.mtp_src = (REPO_ROOT / "crowd_mtp.py").read_text(encoding="utf-8")
         cls.sparse_src = (REPO_ROOT / "crowd_sparse.py").read_text(encoding="utf-8")

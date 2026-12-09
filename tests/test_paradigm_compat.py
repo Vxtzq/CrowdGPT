@@ -39,6 +39,8 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _client_files import client_source  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import crowd_paradigm as CP  # noqa: E402
 from test_client_delta_layout import (  # noqa: E402
@@ -182,5 +184,5 @@ def test_mosaic_leaves_no_grads_for_the_client_optimizer():
 
 
 def test_client_mosaic_default_matches_paradigm_config():
-    src = (Path(__file__).resolve().parents[1] / "client.py").read_text()
+    src = client_source()
     assert 'os.environ.get("CROWDGPT_MOSAIC_LOCAL_STEPS") or cp.ParadigmConfig.mosaic_local_steps' in src

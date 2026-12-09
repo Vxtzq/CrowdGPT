@@ -23,6 +23,8 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _client_files import copy_client, private_package  # noqa: E402
 _real_sleep = time.sleep
 
 
@@ -65,7 +67,7 @@ _ROOT_HANDLERS_BEFORE = list(logging.getLogger().handlers)
 
 def _load_client():
     tmp = tempfile.mkdtemp(prefix="crowdgpt-test-")
-    shutil.copy(REPO / "client.py", tmp)
+    copy_client(tmp)
     saved_stdio, saved_cwd, saved_env = (sys.stdout, sys.stderr), os.getcwd(), set(os.environ)
     root = logging.getLogger(); saved_handlers, saved_level = list(root.handlers), root.level
     missing = object()  # distinguishes "no entry" from an entry whose value is None (a blocked import)
@@ -82,8 +84,11 @@ def _load_client():
         # client.py migrates $CWD/checkpoints into its own folder at import time; run it from the temp
         # folder so a developer's real checkpoints/ (saved login, weight cache) is never moved or deleted.
         os.chdir(tmp)
-        spec.loader.exec_module(mod)
+        sys.modules[spec.name] = mod   # client.py finds itself there to forward `client.X = ...`
+        with private_package():
+            spec.loader.exec_module(mod)
     finally:
+        sys.modules.pop(spec.name, None)
         os.chdir(saved_cwd)
         sys.stdout, sys.stderr = saved_stdio
         root.handlers[:] = saved_handlers; root.setLevel(saved_level)  # undo logging.basicConfig()
