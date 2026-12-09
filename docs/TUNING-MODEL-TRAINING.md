@@ -114,3 +114,38 @@ timestamp so that a whole pool changes together).
 - `scripts/bench_throughput.py` measures tokens per second through the real training step.
 - For a real end-to-end check, `uv run crowdgpt --headless --anon` trains one task against the
   coordinator; stop it before the upload if the code is not a released version.
+
+### The recorded run
+
+`tests/test_client/training/test_recorded_run.py` replays one real task offline. The fixture in
+`tests/fixtures/recorded_run/` was cut from a task the client trained against the coordinator: the
+task as it was sent (`task.json`), the first batches of tokens and the window numbers they came
+from (`batches.npz`), a summary of the real run (`recording.json`) and the numbers the replay must
+give (`expected.json`). The test checks three things:
+
+- the client reads from the task the seed, step count, batch size, accumulation, precision,
+  optimizer, learning rate and warmup the run was recorded with;
+- the seed alone gives back the order the windows were read in;
+- the client's own training step, guard, warmup, optimizers and embedding projection, run on the
+  recorded batches with the task's settings, give the recorded losses, parameter norms and update
+  norms, and give exactly the same numbers twice.
+
+The replay trains a small seeded model on the CPU (the real vocabulary, two narrow layers), not
+the real one, which needs the 2 GB base weights. So the test fails when a change alters what a
+step computes, and says nothing about the quality of the real model. A change that is meant to
+alter the numbers needs a new `expected.json`, written with the CPU build of torch the tests use:
+
+```
+python scripts/capture_training_run.py expected tests/fixtures/recorded_run
+```
+
+To record a new task (about 15 minutes on a GPU, nothing is uploaded) and rebuild the fixture:
+
+```
+python scripts/capture_training_run.py capture /tmp/recorded_run
+python scripts/capture_training_run.py make-fixture /tmp/recorded_run tests/fixtures/recorded_run
+```
+
+The first command runs the real client anonymously for one task and stops where the upload would
+start. The second keeps two optimizer steps of batches, each window cut to 128 tokens (`--steps`
+and `--tokens` change that), and removes credential fields and URL query strings from the task.

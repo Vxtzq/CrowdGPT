@@ -269,6 +269,7 @@ Tools run by hand by maintainers and operators. None is imported by the client.
 | `hivemind_eval_service.py` | HiveMind evaluation service adapter. |
 | `jev_moderator.py` | Moderation of the dataset review queue. |
 | `rocm_client_push.py` | Push the client to a ROCm test machine. |
+| `capture_training_run.py` | Record one real task without uploading it, and cut the recording into the fixture of the recorded-run test. See [TUNING-MODEL-TRAINING.md](TUNING-MODEL-TRAINING.md). |
 
 ## `tests/`
 
@@ -277,6 +278,7 @@ Tests sit in folders that mirror what they test:
 ```
 tests/
   support/                 shared helpers
+  fixtures/                recorded data: one real task and its first batches (recorded_run/)
   test_client/             client.py itself: package check, update files, contracts
     core/ device/ model/ transfer/ training/ app/
     training/paradigms/
