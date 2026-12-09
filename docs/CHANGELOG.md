@@ -42,6 +42,13 @@ What someone running or operating the client can notice.
   manifest are out of step. If a newer release was published before this one got its package,
   `client.py` installs that release's signed `client.py` and restarts; this path does not consult
   the update policy, because the client cannot start otherwise.
+- At start-up, without the network, `client.py` compares itself, `client.html` and every package
+  file with the hashes of the signed manifest it has on disk: the one the package was fetched
+  against (kept as `crowdgpt/release.txt` and `.sig`), or `docs/version.txt` in a checkout or a
+  fresh install. The result is `release` (all match), `dev` (some differ: one log line names
+  them) or `unknown` (no signed manifest of this version on disk), and `--doctor` shows it. This
+  only detects: changed files are used as they are, nothing is downloaded, repaired or refused,
+  so a checkout with local changes starts as before. It adds about 4 ms to a start.
 - Known limits: the desktop launchers do not restart the client, so after the retries run out a
   volunteer has to start it again; and while it retries (up to about 9 minutes) no window is
   shown.

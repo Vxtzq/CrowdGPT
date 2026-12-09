@@ -27,6 +27,10 @@ def _doctor_sha256_local(path):
     except OSError:
         return None
 
+def _doctor_package_probe():
+    """What client.py found at start when it compared its files with the signed manifest on disk. No network."""
+    return {"state": launcher.PACKAGE_STATE, "differs": list(launcher.PACKAGE_DIFFERS)}
+
 def _doctor_session_probe():
     """Read the saved session without ever returning the token for display."""
     result = {"present": False, "username": None, "server": None, "remember": None, "error": None}

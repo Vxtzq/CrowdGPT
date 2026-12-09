@@ -76,6 +76,14 @@ until they update once); other code paths such as `install.sh` / `install.bat` o
 
 ## For users
 
+At every start the client compares its own files (`client.py`, `client.html`, the `crowdgpt` package) with the signed
+manifest it has on disk, without the network. `--doctor` shows the result on the `package` line, and a start in `dev` mode logs
+one line naming the files. `release` means every file is the signed one. `dev` means some file differs: expected in a checkout
+you edit, a reason to reinstall if you did not change anything. `unknown` means there is no signed manifest of this version on
+disk to compare with. The check reports and nothing else: it never blocks a start, downloads or rewrites a file. A manifest
+counts only if its signature verifies with the keys in `client.py`, so editing it cannot make changed files pass as a release;
+like every check a program runs on itself, it does not detect a changed `client.py` that lies about the result.
+
 Nothing to do. If an update is refused you'll see `Update refused: ...` in the log and the client keeps running
 the version you have. Setting `UPDATE_PUBKEYS = []` makes a client refuse all updates.
 

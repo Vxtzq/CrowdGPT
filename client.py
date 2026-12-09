@@ -310,8 +310,11 @@ def _is_sha256(h): return isinstance(h, str) and len(h) == 64 and all(c in "0123
 
 # sha256 of each package file, as pinned by the signed manifest that was read last.
 _REMOTE_EXTRA = {}
+# [manifest bytes, signature text] of that manifest; empty when the last read failed.
+_REMOTE_MANIFEST = []
 
 def _fetch_remote_version():
+    del _REMOTE_MANIFEST[:]
     if not UPDATE_PUBKEYS: return None, None, None
     try:
         rv = requests.get(VERSION_URL, timeout=5); rv.raise_for_status()
@@ -332,6 +335,7 @@ def _fetch_remote_version():
                 _REMOTE_EXTRA[_fname] = _h
             else:
                 _REMOTE_EXTRA.pop(_fname, None)
+        _REMOTE_MANIFEST[:] = [manifest, rs.text]
         return m["version"], hash_py, hash_html
     except Exception: return None, None, None
 
@@ -408,6 +412,76 @@ def _package_version(base):
     m = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.M)
     return m.group(1) if m else None
 
+# Whether the files on disk are the released ones, judged at start-up without the network:
+#   "release"  client.py, client.html and every package file have the hash that the signed manifest
+#              of this version pins;
+#   "dev"      at least one differs or is not pinned (PACKAGE_DIFFERS names them). The files are used
+#              as they are: this is what a checkout with local changes looks like, and nothing here
+#              repairs, downloads or refuses anything;
+#   "unknown"  no signed manifest of this version is on disk, so there is nothing to compare with.
+# The manifest is the one the package was installed from, kept next to it by `_install_package`,
+# or the one a checkout or a fresh install (a git clone) has in docs/.
+PACKAGE_STATE, PACKAGE_DIFFERS = "unknown", ()
+RELEASE_FILE = PACKAGE + "/release.txt"
+_LOCAL_MANIFESTS = (RELEASE_FILE, "docs/version.txt")
+
+def _local_release(base):
+    """The signed manifest of this version found on disk, parsed, or None. Never raises.
+
+    A file counts only if its signature verifies with the embedded keys. `expires` is not read:
+    it stops an old release from being replayed as an update, and says nothing about files that
+    are already installed.
+    """
+    for name in _LOCAL_MANIFESTS:
+        try:
+            raw = (base / name).read_bytes()
+            # A git checkout that converts line ends hands over CRLF; what was signed has LF.
+            for manifest in dict.fromkeys((raw, raw.replace(b"\r\n", b"\n"))):
+                m = _parse_manifest(manifest)
+                if m["version"] != CLIENT_VERSION: break            # of another release: not worth verifying
+                if _verify_manifest(manifest, (base / (name + ".sig")).read_text(encoding="ascii")): return m
+        except Exception: continue
+    return None
+
+def _package_state(base):
+    """("release" | "dev" | "unknown", files that differ from the signed manifest). Reads only."""
+    try:
+        m = _local_release(base)
+        if m is None: return "unknown", ()
+        differs = []
+        for name, key in (("client.py", "sha256_clientpy"), ("client.html", "sha256_clienthtml"), *_PACKAGE_PINS.items()):
+            try: found = hashlib.sha256((base / name).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+            except OSError: found = None
+            if found is None or found != m.get(key, "").lower(): differs.append(name)
+        return ("dev" if differs else "release"), tuple(differs)
+    except Exception: return "unknown", ()
+
+def _note_package_state(base):
+    global PACKAGE_STATE, PACKAGE_DIFFERS
+    PACKAGE_STATE, PACKAGE_DIFFERS = _package_state(base)
+
+def _save_release(base):
+    """Keep the signed manifest the package was just checked against, for `_local_release`.
+
+    Only the manifest whose pins the install used is kept. The client runs without these two
+    files (the state is then "unknown"), so a failure to write them is ignored.
+    """
+    try:
+        if len(_REMOTE_MANIFEST) != 2: return
+        manifest, sig = _REMOTE_MANIFEST
+        m = _parse_manifest(manifest)
+        if m["version"] != CLIENT_VERSION or any(m.get(k, "").lower() != _REMOTE_EXTRA.get(f) for f, k in _PACKAGE_PINS.items()): return
+        for name, data in ((RELEASE_FILE + ".sig", sig.strip().encode("ascii") + b"\n"), (RELEASE_FILE, manifest)):
+            try:
+                if (base / name).read_bytes() == data: continue
+            except OSError: pass
+            tmp = base / (name + ".new")
+            try:
+                tmp.write_bytes(data); os.replace(tmp, base / name)
+            finally:
+                tmp.unlink(missing_ok=True)
+    except Exception: pass
+
 # Seconds to wait before each new attempt when the package cannot be fetched. Together they outlast
 # the few minutes during which the CDN may still serve a manifest and files of two different pushes.
 _PACKAGE_RETRY_DELAYS = (5, 15, 30, 60, 120, 300)
@@ -426,10 +500,13 @@ def _ensure_package():
     on disk is trusted that was not verified, so the next start simply repeats the check.
     """
     base = Path(__file__).resolve().parent
-    if _package_version(base) == CLIENT_VERSION and all((base / f).is_file() for f in _PACKAGE_PINS): return
+    if _package_version(base) == CLIENT_VERSION and all((base / f).is_file() for f in _PACKAGE_PINS):
+        return _note_package_state(base)
     fetched = {}
     for delay in _PACKAGE_RETRY_DELAYS + (None,):
-        try: return _install_package(base, fetched)
+        try:
+            _install_package(base, fetched)
+            return _note_package_state(base)
         except RuntimeError as e:
             if delay is None:
                 raise RuntimeError(
@@ -494,6 +571,7 @@ def _install_package(base, fetched):
         try: stale.unlink()
         except OSError: pass
     if fetched: log.info(f"installed {len(fetched)} {PACKAGE} file(s) from the signed release")
+    _save_release(base)
 
 _ensure_package()
 # The package checked above is the one to import, also when this file was loaded by path.
@@ -514,6 +592,9 @@ for _stream_name in ("stdout", "stderr"):
     setattr(sys, _stream_name, _stream)
 del _stream_name, _stream
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
+if PACKAGE_STATE == "dev":
+    log.info(f"dev mode: {len(PACKAGE_DIFFERS)} file(s) differ from the signed release {CLIENT_VERSION} "
+             f"({', '.join(PACKAGE_DIFFERS[:3])}{', ...' if len(PACKAGE_DIFFERS) > 3 else ''}); they are used as they are")
 
 from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, migration, device_id, filelog, config, jsonsafe, throughput, envvars, profiler
 from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe

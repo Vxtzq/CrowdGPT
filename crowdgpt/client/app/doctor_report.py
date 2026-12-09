@@ -20,6 +20,18 @@ def _doctor_collect_report(args):
     checks = []
     client_path = launcher.CLIENT_FILE.resolve()
     _doctor_add(checks, "Client", "version", "ok", f"{launcher.CLIENT_VERSION} at {client_path}")
+    package = doctor_probes._doctor_package_probe()
+    if package["state"] == "release":
+        _doctor_add(checks, "Client", "package", "ok", f"client.py, client.html and the {launcher.PACKAGE} package match the signed release {launcher.CLIENT_VERSION}")
+    elif package["state"] == "dev":
+        differs = package["differs"]
+        _doctor_add(checks, "Client", "package", "warn",
+                    f"dev mode: {len(differs)} file(s) differ from the signed release {launcher.CLIENT_VERSION} and are used as they are: "
+                    + ", ".join(differs[:10]) + (f" and {len(differs) - 10} more" if len(differs) > 10 else ""))
+    else:
+        _doctor_add(checks, "Client", "package", "info",
+                    f"unknown: no signed manifest of version {launcher.CLIENT_VERSION} on disk "
+                    f"({' or '.join(launcher._LOCAL_MANIFESTS)}), so the files were not compared with a release")
     _doctor_add(checks, "Client", "python", "ok", f"{platform.python_version()} ({platform.python_implementation()})")
     _doctor_add(checks, "Client", "platform", "ok", f"{platform.system()} {platform.release()} {platform.machine()}")
 
@@ -187,6 +199,7 @@ def _doctor_collect_report(args):
         "client": {
             "version": launcher.CLIENT_VERSION,
             "path": str(client_path),
+            "package": package,
             "python": platform.python_version(),
             "implementation": platform.python_implementation(),
             "platform": platform.platform(),

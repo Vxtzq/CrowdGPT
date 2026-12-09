@@ -1,4 +1,7 @@
 checkpoints/
+# the signed manifest a self-updated client keeps next to its package
+/crowdgpt/release.txt
+/crowdgpt/release.txt.sig
 __pycache__/
 *.pyc
 .installer-venv/
