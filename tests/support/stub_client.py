@@ -21,7 +21,7 @@ import types
 from pathlib import Path
 from unittest import mock
 
-from .client_files import REPO, copy_client, private_package  # noqa: F401  (REPO is re-exported)
+from support.client_files import REPO, copy_client, private_package  # noqa: F401  (REPO is re-exported)
 
 _real_sleep = time.sleep
 

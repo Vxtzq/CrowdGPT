@@ -11,7 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .client_files import copy_client, private_package
+from support.client_files import copy_client, private_package
 
 try:
     import numpy as _np

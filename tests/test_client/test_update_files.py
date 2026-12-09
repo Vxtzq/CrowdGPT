@@ -98,7 +98,7 @@ class UpdateShipsTheCodecTest(unittest.TestCase):
         package = sys.modules.get(CODEC.rpartition(".")[0])
         saved, attr = sys.modules.get(CODEC), getattr(package, "sparse", None)
         sys.modules[CODEC] = None                        # makes importing the codec raise
-        if attr is not None: del package.sparse          # `from . import sparse` would find it there
+        if attr is not None: del package.sparse          # `from crowdgpt.client.transfer import sparse` would find it there
         try:
             self.C._SPARSE.update(cfg=None, key=("unset",), _reported=False)
             self.assertIsNone(self.C._sparse_config(0.03))

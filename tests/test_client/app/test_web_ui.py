@@ -902,7 +902,7 @@ class ImportCrowdWeb(unittest.TestCase):
         saved = sys.modules.get(WEB_MODULE, missing)
         sys.modules[WEB_MODULE] = None  # an import of it raises ImportError
 
-        # `from . import web` is satisfied by the attribute on the package once anything imported it.
+        # `from crowdgpt.client.app import web` is satisfied by the attribute on the package once anything imported it.
         package = sys.modules.get(WEB_MODULE.rpartition(".")[0])
         had = getattr(package, "web", missing)
         if had is not missing: del package.web
