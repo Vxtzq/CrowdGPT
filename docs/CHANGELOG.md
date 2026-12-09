@@ -129,7 +129,7 @@ of the round function. Cross-module names are written `module.name`.
 
 **Documentation**
 
-- New: `docs/repo-architecture.md`, `docs/project-architecture.md`,
+- New: `docs/repo-architecture.md`, `docs/project-architecture.md`, `docs/PROFILING-MEMORY-USAGE.md`,
   `docs/TUNING-MODEL-ARCHITECTURE.md`, `docs/TUNING-MODEL-TRAINING.md`,
   `docs/TUNING-MODEL-JUDGING.md`, and "Run locally through UV" in the README.
 - Updated for the new paths: `SECURITY.md`, `DOCKER.md`, `docs/ARCHITECTURE.md`,
@@ -141,12 +141,13 @@ of the round function. Cross-module names are written `module.name`.
 |---|---|
 | Weight hash of a seeded 4-step run, before and after the split | identical |
 | Throughput, old against new client, ROCm bf16, two runs each | 4,973 and 4,939 against 4,935 and 4,911 tok/s |
-| One full real task on ROCm (861 steps, bf16) at the final code, profiler on, upload replaced by a capture | completed, 5,652 tok/s, delta encoded, no out-of-memory event |
+| One full real task on ROCm (861 steps, bf16) at the code before the fetch retries were added, profiler on, upload replaced by a capture | completed, 5,652 tok/s, delta encoded, no out-of-memory event |
 | Update from a single-file install, simulated with a locally signed release | 145 files fetched and verified; a second start makes no request; a tampered file refused |
 | Update with network faults injected (manifest unreachable, failure mid-download, kill mid-write, releases out of step) | recovers by itself in every case; 21 tests |
 | Offline rounds: small model in eight variants, real model in bf16 and fp32 | all pass |
 
-Not verified: Windows, macOS, the desktop window, DirectML, Intel XPU, and an upload accepted by
+Not verified: Windows, macOS, NVIDIA GPUs, the desktop window, DirectML, Intel XPU, the real CDN,
+the CI workflows, and an upload accepted by
 the real coordinator (no unreleased code was allowed to submit).
 
 ### Found on the way, not fixed here

@@ -57,7 +57,9 @@ python3 scripts/sign_release.py gen-key --out ~/recovery.pem    # once; store it
 ```
 
 **Merge nothing into `client.py` / `client.html` / `crowdgpt/client/` after signing.** Any change, even one character, invalidates the
-signature and clients will (safely) refuse the update until you sign again.
+signature. For `client.py` and `client.html`, clients (safely) refuse the update until you sign again. For a package file it is
+worse: a client that has just updated `client.py` cannot fetch its package, retries for about 9 minutes and does not start until
+the next signed release. A module added to the package must also be listed in `PACKAGE_FILES` in `client.py`.
 
 If checks fail on the push that updates `docs/version.txt.sig`, the release images are skipped.
 After fixing the checks, go to **Actions → xpu-cuda-cpu-images → Run workflow**, select `main`, and leave
