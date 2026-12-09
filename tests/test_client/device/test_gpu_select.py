@@ -87,9 +87,14 @@ def _load(home):
 
 @contextlib.contextmanager
 def _fake_cuda(gpus):
-    """torch.cuda reports `gpus`; yields the set_device mock."""
+    """torch.cuda reports `gpus`, as an NVIDIA build of torch would; yields the set_device mock.
+
+    The fake cards are NVIDIA ones, so `torch.version.hip` is cleared too: on a machine whose
+    torch is the ROCm build the client would otherwise, correctly, call the backend ROCM.
+    """
     cuda = torch.cuda
-    with mock.patch.object(cuda, "is_available", return_value=True), \
+    with mock.patch.object(torch.version, "hip", None, create=True), \
+         mock.patch.object(cuda, "is_available", return_value=True), \
          mock.patch.object(cuda, "device_count", return_value=len(gpus)), \
          mock.patch.object(cuda, "get_device_properties", side_effect=lambda i: gpus[int(i)]), \
          mock.patch.object(cuda, "get_device_name", side_effect=lambda i: gpus[int(i)].name), \
