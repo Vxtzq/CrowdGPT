@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import numpy as np
 
 from crowdgpt.client.transfer import sparse as S
+from crowdgpt.client.transfer import spk2 as S2
 
 
 def _delta(values):
@@ -337,8 +338,8 @@ class ClientIntegrationTest(unittest.TestCase):
                     p.add_(torch.arange(1, p.numel() + 1, dtype=p.dtype).reshape(p.shape) * 0.01)
         iw = torch.zeros(numel)
         block, stats = C._spk2_base_block(m, iw, S.SparseConfig(frac=0.5), None)
-        idx, val = S.decode_spk2(block, numel)
-        n_chunks = (numel + S.SPK2_CHUNK - 1) // S.SPK2_CHUNK
+        idx, val = S2.decode_spk2(block, numel)
+        n_chunks = (numel + S2.SPK2_CHUNK - 1) // S2.SPK2_CHUNK
         self.assertEqual(stats["coords"], numel)
         self.assertEqual(stats["chunks"], n_chunks)
         self.assertLess(int(idx.max()), numel)

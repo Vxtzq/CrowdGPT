@@ -209,7 +209,8 @@ PACKAGE_FILES = (
     "crowdgpt/__init__.py", "crowdgpt/client/__init__.py",
     "crowdgpt/client/app/__init__.py", "crowdgpt/client/app/account_cli.py",
     "crowdgpt/client/app/arguments.py", "crowdgpt/client/app/cli.py",
-    "crowdgpt/client/app/doctor.py", "crowdgpt/client/app/event_sink.py",
+    "crowdgpt/client/app/doctor.py", "crowdgpt/client/app/doctor_probes.py",
+    "crowdgpt/client/app/doctor_report.py", "crowdgpt/client/app/event_sink.py",
     "crowdgpt/client/app/gui.py", "crowdgpt/client/app/headless.py",
     "crowdgpt/client/app/hw_warmup.py", "crowdgpt/client/app/icons.py",
     "crowdgpt/client/app/jsapi.py", "crowdgpt/client/app/logos.py",
@@ -233,9 +234,11 @@ PACKAGE_FILES = (
     "crowdgpt/client/device/memory_estimate.py", "crowdgpt/client/device/offload_plan.py",
     "crowdgpt/client/device/optim_capability.py", "crowdgpt/client/device/placement.py",
     "crowdgpt/client/device/vram_budget.py", "crowdgpt/client/model/__init__.py",
-    "crowdgpt/client/model/attention.py", "crowdgpt/client/model/compiling.py",
-    "crowdgpt/client/model/engram.py", "crowdgpt/client/model/kernel_select.py",
-    "crowdgpt/client/model/kernels.py", "crowdgpt/client/model/param_layout.py",
+    "crowdgpt/client/model/attention.py", "crowdgpt/client/model/base_weights.py",
+    "crowdgpt/client/model/block_runner.py", "crowdgpt/client/model/compiling.py",
+    "crowdgpt/client/model/embedding.py", "crowdgpt/client/model/engram.py",
+    "crowdgpt/client/model/kernel_select.py", "crowdgpt/client/model/kernels.py",
+    "crowdgpt/client/model/param_layout.py", "crowdgpt/client/model/residency.py",
     "crowdgpt/client/model/rotary.py", "crowdgpt/client/model/swiglu.py",
     "crowdgpt/client/model/tokenizer.py", "crowdgpt/client/model/transformer.py",
     "crowdgpt/client/model/transformer_block.py", "crowdgpt/client/training/__init__.py",
@@ -263,8 +266,9 @@ PACKAGE_FILES = (
     "crowdgpt/client/transfer/heartbeat.py", "crowdgpt/client/transfer/hf_cache.py",
     "crowdgpt/client/transfer/ngd1.py", "crowdgpt/client/transfer/round_wait.py",
     "crowdgpt/client/transfer/sparse.py", "crowdgpt/client/transfer/sparse_delta.py",
-    "crowdgpt/client/transfer/task_fetch.py", "crowdgpt/client/transfer/transport.py",
-    "crowdgpt/client/transfer/upload.py", "crowdgpt/client/transfer/weights.py",
+    "crowdgpt/client/transfer/spk2.py", "crowdgpt/client/transfer/task_fetch.py",
+    "crowdgpt/client/transfer/transport.py", "crowdgpt/client/transfer/upload.py",
+    "crowdgpt/client/transfer/weights.py",
 )
 # Manifest key that pins each package file, e.g.
 # "crowdgpt/client/training/train.py" -> "sha256_pkg_client_training_train".
@@ -461,23 +465,24 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(me
 
 from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, migration, device_id, filelog, config, jsonsafe, throughput, envvars
 from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup
-from crowdgpt.client.model import param_layout, tokenizer, rotary, kernels, kernel_select, attention, swiglu, transformer_block, engram, compiling, transformer
+from crowdgpt.client.model import param_layout, tokenizer, rotary, kernels, kernel_select, attention, swiglu, transformer_block, engram, compiling, base_weights, block_runner, embedding, residency, transformer
 from crowdgpt.client.transfer import download, accounts, delta_codec, transport, client_headers, dataset, heartbeat, round_wait, task_fetch, chunked_upload, dense_delta, sparse_delta, engram_delta, ngd1, upload, hf_cache, weights
-from crowdgpt.client.training import head_projection, cross_entropy, degrade_ladder, mtp_hook, trainstep, paradigm_hook, model_build, multigpu, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, rounds
-from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, doctor, update_policy, event_sink, jsapi, tui_text, tui, run_control, webpage, arguments, headless, stall_watchdog, hw_warmup, web_runner, ui_watchdog, gui, account_cli, cli
+from crowdgpt.client.training import head_projection, cross_entropy, degrade_ladder, mtp_hook, trainstep, paradigm_hook, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, model_build, multigpu, rounds
+from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, update_policy, event_sink, tui_text, tui, run_control, webpage, arguments, stall_watchdog, hw_warmup, ui_watchdog, account_cli, doctor_probes, doctor_report, doctor, jsapi, headless, web_runner, gui, cli
 
 _MODULES = (
     webviewlib, param_layout, richlib, phase_timing, errors, storage, ui_prefs, migration, device_id,
     filelog, download, config, accounts, delta_codec, device_state, jsonsafe, tokenizer, icons,
     logos, win_icon, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate,
-    batch_sizing, transport, throughput, doctor, placement, rotary, kernels, kernel_select, attention,
-    swiglu, transformer_block, engram, compiling, client_headers, transformer, dataset, heartbeat, round_wait,
-    task_fetch, head_projection, cross_entropy, degrade_ladder, chunked_upload, mtp_hook, trainstep, envvars, offload_plan,
-    paradigm_hook, model_build, multigpu, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection,
-    warmup, guard, heap, dense_delta, sparse_delta, engram_delta, ngd1, learning_rate, task_meta,
-    upload, update_policy, hf_cache, weights, autopause, rounds, backend_setup, event_sink, jsapi,
-    tui_text, tui, run_control, webpage, arguments, headless, stall_watchdog, hw_warmup, web_runner,
-    ui_watchdog, gui, account_cli, cli,
+    batch_sizing, transport, throughput, placement, rotary, kernels, kernel_select, attention, swiglu,
+    transformer_block, engram, compiling, client_headers, dataset, heartbeat, round_wait, task_fetch, head_projection,
+    cross_entropy, degrade_ladder, chunked_upload, mtp_hook, trainstep, envvars, offload_plan, paradigm_hook, offload_adamw,
+    engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, dense_delta,
+    sparse_delta, engram_delta, ngd1, learning_rate, task_meta, upload, update_policy, hf_cache, weights,
+    autopause, backend_setup, event_sink, tui_text, tui, run_control, webpage, arguments, stall_watchdog,
+    hw_warmup, ui_watchdog, account_cli, doctor_probes, doctor_report, doctor, base_weights, block_runner, embedding,
+    residency, transformer, model_build, multigpu, rounds, jsapi, headless, web_runner, gui,
+    cli,
 )
 
 def _owners(name):

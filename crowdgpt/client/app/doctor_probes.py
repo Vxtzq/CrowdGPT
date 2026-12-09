@@ -1,0 +1,122 @@
+"""The individual checks of --doctor: package versions, saved session, signed release, network reachability, device self-test."""
+import hashlib, json, time
+import importlib.metadata as importlib_metadata
+from pathlib import Path
+import requests
+import torch
+from ..core import launcher, storage
+
+
+def _doctor_package_version(name):
+    """Return an installed distribution version, or None. Optional packages are probed lazily."""
+    try:
+        return importlib_metadata.version(name)
+    except Exception:
+        try:
+            mod = __import__(name.replace("-", "_"))
+            value = getattr(mod, "__version__", None)
+            return str(value) if value else "installed"
+        except Exception:
+            return None
+
+def _doctor_sha256_local(path):
+    """Hash a shipped file after normalizing CRLF, matching the release manifest convention."""
+    try:
+        data = Path(path).read_bytes().replace(b"\r\n", b"\n")
+        return hashlib.sha256(data).hexdigest()
+    except OSError:
+        return None
+
+def _doctor_session_probe():
+    """Read the saved session without ever returning the token for display."""
+    result = {"present": False, "username": None, "server": None, "remember": None, "error": None}
+    try:
+        data = json.loads(storage.AUTH_TOKEN_FILE.read_text(encoding="utf-8"))
+        token = data.get("token") if isinstance(data, dict) else None
+        if isinstance(token, str) and token.strip():
+            result.update({
+                "present": True,
+                "username": data.get("username"),
+                "server": data.get("server"),
+                "remember": data.get("remember"),
+            })
+            return result, token
+        result["error"] = "auth file has no usable token"
+    except FileNotFoundError:
+        pass
+    except Exception as exc:
+        result["error"] = type(exc).__name__
+    return result, None
+
+def _doctor_update_probe():
+    """Fetch and verify the signed update manifest without applying an update."""
+    result = {
+        "checked": False,
+        "signature": None,
+        "remote_version": None,
+        "expires": None,
+        "client_present": None,
+        "html_present": None,
+        "client_matches": None,
+        "html_matches": None,
+        "error": None,
+    }
+    try:
+        response = requests.get(launcher.VERSION_URL, timeout=5)
+        response.raise_for_status()
+        signature = requests.get(launcher.VERSION_SIG_URL, timeout=5)
+        signature.raise_for_status()
+        manifest = launcher._parse_manifest(response.content)
+        result["checked"] = True
+        result["remote_version"] = manifest.get("version")
+        result["expires"] = manifest.get("expires")
+        result["signature"] = bool(launcher._verify_manifest(response.content, signature.text.strip()))
+        local_py = _doctor_sha256_local(launcher.CLIENT_FILE.resolve())
+        local_html = _doctor_sha256_local(launcher.CLIENT_FILE.resolve().parent / "client.html")
+        result["client_present"] = local_py is not None
+        result["html_present"] = local_html is not None
+        result["client_matches"] = bool(local_py and local_py == manifest.get("sha256_clientpy"))
+        result["html_matches"] = bool(local_html and local_html == manifest.get("sha256_clienthtml"))
+    except Exception as exc:
+        result["error"] = f"{type(exc).__name__}: {exc}"
+    return result
+
+# certifi does not read the macOS keychain or Windows store, so a TLS-inspecting
+# corporate proxy breaks every HTTPS call until the user points requests at its CA.
+_TLS_HINT = ("Certificate check failed; a TLS-inspecting proxy (for example a corporate network) "
+             "is likely. Set REQUESTS_CA_BUNDLE and SSL_CERT_FILE to a PEM bundle that includes "
+             "its root CA, then rerun")
+
+def _doctor_http_probe(url, headers=None, timeout=3.0):
+    started = time.time()
+    try:
+        with requests.get(url, headers=headers or {}, timeout=timeout, stream=True, allow_redirects=not headers) as response:
+            status = response.status_code
+        return {
+            "ok": 200 <= status < 400,
+            "status": status,
+            "ms": int((time.time() - started) * 1000),
+            "error": None,
+        }
+    except requests.exceptions.SSLError as exc:
+        return {"ok": False, "status": None, "ms": int((time.time() - started) * 1000),
+                "error": f"{type(exc).__name__}: {exc}. {_TLS_HINT}", "tls": True}
+    except Exception as exc:
+        return {"ok": False, "status": None, "ms": int((time.time() - started) * 1000), "error": f"{type(exc).__name__}: {exc}"}
+
+def _doctor_self_test(device, backend):
+    if device is None or backend == "DIRECTML":
+        return {"status": "info", "detail": "no supported torch device for this backend", "ms": None}
+    started = time.time()
+    try:
+        with torch.no_grad():
+            left = torch.ones((8, 8), device=device)
+            right = left @ left
+        if device.type == "cuda": torch.cuda.synchronize(device)
+        elif device.type == "mps" and hasattr(torch, "mps"): torch.mps.synchronize()
+        elif device.type == "xpu" and hasattr(torch, "xpu"): torch.xpu.synchronize()
+        elapsed = int((time.time() - started) * 1000)
+        del left, right
+        return {"status": "ok", "detail": f"8x8 matmul on {device} ({elapsed} ms)", "ms": elapsed}
+    except Exception as exc:
+        return {"status": "fail", "detail": f"{type(exc).__name__}: {exc}", "ms": None}

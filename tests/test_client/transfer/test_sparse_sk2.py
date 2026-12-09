@@ -23,12 +23,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from support.client_files import client_source  # noqa: E402
 
 from crowdgpt.client.transfer import sparse as S
+from crowdgpt.client.transfer import spk2 as S2
 
 
 def _write(delta, frac, total=None, residual=None, pieces=None):
     """Feed a flat delta in pieces and return the finished block."""
     total = len(delta) if total is None else total
-    w = S.SPK2Writer(total, frac, residual=residual)
+    w = S2.SPK2Writer(total, frac, residual=residual)
     if pieces is None:
         w.feed(delta)
     else:
@@ -46,15 +47,15 @@ def _expected(delta, frac):
     decoder will produce rather than a float32 approximation of it.
     """
     idx_all, val_all = [], []
-    for start in range(0, len(delta), S.SPK2_CHUNK):
-        chunk = np.asarray(delta[start:start + S.SPK2_CHUNK], dtype=np.float32)
+    for start in range(0, len(delta), S2.SPK2_CHUNK):
+        chunk = np.asarray(delta[start:start + S2.SPK2_CHUNK], dtype=np.float32)
         n = chunk.size
-        m = S.spk2_chunk_entries(n, frac)
+        m = S2.spk2_chunk_entries(n, frac)
         idx = np.arange(n) if m >= n else np.sort(np.argpartition(-np.abs(chunk), m - 1)[:m])
-        codes, cents = S.quantise_2bit(chunk[idx])
+        codes, cents = S2.quantise_2bit(chunk[idx])
         wire = np.asarray(cents, dtype="<f2").astype(np.float32)   # the fp16 the block carries
         idx_all.append(start + idx)
-        val_all.append(S.dequantise_2bit(codes, wire))
+        val_all.append(S2.dequantise_2bit(codes, wire))
     return np.concatenate(idx_all), np.concatenate(val_all)
 
 
@@ -63,41 +64,41 @@ class PackTest(unittest.TestCase):
         rng = np.random.default_rng(0)
         for n in range(0, 10):
             codes = rng.integers(0, 4, size=n).astype(np.uint8)
-            self.assertEqual(S.unpack_2bit(S.pack_2bit(codes), n).tolist(), codes.tolist(), n)
+            self.assertEqual(S2.unpack_2bit(S2.pack_2bit(codes), n).tolist(), codes.tolist(), n)
 
     def test_packing_uses_the_documented_bit_order(self):
         # codes 0,1,2,3 -> 0b11100100 = 0xE4 (code k at bits 2k..2k+1, low bits first)
-        self.assertEqual(S.pack_2bit(np.array([0, 1, 2, 3], np.uint8)), b"\xe4")
+        self.assertEqual(S2.pack_2bit(np.array([0, 1, 2, 3], np.uint8)), b"\xe4")
 
     def test_the_byte_count_is_one_quarter_rounded_up(self):
         for n in range(1, 10):
-            self.assertEqual(len(S.pack_2bit(np.zeros(n, np.uint8))), (n + 3) // 4)
+            self.assertEqual(len(S2.pack_2bit(np.zeros(n, np.uint8))), (n + 3) // 4)
 
 
 class QuantiserTest(unittest.TestCase):
     def test_it_emits_exactly_four_levels(self):
-        codes, cents = S.quantise_2bit(np.linspace(-3, 3, 1000))
+        codes, cents = S2.quantise_2bit(np.linspace(-3, 3, 1000))
         self.assertEqual(cents.size, 4)
         self.assertTrue(set(codes.tolist()) <= {0, 1, 2, 3})
 
     def test_a_constant_chunk_collapses_to_one_exact_level(self):
         """Zero spread must not divide by zero, and must not move the value."""
-        codes, cents = S.quantise_2bit(np.full(64, 0.25, np.float32))
+        codes, cents = S2.quantise_2bit(np.full(64, 0.25, np.float32))
         self.assertEqual(len(set(codes.tolist())), 1)
-        self.assertAlmostEqual(float(S.dequantise_2bit(codes, cents)[0]), 0.25, places=5)
+        self.assertAlmostEqual(float(S2.dequantise_2bit(codes, cents)[0]), 0.25, places=5)
 
     def test_centroids_sit_on_the_data_not_on_the_bin_edges(self):
         """A skewed chunk: the top centroid must be the mean of the top bin, not its edge."""
         v = np.concatenate([np.full(90, 0.01, np.float32), np.full(10, 1.0, np.float32)])
-        codes, cents = S.quantise_2bit(v)
+        codes, cents = S2.quantise_2bit(v)
         top = cents[int(codes.max())]
         self.assertAlmostEqual(float(top), 1.0, places=4)
 
     def test_two_bit_stays_within_a_third_of_the_spread(self):
         rng = np.random.default_rng(1)
         v = rng.normal(0, 1, 4096).astype(np.float32)
-        codes, cents = S.quantise_2bit(v)
-        err = v - S.dequantise_2bit(codes, cents)
+        codes, cents = S2.quantise_2bit(v)
+        err = v - S2.dequantise_2bit(codes, cents)
         self.assertLess(float(np.sqrt((err ** 2).mean())), float(np.sqrt((v ** 2).mean())))
 
 
@@ -114,17 +115,17 @@ class TopKQuantiserTest(unittest.TestCase):
     def _rel_error(self, draw):
         num = den = 0.0
         for v in self._chunks(draw):
-            codes, cents = S.quantise_2bit(v)
-            deq = S.dequantise_2bit(codes, np.asarray(cents, dtype="<f2"))   # the fp16 the block carries
+            codes, cents = S2.quantise_2bit(v)
+            deq = S2.dequantise_2bit(codes, np.asarray(cents, dtype="<f2"))   # the fp16 the block carries
             num += float(((v - deq) ** 2).sum()); den += float((v ** 2).sum())
         return (num / den) ** 0.5
 
     def test_a_two_signed_selection_uses_all_four_codes(self):
         v = next(self._chunks(lambda r, n: r.laplace(0, 1, n)))
-        codes, cents = S.quantise_2bit(v)
+        codes, cents = S2.quantise_2bit(v)
         self.assertEqual(sorted(set(codes.tolist())), [0, 1, 2, 3])
         self.assertTrue(np.all(np.diff(cents) > 0))                  # large-, small-, small+, large+
-        self.assertTrue(np.all(np.sign(S.dequantise_2bit(codes, cents)) == np.sign(v)))
+        self.assertTrue(np.all(np.sign(S2.dequantise_2bit(codes, cents)) == np.sign(v)))
 
     def test_reconstruction_error_on_top_k_values(self):
         # relative L2 error of the transmitted values; the +-6 sigma bins measured 12.7 / 21.7 /
@@ -139,11 +140,11 @@ class TopKQuantiserTest(unittest.TestCase):
 class ExactFeedbackTest(unittest.TestCase):
     def test_the_residual_holds_exactly_what_the_decoder_does_not_rebuild(self):
         """Error feedback must subtract the fp16 centroids the block carries, not float32 ones."""
-        n = 2 * S.SPK2_CHUNK
+        n = 2 * S2.SPK2_CHUNK
         delta = np.random.default_rng(5).laplace(0, 1e-3, n).astype(np.float32)
         resid = np.zeros(n, dtype=np.float32)
         block, _w = _write(delta, 1 / 32, residual=resid)
-        idx, val = S.decode_spk2(block, n)
+        idx, val = S2.decode_spk2(block, n)
         rebuilt = np.zeros(n, np.float32); rebuilt[idx.numpy()] = val.numpy()
         np.testing.assert_array_equal(delta - rebuilt, resid)
 
@@ -151,15 +152,15 @@ class ExactFeedbackTest(unittest.TestCase):
 class QuantErrorStatTest(unittest.TestCase):
     def test_the_writer_reports_the_error_the_decoder_produces(self):
         """`quant_error` (logged per task as "2-bit error") is the decoded values' relative L2 error."""
-        n = 3 * S.SPK2_CHUNK + 777
+        n = 3 * S2.SPK2_CHUNK + 777
         delta = np.random.default_rng(9).laplace(0, 1e-3, n).astype(np.float32)
         block, w = _write(delta, 1 / 32)
-        idx, val = S.decode_spk2(block, n)
+        idx, val = S2.decode_spk2(block, n)
         sel = delta[idx.numpy()]
         want = float(np.linalg.norm(sel - val.numpy()) / np.linalg.norm(sel))
         self.assertAlmostEqual(w.quant_error, want, places=5)
         self.assertLess(w.quant_error, 0.15)
-        self.assertEqual(S.SPK2Writer(10, 1 / 32).quant_error, 0.0)
+        self.assertEqual(S2.SPK2Writer(10, 1 / 32).quant_error, 0.0)
 
     def test_the_client_logs_it(self):
         src = client_source()
@@ -177,7 +178,7 @@ class RoundTripTest(unittest.TestCase):
         n = 10_000
         delta = self.rng.normal(0, 1, n).astype(np.float32)
         block, w = _write(delta, 0.25)
-        idx, val = S.decode_spk2(block, n)
+        idx, val = S2.decode_spk2(block, n)
         exp_idx, exp_val = _expected(delta, 0.25)
         self.assertEqual(idx.tolist(), exp_idx.tolist())
         self.assertTrue(np.allclose(val.numpy(), exp_val, atol=1e-6))
@@ -195,25 +196,25 @@ class RoundTripTest(unittest.TestCase):
         delta = self.rng.normal(0, 1, n).astype(np.float32)
         block, w = _write(delta, 0.25)
         self.assertEqual(w.n_chunks, 3)
-        self.assertEqual(w.m_last, S.spk2_chunk_entries(n - 2 * S.SPK2_CHUNK, 0.25))
-        idx, _ = S.decode_spk2(block, n)
+        self.assertEqual(w.m_last, S2.spk2_chunk_entries(n - 2 * S2.SPK2_CHUNK, 0.25))
+        idx, _ = S2.decode_spk2(block, n)
         self.assertEqual(int(idx.max()), n - 1)
 
     def test_a_single_short_chunk_works(self):
         delta = np.array([0.5, -2.0, 0.0, 1.0], np.float32)
         block, w = _write(delta, 0.5)
         self.assertEqual(w.n_chunks, 1)
-        idx, val = S.decode_spk2(block, 4)
+        idx, val = S2.decode_spk2(block, 4)
         self.assertEqual(idx.tolist(), [1, 3])          # the two largest magnitudes
 
     def test_density_matches_the_requested_fraction(self):
-        n = 4 * S.SPK2_CHUNK
+        n = 4 * S2.SPK2_CHUNK
         delta = self.rng.normal(0, 1, n).astype(np.float32)
         _, w = _write(delta, 0.02)
-        self.assertEqual(w.entries, 4 * S.spk2_chunk_entries(S.SPK2_CHUNK, 0.02))
+        self.assertEqual(w.entries, 4 * S2.spk2_chunk_entries(S2.SPK2_CHUNK, 0.02))
 
     def test_the_payload_is_far_smaller_than_the_spk1_equivalent(self):
-        n = 20 * S.SPK2_CHUNK
+        n = 20 * S2.SPK2_CHUNK
         delta = self.rng.normal(0, 1, n).astype(np.float32)
         block, w = _write(delta, 0.02)
         spk1 = S.block_bytes(w.entries)          # uint32 index + bf16 value per entry
@@ -225,7 +226,7 @@ class RoundTripTest(unittest.TestCase):
 class ErrorFeedbackTest(unittest.TestCase):
     def test_the_dropped_and_misquantised_mass_comes_back(self):
         """The paper subtracts the *dequantized* value, so quantisation error is carried too."""
-        n = 2 * S.SPK2_CHUNK
+        n = 2 * S2.SPK2_CHUNK
         # a ramp: the top-k keeps the tail of each chunk and drops the head
         delta = np.linspace(-1, 1, n).astype(np.float32)
         resid = np.zeros(n, dtype=np.float16)
@@ -234,7 +235,7 @@ class ErrorFeedbackTest(unittest.TestCase):
         carried = float(np.abs(resid.astype(np.float32)).sum())
         # nothing new to say this round: the residual alone must be sent, at full strength
         block2, w2 = _write(np.zeros(n, np.float32), 0.05, residual=resid)
-        idx2, val2 = S.decode_spk2(block2, n)
+        idx2, val2 = S2.decode_spk2(block2, n)
         self.assertGreater(float(val2.abs().sum()), 0.0)
         self.assertEqual(w2.entries, w1.entries)
         # the residual strictly shrinks: each round delivers part of what it holds
@@ -254,51 +255,51 @@ class MalformedBlockTest(unittest.TestCase):
 
     def test_the_wrong_magic(self):
         with self.assertRaises(ValueError):
-            S.decode_spk2(b"NOPE" + self.block[4:], 5_000)
+            S2.decode_spk2(b"NOPE" + self.block[4:], 5_000)
 
     def test_the_wrong_flat_length(self):
         with self.assertRaises(ValueError):
-            S.decode_spk2(self.block, 5_001)
+            S2.decode_spk2(self.block, 5_001)
 
     def test_a_truncated_block(self):
         with self.assertRaises(ValueError):
-            S.decode_spk2(self.block[:40], 5_000)
+            S2.decode_spk2(self.block[:40], 5_000)
 
     def test_a_chunk_count_that_does_not_match_the_length(self):
         bad = bytearray(self.block)
         bad[8:12] = (99).to_bytes(4, "little")        # n_chunks
         with self.assertRaises(ValueError):
-            S.decode_spk2(bytes(bad), 5_000)
+            S2.decode_spk2(bytes(bad), 5_000)
 
     def test_an_entry_count_larger_than_the_chunk(self):
         bad = bytearray(self.block)
-        bad[16:20] = (S.SPK2_CHUNK + 1).to_bytes(4, "little")   # m_full, header offset 16
+        bad[16:20] = (S2.SPK2_CHUNK + 1).to_bytes(4, "little")   # m_full, header offset 16
         with self.assertRaises(ValueError):
-            S.decode_spk2(bytes(bad), 5_000)
+            S2.decode_spk2(bytes(bad), 5_000)
 
     def test_an_offset_outside_its_chunk(self):
         bad = bytearray(self.block)
         m_full = int.from_bytes(bytes(bad[16:20]), "little")    # m_full, header offset 16
-        pos = S.SPK2_HEADER + (m_full - 1) * 2
-        bad[pos:pos + 2] = (S.SPK2_CHUNK + 5).to_bytes(2, "little")
+        pos = S2.SPK2_HEADER + (m_full - 1) * 2
+        bad[pos:pos + 2] = (S2.SPK2_CHUNK + 5).to_bytes(2, "little")
         with self.assertRaises(ValueError):
-            S.decode_spk2(bytes(bad), 5_000)
+            S2.decode_spk2(bytes(bad), 5_000)
 
     def test_descending_offsets_are_refused(self):
         """Without the ascending check, an out-of-range offset could hide in any position."""
         bad = bytearray(self.block)
-        bad[S.SPK2_HEADER:S.SPK2_HEADER + 2] = (999).to_bytes(2, "little")
+        bad[S2.SPK2_HEADER:S2.SPK2_HEADER + 2] = (999).to_bytes(2, "little")
         with self.assertRaises(ValueError):
-            S.decode_spk2(bytes(bad), 5_000)
+            S2.decode_spk2(bytes(bad), 5_000)
 
     def test_a_writer_that_is_not_given_the_whole_delta(self):
-        w = S.SPK2Writer(5_000, 0.1)
+        w = S2.SPK2Writer(5_000, 0.1)
         w.feed(np.zeros(4_000, np.float32))
         with self.assertRaises(ValueError):
             w.finish()
 
     def test_a_piece_that_overruns_the_flat_vector(self):
-        w = S.SPK2Writer(100, 0.1)
+        w = S2.SPK2Writer(100, 0.1)
         with self.assertRaises(ValueError):
             w.feed(np.zeros(101, np.float32))
 

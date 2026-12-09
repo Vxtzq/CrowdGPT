@@ -137,12 +137,12 @@ def _spk2_base_block(model, iw_bf16, cfg, residual):
     ``residual`` is the flat fp16 error-feedback buffer; the writer adds it before selection
     and rewrites it as `delta - dequantized`, which is the paper's line 15 (`e ← e + Δ − Δ̂`).
     """
-    from . import sparse as crowd_sparse
+    from . import spk2 as crowd_sparse
     if not hasattr(crowd_sparse, "SPK2Writer"):
         # A 4.7-era module sitting next to a 4.8 client. Every container is decodable by the
         # coordinator from its magic, so SK1 is always accepted: degrade instead of losing the
         # whole round to an AttributeError.
-        log.warning("crowdgpt/client/transfer/sparse.py has no SPK2Writer (an older copy of the module) — sending "
+        log.warning("crowdgpt/client/transfer/spk2.py has no SPK2Writer (an older copy of the module) — sending "
                     "SK1 instead of SK2. Copy crowdgpt/client/transfer/sparse.py from the repository for the 2-bit "
                     "codec.")
         return _sparse_base_block(model, iw_bf16, cfg, _SPARSE["feedback"])
