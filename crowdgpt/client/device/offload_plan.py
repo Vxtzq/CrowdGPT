@@ -86,3 +86,17 @@ def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
         if emit: emit('log', f"[OFFLOAD] skipped: {avail / 1024**3:.1f} GB system RAM available, needs ~{need / 1024**3:.1f} GB")
         return False
     return True
+
+
+def decide(backend, device, optim_mode, bs, sl, act_bytes, emit):
+    """Whether this round keeps the optimizer state in host RAM, saying what it gains."""
+    offload = False
+    if _optim_offload_ok(backend, device, optim_mode, emit):
+        gain = _offload_placement_gain(device, backend, bs, sl, act_bytes)
+        if _optim_offload_mode() == "1" or gain:
+            offload = True
+            if gain:
+                (sh, sn), (oh, on) = gain
+                emit('log', f"[OFFLOAD] optimizer state → host RAM: {on}/{config.N_LAYERS} blocks{' + head' if oh else ''} on GPU "
+                            f"instead of {sn}/{config.N_LAYERS}{' + head' if sh else ''}")
+    return offload

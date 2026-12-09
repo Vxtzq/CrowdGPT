@@ -1,18 +1,16 @@
-"""One training round end to end: task, model build, calibration, accumulation loop, delta, upload hand-off."""
-import gc, json, logging, math, os, struct, tempfile, threading, time
-import numpy as np
+"""Runs one training round: sequences the steps of a task, with the calibration and accumulation loops."""
+import gc, logging, math, os, threading, time
 import torch
 
 from ..core import launcher, phase_timing, errors, storage, device_id, config, jsonsafe, throughput, envvars
 from ..transfer import (
-    delta_codec, dataset, heartbeat, round_wait, task_fetch, dense_delta, sparse_delta, engram_delta,
-    ngd1, upload, hf_cache, weights,
+    dataset, heartbeat, round_wait, task_fetch, dense_delta, sparse_delta, delta_encode, upload, hf_cache, weights,
 )
 from ..device import device_state, accel, hardware, optim_capability, batch_sizing, placement, offload_plan
 from ..model import tokenizer
 from . import (
     degrade_ladder, trainstep, model_build, multigpu, offload_adamw, adamw, unit_checkpoint, gradients,
-    projection, guard, heap, learning_rate, task_meta,
+    projection, guard, heap, learning_rate, task_meta, round_autocast, loss_summary,
 )
 
 log = logging.getLogger("client")
@@ -96,14 +94,8 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         # Resolve autocast BEFORE model build so the VRAM planner sees the
         # ACTUAL activation dtype, not the client's native one.
-        _ua, _ad = accel._pick_autocast(device_state.train_backend)
-        if cohort_mode and cc_autocast and cc_autocast != "any":
-            wants_bf16 = (cc_autocast == "bf16")
-            if wants_bf16 and not _ua:
-                emit('log', f"[COHORT] cannot reach bf16 on {device_state.train_backend} — aborting round"); return
-            elif not wants_bf16 and _ua:
-                emit('log', f"[COHORT] server requires fp32 — disabling autocast"); _ua, _ad = False, None
-        ua, ad = _ua, _ad
+        ua, ad, _autocast_ok = round_autocast.resolve(device_state.train_backend, cohort_mode, cc_autocast, emit)
+        if not _autocast_ok: return
 
         # Planner overrides from the ACTUAL (post-cohort) plan.
         _u8_override = True if optim_mode == "adamw8bit" else (False if optim_mode == "adamw32" else None)
@@ -128,42 +120,11 @@ def run_single_round_wrapper(srv, at, se, emit):
                 emit('log', f"[COHORT] target bs={cc_bs} exceeds local estimate (bs={_bs_est}); pre-degrading the head placement")
             bs = int(cc_bs)
 
-        offload = False
-        if offload_plan._optim_offload_ok(device_state.train_backend, device_state.train_device, optim_mode, emit):
-            gain = offload_plan._offload_placement_gain(device_state.train_device, device_state.train_backend, bs, sl, _act_bytes_override)
-            if offload_plan._optim_offload_mode() == "1" or gain:
-                offload = True
-                if gain:
-                    (sh, sn), (oh, on) = gain
-                    emit('log', f"[OFFLOAD] optimizer state → host RAM: {on}/{config.N_LAYERS} blocks{' + head' if oh else ''} on GPU "
-                                f"instead of {sn}/{config.N_LAYERS}{' + head' if sh else ''}")
+        offload = offload_plan.decide(device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit)
 
-        model = None
-        while bs >= 1:
-            try:
-                accel._clear_accel_cache(device_state.train_device)
-                model = model_build._build_model(
-                    device_state.train_backend, device_state.train_device, iw, ie, emit, bs=bs, sl=sl,
-                    u8_override=_u8_override, act_bytes_override=_act_bytes_override,
-                    force_head_cpu=predegrade, optim_offload=offload,
-                )
-                break
-            except RuntimeError as e:
-                if not accel._is_oom(e): raise
-                if model: del model; model = None
-                accel._clear_accel_cache(device_state.train_device)
-                if offload:
-                    offload = False; emit('log', "[OFFLOAD] model build OOM; retrying with the standard placement"); continue
-                if bs == 1 or (cohort_mode and cc_bs and bs <= int(cc_bs)):
-                    emit('log', f"Model build OOM at bs={bs}; skipping this round (try a lower --vram-gb)"); break
-                batch_sizing._BS_STATE["downscales"] += 1
-                bs = max(1, bs // 2); emit('log', f"Model build OOM → bs={bs}")
-        if model is None:
-            if cohort_mode:
-                raise errors.CohortAbort(f"Insufficient memory to build the model at cohort batch size {bs}.")
-            return
-        if cohort_mode and cc_bs and bs < int(cc_bs):
-            raise errors.CohortAbort(f"Insufficient memory for the required cohort batch size {cc_bs}.")
+        model, bs = model_build.build_with_oom_retry(iw, ie, emit, bs, sl, _u8_override, _act_bytes_override,
+                                                     predegrade, offload, cohort_mode, cc_bs)
+        if model is None: return
 
         iew = ie.view(model.engram.table.weight.shape) if (config.ENGRAM_ACTIVE and ie is not None) else None; ie = None; heap._trim_heap()
         mbt = bs * sl; as_ = int(cc_accum) if (cohort_mode and cc_accum) else max(1, round(131072 / mbt))
@@ -343,13 +304,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             return
         hb.tid = None
         if cohort_mode and int(micro_step) != int(cc_steps): emit('log', f"[COHORT] only completed {micro_step}/{cc_steps} steps; aborting upload"); return
-        if round_loss_count > 0:
-            fl = round_loss_sum / round_loss_count
-            _var = max(0.0, round_loss_sq_sum / round_loss_count - fl * fl)
-            fl_std = math.sqrt(_var)
-        else:
-            fl = float(last_step_loss) if last_step_loss is not None else 10.0
-            fl_std = 0.0
+        fl, fl_std = loss_summary.loss_summary(round_loss_sum, round_loss_sq_sum, round_loss_count, last_step_loss)
         _last_str = f"{last_step_loss:.4f}" if last_step_loss is not None else "n/a"
         emit('log', f"Done: {micro_step} micro-steps, loss {fl:.4f} ± {fl_std:.4f} "
                     f"(mean of {round_loss_count}, last {_last_str})")
@@ -370,12 +325,6 @@ def run_single_round_wrapper(srv, at, se, emit):
         for _p in model.parameters(): _p.grad = None
         accel._clear_accel_cache(device_state.train_device); heap._trim_heap()
 
-        if config.ENGRAM_ACTIVE and iew is not None:
-            si, sv = engram_delta._engram_sparse_delta(model.engram.table.weight.data, iew)
-            if len(si) > 0: emit('log', f"[ENGRAM] uploading {len(si):,} sparse row updates")
-        else: si, sv = np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
-        iew = None; has_engram = bool(len(si) > 0); engram_sparse_count = int(len(si))
-
         submit_extra = {
             "paradigm": envvars._paradigm_name() or "backprop",
             "deltaSchema": "embproj1" if _beta_step < 1.0 else "plain",
@@ -392,50 +341,11 @@ def run_single_round_wrapper(srv, at, se, emit):
             "lossStd": float(fl_std),
             "lossSamples": int(round_loss_count),
         }
-        _codec_want = delta_codec._effective_codec()
-        # A local CROWDGPT_DELTA_CODEC decides everything, including the fraction; otherwise the
-        # server's sparsity applies. Passing None here is "no fraction given", not "no sparse".
-        _frac = None if os.environ.get("CROWDGPT_DELTA_CODEC") else delta_codec._SERVER_CODEC.get("frac")
-        _sparse_cfg = sparse_delta._sparse_config(_frac) if _codec_want == "sparse" else None
-        _codec = ("sparse" if _sparse_cfg is not None
-                  else ("ngd1" if (_codec_want == "ngd1" and not has_engram) else "off"))
-        _block = None; _sparse_stats = None; _base_meta = {}
-        if _codec == "sparse":
-            # Built before the header: the server needs `baseBytes` to find the engram tail,
-            # and the length is only known once the entries exist.
-            if delta_codec.SPARSE_CONTAINER == "sk2":
-                _block, _sparse_stats = sparse_delta._spk2_base_block(model, iw, _sparse_cfg,
-                                                         sparse_delta._spk2_residual(int(iw.numel())))
-            else:
-                _block, _sparse_stats = sparse_delta._sparse_base_block(model, iw, _sparse_cfg,
-                                                           sparse_delta._SPARSE["feedback"])
-            _base_meta = {"baseCodec": "sparse", "baseBytes": len(_block),
-                          "baseCount": _sparse_stats["emitted"]}
-        pl = json.dumps({"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "deltaCodec": _codec, **_base_meta, **submit_extra}).encode()
-        delta_fd, delta_path = tempfile.mkstemp(prefix="delta-", suffix=".gz", dir=str(storage._state_dir())); os.close(delta_fd)
         try:
-            if _codec == "sparse":
-                delta_size = sparse_delta._write_delta_file_sparse(delta_path, struct.pack('<I', len(pl)) + pl,
-                                                      _block, (si, sv))
-                _m = (_sparse_stats["massSent"] / _sparse_stats["mass"]) if _sparse_stats["mass"] > 0 else 0.0
-                _res = _sparse_stats.get("feedbackBytes"); _qe = _sparse_stats.get("quantErr")
-                emit('log', f"[CODEC] {delta_codec.SPARSE_CONTAINER} {_sparse_cfg.frac:.1%}: "
-                            f"{_sparse_stats['emitted']:,}/{_sparse_stats['coords']:,} entries "
-                            f"({_m:.1%} of |delta|), {delta_size / (1024 * 1024):.1f} MB"
-                            + (f", 2-bit error {_qe:.1%} of sent values" if _qe is not None else "")
-                            + (f", residual {_res / (1024 * 1024):.0f} MB" if _res is not None else ""))
-            elif _codec == "ngd1":
-                delta_size = ngd1._write_delta_file_ngd1(delta_path, struct.pack('<I', len(pl)) + pl, model, iw)
-                emit('log', f"[CODEC] ngd1 payload {delta_size / (1024 * 1024):.1f} MB")
-            else:
-                delta_size = dense_delta._write_delta_file(delta_path, struct.pack('<I', len(pl)) + pl, model, iw, (si, sv))
-        except BaseException:
-            try: os.unlink(delta_path)
-            except OSError: pass
-            raise
-        finally: iw = None; model = None; del si, sv, pl, _block; accel._clear_accel_cache(device_state.train_device)
-        
-        upload_size_mb = delta_size / (1024 * 1024); meta = {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "deltaCodec": _codec, **_base_meta, **submit_extra}
+            delta_path, delta_size, meta = delta_encode.encode(
+                model, iw, iew, {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt}, submit_extra, emit)
+        finally: iw = None; model = None; iew = None; accel._clear_accel_cache(device_state.train_device)
+
         timing_handoff = upload._submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused
         uck.clear()
         threading.Thread(target=weights.prefetch_latest_hf_weights, args=(se, emit), daemon=True).start()
