@@ -1,6 +1,6 @@
 # Project metadata for working on CrowdGPT from a checkout, with uv (https://docs.astral.sh/uv/):
 #
-#     uv sync --extra cpu                 # or: --extra cuda / rocm / xpu; add --extra web, --extra gui (+ gui-qt on Linux)
+#     uv sync --extra cpu                 # or: --extra cuda / rocm / xpu; add --extra web for the web UI
 #     uv run crowdgpt --headless --anon   # the client; same arguments as `python client.py`
 #     uv run pytest                       # the tests, in parallel; add --cov for coverage
 #     uv run crowdgpt-offline-round       # one complete round offline, against a fake coordinator
@@ -30,6 +30,10 @@ dependencies = [
     "transformers",
     "sentencepiece",
     "tiktoken",
+    # The desktop window. On Linux pywebview has no window backend of its own, so Qt comes with it
+    # (about 200 MB), as install.sh does. It is not limited to Linux with a marker: that makes uv
+    # resolve Linux apart from the rest, and the other half then picks torch 2.6.0 for Intel on Windows.
+    "pywebview[qt]",
 ]
 
 [project.optional-dependencies]
@@ -40,12 +44,9 @@ cuda = ["torch>=2.6.0 ; sys_platform != 'darwin'"]
 rocm = ["torch>=2.6.0 ; sys_platform == 'linux'", "triton-rocm ; sys_platform == 'linux'"]
 # Intel Arc / Data Center GPUs. triton-xpu is listed for the same reason as triton-rocm.
 xpu = ["torch>=2.6.0 ; sys_platform == 'linux' or sys_platform == 'win32'", "triton-xpu ; sys_platform == 'linux' and platform_machine == 'x86_64'"]
-# The web UI (--web) and the desktop window (pywebview needs a GUI toolkit on Linux).
+# The web UI (--web).
 web = ["fastapi>=0.110", "uvicorn>=0.29", "opentelemetry-api<1.46"]
-gui = ["pywebview"]
-# Linux only, with gui: pywebview has no window backend of its own there. This adds Qt, as install.sh
-# does (about 200 MB). A separate extra, not a platform marker on gui, to keep the torch resolution unsplit.
-gui-qt = ["pywebview[qt]"]
+
 
 [project.scripts]
 crowdgpt = "crowdgpt.__main__:main"

@@ -739,6 +739,7 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "psutil" },
+    { name = "pywebview", extra = ["qt"] },
     { name = "requests" },
     { name = "rich" },
     { name = "safetensors" },
@@ -757,12 +758,6 @@ cpu = [
 ]
 cuda = [
     { name = "torch", version = "2.14.1+cu130", source = { registry = "https://download.pytorch.org/whl/cu130" }, marker = "sys_platform != 'darwin'" },
-]
-gui = [
-    { name = "pywebview" },
-]
-gui-qt = [
-    { name = "pywebview", extra = ["qt"] },
 ]
 rocm = [
     { name = "torch", version = "2.14.1+rocm7.2", source = { registry = "https://download.pytorch.org/whl/rocm7.2" }, marker = "sys_platform == 'linux'" },
@@ -804,8 +799,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.24.0" },
     { name = "opentelemetry-api", marker = "extra == 'web'", specifier = "<1.46" },
     { name = "psutil", specifier = ">=5.9.0" },
-    { name = "pywebview", marker = "extra == 'gui'" },
-    { name = "pywebview", extras = ["qt"], marker = "extra == 'gui-qt'" },
+    { name = "pywebview", extras = ["qt"] },
     { name = "requests", specifier = ">=2.28.0" },
     { name = "rich", specifier = ">=13.0.0" },
     { name = "safetensors" },
@@ -820,7 +814,7 @@ requires-dist = [
     { name = "triton-xpu", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'xpu'", index = "https://download.pytorch.org/whl/xpu", conflict = { package = "crowdgpt", extra = "xpu" } },
     { name = "uvicorn", marker = "extra == 'web'", specifier = ">=0.29" },
 ]
-provides-extras = ["cpu", "cuda", "rocm", "xpu", "web", "gui", "gui-qt"]
+provides-extras = ["cpu", "cuda", "rocm", "xpu", "web"]
 
 [package.metadata.requires-dev]
 dev = [
