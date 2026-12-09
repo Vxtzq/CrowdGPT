@@ -65,7 +65,7 @@ def make_md(model_sha="", engram_sha=""):
 
 def blob_path(mod, role, cid, size):
     """The content-addressed cache path the routine itself computes (also mkdirs blobs/)."""
-    return mod._weight_blob_path(role, cid, size, REVISION)
+    return mod.weights._weight_blob_path(role, cid, size, REVISION)
 
 
 def seed_blob(mod, cache_dir, role, cid, size, content):
@@ -114,15 +114,15 @@ def _run_fetch(mod, cache_dir, md, write_download_bytes=None, rec=None, calls=No
         return object()  # synthetic tiny tensor stand-in; never used for training here
 
     with ExitStack() as stack:
-        stack.enter_context(mock.patch.object(mod, "CHECKPOINT_DIR", cache_dir))
-        stack.enter_context(mock.patch.object(mod, "ENGRAM_ACTIVE", True))
-        stack.enter_context(mock.patch.object(mod, "_hf_head_identity", side_effect=fake_head))
-        stack.enter_context(mock.patch.object(mod, "_download_file_with_progress", side_effect=fake_download))
-        stack.enter_context(mock.patch.object(mod, "_load_safetensors_flat", side_effect=fake_load))
+        stack.enter_context(mock.patch.object(mod.storage, "CHECKPOINT_DIR", cache_dir))
+        stack.enter_context(mock.patch.object(mod.config, "ENGRAM_ACTIVE", True))
+        stack.enter_context(mock.patch.object(mod.weights, "_hf_head_identity", side_effect=fake_head))
+        stack.enter_context(mock.patch.object(mod.download, "_download_file_with_progress", side_effect=fake_download))
+        stack.enter_context(mock.patch.object(mod.weights, "_load_safetensors_flat", side_effect=fake_load))
         # Mirror the real call site (client.py:4639 / client_legacy.py:2972): the "Checking
         # weights on Hugging Face..." line is emitted BEFORE the routine evaluates the cache.
         rec("log", "Checking weights on Hugging Face...")
-        iw, ie = mod.fetch_weights_from_hf(md, stop, rec)
+        iw, ie = mod.weights.fetch_weights_from_hf(md, stop, rec)
     return iw, ie, rec, calls, loads, snapshots
 
 
@@ -137,7 +137,7 @@ class WeightStatusVerification(unittest.TestCase):
         self.cache = self.tmp / "checkpoints"
         self._old = time.time() - 86_400  # seeded mtimes one day in the past
         # keep every fixture (seeding AND the routine) inside the per-test temp cache dir
-        patcher = mock.patch.object(self.MODULE, "CHECKPOINT_DIR", self.cache)
+        patcher = mock.patch.object(self.MODULE.storage, "CHECKPOINT_DIR", self.cache)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -278,12 +278,12 @@ class WeightStatusVerification(unittest.TestCase):
         stale_part.write_bytes(b"stale")
         lock = threading.Lock()
         lock.acquire()  # simulate an in-flight download of that blob
-        saved = dict(CLIENT._DOWNLOAD_LOCKS)
-        CLIENT._DOWNLOAD_LOCKS[busy_part.with_suffix("")] = lock
+        saved = dict(CLIENT.download._DOWNLOAD_LOCKS)
+        CLIENT.download._DOWNLOAD_LOCKS[busy_part.with_suffix("")] = lock
 
         def _restore():
-            CLIENT._DOWNLOAD_LOCKS.clear()
-            CLIENT._DOWNLOAD_LOCKS.update(saved)
+            CLIENT.download._DOWNLOAD_LOCKS.clear()
+            CLIENT.download._DOWNLOAD_LOCKS.update(saved)
             lock.release()
         self.addCleanup(_restore)
 

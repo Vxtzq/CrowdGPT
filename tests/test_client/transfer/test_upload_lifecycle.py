@@ -163,20 +163,15 @@ def _install_real_gui_window(testcase):
     window = FakeWindow()
     create = mock.MagicMock(return_value=window)
     testcase.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
-    with mock.patch.multiple(
-        client,
-        _WEBVIEW_OK=True,
-        _GUI_MODE=False,
-        webview=mock.DEFAULT,
-        _load_hw_cache=mock.DEFAULT,
-        _start_stall_watchdog=mock.DEFAULT,
-        _start_ui_health_watchdog=mock.DEFAULT,
-        PywebviewSink=mock.DEFAULT,
-        _load_client_html_template=mock.MagicMock(return_value=tcr._TEMPLATE),
-        _start_icon_kwargs=mock.MagicMock(return_value={}),
-        _create_window_safe=create,
-    ):
-        rc = client.run_gui(tcr._parse())
+    with mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT), \
+         mock.patch.multiple(client.device_state, _GUI_MODE=False), \
+         mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
+         mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
+         mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
+         mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
+         mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=tcr._TEMPLATE)), \
+         mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
+        rc = client.gui.run_gui(tcr._parse())
     testcase.assertEqual(rc, 0)
     testcase.assertEqual(len(window.events.closing), 1, "run_gui must register one closing handler")
     api = create.call_args[0][2]["js_api"]
@@ -195,39 +190,39 @@ class RoundCutoffWithSyntheticClock(unittest.TestCase):
     def test_predicate_before_at_and_after_reserved_deadline(self):
         clock = FakeClock()
         coord = FakeCoordinator(clock, current_round=1, max_round_hours=2.0)
-        reserve_s = client.ROUND_UPLOAD_RESERVE_MIN * 60
+        reserve_s = client.heartbeat.ROUND_UPLOAD_RESERVE_MIN * 60
         deadline_s = int(coord.max_round_hours * 3600) - reserve_s  # 7020s (117 min)
-        self.assertEqual(client.ROUND_UPLOAD_RESERVE_MIN, 3)
+        self.assertEqual(client.heartbeat.ROUND_UPLOAD_RESERVE_MIN, 3)
         self.assertEqual(deadline_s, 7020)
 
         # Before reserved deadline (t = 0s and t = 7019s -> 181s remaining)
-        self.assertFalse(client._round_at_upload_cutoff(coord.round_status()))
+        self.assertFalse(client.heartbeat._round_at_upload_cutoff(coord.round_status()))
         clock.advance(deadline_s - 1)
-        self.assertFalse(client._round_at_upload_cutoff(coord.round_status()))
+        self.assertFalse(client.heartbeat._round_at_upload_cutoff(coord.round_status()))
 
         # Exactly at reserved deadline (t = 7020s -> 180s = 3.0 min remaining)
         clock.advance(1)
-        self.assertTrue(client._round_at_upload_cutoff(coord.round_status()))
+        self.assertTrue(client.heartbeat._round_at_upload_cutoff(coord.round_status()))
 
         # After reserved deadline (t = 7021s, t = 7200s end-of-round, t = 7260s overrun)
         for delta_s in (1, 179, 60):
             clock.advance(delta_s)
-            self.assertTrue(client._round_at_upload_cutoff(coord.round_status()))
+            self.assertTrue(client.heartbeat._round_at_upload_cutoff(coord.round_status()))
 
         # Decimal-hour rounding tolerance (1e-9 h ~= 3.6 us) and invalid payloads
-        self.assertTrue(client._round_at_upload_cutoff(
-            {"max_round_hours": 2.0, "round_elapsed_hours": 2.0 - (client.ROUND_UPLOAD_RESERVE_MIN / 60 + 5e-10)}
+        self.assertTrue(client.heartbeat._round_at_upload_cutoff(
+            {"max_round_hours": 2.0, "round_elapsed_hours": 2.0 - (client.heartbeat.ROUND_UPLOAD_RESERVE_MIN / 60 + 5e-10)}
         ))
-        self.assertFalse(client._round_at_upload_cutoff(
-            {"max_round_hours": 2.0, "round_elapsed_hours": 2.0 - (client.ROUND_UPLOAD_RESERVE_MIN / 60 + 1e-6)}
+        self.assertFalse(client.heartbeat._round_at_upload_cutoff(
+            {"max_round_hours": 2.0, "round_elapsed_hours": 2.0 - (client.heartbeat.ROUND_UPLOAD_RESERVE_MIN / 60 + 1e-6)}
         ))
         for invalid in ({}, {"max_round_hours": None, "round_elapsed_hours": 0}, {"max_round_hours": "nan", "round_elapsed_hours": 0}):
-            self.assertFalse(client._round_at_upload_cutoff(invalid))
+            self.assertFalse(client.heartbeat._round_at_upload_cutoff(invalid))
 
     def _run_one_heartbeat_pass(self, coord):
         se = threading.Event()
         emit = tcr._Events()
-        hb = client.HeartbeatManager(tcr.SERVER, {}, coord.current_round, se, emit)
+        hb = client.heartbeat.HeartbeatManager(tcr.SERVER, {}, coord.current_round, se, emit)
 
         def single_pass_get(url, *args, **kwargs):
             resp = coord.requests_get(url, *args, **kwargs)
@@ -275,7 +270,7 @@ class RoundCutoffWithSyntheticClock(unittest.TestCase):
         emit_before = tcr._Events()
         with mock.patch.object(client.time, "sleep", side_effect=clock.sleep), \
              mock.patch.object(client.requests, "get", side_effect=coord.requests_get):
-            st = client.wait_for_round(tcr.SERVER, {}, threading.Event(), emit_before)
+            st = client.round_wait.wait_for_round(tcr.SERVER, {}, threading.Event(), emit_before)
         self.assertEqual(st["current_round"], 1)
         self.assertEqual(clock.sleeps, [])
         self.assertEqual(emit_before.logs(), [])
@@ -285,7 +280,7 @@ class RoundCutoffWithSyntheticClock(unittest.TestCase):
         emit_wait = tcr._Events()
         with mock.patch.object(client.time, "sleep", side_effect=clock.sleep), \
              mock.patch.object(client.requests, "get", side_effect=coord.requests_get):
-            st_next = client.wait_for_round(tcr.SERVER, {}, threading.Event(), emit_wait)
+            st_next = client.round_wait.wait_for_round(tcr.SERVER, {}, threading.Event(), emit_wait)
         self.assertEqual(st_next["current_round"], 2)
         self.assertEqual(st_next["round_elapsed_hours"], 0.0)
         cutoff_logs = [m for m in emit_wait.logs() if "reached the upload cutoff" in m]
@@ -304,10 +299,10 @@ class DesktopCloseDuringUpload(unittest.TestCase):
         self.addCleanup(self.uploader.finish)
         self.addCleanup(_join_close_threads)
         for name, new in (("_upload_thread", None), ("_inflight_task_id", None)):
-            p = mock.patch.object(client, name, new)
+            p = mock.patch.object(client.upload, name, new)
             p.start()
             self.addCleanup(p.stop)
-        p_up = mock.patch.object(client, "_upload_delta_file", side_effect=self.uploader)
+        p_up = mock.patch.object(client.upload, "_upload_delta_file", side_effect=self.uploader)
         p_up.start()
         self.addCleanup(p_up.stop)
 
@@ -315,19 +310,19 @@ class DesktopCloseDuringUpload(unittest.TestCase):
         delta = Path(self.tmp.name) / f"{task_id}.gz"
         delta.write_bytes(b"fake-delta")
         emit = tcr._Events()
-        ok = client._submit_delta_background(
+        ok = client.upload._submit_delta_background(
             tcr.SERVER, {}, str(delta), 10, {"taskId": task_id}, emit, threading.Event(), hb=hb
         )
         self.assertTrue(ok)
         self.assertTrue(self.uploader.started.wait(5.0), "fake uploader thread never started")
-        self.assertTrue(client._upload_active())
+        self.assertTrue(client.upload._upload_active())
         return delta
 
     def test_first_close_keeps_window_available_while_upload_active_then_destroys_once(self):
         window, api = _install_real_gui_window(self)
         emitted = []
         real_emit = api.emit
-        real_join = client._join_upload
+        real_join = client.upload._join_upload
         join_entered = threading.Event()
 
         def spy_emit(ev, data=None):
@@ -341,7 +336,7 @@ class DesktopCloseDuringUpload(unittest.TestCase):
         self._start_fake_upload(task_id="active-upload")
 
         with mock.patch.object(api, "emit", side_effect=spy_emit), \
-             mock.patch.object(client, "_join_upload", side_effect=spy_join):
+             mock.patch.object(client.upload, "_join_upload", side_effect=spy_join):
             # First close request while upload is active must veto closing and leave window available.
             self.assertFalse(window.request_close())
             self.assertTrue(join_entered.wait(5.0), "drain thread never entered _join_upload()")
@@ -353,7 +348,7 @@ class DesktopCloseDuringUpload(unittest.TestCase):
                 ("log", "Finishing the upload before closing. Close the window again to quit now."),
                 emitted,
             )
-            self.assertTrue(client._upload_active())
+            self.assertTrue(client.upload._upload_active())
 
             # Finish upload -> drain completes and destroys the window exactly once.
             self.uploader.finish()
@@ -362,7 +357,7 @@ class DesktopCloseDuringUpload(unittest.TestCase):
 
         self.assertFalse(self.uploader.timed_out)
         self.assertTrue(self.uploader.completed.is_set())
-        self.assertFalse(client._upload_active())
+        self.assertFalse(client.upload._upload_active())
         self.assertFalse(window.available)
         self.assertEqual(window.destroy_count, 1)
 
@@ -376,14 +371,14 @@ class DesktopCloseDuringUpload(unittest.TestCase):
             return real_emit(ev, data)
 
         self._start_fake_upload(task_id="finished-upload")
-        upload_thread = client._upload_thread
+        upload_thread = client.upload._upload_thread
         self.uploader.finish()
         upload_thread.join(5.0)
         self.assertTrue(self.uploader.completed.is_set())
-        self.assertFalse(client._upload_active())
+        self.assertFalse(client.upload._upload_active())
 
         with mock.patch.object(api, "emit", side_effect=spy_emit), \
-             mock.patch.object(client, "_join_upload", wraps=client._join_upload) as join_spy:
+             mock.patch.object(client.upload, "_join_upload", wraps=client.upload._join_upload) as join_spy:
             self.assertTrue(window.request_close())
 
         join_spy.assert_not_called()
@@ -402,10 +397,10 @@ class RoundCutoffAndDesktopCloseSeparatePaths(unittest.TestCase):
         self.addCleanup(self.uploader.finish)
         self.addCleanup(_join_close_threads)
         for name, new in (("_upload_thread", None), ("_inflight_task_id", None)):
-            p = mock.patch.object(client, name, new)
+            p = mock.patch.object(client.upload, name, new)
             p.start()
             self.addCleanup(p.stop)
-        p_up = mock.patch.object(client, "_upload_delta_file", side_effect=self.uploader)
+        p_up = mock.patch.object(client.upload, "_upload_delta_file", side_effect=self.uploader)
         p_up.start()
         self.addCleanup(p_up.stop)
 
@@ -417,7 +412,7 @@ class RoundCutoffAndDesktopCloseSeparatePaths(unittest.TestCase):
         # Path 1 (PR #198): round hits the 3-minute upload cutoff in HeartbeatManager._r.
         clock.advance_minutes(117)
         hb_emit = tcr._Events()
-        hb = client.HeartbeatManager(tcr.SERVER, {}, 1, api.stop_event, hb_emit)
+        hb = client.heartbeat.HeartbeatManager(tcr.SERVER, {}, 1, api.stop_event, hb_emit)
 
         def single_pass_get(url, *args, **kwargs):
             resp = coord.requests_get(url, *args, **kwargs)
@@ -436,22 +431,22 @@ class RoundCutoffAndDesktopCloseSeparatePaths(unittest.TestCase):
         delta = Path(self.tmp.name) / "cutoff-delta.gz"
         delta.write_bytes(b"cutoff-delta")
         self.assertTrue(
-            client._submit_delta_background(
+            client.upload._submit_delta_background(
                 tcr.SERVER, {}, str(delta), 12, {"taskId": "cutoff-task"}, hb_emit, api.stop_event, hb=hb
             )
         )
         self.assertTrue(self.uploader.started.wait(5.0))
-        self.assertTrue(client._upload_active())
+        self.assertTrue(client.upload._upload_active())
 
         # Path 2 (PR #201): desktop window close arrives on a separate call path while the upload runs.
         join_entered = threading.Event()
-        real_join = client._join_upload
+        real_join = client.upload._join_upload
 
         def spy_join(*args, **kwargs):
             join_entered.set()
             return real_join(*args, **kwargs)
 
-        with mock.patch.object(client, "_join_upload", side_effect=spy_join):
+        with mock.patch.object(client.upload, "_join_upload", side_effect=spy_join):
             self.assertFalse(window.request_close())
             self.assertTrue(join_entered.wait(5.0))
             self.assertTrue(window.available)
@@ -460,21 +455,21 @@ class RoundCutoffAndDesktopCloseSeparatePaths(unittest.TestCase):
 
             # Advancing the synthetic clock past max_round_hours does NOT abort _close_after_upload.
             clock.advance_minutes(8)  # 125 min total (> 120 min max_round_hours)
-            self.assertTrue(client._round_at_upload_cutoff(coord.round_status()))
-            self.assertTrue(client._upload_active())
+            self.assertTrue(client.heartbeat._round_at_upload_cutoff(coord.round_status()))
+            self.assertTrue(client.upload._upload_active())
             self.assertTrue(window.available)
             self.assertEqual(window.destroy_count, 0)
 
             # Because drain() called api.stop(), wait_for_round exits immediately instead of starting round 2.
             with mock.patch.object(client.requests, "get", side_effect=AssertionError("must not poll once stopped")):
-                self.assertIsNone(client.wait_for_round(tcr.SERVER, {}, api.stop_event, tcr._Events()))
+                self.assertIsNone(client.round_wait.wait_for_round(tcr.SERVER, {}, api.stop_event, tcr._Events()))
 
             # Releasing the uploader completes the drain and destroys the window once.
             self.uploader.finish()
             self.assertTrue(window.destroyed.wait(5.0))
             _join_close_threads()
 
-        self.assertFalse(client._upload_active())
+        self.assertFalse(client.upload._upload_active())
         self.assertFalse(window.available)
         self.assertEqual(window.destroy_count, 1)
 

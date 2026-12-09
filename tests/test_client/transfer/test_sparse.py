@@ -125,49 +125,49 @@ class ServerDrivenCodecTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 import client as _c
             self.C = _c
-        self._saved = dict(self.C._SERVER_CODEC)
+        self._saved = dict(self.C.delta_codec._SERVER_CODEC)
         self._env = os.environ.pop("CROWDGPT_DELTA_CODEC", None)
-        self.C._SERVER_CODEC.update(codec=None, frac=None)
+        self.C.delta_codec._SERVER_CODEC.update(codec=None, frac=None)
 
     def tearDown(self):
-        self.C._SERVER_CODEC.clear(); self.C._SERVER_CODEC.update(self._saved)
+        self.C.delta_codec._SERVER_CODEC.clear(); self.C.delta_codec._SERVER_CODEC.update(self._saved)
         self.os.environ.pop("CROWDGPT_DELTA_CODEC", None)
         if self._env is not None:
             self.os.environ["CROWDGPT_DELTA_CODEC"] = self._env
 
     def test_dense_until_the_server_says_otherwise(self):
-        self.assertEqual(self.C._effective_codec(), "off")
-        self.C._SERVER_CODEC["codec"] = "sparse"
-        self.assertEqual(self.C._effective_codec(), "sparse")
+        self.assertEqual(self.C.delta_codec._effective_codec(), "off")
+        self.C.delta_codec._SERVER_CODEC["codec"] = "sparse"
+        self.assertEqual(self.C.delta_codec._effective_codec(), "sparse")
 
     def test_a_local_env_value_beats_the_server(self):
-        self.C._SERVER_CODEC["codec"] = "sparse"
+        self.C.delta_codec._SERVER_CODEC["codec"] = "sparse"
         self.os.environ["CROWDGPT_DELTA_CODEC"] = "off"
-        self.assertEqual(self.C._effective_codec(), "off")
+        self.assertEqual(self.C.delta_codec._effective_codec(), "off")
 
     def test_an_unknown_server_value_does_not_select_a_codec(self):
-        self.C._SERVER_CODEC["codec"] = "whatever"
-        self.assertEqual(self.C._effective_codec(), "off")
+        self.C.delta_codec._SERVER_CODEC["codec"] = "whatever"
+        self.assertEqual(self.C.delta_codec._effective_codec(), "off")
 
     def test_the_server_fraction_reaches_the_config(self):
-        cfg = self.C._sparse_config(0.05)
+        cfg = self.C.sparse_delta._sparse_config(0.05)
         self.assertIsNotNone(cfg)
         self.assertAlmostEqual(cfg.frac, 0.05)
         self.assertTrue(cfg.error_feedback)
-        self.assertIsNotNone(self.C._SPARSE["feedback"])
+        self.assertIsNotNone(self.C.sparse_delta._SPARSE["feedback"])
 
     def test_the_feedback_residual_survives_a_config_lookup(self):
         """Rebuilding it would silently drop the bias correction between rounds."""
-        before = self.C._sparse_config(0.02)
-        fb = self.C._SPARSE["feedback"]
-        after = self.C._sparse_config(0.02)
+        before = self.C.sparse_delta._sparse_config(0.02)
+        fb = self.C.sparse_delta._SPARSE["feedback"]
+        after = self.C.sparse_delta._sparse_config(0.02)
         self.assertIs(before, after)                 # cached for the same fraction
-        self.assertIs(fb, self.C._SPARSE["feedback"])
+        self.assertIs(fb, self.C.sparse_delta._SPARSE["feedback"])
 
     def test_a_missing_fraction_still_yields_a_usable_codec(self):
         """`None` is "no fraction given", not "no sparse": a silent fallback to dense would
         make every client in the fleet be refused at submit time."""
-        cfg = self.C._sparse_config(None)
+        cfg = self.C.sparse_delta._sparse_config(None)
         self.assertIsNotNone(cfg)
         self.assertGreater(cfg.frac, 0.0)
 
@@ -177,15 +177,15 @@ class ServerDrivenCodecTest(unittest.TestCase):
             "enabled": True, "targetSeed": 1, "targetLocalSteps": 500,
             "targetBatchSize": 2, "targetAccumSteps": 8, "targetAutocast": "bf16",
             "targetDeltaCodec": "sparse", "targetSparseFrac": 0.02}}
-        self.C._parse_task_meta(md, lambda kind, msg, **kw: logs.append(msg))
-        self.assertEqual(self.C._SERVER_CODEC["codec"], "sparse")
-        self.assertAlmostEqual(self.C._SERVER_CODEC["frac"], 0.02)
-        self.assertEqual(self.C._effective_codec(), "sparse")
+        self.C.task_meta._parse_task_meta(md, lambda kind, msg, **kw: logs.append(msg))
+        self.assertEqual(self.C.delta_codec._SERVER_CODEC["codec"], "sparse")
+        self.assertAlmostEqual(self.C.delta_codec._SERVER_CODEC["frac"], 0.02)
+        self.assertEqual(self.C.delta_codec._effective_codec(), "sparse")
         self.assertTrue(any("CODEC" in m for m in logs), logs)
 
     def test_the_capability_header_is_advertised(self):
         """A deployment that requires sparse refuses clients that stay silent, at task time."""
-        self.assertEqual(self.C.CODEC_CAPABILITY, "sparse")
+        self.assertEqual(self.C.delta_codec.CODEC_CAPABILITY, "sparse")
 
 
 class ErrorFeedbackTest(unittest.TestCase):
@@ -275,12 +275,12 @@ class ClientIntegrationTest(unittest.TestCase):
     def test_it_encodes_only_server_visible_tensors(self):
         C = self._client()
         m = self._model()
-        numel = sum(p.numel() for n, p in m.named_parameters() if C._is_server_param(n, []))
+        numel = sum(p.numel() for n, p in m.named_parameters() if C.param_layout._is_server_param(n, []))
         with torch.no_grad():
             m.wte.weight.add_(0.5)                    # a real delta against a zero base
             m.solo_heads["0"].weight.add_(9.0)        # client-local: must not travel
         iw = torch.zeros(numel)                       # "the weights the server holds"
-        block, stats = C._sparse_base_block(m, iw, S.SparseConfig(frac=1.0), S.ErrorFeedback())
+        block, stats = C.sparse_delta._sparse_base_block(m, iw, S.SparseConfig(frac=1.0), S.ErrorFeedback())
         idx, val, total = S.decode_block(block)
         self.assertEqual(total, numel)
         self.assertEqual(stats["coords"], numel)
@@ -292,33 +292,33 @@ class ClientIntegrationTest(unittest.TestCase):
         """Proves error feedback is actually wired into the writer, not just available."""
         C = self._client()
         m = self._model()
-        numel = sum(p.numel() for n, p in m.named_parameters() if C._is_server_param(n, []))
+        numel = sum(p.numel() for n, p in m.named_parameters() if C.param_layout._is_server_param(n, []))
         iw = torch.zeros(numel)
         with torch.no_grad():
             for n, p in m.named_parameters():
-                if C._is_server_param(n, []):
+                if C.param_layout._is_server_param(n, []):
                     p.add_(torch.full_like(p, 0.25))
         fb = S.ErrorFeedback()
         cfg = S.SparseConfig(frac=0.3, min_entries=1)
-        first, _, _ = S.decode_block(C._sparse_base_block(m, iw, cfg, fb)[0])
-        second, _, _ = S.decode_block(C._sparse_base_block(m, iw, cfg, fb)[0])
+        first, _, _ = S.decode_block(C.sparse_delta._sparse_base_block(m, iw, cfg, fb)[0])
+        second, _, _ = S.decode_block(C.sparse_delta._sparse_base_block(m, iw, cfg, fb)[0])
         self.assertFalse(set(first.tolist()) == set(second.tolist()))
 
     def test_feedback_off_sends_the_same_entries_and_keeps_no_residual(self):
         """`CROWDGPT_SPARSE_FEEDBACK=0` must reach the writer, not just the config."""
         C = self._client()
         m = self._model()
-        numel = sum(p.numel() for n, p in m.named_parameters() if C._is_server_param(n, []))
+        numel = sum(p.numel() for n, p in m.named_parameters() if C.param_layout._is_server_param(n, []))
         iw = torch.zeros(numel)
         with torch.no_grad():
             for n, p in m.named_parameters():
-                if C._is_server_param(n, []):
+                if C.param_layout._is_server_param(n, []):
                     p.add_(torch.arange(1, p.numel() + 1, dtype=p.dtype).reshape(p.shape))
         fb = S.ErrorFeedback()
         cfg = S.config_from_env({"CROWDGPT_DELTA_CODEC": "sparse", "CROWDGPT_SPARSE_FRAC": "0.3",
                                  "CROWDGPT_SPARSE_FEEDBACK": "0"})
-        first, _ = C._sparse_base_block(m, iw, cfg, fb)
-        second, stats = C._sparse_base_block(m, iw, cfg, fb)
+        first, _ = C.sparse_delta._sparse_base_block(m, iw, cfg, fb)
+        second, stats = C.sparse_delta._sparse_base_block(m, iw, cfg, fb)
         self.assertEqual(first, second)
         self.assertEqual(stats["feedbackBytes"], 0)
 
@@ -331,13 +331,13 @@ class ClientIntegrationTest(unittest.TestCase):
         """
         C = self._client()
         m = self._model()
-        numel = sum(p.numel() for n, p in m.named_parameters() if C._is_server_param(n, []))
+        numel = sum(p.numel() for n, p in m.named_parameters() if C.param_layout._is_server_param(n, []))
         with torch.no_grad():
             for n, p in m.named_parameters():
-                if C._is_server_param(n, []):
+                if C.param_layout._is_server_param(n, []):
                     p.add_(torch.arange(1, p.numel() + 1, dtype=p.dtype).reshape(p.shape) * 0.01)
         iw = torch.zeros(numel)
-        block, stats = C._spk2_base_block(m, iw, S.SparseConfig(frac=0.5), None)
+        block, stats = C.sparse_delta._spk2_base_block(m, iw, S.SparseConfig(frac=0.5), None)
         idx, val = S2.decode_spk2(block, numel)
         n_chunks = (numel + S2.SPK2_CHUNK - 1) // S2.SPK2_CHUNK
         self.assertEqual(stats["coords"], numel)
@@ -350,15 +350,15 @@ class ClientIntegrationTest(unittest.TestCase):
     def test_spk2_error_feedback_is_carried_between_calls(self):
         C = self._client()
         m = self._model()
-        numel = sum(p.numel() for n, p in m.named_parameters() if C._is_server_param(n, []))
+        numel = sum(p.numel() for n, p in m.named_parameters() if C.param_layout._is_server_param(n, []))
         iw = torch.zeros(numel)
         with torch.no_grad():
             for n, p in m.named_parameters():
-                if C._is_server_param(n, []):
+                if C.param_layout._is_server_param(n, []):
                     p.add_(torch.full_like(p, 0.25))
         resid = np.zeros(numel, dtype=np.float16)
         cfg = S.SparseConfig(frac=0.3)
-        first, s1 = C._spk2_base_block(m, iw, cfg, resid)
-        second, s2 = C._spk2_base_block(m, iw, cfg, resid)
+        first, s1 = C.sparse_delta._spk2_base_block(m, iw, cfg, resid)
+        second, s2 = C.sparse_delta._spk2_base_block(m, iw, cfg, resid)
         self.assertNotEqual(first, second)                    # the residual is carried
         self.assertEqual(s1["emitted"], s2["emitted"])

@@ -38,9 +38,9 @@ class _Stubbed:
         def fake_slice(ds, off):
             end = min(off + ds.sub_size, chunk); reads.append((off, end))
             return np.arange(off // 4, end // 4, dtype=np.uint32).tobytes()
-        self._p = [mock.patch.object(client.StreamingShardDataset, "_discover", lambda ds, idx: chunk),
-                   mock.patch.object(client.StreamingShardDataset, "_slice", fake_slice),
-                   mock.patch.object(client, "_fetch_with_retry", side_effect=AssertionError("network"))]
+        self._p = [mock.patch.object(client.dataset.StreamingShardDataset, "_discover", lambda ds, idx: chunk),
+                   mock.patch.object(client.dataset.StreamingShardDataset, "_slice", fake_slice),
+                   mock.patch.object(client.transport, "_fetch_with_retry", side_effect=AssertionError("network"))]
         for p in self._p: p.start()
         return self
 
@@ -55,7 +55,7 @@ def _windows(ds, x):
 
 def _cohort(seed=SEED, steps=566, bs=2, chunk=CHUNK):
     with _Stubbed(chunk) as io:
-        ds = client.StreamingShardDataset("org/data", 7, SS, TPS, seed, None, cohort_mode=True, steps=steps, bs=bs)
+        ds = client.dataset.StreamingShardDataset("org/data", 7, SS, TPS, seed, None, cohort_mode=True, steps=steps, bs=bs)
         if ds._pft: ds._pft.join(5)
     return ds, io
 
@@ -70,7 +70,7 @@ class CohortSamplingTest(unittest.TestCase):
         # Called as the training loop on main did (no task sizing, a per-step seed), so the
         # same test shows main's number. 566 x 2 = 1 132 draws from the slice's 1 279 windows.
         with _Stubbed():
-            ds = client.StreamingShardDataset("org/data", 7, SS, TPS, SEED, None, cohort_mode=True)
+            ds = client.dataset.StreamingShardDataset("org/data", 7, SS, TPS, SEED, None, cohort_mode=True)
             seen = []
             for k in range(566):
                 sd = (SEED * 100_003 + k * 1009) & 0xFFFFFFFF
@@ -105,7 +105,7 @@ class CohortSamplingTest(unittest.TestCase):
         self.assertEqual(_cohort(steps=1406)[0].sub_size, 22 * MIB)    # 1406 x 2 x 2049 x 4 B = 21.98 MiB
         self.assertEqual(_cohort(steps=2500)[0].sub_size, 40 * MIB)
         self.assertEqual(_cohort(steps=566)[0].sub_size, SS)           # under the server's slice: unchanged
-        self.assertEqual(_cohort(steps=10**6)[0].sub_size, client.StreamingShardDataset.COHORT_MAX_SLICE)
+        self.assertEqual(_cohort(steps=10**6)[0].sub_size, client.dataset.StreamingShardDataset.COHORT_MAX_SLICE)
         small, io = _cohort(steps=1406, chunk=15 * MIB + 123)           # task wants more than the chunk has
         self.assertEqual((small.off, small.sub_size), (0, 15 * MIB + 123))
         self.assertEqual(io.reads, [(0, 15 * MIB + 123)])
@@ -124,7 +124,7 @@ class CohortSamplingTest(unittest.TestCase):
 
     def test_outside_a_cohort_the_next_slice_is_still_prefetched(self):
         with _Stubbed() as io:
-            ds = client.StreamingShardDataset("org/data", 7, SS, TPS, 3, None, cohort_mode=False, steps=2500, bs=2)
+            ds = client.dataset.StreamingShardDataset("org/data", 7, SS, TPS, 3, None, cohort_mode=False, steps=2500, bs=2)
             ds._pft.join(5)
         self.assertEqual(ds.sub_size, SS)   # task sizing is a cohort-only change
         self.assertEqual(io.reads, [(3 * SS, 4 * SS), (4 * SS, 5 * SS)])

@@ -15,7 +15,7 @@ from support.stub_client import client
 
 def _ds(n, cohort):
     """A dataset object with only the fields needs_new_subchunk reads."""
-    d = client.StreamingShardDataset.__new__(client.StreamingShardDataset)
+    d = client.dataset.StreamingShardDataset.__new__(client.dataset.StreamingShardDataset)
     d.cohort_mode = cohort
     d.n = n              # windows of tokensPerSample in the loaded slice
     d.steps_used = 0

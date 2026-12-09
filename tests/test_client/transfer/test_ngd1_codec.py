@@ -81,13 +81,13 @@ class FrameLayoutTests(unittest.TestCase):
     @unittest.skipIf("CROWDGPT_DELTA_CODEC" in os.environ,
                      "environment overrides the opt-in default")
     def test_codec_is_off_by_default(self):
-        self.assertEqual(self.client.DELTA_CODEC, "off")
+        self.assertEqual(self.client.delta_codec.DELTA_CODEC, "off")
 
     def test_frame_header_and_block_scales(self):
         n = 1500  # one full 1024 block plus a 476-value partial block (padded to 2048 bits)
         signs = [True] * 1024 + [i % 3 != 0 for i in range(476)]
         signs += [True] * (2 * 1024 - len(signs))  # sign stream covers whole blocks
-        frame = self.client._ngd1_frame(n, struct.pack("<2e", 0.5, 0.125), _pack_signs(signs))
+        frame = self.client.ngd1._ngd1_frame(n, struct.pack("<2e", 0.5, 0.125), _pack_signs(signs))
         raw = zlib.decompress(frame)
         self.assertEqual(raw[:4], b"NGD1")
         self.assertEqual(struct.unpack_from("<QI", raw, 4), (n, 1024))
@@ -100,7 +100,7 @@ class FrameLayoutTests(unittest.TestCase):
         for n in (1, 1023, 1024, 1025, 2048):
             with self.subTest(n=n):
                 nb = max(1, (n + 1023) // 1024)
-                frame = self.client._ngd1_frame(
+                frame = self.client.ngd1._ngd1_frame(
                     n, struct.pack(f"<{nb}e", *[0.25] * nb), _pack_signs([True] * (nb * 1024)))
                 raw = zlib.decompress(frame)
                 self.assertEqual(len(raw), 16 + 2 * nb + nb * 1024 // 8)
@@ -117,7 +117,7 @@ class EncoderTests(unittest.TestCase):
 
     def test_round_trip_preserves_signs(self):
         values = (_np.random.default_rng(2).standard_normal(4096) * 0.01).astype(_np.float32)
-        back = _decode_ngd1(self.client._ngd1_compress(values))
+        back = _decode_ngd1(self.client.ngd1._ngd1_compress(values))
         self.assertEqual(len(back), values.size)
         self.assertTrue(_np.all(_np.sign(back) == _np.sign(values)))
         self.assertLess(_np.mean(_np.abs(_np.array(back) - values)), _np.mean(_np.abs(values)))
@@ -125,11 +125,11 @@ class EncoderTests(unittest.TestCase):
     def test_partial_block_scale_uses_real_length(self):
         values = _np.full(1500, 0.5, dtype=_np.float32)
         values[1024:] = -0.25  # 476 values, not 1024: padding must not dilute the last scale
-        raw = zlib.decompress(self.client._ngd1_compress(values))
+        raw = zlib.decompress(self.client.ngd1._ngd1_compress(values))
         self.assertEqual(struct.unpack_from("<2e", raw, 16), (0.5, 0.25))
 
     def test_size_target_for_a_million_params(self):
-        blob = self.client._ngd1_compress(_np.zeros(1_000_000, dtype=_np.float32))
+        blob = self.client.ngd1._ngd1_compress(_np.zeros(1_000_000, dtype=_np.float32))
         self.assertLess(len(blob), 200_000)
 
 
@@ -157,7 +157,7 @@ class ContainerTests(unittest.TestCase):
 
     def _write(self, header, model, iw):
         path = os.path.join(self.tmp, "delta-ngd2")
-        size = self.client._write_delta_file_ngd1(path, header, model, iw)
+        size = self.client.ngd1._write_delta_file_ngd1(path, header, model, iw)
         with open(path, "rb") as f:
             return size, f.read()
 
@@ -183,7 +183,7 @@ class ContainerTests(unittest.TestCase):
 
     def test_size_mismatch_is_rejected(self):
         with self.assertRaises(RuntimeError):
-            self.client._write_delta_file_ngd1(
+            self.client.ngd1._write_delta_file_ngd1(
                 os.path.join(self.tmp, "delta-bad"), b"", self._Tiny(),
                 _torch.zeros(1601, dtype=_torch.bfloat16))
 

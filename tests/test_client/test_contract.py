@@ -28,13 +28,13 @@ class _Resp:
 
 class VersionHeaderTest(unittest.TestCase):
     def test_round_headers_carry_client_version(self):
-        src = inspect.getsource(client.run_single_round_wrapper)
+        src = inspect.getsource(client.rounds.run_single_round_wrapper)
         self.assertIn('h["X-Client-Version"] = launcher.CLIENT_VERSION', src)
 
 
 class ChunkDiscoveryTest(unittest.TestCase):
     def _discover(self, head):
-        ds = object.__new__(client.StreamingShardDataset)
+        ds = object.__new__(client.dataset.StreamingShardDataset)
         ds.repo_id = "org/data"
         with mock.patch.object(client.requests, "head", side_effect=head), \
              mock.patch.object(client.time, "sleep"):
@@ -86,7 +86,7 @@ class SharedDownloadTest(unittest.TestCase):
             dest = Path(tmp) / "blob.safetensors"
             stop = threading.Event()
             with mock.patch.object(client.requests, "get", side_effect=lambda *a, **k: _Body()):
-                threads = [threading.Thread(target=client._download_file_with_progress,
+                threads = [threading.Thread(target=client.download._download_file_with_progress,
                                             args=("http://x/blob", dest, lambda *a, **k: None, stop),
                                             kwargs={"expected_size": 4}) for _ in range(2)]
                 for t in threads: t.start()
@@ -96,7 +96,7 @@ class SharedDownloadTest(unittest.TestCase):
         self.assertEqual(max(overlap), 1)
 
     def test_cleanup_skips_partial_in_flight(self):
-        src = inspect.getsource(client.fetch_weights_from_hf)
+        src = inspect.getsource(client.weights.fetch_weights_from_hf)
         self.assertIn("busy.locked()", src)
 
 

@@ -69,7 +69,7 @@ def test_relora_adapter_is_folded_into_its_weight_position():
     ref = _server_vector(model).clone()
     obj = CP.select("relora", relora_rank=4)
     obj.attach(model)
-    lora = C._lora_layers(model)
+    lora = C.param_layout._lora_layers(model)
     assert lora, "no LoRALinear attached"
     # Make the adapter non-trivial, then take the exact fused delta.
     with torch.no_grad():
@@ -80,7 +80,7 @@ def test_relora_adapter_is_folded_into_its_weight_position():
              for name, mod in lora.items()}
     # The writer frees each parameter as it streams it (the client discards the
     # model after a round), so the layout has to be captured first.
-    layout = [(n, p.numel()) for n, p in model.named_parameters() if C._is_server_param(n, lora)]
+    layout = [(n, p.numel()) for n, p in model.named_parameters() if C.param_layout._is_server_param(n, lora)]
 
     delta = _decode(_write(model, ref))
 
@@ -104,13 +104,13 @@ def test_relora_round_survives_load_base_weights():
     model = _Fake()
     obj = CP.select("relora", relora_rank=4)
     obj.attach(model)
-    lora = C._lora_layers(model)
+    lora = C.param_layout._lora_layers(model)
     before = {name: mod.A.detach().clone() for name, mod in lora.items()}
     target = torch.full((sum(p.numel() for n, p in model.named_parameters()
-                              if C._is_server_param(n, lora)),), 0.5)
-    C.SotaGPT.load_base_weights(model, target)
+                              if C.param_layout._is_server_param(n, lora)),), 0.5)
+    C.transformer.SotaGPT.load_base_weights(model, target)
     for n, p in model.named_parameters():
-        if not C._is_server_param(n, lora):
+        if not C.param_layout._is_server_param(n, lora):
             continue
         assert torch.allclose(p.detach().reshape(-1).float(), torch.full((p.numel(),), 0.5))
     for name, mod in lora.items():
