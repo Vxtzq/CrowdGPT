@@ -208,6 +208,8 @@ PACKAGE_VERSION_FILE = "crowdgpt/client/__init__.py"
 PACKAGE_FILES = (
     "crowdgpt/__init__.py", "crowdgpt/client/__init__.py",
     "crowdgpt/client/app/__init__.py", "crowdgpt/client/app/account_cli.py",
+    "crowdgpt/client/app/api_account.py", "crowdgpt/client/app/api_devices.py",
+    "crowdgpt/client/app/api_training.py", "crowdgpt/client/app/api_updates.py",
     "crowdgpt/client/app/arguments.py", "crowdgpt/client/app/cli.py",
     "crowdgpt/client/app/doctor.py", "crowdgpt/client/app/doctor_probes.py",
     "crowdgpt/client/app/doctor_report.py", "crowdgpt/client/app/event_sink.py",
@@ -216,6 +218,8 @@ PACKAGE_FILES = (
     "crowdgpt/client/app/jsapi.py", "crowdgpt/client/app/logos.py",
     "crowdgpt/client/app/richlib.py", "crowdgpt/client/app/run_control.py",
     "crowdgpt/client/app/stall_watchdog.py", "crowdgpt/client/app/tui.py",
+    "crowdgpt/client/app/tui_events.py", "crowdgpt/client/app/tui_keys.py",
+    "crowdgpt/client/app/tui_labels.py", "crowdgpt/client/app/tui_panels.py",
     "crowdgpt/client/app/tui_text.py", "crowdgpt/client/app/ui_watchdog.py",
     "crowdgpt/client/app/update_policy.py", "crowdgpt/client/app/web.py",
     "crowdgpt/client/app/web_app.py", "crowdgpt/client/app/web_asgi.py",
@@ -471,7 +475,7 @@ from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardwa
 from crowdgpt.client.model import param_layout, tokenizer, rotary, kernels, kernel_select, attention, swiglu, transformer_block, engram, compiling, base_weights, block_runner, embedding, residency, transformer
 from crowdgpt.client.transfer import download, accounts, delta_codec, transport, client_headers, dataset, heartbeat, round_wait, task_fetch, chunked_upload, dense_delta, sparse_delta, engram_delta, ngd1, upload, hf_cache, weights
 from crowdgpt.client.training import head_projection, cross_entropy, degrade_ladder, mtp_hook, trainstep, paradigm_hook, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, model_build, multigpu, rounds
-from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, update_policy, event_sink, tui_text, tui, run_control, webpage, arguments, stall_watchdog, hw_warmup, ui_watchdog, account_cli, doctor_probes, doctor_report, doctor, jsapi, headless, web_runner, gui, cli
+from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, update_policy, event_sink, tui_text, run_control, webpage, arguments, stall_watchdog, hw_warmup, ui_watchdog, account_cli, doctor_probes, doctor_report, doctor, api_account, api_devices, api_training, api_updates, jsapi, gui, tui_events, tui_keys, tui_labels, tui_panels, tui, headless, web_runner, cli
 
 _MODULES = (
     webviewlib, param_layout, richlib, phase_timing, errors, storage, ui_prefs, migration, device_id,
@@ -482,10 +486,10 @@ _MODULES = (
     cross_entropy, degrade_ladder, chunked_upload, mtp_hook, trainstep, envvars, offload_plan, paradigm_hook, offload_adamw,
     engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, dense_delta,
     sparse_delta, engram_delta, ngd1, learning_rate, task_meta, upload, update_policy, hf_cache, weights,
-    autopause, backend_setup, event_sink, tui_text, tui, run_control, webpage, arguments, stall_watchdog,
-    hw_warmup, ui_watchdog, account_cli, doctor_probes, doctor_report, doctor, base_weights, block_runner, embedding,
-    residency, transformer, model_build, multigpu, rounds, jsapi, headless, web_runner, gui,
-    cli,
+    autopause, backend_setup, event_sink, tui_text, run_control, webpage, arguments, stall_watchdog, hw_warmup,
+    ui_watchdog, account_cli, doctor_probes, doctor_report, doctor, base_weights, block_runner, embedding, residency,
+    transformer, model_build, multigpu, rounds, api_account, api_devices, api_training, api_updates, jsapi,
+    gui, tui_events, tui_keys, tui_labels, tui_panels, tui, headless, web_runner, cli,
 )
 
 def _owners(name):
