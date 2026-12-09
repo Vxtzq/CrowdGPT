@@ -1,0 +1,145 @@
+# Changelog
+
+## Repository restructure (branch `refactor/repo-layout`)
+
+Base: upstream `main` at `50a58a5`. Client version unchanged: 4.23.
+
+The goal was a repository where each file has one job and can be found by its path, without
+changing what the client computes. Everything a volunteer's machine trains, uploads or displays
+is meant to be the same as before; the differences in behaviour are listed under "Functional
+changes" and are small.
+
+### Functional changes
+
+What someone running or operating the client can notice.
+
+**Unchanged on purpose**
+
+- Training numerics. The same task gives the same weights: checked by a weight-hash comparison
+  before and after the split, by a benchmark of the old and new client on the same GPU (within
+  1% in bf16), and by a full real task trained on a ROCm GPU.
+- The coordinator protocol, the delta formats, the signed-release trust model and the public keys.
+- `client.py` stays the entry point, with the same arguments. `client.<name>` still resolves
+  every function and constant the single file had, so external scripts keep working.
+- `requirements*.txt`, `install.sh`, `install.bat`, `installer.py` and the Docker images install
+  the same packages as before.
+
+**Self-update**
+
+- `client.py` is now a small entry point; the code lives in the `crowdgpt/client/` package.
+  Installed clients only know how to update `client.py` and `client.html`, so the new `client.py`
+  checks the package on start-up and, when it is missing or of another version, downloads each
+  package file and verifies it against a hash pinned in the signed manifest
+  (`sha256_pkg_<path>` keys in `docs/version.txt`). A file that does not match is refused.
+- `scripts/sign_release.py` writes those pins and refuses a release whose package version differs
+  from `CLIENT_VERSION`. **A release from this branch must be signed with the new script**,
+  otherwise updated clients cannot fetch their package.
+- The update no longer has a third file (`crowd_sparse.py`): the sparse codec is part of the
+  package.
+- Known gap: package files are fetched from `main` while the manifest is fetched separately, so
+  a client updating during the minutes between a push and the manifest's publication retries
+  until both agree.
+
+**New options and commands**
+
+- `--profile-log PATH` (or `CROWDGPT_PROFILE_LOG`): profiles each round. Time per section of the
+  training step, a memory sample per second, and a report naming what slows the round down. Off
+  by default.
+- `HF_ENDPOINT`: the address weights and token shards are fetched from, previously written in
+  the code. It is the variable Hugging Face's own tools read, so a mirror set there now applies
+  to the client too.
+- `uv run crowdgpt`: the client from a checkout, through `pyproject.toml` and `uv.lock`
+  (extras `cpu`, `cuda`, `rocm`, `xpu`). The web UI and the desktop window, with its Qt backend,
+  are installed by default.
+- `uv run crowdgpt-offline-round`: one complete round against a fake coordinator on localhost,
+  with a small model on the CPU or the real model from the cached weights; scenarios replay a
+  waiting pool, a 503, a lost chunk and refusals.
+- `python scripts/capture_training_run.py`: records one real task without uploading it.
+
+**Changed behaviour**
+
+- When the desktop window cannot open because `pywebview` is missing, the error now says which
+  command to use instead.
+- `installer.py` picks the ROCm 6.0 wheel index for old AMD cards (gfx906 / MI50) itself;
+  `install_old.sh` and `install_old.bat` are removed.
+- Docker: `Dockerfile` and the compose files moved to `docker/`. Commands become
+  `./docker/run.sh auto up -d`, or `docker compose -f docker/docker-compose.yml ...`. A running
+  container updates the `crowdgpt/` package along with `client.py`.
+
+### Technical changes
+
+**Layout: `<domain>/<area>/<module>.py`**
+
+| Before | After |
+|---|---|
+| `client.py`, 8,681 lines | `client.py`, 540 lines (trust root, package check, compatibility facade) and `crowdgpt/client/`, about 145 files |
+| `crowd_web.py`, `crowd_sparse.py`, `crowd_mtp.py`, paradigm and MX250 files in the root | `crowdgpt/client/app/`, `transfer/`, `training/`, `training/paradigms/`, `training/lowmem/mx250/` |
+| `crowdgpt_ng/` | `crowdgpt/ng/` |
+| `hivemind_bridge.py`, loss-check files | `crowdgpt/hivemind/` |
+| `crowd_diloco.py`, `crowd_jepa.py` | `crowdgpt/research/` |
+| `tools/`, `sign.py` | `scripts/` |
+| `Dockerfile`, `docker-compose*.yml` | `docker/` |
+| `client_legacy.py` | removed |
+
+The client package has six areas with one-way imports, enforced by a test:
+
+- `core/`: configuration, storage, logging, timing, profiler
+- `device/`: hardware probe, backend choice, memory budget and placement
+- `model/`: the layers, attention kernels, weights loading, residency
+- `transfer/`: coordinator requests, downloads, dataset, delta codecs, upload
+- `training/`: the round, the training step, optimizers, guard, paradigms
+- `app/`: command line, terminal dashboard, web UI, desktop window, doctor
+
+Each module has a single responsibility; the larger classes (`SotaGPT`, the dashboard API, the
+terminal dashboard) delegate to modules or mixins, and five self-contained steps were taken out
+of the round function. Cross-module names are written `module.name`.
+
+**Tests**
+
+- Laid out like the code: `tests/test_client/<area>/`, `test_ng/`, `test_hivemind/`,
+  `test_scripts/`, `test_install/`, `test_docker/`, `test_site/`, `test_e2e/`. Tests no longer
+  import each other; shared helpers are in `tests/support/`.
+- Runs under pytest as well as unittest: parallel by default, quiet output (the code under
+  test logs to a file), coverage with `--cov`.
+- New tests: package layout and import direction, update files and package pins, the recorded
+  run (one real task replayed on a small seeded model), the fake coordinator and three complete
+  offline rounds, the profiler, ROCm install hints.
+- Counts: 1,049 passed with torch, plus one failure that exists on upstream `main`
+  (`test_gradient_accumulation_scale_is_applied_for_self_assigning_paradigms`); 772 under
+  unittest without torch.
+
+**Tooling**
+
+- `pyproject.toml` and `uv.lock` for development installs; `crowdgpt` and
+  `crowdgpt-offline-round` console commands. Volunteers do not need them.
+- CI workflows follow the moved paths (`scripts/`, `docker/`).
+
+**Documentation**
+
+- New: `docs/repo-architecture.md`, `docs/project-architecture.md`,
+  `docs/TUNING-MODEL-ARCHITECTURE.md`, `docs/TUNING-MODEL-TRAINING.md`,
+  `docs/TUNING-MODEL-JUDGING.md`, and "Run locally through UV" in the README.
+- Updated for the new paths: `SECURITY.md`, `DOCKER.md`, `docs/ARCHITECTURE.md`,
+  `docs/ROCM_TUNING.md` and the NG and HiveMind documents.
+
+### Verification
+
+| Check | Result |
+|---|---|
+| Weight hash of a seeded 4-step run, before and after the split | identical |
+| Throughput, old against new client, ROCm bf16, two runs each | 4,973 and 4,939 against 4,935 and 4,911 tok/s |
+| One full real task on ROCm (861 steps, bf16), upload replaced by a capture | completed, 5,628 tok/s, delta encoded |
+| Update from a single-file install, simulated with a locally signed release | 143 files fetched and verified; a tampered file refused |
+| Offline rounds: small model in eight variants, real model in bf16 and fp32 | all pass |
+
+Not verified: Windows, macOS, the desktop window, DirectML, Intel XPU, and an upload accepted by
+the real coordinator (no unreleased code was allowed to submit).
+
+### Found on the way, not fixed here
+
+- On a ROCm card (gfx1201), an fp32 task runs about 13 times slower than bf16 (one block's
+  forward pass: 80 ms against 2.9 ms).
+- In fp32 the client reserved 14.25 GB against a 13.79 GB budget on a 16 GB card.
+- After a round, the card can still report the client's released memory as in use; the next
+  start in the same process then waits for "other programs" to free it.
+- A round that raises is logged and the headless client still exits 0.
