@@ -4,7 +4,7 @@ This document defines the exact integration points between **[CrowdGPT](https://
 
 ## 1. Repository Modules & Intended Integration Points
 
-All three root modules in this repository are active coordinator/client bridge components exercised by `tests/test_hivemind_integration.py` in CI (`python -m unittest discover -s tests -v`):
+All three root modules in this repository are active coordinator/client bridge components exercised by `tests/test_hivemind/test_integration.py` in CI (`python -m unittest discover -s tests -v`):
 
 | File in `Vxtzq/CrowdGPT` | Role | Coordinator / Client Integration Point |
 |---|---|---|

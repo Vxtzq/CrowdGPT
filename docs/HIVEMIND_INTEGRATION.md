@@ -79,7 +79,7 @@ is also how tests avoid a 658M checkpoint.
 
 ### Testing without a checkpoint
 
-`tests/test_hivemind_eval_service.py` runs under the stdlib-only CI command
+`tests/test_scripts/test_hivemind_eval_service.py` runs under the stdlib-only CI command
 `python -m unittest discover -s tests`. It covers:
 
 - environment parsing, key/secret formats, secret-free summaries, and factory

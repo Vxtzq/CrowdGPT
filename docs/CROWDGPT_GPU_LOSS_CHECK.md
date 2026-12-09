@@ -5,7 +5,7 @@ et ne peut pas faire le *loss check* (passe avant de `Crowd-v1` sur le jeu held-
 un GPU de la communauté HiveMind et ne laisse au backend qu'une vérification par sondage, faisable sur CPU.
 
 Code dans ce dépôt : `crowdgpt/hivemind/loss_check.py` (protocole stdlib + modèle `CrowdV1` avec support optionnel `CrowdEngram` `engramBuckets=227865`),
-service coordinateur `crowdgpt/hivemind/loss_check_service.py` (`GET /fl/loss_check/job`, `POST /fl/loss_check/receipt`), et tests CI `tests/test_hivemind_integration.py`.
+service coordinateur `crowdgpt/hivemind/loss_check_service.py` (`GET /fl/loss_check/job`, `POST /fl/loss_check/receipt`), et tests CI `tests/test_hivemind/test_integration.py`.
 
 ## Le protocole
 

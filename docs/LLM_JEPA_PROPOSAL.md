@@ -46,7 +46,7 @@ experiment.
 - `jepa_step(seed, step, alpha)`: loss dropout that is deterministic per `(seed, step)`, so every client of a cohort makes
   the same decision and the cross-check stays valid.
 
-`tests/test_crowd_jepa.py`:
+`tests/test_research/test_jepa.py`:
 - The determinism test runs in CI.
 - The tensor tests run when real PyTorch is present; they are skipped under the CI's torch stub. One of them checks that
   attention under the mask equals attention on each view alone.

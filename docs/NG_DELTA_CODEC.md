@@ -65,11 +65,11 @@ it only where the coordinator already accepts lossy dense deltas.
 
 ## Tests
 
-`tests/test_ng_codec.py` decodes the client's bytes with a reference decoder written from
+`tests/test_client/transfer/test_ngd1_codec.py` decodes the client's bytes with a reference decoder written from
 the layout above:
 
 - the frame layout, header, block scales and bit order run in the standard-library-only
-  CI job, through the stubbed loader shared with `tests/test_coordinator_rejected.py`;
+  CI job, through the stubbed loader shared with `tests/test_client/app/test_coordinator_rejected.py`;
 - the numeric encoder and the `NGD2` container need `torch` + `numpy` and are skipped
   when the training stack is not installed.
 

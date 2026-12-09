@@ -35,6 +35,6 @@ for a task, so it cannot reserve a pool slot the client will not train.
 
 ## Tests
 
-`pytest tests/test_ng_timing.py -q` → 6 passed: unit-checkpoint round-trip
+`pytest tests/test_client/core/test_timing.py -q` → 6 passed: unit-checkpoint round-trip
 (model parameters and counters), cache path stability across revisions, plus
 the timing-log cases.

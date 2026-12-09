@@ -116,7 +116,7 @@ monotonic step to step.
 - A scalar-only client report is tiny compared with a dense upload: 384 bytes
   for 32 members (one fp32 fitness plus an 8-byte id each) against 210,176
   bytes of bf16 weights, 547x smaller in this arithmetic.
-- The fused low-rank forward is correct: `tests/test_ng_eggroll_model.py`
+- The fused low-rank forward is correct: `tests/test_scripts/test_bench_eggroll_model.py`
   checks it against materialised `W + dW` to `atol=1e-5`.
 - Peak CUDA memory for this configuration is 10.55 MB and one run takes ~8.7 s.
 

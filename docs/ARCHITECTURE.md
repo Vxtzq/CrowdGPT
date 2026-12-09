@@ -31,7 +31,8 @@ The client trains for 1 hour, then sends back the trained model to the server as
 | `installer.py`, `uninstall.py`, `install.sh`, `install.bat` | Installation. They stay in the root: the install commands and the launchers of existing installs point at them. |
 | `scripts/` | Maintainer and operator tools: release signing, benchmarks, evaluation services. |
 | `experiments/`, `research/` | One-off experiment scripts and the write-ups of their results. |
-| `tests/`, `docs/`, `docker/` | Tests, the public site and documentation, container files. |
+| `tests/` | Tests, in folders that mirror what they test: `test_client/<area>/`, `test_hivemind/`, `test_ng/`, `test_research/`, `test_scripts/`, `test_install/`, `test_docker/`, `test_site/`. `tests/support/` holds the shared helpers; test modules import from it, never from each other. |
+| `docs/`, `docker/` | The public site and documentation, container files. |
 
 `pyproject.toml` describes the `crowdgpt` package for development (`pip install -e ".[dev]"`).
 Volunteers are not installed that way: the installer builds an environment from `requirements*.txt`
@@ -55,7 +56,7 @@ else is in that package, laid out as `<area>/<module>.py`:
 | `app/` | `cli` (arguments, runners, `main()`), `tui`, `gui`, `web` (FastAPI web UI), `jsapi` (the API the dashboard calls), `webpage`, `icons`, `doctor`, `update_policy`, `webviewlib` |
 
 The modules split out of `client.py` import each other in one direction only;
-`tests/test_client_package.py` enforces the order. `client.<name>` still resolves names that live
+`tests/test_client/test_package.py` enforces the order. `client.<name>` still resolves names that live
 in the package, so tools and tests that `import client` keep working.
 
 ## Website
