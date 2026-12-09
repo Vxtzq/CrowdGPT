@@ -94,15 +94,19 @@ Each module has one responsibility, stated in its first line:
 | Module | Responsibility |
 |---|---|
 | `attention` | Grouped-query attention: 16 query heads over 4 key/value heads, rotary positions, causal |
+| `base_weights` | Loads the server's flat weight vector into a model's parameters |
+| `block_runner` | Runs a range of blocks, with activation checkpointing, streaming the ones that are not on the device |
 | `compiling` | torch.compile of the blocks that live on the device, with warm-up and fallback to eager |
+| `embedding` | Token embedding plus the engram term: the input of the first block |
 | `engram` | Engram memory: a hashed bigram embedding table added to the token embedding |
 | `kernel_select` | Choosing an attention kernel per device, by probing, and demoting one that fails |
 | `kernels` | The attention kernels: SDPA, expanded, chunked, host, tiled |
 | `param_layout` | Which parameters occupy a slot in the server's flat vector (and which are local only) |
+| `residency` | Which parts of a model live on the device: moving blocks and the head between GPU and RAM |
 | `rotary` | Rotary position tables and the half-rotation they are applied with |
 | `swiglu` | The SwiGLU feed-forward layer |
 | `tokenizer` | Background tokenizer load and token decoding for the prediction preview |
-| `transformer` | SotaGPT: token embedding, block runner with activation checkpointing, final LayerNorm, base-weight loading |
+| `transformer` | SotaGPT: the model |
 | `transformer_block` | One pre-norm transformer block, and running a block whose weights are streamed from RAM |
 
 **`transfer/`** — Everything that crosses the network
@@ -114,6 +118,7 @@ Each module has one responsibility, stated in its first line:
 | `client_headers` | The X-Client-* headers that describe this machine to the coordinator |
 | `dataset` | Streaming token-shard dataset |
 | `delta_codec` | Which delta codec this round uses: local setting, coordinator instruction, or dense |
+| `delta_encode` | Encodes a trained model as the delta file to upload: engram rows, base codec, header |
 | `dense_delta` | Dense weight delta: trained minus base in bf16, gzip container |
 | `download` | Resumable file download with progress, deduplicated across processes by a lock file |
 | `engram_delta` | Sparse engram delta: only the rows that carry the update mass |
@@ -123,6 +128,7 @@ Each module has one responsibility, stated in its first line:
 | `round_wait` | Waiting for a round to open |
 | `sparse` | Sparse top-k deltas with error feedback — the transfer cut, client side |
 | `sparse_delta` | Sparse weight delta containers (sk1 / sk2) with error feedback between rounds |
+| `spk2` | SK2 container: chunk-wise top-k selection with 2-bit quantised values (the SparseLoCo configuration) |
 | `task_fetch` | Fetching a task: its metadata, and the weights when the coordinator serves them |
 | `transport` | HTTP plumbing: retries, orchestrator failover, error detail, file hashes |
 | `upload` | The single background uploader and the upload of one delta file |
@@ -141,6 +147,7 @@ Each module has one responsibility, stated in its first line:
 | `head_projection` | The vocabulary projection, with its input gradient summed in slices on MPS |
 | `heap` | Resident-memory reading and heap trimming between tasks |
 | `learning_rate` | Learning rate and warmup length, as set per pool by the coordinator |
+| `loss_summary` | Mean and spread of a task's per-step losses, as reported to the coordinator |
 | `model_build` | Builds the model for a task: placement, base weights, optional objectives |
 | `mtp` | Multi-token prediction: extra heads that must predict tokens 2..k ahead |
 | `mtp_hook` | Attaches the optional multi-token prediction objective (crowdgpt.client.training.mtp) |
@@ -148,7 +155,8 @@ Each module has one responsibility, stated in its first line:
 | `offload_adamw` | AdamW whose moments and fp32 master copy live in host RAM (optimizer offload) |
 | `paradigm_hook` | Attaches the alternative training paradigm selected with CROWDGPT_PARADIGM |
 | `projection` | Shared-mode projection of the embedding step |
-| `rounds` | One training round end to end: task, model build, calibration, accumulation loop, delta, upload hand-off |
+| `round_autocast` | Whether a round trains in bf16: what the device can do, and what the pool requires |
+| `rounds` | Runs one training round: sequences the steps of a task, with the calibration and accumulation loops |
 | `task_meta` | Reads a task's cross-check settings: seed, steps, batch size, optimizer, autocast |
 | `trainstep` | One training step: backward with out-of-memory recovery, or the attached paradigm's step |
 | `unit_checkpoint` | Opt-in mid-task checkpoint of model, optimizers and counters |
@@ -178,9 +186,15 @@ Each module has one responsibility, stated in its first line:
 | Module | Responsibility |
 |---|---|
 | `account_cli` | --register and --login from the command line |
+| `api_account` | The dashboard API's account actions: sign in, register, anonymous, sign out |
+| `api_devices` | The dashboard API's device settings: backends, GPU, memory budget |
+| `api_training` | The dashboard API's training control: start, stop, and the loop that runs the rounds |
+| `api_updates` | The dashboard API's update actions |
 | `arguments` | Command-line arguments |
 | `cli` | Picks the runner for the given arguments; main() |
-| `doctor` | `--doctor` diagnostics report |
+| `doctor` | `--doctor`: print the diagnostics report and set the exit code |
+| `doctor_probes` | The individual checks of --doctor: package versions, saved session, signed release, network reachability, device self-test |
+| `doctor_report` | Collects the --doctor checks into one report |
 | `event_sink` | Delivers client events to the pywebview page |
 | `gui` | The desktop window: pywebview start-up and shutdown |
 | `headless` | The headless runner: terminal events, stop signals, the round loop |
@@ -192,18 +206,30 @@ Each module has one responsibility, stated in its first line:
 | `run_control` | Pause, resume and stop of a headless run |
 | `stall_watchdog` | Dumps thread stacks when the UI thread stalls |
 | `tui` | The terminal dashboard |
+| `tui_events` | The terminal dashboard's event handling: client events become dashboard state |
+| `tui_keys` | The terminal dashboard's keyboard controls, on POSIX and Windows |
+| `tui_labels` | The texts the terminal dashboard shows for each status and overlay |
+| `tui_panels` | The terminal dashboard's rendering: its panels and layout |
 | `tui_text` | Text formatting for the terminal dashboard: numbers, durations, bars, charts |
 | `ui_watchdog` | Detects a dashboard page that lost its session and restores it |
 | `update_policy` | Update consent (off / ask / auto) and the between-rounds update check |
-| `web` | Web UI for the CrowdGPT client: config, token, the FastAPI app, its server thread and the event stream |
+| `web` | Starting the web UI: the server thread, and wiring configuration, token, page and login together |
+| `web_app` | The web application: the page, the API routes, the event stream |
+| `web_asgi` | Sends a plain ASGI response |
+| `web_auth` | The web UI's access token: where it comes from, and the gate that checks it on every request |
+| `web_config` | Web UI settings: host, port, authentication mode and allowed hosts, from arguments and environment |
+| `web_hosts` | Addresses of the web UI: allowed Host headers, the URLs to show, and the gate that refuses other hosts |
+| `web_login` | Signing the web UI in from command-line credentials or a saved session |
 | `web_runner` | The web UI runner (--web) |
+| `web_sink` | Fans client events out to every connected browser, with replay after a reconnect |
 | `webpage` | client.html template loading and rendering |
 | `webviewlib` | Optional pywebview import |
 | `win_icon` | Setting the window and taskbar icon on Windows |
 
-Three steps of the model are methods of `SotaGPT` (token embedding, block runner, final LayerNorm)
-and gradient accumulation is the loop inside the round function; they live with their owner, in
-`model/transformer.py` and `training/rounds.py`.
+Two things are deliberately not cut further. `training/rounds.py` sequences a round and still
+contains the calibration and accumulation loops, which share the round's counters and stop
+conditions. The classes `Api` (`app/jsapi.py`) and `TerminalDashboard` (`app/tui.py`) are assembled
+from mixin classes, one per concern, each in its own module.
 
 Two rules hold this together, and `tests/test_client/test_package.py` enforces both:
 
