@@ -209,7 +209,10 @@ class OfflineRounds(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import offline_round
-        runs = {"ok": {}, "bad-chunk": {"scenario": "bad-chunk"}, "refused": {"scenario": "refused"}}
+        cls.tmp = tempfile.TemporaryDirectory(); cls.addClassCleanup(cls.tmp.cleanup)
+        cls.profile_log = Path(cls.tmp.name) / "profile.jsonl"
+        runs = {"ok": {}, "bad-chunk": {"scenario": "bad-chunk", "client_args": ["--profile-log", str(cls.profile_log)]},
+                "refused": {"scenario": "refused"}}
         with concurrent.futures.ThreadPoolExecutor(len(runs)) as pool:
             futures = {name: pool.submit(offline_round.run, out=lambda *_: None, show_client=False, **kw) for name, kw in runs.items()}
             cls.results = {name: f.result() for name, f in futures.items()}
@@ -244,6 +247,20 @@ class OfflineRounds(unittest.TestCase):
 
     def test_two_runs_of_the_same_task_give_the_same_delta(self):
         self.assertEqual(self._passed("ok")["submission"]["payload_sha256"], self._passed("bad-chunk")["submission"]["payload_sha256"])
+
+    def test_a_profiled_round_logs_its_sections_and_memory(self):
+        result = self._passed("bad-chunk")
+        rows = [json.loads(line) for line in self.profile_log.read_text().splitlines()]
+        summary = rows[-1]
+        self.assertEqual(summary["kind"], "summary")
+        self.assertEqual(summary["sections"]["step"]["calls"], 16)
+        self.assertEqual(summary["sections"]["forward.block.device"]["calls"], 16 * 2)
+        self.assertEqual(summary["sections"]["optimizer"]["calls"], 4)
+        for name in ("data", "step.forward", "step.backward", "forward.embed", "forward.loss", "build", "encode"):
+            self.assertIn(name, summary["sections"])
+        self.assertEqual((summary["facts"]["blocks"], summary["facts"]["precision"]), (2, "fp32"))
+        self.assertTrue(any(r["kind"] == "mem" and r.get("rss") for r in rows))
+        self.assertTrue(any("[PROFILE]" in line for line in result["client_log"]))
 
     def test_a_refused_client_trains_and_uploads_nothing(self):
         result = self._passed("refused")

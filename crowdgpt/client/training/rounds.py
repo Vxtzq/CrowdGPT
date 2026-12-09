@@ -2,11 +2,11 @@
 import gc, logging, math, os, threading, time
 import torch
 
-from ..core import launcher, phase_timing, errors, storage, device_id, config, jsonsafe, throughput, envvars
+from ..core import launcher, phase_timing, profiler, errors, storage, device_id, config, jsonsafe, throughput, envvars
 from ..transfer import (
     dataset, heartbeat, round_wait, task_fetch, dense_delta, sparse_delta, delta_encode, upload, hf_cache, weights,
 )
-from ..device import device_state, accel, hardware, optim_capability, batch_sizing, placement, offload_plan
+from ..device import device_state, memory_probe, accel, hardware, optim_capability, batch_sizing, placement, offload_plan
 from ..model import tokenizer
 from . import (
     degrade_ladder, trainstep, model_build, multigpu, offload_adamw, adamw, unit_checkpoint, gradients,
@@ -18,6 +18,7 @@ log = logging.getLogger("client")
 
 def run_single_round_wrapper(srv, at, se, emit):
     timing = phase_timing.TimingRecorder.from_env()
+    prof = profiler.begin(memory=lambda: memory_probe.snapshot(device_state.train_device), sync=lambda: memory_probe.sync(device_state.train_device))
     round_started = time.monotonic()
     timing_handoff = False
     h = {"Authorization": f"Bearer {at}"} if at else {}
@@ -122,9 +123,18 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         offload = offload_plan.decide(device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit)
 
-        model, bs = model_build.build_with_oom_retry(iw, ie, emit, bs, sl, _u8_override, _act_bytes_override,
-                                                     predegrade, offload, cohort_mode, cc_bs)
+        with profiler.section("build"):
+            model, bs = model_build.build_with_oom_retry(iw, ie, emit, bs, sl, _u8_override, _act_bytes_override,
+                                                         predegrade, offload, cohort_mode, cc_bs)
         if model is None: return
+        if prof is not None:
+            _on_cpu = model.main_device.type == 'cpu'
+            profiler.note(blocks=len(model.blocks), blocks_on_device=len(model.blocks) if _on_cpu else len(model.gpu_layer_set),
+                          head_on_device=True if _on_cpu else bool(model.head_on_gpu), device_type=model.main_device.type,
+                          backend=device_state.train_backend, precision="bf16" if ua else "fp32", precision_required=cc_autocast,
+                          bf16_available=bool(accel._pick_autocast(device_state.train_backend)[0]), batch_size=int(bs), sequence=int(sl),
+                          budget_gb=device_state.memory_config.get("ram_gb"), auto_budget_gb=device_state.memory_config.get("auto_gb"),
+                          compiled=bool(getattr(model, "_compiled_blocks", None)) if hasattr(model, "_compiled_blocks") else None)
 
         iew = ie.view(model.engram.table.weight.shape) if (config.ENGRAM_ACTIVE and ie is not None) else None; ie = None; heap._trim_heap()
         mbt = bs * sl; as_ = int(cc_accum) if (cohort_mode and cc_accum) else max(1, round(131072 / mbt))
@@ -271,19 +281,21 @@ def run_single_round_wrapper(srv, at, se, emit):
                     if not _inner_continue(): break
                     if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
                     sd = None if cohort_mode else (abs(hash("t")) % 10000) + micro_step * 1000 + mi   # a cohort's order comes from its seed (the slot) and the step
-                    x, y = ds.get_batch(bs, seed=sd, step=micro_step)
+                    with profiler.section("data"): x, y = ds.get_batch(bs, seed=sd, step=micro_step)
                     want_preview = (model.main_device.type != 'cpu') and ((micro_step == 0) or ((micro_step + 1) % tokenizer.PREVIEW_EVERY == 0))
-                    lo, cards = trainstep._train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
+                    with profiler.section("step"): lo, cards = trainstep._train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
                     _record_step(lo.item(), x.numel(), cards)
                     del lo, x, y
             if hb.should_stop() or se.is_set() or accum_count == 0: break
             gradients._rescale_partial_grads(model, as_, accum_count)
-            if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
+            with profiler.section("optimizer"):
+                if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
             if multi_runner is not None and multi_runner.active:
                 multi_runner.sync()
-            uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
-                           loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
-                           loss_count=round_loss_count, opt_steps=nfg.applied)
+            with profiler.section("checkpoint"):
+                uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
+                               loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
+                               loss_count=round_loss_count, opt_steps=nfg.applied)
 
         _train_s = time.monotonic() - _train_t0
         timing.phase("train", _train_s, tokens=tt, steps=micro_step)
@@ -342,8 +354,9 @@ def run_single_round_wrapper(srv, at, se, emit):
             "lossSamples": int(round_loss_count),
         }
         try:
-            delta_path, delta_size, meta = delta_encode.encode(
-                model, iw, iew, {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt}, submit_extra, emit)
+            with profiler.section("encode"):
+                delta_path, delta_size, meta = delta_encode.encode(
+                    model, iw, iew, {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt}, submit_extra, emit)
         finally: iw = None; model = None; iew = None; accel._clear_accel_cache(device_state.train_device)
 
         timing_handoff = upload._submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused
@@ -363,6 +376,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             try: multi_runner.close()
             except Exception: pass
             multi_runner = None
+        profiler.end(prof, emit)
         rejected = hb.close(); model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = None
         # Trim only once the model and both optimizers are unreachable: the engram optimizer
         # owns two full-size moment tensors (2.8 GB for a 350M-parameter table), and trimming

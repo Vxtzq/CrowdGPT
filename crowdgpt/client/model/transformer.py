@@ -5,7 +5,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from . import rotary, transformer_block, engram, embedding, block_runner, base_weights, residency
-from ..core import config
+from ..core import config, profiler
 from ..device import device_state, optim_capability, memory_estimate, placement
 
 log = logging.getLogger("client")
@@ -91,7 +91,7 @@ class SotaGPT(nn.Module):
         return block_runner.run_blocks(self, x, start, stop, use_chunked, use_ckpt, stream_dtype)
 
     def forward_features(self, idx, use_chunked=True, use_ckpt=True, stream_dtype=None, head_w=None):
-        x = self.embed(idx, head_w=head_w)
+        with profiler.section("forward.embed"): x = self.embed(idx, head_w=head_w)
         return self.ln_f(self.run_blocks(x, use_chunked=use_chunked, use_ckpt=use_ckpt, stream_dtype=stream_dtype))
 
     def forward(self, idx, use_chunked=True, use_ckpt=True): return F.linear(self.forward_features(idx, use_chunked, use_ckpt), self.head_weight())

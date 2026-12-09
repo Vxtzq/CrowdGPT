@@ -4,7 +4,7 @@ import torch
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 
-from ..core import errors, config, jsonsafe
+from ..core import errors, config, jsonsafe, profiler
 from ..model import tokenizer, kernels
 from . import head_projection
 
@@ -66,7 +66,7 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=config.LOSS_CHUN
             # weight-gradient GEMMs and measured ~25% slower on MPS.
             if loss_ckpt: return checkpoint(_chunk_ce, *args, use_reentrant=False, preserve_rng_state=False)
             return _chunk_ce(*args, pos_step=loss_chunk)
-        lo = sum(loss_chunk_sum(i) for i in range(0, sl, loss_chunk)) / nc
+        with profiler.section("forward.loss"): lo = sum(loss_chunk_sum(i) for i in range(0, sl, loss_chunk)) / nc
         return lo, xe, w
     if ua:
         with torch.autocast(device_type=m.main_device.type, dtype=ad): lo, xe, w = compute()

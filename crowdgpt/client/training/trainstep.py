@@ -2,7 +2,7 @@
 from pathlib import Path
 import torch
 
-from ..core import errors, config
+from ..core import errors, config, profiler
 from ..device import accel
 from ..model import kernels
 from . import cross_entropy, mtp_hook
@@ -11,9 +11,10 @@ from . import cross_entropy, mtp_hook
 def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
     while True:
         try:
-            lo, cards = cross_entropy._fwl(model, x, y, sl, ua, ad, ls, preview=preview, loss_chunk=ladder.loss_chunk)
-            lo = mtp_hook._add_mtp(model, lo, x, y, loss_scale=ls)
-            lo.backward()
+            with profiler.section("step.forward"):
+                lo, cards = cross_entropy._fwl(model, x, y, sl, ua, ad, ls, preview=preview, loss_chunk=ladder.loss_chunk)
+                lo = mtp_hook._add_mtp(model, lo, x, y, loss_scale=ls)
+            with profiler.section("step.backward"): lo.backward()
             if getattr(model, "_mx250_stream_reported", False) and not getattr(model, "_mx250_micro_reported", False):
                 emit("log", "MX250 first micro-step OK: forward and backward completed.")
                 model._mx250_micro_reported = True

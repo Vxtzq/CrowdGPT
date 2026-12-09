@@ -1,7 +1,7 @@
 """Picks the runner for the given arguments; main()."""
 import ctypes, logging, os, sys
 
-from ..core import launcher, filelog, config
+from ..core import launcher, filelog, config, profiler
 from ..device import gpu_pin
 from . import doctor, update_policy, arguments, headless, web_runner, gui, account_cli
 
@@ -16,6 +16,7 @@ def _pick_runner(args):
 def main():
     args = arguments.parse_args()
     if args.debug: logging.getLogger().setLevel(logging.DEBUG)
+    if args.profile_log: os.environ[profiler.ENV_VAR] = args.profile_log
 
     if args.no_engram and config.ENGRAM_ACTIVE:
         os.environ["CROWDGPT_ENGRAM"] = "0"; config.ENGRAM_ACTIVE = False

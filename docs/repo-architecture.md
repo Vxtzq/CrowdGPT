@@ -67,6 +67,7 @@ Each module has one responsibility, stated in its first line:
 | `launcher` | Handle on client.py, the entry point |
 | `migration` | One-time move of a checkpoints folder left in the working directory by old versions |
 | `phase_timing` | Opt-in per-round phase timing log |
+| `profiler` | Opt-in profile of a round: time per training section, memory over time, and the hotspots found (`--profile-log`) |
 | `storage` | Where the client keeps its files: the checkpoints folder, per-worker state folders, private writes, file locks |
 | `throughput` | The measured tokens-per-second estimate reported to the coordinator |
 | `ui_prefs` | Dashboard preferences kept on disk (theme, favicon) |
@@ -83,6 +84,7 @@ Each module has one responsibility, stated in its first line:
 | `gpu_pin` | Pinning a worker to one GPU (--gpu) or to several (--gpus), and the saved GPU choice |
 | `hardware` | Choosing the training device: per-backend picks and architecture warnings |
 | `hwprobe` | Hardware probe in a child process, its on-disk cache, and the list of usable backends and GPUs |
+| `memory_probe` | Reads the memory in use on the training device and by the process, and waits for the device's queue (for the profiler) |
 | `memory_estimate` | Byte estimates for a batch, and whether activation and loss-head checkpointing can be turned off |
 | `offload_plan` | Whether to keep optimizer state in host RAM, and how much host RAM is available for it |
 | `optim_capability` | Whether 8-bit AdamW (bitsandbytes) works here, and which optimizer the client will use |

@@ -115,6 +115,37 @@ timestamp so that a whole pool changes together).
 - For a real end-to-end check, `uv run crowdgpt --headless --anon` trains one task against the
   coordinator; stop it before the upload if the code is not a released version.
 
+### Profiling a round
+
+`--profile-log PATH` (or `CROWDGPT_PROFILE_LOG=PATH`) profiles every round: the client appends JSON
+lines to PATH and logs a `[PROFILE]` report when the round ends. It is off by default and costs
+nothing then; when on, the device is made to finish its queue at both ends of each timed section,
+which slows a round slightly.
+
+```
+uv run crowdgpt --headless --anon --profile-log profile.jsonl
+uv run crowdgpt-offline-round --profile full -- --profile-log profile.jsonl     # no network
+```
+
+The report has three parts:
+
+- **Time per section**, with calls, total, mean and longest: `data` (reading a batch), `step` and
+  inside it `step.forward` and `step.backward`, `forward.embed`, `forward.block.device` and
+  `forward.block.ram` (one call per block, on the device or streamed from system RAM),
+  `forward.loss`, `optimizer`, `checkpoint`, and once per round `build` and `encode`. Sections are
+  nested, so their shares overlap.
+- **Memory peaks**, from a sample every second: allocated and reserved by the client on the
+  device, the device's total use, the planned budget, what other programs hold, and the
+  process's RAM. Every sample is a `mem` row in the file, with the section it was taken in.
+- **Hotspots**: what the numbers say is slowing the round down. For example a task trained in
+  fp32 on a device that can do bf16, blocks streamed from RAM because of a low memory limit, a
+  full device, other programs holding memory, steps more than twice as long as the median, or
+  an unusual share of time spent reading batches or in the optimizer.
+
+Code: sections and report in [core/profiler.py](../crowdgpt/client/core/profiler.py) (`diagnose`
+holds the hotspot rules), device readings in
+[device/memory_probe.py](../crowdgpt/client/device/memory_probe.py).
+
 ### A complete round, offline
 
 `uv run crowdgpt-offline-round` (or `python scripts/offline_round.py`) runs the unmodified client

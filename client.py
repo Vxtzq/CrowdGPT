@@ -232,13 +232,14 @@ PACKAGE_FILES = (
     "crowdgpt/client/core/envvars.py", "crowdgpt/client/core/errors.py",
     "crowdgpt/client/core/filelog.py", "crowdgpt/client/core/jsonsafe.py",
     "crowdgpt/client/core/launcher.py", "crowdgpt/client/core/migration.py",
-    "crowdgpt/client/core/phase_timing.py", "crowdgpt/client/core/storage.py",
-    "crowdgpt/client/core/throughput.py", "crowdgpt/client/core/ui_prefs.py",
-    "crowdgpt/client/device/__init__.py", "crowdgpt/client/device/accel.py",
-    "crowdgpt/client/device/autopause.py", "crowdgpt/client/device/backend_setup.py",
-    "crowdgpt/client/device/batch_sizing.py", "crowdgpt/client/device/device_state.py",
-    "crowdgpt/client/device/gpu_pin.py", "crowdgpt/client/device/hardware.py",
-    "crowdgpt/client/device/hwprobe.py", "crowdgpt/client/device/memory_estimate.py",
+    "crowdgpt/client/core/phase_timing.py", "crowdgpt/client/core/profiler.py",
+    "crowdgpt/client/core/storage.py", "crowdgpt/client/core/throughput.py",
+    "crowdgpt/client/core/ui_prefs.py", "crowdgpt/client/device/__init__.py",
+    "crowdgpt/client/device/accel.py", "crowdgpt/client/device/autopause.py",
+    "crowdgpt/client/device/backend_setup.py", "crowdgpt/client/device/batch_sizing.py",
+    "crowdgpt/client/device/device_state.py", "crowdgpt/client/device/gpu_pin.py",
+    "crowdgpt/client/device/hardware.py", "crowdgpt/client/device/hwprobe.py",
+    "crowdgpt/client/device/memory_estimate.py", "crowdgpt/client/device/memory_probe.py",
     "crowdgpt/client/device/offload_plan.py", "crowdgpt/client/device/optim_capability.py",
     "crowdgpt/client/device/placement.py", "crowdgpt/client/device/vram_budget.py",
     "crowdgpt/client/model/__init__.py", "crowdgpt/client/model/attention.py",
@@ -472,11 +473,11 @@ for _stream_name in ("stdout", "stderr"):
 del _stream_name, _stream
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
 
-from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, migration, device_id, filelog, config, jsonsafe, throughput, envvars
-from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup
-from crowdgpt.client.model import param_layout, tokenizer, rotary, kernels, kernel_select, attention, swiglu, transformer_block, engram, compiling, base_weights, block_runner, embedding, residency, transformer
+from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, migration, device_id, filelog, config, jsonsafe, throughput, envvars, profiler
+from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe
+from crowdgpt.client.model import param_layout, tokenizer, rotary, kernels, kernel_select, attention, swiglu, transformer_block, engram, compiling, base_weights, embedding, residency, block_runner, transformer
 from crowdgpt.client.transfer import download, accounts, delta_codec, transport, client_headers, dataset, heartbeat, round_wait, task_fetch, chunked_upload, dense_delta, sparse_delta, engram_delta, ngd1, upload, hf_cache, weights, delta_encode
-from crowdgpt.client.training import head_projection, cross_entropy, degrade_ladder, mtp_hook, trainstep, paradigm_hook, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, model_build, multigpu, loss_summary, round_autocast, rounds
+from crowdgpt.client.training import head_projection, degrade_ladder, mtp_hook, paradigm_hook, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, loss_summary, round_autocast, cross_entropy, trainstep, model_build, multigpu, rounds
 from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, update_policy, event_sink, tui_text, run_control, webpage, arguments, stall_watchdog, hw_warmup, ui_watchdog, account_cli, doctor_probes, doctor_report, doctor, api_account, api_devices, api_updates, tui_events, tui_keys, tui_labels, tui_panels, tui, api_training, jsapi, gui, headless, web_runner, cli
 
 _MODULES = (
@@ -485,14 +486,14 @@ _MODULES = (
     logos, win_icon, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate,
     batch_sizing, transport, throughput, placement, rotary, kernels, kernel_select, attention, swiglu,
     transformer_block, engram, compiling, client_headers, dataset, heartbeat, round_wait, task_fetch, head_projection,
-    cross_entropy, degrade_ladder, chunked_upload, mtp_hook, trainstep, envvars, offload_plan, paradigm_hook, offload_adamw,
-    engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, dense_delta,
-    sparse_delta, engram_delta, ngd1, learning_rate, task_meta, upload, update_policy, hf_cache, weights,
-    autopause, backend_setup, event_sink, tui_text, run_control, webpage, arguments, stall_watchdog, hw_warmup,
-    ui_watchdog, account_cli, doctor_probes, doctor_report, doctor, base_weights, block_runner, embedding, residency,
-    transformer, model_build, multigpu, api_account, api_devices, api_updates, tui_events, tui_keys, tui_labels,
-    tui_panels, tui, delta_encode, loss_summary, round_autocast, rounds, api_training, jsapi, gui,
-    headless, web_runner, cli,
+    degrade_ladder, chunked_upload, mtp_hook, envvars, offload_plan, paradigm_hook, offload_adamw, engram_adam, adamw,
+    unit_checkpoint, gradients, projection, warmup, guard, heap, dense_delta, sparse_delta, engram_delta,
+    ngd1, learning_rate, task_meta, upload, update_policy, hf_cache, weights, autopause, backend_setup,
+    event_sink, tui_text, run_control, webpage, arguments, stall_watchdog, hw_warmup, ui_watchdog, account_cli,
+    doctor_probes, doctor_report, doctor, base_weights, embedding, residency, api_account, api_devices, api_updates,
+    tui_events, tui_keys, tui_labels, tui_panels, tui, delta_encode, loss_summary, round_autocast, memory_probe,
+    profiler, cross_entropy, trainstep, block_runner, transformer, model_build, multigpu, rounds, api_training,
+    jsapi, gui, headless, web_runner, cli,
 )
 
 def _owners(name):

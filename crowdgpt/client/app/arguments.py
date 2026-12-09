@@ -36,6 +36,8 @@ def parse_args():
                    help="DiLoCo inner steps per outer round (0 = sync every round, v1 behaviour)")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--debug", action="store_true")
+    p.add_argument("--profile-log", default=None, metavar="PATH",
+                   help="profile each round into PATH: time per training section, memory over time, and what slows it down (or env CROWDGPT_PROFILE_LOG)")
     p.add_argument("--tui", action="store_true", help="force the full-screen terminal dashboard in headless mode")
     p.add_argument("--no-tui", action="store_true", help="use plain log lines instead of the dashboard")
     p.add_argument("--doctor", action="store_true", help="run read-only environment diagnostics and exit")
