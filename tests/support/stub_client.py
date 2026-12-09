@@ -66,7 +66,7 @@ class _NeverClosedBytesIO(io.BytesIO):
 
 
 def _load_client():
-    tmp = tempfile.mkdtemp(prefix="crowdgpt-test-")
+    tmp = tempfile.mkdtemp(prefix="crowdgpt-test-", suffix="-client")   # the suffix is what [tool.coverage.paths] matches
     copy_client(tmp)
     saved_stdio, saved_cwd, saved_env = (sys.stdout, sys.stderr), os.getcwd(), set(os.environ)
     root = logging.getLogger(); saved_handlers, saved_level = list(root.handlers), root.level

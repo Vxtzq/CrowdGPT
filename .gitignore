@@ -5,3 +5,6 @@ __pycache__/
 .env
 /logs/
 *.egg-info/
+.coverage
+.coverage.*
+htmlcov/

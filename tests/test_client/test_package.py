@@ -105,7 +105,7 @@ class EnsurePackageTest(unittest.TestCase):
         for target, attr, new in ((client, "__file__", str(self.home / "client.py")),
                                   (client, "_fetch_remote_version", mock.Mock(side_effect=fetch)),
                                   (client.requests, "get", get)):
-            p = mock.patch.object(target, attr, new, create=True)
+            p = mock.patch.object(target, attr, new)
             p.start(); self.addCleanup(p.stop)
 
     def install(self, version=None, skip=()):

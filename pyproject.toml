@@ -2,7 +2,7 @@
 #
 #     uv sync --extra cpu                 # or: --extra cuda / rocm / xpu; add --extra web, --extra gui
 #     uv run crowdgpt --headless --anon   # the client; same arguments as `python client.py`
-#     uv run pytest                       # the tests
+#     uv run pytest                       # the tests, in parallel; add --cov for coverage
 #
 # Volunteers do not need this file: install.sh / install.bat build their environment from
 # requirements*.txt and the client updates itself in place. Only an editable install (what uv does
@@ -52,7 +52,7 @@ Repository = "https://github.com/Vxtzq/CrowdGPT"
 
 # Installed by `uv sync` unless --no-dev is given: what the tests need on top of the client.
 [dependency-groups]
-dev = ["pytest", "httpx", "pyyaml", "cryptography", "fastapi>=0.110", "uvicorn>=0.29", "opentelemetry-api<1.46"]
+dev = ["pytest", "pytest-xdist", "pytest-cov", "httpx", "pyyaml", "cryptography", "fastapi>=0.110", "uvicorn>=0.29", "opentelemetry-api<1.46"]
 
 [tool.uv]
 conflicts = [[{ extra = "cpu" }, { extra = "cuda" }, { extra = "rocm" }, { extra = "xpu" }]]
@@ -101,6 +101,22 @@ version = { attr = "crowdgpt.client.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# client.py rewraps stdout/stderr when it is imported, which pytest's capture cannot follow
-# (see tests/conftest.py).
-addopts = "-s -p no:cacheprovider"
+# -s: client.py rewraps stdout/stderr when it is imported, which pytest's capture cannot follow;
+#     tests/conftest.py logs the output of the code under test to a file instead.
+# -n auto --dist loadfile: one worker per core, each test file kept on one worker (pytest-xdist).
+#     `-n 0` runs in a single process.
+addopts = "-s -p no:cacheprovider -n auto --dist loadfile"
+
+# Coverage is opt-in:  uv run pytest --cov   (add --cov-report=html for htmlcov/index.html)
+[tool.coverage.run]
+branch = true
+# Matched by path, not by package name: many tests load a private copy of client.py and the
+# package from a temporary folder, and those runs count too ([tool.coverage.paths]
+# tests/support copies client.py and the package into folders named crowdgpt-<kind>-<random>-client.
+source = [".", "*/crowdgpt-*-client"]
+
+[tool.coverage.report]
+include = ["crowdgpt/*", "client.py"]
+skip_empty = true
+ignore_errors = true
+show_missing = false

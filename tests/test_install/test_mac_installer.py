@@ -57,13 +57,13 @@ class InstallScriptTest(unittest.TestCase):
 class DoctorTlsTest(unittest.TestCase):
     def test_certificate_failure_is_marked_tls_with_hint(self):
         err = client.requests.exceptions.SSLError("CERTIFICATE_VERIFY_FAILED")
-        with mock.patch.object(client.requests, "get", side_effect=err, create=True):
+        with mock.patch.object(client.requests, "get", side_effect=err):
             probe = client._doctor_http_probe("https://huggingface.co/api/models/x")
         self.assertTrue(probe["tls"])
         self.assertIn("REQUESTS_CA_BUNDLE", probe["error"])
 
     def test_other_failures_are_not_tls(self):
-        with mock.patch.object(client.requests, "get", side_effect=OSError("down"), create=True):
+        with mock.patch.object(client.requests, "get", side_effect=OSError("down")):
             probe = client._doctor_http_probe("https://huggingface.co/api/models/x")
         self.assertNotIn("tls", probe)
 
