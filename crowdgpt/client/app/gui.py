@@ -94,7 +94,9 @@ def _close_after_upload(api, window):
 
 def run_gui(args):
     if not webviewlib._WEBVIEW_OK:
-        log.error(f"GUI unavailable: {webviewlib._WEBVIEW_ERR}"); return 4
+        log.error(f"GUI unavailable: {webviewlib._WEBVIEW_ERR}")
+        log.error("The desktop window needs pywebview. Without it, use --headless (terminal) or --headless --web (browser).")
+        return 4
     device_state._GUI_MODE = True
     icons.ICON_PATH, icons.WINDOWS_ICO_PATH = icons._find_best_icon()
     # Every pywebview event re-enters Python on the UI thread. A 5 ms GIL slice
