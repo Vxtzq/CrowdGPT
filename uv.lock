@@ -734,10 +734,13 @@ wheels = [
 name = "crowdgpt"
 source = { editable = "." }
 dependencies = [
+    { name = "fastapi", version = "0.162.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "fastapi", version = "0.166.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "huggingface-hub" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "opentelemetry-api" },
     { name = "psutil" },
     { name = "pywebview", extra = ["qt"] },
     { name = "requests" },
@@ -747,6 +750,8 @@ dependencies = [
     { name = "tiktoken" },
     { name = "transformers", version = "5.20.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "transformers", version = "5.27.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "uvicorn", version = "0.54.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "uvicorn", version = "0.56.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 
 [package.optional-dependencies]
@@ -763,13 +768,6 @@ rocm = [
     { name = "torch", version = "2.14.1+rocm7.2", source = { registry = "https://download.pytorch.org/whl/rocm7.2" }, marker = "sys_platform == 'linux'" },
     { name = "triton-rocm", marker = "sys_platform == 'linux'" },
 ]
-web = [
-    { name = "fastapi", version = "0.162.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "fastapi", version = "0.166.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "opentelemetry-api" },
-    { name = "uvicorn", version = "0.54.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "uvicorn", version = "0.56.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-]
 xpu = [
     { name = "torch", version = "2.14.1+xpu", source = { registry = "https://download.pytorch.org/whl/xpu" }, marker = "python_full_version < '3.11' and ((sys_platform == 'linux' and extra == 'extra-8-crowdgpt-xpu') or (sys_platform == 'win32' and extra == 'extra-8-crowdgpt-xpu')) or extra == 'extra-8-crowdgpt-cpu' and (extra == 'extra-8-crowdgpt-cuda' or extra == 'extra-8-crowdgpt-rocm' or extra == 'extra-8-crowdgpt-xpu') or extra == 'extra-8-crowdgpt-cuda' and (extra == 'extra-8-crowdgpt-rocm' or extra == 'extra-8-crowdgpt-xpu') or extra == 'extra-8-crowdgpt-rocm' and extra == 'extra-8-crowdgpt-xpu'" },
     { name = "torch", version = "2.15.0+xpu", source = { registry = "https://download.pytorch.org/whl/xpu" }, marker = "python_full_version >= '3.11' and ((sys_platform == 'linux' and extra == 'extra-8-crowdgpt-xpu') or (sys_platform == 'win32' and extra == 'extra-8-crowdgpt-xpu')) or extra == 'extra-8-crowdgpt-cpu' and (extra == 'extra-8-crowdgpt-cuda' or extra == 'extra-8-crowdgpt-rocm' or extra == 'extra-8-crowdgpt-xpu') or extra == 'extra-8-crowdgpt-cuda' and (extra == 'extra-8-crowdgpt-rocm' or extra == 'extra-8-crowdgpt-xpu') or extra == 'extra-8-crowdgpt-rocm' and extra == 'extra-8-crowdgpt-xpu'" },
@@ -780,24 +778,19 @@ xpu = [
 [package.dev-dependencies]
 dev = [
     { name = "cryptography" },
-    { name = "fastapi", version = "0.162.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "fastapi", version = "0.166.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "httpx" },
-    { name = "opentelemetry-api" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
     { name = "pyyaml" },
-    { name = "uvicorn", version = "0.54.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "uvicorn", version = "0.56.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "fastapi", marker = "extra == 'web'", specifier = ">=0.110" },
+    { name = "fastapi", specifier = ">=0.110" },
     { name = "huggingface-hub" },
     { name = "numpy", specifier = ">=1.24.0" },
-    { name = "opentelemetry-api", marker = "extra == 'web'", specifier = "<1.46" },
+    { name = "opentelemetry-api", specifier = "<1.46" },
     { name = "psutil", specifier = ">=5.9.0" },
     { name = "pywebview", extras = ["qt"] },
     { name = "requests", specifier = ">=2.28.0" },
@@ -812,21 +805,18 @@ requires-dist = [
     { name = "transformers" },
     { name = "triton-rocm", marker = "sys_platform == 'linux' and extra == 'rocm'", index = "https://download.pytorch.org/whl/rocm7.2", conflict = { package = "crowdgpt", extra = "rocm" } },
     { name = "triton-xpu", marker = "platform_machine == 'x86_64' and sys_platform == 'linux' and extra == 'xpu'", index = "https://download.pytorch.org/whl/xpu", conflict = { package = "crowdgpt", extra = "xpu" } },
-    { name = "uvicorn", marker = "extra == 'web'", specifier = ">=0.29" },
+    { name = "uvicorn", specifier = ">=0.29" },
 ]
-provides-extras = ["cpu", "cuda", "rocm", "xpu", "web"]
+provides-extras = ["cpu", "cuda", "rocm", "xpu"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "cryptography" },
-    { name = "fastapi", specifier = ">=0.110" },
     { name = "httpx" },
-    { name = "opentelemetry-api", specifier = "<1.46" },
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
     { name = "pyyaml" },
-    { name = "uvicorn", specifier = ">=0.29" },
 ]
 
 [[package]]

@@ -285,9 +285,9 @@ compute, the one-command installer above is easier.
 | Windows, Intel Arc | `uv sync --extra xpu` |
 | Windows, no GPU | `uv sync --extra cpu` |
 
-Pick exactly one of `cpu`, `cuda`, `rocm`, `xpu`. Add `--extra web` for the web UI in the same command,
-for example `uv sync --extra cuda --extra web`. The desktop window needs no extra: its Qt backend
-(about 200 MB) is installed with the project. Run the same command again after a `git pull` to update the
+Pick exactly one of `cpu`, `cuda`, `rocm`, `xpu`. The web UI and the desktop window need no
+extra: their packages, including the window's Qt backend (about 200 MB), are installed with the
+project. Run the same command again after a `git pull` to update the
 environment. Windows with an AMD GPU (DirectML) is not covered: use `install.bat` there.
 
 **3. Run the client** (same on every platform; the arguments are those of `python client.py`)
