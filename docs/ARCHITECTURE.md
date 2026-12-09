@@ -34,7 +34,15 @@ The client trains for 1 hour, then sends back the trained model to the server as
 | `tests/` | Tests, in folders that mirror what they test: `test_client/<area>/`, `test_hivemind/`, `test_ng/`, `test_research/`, `test_scripts/`, `test_install/`, `test_docker/`, `test_site/`. `tests/support/` holds the shared helpers; test modules import from it, never from each other. |
 | `docs/`, `docker/` | The public site and documentation, container files. |
 
-`pyproject.toml` describes the `crowdgpt` package for development (`pip install -e ".[dev]"`).
+`pyproject.toml` and `uv.lock` describe the project for working from a checkout with
+[uv](https://docs.astral.sh/uv/):
+
+```bash
+uv sync --extra cpu                 # or --extra cuda / --extra rocm; add --extra web, --extra gui
+uv run crowdgpt --headless --anon   # same arguments as `python client.py`
+uv run pytest                       # or: uv run python -m unittest discover -s tests
+```
+
 Volunteers are not installed that way: the installer builds an environment from `requirements*.txt`
 and the client updates itself in place.
 
