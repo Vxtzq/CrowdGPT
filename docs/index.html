@@ -3911,7 +3911,7 @@ function buildLossSeries(rawData, W) {
   // L'ancre de depart n'est JAMAIS lissee : c'est le vrai point de depart du run, et le
   // lisser a 60 points le noierait dans les premiers pools (5.9 a 3.4).
   for (let i = 0; i < pts.length; i++) if (isInit[i]) pts[i] = raw[i];
-  return { pts, ts, pools: rawData.length, perPoint: 1, windowPools: 121 };
+  return { pts, ts, isInit, pools: rawData.length, perPoint: 1, windowPools: 121 };
 }
 
 function renderActivity() {
@@ -4026,14 +4026,47 @@ function drawLossGraph() {
     const y = pad + pH - ((v - mn) / range) * pH;
     return Math.min(pad + pH, Math.max(pad, y));
   };
-  const P = vals.map((v, i) => [clampX(xAt(i)), clampY(v)]);
+  // Une colonne de pixels ne peut pas afficher ~100 points : on agrege par ABSCISSE (pas par
+  // indice, sinon les paquets couvrent 3 jours au debut et 4 minutes a la fin). Moyenne par
+  // colonne, sauf une ancre d'init qui est conservee telle quelle.
+  let P = vals.map((v, i) => [clampX(xAt(i)), clampY(v)]);
+  {
+    const cols = Math.max(2, Math.floor(pW));
+    if (P.length > cols * 2) {
+      const sum = new Map(), cnt = new Map(), ini = new Map(), tss2 = new Map(), runs2 = new Map();
+      for (let i = 0; i < P.length; i++) {
+        const col = Math.round(P[i][0]);
+        runs2.set(col, (rawData[i] && rawData[i].run) || '');
+        if (S.isInit && S.isInit[i]) { ini.set(col, P[i][1]); tss2.set(col, tss ? tss[i] : 0); continue; }
+        sum.set(col, (sum.get(col) || 0) + P[i][1]);
+        cnt.set(col, (cnt.get(col) || 0) + 1);
+        tss2.set(col, tss ? tss[i] : 0);
+      }
+      const out = [];
+      const keys = new Set([...sum.keys(), ...ini.keys()]);
+      for (const col of keys) {
+        const y = ini.has(col) ? ini.get(col) : sum.get(col) / Math.max(1, cnt.get(col));
+        out.push([col, y, tss2.has(col) ? tss2.get(col) : 0, runs2.get(col) || '']);
+      }
+      out.sort((a, b) => a[0] - b[0]);
+      P = out.map(r => [r[0], r[1]]);
+      P.ts = out.map(r => r[2]);
+      P.run = out.map(r => r[3]);
+    }
+  }
   // Un trou de plus de 6 h (fin de run, arret) casse la courbe : sinon on relie v1 a v1.5
   // par une droite qui n'a jamais existe. Le remplissage reste continu, seul le trace casse.
   const GAP_MS = 6 * 3600 * 1000;
+  const pTs = P.ts || tss;
+  const pRun = P.run || null;
   const tracePath = (breakGaps) => {
     ctx.moveTo(P[0][0], P[0][1]);
     for (let i = 1; i < P.length; i++) {
-      if (breakGaps && timeSpan && tss && (tss[i] - tss[i - 1]) > GAP_MS) ctx.moveTo(P[i][0], P[i][1]);
+      const gap = breakGaps && timeSpan && pTs && (pTs[i] - pTs[i - 1]) > GAP_MS;
+      // Changement de run = changement de modele : jamais de trait entre deux (c'est ce qui
+      // dessinait une verticale de 151 px depuis la fin de v1.5 jusqu'a l'ancre a 8.6).
+      const newRun = breakGaps && pRun && pRun[i] && pRun[i - 1] && pRun[i] !== pRun[i - 1];
+      if (gap || newRun) ctx.moveTo(P[i][0], P[i][1]);
       else ctx.lineTo(P[i][0], P[i][1]);
     }
   };
