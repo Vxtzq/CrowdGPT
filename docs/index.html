@@ -3842,7 +3842,7 @@ async function fetchLeaderboard() {
 /* ============================================================
    LOSS HISTORY GRAPH
    ============================================================ */
-const LOSS_HISTORY_KEY = 'crowdgpt-loss-history-v2';
+const LOSS_HISTORY_KEY = 'crowdgpt-loss-history-v3';
 const MAX_LOSS_POINTS  = 20000;
 const MAX_LOSS_STORED  = 40000;
 let lossHistory = [];
@@ -4032,7 +4032,9 @@ function drawLossGraph() {
   let P = vals.map((v, i) => [clampX(xAt(i)), clampY(v)]);
   {
     const cols = Math.max(2, Math.floor(pW));
-    if (P.length > cols * 2) {
+    // Seuil strict : plus d'un point par colonne n'apporte rien, et `cols*2` laissait passer
+    // 6124 points sur un ecran large (pW ~2984 -> 5968), donc l'agregation etait sautee.
+    if (P.length > cols) {
       const sum = new Map(), cnt = new Map(), ini = new Map(), tss2 = new Map(), runs2 = new Map();
       for (let i = 0; i < P.length; i++) {
         const col = Math.round(P[i][0]);
