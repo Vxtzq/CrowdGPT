@@ -72,7 +72,7 @@ What someone running or operating the client can notice.
   newer signed release is installed instead (and said so); a release that cannot be read, or that
   is older than the client, changes nothing. In dev mode the dashboard shows a dismissible notice
   with the number of differing files, the list on demand, and a Repair button that asks for
-  confirmation, runs the same repair and restarts; it is refused while a round is training, waits
+  confirmation, runs the same repair and restarts; the button is disabled while the page shows training, the client refuses it then too, it waits
   for an upload in flight, and in the web UI is one more allow-listed call behind the access
   token. `--doctor`'s dev-mode warning now ends with the command. Nothing repairs itself: without
   the flag or the confirmed button no differing file is ever rewritten. With `--repair` in the

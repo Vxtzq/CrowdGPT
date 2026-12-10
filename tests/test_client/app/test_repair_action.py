@@ -75,6 +75,7 @@ function element(id) {
 const elements = {};
 const winListeners = {};
 const document = {getElementById: id => (elements[id] ||= element(id)), body: element('body')};
+function requestAnimationFrame() {} function drawGraph() {} function renderFoot() {} function setPendingAuth() {}
 const window = {addEventListener(ev, fn) { (winListeners[ev] ||= []).push(fn); }};
 const el = id => document.getElementById(id);
 const ready = () => (winListeners.pywebviewready || []).forEach(fn => fn());
@@ -183,6 +184,47 @@ await click('dev-repair'); await click('repair-yes');
 window.handleEvent('repair_result', {ok: true, restored: 3, version: '4.23'});
 assert.equal(el('dev-msg').textContent, 'Repaired. CrowdGPT is restarting.');
 assert(el('dev-repair').hidden, 'Repair offered again while the client restarts');
+""")
+
+    def test_the_button_is_off_while_the_page_shows_training(self):
+        self._run(r"""
+window.pywebview = {api: desktopApi()}; ready();
+assert(!el('dev-repair').disabled && el('dev-msg').hidden);
+window.handleEvent('started', {});                              // Start was pressed
+assert(el('dev-repair').disabled, 'Repair offered while training starts');
+assert.equal(el('dev-msg').textContent, 'Stop training first: a repair is not done during a round.');
+assert(!el('dev-msg').hidden && !el('dev-repair').hidden);
+window.handleEvent('status', 'training');
+assert.equal(_trainState, 'running');
+await click('dev-repair');
+assert(!confirmShown(), 'the confirmation opened during training');
+el('repair-confirm').classList.add('show');                     // a dialog left open from before the round
+await click('repair-yes');
+assert.deepEqual(calls, [], 'the repair was called during training');
+window.handleEvent('stopped', {});                              // Stop pressed: the round is still ending
+assert(el('dev-repair').disabled, 'Repair offered while the round is still ending');
+window.handleEvent('status', 'waiting');
+assert(el('dev-repair').disabled);
+window.handleEvent('status', 'idle');                           // the client says it is idle again
+assert(!el('dev-repair').disabled, 'Repair still off although training has stopped');
+assert(el('dev-msg').hidden && el('dev-msg').textContent === '');
+await click('dev-repair'); await click('repair-yes');
+assert.deepEqual(calls, ['repair']);
+""")
+
+    def test_a_refusal_for_training_clears_when_training_stops(self):
+        self._run(r"""
+window.pywebview = {api: desktopApi()}; ready();
+await click('dev-repair'); await click('repair-yes');
+window.handleEvent('started', {}); window.handleEvent('status', 'training');   // e.g. started from another browser
+window.handleEvent('repair_result', {ok: false, code: 'training'});
+assert.equal(el('dev-msg').textContent, 'Stop training first: a repair is not done during a round.');
+assert(el('dev-repair').disabled);
+window.handleEvent('status', 'idle');
+assert(el('dev-msg').hidden && !el('dev-repair').disabled);
+window.handleEvent('repair_result', {ok: false, code: 'failed'});               // other outcomes stay until the next try
+window.handleEvent('status', 'idle');
+assert(!el('dev-msg').hidden);
 """)
 
     def test_a_call_that_fails_is_reported_and_can_be_tried_again(self):

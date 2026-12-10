@@ -561,11 +561,15 @@ function renderDevNotice(){
     document.getElementById('dev-text').textContent=t('dev_notice').replace('{n}',_pkg.differs.length);
     document.getElementById('dev-list').textContent=_pkg.differs.join('\n');
     document.getElementById('repair-body').textContent=t('repair_body').replace('{n}',_pkg.differs.length);
+    // While the page shows training (from Start until the client is idle again) the button is off and says why:
+    // the client refuses a repair then anyway (Api.repair), so the confirmation would lead nowhere.
+    const training=_trainState!=='idle';
     const button=document.getElementById('dev-repair'),msg=document.getElementById('dev-msg');
+    const text=_devMsg||(training&&canRepair()?'repair_training':'');
     button.hidden=!canRepair()||_devMsg==='repair_done';
-    button.disabled=_repairBusy;
-    msg.textContent=_devMsg?t(_devMsg):'';
-    msg.hidden=!_devMsg;
+    button.disabled=_repairBusy||training;
+    msg.textContent=text?t(text):'';
+    msg.hidden=!text;
 }
 function repairResult(data){
     _repairBusy=false;
@@ -575,16 +579,20 @@ function repairResult(data){
 }
 document.getElementById('dev-show').addEventListener('click',()=>{const list=document.getElementById('dev-list');list.hidden=!list.hidden});
 document.getElementById('dev-close').addEventListener('click',()=>{_devClosed=true;renderDevNotice()});
-document.getElementById('dev-repair').addEventListener('click',()=>{if(!_repairBusy&&canRepair())document.getElementById('repair-confirm').classList.add('show')});
+document.getElementById('dev-repair').addEventListener('click',()=>{if(!_repairBusy&&_trainState==='idle'&&canRepair())document.getElementById('repair-confirm').classList.add('show')});
 document.getElementById('repair-no').addEventListener('click',()=>document.getElementById('repair-confirm').classList.remove('show'));
 document.getElementById('repair-yes').addEventListener('click',async()=>{
     document.getElementById('repair-confirm').classList.remove('show');
-    if(_repairBusy||!canRepair())return;
+    if(_repairBusy||_trainState!=='idle'||!canRepair())return;
     _repairBusy=true;_devMsg='repair_started';renderDevNotice();
     try { await invokeApi('repair'); }
     catch(error) { _repairBusy=false;_devMsg=actionErrorKey(error);renderDevNotice(); }
 });
 window.addEventListener('pywebviewready',renderDevNotice);
+document.getElementById('btn-start').addEventListener('click',renderDevNotice);
+document.getElementById('btn-stop').addEventListener('click',renderDevNotice);
+const _devHandleEvent=window.handleEvent;
+window.handleEvent=function(ev,data){_devHandleEvent(ev,data);if(ev==='status'&&data==='idle'&&_devMsg==='repair_training')_devMsg='';if(['started','stopped','start_refused','status','login_success','logged_out'].includes(ev))renderDevNotice()};
 renderDevNotice();
 function escapeHtml(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 window.addEventListener('resize',()=>requestAnimationFrame(drawGraph));
