@@ -3889,12 +3889,13 @@ function recordLoss(loss, step) {
 
 function buildLossSeries(rawData, W) {
   const filtered = rawData
-    .map(d => ({ loss: Number(d.loss), ts: Number(d.ts) || 0 }))
+    .map(d => ({ loss: Number(d.loss), ts: Number(d.ts) || 0, init: d.source === 'init' }))
     .filter(d => Number.isFinite(d.loss) && d.loss > 0);
   const raw = filtered.map(d => d.loss);
   const ts = filtered.map(d => d.ts);
+  const isInit = filtered.map(d => d.init);
   const pts = raw.slice();
-  const radius = 20, sigma = 10;
+  const radius = 60, sigma = 30;
   // Was `i = 10` / `lo = Math.max(10, ...)`: the first ten pools stayed raw and were then
   // overwritten by a geometric ramp from raw[0] to pts[10], so the chart opened on the single
   // noisiest pool of the run. Truncating the window at 0 makes the head a real local mean,
@@ -3908,7 +3909,10 @@ function buildLossSeries(rawData, W) {
     }
     pts[i] = sum / wsum;
   }
-  return { pts, ts, pools: rawData.length, perPoint: 1, windowPools: 41 };
+  // L'ancre de depart n'est JAMAIS lissee : c'est le vrai point de depart du run, et le
+  // lisser a 60 points le noierait dans les premiers pools (5.9 a 3.4).
+  for (let i = 0; i < pts.length; i++) if (isInit[i]) pts[i] = raw[i];
+  return { pts, ts, pools: rawData.length, perPoint: 1, windowPools: 121 };
 }
 
 function renderActivity() {
@@ -4107,6 +4111,14 @@ const HF_LOSS_HISTORY_URLS = [
   { run: 'v1.5', url: 'https://huggingface.co/Vxtzq/crowd-v1.5/raw/main/loss_history.json' },
   { run: 'v1.6', url: 'https://huggingface.co/Vxtzq/crowd-v1.6/raw/main/loss_history.json' },
 ];
+// Ancrage du debut de run. Aucun artefact publie ne contient les premiers steps d'un run
+// (v1.6 : loss_history commence au step 83 a 5.894 ; public_log est borne a 1000 evenements).
+// La valeur n'est pas inventee : build_init_weights() redonne le meme point de depart a chaque
+// run, et status.json de v1.5 apres son reset affiche lastLoss = 8.6037 au step 2.
+// Ces points ne sont jamais lisses (voir buildLossSeries) : ils montrent le vrai depart.
+const INIT_ANCHORS = [
+  { run: 'v1.6', ts: Date.UTC(2026, 11, 6, 22, 0), loss: 8.60 },
+];
 let logsInterval = null;
 
 function classifyLogEvent(type) {
@@ -4279,8 +4291,12 @@ async function fetchLossHistory() {
 
     // ts=0 (timestamp absent) est ecarte : sinon il etire l'axe jusqu'en 1970.
     const mapped = parts.flat()
-      .filter(p => isFinite(p.loss) && p.loss > 0)
-      .sort((a, b) => a.ts - b.ts);
+      .filter(p => isFinite(p.loss) && p.loss > 0);
+    for (const a of INIT_ANCHORS) {
+      mapped.push({ loss: a.loss, step: 0, round: null, run: a.run,
+                    tokens: 1, ts: a.ts, source: 'init' });
+    }
+    mapped.sort((a, b) => a.ts - b.ts);
     if (mapped.length === 0) return;
 
     lossHistory = mapped;
