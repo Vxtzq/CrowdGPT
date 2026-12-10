@@ -341,6 +341,8 @@ While the dashboard is running:
 
 The client checks for updates on start and between rounds. An update is only installed if its manifest is signed with the maintainer's key, so a compromised repository or account can't push code to clients. `--no-update` skips the check. Headless and web runs install signed updates automatically, the desktop app asks first. Set `CROWDGPT_UPDATE_POLICY=off` to stay on the version you have. Details in [SECURITY.md](./SECURITY.md).
 
+**AMD (ROCm) installs outside Docker do not update on their own.** On a ROCm build of PyTorch the client skips the update check unless `CROWDGPT_ROCM_AUTOUPDATE=1` is set in its environment. The Docker images set it; `install.sh` and the launchers it creates do not. With the variable unset nothing is logged and nothing is shown in the app, and "Update now" installs nothing either. To receive updates on such an install, start the client with the variable set, for example `CROWDGPT_ROCM_AUTOUPDATE=1 crowdgpt`, or export it in your shell profile.
+
 When releasing a client change, bump `CLIENT_VERSION` in `client.py` to a strictly newer value and re-sign `docs/version.txt` (the client fetches `docs/version.txt.sig`). Clients ignore a version they already run, so re-signing the same version will not reach anyone.
 
 
