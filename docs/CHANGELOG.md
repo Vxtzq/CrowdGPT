@@ -171,6 +171,7 @@ of the round function. Cross-module names are written `module.name`.
 **Documentation**
 
 - New: `docs/repo-architecture.md`, `docs/project-architecture.md`, `docs/PROFILING-MEMORY-USAGE.md`,
+  `docs/guides/autoupdate.md`, `docs/guides/dev-mode.md`, `docs/guides/repair-mode.md`,
   `docs/TUNING-MODEL-ARCHITECTURE.md`, `docs/TUNING-MODEL-TRAINING.md`,
   `docs/TUNING-MODEL-JUDGING.md`, and "Run locally through UV" in the README.
 - Updated for the new paths: `SECURITY.md`, `DOCKER.md`, `docs/ARCHITECTURE.md`,

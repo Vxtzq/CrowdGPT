@@ -9,6 +9,9 @@ lives in this repository. For narrower views:
   [TUNING-MODEL-TRAINING.md](TUNING-MODEL-TRAINING.md),
   [TUNING-MODEL-JUDGING.md](TUNING-MODEL-JUDGING.md): the model, its training and its scoring, step
   by step.
+- [guides/autoupdate.md](guides/autoupdate.md), [guides/dev-mode.md](guides/dev-mode.md),
+  [guides/repair-mode.md](guides/repair-mode.md): how the client updates itself, what happens when
+  its files differ from the release, and how to put them back, step by step.
 - [ARCHITECTURE.md](ARCHITECTURE.md): the short introduction.
 
 Paths are relative to the repository root. Line numbers are those of the commit that added this
