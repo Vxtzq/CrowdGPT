@@ -118,7 +118,7 @@ What someone running or operating the client can notice.
 
 | Before | After |
 |---|---|
-| `client.py`, 8,681 lines | `client.py`, 875 lines (trust root, package check and its update screen, package state) and `crowdgpt/client/`, about 145 files |
+| `client.py`, 8,681 lines | `client.py`, 965 lines (trust root, package check and its update screen, package state) and `crowdgpt/client/`, about 145 files |
 | `crowd_web.py`, `crowd_sparse.py`, `crowd_mtp.py`, paradigm and MX250 files in the root | `crowdgpt/client/app/`, `transfer/`, `training/`, `training/paradigms/`, `training/lowmem/mx250/` |
 | `crowdgpt_ng/` | `crowdgpt/ng/` (imports change from `crowdgpt_ng` to `crowdgpt.ng`) |
 | `hivemind_bridge.py`, loss-check files | `crowdgpt/hivemind/` |
