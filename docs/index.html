@@ -3911,6 +3911,10 @@ function buildLossSeries(rawData, W) {
   // L'ancre de depart n'est JAMAIS lissee : c'est le vrai point de depart du run, et le
   // lisser a 60 points le noierait dans les premiers pools (5.9 a 3.4).
   for (let i = 0; i < pts.length; i++) if (isInit[i]) pts[i] = raw[i];
+  // La tete reste non lissee : le premier round mesure 9.13 et un lissage a 60 points
+  // (sigma 30) le ramenerait vers 5.5, ce qui donnerait l'impression d'un faux depart.
+  // Trois points bruts suffisent a montrer la vraie valeur de depart.
+  for (let i = 0; i < Math.min(3, pts.length); i++) if (!isInit[i]) pts[i] = raw[i];
   return { pts, ts, isInit, pools: rawData.length, perPoint: 1, windowPools: 121 };
 }
 
@@ -4159,11 +4163,12 @@ const HF_LOSS_HISTORY_URLS = [
 // run, et status.json de v1.5 apres son reset affiche lastLoss = 8.6037 au step 2.
 // Ces points ne sont jamais lisses (voir buildLossSeries) : ils montrent le vrai depart.
 const INIT_ANCHORS = [
-  // Le run v1.6 demarre a ~8.6 nats, mais AUCUNE mesure n'existe avant le 2026-12-07 02:56
-  // (premier commit du depot). L'ancre est donc posee juste avant la premiere mesure, pas au
-  // 3 decembre : sinon elle est reliee par une droite de 4 jours qui n'a jamais existe.
-  // Pour forcer le depart au 3 decembre malgre tout, remplacer par Date.UTC(2026, 11, 3, 0, 0).
-  { run: 'v1.6', ts: Date.UTC(2026, 11, 7, 1, 0), loss: 8.60 },
+  // VIDE, et c'est volontaire : le vrai depart est DANS les donnees.
+  // Premier round publie (2026-12-07 03:56, step 83) : loss 5.894 mais lossMax 9.13184,
+  // c'est-a-dire qu'un pool a reellement mesure 9,13 nats. Avec l'enveloppe haute
+  // max(loss, lossMax) le graphe demarre donc a 9,13 sans rien inventer.
+  // Une ancre a 8.60 ici ne faisait qu'ajouter un faux point sous le vrai.
+  // (Rappel : aucune mesure n'existe avant le 2026-12-07 02:56, premier commit du depot.)
 ];
 let logsInterval = null;
 
