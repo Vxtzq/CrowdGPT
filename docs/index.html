@@ -1553,7 +1553,6 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
         <div class="loss-panel-title" data-i18n="status.chart.title">Training loss history</div>
         <div class="loss-panel-value" id="loss-last">—</div>
       </div>
-      <div class="loss-panel-sub" id="loss-span" style="text-align:left;margin:-4px 0 8px"></div>
       <div class="loss-graph-wrap">
         <canvas id="loss-graph-canvas"></canvas>
         <div class="loss-graph-empty" id="loss-graph-empty" data-i18n="status.chart.waiting">Waiting for data…</div>
@@ -3983,7 +3982,11 @@ function drawLossGraph() {
 
   const S = buildLossSeries(rawData, W);
   const vals = S.pts;
-  const mn = Math.min(...vals), mx = Math.max(...vals);
+  // Bornes calculees par boucle (pas Math.min(...vals)) : sur 8000+ points le spread peut
+  // depasser la limite d'arguments, et une valeur non finie ferait sortir le trace du cadre.
+  let mn = Infinity, mx = -Infinity;
+  for (const v of vals) { if (v < mn) mn = v; if (v > mx) mx = v; }
+  if (!Number.isFinite(mn) || !Number.isFinite(mx)) { mn = 0; mx = 1; }
   const range = (mx - mn) || 1;
   const pad = 8, padB = 24, pH = H - pad - padB, pW = W - pad * 2;
 
@@ -4006,22 +4009,6 @@ function drawLossGraph() {
   const t0 = tss ? tss[0] : 0;
   const t1 = tss ? tss[tss.length - 1] : 0;
   const timeSpan = (tss && t1 > t0) ? (t1 - t0) : 0;
-  // Diagnostic visible : ce que le graphe a REELLEMENT recu. Si ca affiche 3 jours alors que
-  // l'echelle est en temps, le probleme est la donnee, pas l'axe — plus besoin de deviner.
-  {
-    const el = document.getElementById('loss-span');
-    if (el) {
-      if (!tss) el.textContent = `${rawData.length.toLocaleString()} points (sans horodatage)`;
-      else {
-        const d0 = new Date(t0).toISOString().slice(0, 10);
-        const d1 = new Date(t1).toISOString().slice(0, 10);
-        const days = Math.max(1, Math.round((t1 - t0) / 86400000));
-        const runs = [...new Set((rawData || []).map(p => p.run).filter(Boolean))];
-        el.textContent = `${rawData.length.toLocaleString()} points · ${days} jours · ` +
-          `${d0} → ${d1}` + (runs.length > 1 ? ` · ${runs.join(' / ')}` : '');
-      }
-    }
-  }
   const xAt = (i) => timeSpan
     ? pad + (tss[i] - t0) / timeSpan * pW
     : pad + (vals.length > 1 ? i / (vals.length - 1) : 0) * pW;
@@ -4034,7 +4021,12 @@ function drawLossGraph() {
     ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(pad + pW, y); ctx.stroke();
   }
 
-  const P = vals.map((v, i) => [xAt(i), pad + pH - (v - mn) / range * pH]);
+  const clampX = (x) => Math.min(pad + pW, Math.max(pad, x));
+  const clampY = (v) => {
+    const y = pad + pH - ((v - mn) / range) * pH;
+    return Math.min(pad + pH, Math.max(pad, y));
+  };
+  const P = vals.map((v, i) => [clampX(xAt(i)), clampY(v)]);
   // Un trou de plus de 6 h (fin de run, arret) casse la courbe : sinon on relie v1 a v1.5
   // par une droite qui n'a jamais existe. Le remplissage reste continu, seul le trace casse.
   const GAP_MS = 6 * 3600 * 1000;
@@ -4275,8 +4267,11 @@ async function fetchLossHistory() {
         }));
         for (const rr of rounds) {
           if (rr.round != null && covered.has(rr.round)) continue;
+          // On prend la loss la plus haute des deux valeurs publiees : `loss` (moyenne
+          // ponderee du round) et `lossMax` (pire pool du round). C'est l'enveloppe haute.
+          const rloss = Math.max(Number(rr.loss) || 0, Number(rr.lossMax) || 0);
           out.push({
-            loss:   Number(rr.loss),
+            loss:   rloss,
             step:   rr.step  ?? null,
             round:  rr.round ?? null,
             run,
