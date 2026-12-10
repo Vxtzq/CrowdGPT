@@ -488,6 +488,255 @@ def _save_release(base):
                 tmp.unlink(missing_ok=True)
     except Exception: pass
 
+# ---- update screen ----
+# `_ensure_package` reports every step to `_package_progress`. A start that finds its package in
+# place never gets there, so on a normal start nothing below runs: no import, no window, no port.
+# When the package has to be fetched, the steps are printed on the terminal and, where the client
+# shows an interface, on a screen in its place: the application window (desktop), or the address the
+# web UI will listen on (--web). That screen is the page below, held in this file because nothing
+# else is verified yet: it loads nothing from the network or the disk, and its status holds the
+# progress and the version only (no path, no account, no error text), with no way to act on the client.
+_UPDATE = {"crowdgpt_update": 1, "version": CLIENT_VERSION, "state": "checking", "text": "", "reason": "",
+           "file": 0, "files": 0, "attempt": 0, "attempts": 0, "until": 0.0}
+_UPDATE_SCREEN = {}
+_UPDATE_STATUS_PATH = "/crowdgpt-update-status"
+_UPDATE_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CrowdGPT</title><style>
+:root{--bg:#fafaf9;--card:#fff;--soft:#f0f0ee;--text:#111113;--dim:#3a3a40;--muted:#6b6b73;--border:#e4e4e1;--accent:#16a34a;--accent-dim:#15803d;--warn:#b45309;--err:#dc2626}
+.dark{color-scheme:dark;--bg:#1a1a1e;--card:#242428;--soft:#2e2e33;--text:#e8e8ec;--dim:#b8b8be;--muted:#888890;--border:#3a3a40;--accent:#22c55e;--accent-dim:#4ade80;--warn:#fbbf24;--err:#f87171}
+*{margin:0;padding:0;box-sizing:border-box}html,body{height:100%}
+body{background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;display:flex;align-items:center;justify-content:center}
+.card{width:min(440px,90vw);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:24px 26px}
+h1{font-size:18px;font-weight:600}h1 span{color:var(--accent)}
+#ver{font-size:12.5px;color:var(--muted);margin-bottom:16px}#status{color:var(--dim);margin-bottom:12px;min-height:21px}
+.bar{height:10px;background:var(--soft);border:1px solid var(--border);border-radius:5px;overflow:hidden}
+.fill{height:100%;width:0;background:linear-gradient(90deg,var(--accent-dim),var(--accent));transition:width .25s ease}
+.bar.indet .fill{width:35%;transition:none;animation:indet 1.15s ease-in-out infinite}.bar.off{visibility:hidden}
+@keyframes indet{0%{margin-left:-35%}100%{margin-left:100%}}
+#count,#wait{margin-top:10px;font-family:'JetBrains Mono',ui-monospace,Menlo,monospace;font-size:11px;color:var(--muted);min-height:17px}
+#wait{color:var(--warn)}#reason{margin-top:6px;font-size:12.5px;color:var(--muted)}.failed #status{color:var(--err)}
+</style></head><body><div class="card"><h1>Updating <span>CrowdGPT</span></h1><div id="ver">&nbsp;</div>
+<div id="status">Preparing the update.</div><div class="bar indet" id="bar"><div class="fill" id="fill"></div></div>
+<div id="count"></div><div id="wait"></div><div id="reason"></div></div><script>
+(function(){var th=null;try{th=localStorage.getItem('crowdgpt-theme')}catch(e){}
+if(th==='dark'||(!th&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.className='dark';
+var desktop='__DESKTOP__'==='1',last=null,lost=0;function el(i){return document.getElementById(i)}
+function clock(n){return n<60?n+' s':Math.floor(n/60)+' min '+(n%60<10?'0':'')+n%60+' s'}
+function show(s){last=s;lost=0;var det=s.state==='downloading'&&s.files>0;
+el('ver').textContent='Version '+s.version;el('status').textContent=s.text;
+el('bar').className='bar'+(s.state==='failed'||s.state==='waiting'?' off':det?'':' indet');
+el('fill').style.width=det?Math.round(100*s.file/s.files)+'%':'';el('count').textContent=det?'File '+s.file+' of '+s.files:'';
+el('wait').textContent=s.state==='waiting'?'Next try in '+clock(s.wait)+' (try '+s.attempt+' of '+s.attempts+')':'';
+el('reason').textContent=s.reason||'';document.body.className=s.state}
+function gone(){if(!last||last.state==='failed')return;lost++;var over=last.state==='done'||last.state==='restarting';
+if(over||lost>3){el('status').textContent=over?last.text:'Waiting for CrowdGPT to answer.';el('bar').className='bar indet';el('count').textContent=el('wait').textContent=el('reason').textContent=''}}
+function tick(){var p;if(desktop){if(!(window.pywebview&&pywebview.api&&pywebview.api.status))return;p=pywebview.api.status()}
+else p=fetch('__STATUS__',{cache:'no-store',credentials:'omit'}).then(function(r){return r.text()}).then(function(t){
+var j=null;try{j=JSON.parse(t)}catch(e){}if(j&&j.crowdgpt_update)return j;location.reload();return null});
+p.then(function(s){if(s)show(s)},gone)}
+setInterval(tick,1000);tick()})();</script></body></html>
+""".replace("__STATUS__", _UPDATE_STATUS_PATH)
+
+def _update_say(text):
+    """A line for the terminal that shows before logging is configured, and never fails."""
+    try: print(f"[update] {text}", file=sys.stderr, flush=True)
+    except Exception: pass
+
+def _update_reason(message):
+    """Why a try failed, in words for the volunteer: never a path, an address or an error text."""
+    m = str(message)
+    if "could not write" in m: return "CrowdGPT could not save the new files in its folder (disk full, or no permission to write)."
+    if "could not download" in m: return "A file could not be downloaded. Please check the internet connection."
+    if "could not be read" in m: return "The download server did not answer, or the new version is not published yet."
+    return "The new version is still being published. This usually takes a few minutes."
+
+def _update_status():
+    """What the update screen shows: the step, the counts and the version."""
+    s = dict(_UPDATE); until = s.pop("until")
+    s["wait"] = max(0, int(round(until - time.monotonic()))) if s["state"] == "waiting" else 0
+    return s
+
+def _package_progress(event, **info):
+    """Every step of `_ensure_package` is reported here, and only here.
+
+    Events: start (a fetch is needed), checking (reading the signed release), downloading and
+    verified (name=), writing (count=), waiting (seconds=, reason=: before a new try), restarting
+    (version=: a newer release takes over), done (count=), failed (reason=: gave up).
+    """
+    try:
+        names = list(_PACKAGE_PINS); u = {"state": event, "reason": ""}; line = None
+        if event == "start":
+            u.update(state="checking", attempt=0, text=f"CrowdGPT is getting the files of version {CLIENT_VERSION}.")
+            if "mode" in _UPDATE_SCREEN: line = ""   # the fetch behind the window starts a second time
+        elif event == "checking": u["text"] = "Checking the new version."
+        elif event in ("downloading", "verified"):
+            u.update(state="downloading", file=names.index(info["name"]) + 1, files=len(names), text="Downloading the update.")
+            line = ""                               # one line every two seconds is enough for the terminal
+            if event == "downloading" and time.monotonic() - _UPDATE_SCREEN.get("said", -9.0) >= 2.0:
+                _UPDATE_SCREEN["said"] = time.monotonic(); line = f"Downloading file {u['file']} of {u['files']}."
+        elif event == "writing": u["text"] = "Saving the new files."
+        elif event == "waiting":
+            u.update(attempt=_UPDATE["attempt"] + 1, attempts=len(_PACKAGE_RETRY_DELAYS), until=time.monotonic() + info["seconds"],
+                     reason=_update_reason(info.get("reason")), text="The update is not finished yet. CrowdGPT will try again by itself.")
+            line = f"{u['reason']} Trying again in {info['seconds']} seconds (try {u['attempt']} of {u['attempts']})."
+        elif event == "restarting": u["text"] = "A newer version is available. CrowdGPT is restarting."
+        elif event == "done": u["text"] = "Update finished. CrowdGPT is starting."
+        elif event == "failed":
+            u.update(reason=_update_reason(info.get("reason")),
+                     text="The update could not be finished. Start CrowdGPT again later; nothing needs to be repaired.")
+            line = f"{u['text']} {u['reason']}"
+        else: return
+        _UPDATE.update(u)
+        if line != "": _update_say(u["text"] if line is None else line)
+        if event == "start" and "mode" not in _UPDATE_SCREEN: _update_screen_open()
+        elif event in ("restarting", "done", "failed"): _UPDATE_SCREEN.pop("stop", lambda linger: None)(4.0 if event == "failed" else 2.0)
+    except Exception as e:                          # the display must never fail the fetch
+        _update_say(f"(progress display: {type(e).__name__})")
+
+def _cli_option(name, least):
+    """The command-line option `name` as argparse will read it: its value (the next word, or what
+    follows `=`), "" for a flag, None when absent. `least` is the length of the shortest prefix
+    argparse accepts for it."""
+    found, words = None, sys.argv[1:]
+    for i, word in enumerate(words):
+        key, eq, value = word.partition("=")
+        if word.startswith("--") and len(key) >= least and name.startswith(key):
+            found = value if eq else (words[i + 1] if i + 1 < len(words) else "")
+    return found
+
+def _update_screen_mode():
+    """Where the client will show its interface: "desktop" (the window), "web" (--web), or None for
+    the terminal-only runs (--headless without --web, --doctor, --version, --register, --login,
+    --help), a client loaded as a module, and a Linux session without a display."""
+    if __name__ != "__main__" or os.environ.get("CROWDGPT_UPDATE_SCREEN", "1") == "0": return None
+    if "-h" in sys.argv[1:] or any(_cli_option(n, k) is not None for n, k in
+                                   (("--help", 5), ("--version", 4), ("--doctor", 4), ("--register", 4), ("--login", 3))): return None
+    if _cli_option("--web", 5) is not None: return "web"
+    if _cli_option("--headless", 5) is not None: return None
+    if sys.platform.startswith("linux") and not any(os.environ.get(k) for k in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM")): return None
+    return "desktop"
+
+def _update_screen_address():
+    """(host, port, allowed hosts) of the web UI, read without the package. This repeats the rules of
+    crowdgpt/client/app/web_config.py (flag, then CROWDGPT_WEB_HOST / CROWDGPT_WEB_PORT, then
+    127.0.0.1:8765), arguments.py (GPU N listens on 8765 + N) and web_hosts.py (Host names answered
+    on one address; None means any): a change there must be made here too."""
+    host = _cli_option("--web-host", 7) or os.environ.get("CROWDGPT_WEB_HOST", "").strip() or "127.0.0.1"
+    port = _cli_option("--web-port", 7) or os.environ.get("CROWDGPT_WEB_PORT", "").strip()
+    if not port:
+        gpu = _cli_option("--gpu", 5) or os.environ.get("CROWDGPT_GPU", "").strip()
+        port = 8765 + int(gpu) if gpu else 8765
+    port = int(port)
+    if not 1 <= port <= 65535: raise ValueError(f"web port must be 1-65535, got {port}")
+    extra = {h.strip().lower() for h in os.environ.get("CROWDGPT_WEB_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    bind = host.strip("[]").lower()
+    allowed = None if "*" in extra or bind in ("0.0.0.0", "::") else extra | {"localhost", "127.0.0.1", "::1", bind}
+    return host, port, allowed
+
+def _update_screen_serve(host, port, allowed=None):
+    """Serve the update screen at the web UI's address until the returned stop(linger) is called,
+    which frees the port for the web UI. GET only: the page, and its status as JSON. A busy port is
+    tried again every few seconds and never stops the fetch. Standard library only."""
+    import http.server, json, socket, threading
+    from urllib.parse import urlsplit
+    stop, seen = threading.Event(), [-9.0]
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        timeout, server_version, sys_version = 10, "CrowdGPT", ""
+        def log_message(self, *args): pass          # the address may carry the web UI's ?token=
+        def do_GET(self):
+            try: name = urlsplit("//" + self.headers.get("Host", "")).hostname
+            except ValueError: name = None
+            path = self.path.split("?", 1)[0]
+            if allowed is not None and name not in allowed: code, kind, body = 400, "text/plain", b""
+            elif path == _UPDATE_STATUS_PATH:
+                seen[0] = time.monotonic(); code, kind, body = 200, "application/json", json.dumps(_update_status()).encode()
+            # Every other address answers with the page; only / says 200, so a health check or a
+            # dashboard left open in a browser reads "not ready" rather than a wrong answer.
+            else: code, kind, body = (200 if path == "/" else 503), "text/html; charset=utf-8", _UPDATE_HTML.encode()
+            self.send_response(code)
+            for k, v in (("Content-Type", kind), ("Content-Length", str(len(body))), ("Cache-Control", "no-store"),
+                         ("X-Content-Type-Options", "nosniff"), ("X-Frame-Options", "DENY"), ("Referrer-Policy", "no-referrer"),
+                         ("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+                                                     "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")):
+                self.send_header(k, v)
+            self.end_headers(); self.wfile.write(body)
+
+    class Server(http.server.ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        allow_reuse_address = os.name != "nt"       # on Windows the option would let two programs share the port
+
+    def serve():
+        told = False
+        while not stop.is_set():
+            try: server = Server((host.strip("[]"), port), Handler); break
+            except OSError:
+                if not told: _update_say(f"the update page cannot be shown: port {port} is in use. The update continues."); told = True
+                stop.wait(3.0)
+        else: return
+        with server:
+            _update_say(f"progress is also shown at http://{host}:{port}/")
+            server.timeout = 0.2
+            while not stop.is_set(): server.handle_request()
+
+    thread = threading.Thread(target=serve, name="update-screen", daemon=True); thread.start()
+    def stop_serving(linger=0.0):
+        if time.monotonic() - seen[0] < 5.0: threading.Event().wait(linger)     # let an open page read the last step
+        stop.set(); thread.join(10.0)
+    return stop_serving
+
+def _update_screen_open():
+    """Show the update screen where the interface will be. Desktop: does not return when a window
+    opened (the fetch runs behind it and the process then restarts or exits)."""
+    _UPDATE_SCREEN["mode"] = mode = _update_screen_mode()
+    if mode == "web":
+        try: _UPDATE_SCREEN["stop"] = _update_screen_serve(*_update_screen_address())
+        except Exception as e: _update_say(f"the update page cannot be shown ({type(e).__name__}: {e}). The update continues.")
+    elif mode == "desktop": _update_screen_desktop()
+
+def _update_screen_desktop():
+    """The update screen in the application window. A GUI toolkit owns the main thread, so the
+    fetch moves to a worker thread (a second `_ensure_package`, the caller's stays suspended), and
+    as pywebview starts once per process the real window comes from a restart: the new process finds
+    its package and starts normally. Closing the window stops the client; files are written whole
+    or not at all, so the next start carries on. Returns only when no window can be shown."""
+    try:
+        import threading
+        if sys.platform.startswith("linux") and os.environ.get("CROWDGPT_WEBKIT_GPU", "0") != "1":      # as webviewlib.py
+            os.environ.setdefault("WEBKIT_DISABLE_COMPOSITING_MODE", "1"); os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
+        import webview
+        logging.getLogger("pywebview").setLevel(logging.CRITICAL)
+        api = type("UpdateScreen", (), {"status": lambda self: _update_status()})()
+        window = webview.create_window("CrowdGPT", html=_UPDATE_HTML.replace("__DESKTOP__", "1"), js_api=api, width=540, height=380)
+    except Exception as e:
+        return _update_say(f"no window for the update ({type(e).__name__}); progress is shown here.")
+    outcome, no_window = [], threading.Event()
+
+    def finish():
+        if not outcome: _update_say("Update interrupted: the window was closed. It continues at the next start."); sys.exit(0)
+        if outcome[0] is None: _restart_self(os.environ.get("CROWDGPT_RESUME_TRAINING") == "1")
+        if isinstance(outcome[0], SystemExit): raise outcome[0]
+        sys.exit(f"CrowdGPT: {outcome[0]}")
+
+    def fetch():
+        try: _ensure_package(); outcome.append(None)
+        except SystemExit as e: outcome.append(e)   # `_restart_self` on Windows: the new process is started
+        except BaseException as e: outcome.append(e); return        # the window keeps the final message until it is closed
+        if no_window.is_set(): return
+        try: time.sleep(1.5); window.destroy()      # long enough to read the last line
+        except Exception:
+            try: finish()                           # the window cannot be closed: leave from here
+            finally: os._exit(0)
+
+    worker = threading.Thread(target=fetch, name="package-fetch", daemon=True); worker.start()
+    opened = False
+    try: webview.start(); opened = window.events.shown.is_set()
+    except Exception: pass
+    if not opened:                                  # no window was ever shown: that is not the volunteer closing it
+        no_window.set(); _update_say("the update window could not open; progress is shown here.")
+        worker.join()
+    finish()
+
 # Seconds to wait before each new attempt when the package cannot be fetched. Together they outlast
 # the few minutes during which the CDN may still serve a manifest and files of two different pushes.
 _PACKAGE_RETRY_DELAYS = (5, 15, 30, 60, 120, 300)
@@ -509,21 +758,25 @@ def _ensure_package():
     if _package_version(base) == CLIENT_VERSION and all((base / f).is_file() for f in _PACKAGE_PINS):
         return _note_package_state(base)
     fetched = {}
+    _package_progress("start")
     for delay in _PACKAGE_RETRY_DELAYS + (None,):
         try:
             _install_package(base, fetched)
             return _note_package_state(base)
         except RuntimeError as e:
             if delay is None:
+                _package_progress("failed", reason=str(e))
                 raise RuntimeError(
                     f"{e}. CrowdGPT {CLIENT_VERSION} cannot start without its {PACKAGE}/client folder. Nothing "
                     f"needs to be repaired: start the client again later (when the network is back, or the "
                     f"release is fully published) and it will fetch the folder by itself.") from e
             log.warning(f"{PACKAGE} package: {e}; trying again in {delay} s")
+            _package_progress("waiting", seconds=delay, reason=str(e))
             time.sleep(delay)
 
 def _install_package(base, fetched):
     """One attempt of `_ensure_package`. `fetched` keeps the verified downloads between attempts."""
+    _package_progress("checking")
     remote, hash_py, hash_html = _fetch_remote_version()
     if remote and _parse_version(remote) > _parse_version(CLIENT_VERSION):
         # A newer release was published before this one got its package: the files of this version
@@ -531,6 +784,7 @@ def _install_package(base, fetched):
         downloaded = _download_new_client(remote, hash_py, hash_html)
         if downloaded and _apply_update(downloaded):
             log.warning(f"release {remote} replaced {CLIENT_VERSION} before its package was fetched; restarting as {remote}")
+            _package_progress("restarting", version=remote)
             _restart_self(os.environ.get("CROWDGPT_RESUME_TRAINING") == "1")
         raise RuntimeError(f"the signed release is now version {remote} and its client.py could not be installed")
     if remote != CLIENT_VERSION:
@@ -548,6 +802,7 @@ def _install_package(base, fetched):
         except OSError: pass
         if name in fetched and hashlib.sha256(fetched[name]).hexdigest() == want: continue
         fetched.pop(name, None)
+        _package_progress("downloading", name=name)
         try:
             # The bytes as served: the hash must not depend on the charset the server declares.
             r = requests.get(PACKAGE_URL + name, timeout=60); r.raise_for_status(); code = r.content
@@ -559,10 +814,12 @@ def _install_package(base, fetched):
         except Exception as e:
             raise RuntimeError(f"{name} does not compile: {e}") from e
         fetched[name] = code
+        _package_progress("verified", name=name)
     # The file that carries the version this check reads is written last: an interrupted run
     # leaves the old version in place and the next start repeats the whole check. Each file is
     # flushed to disk before it takes its name, so a power cut cannot leave an empty module
     # under a version file that says the package is complete.
+    _package_progress("writing", count=len(fetched))
     try:
         for name in sorted(fetched, key=lambda n: n == PACKAGE_VERSION_FILE):
             (base / name).parent.mkdir(parents=True, exist_ok=True)
@@ -578,6 +835,7 @@ def _install_package(base, fetched):
         except OSError: pass
     if fetched: log.info(f"installed {len(fetched)} {PACKAGE} file(s) from the signed release")
     _save_release(base)
+    _package_progress("done", count=len(fetched))
 
 _ensure_package()
 # The package checked above is the one to import, also when this file was loaded by path.
@@ -601,7 +859,7 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(me
 if PACKAGE_STATE == "dev":
     log.info(f"dev mode: {len(PACKAGE_DIFFERS)} file(s) differ from the signed release {CLIENT_VERSION} "
              f"({', '.join(PACKAGE_DIFFERS[:3])}{', ...' if len(PACKAGE_DIFFERS) > 3 else ''}); they are used as they are, "
-             f"and updates are offered instead of installed (CROWDGPT_UPDATE_POLICY=auto installs them)")
+             f"and updates are offered, never installed unasked")
 
 from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, migration, device_id, filelog, config, jsonsafe, throughput, envvars, profiler
 from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe

@@ -27,6 +27,11 @@ The signature covers `version.txt`, so it covers those fingerprints. It says: *"
 7. On start, `client.py` checks that the `crowdgpt/client/` package next to it has its own version. If not (an update
    delivers `client.py`, not the package), it downloads the files the signed manifest pins for that version and
    checks each against its SHA-256 before writing any of them. **Mismatch or unpinned file: stop.**
+   While it does, an update screen shows the progress in the window or, with `--web`, at the web UI's address. That
+   page is a constant inside `client.py` (so the manifest pins it) and loads nothing from the network or the disk. With
+   `--web` it is served by a small standard-library server on the host and port the web UI will use, never a wider
+   one, until the fetch ends. It answers GET only and needs no token, because it has nothing to protect: the step, the
+   file count and the version, no path, no account data, no error text, and nothing that acts on the client.
 
 An attacker who edits `client.py` breaks the hash. If they also edit the hash in `version.txt`, the signature breaks.
 To pass both they would need the private key.

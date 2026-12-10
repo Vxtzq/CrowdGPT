@@ -46,7 +46,10 @@ already-installed client is guaranteed to receive:
    manifest (`docs/version.txt` + `.sig`) and the self-update of `client.py` and `client.html`.
 2. **The package check** (`_ensure_package`): before importing anything, it compares the version in
    `crowdgpt/client/__init__.py` with its own. If the package is missing or older, it downloads the
-   files the signed manifest pins and verifies each hash before writing any of them.
+   files the signed manifest pins and verifies each hash before writing any of them. Each step goes
+   to one hook, `_package_progress`, which prints it and feeds the update screen (the window, or
+   the web UI's address with `--web`); that screen lives in `client.py` because nothing else is
+   verified yet.
 3. **The package state**: at every start it compares the files on disk with a signed manifest kept
    next to them, without the network. Files that differ put the client in "dev mode": they are used
    as they are, and updates are offered instead of installed.

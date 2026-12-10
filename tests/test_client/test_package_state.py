@@ -429,9 +429,11 @@ class DevModeUpdatePolicyTest(unittest.TestCase):
         self.policy.UPDATE_POLICY_FILE.write_text('{"mode": "auto"}')
         self.assertEqual((self._mode("release"), self._mode("dev")), ("auto", "ask"))
 
-    def test_the_environment_variable_still_decides(self):
+    def test_the_environment_variable_cannot_bring_auto_back_in_dev_mode(self):
         os.environ["CROWDGPT_UPDATE_POLICY"] = "auto"
-        self.assertEqual(self._mode("dev"), "auto")
+        self.assertEqual((self._mode("release"), self._mode("dev")), ("auto", "ask"))
+        os.environ["CROWDGPT_UPDATE_POLICY"] = "off"
+        self.assertEqual(self._mode("dev"), "off")
 
     def test_off_ask_and_pending_are_left_alone(self):
         for saved in ("off", "ask"):

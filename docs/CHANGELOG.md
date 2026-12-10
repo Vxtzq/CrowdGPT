@@ -48,9 +48,17 @@ What someone running or operating the client can notice.
   them) or `unknown` (no signed manifest of this version on disk), and `--doctor` shows it. This
   only detects: changed files are used as they are, nothing is downloaded, repaired or refused,
   so a checkout with local changes starts as before. It adds about 4 ms to a start.
+- While the package is fetched the client shows an update screen where its interface will be: in
+  the application window (desktop), or at the web UI's address (`--web`), with the step, "file i
+  of n", and during a pause the countdown and the reason. The terminal gets the same steps as
+  plain `[update]` lines. The desktop client then restarts once to open its real window; the web
+  page reloads itself when the web UI answers. The page is part of `client.py`, loads nothing
+  else, and its status address (`/crowdgpt-update-status`, GET only) gives the step, the counts and
+  the version, nothing about the machine or the account. `CROWDGPT_UPDATE_SCREEN=0` keeps the
+  terminal lines only. A start that finds its package never creates any of this.
 - Known limits: the desktop launchers do not restart the client, so after the retries run out a
-  volunteer has to start it again; and while it retries (up to about 9 minutes) no window is
-  shown.
+  volunteer has to start it again (the window keeps saying so until it is closed). The update
+  screen is in English only, and needs pywebview and a display on the desktop.
 
 **New options and commands**
 
@@ -77,8 +85,9 @@ What someone running or operating the client can notice.
   compatibility layer; it was removed.
 - An update is `client.py` and `client.html`: `_apply_update` refuses fewer than two files and
   ignores anything after them.
-- In dev mode (files that differ from the signed release) a saved or default "auto" update policy
-  behaves as "ask". `CROWDGPT_UPDATE_POLICY=auto` restores automatic updates.
+- In dev mode (files that differ from the signed release) an "auto" update policy behaves as
+  "ask", whether it was saved, is the default, or comes from `CROWDGPT_UPDATE_POLICY`: an update is
+  offered, never installed unasked.
 
 - When the desktop window cannot open because `pywebview` is missing, the error now says which
   command to use instead.
@@ -94,7 +103,7 @@ What someone running or operating the client can notice.
 
 | Before | After |
 |---|---|
-| `client.py`, 8,681 lines | `client.py`, 617 lines (trust root, package check, package state) and `crowdgpt/client/`, about 145 files |
+| `client.py`, 8,681 lines | `client.py`, 875 lines (trust root, package check and its update screen, package state) and `crowdgpt/client/`, about 145 files |
 | `crowd_web.py`, `crowd_sparse.py`, `crowd_mtp.py`, paradigm and MX250 files in the root | `crowdgpt/client/app/`, `transfer/`, `training/`, `training/paradigms/`, `training/lowmem/mx250/` |
 | `crowdgpt_ng/` | `crowdgpt/ng/` (imports change from `crowdgpt_ng` to `crowdgpt.ng`) |
 | `hivemind_bridge.py`, loss-check files | `crowdgpt/hivemind/` |
