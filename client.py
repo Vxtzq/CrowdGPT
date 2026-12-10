@@ -272,7 +272,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.23"
+CLIENT_VERSION = "4.24"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 # The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
@@ -936,8 +936,11 @@ DELTA_CODEC = (os.environ.get("CROWDGPT_DELTA_CODEC", "off") or "off").strip().l
 # (`crossCheck.targetDeltaCodec`), so a fleet of 100 volunteers converges on sparse without
 # CROWDGPT_DELTA_CODEC being set on every machine.  An explicit local value still wins: the
 # person running the box is the one who knows its uplink.  `_effective_codec()` reads this.
-_SERVER_CODEC = {"codec": None, "frac": None}
+_SERVER_CODEC = {"codec": None, "frac": None, "engram_codec": None}
 CODEC_CAPABILITY = "sparse"          # advertised as X-Client-Delta-Codec
+ENGRAM_CODEC_CAPABILITY = "q4"       # advertised as X-Client-Engram-Codec
+ENGRAM_Q4_BLOCK = 128                # per-block symmetric 4-bit quantization group size
+ENGRAM_Q4_LEVELS = 7                 # signed levels in [-7, +7], stored as nibble (q + 8)
 # Which sparse container to write. "sk2" is the SparseLoCo configuration (chunk-wise top-k
 # plus 2-bit values, ~2.25 B/entry); "sk1" is the older global top-k at bf16 (6 B/entry).
 # The coordinator picks the decoder from the block magic, so the two sides need no agreement
@@ -952,6 +955,19 @@ def _effective_codec():
         return DELTA_CODEC
     srv = _SERVER_CODEC.get("codec")
     return srv if srv in ("off", "sparse", "ngd1") else "off"
+
+
+def _effective_engram_codec():
+    """Which engram delta codec this round uses: explicit local env > server instruction > bf16.
+
+    Defaults to ``bf16`` when the server does not advertise ``targetEngramCodec`` so an
+    updated client stays 100% compatible with an older coordinator during rolling upgrades.
+    """
+    env_val = (os.environ.get("CROWDGPT_ENGRAM_CODEC", "") or "").strip().lower()
+    if env_val in ("bf16", "q4"):
+        return env_val
+    srv = _SERVER_CODEC.get("engram_codec")
+    return srv if srv in ("bf16", "q4") else "bf16"
 
 LOSS_CHUNK = 256; UPLOAD_BUFFER_MIN = 25; ALLOWED_BATCH_SIZES = [1, 2, 4, 8, 16, 32, 64, 128]
 SAFETY_MARGIN_GB = 1.0; ALLOCATOR_RESERVE_GB = 0.5; MIN_HEADROOM_GB = 0.25
@@ -2541,6 +2557,7 @@ def _hardware_headers(force_mode=None):
         # requires sparse refuses clients that do not advertise it, at /fl/task time, rather
         # than after a 1.3 GB upload it would throw away.
         "X-Client-Delta-Codec": CODEC_CAPABILITY,
+        "X-Client-Engram-Codec": ENGRAM_CODEC_CAPABILITY,
         # Tells the coordinator this client honors crossCheck.targetLr (so mixed rolling-upgrade
         # cohorts with older clients automatically stay on 1e-4 instead of failing cross-check).
         "X-Client-Target-Lr": "1",
@@ -5871,7 +5888,67 @@ def _engram_select_rows(row_mass, max_frac=0.10, mass_frac=0.995):
     if not idx: return torch.empty(0, dtype=torch.long), 0.0, 0.0
     return torch.tensor(idx, dtype=torch.long, device=row_mass.device), covered, omitted
 
-def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
+def _engram_q4_row_bytes(dim):
+    """Wire size in bytes of one row-major q4 engram row of width ``dim``."""
+    dim = int(dim)
+    if dim <= 0:
+        raise ValueError(f"Invalid engram dim: {dim}")
+    n_blocks = (dim + ENGRAM_Q4_BLOCK - 1) // ENGRAM_Q4_BLOCK
+    packed_bytes = (dim + 1) // 2
+    return n_blocks * 2 + packed_bytes
+
+
+def _engram_q4_encode_rows(rows_f32, chunk=4096):
+    """Encode ``(n_rows, dim)`` float32 engram deltas into row-major q4 uint8 matrix.
+
+    Wire contract shared with coordinator `_decode_engram_q4_rows`:
+    Each row stores ``n_blocks`` little-endian float16 block scales (`<f2`, group size 128)
+    followed by ``(dim + 1) // 2`` packed uint8 nibble bytes (low nibble = even col,
+    high nibble = odd col, ``nibble = q + 8`` for ``q in [-7, +7]``).
+    """
+    t = rows_f32 if isinstance(rows_f32, torch.Tensor) else torch.as_tensor(rows_f32)
+    if t.ndim != 2:
+        raise ValueError(f"Expected 2D tensor, got shape {tuple(t.shape)}")
+    n_rows, dim = int(t.shape[0]), int(t.shape[1])
+    row_bytes = _engram_q4_row_bytes(dim)
+    if n_rows == 0:
+        return np.empty((0, row_bytes), dtype=np.uint8)
+    n_blocks = (dim + ENGRAM_Q4_BLOCK - 1) // ENGRAM_Q4_BLOCK
+    pad_dim = n_blocks * ENGRAM_Q4_BLOCK
+    scale_len = n_blocks * 2
+    out = np.empty((n_rows, row_bytes), dtype=np.uint8)
+    for start in range(0, n_rows, chunk):
+        end = min(n_rows, start + chunk)
+        blk = t[start:end].detach().to(device="cpu", dtype=torch.float32)
+        m = end - start
+        if pad_dim > dim:
+            padded = torch.zeros((m, pad_dim), dtype=torch.float32)
+            padded[:, :dim] = blk
+        else:
+            padded = blk
+        grouped = padded.view(m, n_blocks, ENGRAM_Q4_BLOCK)
+        max_abs = grouped.abs().amax(dim=2)
+        scales_f16 = (max_abs / float(ENGRAM_Q4_LEVELS)).clamp(max=65504.0).to(torch.float16)
+        scales_eff = scales_f16.float()
+        inv = torch.where(scales_eff > 0.0, 1.0 / scales_eff.clamp_min(1e-30), torch.zeros_like(scales_eff))
+        if dim == pad_dim:
+            q = torch.round(grouped * inv.unsqueeze(2)).clamp(-ENGRAM_Q4_LEVELS, ENGRAM_Q4_LEVELS).view(m, dim)
+        else:
+            inv_col = inv.repeat_interleave(ENGRAM_Q4_BLOCK, dim=1)[:, :dim]
+            q = torch.round(blk * inv_col).clamp(-ENGRAM_Q4_LEVELS, ENGRAM_Q4_LEVELS)
+        u = (q.to(torch.int16) + 8).to(torch.uint8)
+        if dim % 2 == 1:
+            u_pad = torch.full((m, dim + 1), 8, dtype=torch.uint8)
+            u_pad[:, :dim] = u
+            u = u_pad
+        packed = (u[:, 0::2] | (u[:, 1::2] << 4)).numpy()
+        scale_bytes = scales_f16.numpy().astype("<f2", copy=False).view(np.uint8).reshape(m, scale_len)
+        out[start:end, :scale_len] = scale_bytes
+        out[start:end, scale_len:] = packed
+    return out
+
+
+def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, codec="bf16"):
     """Upload the rows that actually moved, not a fixed slice of the table.
 
     Two separate things, and confusing them is what makes the tuning arbitrary:
@@ -5888,11 +5965,13 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
       still reporting success.
 
     So the honest lever is not fewer rows but cheaper ones: a row is 1536 bf16 values =
-    3072 B, and the server applies it as `avg * lr * trust * pw_total` with `pw_total` ~
-    0.005, so the tail tolerates coarse values the same way the base delta does. Quantising
-    the row payload is where the bytes are; dropping rows is where the learning is lost.
+    3072 B, and with ``codec="q4"`` (per-128-block symmetric 4-bit + fp16 scales) the same
+    row shrinks to 792 B (3.88x smaller raw, ~2.2-3.8x smaller gzipped, cos ~0.994).
     """
-    n = table.shape[0]; rn = torch.empty(n, device=table.device)
+    codec = str(codec or "bf16").strip().lower()
+    if codec not in ("bf16", "q4"):
+        codec = "bf16"
+    n = table.shape[0]; dim = int(table.shape[1]); rn = torch.empty(n, device=table.device)
     ref = iew_bf16.to(table.device) if iew_bf16.device != table.device else iew_bf16
     for i in range(0, n, chunk): rn[i:i + chunk] = (table[i:i + chunk] - ref[i:i + chunk].float()).abs().sum(dim=1)
     max_frac = frac
@@ -5902,33 +5981,32 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
     try: mass_frac = float(os.environ.get("CROWDGPT_ENGRAM_DELTA_MASS", "0.995"))
     except (TypeError, ValueError): mass_frac = 0.995
     ai, covered, omitted = _engram_select_rows(rn, max_frac=max_frac, mass_frac=mass_frac)
-    if len(ai) == 0: return np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
-    # Report the shape of the trade on every submission, and above all whether the update mass
-    # is CONCENTRATED or nearly UNIFORM, because the two imply opposite fixes:
-    #
-    #   concentrated -> the cap keeps the learning and drops noise; raise it a little at a time
-    #   uniform      -> nearly every row moved by about the same amount, which is the signature
-    #                   of weight decay rather than of learning. The tail is then mostly a
-    #                   constant shrinkage: dropping rows costs little, and the right fix is to
-    #                   stop transmitting the uniform part -- not to send more rows, and not to
-    #                   quantise it.
-    #
-    # `near` is the share of rows whose update is within 2x the median row: ~0 for a genuine
-    # concentration, 0.5+ for uniform decay. Production reported a 10% cap covering 29% of the
-    # mass, which is neither, so this line is what decides which of the two fixes applies.
+    if len(ai) == 0:
+        empty_vals = np.empty((0, _engram_q4_row_bytes(dim)), dtype=np.uint8) if codec == "q4" else np.array([], dtype=np.uint16)
+        return np.array([], dtype=np.uint32), empty_vals
     try:
         _med = float(rn.median()); _mean = float(rn.mean())
         _near = float((rn <= 2.0 * _med).float().mean()) if _med > 0 else 0.0
     except Exception:
         _med = _mean = _near = 0.0
-    _mb = len(ai) * int(table.shape[1]) * 2 / (1024 * 1024)
-    log.info(f"[ENGRAM] {len(ai):,} rows ({len(ai) / max(1, n):.2%} of table, {_mb:.1f} MB) "
+    _row_b = _engram_q4_row_bytes(dim) if codec == "q4" else dim * 2
+    _mb = len(ai) * _row_b / (1024 * 1024)
+    log.info(f"[ENGRAM] {len(ai):,} rows ({len(ai) / max(1, n):.2%} of table, {_mb:.1f} MB {codec}) "
              f"cover {covered:.2%} of update mass"
              + (f" [cap {max_frac:.0%} cut {omitted:.2%}]" if omitted > 1e-4 else "")
              + f" | row mass median {_med:.3g}, mean/median "
                f"{(_mean / _med if _med else 0.0):.2f}, {_near:.0%} of rows within 2x median")
+    idx_np = ai.detach().cpu().numpy().astype(np.uint32)
+    if codec == "q4":
+        row_bytes = _engram_q4_row_bytes(dim)
+        sv = np.empty((len(ai), row_bytes), dtype=np.uint8)
+        for s in range(0, len(ai), 4096):
+            e = min(len(ai), s + 4096)
+            sub = ai[s:e]
+            sv[s:e] = _engram_q4_encode_rows(table[sub] - ref[sub].float(), chunk=4096)
+        return idx_np, sv
     sv = (table[ai] - ref[ai].float()).to(torch.bfloat16).view(torch.int16).detach().cpu().numpy().view(np.uint16)
-    return ai.detach().cpu().numpy().astype(np.uint32), sv
+    return idx_np, sv
 
 def _ngd1_frame(n, scales_f16, packed_bits):
     """One NGD1 frame: magic, (count, block) header, fp16 block scales, sign bits, zlib.
@@ -6085,12 +6163,17 @@ def _parse_task_meta(md, emit):
     # applies even in a solo/power pool. It is what makes 100 volunteers go sparse without a
     # per-machine env var; `_effective_codec()` still lets a local CROWDGPT_DELTA_CODEC win.
     _srv_codec = str(cc_cfg.get("targetDeltaCodec") or "").strip().lower() or None
-    if _srv_codec != _SERVER_CODEC.get("codec") or cc_cfg.get("targetSparseFrac") != _SERVER_CODEC.get("frac"):
+    _srv_engram_codec = str(cc_cfg.get("targetEngramCodec") or "").strip().lower() or None
+    if (_srv_codec != _SERVER_CODEC.get("codec")
+            or cc_cfg.get("targetSparseFrac") != _SERVER_CODEC.get("frac")
+            or _srv_engram_codec != _SERVER_CODEC.get("engram_codec")):
         _SERVER_CODEC["codec"] = _srv_codec
         _SERVER_CODEC["frac"] = cc_cfg.get("targetSparseFrac")
-        if _srv_codec:
-            emit('log', f"[CODEC] server asks for {_srv_codec}"
-                        + (f" at {cc_cfg.get('targetSparseFrac'):.1%}" if cc_cfg.get("targetSparseFrac") else ""))
+        _SERVER_CODEC["engram_codec"] = _srv_engram_codec
+        if _srv_codec or _srv_engram_codec:
+            emit('log', f"[CODEC] server asks for {_srv_codec or 'default'}"
+                        + (f" at {cc_cfg.get('targetSparseFrac'):.1%}" if cc_cfg.get("targetSparseFrac") else "")
+                        + (f", engram {_srv_engram_codec}" if _srv_engram_codec else ""))
     cohort_mode = bool(cc_cfg.get("enabled", False))
     cc_seed = cc_cfg.get("targetSeed") if cohort_mode else None
     cc_steps = cc_cfg.get("targetLocalSteps") if cohort_mode else None
@@ -6380,6 +6463,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     h = {"Authorization": f"Bearer {at}"} if at else {}
     if DEVICE_ID: h["X-Client-Device"] = DEVICE_ID
     h["X-Client-Version"] = CLIENT_VERSION   # the server version-gates /fl/submit too
+    h["X-Client-Engram-Codec"] = ENGRAM_CODEC_CAPABILITY
     emit('status', 'waiting'); rs = wait_for_round(srv, h, se, emit)
     if not rs:
         timing.finish(ok=False, error="no_round")
@@ -6725,9 +6809,10 @@ def run_single_round_wrapper(srv, at, se, emit):
         for _p in model.parameters(): _p.grad = None
         _clear_accel_cache(train_device); _trim_heap()
 
+        _engram_codec = _effective_engram_codec()
         if ENGRAM_ACTIVE and iew is not None:
-            si, sv = _engram_sparse_delta(model.engram.table.weight.data, iew)
-            if len(si) > 0: emit('log', f"[ENGRAM] uploading {len(si):,} sparse row updates")
+            si, sv = _engram_sparse_delta(model.engram.table.weight.data, iew, codec=_engram_codec)
+            if len(si) > 0: emit('log', f"[ENGRAM] uploading {len(si):,} sparse row updates ({_engram_codec})")
         else: si, sv = np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
         iew = None; has_engram = bool(len(si) > 0); engram_sparse_count = int(len(si))
 
@@ -6766,7 +6851,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                                                            _SPARSE["feedback"])
             _base_meta = {"baseCodec": "sparse", "baseBytes": len(_block),
                           "baseCount": _sparse_stats["emitted"]}
-        pl = json.dumps({"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "deltaCodec": _codec, **_base_meta, **submit_extra}).encode()
+        pl = json.dumps({"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "engramCodec": _engram_codec, "deltaCodec": _codec, **_base_meta, **submit_extra}).encode()
         delta_fd, delta_path = tempfile.mkstemp(prefix="delta-", suffix=".gz", dir=str(_state_dir())); os.close(delta_fd)
         try:
             if _codec == "sparse":
@@ -6790,7 +6875,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             raise
         finally: iw = None; model = None; del si, sv, pl, _block; _clear_accel_cache(train_device)
         
-        upload_size_mb = delta_size / (1024 * 1024); meta = {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "deltaCodec": _codec, **_base_meta, **submit_extra}
+        upload_size_mb = delta_size / (1024 * 1024); meta = {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "engramCodec": _engram_codec, "deltaCodec": _codec, **_base_meta, **submit_extra}
         timing_handoff = _submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused
         uck.clear()
         threading.Thread(target=prefetch_latest_hf_weights, args=(se, emit), daemon=True).start()
