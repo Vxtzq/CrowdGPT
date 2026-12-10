@@ -4014,9 +4014,15 @@ function drawLossGraph() {
   }
 
   const P = vals.map((v, i) => [xAt(i), pad + pH - (v - mn) / range * pH]);
-  const tracePath = () => {
+  // Un trou de plus de 6 h (fin de run, arret) casse la courbe : sinon on relie v1 a v1.5
+  // par une droite qui n'a jamais existe. Le remplissage reste continu, seul le trace casse.
+  const GAP_MS = 6 * 3600 * 1000;
+  const tracePath = (breakGaps) => {
     ctx.moveTo(P[0][0], P[0][1]);
-    for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]);
+    for (let i = 1; i < P.length; i++) {
+      if (breakGaps && timeSpan && tss && (tss[i] - tss[i - 1]) > GAP_MS) ctx.moveTo(P[i][0], P[i][1]);
+      else ctx.lineTo(P[i][0], P[i][1]);
+    }
   };
 
   ctx.beginPath(); tracePath();
@@ -4026,7 +4032,7 @@ function drawLossGraph() {
   gr.addColorStop(1, 'rgba(22,163,74,0)');
   ctx.fillStyle = gr; ctx.fill();
 
-  ctx.beginPath(); tracePath();
+  ctx.beginPath(); tracePath(true);
   ctx.strokeStyle = isDark ? '#22c55e' : '#16a34a';
   ctx.lineWidth = 1.9; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
 
@@ -4058,6 +4064,14 @@ window.addEventListener('resize', () => requestAnimationFrame(drawLossGraph));
    ============================================================ */
 const LOGS_ENDPOINT = 'https://huggingface.co/Vxtzq/crowd-v1.6/raw/main/public_log.json';
 const HF_LOSS_HISTORY_URL = 'https://huggingface.co/Vxtzq/crowd-v1.6/raw/main/loss_history.json';
+// Le graphe couvre TOUT le projet (30 oct -> aujourd'hui), pas seulement le run courant.
+// Les numeros de round se chevauchent entre runs (v1.5 va jusqu'a 2508, v1.6 a des rounds 83-2209)
+// donc la dedup round/pool est prefixee par le run.
+const HF_LOSS_HISTORY_URLS = [
+  { run: 'v1',   url: 'https://huggingface.co/Vxtzq/crowd-v1/raw/main/loss_history.json' },
+  { run: 'v1.5', url: 'https://huggingface.co/Vxtzq/crowd-v1.5/raw/main/loss_history.json' },
+  { run: 'v1.6', url: 'https://huggingface.co/Vxtzq/crowd-v1.6/raw/main/loss_history.json' },
+];
 let logsInterval = null;
 
 function classifyLogEvent(type) {
@@ -4194,36 +4208,44 @@ async function refreshLogs() {
 /* ===== AUTHORITATIVE LOSS HISTORY FROM HF ===== */
 async function fetchLossHistory() {
   try {
-    const r = await fetch(HF_LOSS_HISTORY_URL, { cache: 'no-store' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const d = await r.json();
+    // Fusionne les trois runs. Un run absent (404) ne casse pas les autres.
+    const parts = await Promise.all(HF_LOSS_HISTORY_URLS.map(async ({ run, url }) => {
+      try {
+        const r = await fetch(url, { cache: 'no-store' });
+        if (!r.ok) return [];
+        const d = await r.json();
+        const rounds = Array.isArray(d?.rounds) ? d.rounds : [];
+        const pools  = Array.isArray(d?.pools)  ? d.pools  : [];
+        const covered = new Set(pools.map(p => p.round).filter(x => x != null));
+        const out = pools.map(p => ({
+          loss:   Number(p.loss),
+          step:   p.step  ?? null,
+          round:  p.round ?? null,
+          run,
+          tokens: Number(p.tokens) > 0 ? Number(p.tokens) : 1,
+          ts:     p.ts ? p.ts * 1000 : (p.t ? Date.parse(p.t) : 0),
+          source: 'pool',
+        }));
+        for (const rr of rounds) {
+          if (rr.round != null && covered.has(rr.round)) continue;
+          out.push({
+            loss:   Number(rr.loss),
+            step:   rr.step  ?? null,
+            round:  rr.round ?? null,
+            run,
+            tokens: Number(rr.tokens) > 0 ? Number(rr.tokens) : 1,
+            ts:     rr.ts ? rr.ts * 1000 : (rr.t ? Date.parse(rr.t) : 0),
+            source: 'round',
+          });
+        }
+        return out;
+      } catch (e) { return []; }
+    }));
 
-    const rounds = Array.isArray(d?.rounds) ? d.rounds : [];
-    const pools  = Array.isArray(d?.pools)  ? d.pools  : [];
-
-    const coveredRounds = new Set(pools.map(p => p.round).filter(x => x != null));
-
-    const poolPts = pools.map(p => ({
-      loss:   Number(p.loss),
-      step:   p.step  ?? null,
-      round:  p.round ?? null,
-      tokens: Number(p.tokens) > 0 ? Number(p.tokens) : 1,
-      ts:     p.ts ? p.ts * 1000 : (p.t ? Date.parse(p.t) : Date.now()),
-      source: 'pool',
-    })).filter(p => isFinite(p.loss) && p.loss > 0);
-
-    const roundPts = rounds
-      .filter(r => r.round == null || !coveredRounds.has(r.round))
-      .map(r => ({
-        loss:   Number(r.loss),
-        step:   r.step  ?? null,
-        round:  r.round ?? null,
-        tokens: Number(r.tokens) > 0 ? Number(r.tokens) : 1,
-        ts:     r.ts ? r.ts * 1000 : (r.t ? Date.parse(r.t) : Date.now()),
-        source: 'round',
-      })).filter(p => isFinite(p.loss) && p.loss > 0);
-
-    const mapped = [...roundPts, ...poolPts].sort((a, b) => a.ts - b.ts);
+    // ts=0 (timestamp absent) est ecarte : sinon il etire l'axe jusqu'en 1970.
+    const mapped = parts.flat()
+      .filter(p => isFinite(p.loss) && p.loss > 0)
+      .sort((a, b) => a.ts - b.ts);
     if (mapped.length === 0) return;
 
     lossHistory = mapped;
