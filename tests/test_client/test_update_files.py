@@ -86,11 +86,19 @@ class UpdateShipsTheCodecTest(unittest.TestCase):
         self.assertTrue((tmp / "client.py.bak").exists())
         self.assertEqual(sorted(f.name for f in tmp.iterdir()), ["client.html", "client.py", "client.py.bak"])
 
-    def test_apply_update_refuses_a_third_file(self):
+    def test_apply_update_ignores_what_follows_the_two_files(self):
         import tempfile
         tmp = Path(tempfile.mkdtemp())
         self.C.__file__ = str(tmp / "client.py")
-        self.assertFalse(self.C._apply_update((CODE, HTML, SPARSE)))
+        self.assertTrue(self.C._apply_update((CODE, HTML, SPARSE)))
+        self.assertEqual(sorted(f.name for f in tmp.iterdir()), ["client.html", "client.py"])
+        self.assertEqual(((tmp / "client.py").read_text(), (tmp / "client.html").read_text()), (CODE, HTML))
+
+    def test_apply_update_refuses_fewer_than_two_files(self):
+        import tempfile
+        tmp = Path(tempfile.mkdtemp())
+        self.C.__file__ = str(tmp / "client.py")
+        self.assertFalse(self.C._apply_update((CODE,)))
         self.assertEqual(list(tmp.iterdir()), [])
 
     def test_a_missing_codec_module_degrades_with_one_message_not_a_traceback(self):

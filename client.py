@@ -321,6 +321,9 @@ def _fetch_remote_version():
         rs = requests.get(VERSION_SIG_URL, timeout=5); rs.raise_for_status()
         manifest = rv.content
         if not _verify_manifest(manifest, rs.text): return None, None, None
+        # m: the manifest as a dictionary, e.g.
+        #   {"version": "4.23", "sha256_clientpy": "9f2c...e41a", "sha256_clienthtml": "07b1...c9d0",
+        #    "sha256_pkg_client_core_config": "5e3c...1b77", ..., "expires": "2027-06-05"}
         m = _parse_manifest(manifest)
         exp = m.get("expires")
         if exp and datetime.datetime.now(datetime.timezone.utc).date() > datetime.date.fromisoformat(exp): return None, None, None
@@ -328,6 +331,9 @@ def _fetch_remote_version():
         if not (_is_sha256(hash_py) and _is_sha256(hash_html)): return None, None, None
         # A package file the manifest pins must be well formed; a manifest that pins none of them
         # (any release before the package existed) still describes client.py and client.html.
+        #   _fname  "crowdgpt/client/training/rounds.py"         a package file
+        #   _key    "sha256_pkg_client_training_rounds"          its line in the manifest
+        #   _h      "9f2c...e41a" (64 lowercase hex characters), or "" when the manifest has no such line
         for _fname, _key in _PACKAGE_PINS.items():
             _h = m.get(_key, "").lower()
             if _h:
@@ -356,7 +362,7 @@ def _download_new_client(expected_version, expected_hash_py=None, expected_hash_
     return code, html
 
 def _apply_update(new_files):
-    if (not isinstance(new_files, tuple) or len(new_files) != 2
+    if (not isinstance(new_files, tuple) or len(new_files) < 2
             or not all(isinstance(x, str) for x in new_files)): return False
     base = Path(__file__).resolve().parent
     targets = {base / n: c for n, c in zip(("client.py", "client.html"), new_files)}
@@ -594,7 +600,8 @@ del _stream_name, _stream
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
 if PACKAGE_STATE == "dev":
     log.info(f"dev mode: {len(PACKAGE_DIFFERS)} file(s) differ from the signed release {CLIENT_VERSION} "
-             f"({', '.join(PACKAGE_DIFFERS[:3])}{', ...' if len(PACKAGE_DIFFERS) > 3 else ''}); they are used as they are")
+             f"({', '.join(PACKAGE_DIFFERS[:3])}{', ...' if len(PACKAGE_DIFFERS) > 3 else ''}); they are used as they are, "
+             f"and updates are offered instead of installed (CROWDGPT_UPDATE_POLICY=auto installs them)")
 
 from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, migration, device_id, filelog, config, jsonsafe, throughput, envvars, profiler
 from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe

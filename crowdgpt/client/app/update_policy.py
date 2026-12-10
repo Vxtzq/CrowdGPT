@@ -17,16 +17,24 @@ _UPDATE_PROMPTED = set()             # versions already announced this session (
 _UPDATE_APPROVED = threading.Event() # user pressed "Update now" while a round was running: apply at the round boundary
 
 def _update_mode():
-    """off | ask | auto | pending. CROWDGPT_UPDATE_POLICY (a/b/c or off/ask/auto) wins, then the saved choice.
+    """off | ask | auto | pending. CROWDGPT_UPDATE_POLICY (a/b/c or off/ask/auto) wins, then the saved choice;
+    in dev mode a saved or default 'auto' becomes 'ask'.
     Nothing chosen yet: the desktop GUI is 'pending' (no update installs until the user answers the popup);
     headless/CLI/web/Docker keep the historical behaviour, 'auto'."""
     env = os.environ.get("CROWDGPT_UPDATE_POLICY", "").strip().lower()
     if env in _UPDATE_ALIASES: return _UPDATE_ALIASES[env]
-    try:
-        m = _UPDATE_ALIASES.get(str(json.loads(UPDATE_POLICY_FILE.read_text(encoding="utf-8")).get("mode", "")).lower())
-        if m: return m
+    mode = None
+    try: mode = _UPDATE_ALIASES.get(str(json.loads(UPDATE_POLICY_FILE.read_text(encoding="utf-8")).get("mode", "")).lower())
     except Exception: pass
-    return "pending" if device_state._GUI_MODE else "auto"
+    mode = mode or ("pending" if device_state._GUI_MODE else "auto")
+    # Dev mode (files that differ from the signed release, see PACKAGE_STATE in client.py): an update
+    # would replace the edited files, so it is offered, not installed. Only the variable above overrides this.
+    if mode == "auto" and _dev_mode(): return "ask"
+    return mode
+
+def _dev_mode():
+    try: return launcher.PACKAGE_STATE == "dev"
+    except AttributeError: return False
 
 def _save_update_mode(mode):
     mode = _UPDATE_ALIASES.get(str(mode).strip().lower())

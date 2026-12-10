@@ -17,7 +17,9 @@ manifests are signed with the throwaway key in support.release_signing.
 """
 import argparse
 import hashlib
+import json
 import logging
+import os
 import re
 import shutil
 import sys
@@ -406,3 +408,50 @@ class DoctorTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DevModeUpdatePolicyTest(unittest.TestCase):
+    """In dev mode an update would replace the files being edited: it is offered, not installed."""
+
+    def setUp(self):
+        self.policy = tcr.client.update_policy
+        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup)
+        for target, attr, new in ((self.policy, "UPDATE_POLICY_FILE", Path(folder.name) / "update_policy.json"),
+                                  (self.policy.device_state, "_GUI_MODE", False)):
+            p = mock.patch.object(target, attr, new); p.start(); self.addCleanup(p.stop)
+        env = mock.patch.dict(os.environ); env.start(); self.addCleanup(env.stop)
+        os.environ.pop("CROWDGPT_UPDATE_POLICY", None)
+
+    def _mode(self, state):
+        with mock.patch.object(tcr.client, "PACKAGE_STATE", state):
+            return self.policy._update_mode()
+
+    def test_headless_default_is_auto_except_in_dev_mode(self):
+        self.assertEqual((self._mode("release"), self._mode("unknown"), self._mode("dev")), ("auto", "auto", "ask"))
+
+    def test_a_saved_auto_choice_becomes_ask_in_dev_mode(self):
+        self.policy.UPDATE_POLICY_FILE.write_text('{"mode": "auto"}')
+        self.assertEqual((self._mode("release"), self._mode("dev")), ("auto", "ask"))
+
+    def test_the_environment_variable_still_decides(self):
+        os.environ["CROWDGPT_UPDATE_POLICY"] = "auto"
+        self.assertEqual(self._mode("dev"), "auto")
+
+    def test_off_ask_and_pending_are_left_alone(self):
+        for saved in ("off", "ask"):
+            self.policy.UPDATE_POLICY_FILE.write_text(json.dumps({"mode": saved}))
+            self.assertEqual(self._mode("dev"), saved)
+        self.policy.UPDATE_POLICY_FILE.unlink()
+        with mock.patch.object(self.policy.device_state, "_GUI_MODE", True):
+            self.assertEqual(self._mode("dev"), "pending")
+
+    def test_dev_mode_never_updates_between_rounds_without_approval(self):
+        with mock.patch.object(tcr.client, "PACKAGE_STATE", "dev"), \
+             mock.patch.object(tcr.client, "check_for_update") as update, \
+             mock.patch.object(tcr.client, "_fetch_remote_version", return_value=("99.0", "0" * 64, "0" * 64)), \
+             mock.patch.object(self.policy, "_update_blocked", return_value=False), \
+             mock.patch.object(self.policy, "_UPDATE_PROMPTED", set()):
+            events = []
+            self.policy._check_updates_between_rounds(lambda name, data=None: events.append(name))
+        update.assert_not_called()
+        self.assertEqual(events, ["update_available"])
