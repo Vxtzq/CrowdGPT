@@ -4059,7 +4059,9 @@ function drawLossGraph() {
   }
   // Un trou de plus de 6 h (fin de run, arret) casse la courbe : sinon on relie v1 a v1.5
   // par une droite qui n'a jamais existe. Le remplissage reste continu, seul le trace casse.
-  const GAP_MS = 6 * 3600 * 1000;
+  // 24h : sur un seul run, un trou de quelques heures est une pause du coordinateur, pas une
+  // rupture de continuite. A 6h la courbe etait coupee en plusieurs morceaux pour rien.
+  const GAP_MS = 24 * 3600 * 1000;
   const pTs = P.ts || tss;
   const pRun = P.run || null;
   const pInit = P.init || null;
@@ -4157,7 +4159,11 @@ const HF_LOSS_HISTORY_URLS = [
 // run, et status.json de v1.5 apres son reset affiche lastLoss = 8.6037 au step 2.
 // Ces points ne sont jamais lisses (voir buildLossSeries) : ils montrent le vrai depart.
 const INIT_ANCHORS = [
-  { run: 'v1.6', ts: Date.UTC(2026, 11, 3, 0, 0), loss: 8.60 },
+  // Le run v1.6 demarre a ~8.6 nats, mais AUCUNE mesure n'existe avant le 2026-12-07 02:56
+  // (premier commit du depot). L'ancre est donc posee juste avant la premiere mesure, pas au
+  // 3 decembre : sinon elle est reliee par une droite de 4 jours qui n'a jamais existe.
+  // Pour forcer le depart au 3 decembre malgre tout, remplacer par Date.UTC(2026, 11, 3, 0, 0).
+  { run: 'v1.6', ts: Date.UTC(2026, 11, 7, 1, 0), loss: 8.60 },
 ];
 let logsInterval = null;
 
