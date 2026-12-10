@@ -302,7 +302,7 @@ The Compose file uses bridge networking, so it also runs rootless. Inside the co
   ```
 - **Your LAN:** set `CROWDGPT_WEB_PUBLISH=0.0.0.0` and list the name or address you browse to in `CROWDGPT_WEB_ALLOWED_HOSTS` (the container cannot see the host's own names, so they are not allowed by default). Traffic is plain HTTP, so anyone on the network path can read it; prefer the SSH tunnel, or put a TLS reverse proxy in front and list its host name there too.
 
-The `[web] on your network:` log line shows the container's internal address; ignore it. `CROWDGPT_WEB_AUTH=none` skips the token, which is reasonable while the port is published on `127.0.0.1` only. With `CROWDGPT_WEB_PUBLISH=0.0.0.0` it lets anyone who can reach the port control training.
+Two log lines describe the container, not the host: `[web] on your network:` shows the container's internal address, and `[WARNING] [web] http://0.0.0.0:8765 is reachable from other machines` refers to the container's bind. Ignore both; `CROWDGPT_WEB_PUBLISH` decides what the host exposes. `CROWDGPT_WEB_AUTH=none` skips the token, which is reasonable while the port is published on `127.0.0.1` only. With `CROWDGPT_WEB_PUBLISH=0.0.0.0` it lets anyone who can reach the port control training.
 
 Containers created before this change keep host networking until recreated: run `./docker/run.sh <backend> up -d --force-recreate`. If your `.env` sets `CROWDGPT_WEB_HOST=0.0.0.0` for LAN access, replace it with `CROWDGPT_WEB_PUBLISH=0.0.0.0` and `CROWDGPT_WEB_ALLOWED_HOSTS`.
 
