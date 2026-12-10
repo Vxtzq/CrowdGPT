@@ -42,9 +42,20 @@ pub struct Plan {
 
 /// `_bytes_per_block_params`, which counts parameters despite its name.
 fn block_params(c: &ModelConfig) -> i64 {
-    let ModelConfig { dim, n_heads, n_kv_heads, head_dim, mlp_hidden, .. } = *c;
-    (dim * 2 + dim * n_heads * head_dim + 2 * dim * n_kv_heads * head_dim + dim * dim + dim * 2 + 3 * dim * mlp_hidden)
-        as i64
+    let ModelConfig {
+        dim,
+        n_heads,
+        n_kv_heads,
+        head_dim,
+        mlp_hidden,
+        ..
+    } = *c;
+    (dim * 2
+        + dim * n_heads * head_dim
+        + 2 * dim * n_kv_heads * head_dim
+        + dim * dim
+        + dim * 2
+        + 3 * dim * mlp_hidden) as i64
 }
 
 fn head_params(c: &ModelConfig) -> i64 {
@@ -65,7 +76,8 @@ pub fn estimate_vram_bytes(c: &ModelConfig, bs: usize, sl: usize) -> i64 {
     let per_param = 4 + 4 + OPT_BYTES;
     let act = (c.n_layers * bs * sl * c.dim * 4) as i64 + layer_activations(c, bs, sl);
     let loss = (bs * LOSS_CHUNK * c.vocab_size * 4) as i64;
-    head_params(c) * per_param + c.n_layers as i64 * block_params(c) * per_param + act + loss + gib(ALLOCATOR_RESERVE_GB)
+    let params = head_params(c) + c.n_layers as i64 * block_params(c);
+    params * per_param + act + loss + gib(ALLOCATOR_RESERVE_GB)
 }
 
 /// `_placement_budget_gb`
@@ -106,14 +118,22 @@ pub fn plan(c: &ModelConfig, budget_gb: f64, bs: usize, sl: usize, offload: bool
             head_gpu = true;
         }
     }
-    Plan { head_gpu, gpu_layers: n as usize, loss_chunk }
+    Plan {
+        head_gpu,
+        gpu_layers: n as usize,
+        loss_chunk,
+    }
 }
 
 /// `recommend_batch_size` with fp32 AdamW: the largest batch the whole model
 /// fits with. client.py caps it at 2 on the CPU.
 pub fn recommend_batch_size(c: &ModelConfig, ram_gb: f64, sl: usize, cpu: bool) -> usize {
     let budget = gib(ram_gb);
-    let best = BATCH_SIZES.into_iter().take_while(|&bs| estimate_vram_bytes(c, bs, sl) <= budget).last().unwrap_or(1);
+    let best = BATCH_SIZES
+        .into_iter()
+        .take_while(|&bs| estimate_vram_bytes(c, bs, sl) <= budget)
+        .last()
+        .unwrap_or(1);
     if cpu { best.min(2) } else { best }
 }
 
@@ -126,7 +146,14 @@ pub fn predegrade(target_bs: usize, estimate: usize) -> bool {
 /// `_initial_use_ckpt`: whether the backward recomputes each block. Only a model
 /// wholly on the device, with room for every layer's activations, skips it. The
 /// engram table stays in host RAM, as client.py keeps it off ROCm.
-pub fn recompute_blocks(c: &ModelConfig, plan: Plan, cpu: bool, bs: usize, sl: usize, ram_gb: f64) -> bool {
+pub fn recompute_blocks(
+    c: &ModelConfig,
+    plan: Plan,
+    cpu: bool,
+    bs: usize,
+    sl: usize,
+    ram_gb: f64,
+) -> bool {
     if cpu || plan.gpu_layers < c.n_layers || !plan.head_gpu {
         return true;
     }
@@ -138,8 +165,16 @@ pub fn recompute_blocks(c: &ModelConfig, plan: Plan, cpu: bool, bs: usize, sl: u
 
 /// `cache_streamed_params`: a streamed block's device copy is kept from the
 /// forward for the recompute when the device has room to spare.
-pub fn cache_streamed(c: &ModelConfig, gpu_layers: usize, cpu: bool, bs: usize, sl: usize, ram_gb: f64) -> bool {
-    !cpu && gpu_layers < c.n_layers && ram_gb * GIB - estimate_vram_bytes(c, bs, sl) as f64 > 2.5 * GIB
+pub fn cache_streamed(
+    c: &ModelConfig,
+    gpu_layers: usize,
+    cpu: bool,
+    bs: usize,
+    sl: usize,
+    ram_gb: f64,
+) -> bool {
+    !cpu && gpu_layers < c.n_layers
+        && ram_gb * GIB - estimate_vram_bytes(c, bs, sl) as f64 > 2.5 * GIB
 }
 
 /// What client.py settles when it builds the model for a task.
@@ -161,7 +196,12 @@ pub fn place(c: &ModelConfig, ram_gb: f64, cpu: bool, bs: usize, sl: usize) -> P
     let estimate = recommend_batch_size(c, ram_gb, sl, cpu);
     let predegraded = predegrade(bs, estimate);
     if cpu {
-        return Placed { layout: Layout::DEVICE, loss_chunk: LOSS_CHUNK, estimate, predegraded };
+        return Placed {
+            layout: Layout::DEVICE,
+            loss_chunk: LOSS_CHUNK,
+            estimate,
+            predegraded,
+        };
     }
     let plan = plan(c, placement_budget_gb(ram_gb), bs, sl, false);
     let head_gpu = plan.head_gpu && !predegraded;
@@ -172,7 +212,40 @@ pub fn place(c: &ModelConfig, ram_gb: f64, cpu: bool, bs: usize, sl: usize) -> P
         recompute: recompute_blocks(c, Plan { head_gpu, ..plan }, cpu, bs, sl, ram_gb),
         cache_streamed: cache_streamed(c, plan.gpu_layers, cpu, bs, sl, ram_gb),
     };
-    Placed { layout, loss_chunk: plan.loss_chunk, estimate, predegraded }
+    Placed {
+        layout,
+        loss_chunk: plan.loss_chunk,
+        estimate,
+        predegraded,
+    }
+}
+
+/// For the log: where the pieces went.
+pub fn describe(layout: &Layout, layers: usize) -> String {
+    let head = if layout.head_on_device {
+        "on the device"
+    } else {
+        "in host RAM"
+    };
+    let blocks = layout.blocks_on_device.min(layers);
+    let optimizer = if layout.offload {
+        " with AdamW in host RAM"
+    } else {
+        ""
+    };
+    let recompute = if layout.recompute {
+        "recomputed"
+    } else {
+        "kept"
+    };
+    let cached = if layout.cache_streamed {
+        ", streamed copies cached"
+    } else {
+        ""
+    };
+    format!(
+        "head {head}, {blocks}/{layers} blocks on the device{optimizer}, activations {recompute}{cached}"
+    )
 }
 
 /// `--layout`: client.py's planner, or a fixed layout.
@@ -202,7 +275,11 @@ impl FromStr for Choice {
             "streamed" => Self::Streamed,
             "cached" => Self::Cached,
             "mixed" => Self::Mixed,
-            _ => return Err("expected auto, offload, device, kept, streamed, cached or mixed".into()),
+            _ => {
+                return Err(
+                    "expected auto, offload, device, kept, streamed, cached or mixed".into(),
+                );
+            }
         })
     }
 }
@@ -210,17 +287,34 @@ impl FromStr for Choice {
 impl Choice {
     pub fn place(self, c: &ModelConfig, ram_gb: f64, cpu: bool, bs: usize, sl: usize) -> Placed {
         let auto = place(c, ram_gb, cpu, bs, sl);
-        let streamed = Layout { head_on_device: false, blocks_on_device: 0, ..Layout::DEVICE };
+        let streamed = Layout {
+            head_on_device: false,
+            blocks_on_device: 0,
+            ..Layout::DEVICE
+        };
         let layout = match self {
             Self::Auto => return auto,
             Self::Offload => Layout::OFFLOAD,
             Self::Device => Layout::DEVICE,
-            Self::Kept => Layout { recompute: false, ..Layout::DEVICE },
+            Self::Kept => Layout {
+                recompute: false,
+                ..Layout::DEVICE
+            },
             Self::Streamed => streamed,
-            Self::Cached => Layout { cache_streamed: true, ..streamed },
-            Self::Mixed => Layout { blocks_on_device: c.n_layers / 2, ..Layout::DEVICE },
+            Self::Cached => Layout {
+                cache_streamed: true,
+                ..streamed
+            },
+            Self::Mixed => Layout {
+                blocks_on_device: c.n_layers / 2,
+                ..Layout::DEVICE
+            },
         };
-        Placed { layout, loss_chunk: LOSS_CHUNK, ..auto }
+        Placed {
+            layout,
+            loss_chunk: LOSS_CHUNK,
+            ..auto
+        }
     }
 }
 
@@ -393,13 +487,57 @@ mod tests {
             (78.5, 8, 2048, false, true, 24, 256, false, false, 64, false), (78.5, 8, 2048, true, false, 0, 256, true, false, 2, true),
     ];
 
+    #[test]
+    fn layouts_are_described() {
+        let streamed = Layout {
+            head_on_device: false,
+            blocks_on_device: 13,
+            cache_streamed: true,
+            ..Layout::DEVICE
+        };
+        assert_eq!(
+            describe(
+                &Layout {
+                    recompute: false,
+                    ..Layout::DEVICE
+                },
+                24
+            ),
+            "head on the device, 24/24 blocks on the device, activations kept"
+        );
+        assert_eq!(
+            describe(&Layout::OFFLOAD, 24),
+            "head in host RAM, 24/24 blocks on the device with AdamW in host RAM, activations recomputed"
+        );
+        assert_eq!(
+            describe(&streamed, 24),
+            "head in host RAM, 13/24 blocks on the device, activations recomputed, streamed copies cached"
+        );
+    }
+
     /// On the CPU the whole model is on the device, which is host RAM.
     #[test]
     fn places_like_client() {
         let real = real();
-        for &(ram, bs, sl, cpu, head, blocks, loss_chunk, recompute, cache, estimate, predegraded) in PLACES {
+        for &(
+            ram,
+            bs,
+            sl,
+            cpu,
+            head,
+            blocks,
+            loss_chunk,
+            recompute,
+            cache,
+            estimate,
+            predegraded,
+        ) in PLACES
+        {
             let layout = match cpu {
-                true => Layout { recompute, ..Layout::DEVICE },
+                true => Layout {
+                    recompute,
+                    ..Layout::DEVICE
+                },
                 false => Layout {
                     head_on_device: head,
                     blocks_on_device: blocks,
@@ -408,8 +546,17 @@ mod tests {
                     cache_streamed: cache,
                 },
             };
-            let want = Placed { layout, loss_chunk, estimate, predegraded };
-            assert_eq!(place(&real, ram, cpu, bs, sl), want, "ram {ram} GB, bs {bs}, seq {sl}, cpu {cpu}");
+            let want = Placed {
+                layout,
+                loss_chunk,
+                estimate,
+                predegraded,
+            };
+            assert_eq!(
+                place(&real, ram, cpu, bs, sl),
+                want,
+                "ram {ram} GB, bs {bs}, seq {sl}, cpu {cpu}"
+            );
         }
     }
 
@@ -418,7 +565,15 @@ mod tests {
         let real = real();
         for &(ram, bs, offload, head_gpu, gpu_layers, loss_chunk) in PLANS {
             let got = plan(&real, placement_budget_gb(ram), bs, 2048, offload);
-            assert_eq!(got, Plan { head_gpu, gpu_layers, loss_chunk }, "ram {ram} GB, bs {bs}, offload {offload}");
+            assert_eq!(
+                got,
+                Plan {
+                    head_gpu,
+                    gpu_layers,
+                    loss_chunk
+                },
+                "ram {ram} GB, bs {bs}, offload {offload}"
+            );
         }
     }
 
@@ -431,17 +586,33 @@ mod tests {
             (46.5, 32, 2), (78.5, 64, 2),
         ];
         for (ram, gpu, cpu) in want {
-            assert_eq!(recommend_batch_size(&real(), ram, 2048, false), gpu, "GPU, {ram} GB");
-            assert_eq!(recommend_batch_size(&real(), ram, 2048, true), cpu, "CPU, {ram} GB");
+            assert_eq!(
+                recommend_batch_size(&real(), ram, 2048, false),
+                gpu,
+                "GPU, {ram} GB"
+            );
+            assert_eq!(
+                recommend_batch_size(&real(), ram, 2048, true),
+                cpu,
+                "CPU, {ram} GB"
+            );
         }
         assert!(predegrade(2, 1) && !predegrade(2, 2) && !predegrade(2, 16));
     }
 
     #[test]
     fn estimates_like_client() {
-        for (bs, sl, bytes) in [(1, 2048, 11732628480), (2, 2048, 12403836928), (2, 512, 11629987840), (8, 2048, 16431087616)]
-        {
-            assert_eq!(estimate_vram_bytes(&real(), bs, sl), bytes, "bs {bs}, seq {sl}");
+        for (bs, sl, bytes) in [
+            (1, 2048, 11732628480),
+            (2, 2048, 12403836928),
+            (2, 512, 11629987840),
+            (8, 2048, 16431087616),
+        ] {
+            assert_eq!(
+                estimate_vram_bytes(&real(), bs, sl),
+                bytes,
+                "bs {bs}, seq {sl}"
+            );
         }
     }
 
@@ -456,16 +627,48 @@ mod tests {
             (22.5, 2, 2048, true, true), (22.5, 8, 2048, true, true), (30.5, 2, 2048, false, true),
             (46.5, 8, 2048, true, true), (78.5, 8, 2048, false, true), (0.25, 2, 512, true, false),
         ];
-        let resident = Plan { head_gpu: true, gpu_layers: real().n_layers, loss_chunk: LOSS_CHUNK };
+        let resident = Plan {
+            head_gpu: true,
+            gpu_layers: real().n_layers,
+            loss_chunk: LOSS_CHUNK,
+        };
         for (ram, bs, sl, recompute, cache) in want {
-            assert_eq!(recompute_blocks(&real(), resident, false, bs, sl, ram), recompute, "{ram} GB, bs {bs}, seq {sl}");
-            assert_eq!(cache_streamed(&real(), 0, false, bs, sl, ram), cache, "{ram} GB, bs {bs}, seq {sl}");
+            assert_eq!(
+                recompute_blocks(&real(), resident, false, bs, sl, ram),
+                recompute,
+                "{ram} GB, bs {bs}, seq {sl}"
+            );
+            assert_eq!(
+                cache_streamed(&real(), 0, false, bs, sl, ram),
+                cache,
+                "{ram} GB, bs {bs}, seq {sl}"
+            );
         }
-        let streamed = Plan { gpu_layers: real().n_layers - 1, ..resident };
+        let streamed = Plan {
+            gpu_layers: real().n_layers - 1,
+            ..resident
+        };
         assert!(recompute_blocks(&real(), streamed, false, 1, 2048, 78.5));
-        assert!(recompute_blocks(&real(), Plan { head_gpu: false, ..resident }, false, 1, 2048, 78.5));
+        assert!(recompute_blocks(
+            &real(),
+            Plan {
+                head_gpu: false,
+                ..resident
+            },
+            false,
+            1,
+            2048,
+            78.5
+        ));
         assert!(recompute_blocks(&real(), resident, true, 1, 2048, 78.5));
-        assert!(!cache_streamed(&real(), real().n_layers, false, 1, 2048, 78.5));
+        assert!(!cache_streamed(
+            &real(),
+            real().n_layers,
+            false,
+            1,
+            2048,
+            78.5
+        ));
         assert!(!cache_streamed(&real(), 0, true, 1, 2048, 78.5));
     }
 

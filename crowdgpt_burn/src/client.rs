@@ -56,7 +56,6 @@ pub struct Args {
     #[arg(long, default_value_t = 0)]
     rounds: u64,
 
-
     /// auto (the GPU wgpu ranks first), cpu, or gpu:N from `crowdgpt-burn devices`
     #[arg(long, default_value = "auto")]
     device: Selector,
@@ -80,7 +79,8 @@ impl Args {
     /// As client.py's `_tui_enabled`: on a terminal unless asked otherwise.
     fn dashboard(&self) -> bool {
         let term = std::env::var("TERM").unwrap_or_default().to_lowercase();
-        !self.no_tui && (self.tui || (term != "dumb" && term != "unknown" && io::stdout().is_terminal()))
+        !self.no_tui
+            && (self.tui || (term != "dumb" && term != "unknown" && io::stdout().is_terminal()))
     }
 }
 
@@ -136,7 +136,9 @@ impl Control {
             }
             std::process::exit(130);
         }
-        log::info!("Stopping: the current micro-step ends, and an upload gets 15 s more. Ctrl+C again quits now.");
+        log::info!(
+            "Stopping: the current micro-step ends, and an upload gets 15 s more. Ctrl+C again quits now."
+        );
         self.stop.set();
     }
 
@@ -200,13 +202,24 @@ impl Client {
     /// gives it for an fp32-only client without `torch.compile`. The coordinator pools
     /// only clients whose backend, engram and compilation match.
     fn hardware(&self) -> HeaderMap {
-        let engram = if self.config.engram_numel() > 0 { "1" } else { "0" };
-        let (memory_gb, cpu) = (self.trainer.memory_gb, devices::is_cpu(&self.trainer.device));
-        let batch = placement::recommend_batch_size(&self.config, memory_gb, self.config.max_seq_len, cpu);
+        let engram = if self.config.engram_numel() > 0 {
+            "1"
+        } else {
+            "0"
+        };
+        let (memory_gb, cpu) = (
+            self.trainer.memory_gb,
+            devices::is_cpu(&self.trainer.device),
+        );
+        let batch =
+            placement::recommend_batch_size(&self.config, memory_gb, self.config.max_seq_len, cpu);
         let headers = [
             ("x-client-backend", self.backend.to_owned()),
             ("x-client-batch-size", batch.to_string()),
-            ("x-client-batch-size-declared", self.declared.unwrap_or(batch).to_string()),
+            (
+                "x-client-batch-size-declared",
+                self.declared.unwrap_or(batch).to_string(),
+            ),
             ("x-client-oom-downscales", "0".into()),
             ("x-client-vram-gb", format!("{memory_gb:.2}")),
             ("x-client-gpu-name", self.gpu.clone()),
@@ -223,10 +236,18 @@ impl Client {
             ("x-client-compute-cap", String::new()),
         ];
         // Measured on this device's finished tasks: absent until the first.
-        let measured = self.throughput.reported().map(|rate| ("x-client-tokens-per-sec", format!("{rate:.0}")));
+        let measured = self
+            .throughput
+            .reported()
+            .map(|rate| ("x-client-tokens-per-sec", format!("{rate:.0}")));
         let headers = headers.into_iter().chain(measured);
         headers
-            .filter_map(|(name, value)| Some((HeaderName::from_static(name), HeaderValue::from_str(&value).ok()?)))
+            .filter_map(|(name, value)| {
+                Some((
+                    HeaderName::from_static(name),
+                    HeaderValue::from_str(&value).ok()?,
+                ))
+            })
             .collect()
     }
 
@@ -239,7 +260,14 @@ impl Client {
                 break (Exit::Done, None);
             }
             count += 1;
-            log::info!("Round {count}{}", if max > 0 { format!("/{max}") } else { String::new() });
+            log::info!(
+                "Round {count}{}",
+                if max > 0 {
+                    format!("/{max}")
+                } else {
+                    String::new()
+                }
+            );
             match self.round().await {
                 Ok(()) => fails = 0,
                 Err(End::Task(Stop::Skip(reason))) => {
@@ -254,7 +282,9 @@ impl Client {
                     break (Exit::Aborted, Some(format!("Training stopped: {reason}")));
                 }
                 Err(End::Refused(reason)) => {
-                    let reason = format!("The coordinator refused to hand out work ({reason}). Training stopped.");
+                    let reason = format!(
+                        "The coordinator refused to hand out work ({reason}). Training stopped."
+                    );
                     break (Exit::Refused, Some(reason));
                 }
             }
@@ -269,7 +299,11 @@ impl Client {
                 break (Exit::Done, None);
             }
             // Every retry downloads the weights again.
-            let wait = if fails == 0 { 10 } else { (10 << (fails - 1).min(5)).min(300) };
+            let wait = if fails == 0 {
+                10
+            } else {
+                (10 << (fails - 1).min(5)).min(300)
+            };
             if fails == 0 {
                 log::info!("Round complete. Next round in {wait}s...");
             } else {
@@ -283,16 +317,26 @@ impl Client {
             log::info!("{reason}");
         }
         // The last delta uploads to the end, unless the user is quitting.
-        self.uploader.finish(self.control.stop.is_set().then(|| secs(15.0))).await;
+        self.uploader
+            .finish(self.control.stop.is_set().then(|| secs(15.0)))
+            .await;
         (exit, reason)
     }
 
     async fn round(&mut self) -> Result<(), End> {
         view::status(Status::Waiting);
         let stop = &self.control.stop;
-        let Some(status) = self.coordinator.wait_for_round(stop).await? else { return Ok(()) };
-        let heartbeat = Heartbeat::start(self.coordinator.clone(), status["current_round"].clone(), stop);
-        let result = self.task(&heartbeat, status["current_round"].as_u64().unwrap_or(0)).await;
+        let Some(status) = self.coordinator.wait_for_round(stop).await? else {
+            return Ok(());
+        };
+        let heartbeat = Heartbeat::start(
+            self.coordinator.clone(),
+            status["current_round"].clone(),
+            stop,
+        );
+        let result = self
+            .task(&heartbeat, status["current_round"].as_u64().unwrap_or(0))
+            .await;
         let rejected = heartbeat.close().await;
         if !self.uploader.active() {
             remove_stale_deltas(&self.trainer.dir);
@@ -301,9 +345,9 @@ impl Client {
             // The heartbeat's refusal ends training whatever else ended the round, unless the user did.
             (Some(reason), result) if !self.control.stop.is_set() => match result {
                 Err(End::Refused(reason)) => Err(End::Refused(reason)),
-                Err(End::Task(stop @ (Stop::Failed(_) | Stop::Abort(_)))) => {
-                    Err(End::Refused(format!("{reason} (the round had also failed: {stop})")))
-                }
+                Err(End::Task(stop @ (Stop::Failed(_) | Stop::Abort(_)))) => Err(End::Refused(
+                    format!("{reason} (the round had also failed: {stop})"),
+                )),
                 _ => Err(End::Refused(reason)),
             },
             (_, result) => result,
@@ -314,7 +358,13 @@ impl Client {
     async fn task(&mut self, heartbeat: &Heartbeat, round: u64) -> Result<(), End> {
         let hardware = self.hardware();
         log::info!("Fetching task metadata...");
-        let Some(metadata) = self.coordinator.task_metadata(&hardware, &heartbeat.end).await? else { return Ok(()) };
+        let Some(metadata) = self
+            .coordinator
+            .task_metadata(&hardware, &heartbeat.end)
+            .await?
+        else {
+            return Ok(());
+        };
         let mut task = Task::parse(&metadata, self.config)?;
         if self.uploader.uploading(&task.id) {
             let id = shown(&task.id);
@@ -344,33 +394,65 @@ impl Client {
             Some(start) => start,
             None => {
                 log::info!("Downloading weights from coordinator...");
-                let payload = self.coordinator.task_payload(&hardware, &self.config, &heartbeat.end).await?;
-                let Some((metadata, start)) = payload else { return Ok(()) };
+                let payload = self
+                    .coordinator
+                    .task_payload(&hardware, &self.config, &heartbeat.end)
+                    .await?;
+                let Some((metadata, start)) = payload else {
+                    return Ok(());
+                };
                 task = Task::parse(&metadata, self.config)?;
                 heartbeat.track(Some(&task.id));
                 start
             }
         };
         view::status(Status::Preparing);
-        let Some(windows) = self.control.stop.unless(data::load(&self.http, &self.hub, &task.data)).await else {
+        let Some(windows) = self
+            .control
+            .stop
+            .unless(data::load(&self.http, &self.hub, &task.data))
+            .await
+        else {
             return Ok(());
         };
         let windows = windows.map_err(Stop::from)?;
         let (chunk, count, steps, batch) = (task.data.chunk, windows.len(), task.steps, task.batch);
-        log::info!("[COHORT] chunk {chunk}: {count} windows for {steps} steps x bs {batch}, in the pool's order");
+        log::info!(
+            "[COHORT] chunk {chunk}: {count} windows for {steps} steps x bs {batch}, in the pool's order"
+        );
         self.declared = Some(self.trainer.place(&task).estimate);
 
         let task_id = task.id.clone();
         let (trainer, stop) = (Arc::clone(&self.trainer), heartbeat.end.clone());
         let training = tokio::task::spawn_blocking(move || {
             let mut trained = None;
-            let result = trainer.run(&task, &start, windows, || stop.is_set(), |event| match event {
-                Event::Status(status) => view::status(status),
-                Event::Step { step, steps, loss, tokens_per_sec, seconds_left } => {
-                    view::step(Step { step, steps, loss, tokens_per_sec, minutes_left: seconds_left / 60.0, round });
-                }
-                Event::Trained { tokens, seconds } => trained = Some((tokens, seconds)),
-            });
+            let result = trainer.run(
+                &task,
+                &start,
+                windows,
+                || stop.is_set(),
+                |event| match event {
+                    Event::Status(status) => view::status(status),
+                    Event::Step {
+                        step,
+                        steps,
+                        loss,
+                        tokens_per_sec,
+                        seconds_left,
+                        ..
+                    } => {
+                        view::step(Step {
+                            step,
+                            steps,
+                            loss,
+                            tokens_per_sec,
+                            minutes_left: seconds_left / 60.0,
+                            round,
+                        });
+                    }
+                    Event::Trained { tokens, seconds } => trained = Some((tokens, seconds)),
+                },
+            );
             (result, trained)
         });
         // A panic, such as running out of GPU memory, would come back every round.
@@ -399,7 +481,9 @@ impl Client {
                 let _ = stop.unless(weights::prefetch(&http, &cache, &config)).await;
             }) as Then
         });
-        self.uploader.hand_over(&self.coordinator, delta, task_id, heartbeat, then).await;
+        self.uploader
+            .hand_over(&self.coordinator, delta, task_id, heartbeat, then)
+            .await;
         Ok(())
     }
 }
@@ -407,11 +491,19 @@ impl Client {
 /// Removes the delta files left over for an hour: an upload that failed to delete its own,
 /// or a run that was killed.
 fn remove_stale_deltas(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let age = entry.metadata().and_then(|file| file.modified()).ok().and_then(|modified| modified.elapsed().ok());
-        let stale = name.starts_with("delta-") && name.ends_with(".gz") && age.is_some_and(|age| age > STALE_DELTA);
+        let age = entry
+            .metadata()
+            .and_then(|file| file.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok());
+        let stale = name.starts_with("delta-")
+            && name.ends_with(".gz")
+            && age.is_some_and(|age| age > STALE_DELTA);
         if stale && fs::remove_file(entry.path()).is_ok() {
             log::info!("[cache] removed stale {name}");
         }
@@ -424,10 +516,19 @@ async fn token(args: &Args, dir: &Path) -> Result<Option<String>, String> {
         return Ok(None);
     }
     let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-    if let Some(token) = args.token.clone().filter(|token| !token.is_empty()).or_else(|| env("CROWDGPT_TOKEN")) {
+    if let Some(token) = args
+        .token
+        .clone()
+        .filter(|token| !token.is_empty())
+        .or_else(|| env("CROWDGPT_TOKEN"))
+    {
         return Ok(Some(token));
     }
-    let password = args.password.clone().filter(|password| !password.is_empty()).or_else(|| env("CROWDGPT_PASSWORD"));
+    let password = args
+        .password
+        .clone()
+        .filter(|password| !password.is_empty())
+        .or_else(|| env("CROWDGPT_PASSWORD"));
     match (&args.user, password) {
         (Some(user), Some(password)) => {
             let token = coordinator::login(&args.server, user, &password).await;
@@ -445,7 +546,9 @@ async fn token(args: &Args, dir: &Path) -> Result<Option<String>, String> {
 /// Ctrl+C and SIGTERM quit, as in client.py.
 fn quit_on_signals(control: &Control) {
     #[cfg(unix)]
-    if let Ok(mut terminate) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+    if let Ok(mut terminate) =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+    {
         let control = control.clone();
         tokio::spawn(async move {
             while terminate.recv().await.is_some() {
@@ -466,8 +569,16 @@ fn open_dashboard(args: &Args, dir: &Path, backend: &str, control: &Control) {
     if !args.dashboard() {
         return;
     }
-    let username = args.user.clone().or_else(|| state::saved_username(dir)).unwrap_or("saved session".into());
-    let header = Header { username, server: args.server.clone(), backend: backend.into() };
+    let username = args
+        .user
+        .clone()
+        .or_else(|| state::saved_username(dir))
+        .unwrap_or("saved session".into());
+    let header = Header {
+        username,
+        server: args.server.clone(),
+        backend: backend.into(),
+    };
     let (dashboard, mut keys) = match Dashboard::start(header) {
         Ok(started) => started,
         Err(error) => {
@@ -509,9 +620,15 @@ async fn start(args: &Args) -> Exit {
     let (backend, gpu) = (args.device.backend(), devices::name(&device));
     let device_id = state::device_id(&dir);
     let short: String = device_id.chars().take(8).collect();
-    log::info!("Training on {gpu} ({backend}), device id {short}…, coordinator {}", args.server);
+    log::info!(
+        "Training on {gpu} ({backend}), device id {short}…, coordinator {}",
+        args.server
+    );
     let memory_gb = args.placement.memory(&device);
-    let (coordinator, http) = match (Coordinator::new(&args.server, token.as_deref(), &device_id), net::client()) {
+    let (coordinator, http) = match (
+        Coordinator::new(&args.server, token.as_deref(), &device_id),
+        net::client(),
+    ) {
         (Ok(coordinator), Ok(http)) => (coordinator, http),
         (Err(error), _) => {
             eprintln!("crowdgpt-burn run: {error}");
@@ -526,15 +643,25 @@ async fn start(args: &Args) -> Exit {
     quit_on_signals(&control);
     open_dashboard(args, &dir, backend, &control);
     let config = ModelConfig::default();
+    let trainer = Trainer {
+        device,
+        chunks: args.chunks,
+        memory_gb,
+        layout: args.placement.layout,
+        dir: dir.clone(),
+    };
     let mut client = Client {
         coordinator,
-        trainer: Arc::new(Trainer { device, chunks: args.chunks, memory_gb, layout: args.placement.layout, dir: dir.clone() }),
+        trainer: Arc::new(trainer),
         config,
         hub: data::HUB.into(),
         http,
         cache,
         backend,
-        throughput: Throughput { path: dir.join("throughput.json"), key: format!("{backend}|{gpu}") },
+        throughput: Throughput {
+            path: dir.join("throughput.json"),
+            key: format!("{backend}|{gpu}"),
+        },
         gpu,
         declared: None,
         uploader: Uploader::default(),
@@ -557,7 +684,9 @@ async fn start(args: &Args) -> Exit {
 }
 
 pub fn run(args: &Args) -> ExitCode {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
     let exit = runtime.map_or_else(
         |error| {
             eprintln!("crowdgpt-burn run: {error}");
@@ -582,7 +711,10 @@ mod tests {
     use crate::task::tests::{TINY, metadata, payload, text, trainer, windows};
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crowdgpt-burn-client-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "crowdgpt-burn-client-{name}-{}",
+            std::process::id()
+        ));
         fs::remove_dir_all(&dir).ok();
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -599,7 +731,10 @@ mod tests {
             backend: Selector::Cpu.backend(),
             gpu: "CPU".into(),
             declared: None,
-            throughput: Throughput { path: dir.join("throughput.json"), key: "BURN-CPU|CPU".into() },
+            throughput: Throughput {
+                path: dir.join("throughput.json"),
+                key: "BURN-CPU|CPU".into(),
+            },
             uploader: Uploader::default(),
             prefetch: false,
             control: Control::default(),
@@ -615,7 +750,11 @@ mod tests {
     }
 
     /// The same, taking `upload` to answer an upload.
-    fn slow_coordinator(metadata: Value, tokens: &[u32], upload: Duration) -> (Server, Arc<Mutex<Vec<Vec<u8>>>>) {
+    fn slow_coordinator(
+        metadata: Value,
+        tokens: &[u32],
+        upload: Duration,
+    ) -> (Server, Arc<Mutex<Vec<Vec<u8>>>>) {
         busy_coordinator(metadata, tokens, upload, || false)
     }
 
@@ -627,17 +766,32 @@ mod tests {
         busy: impl Fn() -> bool + Send + 'static,
     ) -> (Server, Arc<Mutex<Vec<Vec<u8>>>>) {
         let payload = payload(&metadata, None);
-        let chunk: Vec<u8> = tokens.iter().flat_map(|token| token.to_le_bytes()).collect();
+        let chunk: Vec<u8> = tokens
+            .iter()
+            .flat_map(|token| token.to_le_bytes())
+            .collect();
         let deltas = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&deltas);
         let server = Server::new(move |request| match request.path() {
-            "/fl/round_status" if busy() => fake::Reply::json(200, json!({"current_round": 1, "is_aggregating": true})),
-            "/fl/round_status" => fake::Reply::json(200, json!({"current_round": 1, "max_round_hours": 2, "round_elapsed_hours": 0})),
+            "/fl/round_status" if busy() => {
+                fake::Reply::json(200, json!({"current_round": 1, "is_aggregating": true}))
+            }
+            "/fl/round_status" => fake::Reply::json(
+                200,
+                json!({"current_round": 1, "max_round_hours": 2, "round_elapsed_hours": 0}),
+            ),
             "/fl/heartbeat" => fake::Reply::json(200, json!({"status": "ok", "task": "active"})),
-            "/fl/task" if request.target.contains("skip_weights=true") => fake::Reply::json(200, metadata.clone()),
+            "/fl/task" if request.target.contains("skip_weights=true") => {
+                fake::Reply::json(200, metadata.clone())
+            }
             "/fl/task" => fake::Reply::new(200, payload.clone()),
-            CHUNK => match request.header("range").and_then(|range| range.strip_prefix("bytes=")?.split_once('-')) {
-                Some((start, end)) => fake::Reply::new(206, &chunk[start.parse().unwrap()..=end.parse().unwrap()]),
+            CHUNK => match request
+                .header("range")
+                .and_then(|range| range.strip_prefix("bytes=")?.split_once('-'))
+            {
+                Some((start, end)) => {
+                    fake::Reply::new(206, &chunk[start.parse().unwrap()..=end.parse().unwrap()])
+                }
                 None => fake::Reply::new(200, chunk.clone()),
             },
             "/fl/submit" => {
@@ -666,38 +820,97 @@ mod tests {
 
         let (metadata, start) = weights::from_payload(payload(&metadata, None), &TINY).unwrap();
         let task = Task::parse(&metadata, TINY).unwrap();
-        let reference = trainer(&scratch("reference")).run(&task, &start, windows(&task, &tokens), || false, |_| {});
-        assert_eq!(*deltas.lock().unwrap(), [fs::read(reference.unwrap().path).unwrap()]);
+        let reference = trainer(&scratch("reference")).run(
+            &task,
+            &start,
+            windows(&task, &tokens),
+            || false,
+            |_| {},
+        );
+        assert_eq!(
+            *deltas.lock().unwrap(),
+            [fs::read(reference.unwrap().path).unwrap()]
+        );
 
         let targets = server.targets();
-        let beats = |target: &&String| target.starts_with("GET /fl/heartbeat") || target == &"GET /fl/round_status";
-        let main: Vec<_> = targets.iter().skip(1).filter(|target| !beats(target)).collect();
+        let beats = |target: &&String| {
+            target.starts_with("GET /fl/heartbeat") || target == &"GET /fl/round_status"
+        };
+        let main: Vec<_> = targets
+            .iter()
+            .skip(1)
+            .filter(|target| !beats(target))
+            .collect();
         assert_eq!(targets[0], "GET /fl/round_status");
-        assert_eq!(main, [
-            "GET /fl/task?format=bf16&skip_weights=true",
-            "GET /fl/task?format=bf16",
-            &format!("HEAD {CHUNK}"),
-            &format!("GET {CHUNK}"),
-            "POST /fl/submit",
-        ]);
+        assert_eq!(
+            main,
+            [
+                "GET /fl/task?format=bf16&skip_weights=true",
+                "GET /fl/task?format=bf16",
+                &format!("HEAD {CHUNK}"),
+                &format!("GET {CHUNK}"),
+                "POST /fl/submit",
+            ]
+        );
         assert!(targets.contains(&"GET /fl/heartbeat?taskId=t".into()));
 
-        let request = server.requests().into_iter().find(|request| request.target.contains("skip_weights")).unwrap();
+        let request = server
+            .requests()
+            .into_iter()
+            .find(|request| request.target.contains("skip_weights"))
+            .unwrap();
         let names = [
-            "authorization", "x-client-device", "x-client-version", "x-client-backend", "x-client-batch-size",
-            "x-client-batch-size-declared", "x-client-oom-downscales", "x-client-vram-gb", "x-client-gpu-name",
-            "x-client-autocast", "x-client-optim", "x-client-optim-can-fp32", "x-client-optim-can-8bit",
-            "x-client-engram", "x-client-delta-codec", "x-client-target-lr", "x-client-target-warmup",
-            "x-client-compiled", "x-client-compute-cap", "x-client-tokens-per-sec",
+            "authorization",
+            "x-client-device",
+            "x-client-version",
+            "x-client-backend",
+            "x-client-batch-size",
+            "x-client-batch-size-declared",
+            "x-client-oom-downscales",
+            "x-client-vram-gb",
+            "x-client-gpu-name",
+            "x-client-autocast",
+            "x-client-optim",
+            "x-client-optim-can-fp32",
+            "x-client-optim-can-8bit",
+            "x-client-engram",
+            "x-client-delta-codec",
+            "x-client-target-lr",
+            "x-client-target-warmup",
+            "x-client-compiled",
+            "x-client-compute-cap",
+            "x-client-tokens-per-sec",
         ];
         let want = [
-            Some("Bearer tok"), Some("0123456789abcdef"), Some("4.23"), Some("BURN-CPU"), Some("2"), Some("2"), Some("0"),
-            Some("8.00"), Some("CPU"), Some("fp32"), Some("adamw32"), Some("1"), Some("0"), Some("1"), Some("sparse"),
-            Some("1"), Some("1"), Some("0"), Some(""), None,
+            Some("Bearer tok"),
+            Some("0123456789abcdef"),
+            Some("4.23"),
+            Some("BURN-CPU"),
+            Some("2"),
+            Some("2"),
+            Some("0"),
+            Some("8.00"),
+            Some("CPU"),
+            Some("fp32"),
+            Some("adamw32"),
+            Some("1"),
+            Some("0"),
+            Some("1"),
+            Some("sparse"),
+            Some("1"),
+            Some("1"),
+            Some("0"),
+            Some(""),
+            None,
         ];
         assert_eq!(names.map(|name| request.header(name)), want);
         // Uploaded and deleted; five micro-steps are too few to measure the speed by.
-        assert!(fs::read_dir(&dir).unwrap().flatten().all(|entry| !entry.file_name().to_string_lossy().starts_with("delta-")));
+        assert!(
+            fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .all(|entry| !entry.file_name().to_string_lossy().starts_with("delta-"))
+        );
         assert!(!dir.join("throughput.json").exists());
     }
 
@@ -708,15 +921,29 @@ mod tests {
         let dir = scratch("stop");
         let (server, _) = coordinator(metadata(json!({"targetOptimizer": "adamw8bit"})), &text(7));
         let (exit, reason) = block_on(client(&server, &dir).rounds(0));
-        let want = "Training stopped: This task requires AdamW8bit, which crowdgpt-burn cannot run.";
+        let want =
+            "Training stopped: This task requires AdamW8bit, which crowdgpt-burn cannot run.";
         assert_eq!((exit, reason.as_deref()), (Exit::Aborted, Some(want)));
-        assert!(!server.targets().contains(&"GET /fl/task?format=bf16".into()));
+        assert!(
+            !server
+                .targets()
+                .contains(&"GET /fl/task?format=bf16".into())
+        );
 
         let (server, deltas) = coordinator(metadata(json!({"targetAutocast": "bf16"})), &text(7));
         assert_eq!(block_on(client(&server, &dir).rounds(2)).0, Exit::Done);
         let targets = server.targets();
-        assert_eq!(targets.iter().filter(|target| target.contains("skip_weights")).count(), 2);
-        assert!(!targets.contains(&"GET /fl/task?format=bf16".into()) && deltas.lock().unwrap().is_empty());
+        assert_eq!(
+            targets
+                .iter()
+                .filter(|target| target.contains("skip_weights"))
+                .count(),
+            2
+        );
+        assert!(
+            !targets.contains(&"GET /fl/task?format=bf16".into())
+                && deltas.lock().unwrap().is_empty()
+        );
 
         let banned = Server::new(|_| fake::Reply::json(403, json!({"detail": "client banned"})));
         let (exit, reason) = block_on(client(&banned, &dir).rounds(0));
@@ -743,11 +970,20 @@ mod tests {
     fn uploading_tasks_are_not_trained_again() {
         let metadata = metadata(json!({"targetLocalSteps": 2, "targetAccumSteps": 1}));
         let (server, deltas) = slow_coordinator(metadata, &text(7), Duration::from_millis(400));
-        assert_eq!(block_on(client(&server, &scratch("again")).rounds(2)).0, Exit::Done);
+        assert_eq!(
+            block_on(client(&server, &scratch("again")).rounds(2)).0,
+            Exit::Done
+        );
         let targets = server.targets();
         let count = |target: &str| targets.iter().filter(|got| *got == target).count();
         assert_eq!(count("GET /fl/task?format=bf16&skip_weights=true"), 2);
-        assert_eq!((count("GET /fl/task?format=bf16"), deltas.lock().unwrap().len()), (1, 1));
+        assert_eq!(
+            (
+                count("GET /fl/task?format=bf16"),
+                deltas.lock().unwrap().len()
+            ),
+            (1, 1)
+        );
     }
 
     /// client.py's heartbeat asks about the task from its metadata on: a task the coordinator
@@ -760,20 +996,33 @@ mod tests {
         let server = Server::new(move |request| match request.path() {
             "/fl/round_status" => fake::Reply::json(200, json!({"current_round": 1})),
             "/fl/heartbeat" => {
-                let gone = downloading.is_some_and(|since| since.elapsed() < Duration::from_millis(300));
-                fake::Reply::json(200, json!({"status": "ok", "task": if gone { "gone" } else { "active" }}))
+                let gone =
+                    downloading.is_some_and(|since| since.elapsed() < Duration::from_millis(300));
+                fake::Reply::json(
+                    200,
+                    json!({"status": "ok", "task": if gone { "gone" } else { "active" }}),
+                )
             }
-            "/fl/task" if request.target.contains("skip_weights=true") => fake::Reply::json(200, metadata.clone()),
+            "/fl/task" if request.target.contains("skip_weights=true") => {
+                fake::Reply::json(200, metadata.clone())
+            }
             "/fl/task" => {
                 downloading = Some(Instant::now());
                 fake::Reply::new(200, payload.clone()).delayed(Duration::from_millis(300))
             }
             _ => fake::Reply::new(404, ""),
         });
-        assert_eq!(block_on(client(&server, &scratch("gone")).rounds(1)).0, Exit::Done);
+        assert_eq!(
+            block_on(client(&server, &scratch("gone")).rounds(1)).0,
+            Exit::Done
+        );
         let targets = server.targets();
         assert!(targets.contains(&"GET /fl/heartbeat?taskId=t".into()));
-        assert!(!targets.iter().any(|target| target.contains("chunk_0000") || target == "POST /fl/submit"));
+        assert!(
+            !targets
+                .iter()
+                .any(|target| target.contains("chunk_0000") || target == "POST /fl/submit")
+        );
     }
 
     /// `X-Client-Tokens-Per-Sec`: this device's slowest measured speed, in whole tokens per
@@ -785,7 +1034,11 @@ mod tests {
         let client = client(&server, &dir);
         let reported = |rate: f64| {
             let devices = json!({"BURN-CPU|CPU": {"fp32": {"tok_s": rate}}, "BURN-VULKAN|GPU": {"fp32": {"tok_s": 1.0}}});
-            fs::write(&client.throughput.path, json!({"devices": devices}).to_string()).unwrap();
+            fs::write(
+                &client.throughput.path,
+                json!({"devices": devices}).to_string(),
+            )
+            .unwrap();
             let header = client.hardware().get("x-client-tokens-per-sec").cloned();
             header.map(|value| value.to_str().unwrap().to_owned())
         };
@@ -800,7 +1053,13 @@ mod tests {
         let stopped = block_on(async {
             quit_on_signals(&control);
             let pid = std::process::id().to_string();
-            assert!(std::process::Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
+            assert!(
+                std::process::Command::new("kill")
+                    .args(["-TERM", &pid])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
             control.stop.sleep(Duration::from_secs(5)).await
         });
         assert!(stopped && control.quitting());
@@ -811,7 +1070,10 @@ mod tests {
     #[test]
     fn pauses_like_client() {
         let dir = scratch("pause");
-        let (server, deltas) = coordinator(metadata(json!({"targetLocalSteps": 2, "targetAccumSteps": 1})), &text(7));
+        let (server, deltas) = coordinator(
+            metadata(json!({"targetLocalSteps": 2, "targetAccumSteps": 1})),
+            &text(7),
+        );
         let mut paused = client(&server, &dir);
         let control = paused.control.clone();
         control.toggle();
@@ -834,7 +1096,9 @@ mod tests {
         let pressed = Arc::new(AtomicBool::new(false));
         let busy = Arc::clone(&pressed);
         let metadata = metadata(json!({"targetLocalSteps": 2, "targetAccumSteps": 1}));
-        let (server, deltas) = busy_coordinator(metadata, &text(7), Duration::ZERO, move || !busy.load(Ordering::Relaxed));
+        let (server, deltas) = busy_coordinator(metadata, &text(7), Duration::ZERO, move || {
+            !busy.load(Ordering::Relaxed)
+        });
         let mut waiting = client(&server, &dir);
         let control = waiting.control.clone();
         let exit = thread::scope(|scope| {
@@ -849,7 +1113,10 @@ mod tests {
             });
             block_on(waiting.rounds(1))
         });
-        assert_eq!((exit, deltas.lock().unwrap().len()), ((Exit::Done, None), 1));
+        assert_eq!(
+            (exit, deltas.lock().unwrap().len()),
+            ((Exit::Done, None), 1)
+        );
 
         let quit = client(&server, &dir);
         quit.control.toggle();
@@ -865,12 +1132,25 @@ mod tests {
     fn stale_deltas_are_removed() {
         let dir = scratch("stale");
         let hours_ago = |hours: u64| SystemTime::now() - Duration::from_secs(hours * 3600);
-        for (name, at) in [("delta-1-0.gz", hours_ago(2)), ("delta-1-1.gz", hours_ago(0)), ("device_id.json", hours_ago(5))] {
+        for (name, at) in [
+            ("delta-1-0.gz", hours_ago(2)),
+            ("delta-1-1.gz", hours_ago(0)),
+            ("device_id.json", hours_ago(5)),
+        ] {
             fs::write(dir.join(name), "x").unwrap();
-            File::options().write(true).open(dir.join(name)).unwrap().set_modified(at).unwrap();
+            File::options()
+                .write(true)
+                .open(dir.join(name))
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
         }
         remove_stale_deltas(&dir);
-        let mut left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().map(|entry| entry.file_name().into_string().unwrap()).collect();
+        let mut left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().into_string().unwrap())
+            .collect();
         left.sort();
         assert_eq!(left, ["delta-1-1.gz", "device_id.json"]);
 
@@ -878,7 +1158,12 @@ mod tests {
         let dir = scratch("uploading");
         let old = dir.join("delta-1-0.gz");
         fs::write(&old, "x").unwrap();
-        File::options().write(true).open(&old).unwrap().set_modified(hours_ago(2)).unwrap();
+        File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(hours_ago(2))
+            .unwrap();
         let metadata = metadata(json!({"targetLocalSteps": 2, "targetAccumSteps": 1}));
         let (server, deltas) = slow_coordinator(metadata, &text(7), Duration::from_millis(400));
         assert_eq!(block_on(client(&server, &dir).rounds(1)).0, Exit::Done);

@@ -58,10 +58,17 @@ impl Weights {
         let file = File::open(path)?;
         let bytes = file.metadata()?.len();
         if bytes % 4 != 0 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{}: not whole fp32 values", path.display())));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: not whole fp32 values", path.display()),
+            ));
         }
         let len = usize::try_from(bytes / 4).map_err(io::Error::other)?;
-        Ok(Self::Streams(VecDeque::from([Stream { from: Box::new(BufReader::new(file)), format: Format::F32, len }])))
+        Ok(Self::Streams(VecDeque::from([Stream {
+            from: Box::new(BufReader::new(file)),
+            format: Format::F32,
+            len,
+        }])))
     }
 
     /// The next `len` weights; `init` draws each one of a random model.
@@ -85,16 +92,24 @@ fn read(streams: &mut VecDeque<Stream>, len: usize) -> io::Result<Vec<f32>> {
     let mut values = Vec::with_capacity(len);
     let mut buffer = vec![0; 1 << 20];
     while values.len() < len {
-        let Some(stream) = streams.front_mut() else { return Err(io::ErrorKind::UnexpectedEof.into()) };
+        let Some(stream) = streams.front_mut() else {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        };
         if stream.len == 0 {
             streams.pop_front();
             continue;
         }
         let width = stream.format.width();
-        let count = (len - values.len()).min(stream.len).min(buffer.len() / width);
+        let count = (len - values.len())
+            .min(stream.len)
+            .min(buffer.len() / width);
         let bytes = &mut buffer[..count * width];
         stream.from.read_exact(bytes)?;
-        values.extend(bytes.chunks_exact(width).map(|value| stream.format.decode(value)));
+        values.extend(
+            bytes
+                .chunks_exact(width)
+                .map(|value| stream.format.decode(value)),
+        );
         stream.len -= count;
     }
     Ok(values)
@@ -116,17 +131,35 @@ mod tests {
 
     fn stream(bytes: Vec<u8>, format: Format) -> Stream {
         let len = bytes.len() / format.width();
-        Stream { from: Box::new(io::Cursor::new(bytes)), format, len }
+        Stream {
+            from: Box::new(io::Cursor::new(bytes)),
+            format,
+            len,
+        }
     }
 
     #[test]
     fn reads_cross_streams() {
         let first = [1.5f32, -2.25, 3.0e-3];
-        let second = [bf16::from_f32(0.5), bf16::from_f32(-7.0), bf16::MIN_POSITIVE_SUBNORMAL, bf16::NAN];
+        let second = [
+            bf16::from_f32(0.5),
+            bf16::from_f32(-7.0),
+            bf16::MIN_POSITIVE_SUBNORMAL,
+            bf16::NAN,
+        ];
         let mut weights = Weights::Streams(VecDeque::from([
-            stream(first.iter().flat_map(|value| value.to_le_bytes()).collect(), Format::F32),
+            stream(
+                first.iter().flat_map(|value| value.to_le_bytes()).collect(),
+                Format::F32,
+            ),
             stream(Vec::new(), Format::F16),
-            stream(second.iter().flat_map(|value| value.to_le_bytes()).collect(), Format::Bf16),
+            stream(
+                second
+                    .iter()
+                    .flat_map(|value| value.to_le_bytes())
+                    .collect(),
+                Format::Bf16,
+            ),
         ]));
         let unused = |_: &mut SplitMix64| unreachable!("read from the streams");
         assert_eq!(weights.take(2, unused), [1.5, -2.25]);

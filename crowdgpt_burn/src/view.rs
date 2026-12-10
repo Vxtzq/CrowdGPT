@@ -52,7 +52,12 @@ pub struct Step {
 }
 
 static DASHBOARD: RwLock<Option<Arc<Dashboard>>> = RwLock::new(None);
-static SHOWN: Mutex<Shown> = Mutex::new(Shown { step: None, step_line: None, progress: None, progress_line: None });
+static SHOWN: Mutex<Shown> = Mutex::new(Shown {
+    step: None,
+    step_line: None,
+    progress: None,
+    progress_line: None,
+});
 
 /// When each kind of event was last shown.
 struct Shown {
@@ -63,7 +68,10 @@ struct Shown {
 }
 
 fn dashboard() -> Option<Arc<Dashboard>> {
-    DASHBOARD.read().unwrap_or_else(PoisonError::into_inner).clone()
+    DASHBOARD
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
 }
 
 fn shown() -> MutexGuard<'static, Shown> {
@@ -87,7 +95,10 @@ pub fn attach(dashboard: Arc<Dashboard>) {
 }
 
 pub fn detach() -> Option<Arc<Dashboard>> {
-    DASHBOARD.write().unwrap_or_else(PoisonError::into_inner).take()
+    DASHBOARD
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
 }
 
 /// Whether `every` has passed since `last`, which becomes now if so.
@@ -143,7 +154,11 @@ pub fn progress(done: u64, total: u64) {
     } else if due(&mut shown().progress_line, Duration::from_secs(5)) {
         const MIB: f64 = (1 << 20) as f64;
         let (done, total) = (done as f64 / MIB, total as f64 / MIB);
-        let percent = if total > 0.0 { 100.0 * done / total } else { 0.0 };
+        let percent = if total > 0.0 {
+            100.0 * done / total
+        } else {
+            0.0
+        };
         log::info!("[progress] {percent:.1}% ({done:.0}/{total:.0} MB)");
     }
 }
@@ -158,8 +173,17 @@ pub fn step(step: Step) {
         return dashboard.step(step);
     }
     if due(&mut shown().step_line, Duration::from_secs(10)) {
-        let Step { step, steps, loss, tokens_per_sec, minutes_left, .. } = step;
-        log::info!("[train] step {step}/{steps} loss={loss:.4} tps={tokens_per_sec:.0} left={minutes_left:.0}m");
+        let Step {
+            step,
+            steps,
+            loss,
+            tokens_per_sec,
+            minutes_left,
+            ..
+        } = step;
+        log::info!(
+            "[train] step {step}/{steps} loss={loss:.4} tps={tokens_per_sec:.0} left={minutes_left:.0}m"
+        );
     }
 }
 

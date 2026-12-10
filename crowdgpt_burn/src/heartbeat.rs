@@ -32,8 +32,19 @@ impl Heartbeat {
     /// Starts beating for `round`; `stop` is the user's stop.
     pub fn start(coordinator: Coordinator, round: Value, stop: &Flag) -> Self {
         let (beat, end, shutdown) = (Arc::default(), stop.child(), stop.child());
-        let task = tokio::spawn(run(coordinator, round, Arc::clone(&beat), end.clone(), shutdown.clone()));
-        Self { beat, end, shutdown, task }
+        let task = tokio::spawn(run(
+            coordinator,
+            round,
+            Arc::clone(&beat),
+            end.clone(),
+            shutdown.clone(),
+        ));
+        Self {
+            beat,
+            end,
+            shutdown,
+            task,
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Beat> {
@@ -69,7 +80,13 @@ impl Heartbeat {
     }
 }
 
-async fn run(coordinator: Coordinator, round: Value, beat: Arc<Mutex<Beat>>, end: Flag, shutdown: Flag) {
+async fn run(
+    coordinator: Coordinator,
+    round: Value,
+    beat: Arc<Mutex<Beat>>,
+    end: Flag,
+    shutdown: Flag,
+) {
     let lock = || beat.lock().expect("no panic holds it");
     let end_round = |reason: String| {
         let beat = lock();
@@ -113,7 +130,9 @@ async fn run(coordinator: Coordinator, round: Value, beat: Arc<Mutex<Beat>>, end
                     && status.status == 403
                 {
                     let reason = status.detail();
-                    if !reason.is_empty() && reject(format!("coordinator rejected: HTTP 403 — {reason}")) {
+                    if !reason.is_empty()
+                        && reject(format!("coordinator rejected: HTTP 403 — {reason}"))
+                    {
                         detail = reason;
                     }
                 }
@@ -126,7 +145,11 @@ async fn run(coordinator: Coordinator, round: Value, beat: Arc<Mutex<Beat>>, end
                 match status.status.as_u16() {
                     403 => {
                         let detail = status.detail();
-                        let detail = if detail.is_empty() { "forbidden".into() } else { detail };
+                        let detail = if detail.is_empty() {
+                            "forbidden".into()
+                        } else {
+                            detail
+                        };
                         if reject(format!("coordinator rejected: HTTP 403 — {detail}")) {
                             refused(&detail);
                         }
@@ -136,9 +159,15 @@ async fn run(coordinator: Coordinator, round: Value, beat: Arc<Mutex<Beat>>, end
                         let status = status.json();
                         let current = status.get("current_round").unwrap_or(&round);
                         if *current != round {
-                            end_round(format!("The coordinator moved on from round {}.", shown(&round)));
+                            end_round(format!(
+                                "The coordinator moved on from round {}.",
+                                shown(&round)
+                            ));
                         } else if at_upload_cutoff(&status) {
-                            end_round(format!("Round {} reached the 3-minute upload cutoff.", shown(&round)));
+                            end_round(format!(
+                                "Round {} reached the 3-minute upload cutoff.",
+                                shown(&round)
+                            ));
                         }
                     }
                     _ => {}
@@ -170,20 +199,37 @@ mod tests {
     }
 
     fn copy(reply: &fake::Reply) -> fake::Reply {
-        fake::Reply { status: reply.status, headers: reply.headers.clone(), body: reply.body.clone(), delay: reply.delay }
+        fake::Reply {
+            status: reply.status,
+            headers: reply.headers.clone(),
+            body: reply.body.clone(),
+            delay: reply.delay,
+        }
     }
 
     impl Scene {
         fn new() -> Self {
-            let beat = Arc::new(Mutex::new(reply(200, json!({"status": "ok", "task": "active"}))));
-            let status = Arc::new(Mutex::new(reply(200, json!({"current_round": 4, "max_round_hours": 2, "round_elapsed_hours": 1}))));
+            let beat = Arc::new(Mutex::new(reply(
+                200,
+                json!({"status": "ok", "task": "active"}),
+            )));
+            let status = Arc::new(Mutex::new(reply(
+                200,
+                json!({"current_round": 4, "max_round_hours": 2, "round_elapsed_hours": 1}),
+            )));
             let (beats, statuses) = (Arc::clone(&beat), Arc::clone(&status));
             let server = Server::new(move |request| match request.path() {
-                "/fl/heartbeat" if request.target.ends_with("taskId=gone%201") => reply(200, json!({"status": "ok", "task": "gone"})),
+                "/fl/heartbeat" if request.target.ends_with("taskId=gone%201") => {
+                    reply(200, json!({"status": "ok", "task": "gone"}))
+                }
                 "/fl/heartbeat" => copy(&beats.lock().unwrap()),
                 _ => copy(&statuses.lock().unwrap()),
             });
-            Self { server, beat, status }
+            Self {
+                server,
+                beat,
+                status,
+            }
         }
 
         fn start(&self, stop: &Flag) -> Heartbeat {
@@ -192,14 +238,21 @@ mod tests {
         }
 
         fn count(&self, path: &str) -> usize {
-            self.server.requests().iter().filter(|request| request.path() == path).count()
+            self.server
+                .requests()
+                .iter()
+                .filter(|request| request.path() == path)
+                .count()
         }
     }
 
     async fn until(what: &str, done: impl Fn() -> bool) {
         let started = Instant::now();
         while !done() {
-            assert!(started.elapsed() < Duration::from_secs(5), "{what} never happened");
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "{what} never happened"
+            );
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
     }
@@ -221,7 +274,10 @@ mod tests {
             assert_eq!(heartbeat.close().await, None);
 
             let next = reply(200, json!({"current_round": 5}));
-            let cutoff = reply(200, json!({"current_round": 4, "max_round_hours": 2, "round_elapsed_hours": 1.97}));
+            let cutoff = reply(
+                200,
+                json!({"current_round": 4, "max_round_hours": 2, "round_elapsed_hours": 1.97}),
+            );
             for status in [next, cutoff] {
                 let scene = Scene::new();
                 let heartbeat = scene.start(&Flag::default());
@@ -238,7 +294,10 @@ mod tests {
             assert!(heartbeat.commit());
             *scene.status.lock().unwrap() = reply(200, json!({"current_round": 5}));
             let seen = scene.count("/fl/round_status");
-            until("two more beats", || scene.count("/fl/round_status") >= seen + 2).await;
+            until("two more beats", || {
+                scene.count("/fl/round_status") >= seen + 2
+            })
+            .await;
             assert!(!heartbeat.end.is_set());
             heartbeat.close().await;
         });
@@ -252,7 +311,8 @@ mod tests {
             let scene = Scene::new();
             let heartbeat = scene.start(&Flag::default());
             until("a beat", || scene.count("/fl/round_status") >= 1).await;
-            *scene.status.lock().unwrap() = reply(403, json!({"detail": "account suspended (u-1)"}));
+            *scene.status.lock().unwrap() =
+                reply(403, json!({"detail": "account suspended (u-1)"}));
             *scene.beat.lock().unwrap() = reply(200, json!({"status": "blocked"}));
             until("the refusal", || heartbeat.rejected()).await;
             assert!(heartbeat.end.is_set());
@@ -260,7 +320,10 @@ mod tests {
             let beats = scene.count("/fl/heartbeat");
             tokio::time::sleep(Duration::from_millis(60)).await;
             assert_eq!(scene.count("/fl/heartbeat"), beats);
-            assert_eq!(heartbeat.close().await.as_deref(), Some("coordinator rejected: HTTP 403 — account suspended (u-1)"));
+            assert_eq!(
+                heartbeat.close().await.as_deref(),
+                Some("coordinator rejected: HTTP 403 — account suspended (u-1)")
+            );
 
             let scene = Scene::new();
             let heartbeat = scene.start(&Flag::default());
@@ -268,13 +331,19 @@ mod tests {
             *scene.beat.lock().unwrap() = reply(200, json!({"status": "blocked"}));
             *scene.status.lock().unwrap() = reply(403, json!({}));
             until("the refusal", || heartbeat.rejected()).await;
-            assert_eq!(heartbeat.close().await.as_deref(), Some("coordinator rejected: client blocked by the coordinator"));
+            assert_eq!(
+                heartbeat.close().await.as_deref(),
+                Some("coordinator rejected: client blocked by the coordinator")
+            );
 
             let scene = Scene::new();
             let heartbeat = scene.start(&Flag::default());
             *scene.status.lock().unwrap() = reply(403, json!({}));
             until("the refusal", || heartbeat.rejected()).await;
-            assert_eq!(heartbeat.close().await.as_deref(), Some("coordinator rejected: HTTP 403 — forbidden"));
+            assert_eq!(
+                heartbeat.close().await.as_deref(),
+                Some("coordinator rejected: HTTP 403 — forbidden")
+            );
         });
     }
 

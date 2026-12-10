@@ -44,7 +44,9 @@ pub struct Uploader {
 
 impl Uploader {
     pub fn active(&self) -> bool {
-        self.job.as_ref().is_some_and(|job| !job.handle.is_finished())
+        self.job
+            .as_ref()
+            .is_some_and(|job| !job.handle.is_finished())
     }
 
     /// Whether `task_id`'s delta is still uploading: the coordinator hands that task out
@@ -83,7 +85,9 @@ impl Uploader {
         let mut told = false;
         while self.active() && !heartbeat.rejected() {
             if !told {
-                log::info!("Previous upload still in progress; this round's delta will upload right after it.");
+                log::info!(
+                    "Previous upload still in progress; this round's delta will upload right after it."
+                );
                 view::status(Status::Waiting);
                 told = true;
             }
@@ -108,7 +112,10 @@ impl Uploader {
 
 /// Uploads `delta` and deletes it; returns whether the server counted it.
 pub async fn upload(coordinator: &Coordinator, delta: &Delta) -> bool {
-    log::info!("Uploading {:.1} MB delta to server (in background)...", delta.bytes as f64 / MIB as f64);
+    log::info!(
+        "Uploading {:.1} MB delta to server (in background)...",
+        delta.bytes as f64 / MIB as f64
+    );
     let accepted = match send(coordinator, delta).await {
         Ok(reply) => report(coordinator, &reply).await,
         Err(error) => {
@@ -124,14 +131,21 @@ async fn send(coordinator: &Coordinator, delta: &Delta) -> Result<Reply> {
     if delta.bytes <= MAX_DIRECT {
         for attempt in 0..3 {
             let mut headers = HeaderMap::new();
-            headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+            headers.insert(
+                CONTENT_TYPE,
+                HeaderValue::from_static("application/octet-stream"),
+            );
             headers.insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
             let body = tokio::fs::read(&delta.path).await?;
             match coordinator.post("/fl/submit", body, headers).await {
                 // Too large, too many or a server hiccup: chunks get through.
-                Ok(reply) if matches!(reply.status.as_u16(), 413 | 429 | 500 | 502 | 503 | 504) => break,
+                Ok(reply) if matches!(reply.status.as_u16(), 413 | 429 | 500 | 502 | 503 | 504) => {
+                    break;
+                }
                 Ok(reply) => return Ok(reply),
-                Err(error) if attempt == 2 => log::info!("Direct submit failed: {error}; trying chunked upload"),
+                Err(error) if attempt == 2 => {
+                    log::info!("Direct submit failed: {error}; trying chunked upload")
+                }
                 Err(_) => tokio::time::sleep(secs(f64::from(1 << attempt))).await,
             }
         }
@@ -141,9 +155,14 @@ async fn send(coordinator: &Coordinator, delta: &Delta) -> Result<Reply> {
         match chunked(coordinator, delta, size).await {
             Err(Failure::TooLarge) if size > MIN_CHUNK => {
                 size = (size / 2).max(MIN_CHUNK);
-                log::info!("Chunk too large. Reducing to {} MB and retrying.", size / MIB);
+                log::info!(
+                    "Chunk too large. Reducing to {} MB and retrying.",
+                    size / MIB
+                );
             }
-            Err(Failure::TooLarge) => return Err("the server refuses even 8 MB chunks (HTTP 413)".into()),
+            Err(Failure::TooLarge) => {
+                return Err("the server refuses even 8 MB chunks (HTTP 413)".into());
+            }
             Err(Failure::Other(error)) => return Err(error),
             Ok(reply) => return Ok(reply),
         }
@@ -164,7 +183,11 @@ impl<E: Into<Box<dyn std::error::Error + Send + Sync>>> From<E> for Failure {
 
 /// The upload in chunks of `size`, each with its SHA-256, the file's SHA-256 in the request
 /// that opens it; returns the reply that closes it, or the one that refused it.
-async fn chunked(coordinator: &Coordinator, delta: &Delta, size: u64) -> std::result::Result<Reply, Failure> {
+async fn chunked(
+    coordinator: &Coordinator,
+    delta: &Delta,
+    size: u64,
+) -> std::result::Result<Reply, Failure> {
     let total = delta.bytes;
     let chunks = total.div_ceil(size).max(1);
     let path = delta.path.clone();
@@ -179,8 +202,13 @@ async fn chunked(coordinator: &Coordinator, delta: &Delta, size: u64) -> std::re
         ("chunks".into(), json!(chunks)),
         ("checksum".into(), json!(checksum)),
     ]);
-    log::info!("Initializing chunked upload: {chunks} chunks, {:.1} MB total", total as f64 / MIB as f64);
-    let reply = coordinator.post_json("/fl/submit/init", &Value::Object(init), 4).await?;
+    log::info!(
+        "Initializing chunked upload: {chunks} chunks, {:.1} MB total",
+        total as f64 / MIB as f64
+    );
+    let reply = coordinator
+        .post_json("/fl/submit/init", &Value::Object(init), 4)
+        .await?;
     if reply.status == 413 {
         return Err(Failure::TooLarge);
     }
@@ -198,19 +226,33 @@ async fn chunked(coordinator: &Coordinator, delta: &Delta, size: u64) -> std::re
         let mut part = vec![0; (end - start) as usize];
         file.seek(SeekFrom::Start(start)).await?;
         file.read_exact(&mut part).await?;
-        let part_sha: String = Sha256::digest(&part).iter().map(|byte| format!("{byte:02x}")).collect();
+        let part_sha: String = Sha256::digest(&part)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         let mut headers = HeaderMap::new();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/octet-stream"),
+        );
         headers.insert("x-chunk-sha256", HeaderValue::from_str(&part_sha)?);
-        let path = format!("/fl/submit/chunk?uploadId={}&index={index}", query(&upload_id));
+        let path = format!(
+            "/fl/submit/chunk?uploadId={}&index={index}",
+            query(&upload_id)
+        );
         let mut attempt = 0;
         loop {
             let error = match coordinator.post(&path, part.clone(), headers.clone()).await {
                 Ok(reply) if reply.status == 413 => return Err(Failure::TooLarge),
-                Ok(reply) if !reply.status.is_client_error() && !reply.status.is_server_error() => break,
+                Ok(reply) if !reply.status.is_client_error() && !reply.status.is_server_error() => {
+                    break;
+                }
                 Ok(reply) if reply.status == 429 => {
                     let wait = retry_after(&reply.headers, 60);
-                    log::info!("Server rate-limited chunk {}/{chunks}; waiting {wait}s", index + 1);
+                    log::info!(
+                        "Server rate-limited chunk {}/{chunks}; waiting {wait}s",
+                        index + 1
+                    );
                     tokio::time::sleep(secs(wait.min(3600) as f64)).await;
                     continue;
                 }
@@ -228,7 +270,9 @@ async fn chunked(coordinator: &Coordinator, delta: &Delta, size: u64) -> std::re
         log::info!("  chunk {}/{chunks} ({done:.1}/{all:.1} MB)", index + 1);
     }
     log::info!("Finalizing chunked upload...");
-    Ok(coordinator.post_json("/fl/submit/finalize", &json!({"uploadId": upload_id}), 2).await?)
+    Ok(coordinator
+        .post_json("/fl/submit/finalize", &json!({"uploadId": upload_id}), 2)
+        .await?)
 }
 
 /// Logs what the server made of the upload; returns whether it counted it.
@@ -244,15 +288,31 @@ async fn report(coordinator: &Coordinator, reply: &Reply) -> bool {
         return true;
     }
     let (code, detail) = (reply.status.as_u16(), reply.detail());
-    let or = |default: &'static str| if detail.is_empty() { default.to_owned() } else { detail.clone() };
+    let or = |default: &'static str| {
+        if detail.is_empty() {
+            default.to_owned()
+        } else {
+            detail.clone()
+        }
+    };
     match code {
         401 if coordinator.session_rejected().await => {
             let detail = format!("{detail}. You stay signed in.");
-            log::info!("Round lost — the server refused your session during the upload (HTTP 401): {detail}");
+            log::info!(
+                "Round lost — the server refused your session during the upload (HTTP 401): {detail}"
+            );
         }
-        401 => log::info!("Round lost — upload got HTTP 401 but your session is still valid (proxy hiccup?): {detail}"),
-        403 => log::info!("Round lost — coordinator rejected the upload (HTTP 403): {}", or("forbidden")),
-        426 => log::info!("Round lost — client update required (HTTP 426): {}", or("update the client")),
+        401 => log::info!(
+            "Round lost — upload got HTTP 401 but your session is still valid (proxy hiccup?): {detail}"
+        ),
+        403 => log::info!(
+            "Round lost — coordinator rejected the upload (HTTP 403): {}",
+            or("forbidden")
+        ),
+        426 => log::info!(
+            "Round lost — client update required (HTTP 426): {}",
+            or("update the client")
+        ),
         _ => log::info!("Round lost — submit failed (HTTP {code}): {detail}"),
     }
     false
@@ -269,7 +329,10 @@ mod tests {
     use crate::fake::{self, Server, block_on};
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crowdgpt-burn-submit-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "crowdgpt-burn-submit-{name}-{}",
+            std::process::id()
+        ));
         fs::remove_dir_all(&dir).ok();
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -278,8 +341,13 @@ mod tests {
     fn delta(dir: &Path, name: &str, bytes: &[u8]) -> Delta {
         let path = dir.join(name);
         fs::write(&path, bytes).unwrap();
-        let header = json!({"taskId": "round_4_p1", "loss": 3.5, "deltaCodec": "sparse"}).to_string();
-        Delta { path, bytes: bytes.len() as u64, header }
+        let header =
+            json!({"taskId": "round_4_p1", "loss": 3.5, "deltaCodec": "sparse"}).to_string();
+        Delta {
+            path,
+            bytes: bytes.len() as u64,
+            header,
+        }
     }
 
     fn coordinator(server: &Server) -> Coordinator {
@@ -292,12 +360,16 @@ mod tests {
         Server::new(move |request| {
             let mut replies = replies.lock().unwrap();
             let at = replies.iter().position(|(path, _)| *path == request.path());
-            at.and_then(|at| replies.remove(at)).map_or_else(|| fake::Reply::json(200, json!({})), |(_, reply)| reply)
+            at.and_then(|at| replies.remove(at))
+                .map_or_else(|| fake::Reply::json(200, json!({})), |(_, reply)| reply)
         })
     }
 
     fn sha(bytes: &[u8]) -> String {
-        Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
     }
 
     /// client.py's direct upload: the file as it is, said to be gzip; then deleted.
@@ -306,9 +378,18 @@ mod tests {
         let dir = scratch("direct");
         let server = scripted(vec![
             ("/fl/submit", fake::Reply::hang_up()),
-            ("/fl/submit", fake::Reply::json(200, json!({"status": "ok"}))),
-            ("/fl/submit", fake::Reply::json(200, json!({"duplicate": true, "reason": "already counted"}))),
-            ("/fl/submit", fake::Reply::json(403, json!({"detail": "banned"}))),
+            (
+                "/fl/submit",
+                fake::Reply::json(200, json!({"status": "ok"})),
+            ),
+            (
+                "/fl/submit",
+                fake::Reply::json(200, json!({"duplicate": true, "reason": "already counted"})),
+            ),
+            (
+                "/fl/submit",
+                fake::Reply::json(403, json!({"detail": "banned"})),
+            ),
         ]);
         let first = delta(&dir, "delta-1.gz", b"\x1f\x8b gzip bytes");
         assert!(block_on(upload(&coordinator(&server), &first)));
@@ -317,8 +398,22 @@ mod tests {
         assert_eq!(requests[0].body, requests[1].body);
         let request = &requests[1];
         assert_eq!(request.body, b"\x1f\x8b gzip bytes");
-        let headers = ["content-type", "content-encoding", "authorization", "x-client-version"].map(|name| request.header(name));
-        assert_eq!(headers, [Some("application/octet-stream"), Some("gzip"), Some("Bearer tok"), Some("4.23")]);
+        let headers = [
+            "content-type",
+            "content-encoding",
+            "authorization",
+            "x-client-version",
+        ]
+        .map(|name| request.header(name));
+        assert_eq!(
+            headers,
+            [
+                Some("application/octet-stream"),
+                Some("gzip"),
+                Some("Bearer tok"),
+                Some("4.23")
+            ]
+        );
 
         for name in ["delta-2.gz", "delta-3.gz"] {
             let refused = delta(&dir, name, b"more");
@@ -334,17 +429,38 @@ mod tests {
     fn deltas_upload_in_chunks() {
         let dir = scratch("chunks");
         let server = scripted(vec![
-            ("/fl/submit", fake::Reply::json(413, json!({"detail": "Too large; use /fl/submit/init"}))),
-            ("/fl/submit/init", fake::Reply::json(200, json!({"uploadId": "u 1"}))),
+            (
+                "/fl/submit",
+                fake::Reply::json(413, json!({"detail": "Too large; use /fl/submit/init"})),
+            ),
+            (
+                "/fl/submit/init",
+                fake::Reply::json(200, json!({"uploadId": "u 1"})),
+            ),
             ("/fl/submit/chunk", fake::Reply::json(413, json!({}))),
             ("/fl/submit/init", fake::Reply::json(413, json!({}))),
-            ("/fl/submit/init", fake::Reply::json(200, json!({"uploadId": "u 2"}))),
+            (
+                "/fl/submit/init",
+                fake::Reply::json(200, json!({"uploadId": "u 2"})),
+            ),
             ("/fl/submit/chunk", fake::Reply::json(500, json!({}))),
             // Waited out, not counted as failures.
-            ("/fl/submit/chunk", fake::Reply::json(429, json!({})).header("Retry-After", "3")),
-            ("/fl/submit/chunk", fake::Reply::json(429, json!({})).header("Retry-After", "3")),
-            ("/fl/submit/chunk", fake::Reply::json(429, json!({})).header("Retry-After", "3")),
-            ("/fl/submit/finalize", fake::Reply::json(200, json!({"status": "ok"}))),
+            (
+                "/fl/submit/chunk",
+                fake::Reply::json(429, json!({})).header("Retry-After", "3"),
+            ),
+            (
+                "/fl/submit/chunk",
+                fake::Reply::json(429, json!({})).header("Retry-After", "3"),
+            ),
+            (
+                "/fl/submit/chunk",
+                fake::Reply::json(429, json!({})).header("Retry-After", "3"),
+            ),
+            (
+                "/fl/submit/finalize",
+                fake::Reply::json(200, json!({"status": "ok"})),
+            ),
         ]);
         let bytes = b"0123456789".repeat(3);
         let delta = delta(&dir, "delta-1.gz", &bytes);
@@ -352,21 +468,29 @@ mod tests {
         assert!(!delta.path.exists());
 
         let requests = server.requests();
-        let targets: Vec<_> = requests.iter().map(|request| request.target.as_str()).collect();
-        assert_eq!(targets, [
-            "/fl/submit",
-            "/fl/submit/init",
-            "/fl/submit/chunk?uploadId=u%201&index=0",
-            "/fl/submit/init",
-            "/fl/submit/init",
-            "/fl/submit/chunk?uploadId=u%202&index=0",
-            "/fl/submit/chunk?uploadId=u%202&index=0",
-            "/fl/submit/chunk?uploadId=u%202&index=0",
-            "/fl/submit/chunk?uploadId=u%202&index=0",
-            "/fl/submit/chunk?uploadId=u%202&index=0",
-            "/fl/submit/finalize",
-        ]);
-        let sizes: Vec<_> = [1, 3, 4].map(|at| requests[at].json()["chunkSize"].clone()).into();
+        let targets: Vec<_> = requests
+            .iter()
+            .map(|request| request.target.as_str())
+            .collect();
+        assert_eq!(
+            targets,
+            [
+                "/fl/submit",
+                "/fl/submit/init",
+                "/fl/submit/chunk?uploadId=u%201&index=0",
+                "/fl/submit/init",
+                "/fl/submit/init",
+                "/fl/submit/chunk?uploadId=u%202&index=0",
+                "/fl/submit/chunk?uploadId=u%202&index=0",
+                "/fl/submit/chunk?uploadId=u%202&index=0",
+                "/fl/submit/chunk?uploadId=u%202&index=0",
+                "/fl/submit/chunk?uploadId=u%202&index=0",
+                "/fl/submit/finalize",
+            ]
+        );
+        let sizes: Vec<_> = [1, 3, 4]
+            .map(|at| requests[at].json()["chunkSize"].clone())
+            .into();
         assert_eq!(sizes, [json!(64 * MIB), json!(32 * MIB), json!(16 * MIB)]);
         let init = json!({
             "taskId": "round_4_p1", "loss": 3.5, "deltaCodec": "sparse",
@@ -376,7 +500,10 @@ mod tests {
         for chunk in &requests[5..10] {
             assert_eq!(chunk.body, bytes);
             assert_eq!(chunk.header("x-chunk-sha256"), Some(sha(&bytes).as_str()));
-            assert_eq!(chunk.header("content-type"), Some("application/octet-stream"));
+            assert_eq!(
+                chunk.header("content-type"),
+                Some("application/octet-stream")
+            );
         }
         assert_eq!(requests[10].json(), json!({"uploadId": "u 2"}));
     }
@@ -385,12 +512,21 @@ mod tests {
     #[test]
     fn chunks_cover_the_file() {
         let dir = scratch("cover");
-        let server = scripted(vec![("/fl/submit/init", fake::Reply::json(200, json!({"uploadId": "u"})))]);
+        let server = scripted(vec![(
+            "/fl/submit/init",
+            fake::Reply::json(200, json!({"uploadId": "u"})),
+        )]);
         let bytes = b"abcdefghij";
         let delta = delta(&dir, "delta-1.gz", bytes);
-        let Ok(reply) = block_on(chunked(&coordinator(&server), &delta, 4)) else { panic!("failed") };
+        let Ok(reply) = block_on(chunked(&coordinator(&server), &delta, 4)) else {
+            panic!("failed")
+        };
         assert_eq!(reply.status, 200);
-        let chunks: Vec<_> = server.requests().into_iter().filter(|request| request.path() == "/fl/submit/chunk").collect();
+        let chunks: Vec<_> = server
+            .requests()
+            .into_iter()
+            .filter(|request| request.path() == "/fl/submit/chunk")
+            .collect();
         let parts = [&bytes[..4], &bytes[4..8], &bytes[8..]];
         assert_eq!(chunks.len(), 3);
         for (index, (chunk, part)) in chunks.iter().zip(parts).enumerate() {
@@ -406,7 +542,11 @@ mod tests {
         });
         assert!(!block_on(upload(&coordinator(&failing), &delta)));
         assert!(!delta.path.exists());
-        let tries = failing.requests().iter().filter(|request| request.path() == "/fl/submit/chunk").count();
+        let tries = failing
+            .requests()
+            .iter()
+            .filter(|request| request.path() == "/fl/submit/chunk")
+            .count();
         assert_eq!(tries, 4);
     }
 
@@ -415,7 +555,11 @@ mod tests {
     fn uploads_take_turns() {
         let dir = scratch("turns");
         let server = Server::new(|request| {
-            let delay = if request.body == b"first" { Duration::from_millis(150) } else { Duration::ZERO };
+            let delay = if request.body == b"first" {
+                Duration::from_millis(150)
+            } else {
+                Duration::ZERO
+            };
             fake::Reply::json(200, json!({})).delayed(delay)
         });
         block_on(async {
@@ -427,17 +571,41 @@ mod tests {
                 let done = done.clone();
                 async move { done.set() }
             });
-            uploader.hand_over(&coordinator, delta(&dir, "a.gz", b"first"), json!("t1"), &heartbeat, Some(then)).await;
+            uploader
+                .hand_over(
+                    &coordinator,
+                    delta(&dir, "a.gz", b"first"),
+                    json!("t1"),
+                    &heartbeat,
+                    Some(then),
+                )
+                .await;
             assert!(uploader.uploading(&json!("t1")) && !uploader.uploading(&json!("t2")));
             let started = Instant::now();
-            uploader.hand_over(&coordinator, delta(&dir, "b.gz", b"second"), json!("t2"), &heartbeat, None).await;
+            uploader
+                .hand_over(
+                    &coordinator,
+                    delta(&dir, "b.gz", b"second"),
+                    json!("t2"),
+                    &heartbeat,
+                    None,
+                )
+                .await;
             assert!(started.elapsed() >= Duration::from_millis(100));
             uploader.finish(None).await;
             assert!(!uploader.active());
-            assert!(done.sleep(Duration::from_secs(5)).await, "the work after the first upload never ran");
+            assert!(
+                done.sleep(Duration::from_secs(5)).await,
+                "the work after the first upload never ran"
+            );
             heartbeat.close().await;
         });
-        let bodies: Vec<_> = server.requests().into_iter().filter(|request| request.path() == "/fl/submit").map(|r| r.body).collect();
+        let bodies: Vec<_> = server
+            .requests()
+            .into_iter()
+            .filter(|request| request.path() == "/fl/submit")
+            .map(|r| r.body)
+            .collect();
         assert_eq!(bodies, [b"first".to_vec(), b"second".to_vec()]);
 
         let blocked = Server::new(|request| match request.path() {
@@ -453,10 +621,17 @@ mod tests {
             let refused = delta(&dir, "c.gz", b"third");
             let path = refused.path.clone();
             let mut uploader = Uploader::default();
-            uploader.hand_over(&coordinator, refused, json!("t3"), &heartbeat, None).await;
+            uploader
+                .hand_over(&coordinator, refused, json!("t3"), &heartbeat, None)
+                .await;
             assert!(!uploader.active() && !path.exists());
             heartbeat.close().await;
         });
-        assert!(blocked.requests().iter().all(|request| request.path() != "/fl/submit"));
+        assert!(
+            blocked
+                .requests()
+                .iter()
+                .all(|request| request.path() != "/fl/submit")
+        );
     }
 }

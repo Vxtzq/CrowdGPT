@@ -28,7 +28,13 @@ impl Engram {
     pub fn new(rows: usize, dim: usize, weights: &mut Weights) -> Self {
         let weights = weights.take(rows * dim, |rng| rng.normal(INIT_STD));
         let (exp_avg, exp_avg_sq) = (vec![0.0; weights.len()], vec![0.0; weights.len()]);
-        Self { dim, weights, exp_avg, exp_avg_sq, grads: HashMap::new() }
+        Self {
+            dim,
+            weights,
+            exp_avg,
+            exp_avg_sq,
+            grads: HashMap::new(),
+        }
     }
 
     pub fn numel(&self) -> usize {
@@ -43,14 +49,20 @@ impl Engram {
             .flat_map(|sequence| {
                 let previous = std::iter::once(&0).chain(sequence);
                 // Needs 64 bits: the product passes 1.5e11.
-                previous.zip(sequence).map(move |(previous, id)| ((previous * 1_000_003 + id) % buckets) as usize)
+                previous
+                    .zip(sequence)
+                    .map(move |(previous, id)| ((previous * 1_000_003 + id) % buckets) as usize)
             })
             .collect()
     }
 
     /// Adds each position's row to its embedding.
     pub fn add_to(&self, embedded: &mut [f32], tokens: &[i64], seq: usize) {
-        for (row, out) in self.rows(tokens, seq).into_iter().zip(embedded.chunks_mut(self.dim)) {
+        for (row, out) in self
+            .rows(tokens, seq)
+            .into_iter()
+            .zip(embedded.chunks_mut(self.dim))
+        {
             for (out, value) in out.iter_mut().zip(&self.weights[row * self.dim..]) {
                 *out += value;
             }
@@ -59,7 +71,11 @@ impl Engram {
 
     /// `grad` is the embedding's: the sum passes it on unchanged.
     pub fn backward(&mut self, tokens: &[i64], seq: usize, grad: &[f32]) {
-        for (row, part) in self.rows(tokens, seq).into_iter().zip(grad.chunks(self.dim)) {
+        for (row, part) in self
+            .rows(tokens, seq)
+            .into_iter()
+            .zip(grad.chunks(self.dim))
+        {
             let total = self.grads.entry(row).or_insert_with(|| vec![0.0; self.dim]);
             for (total, value) in total.iter_mut().zip(part) {
                 *total += value;
@@ -81,10 +97,18 @@ impl Engram {
         let step_size = (lr / (1.0 - BETA1.powi(step as i32))) as f32;
         let bias_correction2 = (1.0 - BETA2.powi(step as i32)) as f32;
         // Subtracted in f64, as torch does: 1 - 0.999 loses digits in f32.
-        let (beta1, beta2, rate1, rate2) = (BETA1 as f32, BETA2 as f32, (1.0 - BETA1) as f32, (1.0 - BETA2) as f32);
+        let (beta1, beta2, rate1, rate2) = (
+            BETA1 as f32,
+            BETA2 as f32,
+            (1.0 - BETA1) as f32,
+            (1.0 - BETA2) as f32,
+        );
         for (row, grad) in self.grads.drain() {
             let range = row * self.dim..(row + 1) * self.dim;
-            let (p, m) = (&mut self.weights[range.clone()], &mut self.exp_avg[range.clone()]);
+            let (p, m) = (
+                &mut self.weights[range.clone()],
+                &mut self.exp_avg[range.clone()],
+            );
             let v = &mut self.exp_avg_sq[range];
             for (i, g) in grad.into_iter().enumerate() {
                 let g = g * grad_scale;
@@ -143,7 +167,10 @@ mod tests {
     fn rows_match_client() {
         let engram = engram(227_865, 1);
         let tokens = [151_668, 151_668, 5, 921, 342, 151_668];
-        assert_eq!(engram.rows(&tokens, 3), [151_668, 67_617, 143_819, 921, 200_640, 127_329]);
+        assert_eq!(
+            engram.rows(&tokens, 3),
+            [151_668, 67_617, 143_819, 921, 200_640, 127_329]
+        );
     }
 
     /// Expected values from client.py's `_EngramAdam(lr=1e-4)`. Rows 0 and 1 skip
@@ -158,11 +185,23 @@ mod tests {
             &[(0, [-0.125, 0.5]), (1, [-2e-7, 5e-8]), (2, [1.0, -1.5])],
         ];
         for (step, touched) in (1..).zip(steps) {
-            engram.grads = touched.iter().map(|(row, grad)| (*row, grad.to_vec())).collect();
+            engram.grads = touched
+                .iter()
+                .map(|(row, grad)| (*row, grad.to_vec()))
+                .collect();
             engram.apply(1e-4, step, 1.0);
             assert!(engram.grads.is_empty());
         }
-        let want = [0.099_859_7, -0.199_877_14, 0.299_938_29, 0.400_055_59, -0.500_189_36, 0.599_793_67, 0.7, -0.8];
+        let want = [
+            0.099_859_7,
+            -0.199_877_14,
+            0.299_938_29,
+            0.400_055_59,
+            -0.500_189_36,
+            0.599_793_67,
+            0.7,
+            -0.8,
+        ];
         for (got, want) in engram.weights.iter().zip(want) {
             assert!((got - want).abs() < 1e-7, "{got} instead of {want}");
         }
@@ -173,7 +212,16 @@ mod tests {
         let engram = engram(1000, 64);
         let n = engram.weights.len() as f32;
         let mean = engram.weights.iter().sum::<f32>() / n;
-        let std = (engram.weights.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / n).sqrt();
-        assert!(mean.abs() < 5e-4 && (std - INIT_STD).abs() < 5e-4, "mean {mean}, std {std}");
+        let std = (engram
+            .weights
+            .iter()
+            .map(|x| (x - mean).powi(2))
+            .sum::<f32>()
+            / n)
+            .sqrt();
+        assert!(
+            mean.abs() < 5e-4 && (std - INIT_STD).abs() < 5e-4,
+            "mean {mean}, std {std}"
+        );
     }
 }

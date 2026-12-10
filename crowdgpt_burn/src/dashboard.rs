@@ -96,7 +96,9 @@ impl Dashboard {
         });
         let (keys, pressed) = unbounded_channel();
         let drawing = Arc::clone(&dashboard);
-        let thread = thread::Builder::new().name("dashboard".into()).spawn(move || drawing.run(terminal, &keys));
+        let thread = thread::Builder::new()
+            .name("dashboard".into())
+            .spawn(move || drawing.run(terminal, &keys));
         match thread {
             Ok(thread) => *lock(&dashboard.thread) = Some(thread),
             Err(error) => {
@@ -112,7 +114,8 @@ impl Dashboard {
         self.closed.store(true, Ordering::Relaxed);
         let thread = lock(&self.thread).take();
         // Not when the drawing thread itself panicked.
-        if let Some(thread) = thread.filter(|thread| thread.thread().id() != thread::current().id()) {
+        if let Some(thread) = thread.filter(|thread| thread.thread().id() != thread::current().id())
+        {
             thread.join().ok();
         }
         ratatui::try_restore().ok();
@@ -194,7 +197,12 @@ impl Dashboard {
         if state.step == 0 && state.steps == 0 && state.losses.is_empty() {
             return None;
         }
-        let mut line = format!("Round {} · {} / {} steps", state.round, thousands(state.step), thousands(state.steps));
+        let mut line = format!(
+            "Round {} · {} / {} steps",
+            state.round,
+            thousands(state.step),
+            thousands(state.steps)
+        );
         if let Some(loss) = state.loss {
             line += &format!(" · last loss {loss:.4}");
         }
@@ -230,15 +238,29 @@ impl State {
     fn render(&self, frame: &mut Frame) {
         let area = frame.area();
         let wide = area.width >= 100 && area.height >= 28;
-        let [header, body, footer] =
-            Layout::vertical([Constraint::Length(3), Constraint::Fill(1), Constraint::Length(1)]).areas(area);
+        let [header, body, footer] = Layout::vertical([
+            Constraint::Length(3),
+            Constraint::Fill(1),
+            Constraint::Length(1),
+        ])
+        .areas(area);
         self.header(frame, header);
         let (training, graph, activity, rows) = if wide {
             let [left, right] = Layout::horizontal([Constraint::Fill(1); 2]).areas(body);
-            let [training, graph] = Layout::vertical([Constraint::Fill(1), Constraint::Fill(2)]).areas(left);
-            (training, graph, right, if area.height >= 36 { 10 } else { 8 })
+            let [training, graph] =
+                Layout::vertical([Constraint::Fill(1), Constraint::Fill(2)]).areas(left);
+            (
+                training,
+                graph,
+                right,
+                if area.height >= 36 { 10 } else { 8 },
+            )
         } else {
-            let fills = [Constraint::Fill(3), Constraint::Fill(2), Constraint::Fill(2)];
+            let fills = [
+                Constraint::Fill(3),
+                Constraint::Fill(2),
+                Constraint::Fill(2),
+            ];
             let [training, graph, activity] = Layout::vertical(fills).areas(body);
             (training, graph, activity, 3)
         };
@@ -247,7 +269,9 @@ impl State {
         self.activity(frame, activity, if wide { LOGS } else { 2 });
         let idle = self.status == Status::Idle;
         let action = if self.paused || idle { "start" } else { "stop" };
-        let keys = format!("[s] {action} training   [q] quit   ·   Ctrl+C quit   ·   --no-tui for plain logs");
+        let keys = format!(
+            "[s] {action} training   [q] quit   ·   Ctrl+C quit   ·   --no-tui for plain logs"
+        );
         frame.render_widget(Line::from(keys).dim(), footer);
     }
 
@@ -255,14 +279,25 @@ impl State {
         let block = panel("", Color::Cyan);
         let inner = block.inner(area);
         frame.render_widget(block, area);
-        let Header { username, server, backend } = &self.header;
-        let mut title = vec!["CrowdGPT".bold().cyan(), "  terminal trainer".dim(), format!("   {username}").bold()];
+        let Header {
+            username,
+            server,
+            backend,
+        } = &self.header;
+        let mut title = vec![
+            "CrowdGPT".bold().cyan(),
+            "  terminal trainer".dim(),
+            format!("   {username}").bold(),
+        ];
         if area.width >= 100 {
             title.push(format!(" · {server}").dim());
         }
         title.push(format!(" · {backend}").dim());
         let (mut text, style) = if self.paused {
-            ("Paused — press s to start".to_owned(), Style::new().yellow().bold())
+            (
+                "Paused — press s to start".to_owned(),
+                Style::new().yellow().bold(),
+            )
         } else {
             let (text, style) = status_text(self.status);
             (text.to_owned(), style)
@@ -279,7 +314,10 @@ impl State {
         }
         // The status keeps its width; the title is cut.
         let status = Line::styled(format!("● {text}"), style);
-        let widths = [Constraint::Fill(1), Constraint::Length(status.width() as u16)];
+        let widths = [
+            Constraint::Fill(1),
+            Constraint::Length(status.width() as u16),
+        ];
         let [left, right] = Layout::horizontal(widths).spacing(1).areas(inner);
         frame.render_widget(Line::from(title), left);
         frame.render_widget(status, right);
@@ -288,10 +326,17 @@ impl State {
     fn training(&self, frame: &mut Frame, area: Rect) {
         let block = panel(" Training ", Color::Green);
         let width = block.inner(area).width as usize;
-        let percent = if self.steps > 0 { 100.0 * self.step as f64 / self.steps as f64 } else { 0.0 };
+        let percent = if self.steps > 0 {
+            100.0 * self.step as f64 / self.steps as f64
+        } else {
+            0.0
+        };
         let bar = bar(percent, width.saturating_sub(8).max(12));
         let lines = if self.steps == 0 && self.losses.is_empty() {
-            vec![Line::from("Waiting for a training assignment…".dim().italic()), bar]
+            vec![
+                Line::from("Waiting for a training assignment…".dim().italic()),
+                bar,
+            ]
         } else {
             let mut step = vec![
                 "Step ".dim(),
@@ -321,18 +366,34 @@ impl State {
     }
 
     fn graph(&self, frame: &mut Frame, area: Rect, rows: usize) {
-        let points = if self.losses.len() == 1 { "point" } else { "points" };
-        let block = panel(&format!(" Loss history · {} {points} ", self.losses.len()), Color::Yellow);
+        let points = if self.losses.len() == 1 {
+            "point"
+        } else {
+            "points"
+        };
+        let block = panel(
+            &format!(" Loss history · {} {points} ", self.losses.len()),
+            Color::Yellow,
+        );
         let width = block.inner(area).width as usize;
         let lines = if let Some(&latest) = self.losses.last() {
             let low = self.losses.iter().copied().fold(f64::INFINITY, f64::min);
-            let high = self.losses.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let high = self
+                .losses
+                .iter()
+                .copied()
+                .fold(f64::NEG_INFINITY, f64::max);
             let mut lines = chart(&self.losses, width.saturating_sub(4).max(16), rows);
             let axis = format!("min {low:.4}   max {high:.4}");
-            lines.push(Line::from(vec![axis.dim(), format!("   latest {latest:.4}").bold().yellow()]));
+            lines.push(Line::from(vec![
+                axis.dim(),
+                format!("   latest {latest:.4}").bold().yellow(),
+            ]));
             lines
         } else {
-            vec![Line::from("Waiting for the first loss value…".dim().italic())]
+            vec![Line::from(
+                "Waiting for the first loss value…".dim().italic(),
+            )]
         };
         frame.render_widget(Paragraph::new(lines).block(block), area);
     }
@@ -392,7 +453,9 @@ fn thousands(value: u64) -> String {
 
 /// Python's `_fmt_eta`, rounding as Python does.
 fn eta(minutes: Option<f64>) -> String {
-    let Some(minutes) = minutes.filter(|minutes| minutes.is_finite() && *minutes >= 0.0) else { return "—".into() };
+    let Some(minutes) = minutes.filter(|minutes| minutes.is_finite() && *minutes >= 0.0) else {
+        return "—".into();
+    };
     let total = (minutes * 60.0).round_ties_even() as u64;
     let (hours, minutes, seconds) = (total / 3600, total % 3600 / 60, total % 60);
     if hours > 0 {
@@ -407,7 +470,10 @@ fn eta(minutes: Option<f64>) -> String {
 fn bar(percent: f64, width: usize) -> Line<'static> {
     let width = width.max(8);
     let filled = (width as f64 * percent.clamp(0.0, 100.0) / 100.0).round_ties_even() as usize;
-    Line::from(vec!["█".repeat(filled).green(), "░".repeat(width - filled).fg(GREY)])
+    Line::from(vec![
+        "█".repeat(filled).green(),
+        "░".repeat(width - filled).fg(GREY),
+    ])
 }
 
 /// The last `width` losses (at least 8) as columns of `rows` block characters, from the
@@ -419,14 +485,27 @@ fn chart(values: &[f64], width: usize, rows: usize) -> Vec<Line<'static>> {
     let high = points.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let span = if high > low { high - low } else { 1.0 };
     let level = |value: f64| {
-        if high == low { rows * 4 } else { ((value - low) / span * (rows * 8) as f64).round_ties_even() as usize }
+        if high == low {
+            rows * 4
+        } else {
+            ((value - low) / span * (rows * 8) as f64).round_ties_even() as usize
+        }
     };
     (0..rows)
         .rev()
         .map(|row| {
             let cell = |value| level(value).saturating_sub(row * 8).min(8);
-            let span = |cell: usize| BLOCKS[cell].to_string().fg(if cell > 0 { Color::Green } else { DARK });
-            Line::from(points.iter().map(|&value| span(cell(value))).collect::<Vec<_>>())
+            let span = |cell: usize| {
+                BLOCKS[cell]
+                    .to_string()
+                    .fg(if cell > 0 { Color::Green } else { DARK })
+            };
+            Line::from(
+                points
+                    .iter()
+                    .map(|&value| span(cell(value)))
+                    .collect::<Vec<_>>(),
+            )
         })
         .collect()
 }
@@ -455,7 +534,10 @@ fn boxed(title: &str, body: &str) -> String {
     let title = format!(" {title} ");
     let left = (width - title.chars().count()) / 2;
     let right = width - title.chars().count() - left;
-    let (top, bottom) = (format!("╭{}{title}{}╮", "─".repeat(left), "─".repeat(right)), "─".repeat(width));
+    let (top, bottom) = (
+        format!("╭{}{title}{}╮", "─".repeat(left), "─".repeat(right)),
+        "─".repeat(width),
+    );
     format!("{top}\n│ {body:<pad$} │\n╰{bottom}╯", pad = width - 2)
 }
 
@@ -467,35 +549,83 @@ mod tests {
     use super::*;
 
     fn plain(line: &Line) -> String {
-        line.spans.iter().map(|span| span.content.as_ref()).collect()
+        line.spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect()
     }
 
     /// The values client.py's helpers give.
     #[test]
     fn formats_like_client() {
         let charts = [
-            (vec![5.0, 4.0, 3.5, 3.0, 2.0, 4.5, 1.0], 10, 3, vec!["█▂   ▅ ", "██▇▄ █ ", "████▆█ "]),
+            (
+                vec![5.0, 4.0, 3.5, 3.0, 2.0, 4.5, 1.0],
+                10,
+                3,
+                vec!["█▂   ▅ ", "██▇▄ █ ", "████▆█ "],
+            ),
             (vec![2.0, 2.0, 2.0], 8, 2, vec!["   ", "███"]),
             (
                 (0..30).map(|i| f64::from(i % 7)).collect(),
                 16,
                 4,
-                vec!["     ▃█     ▃█  ", "    ▅██    ▅██  ", "  ▃████  ▃████  ", " ▅█████ ▅█████ ▅"],
+                vec![
+                    "     ▃█     ▃█  ",
+                    "    ▅██    ▅██  ",
+                    "  ▃████  ▃████  ",
+                    " ▅█████ ▅█████ ▅",
+                ],
             ),
         ];
         // Ties round to even, as Python's `round`.
         let ties = (vec![0.0, 1.0, 0.0625, 0.3125, 0.1875], 8, 1, vec![" █ ▂▂"]);
         for (values, width, rows, want) in charts.into_iter().chain([ties]) {
-            assert_eq!(chart(&values, width, rows).iter().map(plain).collect::<Vec<_>>(), want);
+            assert_eq!(
+                chart(&values, width, rows)
+                    .iter()
+                    .map(plain)
+                    .collect::<Vec<_>>(),
+                want
+            );
         }
-        let bars = [(0.0, 10), (37.5, 20), (100.0, 4), (12.34, 13)].map(|(percent, width)| plain(&bar(percent, width)));
-        assert_eq!(bars, ["░░░░░░░░░░", "████████░░░░░░░░░░░░", "████████", "██░░░░░░░░░░░"]);
+        let bars = [(0.0, 10), (37.5, 20), (100.0, 4), (12.34, 13)]
+            .map(|(percent, width)| plain(&bar(percent, width)));
+        assert_eq!(
+            bars,
+            [
+                "░░░░░░░░░░",
+                "████████░░░░░░░░░░░░",
+                "████████",
+                "██░░░░░░░░░░░"
+            ]
+        );
         let ties = [25.0, 45.0, 5.0].map(|percent| plain(&bar(percent, 10)));
         assert_eq!(ties, ["██░░░░░░░░", "████░░░░░░", "░░░░░░░░░░"]);
-        let etas = [None, Some(-1.0), Some(0.0), Some(0.5), Some(1.25), Some(59.99), Some(61.0), Some(125.5)];
-        assert_eq!(etas.map(eta), ["—", "—", "0s", "30s", "1m 15s", "59m 59s", "1h 01m", "2h 05m"]);
-        assert_eq!([2.5, 0.5, 89.5].map(|seconds| eta(Some(seconds / 60.0))), ["2s", "0s", "1m 30s"]);
-        assert_eq!([0, 7, 1234, 1_234_567].map(thousands), ["0", "7", "1,234", "1,234,567"]);
+        let etas = [
+            None,
+            Some(-1.0),
+            Some(0.0),
+            Some(0.5),
+            Some(1.25),
+            Some(59.99),
+            Some(61.0),
+            Some(125.5),
+        ];
+        assert_eq!(
+            etas.map(eta),
+            [
+                "—", "—", "0s", "30s", "1m 15s", "59m 59s", "1h 01m", "2h 05m"
+            ]
+        );
+        assert_eq!(
+            [2.5, 0.5, 89.5].map(|seconds| eta(Some(seconds / 60.0))),
+            ["2s", "0s", "1m 30s"]
+        );
+        assert_eq!(
+            [0, 7, 1234, 1_234_567].map(thousands),
+            ["0", "7", "1,234", "1,234,567"]
+        );
         let clips = [
             clip("  hello   world  ", 20, false),
             clip("abcdefghij", 5, false),
@@ -511,10 +641,19 @@ mod tests {
     fn keys_are_like_client() {
         let press = |code, modifiers| Key::of(KeyEvent::new(code, modifiers));
         let none = KeyModifiers::NONE;
-        let keys = [KeyCode::Char('s'), KeyCode::Char('S'), KeyCode::Char(' '), KeyCode::Char('q'), KeyCode::Char('Q')];
+        let keys = [
+            KeyCode::Char('s'),
+            KeyCode::Char('S'),
+            KeyCode::Char(' '),
+            KeyCode::Char('q'),
+            KeyCode::Char('Q'),
+        ];
         let want = [Key::Toggle, Key::Toggle, Key::Toggle, Key::Quit, Key::Quit].map(Some);
         assert_eq!(keys.map(|code| press(code, none)), want);
-        assert_eq!(press(KeyCode::Char('c'), KeyModifiers::CONTROL), Some(Key::Quit));
+        assert_eq!(
+            press(KeyCode::Char('c'), KeyModifiers::CONTROL),
+            Some(Key::Quit)
+        );
         assert_eq!(press(KeyCode::Char('c'), none), None);
         assert_eq!(press(KeyCode::Enter, none), None);
         let release = KeyEvent::new_with_kind(KeyCode::Char('q'), none, KeyEventKind::Release);
@@ -522,7 +661,11 @@ mod tests {
     }
 
     fn state() -> State {
-        let header = Header { username: "ada".into(), server: "https://coordinator.test".into(), backend: "BURN-CPU".into() };
+        let header = Header {
+            username: "ada".into(),
+            server: "https://coordinator.test".into(),
+            backend: "BURN-CPU".into(),
+        };
         State::new(header)
     }
 
@@ -530,7 +673,11 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| state.render(frame)).unwrap();
         let buffer = terminal.backend().buffer().clone();
-        buffer.content.chunks(width as usize).map(|row| row.iter().map(|cell| cell.symbol()).collect()).collect()
+        buffer
+            .content
+            .chunks(width as usize)
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+            .collect()
     }
 
     fn has(screen: &[String], text: &str) -> bool {
@@ -557,10 +704,19 @@ mod tests {
         state.status = Status::Training;
         state = with_dashboard(state, |dashboard| {
             for (step, loss) in [(1, 3.5), (2, 0.0), (1234, 3.25), (1235, 3.375)] {
-                dashboard.step(Step { step, steps: 2000, loss, tokens_per_sec: 4567.4, minutes_left: 1.25, round: 12 });
+                dashboard.step(Step {
+                    step,
+                    steps: 2000,
+                    loss,
+                    tokens_per_sec: 4567.4,
+                    minutes_left: 1.25,
+                    round: 12,
+                });
             }
         });
-        state.logs.push_back((Local::now(), Level::Error, "Round   failed:\nboom".into()));
+        state
+            .logs
+            .push_back((Local::now(), Level::Error, "Round   failed:\nboom".into()));
         let screen = drawn(&state, 120, 40);
         for text in [
             "● Training",
@@ -573,7 +729,11 @@ mod tests {
         ] {
             assert!(has(&screen, text), "{text:?} not in\n{}", screen.join("\n"));
         }
-        assert_eq!(screen.iter().filter(|line| line.contains('█')).count(), 1 + 10, "the bar and 10 chart rows");
+        assert_eq!(
+            screen.iter().filter(|line| line.contains('█')).count(),
+            1 + 10,
+            "the bar and 10 chart rows"
+        );
 
         state.overlay = Some(Overlay::DownloadWeights);
         (state.done, state.total) = (1, 3);
@@ -585,14 +745,29 @@ mod tests {
         // Narrow: no server, 3 chart rows, 2 log lines.
         let screen = drawn(&state, 80, 24);
         assert!(has(&screen, "ada · BURN-CPU") && !has(&screen, "coordinator.test"));
-        assert_eq!(screen.iter().filter(|line| line.contains('█')).count(), 1 + 3);
+        assert_eq!(
+            screen.iter().filter(|line| line.contains('█')).count(),
+            1 + 3
+        );
         state.header.username = "a-rather-long-username".into();
         let screen = drawn(&state, 80, 24);
-        assert_eq!(screen[1], "│ CrowdGPT  terminal trainer   a-rather-long-usern ● Paused — press s to start │");
+        assert_eq!(
+            screen[1],
+            "│ CrowdGPT  terminal trainer   a-rather-long-usern ● Paused — press s to start │"
+        );
 
         // client.py keeps the last 240 losses.
         state = with_dashboard(state, |dashboard| {
-            (1..=300).for_each(|step| dashboard.step(Step { step, steps: 300, loss: 3.0, tokens_per_sec: 1.0, minutes_left: 1.0, round: 1 }));
+            (1..=300).for_each(|step| {
+                dashboard.step(Step {
+                    step,
+                    steps: 300,
+                    loss: 3.0,
+                    tokens_per_sec: 1.0,
+                    minutes_left: 1.0,
+                    round: 1,
+                })
+            });
         });
         assert!(has(&drawn(&state, 120, 40), "Loss history · 240 points"));
 
@@ -606,16 +781,31 @@ mod tests {
     }
 
     fn with_dashboard(state: State, change: impl FnOnce(&Dashboard)) -> State {
-        let dashboard = Dashboard { state: Mutex::new(state), closed: AtomicBool::new(false), thread: Mutex::default() };
+        let dashboard = Dashboard {
+            state: Mutex::new(state),
+            closed: AtomicBool::new(false),
+            thread: Mutex::default(),
+        };
         change(&dashboard);
         dashboard.state.into_inner().unwrap()
     }
 
     #[test]
     fn summaries_are_like_client() {
-        let dashboard = Dashboard { state: Mutex::new(state()), closed: AtomicBool::new(false), thread: Mutex::default() };
+        let dashboard = Dashboard {
+            state: Mutex::new(state()),
+            closed: AtomicBool::new(false),
+            thread: Mutex::default(),
+        };
         assert_eq!(dashboard.summary(), None);
-        dashboard.step(Step { step: 1500, steps: 2000, loss: 3.25, tokens_per_sec: 1.0, minutes_left: 1.0, round: 7 });
+        dashboard.step(Step {
+            step: 1500,
+            steps: 2000,
+            loss: 3.25,
+            tokens_per_sec: 1.0,
+            minutes_left: 1.0,
+            round: 7,
+        });
         let summary = "╭──────────── CrowdGPT session summary ────────────╮\n\
                        │ Round 7 · 1,500 / 2,000 steps · last loss 3.2500 │\n\
                        ╰──────────────────────────────────────────────────╯";

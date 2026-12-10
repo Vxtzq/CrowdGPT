@@ -48,7 +48,10 @@ const FAILED: u8 = 1;
 const CANCELLED: u8 = 130;
 
 fn given(value: Option<&str>, env: &str) -> Option<String> {
-    value.filter(|value| !value.is_empty()).map(str::to_owned).or_else(|| std::env::var(env).ok())
+    value
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .or_else(|| std::env::var(env).ok())
 }
 
 /// The password from --password or CROWDGPT_PASSWORD, or typed on the terminal (twice to
@@ -74,7 +77,11 @@ fn password(value: Option<&str>, what: &str, confirm: bool) -> Result<String, u8
 }
 
 fn block_on<T>(future: impl Future<Output = T>) -> T {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime").block_on(future)
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime")
+        .block_on(future)
 }
 
 fn exit(result: Result<(), u8>) -> ExitCode {
@@ -187,21 +194,30 @@ mod tests {
     use crate::fake::{self, Server};
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crowdgpt-burn-account-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "crowdgpt-burn-account-{name}-{}",
+            std::process::id()
+        ));
         fs::remove_dir_all(&dir).ok();
         dir
     }
 
     fn coordinator() -> Server {
-        Server::new(|request| match (request.path(), request.json()["password"].as_str()) {
-            ("/auth/login", Some("right")) => fake::Reply::json(200, json!({"token": "abc"})),
-            ("/auth/login", _) => fake::Reply::json(401, json!({"detail": "Invalid credentials"})),
-            ("/auth/register", _) if request.json()["username"] == "taken" => {
-                fake::Reply::json(400, json!({"detail": "Username taken"}))
-            }
-            ("/auth/register", _) => fake::Reply::json(200, json!({"token": "new", "username": "u"})),
-            _ => fake::Reply::new(404, ""),
-        })
+        Server::new(
+            |request| match (request.path(), request.json()["password"].as_str()) {
+                ("/auth/login", Some("right")) => fake::Reply::json(200, json!({"token": "abc"})),
+                ("/auth/login", _) => {
+                    fake::Reply::json(401, json!({"detail": "Invalid credentials"}))
+                }
+                ("/auth/register", _) if request.json()["username"] == "taken" => {
+                    fake::Reply::json(400, json!({"detail": "Username taken"}))
+                }
+                ("/auth/register", _) => {
+                    fake::Reply::json(200, json!({"token": "new", "username": "u"}))
+                }
+                _ => fake::Reply::new(404, ""),
+            },
+        )
     }
 
     /// client.py's `run_login` and `run_register`: the session saved for `run`, nothing on
@@ -213,15 +229,33 @@ mod tests {
         assert_eq!(log_in(&server.url, "u", "wrong", &dir), Err(FAILED));
         assert!(!dir.join("auth_token.json").exists());
         assert_eq!(log_in(&server.url, "u", "right", &dir), Ok(()));
-        assert_eq!(state::saved_token(&dir, &server.url).as_deref(), Some("abc"));
+        assert_eq!(
+            state::saved_token(&dir, &server.url).as_deref(),
+            Some("abc")
+        );
 
-        assert_eq!(sign_up(&server.url, "taken", "t@x.org", "secret", &dir), Err(FAILED));
-        assert_eq!(state::saved_token(&dir, &server.url).as_deref(), Some("abc"));
+        assert_eq!(
+            sign_up(&server.url, "taken", "t@x.org", "secret", &dir),
+            Err(FAILED)
+        );
+        assert_eq!(
+            state::saved_token(&dir, &server.url).as_deref(),
+            Some("abc")
+        );
         let asked = server.requests().len();
-        assert_eq!(sign_up(&server.url, "u", "u@x.org", "short", &dir), Err(USAGE));
+        assert_eq!(
+            sign_up(&server.url, "u", "u@x.org", "short", &dir),
+            Err(USAGE)
+        );
         assert_eq!(server.requests().len(), asked);
         assert_eq!(sign_up(&server.url, "u", "u@x.org", "secret", &dir), Ok(()));
-        assert_eq!(state::saved_token(&dir, &server.url).as_deref(), Some("new"));
-        assert_eq!(server.requests().last().unwrap().json(), json!({"username": "u", "password": "secret", "email": "u@x.org"}));
+        assert_eq!(
+            state::saved_token(&dir, &server.url).as_deref(),
+            Some("new")
+        );
+        assert_eq!(
+            server.requests().last().unwrap().json(),
+            json!({"username": "u", "password": "secret", "email": "u@x.org"})
+        );
     }
 }

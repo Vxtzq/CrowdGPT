@@ -10,7 +10,7 @@ use std::ops::Range;
 use burn::tensor::{Device, IndexingUpdateOp, Int, Tensor, TensorData};
 
 use crate::flat::{self, Weights};
-use crate::model::{Master, Update, add_assign, adamw_device, download, sum_squares, upload};
+use crate::model::{Master, Update, adamw_device, add_assign, download, sum_squares, upload};
 
 struct Slice {
     master: Master,
@@ -19,7 +19,12 @@ struct Slice {
 
 enum Store {
     /// `[vocab, dim]` weights, their gradient and AdamW's moments on the device.
-    Device { value: Tensor<2>, exp_avg: Tensor<1>, exp_avg_sq: Tensor<1>, grad: Option<Tensor<2>> },
+    Device {
+        value: Tensor<2>,
+        exp_avg: Tensor<1>,
+        exp_avg_sq: Tensor<1>,
+        grad: Option<Tensor<2>>,
+    },
     /// One slice per `chunk` rows, in host RAM.
     Host(Vec<Slice>),
 }
@@ -43,14 +48,23 @@ impl Head {
         weights: &mut Weights,
         device: &Device,
     ) -> Self {
-        let chunk = if vocab_chunk == 0 { vocab } else { vocab_chunk.min(vocab) };
+        let chunk = if vocab_chunk == 0 {
+            vocab
+        } else {
+            vocab_chunk.min(vocab)
+        };
         // lm_head's init, as in client.py. Rows are drawn in order, so the
         // weights don't depend on the slicing.
         let bound = 1.0 / (dim as f32).sqrt();
         let store = if on_device {
             let value = upload(&weights.take(vocab * dim, |rng| rng.uniform(bound)), device);
             let zeros = value.zeros_like();
-            Store::Device { value: value.reshape([vocab, dim]), exp_avg: zeros.clone(), exp_avg_sq: zeros, grad: None }
+            Store::Device {
+                value: value.reshape([vocab, dim]),
+                exp_avg: zeros.clone(),
+                exp_avg_sq: zeros,
+                grad: None,
+            }
         } else {
             let slices = (0..vocab)
                 .step_by(chunk)
@@ -58,12 +72,21 @@ impl Head {
                     let end = (start + chunk).min(vocab);
                     let weights = weights.take((end - start) * dim, |rng| rng.uniform(bound));
                     let grad = vec![0.0; weights.len()];
-                    Slice { master: Master::new(format!("wte.weight[{start}:{end}]"), weights, false), grad }
+                    Slice {
+                        master: Master::new(format!("wte.weight[{start}:{end}]"), weights, false),
+                        grad,
+                    }
                 })
                 .collect();
             Store::Host(slices)
         };
-        Self { dim, vocab, chunk, store, device: device.clone() }
+        Self {
+            dim,
+            vocab,
+            chunk,
+            store,
+            device: device.clone(),
+        }
     }
 
     pub fn numel(&self) -> usize {
@@ -72,14 +95,18 @@ impl Head {
 
     fn ranges(&self) -> impl Iterator<Item = Range<usize>> + use<> {
         let (vocab, chunk) = (self.vocab, self.chunk);
-        (0..vocab).step_by(chunk).map(move |start| start..(start + chunk).min(vocab))
+        (0..vocab)
+            .step_by(chunk)
+            .map(move |start| start..(start + chunk).min(vocab))
     }
 
     /// The readout rows of job `index`, on the device.
     fn readout(&self, index: usize, rows: Range<usize>) -> Tensor<2> {
         match &self.store {
             Store::Device { value, .. } => value.clone().narrow(0, rows.start, rows.len()),
-            Store::Host(slices) => upload(&slices[index].master.weights, &self.device).reshape([rows.len(), self.dim]),
+            Store::Host(slices) => {
+                upload(&slices[index].master.weights, &self.device).reshape([rows.len(), self.dim])
+            }
         }
     }
 
@@ -108,15 +135,25 @@ impl Head {
     pub fn embed_backward(&mut self, tokens: &[i64], grad: Tensor<2>, host: &[f32]) {
         let dim = self.dim;
         match &mut self.store {
-            Store::Device { value, grad: total, .. } => {
+            Store::Device {
+                value, grad: total, ..
+            } => {
                 let base = total.take().unwrap_or_else(|| value.zeros_like());
-                *total = Some(base.select_assign(0, ids(tokens, &self.device), grad, IndexingUpdateOp::Add));
+                *total = Some(base.select_assign(
+                    0,
+                    ids(tokens, &self.device),
+                    grad,
+                    IndexingUpdateOp::Add,
+                ));
             }
             Store::Host(slices) => {
                 for (&id, part) in tokens.iter().zip(host.chunks(dim)) {
                     let (slice, row) = (id as usize / self.chunk, id as usize % self.chunk);
                     let total = &mut slices[slice].grad[row * dim..(row + 1) * dim];
-                    total.iter_mut().zip(part).for_each(|(total, value)| *total += value);
+                    total
+                        .iter_mut()
+                        .zip(part)
+                        .for_each(|(total, value)| *total += value);
                 }
             }
         }
@@ -128,7 +165,11 @@ impl Head {
             Store::Device { value, grad, .. } => {
                 let total = grad.take().unwrap_or_else(|| value.zeros_like());
                 let range = [rows, 0..self.dim];
-                *grad = Some(total.clone().slice_assign(range.clone(), total.slice(range).add(part)));
+                *grad = Some(
+                    total
+                        .clone()
+                        .slice_assign(range.clone(), total.slice(range).add(part)),
+                );
             }
             Store::Host(slices) => add_assign(&mut slices[index].grad, &download(part)),
         }
@@ -152,7 +193,12 @@ impl Head {
         let jobs: Vec<(Tensor<2>, &[i64])> = targets
             .chunks(job_rows)
             .enumerate()
-            .map(|(i, targets)| (hidden.clone().narrow(0, i * job_rows, targets.len()), targets))
+            .map(|(i, targets)| {
+                (
+                    hidden.clone().narrow(0, i * job_rows, targets.len()),
+                    targets,
+                )
+            })
             .collect();
         let ranges: Vec<_> = self.ranges().collect();
 
@@ -166,17 +212,28 @@ impl Head {
                 let scores = hidden.clone().matmul(readout.clone());
                 slice_lse[job].push(log_sum_exp(scores.clone()));
                 let (local, inside) = local_targets(rows, targets, &device);
-                add(&mut target_logit[job], scores.clone().gather(1, local).mul(inside));
+                add(
+                    &mut target_logit[job],
+                    scores.clone().gather(1, local).mul(inside),
+                );
                 slice_logits.push(scores);
             }
             logits.push(slice_logits);
             device.flush().expect("device failed");
         }
 
-        let lse: Vec<Tensor<2>> = slice_lse.into_iter().map(|parts| log_sum_exp(Tensor::cat(parts, 1))).collect();
+        let lse: Vec<Tensor<2>> = slice_lse
+            .into_iter()
+            .map(|parts| log_sum_exp(Tensor::cat(parts, 1)))
+            .collect();
         let mut loss: Option<Tensor<1>> = None;
         for (lse, target) in lse.iter().zip(target_logit) {
-            add(&mut loss, lse.clone().sub(target.expect("a slice holds the target")).sum());
+            add(
+                &mut loss,
+                lse.clone()
+                    .sub(target.expect("a slice holds the target"))
+                    .sum(),
+            );
         }
 
         let mut hidden_grad: Vec<Option<Tensor<2>>> = vec![None; jobs.len()];
@@ -197,14 +254,19 @@ impl Head {
         }
 
         let loss = loss.expect("at least one job").into_scalar::<f32>() * scale;
-        let hidden_grad = hidden_grad.into_iter().map(|part| part.expect("at least one slice")).collect();
+        let hidden_grad = hidden_grad
+            .into_iter()
+            .map(|part| part.expect("at least one slice"))
+            .collect();
         (loss, Tensor::cat(hidden_grad, 0))
     }
 
     /// On the host, in f64: the same on every device.
     pub fn grad_sum_squares(&self) -> f64 {
         match &self.store {
-            Store::Device { grad, .. } => grad.clone().map_or(0.0, |grad| sum_squares(&download(grad))),
+            Store::Device { grad, .. } => grad
+                .clone()
+                .map_or(0.0, |grad| sum_squares(&download(grad))),
             Store::Host(slices) => slices.iter().map(|slice| sum_squares(&slice.grad)).sum(),
         }
     }
@@ -212,10 +274,19 @@ impl Head {
     pub fn apply(&mut self, update: &Update) {
         let numel = self.numel();
         match &mut self.store {
-            Store::Device { value, exp_avg, exp_avg_sq, grad } => {
-                let grad = grad.take().unwrap_or_else(|| value.zeros_like()).reshape([numel]);
+            Store::Device {
+                value,
+                exp_avg,
+                exp_avg_sq,
+                grad,
+            } => {
+                let grad = grad
+                    .take()
+                    .unwrap_or_else(|| value.zeros_like())
+                    .reshape([numel]);
                 let p = value.clone().reshape([numel]);
-                let (p, m, v) = adamw_device(p, grad, exp_avg.clone(), exp_avg_sq.clone(), update, false);
+                let (p, m, v) =
+                    adamw_device(p, grad, exp_avg.clone(), exp_avg_sq.clone(), update, false);
                 (*value, *exp_avg, *exp_avg_sq) = (p.reshape([self.vocab, self.dim]), m, v);
             }
             Store::Host(slices) => {
@@ -239,23 +310,40 @@ impl Head {
         let mut total = vec![0.0; self.dim];
         for piece in self.weights() {
             for row in piece.chunks(self.dim) {
-                total.iter_mut().zip(row).for_each(|(total, x)| *total += f64::from(*x));
+                total
+                    .iter_mut()
+                    .zip(row)
+                    .for_each(|(total, x)| *total += f64::from(*x));
             }
         }
-        total.into_iter().map(|total| total / self.vocab as f64).collect()
+        total
+            .into_iter()
+            .map(|total| total / self.vocab as f64)
+            .collect()
     }
 
     /// `_wte_project_step`: of the update's shift shared by every row, keeps `beta`.
     pub fn keep_shared_shift(&mut self, mean_before: &[f64], beta: f64) {
         let mean_after = self.row_mean();
-        let shift: Vec<f32> = mean_after.iter().zip(mean_before).map(|(a, b)| ((a - b) * (1.0 - beta)) as f32).collect();
+        let shift: Vec<f32> = mean_after
+            .iter()
+            .zip(mean_before)
+            .map(|(a, b)| ((a - b) * (1.0 - beta)) as f32)
+            .collect();
         match &mut self.store {
             Store::Device { value, .. } => {
-                *value = value.clone().sub(upload(&shift, &self.device).reshape([1, self.dim]));
+                *value = value
+                    .clone()
+                    .sub(upload(&shift, &self.device).reshape([1, self.dim]));
             }
             Store::Host(slices) => {
-                for row in slices.iter_mut().flat_map(|slice| slice.master.weights.chunks_mut(self.dim)) {
-                    row.iter_mut().zip(&shift).for_each(|(x, shift)| *x -= shift);
+                for row in slices
+                    .iter_mut()
+                    .flat_map(|slice| slice.master.weights.chunks_mut(self.dim))
+                {
+                    row.iter_mut()
+                        .zip(&shift)
+                        .for_each(|(x, shift)| *x -= shift);
                 }
             }
         }
@@ -265,16 +353,22 @@ impl Head {
     pub fn weights(&self) -> Vec<Cow<'_, [f32]>> {
         match &self.store {
             Store::Device { value, .. } => vec![Cow::Owned(download(value.clone()))],
-            Store::Host(slices) => slices.iter().map(|slice| Cow::Borrowed(slice.master.weights.as_slice())).collect(),
+            Store::Host(slices) => slices
+                .iter()
+                .map(|slice| Cow::Borrowed(slice.master.weights.as_slice()))
+                .collect(),
         }
     }
 
     pub fn write_grads(&self, out: &mut impl Write) -> io::Result<()> {
         match &self.store {
-            Store::Device { value, grad, .. } => {
-                flat::write(out, &download(grad.clone().unwrap_or_else(|| value.zeros_like())))
-            }
-            Store::Host(slices) => slices.iter().try_for_each(|slice| flat::write(out, &slice.grad)),
+            Store::Device { value, grad, .. } => flat::write(
+                out,
+                &download(grad.clone().unwrap_or_else(|| value.zeros_like())),
+            ),
+            Store::Host(slices) => slices
+                .iter()
+                .try_for_each(|slice| flat::write(out, &slice.grad)),
         }
     }
 
@@ -282,7 +376,10 @@ impl Head {
     pub fn exp_avg(&self) -> Vec<f32> {
         match &self.store {
             Store::Device { exp_avg, .. } => download(exp_avg.clone()),
-            Store::Host(slices) => slices.iter().flat_map(|slice| slice.master.exp_avg.iter().copied()).collect(),
+            Store::Host(slices) => slices
+                .iter()
+                .flat_map(|slice| slice.master.exp_avg.iter().copied())
+                .collect(),
         }
     }
 
@@ -290,7 +387,9 @@ impl Head {
     pub fn grad(&self) -> Vec<f32> {
         let mut out = Vec::new();
         self.write_grads(&mut out).expect("writing to memory");
-        out.chunks(4).map(|bytes| f32::from_le_bytes(bytes.try_into().expect("4 bytes"))).collect()
+        out.chunks(4)
+            .map(|bytes| f32::from_le_bytes(bytes.try_into().expect("4 bytes")))
+            .collect()
     }
 }
 
@@ -300,13 +399,24 @@ fn ids(tokens: &[i64], device: &Device) -> Tensor<1, Int> {
 
 /// Row of each target inside `rows`, and 1 where it belongs to them (elsewhere
 /// row 0 and weight 0).
-fn local_targets(rows: &Range<usize>, targets: &[i64], device: &Device) -> (Tensor<2, Int>, Tensor<2>) {
+fn local_targets(
+    rows: &Range<usize>,
+    targets: &[i64],
+    device: &Device,
+) -> (Tensor<2, Int>, Tensor<2>) {
     let range = rows.start as i64..rows.end as i64;
     let inside = |id: &i64| range.contains(id);
-    let local: Vec<i64> = targets.iter().map(|id| if inside(id) { id - range.start } else { 0 }).collect();
+    let local: Vec<i64> = targets
+        .iter()
+        .map(|id| if inside(id) { id - range.start } else { 0 })
+        .collect();
     let weight: Vec<f32> = targets.iter().map(|id| f32::from(inside(id))).collect();
     let shape = [targets.len(), 1];
-    (Tensor::from_data(TensorData::new(local, shape), device), Tensor::from_data(TensorData::new(weight, shape), device))
+    let local = Tensor::from_data(TensorData::new(local, shape), device);
+    (
+        local,
+        Tensor::from_data(TensorData::new(weight, shape), device),
+    )
 }
 
 /// Over dimension 1, keeping it.

@@ -4,7 +4,7 @@
 use std::error::Error;
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, BufWriter};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
@@ -138,9 +138,12 @@ fn target_lr(raw: &Value) -> f64 {
 fn target_warmup(raw: &Value) -> u32 {
     let whole = match raw {
         Value::Null => return 0,
-        Value::Number(number) => {
-            number.as_i64().or_else(|| number.as_f64().filter(|x| x.fract() == 0.0).map(|x| x as i64))
-        }
+        Value::Number(number) => number.as_i64().or_else(|| {
+            number
+                .as_f64()
+                .filter(|x| x.fract() == 0.0)
+                .map(|x| x as i64)
+        }),
         _ => None,
     };
     match whole {
@@ -163,12 +166,20 @@ fn emb_shared(created_ms: &Value) -> f64 {
 /// `_effective_codec` and `_sparse_config` without the environment's say. NGD1 is never
 /// written: the server refuses it.
 fn codec(name: &Value, frac: &Value) -> Codec {
-    if !name.as_str().is_some_and(|name| name.trim().eq_ignore_ascii_case("sparse")) {
+    if !name
+        .as_str()
+        .is_some_and(|name| name.trim().eq_ignore_ascii_case("sparse"))
+    {
         return Codec::Off;
     }
     // round(frac, 6), as `_sparse_config` keys it.
-    let frac = frac.as_f64().and_then(|frac| format!("{frac:.6}").parse().ok());
-    Codec::Sparse(frac.filter(|frac| *frac > 0.0 && *frac <= 1.0).unwrap_or(SPARSE_FRAC))
+    let frac = frac
+        .as_f64()
+        .and_then(|frac| format!("{frac:.6}").parse().ok());
+    Codec::Sparse(
+        frac.filter(|frac| *frac > 0.0 && *frac <= 1.0)
+            .unwrap_or(SPARSE_FRAC),
+    )
 }
 
 /// The micro-steps per update client.py picks when the server sets none.
@@ -183,43 +194,67 @@ impl Task {
         if !truthy(&task["taskId"]) {
             return Err(Stop::Skip("the task has no taskId".into()));
         }
-        let targets = ["targetSeed", "targetLocalSteps", "targetBatchSize", "targetAccumSteps", "targetAutocast"];
+        let targets = [
+            "targetSeed",
+            "targetLocalSteps",
+            "targetBatchSize",
+            "targetAccumSteps",
+            "targetAutocast",
+        ];
         if !truthy(&cross["enabled"]) || targets.iter().any(|target| cross[target].is_null()) {
-            return Err(Stop::Skip("the task is not a pool's: crossCheck is off or incomplete".into()));
+            return Err(Stop::Skip(
+                "the task is not a pool's: crossCheck is off or incomplete".into(),
+            ));
         }
         match cross["targetOptimizer"].as_str() {
             Some("adamw8bit" | "adamw8") => {
-                return Err(Stop::Abort("This task requires AdamW8bit, which crowdgpt-burn cannot run.".into()));
+                return Err(Stop::Abort(
+                    "This task requires AdamW8bit, which crowdgpt-burn cannot run.".into(),
+                ));
             }
             None | Some("" | "any" | "adamw_fp32" | "adamw32") => {}
-            Some(other) => log::info!("[COHORT] unknown targetOptimizer={other:?} — using AdamW fp32"),
+            Some(other) => {
+                log::info!("[COHORT] unknown targetOptimizer={other:?} — using AdamW fp32")
+            }
         }
         if cross["targetAutocast"] == "bf16" {
-            return Err(Stop::Skip("[COHORT] the pool trains in bf16, crowdgpt-burn in fp32 only".into()));
+            return Err(Stop::Skip(
+                "[COHORT] the pool trains in bf16, crowdgpt-burn in fp32 only".into(),
+            ));
         }
         let whole = |key: &str| {
-            cross[key].as_u64().ok_or_else(|| Stop::failed(format!("crossCheck.{key} is not a whole number")))
+            cross[key]
+                .as_u64()
+                .ok_or_else(|| Stop::failed(format!("crossCheck.{key} is not a whole number")))
         };
-        let seed = u32::try_from(whole("targetSeed")?).map_err(|_| Stop::failed("crossCheck.targetSeed is too large"))?;
+        let seed = u32::try_from(whole("targetSeed")?)
+            .map_err(|_| Stop::failed("crossCheck.targetSeed is too large"))?;
         let steps = whole("targetLocalSteps")?;
         let batch = whole("targetBatchSize")? as usize;
         if batch == 0 {
-            let reason = "The pool leaves the batch size to each client: crowdgpt-burn cannot pick one.";
+            let reason =
+                "The pool leaves the batch size to each client: crowdgpt-burn cannot pick one.";
             return Err(Stop::Abort(reason.into()));
         }
 
         let dataset = &task["datasetConfig"];
         let field = |key: &str, default: u64| match &dataset[key] {
             Value::Null => Ok(default),
-            value => value.as_u64().ok_or_else(|| Stop::failed(format!("datasetConfig.{key} is not a whole number"))),
+            value => value
+                .as_u64()
+                .ok_or_else(|| Stop::failed(format!("datasetConfig.{key} is not a whole number"))),
         };
         let tokens_per_sample = field("tokensPerSample", config.max_seq_len as u64 + 1)? as usize;
         if !(2..=config.max_seq_len + 1).contains(&tokens_per_sample) {
-            let reason = format!("datasetConfig.tokensPerSample {tokens_per_sample} doesn't fit the model");
+            let reason =
+                format!("datasetConfig.tokensPerSample {tokens_per_sample} doesn't fit the model");
             return Err(Stop::failed(reason));
         }
         let data = Source {
-            repo_id: dataset["repoId"].as_str().unwrap_or(DATASET_REPO).to_owned(),
+            repo_id: dataset["repoId"]
+                .as_str()
+                .unwrap_or(DATASET_REPO)
+                .to_owned(),
             chunk: field("chunkIdx", 0)?,
             slice_bytes: field("subChunkSize", 10 << 20)?,
             tokens_per_sample,
@@ -241,12 +276,26 @@ impl Task {
         };
         let codec = codec(&cross["targetDeltaCodec"], &cross["targetSparseFrac"]);
         let id = task["taskId"].clone();
-        Ok(Self { id, seed, steps, batch, seq: tokens_per_sample - 1, schedule, codec, config, data })
+        Ok(Self {
+            id,
+            seed,
+            steps,
+            batch,
+            seq: tokens_per_sample - 1,
+            schedule,
+            codec,
+            config,
+            data,
+        })
     }
 
     /// `deltaSchema`: whether updates projected the embedding's shared shift.
     fn schema(&self) -> &'static str {
-        if self.schedule.emb_shared < 1.0 { "embproj1" } else { "plain" }
+        if self.schedule.emb_shared < 1.0 {
+            "embproj1"
+        } else {
+            "plain"
+        }
     }
 }
 
@@ -255,8 +304,16 @@ pub enum Event {
     /// Training begins, and later its delta file is written: client.py's `training` and
     /// `uploading` statuses.
     Status(Status),
-    /// After each micro-step. `loss` is the mean of this update's micro-steps so far.
-    Step { step: u64, steps: u64, loss: f64, tokens_per_sec: f64, seconds_left: f64 },
+    /// After each micro-step. `loss` is the mean of this update's micro-steps so far,
+    /// `step_loss` the micro-step's own.
+    Step {
+        step: u64,
+        steps: u64,
+        loss: f64,
+        step_loss: f64,
+        tokens_per_sec: f64,
+        seconds_left: f64,
+    },
     /// The training's pace when it ends, stopped or not, unless it was abandoned: what
     /// `X-Client-Tokens-Per-Sec` reports.
     Trained { tokens: u64, seconds: f64 },
@@ -296,7 +353,12 @@ impl Losses {
             return (10.0, 0.0);
         }
         let mean = self.sum / self.count as f64;
-        (mean, (self.squares / self.count as f64 - mean * mean).max(0.0).sqrt())
+        (
+            mean,
+            (self.squares / self.count as f64 - mean * mean)
+                .max(0.0)
+                .sqrt(),
+        )
     }
 }
 
@@ -314,7 +376,13 @@ pub struct Trainer {
 impl Trainer {
     /// Where `task` trains on this device.
     pub fn place(&self, task: &Task) -> Placed {
-        self.layout.place(&task.config, self.memory_gb, devices::is_cpu(&self.device), task.batch, task.seq)
+        self.layout.place(
+            &task.config,
+            self.memory_gb,
+            devices::is_cpu(&self.device),
+            task.batch,
+            task.seq,
+        )
     }
 
     /// Trains `task` from `start` on `windows` and writes its delta file. Asks `stop`
@@ -331,7 +399,9 @@ impl Trainer {
         let (memory_gb, batch, seq) = (self.memory_gb, task.batch, task.seq);
         if placed.predegraded {
             let estimate = placed.estimate;
-            log::info!("[COHORT] target bs={batch} exceeds local estimate (bs={estimate}); pre-degrading the head placement");
+            log::info!(
+                "[COHORT] target bs={batch} exceeds local estimate (bs={estimate}); pre-degrading the head placement"
+            );
         }
         if !placed.layout.recompute {
             log::info!(
@@ -341,12 +411,28 @@ impl Trainer {
         }
         let mut weights = start.weights()?;
         let chunks = self.chunks.chunks(placed.loss_chunk);
-        let mut model = Model::new(task.config, seq, chunks, placed.layout, task.schedule, &self.device, &mut weights);
+        let layout = placement::describe(&placed.layout, task.config.n_layers);
+        log::info!("Placement: {layout}, loss chunk {}", chunks.loss);
+        let mut model = Model::new(
+            task.config,
+            seq,
+            chunks,
+            placed.layout,
+            task.schedule,
+            &self.device,
+            &mut weights,
+        );
         if !weights.is_finished() {
             return Err(Stop::failed("the start weights are longer than the model"));
         }
-        let Schedule { accum, lr, warmup, .. } = task.schedule;
-        let engram = if model.engram().is_some() { "on" } else { "off" };
+        let Schedule {
+            accum, lr, warmup, ..
+        } = task.schedule;
+        let engram = if model.engram().is_some() {
+            "on"
+        } else {
+            "off"
+        };
         let (seed, steps) = (task.seed, task.steps);
         log::info!(
             "Training: seed {seed}, {steps} micro-steps at batch {batch} | accum {accum} | lr {lr} | warmup {warmup} \
@@ -361,8 +447,13 @@ impl Trainer {
         let mut step = 0;
         while step < task.steps {
             if stop() {
-                events(Event::Trained { tokens: step * row_tokens, seconds: started.elapsed().as_secs_f64() });
-                return Err(Stop::Skip("Training interrupted. Partial progress was not submitted.".into()));
+                events(Event::Trained {
+                    tokens: step * row_tokens,
+                    seconds: started.elapsed().as_secs_f64(),
+                });
+                return Err(Stop::Skip(
+                    "Training interrupted. Partial progress was not submitted.".into(),
+                ));
             }
             let (inputs, targets) = windows.batch(step, task.batch);
             let loss = f64::from(model.backward(&inputs, &targets, task.batch));
@@ -376,6 +467,7 @@ impl Trainer {
                 step,
                 steps: task.steps,
                 loss: update_loss / f64::from(update_steps),
+                step_loss: loss,
                 tokens_per_sec: (step * row_tokens) as f64 / seconds.max(1.0),
                 seconds_left: (task.steps - step) as f64 * seconds / step as f64,
             });
@@ -391,14 +483,25 @@ impl Trainer {
             }
         }
         let tokens = task.steps * row_tokens;
-        events(Event::Trained { tokens, seconds: started.elapsed().as_secs_f64() });
+        events(Event::Trained {
+            tokens,
+            seconds: started.elapsed().as_secs_f64(),
+        });
 
         let (loss, loss_std) = losses.summary();
-        let last = losses.last.map_or("n/a".into(), |last| format!("{last:.4}"));
+        let last = losses
+            .last
+            .map_or("n/a".into(), |last| format!("{last:.4}"));
         let count = losses.count;
-        log::info!("Done: {} micro-steps, loss {loss:.4} ± {loss_std:.4} (mean of {count}, last {last})", task.steps);
+        log::info!(
+            "Done: {} micro-steps, loss {loss:.4} ± {loss_std:.4} (mean of {count}, last {last})",
+            task.steps
+        );
         if model.skipped() > 0 {
-            log::info!("   {} optimizer step(s) skipped for non-finite gradients", model.skipped());
+            log::info!(
+                "   {} optimizer step(s) skipped for non-finite gradients",
+                model.skipped()
+            );
         }
         let finite = |weights: &[f32]| weights.iter().all(|weight| weight.is_finite());
         let base_finite = model.base_weights().iter().all(|weights| finite(weights));
@@ -429,10 +532,20 @@ impl Trainer {
         }) else {
             unreachable!("an object literal")
         };
-        let report = Report { task_id: task.id.clone(), loss, local_steps: task.steps, tokens, extra };
+        let report = Report {
+            task_id: task.id.clone(),
+            loss,
+            local_steps: task.steps,
+            tokens,
+            extra,
+        };
         let (path, file) = create_delta(&self.dir)?;
         match write_delta(&model, start, task, &report, file) {
-            Ok(header) => Ok(Delta { bytes: fs::metadata(&path)?.len(), path, header }),
+            Ok(header) => Ok(Delta {
+                bytes: fs::metadata(&path)?.len(),
+                path,
+                header,
+            }),
             Err(error) => {
                 let _ = fs::remove_file(&path);
                 Err(error)
@@ -456,7 +569,13 @@ fn create_delta(dir: &Path) -> io::Result<(PathBuf, File)> {
 }
 
 /// The delta from `start` to `model`, in the task's codec; returns the header.
-fn write_delta(model: &Model, start: &Start, task: &Task, report: &Report, file: File) -> Result<String, Stop> {
+fn write_delta(
+    model: &Model,
+    start: &Start,
+    task: &Task,
+    report: &Report,
+    file: File,
+) -> Result<String, Stop> {
     let base = model.base_weights();
     let pieces = || base.iter().flat_map(|weights| weights.chunks(1 << 20));
     let read = |from: &mut Weights, len| from.take(len, |_| unreachable!("start weights are read"));
@@ -466,10 +585,20 @@ fn write_delta(model: &Model, start: &Start, task: &Task, report: &Report, file:
             let mut writer = spk2::Writer::new(task.config.base_numel(), frac);
             for piece in pieces() {
                 let old = read(&mut before, piece.len());
-                writer.feed(&piece.iter().zip(&old).map(|(new, old)| new - old).collect::<Vec<_>>());
+                writer.feed(
+                    &piece
+                        .iter()
+                        .zip(&old)
+                        .map(|(new, old)| new - old)
+                        .collect::<Vec<_>>(),
+                );
             }
             let (block, entries) = writer.finish();
-            log::info!("[CODEC] SPK2 {:.1}%: {entries} of {} positions", frac * 100.0, task.config.base_numel());
+            log::info!(
+                "[CODEC] SPK2 {:.1}%: {entries} of {} positions",
+                frac * 100.0,
+                task.config.base_numel()
+            );
             Some((block, entries))
         }
         Codec::Off => {
@@ -479,13 +608,24 @@ fn write_delta(model: &Model, start: &Start, task: &Task, report: &Report, file:
     };
     let engram = model.engram().map_or_else(EngramRows::default, |engram| {
         let old = read(&mut before, engram.weights().len());
-        upload::engram_rows(engram.weights(), &old, engram.dim(), upload::ENGRAM_MAX_FRAC, upload::ENGRAM_MASS)
+        upload::engram_rows(
+            engram.weights(),
+            &old,
+            engram.dim(),
+            upload::ENGRAM_MAX_FRAC,
+            upload::ENGRAM_MASS,
+        )
     });
     if !engram.rows.is_empty() {
-        log::info!("[ENGRAM] uploading {} sparse row updates", engram.rows.len());
+        log::info!(
+            "[ENGRAM] uploading {} sparse row updates",
+            engram.rows.len()
+        );
     }
 
-    let base = block.as_ref().map(|(block, entries)| (block.len(), *entries));
+    let base = block
+        .as_ref()
+        .map(|(block, entries)| (block.len(), *entries));
     let codec = if block.is_some() { "sparse" } else { "off" };
     let header = upload::header(report, codec, base, engram.rows.len());
     let mut delta = DeltaFile::new(BufWriter::new(file), &header)?;
@@ -520,6 +660,10 @@ pub struct Args {
 
     #[command(flatten)]
     placement: placement::Args,
+
+    /// Also write each micro-step's loss to this file, as CSV
+    #[arg(long)]
+    losses: Option<PathBuf>,
 }
 
 /// `crowdgpt-burn task`: a saved task, with its weights and text from Hugging Face.
@@ -537,54 +681,108 @@ pub fn run(args: &Args) -> ExitCode {
 }
 
 fn run_file(args: &Args) -> Result<Delta, Stop> {
-    let text = fs::read(&args.file).map_err(|error| Stop::failed(format!("{}: {error}", args.file.display())))?;
+    let text = fs::read(&args.file)
+        .map_err(|error| Stop::failed(format!("{}: {error}", args.file.display())))?;
     let metadata: Value = serde_json::from_slice(&text)?;
     let config = ModelConfig::default();
     let task = Task::parse(&metadata, config)?;
-    let dir = args.out.clone().or_else(delta_dir).ok_or_else(|| Stop::failed("no folder for delta files"))?;
-    let cache = weights::cache_dir().ok_or_else(|| Stop::failed("no folder for the weight cache"))?;
+    let dir = args
+        .out
+        .clone()
+        .or_else(delta_dir)
+        .ok_or_else(|| Stop::failed("no folder for delta files"))?;
+    let cache =
+        weights::cache_dir().ok_or_else(|| Stop::failed("no folder for the weight cache"))?;
     let device = args.device.open().map_err(Stop::failed)?;
     let memory_gb = args.placement.memory(&device);
     let (chunks, layout) = (args.chunks, args.placement.layout);
-    let trainer = Trainer { device, chunks, memory_gb, layout, dir };
+    let trainer = Trainer {
+        device,
+        chunks,
+        memory_gb,
+        layout,
+        dir,
+    };
+    let losses = match &args.losses {
+        Some(path) => Some(
+            File::create(path)
+                .map_err(|error| Stop::failed(format!("{}: {error}", path.display())))?,
+        ),
+        None => None,
+    };
+    let mut progress = Progress::new(losses)?;
 
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
     let client = net::client().map_err(Stop::failed)?;
     let (start, windows) = runtime.block_on(async {
         let start = weights::from_hf(&client, &cache, &metadata, &config).await?;
         data::Result::Ok((start, data::load(&client, data::HUB, &task.data).await?))
     })?;
 
-    let mut progress = Progress::default();
     // A panic, such as running out of GPU memory, ends the task, not the program.
-    let train = || trainer.run(&task, &start, windows, || false, |event| progress.show(&event));
+    let train = || {
+        trainer.run(
+            &task,
+            &start,
+            windows,
+            || false,
+            |event| progress.show(&event),
+        )
+    };
     thread::scope(|scope| scope.spawn(train).join())
         .unwrap_or_else(|_| Err(Stop::failed("training failed (see the panic above)")))
 }
 
-/// Logs training's progress every 5 s, and its end.
-pub struct Progress {
+/// Logs training's progress every 5 s, and its end; writes every micro-step's
+/// loss to `losses`, if given, a line each.
+struct Progress {
     shown: Instant,
-}
-
-impl Default for Progress {
-    fn default() -> Self {
-        Self { shown: Instant::now() }
-    }
+    losses: Option<File>,
 }
 
 impl Progress {
-    pub fn show(&mut self, event: &Event) {
+    fn new(mut losses: Option<File>) -> io::Result<Self> {
+        if let Some(file) = &mut losses {
+            writeln!(file, "step,loss")?;
+        }
+        Ok(Self {
+            shown: Instant::now(),
+            losses,
+        })
+    }
+
+    fn show(&mut self, event: &Event) {
         match *event {
-            Event::Step { step, steps, loss, tokens_per_sec, seconds_left }
-                if self.shown.elapsed().as_secs() >= 5 || step == steps =>
-            {
-                self.shown = Instant::now();
-                let minutes = seconds_left / 60.0;
-                eprintln!("step {step}/{steps} | loss {loss:.4} | {tokens_per_sec:.0} tok/s | {minutes:.0} min left");
+            Event::Step {
+                step,
+                steps,
+                loss,
+                step_loss,
+                tokens_per_sec,
+                seconds_left,
+            } => {
+                if let Some(Err(error)) = self
+                    .losses
+                    .as_mut()
+                    .map(|file| writeln!(file, "{step},{step_loss}"))
+                {
+                    log::warn!("Losses no longer written: {error}");
+                    self.losses = None;
+                }
+                if self.shown.elapsed().as_secs() >= 5 || step == steps {
+                    self.shown = Instant::now();
+                    let minutes = seconds_left / 60.0;
+                    eprintln!(
+                        "step {step}/{steps} | loss {loss:.4} | {tokens_per_sec:.0} tok/s | {minutes:.0} min left"
+                    );
+                }
             }
-            Event::Status(_) | Event::Step { .. } => {}
-            Event::Trained { tokens, seconds } => eprintln!("Trained {tokens} tokens in {seconds:.0} s"),
+            Event::Status(_) => {}
+            Event::Trained { tokens, seconds } => {
+                eprintln!("Trained {tokens} tokens in {seconds:.0} s")
+            }
         }
     }
 }
@@ -698,14 +896,47 @@ pub mod tests {
     #[test]
     fn tasks_parse_like_client() {
         let task = parse(&cross(json!({}))).unwrap();
-        assert_eq!((task.seed, task.steps, task.batch, task.seq, task.schedule.accum), (7, 500, 2, 2048, 8));
-        assert_eq!((task.schedule.lr, task.schedule.warmup, task.schedule.emb_shared), (1e-4, 0, 1.0));
+        assert_eq!(
+            (
+                task.seed,
+                task.steps,
+                task.batch,
+                task.seq,
+                task.schedule.accum
+            ),
+            (7, 500, 2, 2048, 8)
+        );
+        assert_eq!(
+            (
+                task.schedule.lr,
+                task.schedule.warmup,
+                task.schedule.emb_shared
+            ),
+            (1e-4, 0, 1.0)
+        );
         assert_eq!((task.codec, task.schema()), (Codec::Off, "plain"));
         let data = &task.data;
-        assert_eq!((data.repo_id.as_str(), data.chunk, data.slice_bytes), ("Vxtzq/CrowdGPT", 0, 10 << 20));
-        assert_eq!((task.data.tokens_per_sample, task.data.seed, task.data.steps, task.data.batch), (2049, 7, 500, 2));
+        assert_eq!(
+            (data.repo_id.as_str(), data.chunk, data.slice_bytes),
+            ("Vxtzq/CrowdGPT", 0, 10 << 20)
+        );
+        assert_eq!(
+            (
+                task.data.tokens_per_sample,
+                task.data.seed,
+                task.data.steps,
+                task.data.batch
+            ),
+            (2049, 7, 500, 2)
+        );
         assert!(parse(&cross(json!({"enabled": 1}))).is_ok());
-        assert_eq!(parse(&cross(json!({"targetAccumSteps": 0}))).unwrap().schedule.accum, 32);
+        assert_eq!(
+            parse(&cross(json!({"targetAccumSteps": 0})))
+                .unwrap()
+                .schedule
+                .accum,
+            32
+        );
         for (batch, want) in [(1, 64), (2, 32), (3, 21), (4, 16), (64, 1), (128, 1)] {
             assert_eq!(default_accum(batch, 2048), want, "batch {batch}");
         }
@@ -715,12 +946,21 @@ pub mod tests {
         assert!(skipped(cross(json!({"targetAutocast": null}))));
         assert!(skipped(cross(json!({"enabled": false}))));
         assert!(skipped(cross(json!({"targetSeed": null}))));
-        assert!(skipped(json!({"taskId": "", "crossCheck": cross(json!({}))["crossCheck"]})));
+        assert!(skipped(
+            json!({"taskId": "", "crossCheck": cross(json!({}))["crossCheck"]})
+        ));
         assert!(skipped(cross(json!({"targetAutocast": "bf16"}))));
         for optimizer in ["adamw8bit", "adamw8"] {
             assert!(aborted(cross(json!({"targetOptimizer": optimizer}))));
         }
-        for optimizer in [json!(null), json!("any"), json!(""), json!("adamw32"), json!("adamw_fp32"), json!("lion")] {
+        for optimizer in [
+            json!(null),
+            json!("any"),
+            json!(""),
+            json!("adamw32"),
+            json!("adamw_fp32"),
+            json!("lion"),
+        ] {
             assert!(parse(&cross(json!({"targetOptimizer": optimizer}))).is_ok());
         }
         assert!(aborted(cross(json!({"targetBatchSize": 0}))));
@@ -741,22 +981,38 @@ pub mod tests {
     pub fn payload(metadata: &Value, poison: Option<usize>) -> Vec<u8> {
         let mut bytes = Vec::new();
         let (random, device) = (&mut Weights::random(1), &Device::flex());
-        let model = Model::new(TINY, TINY.max_seq_len, Chunks::default(), Layout::DEVICE, Schedule::CLIENT, device, random);
+        let model = Model::new(
+            TINY,
+            TINY.max_seq_len,
+            Chunks::default(),
+            Layout::DEVICE,
+            Schedule::CLIENT,
+            device,
+            random,
+        );
         model.write_weights(&mut bytes).unwrap();
-        let mut values: Vec<f32> = bytes.chunks_exact(4).map(|value| f32::from_le_bytes(value.try_into().unwrap())).collect();
+        let mut values: Vec<f32> = bytes
+            .chunks_exact(4)
+            .map(|value| f32::from_le_bytes(value.try_into().unwrap()))
+            .collect();
         if let Some(at) = poison {
             values[at] = f32::NAN;
         }
         let text = metadata.to_string();
         let mut payload = (text.len() as u32).to_le_bytes().to_vec();
         payload.extend(text.as_bytes());
-        payload.extend(values.iter().flat_map(|value| bf16::from_f32(*value).to_le_bytes()));
+        payload.extend(
+            values
+                .iter()
+                .flat_map(|value| bf16::from_f32(*value).to_le_bytes()),
+        );
         payload
     }
 
     /// A tiny pool task, with its start weights as the coordinator sends them.
     fn tiny(changes: Value, poison: Option<usize>) -> (Task, Start) {
-        let (metadata, start) = weights::from_payload(payload(&metadata(changes), poison), &TINY).unwrap();
+        let (metadata, start) =
+            weights::from_payload(payload(&metadata(changes), poison), &TINY).unwrap();
         (Task::parse(&metadata, TINY).unwrap(), start)
     }
 
@@ -766,18 +1022,27 @@ pub mod tests {
 
     pub fn text(windows: usize) -> Vec<u32> {
         let mut rng = crate::model::SplitMix64::new(2);
-        (0..windows * (TINY.max_seq_len + 1)).map(|_| rng.below(TINY.vocab_size as u64) as u32).collect()
+        (0..windows * (TINY.max_seq_len + 1))
+            .map(|_| rng.below(TINY.vocab_size as u64) as u32)
+            .collect()
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crowdgpt-burn-task-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("crowdgpt-burn-task-{name}-{}", std::process::id()));
         fs::remove_dir_all(&dir).ok();
         dir
     }
 
     pub fn trainer(dir: &Path) -> Trainer {
         let (chunks, layout) = (ChunkArgs::default(), Choice::Auto);
-        Trainer { device: Device::flex(), chunks, memory_gb: 8.0, layout, dir: dir.to_owned() }
+        Trainer {
+            device: Device::flex(),
+            chunks,
+            memory_gb: 8.0,
+            layout,
+            dir: dir.to_owned(),
+        }
     }
 
     type Trained = (Result<Delta, Stop>, Vec<Event>);
@@ -794,7 +1059,15 @@ pub mod tests {
     fn reference(task: &Task, start: &Start, mut windows: Windows) -> (Model, Losses) {
         let mut weights = start.weights().unwrap();
         let device = &Device::flex();
-        let mut model = Model::new(TINY, task.seq, Chunks::default(), Layout::DEVICE, task.schedule, device, &mut weights);
+        let mut model = Model::new(
+            TINY,
+            task.seq,
+            Chunks::default(),
+            Layout::DEVICE,
+            task.schedule,
+            device,
+            &mut weights,
+        );
         let mut losses = Losses::default();
         for step in 0..task.steps {
             let (inputs, targets) = windows.batch(step, task.batch);
@@ -809,20 +1082,33 @@ pub mod tests {
     /// A delta file's header, base delta and engram rows.
     fn unpack(path: &Path, base_bytes: usize) -> (Value, Vec<u8>, Vec<u8>) {
         let mut bytes = Vec::new();
-        flate2::read::GzDecoder::new(File::open(path).unwrap()).read_to_end(&mut bytes).unwrap();
+        flate2::read::GzDecoder::new(File::open(path).unwrap())
+            .read_to_end(&mut bytes)
+            .unwrap();
         let at = 4 + u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
         let header: Value = serde_json::from_slice(&bytes[4..at]).unwrap();
-        let base_bytes = header["baseBytes"].as_u64().map_or(base_bytes, |len| len as usize);
-        (header, bytes[at..at + base_bytes].to_vec(), bytes[at + base_bytes..].to_vec())
+        let base_bytes = header["baseBytes"]
+            .as_u64()
+            .map_or(base_bytes, |len| len as usize);
+        (
+            header,
+            bytes[at..at + base_bytes].to_vec(),
+            bytes[at + base_bytes..].to_vec(),
+        )
     }
 
     fn engram_bytes(rows: &EngramRows) -> Vec<u8> {
         let rows_bytes = rows.rows.iter().flat_map(|row| row.to_le_bytes());
-        rows_bytes.chain(rows.values.iter().flat_map(|value| value.to_le_bytes())).collect()
+        rows_bytes
+            .chain(rows.values.iter().flat_map(|value| value.to_le_bytes()))
+            .collect()
     }
 
     fn old_weights(start: &Start) -> Vec<f32> {
-        start.weights().unwrap().take(TINY.base_numel() + TINY.engram_numel(), |_| unreachable!())
+        start
+            .weights()
+            .unwrap()
+            .take(TINY.base_numel() + TINY.engram_numel(), |_| unreachable!())
     }
 
     /// Five micro-steps two at a time: two whole updates and a short last one, with a
@@ -841,9 +1127,18 @@ pub mod tests {
 
         let (model, losses) = reference(&task, &start, windows(&task, &text));
         let old = old_weights(&start);
-        let new: Vec<f32> = model.base_weights().iter().flat_map(|piece| piece.iter().copied()).collect();
+        let new: Vec<f32> = model
+            .base_weights()
+            .iter()
+            .flat_map(|piece| piece.iter().copied())
+            .collect();
         let mut writer = spk2::Writer::new(TINY.base_numel(), 0.25);
-        writer.feed(&new.iter().zip(&old).map(|(new, old)| new - old).collect::<Vec<_>>());
+        writer.feed(
+            &new.iter()
+                .zip(&old)
+                .map(|(new, old)| new - old)
+                .collect::<Vec<_>>(),
+        );
         let (block, entries) = writer.finish();
         let engram = model.engram().unwrap();
         let rows = upload::engram_rows(engram.weights(), &old[new.len()..], TINY.dim, 0.1, 0.995);
@@ -851,7 +1146,10 @@ pub mod tests {
         let (header, base, tail) = unpack(&delta.path, 0);
         assert_eq!(base, block);
         assert_eq!(tail, engram_bytes(&rows));
-        assert_eq!(serde_json::from_str::<Value>(&delta.header).unwrap(), header);
+        assert_eq!(
+            serde_json::from_str::<Value>(&delta.header).unwrap(),
+            header
+        );
         assert_eq!(delta.bytes, fs::metadata(&delta.path).unwrap().len());
         let (loss, loss_std) = losses.summary();
         let want = json!({
@@ -865,14 +1163,60 @@ pub mod tests {
         });
         assert_eq!(header, want);
 
-        let steps = events.iter().filter_map(|event| match event {
-            Event::Step { step, .. } => Some(*step),
-            Event::Status(_) | Event::Trained { .. } => None,
-        });
-        assert_eq!(steps.collect::<Vec<_>>(), [1, 2, 3, 4, 5]);
-        assert!(matches!(events.first(), Some(Event::Status(Status::Training))));
+        let steps: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Step {
+                    step, step_loss, ..
+                } => Some((*step, *step_loss)),
+                Event::Status(_) | Event::Trained { .. } => None,
+            })
+            .collect();
+        assert_eq!(
+            steps.iter().map(|(step, _)| *step).collect::<Vec<_>>(),
+            [1, 2, 3, 4, 5]
+        );
+        assert_eq!(
+            steps.iter().map(|(_, step_loss)| step_loss).sum::<f64>() / 5.0,
+            loss
+        );
+        assert_eq!(steps.last().map(|(_, step_loss)| *step_loss), losses.last);
+        assert!(matches!(
+            events.first(),
+            Some(Event::Status(Status::Training))
+        ));
         let end = &events[events.len() - 2..];
-        assert!(matches!(end, [Event::Trained { tokens: 1300, .. }, Event::Status(Status::Uploading)]));
+        assert!(matches!(
+            end,
+            [
+                Event::Trained { tokens: 1300, .. },
+                Event::Status(Status::Uploading)
+            ]
+        ));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn losses_go_to_their_file() {
+        let dir = scratch("losses");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("losses.csv");
+        let mut progress = Progress::new(Some(File::create(&path).unwrap())).unwrap();
+        for (step, step_loss) in [(1, 2.5), (2, f64::NAN)] {
+            let event = Event::Step {
+                step,
+                steps: 3,
+                loss: 0.0,
+                step_loss,
+                tokens_per_sec: 0.0,
+                seconds_left: 0.0,
+            };
+            progress.show(&event);
+        }
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "step,loss\n1,2.5\n2,NaN\n"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -882,20 +1226,39 @@ pub mod tests {
         let (task, start) = tiny(json!({"targetLocalSteps": 3}), None);
         let text = text(5);
         let dir = scratch("dense");
-        let delta = train(&dir, &task, &start, windows(&task, &text), false).0.unwrap();
+        let delta = train(&dir, &task, &start, windows(&task, &text), false)
+            .0
+            .unwrap();
 
         let (model, _) = reference(&task, &start, windows(&task, &text));
         let old = old_weights(&start);
-        let new: Vec<f32> = model.base_weights().iter().flat_map(|piece| piece.iter().copied()).collect();
-        let dense = new.iter().zip(&old).flat_map(|(new, old)| bf16::from_f32(new - old).to_le_bytes());
+        let new: Vec<f32> = model
+            .base_weights()
+            .iter()
+            .flat_map(|piece| piece.iter().copied())
+            .collect();
+        let dense = new
+            .iter()
+            .zip(&old)
+            .flat_map(|(new, old)| bf16::from_f32(new - old).to_le_bytes());
         let dense: Vec<u8> = dense.collect();
-        let rows = upload::engram_rows(model.engram().unwrap().weights(), &old[new.len()..], TINY.dim, 0.1, 0.995);
+        let rows = upload::engram_rows(
+            model.engram().unwrap().weights(),
+            &old[new.len()..],
+            TINY.dim,
+            0.1,
+            0.995,
+        );
 
         let (header, base, tail) = unpack(&delta.path, dense.len());
         assert_eq!(base, dense);
         assert_eq!(tail, engram_bytes(&rows));
-        let fields = ["deltaCodec", "optimizerSteps", "accum", "baseCodec"].map(|key| header.get(key));
-        assert_eq!(fields, [Some(&json!("off")), Some(&json!(1)), Some(&json!(8)), None]);
+        let fields =
+            ["deltaCodec", "optimizerSteps", "accum", "baseCodec"].map(|key| header.get(key));
+        assert_eq!(
+            fields,
+            [Some(&json!("off")), Some(&json!(1)), Some(&json!(8)), None]
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -905,7 +1268,13 @@ pub mod tests {
         let dir = scratch("stop");
         let (stopped, events) = train(&dir, &task, &start, windows(&task, &text(5)), true);
         assert!(matches!(stopped, Err(Stop::Skip(_))));
-        assert!(matches!(events[..], [Event::Status(Status::Training), Event::Trained { tokens: 0, .. }]));
+        assert!(matches!(
+            events[..],
+            [
+                Event::Status(Status::Training),
+                Event::Trained { tokens: 0, .. }
+            ]
+        ));
         assert!(!dir.exists());
     }
 
@@ -913,13 +1282,20 @@ pub mod tests {
     #[test]
     fn non_finite_gradients_abandon_the_task() {
         let first_block = TINY.vocab_size * TINY.dim;
-        let (task, start) = tiny(json!({"targetLocalSteps": 8, "targetAccumSteps": 2}), Some(first_block));
+        let (task, start) = tiny(
+            json!({"targetLocalSteps": 8, "targetAccumSteps": 2}),
+            Some(first_block),
+        );
         let dir = scratch("gradients");
         let (abandoned, events) = train(&dir, &task, &start, windows(&task, &text(9)), false);
         assert!(matches!(abandoned, Err(Stop::Skip(reason)) if reason.contains("3 times")));
         assert_eq!(events.len(), 7);
         assert!(matches!(events[0], Event::Status(Status::Training)));
-        assert!(events[1..].iter().all(|event| matches!(event, Event::Step { .. })));
+        assert!(
+            events[1..]
+                .iter()
+                .all(|event| matches!(event, Event::Step { .. }))
+        );
         assert!(!dir.exists());
     }
 
@@ -928,7 +1304,10 @@ pub mod tests {
     fn non_finite_weights_are_not_sent() {
         // Every token is 5, so only rows (0 * 1000003 + 5) % 200 and (5 * 1000003 + 5) % 200 are read.
         let tokens = vec![5; 3 * (TINY.max_seq_len + 1)];
-        let (task, start) = tiny(json!({"targetLocalSteps": 2}), Some(TINY.base_numel() + 100 * TINY.dim));
+        let (task, start) = tiny(
+            json!({"targetLocalSteps": 2}),
+            Some(TINY.base_numel() + 100 * TINY.dim),
+        );
         let dir = scratch("weights");
         let (discarded, events) = train(&dir, &task, &start, windows(&task, &tokens), false);
         assert!(matches!(discarded, Err(Stop::Skip(reason)) if reason.contains("NaN/Inf")));
@@ -943,15 +1322,28 @@ pub mod tests {
         let dir = scratch("failed");
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("start.safetensors");
-        let bytes: Vec<u8> = old_weights(&start).iter().flat_map(|value| value.to_le_bytes()).collect();
+        let bytes: Vec<u8> = old_weights(&start)
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
         let view = TensorView::new(Dtype::F32, vec![bytes.len() / 4], &bytes).unwrap();
-        fs::write(&path, safetensors::serialize([("weights", view)], None).unwrap()).unwrap();
+        fs::write(
+            &path,
+            safetensors::serialize([("weights", view)], None).unwrap(),
+        )
+        .unwrap();
         let start = Start::Files(vec![(path.clone(), bytes.len() / 4)]);
-        let failed = trainer(&dir).run(&task, &start, windows(&task, &text(3)), || false, |event| {
-            if let Event::Trained { .. } = event {
-                fs::remove_file(&path).unwrap();
-            }
-        });
+        let failed = trainer(&dir).run(
+            &task,
+            &start,
+            windows(&task, &text(3)),
+            || false,
+            |event| {
+                if let Event::Trained { .. } = event {
+                    fs::remove_file(&path).unwrap();
+                }
+            },
+        );
         assert!(matches!(failed, Err(Stop::Failed(_))));
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
         fs::remove_dir_all(&dir).unwrap();

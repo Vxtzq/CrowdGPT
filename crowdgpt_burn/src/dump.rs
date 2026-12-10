@@ -52,11 +52,16 @@ pub fn run(args: &Args) -> ExitCode {
 }
 
 fn number(config: &Value, key: &str) -> Result<usize, String> {
-    config[key].as_u64().map(|value| value as usize).ok_or(format!("config.json: {key} is not a whole number"))
+    config[key]
+        .as_u64()
+        .map(|value| value as usize)
+        .ok_or(format!("config.json: {key} is not a whole number"))
 }
 
 fn float(config: &Value, key: &str) -> Result<f64, String> {
-    config[key].as_f64().ok_or(format!("config.json: {key} is not a number"))
+    config[key]
+        .as_f64()
+        .ok_or(format!("config.json: {key} is not a number"))
 }
 
 /// `submit` in config.json: what the header reports besides the delta.
@@ -65,15 +70,25 @@ fn report(submit: &Value) -> Result<Report, String> {
     Ok(Report {
         task_id: submit.get("taskId").cloned().ok_or_else(|| bad("taskId"))?,
         loss: submit["loss"].as_f64().ok_or_else(|| bad("loss"))?,
-        local_steps: submit["localSteps"].as_u64().ok_or_else(|| bad("localSteps"))?,
-        tokens: submit["tokensProcessed"].as_u64().ok_or_else(|| bad("tokensProcessed"))?,
-        extra: submit["extra"].as_object().cloned().ok_or_else(|| bad("extra"))?,
+        local_steps: submit["localSteps"]
+            .as_u64()
+            .ok_or_else(|| bad("localSteps"))?,
+        tokens: submit["tokensProcessed"]
+            .as_u64()
+            .ok_or_else(|| bad("tokensProcessed"))?,
+        extra: submit["extra"]
+            .as_object()
+            .cloned()
+            .ok_or_else(|| bad("extra"))?,
     })
 }
 
 fn read_ids(path: &Path) -> Result<Vec<i64>, Box<dyn Error>> {
     let bytes = fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(bytes.chunks_exact(8).map(|id| i64::from_le_bytes(id.try_into().expect("8 bytes"))).collect())
+    Ok(bytes
+        .chunks_exact(8)
+        .map(|id| i64::from_le_bytes(id.try_into().expect("8 bytes")))
+        .collect())
 }
 
 fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
@@ -98,7 +113,10 @@ fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
         warmup: number(&text, "warmupSteps")? as u32,
         emb_shared: float(&text, "embShared")?,
     };
-    let (tokens, targets) = (read_ids(&file("tokens.i64"))?, read_ids(&file("targets.i64"))?);
+    let (tokens, targets) = (
+        read_ids(&file("tokens.i64"))?,
+        read_ids(&file("targets.i64"))?,
+    );
     if batch * seq == 0 || schedule.accum == 0 || tokens.is_empty() {
         return Err("config.json: batch, seq, accum and the token count must be positive".into());
     }
@@ -108,17 +126,32 @@ fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
 
     let device = args.device.open()?;
     let memory_gb = args.placement.memory(&device);
-    let placed = args.placement.layout.place(&config, memory_gb, devices::is_cpu(&device), batch, seq);
+    let placed =
+        args.placement
+            .layout
+            .place(&config, memory_gb, devices::is_cpu(&device), batch, seq);
     let mut weights = Weights::open(&file("weights.f32"))?;
     let chunks = args.chunks.chunks(placed.loss_chunk);
-    let mut model = Model::new(config, seq, chunks, placed.layout, schedule, &device, &mut weights);
+    let mut model = Model::new(
+        config,
+        seq,
+        chunks,
+        placed.layout,
+        schedule,
+        &device,
+        &mut weights,
+    );
     if !weights.is_finished() {
         return Err("weights.f32 is longer than the model".into());
     }
 
     let steps = tokens.len() / (batch * seq);
     let mut losses = Vec::with_capacity(steps);
-    for (step, (tokens, targets)) in tokens.chunks(batch * seq).zip(targets.chunks(batch * seq)).enumerate() {
+    for (step, (tokens, targets)) in tokens
+        .chunks(batch * seq)
+        .zip(targets.chunks(batch * seq))
+        .enumerate()
+    {
         losses.push(model.backward(tokens, targets, batch));
         let last = step + 1 == steps;
         if model.update_due() || last {
@@ -135,7 +168,9 @@ fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
     model.write_weights(&mut out)?;
     fs::write(file("burn_losses.json"), json!(losses).to_string())?;
 
-    let Some(frac) = text["sparseFrac"].as_f64() else { return Ok(()) };
+    let Some(frac) = text["sparseFrac"].as_f64() else {
+        return Ok(());
+    };
     // Each piece of the base model, with what weights.f32 had there; the engram follows.
     let base = model.base_weights();
     let pieces = || base.iter().flat_map(|weights| weights.chunks(1 << 20));
@@ -144,24 +179,49 @@ fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
     let mut writer = spk2::Writer::new(pieces().map(<[f32]>::len).sum(), frac);
     for piece in pieces() {
         let before = before(&mut start, piece.len());
-        writer.feed(&piece.iter().zip(&before).map(|(after, before)| after - before).collect::<Vec<_>>());
+        writer.feed(
+            &piece
+                .iter()
+                .zip(&before)
+                .map(|(after, before)| after - before)
+                .collect::<Vec<_>>(),
+        );
     }
     let (block, entries) = writer.finish();
     fs::write(file("burn_delta.spk2"), &block)?;
 
-    let Some(submit) = text.get("submit") else { return Ok(()) };
+    let Some(submit) = text.get("submit") else {
+        return Ok(());
+    };
     let report = report(submit)?;
     let engram = model.engram().map_or_else(EngramRows::default, |engram| {
         let before = before(&mut start, engram.weights().len());
-        upload::engram_rows(engram.weights(), &before, engram.dim(), upload::ENGRAM_MAX_FRAC, upload::ENGRAM_MASS)
+        upload::engram_rows(
+            engram.weights(),
+            &before,
+            engram.dim(),
+            upload::ENGRAM_MAX_FRAC,
+            upload::ENGRAM_MASS,
+        )
     });
-    let header = upload::header(&report, "sparse", Some((block.len(), entries)), engram.rows.len());
-    let mut delta = DeltaFile::new(BufWriter::new(File::create(file("burn_upload_sparse.gz"))?), &header)?;
+    let header = upload::header(
+        &report,
+        "sparse",
+        Some((block.len(), entries)),
+        engram.rows.len(),
+    );
+    let mut delta = DeltaFile::new(
+        BufWriter::new(File::create(file("burn_upload_sparse.gz"))?),
+        &header,
+    )?;
     delta.write_block(&block)?;
     delta.finish(&engram)?;
 
     let header = upload::header(&report, "off", None, engram.rows.len());
-    let mut delta = DeltaFile::new(BufWriter::new(File::create(file("burn_upload_off.gz"))?), &header)?;
+    let mut delta = DeltaFile::new(
+        BufWriter::new(File::create(file("burn_upload_off.gz"))?),
+        &header,
+    )?;
     let mut start = Weights::open(&file("weights.f32"))?;
     for piece in pieces() {
         delta.write_dense(piece, &before(&mut start, piece.len()))?;

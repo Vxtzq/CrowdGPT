@@ -81,7 +81,9 @@ pub fn is_cpu(device: &Device) -> bool {
 
 /// The device's name, as `X-Client-Gpu-Name` sends it; `CPU` for Burn's CPU backend.
 pub fn name(device: &Device) -> String {
-    device.identity().map_or_else(|| "CPU".into(), |identity| identity.name)
+    device
+        .identity()
+        .map_or_else(|| "CPU".into(), |identity| identity.name)
 }
 
 pub fn run() -> ExitCode {
@@ -97,6 +99,9 @@ pub fn run() -> ExitCode {
             })
         })
         .collect();
-    println!("{}", serde_json::to_string_pretty(&gpus).expect("the list serialises"));
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&gpus).expect("the list serialises")
+    );
     ExitCode::SUCCESS
 }

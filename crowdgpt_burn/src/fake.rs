@@ -20,7 +20,10 @@ pub struct Request {
 
 impl Request {
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str())
+        self.headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
     }
 
     pub fn path(&self) -> &str {
@@ -42,7 +45,12 @@ pub struct Reply {
 
 impl Reply {
     pub fn new(status: u16, body: impl Into<Vec<u8>>) -> Self {
-        Self { status, headers: Vec::new(), body: body.into(), delay: Duration::ZERO }
+        Self {
+            status,
+            headers: Vec::new(),
+            body: body.into(),
+            delay: Duration::ZERO,
+        }
     }
 
     pub fn json(status: u16, value: Value) -> Self {
@@ -83,7 +91,9 @@ impl Server {
                 let Ok(mut stream) = stream else { continue };
                 let (log, handler) = (Arc::clone(&log), Arc::clone(&handler));
                 std::thread::spawn(move || {
-                    let Some(request) = read(&mut stream) else { return };
+                    let Some(request) = read(&mut stream) else {
+                        return;
+                    };
                     let reply = {
                         let mut handler = handler.lock().unwrap();
                         log.lock().unwrap().push(request.clone());
@@ -94,7 +104,9 @@ impl Server {
                         return;
                     }
                     let (status, length) = (reply.status, reply.body.len());
-                    let mut head = format!("HTTP/1.1 {status} X\r\nContent-Length: {length}\r\nConnection: close\r\n");
+                    let mut head = format!(
+                        "HTTP/1.1 {status} X\r\nContent-Length: {length}\r\nConnection: close\r\n"
+                    );
                     for (name, value) in &reply.headers {
                         head += &format!("{name}: {value}\r\n");
                     }
@@ -114,7 +126,10 @@ impl Server {
 
     /// The requests' methods and targets.
     pub fn targets(&self) -> Vec<String> {
-        self.requests().iter().map(|request| format!("{} {}", request.method, request.target)).collect()
+        self.requests()
+            .iter()
+            .map(|request| format!("{} {}", request.method, request.target))
+            .collect()
     }
 }
 
@@ -128,16 +143,27 @@ fn read(stream: &mut TcpStream) -> Option<Request> {
     loop {
         let mut line = String::new();
         reader.read_line(&mut line).ok()?;
-        let Some((name, value)) = line.trim_end().split_once(':') else { break };
+        let Some((name, value)) = line.trim_end().split_once(':') else {
+            break;
+        };
         headers.push((name.trim().to_lowercase(), value.trim().to_owned()));
     }
     let length = headers.iter().find(|(name, _)| name == "content-length");
     let length = length.map_or(0, |(_, length)| length.parse().unwrap());
     let mut body = vec![0; length];
     reader.read_exact(&mut body).ok()?;
-    Some(Request { method, target, headers, body })
+    Some(Request {
+        method,
+        target,
+        headers,
+        body,
+    })
 }
 
 pub fn block_on<T>(future: impl Future<Output = T>) -> T {
-    tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(future)
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
 }

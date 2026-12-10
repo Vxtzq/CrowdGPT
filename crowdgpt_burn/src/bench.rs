@@ -81,14 +81,29 @@ impl ChunkArgs {
     /// `planned_loss` unless `--loss-chunk` is given.
     pub fn chunks(&self, planned_loss: usize) -> Chunks {
         let loss = self.loss_chunk.unwrap_or(planned_loss);
-        Chunks { vocab: self.vocab_chunk, loss, job_rows: self.job_rows, attn: self.attn_chunk }
+        Chunks {
+            vocab: self.vocab_chunk,
+            loss,
+            job_rows: self.job_rows,
+            attn: self.attn_chunk,
+        }
     }
 }
 
 impl Default for ChunkArgs {
     fn default() -> Self {
-        let Chunks { vocab, job_rows, attn, .. } = Chunks::default();
-        Self { loss_chunk: None, job_rows, vocab_chunk: vocab, attn_chunk: attn }
+        let Chunks {
+            vocab,
+            job_rows,
+            attn,
+            ..
+        } = Chunks::default();
+        Self {
+            loss_chunk: None,
+            job_rows,
+            vocab_chunk: vocab,
+            attn_chunk: attn,
+        }
     }
 }
 
@@ -171,7 +186,10 @@ pub fn run(args: &Args) -> ExitCode {
     let full = args.preset.config();
     let seq = args.seq.unwrap_or(full.max_seq_len);
     if seq > full.max_seq_len {
-        eprintln!("crowdgpt-burn bench: --seq is at most {} for this preset", full.max_seq_len);
+        eprintln!(
+            "crowdgpt-burn bench: --seq is at most {} for this preset",
+            full.max_seq_len
+        );
         return ExitCode::from(2);
     }
     let device_name = args.device.label();
@@ -189,17 +207,42 @@ pub fn run(args: &Args) -> ExitCode {
         _ => full.n_layers,
     };
     let engram_rows = if args.no_engram { 0 } else { full.engram_rows };
-    let config = ModelConfig { n_layers: layers, engram_rows, ..full };
+    let config = ModelConfig {
+        n_layers: layers,
+        engram_rows,
+        ..full
+    };
 
-    let schedule = Schedule { accum: args.accum, clip_norm: args.clip_norm, ..Schedule::CLIENT };
+    let schedule = Schedule {
+        accum: args.accum,
+        clip_norm: args.clip_norm,
+        ..Schedule::CLIENT
+    };
     let memory_gb = args.placement.memory(&device);
-    let placed = args.placement.layout.place(&config, memory_gb, devices::is_cpu(&device), batch, seq);
+    let placed =
+        args.placement
+            .layout
+            .place(&config, memory_gb, devices::is_cpu(&device), batch, seq);
     let chunks = args.chunks.chunks(placed.loss_chunk);
-    let Chunks { loss: loss_chunk, job_rows, vocab: vocab_chunk, attn: attn_chunk } = chunks;
+    let Chunks {
+        loss: loss_chunk,
+        job_rows,
+        vocab: vocab_chunk,
+        attn: attn_chunk,
+    } = chunks;
     let mut weights = Weights::random(WEIGHT_SEED);
-    let mut model = Model::new(config, seq, chunks, placed.layout, schedule, &device, &mut weights);
+    let mut model = Model::new(
+        config,
+        seq,
+        chunks,
+        placed.layout,
+        schedule,
+        &device,
+        &mut weights,
+    );
     if model.trace.enabled() {
-        let tasks = std::env::var("CUBECL_WGPU_MAX_TASKS").unwrap_or_else(|_| "32 (default)".into());
+        let tasks =
+            std::env::var("CUBECL_WGPU_MAX_TASKS").unwrap_or_else(|_| "32 (default)".into());
         eprintln!(
             "[trace] device={device_name} layers={layers} engram_rows={engram_rows} seq={seq} batch={batch} \
              accum={} clip_norm={:?} loss_chunk={loss_chunk} job_rows={job_rows} \
@@ -208,7 +251,9 @@ pub fn run(args: &Args) -> ExitCode {
             args.accum, args.clip_norm, placed.layout, args.warmup, args.steps
         );
     }
-    model.trace.mark(format_args!("init: {} parameters", model.num_params()));
+    model
+        .trace
+        .mark(format_args!("init: {} parameters", model.num_params()));
     let mut data = SplitMix64::new(DATA_SEED);
     for _ in 0..args.warmup {
         let (inputs, targets) = random_batch(&mut data, config.vocab_size, batch * seq);
@@ -223,9 +268,13 @@ pub fn run(args: &Args) -> ExitCode {
         losses.push(model.train_step(&inputs, &targets, batch));
     }
     model.finish();
-    device.sync().expect("device failed during the measured steps");
+    device
+        .sync()
+        .expect("device failed during the measured steps");
     if model.abandoned() {
-        eprintln!("crowdgpt-burn bench: non-finite gradients; client.py would have abandoned the task");
+        eprintln!(
+            "crowdgpt-burn bench: non-finite gradients; client.py would have abandoned the task"
+        );
         return ExitCode::FAILURE;
     }
     let seconds = start.elapsed().as_secs_f64();
@@ -277,7 +326,10 @@ pub fn run(args: &Args) -> ExitCode {
     println!("{text}");
     if let Some(path) = &args.out {
         if let Err(error) = std::fs::write(path, format!("{text}\n")) {
-            eprintln!("crowdgpt-burn bench: cannot write {}: {error}", path.display());
+            eprintln!(
+                "crowdgpt-burn bench: cannot write {}: {error}",
+                path.display()
+            );
             return ExitCode::FAILURE;
         }
     }

@@ -38,14 +38,20 @@ pub fn device_id(dir: &Path) -> String {
     let path = dir.join("device_id.json");
     let read = || {
         let saved: Value = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
-        saved["id"].as_str().filter(|id| (8..=32).contains(&id.chars().count())).map(str::to_owned)
+        saved["id"]
+            .as_str()
+            .filter(|id| (8..=32).contains(&id.chars().count()))
+            .map(str::to_owned)
     };
     if let Some(id) = read() {
         return id;
     }
     // 64 random bits, as client.py's 16 hex digits of a uuid4.
     let id = format!("{:016x}", RandomState::new().hash_one(SystemTime::now()));
-    let created = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+    let created = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64();
     let text = json!({"id": id, "created": created}).to_string();
     let _ = fs::create_dir_all(dir);
     for _ in 0..3 {
@@ -75,7 +81,10 @@ pub fn device_id(dir: &Path) -> String {
 /// Saves the session `run` trains with on `server`.
 pub fn save_token(dir: &Path, server: &str, username: &str, token: &str) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    let mut file = private().create(true).truncate(true).open(dir.join("auth_token.json"))?;
+    let mut file = private()
+        .create(true)
+        .truncate(true)
+        .open(dir.join("auth_token.json"))?;
     // A file from before keeps its mode.
     #[cfg(unix)]
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
@@ -88,13 +97,17 @@ pub fn saved_token(dir: &Path, server: &str) -> Option<String> {
     let saved: Value = serde_json::from_slice(&fs::read(dir.join("auth_token.json")).ok()?).ok()?;
     let saved_server = saved["server"].as_str()?.trim_end_matches('/');
     let token = saved["token"].as_str().filter(|token| !token.is_empty())?;
-    (!saved_server.is_empty() && saved_server == server.trim_end_matches('/')).then(|| token.to_owned())
+    (!saved_server.is_empty() && saved_server == server.trim_end_matches('/'))
+        .then(|| token.to_owned())
 }
 
 /// The saved session's account, whatever its server, as client.py's dashboard names it.
 pub fn saved_username(dir: &Path) -> Option<String> {
     let saved: Value = serde_json::from_slice(&fs::read(dir.join("auth_token.json")).ok()?).ok()?;
-    saved["username"].as_str().filter(|username| !username.is_empty()).map(str::to_owned)
+    saved["username"]
+        .as_str()
+        .filter(|username| !username.is_empty())
+        .map(str::to_owned)
 }
 
 /// The training speed measured on this device's tasks, which `X-Client-Tokens-Per-Sec`
@@ -108,8 +121,14 @@ pub struct Throughput {
 impl Throughput {
     fn load(&self) -> Value {
         let text = fs::read(&self.path).ok();
-        let data: Value = text.and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
-        if data["devices"].is_object() { data } else { json!({"devices": {}}) }
+        let data: Value = text
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .unwrap_or_default();
+        if data["devices"].is_object() {
+            data
+        } else {
+            json!({"devices": {}})
+        }
     }
 
     /// Folds a task's tokens per second of training into the estimate and saves it. Returns
@@ -124,20 +143,32 @@ impl Throughput {
         if !device.is_object() {
             *device = json!({});
         }
-        if let Some(previous) = device["fp32"]["tok_s"].as_f64().filter(|rate| rate.is_finite() && *rate > 0.0) {
+        if let Some(previous) = device["fp32"]["tok_s"]
+            .as_f64()
+            .filter(|rate| rate.is_finite() && *rate > 0.0)
+        {
             rate = EMA * rate + (1.0 - EMA) * previous;
         }
         let rounded: f64 = format!("{rate:.1}").parse().expect("a number");
-        let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
         device["fp32"] = json!({"tok_s": rounded, "at": at});
-        let saved = fs::create_dir_all(self.path.parent().unwrap_or(Path::new("."))).and_then(|()| {
-            let name = self.path.file_name().unwrap_or_default().to_string_lossy();
-            let temporary = self.path.with_file_name(format!("{name}.{}.tmp", std::process::id()));
-            fs::write(&temporary, data.to_string())?;
-            fs::rename(&temporary, &self.path)
-        });
+        let saved =
+            fs::create_dir_all(self.path.parent().unwrap_or(Path::new("."))).and_then(|()| {
+                let name = self.path.file_name().unwrap_or_default().to_string_lossy();
+                let temporary = self
+                    .path
+                    .with_file_name(format!("{name}.{}.tmp", std::process::id()));
+                fs::write(&temporary, data.to_string())?;
+                fs::rename(&temporary, &self.path)
+            });
         if let Err(error) = saved {
-            log::info!("[throughput] could not save {}: {error}", self.path.display());
+            log::info!(
+                "[throughput] could not save {}: {error}",
+                self.path.display()
+            );
         }
         Some(rate)
     }
@@ -148,7 +179,9 @@ impl Throughput {
         let data = self.load();
         let modes = data["devices"][&self.key].as_object()?;
         let rates = modes.values().filter_map(|mode| mode["tok_s"].as_f64());
-        rates.filter(|rate| rate.is_finite() && *rate > 0.0).min_by(f64::total_cmp)
+        rates
+            .filter(|rate| rate.is_finite() && *rate > 0.0)
+            .min_by(f64::total_cmp)
     }
 }
 
@@ -157,7 +190,8 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("crowdgpt-burn-state-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("crowdgpt-burn-state-{name}-{}", std::process::id()));
         fs::remove_dir_all(&dir).ok();
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -168,8 +202,12 @@ mod tests {
     fn device_ids_like_client() {
         let dir = scratch("device");
         let id = device_id(&dir);
-        assert!(id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit()), "{id}");
-        let saved: Value = serde_json::from_slice(&fs::read(dir.join("device_id.json")).unwrap()).unwrap();
+        assert!(
+            id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit()),
+            "{id}"
+        );
+        let saved: Value =
+            serde_json::from_slice(&fs::read(dir.join("device_id.json")).unwrap()).unwrap();
         assert!(saved["id"] == id.as_str() && saved["created"].as_f64().unwrap() > 1.7e9);
         assert_eq!(device_id(&dir), id);
 
@@ -177,7 +215,11 @@ mod tests {
             fs::write(dir.join("device_id.json"), json!({"id": kept}).to_string()).unwrap();
             assert_eq!(device_id(&dir), kept);
         }
-        for bad in [json!({"id": "short"}).to_string(), json!({"id": "y".repeat(33)}).to_string(), "{".into()] {
+        for bad in [
+            json!({"id": "short"}).to_string(),
+            json!({"id": "y".repeat(33)}).to_string(),
+            "{".into(),
+        ] {
             fs::write(dir.join("device_id.json"), bad).unwrap();
             let id = device_id(&dir);
             assert_eq!(id.len(), 16);
@@ -189,22 +231,34 @@ mod tests {
     fn saved_sessions_are_per_server() {
         let dir = scratch("session");
         assert_eq!(saved_token(&dir, "https://a"), None);
-        let session = json!({"token": "tok", "username": "u", "server": "https://a/", "remember": true});
+        let session =
+            json!({"token": "tok", "username": "u", "server": "https://a/", "remember": true});
         fs::write(dir.join("auth_token.json"), session.to_string()).unwrap();
         assert_eq!(saved_token(&dir, "https://a").as_deref(), Some("tok"));
         assert_eq!(saved_token(&dir, "https://a/").as_deref(), Some("tok"));
         assert_eq!(saved_token(&dir, "https://b"), None);
-        fs::write(dir.join("auth_token.json"), json!({"token": "", "server": "https://a"}).to_string()).unwrap();
+        fs::write(
+            dir.join("auth_token.json"),
+            json!({"token": "", "server": "https://a"}).to_string(),
+        )
+        .unwrap();
         assert_eq!(saved_token(&dir, "https://a"), None);
 
         save_token(&dir, "https://b/", "u", "tok2").unwrap();
         assert_eq!(saved_token(&dir, "https://b").as_deref(), Some("tok2"));
-        let saved: Value = serde_json::from_slice(&fs::read(dir.join("auth_token.json")).unwrap()).unwrap();
-        assert_eq!(saved, json!({"token": "tok2", "username": "u", "server": "https://b/", "remember": true}));
+        let saved: Value =
+            serde_json::from_slice(&fs::read(dir.join("auth_token.json")).unwrap()).unwrap();
+        assert_eq!(
+            saved,
+            json!({"token": "tok2", "username": "u", "server": "https://b/", "remember": true})
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(dir.join("auth_token.json")).unwrap().permissions().mode();
+            let mode = fs::metadata(dir.join("auth_token.json"))
+                .unwrap()
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
     }
@@ -213,7 +267,10 @@ mod tests {
     #[test]
     fn throughput_matches_client() {
         let dir = scratch("throughput");
-        let throughput = Throughput { path: dir.join("throughput.json"), key: "BURN-CPU|CPU".into() };
+        let throughput = Throughput {
+            path: dir.join("throughput.json"),
+            key: "BURN-CPU|CPU".into(),
+        };
         let records = [
             ((1000, 100.0), None, None),
             ((240_000, 120.0), Some(2000.0), Some(2000.0)),
@@ -223,13 +280,20 @@ mod tests {
             ((123_457, 333.3), Some(1185.2040204020402), Some(1185.2)),
         ];
         for ((tokens, seconds), rate, reported) in records {
-            assert_eq!(throughput.record(tokens, seconds), rate, "{tokens} in {seconds}");
+            assert_eq!(
+                throughput.record(tokens, seconds),
+                rate,
+                "{tokens} in {seconds}"
+            );
             assert_eq!(throughput.reported(), reported);
         }
         let saved: Value = serde_json::from_slice(&fs::read(&throughput.path).unwrap()).unwrap();
         assert_eq!(saved["devices"]["BURN-CPU|CPU"]["fp32"]["tok_s"], 1185.2);
 
-        let other = Throughput { path: throughput.path.clone(), key: "BURN-VULKAN|GPU".into() };
+        let other = Throughput {
+            path: throughput.path.clone(),
+            key: "BURN-VULKAN|GPU".into(),
+        };
         assert_eq!(other.reported(), None);
         let mut both = saved.clone();
         both["devices"]["BURN-CPU|CPU"]["bf16"] = json!({"tok_s": 900.5, "at": 1});

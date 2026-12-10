@@ -22,16 +22,28 @@ struct Gpu {
 /// `memory_config["ram_gb"]` for `device`, before `--vram-gb`. As in client.py,
 /// a GPU that can't be measured falls back to the CPU's figure.
 pub fn measure(device: &Device) -> f64 {
-    let system = System::new_with_specifics(RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()));
+    let ram = RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram());
+    let system = System::new_with_specifics(ram);
     let gpu = device.identity().and_then(|identity| {
         let pci = identity.physical.and_then(|physical| physical.pci_address);
-        let pci = pci.map(|address| (address.domain, address.bus, address.device, address.function));
-        vulkan(&identity.name, pci).inspect_err(|error| log::warn!("GPU memory unknown: {error}")).ok()
+        let pci = pci.map(|address| {
+            (
+                address.domain,
+                address.bus,
+                address.device,
+                address.function,
+            )
+        });
+        vulkan(&identity.name, pci)
+            .inspect_err(|error| log::warn!("GPU memory unknown: {error}"))
+            .ok()
     });
     match gpu {
-        Some(Gpu { total, free, integrated }) => {
-            placement::usable_gb(total, free, integrated.then(|| system.total_memory()))
-        }
+        Some(Gpu {
+            total,
+            free,
+            integrated,
+        }) => placement::usable_gb(total, free, integrated.then(|| system.total_memory())),
         None if system.available_memory() > 0 => placement::cpu_gb(system.available_memory()),
         None => UNMEASURED_GB,
     }
@@ -42,32 +54,55 @@ pub fn measure(device: &Device) -> f64 {
 /// process (`VK_EXT_memory_budget`), or the whole heap without that extension.
 fn vulkan(name: &str, pci: Option<(u32, u8, u8, u8)>) -> Result<Gpu, String> {
     // SAFETY: the loader is the system's Vulkan; nothing it returns outlives the instance.
-    let entry = unsafe { ash::Entry::load() }.map_err(|error| format!("no Vulkan loader: {error}"))?;
+    let entry =
+        unsafe { ash::Entry::load() }.map_err(|error| format!("no Vulkan loader: {error}"))?;
     let app = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_1);
     // SAFETY: a plain instance, no layers or extensions, destroyed below.
-    let instance = unsafe { entry.create_instance(&vk::InstanceCreateInfo::default().application_info(&app), None) }
-        .map_err(|error| format!("Vulkan instance: {error}"))?;
+    let instance = unsafe {
+        entry.create_instance(
+            &vk::InstanceCreateInfo::default().application_info(&app),
+            None,
+        )
+    }
+    .map_err(|error| format!("Vulkan instance: {error}"))?;
     let found = find(&instance, name, pci);
     // SAFETY: no object made from the instance is alive.
     unsafe { instance.destroy_instance(None) };
     found
 }
 
-fn find(instance: &ash::Instance, name: &str, pci: Option<(u32, u8, u8, u8)>) -> Result<Gpu, String> {
+fn find(
+    instance: &ash::Instance,
+    name: &str,
+    pci: Option<(u32, u8, u8, u8)>,
+) -> Result<Gpu, String> {
     // SAFETY: `instance` is valid, and so is every handle it enumerates.
-    let devices = unsafe { instance.enumerate_physical_devices() }.map_err(|error| error.to_string())?;
+    let devices =
+        unsafe { instance.enumerate_physical_devices() }.map_err(|error| error.to_string())?;
     for device in devices {
-        let extensions = unsafe { instance.enumerate_device_extension_properties(device) }.unwrap_or_default();
-        let has = |wanted: &CStr| extensions.iter().any(|ext| ext.extension_name_as_c_str() == Ok(wanted));
+        let extensions =
+            unsafe { instance.enumerate_device_extension_properties(device) }.unwrap_or_default();
+        let has = |wanted: &CStr| {
+            extensions
+                .iter()
+                .any(|ext| ext.extension_name_as_c_str() == Ok(wanted))
+        };
         let properties = unsafe { instance.get_physical_device_properties(device) };
         let matches = match pci.filter(|_| has(vk::EXT_PCI_BUS_INFO_NAME)) {
             Some(wanted) => {
                 let mut bus = vk::PhysicalDevicePCIBusInfoPropertiesEXT::default();
                 let mut all = vk::PhysicalDeviceProperties2::default().push_next(&mut bus);
                 unsafe { instance.get_physical_device_properties2(device, &mut all) };
-                (bus.pci_domain, bus.pci_bus as u8, bus.pci_device as u8, bus.pci_function as u8) == wanted
+                (
+                    bus.pci_domain,
+                    bus.pci_bus as u8,
+                    bus.pci_device as u8,
+                    bus.pci_function as u8,
+                ) == wanted
             }
-            None => properties.device_name_as_c_str().is_ok_and(|own| own.to_string_lossy() == name),
+            None => properties
+                .device_name_as_c_str()
+                .is_ok_and(|own| own.to_string_lossy() == name),
         };
         if !matches {
             continue;
@@ -88,9 +123,17 @@ fn find(instance: &ash::Instance, name: &str, pci: Option<(u32, u8, u8, u8)>) ->
             .filter(|(_, heap)| heap.flags.contains(vk::MemoryHeapFlags::DEVICE_LOCAL))
             .max_by_key(|(_, heap)| heap.size)
             .ok_or("no device-local memory")?;
-        let free = if with_budget { budget.heap_budget[index].saturating_sub(budget.heap_usage[index]) } else { heap.size };
+        let free = if with_budget {
+            budget.heap_budget[index].saturating_sub(budget.heap_usage[index])
+        } else {
+            heap.size
+        };
         let integrated = properties.device_type == vk::PhysicalDeviceType::INTEGRATED_GPU;
-        return Ok(Gpu { total: heap.size, free, integrated });
+        return Ok(Gpu {
+            total: heap.size,
+            free,
+            integrated,
+        });
     }
     Err(format!("{name} is not among the Vulkan devices"))
 }

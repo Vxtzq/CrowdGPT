@@ -29,7 +29,11 @@ const MAX_RETRY_WAIT: u64 = 7200;
 
 /// `seconds` as a wait, in milliseconds under test.
 pub fn secs(seconds: f64) -> Duration {
-    Duration::from_secs_f64(if cfg!(test) { seconds / 1000.0 } else { seconds })
+    Duration::from_secs_f64(if cfg!(test) {
+        seconds / 1000.0
+    } else {
+        seconds
+    })
 }
 
 /// A stop that cuts waits short. A child is also set while its parent is: a round's stop
@@ -42,7 +46,10 @@ pub struct Flag {
 
 impl Flag {
     pub fn child(&self) -> Self {
-        Self { own: Arc::default(), parent: Some(self.own.clone()) }
+        Self {
+            own: Arc::default(),
+            parent: Some(self.own.clone()),
+        }
     }
 
     pub fn set(&self) {
@@ -54,7 +61,11 @@ impl Flag {
     }
 
     pub fn is_set(&self) -> bool {
-        self.own.load(Ordering::Relaxed) || self.parent.as_ref().is_some_and(|parent| parent.load(Ordering::Relaxed))
+        self.own.load(Ordering::Relaxed)
+            || self
+                .parent
+                .as_ref()
+                .is_some_and(|parent| parent.load(Ordering::Relaxed))
     }
 
     /// Sleeps for `duration` or until the flag is set; returns whether it is.
@@ -80,7 +91,11 @@ impl Flag {
                 return Poll::Ready(Some(value));
             }
             while ticks.poll_tick(context).is_ready() {}
-            if self.is_set() { Poll::Ready(None) } else { Poll::Pending }
+            if self.is_set() {
+                Poll::Ready(None)
+            } else {
+                Poll::Pending
+            }
         })
         .await
     }
@@ -91,7 +106,11 @@ impl Flag {
 pub struct Refused(pub String);
 
 fn refused(what: &str, status: u16, detail: &str) -> Refused {
-    let detail = if detail.is_empty() { String::new() } else { format!(" — {detail}") };
+    let detail = if detail.is_empty() {
+        String::new()
+    } else {
+        format!(" — {detail}")
+    };
     Refused(format!("{what}: HTTP {status}{detail}"))
 }
 
@@ -105,7 +124,11 @@ pub struct Reply {
 impl Reply {
     async fn read(response: Response) -> reqwest::Result<Self> {
         let (status, headers) = (response.status(), response.headers().clone());
-        Ok(Self { status, headers, body: response.bytes().await?.into() })
+        Ok(Self {
+            status,
+            headers,
+            body: response.bytes().await?.into(),
+        })
     }
 
     /// The body as JSON; null when it isn't.
@@ -120,7 +143,9 @@ impl Reply {
 
 /// `Retry-After` in seconds, `default` when absent or not a whole number.
 pub fn retry_after(headers: &HeaderMap, default: u64) -> u64 {
-    let value = headers.get("retry-after").and_then(|value| value.to_str().ok()?.trim().parse::<i64>().ok());
+    let value = headers
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok()?.trim().parse::<i64>().ok());
     value.map_or(default, |value| value.max(0) as u64)
 }
 
@@ -139,26 +164,50 @@ pub fn shown(value: &Value) -> String {
 pub fn detail(body: &[u8]) -> String {
     let text = match serde_json::from_slice::<Value>(body) {
         Ok(Value::Object(reply)) => {
-            let mut fields = ["detail", "message", "status"].iter().filter_map(|key| reply.get(*key));
-            fields.find(|value| truthy(value)).map_or_else(String::new, shown)
+            let mut fields = ["detail", "message", "status"]
+                .iter()
+                .filter_map(|key| reply.get(*key));
+            fields
+                .find(|value| truthy(value))
+                .map_or_else(String::new, shown)
         }
         Ok(other) => shown(&other),
         Err(_) => {
             let text = String::from_utf8_lossy(body);
-            let start = text.trim_start().chars().take(9).collect::<String>().to_ascii_lowercase();
+            let start = text
+                .trim_start()
+                .chars()
+                .take(9)
+                .collect::<String>()
+                .to_ascii_lowercase();
             // A proxy's error page: only its title.
-            if start.starts_with("<!doctype") || start.starts_with("<html") { title(&text) } else { text.into_owned() }
+            if start.starts_with("<!doctype") || start.starts_with("<html") {
+                title(&text)
+            } else {
+                text.into_owned()
+            }
         }
     };
     let text = redact_ips(&redact_ids(&text));
-    text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(180).collect()
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(180)
+        .collect()
 }
 
 fn title(page: &str) -> String {
     let lower = page.to_ascii_lowercase();
-    let Some(open) = lower.find("<title") else { return String::new() };
-    let Some(start) = lower[open..].find('>').map(|at| open + at + 1) else { return String::new() };
-    lower[start..].find("</title>").map_or_else(String::new, |end| unescape(&page[start..start + end]))
+    let Some(open) = lower.find("<title") else {
+        return String::new();
+    };
+    let Some(start) = lower[open..].find('>').map(|at| open + at + 1) else {
+        return String::new();
+    };
+    lower[start..]
+        .find("</title>")
+        .map_or_else(String::new, |end| unescape(&page[start..start + end]))
 }
 
 fn unescape(text: &str) -> String {
@@ -203,8 +252,14 @@ fn redact_ids(text: &str) -> String {
     let bytes = text.as_bytes();
     let (mut out, mut copied, mut at) = (String::new(), 0, 0);
     while at < bytes.len() {
-        if bytes.len() - at > 8 && bytes[at..at + 8].iter().all(u8::is_ascii_hexdigit) && bytes[at + 8] == b'-' {
-            let run = bytes[at + 9..].iter().take_while(|byte| byte.is_ascii_hexdigit() || **byte == b'-').count();
+        if bytes.len() - at > 8
+            && bytes[at..at + 8].iter().all(u8::is_ascii_hexdigit)
+            && bytes[at + 8] == b'-'
+        {
+            let run = bytes[at + 9..]
+                .iter()
+                .take_while(|byte| byte.is_ascii_hexdigit() || **byte == b'-')
+                .count();
             if run >= 27 {
                 out += &text[copied..at];
                 out += "<id>";
@@ -221,11 +276,19 @@ fn redact_ids(text: &str) -> String {
 /// `\b(?:\d{1,3}\.){3}\d{1,3}\b` → `<ip>`.
 fn redact_ips(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
-    let word = |at: usize| chars.get(at).is_some_and(|c| c.is_alphanumeric() || *c == '_');
+    let word = |at: usize| {
+        chars
+            .get(at)
+            .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+    };
     let address = |start: usize| {
         let mut at = start;
         for group in 0..4 {
-            let digits = chars[at..].iter().take(3).take_while(|c| c.is_ascii_digit()).count();
+            let digits = chars[at..]
+                .iter()
+                .take(3)
+                .take_while(|c| c.is_ascii_digit())
+                .count();
             at += digits;
             if digits == 0 || (group < 3 && chars.get(at) != Some(&'.')) {
                 return None;
@@ -255,7 +318,9 @@ pub fn query(value: &str) -> String {
     value
         .bytes()
         .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => char::from(byte).to_string(),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                char::from(byte).to_string()
+            }
             _ => format!("%{byte:02X}"),
         })
         .collect()
@@ -263,7 +328,10 @@ pub fn query(value: &str) -> String {
 
 /// Whether the round is in its last minutes, which are kept for uploads.
 pub fn at_upload_cutoff(status: &Value) -> bool {
-    let (Some(max), Some(elapsed)) = (status["max_round_hours"].as_f64(), status["round_elapsed_hours"].as_f64()) else {
+    let (Some(max), Some(elapsed)) = (
+        status["max_round_hours"].as_f64(),
+        status["round_elapsed_hours"].as_f64(),
+    ) else {
         return false;
     };
     let left = max - elapsed;
@@ -290,7 +358,11 @@ impl Quiet {
 }
 
 fn builder() -> ClientBuilder {
-    if cfg!(test) { net::builder().no_proxy() } else { net::builder() }
+    if cfg!(test) {
+        net::builder().no_proxy()
+    } else {
+        net::builder()
+    }
 }
 
 /// After a refused session the client waits 30 s, doubling to 5 min; a quiet 10 min resets it.
@@ -326,7 +398,10 @@ impl Coordinator {
             uploads: builder().read_timeout(Duration::from_secs(900)).build()?,
             urls: vec![server.trim_end_matches('/').to_owned()],
             headers,
-            backoff: Arc::new(Mutex::new(Backoff { last: None, wait: 30.0 })),
+            backoff: Arc::new(Mutex::new(Backoff {
+                last: None,
+                wait: 30.0,
+            })),
         })
     }
 
@@ -336,13 +411,22 @@ impl Coordinator {
 
     /// GETs `path`, moving on to the next orchestrator when one can't be reached; an HTTP
     /// reply, an error one too, is returned as it is.
-    pub async fn get(&self, path: &str, extra: &HeaderMap, timeout: Option<Duration>, stop: &Flag) -> Result<Response> {
+    pub async fn get(
+        &self,
+        path: &str,
+        extra: &HeaderMap,
+        timeout: Option<Duration>,
+        stop: &Flag,
+    ) -> Result<Response> {
         let (mut at, mut last) = (0, None);
         for attempt in 0..4 {
             if stop.is_set() {
                 return Err("stopped".into());
             }
-            let request = self.http.get(format!("{}{path}", self.urls[at])).headers(self.headers.clone());
+            let request = self
+                .http
+                .get(format!("{}{path}", self.urls[at]))
+                .headers(self.headers.clone());
             let mut request = request.headers(extra.clone());
             if let Some(timeout) = timeout {
                 request = request.timeout(timeout);
@@ -351,19 +435,36 @@ impl Coordinator {
                 Ok(response) => return Ok(response),
                 Err(error) => {
                     let next = (at + 1) % self.urls.len();
-                    let on = if next == at { String::new() } else { format!(" on {}", self.urls[next]) };
+                    let on = if next == at {
+                        String::new()
+                    } else {
+                        format!(" on {}", self.urls[next])
+                    };
                     log::info!("GET retry {}/4{on}: {error}", attempt + 1);
                     (at, last) = (next, Some(error));
                 }
             }
             stop.sleep(secs(if attempt == 0 { 1.0 } else { 2.0 })).await;
         }
-        Err(format!("GET {path} failed on every orchestrator: {}", last.expect("an attempt failed")).into())
+        Err(format!(
+            "GET {path} failed on every orchestrator: {}",
+            last.expect("an attempt failed")
+        )
+        .into())
     }
 
     /// POSTs `body` to the primary, once.
-    pub async fn post(&self, path: &str, body: Vec<u8>, extra: HeaderMap) -> reqwest::Result<Reply> {
-        let request = self.uploads.post(self.url(path)).headers(self.headers.clone()).headers(extra);
+    pub async fn post(
+        &self,
+        path: &str,
+        body: Vec<u8>,
+        extra: HeaderMap,
+    ) -> reqwest::Result<Reply> {
+        let request = self
+            .uploads
+            .post(self.url(path))
+            .headers(self.headers.clone())
+            .headers(extra);
         Reply::read(request.body(body).send().await?).await
     }
 
@@ -393,7 +494,10 @@ impl Coordinator {
                         if reply.status.is_client_error() {
                             // The reply says which check failed: log it.
                             let detail = match &reply.json()["detail"] {
-                                Value::Null => String::from_utf8_lossy(&reply.body).chars().take(300).collect(),
+                                Value::Null => String::from_utf8_lossy(&reply.body)
+                                    .chars()
+                                    .take(300)
+                                    .collect(),
                                 detail => shown(detail),
                             };
                             log::info!("{status} refused by {url}: {detail}");
@@ -415,7 +519,11 @@ impl Coordinator {
                 return Err(format!("POST {} failed: {error}", self.url(path)).into());
             }
             let next = (at + 1) % self.urls.len();
-            let on = if next == at { String::new() } else { format!(" on {}", self.urls[next]) };
+            let on = if next == at {
+                String::new()
+            } else {
+                format!(" on {}", self.urls[next])
+            };
             log::info!("POST retry {attempts}/{retries}{on}: {error}");
             at = next;
             tokio::time::sleep(secs(2_f64.powi(attempts as i32).min(20.0))).await;
@@ -428,7 +536,10 @@ impl Coordinator {
         let (mut quiet, mut cutoff_round, mut overlay) = (Quiet::default(), None, None);
         while !stop.is_set() {
             let timeout = Some(Duration::from_secs(30));
-            let response = match self.get("/fl/round_status", &HeaderMap::new(), timeout, stop).await {
+            let response = match self
+                .get("/fl/round_status", &HeaderMap::new(), timeout, stop)
+                .await
+            {
                 Ok(response) => Reply::read(response).await.map_err(Into::into),
                 Err(error) => Err(error),
             };
@@ -446,7 +557,10 @@ impl Coordinator {
                     let status = match serde_json::from_slice::<Value>(&reply.body) {
                         Ok(status) if status.is_object() => status,
                         _ => {
-                            quiet.say("[wait] coordinator status request failed: not a JSON object".into());
+                            quiet.say(
+                                "[wait] coordinator status request failed: not a JSON object"
+                                    .into(),
+                            );
                             stop.sleep(secs(10.0)).await;
                             continue;
                         }
@@ -458,7 +572,9 @@ impl Coordinator {
                         }
                         let round = status.get("current_round").map_or("—".into(), shown);
                         if cutoff_round.as_ref() != Some(&round) {
-                            log::info!("Round {round} reached the upload cutoff. Waiting for the next round.");
+                            log::info!(
+                                "Round {round} reached the upload cutoff. Waiting for the next round."
+                            );
                             cutoff_round = Some(round);
                         }
                     }
@@ -468,13 +584,21 @@ impl Coordinator {
                 }
                 403 => {
                     let detail = reply.detail();
-                    let shown = if detail.is_empty() { "forbidden" } else { &detail };
+                    let shown = if detail.is_empty() {
+                        "forbidden"
+                    } else {
+                        &detail
+                    };
                     log::info!("coordinator refused the round status request (403): {shown}");
                     return Err(refused("coordinator rejected", 403, &detail));
                 }
                 status => {
                     let detail = reply.detail();
-                    let detail = if detail.is_empty() { detail } else { format!(": {detail}") };
+                    let detail = if detail.is_empty() {
+                        detail
+                    } else {
+                        format!(": {detail}")
+                    };
                     quiet.say(format!("[wait] coordinator status HTTP {status}{detail}"));
                     stop.sleep(secs(10.0)).await;
                 }
@@ -493,7 +617,15 @@ impl Coordinator {
         let mut rejected = 0;
         while !stop.is_set() {
             let timeout = Some(Duration::from_secs(30));
-            let reply = match self.get("/fl/task?format=bf16&skip_weights=true", hardware, timeout, stop).await {
+            let reply = match self
+                .get(
+                    "/fl/task?format=bf16&skip_weights=true",
+                    hardware,
+                    timeout,
+                    stop,
+                )
+                .await
+            {
                 Ok(response) => Reply::read(response).await.map_err(Into::into),
                 Err(error) => Err(error),
             };
@@ -513,26 +645,42 @@ impl Coordinator {
             }
             let detail = reply.detail();
             if let Some(fill) = pool_wait(&reply.headers) {
-                let waiting = if detail.is_empty() { "waiting for available work".into() } else { detail };
+                let waiting = if detail.is_empty() {
+                    "waiting for available work".into()
+                } else {
+                    detail
+                };
                 log::info!("{}", if fill.is_empty() { waiting } else { fill });
                 stop.sleep(secs(10.0)).await;
                 continue;
             }
-            let detail = if detail.is_empty() { detail } else { format!(": {detail}") };
+            let detail = if detail.is_empty() {
+                detail
+            } else {
+                format!(": {detail}")
+            };
             match status {
                 200 => {
                     rejected = 0;
-                    let json = reply.headers.get(CONTENT_TYPE).and_then(|kind| kind.to_str().ok());
-                    let metadata = if json.is_some_and(|kind| kind.to_ascii_lowercase().contains("json")) {
-                        serde_json::from_slice::<Value>(&reply.body).ok()
-                    } else {
-                        metadata(&reply.body)
-                    };
+                    let json = reply
+                        .headers
+                        .get(CONTENT_TYPE)
+                        .and_then(|kind| kind.to_str().ok());
+                    let metadata =
+                        if json.is_some_and(|kind| kind.to_ascii_lowercase().contains("json")) {
+                            serde_json::from_slice::<Value>(&reply.body).ok()
+                        } else {
+                            metadata(&reply.body)
+                        };
                     match metadata {
                         Some(metadata) if metadata["status"] == "wait" => {
                             let (fill, size) = (&metadata["poolFill"], &metadata["poolSize"]);
                             if truthy(fill) && truthy(size) {
-                                log::info!("Pool matchmaking {}/{} (waiting for peers)", shown(fill), shown(size));
+                                log::info!(
+                                    "Pool matchmaking {}/{} (waiting for peers)",
+                                    shown(fill),
+                                    shown(size)
+                                );
                             } else if truthy(&metadata["message"]) {
                                 log::info!("{}", shown(&metadata["message"]));
                             }
@@ -540,7 +688,9 @@ impl Coordinator {
                         }
                         Some(metadata) => return Ok(Some(metadata)),
                         None => {
-                            log::info!("Task metadata fetch failed: Invalid task metadata response");
+                            log::info!(
+                                "Task metadata fetch failed: Invalid task metadata response"
+                            );
                             stop.sleep(secs(10.0)).await;
                         }
                     }
@@ -598,8 +748,15 @@ impl Coordinator {
                 self.refusal(&reply, "the weights download", stop).await?;
                 if reply.status != StatusCode::UNAUTHORIZED {
                     let detail = reply.detail();
-                    let detail = if detail.is_empty() { detail } else { format!(": {detail}") };
-                    log::info!("[wait] /fl/task HTTP {}{detail} — retrying in 10s", reply.status.as_u16());
+                    let detail = if detail.is_empty() {
+                        detail
+                    } else {
+                        format!(": {detail}")
+                    };
+                    log::info!(
+                        "[wait] /fl/task HTTP {}{detail} — retrying in 10s",
+                        reply.status.as_u16()
+                    );
                     stop.sleep(secs(10.0)).await;
                 }
                 continue;
@@ -646,17 +803,30 @@ impl Coordinator {
 
     /// Handles the replies that refuse a task request: 403 and 426 stop training; a 401
     /// is waited out, as the session may still be valid.
-    async fn refusal(&self, reply: &Reply, what: &str, stop: &Flag) -> std::result::Result<(), Refused> {
+    async fn refusal(
+        &self,
+        reply: &Reply,
+        what: &str,
+        stop: &Flag,
+    ) -> std::result::Result<(), Refused> {
         let detail = reply.detail();
         match reply.status.as_u16() {
             401 => self.after_401(what, stop).await,
             403 => {
-                let shown = if detail.is_empty() { "forbidden" } else { &detail };
+                let shown = if detail.is_empty() {
+                    "forbidden"
+                } else {
+                    &detail
+                };
                 log::info!("coordinator rejected {what} (403): {shown}");
                 return Err(refused("coordinator rejected", 403, &detail));
             }
             426 => {
-                let shown = if detail.is_empty() { "install a newer client" } else { &detail };
+                let shown = if detail.is_empty() {
+                    "install a newer client"
+                } else {
+                    &detail
+                };
                 log::info!("update required by the coordinator: {shown}");
                 return Err(refused("update required", 426, &detail));
             }
@@ -677,7 +847,10 @@ impl Coordinator {
         }
         let wait = {
             let mut backoff = self.backoff.lock().expect("no panic holds it");
-            if backoff.last.is_some_and(|last| last.elapsed() > secs(600.0)) {
+            if backoff
+                .last
+                .is_some_and(|last| last.elapsed() > secs(600.0))
+            {
                 backoff.wait = 30.0;
             }
             backoff.last = Some(Instant::now());
@@ -695,9 +868,14 @@ impl Coordinator {
     /// Whether the session is really refused: three 401s in a row from the primary's
     /// `/auth/me`. A 401 elsewhere may come from a proxy or a stale node.
     pub async fn session_rejected(&self) -> bool {
-        let Some(token) = self.headers.get(AUTHORIZATION) else { return true };
+        let Some(token) = self.headers.get(AUTHORIZATION) else {
+            return true;
+        };
         for attempt in 0..3 {
-            let request = self.http.get(self.url("/auth/me")).header(AUTHORIZATION, token.clone());
+            let request = self
+                .http
+                .get(self.url("/auth/me"))
+                .header(AUTHORIZATION, token.clone());
             match request.timeout(Duration::from_secs(15)).send().await {
                 Ok(response) if response.status() == StatusCode::UNAUTHORIZED => {}
                 _ => return false,
@@ -711,24 +889,50 @@ impl Coordinator {
 
     /// The heartbeat's reply about `task_id`, null when there is none.
     pub async fn heartbeat(&self, task_id: Option<&str>, stop: &Flag) -> Result<Value> {
-        let path = task_id.map_or("/fl/heartbeat".into(), |id| format!("/fl/heartbeat?taskId={}", query(id)));
-        let reply = Reply::read(self.get(&path, &HeaderMap::new(), Some(Duration::from_secs(10)), stop).await?).await?;
-        Ok(if reply.status == StatusCode::OK { reply.json() } else { Value::Null })
+        let path = task_id.map_or("/fl/heartbeat".into(), |id| {
+            format!("/fl/heartbeat?taskId={}", query(id))
+        });
+        let reply = Reply::read(
+            self.get(
+                &path,
+                &HeaderMap::new(),
+                Some(Duration::from_secs(10)),
+                stop,
+            )
+            .await?,
+        )
+        .await?;
+        Ok(if reply.status == StatusCode::OK {
+            reply.json()
+        } else {
+            Value::Null
+        })
     }
 
     /// `/fl/round_status` from the primary, once, for the heartbeat.
     pub async fn round_status(&self) -> reqwest::Result<Reply> {
-        let request = self.http.get(self.url("/fl/round_status")).headers(self.headers.clone());
+        let request = self
+            .http
+            .get(self.url("/fl/round_status"))
+            .headers(self.headers.clone());
         Reply::read(request.timeout(Duration::from_secs(10)).send().await?).await
     }
 }
 
 /// When the coordinator asks to wait for the pool to fill: how full it is, if it says.
 fn pool_wait(headers: &HeaderMap) -> Option<String> {
-    if headers.get("x-status").is_none_or(|status| status != "wait") {
+    if headers
+        .get("x-status")
+        .is_none_or(|status| status != "wait")
+    {
         return None;
     }
-    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok()).filter(|value| !value.is_empty());
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| !value.is_empty())
+    };
     Some(header("x-pool-fill").map_or_else(String::new, |fill| {
         let size = header("x-pool-size").map_or_else(String::new, |size| format!("/{size}"));
         format!("Pool matchmaking {fill}{size} (waiting for peers)")
@@ -746,19 +950,37 @@ fn metadata(body: &[u8]) -> Option<Value> {
 async fn auth(server: &str, endpoint: &str, body: Value) -> Option<(StatusCode, Vec<u8>)> {
     let http = builder().build().ok()?;
     let url = format!("{}/auth/{endpoint}", server.trim_end_matches('/'));
-    let request = http.post(url).header(CONTENT_TYPE, "application/json").body(body.to_string());
+    let request = http
+        .post(url)
+        .header(CONTENT_TYPE, "application/json")
+        .body(body.to_string());
     let response = request.timeout(Duration::from_secs(30)).send().await.ok()?;
     Some((response.status(), response.bytes().await.ok()?.into()))
 }
 
 fn token(reply: &Value) -> Option<String> {
-    reply["token"].as_str().filter(|token| !token.is_empty()).map(str::to_owned)
+    reply["token"]
+        .as_str()
+        .filter(|token| !token.is_empty())
+        .map(str::to_owned)
 }
 
 /// `/auth/login`: the session's token, or why there is none.
-pub async fn login(server: &str, user: &str, password: &str) -> std::result::Result<String, &'static str> {
-    match auth(server, "login", json!({"username": user, "password": password})).await {
-        Some((StatusCode::OK, body)) => token(&serde_json::from_slice(&body).unwrap_or_default()).ok_or("no_token"),
+pub async fn login(
+    server: &str,
+    user: &str,
+    password: &str,
+) -> std::result::Result<String, &'static str> {
+    match auth(
+        server,
+        "login",
+        json!({"username": user, "password": password}),
+    )
+    .await
+    {
+        Some((StatusCode::OK, body)) => {
+            token(&serde_json::from_slice(&body).unwrap_or_default()).ok_or("no_token")
+        }
         Some(_) => Err("invalid_credentials"),
         None => Err("network"),
     }
@@ -793,7 +1015,9 @@ fn register_error(status: u16, body: &[u8]) -> &'static str {
         }
         _ => String::new(),
     };
-    let says = |subject: &str, words: &[&str]| said.contains(subject) && words.iter().any(|word| said.contains(word));
+    let says = |subject: &str, words: &[&str]| {
+        said.contains(subject) && words.iter().any(|word| said.contains(word))
+    };
     if says("username", &["exist", "taken", "already"]) {
         "username_taken"
     } else if says("email", &["exist", "taken", "already", "registered"]) {
@@ -840,10 +1064,22 @@ mod tests {
     fn details_match_client() {
         let accented = "é".repeat(200);
         let cases = [
-            (r#"{"detail": "Too large; use /fl/submit/init"}"#, "Too large; use /fl/submit/init"),
-            (r#"{"detail": "", "message": "pool full", "status": "wait"}"#, "pool full"),
-            (r#"{"detail": null, "message": null, "status": "update_required"}"#, "update_required"),
-            (r#"{"detail": [{"loc": ["body"], "msg": "x"}]}"#, r#"[{"loc":["body"],"msg":"x"}]"#),
+            (
+                r#"{"detail": "Too large; use /fl/submit/init"}"#,
+                "Too large; use /fl/submit/init",
+            ),
+            (
+                r#"{"detail": "", "message": "pool full", "status": "wait"}"#,
+                "pool full",
+            ),
+            (
+                r#"{"detail": null, "message": null, "status": "update_required"}"#,
+                "update_required",
+            ),
+            (
+                r#"{"detail": [{"loc": ["body"], "msg": "x"}]}"#,
+                r#"[{"loc":["body"],"msg":"x"}]"#,
+            ),
             (r#"{"other": 1}"#, ""),
             (r#""just a string""#, "just a string"),
             ("42", "42"),
@@ -857,7 +1093,10 @@ mod tests {
             (r#"<HTML><TITLE lang="en">  Oops </TITLE>"#, "Oops"),
             ("<html><body>no title</body></html>", ""),
             ("<html>", ""),
-            ("not html <title>kept</title>", "not html <title>kept</title>"),
+            (
+                "not html <title>kept</title>",
+                "not html <title>kept</title>",
+            ),
             (
                 r#"{"detail": "client banned (user:0f8fad5b-d9cb-469f-a165-70867728950e:dev:ab12)"}"#,
                 "client banned (user:<id>:dev:ab12)",
@@ -882,15 +1121,39 @@ mod tests {
     #[test]
     fn cutoffs_match_client() {
         let cases = [
-            (json!({"max_round_hours": 2, "round_elapsed_hours": 1.95}), true),
-            (json!({"max_round_hours": 2, "round_elapsed_hours": 1.9}), false),
-            (json!({"max_round_hours": 2, "round_elapsed_hours": 2.0 - 3.0 / 60.0}), true),
-            (json!({"max_round_hours": 1, "round_elapsed_hours": 1.0 - 3.0 / 60.0 - 1e-9}), false),
-            (json!({"max_round_hours": 1, "round_elapsed_hours": 1.0 - 3.0 / 60.0 - 2e-9}), false),
+            (
+                json!({"max_round_hours": 2, "round_elapsed_hours": 1.95}),
+                true,
+            ),
+            (
+                json!({"max_round_hours": 2, "round_elapsed_hours": 1.9}),
+                false,
+            ),
+            (
+                json!({"max_round_hours": 2, "round_elapsed_hours": 2.0 - 3.0 / 60.0}),
+                true,
+            ),
+            (
+                json!({"max_round_hours": 1, "round_elapsed_hours": 1.0 - 3.0 / 60.0 - 1e-9}),
+                false,
+            ),
+            (
+                json!({"max_round_hours": 1, "round_elapsed_hours": 1.0 - 3.0 / 60.0 - 2e-9}),
+                false,
+            ),
             (json!({"max_round_hours": 2}), false),
-            (json!({"max_round_hours": null, "round_elapsed_hours": 1}), false),
-            (json!({"max_round_hours": 2, "round_elapsed_hours": 3}), true),
-            (json!({"max_round_hours": -1e308, "round_elapsed_hours": 1e308}), false),
+            (
+                json!({"max_round_hours": null, "round_elapsed_hours": 1}),
+                false,
+            ),
+            (
+                json!({"max_round_hours": 2, "round_elapsed_hours": 3}),
+                true,
+            ),
+            (
+                json!({"max_round_hours": -1e308, "round_elapsed_hours": 1e308}),
+                false,
+            ),
         ];
         for (status, want) in cases {
             assert_eq!(at_upload_cutoff(&status), want, "{status}");
@@ -911,30 +1174,64 @@ mod tests {
         let server = scripted(vec![
             json(200, json!({"current_round": 4, "is_aggregating": true})),
             json(200, json!({"current_round": 4, "in_cooldown": 1})),
-            json(200, json!({"current_round": 4, "max_round_hours": 2, "round_elapsed_hours": 1.96})),
+            json(
+                200,
+                json!({"current_round": 4, "max_round_hours": 2, "round_elapsed_hours": 1.96}),
+            ),
             fake::Reply::new(502, "<html><title>Bad gateway</title></html>"),
             fake::Reply::new(200, "not json"),
             json(200, json!([1])),
             json(200, open.clone()),
         ]);
-        let status = block_on(coordinator(&server, Some("tok")).wait_for_round(&Flag::default())).unwrap();
+        let status =
+            block_on(coordinator(&server, Some("tok")).wait_for_round(&Flag::default())).unwrap();
         assert_eq!(status, Some(open));
         let requests = server.requests();
         assert_eq!(requests.len(), 7);
-        assert!(requests.iter().all(|request| request.target == "/fl/round_status"));
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.target == "/fl/round_status")
+        );
         let request = &requests[0];
-        let headers = [request.header("authorization"), request.header("x-client-device"), request.header("x-client-version")];
-        assert_eq!(headers, [Some("Bearer tok"), Some("0123456789abcdef"), Some("4.23")]);
+        let headers = [
+            request.header("authorization"),
+            request.header("x-client-device"),
+            request.header("x-client-version"),
+        ];
+        assert_eq!(
+            headers,
+            [Some("Bearer tok"), Some("0123456789abcdef"), Some("4.23")]
+        );
 
-        let banned = scripted(vec![json(403, json!({"detail": "subnet 10.1.2.3 temporarily blacklisted"}))]);
-        let Err(Refused(reason)) = block_on(coordinator(&banned, None).wait_for_round(&Flag::default())) else { panic!() };
-        assert_eq!(reason, "coordinator rejected: HTTP 403 — subnet <ip> temporarily blacklisted");
-        assert!(coordinator(&banned, None).headers.get(AUTHORIZATION).is_none());
+        let banned = scripted(vec![json(
+            403,
+            json!({"detail": "subnet 10.1.2.3 temporarily blacklisted"}),
+        )]);
+        let Err(Refused(reason)) =
+            block_on(coordinator(&banned, None).wait_for_round(&Flag::default()))
+        else {
+            panic!()
+        };
+        assert_eq!(
+            reason,
+            "coordinator rejected: HTTP 403 — subnet <ip> temporarily blacklisted"
+        );
+        assert!(
+            coordinator(&banned, None)
+                .headers
+                .get(AUTHORIZATION)
+                .is_none()
+        );
 
         let stopped = Flag::default();
         stopped.set();
         let idle = scripted(Vec::new());
-        assert!(block_on(coordinator(&idle, None).wait_for_round(&stopped)).unwrap().is_none());
+        assert!(
+            block_on(coordinator(&idle, None).wait_for_round(&stopped))
+                .unwrap()
+                .is_none()
+        );
         assert!(idle.requests().is_empty());
     }
 
@@ -944,7 +1241,10 @@ mod tests {
     fn task_requests_like_client() {
         let metadata = json!({"taskId": "round_4_p1", "crossCheck": {"enabled": true}});
         let mut replies = VecDeque::from(vec![
-            fake::Reply::new(202, "").header("X-Status", "wait").header("X-Pool-Fill", "1").header("X-Pool-Size", "2"),
+            fake::Reply::new(202, "")
+                .header("X-Status", "wait")
+                .header("X-Pool-Fill", "1")
+                .header("X-Pool-Size", "2"),
             json(200, json!({"status": "wait", "poolFill": 1, "poolSize": 2})),
             json(429, json!({"detail": "slow down"})),
             json(401, json!({"detail": "bad token"})),
@@ -962,42 +1262,96 @@ mod tests {
         });
         let mut hardware = HeaderMap::new();
         hardware.insert("x-client-backend", HeaderValue::from_static("BURN-CPU"));
-        let got = block_on(coordinator(&server, Some("tok")).task_metadata(&hardware, &Flag::default())).unwrap();
+        let got =
+            block_on(coordinator(&server, Some("tok")).task_metadata(&hardware, &Flag::default()))
+                .unwrap();
         assert_eq!(got, Some(metadata.clone()));
-        let tasks: Vec<_> = server.requests().into_iter().filter(|request| request.path() == "/fl/task").collect();
+        let tasks: Vec<_> = server
+            .requests()
+            .into_iter()
+            .filter(|request| request.path() == "/fl/task")
+            .collect();
         assert_eq!(tasks.len(), 6);
-        assert!(tasks.iter().all(|request| request.target == "/fl/task?format=bf16&skip_weights=true"));
-        assert!(tasks.iter().all(|request| request.header("x-client-backend") == Some("BURN-CPU")));
+        assert!(
+            tasks
+                .iter()
+                .all(|request| request.target == "/fl/task?format=bf16&skip_weights=true")
+        );
+        assert!(
+            tasks
+                .iter()
+                .all(|request| request.header("x-client-backend") == Some("BURN-CPU"))
+        );
         assert_eq!(me.load(Ordering::Relaxed), 1);
 
         let text = metadata.to_string();
         let mut binary = (text.len() as u32).to_le_bytes().to_vec();
         binary.extend(text.as_bytes());
         let server = scripted(vec![fake::Reply::new(200, binary)]);
-        let got = block_on(coordinator(&server, None).task_metadata(&HeaderMap::new(), &Flag::default())).unwrap();
+        let got =
+            block_on(coordinator(&server, None).task_metadata(&HeaderMap::new(), &Flag::default()))
+                .unwrap();
         assert_eq!(got, Some(metadata.clone()));
 
         let server = scripted(Vec::new());
-        assert!(block_on(coordinator(&server, None).task_metadata(&HeaderMap::new(), &Flag::default())).unwrap().is_none());
+        assert!(
+            block_on(coordinator(&server, None).task_metadata(&HeaderMap::new(), &Flag::default()))
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(server.requests().len(), 3);
         // A 200 starts the count again; one that says to wait, in its X-Status, doesn't.
         let missing = || fake::Reply::new(404, "");
-        let wait = || json(200, json!({"status": "wait", "message": "Server aggregating"}));
-        let replies = vec![missing(), missing(), wait(), missing(), missing(), json(200, metadata.clone())];
-        let got = block_on(coordinator(&scripted(replies), None).task_metadata(&HeaderMap::new(), &Flag::default()));
+        let wait = || {
+            json(
+                200,
+                json!({"status": "wait", "message": "Server aggregating"}),
+            )
+        };
+        let replies = vec![
+            missing(),
+            missing(),
+            wait(),
+            missing(),
+            missing(),
+            json(200, metadata.clone()),
+        ];
+        let got = block_on(
+            coordinator(&scripted(replies), None)
+                .task_metadata(&HeaderMap::new(), &Flag::default()),
+        );
         assert_eq!(got.unwrap(), Some(metadata.clone()));
-        let replies = vec![missing(), missing(), wait().header("X-Status", "wait"), missing(), json(200, metadata.clone())];
-        let got = block_on(coordinator(&scripted(replies), None).task_metadata(&HeaderMap::new(), &Flag::default()));
+        let replies = vec![
+            missing(),
+            missing(),
+            wait().header("X-Status", "wait"),
+            missing(),
+            json(200, metadata.clone()),
+        ];
+        let got = block_on(
+            coordinator(&scripted(replies), None)
+                .task_metadata(&HeaderMap::new(), &Flag::default()),
+        );
         assert_eq!(got.unwrap(), None);
 
         let refusals = [
-            (403, json!({"detail": "account suspended"}), "coordinator rejected: HTTP 403 — account suspended"),
+            (
+                403,
+                json!({"detail": "account suspended"}),
+                "coordinator rejected: HTTP 403 — account suspended",
+            ),
             (403, json!({}), "coordinator rejected: HTTP 403"),
-            (426, json!({"message": "Client 4.0 is too old; update to 4.23+"}), "update required: HTTP 426 — Client 4.0 is too old; update to 4.23+"),
+            (
+                426,
+                json!({"message": "Client 4.0 is too old; update to 4.23+"}),
+                "update required: HTTP 426 — Client 4.0 is too old; update to 4.23+",
+            ),
         ];
         for (status, body, want) in refusals {
             let server = scripted(vec![json(status, body)]);
-            let got = block_on(coordinator(&server, None).task_metadata(&HeaderMap::new(), &Flag::default()));
+            let got = block_on(
+                coordinator(&server, None).task_metadata(&HeaderMap::new(), &Flag::default()),
+            );
             assert_eq!(got.unwrap_err().0, want);
         }
     }
@@ -1014,7 +1368,10 @@ mod tests {
         assert!(block_on(refused.session_rejected()));
         let me = server.requests();
         assert_eq!(me.len(), 3);
-        assert!(me.iter().all(|request| request.header("authorization") == Some("Bearer tok")));
+        assert!(
+            me.iter()
+                .all(|request| request.header("authorization") == Some("Bearer tok"))
+        );
         assert!(block_on(coordinator(&server, None).session_rejected()));
         assert_eq!(server.requests().len(), 3);
 
@@ -1034,12 +1391,24 @@ mod tests {
     /// client.py's heartbeat request: the task id in the query; only a 200's reply counts.
     #[test]
     fn heartbeats_like_client() {
-        let server = scripted(vec![json(200, json!({"task": "gone"})), json(500, json!({"task": "gone"}))]);
+        let server = scripted(vec![
+            json(200, json!({"task": "gone"})),
+            json(500, json!({"task": "gone"})),
+        ]);
         let coordinator = coordinator(&server, None);
         let got = block_on(coordinator.heartbeat(Some("round 4&p=1"), &Flag::default())).unwrap();
         assert_eq!(got, json!({"task": "gone"}));
-        assert_eq!(block_on(coordinator.heartbeat(None, &Flag::default())).unwrap(), Value::Null);
-        assert_eq!(server.targets(), ["GET /fl/heartbeat?taskId=round%204%26p%3D1", "GET /fl/heartbeat"]);
+        assert_eq!(
+            block_on(coordinator.heartbeat(None, &Flag::default())).unwrap(),
+            Value::Null
+        );
+        assert_eq!(
+            server.targets(),
+            [
+                "GET /fl/heartbeat?taskId=round%204%26p%3D1",
+                "GET /fl/heartbeat"
+            ]
+        );
     }
 
     /// client.py's `fetch_task`: the payload after waits and errors, retried when truncated.
@@ -1054,21 +1423,39 @@ mod tests {
         let truncated = [&payload[..], &vec![0; weights - 2]].concat();
         payload.extend(vec![0; weights]);
         let server = scripted(vec![
-            fake::Reply::new(200, "").header("X-Status", "wait").header("X-Pool-Fill", "1"),
+            fake::Reply::new(200, "")
+                .header("X-Status", "wait")
+                .header("X-Pool-Fill", "1"),
             json(500, json!({"detail": "boom"})),
             fake::Reply::new(200, truncated),
             fake::Reply::new(200, payload),
         ]);
-        let got = block_on(coordinator(&server, None).task_payload(&HeaderMap::new(), &config, &Flag::default())).unwrap();
+        let got = block_on(coordinator(&server, None).task_payload(
+            &HeaderMap::new(),
+            &config,
+            &Flag::default(),
+        ))
+        .unwrap();
         let (got, start) = got.unwrap();
         assert_eq!(got, metadata);
         assert!(matches!(start, Start::Payload { len, .. } if len * 2 == weights));
-        assert!(server.targets().iter().all(|target| target == "GET /fl/task?format=bf16"));
+        assert!(
+            server
+                .targets()
+                .iter()
+                .all(|target| target == "GET /fl/task?format=bf16")
+        );
         assert_eq!(server.requests().len(), 4);
 
         let server = scripted(vec![json(426, json!({"detail": "too old"}))]);
-        let got = block_on(coordinator(&server, None).task_payload(&HeaderMap::new(), &config, &Flag::default()));
-        let Err(Refused(reason)) = got else { panic!("not refused") };
+        let got = block_on(coordinator(&server, None).task_payload(
+            &HeaderMap::new(),
+            &config,
+            &Flag::default(),
+        ));
+        let Err(Refused(reason)) = got else {
+            panic!("not refused")
+        };
         assert_eq!(reason, "update required: HTTP 426 — too old");
     }
 
@@ -1081,34 +1468,100 @@ mod tests {
             json(408, json!({"detail": "slow"})),
             json(200, json!({"uploadId": "u"})),
         ]);
-        let reply = block_on(coordinator(&server, None).post_json("/fl/submit/init", &json!({"a": 1}), 3)).unwrap();
-        assert_eq!((reply.status, reply.json()), (StatusCode::OK, json!({"uploadId": "u"})));
+        let reply =
+            block_on(coordinator(&server, None).post_json("/fl/submit/init", &json!({"a": 1}), 3))
+                .unwrap();
+        assert_eq!(
+            (reply.status, reply.json()),
+            (StatusCode::OK, json!({"uploadId": "u"}))
+        );
         let requests = server.requests();
         assert_eq!(requests.len(), 4);
-        assert!(requests.iter().all(|request| request.json() == json!({"a": 1})));
-        assert!(requests.iter().all(|request| request.header("content-type") == Some("application/json")));
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.json() == json!({"a": 1}))
+        );
+        assert!(
+            requests
+                .iter()
+                .all(|request| request.header("content-type") == Some("application/json"))
+        );
 
         let server = scripted(vec![json(400, json!({"detail": "Invalid sparse delta"}))]);
-        let reply = block_on(coordinator(&server, None).post_json("/fl/submit/finalize", &json!({}), 2)).unwrap();
-        assert_eq!((reply.status, reply.detail()), (StatusCode::BAD_REQUEST, "Invalid sparse delta".into()));
+        let reply =
+            block_on(coordinator(&server, None).post_json("/fl/submit/finalize", &json!({}), 2))
+                .unwrap();
+        assert_eq!(
+            (reply.status, reply.detail()),
+            (StatusCode::BAD_REQUEST, "Invalid sparse delta".into())
+        );
 
         let server = scripted(vec![json(500, json!({})), json(502, json!({}))]);
-        let error = block_on(coordinator(&server, None).post_json("/fl/submit/finalize", &json!({}), 2)).err().unwrap();
-        assert_eq!(error.to_string(), format!("POST {}/fl/submit/finalize failed: HTTP 502", server.url));
+        let error =
+            block_on(coordinator(&server, None).post_json("/fl/submit/finalize", &json!({}), 2))
+                .err()
+                .unwrap();
+        assert_eq!(
+            error.to_string(),
+            format!("POST {}/fl/submit/finalize failed: HTTP 502", server.url)
+        );
 
         // Past two hours of waiting in all, the reply is returned as it is.
-        let server = scripted(vec![json(429, json!({})).header("Retry-After", "7201"), json(200, json!({}))]);
-        let reply = block_on(coordinator(&server, None).post_json("/fl/submit/init", &json!({}), 3)).unwrap();
-        assert_eq!((reply.status, server.requests().len()), (StatusCode::TOO_MANY_REQUESTS, 1));
+        let server = scripted(vec![
+            json(429, json!({})).header("Retry-After", "7201"),
+            json(200, json!({})),
+        ]);
+        let reply =
+            block_on(coordinator(&server, None).post_json("/fl/submit/init", &json!({}), 3))
+                .unwrap();
+        assert_eq!(
+            (reply.status, server.requests().len()),
+            (StatusCode::TOO_MANY_REQUESTS, 1)
+        );
 
-        let hang_ups = vec![fake::Reply::hang_up(), fake::Reply::hang_up(), fake::Reply::hang_up(), json(200, json!({}))];
+        let hang_ups = vec![
+            fake::Reply::hang_up(),
+            fake::Reply::hang_up(),
+            fake::Reply::hang_up(),
+            json(200, json!({})),
+        ];
         let server = scripted(hang_ups);
-        let response = block_on(coordinator(&server, None).get("/fl/round_status", &HeaderMap::new(), None, &Flag::default()));
-        assert_eq!((response.unwrap().status(), server.requests().len()), (StatusCode::OK, 4));
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let dead = Coordinator::new(&format!("http://127.0.0.1:{port}"), None, "0123456789abcdef").unwrap();
-        let error = block_on(dead.get("/fl/round_status", &HeaderMap::new(), None, &Flag::default())).err().unwrap();
-        assert!(error.to_string().starts_with("GET /fl/round_status failed on every orchestrator: "), "{error}");
+        let response = block_on(coordinator(&server, None).get(
+            "/fl/round_status",
+            &HeaderMap::new(),
+            None,
+            &Flag::default(),
+        ));
+        assert_eq!(
+            (response.unwrap().status(), server.requests().len()),
+            (StatusCode::OK, 4)
+        );
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let dead = Coordinator::new(
+            &format!("http://127.0.0.1:{port}"),
+            None,
+            "0123456789abcdef",
+        )
+        .unwrap();
+        let error = block_on(dead.get(
+            "/fl/round_status",
+            &HeaderMap::new(),
+            None,
+            &Flag::default(),
+        ))
+        .err()
+        .unwrap();
+        assert!(
+            error
+                .to_string()
+                .starts_with("GET /fl/round_status failed on every orchestrator: "),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1117,12 +1570,28 @@ mod tests {
             Some("right") => json(200, json!({"token": "abc"})),
             _ => json(401, json!({"detail": "Invalid credentials"})),
         });
-        assert_eq!(block_on(login(&format!("{}/", server.url), "u", "right")), Ok("abc".into()));
-        assert_eq!(block_on(login(&server.url, "u", "wrong")), Err("invalid_credentials"));
+        assert_eq!(
+            block_on(login(&format!("{}/", server.url), "u", "right")),
+            Ok("abc".into())
+        );
+        assert_eq!(
+            block_on(login(&server.url, "u", "wrong")),
+            Err("invalid_credentials")
+        );
         let request = &server.requests()[0];
-        assert_eq!((request.target.as_str(), request.json()), ("/auth/login", json!({"username": "u", "password": "right"})));
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        assert_eq!(block_on(login(&format!("http://127.0.0.1:{port}"), "u", "right")), Err("network"));
+        assert_eq!(
+            (request.target.as_str(), request.json()),
+            ("/auth/login", json!({"username": "u", "password": "right"}))
+        );
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        assert_eq!(
+            block_on(login(&format!("http://127.0.0.1:{port}"), "u", "right")),
+            Err("network")
+        );
     }
 
     /// Expected from client.py's `_register_error_code` and `do_register`.
@@ -1131,22 +1600,52 @@ mod tests {
         let codes = [
             (400, json!({"detail": "Username taken"}), "username_taken"),
             (400, json!({"detail": "Email registered"}), "email_taken"),
-            (400, json!({"detail": "Password too short"}), "weak_password"),
-            (400, json!({"detail": "Username 3-20 chars"}), "invalid_input"),
+            (
+                400,
+                json!({"detail": "Password too short"}),
+                "weak_password",
+            ),
+            (
+                400,
+                json!({"detail": "Username 3-20 chars"}),
+                "invalid_input",
+            ),
             (400, json!({"detail": "Invalid email"}), "invalid_input"),
-            (429, json!({"detail": "Too many registrations from this IP; try again later"}), "rate_limited"),
-            (403, json!({"detail": "Username belongs to a suspended account"}), "register_failed"),
+            (
+                429,
+                json!({"detail": "Too many registrations from this IP; try again later"}),
+                "rate_limited",
+            ),
+            (
+                403,
+                json!({"detail": "Username belongs to a suspended account"}),
+                "register_failed",
+            ),
             (409, json!({"detail": "conflict"}), "account_conflict"),
             (400, json!(["username", "taken"]), "invalid_input"),
             (400, json!({"error": "USERNAME_EXISTS"}), "username_taken"),
-            (400, json!({"code": 6, "message": "password"}), "weak_password"),
+            (
+                400,
+                json!({"code": 6, "message": "password"}),
+                "weak_password",
+            ),
             (418, json!({"detail": null}), "register_failed"),
         ];
         for (status, body, code) in codes {
-            assert_eq!(register_error(status, body.to_string().as_bytes()), code, "{body}");
+            assert_eq!(
+                register_error(status, body.to_string().as_bytes()),
+                code,
+                "{body}"
+            );
         }
-        assert_eq!(register_error(502, b"<html>Bad gateway</html>"), "server_error");
-        assert_eq!(register_error(500, br#"{"detail": "Internal Server Error"}"#), "server_error");
+        assert_eq!(
+            register_error(502, b"<html>Bad gateway</html>"),
+            "server_error"
+        );
+        assert_eq!(
+            register_error(500, br#"{"detail": "Internal Server Error"}"#),
+            "server_error"
+        );
 
         let server = scripted(vec![
             json(200, json!({"token": "abc", "uuid": "x", "username": "u"})),
@@ -1159,9 +1658,20 @@ mod tests {
         assert_eq!(register(), Ok("abc".into()));
         let request = &server.requests()[0];
         let sent = json!({"username": "u", "password": "secret", "email": "u@x.org"});
-        assert_eq!((request.target.as_str(), request.json()), ("/auth/register", sent));
+        assert_eq!(
+            (request.target.as_str(), request.json()),
+            ("/auth/register", sent)
+        );
         let failures = [register(), register(), register(), register()];
-        assert_eq!(failures, [Err("username_taken"), Err("register_failed"), Err("server_error"), Err("server_error")]);
+        assert_eq!(
+            failures,
+            [
+                Err("username_taken"),
+                Err("register_failed"),
+                Err("server_error"),
+                Err("server_error")
+            ]
+        );
     }
 
     #[test]
