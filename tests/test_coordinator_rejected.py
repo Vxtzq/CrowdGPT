@@ -55,16 +55,14 @@ def _install_stubs():
 
 _STUBBED = ("torch", "torch.nn", "torch.nn.functional", "torch.utils", "torch.utils.checkpoint",
             "numpy", "requests", "requests.exceptions", "webview")
-_STDIO_BEFORE = (sys.stdout, sys.stderr)
 
 
 class _NeverClosedBytesIO(io.BytesIO):
     def close(self): pass
-_ROOT_HANDLERS_BEFORE = list(logging.getLogger().handlers)
 
 
 def _load_client():
-    tmp = tempfile.mkdtemp(prefix="crowdgpt-test-")
+    tmp = tempfile.mkdtemp(prefix="crowdgpt-test-", suffix="-client")
     shutil.copy(REPO / "client.py", tmp)
     saved_stdio, saved_cwd, saved_env = (sys.stdout, sys.stderr), os.getcwd(), set(os.environ)
     root = logging.getLogger(); saved_handlers, saved_level = list(root.handlers), root.level
@@ -229,13 +227,17 @@ class _NoHeartbeat:
 
 class ImportIsolation(unittest.TestCase):
     def test_import_leaves_stdio_and_logging_untouched(self):
-        self.assertIs(sys.stdout, _STDIO_BEFORE[0])
-        self.assertIs(sys.stderr, _STDIO_BEFORE[1])
+        # Measured around a load of its own, not against the module-level snapshot: a test runner may
+        # legitimately swap streams or add log handlers between collection and the test (pytest does).
+        stdio, handlers = (sys.stdout, sys.stderr), list(logging.getLogger().handlers)
+        _, tmp = _load_client(); shutil.rmtree(tmp, ignore_errors=True)
+        self.assertIs(sys.stdout, stdio[0])
+        self.assertIs(sys.stderr, stdio[1])
         for s in (sys.stdout, sys.stderr):
             self.assertFalse(s.closed)
             if getattr(s, "buffer", None) is not None: self.assertFalse(s.buffer.closed)
             s.write(""); s.flush()
-        self.assertEqual(logging.getLogger().handlers, _ROOT_HANDLERS_BEFORE)
+        self.assertEqual(logging.getLogger().handlers, handlers)
         for name in _STUBBED:
             self.assertNotIsInstance(sys.modules.get(name), mock.MagicMock)
 

@@ -73,7 +73,7 @@ def _load_real_client():
     Only ``webview`` is stubbed (to force the "no GUI toolkit" branch); the module's own numpy
     and torch must be the real ones, since the numeric tests call into them.
     """
-    tmp = tempfile.mkdtemp(prefix="crowdgpt-codec-")
+    tmp = tempfile.mkdtemp(prefix="crowdgpt-codec-", suffix="-client")
     shutil.copy(REPO / "client.py", tmp)
     saved_stdio, saved_cwd, saved_env = (sys.stdout, sys.stderr), os.getcwd(), set(os.environ)
     root = logging.getLogger()
