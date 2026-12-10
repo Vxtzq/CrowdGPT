@@ -93,6 +93,15 @@ Three things can stop an update before anything is downloaded.
 **The ROCm guard.** On an AMD ROCm build of PyTorch the client does not update unless
 `CROWDGPT_ROCM_AUTOUPDATE=1`.
 
+Why: it dates from the commit that added ROCm support (`10c034e`, October 2026). ROCm machines
+then ran a locally patched `client.py`, and the guard came with this comment: "Keep this local ROCm
+compatibility fix from being silently overwritten. Opt in to upstream updates with
+CROWDGPT_ROCM_AUTOUPDATE=1." The ROCm support has since become part of the released client, and
+the comment and its log line are gone, but the guard is still there. The Docker images set the
+variable to 1, so containers update. An install made with `install.sh` does not set it, so a ROCm
+volunteer outside Docker gets no update, automatic or approved, and nothing says so. Whether the
+guard should still exist is a question for the maintainers; it is not changed here.
+
 **Dev mode.** When the files on disk differ from the signed release (see step 13), `auto` behaves
 as `ask`, wherever it was set. An update would overwrite the edited files, so it is offered and
 never installed unasked. The client says so once at start:
@@ -303,6 +312,15 @@ Code: the lines after `_ensure_package()` in [client.py](../../client.py#L885).
 
 - Bump `CLIENT_VERSION` in `client.py` and `__version__` in `crowdgpt/client/__init__.py`
   together; the signing script refuses a release where they differ.
+
+  Why two numbers: they say the same thing about two things that arrive at different moments.
+  `client.py` is replaced first, by the old client (step 6), and carries the new number. The
+  package is still the old one at that point and carries the old number. That disagreement is
+  exactly how the new `client.py` knows it has to fetch its package (step 8), and it has to find
+  out by reading a file, since importing a package of the wrong version is what it is trying to
+  avoid. In a released install the two are always equal; they only differ during the minute
+  between steps 7 and 12. Keeping them equal by hand in the source is the redundant part: the
+  signing script could write the package's number itself instead of only checking it.
 - A module added to the package must be added to `PACKAGE_FILES`, or it is neither signed nor
   fetched. A test fails when the list and the folder disagree.
 - After signing, merge nothing into `client.py`, `client.html` or `crowdgpt/client/` until the
@@ -312,10 +330,35 @@ Code: the lines after `_ensure_package()` in [client.py](../../client.py#L885).
 - A release whose package fails to import on some platform cannot be fixed by a later release,
   since step 2 runs after the import. Those machines need `--repair` or a reinstall.
 
+## Open questions
+
+**Should the signing step sign every Python file it finds, so that the client takes the list of
+expected files from the signed manifest instead of a list written in `client.py`?**
+
+Today `PACKAGE_FILES` in `client.py` names each file. The signing script hashes exactly those, and
+the client fetches exactly those. A module that is added to the folder but not to the list is
+neither signed nor fetched, and only a test notices.
+
+- For: nothing to keep in step by hand. The manifest is signed, so a list taken from it is as
+  trustworthy as the hashes already are.
+- What it needs: the manifest must carry real paths. Its keys are derived from the path with the
+  slashes removed (`sha256_pkg_client_training_rounds`), which cannot be turned back into a path.
+  So the manifest format changes, and old and new clients must both be able to read what is
+  published during the transition.
+- To settle: what "every Python file" covers (the package only, or also `scripts/` and tests,
+  which a volunteer does not need), and how a file removed from a release is removed from an
+  install.
+
+This is related to another choice about the manifest, where the package is fetched from: both are
+best decided together. Neither is implemented.
+
 ## What has and has not been exercised
 
 - Steps 8 to 14 were run end to end from a single-file install against a locally signed release,
   including injected network faults, in terminal, web and desktop (Qt offscreen) modes.
 - Steps 2 to 7 are upstream's existing updater, changed only to drop its third file. They were
   not re-run end to end here from an older client version.
-- Nothing was run against the real release address, on Windows or on macOS.
+- Nothing was run against the real release address, on Windows or on macOS. Everything here was
+  exercised on one Linux machine. A set of virtual machines covering the platforms the client
+  supports (Windows, macOS, Linux with NVIDIA, AMD and Intel GPUs, and no GPU) would let these
+  same scenarios be replayed everywhere before a release.
