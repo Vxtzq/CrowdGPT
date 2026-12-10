@@ -4053,6 +4053,24 @@ function drawLossGraph() {
   ctx.strokeStyle = isDark ? '#22c55e' : '#16a34a';
   ctx.lineWidth = 1.9; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
 
+  // Etiquettes de run : le seul "9" reel du jeu de donnees est l'init aleatoire de v1.5
+  // (budget de v1 = 42.45 B tokens, son historique commence au step 286 a 2.72). Sans ces
+  // reperes, ce pic se lit comme un accident au milieu de la courbe.
+  {
+    ctx.font = '9px "JetBrains Mono", ui-monospace, monospace';
+    ctx.fillStyle = isDark ? 'rgba(255,255,255,.45)' : 'rgba(17,17,19,.48)';
+    ctx.textAlign = 'left';
+    let prevRun = null;
+    for (let i = 0; i < rawData.length; i++) {
+      const rn = rawData[i].run;
+      if (!rn || rn === prevRun) { prevRun = rn; continue; }
+      prevRun = rn;
+      const x = xAt(i);
+      if (x > pad + pW - 40) continue;
+      ctx.fillText(rn, x + 3, pad + 9);
+    }
+  }
+
   const fmtT = ts => {
     try { return new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
     catch (e) { return ''; }
