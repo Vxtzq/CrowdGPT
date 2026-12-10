@@ -62,6 +62,7 @@ class _NeverClosedBytesIO(io.BytesIO):
 
 
 def _load_client():
+    # The -client suffix lets coverage find this copy of client.py: see [tool.coverage] in pyproject.toml.
     tmp = tempfile.mkdtemp(prefix="crowdgpt-test-", suffix="-client")
     shutil.copy(REPO / "client.py", tmp)
     saved_stdio, saved_cwd, saved_env = (sys.stdout, sys.stderr), os.getcwd(), set(os.environ)

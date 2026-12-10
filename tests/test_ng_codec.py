@@ -73,6 +73,7 @@ def _load_real_client():
     Only ``webview`` is stubbed (to force the "no GUI toolkit" branch); the module's own numpy
     and torch must be the real ones, since the numeric tests call into them.
     """
+    # The -client suffix lets coverage find this copy of client.py: see [tool.coverage] in pyproject.toml.
     tmp = tempfile.mkdtemp(prefix="crowdgpt-codec-", suffix="-client")
     shutil.copy(REPO / "client.py", tmp)
     saved_stdio, saved_cwd, saved_env = (sys.stdout, sys.stderr), os.getcwd(), set(os.environ)

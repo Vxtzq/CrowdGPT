@@ -53,6 +53,7 @@ def _clean_env():
 
 
 def _new_home(base_id=BASE_ID):
+    # The -client suffix lets coverage find this copy of client.py: see [tool.coverage] in pyproject.toml.
     home = Path(tempfile.mkdtemp(prefix="crowdgpt-gpu-", suffix="-client"))
     if base_id:
         (home / "checkpoints").mkdir()
