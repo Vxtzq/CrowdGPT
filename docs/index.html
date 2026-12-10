@@ -4131,17 +4131,6 @@ function drawLossGraph() {
 }
 
 loadLossHistory();
-// DIAGNOSTIC TEMPORAIRE : ecrit l'etat reel dans le <title>, lisible par `--dump-dom`.
-setTimeout(function () {
-  try {
-    var c = document.getElementById('loss-graph-canvas');
-    var before = (lossHistory || []).length;
-    try { drawLossGraph(); } catch (e1) { document.title = 'dbg DRAW_ERR ' + e1.message; return; }
-    var after = c ? c.getAttribute('data-dbg') : 'no canvas';
-    document.title = 'dbg n=' + before + ' w=' + (c ? c.clientWidth : -1) +
-                     ' h=' + (c ? c.clientHeight : -1) + ' dbg=' + after;
-  } catch (e) { document.title = 'dbg OUTER_ERR ' + e.message; }
-}, 6000);
 window.addEventListener('resize', () => requestAnimationFrame(drawLossGraph));
 
 /* ============================================================
@@ -4355,6 +4344,7 @@ async function fetchLossHistory() {
     }));
 
     // ts=0 (timestamp absent) est ecarte : sinon il etire l'axe jusqu'en 1970.
+    try { window.__parts = parts.map(p => (p && p.length) || 0); } catch (e) {}
     const mapped = parts.flat()
       .filter(p => isFinite(p.loss) && p.loss > 0);
     for (const a of INIT_ANCHORS) {
@@ -5673,48 +5663,63 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
 
   window.recordLoss = function () { /* no synthetic points anymore */ };
 
+  // VERSION OPERANTE. Ce bloc est charge apres les definitions du haut et les ECRASE :
+  // c'est donc ici, et seulement ici, que le graphe est alimente. Il fusionne l'archive
+  // figee v1+v1.5 (meme origine) avec v1.6 en direct, et applique l'enveloppe haute
+  // max(loss, lossMax) sur les rounds.
   window.fetchLossHistory = async function () {
     try {
-      const r = await fetch(HF_LOSS_HISTORY_URL, { cache: 'no-store' });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const d = await r.json();
-
-      const sig = runSignature(d);
-      let prev = null;
-      try { prev = localStorage.getItem(RUN_KEY); } catch (e) {}
-      if (prev !== sig) {
-        lossHistory = [];
+      const parts = await Promise.all(HF_LOSS_HISTORY_URLS.map(async ({ run, url, archive }) => {
         try {
-          localStorage.removeItem(LOSS_HISTORY_KEY);
-          localStorage.setItem(RUN_KEY, sig);
-        } catch (e) {}
+          const r = await fetch(url, { cache: 'no-store' });
+          if (!r.ok) return [];
+          const d = await r.json();
+          if (archive) {
+            const arr = Array.isArray(d?.points) ? d.points : [];
+            return arr.map(p => ({
+              loss: Number(p.loss), step: p.step ?? null, round: p.round ?? null,
+              run: p.run || run || '', tokens: 1, ts: Number(p.ts) || 0,
+              source: p.source === 'pool' ? 'pool' : 'round',
+            }));
+          }
+          const rounds = Array.isArray(d?.rounds) ? d.rounds : [];
+          const pools  = Array.isArray(d?.pools)  ? d.pools  : [];
+          const covered = new Set(pools.map(p => p.round).filter(x => x != null));
+          const out = [];
+          for (const p of pools) {
+            const loss = num(p.loss);
+            const ts = tsOf(p) ?? 0;
+            if (loss > 0 && ts > 0) {
+              out.push({ loss, step: p.step ?? null, round: p.round ?? null, run,
+                         tokens: num(p.tokens) > 0 ? num(p.tokens) : 1, ts, source: 'pool' });
+            }
+          }
+          for (const rr of rounds) {
+            if (rr.round != null && covered.has(rr.round)) continue;
+            const loss = Math.max(num(rr.loss) ?? 0, num(rr.lossMax) ?? 0);
+            const ts = tsOf(rr) ?? 0;
+            if (loss > 0 && ts > 0) {
+              out.push({ loss, step: rr.step ?? null, round: rr.round ?? null, run,
+                         tokens: num(rr.tokens) > 0 ? num(rr.tokens) : 1, ts, source: 'round' });
+            }
+          }
+          return out;
+        } catch (e) { return []; }
+      }));
+
+      const mapped = parts.flat().filter(p => isFinite(p.loss) && p.loss > 0 && p.ts > 0);
+      for (const a of INIT_ANCHORS) {
+        mapped.push({ loss: a.loss, step: 0, round: null, run: a.run,
+                      tokens: 1, ts: a.ts, source: 'init' });
       }
-
-      const rounds = Array.isArray(d?.rounds) ? d.rounds : [];
-      const pools  = Array.isArray(d?.pools)  ? d.pools  : [];
-      const covered = new Set(pools.map(p => p.round).filter(x => x != null));
-
-      const map = (p, source) => ({
-        loss:   num(p.loss),
-        step:   p.step ?? null,
-        round:  p.round ?? null,
-        tokens: num(p.tokens) > 0 ? num(p.tokens) : 1,
-        ts:     tsOf(p) ?? Date.now(),
-        source
-      });
-
-      const poolPts  = pools.map(p => map(p, 'pool'))
-                            .filter(p => p.loss != null && p.loss > 0);
-      const roundPts = rounds.filter(r => r.round == null || !covered.has(r.round))
-                             .map(r => map(r, 'round'))
-                             .filter(p => p.loss != null && p.loss > 0);
-
-      // Authoritative — including "empty".
-      lossHistory = [...roundPts, ...poolPts].sort((a, b) => a.ts - b.ts);
+      mapped.sort((a, b) => a.ts - b.ts);
+      if (!mapped.length) return;
+      lossHistory = mapped;
       saveLossHistory();
+      drawLossGraph();                    // direct : rAF ne tire pas toujours (headless, onglet inactif)
       requestAnimationFrame(drawLossGraph);
     } catch (e) {
-      // Network failure: keep whatever we have, don't wipe on a transient error.
+      // panne reseau : on garde ce qu'on a, on n'efface pas sur une erreur transitoire
     }
   };
 
