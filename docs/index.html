@@ -4048,12 +4048,13 @@ function drawLossGraph() {
       const keys = new Set([...sum.keys(), ...ini.keys()]);
       for (const col of keys) {
         const y = ini.has(col) ? ini.get(col) : sum.get(col) / Math.max(1, cnt.get(col));
-        out.push([col, y, tss2.has(col) ? tss2.get(col) : 0, runs2.get(col) || '']);
+        out.push([col, y, tss2.has(col) ? tss2.get(col) : 0, runs2.get(col) || '', ini.has(col)]);
       }
       out.sort((a, b) => a[0] - b[0]);
       P = out.map(r => [r[0], r[1]]);
       P.ts = out.map(r => r[2]);
       P.run = out.map(r => r[3]);
+      P.init = out.map(r => !!r[4]);
     }
   }
   // Un trou de plus de 6 h (fin de run, arret) casse la courbe : sinon on relie v1 a v1.5
@@ -4061,12 +4062,16 @@ function drawLossGraph() {
   const GAP_MS = 6 * 3600 * 1000;
   const pTs = P.ts || tss;
   const pRun = P.run || null;
+  const pInit = P.init || null;
   const tracePath = (breakGaps) => {
     ctx.moveTo(P[0][0], P[0][1]);
     for (let i = 1; i < P.length; i++) {
-      const gap = breakGaps && timeSpan && pTs && (pTs[i] - pTs[i - 1]) > GAP_MS;
-      // Changement de run = changement de modele : jamais de trait entre deux (c'est ce qui
-      // dessinait une verticale de 151 px depuis la fin de v1.5 jusqu'a l'ancre a 8.6).
+      // L'ancre d'init est suivie d'un trou de plusieurs jours (aucune mesure entre le depart
+      // et le premier point publie) : on ne coupe PAS juste apres elle, sinon elle reste un
+      // point isole. Le segment qui la suit est donc une interpolation, pas une mesure.
+      const anchorPrev = pInit && pInit[i - 1];
+      const gap = breakGaps && timeSpan && pTs && !anchorPrev &&
+                  (pTs[i] - pTs[i - 1]) > GAP_MS;
       const newRun = breakGaps && pRun && pRun[i] && pRun[i - 1] && pRun[i] !== pRun[i - 1];
       if (gap || newRun) ctx.moveTo(P[i][0], P[i][1]);
       else ctx.lineTo(P[i][0], P[i][1]);
@@ -4141,12 +4146,9 @@ const HF_LOSS_HISTORY_URL = 'https://huggingface.co/Vxtzq/crowd-v1.6/raw/main/lo
 // Le graphe couvre TOUT le projet (30 oct -> aujourd'hui), pas seulement le run courant.
 // Les numeros de round se chevauchent entre runs (v1.5 va jusqu'a 2508, v1.6 a des rounds 83-2209)
 // donc la dedup round/pool est prefixee par le run.
-// v1 et v1.5 sont TERMINES : leur historique est archive dans le depot du site (meme origine,
-// pas de CORS, pas de 307 vers le CDN de HF). Mesure : le fetch cross-origin de ces deux runs
-// echoue dans le navigateur, la page ne recevait que v1.6 (2003 points au lieu de 6120).
-// Seul v1.6, encore vivant, reste fetché en direct.
+// Graphe = Crowd-v1.6 SEUL (demande explicite). L'entree archive reste supportee mais n'est
+// pas listee : v1 et v1.5 sortent du graphe.
 const HF_LOSS_HISTORY_URLS = [
-  { run: null, url: 'loss_history_archive.json', archive: true },
   { run: 'v1.6', url: 'https://huggingface.co/Vxtzq/crowd-v1.6/raw/main/loss_history.json' },
 ];
 // Ancrage du debut de run. Aucun artefact publie ne contient les premiers steps d'un run
@@ -4155,7 +4157,7 @@ const HF_LOSS_HISTORY_URLS = [
 // run, et status.json de v1.5 apres son reset affiche lastLoss = 8.6037 au step 2.
 // Ces points ne sont jamais lisses (voir buildLossSeries) : ils montrent le vrai depart.
 const INIT_ANCHORS = [
-  { run: 'v1.6', ts: Date.UTC(2026, 11, 6, 22, 0), loss: 8.60 },
+  { run: 'v1.6', ts: Date.UTC(2026, 11, 3, 0, 0), loss: 8.60 },
 ];
 let logsInterval = null;
 
@@ -5715,6 +5717,9 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
       mapped.sort((a, b) => a.ts - b.ts);
       if (!mapped.length) return;
       lossHistory = mapped;
+      try { document.body.setAttribute('data-loss-points',
+            mapped.length + ':' + new Date(mapped[0].ts).toISOString().slice(0, 10) +
+            ':' + new Date(mapped[mapped.length - 1].ts).toISOString().slice(0, 10)); } catch (e) {}
       saveLossHistory();
       drawLossGraph();                    // direct : rAF ne tire pas toujours (headless, onglet inactif)
       requestAnimationFrame(drawLossGraph);
