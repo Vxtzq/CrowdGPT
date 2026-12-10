@@ -2494,11 +2494,104 @@ def _reported_tokens_per_sec(key=None):
     count, and a bf16 rate quoted for an fp32 pool (about half as fast) would size that task
     about twice too long -- the timeout this header exists to prevent. A fast card is not
     affected either way: its step count stays far below what even its fp32 rate allows."""
-    dev = _load_throughput()["devices"].get(key or _throughput_key())
+    key = key or _throughput_key()
+    dev = _load_throughput()["devices"].get(key)
     if not isinstance(dev, dict): return None
-    rates = [v.get("tok_s") for v in dev.values() if isinstance(v, dict)]
-    rates = [float(r) for r in rates if isinstance(r, (int, float)) and math.isfinite(r) and r > 0]
+    def _rates(modes):
+        rates = [dev[m].get("tok_s") for m in modes if isinstance(dev.get(m), dict)]
+        return [float(r) for r in rates if isinstance(r, (int, float)) and math.isfinite(r) and r > 0]
+    # A precision marked too slow (below) is not quoted: tasks at that precision are declined,
+    # and its rate would shrink every other pool to a size this device does not need.
+    rates = _rates([m for m in dev if not _slow_precision(m, key)]) or _rates(list(dev))
     return min(rates) if rates else None
+
+# ---- precisions too slow for a full task ----
+# The coordinator chooses a pool's precision, and the same device can be many times slower at
+# one of them (seen on ROCm: 7,000 tok/s at bf16, 300 tok/s at fp32). A task at the slow one
+# then trains for the whole pool time limit and is thrown away. So the speed is measured per
+# precision on the task itself: after SLOW_CHECK_AFTER_S of training the rest of the task is
+# projected, and when it cannot end in time the task is stopped there and the precision is
+# marked too slow for this device. While the mark holds, a task at that precision is declined
+# before its weights are downloaded, unless the stored rate says this one fits.
+TASK_TIME_LIMIT_MIN = 75.0                  # the pool time limit; CROWDGPT_TASK_TIME_LIMIT_MIN overrides, 0 turns the check off
+SLOW_CHECK_AFTER_S = THROUGHPUT_MIN_TRAIN_S  # the same warm-up the throughput estimate skips
+SLOW_PRECISION_RETRY_S = 7 * 86400.0        # a mark expires: a driver or PyTorch update can change the speed
+SLOW_DECLINE_WAIT_S = 300.0                 # pause after a declined task, so the same one is not fetched in a loop
+
+def _task_time_limit_s():
+    """The pool time limit in seconds, or None when the check is turned off."""
+    try: minutes = float(os.environ.get("CROWDGPT_TASK_TIME_LIMIT_MIN", TASK_TIME_LIMIT_MIN))
+    except (TypeError, ValueError): minutes = TASK_TIME_LIMIT_MIN
+    return minutes * 60.0 if math.isfinite(minutes) and minutes > 0 else None
+
+def _task_deadline(task_t0, round_t0, rs):
+    """When training has to be over, on the time.monotonic() clock, or None when the check is off.
+    The earlier of: the pool time limit counted from the moment the task was handed out, and the
+    end of the round minus the time kept for the upload."""
+    limit = _task_time_limit_s()
+    if limit is None: return None
+    deadline = task_t0 + limit
+    try:
+        left_h = float(rs.get("max_round_hours")) - float(rs.get("round_elapsed_hours", 0))
+        if math.isfinite(left_h): deadline = min(deadline, round_t0 + left_h * 3600.0 - UPLOAD_BUFFER_MIN * 60.0)
+    except (AttributeError, TypeError, ValueError): pass
+    return deadline
+
+def _task_precision(cc_autocast, backend=None):
+    """The precision a task trains at: the pool's, or this device's own when the pool leaves it open."""
+    if cc_autocast in ("bf16", "fp32"): return cc_autocast
+    try: return "bf16" if _pick_autocast(backend or train_backend)[0] else "fp32"
+    except Exception: return "fp32"
+
+def _too_slow(tokens_left, tok_s, deadline, now=None):
+    """(seconds still needed, seconds left) when `tokens_left` cannot be trained by `deadline`
+    at `tok_s`, else None. None as well when there is nothing to compare."""
+    try: tokens_left, tok_s = float(tokens_left), float(tok_s)
+    except (TypeError, ValueError): return None
+    if deadline is None or tokens_left <= 0 or not math.isfinite(tok_s) or tok_s <= 0: return None
+    need = tokens_left / tok_s; left = max(0.0, deadline - (time.monotonic() if now is None else now))
+    return (need, left) if need > left else None
+
+def _slow_precision(mode, key=None, now=None):
+    """The mark left on `mode` for this device ({"at", "need_s", "limit_s"}), or None when the
+    precision is not marked or the mark has expired."""
+    dev = _load_throughput()["devices"].get(key or _throughput_key())
+    cur = dev.get(mode) if isinstance(dev, dict) else None
+    slow = cur.get("slow") if isinstance(cur, dict) else None
+    if not isinstance(slow, dict): return None
+    at = slow.get("at")
+    if not isinstance(at, (int, float)) or (time.time() if now is None else now) - at > SLOW_PRECISION_RETRY_S: return None
+    return slow
+
+def _mark_slow_precision(key, mode, need_s, left_s):
+    """Remember that a task at `mode` could not end in time on this device. The next measured
+    task at that precision replaces the entry (see _record_throughput), which removes the mark."""
+    try:
+        with _THROUGHPUT_LOCK:
+            data = _load_throughput()
+            dev = data["devices"].get(key)
+            if not isinstance(dev, dict): dev = data["devices"][key] = {}
+            cur = dev.get(mode)
+            if not isinstance(cur, dict): cur = dev[mode] = {}
+            cur["slow"] = {"at": int(time.time()), "need_s": round(float(need_s)), "limit_s": round(float(left_s))}
+            tmp = THROUGHPUT_FILE.with_name(f"{THROUGHPUT_FILE.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+            os.replace(str(tmp), str(THROUGHPUT_FILE))
+    except Exception as e:
+        log.warning(f"[throughput] could not save {THROUGHPUT_FILE}: {e}")
+
+def _declined_as_too_slow(mode, tokens, deadline, key=None, now=None):
+    """Before a task starts: (seconds needed, seconds left, tok/s) when its precision is marked
+    too slow and the stored rate says this task does not fit either, else None. A precision
+    that was never marked is not judged here: its first task is measured while it trains."""
+    key = key or _throughput_key()
+    if not _slow_precision(mode, key): return None
+    cur = _load_throughput()["devices"].get(key, {}).get(mode) or {}
+    slow = _too_slow(tokens, cur.get("tok_s"), deadline, now=now)
+    return (slow[0], slow[1], float(cur["tok_s"])) if slow else None
+
+def _fmt_minutes(seconds):
+    return f"{seconds / 3600:.1f} h" if seconds >= 5400 else f"{max(1, round(seconds / 60))} min"
 
 def _hardware_headers(force_mode=None):
     try: bs = recommend_batch_size(MAX_SEQ_LEN, force_mode=force_mode)
@@ -6409,6 +6502,15 @@ def run_single_round_wrapper(srv, at, se, emit):
             _wait_for_upload(se)
             return
         hb.tid = tid; iw = ie = None
+        _task_deadline_t = _task_deadline(time.monotonic(), round_started, rs) if cohort_mode else None
+        _task_mode = _task_precision(cc_autocast)
+        if cohort_mode:
+            _declined = _declined_as_too_slow(_task_mode, int(cc_steps) * int(cc_bs) * sl, _task_deadline_t)
+            if _declined:
+                emit('log', f"[SPEED] declining task {tid}: {_task_mode} runs at {_declined[2]:,.0f} tok/s on this device, so its "
+                            f"{int(cc_steps)} steps need about {_fmt_minutes(_declined[0])} and {_fmt_minutes(_declined[1])} are left. "
+                            f"Nothing was downloaded. Asking for work again in {int(SLOW_DECLINE_WAIT_S // 60)} min.")
+                hb.tid = None; se.wait(SLOW_DECLINE_WAIT_S); return
         _sparse_reset_feedback()
 
         # Fail fast if selected GPU has no matching kernels in installed PyTorch
@@ -6636,7 +6738,13 @@ def run_single_round_wrapper(srv, at, se, emit):
                 last_stats_emit = time.time()
                 emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': safe_float(als / max(1, accum_count), 10.0), 'tps': safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': safe_float(max(0, rem_time / 60))})
 
+        _slow = None; _slow_checked = _task_deadline_t is None
         while _outer_continue():
+            # Once per task, after the warm-up: can the rest still be trained in time at the speed measured so far?
+            if not _slow_checked and time.monotonic() - _train_t0 >= SLOW_CHECK_AFTER_S and tt > _train_tt0:
+                _slow_checked = True
+                _slow = _too_slow((cc_step_cap - micro_step) * bs * sl, (tt - _train_tt0) / (time.monotonic() - _train_t0), _task_deadline_t)
+                if _slow: break
             ob.zero_grad(set_to_none=True); als = 0.0; accum_count = 0
             if multi_runner is not None and multi_runner.active:
                 window_batches = []
@@ -6687,6 +6795,7 @@ def run_single_round_wrapper(srv, at, se, emit):
         # been competing for the device) nor for runs under THROUGHPUT_MIN_TRAIN_S.
         _tps = None if se.is_set() else _record_throughput(
             _throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)
+        if _slow and not se.is_set(): _mark_slow_precision(_throughput_key(), "bf16" if ua else "fp32", _slow[0], _slow[1])
         if _tps: emit('log', f"[THROUGHPUT] {(tt - _train_tt0) / _train_s:,.0f} tok/s this task ({'bf16' if ua else 'fp32'}); "
                              f"reporting {(_reported_tokens_per_sec() or _tps):,.0f} tok/s to the coordinator")
 
@@ -6696,6 +6805,13 @@ def run_single_round_wrapper(srv, at, se, emit):
         if hb.should_stop():
             emit('log', f"Round {cr} ended before local training finished. Partial progress was not submitted.")
             return
+        if _slow:
+            _mode = "bf16" if ua else "fp32"
+            emit('log', f"[SPEED] stopping task {tid} after {micro_step}/{int(cc_steps)} steps: at {(tt - _train_tt0) / _train_s:,.0f} tok/s ({_mode}) "
+                        f"the rest needs about {_fmt_minutes(_slow[0])} and {_fmt_minutes(_slow[1])} are left, so it would be thrown away. "
+                        f"Nothing was submitted. {_mode} tasks this long are declined on this device for the next "
+                        f"{int(SLOW_PRECISION_RETRY_S // 86400)} days; asking for work again in {int(SLOW_DECLINE_WAIT_S // 60)} min.")
+            uck.clear(); hb.tid = None; se.wait(SLOW_DECLINE_WAIT_S); return
         hb.tid = None
         if cohort_mode and int(micro_step) != int(cc_steps): emit('log', f"[COHORT] only completed {micro_step}/{cc_steps} steps; aborting upload"); return
         if round_loss_count > 0:
