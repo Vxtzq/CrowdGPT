@@ -3899,7 +3899,7 @@ function buildLossSeries(rawData, W) {
   // donc 45 h au debut et 30 min a la fin, ce qui ecrasait la chute reelle 9 -> 3.7 en 19 h.
   // Fenetre de 45 min : chaque point isole du debut garde sa vraie valeur, les pools denses
   // sont moyennes.
-  const WIN_MS = 45 * 60 * 1000;
+  const WIN_MS = 15 * 60 * 1000;
   for (let i = 0; i < raw.length; i++) {
     const lo = Math.max(0, i - 300), hi = Math.min(raw.length, i + 301);
     let sum = 0, wsum = 0;
@@ -4068,17 +4068,23 @@ function drawLossGraph() {
   const pRun = P.run || null;
   const pInit = P.init || null;
   const tracePath = (breakGaps) => {
+    if (!P.length) return;
     ctx.moveTo(P[0][0], P[0][1]);
     for (let i = 1; i < P.length; i++) {
-      // L'ancre d'init est suivie d'un trou de plusieurs jours (aucune mesure entre le depart
-      // et le premier point publie) : on ne coupe PAS juste apres elle, sinon elle reste un
-      // point isole. Le segment qui la suit est donc une interpolation, pas une mesure.
       const anchorPrev = pInit && pInit[i - 1];
       const gap = breakGaps && timeSpan && pTs && !anchorPrev &&
                   (pTs[i] - pTs[i - 1]) > GAP_MS;
       const newRun = breakGaps && pRun && pRun[i] && pRun[i - 1] && pRun[i] !== pRun[i - 1];
-      if (gap || newRun) ctx.moveTo(P[i][0], P[i][1]);
-      else ctx.lineTo(P[i][0], P[i][1]);
+      if (gap || newRun) { ctx.moveTo(P[i][0], P[i][1]); continue; }
+      // Catmull-Rom : des courbes entre les points au lieu de segments droits. C'est ce qui
+      // supprime l'aspect "triangle" du debut, ou les points sont espaces de 3 h, sans
+      // toucher aux valeurs (contrairement a un lissage plus large).
+      const p0 = P[i - 2] || P[i - 1], p1 = P[i - 1], p2 = P[i], p3 = P[i + 1] || P[i];
+      const c1x = p1[0] + (p2[0] - p0[0]) / 6;
+      const c1y = Math.min(pad + pH, Math.max(pad, p1[1] + (p2[1] - p0[1]) / 6));
+      const c2x = p2[0] - (p3[0] - p1[0]) / 6;
+      const c2y = Math.min(pad + pH, Math.max(pad, p2[1] - (p3[1] - p1[1]) / 6));
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, p2[0], p2[1]);
     }
   };
 
