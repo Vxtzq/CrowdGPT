@@ -497,9 +497,9 @@ class UploadHandOver(unittest.TestCase):
         self.uploaded = []; self.upload_gate = threading.Event(); self.upload_entered = threading.Event()
         def fake_upload(srv, h, path, size, meta, emit, se):
             self.uploaded.append(path); self.upload_entered.set(); self.upload_gate.wait(5)
-        for target, name, kw in ((client, "_upload_delta_file", {"side_effect": fake_upload}),
-                                 (client, "AUTH_TOKEN_FILE", {"new": self.token_file}),
-                                 (client, "_upload_thread", {"new": None}),
+        for target, name, kw in ((client.upload, "_upload_delta_file", {"side_effect": fake_upload}),
+                                 (client.storage, "AUTH_TOKEN_FILE", {"new": self.token_file}),
+                                 (client.upload, "_upload_thread", {"new": None}),
                                  (client.time, "sleep", {"side_effect": lambda *_: _real_sleep(0.002)})):
             p = mock.patch.object(target, name, **kw); p.start(); self.addCleanup(p.stop)
         self.addCleanup(self.upload_gate.set)
