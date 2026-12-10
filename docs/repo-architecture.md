@@ -50,15 +50,18 @@ already-installed client is guaranteed to receive:
    to one hook, `_package_progress`, which prints it and feeds the update screen (the window, or
    the web UI's address with `--web`); that screen lives in `client.py` because nothing else is
    verified yet.
-3. **The package state**: at every start it compares the files on disk with a signed manifest kept
-   next to them, without the network. Files that differ put the client in "dev mode": they are used
-   as they are, and updates are offered instead of installed.
-4. **The repair** (`_repair`): `--repair`, answered before the package is imported so that it works
+3. **The repair** (`_repair`): `--repair`, answered before the package is imported so that it works
    on a package that no longer imports, and the dashboard's Repair button (`Api.repair` in
    `app/api_updates.py`). It reads the signed manifest from the network and restores every file that
    differs, through the same `_install_package`, `_download_new_client` and `_apply_update` an update
    uses, keeping each replaced file as `<name>.bak`. Nothing calls it at start-up: dev mode never
    repairs itself.
+
+What `client.py` keeps is what must run while the package is missing or cannot be imported: the
+package check and download, the update screen shown meanwhile, and the repair. Everything that can
+wait until the package is imported lives in the package, including the dev-mode check
+(`core/package_state.py`). See [guides/autoupdate.md](guides/autoupdate.md),
+[guides/dev-mode.md](guides/dev-mode.md) and [guides/repair-mode.md](guides/repair-mode.md).
 
 `client.py` imports every module of the package under its own name, so code that loads it reaches
 the client's code as `client.<module>.<name>`, for example `client.rounds.run_single_round_wrapper`.
@@ -80,6 +83,7 @@ Each module has one responsibility, stated in its first line:
 | `jsonsafe` | Make floats and nested values safe to serialise as JSON |
 | `launcher` | Handle on client.py, the entry point |
 | `migration` | One-time move of a checkpoints folder left in the working directory by old versions |
+| `package_state` | Dev mode: at every start, whether the files on disk are those of the signed release (`release`, `dev`, `unknown`) |
 | `phase_timing` | Opt-in per-round phase timing log |
 | `profiler` | Opt-in profile of a round: time per training section, memory over time, and the hotspots found (`--profile-log`) |
 | `storage` | Where the client keeps its files: the checkpoints folder, per-worker state folders, private writes, file locks |

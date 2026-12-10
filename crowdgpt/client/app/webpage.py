@@ -4,7 +4,7 @@ from html import escape as _html_escape
 from pathlib import Path
 import requests
 
-from crowdgpt.client.core import launcher, ui_prefs, config
+from crowdgpt.client.core import launcher, ui_prefs, config, package_state
 from crowdgpt.client.app import logos, update_policy
 
 log = logging.getLogger("client")
@@ -23,8 +23,7 @@ def _package_state_js():
     """What the page's dev-mode notice reads, as the inside of a single-quoted JavaScript string:
     {"state": "dev", "differs": ["crowdgpt/client/core/config.py", ...]}. The names come from client.py's
     own list of files; they are escaped all the same, so nothing here can end the string or the script."""
-    try: state = {"state": str(launcher.PACKAGE_STATE), "differs": [str(n) for n in launcher.PACKAGE_DIFFERS]}
-    except AttributeError: state = {"state": "unknown", "differs": []}
+    state = {"state": str(package_state.STATE), "differs": [str(n) for n in package_state.DIFFERS]}
     return json.dumps(state).replace("\\", "\\\\").replace("'", "\\'").replace("<", "\\u003c")
 
 # Stands in for localStorage in the desktop window, where pywebview's private mode drops it on exit: starts

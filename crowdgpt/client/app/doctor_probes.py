@@ -4,7 +4,7 @@ import importlib.metadata as importlib_metadata
 from pathlib import Path
 import requests
 import torch
-from crowdgpt.client.core import launcher, storage
+from crowdgpt.client.core import launcher, storage, package_state
 
 
 def _doctor_package_version(name):
@@ -29,7 +29,7 @@ def _doctor_sha256_local(path):
 
 def _doctor_package_probe():
     """What client.py found at start when it compared its files with the signed manifest on disk. No network."""
-    return {"state": launcher.PACKAGE_STATE, "differs": list(launcher.PACKAGE_DIFFERS)}
+    return {"state": package_state.STATE, "differs": list(package_state.DIFFERS)}
 
 def _doctor_session_probe():
     """Read the saved session without ever returning the token for display."""

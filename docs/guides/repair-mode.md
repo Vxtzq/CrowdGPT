@@ -26,8 +26,12 @@ A developer who edited files on purpose does not run it.
 
 ```mermaid
 flowchart TD
-    A1["1a. python client.py --repair"] --> C
-    A2["1b. Repair button in the dashboard"] --> B["2. Confirmation, and checks:<br/>not while training, not during an upload,<br/>not when a launcher manages the files"]
+    T["0. At every start the client compares its files<br/>with the signed manifest it has on disk"] --> T2{"Do any differ?"}
+    T2 -- "no, or nothing to compare with" --> T3["No notice, no Repair button"]
+    T2 -- "yes: dev mode" --> T4["The dashboard shows the dev-mode notice.<br/>It carries the Repair button unless<br/>a launcher manages the files"]
+    T4 --> A2["1b. Repair button in the dashboard"]
+    A1["1a. python client.py --repair<br/>always available, whatever the state"] --> C
+    A2 --> B["2. Confirmation, and checks:<br/>not while training, not during an upload,<br/>not when a launcher manages the files"]
     B -- refused --> X["Nothing changes;<br/>the reason is shown"]
     B -- confirmed --> C["3. Read the signed release from the network<br/>and verify its signature"]
     C --> D{"4. Which release is it?"}
@@ -43,6 +47,47 @@ flowchart TD
     N --> H1
     N --> H2
 ```
+
+There is no separate "repair mode". The state is dev mode; a repair is the action that leaves it.
+
+## 0. What makes the Repair button appear
+
+The button is not the start of anything: it is a consequence of what the client found at start.
+
+**The trigger is dev mode.** Each time it starts, the client hashes `client.py`, `client.html` and
+every package file and compares them with a signed manifest it has on disk (the one saved by the
+last download or repair, else `docs/version.txt`). The state is `dev`, and the notice appears,
+when all of these hold:
+
+1. a manifest is on disk whose signature verifies with the keys in `client.py`;
+2. that manifest describes this client's version;
+3. at least one file differs from its hash in the manifest, is missing, or is not listed in it.
+
+If 1 or 2 fails the state is `unknown`; if 3 fails it is `release`. In both there is no notice and
+no button. The full description is in [dev-mode.md](dev-mode.md).
+
+**Inside the notice, the Repair button is shown when both of these hold:**
+
+| Condition | Why |
+|---|---|
+| The client was not started with `--no-update` | Then a launcher or a container owns the files, and replacing them is its job. The notice is still shown, without the button. |
+| The client offers the repair action to this page | In the desktop window it always does. In the web UI the action is on the list of permitted calls and sits behind the access token. |
+
+**The button is shown but disabled** while the page shows training, from Start until the client
+reports idle again, with the hint "Stop training first", and while a repair is already running.
+
+**The button disappears** once a repair has succeeded (the client is about to restart), and the
+whole notice disappears when it is closed, until the page is loaded again.
+
+`python client.py --repair` has no such conditions. It is always available, including when the
+state is `release` or `unknown`; it then compares with the release on the network and reports
+"Nothing to repair" if everything matches.
+
+Code: the state in
+[crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L38); it reaches
+the page through `_package_state_js` in
+[crowdgpt/client/app/webpage.py](../../crowdgpt/client/app/webpage.py#L22); the conditions are
+`canRepair` and `renderDevNotice` in [client.html](../../client.html).
 
 ## 1a. From the command line
 
@@ -63,19 +108,16 @@ normal start: exit status 1 (SyntaxError: source code string cannot contain null
 
 It prints plain lines, opens no window and no port, and does not start training.
 
-Code: the lines before `_ensure_package()` in [client.py](../../client.py#L928), `_repair_cli` at
-[L909](../../client.py#L909); the option is declared for `--help` in
+Code: the lines before `_ensure_package()` in [client.py](../../client.py#L883), `_repair_cli` at
+[L909](../../client.py#L864); the option is declared for `--help` in
 [crowdgpt/client/app/arguments.py](../../crowdgpt/client/app/arguments.py).
 
 ## 1b. From the dashboard
 
-When the client is in dev mode the dashboard shows a notice with the number of files that differ,
-the list on demand, and a **Repair** button:
+When the conditions of step 0 hold, the dashboard shows a notice with the number of files that
+differ, the list on demand, and a **Repair** button:
 
 <img src="../screenshots/dashboard-dev-notice.png" width="640" alt="Dashboard with the dev-mode notice, three differing files listed, and the Repair button">
-
-The notice only appears in dev mode. In the web UI the button's action sits behind the same access
-token as Start and Stop.
 
 Code: the notice and its texts in [client.html](../../client.html) (`renderDevNotice`); the state
 reaches the page through `_package_state_js` in
@@ -121,7 +163,7 @@ point of a repair is to compare with the real release.
 [repair] Reading the signed release.
 ```
 
-Code: `_repair` in [client.py](../../client.py#L860), `_fetch_remote_version` at
+Code: `_repair` in [client.py](../../client.py#L815), `_fetch_remote_version` at
 [L316](../../client.py#L316).
 
 ## 4. Which release is it?
@@ -155,7 +197,7 @@ An undamaged install therefore downloads nothing:
 [repair] Nothing to repair: every file matches the signed release 4.23.
 ```
 
-Code: `_install_package` in [client.py](../../client.py#L783), called with `backup=True`;
+Code: `_install_package` in [client.py](../../client.py#L738), called with `backup=True`;
 `_download_new_client` at [L348](../../client.py#L348) for `client.py` and `client.html`.
 
 ## 5b. The release is newer
@@ -220,7 +262,7 @@ The manifest the repair verified against is saved as `crowdgpt/release.txt` with
 The next start compares the files with it and reports the state `release`, so the dev-mode notice
 is gone and updates install on their own again.
 
-Code: `_save_release` in [client.py](../../client.py#L469).
+Code: `_save_release` in [client.py](../../client.py#L426).
 
 ## 9a. Command line: report and exit
 

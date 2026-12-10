@@ -18,7 +18,7 @@ Related: [repair-mode.md](repair-mode.md) for putting the released files back, a
 
 ```mermaid
 flowchart TD
-    A["1. client.py starts"] --> B["2. Look for a signed manifest on disk:<br/>crowdgpt/release.txt, then docs/version.txt"]
+    A["1. client.py starts,<br/>checks and imports its package"] --> B["2. Look for a signed manifest on disk:<br/>crowdgpt/release.txt, then docs/version.txt"]
     B --> C{"3. Signature valid,<br/>and for this version?"}
     C -- no --> U["State: unknown<br/>nothing happens"]
     C -- yes --> D["4. Hash client.py, client.html<br/>and every package file"]
@@ -36,13 +36,14 @@ flowchart TD
 The whole check is local: no network, about 3 ms. It never downloads, rewrites or refuses
 anything.
 
-## 1. `client.py` starts
+## 1. `client.py` starts and imports its package
 
-The check is part of the package check that `client.py` runs before importing its own code, on
-every start, in every mode.
+As soon as `client.py` has checked and imported its package, it asks the package to judge the
+files. This happens on every start that gets that far, in every mode.
 
-Code: `_ensure_package` in [client.py](../../client.py#L750) ends with `_note_package_state` at
-[L465](../../client.py#L465).
+Code: the call in [client.py](../../client.py#L911); `_note_package_state` in
+[crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L51). The whole
+check lives in that one module.
 
 ## 2. Look for a signed manifest on disk
 
@@ -61,8 +62,9 @@ crowdgpt/release.txt
 crowdgpt/release.txt.sig
 ```
 
-Code: `_local_release` in [client.py](../../client.py#L434); the files are written by
-`_save_release` at [L469](../../client.py#L469).
+Code: `_local_release` in
+[core/package_state.py](../../crowdgpt/client/core/package_state.py#L20); the files are written by
+`_save_release` in [client.py](../../client.py#L426).
 
 ## 3. Signature valid, and for this version?
 
@@ -83,11 +85,12 @@ to match tampered files, or signed with another key, gives `unknown`, never `rel
 
 ## 4. Hash the files
 
-`client.py`, `client.html` and the 145 package files are hashed the way the release tool hashes
+`client.py`, `client.html` and every package file are hashed the way the release tool hashes
 them, with Windows line endings counted as Unix ones, so a checkout converted by git on Windows
 does not count as different.
 
-Code: `_package_state` in [client.py](../../client.py#L452).
+Code: `_package_state` in
+[core/package_state.py](../../crowdgpt/client/core/package_state.py#L38).
 
 ## 5. Compare
 
@@ -109,8 +112,9 @@ $ python client.py --version
 crowdgpt-client 4.23
 ```
 
-The result is kept in `PACKAGE_STATE` and `PACKAGE_DIFFERS` in [client.py](../../client.py#L430),
-which the rest of the client reads.
+The result is kept in `STATE` and `DIFFERS` in
+[core/package_state.py](../../crowdgpt/client/core/package_state.py#L18), which the rest of the client
+reads.
 
 ## 6. One log line
 

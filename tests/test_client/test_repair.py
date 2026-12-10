@@ -97,7 +97,7 @@ class RepairCase(unittest.TestCase):
 
         for target, attr, new in ((client, "__file__", str(self.home / "client.py")),
                                   (client, "UPDATE_PUBKEYS", [PUBLIC_KEY]),
-                                  (client, "PACKAGE_STATE", "unknown"), (client, "PACKAGE_DIFFERS", ()),
+                                  (client.package_state, "STATE", "unknown"), (client.package_state, "DIFFERS", ()),
                                   (client, "_PACKAGE_RETRY_DELAYS", DELAYS),
                                   (client, "_update_say", self.say),
                                   (client.requests, "get", get),
@@ -123,7 +123,7 @@ class RepairCase(unittest.TestCase):
         for n in self.names:
             self.assertEqual((self.home / n).read_bytes(), self.released[n], n)
         self.assertEqual(list(self.home.rglob("*.new")), [])
-        self.assertEqual(client._package_state(self.home), ("release", ()))
+        self.assertEqual(client.package_state._package_state(self.home), ("release", ()))
 
     def backups(self):
         return sorted(p.relative_to(self.home).as_posix() for p in self.home.rglob("*.bak"))
@@ -220,7 +220,7 @@ class TrustTest(RepairCase):
         for where in (DOCS, SAVED):
             (self.home / where).parent.mkdir(parents=True, exist_ok=True)
             (self.home / where).write_bytes(local); (self.home / (where + ".sig")).write_text(sign(SEED, local) + "\n", encoding="ascii")
-        self.assertEqual(client._package_state(self.home), ("release", ()))
+        self.assertEqual(client.package_state._package_state(self.home), ("release", ()))
         self.assertEqual(client._repair(), ([TRAIN], None))
         self.assertEqual((self.home / SAVED).read_bytes(), self.manifest)       # the record is now the one repaired against
         self.assert_released()
@@ -391,15 +391,15 @@ class BackupTest(RepairCase):
         client._repair()
         self.assertEqual(self.backups(), ["client.html.bak", "client.py.bak", INIT + ".bak", TRAIN + ".bak"])
         self.assertFalse(any(n.endswith(".bak") for n in client.PACKAGE_FILES))
-        self.assertEqual(client._package_state(self.home), ("release", ()))    # not compared with anything
+        self.assertEqual(client.package_state._package_state(self.home), ("release", ()))    # not compared with anything
         del self.asked[:]
         with mock.patch.object(client, "_install_package", side_effect=AssertionError("the package is complete")):
-            client._ensure_package()                                            # the next start: nothing to fetch
-        self.assertEqual((client.PACKAGE_STATE, client.PACKAGE_DIFFERS, self.asked), ("release", (), []))
+            (client._ensure_package(), client.package_state._note_package_state(self.home))                                            # the next start: nothing to fetch
+        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS, self.asked), ("release", (), []))
         self.assertEqual(len(self.backups()), 4)                                # and a start does not remove them
         # A later fetch of the package (an update) removes its own leftovers and leaves the copies alone.
         (self.home / (CONFIG + ".new")).write_bytes(b"half written\n"); (self.home / CONFIG).unlink()
-        client._ensure_package()
+        (client._ensure_package(), client.package_state._note_package_state(self.home))
         self.assertEqual(list(self.home.rglob("*.new")), [])
         self.assertEqual(len(self.backups()), 4)
         self.assert_released()
@@ -407,7 +407,7 @@ class BackupTest(RepairCase):
     def test_an_update_of_the_package_makes_no_copies(self):
         # Only a repair keeps copies: the fetch after an update replaces a whole version.
         self.edit(INIT, b'\n__version__ = "0.1"\n')
-        client._ensure_package()
+        (client._ensure_package(), client.package_state._note_package_state(self.home))
         self.assertEqual(self.backups(), [])
 
     def test_the_folders_that_copy_the_install_do_not_take_the_copies_for_code(self):
@@ -421,24 +421,24 @@ class BackupTest(RepairCase):
 class StateAfterRepairTest(RepairCase):
     def test_the_next_start_reports_release_without_the_network(self):
         self.edit(TRAIN); self.edit("client.html"); self.edit("client.py")
-        client._ensure_package()
-        self.assertEqual(client.PACKAGE_STATE, "unknown")                       # no manifest on disk yet
+        (client._ensure_package(), client.package_state._note_package_state(self.home))
+        self.assertEqual(client.package_state.STATE, "unknown")                       # no manifest on disk yet
         self.assertEqual(self.cli()[0], 0)
         self.assertEqual((self.home / SAVED).read_bytes(), self.manifest)
         self.assertEqual((self.home / (SAVED + ".sig")).read_text(encoding="ascii").strip(), sign(SEED, self.manifest))
         self.network = False; del self.asked[:]
-        client._ensure_package()
-        self.assertEqual((client.PACKAGE_STATE, client.PACKAGE_DIFFERS, self.asked), ("release", (), []))
+        (client._ensure_package(), client.package_state._note_package_state(self.home))
+        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS, self.asked), ("release", (), []))
 
     def test_a_dev_install_becomes_a_release(self):
         (self.home / "docs").mkdir()
         (self.home / DOCS).write_bytes(self.manifest); (self.home / (DOCS + ".sig")).write_text(sign(SEED, self.manifest) + "\n", encoding="ascii")
         self.edit(TRAIN); self.edit(CONFIG)
-        client._ensure_package()
-        self.assertEqual((client.PACKAGE_STATE, client.PACKAGE_DIFFERS), ("dev", (CONFIG, TRAIN)))
+        (client._ensure_package(), client.package_state._note_package_state(self.home))
+        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS), ("dev", (CONFIG, TRAIN)))
         self.assertEqual(self.cli()[0], 0)
-        client._ensure_package()
-        self.assertEqual((client.PACKAGE_STATE, client.PACKAGE_DIFFERS), ("release", ()))
+        (client._ensure_package(), client.package_state._note_package_state(self.home))
+        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS), ("release", ()))
 
 
 class NeverUnaskedTest(RepairCase):
@@ -452,8 +452,8 @@ class NeverUnaskedTest(RepairCase):
         with mock.patch.object(client, "_repair", side_effect=AssertionError("a start must not repair")), \
              mock.patch.object(client, "_install_package", side_effect=AssertionError("a start must not fetch")):
             for _ in range(2):
-                client._ensure_package()
-        self.assertEqual((client.PACKAGE_STATE, len(client.PACKAGE_DIFFERS)), ("dev", 4))
+                (client._ensure_package(), client.package_state._note_package_state(self.home))
+        self.assertEqual((client.package_state.STATE, len(client.package_state.DIFFERS)), ("dev", 4))
         self.assertEqual(snapshot(self.home), before)
         self.assertEqual(self.asked, [])
 

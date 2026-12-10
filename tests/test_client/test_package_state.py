@@ -35,7 +35,7 @@ from support.release_signing import OTHER_SEED, PUBLIC_KEY, SEED, sign  # noqa: 
 
 client = tcr.client   # the loader's temporary folder is removed by the loader's own atexit hook
 # As loaded by the test suite: a private copy in a temporary folder that has no docs/ folder.
-STATE_AS_LOADED = (client.PACKAGE_STATE, client.PACKAGE_DIFFERS)
+STATE_AS_LOADED = (client.package_state.STATE, client.package_state.DIFFERS)
 
 CONFIG, TRAIN = "crowdgpt/client/core/config.py", "crowdgpt/client/training/trainstep.py"
 DOCS, SAVED = "docs/version.txt", "crowdgpt/release.txt"
@@ -72,6 +72,11 @@ def snapshot(home):
 class StateCase(unittest.TestCase):
     """A fake install folder; the client trusts the throwaway key and has no network."""
 
+    def start(self):
+        """What a start does about the package: the check (and the fetch if needed), then the state."""
+        client._ensure_package()
+        client.package_state._note_package_state(self.home)
+
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="crowdgpt-state-"))
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
@@ -88,14 +93,14 @@ class StateCase(unittest.TestCase):
 
         for target, attr, new in ((client, "__file__", str(self.home / "client.py")),
                                   (client, "UPDATE_PUBKEYS", [PUBLIC_KEY]),
-                                  (client, "PACKAGE_STATE", "unknown"), (client, "PACKAGE_DIFFERS", ()),
+                                  (client.package_state, "STATE", "unknown"), (client.package_state, "DIFFERS", ()),
                                   (client, "_PACKAGE_RETRY_DELAYS", ()),
                                   (client.requests, "get", get)):
             p = mock.patch.object(target, attr, new)
             p.start(); self.addCleanup(p.stop)
 
     def state(self):
-        return client._package_state(self.home)
+        return client.package_state._package_state(self.home)
 
     def edit(self, name, extra=b"\nEDITED_LOCALLY = True\n"):
         with open(self.home / name, "ab") as f: f.write(extra)
@@ -107,7 +112,7 @@ class PackageStateTest(StateCase):
 
     def test_without_a_manifest_the_state_is_unknown(self):
         self.assertEqual(self.state(), ("unknown", ()))
-        self.assertIsNone(client._local_release(self.home))
+        self.assertIsNone(client.package_state._local_release(self.home))
 
     def test_files_that_match_the_signed_manifest_are_a_release(self):
         for where in (DOCS, SAVED):
@@ -198,7 +203,7 @@ class TrustTest(StateCase):
         for label, damage in cases.items():
             with self.subTest(case=label):
                 damage()
-                self.assertIsNone(client._local_release(self.home))
+                self.assertIsNone(client.package_state._local_release(self.home))
                 self.assertEqual(self.state(), ("unknown", ()))
 
     def test_a_valid_manifest_after_a_bad_one_is_used(self):
@@ -208,42 +213,42 @@ class TrustTest(StateCase):
 
 
 class StartUpTest(StateCase):
-    """`_ensure_package` records the state and changes nothing."""
+    """A start (the package check, then the state check) records the state and changes nothing."""
 
     def test_an_edited_checkout_starts_untouched_and_without_the_network(self):
         write_signed(self.home, DOCS, manifest_for(self.home))
         self.edit(TRAIN); self.edit("client.py")
         before = snapshot(self.home)
-        client._ensure_package()
-        self.assertEqual((client.PACKAGE_STATE, client.PACKAGE_DIFFERS), ("dev", ("client.py", TRAIN)))
+        self.start()
+        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS), ("dev", ("client.py", TRAIN)))
         self.assertEqual(snapshot(self.home), before)
         self.assertEqual(self.asked, [])
 
     def test_a_release_and_an_unknown_install_start_the_same_way(self):
         before = snapshot(self.home)
-        client._ensure_package()
-        self.assertEqual((client.PACKAGE_STATE, client.PACKAGE_DIFFERS), ("unknown", ()))
+        self.start()
+        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS), ("unknown", ()))
         self.assertEqual(snapshot(self.home), before)
         write_signed(self.home, DOCS, manifest_for(self.home))
         before = snapshot(self.home)
-        client._ensure_package()
-        self.assertEqual((client.PACKAGE_STATE, client.PACKAGE_DIFFERS), ("release", ()))
+        self.start()
+        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS), ("release", ()))
         self.assertEqual(snapshot(self.home), before)
         self.assertEqual(self.asked, [])
 
     def test_the_state_is_judged_again_at_every_start(self):
         write_signed(self.home, DOCS, manifest_for(self.home))
         original = (self.home / TRAIN).read_bytes()
-        self.edit(TRAIN); client._ensure_package()
-        self.assertEqual(client.PACKAGE_STATE, "dev")
-        (self.home / TRAIN).write_bytes(original); client._ensure_package()
-        self.assertEqual((client.PACKAGE_STATE, client.PACKAGE_DIFFERS), ("release", ()))
+        self.edit(TRAIN); self.start()
+        self.assertEqual(client.package_state.STATE, "dev")
+        (self.home / TRAIN).write_bytes(original); self.start()
+        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS), ("release", ()))
 
     def test_a_failure_of_the_check_does_not_stop_the_start(self):
         write_signed(self.home, DOCS, manifest_for(self.home))
-        with mock.patch.object(client, "_local_release", side_effect=MemoryError("while hashing")):
-            client._ensure_package()
-        self.assertEqual((client.PACKAGE_STATE, client.PACKAGE_DIFFERS), ("unknown", ()))
+        with mock.patch.object(client.package_state, "_local_release", side_effect=MemoryError("while hashing")):
+            self.start()
+        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS), ("unknown", ()))
 
 
 class InstalledFromTheReleaseTest(StateCase):
@@ -270,20 +275,20 @@ class InstalledFromTheReleaseTest(StateCase):
         p.start(); self.addCleanup(p.stop)
 
     def test_a_fetched_package_keeps_its_manifest_and_is_a_release(self):
-        client._ensure_package()
-        self.assertEqual((client.PACKAGE_STATE, client.PACKAGE_DIFFERS), ("release", ()))
+        self.start()
+        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS), ("release", ()))
         self.assertEqual((self.home / SAVED).read_bytes(), self.manifest)
         self.assertEqual((self.home / (SAVED + ".sig")).read_text(encoding="ascii").strip(), self.signature)
         self.assertEqual(list(self.home.rglob("*.new")), [])
         self.assertNotIn(SAVED, client.PACKAGE_FILES)                         # a record, not a module to fetch
 
     def test_editing_a_fetched_module_afterwards_is_dev_and_is_left_alone(self):
-        client._ensure_package()
+        self.start()
         del self.asked[:]
         self.edit(TRAIN)
         before = snapshot(self.home)
-        client._ensure_package()                                              # the next start, offline or not
-        self.assertEqual((client.PACKAGE_STATE, client.PACKAGE_DIFFERS), ("dev", (TRAIN,)))
+        self.start()                                              # the next start, offline or not
+        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS), ("dev", (TRAIN,)))
         self.assertEqual(snapshot(self.home), before)
         self.assertEqual(self.asked, [])
 
@@ -295,9 +300,9 @@ class InstalledFromTheReleaseTest(StateCase):
             client._REMOTE_MANIFEST[:] = [self.other_manifest, sign(SEED, self.other_manifest)]
             return result
         with mock.patch.object(client, "_fetch_remote_version", fetch):
-            client._ensure_package()
+            self.start()
         self.assertFalse((self.home / SAVED).exists())
-        self.assertEqual(client.PACKAGE_STATE, "unknown")
+        self.assertEqual(client.package_state.STATE, "unknown")
 
     def test_a_failed_read_of_the_release_forgets_the_previous_manifest(self):
         self.assertEqual(client._fetch_remote_version()[0], client.CLIENT_VERSION)
@@ -308,9 +313,9 @@ class InstalledFromTheReleaseTest(StateCase):
 
     def test_a_folder_that_cannot_take_the_record_still_starts(self):
         (self.home / "crowdgpt").mkdir(); (self.home / (SAVED + ".sig")).mkdir()   # the record cannot be written
-        client._ensure_package()
+        self.start()
         self.assertEqual(client._package_version(self.home), client.CLIENT_VERSION)
-        self.assertEqual(client.PACKAGE_STATE, "unknown")
+        self.assertEqual(client.package_state.STATE, "unknown")
         self.assertEqual(list(self.home.rglob("*.new")), [])
 
 
@@ -353,7 +358,7 @@ class StartUpLogTest(unittest.TestCase):
             for name in edited:
                 with open(home / name, "ab") as f: f.write(b"\n")
         module, lines = self.load(prepare)
-        self.assertEqual((module.PACKAGE_STATE, module.PACKAGE_DIFFERS), ("dev", edited))
+        self.assertEqual((module.package_state.STATE, module.package_state.DIFFERS), ("dev", edited))
         self.assertEqual(len(lines), 1, lines)
         self.assertIn(f"dev mode: 4 file(s) differ from the signed release {module.CLIENT_VERSION}", lines[0])
         self.assertIn(f"({', '.join(edited[:3])}, ...)", lines[0])
@@ -362,9 +367,9 @@ class StartUpLogTest(unittest.TestCase):
 
     def test_a_release_and_an_unknown_install_say_nothing(self):
         module, lines = self.load(lambda home: write_signed(home, DOCS, manifest_for(home)))
-        self.assertEqual((module.PACKAGE_STATE, lines), ("release", []))
+        self.assertEqual((module.package_state.STATE, lines), ("release", []))
         module, lines = self.load(lambda home: None)
-        self.assertEqual((module.PACKAGE_STATE, lines), ("unknown", []))
+        self.assertEqual((module.package_state.STATE, lines), ("unknown", []))
 
 
 class DoctorTest(unittest.TestCase):
@@ -372,7 +377,7 @@ class DoctorTest(unittest.TestCase):
         with mock.patch.multiple(client.doctor_probes, _doctor_package_version=mock.DEFAULT, _doctor_update_probe=mock.DEFAULT,
                                  _doctor_http_probe=mock.DEFAULT, _doctor_self_test=mock.DEFAULT) as probes, \
              mock.patch.object(client.hwprobe, "get_available_backends", return_value={"cpu": True}), \
-             mock.patch.object(client, "PACKAGE_STATE", state), mock.patch.object(client, "PACKAGE_DIFFERS", tuple(differs)):
+             mock.patch.object(client.package_state, "STATE", state), mock.patch.object(client.package_state, "DIFFERS", tuple(differs)):
             probes["_doctor_update_probe"].return_value = {"checked": False, "error": ""}
             probes["_doctor_http_probe"].return_value = {"ok": True, "status": 200, "ms": 1}
             probes["_doctor_self_test"].return_value = {"status": "ok", "detail": "fixture"}
@@ -420,7 +425,7 @@ class DevModeUpdatePolicyTest(unittest.TestCase):
         os.environ.pop("CROWDGPT_UPDATE_POLICY", None)
 
     def _mode(self, state):
-        with mock.patch.object(tcr.client, "PACKAGE_STATE", state):
+        with mock.patch.object(tcr.client.package_state, "STATE", state):
             return self.policy._update_mode()
 
     def test_headless_default_is_auto_except_in_dev_mode(self):
@@ -445,7 +450,7 @@ class DevModeUpdatePolicyTest(unittest.TestCase):
             self.assertEqual(self._mode("dev"), "pending")
 
     def test_dev_mode_never_updates_between_rounds_without_approval(self):
-        with mock.patch.object(tcr.client, "PACKAGE_STATE", "dev"), \
+        with mock.patch.object(tcr.client.package_state, "STATE", "dev"), \
              mock.patch.object(tcr.client, "check_for_update") as update, \
              mock.patch.object(tcr.client, "_fetch_remote_version", return_value=("99.0", "0" * 64, "0" * 64)), \
              mock.patch.object(self.policy, "_update_blocked", return_value=False), \

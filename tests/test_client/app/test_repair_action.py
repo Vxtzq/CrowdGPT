@@ -91,7 +91,7 @@ let _trainState = 'idle', _updAvail = null;
 
 
 def _state_js(state, differs=()):
-    with mock.patch.object(client, "PACKAGE_STATE", state), mock.patch.object(client, "PACKAGE_DIFFERS", tuple(differs)):
+    with mock.patch.object(client.package_state, "STATE", state), mock.patch.object(client.package_state, "DIFFERS", tuple(differs)):
         return client.webpage._package_state_js()
 
 
@@ -425,7 +425,7 @@ class ApiRepair(unittest.TestCase):
     def test_nothing_repairs_without_the_call(self):
         # The page state, the policy and the between-rounds check never lead to a repair.
         self.api.no_update = False
-        with mock.patch.object(client, "PACKAGE_STATE", "dev"), mock.patch.object(client, "PACKAGE_DIFFERS", ("client.html",)), \
+        with mock.patch.object(client.package_state, "STATE", "dev"), mock.patch.object(client.package_state, "DIFFERS", ("client.html",)), \
              mock.patch.object(client, "_fetch_remote_version", return_value=(None, None, None)), \
              mock.patch.object(client.update_policy.device_state, "_GUI_MODE", False):
             client.webpage._package_state_js()
@@ -480,7 +480,7 @@ class WebRepair(unittest.TestCase):
         self.assertEqual(self.api.calls, ["repair", "repair"])
 
     def test_the_page_served_to_browsers_carries_the_state(self):
-        with mock.patch.object(client, "PACKAGE_STATE", "dev"), mock.patch.object(client, "PACKAGE_DIFFERS", ("client.html",)):
+        with mock.patch.object(client.package_state, "STATE", "dev"), mock.patch.object(client.package_state, "DIFFERS", ("client.html",)):
             page = client.webpage.render_client_html(_TEMPLATE)
         self.assertNotIn("__PACKAGE_STATE__", page)
         self.assertIn("""JSON.parse('{"state": "dev", "differs": ["client.html"]}')""", page)

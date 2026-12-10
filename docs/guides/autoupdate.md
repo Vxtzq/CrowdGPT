@@ -25,14 +25,15 @@ flowchart TD
     E --> F["6. Replace the two files, keep .bak copies"]
     F --> G["7. Restart"]
     G --> H["8. The new client.py checks its package<br/>before importing it"]
-    H -- "package of its own version" --> M
+    H -- "package of its own version" --> I2
     H -- "missing or another version" --> I["9. Show the update screen"]
     I --> J["10. Download each package file,<br/>check each against the manifest"]
     J -- "a download fails" --> K["11. Wait and try again<br/>5, 15, 30, 60, 120, 300 s"]
     K --> J
     J --> L["12. Write the files, the version file last"]
-    L --> M["13. Compare the files on disk with the release:<br/>release, dev or unknown"]
-    M --> N["14. Import the package and start"]
+    L --> I2["Import the package"]
+    I2 --> M["13. Compare the files on disk with the release:<br/>release, dev or unknown"]
+    M --> N["14. Start"]
 ```
 
 Steps 2 to 7 are done by the client that is running, the old one. Steps 8 to 14 are done by the
@@ -71,7 +72,7 @@ The client checks in two places:
   same from its warm-up thread, [app/hw_warmup.py](../../crowdgpt/client/app/hw_warmup.py#L58).
 - **Between two rounds**, never during one and never while an upload is in flight:
   `_check_updates_between_rounds` in
-  [app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L60).
+  [app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L59).
 
 Both end in `check_for_update` in [client.py](../../client.py#L397). `--no-update` turns all of
 this off (a launcher or a container then manages the files).
@@ -149,11 +150,11 @@ the `crowdgpt/client/` folder next to it:
 - the version in `crowdgpt/client/__init__.py` is its own, and
 - every file of `PACKAGE_FILES` is there.
 
-If both hold, which is every normal start, a checkout and a fresh install, it goes straight to
-step 13 without touching the network. Right after an update neither holds: the old client
+If both hold, which is every normal start, a checkout and a fresh install, it imports the package
+and goes on to step 13 without touching the network. Right after an update neither holds: the old client
 delivered `client.py` and `client.html` only.
 
-Code: `_ensure_package` in [client.py](../../client.py#L750), `_package_version` at
+Code: `_ensure_package` in [client.py](../../client.py#L707), `_package_version` at
 [L414](../../client.py#L414).
 
 ## 9. Show the update screen
@@ -184,15 +185,15 @@ The screen is a constant inside `client.py`, loads nothing from the network or t
 shows the step, the counts and the version only. On a normal start none of this exists: no
 window, no port, no import.
 
-Code: `_package_progress` in [client.py](../../client.py#L561) receives every step;
-`_update_screen_mode` at [L613](../../client.py#L613) picks desktop, web or terminal;
-`_update_screen_desktop` at [L703](../../client.py#L703) and `_update_screen_serve` at
-[L642](../../client.py#L642) show it.
+Code: `_package_progress` in [client.py](../../client.py#L518) receives every step;
+`_update_screen_mode` at [L613](../../client.py#L570) picks desktop, web or terminal;
+`_update_screen_desktop` at [L703](../../client.py#L660) and `_update_screen_serve` at
+[L642](../../client.py#L599) show it.
 
 ## 10. Download and check each package file
 
 The client reads the manifest again (step 4) and requires it to describe its own version. For
-each of the 145 files it then:
+each package file (145 of them when the pictures here were taken) it then:
 
 1. skips the file if the copy on disk already has the right hash;
 2. downloads it from `main`;
@@ -206,7 +207,7 @@ are no longer on `main`. The client then installs the newer release's `client.py
 `client.html` (steps 5 to 7) and starts over from step 8. This one path does not consult the
 update policy, because the client cannot start otherwise.
 
-Code: `_install_package` in [client.py](../../client.py#L783).
+Code: `_install_package` in [client.py](../../client.py#L738).
 
 ## 11. A download fails: wait and try again
 
@@ -233,8 +234,8 @@ repaired: the next start repeats step 8, and files that were already correct on 
 downloaded again.
 
 Code: the loop in `_ensure_package` and `_PACKAGE_RETRY_DELAYS` in
-[client.py](../../client.py#L748); the plain sentences in `_update_reason` at
-[L547](../../client.py#L547).
+[client.py](../../client.py#L705); the plain sentences in `_update_reason` at
+[L547](../../client.py#L504).
 
 ## 12. Write the files
 
@@ -244,7 +245,8 @@ interrupted here leaves a package that still fails the check of step 8, so the n
 the fetch.
 
 The manifest that was just used is saved next to the package as `crowdgpt/release.txt` with its
-signature. Step 13 reads it.
+signature. Step 13 reads it. `client.py` then imports the package: only now does anything outside
+`client.py` execute.
 
 ```
 [update] Downloading file 144 of 145.
@@ -258,12 +260,12 @@ and the page reloads itself:
 
 <img src="../screenshots/update-screen-web-after.png" width="560" alt="The same browser tab once the real web UI answered">
 
-Code: the end of `_install_package` and `_save_release` in [client.py](../../client.py#L469).
+Code: the end of `_install_package` and `_save_release` in [client.py](../../client.py#L426).
 
 ## 13. Compare the files on disk with the release
 
-At every start, update or not, `client.py` hashes itself, `client.html` and the package files and
-compares them with a signed manifest on disk: the one saved in step 12, or `docs/version.txt` in
+At every start, update or not, the client hashes `client.py`, `client.html` and the package files
+and compares them with a signed manifest on disk: the one saved in step 12, or `docs/version.txt` in
 a checkout. This needs no network and takes about 3 ms.
 
 | State | Meaning | Consequence |
@@ -276,15 +278,16 @@ The manifest on disk is only believed if its signature verifies with the keys in
 This step never downloads or changes a file. Putting differing files back is a separate, explicit
 action: see [repair-mode.md](repair-mode.md).
 
-Code: `_package_state` in [client.py](../../client.py#L452), `_local_release` at
-[L434](../../client.py#L434).
+Code: `_package_state` in
+[crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L38) and
+`_local_release` at [L20](../../crowdgpt/client/core/package_state.py#L20), called from
+[client.py](../../client.py#L911) once the package is imported.
 
-## 14. Import the package and start
+## 14. Start
 
-`client.py` imports the package and runs as before. Only now does anything outside `client.py`
-execute.
+The client runs as before.
 
-Code: the lines after `_ensure_package()` in [client.py](../../client.py#L930).
+Code: the lines after `_ensure_package()` in [client.py](../../client.py#L885).
 
 ## What is trusted, in short
 

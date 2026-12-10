@@ -372,7 +372,7 @@ class StatusServerTest(ScreenCase):
         self.assertEqual(set(pages), {200})
         files = [s["file"] for s in seen if s["state"] == "downloading"]
         self.assertEqual(files, sorted(files))
-        self.assertGreaterEqual(len(set(files)), 7)                       # 1, 21, 41, ... of 145
+        self.assertGreaterEqual(len(set(files)), 7)                       # 1, 21, 41, ... of the package's files
         self.assertTrue(all(s["files"] == len(self.names) for s in seen if s["state"] == "downloading"))
         waiting = [s for s in seen if s["state"] == "waiting"]
         self.assertEqual(len(waiting), 1)

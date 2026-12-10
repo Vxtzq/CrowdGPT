@@ -232,53 +232,53 @@ PACKAGE_FILES = (
     "crowdgpt/client/core/envvars.py", "crowdgpt/client/core/errors.py",
     "crowdgpt/client/core/filelog.py", "crowdgpt/client/core/jsonsafe.py",
     "crowdgpt/client/core/launcher.py", "crowdgpt/client/core/migration.py",
-    "crowdgpt/client/core/phase_timing.py", "crowdgpt/client/core/profiler.py",
-    "crowdgpt/client/core/storage.py", "crowdgpt/client/core/throughput.py",
-    "crowdgpt/client/core/ui_prefs.py", "crowdgpt/client/device/__init__.py",
-    "crowdgpt/client/device/accel.py", "crowdgpt/client/device/autopause.py",
-    "crowdgpt/client/device/backend_setup.py", "crowdgpt/client/device/batch_sizing.py",
-    "crowdgpt/client/device/device_state.py", "crowdgpt/client/device/gpu_pin.py",
-    "crowdgpt/client/device/hardware.py", "crowdgpt/client/device/hwprobe.py",
-    "crowdgpt/client/device/memory_estimate.py", "crowdgpt/client/device/memory_probe.py",
-    "crowdgpt/client/device/offload_plan.py", "crowdgpt/client/device/optim_capability.py",
-    "crowdgpt/client/device/placement.py", "crowdgpt/client/device/vram_budget.py",
-    "crowdgpt/client/model/__init__.py", "crowdgpt/client/model/attention.py",
-    "crowdgpt/client/model/base_weights.py", "crowdgpt/client/model/block_runner.py",
-    "crowdgpt/client/model/compiling.py", "crowdgpt/client/model/embedding.py",
-    "crowdgpt/client/model/engram.py", "crowdgpt/client/model/kernel_select.py",
-    "crowdgpt/client/model/kernels.py", "crowdgpt/client/model/param_layout.py",
-    "crowdgpt/client/model/residency.py", "crowdgpt/client/model/rotary.py",
-    "crowdgpt/client/model/swiglu.py", "crowdgpt/client/model/tokenizer.py",
-    "crowdgpt/client/model/transformer.py", "crowdgpt/client/model/transformer_block.py",
-    "crowdgpt/client/training/__init__.py", "crowdgpt/client/training/adamw.py",
-    "crowdgpt/client/training/cross_entropy.py", "crowdgpt/client/training/degrade_ladder.py",
-    "crowdgpt/client/training/engram_adam.py", "crowdgpt/client/training/gradients.py",
-    "crowdgpt/client/training/guard.py", "crowdgpt/client/training/head_projection.py",
-    "crowdgpt/client/training/heap.py", "crowdgpt/client/training/learning_rate.py",
-    "crowdgpt/client/training/loss_summary.py", "crowdgpt/client/training/lowmem/__init__.py",
-    "crowdgpt/client/training/lowmem/mx250/__init__.py", "crowdgpt/client/training/lowmem/mx250/budget.py",
-    "crowdgpt/client/training/lowmem/mx250/engram_pages.py", "crowdgpt/client/training/lowmem/mx250/head.py",
-    "crowdgpt/client/training/lowmem/mx250/tiled.py", "crowdgpt/client/training/model_build.py",
-    "crowdgpt/client/training/mtp.py", "crowdgpt/client/training/mtp_hook.py",
-    "crowdgpt/client/training/multigpu.py", "crowdgpt/client/training/offload_adamw.py",
-    "crowdgpt/client/training/paradigm_hook.py", "crowdgpt/client/training/paradigms/__init__.py",
-    "crowdgpt/client/training/paradigms/dust.py", "crowdgpt/client/training/paradigms/mosaic.py",
-    "crowdgpt/client/training/paradigms/registry.py", "crowdgpt/client/training/paradigms/relora.py",
-    "crowdgpt/client/training/paradigms/solo.py", "crowdgpt/client/training/projection.py",
-    "crowdgpt/client/training/round_autocast.py", "crowdgpt/client/training/rounds.py",
-    "crowdgpt/client/training/task_meta.py", "crowdgpt/client/training/trainstep.py",
-    "crowdgpt/client/training/unit_checkpoint.py", "crowdgpt/client/training/warmup.py",
-    "crowdgpt/client/transfer/__init__.py", "crowdgpt/client/transfer/accounts.py",
-    "crowdgpt/client/transfer/chunked_upload.py", "crowdgpt/client/transfer/client_headers.py",
-    "crowdgpt/client/transfer/dataset.py", "crowdgpt/client/transfer/delta_codec.py",
-    "crowdgpt/client/transfer/delta_encode.py", "crowdgpt/client/transfer/dense_delta.py",
-    "crowdgpt/client/transfer/download.py", "crowdgpt/client/transfer/engram_delta.py",
-    "crowdgpt/client/transfer/heartbeat.py", "crowdgpt/client/transfer/hf_cache.py",
-    "crowdgpt/client/transfer/ngd1.py", "crowdgpt/client/transfer/round_wait.py",
-    "crowdgpt/client/transfer/sparse.py", "crowdgpt/client/transfer/sparse_delta.py",
-    "crowdgpt/client/transfer/spk2.py", "crowdgpt/client/transfer/task_fetch.py",
-    "crowdgpt/client/transfer/transport.py", "crowdgpt/client/transfer/upload.py",
-    "crowdgpt/client/transfer/weights.py",
+    "crowdgpt/client/core/package_state.py", "crowdgpt/client/core/phase_timing.py",
+    "crowdgpt/client/core/profiler.py", "crowdgpt/client/core/storage.py",
+    "crowdgpt/client/core/throughput.py", "crowdgpt/client/core/ui_prefs.py",
+    "crowdgpt/client/device/__init__.py", "crowdgpt/client/device/accel.py",
+    "crowdgpt/client/device/autopause.py", "crowdgpt/client/device/backend_setup.py",
+    "crowdgpt/client/device/batch_sizing.py", "crowdgpt/client/device/device_state.py",
+    "crowdgpt/client/device/gpu_pin.py", "crowdgpt/client/device/hardware.py",
+    "crowdgpt/client/device/hwprobe.py", "crowdgpt/client/device/memory_estimate.py",
+    "crowdgpt/client/device/memory_probe.py", "crowdgpt/client/device/offload_plan.py",
+    "crowdgpt/client/device/optim_capability.py", "crowdgpt/client/device/placement.py",
+    "crowdgpt/client/device/vram_budget.py", "crowdgpt/client/model/__init__.py",
+    "crowdgpt/client/model/attention.py", "crowdgpt/client/model/base_weights.py",
+    "crowdgpt/client/model/block_runner.py", "crowdgpt/client/model/compiling.py",
+    "crowdgpt/client/model/embedding.py", "crowdgpt/client/model/engram.py",
+    "crowdgpt/client/model/kernel_select.py", "crowdgpt/client/model/kernels.py",
+    "crowdgpt/client/model/param_layout.py", "crowdgpt/client/model/residency.py",
+    "crowdgpt/client/model/rotary.py", "crowdgpt/client/model/swiglu.py",
+    "crowdgpt/client/model/tokenizer.py", "crowdgpt/client/model/transformer.py",
+    "crowdgpt/client/model/transformer_block.py", "crowdgpt/client/training/__init__.py",
+    "crowdgpt/client/training/adamw.py", "crowdgpt/client/training/cross_entropy.py",
+    "crowdgpt/client/training/degrade_ladder.py", "crowdgpt/client/training/engram_adam.py",
+    "crowdgpt/client/training/gradients.py", "crowdgpt/client/training/guard.py",
+    "crowdgpt/client/training/head_projection.py", "crowdgpt/client/training/heap.py",
+    "crowdgpt/client/training/learning_rate.py", "crowdgpt/client/training/loss_summary.py",
+    "crowdgpt/client/training/lowmem/__init__.py", "crowdgpt/client/training/lowmem/mx250/__init__.py",
+    "crowdgpt/client/training/lowmem/mx250/budget.py", "crowdgpt/client/training/lowmem/mx250/engram_pages.py",
+    "crowdgpt/client/training/lowmem/mx250/head.py", "crowdgpt/client/training/lowmem/mx250/tiled.py",
+    "crowdgpt/client/training/model_build.py", "crowdgpt/client/training/mtp.py",
+    "crowdgpt/client/training/mtp_hook.py", "crowdgpt/client/training/multigpu.py",
+    "crowdgpt/client/training/offload_adamw.py", "crowdgpt/client/training/paradigm_hook.py",
+    "crowdgpt/client/training/paradigms/__init__.py", "crowdgpt/client/training/paradigms/dust.py",
+    "crowdgpt/client/training/paradigms/mosaic.py", "crowdgpt/client/training/paradigms/registry.py",
+    "crowdgpt/client/training/paradigms/relora.py", "crowdgpt/client/training/paradigms/solo.py",
+    "crowdgpt/client/training/projection.py", "crowdgpt/client/training/round_autocast.py",
+    "crowdgpt/client/training/rounds.py", "crowdgpt/client/training/task_meta.py",
+    "crowdgpt/client/training/trainstep.py", "crowdgpt/client/training/unit_checkpoint.py",
+    "crowdgpt/client/training/warmup.py", "crowdgpt/client/transfer/__init__.py",
+    "crowdgpt/client/transfer/accounts.py", "crowdgpt/client/transfer/chunked_upload.py",
+    "crowdgpt/client/transfer/client_headers.py", "crowdgpt/client/transfer/dataset.py",
+    "crowdgpt/client/transfer/delta_codec.py", "crowdgpt/client/transfer/delta_encode.py",
+    "crowdgpt/client/transfer/dense_delta.py", "crowdgpt/client/transfer/download.py",
+    "crowdgpt/client/transfer/engram_delta.py", "crowdgpt/client/transfer/heartbeat.py",
+    "crowdgpt/client/transfer/hf_cache.py", "crowdgpt/client/transfer/ngd1.py",
+    "crowdgpt/client/transfer/round_wait.py", "crowdgpt/client/transfer/sparse.py",
+    "crowdgpt/client/transfer/sparse_delta.py", "crowdgpt/client/transfer/spk2.py",
+    "crowdgpt/client/transfer/task_fetch.py", "crowdgpt/client/transfer/transport.py",
+    "crowdgpt/client/transfer/upload.py", "crowdgpt/client/transfer/weights.py",
 )
 # Manifest key that pins each package file, e.g.
 # "crowdgpt/client/training/train.py" -> "sha256_pkg_client_training_train".
@@ -418,56 +418,13 @@ def _package_version(base):
     m = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.M)
     return m.group(1) if m else None
 
-# Whether the files on disk are the released ones, judged at start-up without the network:
-#   "release"  client.py, client.html and every package file have the hash that the signed manifest
-#              of this version pins;
-#   "dev"      at least one differs or is not pinned (PACKAGE_DIFFERS names them). The files are used
-#              as they are: this is what a checkout with local changes looks like, and nothing here
-#              repairs, downloads or refuses anything;
-#   "unknown"  no signed manifest of this version is on disk, so there is nothing to compare with.
-# The manifest is the one the package was installed from, kept next to it by `_install_package`,
-# or the one a checkout or a fresh install (a git clone) has in docs/.
-PACKAGE_STATE, PACKAGE_DIFFERS = "unknown", ()
+# The signed manifest the package was installed from is kept next to it, for the comparison that
+# crowdgpt/client/core/package_state.py makes at every start (dev mode); a checkout has its own in docs/.
 RELEASE_FILE = PACKAGE + "/release.txt"
 _LOCAL_MANIFESTS = (RELEASE_FILE, "docs/version.txt")
 
-def _local_release(base):
-    """The signed manifest of this version found on disk, parsed, or None. Never raises.
-
-    A file counts only if its signature verifies with the embedded keys. `expires` is not read:
-    it stops an old release from being replayed as an update, and says nothing about files that
-    are already installed.
-    """
-    for name in _LOCAL_MANIFESTS:
-        try:
-            raw = (base / name).read_bytes()
-            # A git checkout that converts line ends hands over CRLF; what was signed has LF.
-            for manifest in dict.fromkeys((raw, raw.replace(b"\r\n", b"\n"))):
-                m = _parse_manifest(manifest)
-                if m["version"] != CLIENT_VERSION: break            # of another release: not worth verifying
-                if _verify_manifest(manifest, (base / (name + ".sig")).read_text(encoding="ascii")): return m
-        except Exception: continue
-    return None
-
-def _package_state(base):
-    """("release" | "dev" | "unknown", files that differ from the signed manifest). Reads only."""
-    try:
-        m = _local_release(base)
-        if m is None: return "unknown", ()
-        differs = []
-        for name, key in (("client.py", "sha256_clientpy"), ("client.html", "sha256_clienthtml"), *_PACKAGE_PINS.items()):
-            try: found = hashlib.sha256((base / name).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-            except OSError: found = None
-            if found is None or found != m.get(key, "").lower(): differs.append(name)
-        return ("dev" if differs else "release"), tuple(differs)
-    except Exception: return "unknown", ()
-
-def _note_package_state(base):
-    global PACKAGE_STATE, PACKAGE_DIFFERS
-    PACKAGE_STATE, PACKAGE_DIFFERS = _package_state(base)
-
 def _save_release(base):
-    """Keep the signed manifest the package was just checked against, for `_local_release`.
+    """Keep the signed manifest the package was just checked against, for crowdgpt/client/core/package_state.py.
 
     Only the manifest whose pins the install used is kept. The client runs without these two
     files (the state is then "unknown"), so a failure to write them is ignored.
@@ -761,14 +718,12 @@ def _ensure_package():
     on disk is trusted that was not verified, so the next start simply repeats the check.
     """
     base = Path(__file__).resolve().parent
-    if _package_version(base) == CLIENT_VERSION and all((base / f).is_file() for f in _PACKAGE_PINS):
-        return _note_package_state(base)
+    if _package_version(base) == CLIENT_VERSION and all((base / f).is_file() for f in _PACKAGE_PINS): return
     fetched = {}
     _package_progress("start")
     for delay in _PACKAGE_RETRY_DELAYS + (None,):
         try:
-            _install_package(base, fetched)
-            return _note_package_state(base)
+            return _install_package(base, fetched)
         except RuntimeError as e:
             if delay is None:
                 _package_progress("failed", reason=str(e))
@@ -850,7 +805,7 @@ def _install_package(base, fetched, release=None, backup=False):
 # `python client.py --repair`, and the Repair button of the dashboard (crowdgpt/client/app/api_updates.py),
 # put back every file that differs from the signed release. Outside an update this is the only code
 # that replaces a differing file, and it runs only when the user asks for it: nothing at start-up
-# calls it, so an edited checkout keeps running untouched (see PACKAGE_STATE). The hashes come from
+# calls it, so an edited checkout keeps running untouched (see core/package_state.py). The hashes come from
 # the signed manifest read from the network at that moment, never from the copy kept on disk.
 def _file_hash(path):
     """sha256 of a file as the manifest pins it (line ends of a Windows checkout do not count), or None."""
@@ -946,17 +901,14 @@ for _stream_name in ("stdout", "stderr"):
     setattr(sys, _stream_name, _stream)
 del _stream_name, _stream
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
-if PACKAGE_STATE == "dev":
-    log.info(f"dev mode: {len(PACKAGE_DIFFERS)} file(s) differ from the signed release {CLIENT_VERSION} "
-             f"({', '.join(PACKAGE_DIFFERS[:3])}{', ...' if len(PACKAGE_DIFFERS) > 3 else ''}); they are used as they are, "
-             f"and updates are offered, never installed unasked")
-
-from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, migration, device_id, filelog, config, jsonsafe, throughput, envvars, profiler
+from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, migration, device_id, filelog, config, jsonsafe, throughput, envvars, profiler, package_state
 from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe
 from crowdgpt.client.model import param_layout, tokenizer, rotary, kernels, kernel_select, attention, swiglu, transformer_block, engram, compiling, base_weights, embedding, residency, block_runner, transformer
 from crowdgpt.client.transfer import download, accounts, delta_codec, transport, client_headers, dataset, heartbeat, round_wait, task_fetch, chunked_upload, dense_delta, sparse_delta, engram_delta, ngd1, upload, hf_cache, weights, delta_encode
 from crowdgpt.client.training import head_projection, degrade_ladder, mtp_hook, paradigm_hook, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, loss_summary, round_autocast, cross_entropy, trainstep, model_build, multigpu, rounds
-from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, update_policy, event_sink, tui_text, run_control, webpage, arguments, stall_watchdog, hw_warmup, ui_watchdog, account_cli, doctor_probes, doctor_report, doctor, api_account, api_devices, api_updates, tui_events, tui_keys, tui_labels, tui_panels, tui, api_training, jsapi, gui, headless, web_runner, cli
+from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, event_sink, tui_text, run_control, arguments, stall_watchdog, ui_watchdog, account_cli, api_account, api_devices, tui_events, tui_keys, tui_labels, tui_panels, tui, update_policy, webpage, hw_warmup, doctor_probes, doctor_report, doctor, api_updates, api_training, jsapi, gui, headless, web_runner, cli
+
+package_state._note_package_state()      # dev mode: are these the files of the signed release?
 
 # Every module of the package is imported above under its own name, so code that loads this file
 # reaches the client's code as `client.<module>.<name>`, e.g. `client.rounds.run_single_round_wrapper`.

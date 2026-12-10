@@ -2,7 +2,7 @@
 import json, os, threading, time
 import torch
 
-from crowdgpt.client.core import launcher, storage
+from crowdgpt.client.core import launcher, storage, package_state
 from crowdgpt.client.device import device_state
 from crowdgpt.client.transfer import upload
 
@@ -29,14 +29,13 @@ def _update_mode():
         try: mode = _UPDATE_ALIASES.get(str(json.loads(UPDATE_POLICY_FILE.read_text(encoding="utf-8")).get("mode", "")).lower())
         except Exception: pass
     mode = mode or ("pending" if device_state._GUI_MODE else "auto")
-    # Dev mode (files that differ from the signed release, see PACKAGE_STATE in client.py): an update
+    # Dev mode (files that differ from the signed release, see core/package_state.py): an update
     # would replace the edited files, so it is offered, never installed unasked, whatever was chosen.
     if mode == "auto" and _dev_mode(): return "ask"
     return mode
 
 def _dev_mode():
-    try: return launcher.PACKAGE_STATE == "dev"
-    except AttributeError: return False
+    return package_state.STATE == "dev"
 
 def _save_update_mode(mode):
     mode = _UPDATE_ALIASES.get(str(mode).strip().lower())

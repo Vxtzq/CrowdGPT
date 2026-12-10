@@ -28,6 +28,8 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+# How many files the package has: counted from client.py's own list, so a new module does not break these tests.
+FILES = len(__import__("re").findall(r'"crowdgpt/[^"]+\.py"', (REPO / "client.py").read_text(encoding="utf-8").split("PACKAGE_FILES = (", 1)[1].split("\n)\n", 1)[0]))
 CALL = "\n_ensure_package()\n"
 
 BEFORE = r'''
@@ -119,7 +121,7 @@ class WindowTest(unittest.TestCase):
         counts = [int(p.split("File ")[1].split(" of ")[0]) for p in pages if p.startswith("downloading|") and "File " in p]
         self.assertGreater(len(counts), 3)
         self.assertEqual(counts, sorted(counts))
-        self.assertTrue(all(" of 145" in p for p in pages if "File " in p))
+        self.assertTrue(all(f" of {FILES}" in p for p in pages if "File " in p))
         widths = [int(p.split("|")[2].rstrip("%")) for p in pages if p.startswith("downloading|bar|") and p.split("|")[2]]
         self.assertEqual(widths, sorted(widths))
         self.assertGreater(widths[-1], 80)
@@ -135,7 +137,7 @@ class WindowTest(unittest.TestCase):
         # The restart: same arguments, the package complete, and nothing ran past the check in this process.
         self.assertEqual(seen[-1], {"restart": ["--server", "http://127.0.0.1:9", "--no-update"], "resume": False})
         self.assertFalse([s for s in seen if "continued" in s])
-        self.assertEqual(len(self.installed()), 145)
+        self.assertEqual(len(self.installed()), FILES)
         self.assertIn("[update] Update finished. CrowdGPT is starting.", done.stderr)
 
     def test_giving_up_keeps_the_last_message_until_the_window_is_closed(self):
@@ -164,15 +166,15 @@ class WindowTest(unittest.TestCase):
         done, seen, pages = self.run_client("nodisplay", display=False)
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
         self.assertEqual(seen, [{"continued": True, "webview": False, "server": False}])   # no toolkit imported, no restart
-        self.assertEqual(len(self.installed()), 145)
-        self.assertIn("[update] Downloading file 1 of 145.", done.stderr)
+        self.assertEqual(len(self.installed()), FILES)
+        self.assertIn(f"[update] Downloading file 1 of {FILES}.", done.stderr)
         self.assertIn("[update] Update finished. CrowdGPT is starting.", done.stderr)
 
     def test_without_pywebview_the_fetch_runs_with_terminal_lines_only(self):
         done, seen, pages = self.run_client("nowebview")
         self.assertEqual(done.returncode, 0, done.stderr[-2000:])
         self.assertEqual(seen, [{"continued": True, "webview": False, "server": False}])
-        self.assertEqual(len(self.installed()), 145)
+        self.assertEqual(len(self.installed()), FILES)
         self.assertIn("[update] no window for the update (ModuleNotFoundError); progress is shown here.", done.stderr)
         self.assertIn("[update] Update finished. CrowdGPT is starting.", done.stderr)
 
