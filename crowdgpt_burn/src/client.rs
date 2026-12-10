@@ -20,15 +20,13 @@ use crate::devices::{self, Selector};
 use crate::heartbeat::Heartbeat;
 use crate::model::ModelConfig;
 use crate::net;
+use crate::placement;
 use crate::state::{self, Throughput};
 use crate::submit::{Then, Uploader};
 use crate::task::{self, Event, Stop, Task, Trainer};
 use crate::view::{self, Status, Step};
 use crate::weights;
 
-/// Declared as this client's batch size: the server's default `targetBatchSize`. It trains
-/// at the pool's anyway, and has no memory estimate to declare instead.
-const DECLARED_BATCH: u32 = 2;
 /// Delta files older than this are left over: client.py removes its own too.
 const STALE_DELTA: Duration = Duration::from_secs(60 * 60);
 
@@ -58,10 +56,6 @@ pub struct Args {
     #[arg(long, default_value_t = 0)]
     rounds: u64,
 
-    /// GPU memory to declare, in GB: the coordinator gives a pool 500 steps per 8 GB of its
-    /// smallest member's, fewer once this device's speed is measured
-    #[arg(long, default_value_t = 8.0)]
-    vram_gb: f64,
 
     /// auto (the GPU wgpu ranks first), cpu, or gpu:N from `crowdgpt-burn devices`
     #[arg(long, default_value = "auto")]
@@ -69,6 +63,9 @@ pub struct Args {
 
     #[command(flatten)]
     chunks: ChunkArgs,
+
+    #[command(flatten)]
+    placement: placement::Args,
 
     /// Force the full-screen terminal dashboard
     #[arg(long)]
@@ -189,7 +186,8 @@ struct Client {
     /// `X-Client-Backend`: Burn's runtime.
     backend: &'static str,
     gpu: String,
-    vram_gb: f64,
+    /// `_BS_STATE["declared"]`: the batch estimate of the last round that got its text.
+    declared: Option<usize>,
     throughput: Throughput,
     uploader: Uploader,
     /// Downloads the next weights after each upload.
@@ -203,12 +201,14 @@ impl Client {
     /// only clients whose backend, engram and compilation match.
     fn hardware(&self) -> HeaderMap {
         let engram = if self.config.engram_numel() > 0 { "1" } else { "0" };
+        let (memory_gb, cpu) = (self.trainer.memory_gb, devices::is_cpu(&self.trainer.device));
+        let batch = placement::recommend_batch_size(&self.config, memory_gb, self.config.max_seq_len, cpu);
         let headers = [
             ("x-client-backend", self.backend.to_owned()),
-            ("x-client-batch-size", DECLARED_BATCH.to_string()),
-            ("x-client-batch-size-declared", DECLARED_BATCH.to_string()),
+            ("x-client-batch-size", batch.to_string()),
+            ("x-client-batch-size-declared", self.declared.unwrap_or(batch).to_string()),
             ("x-client-oom-downscales", "0".into()),
-            ("x-client-vram-gb", format!("{:.2}", self.vram_gb)),
+            ("x-client-vram-gb", format!("{memory_gb:.2}")),
             ("x-client-gpu-name", self.gpu.clone()),
             ("x-client-autocast", "fp32".into()),
             ("x-client-optim", "adamw32".into()),
@@ -358,6 +358,7 @@ impl Client {
         let windows = windows.map_err(Stop::from)?;
         let (chunk, count, steps, batch) = (task.data.chunk, windows.len(), task.steps, task.batch);
         log::info!("[COHORT] chunk {chunk}: {count} windows for {steps} steps x bs {batch}, in the pool's order");
+        self.declared = Some(self.trainer.place(&task).estimate);
 
         let task_id = task.id.clone();
         let (trainer, stop) = (Arc::clone(&self.trainer), heartbeat.end.clone());
@@ -509,6 +510,7 @@ async fn start(args: &Args) -> Exit {
     let device_id = state::device_id(&dir);
     let short: String = device_id.chars().take(8).collect();
     log::info!("Training on {gpu} ({backend}), device id {short}…, coordinator {}", args.server);
+    let memory_gb = args.placement.memory(&device);
     let (coordinator, http) = match (Coordinator::new(&args.server, token.as_deref(), &device_id), net::client()) {
         (Ok(coordinator), Ok(http)) => (coordinator, http),
         (Err(error), _) => {
@@ -526,7 +528,7 @@ async fn start(args: &Args) -> Exit {
     let config = ModelConfig::default();
     let mut client = Client {
         coordinator,
-        trainer: Arc::new(Trainer { device, chunks: args.chunks.chunks(), dir: dir.clone() }),
+        trainer: Arc::new(Trainer { device, chunks: args.chunks, memory_gb, layout: args.placement.layout, dir: dir.clone() }),
         config,
         hub: data::HUB.into(),
         http,
@@ -534,7 +536,7 @@ async fn start(args: &Args) -> Exit {
         backend,
         throughput: Throughput { path: dir.join("throughput.json"), key: format!("{backend}|{gpu}") },
         gpu,
-        vram_gb: args.vram_gb,
+        declared: None,
         uploader: Uploader::default(),
         prefetch: true,
         control,
@@ -596,7 +598,7 @@ mod tests {
             cache: dir.join("cache"),
             backend: Selector::Cpu.backend(),
             gpu: "CPU".into(),
-            vram_gb: 8.0,
+            declared: None,
             throughput: Throughput { path: dir.join("throughput.json"), key: "BURN-CPU|CPU".into() },
             uploader: Uploader::default(),
             prefetch: false,

@@ -6,13 +6,13 @@
 //! its own backward; the tied embedding/readout, the engram and the optimizers
 //! stay in host RAM.
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::io::{self, Write};
 use std::time::Instant;
 
 use burn::tensor::activation::{silu, softmax};
-use burn::tensor::module::{attention, layer_norm, linear};
-use burn::tensor::ops::AttentionModuleOptions;
+use burn::tensor::module::{layer_norm, linear};
 use burn::tensor::{Bool, Device, Gradients, Tensor, TensorData};
 
 use crate::engram::Engram;
@@ -28,7 +28,7 @@ pub struct Chunks {
     pub loss: usize,
     /// Positions per readout job.
     pub job_rows: usize,
-    /// Query positions per attention job; 0 means Burn's own attention.
+    /// Query positions per attention job; 0 means the whole sequence at once.
     pub attn: usize,
 }
 
@@ -247,73 +247,167 @@ impl Master {
 
     pub fn apply(&mut self, grad: &[f32], update: &Update) {
         assert_eq!(grad.len(), self.weights.len(), "{}", self.name);
-        let mut update = *update;
-        if !self.decays {
-            update.opt.weight_decay = 0.0;
-        }
-        adamw(&mut self.weights, grad, &mut self.exp_avg, &mut self.exp_avg_sq, &update);
+        adamw(&mut self.weights, grad, &mut self.exp_avg, &mut self.exp_avg_sq, &Constants::new(update, self.decays));
     }
 }
 
-/// A parameter with a working copy and this step's gradient on the device.
+/// Where a parameter lives. The planner picks `Device` or `Host` as client.py
+/// does; `Offloaded` is for the layout that keeps every optimizer in host RAM.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Home {
+    /// Weights, gradient and AdamW's moments on the device, where AdamW runs.
+    Device,
+    /// fp32 weights and moments in host RAM, where AdamW runs, and a copy on the device.
+    Offloaded,
+    /// Only in host RAM: copied to the device for each use, its gradient brought back.
+    Host,
+}
+
+enum Store {
+    Device { name: String, decays: bool, value: Tensor<1>, exp_avg: Tensor<1>, exp_avg_sq: Tensor<1> },
+    Offloaded { master: Master, value: Tensor<1> },
+    Host { master: Master },
+}
+
+/// A parameter and this step's gradient, on the device or, for `Home::Host`, in host RAM.
 pub struct Param {
-    master: Master,
-    value: Tensor<1>,
+    store: Store,
     grad: Option<Tensor<1>>,
+    host_grad: Option<Vec<f32>>,
 }
 
 impl Param {
-    fn new(master: Master, device: &Device) -> Self {
-        let value = upload(&master.weights, device);
-        Self { master, value, grad: None }
+    fn new(master: Master, home: Home, device: &Device) -> Self {
+        let store = match home {
+            Home::Device => {
+                let value = upload(&master.weights, device);
+                let zeros = value.zeros_like();
+                Store::Device { name: master.name, decays: master.decays, value, exp_avg: zeros.clone(), exp_avg_sq: zeros }
+            }
+            Home::Offloaded => Store::Offloaded { value: upload(&master.weights, device), master },
+            Home::Host => Store::Host { master },
+        };
+        Self { store, grad: None, host_grad: None }
     }
 
     /// A matrix with `nn.Linear`'s default init.
-    fn uniform(name: String, shape: [usize; 2], weights: &mut Weights, device: &Device) -> Self {
+    fn uniform(name: String, shape: [usize; 2], weights: &mut Weights, home: Home, device: &Device) -> Self {
         let bound = 1.0 / (shape[1] as f32).sqrt();
-        Self::new(Master::new(name, weights.take(shape[0] * shape[1], |rng| rng.uniform(bound)), true), device)
+        let master = Master::new(name, weights.take(shape[0] * shape[1], |rng| rng.uniform(bound)), true);
+        Self::new(master, home, device)
     }
 
     /// A vector: a norm's weight or bias.
-    fn constant(name: String, len: usize, fill: f32, weights: &mut Weights, device: &Device) -> Self {
-        Self::new(Master::new(name, weights.take(len, |_| fill), false), device)
+    fn constant(name: String, len: usize, fill: f32, weights: &mut Weights, home: Home, device: &Device) -> Self {
+        Self::new(Master::new(name, weights.take(len, |_| fill), false), home, device)
+    }
+
+    #[cfg(test)]
+    fn name(&self) -> &str {
+        match &self.store {
+            Store::Device { name, .. } => name,
+            Store::Offloaded { master, .. } | Store::Host { master } => &master.name,
+        }
     }
 
     pub fn numel(&self) -> usize {
-        self.master.weights.len()
+        match &self.store {
+            Store::Device { value, .. } => value.dims()[0],
+            Store::Offloaded { master, .. } | Store::Host { master } => master.weights.len(),
+        }
     }
 
-    /// Each backward needs a fresh leaf.
-    fn leaf(&self) -> Tensor<1> {
-        self.value.clone().autodiff().require_grad()
+    fn home(&self) -> Home {
+        match self.store {
+            Store::Device { .. } => Home::Device,
+            Store::Offloaded { .. } => Home::Offloaded,
+            Store::Host { .. } => Home::Host,
+        }
+    }
+
+    /// The weights on the device; a fresh copy of them for `Home::Host`.
+    fn value(&self, device: &Device) -> Tensor<1> {
+        match &self.store {
+            Store::Device { value, .. } | Store::Offloaded { value, .. } => value.clone(),
+            Store::Host { master } => upload(&master.weights, device),
+        }
     }
 
     fn accumulate(&mut self, leaf: &Tensor<1>, grads: &mut Gradients) {
         let Some(grad) = leaf.grad_remove(grads) else { return };
-        self.grad = Some(match self.grad.take() {
-            Some(total) => total.add(grad),
-            None => grad,
-        });
+        if let Store::Host { .. } = self.store {
+            let grad = download(grad);
+            match &mut self.host_grad {
+                Some(total) => add_assign(total, &grad),
+                None => self.host_grad = Some(grad),
+            }
+        } else {
+            self.grad = Some(match self.grad.take() {
+                Some(total) => total.add(grad),
+                None => grad,
+            });
+        }
+    }
+
+    /// This step's gradient in host RAM, if there is one.
+    fn grad_values(&self) -> Option<Vec<f32>> {
+        self.grad.clone().map(download).or_else(|| self.host_grad.clone())
     }
 
     /// On the host, in f64: the same on every device.
     fn grad_sum_squares(&self) -> f64 {
-        self.grad.as_ref().map_or(0.0, |grad| {
-            sum_squares(grad.clone().into_data().as_slice::<f32>().expect("fp32 gradient"))
-        })
+        self.grad_values().map_or(0.0, |grad| sum_squares(&grad))
     }
 
-    /// AdamW on the host, then re-upload. Like torch, no gradient means no update.
+    /// AdamW where the moments are. Like torch, no gradient means no update.
     fn apply(&mut self, update: &Update, device: &Device) {
-        let Some(grad) = self.grad.take() else { return };
-        let data = grad.into_data();
-        self.master.apply(data.as_slice::<f32>().expect("fp32 gradient"), update);
-        self.value = upload(&self.master.weights, device);
+        match &mut self.store {
+            Store::Device { name, decays, value, exp_avg, exp_avg_sq } => {
+                let Some(grad) = self.grad.take() else { return };
+                assert_eq!(grad.dims(), value.dims(), "{name}");
+                let (p, m, v) = adamw_device(value.clone(), grad, exp_avg.clone(), exp_avg_sq.clone(), update, *decays);
+                (*value, *exp_avg, *exp_avg_sq) = (p, m, v);
+            }
+            Store::Offloaded { master, value } => {
+                let Some(grad) = self.grad.take() else { return };
+                master.apply(&download(grad), update);
+                *value = upload(&master.weights, device);
+            }
+            Store::Host { master } => {
+                let Some(grad) = self.host_grad.take() else { return };
+                master.apply(&grad, update);
+            }
+        }
+    }
+
+    fn drop_grad(&mut self) {
+        self.grad = None;
+        self.host_grad = None;
+    }
+
+    /// The weights in host RAM.
+    pub fn weights(&self) -> Cow<'_, [f32]> {
+        match &self.store {
+            Store::Device { value, .. } => Cow::Owned(download(value.clone())),
+            Store::Offloaded { master, .. } | Store::Host { master } => Cow::Borrowed(&master.weights),
+        }
+    }
+
+    #[cfg(test)]
+    fn exp_avg(&self) -> Vec<f32> {
+        match &self.store {
+            Store::Device { exp_avg, .. } => download(exp_avg.clone()),
+            Store::Offloaded { master, .. } | Store::Host { master } => master.exp_avg.clone(),
+        }
     }
 }
 
 pub fn upload(values: &[f32], device: &Device) -> Tensor<1> {
     Tensor::from_data(TensorData::new(values.to_vec(), [values.len()]), device)
+}
+
+pub fn download<const D: usize>(tensor: Tensor<D>) -> Vec<f32> {
+    tensor.into_data().try_into_vec::<f32>().expect("fp32 values")
 }
 
 /// Elements per host thread, and never so few that threads cost more than they save.
@@ -342,14 +436,36 @@ pub fn sum_squares(values: &[f32]) -> f64 {
     })
 }
 
+/// AdamW's numbers for one update, as torch's single-tensor AdamW computes them.
+struct Constants {
+    grad_scale: f32,
+    decay: f32,
+    beta1: f32,
+    beta2: f32,
+    eps: f32,
+    step_size: f32,
+    bias_correction2_sqrt: f32,
+}
+
+impl Constants {
+    fn new(update: &Update, decays: bool) -> Self {
+        let Update { opt, step, grad_scale } = *update;
+        let weight_decay = if decays { opt.weight_decay } else { 0.0 };
+        Self {
+            grad_scale,
+            decay: (1.0 - opt.lr * weight_decay) as f32,
+            beta1: opt.beta1 as f32,
+            beta2: opt.beta2 as f32,
+            eps: opt.eps as f32,
+            step_size: (opt.lr / (1.0 - opt.beta1.powi(step as i32))) as f32,
+            bias_correction2_sqrt: (1.0 - opt.beta2.powi(step as i32)).sqrt() as f32,
+        }
+    }
+}
+
 /// torch's single-tensor AdamW, across host threads.
-fn adamw(p: &mut [f32], g: &[f32], m: &mut [f32], v: &mut [f32], update: &Update) {
-    let Update { opt, step, grad_scale } = *update;
-    let bias_correction1 = 1.0 - opt.beta1.powi(step as i32);
-    let bias_correction2_sqrt = (1.0 - opt.beta2.powi(step as i32)).sqrt() as f32;
-    let step_size = (opt.lr / bias_correction1) as f32;
-    let decay = (1.0 - opt.lr * opt.weight_decay) as f32;
-    let (beta1, beta2, eps) = (opt.beta1 as f32, opt.beta2 as f32, opt.eps as f32);
+fn adamw(p: &mut [f32], g: &[f32], m: &mut [f32], v: &mut [f32], c: &Constants) {
+    let Constants { grad_scale, decay, beta1, beta2, eps, step_size, bias_correction2_sqrt } = *c;
     let chunk = thread_chunk(p.len());
     std::thread::scope(|scope| {
         let parts = p.chunks_mut(chunk).zip(g.chunks(chunk)).zip(m.chunks_mut(chunk)).zip(v.chunks_mut(chunk));
@@ -365,6 +481,26 @@ fn adamw(p: &mut [f32], g: &[f32], m: &mut [f32], v: &mut [f32], update: &Update
             });
         }
     });
+}
+
+/// `adamw` on the device, operation for operation; returns the weights and moments.
+pub fn adamw_device(
+    p: Tensor<1>,
+    g: Tensor<1>,
+    m: Tensor<1>,
+    v: Tensor<1>,
+    update: &Update,
+    decays: bool,
+) -> (Tensor<1>, Tensor<1>, Tensor<1>) {
+    let Constants { grad_scale, decay, beta1, beta2, eps, step_size, bias_correction2_sqrt } =
+        Constants::new(update, decays);
+    let g = g.mul_scalar(grad_scale);
+    let p = p.mul_scalar(decay);
+    let m = m.mul_scalar(beta1).add(g.clone().mul_scalar(1.0 - beta1));
+    let v = v.mul_scalar(beta2).add(g.clone().mul_scalar(1.0 - beta2).mul(g));
+    let denominator = v.clone().sqrt().div_scalar(bias_correction2_sqrt).add_scalar(eps);
+    let p = p.sub(m.clone().mul_scalar(step_size).div(denominator));
+    (p, m, v)
 }
 
 /// What depends only on the positions: RoPE as `[1, 1, seq, head_dim]`, and the
@@ -388,8 +524,8 @@ impl Positions {
             }
         }
         let shape = [1, 1, seq, head_dim];
-        let starts = if attn_chunk == 0 { (0..0).step_by(1) } else { (0..seq).step_by(attn_chunk) };
-        let masks = starts.map(|start| causal_mask(start, (start + attn_chunk).min(seq), device)).collect();
+        let chunk = if attn_chunk == 0 { seq } else { attn_chunk };
+        let masks = (0..seq).step_by(chunk).map(|start| causal_mask(start, (start + chunk).min(seq), device)).collect();
         Self {
             cos: Tensor::from_data(TensorData::new(cos, shape), device),
             sin: Tensor::from_data(TensorData::new(sin, shape), device),
@@ -404,18 +540,64 @@ fn causal_mask(start: usize, end: usize, device: &Device) -> Tensor<4, Bool> {
     Tensor::from_data(TensorData::new(future, [1, 1, end - start, end]), device)
 }
 
-/// `_chunked_attn`: a chunk of queries only needs the keys up to its end.
-fn chunked_attention(q: Tensor<4>, k: Tensor<4>, v: Tensor<4>, masks: &[Tensor<4, Bool>]) -> Tensor<4> {
-    let scale = (q.dims()[3] as f64).sqrt().recip();
+/// Causal attention, a chunk of queries at a time: a chunk only needs the keys up
+/// to its end, as in `_chunked_attn`. Only one chunk's softmax weights exist at
+/// once, and nothing keeps them; `attention_backward` recomputes them.
+fn attention(q: Tensor<4>, k: Tensor<4>, v: Tensor<4>, masks: &[Tensor<4, Bool>]) -> Tensor<4> {
     let mut start = 0;
     let chunks = masks.iter().map(|mask| {
         let [_, _, len, end] = mask.dims();
-        let scores = q.clone().narrow(2, start, len).matmul(k.clone().narrow(2, 0, end).swap_dims(2, 3));
+        let weights = attention_weights(q.clone().narrow(2, start, len), k.clone().narrow(2, 0, end), mask);
         start = end;
-        let weights = softmax(scores.mul_scalar(scale).mask_fill(mask.clone(), f32::NEG_INFINITY), 3);
         weights.matmul(v.clone().narrow(2, 0, end))
     });
     Tensor::cat(chunks.collect(), 2)
+}
+
+/// One chunk's softmax weights, `[batch, heads, len, end]`.
+fn attention_weights(q: Tensor<4>, k: Tensor<4>, mask: &Tensor<4, Bool>) -> Tensor<4> {
+    let scale = (q.dims()[3] as f64).sqrt().recip();
+    let scores = q.matmul(k.swap_dims(2, 3)).mul_scalar(scale);
+    softmax(scores.mask_fill(mask.clone(), f32::NEG_INFINITY), 3)
+}
+
+/// The gradients of `attention`'s inputs, given its output's. Each chunk's
+/// weights are recomputed, used and dropped, as SDPA's memory-efficient
+/// backward does in torch; the formulas are those autodiff applies to
+/// `attention`'s operations.
+fn attention_backward(
+    q: Tensor<4>,
+    k: Tensor<4>,
+    v: Tensor<4>,
+    grad: Tensor<4>,
+    masks: &[Tensor<4, Bool>],
+) -> (Tensor<4>, Tensor<4>, Tensor<4>) {
+    let scale = (q.dims()[3] as f64).sqrt().recip();
+    let (mut grad_k, mut grad_v) = (k.zeros_like(), v.zeros_like());
+    let mut grad_q = Vec::with_capacity(masks.len());
+    let mut start = 0;
+    for mask in masks {
+        let [_, _, len, end] = mask.dims();
+        let (q, k, v) = (q.clone().narrow(2, start, len), k.clone().narrow(2, 0, end), v.clone().narrow(2, 0, end));
+        let grad = grad.clone().narrow(2, start, len);
+        let weights = attention_weights(q.clone(), k.clone(), mask);
+        grad_v = add_rows(grad_v, weights.clone().swap_dims(2, 3).matmul(grad.clone()));
+        // Softmax's backward, then the scale's; masked weights are 0, so their scores get none.
+        let grad_weights = grad.matmul(v.swap_dims(2, 3));
+        let shared = grad_weights.clone().mul(weights.clone()).sum_dim(3);
+        let grad_scores = weights.mul(grad_weights.sub(shared)).mul_scalar(scale);
+        grad_q.push(grad_scores.clone().matmul(k));
+        grad_k = add_rows(grad_k, grad_scores.swap_dims(2, 3).matmul(q));
+        start = end;
+    }
+    (Tensor::cat(grad_q, 2), grad_k, grad_v)
+}
+
+/// `total` with `part` added to its first positions.
+fn add_rows(total: Tensor<4>, part: Tensor<4>) -> Tensor<4> {
+    let [b, h, rows, d] = part.dims();
+    let range = [0..b, 0..h, 0..rows, 0..d];
+    total.clone().slice_assign(range.clone(), total.slice(range).add(part))
 }
 
 fn rotate_half(x: Tensor<4>) -> Tensor<4> {
@@ -473,27 +655,92 @@ impl BlockTensors {
     }
 
     /// `Block.forward`.
-    fn forward(self, config: &ModelConfig, x: Tensor<3>, positions: &Positions) -> Tensor<3> {
-        let ModelConfig { dim, n_heads, n_kv_heads, head_dim, .. } = *config;
+    #[cfg(test)]
+    fn forward(&self, config: &ModelConfig, x: Tensor<3>, positions: &Positions) -> Tensor<3> {
+        let (q, k, v) = self.qkv(config, x.clone(), positions);
+        self.finish(config, x, attention(q, k, v, &positions.masks))
+    }
+
+    /// `keep`'s output, recording nothing; the block's tensors must be autodiff
+    /// tensors. Burn's autodiff runs some operations (layer norm, softmax) with
+    /// other kernels than the plain backend, and the recompute must see the
+    /// forward's very values, as with torch's checkpointing.
+    fn output(&self, config: &ModelConfig, x: Tensor<3>, positions: &Positions) -> Tensor<3> {
+        let x = x.autodiff();
+        let (q, k, v) = self.qkv(config, x.clone(), positions);
+        let o = attention(plain(&q), plain(&k), plain(&v), &positions.masks).autodiff();
+        plain(&self.finish(config, x, o))
+    }
+
+    /// Up to the attention: queries, and keys and values repeated for every query head.
+    fn qkv(&self, config: &ModelConfig, x: Tensor<3>, positions: &Positions) -> (Tensor<4>, Tensor<4>, Tensor<4>) {
+        let ModelConfig { n_heads, n_kv_heads, head_dim, .. } = *config;
         let [b, t, _] = x.dims();
-        let h = layer_norm(x.clone(), self.ln1_w, Some(self.ln1_b), LN_EPS);
-        let q = proj(h.clone(), self.wq).reshape([b, t, n_heads, head_dim]).swap_dims(1, 2);
-        let k = proj(h.clone(), self.wk).reshape([b, t, n_kv_heads, head_dim]).swap_dims(1, 2);
-        let v = proj(h, self.wv).reshape([b, t, n_kv_heads, head_dim]).swap_dims(1, 2);
+        let h = layer_norm(x, self.ln1_w.clone(), Some(self.ln1_b.clone()), LN_EPS);
+        let q = proj(h.clone(), self.wq.clone()).reshape([b, t, n_heads, head_dim]).swap_dims(1, 2);
+        let k = proj(h.clone(), self.wk.clone()).reshape([b, t, n_kv_heads, head_dim]).swap_dims(1, 2);
+        let v = proj(h, self.wv.clone()).reshape([b, t, n_kv_heads, head_dim]).swap_dims(1, 2);
         let (cos, sin) = (positions.cos.clone(), positions.sin.clone());
         let q = q.clone().mul(cos.clone()).add(rotate_half(q).mul(sin.clone()));
         let k = k.clone().mul(cos).add(rotate_half(k).mul(sin));
-        let (k, v) = (expand_kv(k, n_heads), expand_kv(v, n_heads));
-        let o = if positions.masks.is_empty() {
-            let options = AttentionModuleOptions { is_causal: true, ..Default::default() };
-            attention(q, k, v, None, None, options)
-        } else {
-            chunked_attention(q, k, v, &positions.masks)
-        };
-        let x = x.add(proj(o.swap_dims(1, 2).reshape([b, t, dim]), self.wo));
-        let h = layer_norm(x.clone(), self.ln2_w, Some(self.ln2_b), LN_EPS);
-        let gate = silu(proj(h.clone(), self.w1));
-        x.add(proj(gate.mul(proj(h, self.w2)), self.w3))
+        (q, expand_kv(k, n_heads), expand_kv(v, n_heads))
+    }
+
+    /// From the attention's output `o` on.
+    fn finish(&self, config: &ModelConfig, x: Tensor<3>, o: Tensor<4>) -> Tensor<3> {
+        let [b, t, dim] = x.dims();
+        debug_assert_eq!(dim, config.dim);
+        let x = x.add(proj(o.swap_dims(1, 2).reshape([b, t, dim]), self.wo.clone()));
+        let h = layer_norm(x.clone(), self.ln2_w.clone(), Some(self.ln2_b.clone()), LN_EPS);
+        let gate = silu(proj(h.clone(), self.w1.clone()));
+        x.add(proj(gate.mul(proj(h, self.w2.clone())), self.w3.clone()))
+    }
+
+    /// The forward with what the backward needs. Autodiff records the block
+    /// before and after the attention, whose own backward is `attention_backward`:
+    /// the attention's inputs and output are kept, its weights never. The block's
+    /// tensors must be autodiff leaves.
+    fn keep(&self, config: &ModelConfig, x: Tensor<3>, positions: &Positions) -> Kept {
+        let before = x.clone().autodiff().require_grad();
+        let (q, k, v) = self.qkv(config, before.clone(), positions);
+        let o = attention(plain(&q), plain(&k), plain(&v), &positions.masks).autodiff().require_grad();
+        let after = x.autodiff().require_grad();
+        let out = self.finish(config, after.clone(), o.clone());
+        Kept { before, q, k, v, o, after, out }
+    }
+}
+
+fn plain<const D: usize>(tensor: &Tensor<D>) -> Tensor<D> {
+    tensor.clone().inner()
+}
+
+/// A block's forward, kept for its backward.
+struct Kept {
+    before: Tensor<3>,
+    q: Tensor<4>,
+    k: Tensor<4>,
+    v: Tensor<4>,
+    o: Tensor<4>,
+    after: Tensor<3>,
+    out: Tensor<3>,
+}
+
+impl Kept {
+    fn output(&self) -> Tensor<3> {
+        plain(&self.out)
+    }
+
+    /// The gradient of the block's input, given its output's; the weights'
+    /// gradients are in the two returned sets.
+    fn backward(self, grad: Tensor<3>, positions: &Positions) -> (Tensor<3>, [Gradients; 2]) {
+        let Self { before, q, k, v, o, after, out } = self;
+        let mut late = out.mul(grad).sum().backward();
+        let grad_o = o.grad_remove(&mut late).expect("gradient of the attention's output");
+        let (grad_q, grad_k, grad_v) = attention_backward(plain(&q), plain(&k), plain(&v), grad_o, &positions.masks);
+        let mut early = q.mul(grad_q).add(k.mul(grad_k)).add(v.mul(grad_v)).sum().backward();
+        let residual = after.grad_remove(&mut late).expect("gradient of the residual");
+        let grad = residual.add(before.grad_remove(&mut early).expect("gradient of the block's input"));
+        (grad, [early, late])
     }
 }
 
@@ -503,37 +750,84 @@ pub struct BlockParams {
 }
 
 impl BlockParams {
-    fn new(config: &ModelConfig, index: usize, weights: &mut Weights, device: &Device) -> Self {
+    fn new(config: &ModelConfig, index: usize, home: Home, weights: &mut Weights, device: &Device) -> Self {
         let ModelConfig { dim, n_heads, n_kv_heads, head_dim, mlp_hidden, .. } = *config;
         let name = |part: &str| format!("blocks.{index}.{part}");
+        let matrix = |part, shape, weights: &mut Weights| Param::uniform(name(part), shape, weights, home, device);
+        let vector = |part, fill, weights: &mut Weights| Param::constant(name(part), dim, fill, weights, home, device);
         Self {
             params: [
-                Param::constant(name("ln_1.weight"), dim, 1.0, weights, device),
-                Param::constant(name("ln_1.bias"), dim, 0.0, weights, device),
-                Param::uniform(name("attn.wq.weight"), [n_heads * head_dim, dim], weights, device),
-                Param::uniform(name("attn.wk.weight"), [n_kv_heads * head_dim, dim], weights, device),
-                Param::uniform(name("attn.wv.weight"), [n_kv_heads * head_dim, dim], weights, device),
-                Param::uniform(name("attn.wo.weight"), [dim, dim], weights, device),
-                Param::constant(name("ln_2.weight"), dim, 1.0, weights, device),
-                Param::constant(name("ln_2.bias"), dim, 0.0, weights, device),
-                Param::uniform(name("mlp.w1.weight"), [mlp_hidden, dim], weights, device),
-                Param::uniform(name("mlp.w2.weight"), [mlp_hidden, dim], weights, device),
-                Param::uniform(name("mlp.w3.weight"), [dim, mlp_hidden], weights, device),
+                vector("ln_1.weight", 1.0, weights),
+                vector("ln_1.bias", 0.0, weights),
+                matrix("attn.wq.weight", [n_heads * head_dim, dim], weights),
+                matrix("attn.wk.weight", [n_kv_heads * head_dim, dim], weights),
+                matrix("attn.wv.weight", [n_kv_heads * head_dim, dim], weights),
+                matrix("attn.wo.weight", [dim, dim], weights),
+                vector("ln_2.weight", 1.0, weights),
+                vector("ln_2.bias", 0.0, weights),
+                matrix("mlp.w1.weight", [mlp_hidden, dim], weights),
+                matrix("mlp.w2.weight", [mlp_hidden, dim], weights),
+                matrix("mlp.w3.weight", [dim, mlp_hidden], weights),
             ],
         }
     }
 
-    fn values(&self, config: &ModelConfig) -> BlockTensors {
-        BlockTensors::from_flat(config, std::array::from_fn(|i| self.params[i].value.clone()))
+    fn home(&self) -> Home {
+        self.params[0].home()
     }
 
-    fn leaves(&self) -> [Tensor<1>; 11] {
-        std::array::from_fn(|i| self.params[i].leaf())
+    /// The weights on the device; copies of them for a block in host RAM.
+    fn values(&self, device: &Device) -> [Tensor<1>; 11] {
+        std::array::from_fn(|i| self.params[i].value(device))
     }
 
     fn accumulate(&mut self, leaves: &[Tensor<1>; 11], grads: &mut Gradients) {
         for (param, leaf) in self.params.iter_mut().zip(leaves) {
             param.accumulate(leaf, grads);
+        }
+    }
+}
+
+/// Each backward needs fresh leaves.
+fn leaves(values: &[Tensor<1>; 11]) -> [Tensor<1>; 11] {
+    std::array::from_fn(|i| values[i].clone().autodiff().require_grad())
+}
+
+/// For `BlockTensors::output`.
+fn untracked(values: &[Tensor<1>; 11]) -> [Tensor<1>; 11] {
+    std::array::from_fn(|i| values[i].clone().autodiff())
+}
+
+/// Where the model's pieces live, and whether the backward recomputes blocks:
+/// `placement::layout` from client.py's planner, or `Layout::OFFLOAD`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    /// The head on the device; otherwise in host RAM, a slice at a time on the device.
+    pub head_on_device: bool,
+    /// Blocks `0..blocks_on_device` live on the device, the others in host RAM.
+    pub blocks_on_device: usize,
+    /// The blocks and final norm on the device keep their fp32 weights and AdamW in host RAM.
+    pub offload: bool,
+    /// The backward recomputes each block from its input rather than keeping its activations.
+    pub recompute: bool,
+    /// A streamed block's device copy from the forward serves its recompute.
+    pub cache_streamed: bool,
+}
+
+impl Layout {
+    /// The whole model on the device, recomputing blocks; client.py's on the CPU.
+    pub const DEVICE: Self =
+        Self { head_on_device: true, blocks_on_device: usize::MAX, offload: false, recompute: true, cache_streamed: false };
+
+    /// The head and every optimizer in host RAM, every block's weights on the
+    /// device: the layout built for 4 GB cards before the planner.
+    pub const OFFLOAD: Self = Self { head_on_device: false, offload: true, ..Self::DEVICE };
+
+    fn block_home(&self, index: usize) -> Home {
+        match (index < self.blocks_on_device, self.offload) {
+            (true, false) => Home::Device,
+            (true, true) => Home::Offloaded,
+            (false, _) => Home::Host,
         }
     }
 }
@@ -547,6 +841,7 @@ pub struct Model {
     ln_f_b: Param,
     positions: Positions,
     chunks: Chunks,
+    layout: Layout,
     schedule: Schedule,
     device: Device,
     /// Updates done.
@@ -567,15 +862,19 @@ impl Model {
         config: ModelConfig,
         seq: usize,
         chunks: Chunks,
+        layout: Layout,
         schedule: Schedule,
         device: &Device,
         weights: &mut Weights,
     ) -> Self {
         let dim = config.dim;
-        let head = Head::new(config.vocab_size, dim, chunks.vocab, weights, device);
-        let blocks = (0..config.n_layers).map(|i| BlockParams::new(&config, i, weights, device)).collect();
-        let ln_f_w = Param::constant("ln_f.weight".into(), dim, 1.0, weights, device);
-        let ln_f_b = Param::constant("ln_f.bias".into(), dim, 0.0, weights, device);
+        let head = Head::new(config.vocab_size, dim, chunks.vocab, layout.head_on_device, weights, device);
+        let blocks = (0..config.n_layers)
+            .map(|i| BlockParams::new(&config, i, layout.block_home(i), weights, device))
+            .collect();
+        let norm_home = if layout.offload { Home::Offloaded } else { Home::Device };
+        let ln_f_w = Param::constant("ln_f.weight".into(), dim, 1.0, weights, norm_home, device);
+        let ln_f_b = Param::constant("ln_f.bias".into(), dim, 0.0, weights, norm_home, device);
         let engram = (config.engram_rows > 0).then(|| Engram::new(config.engram_rows, dim, weights));
         Self {
             config,
@@ -586,6 +885,7 @@ impl Model {
             ln_f_b,
             positions: Positions::new(config.head_dim, seq, chunks.attn, device),
             chunks,
+            layout,
             schedule,
             device: device.clone(),
             step: 0,
@@ -659,18 +959,37 @@ impl Model {
         self.pending += 1;
         let step_no = self.micro_step;
 
-        // Forward without a graph; block inputs kept for the recompute.
         let mut embedded = self.head.embed(tokens);
         if let Some(engram) = &self.engram {
-            engram.add_to(&mut embedded, tokens, seq);
+            let mut memory = vec![0.0; tokens.len() * dim];
+            engram.add_to(&mut memory, tokens, seq);
+            embedded = embedded.add(upload(&memory, &self.device).reshape([tokens.len(), dim]));
         }
-        let mut x = Tensor::from_data(TensorData::new(embedded, [batch, seq, dim]), &self.device);
-        let mut inputs = Vec::with_capacity(self.blocks.len());
+        let mut x = embedded.reshape([batch, seq, dim]);
+
+        // Without recompute each block keeps its forward; with it, only its input
+        // (and a streamed block, when there is room, its device copy).
+        let recompute = self.layout.recompute;
+        let (mut inputs, mut copies, mut kept) = (Vec::new(), Vec::new(), Vec::new());
         for block in &self.blocks {
-            inputs.push(x.clone());
-            x = block.values(&config).forward(&config, x, &self.positions);
+            let values = block.values(&self.device);
+            if recompute {
+                inputs.push(x.clone());
+                x = BlockTensors::from_flat(&config, untracked(&values)).output(&config, x, &self.positions);
+                copies.push((self.layout.cache_streamed && block.home() == Home::Host).then_some(values));
+            } else {
+                let leaves = leaves(&values);
+                let state = BlockTensors::from_flat(&config, leaves.clone()).keep(&config, x, &self.positions);
+                x = state.output();
+                kept.push((state, leaves));
+            }
         }
-        let hidden = layer_norm(x.clone(), self.ln_f_w.value.clone(), Some(self.ln_f_b.value.clone()), LN_EPS);
+        // The final norm keeps its forward for its backward.
+        let x_leaf = x.autodiff().require_grad();
+        let (norm_w, norm_b) = (self.ln_f_w.value(&self.device), self.ln_f_b.value(&self.device));
+        let (norm_w, norm_b) = (norm_w.autodiff().require_grad(), norm_b.autodiff().require_grad());
+        let normed = layer_norm(x_leaf.clone(), norm_w.clone(), Some(norm_b.clone()), LN_EPS);
+        let hidden = plain(&normed);
         self.trace.mark(format_args!("step {step_no}: forward ({} blocks, final norm)", self.blocks.len()));
         sample_memory(&self.device, &mut self.peak_reserved);
 
@@ -691,33 +1010,45 @@ impl Model {
         }
         let mut grad = Tensor::cat(hidden_grads, 1);
 
-        // Final norm, then the blocks in reverse, each recomputed from its input.
-        let x_leaf = x.autodiff().require_grad();
-        let (norm_w, norm_b) = (self.ln_f_w.leaf(), self.ln_f_b.leaf());
-        let out = layer_norm(x_leaf.clone(), norm_w.clone(), Some(norm_b.clone()), LN_EPS);
-        let mut grads = out.mul(grad).sum().backward();
+        // Final norm, then the blocks in reverse.
+        let mut grads = normed.mul(grad).sum().backward();
         self.ln_f_w.accumulate(&norm_w, &mut grads);
         self.ln_f_b.accumulate(&norm_b, &mut grads);
         grad = x_leaf.grad_remove(&mut grads).expect("gradient of the final norm's input");
         self.trace.mark(format_args!("step {step_no}: final norm backward"));
 
-        for (index, (block, input)) in self.blocks.iter_mut().zip(inputs).enumerate().rev() {
-            let x_leaf = input.autodiff().require_grad();
-            let leaves = block.leaves();
-            let out = BlockTensors::from_flat(&config, leaves.clone()).forward(&config, x_leaf.clone(), &self.positions);
-            let mut grads = out.mul(grad).sum().backward();
-            block.accumulate(&leaves, &mut grads);
-            grad = x_leaf.grad_remove(&mut grads).expect("gradient of the block's input");
-            self.trace.mark(format_args!("step {step_no}: block {index} recompute and backward"));
-            sample_memory(&self.device, &mut self.peak_reserved);
+        let (device, positions) = (&self.device, &self.positions);
+        if recompute {
+            let blocks = self.blocks.iter_mut().zip(inputs).zip(copies).enumerate().rev();
+            for (index, ((block, input), copy)) in blocks {
+                let leaves = leaves(&copy.unwrap_or_else(|| block.values(device)));
+                let state = BlockTensors::from_flat(&config, leaves.clone()).keep(&config, input, positions);
+                let (input_grad, sets) = state.backward(grad, positions);
+                for mut grads in sets {
+                    block.accumulate(&leaves, &mut grads);
+                }
+                grad = input_grad;
+                self.trace.mark(format_args!("step {step_no}: block {index} recompute and backward"));
+                sample_memory(device, &mut self.peak_reserved);
+            }
+        } else {
+            for (index, (block, (state, leaves))) in self.blocks.iter_mut().zip(kept).enumerate().rev() {
+                let (input_grad, sets) = state.backward(grad, positions);
+                for mut grads in sets {
+                    block.accumulate(&leaves, &mut grads);
+                }
+                grad = input_grad;
+                self.trace.mark(format_args!("step {step_no}: block {index} backward"));
+                sample_memory(device, &mut self.peak_reserved);
+            }
         }
 
-        let data = grad.into_data();
-        let grad = data.as_slice::<f32>().expect("fp32 gradient");
+        let grad = grad.reshape([tokens.len(), dim]);
+        let host = download(grad.clone());
         loss *= self.schedule.accum as f32;
-        self.head.embed_backward(tokens, grad);
+        self.head.embed_backward(tokens, grad, &host);
         if let Some(engram) = &mut self.engram {
-            engram.backward(tokens, seq, grad);
+            engram.backward(tokens, seq, &host);
         }
         self.trace.mark(format_args!("step {step_no}: embedding backward, loss {loss:.6}"));
         loss
@@ -759,7 +1090,7 @@ impl Model {
         for param in self.params_mut() {
             param.apply(&update, &device);
         }
-        self.trace.mark(format_args!("update {}: optimizers on the host and upload", update.step));
+        self.trace.mark(format_args!("update {}: optimizers", update.step));
         true
     }
 
@@ -769,7 +1100,7 @@ impl Model {
             engram.zero_grad();
         }
         for param in self.params_mut() {
-            param.grad = None;
+            param.drop_grad();
         }
     }
 
@@ -778,12 +1109,14 @@ impl Model {
     }
 
     /// The server's flat vector, in pieces: everything but the engram.
-    pub fn base_weights(&self) -> impl Iterator<Item = &[f32]> {
-        self.head.weights_by_slice().chain(self.params().map(|param| param.master.weights.as_slice()))
+    pub fn base_weights(&self) -> Vec<Cow<'_, [f32]>> {
+        let mut pieces = self.head.weights();
+        pieces.extend(self.params().map(Param::weights));
+        pieces
     }
 
     pub fn write_weights(&self, out: &mut impl Write) -> io::Result<()> {
-        self.base_weights().try_for_each(|piece| flat::write(out, piece))?;
+        self.base_weights().iter().try_for_each(|piece| flat::write(out, piece))?;
         self.engram.iter().try_for_each(|engram| engram.write_weights(out))
     }
 
@@ -791,8 +1124,7 @@ impl Model {
     pub fn write_grads(&self, out: &mut impl Write) -> io::Result<()> {
         self.head.write_grads(out)?;
         for param in self.params() {
-            let grad = param.grad.clone().expect("a gradient").into_data();
-            flat::write(out, grad.as_slice::<f32>().expect("fp32 gradient"))?;
+            flat::write(out, &param.grad_values().expect("a gradient"))?;
         }
         self.engram.iter().try_for_each(|engram| engram.write_grads(out))
     }
@@ -808,7 +1140,8 @@ fn sample_memory(device: &Device, peak: &mut Option<u64>) {
 mod tests {
     use burn::tensor::Int;
     use burn::tensor::activation::log_softmax;
-    use burn::tensor::module::embedding;
+    use burn::tensor::module::{attention as burn_attention, embedding};
+    use burn::tensor::ops::AttentionModuleOptions;
 
     use super::*;
 
@@ -828,18 +1161,22 @@ mod tests {
     }
 
     fn model(schedule: Schedule) -> Model {
-        Model::new(TINY, TINY.max_seq_len, Chunks::default(), schedule, &Device::flex(), &mut Weights::random(0))
+        model_in(Layout::DEVICE, Chunks::default(), schedule)
+    }
+
+    fn model_in(layout: Layout, chunks: Chunks, schedule: Schedule) -> Model {
+        Model::new(TINY, TINY.max_seq_len, chunks, layout, schedule, &Device::flex(), &mut Weights::random(0))
     }
 
     /// Every base gradient, head first.
     fn base_grads(model: &Model) -> Vec<f32> {
-        let params = model.params().flat_map(|param| floats(param.grad.clone().expect("a gradient")));
+        let params = model.params().flat_map(|param| param.grad_values().expect("a gradient"));
         model.head.grad().into_iter().chain(params).collect()
     }
 
     /// After one update, AdamW's first moment is a tenth of what it was given.
     fn seen_by_adamw(model: &Model) -> Vec<f32> {
-        let params = model.params().flat_map(|param| param.master.exp_avg.iter().copied());
+        let params = model.params().flat_map(Param::exp_avg);
         model.head.exp_avg().into_iter().chain(params).map(|m| m * 10.0).collect()
     }
 
@@ -866,10 +1203,45 @@ mod tests {
     }
 
     fn assert_close(what: &str, got: &[f32], want: &[f32]) {
+        assert_within(what, got, want, 1e-4);
+    }
+
+    /// The largest error, at most `share` of the largest value wanted.
+    fn assert_within(what: &str, got: &[f32], want: &[f32], share: f32) {
         assert_eq!(got.len(), want.len(), "{what}");
         let scale = want.iter().fold(0f32, |max, x| max.max(x.abs()));
         let error = got.iter().zip(want).fold(0f32, |max, (a, b)| max.max((a - b).abs()));
-        assert!(scale > 0.0 && error <= 1e-4 * scale, "{what}: error {error} against {scale}");
+        assert!(scale > 0.0 && error <= share * scale, "{what}: error {error} against {scale}");
+    }
+
+    /// Output and gradients as autodiff gives them through Burn's own attention,
+    /// whatever the chunks; only the order of the sums differs.
+    #[test]
+    fn attention_matches_autodiff() {
+        let device = Device::flex();
+        let (b, h, t, d) = (2, 3, 37, 8);
+        let mut rng = SplitMix64::new(7);
+        let mut draw = || {
+            let values: Vec<f32> = (0..b * h * t * d).map(|_| rng.normal(1.0)).collect();
+            upload(&values, &device).reshape([b, h, t, d])
+        };
+        let (q, k, v, grad) = (draw(), draw(), draw(), draw());
+        let leaves = [&q, &k, &v].map(|x| x.clone().autodiff().require_grad());
+        let options = AttentionModuleOptions { is_causal: true, ..Default::default() };
+        let [lq, lk, lv] = leaves.clone();
+        let want = burn_attention(lq, lk, lv, None, None, options);
+        let grads = want.clone().mul(grad.clone()).sum().backward();
+        let want_grads = leaves.map(|leaf| floats(leaf.grad(&grads).expect("a gradient")));
+        let want = floats(want.inner());
+        for chunk in [0, 1, 5, 16, 36, 37, 64] {
+            let masks = Positions::new(d, t, chunk, &device).masks;
+            let got = attention(q.clone(), k.clone(), v.clone(), &masks);
+            assert_within(&format!("output, chunk {chunk}"), &floats(got), &want, 1e-6);
+            let (gq, gk, gv) = attention_backward(q.clone(), k.clone(), v.clone(), grad.clone(), &masks);
+            for (name, got, want) in [("q", gq, &want_grads[0]), ("k", gk, &want_grads[1]), ("v", gv, &want_grads[2])] {
+                assert_within(&format!("{name}, chunk {chunk}"), &floats(got), want, 1e-6);
+            }
+        }
     }
 
     #[test]
@@ -988,15 +1360,15 @@ mod tests {
     #[test]
     fn only_matrices_decay() {
         let mut model = model(EVERY_STEP);
-        let wte = model.head.weights();
-        let before: Vec<Vec<f32>> = model.params().map(|param| param.master.weights.clone()).collect();
+        let wte = model.head.weights().concat();
+        let before: Vec<Vec<f32>> = model.params().map(|param| param.weights().to_vec()).collect();
         assert!(decay_only_update(&mut model));
-        assert_eq!(model.head.weights(), wte);
+        assert_eq!(model.head.weights().concat(), wte);
         let decay = (1.0 - 1e-4 * 0.01) as f32;
         for (param, before) in model.params().zip(before) {
-            let name = &param.master.name;
+            let name = param.name();
             let want: Vec<f32> = before.iter().map(|w| if is_matrix(name) { w * decay } else { *w }).collect();
-            assert_eq!(param.master.weights, want, "{name}");
+            assert_eq!(*param.weights(), want, "{name}");
         }
     }
 
@@ -1012,7 +1384,7 @@ mod tests {
     #[test]
     fn warmup_counts_applied_updates() {
         let mut model = model(Schedule { warmup: 4, ..EVERY_STEP });
-        let matrix = |model: &Model| model.params().find(|p| is_matrix(&p.master.name)).unwrap().master.weights.clone();
+        let matrix = |model: &Model| model.params().find(|p| is_matrix(p.name())).unwrap().weights().to_vec();
         let mut want = matrix(&model);
         for scale in [0.25, 0.5] {
             let decay = (1.0 - 1e-4 * scale * 0.01) as f32;
@@ -1048,13 +1420,13 @@ mod tests {
             }
             assert!(!model.optimize());
             assert_eq!((model.step, model.skipped), (0, skipped));
-            assert!(model.params().all(|param| param.grad.is_none()));
+            assert!(model.params().all(|param| param.grad_values().is_none()));
             assert!(model.head.grad().iter().all(|g| *g == 0.0));
             assert!(model.engram.as_ref().unwrap().grad().iter().all(|g| *g == 0.0));
         }
         assert!(model.abandoned());
         assert_eq!(weights(&model), before);
-        assert!(model.params().all(|param| param.master.exp_avg.iter().all(|m| *m == 0.0)));
+        assert!(model.params().all(|param| param.exp_avg().iter().all(|m| *m == 0.0)));
     }
 
     /// Of the update's shift shared by every row, `emb_shared` stays; the rest of the update is kept.
@@ -1062,11 +1434,11 @@ mod tests {
     fn the_embedding_keeps_a_share_of_its_shared_shift() {
         let (tokens, targets) = batch();
         let mut models = [1.0, 0.1].map(|emb_shared| model(Schedule { emb_shared, ..EVERY_STEP }));
-        let before = models[0].head.weights();
+        let before = models[0].head.weights().concat();
         let [plain, projected] = models.each_mut().map(|model| {
             model.backward(&tokens, &targets, BATCH);
             assert!(model.optimize());
-            model.head.weights()
+            model.head.weights().concat()
         });
         let rows = before.len() / TINY.dim;
         let column_mean = |a: &[f32], b: &[f32]| -> Vec<f32> {
@@ -1120,14 +1492,15 @@ mod tests {
             Chunks { vocab: 1, loss: 7, job_rows: 1, attn: 1 },
             Chunks { vocab: 1000, loss: 64, job_rows: 1000, attn: 1000 },
         ] {
-            let mut model = Model::new(TINY, TINY.max_seq_len, chunks, EVERY_STEP, &device, &mut Weights::random(0));
+            let mut model = model_in(Layout::DEVICE, chunks, EVERY_STEP);
             let loss = model.backward(&tokens, &targets, BATCH);
 
             let shape = [BATCH, TINY.max_seq_len];
-            let wte = upload(&model.head.weights(), &device).autodiff().require_grad();
+            let wte = upload(&model.head.weights().concat(), &device).autodiff().require_grad();
             let table = wte.clone().reshape([TINY.vocab_size, TINY.dim]);
-            let leaves: Vec<_> = model.blocks.iter().map(BlockParams::leaves).collect();
-            let (norm_w, norm_b) = (model.ln_f_w.leaf(), model.ln_f_b.leaf());
+            let leaves: Vec<_> = model.blocks.iter().map(|block| leaves(&block.values(&device))).collect();
+            let leaf = |param: &Param| param.value(&device).autodiff().require_grad();
+            let (norm_w, norm_b) = (leaf(&model.ln_f_w), leaf(&model.ln_f_b));
             let engram = model.engram.as_ref().expect("TINY has an engram");
             let engram_w = upload(engram.weights(), &device).autodiff().require_grad();
             let engram_table = engram_w.clone().reshape([TINY.engram_rows, TINY.dim]);
@@ -1147,9 +1520,52 @@ mod tests {
             assert_close("engram", &engram.grad(), &floats(engram_w.grad(&grads).unwrap()));
             let want = leaves.iter().flatten().chain([&norm_w, &norm_b]);
             for (param, leaf) in model.params().zip(want) {
-                let got = floats(param.grad.clone().expect("a gradient"));
-                assert_close(&param.master.name, &got, &floats(leaf.grad(&grads).unwrap()));
+                let got = param.grad_values().expect("a gradient");
+                assert_close(param.name(), &got, &floats(leaf.grad(&grads).unwrap()));
             }
+        }
+    }
+
+    /// Wherever the pieces live and whether blocks are recomputed, training
+    /// computes the same numbers: two updates of two micro-steps, clipped, with
+    /// the embedding's shared shift, the head in several slices.
+    #[test]
+    fn every_layout_trains_alike() {
+        let schedule = Schedule { accum: 2, clip_norm: Some(1.0), emb_shared: 0.5, ..Schedule::CLIENT };
+        let chunks = Chunks { vocab: 300, loss: 100, job_rows: 37, attn: 33 };
+        let streamed = Layout { head_on_device: false, blocks_on_device: 0, ..Layout::DEVICE };
+        let layouts = [
+            Layout::DEVICE,
+            Layout::OFFLOAD,
+            Layout { recompute: false, ..Layout::DEVICE },
+            streamed,
+            Layout { cache_streamed: true, ..streamed },
+            Layout { blocks_on_device: 1, ..Layout::DEVICE },
+            Layout { blocks_on_device: 1, head_on_device: false, recompute: false, ..Layout::DEVICE },
+        ];
+        let run = |layout: Layout| {
+            let mut model = model_in(layout, chunks, schedule);
+            let (mut losses, mut grads) = (Vec::new(), Vec::new());
+            for seed in 1..=4 {
+                let (tokens, targets) = batch_from(seed);
+                losses.push(model.backward(&tokens, &targets, BATCH));
+                if model.update_due() {
+                    model.write_grads(&mut grads).unwrap();
+                    assert!(model.optimize());
+                }
+            }
+            let mut weights = Vec::new();
+            model.write_weights(&mut weights).unwrap();
+            let moments = seen_by_adamw(&model);
+            (losses, grads, weights, moments)
+        };
+        let want = run(Layout::DEVICE);
+        for layout in layouts {
+            let got = run(layout);
+            assert_eq!(got.0, want.0, "losses, {layout:?}");
+            assert!(got.1 == want.1, "gradients, {layout:?}");
+            assert!(got.2 == want.2, "weights, {layout:?}");
+            assert!(got.3 == want.3, "moments, {layout:?}");
         }
     }
 }

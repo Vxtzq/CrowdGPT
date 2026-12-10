@@ -21,9 +21,10 @@ use clap::ValueEnum;
 use clap::builder::RangedU64ValueParser;
 use serde_json::json;
 
-use crate::devices::Selector;
+use crate::devices::{self, Selector};
 use crate::flat::Weights;
 use crate::model::{Chunks, Model, ModelConfig, Schedule, SplitMix64};
+use crate::placement;
 
 const WEIGHT_SEED: u64 = 0;
 const DATA_SEED: u64 = 1;
@@ -59,9 +60,9 @@ fn positive() -> RangedU64ValueParser<usize> {
 /// How to split the work; see `Chunks`.
 #[derive(Clone, Copy, clap::Args)]
 pub struct ChunkArgs {
-    /// Positions per loss chunk
-    #[arg(long, default_value_t = Chunks::default().loss, value_parser = positive())]
-    loss_chunk: usize,
+    /// Positions per loss chunk [default: the placement's, 256 unless memory is short]
+    #[arg(long, value_parser = positive())]
+    loss_chunk: Option<usize>,
 
     /// Positions per readout job: more is faster per position, but a longer job
     #[arg(long, default_value_t = Chunks::default().job_rows, value_parser = positive())]
@@ -71,14 +72,23 @@ pub struct ChunkArgs {
     #[arg(long, default_value_t = Chunks::default().vocab)]
     vocab_chunk: usize,
 
-    /// Query positions per attention job, 0 for Burn's own attention
+    /// Query positions per attention job, 0 for the whole sequence at once
     #[arg(long, default_value_t = Chunks::default().attn)]
     attn_chunk: usize,
 }
 
 impl ChunkArgs {
-    pub fn chunks(&self) -> Chunks {
-        Chunks { vocab: self.vocab_chunk, loss: self.loss_chunk, job_rows: self.job_rows, attn: self.attn_chunk }
+    /// `planned_loss` unless `--loss-chunk` is given.
+    pub fn chunks(&self, planned_loss: usize) -> Chunks {
+        let loss = self.loss_chunk.unwrap_or(planned_loss);
+        Chunks { vocab: self.vocab_chunk, loss, job_rows: self.job_rows, attn: self.attn_chunk }
+    }
+}
+
+impl Default for ChunkArgs {
+    fn default() -> Self {
+        let Chunks { vocab, job_rows, attn, .. } = Chunks::default();
+        Self { loss_chunk: None, job_rows, vocab_chunk: vocab, attn_chunk: attn }
     }
 }
 
@@ -117,6 +127,9 @@ pub struct Args {
 
     #[command(flatten)]
     chunks: ChunkArgs,
+
+    #[command(flatten)]
+    placement: placement::Args,
 
     /// Trim blocks after build (smoke tests only)
     #[arg(long)]
@@ -170,7 +183,6 @@ pub fn run(args: &Args) -> ExitCode {
         }
     };
     let batch = args.batch;
-    let ChunkArgs { loss_chunk, job_rows, vocab_chunk, attn_chunk } = args.chunks;
     // As in bench_throughput.py, 0 keeps every block.
     let layers = match args.layers {
         Some(n) if n > 0 && n < full.n_layers => n,
@@ -180,15 +192,20 @@ pub fn run(args: &Args) -> ExitCode {
     let config = ModelConfig { n_layers: layers, engram_rows, ..full };
 
     let schedule = Schedule { accum: args.accum, clip_norm: args.clip_norm, ..Schedule::CLIENT };
+    let memory_gb = args.placement.memory(&device);
+    let placed = args.placement.layout.place(&config, memory_gb, devices::is_cpu(&device), batch, seq);
+    let chunks = args.chunks.chunks(placed.loss_chunk);
+    let Chunks { loss: loss_chunk, job_rows, vocab: vocab_chunk, attn: attn_chunk } = chunks;
     let mut weights = Weights::random(WEIGHT_SEED);
-    let mut model = Model::new(config, seq, args.chunks.chunks(), schedule, &device, &mut weights);
+    let mut model = Model::new(config, seq, chunks, placed.layout, schedule, &device, &mut weights);
     if model.trace.enabled() {
         let tasks = std::env::var("CUBECL_WGPU_MAX_TASKS").unwrap_or_else(|_| "32 (default)".into());
         eprintln!(
             "[trace] device={device_name} layers={layers} engram_rows={engram_rows} seq={seq} batch={batch} \
              accum={} clip_norm={:?} loss_chunk={loss_chunk} job_rows={job_rows} \
-             attn_chunk={attn_chunk} vocab_chunk={vocab_chunk} warmup={} steps={} CUBECL_WGPU_MAX_TASKS={tasks}",
-            args.accum, args.clip_norm, args.warmup, args.steps
+             attn_chunk={attn_chunk} vocab_chunk={vocab_chunk} layout={:?} warmup={} steps={} \
+             CUBECL_WGPU_MAX_TASKS={tasks}",
+            args.accum, args.clip_norm, placed.layout, args.warmup, args.steps
         );
     }
     model.trace.mark(format_args!("init: {} parameters", model.num_params()));

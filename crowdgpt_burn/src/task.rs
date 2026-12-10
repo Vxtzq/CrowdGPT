@@ -15,9 +15,10 @@ use serde_json::{Value, json};
 
 use crate::bench::ChunkArgs;
 use crate::data::{self, Source, Windows};
-use crate::devices::Selector;
+use crate::devices::{self, Selector};
 use crate::flat::Weights;
-use crate::model::{Chunks, Model, ModelConfig, Schedule};
+use crate::model::{Model, ModelConfig, Schedule};
+use crate::placement::{self, Choice, Placed};
 use crate::upload::{self, DeltaFile, EngramRows, Report};
 use crate::view::Status;
 use crate::weights::{self, Start};
@@ -302,12 +303,20 @@ impl Losses {
 /// Where tasks train.
 pub struct Trainer {
     pub device: Device,
-    pub chunks: Chunks,
+    pub chunks: ChunkArgs,
+    /// `memory_config["ram_gb"]`, after `--vram-gb`.
+    pub memory_gb: f64,
+    pub layout: Choice,
     /// Where delta files are written.
     pub dir: PathBuf,
 }
 
 impl Trainer {
+    /// Where `task` trains on this device.
+    pub fn place(&self, task: &Task) -> Placed {
+        self.layout.place(&task.config, self.memory_gb, devices::is_cpu(&self.device), task.batch, task.seq)
+    }
+
     /// Trains `task` from `start` on `windows` and writes its delta file. Asks `stop`
     /// before each micro-step.
     pub fn run(
@@ -318,14 +327,27 @@ impl Trainer {
         stop: impl Fn() -> bool,
         mut events: impl FnMut(Event),
     ) -> Result<Delta, Stop> {
+        let placed = self.place(task);
+        let (memory_gb, batch, seq) = (self.memory_gb, task.batch, task.seq);
+        if placed.predegraded {
+            let estimate = placed.estimate;
+            log::info!("[COHORT] target bs={batch} exceeds local estimate (bs={estimate}); pre-degrading the head placement");
+        }
+        if !placed.layout.recompute {
+            log::info!(
+                "[VRAM] activation checkpointing off: the {memory_gb:.1} GB budget leaves room for every layer's \
+                 activations at bs {batch}, seq {seq}"
+            );
+        }
         let mut weights = start.weights()?;
-        let mut model = Model::new(task.config, task.seq, self.chunks, task.schedule, &self.device, &mut weights);
+        let chunks = self.chunks.chunks(placed.loss_chunk);
+        let mut model = Model::new(task.config, seq, chunks, placed.layout, task.schedule, &self.device, &mut weights);
         if !weights.is_finished() {
             return Err(Stop::failed("the start weights are longer than the model"));
         }
         let Schedule { accum, lr, warmup, .. } = task.schedule;
         let engram = if model.engram().is_some() { "on" } else { "off" };
-        let (seed, steps, batch) = (task.seed, task.steps, task.batch);
+        let (seed, steps) = (task.seed, task.steps);
         log::info!(
             "Training: seed {seed}, {steps} micro-steps at batch {batch} | accum {accum} | lr {lr} | warmup {warmup} \
              | fp32 | engram {engram}"
@@ -379,7 +401,8 @@ impl Trainer {
             log::info!("   {} optimizer step(s) skipped for non-finite gradients", model.skipped());
         }
         let finite = |weights: &[f32]| weights.iter().all(|weight| weight.is_finite());
-        if !model.base_weights().all(finite) || !model.engram().is_none_or(|engram| finite(engram.weights())) {
+        let base_finite = model.base_weights().iter().all(|weights| finite(weights));
+        if !base_finite || !model.engram().is_none_or(|engram| finite(engram.weights())) {
             return Err(Stop::Skip(
                 "The trained weights contain NaN/Inf; discarding this task without uploading \
                  (the coordinator bans the whole subnet for 24 h on a non-finite delta)."
@@ -398,7 +421,7 @@ impl Trainer {
             "actualSeed": task.seed,
             "actualSteps": task.steps,
             "actualBatchSize": task.batch,
-            "declaredBatchSize": task.batch,
+            "declaredBatchSize": placed.estimate,
             "oomDownscales": 0,
             "lastLoss": losses.last,
             "lossStd": loss_std,
@@ -434,7 +457,8 @@ fn create_delta(dir: &Path) -> io::Result<(PathBuf, File)> {
 
 /// The delta from `start` to `model`, in the task's codec; returns the header.
 fn write_delta(model: &Model, start: &Start, task: &Task, report: &Report, file: File) -> Result<String, Stop> {
-    let pieces = || model.base_weights().flat_map(|weights| weights.chunks(1 << 20));
+    let base = model.base_weights();
+    let pieces = || base.iter().flat_map(|weights| weights.chunks(1 << 20));
     let read = |from: &mut Weights, len| from.take(len, |_| unreachable!("start weights are read"));
     let mut before = start.weights()?;
     let block = match task.codec {
@@ -493,6 +517,9 @@ pub struct Args {
 
     #[command(flatten)]
     chunks: ChunkArgs,
+
+    #[command(flatten)]
+    placement: placement::Args,
 }
 
 /// `crowdgpt-burn task`: a saved task, with its weights and text from Hugging Face.
@@ -516,7 +543,10 @@ fn run_file(args: &Args) -> Result<Delta, Stop> {
     let task = Task::parse(&metadata, config)?;
     let dir = args.out.clone().or_else(delta_dir).ok_or_else(|| Stop::failed("no folder for delta files"))?;
     let cache = weights::cache_dir().ok_or_else(|| Stop::failed("no folder for the weight cache"))?;
-    let trainer = Trainer { device: args.device.open().map_err(Stop::failed)?, chunks: args.chunks.chunks(), dir };
+    let device = args.device.open().map_err(Stop::failed)?;
+    let memory_gb = args.placement.memory(&device);
+    let (chunks, layout) = (args.chunks, args.placement.layout);
+    let trainer = Trainer { device, chunks, memory_gb, layout, dir };
 
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let client = net::client().map_err(Stop::failed)?;
@@ -574,6 +604,7 @@ pub mod tests {
     use safetensors::tensor::TensorView;
 
     use super::*;
+    use crate::model::{Chunks, Layout};
 
     pub fn cross(changes: Value) -> Value {
         let mut cross = json!({
@@ -710,7 +741,7 @@ pub mod tests {
     pub fn payload(metadata: &Value, poison: Option<usize>) -> Vec<u8> {
         let mut bytes = Vec::new();
         let (random, device) = (&mut Weights::random(1), &Device::flex());
-        let model = Model::new(TINY, TINY.max_seq_len, Chunks::default(), Schedule::CLIENT, device, random);
+        let model = Model::new(TINY, TINY.max_seq_len, Chunks::default(), Layout::DEVICE, Schedule::CLIENT, device, random);
         model.write_weights(&mut bytes).unwrap();
         let mut values: Vec<f32> = bytes.chunks_exact(4).map(|value| f32::from_le_bytes(value.try_into().unwrap())).collect();
         if let Some(at) = poison {
@@ -745,7 +776,8 @@ pub mod tests {
     }
 
     pub fn trainer(dir: &Path) -> Trainer {
-        Trainer { device: Device::flex(), chunks: Chunks::default(), dir: dir.to_owned() }
+        let (chunks, layout) = (ChunkArgs::default(), Choice::Auto);
+        Trainer { device: Device::flex(), chunks, memory_gb: 8.0, layout, dir: dir.to_owned() }
     }
 
     type Trained = (Result<Delta, Stop>, Vec<Event>);
@@ -761,7 +793,8 @@ pub mod tests {
     /// on the same task: the trained model and its losses.
     fn reference(task: &Task, start: &Start, mut windows: Windows) -> (Model, Losses) {
         let mut weights = start.weights().unwrap();
-        let mut model = Model::new(TINY, task.seq, Chunks::default(), task.schedule, &Device::flex(), &mut weights);
+        let device = &Device::flex();
+        let mut model = Model::new(TINY, task.seq, Chunks::default(), Layout::DEVICE, task.schedule, device, &mut weights);
         let mut losses = Losses::default();
         for step in 0..task.steps {
             let (inputs, targets) = windows.batch(step, task.batch);
@@ -808,7 +841,7 @@ pub mod tests {
 
         let (model, losses) = reference(&task, &start, windows(&task, &text));
         let old = old_weights(&start);
-        let new: Vec<f32> = model.base_weights().flatten().copied().collect();
+        let new: Vec<f32> = model.base_weights().iter().flat_map(|piece| piece.iter().copied()).collect();
         let mut writer = spk2::Writer::new(TINY.base_numel(), 0.25);
         writer.feed(&new.iter().zip(&old).map(|(new, old)| new - old).collect::<Vec<_>>());
         let (block, entries) = writer.finish();
@@ -853,7 +886,7 @@ pub mod tests {
 
         let (model, _) = reference(&task, &start, windows(&task, &text));
         let old = old_weights(&start);
-        let new: Vec<f32> = model.base_weights().flatten().copied().collect();
+        let new: Vec<f32> = model.base_weights().iter().flat_map(|piece| piece.iter().copied()).collect();
         let dense = new.iter().zip(&old).flat_map(|(new, old)| bf16::from_f32(new - old).to_le_bytes());
         let dense: Vec<u8> = dense.collect();
         let rows = upload::engram_rows(model.engram().unwrap().weights(), &old[new.len()..], TINY.dim, 0.1, 0.995);

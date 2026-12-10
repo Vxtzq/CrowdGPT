@@ -18,9 +18,10 @@ use std::process::ExitCode;
 use serde_json::{Value, json};
 
 use crate::bench::ChunkArgs;
-use crate::devices::Selector;
+use crate::devices::{self, Selector};
 use crate::flat::Weights;
 use crate::model::{Model, ModelConfig, Schedule};
+use crate::placement;
 use crate::spk2;
 use crate::upload::{self, DeltaFile, EngramRows, Report};
 
@@ -35,6 +36,9 @@ pub struct Args {
 
     #[command(flatten)]
     chunks: ChunkArgs,
+
+    #[command(flatten)]
+    placement: placement::Args,
 }
 
 pub fn run(args: &Args) -> ExitCode {
@@ -103,8 +107,11 @@ fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
     }
 
     let device = args.device.open()?;
+    let memory_gb = args.placement.memory(&device);
+    let placed = args.placement.layout.place(&config, memory_gb, devices::is_cpu(&device), batch, seq);
     let mut weights = Weights::open(&file("weights.f32"))?;
-    let mut model = Model::new(config, seq, args.chunks.chunks(), schedule, &device, &mut weights);
+    let chunks = args.chunks.chunks(placed.loss_chunk);
+    let mut model = Model::new(config, seq, chunks, placed.layout, schedule, &device, &mut weights);
     if !weights.is_finished() {
         return Err("weights.f32 is longer than the model".into());
     }
@@ -130,7 +137,8 @@ fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
 
     let Some(frac) = text["sparseFrac"].as_f64() else { return Ok(()) };
     // Each piece of the base model, with what weights.f32 had there; the engram follows.
-    let pieces = || model.base_weights().flat_map(|weights| weights.chunks(1 << 20));
+    let base = model.base_weights();
+    let pieces = || base.iter().flat_map(|weights| weights.chunks(1 << 20));
     let before = |start: &mut Weights, len| start.take(len, |_| unreachable!("read from the file"));
     let mut start = Weights::open(&file("weights.f32"))?;
     let mut writer = spk2::Writer::new(pieces().map(<[f32]>::len).sum(), frac);

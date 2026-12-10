@@ -21,20 +21,17 @@ Names in `code` are client.py's.
   - client.py trains such a task in its non-cohort mode, but the server discards a delta from outside a pool.
   - So there is no calibration phase either, and no move to further slices (`ds.advance`).
 - **No NGD1.** When the server asks for `ngd1`, the delta is dense. The server refuses NGD1 with a 400.
-- **No degrade ladder.** On running out of memory, client.py:
+- **No degrade ladder.** crowdgpt-burn places the model as client.py does before training (`_plan_placement`, `_cohort_predegrade`). On running out of memory during training, client.py then:
   - halves the batch;
   - moves the head to RAM;
   - offloads the optimizer;
-  - or falls back to the CPU (`DegradeLadder`, `_cohort_predegrade`, `_optim_offload_ok`).
+  - or falls back to the CPU (`DegradeLadder`).
 
-  crowdgpt-burn has a single placement (see model.rs). Running out of GPU memory is a panic, and a panic during training stops training (exit code 6), as it would come back every round. So `oomDownscales` is always 0.
-- **Batch size.** It is always the pool's `targetBatchSize`.
-  - `declaredBatchSize` reports the same value: crowdgpt-burn has no local estimate like `recommend_batch_size`.
-  - For the same reason the task request declares 2 (`X-Client-Batch-Size` and `X-Client-Batch-Size-Declared`), the server's default `targetBatchSize`.
-  - With a `targetBatchSize` of 0 (the server's per-client mode), training stops.
+  In crowdgpt-burn running out of GPU memory is a panic, and a panic during training stops training (exit code 6), as it would come back every round. So `oomDownscales` is always 0.
+- **Batch size.** It is always the pool's `targetBatchSize`. With a `targetBatchSize` of 0 (the server's per-client mode), training stops.
 - **Backend.** `X-Client-Backend` is `BURN-` and Burn's runtime: `BURN-VULKAN` or `BURN-CPU`. client.py's names are PyTorch's runtimes (`CUDA`, `ROCM`, `MPS`, ...). The coordinator pools only clients with the same backend, so crowdgpt-burn trains alongside other crowdgpt-burn clients on the same runtime.
 - **Version.** `X-Client-Version` is 4.23, the client.py release whose protocol crowdgpt-burn speaks.
-- **GPU memory** is declared with `--vram-gb`, 8 GB by default; client.py measures it. The coordinator gives a pool 500 steps per 8 GB of its smallest member's memory.
+- **GPU memory** is measured through Vulkan, the API Burn trains through: the device-local heap, and what `VK_EXT_memory_budget` leaves this process of it. client.py asks CUDA or ROCm. The margins and the share of RAM an integrated GPU may take are client.py's, and so is `--vram-gb`, which only lowers the figure.
 - **GPU name.** `X-Client-Gpu-Name` is the adapter's name from wgpu, which can differ from torch's. `X-Client-Compute-Cap` is empty, as client.py sends it off CUDA.
 - **Own state.** The saved session (`auth_token.json`), the install's id (`device_id.json`) and the measured speed (`throughput.json`) are crowdgpt-burn's own, in `checkpoints/crowdgpt-burn/`. To the coordinator it is another device, and the two clients' speeds don't mix.
 - **Delta files** go to `checkpoints/crowdgpt-burn/` too. client.py deletes the `delta-*.gz` files in `checkpoints/` that are older than an hour, even one crowdgpt-burn is still uploading. crowdgpt-burn removes its own the same way.
@@ -59,6 +56,7 @@ Names in `code` are client.py's.
 
 ## Same math, other last bits
 
+- **Attention.** Its backward is written by hand, as FlashAttention's is: it recomputes the attention weights a block of query positions at a time (`--attn-chunk`) rather than keeping them, as torch's fused attention does. Its sums run in another order.
 - **Loss on the CPU.** On the real weights, torch's fp32 `log_softmax` over 151,669 entries is off by about 7e-5. crowdgpt-burn's value agrees with a 64-bit cross-entropy.
 - **SPK2 ties.** When values tie in |value| at a chunk's top-m cut, crowdgpt-burn keeps the lowest offsets. numpy's `argpartition` picks a different way depending on the CPU (with AVX2 or without).
 - **Engram rows.** Row masses are summed the way ATen's 8-lane CPU kernel sums them. A torch build with AVX-512 (16 lanes), or a GPU engram, can differ in the last bit, and so pick other rows at the cut.
@@ -81,6 +79,8 @@ Names in `code` are client.py's.
   - Coordinators: `CROWDGPT_ORCHESTRATORS`, further coordinators to move on to when one can't be reached. crowdgpt-burn already moves on, but knows only `--server`.
   - Mid-task checkpoints: `CROWDGPT_UNIT_CHECKPOINT_EVERY` (`UnitCheckpoint`), off by default.
 - **Several GPUs:** `--gpu` workers and `CROWDGPT_GPUS`.
+- **Apple GPUs.** client.py trains on MPS. This build has only Burn's Vulkan runtime, so on macOS crowdgpt-burn trains on the CPU.
+- **Other modes of client.py:** `--dry-run`, `--doctor` and `--debug`.
 - **The log file** `logs/client.log` and its options (`CROWDGPT_LOG_FILE`, `CROWDGPT_LOG_LEVEL`, `CROWDGPT_LOG_MAX_BYTES`, `CROWDGPT_LOG_BACKUPS`).
 - **Weight cache housekeeping:**
   - the old `hf_weights/<revision>/` layout;
@@ -88,5 +88,5 @@ Names in `code` are client.py's.
 
 ## Not on the roadmap yet
 
-- **Other modes of client.py:** `--dry-run`, `--doctor`, `--web`, `--debug` and the per-round timings (`TimingRecorder`).
+- **Other modes of client.py:** `--web` and the per-round timings (`TimingRecorder`).
 - **Experimental paradigms.** `--paradigm` and `CROWDGPT_PARADIGM` select solo, relora, dust or mosaic; crowdgpt-burn always reports `"paradigm": "backprop"`.

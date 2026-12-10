@@ -74,6 +74,11 @@ impl Selector {
     }
 }
 
+/// Burn's CPU backend.
+pub fn is_cpu(device: &Device) -> bool {
+    device.identity().is_none()
+}
+
 /// The device's name, as `X-Client-Gpu-Name` sends it; `CPU` for Burn's CPU backend.
 pub fn name(device: &Device) -> String {
     device.identity().map_or_else(|| "CPU".into(), |identity| identity.name)

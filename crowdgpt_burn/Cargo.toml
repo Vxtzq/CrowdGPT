@@ -8,6 +8,7 @@ description = "CrowdGPT training backend on Burn: Vulkan/Metal/WebGPU GPUs that 
 publish = false
 
 [dependencies]
+ash = "0.38"
 burn = { version = "0.22.1", features = ["vulkan", "flex", "fusion", "autotune"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
@@ -22,4 +23,5 @@ rpassword = "7"
 safetensors = "0.8"
 serde_json = "1"
 sha2 = "0.11"
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 tokio = { version = "1", features = ["fs", "io-util", "rt", "signal", "time"] }

@@ -1756,6 +1756,7 @@ dependencies = [
 name = "crowdgpt-burn"
 version = "0.1.0"
 dependencies = [
+ "ash",
  "burn",
  "chrono",
  "clap",
@@ -1770,6 +1771,7 @@ dependencies = [
  "safetensors 0.8.0",
  "serde_json",
  "sha2 0.11.3",
+ "sysinfo",
  "tokio",
 ]
 
