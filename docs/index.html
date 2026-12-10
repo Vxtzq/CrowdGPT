@@ -3894,18 +3894,22 @@ function buildLossSeries(rawData, W) {
   const ts = filtered.map(d => d.ts);
   const isInit = filtered.map(d => d.init);
   const pts = raw.slice();
-  // 15/8 : sur 2000 points un rayon de 60 (fenetre 121) gommait toute la structure et la
-  // courbe paraissait synthetique. L'agregation par colonne de pixels, faite plus bas,
-  // suffit a supprimer l'effet "bande verticale" ; le lissage ne doit que retirer le bruit.
-  const radius = 15, sigma = 8;
+  // Lissage en TEMPS, pas en nombre de points. Au debut les points sont espaces de 3 h
+  // (un par round), dans la partie dense il y en a ~28/h : un rayon en points melangeait
+  // donc 45 h au debut et 30 min a la fin, ce qui ecrasait la chute reelle 9 -> 3.7 en 19 h.
+  // Fenetre de 45 min : chaque point isole du debut garde sa vraie valeur, les pools denses
+  // sont moyennes.
+  const WIN_MS = 45 * 60 * 1000;
   for (let i = 0; i < raw.length; i++) {
-    const lo = Math.max(0, i - radius), hi = Math.min(raw.length, i + radius + 1);
+    const lo = Math.max(0, i - 300), hi = Math.min(raw.length, i + 301);
     let sum = 0, wsum = 0;
     for (let j = lo; j < hi; j++) {
-      const w = Math.exp(-0.5 * Math.pow((j - i) / sigma, 2));
+      const dt = Math.abs(ts[j] - ts[i]);
+      if (dt > 3 * WIN_MS) continue;
+      const w = Math.exp(-0.5 * Math.pow(dt / WIN_MS, 2));
       sum += raw[j] * w; wsum += w;
     }
-    pts[i] = sum / wsum;
+    pts[i] = wsum > 0 ? sum / wsum : raw[i];
   }
   // Les points d'ancrage (s'il y en a) ne sont jamais lisses.
   for (let i = 0; i < pts.length; i++) if (isInit[i]) pts[i] = raw[i];
