@@ -47,8 +47,13 @@ already-installed client is guaranteed to receive:
 2. **The package check** (`_ensure_package`): before importing anything, it compares the version in
    `crowdgpt/client/__init__.py` with its own. If the package is missing or older, it downloads the
    files the signed manifest pins and verifies each hash before writing any of them.
-3. **Compatibility**: `client.<name>` still resolves names that live in the package (reading,
-   assigning and `mock.patch`), so tools and tests that `import client` keep working.
+3. **The package state**: at every start it compares the files on disk with a signed manifest kept
+   next to them, without the network. Files that differ put the client in "dev mode": they are used
+   as they are, and updates are offered instead of installed.
+
+`client.py` imports every module of the package under its own name, so code that loads it reaches
+the client's code as `client.<module>.<name>`, for example `client.rounds.run_single_round_wrapper`.
+The names of the old single file (`client.SotaGPT`, `client.DIM`) no longer resolve.
 
 The code is in `crowdgpt/client/`:
 

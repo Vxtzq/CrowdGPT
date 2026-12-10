@@ -19,8 +19,7 @@ What someone running or operating the client can notice.
   before and after the split, by a benchmark of the old and new client on the same GPU (within
   1% in bf16), and by a full real task trained on a ROCm GPU.
 - The coordinator protocol, the delta formats, the signed-release trust model and the public keys.
-- `client.py` stays the entry point, with the same arguments. `client.<name>` still resolves
-  every function and constant the single file had, so external scripts keep working.
+- `client.py` stays the entry point, with the same arguments.
 - `requirements*.txt`, `install.sh`, `install.bat`, `installer.py` and the Docker images install
   the same packages as before.
 
@@ -71,6 +70,16 @@ What someone running or operating the client can notice.
 
 **Changed behaviour**
 
+- **`client.<name>` no longer resolves the names that moved into the package.** A script that did
+  `import client; client.SotaGPT` now uses `client.transformer.SotaGPT`, or imports
+  `crowdgpt.client.model.transformer`. The tests, `scripts/` and `experiments/` were rewritten this
+  way (870 uses). An earlier state of this branch kept the old names working through a
+  compatibility layer; it was removed.
+- An update is `client.py` and `client.html`: `_apply_update` refuses fewer than two files and
+  ignores anything after them.
+- In dev mode (files that differ from the signed release) a saved or default "auto" update policy
+  behaves as "ask". `CROWDGPT_UPDATE_POLICY=auto` restores automatic updates.
+
 - When the desktop window cannot open because `pywebview` is missing, the error now says which
   command to use instead.
 - `install_old.sh` and `install_old.bat` are removed: `installer.py` already picks the ROCm 6.0
@@ -85,7 +94,7 @@ What someone running or operating the client can notice.
 
 | Before | After |
 |---|---|
-| `client.py`, 8,681 lines | `client.py`, 582 lines (trust root, package check, compatibility facade) and `crowdgpt/client/`, about 145 files |
+| `client.py`, 8,681 lines | `client.py`, 617 lines (trust root, package check, package state) and `crowdgpt/client/`, about 145 files |
 | `crowd_web.py`, `crowd_sparse.py`, `crowd_mtp.py`, paradigm and MX250 files in the root | `crowdgpt/client/app/`, `transfer/`, `training/`, `training/paradigms/`, `training/lowmem/mx250/` |
 | `crowdgpt_ng/` | `crowdgpt/ng/` (imports change from `crowdgpt_ng` to `crowdgpt.ng`) |
 | `hivemind_bridge.py`, loss-check files | `crowdgpt/hivemind/` |
@@ -94,7 +103,8 @@ What someone running or operating the client can notice.
 | `Dockerfile`, `docker-compose*.yml` | `docker/` |
 | `client_legacy.py`, `install_old.sh`, `install_old.bat` | removed |
 
-The client package has six areas with one-way imports, enforced by a test:
+The client package has six areas. Its modules do not import each other in a circle, which a test
+enforces; the areas themselves are not layered (`device`, `model` and `training` use each other):
 
 - `core/`: configuration, storage, logging, timing, profiler
 - `device/`: hardware probe, backend choice, memory budget and placement

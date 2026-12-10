@@ -369,15 +369,14 @@ class StartUpLogTest(unittest.TestCase):
 
 class DoctorTest(unittest.TestCase):
     def report(self, state, differs=()):
-        with mock.patch.multiple(client, _doctor_package_version=mock.DEFAULT, get_available_backends=mock.DEFAULT,
-                                 _doctor_update_probe=mock.DEFAULT, _doctor_http_probe=mock.DEFAULT,
-                                 _doctor_self_test=mock.DEFAULT) as probes, \
+        with mock.patch.multiple(client.doctor_probes, _doctor_package_version=mock.DEFAULT, _doctor_update_probe=mock.DEFAULT,
+                                 _doctor_http_probe=mock.DEFAULT, _doctor_self_test=mock.DEFAULT) as probes, \
+             mock.patch.object(client.hwprobe, "get_available_backends", return_value={"cpu": True}), \
              mock.patch.object(client, "PACKAGE_STATE", state), mock.patch.object(client, "PACKAGE_DIFFERS", tuple(differs)):
-            probes["get_available_backends"].return_value = {"cpu": True}
             probes["_doctor_update_probe"].return_value = {"checked": False, "error": ""}
             probes["_doctor_http_probe"].return_value = {"ok": True, "status": 200, "ms": 1}
             probes["_doctor_self_test"].return_value = {"status": "ok", "detail": "fixture"}
-            report = client._doctor_collect_report(argparse.Namespace(server="https://example.invalid", backend="cpu", vram_gb=0))
+            report = client.doctor_report._doctor_collect_report(argparse.Namespace(server="https://example.invalid", backend="cpu", vram_gb=0))
         (check,) = [c for c in report["checks"] if (c["category"], c["name"]) == ("Client", "package")]
         return report, check
 
@@ -405,9 +404,6 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("crowdgpt/release.txt or docs/version.txt", check["detail"])
         self.assertEqual(report["client"]["package"], {"state": "unknown", "differs": []})
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class DevModeUpdatePolicyTest(unittest.TestCase):
@@ -455,3 +451,7 @@ class DevModeUpdatePolicyTest(unittest.TestCase):
             self.policy._check_updates_between_rounds(lambda name, data=None: events.append(name))
         update.assert_not_called()
         self.assertEqual(events, ["update_available"])
+
+
+if __name__ == "__main__":
+    unittest.main()

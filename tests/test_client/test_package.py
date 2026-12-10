@@ -53,18 +53,26 @@ class LayoutTest(unittest.TestCase):
     def test_package_version_is_the_client_version(self):
         self.assertEqual(client._package_version(REPO), client.CLIENT_VERSION)
 
-    def test_a_module_imports_only_modules_that_come_before_it(self):
-        # client._MODULES is the import order; launcher comes first and is bound by client.py.
-        names = ["launcher"] + [m.__name__.rsplit(".", 1)[1] for m in client._MODULES]
-        self.assertEqual(len(names), len(set(names)))
-        order = {m: i for i, m in enumerate(names)}
-        for name in names:
-            for node in ast.parse(module_source(name)).body:
+    def test_package_modules_do_not_import_each_other_in_a_circle(self):
+        # Top-level imports only: an import inside a function is how a deliberate back-reference is written.
+        files = {p.relative_to(CLIENT_PACKAGE).with_suffix("").as_posix().replace("/", "."): p
+                 for p in CLIENT_PACKAGE.rglob("*.py") if p.name != "__init__.py"}
+        imports = {}
+        for name, path in files.items():
+            found = set()
+            for node in ast.parse(path.read_text(encoding="utf-8")).body:
                 if not (isinstance(node, ast.ImportFrom) and (node.module or "").startswith("crowdgpt.client")): continue
-                for alias in node.names:
-                    if alias.name not in order: continue          # an optional leaf module, not one of the ordered ones
-                    with self.subTest(module=name, imports=alias.name):
-                        self.assertLess(order[alias.name], order[name])
+                base = node.module[len("crowdgpt.client"):].lstrip(".")
+                if base in files: found.add(base)                                   # from crowdgpt.client.core.config import X
+                found.update(f"{base}.{a.name}" for a in node.names if f"{base}.{a.name}" in files)   # from crowdgpt.client.core import config
+            imports[name] = found - {name}
+        self.assertGreater(sum(map(len, imports.values())), 100)        # the imports were really read
+        done = set()
+        while len(done) < len(imports):
+            ready = [m for m in imports if m not in done and imports[m] <= done]
+            self.assertTrue(ready, "import cycle among: " + ", ".join(
+                f"{m} -> {sorted(imports[m] - done)}" for m in sorted(imports) if m not in done))
+            done.update(ready)
 
     def test_the_signing_tool_pins_the_same_files(self):
         # scripts/sign_release.py evaluates client.py's own declarations instead of importing the client.
@@ -172,61 +180,6 @@ class EnsurePackageTest(unittest.TestCase):
         client._fetch_remote_version.side_effect = lambda: (None, None, None)
         with self.assertRaisesRegex(RuntimeError, "signed release could not be read"):
             client._ensure_package()
-
-
-class ClientNamespaceTest(unittest.TestCase):
-    """`client.X` for a name that lives in a package module."""
-
-    def test_reads_follow_the_owning_module(self):
-        self.assertIs(client.MAX_SEQ_LEN, client.config.MAX_SEQ_LEN)
-        self.assertIs(client.run_single_round_wrapper, client.rounds.run_single_round_wrapper)
-        saved = client.device_state.train_backend
-        try:
-            client.device_state.train_backend = "set-by-the-package"
-            self.assertEqual(client.train_backend, "set-by-the-package")
-        finally:
-            client.device_state.train_backend = saved
-
-    def test_unknown_names_raise(self):
-        with self.assertRaises(AttributeError):
-            client.no_such_name_anywhere
-        self.assertFalse(hasattr(client, "no_such_name_anywhere"))
-
-    def test_assignment_reaches_the_owning_module(self):
-        saved = client.LOSS_CHUNK
-        try:
-            client.LOSS_CHUNK = 7
-            self.assertEqual(client.config.LOSS_CHUNK, 7)
-        finally:
-            client.LOSS_CHUNK = saved
-        self.assertEqual(client.config.LOSS_CHUNK, saved)
-        self.assertNotIn("LOSS_CHUNK", client.__dict__.maps[0])     # never copied into client.py's own namespace
-
-    def test_a_shared_import_is_replaced_everywhere(self):
-        fake = object()
-        users = [m for m in client._MODULES if "requests" in vars(m)]
-        self.assertGreater(len(users), 1)
-        with mock.patch.object(client, "requests", fake):
-            self.assertTrue(all(m.requests is fake for m in users))
-            self.assertIs(client.__dict__.maps[0]["requests"], fake)      # client.py's own code uses it too
-        self.assertTrue(all(m.requests is not fake for m in users))
-
-    def test_patch_restores_also_when_nested_or_created(self):
-        original = client.config.LOSS_CHUNK
-        with mock.patch.object(client, "LOSS_CHUNK", 1):
-            with mock.patch.object(client, "LOSS_CHUNK", 2, create=True):
-                self.assertEqual(client.config.LOSS_CHUNK, 2)
-            self.assertEqual(client.config.LOSS_CHUNK, 1)
-        self.assertEqual(client.config.LOSS_CHUNK, original)
-
-    def test_names_of_client_py_stay_its_own(self):
-        with mock.patch.object(client, "CLIENT_VERSION", "0.0-test"):
-            self.assertEqual(client.launcher.CLIENT_VERSION, "0.0-test")   # what the package reads
-        self.assertNotEqual(client.launcher.CLIENT_VERSION, "0.0-test")
-
-    def test_dir_lists_package_names(self):
-        self.assertIn("SotaGPT", dir(client))
-        self.assertIn("CLIENT_VERSION", dir(client))
 
 
 if __name__ == "__main__":

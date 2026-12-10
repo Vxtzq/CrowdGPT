@@ -927,6 +927,13 @@ class ImportCrowdWeb(unittest.TestCase):
         for name in ("WebSink", "WebServer", "create_web_app", "render_web_html", "resolve_web_config",
                      "resolve_web_token", "is_loopback", "auth_required", "web_url", "_import_web_stack"):
             self.assertFalse(hasattr(client, name), name)
+        # ... nor in any module client.py imports: the web code is only loaded for --web.
+        loaded = [m for m in vars(client).values() if getattr(m, "__name__", "").startswith("crowdgpt.client.")]
+        self.assertGreater(len(loaded), 100)
+        for module in loaded:
+            for name in ("WebSink", "WebServer", "create_web_app", "render_web_html", "resolve_web_config",
+                         "resolve_web_token", "is_loopback", "auth_required", "web_url", "_import_web_stack"):
+                self.assertFalse(hasattr(module, name), f"{module.__name__}.{name}")
 
 
 _HAVE_WEB = all(importlib.util.find_spec(m) for m in ("fastapi", "httpx", "uvicorn"))

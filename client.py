@@ -119,7 +119,7 @@ os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 # asked for. One worker still answers any lazy compile; the other 31 are pure overhead.
 os.environ.setdefault("TORCHINDUCTOR_COMPILE_THREADS", "1")
 
-import sys, io, re, base64, collections, datetime, hashlib, logging, shutil, subprocess, time, types
+import sys, io, re, base64, datetime, hashlib, logging, shutil, subprocess, time
 _DOCTOR_ONLY = __name__ == "__main__" and "--doctor" in sys.argv[1:]
 if _DOCTOR_ONLY:
     sys.dont_write_bytecode = True
@@ -610,61 +610,8 @@ from crowdgpt.client.transfer import download, accounts, delta_codec, transport,
 from crowdgpt.client.training import head_projection, degrade_ladder, mtp_hook, paradigm_hook, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, loss_summary, round_autocast, cross_entropy, trainstep, model_build, multigpu, rounds
 from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, update_policy, event_sink, tui_text, run_control, webpage, arguments, stall_watchdog, hw_warmup, ui_watchdog, account_cli, doctor_probes, doctor_report, doctor, api_account, api_devices, api_updates, tui_events, tui_keys, tui_labels, tui_panels, tui, api_training, jsapi, gui, headless, web_runner, cli
 
-_MODULES = (
-    webviewlib, param_layout, richlib, phase_timing, errors, storage, ui_prefs, migration, device_id,
-    filelog, download, config, accounts, delta_codec, device_state, jsonsafe, tokenizer, icons,
-    logos, win_icon, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate,
-    batch_sizing, transport, throughput, placement, rotary, kernels, kernel_select, attention, swiglu,
-    transformer_block, engram, compiling, client_headers, dataset, heartbeat, round_wait, task_fetch, head_projection,
-    degrade_ladder, chunked_upload, mtp_hook, envvars, offload_plan, paradigm_hook, offload_adamw, engram_adam, adamw,
-    unit_checkpoint, gradients, projection, warmup, guard, heap, dense_delta, sparse_delta, engram_delta,
-    ngd1, learning_rate, task_meta, upload, update_policy, hf_cache, weights, autopause, backend_setup,
-    event_sink, tui_text, run_control, webpage, arguments, stall_watchdog, hw_warmup, ui_watchdog, account_cli,
-    doctor_probes, doctor_report, doctor, base_weights, embedding, residency, api_account, api_devices, api_updates,
-    tui_events, tui_keys, tui_labels, tui_panels, tui, delta_encode, loss_summary, round_autocast, memory_probe,
-    profiler, cross_entropy, trainstep, block_runner, transformer, model_build, multigpu, rounds, api_training,
-    jsapi, gui, headless, web_runner, cli,
-)
-
-def _owners(name):
-    """The package modules whose namespace holds `name`."""
-    return [m for m in _MODULES if name in vars(m)]
-
-# `client.<name>` for names that moved into crowdgpt.client, so tools and tests that use the client
-# as a module see what they saw when it was one file:
-#   - reading a name gives the current value from the module that defines it;
-#   - assigning or deleting it does so there (and in every module that imports it, for a shared
-#     import such as `requests`), so `client.X = value` reaches the code that uses X;
-#   - `vars(client)` shows this file's names followed by the package's, which is what lets
-#     `mock.patch.object(client, "X", ...)` find X and put the original back afterwards.
-# Names defined in this file are ordinary attributes.
-def __getattr__(name):
-    for m in _owners(name): return vars(m)[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-class _Client(types.ModuleType):
-    @property
-    def __dict__(self):
-        return collections.ChainMap(globals(), *map(vars, _MODULES))
-
-    def __setattr__(self, name, value):
-        owners = _owners(name)
-        if name in globals() or not owners: super().__setattr__(name, value)
-        for m in owners: setattr(m, name, value)
-
-    def __delattr__(self, name):
-        owners = _owners(name)
-        if name in globals() or not owners: super().__delattr__(name)
-        for m in owners: delattr(m, name)
-
-    def __dir__(self):
-        return sorted(self.__dict__)
-
-# A copy loaded by path and never registered in sys.modules has no module object to give the
-# class to; reading still works through __getattr__ above.
-_self = sys.modules.get(__name__)
-if _self is not None and vars(_self) is globals(): _self.__class__ = _Client
-del _self
+# Every module of the package is imported above under its own name, so code that loads this file
+# reaches the client's code as `client.<module>.<name>`, e.g. `client.rounds.run_single_round_wrapper`.
 
 if __name__ == "__main__":
     cli.main()
