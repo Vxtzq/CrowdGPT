@@ -1553,6 +1553,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
         <div class="loss-panel-title" data-i18n="status.chart.title">Training loss history</div>
         <div class="loss-panel-value" id="loss-last">—</div>
       </div>
+      <div class="loss-panel-sub" id="loss-span" style="text-align:left;margin:-4px 0 8px"></div>
       <div class="loss-graph-wrap">
         <canvas id="loss-graph-canvas"></canvas>
         <div class="loss-graph-empty" id="loss-graph-empty" data-i18n="status.chart.waiting">Waiting for data…</div>
@@ -4001,6 +4002,22 @@ function drawLossGraph() {
   const t0 = tss ? tss[0] : 0;
   const t1 = tss ? tss[tss.length - 1] : 0;
   const timeSpan = (tss && t1 > t0) ? (t1 - t0) : 0;
+  // Diagnostic visible : ce que le graphe a REELLEMENT recu. Si ca affiche 3 jours alors que
+  // l'echelle est en temps, le probleme est la donnee, pas l'axe — plus besoin de deviner.
+  {
+    const el = document.getElementById('loss-span');
+    if (el) {
+      if (!tss) el.textContent = `${rawData.length.toLocaleString()} points (sans horodatage)`;
+      else {
+        const d0 = new Date(t0).toISOString().slice(0, 10);
+        const d1 = new Date(t1).toISOString().slice(0, 10);
+        const days = Math.max(1, Math.round((t1 - t0) / 86400000));
+        const runs = [...new Set((rawData || []).map(p => p.run).filter(Boolean))];
+        el.textContent = `${rawData.length.toLocaleString()} points · ${days} jours · ` +
+          `${d0} → ${d1}` + (runs.length > 1 ? ` · ${runs.join(' / ')}` : '');
+      }
+    }
+  }
   const xAt = (i) => timeSpan
     ? pad + (tss[i] - t0) / timeSpan * pW
     : pad + (vals.length > 1 ? i / (vals.length - 1) : 0) * pW;
