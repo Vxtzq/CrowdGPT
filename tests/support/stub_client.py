@@ -151,4 +151,4 @@ _TEMPLATE = "<html><img src='__LOGO__'><img src='__LOGO_DARK__'>v__VERSION__<scr
 
 def _parse(*argv):
     with mock.patch("sys.argv", ["client.py", *argv]):
-        return client.parse_args()
+        return client.arguments.parse_args()

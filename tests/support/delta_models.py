@@ -75,7 +75,7 @@ def _write(model, ref) -> bytes:
 
     with _quiet():
         import client as C
-    C._write_base_delta_bf16(_Gz(), model, ref)
+    C.dense_delta._write_base_delta_bf16(_Gz(), model, ref)
     return sink.getvalue()
 
 

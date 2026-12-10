@@ -106,8 +106,8 @@ class PersistenceTest(_Base):
         # A fresh interpreter, i.e. a restarted client, reading the same file.
         out = Path(self.tmp.name) / "headers.json"
         code = ("import json, sys; from pathlib import Path; import client; "
-                "client.THROUGHPUT_FILE = Path(sys.argv[1]); "
-                "Path(sys.argv[2]).write_text(json.dumps(client._hardware_headers()))")
+                "client.throughput.THROUGHPUT_FILE = Path(sys.argv[1]); "
+                "Path(sys.argv[2]).write_text(json.dumps(client.client_headers._hardware_headers()))")
         env = dict(os.environ, PYTHONPATH=str(REPO))
         subprocess.run([sys.executable, "-c", code, str(self.path), str(out)], cwd=self.tmp.name,
                        env=env, check=True, timeout=300, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

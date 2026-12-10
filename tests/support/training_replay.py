@@ -54,12 +54,12 @@ def task_settings(client, task):
     """The task's settings as the client itself reads them."""
     logs = []
     emit = lambda ev, data=None: logs.append((ev, data))
-    tid, gs, sl, cohort, seed, steps, bs, accum, autocast, optim = client._parse_task_meta(task, emit)
-    lr, lr_from_server = client._parse_target_lr(task, emit=emit)
-    warmup, warmup_from_server = client._parse_target_warmup_steps(task, emit=emit)
+    tid, gs, sl, cohort, seed, steps, bs, accum, autocast, optim = client.task_meta._parse_task_meta(task, emit)
+    lr, lr_from_server = client.learning_rate._parse_target_lr(task, emit=emit)
+    warmup, warmup_from_server = client.learning_rate._parse_target_warmup_steps(task, emit=emit)
     return {"cohort": bool(cohort), "seed": seed, "steps": steps, "batch_size": bs, "accum": accum, "autocast": autocast,
             "optimizer": optim, "lr": lr, "lr_from_server": bool(lr_from_server), "warmup": warmup,
-            "warmup_from_server": bool(warmup_from_server), "emb_shared": client._emb_shared_beta(task.get("createdAt"))}
+            "warmup_from_server": bool(warmup_from_server), "emb_shared": client.projection._emb_shared_beta(task.get("createdAt"))}
 
 
 class _Ladder:
@@ -79,19 +79,19 @@ def replay(fixture_dir):
     accum = int(settings["accum"]); seq = int(tokens.shape[2]) - 1
     cpu = torch.device("cpu")
     emit = lambda *a, **k: None
-    with _patched(client, MAX_SEQ_LEN=seq, train_device=cpu, train_backend="CPU", **SMALL):
+    with _patched(client.config, MAX_SEQ_LEN=seq, **SMALL), _patched(client.device_state, train_device=cpu, train_backend="CPU"):
         torch.manual_seed(MODEL_SEED)
-        model = client.SotaGPT("CPU", cpu, gpu_layers=0, bs=int(tokens.shape[1]), sl=seq)
+        model = client.transformer.SotaGPT("CPU", cpu, gpu_layers=0, bs=int(tokens.shape[1]), sl=seq)
         model.train()
         params = dict(model.named_parameters())
         start = {name: params[name].detach().clone() for name in TRACKED}
-        ob, oe = client._build_optimizers(model, lr=settings["lr"], force_mode="adamw32", force_lr=True)
-        guard = client._NonFiniteGuard(warmup_steps=settings["warmup"], base_lr=settings["lr"], eng_lr=settings["lr"])
+        ob, oe = client.adamw._build_optimizers(model, lr=settings["lr"], force_mode="adamw32", force_lr=True)
+        guard = client.guard._NonFiniteGuard(warmup_steps=settings["warmup"], base_lr=settings["lr"], eng_lr=settings["lr"])
         losses = []
         for k in range(tokens.shape[0]):
             window = torch.from_numpy(tokens[k].astype("int64"))
             x, y = window[:, :-1].contiguous(), window[:, 1:].contiguous()
-            lo, _cards = client._train_step(model, x, y, seq, False, None, 1.0 / accum, False, _Ladder(), emit)
+            lo, _cards = client.trainstep._train_step(model, x, y, seq, False, None, 1.0 / accum, False, _Ladder(), emit)
             losses.append(float(lo.item()) * accum)
             if (k + 1) % accum == 0:
                 assert guard.step(model, ob, oe, emit, k + 1, settings["emb_shared"])
