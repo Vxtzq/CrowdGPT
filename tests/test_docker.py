@@ -95,17 +95,14 @@ class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
         self.assertNotIn("--no-update", args)
         self.assertEqual(rocm, "unset")   # deprecated: setting it would make the client warn on every start
 
-    def test_rocm_zero_is_read_as_no_update(self):
-        args, cwd, rocm, app, _ = self.run_entrypoint({"CROWDGPT_ROCM_AUTOUPDATE": "0"})
-        self.assertIn("--no-update", args)
-        self.assertEqual(cwd.resolve(), app.resolve())   # the image's client, as with CROWDGPT_NO_UPDATE=1
-        self.assertEqual(rocm, "0")                      # still passed on, so the client warns about it
-
-    def test_other_rocm_values_change_nothing(self):
-        args, cwd, rocm, _, data = self.run_entrypoint({"CROWDGPT_ROCM_AUTOUPDATE": "1"})
-        self.assertNotIn("--no-update", args)
-        self.assertEqual(cwd.resolve(), (data / "client").resolve())
-        self.assertEqual(rocm, "1")
+    def test_rocm_values_are_left_to_the_client(self):
+        """The entrypoint cannot tell the backend; the client reads 0 as CROWDGPT_NO_UPDATE=1 on ROCm only."""
+        for value in ("0", "1"):
+            with self.subTest(value=value):
+                args, cwd, rocm, _, data = self.run_entrypoint({"CROWDGPT_ROCM_AUTOUPDATE": value})
+                self.assertNotIn("--no-update", args)
+                self.assertEqual(cwd.resolve(), (data / "client").resolve())
+                self.assertEqual(rocm, value)
 
     def test_empty_rocm_variable_from_compose_is_unset(self):
         self.assertEqual(self.run_entrypoint({"CROWDGPT_ROCM_AUTOUPDATE": ""})[2], "unset")

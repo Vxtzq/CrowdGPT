@@ -408,7 +408,7 @@ Set these in `.env` or in your shell:
 | `CROWDGPT_ROUNDS` | `0` | Stop after N rounds (`0` = unlimited) |
 | `CROWDGPT_ENGRAM` | `1` | Set `0` to disable engram training (~1.4 GB less RAM) |
 | `CROWDGPT_NO_UPDATE` | `0` | Set `1` to turn off client updates and run the image's client as built |
-| `CROWDGPT_ROCM_AUTOUPDATE` | unset | Deprecated, and the client warns when it is set. `0` is read as `CROWDGPT_NO_UPDATE=1`; other values do nothing |
+| `CROWDGPT_ROCM_AUTOUPDATE` | unset | Deprecated, and the client warns when it is set. On ROCm, `0` turns client updates off like `CROWDGPT_NO_UPDATE=1`, but keeps running the client in `/data/client`; other values do nothing |
 | `CROWDGPT_NO_TOKENIZER` | `1` | Skip loading tokenizer (`trust_remote_code=True`) in headless mode |
 | `CROWDGPT_NO_TUI` | `0` | Set `1` to force plain log lines even when attached to a TTY |
 | `CROWDGPT_DEBUG` | `0` | Verbose debug logging |

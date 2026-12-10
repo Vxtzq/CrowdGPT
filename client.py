@@ -680,17 +680,18 @@ ROCM_AUTOUPDATE_DEPRECATED = ("CROWDGPT_ROCM_AUTOUPDATE is deprecated. To disabl
 _ROCM_AUTOUPDATE_WARNED = threading.Event()
 
 def _no_update_env():
-    """True when the environment turns updates off: CROWDGPT_NO_UPDATE=1, or the deprecated
-    CROWDGPT_ROCM_AUTOUPDATE=0, which now means the same on every backend.
+    """True when the environment turns updates off: CROWDGPT_NO_UPDATE=1, or, on a ROCm build of PyTorch
+    only, the deprecated CROWDGPT_ROCM_AUTOUPDATE=0.
 
     Until 4.23 CROWDGPT_ROCM_AUTOUPDATE gated updates on ROCm by itself (they ran only when it was 1), so
     ROCm installs made with install.sh never updated. It no longer blocks anything on its own; any value
-    logs the deprecation warning once, and only 0 is read, as a toggle for CROWDGPT_NO_UPDATE=1."""
+    logs the deprecation warning once, and only 0 is read, as a toggle for CROWDGPT_NO_UPDATE=1 on ROCm."""
     rocm = os.environ.get("CROWDGPT_ROCM_AUTOUPDATE", "").strip()
     if rocm and not _ROCM_AUTOUPDATE_WARNED.is_set():
         _ROCM_AUTOUPDATE_WARNED.set()
         log.warning(ROCM_AUTOUPDATE_DEPRECATED)
-    return os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1" or rocm == "0"
+    rocm_off = rocm == "0" and bool(getattr(torch.version, "hip", None))
+    return os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1" or rocm_off
 
 def _offer_update(emit):
     """'Ask' mode: announce a newer signed release once per version; nothing is downloaded or installed."""

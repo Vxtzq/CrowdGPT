@@ -2,8 +2,8 @@
 
 Up to 4.23 the update check returned at once on ROCm unless CROWDGPT_ROCM_AUTOUPDATE=1, which only
 the Docker images set, so installs made with install.sh never updated. Now the backend never matters:
-CROWDGPT_NO_UPDATE=1 turns updates off, CROWDGPT_ROCM_AUTOUPDATE=0 is read as the same toggle, and any
-value of CROWDGPT_ROCM_AUTOUPDATE logs one deprecation warning.
+CROWDGPT_NO_UPDATE=1 turns updates off, CROWDGPT_ROCM_AUTOUPDATE=0 is read as the same toggle on a ROCm
+build of PyTorch only, and any value of CROWDGPT_ROCM_AUTOUPDATE logs one deprecation warning.
 
 Reuses the stubbed client import from test_coordinator_rejected: no torch, no GUI, no network.
 
@@ -64,10 +64,13 @@ class RocmUpdateGate(UpdateEnvTest):
             self.assertEqual(client._offer_update(lambda name, data=None: events.append(name)), "99.0")
         self.assertEqual(events, ["update_available"])
 
-    def test_zero_is_read_as_no_update_on_every_backend(self):
-        for hip in (ROCM, None):
+    def test_zero_is_read_as_no_update_on_rocm(self):
+        self.assertTrue(self._no_update(ROCM, ROCM_AUTOUPDATE="0")[0])
+
+    def test_zero_does_nothing_on_other_backends(self):
+        for hip in (None, ""):
             with self.subTest(hip=hip):
-                self.assertTrue(self._no_update(hip, ROCM_AUTOUPDATE="0")[0])
+                self.assertFalse(self._no_update(hip, ROCM_AUTOUPDATE="0")[0])
 
     def test_other_values_change_nothing(self):
         for value in (None, "", "1", "yes"):
