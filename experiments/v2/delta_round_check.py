@@ -81,7 +81,7 @@ for paradigm in ("", "relora", "solo", "mosaic"):
     names = [n for n, _ in model.named_parameters()]
     sink = _Sink()
     try:
-        C._write_base_delta_bf16(sink, model, ref)
+        C.dense_delta._write_base_delta_bf16(sink, model, ref)
         result = f"OK bytes={sink.n} expected={ref.numel() * 2}"
     except Exception as exc:  # noqa: BLE001 - the point is to capture the failure
         result = f"{type(exc).__name__}: {exc}"

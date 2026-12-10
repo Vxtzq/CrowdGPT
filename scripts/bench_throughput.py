@@ -74,20 +74,20 @@ def build(preset: str, seq: int | None, batch: int | None, layers: int | None,
           device: str | None = None) -> tuple[object, torch.device, str, dict]:
     client = load_client_module(REPO)
     cfg = dict(PRESETS[preset])
-    dev, backend = client.detect_training_backend(device)
+    dev, backend = client.hardware.detect_training_backend(device)
     sl = seq or cfg["seq"]
     bs = batch or cfg["batch"]
-    autocast = client._pick_autocast(backend)
-    attention = client._select_attention(dev, sl, autocast)
-    model = client.SotaGPT(backend, dev, gpu_layers=None, bs=bs, sl=sl, u8_override=False)
+    autocast = client.accel._pick_autocast(backend)
+    attention = client.kernel_select._select_attention(dev, sl, autocast)
+    model = client.transformer.SotaGPT(backend, dev, gpu_layers=None, bs=bs, sl=sl, u8_override=False)
     trimmed = 0
     if layers and layers < len(model.blocks):
         trimmed = len(model.blocks) - layers
         model.blocks = model.blocks[:layers]
     model.train()
     # Same call as client._build_model: compilation is always on.
-    client._apply_block_compile(model, bs, sl, autocast)
-    report = client._ATTN_REPORT.get(client._attn_key(dev), {})
+    client.compiling._apply_block_compile(model, bs, sl, autocast)
+    report = client.kernel_select._ATTN_REPORT.get(client.kernel_select._attn_key(dev), {})
     return model, dev, backend, {"seq": sl, "batch": bs, "preset": preset, "layers": len(model.blocks),
                                  "trimmedLayers": trimmed, "attention": attention,
                                  "attentionPolicy": report.get("policy"), "attentionTried": report.get("tried"),
@@ -96,20 +96,20 @@ def build(preset: str, seq: int | None, batch: int | None, layers: int | None,
 
 
 def step(model, client, dev, backend, sl: int, bs: int, opt, autocast: tuple[bool, torch.dtype], loss_chunk: int):
-    x = torch.randint(0, client.VOCAB_SIZE, (bs, sl), device=dev)
-    y = torch.randint(0, client.VOCAB_SIZE, (bs, sl), device=dev)
+    x = torch.randint(0, client.config.VOCAB_SIZE, (bs, sl), device=dev)
+    y = torch.randint(0, client.config.VOCAB_SIZE, (bs, sl), device=dev)
     enabled, dtype = autocast
     opt.zero_grad(set_to_none=True)
-    loss, _ = client._fwl(model, x, y, sl, enabled, dtype, 1.0, False, loss_chunk)
+    loss, _ = client.cross_entropy._fwl(model, x, y, sl, enabled, dtype, 1.0, False, loss_chunk)
     loss.backward()
     opt.step()
     return float(loss.detach())
 
 
 def run(model, client, dev, backend, sl: int, bs: int, steps: int, warmup: int, loss_chunk: int) -> dict:
-    autocast = client._pick_autocast(backend)
-    ob, oe = client._build_optimizers(model, 1e-4)
-    opt = client._MultiOpt([ob, oe])
+    autocast = client.accel._pick_autocast(backend)
+    ob, oe = client.adamw._build_optimizers(model, 1e-4)
+    opt = client.adamw._MultiOpt([ob, oe])
     for _ in range(warmup):
         step(model, client, dev, backend, sl, bs, opt, autocast, loss_chunk)
     _sync(dev)
@@ -192,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
 
     model, dev, backend, cfg = build(args.preset, args.seq, args.batch, args.layers, args.device)
     client = load_client_module(REPO)
-    loss_chunk = args.loss_chunk or client.LOSS_CHUNK
+    loss_chunk = args.loss_chunk or client.config.LOSS_CHUNK
     if args.no_ckpt:
         model.use_ckpt = False
         model.use_loss_ckpt = False

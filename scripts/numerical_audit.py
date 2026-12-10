@@ -26,7 +26,11 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-import client  # noqa: E402
+import client  # noqa: E402,F401  (checks the package and sets up logging, as at start-up)
+from crowdgpt.client.core import config  # noqa: E402
+from crowdgpt.client.device import hardware, vram_budget  # noqa: E402
+from crowdgpt.client.model import compiling, transformer  # noqa: E402
+from crowdgpt.client.training import cross_entropy, projection  # noqa: E402
 
 LOSS_RTOL = 1e-5
 GRAD_RTOL = 1e-4
@@ -57,7 +61,7 @@ def _stats(a, b):
 def run_step(model, x, y, sl):
     for p in model.parameters():
         p.grad = None
-    loss, _ = client._fwl(model, x, y, sl, False, None, 1.0, preview=False)
+    loss, _ = cross_entropy._fwl(model, x, y, sl, False, None, 1.0, preview=False)
     loss.backward()
     grads = {n: (p.grad.detach().clone() if p.grad is not None else None)
              for n, p in model.named_parameters()}
@@ -65,11 +69,11 @@ def run_step(model, x, y, sl):
 
 
 def audit(args) -> dict:
-    dev, backend = client.detect_training_backend(args.device)
-    client.install_hard_vram_cap(dev)
-    client._EMB_SHARED = 1.0          # the projection runs in the optimizer step, not the audited backward
+    dev, backend = hardware.detect_training_backend(args.device)
+    vram_budget.install_hard_vram_cap(dev)
+    projection._EMB_SHARED = 1.0          # the projection runs in the optimizer step, not the audited backward
     torch.manual_seed(0)              # identical weights on both sides
-    model = client.SotaGPT(backend, dev, gpu_layers=None, bs=args.batch, sl=args.seq)
+    model = transformer.SotaGPT(backend, dev, gpu_layers=None, bs=args.batch, sl=args.seq)
     model.train()
     model.use_ckpt = False
     model.use_loss_ckpt = False
@@ -77,18 +81,18 @@ def audit(args) -> dict:
     results = []
     for seed in range(args.seeds):
         g = torch.Generator(device="cpu").manual_seed(seed)
-        x = torch.randint(0, client.VOCAB_SIZE, (args.batch, args.seq), generator=g).to(dev)
-        y = torch.randint(0, client.VOCAB_SIZE, (args.batch, args.seq), generator=g).to(dev)
+        x = torch.randint(0, config.VOCAB_SIZE, (args.batch, args.seq), generator=g).to(dev)
+        y = torch.randint(0, config.VOCAB_SIZE, (args.batch, args.seq), generator=g).to(dev)
 
         # eager reference (blocks still eager)
         loss_e, grads_e = run_step(model, x, y, args.seq)
 
         # compile, warm up on a throwaway batch (different data, same shapes), then rerun the same step
-        ok = client._apply_block_compile(model, args.batch, args.seq)
+        ok = compiling._apply_block_compile(model, args.batch, args.seq)
         if not ok:
             raise SystemExit(f"compilation failed: {model._compile_status}")
-        xw, yw = torch.randint(0, client.VOCAB_SIZE, (args.batch, args.seq), device=dev), \
-                 torch.randint(0, client.VOCAB_SIZE, (args.batch, args.seq), device=dev)
+        xw, yw = torch.randint(0, config.VOCAB_SIZE, (args.batch, args.seq), device=dev), \
+                 torch.randint(0, config.VOCAB_SIZE, (args.batch, args.seq), device=dev)
         run_step(model, xw, yw, args.seq)
         loss_c, grads_c = run_step(model, x, y, args.seq)
 
@@ -114,7 +118,7 @@ def audit(args) -> dict:
         })
         # back to eager for the next seed's reference
         for i in list(getattr(model, "_compiled_blocks", ())):
-            client._set_block_compiled(model.blocks[i], False)
+            compiling._set_block_compiled(model.blocks[i], False)
         model._compiled_blocks = set()
     return {"schema": "ng-numerical-audit-1", "device": str(dev), "seq": args.seq,
             "batch": args.batch, "results": results}
@@ -123,7 +127,7 @@ def audit(args) -> dict:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--device", default=None, help="cpu / cuda / rocm / mps (default: auto)")
-    ap.add_argument("--seq", type=int, default=client.MAX_SEQ_LEN)
+    ap.add_argument("--seq", type=int, default=config.MAX_SEQ_LEN)
     ap.add_argument("--batch", type=int, default=2)
     ap.add_argument("--seeds", type=int, default=2)
     ap.add_argument("--json", action="store_true", help="print the report as JSON")

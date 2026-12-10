@@ -74,13 +74,13 @@ def child_weights(copy_dir, overrides, out_dir):
     config = _enter_copy(copy_dir, overrides)
     sys.argv = ["client.py", "--headless", "--no-update"]
     import torch
-    import client
+    import client  # noqa: F401  (checks the package and sets up logging, as at start-up)
     from safetensors.torch import save_file
     from crowdgpt.client.device import device_state
-    from crowdgpt.client.model import param_layout
+    from crowdgpt.client.model import param_layout, transformer
     device_state.train_device = torch.device("cpu"); device_state.train_backend = "CPU"
     torch.manual_seed(MODEL_SEED)
-    model = client.SotaGPT("CPU", device_state.train_device, gpu_layers=0, bs=2, sl=config.MAX_SEQ_LEN)
+    model = transformer.SotaGPT("CPU", device_state.train_device, gpu_layers=0, bs=2, sl=config.MAX_SEQ_LEN)
     flat = torch.cat([p.detach().reshape(-1) for n, p in model.named_parameters() if param_layout._is_server_param(n, {})])
     assert flat.numel() == config.EXPECTED_MODEL_SIZE, (flat.numel(), config.EXPECTED_MODEL_SIZE)
     engram = model.engram.table.weight.detach().reshape(-1)
