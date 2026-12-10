@@ -4067,6 +4067,32 @@ function drawLossGraph() {
   const pTs = P.ts || tss;
   const pRun = P.run || null;
   const pInit = P.init || null;
+
+  // Interpolation cubique MONOTONE (Fritsch-Carlson). Deux garanties qui manquaient a la
+  // spline libre : les points de controle restent dans [x_i, x_{i+1}] (donc pas de
+  // rebouclage quand les points sont a 1 px les uns des autres), et les pentes sont
+  // limitees a 3x la pente du segment (donc pas de depassement). Resultat : une descente
+  // lisse en exponentielle au debut, sans marche d'escalier, et une queue dense preservee.
+  const _n = P ? P.length : 0;
+  const _m = new Array(_n).fill(0);
+  if (_n >= 3) {
+    const _s = new Array(_n - 1);
+    for (let i = 0; i < _n - 1; i++) {
+      const dx = P[i + 1][0] - P[i][0];
+      _s[i] = dx > 0 ? (P[i + 1][1] - P[i][1]) / dx : 0;
+    }
+    _m[0] = _s[0];
+    _m[_n - 1] = _s[_n - 2];
+    for (let i = 1; i < _n - 1; i++) {
+      const s0 = _s[i - 1], s1 = _s[i];
+      if (s0 * s1 <= 0) { _m[i] = 0; continue; }        // extremum local : tangente plate
+      const lim = 3 * Math.min(Math.abs(s0), Math.abs(s1));
+      let v = (s0 + s1) / 2;
+      if (Math.abs(v) > lim) v = Math.sign(v) * lim;
+      _m[i] = v;
+    }
+  }
+
   const tracePath = (breakGaps) => {
     if (!P.length) return;
     ctx.moveTo(P[0][0], P[0][1]);
@@ -4076,7 +4102,13 @@ function drawLossGraph() {
                   (pTs[i] - pTs[i - 1]) > GAP_MS;
       const newRun = breakGaps && pRun && pRun[i] && pRun[i - 1] && pRun[i] !== pRun[i - 1];
       if (gap || newRun) { ctx.moveTo(P[i][0], P[i][1]); continue; }
-      ctx.lineTo(P[i][0], P[i][1]);
+      const h = P[i][0] - P[i - 1][0];
+      if (_n < 3 || !(h > 0.01)) { ctx.lineTo(P[i][0], P[i][1]); continue; }
+      const c1x = P[i - 1][0] + h / 3;
+      const c1y = Math.min(pad + pH, Math.max(pad, P[i - 1][1] + _m[i - 1] * h / 3));
+      const c2x = P[i][0] - h / 3;
+      const c2y = Math.min(pad + pH, Math.max(pad, P[i][1] - _m[i] * h / 3));
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, P[i][0], P[i][1]);
     }
   };
 
