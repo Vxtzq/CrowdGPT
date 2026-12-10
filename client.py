@@ -560,7 +560,7 @@ def _apply_update(new_files):
             except Exception: pass
 
 def check_for_update():
-    if getattr(torch.version, "hip", None) and os.environ.get("CROWDGPT_ROCM_AUTOUPDATE") != "1": return False
+    if _update_blocked(): return False
     remote, hash_py, hash_html = _fetch_remote_version()
     if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return False
     downloaded = _download_new_client(remote, hash_py, hash_html)
@@ -677,7 +677,13 @@ def _save_ui_pref(key, value):
         except OSError as e: log.warning(f"[ui] could not save appearance settings: {e}")
 
 def _update_blocked():
-    return bool(getattr(torch.version, "hip", None)) and os.environ.get("CROWDGPT_ROCM_AUTOUPDATE") != "1"
+    """CROWDGPT_ROCM_AUTOUPDATE=0 keeps a ROCm install on the version it has; anything else lets it update.
+
+    Until 4.23 it was the other way round: a ROCm install updated only when this was 1. That protected a
+    locally patched client.py from being overwritten, and the patch has been part of the release since, so
+    ROCm installs made with install.sh never received an update. --no-update and CROWDGPT_UPDATE_POLICY=off
+    turn updates off on every backend."""
+    return bool(getattr(torch.version, "hip", None)) and os.environ.get("CROWDGPT_ROCM_AUTOUPDATE") == "0"
 
 def _offer_update(emit):
     """'Ask' mode: announce a newer signed release once per version; nothing is downloaded or installed."""

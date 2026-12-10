@@ -65,7 +65,8 @@ if [ "$(id -u)" = "0" ]; then
     exec gosu "$USER_NAME" "$SELF" "$@"
 fi
 
-# Updates are on unless CROWDGPT_NO_UPDATE=1; client.py also needs this to update on ROCm.
+# Updates are on unless CROWDGPT_NO_UPDATE=1. Clients up to 4.23 also need this to update on ROCm;
+# CROWDGPT_ROCM_AUTOUPDATE=0 turns updates off on ROCm only.
 export CROWDGPT_ROCM_AUTOUPDATE="${CROWDGPT_ROCM_AUTOUPDATE:-1}"
 
 # The files the client's signed updater replaces. Everything else comes from the image.
