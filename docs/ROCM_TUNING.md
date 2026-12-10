@@ -35,7 +35,7 @@ relying on the optional paths.
 | `CROWDGPT_DISABLE_BNB` | unset | Set to `1` to force fp32 AdamW. |
 | `CROWDGPT_ENGRAM_GPU` | unset | Set to `1` to keep the engram table on the GPU when spare VRAM exceeds 2 GiB. Validated on gfx1150 (see below); still opt-in. |
 | `CROWDGPT_UMA_VRAM_SHARE` | `0.75` | On an APU, cap the budget at this share of physical RAM; clamped to 0.4-1.0. Ignored on discrete cards. |
-| `CROWDGPT_ROCM_AUTOUPDATE` | unset | Set to `0` to keep a ROCm install on the client version it has. Up to 4.23 updates were skipped on ROCm unless this was `1`; see "Updates" in the README. |
+| `CROWDGPT_ROCM_AUTOUPDATE` | unset | Deprecated, and the client warns when it is set. `0` is read as `CROWDGPT_NO_UPDATE=1` (updates off on any backend); use that instead. Other values do nothing. Up to 4.23 updates were skipped on ROCm unless this was `1`; see "Updates" in the README. |
 | `CROWDGPT_ROCM_SDPA` | per-arch | `0` forces the manual chunked attention kernel, `1` forces SDPA. Unset uses chunked attention on `gfx115*` (no enabled AOTriton backend) and SDPA elsewhere. |
 
 ## Measured on gfx1201 (RX 9070 XT), Docker

@@ -93,10 +93,22 @@ class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
     def test_updates_are_on_by_default(self):
         args, _, rocm, _, _ = self.run_entrypoint({})
         self.assertNotIn("--no-update", args)
+        self.assertEqual(rocm, "unset")   # deprecated: setting it would make the client warn on every start
+
+    def test_rocm_zero_is_read_as_no_update(self):
+        args, cwd, rocm, app, _ = self.run_entrypoint({"CROWDGPT_ROCM_AUTOUPDATE": "0"})
+        self.assertIn("--no-update", args)
+        self.assertEqual(cwd.resolve(), app.resolve())   # the image's client, as with CROWDGPT_NO_UPDATE=1
+        self.assertEqual(rocm, "0")                      # still passed on, so the client warns about it
+
+    def test_other_rocm_values_change_nothing(self):
+        args, cwd, rocm, _, data = self.run_entrypoint({"CROWDGPT_ROCM_AUTOUPDATE": "1"})
+        self.assertNotIn("--no-update", args)
+        self.assertEqual(cwd.resolve(), (data / "client").resolve())
         self.assertEqual(rocm, "1")
 
-    def test_rocm_opt_out_is_kept(self):
-        self.assertEqual(self.run_entrypoint({"CROWDGPT_ROCM_AUTOUPDATE": "0"})[2], "0")
+    def test_empty_rocm_variable_from_compose_is_unset(self):
+        self.assertEqual(self.run_entrypoint({"CROWDGPT_ROCM_AUTOUPDATE": ""})[2], "unset")
 
     def test_first_start_installs_the_image_client_in_data(self):
         args, cwd, _, app, data = self.run_entrypoint({})
@@ -274,11 +286,11 @@ class ComposeWebTest(unittest.TestCase):
                          "${CROWDGPT_NO_UPDATE:-0}")
         # The ROCm overlay uses Compose's !reset tag, which PyYAML cannot load.
         rocm = Path(ROOT, "docker-compose.rocm.yml").read_text()
-        self.assertIn('CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-1}"', rocm)
+        self.assertIn('CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-}"', rocm)
         prebuilt = yaml.safe_load(Path(ROOT, "docker-compose.rocm-prebuilt.yml").read_text())
         env = prebuilt["services"]["crowdgpt"]["environment"]
         self.assertEqual(env["CROWDGPT_NO_UPDATE"], "${CROWDGPT_NO_UPDATE:-0}")
-        self.assertEqual(env["CROWDGPT_ROCM_AUTOUPDATE"], "${CROWDGPT_ROCM_AUTOUPDATE:-1}")
+        self.assertEqual(env["CROWDGPT_ROCM_AUTOUPDATE"], "${CROWDGPT_ROCM_AUTOUPDATE:-}")
 
     def test_web_variables_are_documented(self):
         keys = [k for k in self.service["environment"] if k.startswith("CROWDGPT_WEB")]

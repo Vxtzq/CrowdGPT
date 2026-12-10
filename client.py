@@ -560,7 +560,6 @@ def _apply_update(new_files):
             except Exception: pass
 
 def check_for_update():
-    if _update_blocked(): return False
     remote, hash_py, hash_html = _fetch_remote_version()
     if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return False
     downloaded = _download_new_client(remote, hash_py, hash_html)
@@ -676,18 +675,25 @@ def _save_ui_pref(key, value):
         try: _write_private(UI_PREFS_FILE, json.dumps(prefs))
         except OSError as e: log.warning(f"[ui] could not save appearance settings: {e}")
 
-def _update_blocked():
-    """CROWDGPT_ROCM_AUTOUPDATE=0 keeps a ROCm install on the version it has; anything else lets it update.
+ROCM_AUTOUPDATE_DEPRECATED = ("CROWDGPT_ROCM_AUTOUPDATE is deprecated. To disable automated updates, use "
+                              "CROWDGPT_NO_UPDATE=1 instead. Auto-updates for ROCm is now supported by default.")
+_ROCM_AUTOUPDATE_WARNED = threading.Event()
 
-    Until 4.23 it was the other way round: a ROCm install updated only when this was 1. That protected a
-    locally patched client.py from being overwritten, and the patch has been part of the release since, so
-    ROCm installs made with install.sh never received an update. --no-update and CROWDGPT_UPDATE_POLICY=off
-    turn updates off on every backend."""
-    return bool(getattr(torch.version, "hip", None)) and os.environ.get("CROWDGPT_ROCM_AUTOUPDATE") == "0"
+def _no_update_env():
+    """True when the environment turns updates off: CROWDGPT_NO_UPDATE=1, or the deprecated
+    CROWDGPT_ROCM_AUTOUPDATE=0, which now means the same on every backend.
+
+    Until 4.23 CROWDGPT_ROCM_AUTOUPDATE gated updates on ROCm by itself (they ran only when it was 1), so
+    ROCm installs made with install.sh never updated. It no longer blocks anything on its own; any value
+    logs the deprecation warning once, and only 0 is read, as a toggle for CROWDGPT_NO_UPDATE=1."""
+    rocm = os.environ.get("CROWDGPT_ROCM_AUTOUPDATE", "").strip()
+    if rocm and not _ROCM_AUTOUPDATE_WARNED.is_set():
+        _ROCM_AUTOUPDATE_WARNED.set()
+        log.warning(ROCM_AUTOUPDATE_DEPRECATED)
+    return os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1" or rocm == "0"
 
 def _offer_update(emit):
     """'Ask' mode: announce a newer signed release once per version; nothing is downloaded or installed."""
-    if _update_blocked(): return None
     remote, _hp, _hh = _fetch_remote_version()
     if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return None
     if remote not in _UPDATE_PROMPTED:
@@ -7965,7 +7971,7 @@ def parse_args():
                         "(e.g. '0,1' or 'all', or env CROWDGPT_GPUS)")
     p.add_argument("--rounds", type=int, default=0)
     p.add_argument("--no-tokenizer", action="store_true")
-    p.add_argument("--no-update", action="store_true")
+    p.add_argument("--no-update", action="store_true", help="skip update checks (or env CROWDGPT_NO_UPDATE=1)")
     p.add_argument("--no-engram", action="store_true")
     p.add_argument("--paradigm", default=os.environ.get("CROWDGPT_PARADIGM", ""),
                    choices=("", "backprop", "solo", "relora", "dust", "mosaic"),
@@ -7989,6 +7995,8 @@ def parse_args():
     p.add_argument("--web-token", default=None, help="fixed web UI token, 16+ characters (or env CROWDGPT_WEB_TOKEN)")
     p.add_argument("--version", action="version", version=f"crowdgpt-client {CLIENT_VERSION}")
     args = p.parse_args()
+    # The Docker entrypoint turns CROWDGPT_NO_UPDATE=1 into --no-update; read it here too for installs outside Docker.
+    if _no_update_env(): args.no_update = True
     if getattr(args, "paradigm", ""): os.environ["CROWDGPT_PARADIGM"] = str(args.paradigm)
     os.environ["CROWDGPT_DILOCO_INNER"] = str(int(getattr(args, "diloco_inner", 0) or 0))
     if args.json and not args.doctor:

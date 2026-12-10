@@ -1,8 +1,9 @@
-"""A ROCm build of PyTorch no longer stops the client from updating.
+"""CROWDGPT_ROCM_AUTOUPDATE is deprecated and no longer blocks updates by itself.
 
 Up to 4.23 the update check returned at once on ROCm unless CROWDGPT_ROCM_AUTOUPDATE=1, which only
-the Docker images set, so installs made with install.sh never updated. Now CROWDGPT_ROCM_AUTOUPDATE=0
-is an opt-out and nothing else about the backend matters.
+the Docker images set, so installs made with install.sh never updated. Now the backend never matters:
+CROWDGPT_NO_UPDATE=1 turns updates off, CROWDGPT_ROCM_AUTOUPDATE=0 is read as the same toggle, and any
+value of CROWDGPT_ROCM_AUTOUPDATE logs one deprecation warning.
 
 Reuses the stubbed client import from test_coordinator_rejected: no torch, no GUI, no network.
 
@@ -14,50 +15,88 @@ from unittest import mock
 
 from test_coordinator_rejected import client
 
+ROCM = "7.2.53211"
 
-class RocmUpdateGate(unittest.TestCase):
+
+class UpdateEnvTest(unittest.TestCase):
     def setUp(self):
         env = mock.patch.dict(os.environ); env.start(); self.addCleanup(env.stop)
         os.environ.pop("CROWDGPT_ROCM_AUTOUPDATE", None)
+        os.environ.pop("CROWDGPT_NO_UPDATE", None)
+        warned = mock.patch.object(client, "_ROCM_AUTOUPDATE_WARNED", client.threading.Event())
+        warned.start(); self.addCleanup(warned.stop)
         fetch = mock.patch.object(client, "_fetch_remote_version", return_value=(None, None, None))
         self.fetch = fetch.start(); self.addCleanup(fetch.stop)
 
-    def _on(self, hip, value=None):
-        """The update check with torch.version.hip and the variable as given: (blocked, manifest requests made)."""
-        if value is None: os.environ.pop("CROWDGPT_ROCM_AUTOUPDATE", None)
-        else: os.environ["CROWDGPT_ROCM_AUTOUPDATE"] = value
-        self.fetch.reset_mock()
-        with mock.patch.object(client.torch.version, "hip", hip, create=True):
-            blocked = client._update_blocked()
-            self.assertFalse(client.check_for_update())          # the stubbed manifest has no release
-            return blocked, self.fetch.call_count
+    def _set(self, **env):
+        for key, value in env.items():
+            name = f"CROWDGPT_{key}"
+            if value is None: os.environ.pop(name, None)
+            else: os.environ[name] = value
 
-    def test_a_rocm_build_checks_for_updates_without_any_variable(self):
-        self.assertEqual(self._on("7.2.53211"), (False, 1))
+    def _no_update(self, hip=ROCM, **env):
+        """parse_args() under the given env and torch.version.hip: (args.no_update, warnings logged)."""
+        self._set(**env)
+        with mock.patch.object(client.torch.version, "hip", hip, create=True), \
+             mock.patch.object(client.sys, "argv", ["client.py", "--headless"]), \
+             mock.patch.object(client.log, "warning") as warning:
+            no_update = client.parse_args().no_update
+        return no_update, [c.args[0] for c in warning.call_args_list]
 
-    def test_zero_keeps_a_rocm_install_on_its_version(self):
-        self.assertEqual(self._on("7.2.53211", "0"), (True, 0))
 
-    def test_one_and_other_values_let_it_update(self):
-        for value in ("1", "", "yes"):
-            with self.subTest(value=value):
-                self.assertEqual(self._on("7.2.53211", value), (False, 1))
-
-    def test_the_variable_means_nothing_on_other_backends(self):
-        for hip in (None, ""):
-            for value in (None, "0", "1"):
+class RocmUpdateGate(UpdateEnvTest):
+    def test_the_update_check_ignores_the_variable(self):
+        for hip in (ROCM, None):
+            for value in (None, "0", "1", "yes"):
                 with self.subTest(hip=hip, value=value):
-                    self.assertEqual(self._on(hip, value), (False, 1))
+                    self._set(ROCM_AUTOUPDATE=value)
+                    self.fetch.reset_mock()
+                    with mock.patch.object(client.torch.version, "hip", hip, create=True):
+                        self.assertFalse(client.check_for_update())   # the stubbed manifest has no release
+                    self.assertEqual(self.fetch.call_count, 1)
 
-    def test_ask_mode_announces_a_release_on_rocm_and_zero_silences_it(self):
+    def test_ask_mode_announces_a_release_on_rocm_whatever_the_variable(self):
         self.fetch.return_value = ("99.0", "0" * 64, "0" * 64)
+        self._set(ROCM_AUTOUPDATE="0")
         events = []
-        with mock.patch.object(client.torch.version, "hip", "7.2.53211", create=True), \
+        with mock.patch.object(client.torch.version, "hip", ROCM, create=True), \
              mock.patch.object(client, "_UPDATE_PROMPTED", set()):
             self.assertEqual(client._offer_update(lambda name, data=None: events.append(name)), "99.0")
-            os.environ["CROWDGPT_ROCM_AUTOUPDATE"] = "0"
-            self.assertIsNone(client._offer_update(lambda name, data=None: events.append(name)))
         self.assertEqual(events, ["update_available"])
+
+    def test_zero_is_read_as_no_update_on_every_backend(self):
+        for hip in (ROCM, None):
+            with self.subTest(hip=hip):
+                self.assertTrue(self._no_update(hip, ROCM_AUTOUPDATE="0")[0])
+
+    def test_other_values_change_nothing(self):
+        for value in (None, "", "1", "yes"):
+            with self.subTest(value=value):
+                self.assertFalse(self._no_update(ROCM_AUTOUPDATE=value)[0])
+
+    def test_no_update_one_turns_updates_off(self):
+        self.assertTrue(self._no_update(NO_UPDATE="1")[0])
+        for value in ("0", ""):
+            with self.subTest(value=value):
+                self.assertFalse(self._no_update(NO_UPDATE=value)[0])
+
+
+class RocmAutoupdateDeprecation(UpdateEnvTest):
+    def test_any_value_warns_once(self):
+        for value in ("0", "1", "yes"):
+            with self.subTest(value=value):
+                client._ROCM_AUTOUPDATE_WARNED.clear()
+                self.assertEqual(self._no_update(ROCM_AUTOUPDATE=value)[1], [client.ROCM_AUTOUPDATE_DEPRECATED])
+                self.assertEqual(self._no_update(ROCM_AUTOUPDATE=value)[1], [])
+
+    def test_unset_or_empty_does_not_warn(self):
+        for value in (None, ""):
+            with self.subTest(value=value):
+                self.assertEqual(self._no_update(ROCM_AUTOUPDATE=value)[1], [])
+
+    def test_the_message(self):
+        self.assertIn("To disable automated updates, use CROWDGPT_NO_UPDATE=1 instead. "
+                      "Auto-updates for ROCm is now supported by default.", client.ROCM_AUTOUPDATE_DEPRECATED)
 
 
 if __name__ == "__main__":

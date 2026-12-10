@@ -50,8 +50,9 @@ services:
       PYTORCH_HIP_ALLOC_CONF: "expandable_segments:False"
       MIOPEN_CUSTOM_CACHE_DIR: /data/cache/miopen
       HIP_CACHE_DIR: /data/cache/hip
-      # The client installs signed releases into /data/client. Set 0 to keep the image's client.
-      CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-1}"
+      # Deprecated: use CROWDGPT_NO_UPDATE=1 to keep the image's client. Passed through only so an
+      # existing CROWDGPT_ROCM_AUTOUPDATE=0 still means CROWDGPT_NO_UPDATE=1 (the client warns when set).
+      CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-}"
 
       CROWDGPT_BACKEND: rocm
       CROWDGPT_ENGRAM: "${CROWDGPT_ENGRAM:-1}"
