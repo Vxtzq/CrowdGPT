@@ -3894,11 +3894,10 @@ function buildLossSeries(rawData, W) {
   const ts = filtered.map(d => d.ts);
   const isInit = filtered.map(d => d.init);
   const pts = raw.slice();
-  const radius = 60, sigma = 30;
-  // Was `i = 10` / `lo = Math.max(10, ...)`: the first ten pools stayed raw and were then
-  // overwritten by a geometric ramp from raw[0] to pts[10], so the chart opened on the single
-  // noisiest pool of the run. Truncating the window at 0 makes the head a real local mean,
-  // smoothed harder than anywhere else because that is where the variance actually is.
+  // 15/8 : sur 2000 points un rayon de 60 (fenetre 121) gommait toute la structure et la
+  // courbe paraissait synthetique. L'agregation par colonne de pixels, faite plus bas,
+  // suffit a supprimer l'effet "bande verticale" ; le lissage ne doit que retirer le bruit.
+  const radius = 15, sigma = 8;
   for (let i = 0; i < raw.length; i++) {
     const lo = Math.max(0, i - radius), hi = Math.min(raw.length, i + radius + 1);
     let sum = 0, wsum = 0;
@@ -3908,13 +3907,8 @@ function buildLossSeries(rawData, W) {
     }
     pts[i] = sum / wsum;
   }
-  // L'ancre de depart n'est JAMAIS lissee : c'est le vrai point de depart du run, et le
-  // lisser a 60 points le noierait dans les premiers pools (5.9 a 3.4).
+  // Les points d'ancrage (s'il y en a) ne sont jamais lisses.
   for (let i = 0; i < pts.length; i++) if (isInit[i]) pts[i] = raw[i];
-  // La tete reste non lissee : le premier round mesure 9.13 et un lissage a 60 points
-  // (sigma 30) le ramenerait vers 5.5, ce qui donnerait l'impression d'un faux depart.
-  // Trois points bruts suffisent a montrer la vraie valeur de depart.
-  for (let i = 0; i < Math.min(3, pts.length); i++) if (!isInit[i]) pts[i] = raw[i];
   return { pts, ts, isInit, pools: rawData.length, perPoint: 1, windowPools: 121 };
 }
 
@@ -4095,21 +4089,23 @@ function drawLossGraph() {
   ctx.strokeStyle = isDark ? '#22c55e' : '#16a34a';
   ctx.lineWidth = 1.9; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
 
-  // Etiquettes de run : le seul "9" reel du jeu de donnees est l'init aleatoire de v1.5
-  // (budget de v1 = 42.45 B tokens, son historique commence au step 286 a 2.72). Sans ces
-  // reperes, ce pic se lit comme un accident au milieu de la courbe.
+  // Etiquettes de run uniquement s'il y a plusieurs runs : avec un seul, le texte se
+  // superposait a la valeur max ecrite juste en dessous (pad+2, pad+10).
   {
-    ctx.font = '9px "JetBrains Mono", ui-monospace, monospace';
-    ctx.fillStyle = isDark ? 'rgba(255,255,255,.45)' : 'rgba(17,17,19,.48)';
-    ctx.textAlign = 'left';
-    let prevRun = null;
-    for (let i = 0; i < rawData.length; i++) {
-      const rn = rawData[i].run;
-      if (!rn || rn === prevRun) { prevRun = rn; continue; }
-      prevRun = rn;
-      const x = xAt(i);
-      if (x > pad + pW - 40) continue;
-      ctx.fillText(rn, x + 3, pad + 9);
+    const runsSeen = [...new Set((rawData || []).map(p => p.run).filter(Boolean))];
+    if (runsSeen.length > 1) {
+      ctx.font = '9px "JetBrains Mono", ui-monospace, monospace';
+      ctx.fillStyle = isDark ? 'rgba(255,255,255,.45)' : 'rgba(17,17,19,.48)';
+      ctx.textAlign = 'left';
+      let prevRun = null;
+      for (let i = 0; i < rawData.length; i++) {
+        const rn = rawData[i].run;
+        if (!rn || rn === prevRun) { prevRun = rn; continue; }
+        prevRun = rn;
+        const x = xAt(i);
+        if (x > pad + pW - 40) continue;
+        ctx.fillText(rn, x + 3, pad + 9);
+      }
     }
   }
 
