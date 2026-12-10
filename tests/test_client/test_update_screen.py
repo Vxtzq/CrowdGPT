@@ -443,7 +443,8 @@ class CommandLineTest(unittest.TestCase):
                                (("--web",), "web"), (("--headless", "--web"), "web"), (("--web", "--web-port=9000"), "web"),
                                (("--headless",), None), (("--hea",), None), (("--headless", "--tui"), None),
                                (("--doctor",), None), (("--doctor", "--json"), None), (("--do",), None), (("--version",), None),
-                               (("--register", "--user", "a"), None), (("--login",), None), (("--l",), None), (("-h",), None),
+                               (("--repair",), None), (("--rep",), None), (("--web", "--repair"), None), (("--headless", "--repair"), None),
+                               (("--register", "--user", "a"), None), (("--reg",), None), (("--login",), None), (("--l",), None), (("-h",), None),
                                (("--help",), None), (("--web", "--doctor"), None), (("--web", "--version"), None),
                                (("--web-port", "9000"), "desktop"), (("--web-host=0.0.0.0",), "desktop")):
             with self.subTest(argv=argv):

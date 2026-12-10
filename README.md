@@ -416,6 +416,7 @@ When releasing a client change, bump `CLIENT_VERSION` in `client.py` and `__vers
 - **Stuck on "Pool matchmaking (waiting for peers)"**: each round is trained by a pool of clients with compatible hardware and precision. When few people are online, waiting is normal.
 - **GPU not used**: check the `Backend:` line in the log. GTX 10xx and older need the cu126 PyTorch build (see `requirements_cuda.txt`). `--backend` forces a specific one.
 - **Out of memory**: `--vram-gb` limits how much VRAM the client plans to use. Layers that don't fit are streamed from RAM.
+- **"dev mode" although you changed nothing** (a line in the log, a notice at the top of the dashboard, a warning in `--doctor`): some file of the client differs from the signed release. An antivirus, a sync or backup tool, a damaged disk or a `git pull` in the install folder can do that. Put the released files back with `python client.py --repair` (in the installed app, the **Repair** button of the notice does the same, then restarts). It downloads only the files that differ, checks each against the signed release before writing anything, and keeps what it replaces next to it as `<name>.bak`. It works even when the client no longer starts. Nothing is ever repaired without you asking: if you edit the code yourself, ignore the notice.
 - **Files**: login, settings and downloaded weights are in `checkpoints/` next to `client.py` (`~/.local/share/crowdgpt` on Linux, `~/Library/Application Support/CrowdGPT` on macOS, `%LOCALAPPDATA%\CrowdGPT` on Windows).
 
 

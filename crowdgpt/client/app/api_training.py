@@ -22,6 +22,8 @@ class TrainingControl:
             if self.stop_event.is_set():
                 self.emit('log', "Previous run is still shutting down — press Start again in a moment."); self.emit('start_refused', {})
             return
+        if update_policy._REPAIR_RUNNING.locked():      # the client restarts when the repair ends
+            self.emit('log', "A repair is in progress: training can start again after the restart."); self.emit('start_refused', {}); return
         self._stop_activity_monitor()
         self.stop_event.clear()
         if autopause._activity_pause_enabled():

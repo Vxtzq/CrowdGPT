@@ -15,6 +15,8 @@ _UPDATE_ALIASES = {"a": "off", "off": "off", "never": "off", "no": "off", "0": "
                    "c": "auto", "auto": "auto", "yes": "auto", "1": "auto"}
 _UPDATE_PROMPTED = set()             # versions already announced this session (ask mode shows each once)
 _UPDATE_APPROVED = threading.Event() # user pressed "Update now" while a round was running: apply at the round boundary
+_REPAIR_RUNNING = threading.Lock()   # held while the dashboard's Repair runs: one at a time, and training does not start
+REPAIR_UPLOAD_WAIT = 600             # seconds a repair waits for the upload in flight before it gives up
 
 def _update_mode():
     """off | ask | auto | pending. CROWDGPT_UPDATE_POLICY (a/b/c or off/ask/auto) wins, then the saved choice;

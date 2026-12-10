@@ -62,6 +62,21 @@ What someone running or operating the client can notice.
 
 **New options and commands**
 
+- `--repair`: restores every file that differs from the signed release, for an install that was
+  damaged without anyone editing it (antivirus, sync or backup tool, disk error, `git pull` in the
+  install folder) and is therefore in dev mode, where updates no longer install by themselves. It
+  reads the signed manifest from the network (never the copy on disk), downloads only what
+  differs, verifies everything before writing anything, keeps each replaced file as `<name>.bak`,
+  prints plain `[repair]` lines and exits 0, or non-zero with the reason. It is answered by
+  `client.py` before the package is imported, so it works on a package that no longer imports. A
+  newer signed release is installed instead (and said so); a release that cannot be read, or that
+  is older than the client, changes nothing. In dev mode the dashboard shows a dismissible notice
+  with the number of differing files, the list on demand, and a Repair button that asks for
+  confirmation, runs the same repair and restarts; it is refused while a round is training, waits
+  for an upload in flight, and in the web UI is one more allow-listed call behind the access
+  token. `--doctor`'s dev-mode warning now ends with the command. Nothing repairs itself: without
+  the flag or the confirmed button no differing file is ever rewritten. With `--repair` in the
+  argument list, `--re` is no longer a valid abbreviation of `--register` (`--reg` is).
 - `--profile-log PATH` (or `CROWDGPT_PROFILE_LOG`): profiles each round. Time per section of the
   training step, a memory sample per second, and a report naming what slows the round down. Off
   by default. See `docs/PROFILING-MEMORY-USAGE.md`.

@@ -39,7 +39,7 @@ Everything else that used to be a root-level Python file is now under `crowdgpt/
 
 ## `client.py` and `crowdgpt/client/`
 
-`client.py` is deliberately small. It keeps three things, because it is the one file an
+`client.py` is deliberately small. It keeps four things, because it is the one file an
 already-installed client is guaranteed to receive:
 
 1. **The trust root**: the release version, the public keys, the Ed25519 check of the signed
@@ -53,6 +53,12 @@ already-installed client is guaranteed to receive:
 3. **The package state**: at every start it compares the files on disk with a signed manifest kept
    next to them, without the network. Files that differ put the client in "dev mode": they are used
    as they are, and updates are offered instead of installed.
+4. **The repair** (`_repair`): `--repair`, answered before the package is imported so that it works
+   on a package that no longer imports, and the dashboard's Repair button (`Api.repair` in
+   `app/api_updates.py`). It reads the signed manifest from the network and restores every file that
+   differs, through the same `_install_package`, `_download_new_client` and `_apply_update` an update
+   uses, keeping each replaced file as `<name>.bak`. Nothing calls it at start-up: dev mode never
+   repairs itself.
 
 `client.py` imports every module of the package under its own name, so code that loads it reaches
 the client's code as `client.<module>.<name>`, for example `client.rounds.run_single_round_wrapper`.

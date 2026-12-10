@@ -539,7 +539,9 @@ setInterval(tick,1000);tick()})();</script></body></html>
 
 def _update_say(text):
     """A line for the terminal that shows before logging is configured, and never fails."""
-    try: print(f"[update] {text}", file=sys.stderr, flush=True)
+    try: print(f"[{'repair' if 'repair' in _UPDATE_SCREEN else 'update'}] {text}", file=sys.stderr, flush=True)
+    except Exception: pass
+    try: (_UPDATE_SCREEN.get("repair") or str)(text)      # a repair asked from the dashboard shows the lines there too
     except Exception: pass
 
 def _update_reason(message):
@@ -574,13 +576,17 @@ def _package_progress(event, **info):
             line = ""                               # one line every two seconds is enough for the terminal
             if event == "downloading" and time.monotonic() - _UPDATE_SCREEN.get("said", -9.0) >= 2.0:
                 _UPDATE_SCREEN["said"] = time.monotonic(); line = f"Downloading file {u['file']} of {u['files']}."
-        elif event == "writing": u["text"] = "Saving the new files."
+        elif event == "writing":
+            u["text"] = "Saving the new files."
+            if not info.get("count", 1): line = ""
         elif event == "waiting":
             u.update(attempt=_UPDATE["attempt"] + 1, attempts=len(_PACKAGE_RETRY_DELAYS), until=time.monotonic() + info["seconds"],
                      reason=_update_reason(info.get("reason")), text="The update is not finished yet. CrowdGPT will try again by itself.")
             line = f"{u['reason']} Trying again in {info['seconds']} seconds (try {u['attempt']} of {u['attempts']})."
         elif event == "restarting": u["text"] = "A newer version is available. CrowdGPT is restarting."
-        elif event == "done": u["text"] = "Update finished. CrowdGPT is starting."
+        elif event == "done":
+            u["text"] = "Update finished. CrowdGPT is starting."
+            if "repair" in _UPDATE_SCREEN: line = ""   # `_repair` says what was restored, and nothing starts
         elif event == "failed":
             u.update(reason=_update_reason(info.get("reason")),
                      text="The update could not be finished. Start CrowdGPT again later; nothing needs to be repaired.")
@@ -606,11 +612,11 @@ def _cli_option(name, least):
 
 def _update_screen_mode():
     """Where the client will show its interface: "desktop" (the window), "web" (--web), or None for
-    the terminal-only runs (--headless without --web, --doctor, --version, --register, --login,
-    --help), a client loaded as a module, and a Linux session without a display."""
+    the terminal-only runs (--headless without --web, --doctor, --repair, --version, --register,
+    --login, --help), a client loaded as a module, and a Linux session without a display."""
     if __name__ != "__main__" or os.environ.get("CROWDGPT_UPDATE_SCREEN", "1") == "0": return None
     if "-h" in sys.argv[1:] or any(_cli_option(n, k) is not None for n, k in
-                                   (("--help", 5), ("--version", 4), ("--doctor", 4), ("--register", 4), ("--login", 3))): return None
+                                   (("--help", 5), ("--version", 4), ("--doctor", 4), ("--repair", 5), ("--register", 5), ("--login", 3))): return None
     if _cli_option("--web", 5) is not None: return "web"
     if _cli_option("--headless", 5) is not None: return None
     if sys.platform.startswith("linux") and not any(os.environ.get(k) for k in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM")): return None
@@ -774,10 +780,12 @@ def _ensure_package():
             _package_progress("waiting", seconds=delay, reason=str(e))
             time.sleep(delay)
 
-def _install_package(base, fetched):
-    """One attempt of `_ensure_package`. `fetched` keeps the verified downloads between attempts."""
-    _package_progress("checking")
-    remote, hash_py, hash_html = _fetch_remote_version()
+def _install_package(base, fetched, release=None, backup=False):
+    """One attempt of `_ensure_package`. `fetched` keeps the verified downloads between attempts.
+    `_repair` passes the `release` it has just read (version, client.py hash, client.html hash) and
+    `backup=True`: a file that is replaced then stays next to the new one as `<name>.bak`."""
+    if release is None: _package_progress("checking")
+    remote, hash_py, hash_html = release or _fetch_remote_version()
     if remote and _parse_version(remote) > _parse_version(CLIENT_VERSION):
         # A newer release was published before this one got its package: the files of this version
         # are no longer served. Take the entry point of that release, as the updater would have.
@@ -826,6 +834,7 @@ def _install_package(base, fetched):
             tmp = base / (name + ".new")
             with open(tmp, "wb") as f:
                 f.write(fetched[name]); f.flush(); os.fsync(f.fileno())
+            if backup and (base / name).is_file(): shutil.copy2(base / name, base / (name + ".bak"))
             os.replace(tmp, base / name)
     except OSError as e:
         raise RuntimeError(f"could not write {name}: {e}") from e
@@ -837,6 +846,87 @@ def _install_package(base, fetched):
     _save_release(base)
     _package_progress("done", count=len(fetched))
 
+# ---- repair ----
+# `python client.py --repair`, and the Repair button of the dashboard (crowdgpt/client/app/api_updates.py),
+# put back every file that differs from the signed release. Outside an update this is the only code
+# that replaces a differing file, and it runs only when the user asks for it: nothing at start-up
+# calls it, so an edited checkout keeps running untouched (see PACKAGE_STATE). The hashes come from
+# the signed manifest read from the network at that moment, never from the copy kept on disk.
+def _file_hash(path):
+    """sha256 of a file as the manifest pins it (line ends of a Windows checkout do not count), or None."""
+    try: return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+    except OSError: return None
+
+def _repair(say=None):
+    """Restore client.py, client.html and the package files that differ from the signed release.
+
+    Returns (names of the restored files, newer). When the signed release is newer than this client,
+    repairing means installing it: its client.py and client.html are put in place the way an update
+    does, `newer` is its version, and its package is fetched by that client.py when it runs. Raises
+    RuntimeError with a plain sentence when the repair is not possible or could not be finished.
+
+    Every download is checked against its hash before any file is written; a file that is replaced
+    stays next to the new one as `<name>.bak` (the copy of the previous repair is overwritten). A
+    failed download is tried again with the pauses of `_ensure_package`. `say` receives each line
+    that is printed. The caller decides what happens next: this function never restarts anything.
+    """
+    base = Path(__file__).resolve().parent
+    _UPDATE_SCREEN["repair"] = say
+    _UPDATE["attempt"] = 0
+    try:
+        names = ("client.py", "client.html") + PACKAGE_FILES
+        had, fetched = {n: _file_hash(base / n) for n in names}, {}
+        for delay in _PACKAGE_RETRY_DELAYS + (None,):
+            _update_say("Reading the signed release.")
+            release = remote, hash_py, hash_html = _fetch_remote_version()
+            if not remote:
+                raise RuntimeError("the signed release could not be read (no network, or it is not published yet); nothing was changed")
+            newer = _parse_version(remote) > _parse_version(CLIENT_VERSION)
+            if not newer and remote != CLIENT_VERSION:
+                raise RuntimeError(f"the signed release is version {remote} and this client is {CLIENT_VERSION}, an unreleased or "
+                                   f"development build that no release describes; nothing was changed")
+            if not newer and not all(f in _REMOTE_EXTRA for f in PACKAGE_FILES):
+                raise RuntimeError(f"the signed release {remote} does not describe the {PACKAGE} folder (it was signed before "
+                                   f"that folder existed); nothing was changed")
+            if newer: _update_say(f"The signed release is version {remote}, newer than this client ({CLIENT_VERSION}): "
+                                  f"repairing means installing version {remote}.")
+            try:
+                pins = {"client.py": hash_py, "client.html": hash_html, **_REMOTE_EXTRA}
+                entry = None
+                if newer or had["client.py"] != hash_py or had["client.html"] != hash_html:
+                    entry = _download_new_client(remote, hash_py, hash_html)
+                    if entry is None: raise RuntimeError("could not download client.py and client.html as the signed release pins them")
+                if not newer: _install_package(base, fetched, release, backup=True)
+                if entry and not _apply_update(entry): raise RuntimeError("could not write client.py and client.html")
+                return [n for n in (names[:2] if newer else names) if had[n] != pins.get(n)], (remote if newer else None)
+            except RuntimeError as e:
+                if delay is None: raise
+                _package_progress("waiting", seconds=delay, reason=str(e))
+                time.sleep(delay)
+    finally:
+        _UPDATE_SCREEN.pop("repair", None)
+
+def _repair_cli():
+    """`--repair`: plain lines on the terminal and the exit status (0: the files are the released ones).
+    Training does not start. A client.py that was replaced is not run: the work is done, so the process
+    ends and the next start uses the restored file. The one exception is a newer release, whose
+    client.py takes over in a child process with the same arguments to restore its own package files."""
+    try: restored, newer = _repair()
+    except (Exception, KeyboardInterrupt) as e: restored, newer = e, None
+    _UPDATE_SCREEN["repair"] = None                 # the lines below belong to the repair as well
+    if isinstance(restored, BaseException):
+        _update_say(f"The repair was not done: {str(restored) or 'interrupted'}.")
+        return 1
+    if newer:
+        _update_say(f"client.py and client.html of version {newer} are installed; it now restores its other files.")
+        return subprocess.call([sys.executable, str(Path(__file__).resolve())] + sys.argv[1:])
+    if not restored: _update_say(f"Nothing to repair: every file matches the signed release {CLIENT_VERSION}.")
+    else: _update_say(f"Repaired: {len(restored)} file(s) restored from the signed release {CLIENT_VERSION} ({', '.join(restored[:5])}"
+                      f"{', ...' if len(restored) > 5 else ''}). The previous copies are kept next to them as <name>.bak.")
+    return 0
+
+if __name__ == "__main__" and _cli_option("--repair", 5) is not None and "-h" not in sys.argv[1:] and _cli_option("--help", 5) is None:
+    sys.exit(_repair_cli())         # before the package is imported: it may be too damaged to import
 _ensure_package()
 # The package checked above is the one to import, also when this file was loaded by path.
 if str(Path(__file__).resolve().parent) not in sys.path:

@@ -395,7 +395,8 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("used as they are", check["detail"])
         self.assertEqual(report["client"]["package"], {"state": "dev", "differs": files})     # the whole list
         _, check = self.report("dev", files[:2])
-        self.assertTrue(check["detail"].endswith(", ".join(files[:2])), check["detail"])
+        self.assertIn(", ".join(files[:2]) + ". ", check["detail"])
+        self.assertTrue(check["detail"].endswith("python client.py --repair"), check["detail"])   # how to put the release back
 
     def test_unknown_is_stated_plainly(self):
         report, check = self.report("unknown")

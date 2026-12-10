@@ -53,7 +53,7 @@ def _web_status(api, sink=None):
 
 # The Api methods client.html calls; nothing else on Api is reachable over HTTP.
 WEB_API_METHODS = frozenset({"get_backends", "set_gpu", "set_vram", "set_backend", "login",
-                             "register", "login_anon", "start", "stop", "logout"})
+                             "register", "login_anon", "start", "stop", "logout", "repair"})
 
 def _web_api_args(body, fn):
     """Positional args from a JSON array body, or None if it isn't one or doesn't fit fn's signature."""

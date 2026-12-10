@@ -15,6 +15,8 @@ def _pick_runner(args):
 
 def main():
     args = arguments.parse_args()
+    if args.repair:                     # client.py answers --repair itself, before it imports this package
+        sys.exit(launcher._repair_cli())
     if args.debug: logging.getLogger().setLevel(logging.DEBUG)
     if args.profile_log: os.environ[profiler.ENV_VAR] = args.profile_log
 

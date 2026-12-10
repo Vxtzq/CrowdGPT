@@ -27,7 +27,8 @@ def _doctor_collect_report(args):
         differs = package["differs"]
         _doctor_add(checks, "Client", "package", "warn",
                     f"dev mode: {len(differs)} file(s) differ from the signed release {launcher.CLIENT_VERSION} and are used as they are: "
-                    + ", ".join(differs[:10]) + (f" and {len(differs) - 10} more" if len(differs) > 10 else ""))
+                    + ", ".join(differs[:10]) + (f" and {len(differs) - 10} more" if len(differs) > 10 else "")
+                    + ". If you did not change them yourself, put the released files back with: python client.py --repair")
     else:
         _doctor_add(checks, "Client", "package", "info",
                     f"unknown: no signed manifest of version {launcher.CLIENT_VERSION} on disk "

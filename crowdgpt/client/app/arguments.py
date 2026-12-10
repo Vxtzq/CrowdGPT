@@ -42,6 +42,8 @@ def parse_args():
     p.add_argument("--no-tui", action="store_true", help="use plain log lines instead of the dashboard")
     p.add_argument("--doctor", action="store_true", help="run read-only environment diagnostics and exit")
     p.add_argument("--json", action="store_true", help="with --doctor, print the report as JSON")
+    p.add_argument("--repair", action="store_true",
+                   help="restore every file that differs from the signed release (the replaced copies are kept as <name>.bak), and exit")
     p.add_argument("--web", action="store_true", help="serve the client UI over HTTP")
     p.add_argument("--no-browser", action="store_true", help="with --web on a desktop, don't open the browser")
     p.add_argument("--web-autostart", action=argparse.BooleanOptionalAction, default=None,

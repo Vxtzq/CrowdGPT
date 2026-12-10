@@ -302,14 +302,15 @@ _HTML = client.webpage.render_client_html(_TEMPLATE)
 class RenderClientHtml(unittest.TestCase):
     def test_placeholders_replaced(self):
         out = client.webpage.render_client_html(_TEMPLATE)
-        for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__", "__UPDATE_MODE__"):
+        for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__", "__UPDATE_MODE__", "__PACKAGE_STATE__"):
             self.assertNotIn(ph, out)
 
     def test_matches_previous_gui_output(self):
         want = (_TEMPLATE.replace("__LOGO__", client.logos.LOGO_URI_LIGHT)
                 .replace("__LOGO_DARK__", client.logos.LOGO_URI_DARK)
                 .replace("__VERSION__", client.CLIENT_VERSION)
-                .replace("__UPDATE_MODE__", client.update_policy._update_mode()))
+                .replace("__UPDATE_MODE__", client.update_policy._update_mode())
+                .replace("__PACKAGE_STATE__", client.webpage._package_state_js()))
         self.assertEqual(client.webpage.render_client_html(_TEMPLATE), want)
 
     def test_no_shim_in_gui_output(self):
@@ -342,7 +343,7 @@ class ClientHtmlWebIndicators(unittest.TestCase):
     LANGS = ("en", "fr", "es", "de", "tr")
 
     def test_template_keeps_placeholders(self):
-        for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__", "__UPDATE_MODE__"):
+        for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__", "__UPDATE_MODE__", "__PACKAGE_STATE__"):
             self.assertIn(ph, _TEMPLATE)
 
     def test_indicators_hidden_by_default(self):
@@ -372,7 +373,7 @@ class ClientHtmlWebIndicators(unittest.TestCase):
 class RenderWebHtml(unittest.TestCase):
     def test_placeholders_replaced(self):
         out = web_app.render_web_html(_HTML, {})
-        for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__", "__UPDATE_MODE__"):
+        for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__", "__UPDATE_MODE__", "__PACKAGE_STATE__"):
             self.assertNotIn(ph, out)
 
     def test_shim_once_before_first_page_script(self):

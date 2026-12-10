@@ -15,7 +15,17 @@ def render_client_html(template, server=None, *, updates_managed=False):
     updates_managed: a launcher owns updates (--no-update), so the page shows that instead of the update choices."""
     if server is not None:
         template = template.replace(f'value="{config.DEFAULT_SERVER}"', f'value="{_html_escape(server)}"')
-    return template.replace("__LOGO__", logos.LOGO_URI_LIGHT).replace("__LOGO_DARK__", logos.LOGO_URI_DARK).replace("__VERSION__", launcher.CLIENT_VERSION).replace("__UPDATE_MODE__", "managed" if updates_managed else update_policy._update_mode())
+    return (template.replace("__LOGO__", logos.LOGO_URI_LIGHT).replace("__LOGO_DARK__", logos.LOGO_URI_DARK).replace("__VERSION__", launcher.CLIENT_VERSION)
+            .replace("__UPDATE_MODE__", "managed" if updates_managed else update_policy._update_mode())
+            .replace("__PACKAGE_STATE__", _package_state_js()))
+
+def _package_state_js():
+    """What the page's dev-mode notice reads, as the inside of a single-quoted JavaScript string:
+    {"state": "dev", "differs": ["crowdgpt/client/core/config.py", ...]}. The names come from client.py's
+    own list of files; they are escaped all the same, so nothing here can end the string or the script."""
+    try: state = {"state": str(launcher.PACKAGE_STATE), "differs": [str(n) for n in launcher.PACKAGE_DIFFERS]}
+    except AttributeError: state = {"state": "unknown", "differs": []}
+    return json.dumps(state).replace("\\", "\\\\").replace("'", "\\'").replace("<", "\\u003c")
 
 # Stands in for localStorage in the desktop window, where pywebview's private mode drops it on exit: starts
 # from the saved settings and sends changes to Api.set_ui_pref, one at a time so the last one wins.
