@@ -4076,15 +4076,7 @@ function drawLossGraph() {
                   (pTs[i] - pTs[i - 1]) > GAP_MS;
       const newRun = breakGaps && pRun && pRun[i] && pRun[i - 1] && pRun[i] !== pRun[i - 1];
       if (gap || newRun) { ctx.moveTo(P[i][0], P[i][1]); continue; }
-      // Catmull-Rom : des courbes entre les points au lieu de segments droits. C'est ce qui
-      // supprime l'aspect "triangle" du debut, ou les points sont espaces de 3 h, sans
-      // toucher aux valeurs (contrairement a un lissage plus large).
-      const p0 = P[i - 2] || P[i - 1], p1 = P[i - 1], p2 = P[i], p3 = P[i + 1] || P[i];
-      const c1x = p1[0] + (p2[0] - p0[0]) / 6;
-      const c1y = Math.min(pad + pH, Math.max(pad, p1[1] + (p2[1] - p0[1]) / 6));
-      const c2x = p2[0] - (p3[0] - p1[0]) / 6;
-      const c2y = Math.min(pad + pH, Math.max(pad, p2[1] - (p3[1] - p1[1]) / 6));
-      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, p2[0], p2[1]);
+      ctx.lineTo(P[i][0], P[i][1]);
     }
   };
 
