@@ -3844,7 +3844,7 @@ async function fetchLeaderboard() {
    ============================================================ */
 const LOSS_HISTORY_KEY = 'crowdgpt-loss-history';
 const MAX_LOSS_POINTS  = 20000;
-const MAX_LOSS_STORED  = 5000;
+const MAX_LOSS_STORED  = 40000;
 let lossHistory = [];
 
 const LOSS_SMOOTH_WINDOW = 10;
@@ -3887,7 +3887,11 @@ function recordLoss(loss, step) {
 }
 
 function buildLossSeries(rawData, W) {
-  const raw = rawData.map(d => Number(d.loss)).filter(v => Number.isFinite(v));
+  const filtered = rawData
+    .map(d => ({ loss: Number(d.loss), ts: Number(d.ts) || 0 }))
+    .filter(d => Number.isFinite(d.loss) && d.loss > 0);
+  const raw = filtered.map(d => d.loss);
+  const ts = filtered.map(d => d.ts);
   const pts = raw.slice();
   const radius = 20, sigma = 10;
   // Was `i = 10` / `lo = Math.max(10, ...)`: the first ten pools stayed raw and were then
@@ -3903,7 +3907,7 @@ function buildLossSeries(rawData, W) {
     }
     pts[i] = sum / wsum;
   }
-  return { pts, pools: rawData.length, perPoint: 1, windowPools: 41 };
+  return { pts, ts, pools: rawData.length, perPoint: 1, windowPools: 41 };
 }
 
 function renderActivity() {
@@ -3976,7 +3980,30 @@ function drawLossGraph() {
   const vals = S.pts;
   const mn = Math.min(...vals), mx = Math.max(...vals);
   const range = (mx - mn) || 1;
-  const pad = 8, padB = 24, pH = H - pad - padB, pW = W - pad * 2, st = pW / (vals.length - 1);
+  const pad = 8, padB = 24, pH = H - pad - padB, pW = W - pad * 2;
+
+  // Axe proportionnel au TEMPS, pas a l'indice. Sinon la partie recente (points par pool,
+  // ~2000 en 1 jour) occupe 90 % de la largeur et les jours precedents sont ecrases a gauche :
+  // l'echelle de temps ment. Fallback sur l'indice si les timestamps manquent.
+  let tss = (S.ts && S.ts.length === vals.length) ? S.ts.slice() : null;
+  if (tss) {
+    // un timestamp manquant (0) etirement l'axe sur 1970 : on comble par propagation.
+    let first = tss.findIndex(v => v > 0);
+    if (first < 0) tss = null;
+    else {
+      for (let i = 0; i < first; i++) tss[i] = tss[first];
+      let last = tss[0];
+      for (let i = first; i < tss.length; i++) {
+        if (tss[i] > 0) last = tss[i]; else tss[i] = last;
+      }
+    }
+  }
+  const t0 = tss ? tss[0] : 0;
+  const t1 = tss ? tss[tss.length - 1] : 0;
+  const timeSpan = (tss && t1 > t0) ? (t1 - t0) : 0;
+  const xAt = (i) => timeSpan
+    ? pad + (tss[i] - t0) / timeSpan * pW
+    : pad + (vals.length > 1 ? i / (vals.length - 1) : 0) * pW;
   const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
 
   ctx.strokeStyle = isDark ? 'rgba(255,255,255,.06)' : 'rgba(17,17,19,.07)';
@@ -3986,7 +4013,7 @@ function drawLossGraph() {
     ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(pad + pW, y); ctx.stroke();
   }
 
-  const P = vals.map((v, i) => [pad + i * st, pad + pH - (v - mn) / range * pH]);
+  const P = vals.map((v, i) => [xAt(i), pad + pH - (v - mn) / range * pH]);
   const tracePath = () => {
     ctx.moveTo(P[0][0], P[0][1]);
     for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]);
