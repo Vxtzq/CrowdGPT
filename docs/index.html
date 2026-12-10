@@ -4115,6 +4115,14 @@ function drawLossGraph() {
   if (W >= 620) { ctx.textAlign = 'center'; ctx.fillText(S.pools.toLocaleString() + ' pools merged', pad + pW / 2, yLab); }
   ctx.textAlign = 'left';  ctx.fillText(mx.toFixed(2), pad + 2, pad + 10);
   ctx.fillText(mn.toFixed(2), pad + 2, pad + pH - 4);
+  // Trace de diagnostic lisible par `--dump-dom` : ce que le navigateur a REELLEMENT calcule.
+  try {
+    canvas.setAttribute('data-dbg', JSON.stringify({
+      raw: rawData.length, drawn: P.length, cols: Math.round(pW),
+      mn: Math.round(mn * 1000) / 1000, mx: Math.round(mx * 1000) / 1000,
+      spanH: Math.round(timeSpan / 3600000),
+    }));
+  } catch (e) {}
   { const [lx, ly] = P[P.length - 1];
     ctx.beginPath(); ctx.arc(lx, ly, 3, 0, Math.PI * 2); ctx.fillStyle = isDark ? '#22c55e' : '#16a34a'; ctx.fill(); }
 
@@ -4123,6 +4131,17 @@ function drawLossGraph() {
 }
 
 loadLossHistory();
+// DIAGNOSTIC TEMPORAIRE : ecrit l'etat reel dans le <title>, lisible par `--dump-dom`.
+setTimeout(function () {
+  try {
+    var c = document.getElementById('loss-graph-canvas');
+    var before = (lossHistory || []).length;
+    try { drawLossGraph(); } catch (e1) { document.title = 'dbg DRAW_ERR ' + e1.message; return; }
+    var after = c ? c.getAttribute('data-dbg') : 'no canvas';
+    document.title = 'dbg n=' + before + ' w=' + (c ? c.clientWidth : -1) +
+                     ' h=' + (c ? c.clientHeight : -1) + ' dbg=' + after;
+  } catch (e) { document.title = 'dbg OUTER_ERR ' + e.message; }
+}, 6000);
 window.addEventListener('resize', () => requestAnimationFrame(drawLossGraph));
 
 /* ============================================================
@@ -4133,9 +4152,12 @@ const HF_LOSS_HISTORY_URL = 'https://huggingface.co/Vxtzq/crowd-v1.6/raw/main/lo
 // Le graphe couvre TOUT le projet (30 oct -> aujourd'hui), pas seulement le run courant.
 // Les numeros de round se chevauchent entre runs (v1.5 va jusqu'a 2508, v1.6 a des rounds 83-2209)
 // donc la dedup round/pool est prefixee par le run.
+// v1 et v1.5 sont TERMINES : leur historique est archive dans le depot du site (meme origine,
+// pas de CORS, pas de 307 vers le CDN de HF). Mesure : le fetch cross-origin de ces deux runs
+// echoue dans le navigateur, la page ne recevait que v1.6 (2003 points au lieu de 6120).
+// Seul v1.6, encore vivant, reste fetché en direct.
 const HF_LOSS_HISTORY_URLS = [
-  { run: 'v1',   url: 'https://huggingface.co/Vxtzq/crowd-v1/raw/main/loss_history.json' },
-  { run: 'v1.5', url: 'https://huggingface.co/Vxtzq/crowd-v1.5/raw/main/loss_history.json' },
+  { run: null, url: 'loss_history_archive.json', archive: true },
   { run: 'v1.6', url: 'https://huggingface.co/Vxtzq/crowd-v1.6/raw/main/loss_history.json' },
 ];
 // Ancrage du debut de run. Aucun artefact publie ne contient les premiers steps d'un run
@@ -4283,11 +4305,24 @@ async function refreshLogs() {
 async function fetchLossHistory() {
   try {
     // Fusionne les trois runs. Un run absent (404) ne casse pas les autres.
-    const parts = await Promise.all(HF_LOSS_HISTORY_URLS.map(async ({ run, url }) => {
+    const parts = await Promise.all(HF_LOSS_HISTORY_URLS.map(async ({ run, url, archive }) => {
       try {
         const r = await fetch(url, { cache: 'no-store' });
         if (!r.ok) return [];
         const d = await r.json();
+        if (archive) {
+          // format plat deja deduplique : [{loss, ts, run, source}]
+          const arr = Array.isArray(d?.points) ? d.points : [];
+          return arr.map(p => ({
+            loss:   Number(p.loss),
+            step:   p.step  ?? null,
+            round:  p.round ?? null,
+            run:    p.run || run || '',
+            tokens: Number(p.tokens) > 0 ? Number(p.tokens) : 1,
+            ts:     Number(p.ts) || 0,
+            source: p.source === 'pool' ? 'pool' : 'round',
+          }));
+        }
         const rounds = Array.isArray(d?.rounds) ? d.rounds : [];
         const pools  = Array.isArray(d?.pools)  ? d.pools  : [];
         const covered = new Set(pools.map(p => p.round).filter(x => x != null));
