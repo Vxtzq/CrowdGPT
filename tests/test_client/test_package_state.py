@@ -31,10 +31,10 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import stub_client as tcr  # noqa: E402
 from support.client_files import REPO, copy_client  # noqa: E402
-from support.release_signing import OTHER_SEED, PUBLIC_KEY, SEED, sign  # noqa: E402
+from support.release_signing import OTHER_SEED, PUBLIC_KEY, SEED, release_files, sign  # noqa: E402
 
 client = tcr.client   # the loader's temporary folder is removed by the loader's own atexit hook
-# As loaded by the test suite: a private copy in a temporary folder that has no docs/ folder.
+# As loaded by the test suite: a private copy of this checkout, with its signed docs/version.txt.
 STATE_AS_LOADED = (client.package_state.STATE, client.package_state.DIFFERS)
 
 CONFIG, TRAIN = "crowdgpt/client/core/config.py", "crowdgpt/client/training/trainstep.py"
@@ -46,8 +46,9 @@ def _sha(path):
 
 
 def make_home(home):
-    """An install folder: client.py, client.html and the package, as the repository has them."""
+    """An install folder: client.py, client.html and the package, as the repository has them, and no manifest."""
     copy_client(home)
+    shutil.rmtree(home / "docs")
     shutil.copy(REPO / "client.html", home)
 
 
@@ -55,7 +56,7 @@ def manifest_for(home, version=None, without=(), expires="2999-01-01"):
     """The manifest scripts/sign_release.py would write for the files in `home`."""
     lines = [version or client.CLIENT_VERSION, f"sha256_clientpy: {_sha(home / 'client.py')}",
              f"sha256_clienthtml: {_sha(home / 'client.html')}"]
-    lines += [f"{key}: {_sha(home / name)}" for name, key in client._PACKAGE_PINS.items() if name not in without]
+    lines += [f"file {name}: {_sha(home / name)}" for name in release_files(client) if name not in without]
     return ("\n".join(lines + [f"expires: {expires}"]) + "\n").encode()
 
 
@@ -107,12 +108,13 @@ class StateCase(unittest.TestCase):
 
 
 class PackageStateTest(StateCase):
-    def test_the_suite_s_own_copy_has_no_manifest_and_is_unknown(self):
-        self.assertEqual(STATE_AS_LOADED, ("unknown", ()))
+    def test_the_suite_s_own_copy_is_judged_against_the_checkout_s_manifest(self):
+        # "release" on a signed commit, "dev" on a branch that changed files since the signature.
+        self.assertIn(STATE_AS_LOADED[0], ("release", "dev"))
 
     def test_without_a_manifest_the_state_is_unknown(self):
         self.assertEqual(self.state(), ("unknown", ()))
-        self.assertIsNone(client.package_state._local_release(self.home))
+        self.assertIsNone(client._local_release(self.home))
 
     def test_files_that_match_the_signed_manifest_are_a_release(self):
         for where in (DOCS, SAVED):
@@ -140,8 +142,8 @@ class PackageStateTest(StateCase):
 
     def test_a_manifest_from_before_the_package_names_every_package_file(self):
         # What a checkout of this layout has until the first release that pins the package is signed.
-        write_signed(self.home, DOCS, manifest_for(self.home, without=client.PACKAGE_FILES))
-        self.assertEqual(self.state(), ("dev", client.PACKAGE_FILES))
+        write_signed(self.home, DOCS, manifest_for(self.home, without=release_files(client)))
+        self.assertEqual(self.state(), ("dev", release_files(client)))
 
     def test_line_ends_of_a_windows_checkout_do_not_count(self):
         manifest = manifest_for(self.home)
@@ -203,7 +205,7 @@ class TrustTest(StateCase):
         for label, damage in cases.items():
             with self.subTest(case=label):
                 damage()
-                self.assertIsNone(client.package_state._local_release(self.home))
+                self.assertIsNone(client._local_release(self.home))
                 self.assertEqual(self.state(), ("unknown", ()))
 
     def test_a_valid_manifest_after_a_bad_one_is_used(self):
@@ -224,11 +226,23 @@ class StartUpTest(StateCase):
         self.assertEqual(snapshot(self.home), before)
         self.assertEqual(self.asked, [])
 
-    def test_a_release_and_an_unknown_install_start_the_same_way(self):
+    def test_an_install_without_a_manifest_of_its_version_is_a_development_build(self):
+        # The files alone do not say which release they are: they are used as they are, offline
+        # too, and nothing on disk is changed.
         before = snapshot(self.home)
         self.start()
-        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS), ("unknown", ()))
+        self.assertEqual(client.package_state.STATE, "unknown")
         self.assertEqual(snapshot(self.home), before)
+        self.assertEqual(self.asked, [])
+
+    def test_a_file_no_release_lists_is_dev_mode(self):
+        write_signed(self.home, DOCS, manifest_for(self.home))
+        (self.home / "crowdgpt/client/core/new_module.py").write_text("x = 1\n", encoding="utf-8")
+        self.start()
+        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS), ("dev", ("crowdgpt/client/core/new_module.py",)))
+        self.assertEqual(self.asked, [])
+
+    def test_a_release_starts_without_the_network(self):
         write_signed(self.home, DOCS, manifest_for(self.home))
         before = snapshot(self.home)
         self.start()
@@ -246,8 +260,9 @@ class StartUpTest(StateCase):
 
     def test_a_failure_of_the_check_does_not_stop_the_start(self):
         write_signed(self.home, DOCS, manifest_for(self.home))
-        with mock.patch.object(client.package_state, "_local_release", side_effect=MemoryError("while hashing")):
-            self.start()
+        client._ensure_package()
+        with mock.patch.object(client, "_file_hash", side_effect=MemoryError("while hashing")):
+            client.package_state._note_package_state(self.home)
         self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS), ("unknown", ()))
 
 
@@ -259,7 +274,7 @@ class InstalledFromTheReleaseTest(StateCase):
         self.manifest = manifest_for(self.home)
         self.signature = sign(SEED, self.manifest)
         self.other_manifest = manifest_for(self.home, without=(TRAIN,))
-        self.served = {n: (self.home / n).read_bytes() for n in client._PACKAGE_PINS}
+        self.served = {n: (self.home / n).read_bytes() for n in release_files(client)}
         shutil.rmtree(self.home / "crowdgpt")          # what the updater of a single-file client leaves: no package
         self.manifest_up = True
 
@@ -280,7 +295,7 @@ class InstalledFromTheReleaseTest(StateCase):
         self.assertEqual((self.home / SAVED).read_bytes(), self.manifest)
         self.assertEqual((self.home / (SAVED + ".sig")).read_text(encoding="ascii").strip(), self.signature)
         self.assertEqual(list(self.home.rglob("*.new")), [])
-        self.assertNotIn(SAVED, client.PACKAGE_FILES)                         # a record, not a module to fetch
+        self.assertNotIn(SAVED, release_files(client))                         # a record, not a module to fetch
 
     def test_editing_a_fetched_module_afterwards_is_dev_and_is_left_alone(self):
         self.start()
@@ -314,7 +329,7 @@ class InstalledFromTheReleaseTest(StateCase):
     def test_a_folder_that_cannot_take_the_record_still_starts(self):
         (self.home / "crowdgpt").mkdir(); (self.home / (SAVED + ".sig")).mkdir()   # the record cannot be written
         self.start()
-        self.assertEqual(client._package_version(self.home), client.CLIENT_VERSION)
+        self.assertTrue(all((self.home / n).is_file() for n in release_files(client)))
         self.assertEqual(client.package_state.STATE, "unknown")
         self.assertEqual(list(self.home.rglob("*.new")), [])
 
@@ -368,8 +383,15 @@ class StartUpLogTest(unittest.TestCase):
     def test_a_release_and_an_unknown_install_say_nothing(self):
         module, lines = self.load(lambda home: write_signed(home, DOCS, manifest_for(home)))
         self.assertEqual((module.package_state.STATE, lines), ("release", []))
-        module, lines = self.load(lambda home: None)
-        self.assertEqual((module.package_state.STATE, lines), ("unknown", []))
+        # "unknown" (a development build, or an install whose record could not be written): judged
+        # here on a folder without a manifest, since such a start needs the network to get that far.
+        home = Path(tempfile.mkdtemp(prefix="crowdgpt-state-")); self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        make_home(home)
+        records = _Records(); logging.getLogger("client").addHandler(records)
+        self.addCleanup(logging.getLogger("client").removeHandler, records)
+        module.package_state._note_package_state(home)
+        self.assertEqual(module.package_state.STATE, "unknown")
+        self.assertEqual([line for line in records.lines if "signed release" in line], [])
 
 
 class DoctorTest(unittest.TestCase):

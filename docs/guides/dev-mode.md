@@ -41,8 +41,8 @@ anything.
 As soon as `client.py` has checked and imported its package, it asks the package to judge the
 files. This happens on every start that gets that far, in every mode.
 
-Code: the call in [client.py](../../client.py#L911); `_note_package_state` in
-[crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L51). The whole
+Code: the call in [client.py](../../client.py#L929); `_note_package_state` in
+[crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L34). The whole
 check lives in that one module.
 
 ## 2. Look for a signed manifest on disk
@@ -62,9 +62,9 @@ crowdgpt/release.txt
 crowdgpt/release.txt.sig
 ```
 
-Code: `_local_release` in
-[core/package_state.py](../../crowdgpt/client/core/package_state.py#L20); the files are written by
-`_save_release` in [client.py](../../client.py#L426).
+Code: `_local_release` in [client.py](../../client.py#L389), which `client.py` also reads before
+importing the package (it is how a start knows the package is its own version); the files are written by
+`_save_release` in [client.py](../../client.py#L413).
 
 ## 3. Signature valid, and for this version?
 
@@ -90,7 +90,7 @@ them, with Windows line endings counted as Unix ones, so a checkout converted by
 does not count as different.
 
 Code: `_package_state` in
-[core/package_state.py](../../crowdgpt/client/core/package_state.py#L38).
+[core/package_state.py](../../crowdgpt/client/core/package_state.py#L21).
 
 ## 5. Compare
 
@@ -113,7 +113,7 @@ crowdgpt-client 4.23
 ```
 
 The result is kept in `STATE` and `DIFFERS` in
-[core/package_state.py](../../crowdgpt/client/core/package_state.py#L18), which the rest of the client
+[core/package_state.py](../../crowdgpt/client/core/package_state.py#L19), which the rest of the client
 reads.
 
 ## 6. One log line
@@ -202,11 +202,8 @@ A failure inside the check itself (an unreadable file, for instance) is swallowe
 
 ## Known gaps
 
-- A `.py` file added to `crowdgpt/client/` without being listed in `PACKAGE_FILES` is not noticed.
 - In headless mode with policy `ask`, an offered update is not printed anywhere visible, so a
   damaged headless install in dev mode shows nothing beyond the log line at start.
-- A start that finds a package file *missing* still refetches every package file that differs,
-  without a copy. That contradicts step 10 and is an open question.
 - The dashboard notice is in five languages; the translations were not reviewed by native
   speakers.
 

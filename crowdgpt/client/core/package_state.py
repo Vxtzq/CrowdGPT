@@ -1,5 +1,5 @@
 """Whether the client's files are those of the signed release: "release", "dev" or "unknown" (dev mode)."""
-import hashlib, logging
+import logging
 
 from crowdgpt.client.core import launcher
 
@@ -7,44 +7,25 @@ log = logging.getLogger("client")
 
 
 # Judged at every start, without the network, once the package is imported:
-#   "release"  client.py, client.html and every package file have the hash that the signed manifest
-#              of this version pins;
-#   "dev"      at least one differs or is not pinned (DIFFERS names them). The files are used as they
-#              are: this is what a checkout with local changes looks like, and nothing here repairs,
-#              downloads or refuses anything;
+#   "release"  client.py, client.html and every file the signed manifest of this version lists have
+#              its hash, and no other file is under launcher.SIGNED_ROOTS;
+#   "dev"      at least one differs, is missing or is not listed (DIFFERS names them). The files are
+#              used as they are: this is what a checkout with local changes looks like, and nothing
+#              here repairs, downloads or refuses anything;
 #   "unknown"  no signed manifest of this version is on disk, so there is nothing to compare with.
 # The manifest is the one the package was installed from, kept next to it by client.py
-# (launcher.RELEASE_FILE), or the one a checkout or a fresh install (a git clone) has in docs/.
+# (launcher.RELEASE_FILE), or the one a checkout or a fresh install (a git clone) has in docs/;
+# client.py's `_local_release` finds it and checks its signature.
 STATE, DIFFERS = "unknown", ()
-
-def _local_release(base):
-    """The signed manifest of this version found on disk, parsed, or None. Never raises.
-
-    A file counts only if its signature verifies with the keys embedded in client.py. `expires` is
-    not read: it stops an old release from being replayed as an update, and says nothing about
-    files that are already installed.
-    """
-    for name in launcher._LOCAL_MANIFESTS:
-        try:
-            raw = (base / name).read_bytes()
-            # A git checkout that converts line ends hands over CRLF; what was signed has LF.
-            for manifest in dict.fromkeys((raw, raw.replace(b"\r\n", b"\n"))):
-                m = launcher._parse_manifest(manifest)
-                if m["version"] != launcher.CLIENT_VERSION: break            # of another release: not worth verifying
-                if launcher._verify_manifest(manifest, (base / (name + ".sig")).read_text(encoding="ascii")): return m
-        except Exception: continue
-    return None
 
 def _package_state(base):
     """("release" | "dev" | "unknown", files that differ from the signed manifest). Reads only."""
     try:
-        m = _local_release(base)
+        m = launcher._local_release(base)
         if m is None: return "unknown", ()
-        differs = []
-        for name, key in (("client.py", "sha256_clientpy"), ("client.html", "sha256_clienthtml"), *launcher._PACKAGE_PINS.items()):
-            try: found = hashlib.sha256((base / name).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-            except OSError: found = None
-            if found is None or found != m.get(key, "").lower(): differs.append(name)
+        signed = {"client.py": m.get("sha256_clientpy", "").lower(), "client.html": m.get("sha256_clienthtml", "").lower(), **m["files"]}
+        differs = [name for name, h in signed.items() if launcher._file_hash(base / name) != h]
+        differs += sorted(launcher._signed_files_on_disk(base) - set(signed))     # added: no release lists them
         return ("dev" if differs else "release"), tuple(differs)
     except Exception: return "unknown", ()
 

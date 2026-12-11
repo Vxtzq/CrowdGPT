@@ -24,6 +24,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import stub_client as tcr  # noqa: E402
 from support.client_files import REPO  # noqa: E402
+from support.release_signing import PUBLIC_KEY, keep_release, kept_version, release_files, signed_release  # noqa: E402
 
 client = tcr.client   # the loader's temporary folder is removed by the loader's own atexit hook
 
@@ -41,7 +42,7 @@ class FetchCase(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="crowdgpt-fetch-"))
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
-        self.names = list(client._PACKAGE_PINS)
+        self.names = list(release_files(client))
         self.served = {n: (REPO / n).read_bytes().replace(b"\r\n", b"\n") for n in self.names}
         self.pins = {n: hashlib.sha256(b).hexdigest() for n, b in self.served.items()}
         self.remote_version = client.CLIENT_VERSION
@@ -49,14 +50,17 @@ class FetchCase(unittest.TestCase):
         self.requests = []          # every URL asked for, in order
         self.fail = {}              # file name -> list of failures, one consumed per request
         self.sleeps = []
-        saved_extra = dict(client._REMOTE_EXTRA)
-        self.addCleanup(lambda: (client._REMOTE_EXTRA.clear(), client._REMOTE_EXTRA.update(saved_extra)))
+        saved = (dict(client._REMOTE_EXTRA), list(client._REMOTE_MANIFEST))
+        def restore():
+            client._REMOTE_EXTRA.clear(); client._REMOTE_EXTRA.update(saved[0]); client._REMOTE_MANIFEST[:] = saved[1]
+        self.addCleanup(restore)
 
         def fetch():
             self.requests.append("manifest")
-            if not self.manifest_up: return None, None, None
-            client._REMOTE_EXTRA.clear(); client._REMOTE_EXTRA.update(self.pins)
-            return self.remote_version, "a" * 64, "b" * 64
+            if not self.manifest_up:
+                del client._REMOTE_MANIFEST[:]
+                return None, None, None
+            return signed_release(client, self.remote_version, dict(self.pins))
 
         def get(url, timeout=None):
             name = url[len(client.PACKAGE_URL):]
@@ -69,12 +73,16 @@ class FetchCase(unittest.TestCase):
             return mock.Mock(content=body, raise_for_status=lambda: None)
 
         for target, attr, new in ((client, "__file__", str(self.home / "client.py")),
+                                  (client, "UPDATE_PUBKEYS", [PUBLIC_KEY]),
                                   (client, "_PACKAGE_RETRY_DELAYS", DELAYS),
                                   (client, "_fetch_remote_version", fetch),
                                   (client.requests, "get", get),
                                   (client.time, "sleep", self.sleeps.append)):
             p = mock.patch.object(target, attr, new)
             p.start(); self.addCleanup(p.stop)
+        # These starts follow an update: the previous client handed this version over.
+        keep_release(client, self.home, client.CLIENT_VERSION, self.pins, name=client.PENDING_FILE)
+        self.pending = sorted([client.PENDING_FILE, client.PENDING_FILE + ".sig"])
 
     def downloads(self, name=None):
         return [r for r in self.requests if r != "manifest" and name in (None, r)]
@@ -83,10 +91,11 @@ class FetchCase(unittest.TestCase):
         return sorted(p.relative_to(self.home).as_posix() for p in self.home.rglob("*") if p.is_file())
 
     def assert_installed(self):
-        self.assertEqual(self.on_disk(), sorted(self.names))                   # and no *.new, nothing else
+        kept = [client.RELEASE_FILE, client.RELEASE_FILE + ".sig"]           # the record of the release
+        self.assertEqual(self.on_disk(), sorted(self.names + kept))           # and no *.new, nothing else
         for n in self.names:
             self.assertEqual((self.home / n).read_bytes(), self.served[n], n)
-        self.assertEqual(client._package_version(self.home), client.CLIENT_VERSION)
+        self.assertEqual(kept_version(client, self.home), client.CLIENT_VERSION)
 
     def assert_gives_up(self, regex):
         with self.assertRaisesRegex(RuntimeError, regex) as cm:
@@ -101,7 +110,7 @@ class ManifestUnreachableTest(FetchCase):
         self.manifest_up = False
         self.assert_gives_up("signed release could not be read")
         self.assertEqual(self.requests, ["manifest"] * (len(DELAYS) + 1))
-        self.assertEqual(self.on_disk(), [])
+        self.assertEqual(self.on_disk(), self.pending)
 
     def test_the_next_start_installs_once_the_manifest_is_back(self):
         self.manifest_up = False
@@ -132,7 +141,7 @@ class ManifestUnreachableTest(FetchCase):
                      mock.patch.object(client, "_fetch_remote_version", REAL_FETCH):
                     self.assert_gives_up("signed release could not be read")
                 self.assertEqual(asked, [client.VERSION_URL] * (len(DELAYS) + 1))
-                self.assertEqual(self.on_disk(), [])
+                self.assertEqual(self.on_disk(), self.pending)
 
 
 class DownloadFailureTest(FetchCase):
@@ -158,7 +167,7 @@ class DownloadFailureTest(FetchCase):
         self.fail = {victim: [503] * (len(DELAYS) + 1)}
         e = self.assert_gives_up("could not download " + victim)
         self.assertIn("HTTP 503", str(e))
-        self.assertEqual(self.on_disk(), [])                                  # all or nothing: no file, no *.new
+        self.assertEqual(self.on_disk(), self.pending)                                  # all or nothing: no file, no *.new
         del self.requests[:], self.sleeps[:]
         client._ensure_package()                                              # the next start
         self.assertEqual(self.sleeps, [])
@@ -168,7 +177,7 @@ class DownloadFailureTest(FetchCase):
         victim = self.names[69]
         self.fail = {victim: [lambda b: b[:-1]] * (len(DELAYS) + 1)}
         self.assert_gives_up(victim + " does not match the hash in the signed release")
-        self.assertEqual(self.on_disk(), [])
+        self.assertEqual(self.on_disk(), self.pending)
 
 
 class InterruptedWriteTest(FetchCase):
@@ -187,27 +196,29 @@ class InterruptedWriteTest(FetchCase):
         written = self.kill_after(40)
         self.assertEqual(len(written), 40)
         self.assertEqual(len(list(self.home.rglob("*.new"))), 1)              # the file being written
-        self.assertIsNone(client._package_version(self.home))                 # the version file comes last
+        self.assertIsNone(kept_version(client, self.home))                    # the manifest comes last
         del self.requests[:]
         client._ensure_package()
         self.assertEqual(len(self.downloads()), len(self.names) - 40)         # what was written is not fetched again
         self.assertEqual(self.sleeps, [])
         self.assert_installed()
 
-    def test_a_kill_just_before_the_version_file_is_finished_by_the_next_start(self):
-        self.kill_after(len(self.names) - 1)
-        self.assertIsNone(client._package_version(self.home))
+    def test_a_kill_just_before_the_manifest_is_kept_is_finished_by_the_next_start(self):
+        self.kill_after(len(self.names))                                      # every file, but no record of the release
+        self.assertIsNone(kept_version(client, self.home))
         del self.requests[:]
         client._ensure_package()
-        self.assertEqual(self.downloads(), [client.PACKAGE_VERSION_FILE])
+        self.assertEqual(self.downloads(), [])                                # the files are already the signed ones
         self.assert_installed()
 
     def test_a_kill_over_an_older_package_is_finished_by_the_next_start(self):
         for n in self.names:                                                  # the package of the previous release
             (self.home / n).parent.mkdir(parents=True, exist_ok=True)
-            (self.home / n).write_bytes(b"# old\n" if n != client.PACKAGE_VERSION_FILE else b'__version__ = "0.1"\n')
+            (self.home / n).write_bytes(b"# old\n")
+        keep_release(client, self.home, "0.1", {n: hashlib.sha256(b"# old\n").hexdigest() for n in self.names})
         self.kill_after(40)
-        self.assertEqual(client._package_version(self.home), "0.1")
+        self.assertTrue((self.home / client.RELEASE_FILE).read_bytes().startswith(b"0.1\n"))   # still the old record
+        self.assertIsNone(kept_version(client, self.home))
         client._ensure_package()
         self.assert_installed()
 
@@ -229,7 +240,7 @@ class ReleaseOutOfStepTest(FetchCase):
         self.served[victim] = signed + b"# pushed after the manifest was signed\n"
         self.assert_gives_up(victim + " does not match the hash")
         self.assertEqual(len(self.downloads(victim)), len(DELAYS) + 1)
-        self.assertEqual(self.on_disk(), [])
+        self.assertEqual(self.on_disk(), self.pending)
         self.served[victim] = signed                                          # or the manifest catches up: same thing
         del self.sleeps[:]
         client._ensure_package()
@@ -239,7 +250,7 @@ class ReleaseOutOfStepTest(FetchCase):
         victim = self.names[69]
         self.pins[victim] = hashlib.sha256(b"what main will serve soon").hexdigest()
         self.assert_gives_up(victim + " does not match the hash")
-        self.assertEqual(self.on_disk(), [])
+        self.assertEqual(self.on_disk(), self.pending)
         self.pins[victim] = hashlib.sha256(self.served[victim]).hexdigest()
         del self.sleeps[:]
         client._ensure_package()
@@ -270,10 +281,30 @@ class ReleaseOutOfStepTest(FetchCase):
         self.assert_installed()
 
     def test_an_older_manifest_is_not_used(self):
+        # Right after an update (the handoff is on disk), an older release online is a stale copy:
+        # it is waited out, not taken for a development build.
         self.remote_version = "0.1"
         self.assert_gives_up("describes version 0.1")
         self.assertEqual(self.downloads(), [])
-        self.assertEqual(self.on_disk(), [])
+        self.assertEqual(self.on_disk(), self.pending)
+
+    def test_without_a_handoff_or_a_package_the_first_update_still_fetches(self):
+        # A single-file client delivered client.py alone and wrote no handoff: there is no package.
+        for name in self.pending: (self.home / name).unlink()
+        client._ensure_package()
+        self.assert_installed()
+
+    def test_an_update_leaves_the_handoff_and_the_install_removes_it(self):
+        for name in self.pending: (self.home / name).unlink()
+        (self.home / "client.py").write_text("old", encoding="utf-8")
+        (self.home / "client.html").write_text("old", encoding="utf-8")
+        signed_release(client, client.CLIENT_VERSION, self.pins)              # what the updater read
+        self.assertTrue(client._apply_update(("new", "new")))
+        self.assertEqual(client._signed_manifest(self.home, client.PENDING_FILE)["version"], client.CLIENT_VERSION)
+        client._ensure_package()
+        self.assertFalse((self.home / client.PENDING_FILE).exists())
+        self.assertFalse((self.home / (client.PENDING_FILE + ".sig")).exists())
+        self.assertEqual(kept_version(client, self.home), client.CLIENT_VERSION)
 
     def test_a_newer_release_installs_its_own_client_py_and_restarts(self):
         # Version N got no package before N+1 was published: main serves N+1's files only.
@@ -287,7 +318,7 @@ class ReleaseOutOfStepTest(FetchCase):
         apply.assert_called_once_with(("py", "html"))
         restart.assert_called_once()
         self.assertEqual(self.downloads(), [])
-        self.assertEqual(self.on_disk(), [])
+        self.assertEqual(self.on_disk(), self.pending)
 
     def test_a_newer_release_that_cannot_be_downloaded_is_retried_and_reported(self):
         self.remote_version = "999.0"

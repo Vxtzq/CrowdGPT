@@ -35,6 +35,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import stub_client as tcr  # noqa: E402
 from support.client_files import REPO  # noqa: E402
+from support.release_signing import PUBLIC_KEY, kept_version, release_files, signed_release  # noqa: E402
 
 client = tcr.client
 
@@ -66,7 +67,7 @@ class ScreenCase(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="crowdgpt-screen-"))
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
-        self.names = list(client._PACKAGE_PINS)
+        self.names = list(release_files(client))
         self.served = {n: (REPO / n).read_bytes().replace(b"\r\n", b"\n") for n in self.names}
         self.pins = {n: hashlib.sha256(b).hexdigest() for n, b in self.served.items()}
         self.manifest_up = True
@@ -77,12 +78,14 @@ class ScreenCase(unittest.TestCase):
         self.err = io.StringIO()
         for store in (client._REMOTE_EXTRA, client._UPDATE, client._UPDATE_SCREEN):
             self.addCleanup(lambda store=store, saved=dict(store): (store.clear(), store.update(saved)))
+        self.addCleanup(lambda saved=list(client._REMOTE_MANIFEST): client._REMOTE_MANIFEST.__setitem__(slice(None), saved))
         client._UPDATE_SCREEN.clear()
 
         def fetch():
-            if not self.manifest_up: return None, None, None
-            client._REMOTE_EXTRA.clear(); client._REMOTE_EXTRA.update(self.pins)
-            return client.CLIENT_VERSION, "a" * 64, "b" * 64
+            if not self.manifest_up:
+                del client._REMOTE_MANIFEST[:]
+                return None, None, None
+            return signed_release(client, client.CLIENT_VERSION, dict(self.pins))
 
         def get(url, timeout=None):
             name = url[len(client.PACKAGE_URL):]
@@ -96,6 +99,7 @@ class ScreenCase(unittest.TestCase):
             return real_progress(event, **info)
 
         for target, attr, new in ((client, "__file__", str(self.home / "client.py")),
+                                  (client, "UPDATE_PUBKEYS", [PUBLIC_KEY]),
                                   (client, "_PACKAGE_RETRY_DELAYS", DELAYS),
                                   (client, "_fetch_remote_version", fetch),
                                   (client, "_package_progress", progress),
@@ -197,7 +201,7 @@ class HookEventsTest(ScreenCase):
     def test_a_hook_that_breaks_never_breaks_the_fetch(self):
         with mock.patch.object(client, "_update_say", side_effect=[OSError("stderr is gone")] + [None] * 999):
             client._ensure_package()
-        self.assertEqual(client._package_version(self.home), client.CLIENT_VERSION)
+        self.assertEqual(kept_version(client, self.home), client.CLIENT_VERSION)
         with mock.patch.object(client, "_update_status", side_effect=ValueError):
             client._package_progress("no such event", anything=1)       # unknown events are ignored
             client._package_progress("downloading", name="not a package file")
@@ -229,7 +233,7 @@ class TerminalTest(ScreenCase):
         broken = mock.Mock(write=mock.Mock(side_effect=OSError("closed")))
         with mock.patch.object(sys, "stderr", broken):
             client._ensure_package()
-        self.assertEqual(client._package_version(self.home), client.CLIENT_VERSION)
+        self.assertEqual(kept_version(client, self.home), client.CLIENT_VERSION)
 
 
 class PlainWordsTest(ScreenCase):
@@ -368,7 +372,7 @@ class StatusServerTest(ScreenCase):
                 started = time.monotonic()
                 client._ensure_package()
                 took = time.monotonic() - started
-        self.assertEqual(client._package_version(self.home), client.CLIENT_VERSION)
+        self.assertEqual(kept_version(client, self.home), client.CLIENT_VERSION)
         self.assertEqual(set(pages), {200})
         files = [s["file"] for s in seen if s["state"] == "downloading"]
         self.assertEqual(files, sorted(files))
@@ -394,7 +398,7 @@ class StatusServerTest(ScreenCase):
             with mock.patch.object(client, "_update_screen_mode", lambda: "web"), \
                  mock.patch.object(client, "_update_screen_address", lambda: ("127.0.0.1", port, None)):
                 client._ensure_package()
-            self.assertEqual(client._package_version(self.home), client.CLIENT_VERSION)
+            self.assertEqual(kept_version(client, self.home), client.CLIENT_VERSION)
             self.assertIn(f"[update] the update page cannot be shown: port {port} is in use. The update continues.", self.lines())
             self.assertFalse([t for t in threading.enumerate() if t.name == "update-screen"])
 
@@ -402,7 +406,7 @@ class StatusServerTest(ScreenCase):
         with mock.patch.object(client, "_update_screen_mode", lambda: "web"), \
              mock.patch.object(sys, "argv", ["client.py", "--web", "--web-port", "eighty"]):
             client._ensure_package()
-        self.assertEqual(client._package_version(self.home), client.CLIENT_VERSION)
+        self.assertEqual(kept_version(client, self.home), client.CLIENT_VERSION)
         self.assertTrue(any("the update page cannot be shown (ValueError" in l for l in self.lines()), self.lines())
 
     def test_giving_up_keeps_the_last_message_for_an_open_page_then_frees_the_port(self):

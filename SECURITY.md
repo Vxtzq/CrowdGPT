@@ -24,9 +24,11 @@ The signature covers `version.txt`, so it covers those fingerprints. It says: *"
 4. Check the version is newer than the running one (no downgrades).
 5. Download `client.py` and `client.html` and check each matches the SHA-256 in the signed manifest. **Mismatch: stop.**
 6. Install (with backup and rollback), then restart.
-7. On start, `client.py` checks that the `crowdgpt/client/` package next to it has its own version. If not (an update
-   delivers `client.py`, not the package), it downloads the files the signed manifest pins for that version and
-   checks each against its SHA-256 before writing any of them. **Mismatch or unpinned file: stop.**
+7. On start, `client.py` checks whether the files next to it are exactly those a signed manifest of its version lists.
+   Only to finish an update (the updater leaves that manifest as `crowdgpt/release-pending.txt`, or there is no
+   package yet) does it download the files the signed manifest lists, a `file <path>: <sha256>` line each, and check
+   each against its SHA-256 before writing any of them. **Mismatch, or a path outside the client's roots: stop.**
+   Anything else is a development build and is used as it is, never changed.
    While it does, an update screen shows the progress in the window or, with `--web`, at the web UI's address. That
    page is a constant inside `client.py` (so the manifest pins it) and loads nothing from the network or the disk. With
    `--web` it is served by a small standard-library server on the host and port the web UI will use, never a wider
@@ -56,7 +58,7 @@ python3 scripts/sign_release.py gen-key --out ~/recovery.pem    # once; store it
 # paste both printed lines into UPDATE_PUBKEYS in client.py
 
 # every release:
-#   1. bump CLIENT_VERSION in client.py and __version__ in crowdgpt/client/__init__.py (same value)
+#   1. bump CLIENT_VERSION in client.py (the only version number; the package has none of its own)
 #   2. python3 scripts/sign.py            (hashes the client files, signs, self-verifies; asks for the passphrase once)
 #   3. git add client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && git commit && git push
 ```
@@ -64,7 +66,8 @@ python3 scripts/sign_release.py gen-key --out ~/recovery.pem    # once; store it
 **Merge nothing into `client.py` / `client.html` / `crowdgpt/client/` after signing.** Any change, even one character, invalidates the
 signature. For `client.py` and `client.html`, clients (safely) refuse the update until you sign again. For a package file it is
 worse: a client that has just updated `client.py` cannot fetch its package, retries for about 9 minutes and does not start until
-the next signed release. A module added to the package must also be listed in `PACKAGE_FILES` in `client.py`.
+the next signed release. The manifest lists every file git tracks under the client's roots; a file there that git does not
+track stops the signing.
 
 If checks fail on the push that updates `docs/version.txt.sig`, the release images are skipped.
 After fixing the checks, go to **Actions → xpu-cuda-cpu-images → Run workflow**, select `main`, and leave

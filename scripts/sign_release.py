@@ -6,12 +6,13 @@
     python scripts/sign_release.py verify                                          # re-check what you are about to push
 (`release` uses ~/release.pem unless you pass --key.  Asks for the passphrase once.)
 
-`release` reads CLIENT_VERSION, hashes client.py, client.html and the crowdgpt/client files, writes docs/version.txt
-(line 1 = version, then sha256_clientpy:, sha256_clienthtml:, expires:) and signs those exact bytes
-into docs/version.txt.sig.
+`release` reads CLIENT_VERSION, hashes client.py, client.html and every file under SIGNED_ROOTS (client.py),
+writes docs/version.txt (line 1 = version, then sha256_clientpy:, sha256_clienthtml:, one `file <path>:` line
+per file, expires:) and signs those exact bytes into docs/version.txt.sig. The file lines are the whole list
+of what a client fetches and what makes a build a release: nothing in client.py names the files.
 Needs:  pip install cryptography      (not a client dependency)
 """
-import argparse, base64, datetime, getpass, hashlib, re, sys
+import argparse, base64, datetime, getpass, hashlib, re, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,14 +46,18 @@ def _client_manifest_code(src: str):
     return mod
 
 
-def _package_pins():
-    """{"crowdgpt/client/<path>.py": manifest key}, as client.py itself declares it."""
-    return dict(_client_manifest_code(CLIENT.read_text(encoding="utf-8"))._PACKAGE_PINS)
-
-
-def _package_version():
-    m = re.search(rb'^__version__\s*=\s*"([^"]+)"', _client_bytes(ROOT / "crowdgpt" / "client" / "__init__.py"), re.M)
-    return m.group(1).decode() if m else None
+def _release_files(mod):
+    """Every file under client.py's SIGNED_ROOTS, sorted. Stops when the folder holds a file git does
+    not track, or git tracks one that is gone: what is signed must be what is pushed."""
+    on_disk = mod._signed_files_on_disk(ROOT)
+    out = subprocess.run(["git", "ls-files", "-z", "--", *mod.SIGNED_ROOTS], cwd=ROOT, capture_output=True, check=True).stdout
+    tracked = {f for f in out.decode().split("\0") if f and mod._signed_path(f)}
+    if on_disk - tracked:
+        sys.exit(f"STOP: not tracked by git, so not pushed with the release: {', '.join(sorted(on_disk - tracked))}. "
+                 "Commit or remove them.")
+    if tracked - on_disk:
+        sys.exit(f"STOP: tracked by git but missing here: {', '.join(sorted(tracked - on_disk))}.")
+    return sorted(on_disk)
 
 
 def _client_version(code: bytes):
@@ -106,17 +111,10 @@ def cmd_release(a):
         sys.exit("client.html not found: the client updates both files, so both hashes are required.")
     lines = [version, f"sha256_clientpy: {hashlib.sha256(code).hexdigest()}",
              f"sha256_clienthtml: {hashlib.sha256(_client_bytes(HTML)).hexdigest()}"]
-    # client.py imports the crowdgpt.client package and refuses to start without the version it
-    # was released with, so every file of it is pinned: an install that updates from an older client
-    # receives client.py alone and fetches the rest against these hashes.
-    if _package_version() != version:
-        sys.exit(f"STOP: crowdgpt/client/__init__.py says __version__ = {_package_version()!r} but client.py is "
-                 f"{version}. They must be equal, or an updated client cannot tell its package is stale.")
-    for fname, key in _package_pins().items():
-        p = ROOT / fname
-        if not p.exists():
-            sys.exit(f"STOP: {fname} is listed in PACKAGE_FILES in client.py but the file is missing.")
-        lines.append(f"{key}: {hashlib.sha256(_client_bytes(p)).hexdigest()}")
+    # An install that updates from an older client receives client.py alone and fetches the rest,
+    # exactly the files listed here, each against its hash; a start judges release or dev by them.
+    for fname in _release_files(_client_manifest_code(code.decode("utf-8"))):
+        lines.append(f"file {fname}: {hashlib.sha256(_client_bytes(ROOT / fname)).hexdigest()}")
     if not a.no_expiry:
         lines.append("expires: " + (datetime.date.today() + datetime.timedelta(days=a.expires_days)).isoformat())
     manifest = ("\n".join(lines) + "\n").encode()
@@ -148,18 +146,14 @@ def cmd_verify(a):
     if (hashlib.sha256(_client_bytes()).hexdigest() != m.get("sha256_clientpy")
             or hashlib.sha256(_client_bytes(HTML)).hexdigest() != m.get("sha256_clienthtml")):
         sys.exit("FAIL: client.py/client.html changed after signing (hash mismatch). Run `release` again.")
-    for fname, key in mod._PACKAGE_PINS.items():
-        want = m.get(key)
-        if not want:
-            sys.exit(f"FAIL: the manifest does not pin {fname}; a client updated to this release could not fetch it.")
-        p = ROOT / fname
-        if not p.exists():
-            sys.exit(f"FAIL: the manifest pins {fname} but the file is missing.")
-        if hashlib.sha256(_client_bytes(p)).hexdigest() != want:
+    files = _release_files(mod)
+    if set(files) != set(m["files"]):
+        sys.exit(f"FAIL: the manifest and the folder list different files ({', '.join(sorted(set(files) ^ set(m['files'])))}). "
+                 "Run `release` again.")
+    for fname, want in m["files"].items():
+        if hashlib.sha256(_client_bytes(ROOT / fname)).hexdigest() != want:
             sys.exit(f"FAIL: {fname} changed after signing (hash mismatch). Run `release` again.")
-    print(f"OK: {len(mod._PACKAGE_PINS)} crowdgpt/client files pinned and matching")
-    if _package_version() != m["version"]:
-        sys.exit("FAIL: crowdgpt/client/__init__.py __version__ and version.txt disagree.")
+    print(f"OK: {len(files)} files listed and matching")
     if m["version"] != _client_version(_client_bytes()):
         sys.exit("FAIL: version.txt and CLIENT_VERSION disagree.")
     print(f"OK: release {m['version']} verifies under the keys embedded in client.py.")

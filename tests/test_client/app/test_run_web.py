@@ -298,6 +298,7 @@ class HwWarmup(unittest.TestCase):
         api = object()
         with mock.patch.object(client.hwprobe, "_probe_backends_now") as probe, \
              mock.patch.object(client, "check_for_update", return_value=False) as update, \
+             mock.patch.object(client.package_state, "STATE", "release"), \
              mock.patch.object(client.upload, "_upload_active", return_value=uploading), \
              mock.patch.object(client.hf_cache, "prune_hf_cache") as prune:
             client.hw_warmup._hw_warmup(api, check_updates)

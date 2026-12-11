@@ -79,7 +79,6 @@ class EngramQ4NegotiationTests(unittest.TestCase):
 
     def test_client_version_is_4_24(self):
         self.assertEqual(self.client.CLIENT_VERSION, "4.24")
-        self.assertEqual(self.client._package_version(REPO), "4.24")
 
     def test_headers_advertise_engram_q4_capability(self):
         self.assertEqual(self.codec.ENGRAM_CODEC_CAPABILITY, "q4")

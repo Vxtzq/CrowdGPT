@@ -104,9 +104,8 @@ py-modules = ["client"]
 include = ["crowdgpt*"]
 
 [tool.setuptools.dynamic]
-# crowdgpt/client/__init__.py; scripts/sign_release.py refuses a release where it differs
-# from CLIENT_VERSION in client.py.
-version = { attr = "crowdgpt.client.__version__" }
+# CLIENT_VERSION in client.py, the one version number of the client (read without importing it).
+version = { attr = "client.CLIENT_VERSION" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

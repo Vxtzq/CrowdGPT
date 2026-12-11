@@ -44,9 +44,12 @@ already-installed client is guaranteed to receive:
 
 1. **The trust root**: the release version, the public keys, the Ed25519 check of the signed
    manifest (`docs/version.txt` + `.sig`) and the self-update of `client.py` and `client.html`.
-2. **The package check** (`_ensure_package`): before importing anything, it compares the version in
-   `crowdgpt/client/__init__.py` with its own. If the package is missing or older, it downloads the
-   files the signed manifest pins and verifies each hash before writing any of them. Each step goes
+2. **The package check** (`_ensure_package`): before importing anything, it decides from the disk
+   alone whether this is a release (exactly the files a signed manifest of its version lists, kept
+   as `crowdgpt/release.txt` or `docs/version.txt` in a checkout), an update to finish (the
+   handoff `crowdgpt/release-pending.txt`, or no package at all) or a development build, which is
+   used as it is. Only an update downloads the files the signed manifest lists and verifies each
+   hash before writing any of them. Each step goes
    to one hook, `_package_progress`, which prints it and feeds the update screen (the window, or
    the web UI's address with `--web`); that screen lives in `client.py` because nothing else is
    verified yet.
@@ -257,9 +260,9 @@ Two rules hold this together, and `tests/test_client/test_package.py` enforces b
   `_MODULES` in `client.py`), and a module only imports modules before it. A name from another
   module is written `module.name`, never imported directly, so patching `module.name` reaches
   every caller.
-- **Every file is listed.** `PACKAGE_FILES` in `client.py` names every file under
-  `crowdgpt/client/`. A file missing from the list is not pinned by the signed manifest, and an
-  installed client that updates would never receive it.
+- **The manifest is the list.** `scripts/sign_release.py` writes a `file <path>:` line for every
+  file git tracks under `SIGNED_ROOTS` in `client.py` (`crowdgpt/__init__.py`,
+  `crowdgpt/__main__.py`, `crowdgpt/client/`). Nothing in `client.py` names the files.
 
 `crowdgpt/__main__.py` provides the `crowdgpt` command and `python -m crowdgpt`; both run
 `client.py`.
@@ -272,8 +275,8 @@ Two rules hold this together, and `tests/test_client/test_package.py` enforces b
 | `ng/` | `protocol` (wire objects, round certificates), `records` (round records from the coordinator's published data), `eval` (held-out evaluation with pinned data), `loss_gate`, `diloco` and `eggroll` (prototypes) |
 | `research/` | `diloco` (DiLoCo round loop), `jepa` (LLM-JEPA auxiliary loss). Tested, not imported by the client. |
 
-These are not part of what a volunteer's client downloads: only `crowdgpt/__init__.py` and
-`crowdgpt/client/` are pinned in the release manifest.
+These are not part of what a volunteer's client downloads: only `crowdgpt/__init__.py`,
+`crowdgpt/__main__.py` and `crowdgpt/client/` are listed in the release manifest.
 
 ## `scripts/`
 
@@ -353,7 +356,7 @@ Setting up and running from a checkout is described in the README, section "Run 
 
 | You are adding | Put it in |
 |---|---|
-| Client behaviour | The matching area of `crowdgpt/client/`, and add the file to `PACKAGE_FILES` in `client.py`. |
+| Client behaviour | The matching area of `crowdgpt/client/`; the next signed release lists the file by itself. |
 | An alternative training method | `crowdgpt/client/training/paradigms/`, registered in `registry.py`. |
 | Support for a constrained device | `crowdgpt/client/training/lowmem/<device>/`. |
 | Server-side or evaluator code | `crowdgpt/ng/` or `crowdgpt/hivemind/`. |

@@ -64,3 +64,46 @@ def sign(seed, message):
 SEED = hashlib.sha256(b"crowdgpt tests: throwaway release key").digest()
 PUBLIC_KEY = public_key(SEED)
 OTHER_SEED = hashlib.sha256(b"crowdgpt tests: a key the client does not know").digest()
+
+
+def signed_release(client, version, pins, hash_py="a" * 64, hash_html="b" * 64, seed=SEED):
+    """Make `client` hold a signed manifest of `version` as `_fetch_remote_version` would, and return
+    what that function returns. `pins` maps package file names to their sha256.
+
+    For a fake `_fetch_remote_version` in tests: `_save_release` then keeps this manifest next to the
+    package, which is how the next start knows the package is this version's. The client must trust
+    `PUBLIC_KEY` (patch `UPDATE_PUBKEYS`) for the kept manifest to count.
+    """
+    manifest = manifest_bytes(client, version, pins, hash_py, hash_html)
+    client._REMOTE_EXTRA.clear(); client._REMOTE_EXTRA.update(pins)
+    client._REMOTE_MANIFEST[:] = [manifest, sign(seed, manifest)]
+    return version, hash_py, hash_html
+
+
+def manifest_bytes(client, version, pins, hash_py="a" * 64, hash_html="b" * 64):
+    lines = [version, f"sha256_clientpy: {hash_py}", f"sha256_clienthtml: {hash_html}"]
+    lines += [f"file {name}: {h}" for name, h in pins.items()]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def release_files(client):
+    """The files of a release made from this checkout: everything under client.py's SIGNED_ROOTS."""
+    from support.client_files import REPO
+    return tuple(sorted(client._signed_files_on_disk(REPO)))
+
+
+def keep_release(client, home, version, pins, seed=SEED, name=None):
+    """Write the signed manifest an install of `version` keeps next to its package (crowdgpt/release.txt),
+    or, with `name=client.PENDING_FILE`, the one an update hands over to the new client.py."""
+    name = name or client.RELEASE_FILE
+    manifest = manifest_bytes(client, version, pins)
+    target = home / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(manifest)
+    (home / (name + ".sig")).write_text(sign(seed, manifest) + "\n", encoding="ascii")
+
+
+def kept_version(client, home):
+    """Version of the signed manifest of this client's version on disk in `home`, or None."""
+    m = client._local_release(home)
+    return m["version"] if m else None

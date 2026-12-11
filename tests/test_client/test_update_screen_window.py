@@ -28,8 +28,9 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-# How many files the package has: counted from client.py's own list, so a new module does not break these tests.
-FILES = len(__import__("re").findall(r'"crowdgpt/[^"]+\.py"', (REPO / "client.py").read_text(encoding="utf-8").split("PACKAGE_FILES = (", 1)[1].split("\n)\n", 1)[0]))
+# How many files a release has: everything under client.py's SIGNED_ROOTS, so a new module does not break these tests.
+FILES = sum(1 for p in [REPO / "crowdgpt" / "__init__.py", REPO / "crowdgpt" / "__main__.py", *(REPO / "crowdgpt" / "client").rglob("*")]
+            if p.is_file() and "__pycache__" not in p.parts and p.suffix not in (".pyc", ".bak", ".new"))
 CALL = "\n_ensure_package()\n"
 
 BEFORE = r'''
@@ -38,7 +39,7 @@ import json as _json, threading as _threading, types
 _SCENARIO, _LOG = os.environ["T_SCENARIO"], os.environ["T_LOG"]
 def _note(**kw):
     with open(_LOG, "a", encoding="utf-8") as f: f.write(_json.dumps(kw) + "\n")
-_served = {n: (Path(os.environ["T_REPO"]) / n).read_bytes().replace(b"\r\n", b"\n") for n in _PACKAGE_PINS}
+_served = {n: (Path(os.environ["T_REPO"]) / n).read_bytes().replace(b"\r\n", b"\n") for n in _signed_files_on_disk(Path(os.environ["T_REPO"]))}
 def _fetch_remote_version():
     _REMOTE_EXTRA.update({n: hashlib.sha256(b).hexdigest() for n, b in _served.items()})
     return CLIENT_VERSION, "a" * 64, "b" * 64

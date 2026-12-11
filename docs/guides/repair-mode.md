@@ -84,7 +84,7 @@ state is `release` or `unknown`; it then compares with the release on the networ
 "Nothing to repair" if everything matches.
 
 Code: the state in
-[crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L38); it reaches
+[crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L21); it reaches
 the page through `_package_state_js` in
 [crowdgpt/client/app/webpage.py](../../crowdgpt/client/app/webpage.py#L22); the conditions are
 `canRepair` and `renderDevNotice` in [client.html](../../client.html).
@@ -108,8 +108,8 @@ normal start: exit status 1 (SyntaxError: source code string cannot contain null
 
 It prints plain lines, opens no window and no port, and does not start training.
 
-Code: the lines before `_ensure_package()` in [client.py](../../client.py#L883), `_repair_cli` at
-[L909](../../client.py#L864); the option is declared for `--help` in
+Code: the lines before `_ensure_package()` in [client.py](../../client.py#L903), `_repair_cli` at
+[L882](../../client.py#L882); the option is declared for `--help` in
 [crowdgpt/client/app/arguments.py](../../crowdgpt/client/app/arguments.py).
 
 ## 1b. From the dashboard
@@ -163,8 +163,8 @@ point of a repair is to compare with the real release.
 [repair] Reading the signed release.
 ```
 
-Code: `_repair` in [client.py](../../client.py#L815), `_fetch_remote_version` at
-[L316](../../client.py#L316).
+Code: `_repair` in [client.py](../../client.py#L830), `_fetch_remote_version` at
+[L269](../../client.py#L269).
 
 ## 4. Which release is it?
 
@@ -197,8 +197,8 @@ An undamaged install therefore downloads nothing:
 [repair] Nothing to repair: every file matches the signed release 4.23.
 ```
 
-Code: `_install_package` in [client.py](../../client.py#L738), called with `backup=True`;
-`_download_new_client` at [L348](../../client.py#L348) for `client.py` and `client.html`.
+Code: `_install_package` in [client.py](../../client.py#L741), called with `backup=True`;
+`_download_new_client` at [L292](../../client.py#L292) for `client.py` and `client.html`.
 
 ## 5b. The release is newer
 
@@ -238,8 +238,9 @@ is served.
 
 ## 7. Write the files, keeping copies
 
-Each file is written under a temporary name, flushed to disk and renamed into place, the package's
-version file last. Before a file that exists is replaced, it is copied next to itself as
+Each file is written under a temporary name, flushed to disk and renamed into place, and the signed
+manifest is kept as `crowdgpt/release.txt` after all of them. Before a file that exists is replaced,
+it is copied next to itself as
 `<name>.bak`:
 
 ```
@@ -253,6 +254,9 @@ So someone who ran a repair by mistake loses nothing. There is one generation of
 repair overwrites them. A file that was missing has no copy, and `client.py.bak` is written
 whenever `client.html` is replaced, because the two are installed together.
 
+A file under the client's roots that the release does not list is set aside the same way: it is
+renamed to `<name>.bak`, unless it is a file an older signed release had, which is simply removed.
+
 The `.bak` files are ignored by everything else: they are not package files, not imported, not
 compared by the dev-mode check, and listed in `.gitignore` and `.dockerignore`.
 
@@ -262,7 +266,7 @@ The manifest the repair verified against is saved as `crowdgpt/release.txt` with
 The next start compares the files with it and reports the state `release`, so the dev-mode notice
 is gone and updates install on their own again.
 
-Code: `_save_release` in [client.py](../../client.py#L426).
+Code: `_save_release` in [client.py](../../client.py#L413).
 
 ## 9a. Command line: report and exit
 
@@ -301,8 +305,9 @@ If the repair fails, nothing restarts and the notice says so.
   signed from this layout, a repair against the published release ends with "does not describe
   the crowdgpt folder".
 
-## Known gap
+## Nothing else replaces a file
 
-Two older paths still replace files without being asked, and are an open question: a start that
-finds a package file *missing* refetches every package file that differs, without a `.bak`; and a
-missing `client.html` is downloaded at start. See step 8 of [autoupdate.md](autoupdate.md).
+Outside an update, this is the only code that writes a file of the client. A start that finds a
+package file missing, edited or added uses the files as they are (step 8 of
+[autoupdate.md](autoupdate.md)), and a missing `client.html` is reported, not downloaded: the
+desktop window and `--web` exit with a line naming `--repair`.

@@ -15,10 +15,18 @@ CLIENT_PACKAGE = REPO / PACKAGE / "client"
 
 
 def copy_client(dest, repo=REPO):
-    """Copy client.py and its package into `dest`, as an install has them."""
+    """Copy client.py, its package and the checkout's signed manifest into `dest`, as a checkout has them.
+
+    The manifest is what tells client.py at start-up that the package is its own version: without it
+    the copy would try to fetch the package from the signed release.
+    """
     dest = Path(dest)
     shutil.copy(repo / "client.py", dest)
-    shutil.copytree(repo / PACKAGE, dest / PACKAGE, ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True)
+    shutil.copytree(repo / PACKAGE, dest / PACKAGE, ignore=shutil.ignore_patterns("__pycache__", "release.txt*", "release-pending.txt*"),
+                    dirs_exist_ok=True)
+    (dest / "docs").mkdir(exist_ok=True)
+    for name in ("version.txt", "version.txt.sig"):
+        shutil.copy(repo / "docs" / name, dest / "docs" / name)
 
 
 def _package_modules():

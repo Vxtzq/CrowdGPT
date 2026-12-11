@@ -27,11 +27,22 @@ What someone running or operating the client can notice.
 
 - `client.py` is now a small entry point; the code lives in the `crowdgpt/client/` package.
   Installed clients only know how to update `client.py`, `client.html` and `crowd_sparse.py`, so the new `client.py`
-  checks the package on start-up and, when it is missing or of another version, downloads each
-  package file and verifies it against a hash pinned in the signed manifest
-  (`sha256_pkg_<path>` keys in `docs/version.txt`). A file that does not match is refused.
-- `scripts/sign_release.py` writes those pins and refuses a release whose package version differs
-  from `CLIENT_VERSION`. **A release from this branch must be signed with the new script**,
+  checks the package on start-up and, to finish an update, downloads each file the signed
+  manifest lists (`file <path>: <sha256>` lines in `docs/version.txt`) and verifies it against
+  its hash. A file that does not match, or a path outside `SIGNED_ROOTS`, is refused.
+- The signed manifest is the list of a release's files: `scripts/sign_release.py` writes every
+  file git tracks under `crowdgpt/__init__.py`, `crowdgpt/__main__.py` and `crowdgpt/client/`, and
+  `client.py` names none of them. An update removes a file the previous release had and the new
+  one does not, if it is still that release's.
+- Release or development build is decided from the disk alone: a release has exactly the files a
+  signed manifest of its version lists (`crowdgpt/release.txt`, written after every file, or
+  `docs/version.txt` in a checkout). The package is fetched only to finish an update: the updater
+  leaves the manifest it installed from as `crowdgpt/release-pending.txt`, or there is no package
+  yet. Anything else is a development build, used as it is: never fetched, changed or stopped,
+  online or not. The package has no version number of its own: `CLIENT_VERSION` is the only one.
+- A missing `client.html` is no longer downloaded at start: the desktop window and `--web` exit
+  with a line that names `python client.py --repair`, which restores it from the signed release.
+- `scripts/sign_release.py` writes that list. **A release from this branch must be signed with the new script**,
   otherwise updated clients cannot fetch their package.
 - The update no longer fetches separate helper files (`crowd_sparse.py`, `mx250_*.py`): they are
   part of the package.

@@ -204,85 +204,28 @@ def ed25519_verify(public_key, message, signature):
 # is what the installer and every already-installed updater fetch by name.
 PACKAGE = "crowdgpt"
 PACKAGE_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/"
-PACKAGE_VERSION_FILE = "crowdgpt/client/__init__.py"
-PACKAGE_FILES = (
-    "crowdgpt/__init__.py", "crowdgpt/client/__init__.py",
-    "crowdgpt/client/app/__init__.py", "crowdgpt/client/app/account_cli.py",
-    "crowdgpt/client/app/api_account.py", "crowdgpt/client/app/api_devices.py",
-    "crowdgpt/client/app/api_training.py", "crowdgpt/client/app/api_updates.py",
-    "crowdgpt/client/app/arguments.py", "crowdgpt/client/app/cli.py",
-    "crowdgpt/client/app/doctor.py", "crowdgpt/client/app/doctor_probes.py",
-    "crowdgpt/client/app/doctor_report.py", "crowdgpt/client/app/event_sink.py",
-    "crowdgpt/client/app/gui.py", "crowdgpt/client/app/headless.py",
-    "crowdgpt/client/app/hw_warmup.py", "crowdgpt/client/app/icons.py",
-    "crowdgpt/client/app/jsapi.py", "crowdgpt/client/app/logos.py",
-    "crowdgpt/client/app/richlib.py", "crowdgpt/client/app/run_control.py",
-    "crowdgpt/client/app/stall_watchdog.py", "crowdgpt/client/app/tui.py",
-    "crowdgpt/client/app/tui_events.py", "crowdgpt/client/app/tui_keys.py",
-    "crowdgpt/client/app/tui_labels.py", "crowdgpt/client/app/tui_panels.py",
-    "crowdgpt/client/app/tui_text.py", "crowdgpt/client/app/ui_watchdog.py",
-    "crowdgpt/client/app/update_policy.py", "crowdgpt/client/app/web.py",
-    "crowdgpt/client/app/web_app.py", "crowdgpt/client/app/web_asgi.py",
-    "crowdgpt/client/app/web_auth.py", "crowdgpt/client/app/web_config.py",
-    "crowdgpt/client/app/web_hosts.py", "crowdgpt/client/app/web_login.py",
-    "crowdgpt/client/app/web_runner.py", "crowdgpt/client/app/web_sink.py",
-    "crowdgpt/client/app/webpage.py", "crowdgpt/client/app/webviewlib.py",
-    "crowdgpt/client/app/win_icon.py", "crowdgpt/client/core/__init__.py",
-    "crowdgpt/client/core/config.py", "crowdgpt/client/core/device_id.py",
-    "crowdgpt/client/core/envvars.py", "crowdgpt/client/core/errors.py",
-    "crowdgpt/client/core/filelog.py", "crowdgpt/client/core/jsonsafe.py",
-    "crowdgpt/client/core/launcher.py", "crowdgpt/client/core/migration.py",
-    "crowdgpt/client/core/package_state.py", "crowdgpt/client/core/phase_timing.py",
-    "crowdgpt/client/core/profiler.py", "crowdgpt/client/core/storage.py",
-    "crowdgpt/client/core/throughput.py", "crowdgpt/client/core/ui_prefs.py",
-    "crowdgpt/client/device/__init__.py", "crowdgpt/client/device/accel.py",
-    "crowdgpt/client/device/autopause.py", "crowdgpt/client/device/backend_setup.py",
-    "crowdgpt/client/device/batch_sizing.py", "crowdgpt/client/device/device_state.py",
-    "crowdgpt/client/device/gpu_pin.py", "crowdgpt/client/device/hardware.py",
-    "crowdgpt/client/device/hwprobe.py", "crowdgpt/client/device/memory_estimate.py",
-    "crowdgpt/client/device/memory_probe.py", "crowdgpt/client/device/offload_plan.py",
-    "crowdgpt/client/device/optim_capability.py", "crowdgpt/client/device/placement.py",
-    "crowdgpt/client/device/vram_budget.py", "crowdgpt/client/model/__init__.py",
-    "crowdgpt/client/model/attention.py", "crowdgpt/client/model/base_weights.py",
-    "crowdgpt/client/model/block_runner.py", "crowdgpt/client/model/compiling.py",
-    "crowdgpt/client/model/embedding.py", "crowdgpt/client/model/engram.py",
-    "crowdgpt/client/model/kernel_select.py", "crowdgpt/client/model/kernels.py",
-    "crowdgpt/client/model/param_layout.py", "crowdgpt/client/model/residency.py",
-    "crowdgpt/client/model/rotary.py", "crowdgpt/client/model/swiglu.py",
-    "crowdgpt/client/model/tokenizer.py", "crowdgpt/client/model/transformer.py",
-    "crowdgpt/client/model/transformer_block.py", "crowdgpt/client/training/__init__.py",
-    "crowdgpt/client/training/adamw.py", "crowdgpt/client/training/cross_entropy.py",
-    "crowdgpt/client/training/degrade_ladder.py", "crowdgpt/client/training/engram_adam.py",
-    "crowdgpt/client/training/gradients.py", "crowdgpt/client/training/guard.py",
-    "crowdgpt/client/training/head_projection.py", "crowdgpt/client/training/heap.py",
-    "crowdgpt/client/training/learning_rate.py", "crowdgpt/client/training/loss_summary.py",
-    "crowdgpt/client/training/lowmem/__init__.py", "crowdgpt/client/training/lowmem/mx250/__init__.py",
-    "crowdgpt/client/training/lowmem/mx250/budget.py", "crowdgpt/client/training/lowmem/mx250/engram_pages.py",
-    "crowdgpt/client/training/lowmem/mx250/head.py", "crowdgpt/client/training/lowmem/mx250/tiled.py",
-    "crowdgpt/client/training/model_build.py", "crowdgpt/client/training/mtp.py",
-    "crowdgpt/client/training/mtp_hook.py", "crowdgpt/client/training/multigpu.py",
-    "crowdgpt/client/training/offload_adamw.py", "crowdgpt/client/training/paradigm_hook.py",
-    "crowdgpt/client/training/paradigms/__init__.py", "crowdgpt/client/training/paradigms/dust.py",
-    "crowdgpt/client/training/paradigms/mosaic.py", "crowdgpt/client/training/paradigms/registry.py",
-    "crowdgpt/client/training/paradigms/relora.py", "crowdgpt/client/training/paradigms/solo.py",
-    "crowdgpt/client/training/projection.py", "crowdgpt/client/training/round_autocast.py",
-    "crowdgpt/client/training/rounds.py", "crowdgpt/client/training/task_meta.py",
-    "crowdgpt/client/training/trainstep.py", "crowdgpt/client/training/unit_checkpoint.py",
-    "crowdgpt/client/training/warmup.py", "crowdgpt/client/transfer/__init__.py",
-    "crowdgpt/client/transfer/accounts.py", "crowdgpt/client/transfer/chunked_upload.py",
-    "crowdgpt/client/transfer/client_headers.py", "crowdgpt/client/transfer/dataset.py",
-    "crowdgpt/client/transfer/delta_codec.py", "crowdgpt/client/transfer/delta_encode.py",
-    "crowdgpt/client/transfer/dense_delta.py", "crowdgpt/client/transfer/download.py",
-    "crowdgpt/client/transfer/engram_delta.py", "crowdgpt/client/transfer/heartbeat.py",
-    "crowdgpt/client/transfer/hf_cache.py", "crowdgpt/client/transfer/ngd1.py",
-    "crowdgpt/client/transfer/round_wait.py", "crowdgpt/client/transfer/sparse.py",
-    "crowdgpt/client/transfer/sparse_delta.py", "crowdgpt/client/transfer/spk2.py",
-    "crowdgpt/client/transfer/task_fetch.py", "crowdgpt/client/transfer/transport.py",
-    "crowdgpt/client/transfer/upload.py", "crowdgpt/client/transfer/weights.py",
-)
-# Manifest key that pins each package file, e.g.
-# "crowdgpt/client/training/train.py" -> "sha256_pkg_client_training_train".
-_PACKAGE_PINS = {f: "sha256_pkg_" + re.sub(r"[^a-z0-9]+", "_", f[len(PACKAGE) + 1:-3]).strip("_") for f in PACKAGE_FILES}
+# Which files make up a release is said by its signed manifest: besides client.py and client.html,
+# one `file <path>: <sha256>` line for each, and nothing else is fetched. A path must lie under these
+# roots, which are also where a file the manifest does not list makes a build a development one.
+SIGNED_ROOTS = ("crowdgpt/__init__.py", "crowdgpt/__main__.py", "crowdgpt/client/")
+# Never part of a release: Python's caches, the copies `--repair` keeps, unfinished writes.
+_UNSIGNED = re.compile(r"(^|/)__pycache__/|\.(pyc|bak|new)$")
+
+def _signed_path(p):
+    """True when a manifest may name `p`: a plain relative path under SIGNED_ROOTS."""
+    return (isinstance(p, str) and re.fullmatch(r"[A-Za-z0-9_./-]+", p) is not None
+            and all(s not in ("", ".", "..") for s in p.split("/")) and not _UNSIGNED.search(p)
+            and any(p == r or (r.endswith("/") and p.startswith(r)) for r in SIGNED_ROOTS))
+
+def _signed_files_on_disk(base):
+    """The files under SIGNED_ROOTS in the folder `base`, as the manifest names them."""
+    found = set()
+    for r in SIGNED_ROOTS:
+        if not r.endswith("/"):
+            if (base / r).is_file(): found.add(r)
+        elif (base / r).is_dir():
+            found.update(f.relative_to(base).as_posix() for f in (base / r).rglob("*") if f.is_file())
+    return {f for f in found if not _UNSIGNED.search(f)}
 
 def _parse_version(v):
     try: return tuple(int(x) for x in str(v).strip().split("-")[0].split(".")[:4])
@@ -298,17 +241,27 @@ def _verify_manifest(manifest_bytes, sig_text, pubkeys=None):
     return False
 
 def _parse_manifest(manifest_bytes):
+    """{"version": ..., "<key>": "<value>" for each other line, "files": {path: sha256}}.
+
+    `files` holds the `file <path>: <sha256>` lines, paths in their own case. A path outside
+    SIGNED_ROOTS, one named twice or a malformed hash raises ValueError: the manifest is refused whole.
+    Clients from before these lines read them as keys they do not know, and ignore them.
+    """
     lines = [l.strip() for l in manifest_bytes.decode("utf-8").replace("\r\n", "\n").split("\n") if l.strip()]
-    m = {"version": lines[0]}
+    m = {"version": lines[0], "files": {}}
     for l in lines[1:]:
         if ":" in l:
             k, v = l.split(":", 1)
-            m[k.strip().lower()] = v.strip()
+            if k.startswith("file "):
+                path, h = k[5:].strip(), v.strip().lower()
+                if not _signed_path(path) or path in m["files"] or not _is_sha256(h): raise ValueError(f"bad manifest line: {l}")
+                m["files"][path] = h
+            else: m[k.strip().lower()] = v.strip()
     return m
 
 def _is_sha256(h): return isinstance(h, str) and len(h) == 64 and all(c in "0123456789abcdef" for c in h)
 
-# sha256 of each package file, as pinned by the signed manifest that was read last.
+# sha256 of each package file, as listed by the signed manifest that was read last.
 _REMOTE_EXTRA = {}
 # [manifest bytes, signature text] of that manifest; empty when the last read failed.
 _REMOTE_MANIFEST = []
@@ -323,24 +276,15 @@ def _fetch_remote_version():
         if not _verify_manifest(manifest, rs.text): return None, None, None
         # m: the manifest as a dictionary, e.g.
         #   {"version": "4.23", "sha256_clientpy": "9f2c...e41a", "sha256_clienthtml": "07b1...c9d0",
-        #    "sha256_pkg_client_core_config": "5e3c...1b77", ..., "expires": "2027-06-05"}
+        #    "files": {"crowdgpt/client/core/config.py": "5e3c...1b77", ...}, "expires": "2027-06-05"}
         m = _parse_manifest(manifest)
         exp = m.get("expires")
         if exp and datetime.datetime.now(datetime.timezone.utc).date() > datetime.date.fromisoformat(exp): return None, None, None
         hash_py, hash_html = m.get("sha256_clientpy", "").lower(), m.get("sha256_clienthtml", "").lower()
         if not (_is_sha256(hash_py) and _is_sha256(hash_html)): return None, None, None
-        # A package file the manifest pins must be well formed; a manifest that pins none of them
-        # (any release before the package existed) still describes client.py and client.html.
-        #   _fname  "crowdgpt/client/training/rounds.py"         a package file
-        #   _key    "sha256_pkg_client_training_rounds"          its line in the manifest
-        #   _h      "9f2c...e41a" (64 lowercase hex characters), or "" when the manifest has no such line
-        for _fname, _key in _PACKAGE_PINS.items():
-            _h = m.get(_key, "").lower()
-            if _h:
-                if not _is_sha256(_h): return None, None, None
-                _REMOTE_EXTRA[_fname] = _h
-            else:
-                _REMOTE_EXTRA.pop(_fname, None)
+        # The package files this release is made of, e.g. {"crowdgpt/client/training/rounds.py": "9f2c...e41a"};
+        # none in a release from before the package existed.
+        _REMOTE_EXTRA.clear(); _REMOTE_EXTRA.update(m["files"])
         _REMOTE_MANIFEST[:] = [manifest, rs.text]
         return m["version"], hash_py, hash_html
     except Exception: return None, None, None
@@ -379,6 +323,7 @@ def _apply_update(new_files):
             temps[target] = tmp
         for target, tmp in temps.items():
             os.replace(str(tmp), str(target)); replaced.append(target)
+        _keep_manifest(base, PENDING_FILE)
         return True
     except Exception as e:
         log.error(f"Could not apply update: {e}; attempting rollback")
@@ -411,39 +356,77 @@ def _restart_self(resume_training=False):
         subprocess.Popen(args, close_fds=True, creationflags=0x00000008); sys.exit(0)
     else: os.execv(python, args)
 
-def _package_version(base):
-    """`__version__` of the package on disk, read without importing it."""
-    try: text = (base / PACKAGE_VERSION_FILE).read_text(encoding="utf-8")
-    except OSError: return None
-    m = re.search(r'^__version__\s*=\s*"([^"]+)"', text, re.M)
-    return m.group(1) if m else None
-
-# The signed manifest the package was installed from is kept next to it, for the comparison that
-# crowdgpt/client/core/package_state.py makes at every start (dev mode); a checkout has its own in docs/.
+# The signed manifest the package was installed from is kept next to it; a checkout has its own in
+# docs/. It is the only record of which release the files on disk are: `_ensure_package` reads it to
+# decide whether the package belongs to this client.py, and crowdgpt/client/core/package_state.py to
+# tell a release from a dev checkout. No version number in the package itself is read.
 RELEASE_FILE = PACKAGE + "/release.txt"
 _LOCAL_MANIFESTS = (RELEASE_FILE, "docs/version.txt")
+# The handoff of an update: the signed manifest of the release `_apply_update` has just installed,
+# written next to the new client.py before the restart and removed once RELEASE_FILE is kept. It
+# tells the new client.py that it is a release, so a signed release online that looks older (a
+# stale cached copy) is waited out instead of being taken for a development build.
+PENDING_FILE = PACKAGE + "/release-pending.txt"
 
-def _save_release(base):
-    """Keep the signed manifest the package was just checked against, for crowdgpt/client/core/package_state.py.
+def _signed_manifest(base, name, version=CLIENT_VERSION):
+    """The signed manifest `name` on disk, parsed, if it is of `version` (None: of any), else None.
+    Never raises.
 
-    Only the manifest whose pins the install used is kept. The client runs without these two
-    files (the state is then "unknown"), so a failure to write them is ignored.
+    A file counts only if its signature verifies with the keys embedded in this file. `expires` is
+    not read: it stops an old release from being replayed as an update, and says nothing about
+    files that are already installed.
     """
     try:
-        if len(_REMOTE_MANIFEST) != 2: return
+        raw = (base / name).read_bytes()
+        # A git checkout that converts line ends hands over CRLF; what was signed has LF.
+        for manifest in dict.fromkeys((raw, raw.replace(b"\r\n", b"\n"))):
+            m = _parse_manifest(manifest)
+            if version is not None and m["version"] != version: return None   # of another release: not worth verifying
+            if _verify_manifest(manifest, (base / (name + ".sig")).read_text(encoding="ascii")): return m
+    except Exception: pass
+    return None
+
+def _local_release(base):
+    """The signed manifest of this client's version that the files on disk are, parsed, or None."""
+    for name in _LOCAL_MANIFESTS:
+        m = _signed_manifest(base, name)
+        if m is not None: return m
+    return None
+
+def _keep_manifest(base, name):
+    """Write the signed manifest read last (`_REMOTE_MANIFEST`) as `name` and its signature.
+    A failure is ignored."""
+    try:
         manifest, sig = _REMOTE_MANIFEST
-        m = _parse_manifest(manifest)
-        if m["version"] != CLIENT_VERSION or any(m.get(k, "").lower() != _REMOTE_EXTRA.get(f) for f, k in _PACKAGE_PINS.items()): return
-        for name, data in ((RELEASE_FILE + ".sig", sig.strip().encode("ascii") + b"\n"), (RELEASE_FILE, manifest)):
+        (base / name).parent.mkdir(parents=True, exist_ok=True)
+        for target, data in ((name + ".sig", sig.strip().encode("ascii") + b"\n"), (name, manifest)):
             try:
-                if (base / name).read_bytes() == data: continue
+                if (base / target).read_bytes() == data: continue
             except OSError: pass
-            tmp = base / (name + ".new")
+            tmp = base / (target + ".new")
             try:
-                tmp.write_bytes(data); os.replace(tmp, base / name)
+                tmp.write_bytes(data); os.replace(tmp, base / target)
             finally:
                 tmp.unlink(missing_ok=True)
     except Exception: pass
+
+def _save_release(base):
+    """Keep the signed manifest the package was just checked against, as RELEASE_FILE and its signature.
+
+    Only the manifest whose pins the install used is kept. A failure to write it is ignored: the
+    client still starts, and the next start, finding no manifest of this version, checks the files
+    against the signed release again (downloading only those that differ).
+    """
+    try:
+        if len(_REMOTE_MANIFEST) != 2: return
+        m = _parse_manifest(_REMOTE_MANIFEST[0])
+        if m["version"] != CLIENT_VERSION or m["files"] != _REMOTE_EXTRA: return
+    except Exception: return
+    _keep_manifest(base, RELEASE_FILE)
+    if _signed_manifest(base, RELEASE_FILE) is not None:           # the handoff is done
+        for name in (PENDING_FILE, PENDING_FILE + ".sig"):
+            try: (base / name).unlink(missing_ok=True)
+            except OSError: pass
 
 # ---- update screen ----
 # `_ensure_package` reports every step to `_package_progress`. A start that finds its package in
@@ -523,7 +506,7 @@ def _package_progress(event, **info):
     (version=: a newer release takes over), done (count=), failed (reason=: gave up).
     """
     try:
-        names = list(_PACKAGE_PINS); u = {"state": event, "reason": ""}; line = None
+        names = list(_REMOTE_EXTRA); u = {"state": event, "reason": ""}; line = None
         if event == "start":
             u.update(state="checking", attempt=0, text=f"CrowdGPT is getting the files of version {CLIENT_VERSION}.")
             if "mode" in _UPDATE_SCREEN: line = ""   # the fetch behind the window starts a second time
@@ -705,20 +688,27 @@ def _update_screen_desktop():
 _PACKAGE_RETRY_DELAYS = (5, 15, 30, 60, 120, 300)
 
 def _ensure_package():
-    """Make crowdgpt/client match this client.py, fetching what is missing or stale.
+    """Make the package match this client.py when an update left it behind; otherwise touch nothing.
 
     An update is applied by the *previous* client, which delivers client.py and client.html and
-    nothing else. So this file checks its own package before importing it: a package of another
-    version (or none, on the first update from a single-file client) is replaced by the files the
-    signed manifest pins, each checked against its hash before any is written. A checkout or a
-    fresh install already has the matching package and never reaches the network here.
+    nothing else. So this file looks at its own package before importing it (`_must_fetch`):
 
-    The previous client is gone by now, so a failure here must not need a repair by hand: the fetch
-    is tried again with growing pauses (files already checked are kept), and when it gives up nothing
-    on disk is trusted that was not verified, so the next start simply repeats the check.
+      - a release: the files under SIGNED_ROOTS are exactly those a signed manifest of this version
+        lists (`_local_release`: the one the last install kept, or docs/version.txt in a checkout),
+        each with its hash. The package is imported; the network is not used.
+      - an update to finish: the updater left the signed manifest of this version (PENDING_FILE), or
+        there is no package at all (the first update from a single-file client). The files the
+        signed release lists are fetched, each checked against its hash before any is written.
+      - anything else is a development build: its files are used as they are, even with some
+        missing or added, and nothing is fetched, replaced or refused. Dev mode
+        (crowdgpt/client/core/package_state.py) says how they differ from the release.
+
+    The previous client is gone by now, so a failed fetch must not need a repair by hand: it is tried
+    again with growing pauses (files already checked are kept), and when it gives up nothing on disk
+    is trusted that was not verified, so the next start simply repeats it.
     """
     base = Path(__file__).resolve().parent
-    if _package_version(base) == CLIENT_VERSION and all((base / f).is_file() for f in _PACKAGE_PINS): return
+    if not _must_fetch(base): return
     fetched = {}
     _package_progress("start")
     for delay in _PACKAGE_RETRY_DELAYS + (None,):
@@ -734,6 +724,19 @@ def _ensure_package():
             log.warning(f"{PACKAGE} package: {e}; trying again in {delay} s")
             _package_progress("waiting", seconds=delay, reason=str(e))
             time.sleep(delay)
+
+def _release_matches(base, m):
+    """True when the files under SIGNED_ROOTS are exactly those the parsed manifest `m` lists, with its hashes."""
+    return (bool(m["files"]) and _signed_files_on_disk(base) == set(m["files"])
+            and all(_file_hash(base / f) == h for f, h in m["files"].items()))
+
+def _must_fetch(base):
+    """True for an update to finish, False for a release or a development build. See `_ensure_package`.
+    Reads the disk only."""
+    mine = _local_release(base)
+    if mine is not None and _release_matches(base, mine): return False
+    if _signed_manifest(base, PENDING_FILE) is not None: return True
+    return not (base / PACKAGE / "client").is_dir()
 
 def _install_package(base, fetched, release=None, backup=False):
     """One attempt of `_ensure_package`. `fetched` keeps the verified downloads between attempts.
@@ -754,10 +757,10 @@ def _install_package(base, fetched, release=None, backup=False):
         raise RuntimeError(
             f"the {PACKAGE}/client folder next to client.py is missing or is not version {CLIENT_VERSION}, and the "
             f"signed release " + (f"describes version {remote}" if remote else "could not be read (no network, or not published yet)"))
-    for name in _PACKAGE_PINS:
-        want = _REMOTE_EXTRA.get(name)
-        if not want:
-            raise RuntimeError(f"{name} is required and the signed release does not pin it")
+    if not _REMOTE_EXTRA:
+        raise RuntimeError(f"the signed release {remote} lists no {PACKAGE} files (it was signed before the package existed)")
+    for name in set(fetched) - set(_REMOTE_EXTRA): del fetched[name]       # no longer part of the release
+    for name, want in _REMOTE_EXTRA.items():
         target = base / name
         try:
             if hashlib.sha256(target.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == want:
@@ -773,18 +776,19 @@ def _install_package(base, fetched, release=None, backup=False):
             raise RuntimeError(f"could not download {name}: {e}") from e
         if hashlib.sha256(code).hexdigest() != want:
             raise RuntimeError(f"{name} does not match the hash in the signed release")
-        try: compile(code, name, "exec")
-        except Exception as e:
-            raise RuntimeError(f"{name} does not compile: {e}") from e
+        if name.endswith(".py"):
+            try: compile(code, name, "exec")
+            except Exception as e:
+                raise RuntimeError(f"{name} does not compile: {e}") from e
         fetched[name] = code
         _package_progress("verified", name=name)
-    # The file that carries the version this check reads is written last: an interrupted run
-    # leaves the old version in place and the next start repeats the whole check. Each file is
-    # flushed to disk before it takes its name, so a power cut cannot leave an empty module
-    # under a version file that says the package is complete.
+    # The manifest that says which release the files are (RELEASE_FILE) is written after all of
+    # them: an interrupted run leaves no manifest of this version, and the next start repeats the
+    # whole check. Each file is flushed to disk before it takes its name, so a power cut cannot
+    # leave an empty module under a manifest that says the package is complete.
     _package_progress("writing", count=len(fetched))
     try:
-        for name in sorted(fetched, key=lambda n: n == PACKAGE_VERSION_FILE):
+        for name in fetched:
             (base / name).parent.mkdir(parents=True, exist_ok=True)
             tmp = base / (name + ".new")
             with open(tmp, "wb") as f:
@@ -793,8 +797,19 @@ def _install_package(base, fetched, release=None, backup=False):
             os.replace(tmp, base / name)
     except OSError as e:
         raise RuntimeError(f"could not write {name}: {e}") from e
+    # A file of the previous release that this one no longer lists is removed, if it is still that
+    # release's: anything else is someone's work and stays (a repair keeps it as <name>.bak).
+    kept = {}
+    for name in _LOCAL_MANIFESTS:
+        m = _signed_manifest(base, name, version=None)
+        for f, h in (m["files"] if m else {}).items(): kept.setdefault(f, set()).add(h)
+    for name in sorted(_signed_files_on_disk(base) - set(_REMOTE_EXTRA)):
+        try:
+            if _file_hash(base / name) in kept.get(name, ()): (base / name).unlink()
+            elif backup: os.replace(base / name, base / (name + ".bak"))
+        except OSError: pass
     # A run that was killed between writing a file and renaming it left its temporary copy behind.
-    for stale in (base / PACKAGE).rglob("*.py.new"):
+    for stale in (base / PACKAGE).rglob("*.new"):
         try: stale.unlink()
         except OSError: pass
     if fetched: log.info(f"installed {len(fetched)} {PACKAGE} file(s) from the signed release")
@@ -813,7 +828,8 @@ def _file_hash(path):
     except OSError: return None
 
 def _repair(say=None):
-    """Restore client.py, client.html and the package files that differ from the signed release.
+    """Restore client.py, client.html and the package files that differ from the signed release, and
+    set aside as `<name>.bak` any file under SIGNED_ROOTS that the release does not list.
 
     Returns (names of the restored files, newer). When the signed release is newer than this client,
     repairing means installing it: its client.py and client.html are put in place the way an update
@@ -829,8 +845,8 @@ def _repair(say=None):
     _UPDATE_SCREEN["repair"] = say
     _UPDATE["attempt"] = 0
     try:
-        names = ("client.py", "client.html") + PACKAGE_FILES
-        had, fetched = {n: _file_hash(base / n) for n in names}, {}
+        had = {n: _file_hash(base / n) for n in ("client.py", "client.html", *_signed_files_on_disk(base))}
+        fetched = {}
         for delay in _PACKAGE_RETRY_DELAYS + (None,):
             _update_say("Reading the signed release.")
             release = remote, hash_py, hash_html = _fetch_remote_version()
@@ -840,7 +856,7 @@ def _repair(say=None):
             if not newer and remote != CLIENT_VERSION:
                 raise RuntimeError(f"the signed release is version {remote} and this client is {CLIENT_VERSION}, an unreleased or "
                                    f"development build that no release describes; nothing was changed")
-            if not newer and not all(f in _REMOTE_EXTRA for f in PACKAGE_FILES):
+            if not newer and not _REMOTE_EXTRA:
                 raise RuntimeError(f"the signed release {remote} does not describe the {PACKAGE} folder (it was signed before "
                                    f"that folder existed); nothing was changed")
             if newer: _update_say(f"The signed release is version {remote}, newer than this client ({CLIENT_VERSION}): "
@@ -853,7 +869,9 @@ def _repair(say=None):
                     if entry is None: raise RuntimeError("could not download client.py and client.html as the signed release pins them")
                 if not newer: _install_package(base, fetched, release, backup=True)
                 if entry and not _apply_update(entry): raise RuntimeError("could not write client.py and client.html")
-                return [n for n in (names[:2] if newer else names) if had[n] != pins.get(n)], (remote if newer else None)
+                if newer: return [n for n in ("client.py", "client.html") if had[n] != pins[n]], remote
+                # Restored, plus the files the release does not list (removed, or kept as <name>.bak).
+                return [n for n in pins if had.get(n) != pins[n]] + sorted(set(had) - set(pins)), None
             except RuntimeError as e:
                 if delay is None: raise
                 _package_progress("waiting", seconds=delay, reason=str(e))

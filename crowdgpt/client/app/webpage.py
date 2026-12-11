@@ -1,8 +1,7 @@
 """client.html template loading and rendering."""
-import hashlib, json, logging, os, re
+import json, logging, re
 from html import escape as _html_escape
 from pathlib import Path
-import requests
 
 from crowdgpt.client.core import launcher, ui_prefs, config, package_state
 from crowdgpt.client.app import logos, update_policy
@@ -56,35 +55,19 @@ def _valid_client_html(text):
     """An HTML page carrying the placeholders the updater validates."""
     return "<html" in text[:500].lower() and all(p in text for p in ("__LOGO__", "__LOGO_DARK__", "__VERSION__"))
 
-def _fetch_signed_client_html():
-    """This release's client.html from main, only when the signed manifest pins this exact version.
-
-    The page drives the client through its JS API, so a replacement must be verified the way the
-    updater verifies one: against the sha256 in the signed manifest. Raises ValueError otherwise."""
-    version, _hash_py, hash_html = launcher._fetch_remote_version()
-    if version != launcher.CLIENT_VERSION:
-        raise ValueError(f"no signed client.html for {launcher.CLIENT_VERSION} (signed release: {version or 'unavailable'})")
-    response = requests.get(launcher.HTML_URL, timeout=20); response.raise_for_status()
-    if hashlib.sha256(response.content).hexdigest() != hash_html:
-        raise ValueError("client.html on main does not match the signed release")
-    return response.content.decode("utf-8")
-
 def _load_client_html_template():
-    """client.html next to this file, restored from the signed release first if missing; None
-    (logged) when it can't be loaded or lacks the placeholders the updater validates."""
-    html_path = launcher.CLIENT_FILE.resolve().parent / "client.html"
-    tmp_html = html_path.with_name(html_path.name + ".new")
+    """client.html next to client.py, or None (logged) when it is missing, unreadable or lacks the
+    placeholders the updater validates.
 
+    A missing page is never downloaded here: the client changes no file unasked, and a development
+    build may lack it on purpose. `python client.py --repair` restores it from the signed release."""
+    html_path = launcher.CLIENT_FILE.resolve().parent / "client.html"
+    if not html_path.is_file():
+        log.error(f"client.html is missing next to client.py ({html_path}). Restore it with "
+                  f"`python client.py --repair` (or from version control); nothing was downloaded."); return None
     try:
-        if not html_path.is_file():
-            downloaded_html = _fetch_signed_client_html()
-            if not _valid_client_html(downloaded_html): raise ValueError("Downloaded client.html failed validation")
-            try: tmp_html.write_text(downloaded_html, encoding="utf-8"); os.replace(str(tmp_html), str(html_path))
-            finally:
-                try: tmp_html.unlink(missing_ok=True)
-                except OSError: pass
         html_template = html_path.read_text(encoding="utf-8")
-        if not _valid_client_html(html_template): raise ValueError("Local client.html is invalid")
+        if not _valid_client_html(html_template): raise ValueError("it lacks the placeholders the page needs")
     except Exception as e:
-        log.error(f"Could not load/download {html_path}: {e}"); return None
+        log.error(f"Could not load {html_path}: {e}"); return None
     return html_template

@@ -36,7 +36,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import stub_client as tcr  # noqa: E402
 from support.client_files import REPO, copy_client  # noqa: E402
-from support.release_signing import OTHER_SEED, PUBLIC_KEY, SEED, sign  # noqa: E402
+from support.release_signing import OTHER_SEED, PUBLIC_KEY, SEED, release_files, sign  # noqa: E402
 
 client = tcr.client   # the loader's temporary folder is removed by the loader's own atexit hook
 
@@ -54,7 +54,7 @@ def _sha(data):
 def manifest_of(files, version, expires="2999-01-01", without=()):
     """The manifest scripts/sign_release.py would write for `files` (name -> bytes)."""
     lines = [version, f"sha256_clientpy: {_sha(files['client.py'])}", f"sha256_clienthtml: {_sha(files['client.html'])}"]
-    lines += [f"{key}: {_sha(files[name])}" for name, key in client._PACKAGE_PINS.items() if name not in without]
+    lines += [f"file {name}: {_sha(files[name])}" for name in release_files(client) if name not in without]
     return ("\n".join(lines + [f"expires: {expires}"]) + "\n").encode()
 
 
@@ -69,8 +69,9 @@ class RepairCase(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp(prefix="crowdgpt-repair-"))
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
         copy_client(self.home)
+        shutil.rmtree(self.home / "docs")                  # an install folder: no manifest until a test writes one
         shutil.copy(REPO / "client.html", self.home)
-        self.names = ("client.py", "client.html") + client.PACKAGE_FILES
+        self.names = ("client.py", "client.html") + release_files(client)
         self.released = {n: (self.home / n).read_bytes() for n in self.names}      # what the release serves
         self.manifest = manifest_of(self.released, client.CLIENT_VERSION)
         self.seed = SEED
@@ -258,7 +259,7 @@ class TrustTest(RepairCase):
     def test_a_release_from_before_the_package_changes_nothing(self):
         self.edit(TRAIN)
         before = snapshot(self.home)
-        self.manifest = manifest_of(self.released, client.CLIENT_VERSION, without=client.PACKAGE_FILES)
+        self.manifest = manifest_of(self.released, client.CLIENT_VERSION, without=release_files(client))
         status, said = self.cli()
         self.assertEqual(status, 1)
         self.assertIn("does not describe the crowdgpt folder", said)
@@ -390,7 +391,7 @@ class BackupTest(RepairCase):
         for name in ("client.py", "client.html", INIT, TRAIN): self.edit(name)
         client._repair()
         self.assertEqual(self.backups(), ["client.html.bak", "client.py.bak", INIT + ".bak", TRAIN + ".bak"])
-        self.assertFalse(any(n.endswith(".bak") for n in client.PACKAGE_FILES))
+        self.assertFalse(any(n.endswith(".bak") for n in release_files(client)))
         self.assertEqual(client.package_state._package_state(self.home), ("release", ()))    # not compared with anything
         del self.asked[:]
         with mock.patch.object(client, "_install_package", side_effect=AssertionError("the package is complete")):
@@ -405,8 +406,9 @@ class BackupTest(RepairCase):
         self.assert_released()
 
     def test_an_update_of_the_package_makes_no_copies(self):
-        # Only a repair keeps copies: the fetch after an update replaces a whole version.
-        self.edit(INIT, b'\n__version__ = "0.1"\n')
+        # Only a repair keeps copies: the fetch after an update replaces a whole version. No manifest
+        # of this version is on disk, so the start checks the files against the signed release.
+        self.edit(INIT, b'\n# of the previous release\n')
         (client._ensure_package(), client.package_state._note_package_state(self.home))
         self.assertEqual(self.backups(), [])
 
@@ -415,13 +417,13 @@ class BackupTest(RepairCase):
         # package list is the *.py files of the folder.
         self.assertIn("*.bak", (REPO / ".dockerignore").read_text(encoding="utf-8").split())
         self.assertIn("*.bak", (REPO / ".gitignore").read_text(encoding="utf-8").split())
-        self.assertTrue(all(n.endswith(".py") for n in client.PACKAGE_FILES))
+        self.assertTrue(all(n.endswith(".py") for n in release_files(client)))
 
 
 class StateAfterRepairTest(RepairCase):
     def test_the_next_start_reports_release_without_the_network(self):
         self.edit(TRAIN); self.edit("client.html"); self.edit("client.py")
-        (client._ensure_package(), client.package_state._note_package_state(self.home))
+        client.package_state._note_package_state(self.home)
         self.assertEqual(client.package_state.STATE, "unknown")                       # no manifest on disk yet
         self.assertEqual(self.cli()[0], 0)
         self.assertEqual((self.home / SAVED).read_bytes(), self.manifest)
@@ -511,7 +513,7 @@ class RealCommandTest(unittest.TestCase):
         src, n = re.subn(r"UPDATE_PUBKEYS = \[.*?\]", f'UPDATE_PUBKEYS = ["{PUBLIC_KEY}"]', src, count=1, flags=re.S)
         self.assertEqual(n, 1)
         (self.home / "client.py").write_text(src, encoding="utf-8")
-        self.names = ("client.py", "client.html") + client.PACKAGE_FILES
+        self.names = ("client.py", "client.html") + release_files(client)
         self.released = {n: (self.home / n).read_bytes() for n in self.names}
         for name, data in self.released.items():
             (self.release / name).parent.mkdir(parents=True, exist_ok=True)

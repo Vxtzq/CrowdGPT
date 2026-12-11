@@ -40,7 +40,7 @@ flowchart TD
     subgraph SETUP["On a volunteer's machine: start"]
         I1["Install<br/>installer.py or docker/"] --> C1["client.py starts"]
         C1 --> C2["Verify the signed manifest,<br/>update client.py if newer"]
-        C2 --> C3["Check the crowdgpt/client package,<br/>fetch pinned files if it is stale"]
+        C2 --> C3["Check the crowdgpt/client package,<br/>fetch the listed files to finish an update"]
         C3 --> C4["Pick a front end:<br/>terminal, web UI or desktop window"]
         C4 --> C5["Probe hardware, choose backend and GPU,<br/>set the memory budget"]
         C5 --> C6["Sign in, or continue anonymously"]
@@ -91,16 +91,16 @@ flowchart TD
 | Step | Code |
 |---|---|
 | Hash `client.py`, `client.html` and every file of `crowdgpt/client/`, write and sign the manifest | `cmd_release` in [scripts/sign_release.py](../scripts/sign_release.py#L102); procedure in [SECURITY.md](../SECURITY.md) |
-| The list of package files a release pins | `PACKAGE_FILES` in [client.py](../client.py) |
+| The list of files a release is made of | the `file` lines of `docs/version.txt`, written by `_release_files` in [scripts/sign_release.py](../scripts/sign_release.py); `SIGNED_ROOTS` in [client.py](../client.py) bounds them |
 
 ### Start-up
 
 | Step | Code |
 |---|---|
 | Install: detect the GPU, pick the PyTorch build, create the environment and launchers | `InstallerAPI` in [installer.py](../installer.py#L582); containers in [docker/](../docker), `prepare_client_dir` in [docker/docker-entrypoint.sh](../docker/docker-entrypoint.sh#L84) |
-| Verify the manifest's signature and expiry | `_fetch_remote_version`, `ed25519_verify` in [client.py](../client.py#L313) |
-| Update `client.py` and `client.html` when a newer release exists | `check_for_update` in [client.py](../client.py#L386) |
-| Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L410) |
+| Verify the manifest's signature and expiry | `_fetch_remote_version`, `ed25519_verify` in [client.py](../client.py#L269) |
+| Update `client.py` and `client.html` when a newer release exists | `check_for_update` in [client.py](../client.py#L342) |
+| Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L690) |
 | Arguments and choice of runner | `parse_args` in [crowdgpt/client/app/arguments.py](../crowdgpt/client/app/arguments.py#L8), `main` in [app/cli.py](../crowdgpt/client/app/cli.py#L16) |
 | Front ends | terminal: `run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py#L62) and [app/tui.py](../crowdgpt/client/app/tui.py); web: `run_web` in [app/web_runner.py](../crowdgpt/client/app/web_runner.py#L37) and `app/web*.py`; desktop: `run_gui` in [app/gui.py](../crowdgpt/client/app/gui.py#L95) |
 | The API the dashboard page calls | `Api` in [app/jsapi.py](../crowdgpt/client/app/jsapi.py#L10) and `app/api_*.py` |
