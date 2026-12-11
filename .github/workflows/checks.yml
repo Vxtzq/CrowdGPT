@@ -99,3 +99,42 @@ jobs:
 
       - name: Unit tests
         run: python -m unittest discover -s tests -v
+
+  # Ruff, configured in pyproject.toml. Pinned: ruff's default rule set changes between releases.
+  ruff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The format check diffs against the base commit, which a shallow clone does not have.
+          fetch-depth: 0
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install ruff
+        run: pip install ruff==0.17.6
+
+      # Default rules + isort (I). Findings that predate ruff are listed per file in pyproject.toml.
+      - name: Lint and import order
+        run: ruff check --output-format=github .
+
+      # Only the .py files this push or pull request changes: the rest of the repo is not formatted yet,
+      # and a repo-wide reformat would conflict with every open branch.
+      - name: Format of the changed Python files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "no base commit to compare against; nothing to check"
+            exit 0
+          fi
+          git diff --name-only -z --diff-filter=ACMR "$BASE_SHA" HEAD -- '*.py' > "$RUNNER_TEMP/changed"
+          if [ ! -s "$RUNNER_TEMP/changed" ]; then
+            echo "no Python file changed"
+            exit 0
+          fi
+          # --force-exclude: files that pyproject.toml excludes stay excluded when named explicitly.
+          xargs -0 ruff format --check --diff --force-exclude < "$RUNNER_TEMP/changed"
