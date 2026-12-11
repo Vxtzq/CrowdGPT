@@ -1,9 +1,9 @@
 <!DOCTYPE html>
 <html><head><meta charset="UTF-8">
 <link rel="icon" id="favicon" href="data:,">
-<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#fafaf9;--bg-soft:#fff;--bg-softer:#f0f0ee;--text:#111113;--text-dim:#3a3a40;--text-muted:#6b6b73;--border:#e4e4e1;--border-strong:#d0d0cb;--accent:#16a34a;--accent-dim:#15803d;--warn:#b45309;--err:#dc2626;--err-soft:rgba(220,38,38,.06);--err-border:rgba(220,38,38,.28);--on-accent:#fff;--accent-soft:rgba(22,163,74,.08);--accent-border:rgba(22,163,74,.35);--warn-soft:rgba(217,119,6,.08);--warn-border:rgba(217,119,6,.45);--overlay:rgba(250,250,249,.94);--shadow:rgba(0,0,0,.08);--grid:rgba(17,17,19,.07);--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,Menlo,monospace;--r:6px}
+:root{--bg:#fff;--bg-soft:#fff;--bg-softer:#f0f0ee;--text:#141414;--text-dim:#46464b;--text-muted:#76767c;--border:#e7e7e3;--border-strong:#d0d0cb;--accent:#16a34a;--accent-dim:#15803d;--warn:#b45309;--err:#dc2626;--err-soft:rgba(220,38,38,.06);--err-border:rgba(220,38,38,.28);--on-accent:#fff;--accent-soft:rgba(22,163,74,.08);--accent-border:rgba(22,163,74,.35);--warn-soft:rgba(217,119,6,.08);--warn-border:rgba(217,119,6,.45);--overlay:rgba(250,250,249,.94);--shadow:rgba(0,0,0,.08);--grid:rgba(17,17,19,.07);--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,Menlo,monospace;--r:6px}
 body.dark{color-scheme:dark;--bg:#1a1a1e;--bg-soft:#242428;--bg-softer:#2e2e33;--text:#e8e8ec;--text-dim:#b8b8be;--text-muted:#888890;--border:#3a3a40;--border-strong:#505058;--accent:#22c55e;--accent-dim:#4ade80;--warn:#fbbf24;--err:#f87171;--err-soft:rgba(248,113,113,.08);--err-border:rgba(248,113,113,.35);--overlay:rgba(26,26,30,.86);--grid:rgba(255,255,255,.06)}
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{height:100%;width:100%}
@@ -123,6 +123,8 @@ button:disabled{opacity:.4;cursor:not-allowed}
 .upd-opt b{display:block;font-size:13.5px;font-weight:600}.upd-opt span{display:block;font-size:12px;color:var(--text-muted);margin-top:2px;line-height:1.45}
 .upd-tag{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:9px;background:var(--accent);color:var(--on-accent);font-size:10.5px;font-weight:600;vertical-align:1px}
 .upd-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.upd-row button{flex:1 1 auto}
+.dz-confirm{background:var(--overlay)}
+.dz-confirm .upd-card p{font-size:13.5px;color:var(--text-dim)}
 .motd-overlay{position:fixed;top:24px;left:50%;transform:translateX(-50%) translateY(-20px);width:min(520px,92vw);background:var(--bg-soft);border:1px solid var(--border);border-left:4px solid var(--warn);border-radius:6px;padding:16px 20px;box-shadow:0 12px 32px var(--shadow);z-index:200;opacity:0;pointer-events:none;transition:opacity .4s,transform .4s;display:flex;flex-direction:column;gap:12px}
 .motd-overlay.show{opacity:1;pointer-events:auto;transform:translateX(-50%) translateY(0)}
 .motd-header{display:flex;align-items:center;justify-content:space-between;gap:10px}
@@ -144,6 +146,300 @@ button:disabled{opacity:.4;cursor:not-allowed}
 .fav-row .upd-opt{margin:0;width:auto;padding:6px 10px;text-align:center;font-size:12px;color:var(--text)}
 #fav-emoji{width:56px;text-align:center;font-size:16px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:var(--r);padding:4px;outline:none}
 #fav-preview{width:24px;height:24px;clip-path:polygon(25% 5%,75% 5%,100% 50%,75% 95%,25% 95%,0 50%)}
+/* overview dashboard */
+:root{--dz-won:rgba(34,197,94,.08);--dz-won-border:rgba(34,197,94,.28);--dz-tick:#fff;--dz-todo:#efefec;--dz-done:#15803d;--dz-now:#86efac;--dz-side:#f7f7f5;--dz-nav-on:#fff;--dz-nav-ring:var(--border);--dz-g2:#86efac;--dz-g3:#22c55e;--dz-g4:#15803d;--dz-wait:#c4c4be;--dz-stage-done:var(--text);--dz-mu1:#15803d;--dz-mu2:#22c55e;--dz-mu3:#86efac;--dz-mu4:#dcfce7}
+body.dark{--dz-side:transparent;--dz-nav-on:var(--bg-softer);--dz-nav-ring:transparent;--dz-todo:#2c2e33;--dz-done:#16a34a;--dz-now:#bbf7d0;--dz-g2:#15803d;--dz-g3:#22c55e;--dz-g4:#86efac;--dz-wait:#4a4c52;--dz-stage-done:#9b9da4;--dz-mu1:#86efac;--dz-mu2:#22c55e;--dz-mu3:#15803d;--dz-mu4:#14532d}
+body.dashboard-active>header{display:none}
+body.dashboard-active main{padding:0;overflow:hidden}
+#view-dashboard{height:auto}
+body.dashboard-active #view-dashboard{height:100%}
+.dz-hide{display:none!important}
+.dz{height:100%;display:grid;grid-template-columns:228px minmax(0,1fr);font-family:"IBM Plex Sans",var(--sans);font-feature-settings:"tnum"}
+.dz-side{display:flex;flex-direction:column;gap:18px;padding:18px 14px;background:var(--dz-side);border-right:1px solid var(--border);overflow-y:auto;min-height:0}
+.dz-pages{min-width:0;min-height:0;overflow-y:auto;padding:22px clamp(14px,2.2vw,26px)}
+.dz-page{display:flex;flex-direction:column;gap:16px;min-width:0}
+.dz-page[hidden]{display:none}
+.dz-brand .logo{padding:0 6px}
+.dz-brand .logo-ver{border:0;padding:0;font-family:inherit;font-size:13px;font-weight:400}
+.dz-nav{display:flex;flex-direction:column;gap:2px}
+.dz-nav button{display:flex;justify-content:space-between;align-items:baseline;gap:8px;width:100%;padding:7px 10px;border:0;border-radius:7px;background:none;color:var(--text-dim);font:inherit;font-size:14px;text-align:left;cursor:pointer}
+.dz-nav button:hover{color:var(--text)}
+.dz-nav button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.dz-nav button.on{background:var(--dz-nav-on);color:var(--text);font-weight:500;box-shadow:0 0 0 1px var(--dz-nav-ring)}
+.dz-nav em{font-style:normal;font-size:12px;color:var(--text-muted);font-weight:400;white-space:nowrap}
+.dz-dev{margin-top:auto}
+.dz-badges{display:flex;gap:8px;flex-wrap:wrap}
+.dz-sideboxes{display:none}
+@media(max-width:860px){
+  .dz{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+  .dz-side{flex-direction:row;align-items:center;gap:14px;padding:8px 12px;border-right:0;border-bottom:1px solid var(--border);overflow-x:auto;overflow-y:hidden}
+  .dz-brand .logo-ver{display:none}
+  .dz-nav{flex-direction:row}
+  .dz-nav button{width:auto;white-space:nowrap;padding:6px 10px}
+  .dz-sideboxes{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .dz-sideboxes .dz-dev{margin-top:0}
+}
+@media(max-width:560px){.dz-sideboxes{grid-template-columns:1fr}.dz-nav em{display:none}}
+.dz-box{background:var(--bg-soft);border:1px solid var(--border);border-radius:10px;padding:14px}
+.dz-box h3{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dz-box p{font-size:12px;color:var(--text-muted);margin-top:2px}
+.dz-link{display:inline-block;margin-top:8px;color:var(--accent-dim);font-size:12px;font-weight:500;cursor:pointer;text-decoration:none}
+.dz-link:hover{text-decoration:underline}
+.dz-dl{display:grid;grid-template-columns:1fr auto;gap:6px 8px;font-size:13px;margin-top:10px}
+.dz-dl dt{color:var(--text-muted)}.dz-dl dd{text-align:right;font-weight:500;white-space:nowrap}
+.dz-dl .dz-membar{grid-column:1/-1;height:4px;border-radius:3px;background:var(--dz-todo);overflow:hidden;margin:-1px 0 2px}
+.dz-membar i{display:block;height:100%;width:0;background:var(--text-dim);border-radius:3px;transition:width .6s ease}
+.dz-main{display:flex;flex-direction:column;gap:16px;min-width:0}
+.dz-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px 20px;flex-wrap:wrap}
+.dz-head{min-width:0;flex:1 1 360px}
+.dz-live{display:inline-flex;align-items:center;gap:9px;color:var(--text-muted);font-weight:600;font-size:12px;letter-spacing:.09em;text-transform:uppercase}
+.dz-live::before{content:"";width:8px;height:8px;background:var(--text-muted)}
+.dz-live[data-s=training]{color:var(--accent-dim)}
+.dz-live[data-s=training]::before{background:var(--accent);animation:dzBlink 2.4s ease-in-out infinite}
+.dz-live[data-s=downloading]::before,.dz-live[data-s=preparing]::before,.dz-live[data-s=uploading]::before,.dz-live[data-s=calibrating]::before{background:var(--accent);opacity:.6}
+@keyframes dzBlink{50%{opacity:.3}}
+.dz h1{font-size:34px;font-weight:600;letter-spacing:-.02em;line-height:1.1;margin:6px 0 5px}
+@media(max-width:700px){.dz h1{font-size:23px}}
+.dz-lead{color:var(--text-dim);font-size:15px}
+.dz-lead b{color:var(--text);font-weight:600}
+.dz-ev{display:none}
+.dz .controls{flex-wrap:nowrap}
+.dz .controls button{border-radius:8px;padding:8px 16px}
+.dz-pipe{display:grid;grid-template-columns:.7fr 3fr .8fr 1fr .7fr;gap:4px}
+.dz-pipe>div{display:flex;flex-direction:column;gap:9px;min-width:0}
+.dz-pipe .bar{display:block;height:34px;border-radius:4px;background:var(--dz-todo);overflow:hidden;position:relative}
+.dz-pipe .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s ease}
+.dz-pipe>div.done .bar i{background:var(--dz-stage-done)}
+.dz-pipe .bar .pct,.dz-pipe .bar .left{position:absolute;top:50%;font-size:13px;white-space:nowrap;pointer-events:none}
+.dz-pipe .bar .pct{transform:translate(-100%,-50%);padding-right:10px;font-weight:600;color:var(--on-accent)}
+.dz-pipe .bar .pct.out{transform:translateY(-50%);padding:0 0 0 10px;color:var(--text)}
+.dz-pipe .bar .left{right:12px;transform:translateY(-50%);color:var(--text-dim)}
+.dz-pipe .bar.ind i{width:35%!important;transition:none;animation:indet 1.4s ease-in-out infinite}
+.dz-pipe .bar.badf i{background:var(--err)}
+.dz-pipe label{font-size:13px;color:var(--text-muted);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dz-pipe label b{display:block;color:var(--text);font-weight:600;font-size:14px}
+.dz-pipe>div.todo label b{color:var(--text-muted);font-weight:500}
+@media(max-width:600px){.dz-pipe{grid-template-columns:1fr 2fr 1fr 1fr 1fr}.dz-pipe .bar{height:26px}.dz-pipe label{font-size:11px}.dz-pipe label b{font-size:12px}}
+.dz #round-note{margin:0}
+.dz-won{display:flex;align-items:center;gap:10px;border-radius:10px;padding:9px 14px;font-size:13px;color:var(--text-dim);background:var(--dz-won);border:1px solid var(--dz-won-border)}
+.dz-won[hidden]{display:none}
+.dz-won.bad{background:var(--err-soft);border-color:var(--err-border)}
+.dz-won.part{background:var(--bg-soft);border-color:var(--border)}
+.dz-won b{color:var(--text);font-weight:600}
+.dz-won .r{margin-left:auto;color:var(--text-muted);font-size:12px;white-space:nowrap}
+.dz-card{background:var(--bg-soft);border:1px solid var(--border);border-radius:10px;min-width:0;overflow:hidden}
+/* the 12 h card across the page, then Activity | Model predictions | Next model update */
+.dz-row{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:stretch}
+@media(max-width:1180px){.dz-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.dz-row>.dz-actcard{grid-column:1/-1}}
+.dz-row>.dz-card{display:flex;flex-direction:column}
+.dz-tlcard{padding-bottom:14px}
+.dz-tlcard>.dz-ph{align-items:center}
+.dz-tlstats{display:flex;gap:26px;text-align:right}
+.dz-tlstats b{display:block;font-size:22px;font-weight:600;letter-spacing:-.01em;line-height:1.1}
+.dz-tlstats small{display:block;font-size:12px;color:var(--text-muted)}
+.dz-tlstats .err b{color:var(--err)}
+.dz-tlcard .dz-tl{padding-top:24px}
+.dz-key:empty{display:none}
+
+@media(max-width:760px){.dz-row{grid-template-columns:minmax(0,1fr)}}
+.dz-ph{display:flex;justify-content:space-between;align-items:baseline;gap:4px 10px;padding:14px 18px 0;flex-wrap:wrap}
+.dz-ph h2{font-size:15px;font-weight:600}
+.dz-ph .s{font-size:12px;color:var(--text-muted)}
+.dz-ph .s b{color:var(--text);font-weight:600}
+.dz-ph .s b.err{color:var(--err)}
+.dz-empty{padding:14px 18px 18px;color:var(--text-muted);font-size:12.5px}
+.dz-rib{display:grid;grid-template-columns:46px repeat(7,minmax(0,1fr));row-gap:5px;padding:12px 18px 16px;align-items:center}
+.dz-rib .dh{font-size:11px;color:var(--text-muted);text-align:center}
+.dz-rib .wk{font-size:11px;color:var(--text-muted);white-space:nowrap}
+.dz-rib .d{height:13px;position:relative}
+.dz-rib .d i{position:absolute;top:0;bottom:0;left:2px;right:2px;border-radius:4px}
+.dz-rib .d.off i{background:var(--dz-todo);left:calc(50% - 2px);right:calc(50% - 2px);top:4.5px;bottom:4.5px;border-radius:50%}
+.dz-rib .d.past i{background:var(--dz-g2)}
+.dz-rib .d.cur i{background:var(--dz-g3)}
+.dz-rib .d.jl i{left:0;border-top-left-radius:0;border-bottom-left-radius:0}
+.dz-rib .d.jr i{right:0;border-top-right-radius:0;border-bottom-right-radius:0}
+.dz-rib .d.today i{box-shadow:0 0 0 2px var(--bg-soft),0 0 0 3.5px var(--text)}
+.dz-rib .d.today.cur i{background:var(--dz-g4)}
+.dz-rib .nowl{grid-column:span 2;font-size:13px;font-weight:600;color:var(--dz-g4);padding-left:8px;white-space:nowrap}
+.dz-tl{padding:30px 18px 4px;position:relative}
+.dz-track{position:relative;height:28px;background:var(--dz-todo);border-radius:5px}
+.dz-seg{position:absolute;top:0;bottom:0;border-radius:3px;border-left:2px solid var(--bg-soft)}
+.dz-seg.ok,.dz-key i.ok{background:var(--dz-done)}
+.dz-seg.part,.dz-key i.part{background:repeating-linear-gradient(90deg,var(--dz-done) 0 4px,var(--dz-g2) 4px 6px)}
+.dz-key i.abort{background:var(--dz-wait)}
+.dz-seg.pend,.dz-key i.pend{background:repeating-linear-gradient(135deg,var(--dz-done) 0 3px,transparent 3px 6px)}
+.dz-seg.bad,.dz-key i.bad{background:repeating-linear-gradient(135deg,var(--err) 0 3px,var(--err-soft) 3px 6px)}
+.dz-seg.abort{background:var(--dz-wait)}
+.dz-seg.unk,.dz-key i.unk{background:repeating-linear-gradient(135deg,var(--dz-wait) 0 3px,transparent 3px 6px)}
+.dz-seg.wait,.dz-key i.wait{background:repeating-linear-gradient(135deg,var(--dz-wait) 0 2px,transparent 2px 5px)}
+.dz-seg.run,.dz-key i.run{background:var(--dz-now)}
+.dz-seg.proj{border:1.5px dashed var(--dz-now);background:transparent;opacity:.7}
+.dz-nowm{position:absolute;top:-5px;bottom:-5px;border-left:1.5px solid var(--text)}
+.dz-nowm b{position:absolute;top:-18px;left:-12px;font-size:11px;font-weight:600}
+.dz-axis{position:relative;height:16px;margin-top:5px}
+.dz-segnote{position:absolute;top:-21px;transform:translateX(-50%);font-size:12px;font-weight:500;color:var(--err);white-space:nowrap;pointer-events:none}
+.dz-axis span{position:absolute;transform:translateX(-50%);font-size:11.5px;color:var(--text-muted);white-space:nowrap}
+.dz-key{display:flex;gap:4px 12px;padding:8px 18px 0;font-size:11.5px;color:var(--text-dim);flex-wrap:wrap}
+.dz-key span{display:inline-flex;align-items:center;gap:5px}
+.dz-key i{width:10px;height:10px;border-radius:2px;display:inline-block;background:var(--dz-todo)}
+.dz-logwrap{position:relative;flex:1 1 auto;min-height:200px;border-top:1px solid var(--border);margin-top:10px}
+.dz-log{position:absolute;inset:0;overflow-y:auto;padding:2px 0 6px}
+@media(max-width:1180px){.dz-logwrap{flex:none;height:380px}}
+/* Wide windows: the overview fits the window. The bottom row takes the height that is left and its
+   lists scroll inside, so new log lines never move the page; below 420 px for that
+   row (short windows) the page scrolls instead. Narrow windows stack the cards and scroll. */
+.dz-sideboxes:empty{display:none}
+@media(min-width:1181px){
+  .dz-pages{display:flex;flex-direction:column}
+  .dz-pages>.dz-page{flex:1 0 auto}
+  .dz-main>.dz-row{flex:1 1 0;min-height:420px;grid-template-rows:minmax(0,1fr)}
+  .dz-row>.dz-card{min-height:0}
+  .dz-logwrap{min-height:0}
+  /* the three cards fill the rest of the window; lists scroll inside, the loss chart grows with its card */
+  .dz-predcard .dz-preds{flex:1 1 0;min-height:0;max-height:none}
+  .dz-mucard .dz-muloss{flex:1 1 0}
+  .dz-netpage>.dz-ngrid{flex:1 1 0;min-height:380px;grid-template-rows:minmax(0,1fr)}
+  .dz-ngrid>.dz-card{min-height:0}
+  .dz-chartbox{flex:1 1 0;min-height:220px}
+  .dz-hwcard .dz-hw{min-height:0;overflow-y:auto}
+}
+.dz-day{font-size:12px;color:var(--text-muted);padding:8px 18px 2px;font-weight:500}
+.dz-lr{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:10px;align-items:start;padding:6px 18px}
+.dz-lr>.dz-ic{margin-top:2px}
+.dz-lr time{color:var(--text-muted);font-size:12px;padding-top:2px}
+.dz-lm{display:flex;flex-direction:column;gap:1px;min-width:0;white-space:nowrap}
+.dz-la{font-weight:500;overflow:hidden;text-overflow:ellipsis}
+.dz-lb{color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;font-size:12.5px}
+.dz-lb:empty{display:none}
+.dz-lr.bad .dz-la{color:var(--err)}
+.dz-ic{width:16px;height:16px;flex:none}
+.dz-ic.ok circle{fill:var(--dz-done)}.dz-ic.ok path{stroke:var(--dz-tick);stroke-width:1.8}
+.dz-ic.bad circle{fill:var(--err)}.dz-ic.bad path{stroke:var(--bg-soft);stroke-width:1.8}
+.dz-ic.wait circle,.dz-ic.wait path,.dz-ic.upd circle,.dz-ic.upd path{stroke:var(--text-muted);stroke-width:1.4}
+.dz-ic.info circle{fill:var(--text-muted)}
+@media(prefers-reduced-motion:reduce){.dz-live::before,.dz-pipe .bar i,.dz-mugrid i{animation:none!important}}
+.dz-preds{padding:6px 18px 10px;max-height:320px;overflow-y:auto}
+.dz-preds .dz-empty{padding:10px 0}
+/* other pages */
+.dz-ptitle h1{margin-top:0}
+.dz-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+.dz-tile{background:var(--bg-soft);border:1px solid var(--border);border-radius:10px;padding:13px 16px;min-width:0}
+.dz-tile small{display:block;font-size:12px;color:var(--text-muted)}
+.dz-tile b{display:block;font-size:24px;font-weight:600;letter-spacing:-.02em;margin-top:2px}
+.dz-tile span{font-size:12px;color:var(--text-dim)}
+.dz-2col{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+@media(max-width:1180px){.dz-2col{grid-template-columns:minmax(0,1fr)}}
+.dz-tbl{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+.dz-tbl th{text-align:left;font-weight:500;font-size:12px;color:var(--text-muted);padding:6px 18px;border-bottom:1px solid var(--border);white-space:nowrap}
+.dz-tbl td{padding:7px 18px;border-bottom:1px solid var(--border);color:var(--text-dim);white-space:nowrap}
+.dz-tbl td.name{max-width:220px;overflow:hidden;text-overflow:ellipsis}
+.dz-tbl tr:last-child td{border-bottom:0}
+.dz-tbl .n{text-align:right}
+.dz-tbl tr.me td{background:var(--bg-softer);color:var(--text);font-weight:600}
+.dz-tbl tr.me td:first-child{color:var(--accent-dim)}
+.dz-tbl tr.gap td{padding:2px 18px;color:var(--text-muted);text-align:center}
+.dz-res{display:inline-flex;align-items:center;gap:6px}
+.dz-res i{width:10px;height:10px;border-radius:2px;display:inline-block}
+.dz-res i.ok{background:var(--dz-done)}
+.dz-res i.part{background:repeating-linear-gradient(90deg,var(--dz-done) 0 4px,var(--dz-g2) 4px 6px)}
+.dz-res i.pend{background:repeating-linear-gradient(135deg,var(--dz-done) 0 3px,transparent 3px 6px);box-shadow:inset 0 0 0 1px var(--dz-done)}
+.dz-res i.bad{background:var(--err)}
+.dz-res i.abort{background:var(--dz-wait)}
+.dz-res i.unk{background:repeating-linear-gradient(135deg,var(--dz-wait) 0 3px,transparent 3px 6px);box-shadow:inset 0 0 0 1px var(--dz-wait)}
+.dz-res i.run{background:var(--dz-now)}
+.dz-bars{display:flex;align-items:flex-end;gap:2px;height:120px;padding:14px 18px 0}
+.dz-bars i{flex:1 1 0;min-width:3px;background:var(--dz-done);border-radius:3px 3px 0 0;min-height:2px;position:relative}
+.dz-bars i.z{background:var(--dz-todo)}
+.dz-bars i.today{background:var(--dz-now)}
+.dz-bars i:hover{opacity:.8}
+.dz-baxis{display:flex;justify-content:space-between;padding:6px 18px 14px;font-size:11px;color:var(--text-muted)}
+.dz-chart{position:relative;padding:8px 18px 14px}
+/* Overview: the next model update, one square per result the server took in since its last merge */
+.dz-munum{padding:12px 18px 0;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.dz-munum b{font-size:22px;font-weight:600;letter-spacing:-.01em}
+.dz-munum span{font-size:13px;color:var(--text-dim)}
+.dz-munum small{flex-basis:100%;font-size:12px;color:var(--text-muted);margin-top:2px;line-height:1.45}
+.dz-mugrid{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,auto);grid-auto-columns:minmax(0,24px);justify-content:start;gap:3px;padding:12px 18px 10px}
+.dz-mugrid:empty{display:none}
+.dz-mugrid i{aspect-ratio:1;border-radius:2px;background:var(--dz-todo)}
+.dz-mugrid i.l1,.dz-mukey i.l1{background:var(--dz-mu1)}.dz-mugrid i.l2,.dz-mukey i.l2{background:var(--dz-mu2)}
+.dz-mugrid i.l3,.dz-mukey i.l3{background:var(--dz-mu3)}.dz-mugrid i.l4,.dz-mukey i.l4{background:var(--dz-mu4)}
+.dz-mugrid i.me,.dz-mukey i.me{background:var(--text)}
+.dz-mugrid i.new{animation:dzNew 2.4s ease-in-out infinite}
+@keyframes dzNew{50%{opacity:.35}}
+.dz-mukey{display:flex;justify-content:space-between;gap:10px;padding:0 18px 12px;font-size:11.5px;color:var(--text-dim)}
+.dz-mukey[hidden]{display:none}
+.dz-mukey span{display:inline-flex;align-items:center;gap:4px}
+.dz-mukey i{width:10px;height:10px;border-radius:2px;display:inline-block}
+.dz-muloss{border-top:1px solid var(--border);padding:12px 18px 14px;display:flex;flex-direction:column;gap:4px;min-height:150px}
+.dz-muloss small{font-size:12px;color:var(--text-muted)}
+.dz-muloss .r{display:flex;align-items:baseline;gap:8px}
+.dz-muloss .r b{font-size:22px;font-weight:600}
+.dz-muloss .r span{font-size:13px;color:var(--text-dim)}
+.dz-muloss svg{flex:1 1 auto;width:100%;min-height:60px;margin-top:6px;overflow:visible}
+.dz-muloss polyline{fill:none;stroke:var(--accent);stroke-width:1.6;vector-effect:non-scaling-stroke}
+.dz-muloss .cap{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--text-muted)}
+/* Network page: numbers, the loss chart and who is training */
+.dz-ngrid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:14px;align-items:stretch}
+.dz-ngrid>.dz-card{display:flex;flex-direction:column}
+.dz-chartbox{height:300px;min-width:0}
+.dz-ngrid .dz-note{padding-top:2px}
+@media(max-width:1180px){.dz-ngrid{grid-template-columns:minmax(0,1fr)}}
+.dz-chart svg{display:block;width:100%;height:220px;overflow:visible}
+.dz-chart .band{fill:var(--dz-g2);opacity:.35}
+.dz-chart .line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round}
+.dz-chart .grid{stroke:var(--grid);stroke-width:1}
+.dz-chart .ax{fill:var(--text-muted);font-size:11px}
+.dz-chart .cross{stroke:var(--text-muted);stroke-width:1;stroke-dasharray:3 3}
+.dz-chart .dot{fill:var(--accent);stroke:var(--bg-soft);stroke-width:2}
+.dz-tip{position:absolute;pointer-events:none;background:var(--bg);border:1px solid var(--border-strong);border-radius:6px;padding:6px 9px;font-size:12px;color:var(--text-dim);white-space:nowrap;box-shadow:0 2px 8px var(--shadow)}
+.dz-tip b{color:var(--text);font-weight:600}
+.dz-tip[hidden]{display:none}
+.dz-hw{padding:10px 18px 14px;display:flex;flex-direction:column;gap:9px}
+.dz-hw div{display:grid;grid-template-columns:minmax(120px,170px) minmax(0,1fr) auto;gap:12px;align-items:center;font-size:13px}
+.dz-hw span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-dim)}
+.dz-hw u{display:block;height:8px;border-radius:3px;background:var(--dz-todo);overflow:hidden;text-decoration:none}
+.dz-hw u i{display:block;height:100%;background:var(--accent);border-radius:3px}
+.dz-hw em{font-style:normal;font-size:12px;color:var(--text-muted);white-space:nowrap}
+.dz-hw div.me span{color:var(--text);font-weight:600}
+/* selectors like the website's leaderboard (All time / Weekly / Daily) */
+.dz-sel{display:inline-flex;padding:3px;gap:2px;background:var(--bg);border:1px solid var(--border);border-radius:8px;flex:0 0 auto}
+.dz-sel button{height:26px;padding:0 12px;border:0;background:transparent;color:var(--text-dim);font:inherit;font-size:12.5px;cursor:pointer;border-radius:6px;white-space:nowrap}
+.dz-sel button:hover:not(.on){color:var(--text);background:var(--bg-softer)}
+.dz-sel button.on{background:var(--accent);color:var(--on-accent);font-weight:600}
+.dz-sel button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.dz-bbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+/* the table takes the whole page; on wide windows it fills the height and scrolls under its header */
+.dz-page[data-page=board] .dz-tbl thead th{position:sticky;top:0;z-index:1;background:var(--bg-soft)}
+@media(min-width:1181px){.dz-page[data-page=board]>.dz-card{flex:1 1 0;min-height:300px;overflow-y:auto}}
+.dz-bbar .s{font-size:12.5px;color:var(--text-muted)}
+/* the overview's Network card, where the epoch map was */
+.dz-note{font-size:12px;color:var(--text-muted);padding:0 18px 14px}
+.dz-set{max-width:760px}
+.dz-field{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 18px;align-items:center;padding:13px 18px;border-top:1px solid var(--border)}
+.dz-ph+.dz-field{border-top:0;margin-top:6px}
+.dz-field[hidden]{display:none}
+.dz-field b{display:block;font-weight:500;font-size:13px}
+.dz-field small{display:block;font-size:12px;color:var(--text-muted)}
+.dz-field .ctl{display:flex;gap:8px;align-items:center;justify-content:flex-end}
+.dz-field .ctl select{min-width:190px}
+.dz-set #app-foot{display:block;border:0;padding:0;font-family:inherit;font-size:13px;color:var(--text-dim)}
+.dz-set #user-info{max-width:none;font-size:13px}
+.dz-pred{display:flex;flex-direction:column;gap:5px;padding:9px 0;border-bottom:1px solid var(--border);animation:dzFade .3s ease}
+@keyframes dzFade{from{opacity:.25}to{opacity:1}}
+.dz-pred:last-child{border-bottom:0}
+.dz-pred-l{min-width:0;overflow-wrap:anywhere}
+.dz-pred-ctx{color:var(--text-dim)}
+.dz-pred-tok{font-weight:600;border-bottom:2px solid var(--accent)}
+.dz-pred.bad .dz-pred-tok{border-bottom-color:var(--err)}
+.dz-pred-x{font-size:12px;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.dz-pred-r{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-muted);white-space:nowrap}
+.dz-pred-r .dz-ic{width:13px;height:13px}
+.dz-pred-p{flex:1 1 auto;max-width:170px;min-width:40px;height:4px;border-radius:2px;background:var(--dz-todo);overflow:hidden}
+.dz-pred-p i{display:block;height:100%;background:var(--text-dim)}
+.dz-pred-n{width:34px;margin-left:auto;text-align:right;color:var(--text-dim)}
+#preview-step:not(:empty)::before{content:" · "}
+#dz-pacc:empty+#preview-step::before{content:none}
 </style><style id="user-theme"></style></head>
 <body>
 <header>
@@ -206,36 +502,138 @@ button:disabled{opacity:.4;cursor:not-allowed}
     </div>
   </div>
   <div id="view-dashboard" class="view">
-    <div class="dash">
-      <div class="dash-head">
-        <span class="dash-title" data-i18n="dash_title"></span>
-        <span class="status-badge" id="status-indicator"></span>
-      </div>
-      <div class="stats-grid">
-        <div class="stat-card"><div class="stat-val accent" id="stat-loss">—</div><div class="stat-lbl" data-i18n="loss"></div></div>
-        <div class="stat-card"><div class="stat-val" id="stat-tps">—</div><div class="stat-lbl" data-i18n="tokens_sec"></div></div>
-        <div class="stat-card"><div class="stat-val" id="stat-time">—</div><div class="stat-lbl" data-i18n="time_left"></div></div>
-      </div>
-      <div class="panel">
-        <div class="panel-head"><span><span data-i18n="round"></span> <span class="pv" id="stat-round">—</span> · <span data-i18n="step"></span> <span class="pv" id="stat-step-cur">0</span>/<span class="pv" id="stat-step-tot">0</span></span><span class="pv" id="progress-text">0%</span></div>
-        <div class="progress-track" id="round-progress"><div class="progress-fill" id="progress-bar"></div></div>
+    <div class="dz" id="dz">
+      <aside class="dz-side">
+        <div class="dz-brand" id="dz-brand"></div>
+        <nav class="dz-nav" id="dz-nav" aria-label="Pages">
+          <button type="button" data-page="overview" class="on">Overview</button>
+          <button type="button" data-page="contrib">Contributions <em id="dz-n-contrib"></em></button>
+          <button type="button" data-page="network">Network <em id="dz-n-network"></em></button>
+          <button type="button" data-page="board">Leaderboard <em id="dz-n-board"></em></button>
+          <button type="button" data-page="settings">Settings</button>
+        </nav>
+        <div class="dz-box dz-dev" id="dz-devbox">
+          <h3 id="dz-gpu-name">Your GPU</h3><p id="dz-gpu-sub">—</p>
+          <dl class="dz-dl">
+            <dt>Speed</dt><dd><span id="stat-tps">—</span> tok/s</dd>
+            <dt>Memory</dt><dd id="dz-mem">—</dd>
+            <dd class="dz-membar"><i id="dz-membar"></i></dd>
+            <dt>Temperature</dt><dd id="dz-temp">—</dd>
+          </dl>
+          <span hidden><span id="stat-time"></span><span id="stat-round"></span><span id="stat-loss"></span><span id="graph-last"></span><span id="progress-text"></span></span><!-- still written by the status handlers above -->
+        </div>
+      </aside>
+      <div class="dz-pages" id="dz-pages">
+      <div class="dz-badges" id="dz-badges"></div>
+      <div class="dz-main dz-page" data-page="overview">
+        <section class="dz-top">
+          <div class="dz-head">
+            <span class="dz-live" id="status-indicator" data-s="idle"></span>
+            <h1 id="dz-h1">Not training</h1>
+            <p class="dz-lead" id="dz-lead"></p>
+            <div class="dz-ev"><span class="ss-event" id="status-event"></span></div>
+          </div>
+          <div class="controls">
+            <button id="btn-start" class="btn-primary" data-i18n="start"></button>
+            <button id="btn-stop" class="btn-danger" data-i18n="stop" disabled></button>
+          </div>
+        </section>
+        <div class="error-box" id="action-error" role="alert"></div>
+        <section class="dz-pipe" id="round-progress">
+          <div><span class="bar" id="dz-p-dl"><i></i></span><label><b>Download</b><span id="dz-l-dl"></span></label></div>
+          <div><span class="bar" id="dz-p-tr"><i id="progress-bar"></i><span class="pct" id="dz-tr-pct"></span><span class="left" id="dz-tr-left"></span></span><label><b>Train</b><span id="dz-l-tr">step <span id="stat-step-cur">0</span> of <span id="stat-step-tot">0</span></span></label></div>
+          <div><span class="bar" id="dz-p-up"><i></i></span><label><b>Upload</b><span id="dz-l-up"></span></label></div>
+          <div><span class="bar" id="dz-p-cc"><i></i></span><label><b>Cross-check</b><span id="dz-l-cc"></span></label></div>
+          <div><span class="bar" id="dz-p-mg"><i></i></span><label><b>Counted</b><span id="dz-l-mg"></span></label></div>
+        </section>
         <p id="round-note" role="status" hidden></p>
+        <section class="dz-won" id="dz-won" hidden></section>
+        <section class="dz-card dz-tlcard">
+          <div class="dz-ph"><h2>Your last 12 hours</h2><div class="dz-tlstats" id="dz-tl-s"></div></div>
+          <div class="dz-tl" id="dz-tl"></div>
+          <div class="dz-key" id="dz-tl-key"></div>
+        </section>
+        <section class="dz-row">
+          <div class="dz-card dz-actcard">
+            <div class="dz-ph"><h2>Activity</h2><span class="s">all times local</span></div>
+            <div class="dz-logwrap"><div class="dz-log" id="dz-log"></div></div>
+          </div>
+          <div class="dz-card dz-predcard">
+            <div class="dz-ph"><h2>Model predictions</h2><span class="s"><span id="dz-pacc"></span><span id="preview-step"></span></span></div>
+            <div id="model-preview" class="dz-preds"><div class="dz-empty" data-i18n="waiting_preview"></div></div>
+          </div>
+          <div class="dz-card dz-mucard">
+            <div class="dz-ph"><h2>Next model update</h2><span class="s" id="dz-mu-s"></span></div>
+            <div class="dz-munum" id="dz-mu-num"></div>
+            <div class="dz-mugrid" id="dz-mu-grid"></div>
+            <div class="dz-mukey" id="dz-mu-key" hidden><span>Loss: lower <i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> higher</span><span><i class="me"></i> Yours</span></div>
+            <div class="dz-muloss"><small>Model loss</small><div class="r"><b id="dz-mu-loss">—</b><span id="dz-mu-from"></span></div>
+              <svg id="dz-mu-svg" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true"><polyline id="dz-mu-line" points=""/></svg>
+              <div class="cap" id="dz-mu-cap"></div></div>
+          </div>
+        </section>
+        <div class="dz-sideboxes" id="dz-sideboxes"></div>
       </div>
-      <div class="dash-body">
-        <div class="col"><div class="panel flex">
-          <div class="panel-head"><span data-i18n="loss_history"></span><span class="pv" id="graph-last"></span></div>
-          <div class="graph-container"><canvas id="loss-graph"></canvas><div class="graph-empty" id="graph-empty" data-i18n="waiting_data"></div></div>
-        </div></div>
-        <div class="col"><div class="panel flex">
-          <div class="panel-head"><span data-i18n="model_thoughts"></span><span class="pv" id="preview-step">—</span></div>
-          <div class="panel-content"><div id="model-preview" class="pred-lines"><div class="preview-empty" data-i18n="waiting_preview"></div></div></div>
-        </div></div>
+      <div class="dz-page" data-page="contrib" hidden>
+        <div class="dz-ptitle"><h1>Your contributions</h1><p class="dz-lead" id="dz-c-lead"></p></div>
+        <div class="dz-tiles" id="dz-c-tiles"></div>
+        <div class="dz-card">
+          <div class="dz-ph"><h2 id="dz-streak-h">Your streak</h2><span class="s" id="dz-streak-s"></span></div>
+          <div id="dz-rib"></div>
+        </div>
+        <div class="dz-card">
+          <div class="dz-ph"><h2>Accepted tasks per day</h2><span class="s" id="dz-c-days-s"></span></div>
+          <div id="dz-c-days"></div>
+        </div>
+        <div class="dz-card">
+          <div class="dz-ph"><h2>Tasks on this computer</h2><span class="s" id="dz-c-tasks-s"></span></div>
+          <div id="dz-c-tasks"></div>
+        </div>
       </div>
-      <div class="error-box" id="action-error" role="alert"></div>
-      <div class="status-strip"><span class="ss-event" id="status-event"></span></div>
-      <div class="controls">
-        <button id="btn-start" class="btn-primary" data-i18n="start"></button>
-        <button id="btn-stop" class="btn-danger" data-i18n="stop" disabled></button>
+      <div class="dz-page dz-netpage" data-page="network" hidden>
+        <div class="dz-ptitle"><h1>Network</h1><p class="dz-lead" id="dz-n-lead"></p></div>
+        <div class="dz-tiles" id="dz-n-tiles"></div>
+        <section class="dz-ngrid">
+          <div class="dz-card dz-losscard">
+            <div class="dz-ph"><h2>Model loss after each merge</h2><span class="s" id="dz-n-loss-s"></span></div>
+            <div class="dz-chartbox"><div class="dz-chart" id="dz-n-loss" data-h="220"></div></div>
+            <p class="dz-note">The line is the average loss the pools reported for each merged round, and the band runs from the lowest to the highest pool. Lower is better.</p>
+          </div>
+          <div class="dz-card dz-hwcard">
+            <div class="dz-ph"><h2>Hardware training now</h2><span class="s" id="dz-n-hw-s"></span></div>
+            <div class="dz-hw" id="dz-n-hw"></div>
+            <p class="dz-note">Pools only form between GPUs of the same kind, so this is also who you can be paired with.</p>
+          </div>
+        </section>
+      </div>
+      <div class="dz-page" data-page="board" hidden>
+        <div class="dz-ptitle"><h1>Leaderboard</h1><p class="dz-lead" id="dz-b-lead"></p></div>
+        <div class="dz-bbar"><div class="dz-sel" id="dz-b-tabs" role="tablist" aria-label="Leaderboard period"><button type="button" role="tab" data-m="all">All time</button><button type="button" role="tab" data-m="week">Weekly</button><button type="button" role="tab" data-m="day">Daily</button></div><span class="s" id="dz-b-s"></span></div>
+        <div class="dz-card"><div id="dz-b-table"></div></div>
+      </div>
+      <div class="dz-page dz-set" data-page="settings" hidden>
+        <div class="dz-ptitle"><h1>Settings</h1></div>
+        <div class="dz-card">
+          <div class="dz-ph"><h2>Training</h2></div>
+          <div class="dz-field"><div><b>Compute backend</b><small>What the client trains with on this computer.</small></div><div class="ctl" id="dz-s-backend"></div></div>
+          <div class="dz-field" id="dz-s-gpu-row" hidden><div><b>GPU</b><small>Several GPUs found. Applies from the next task.</small></div><div class="ctl" id="dz-s-gpu"></div></div>
+          <div class="dz-field"><div><b>VRAM limit</b><small>Lower uses less VRAM and streams more from RAM, which is slower. Applies from the next task.</small></div><div class="ctl" id="dz-s-vram"></div></div>
+        </div>
+        <div class="dz-card">
+          <div class="dz-ph"><h2>Appearance</h2></div>
+          <div class="dz-field"><div><b>Language</b><small>The overview pages are in English for now.</small></div><div class="ctl" id="dz-s-lang"></div></div>
+          <div class="dz-field"><div><b>Theme</b><small>Light or dark.</small></div><div class="ctl" id="dz-s-theme"></div></div>
+          <div class="dz-field"><div><b>Colours</b><small>Change the palette, or paste your own.</small></div><div class="ctl" id="dz-s-look"></div></div>
+        </div>
+        <div class="dz-card">
+          <div class="dz-ph"><h2>Account</h2></div>
+          <div class="dz-field"><div><b>Signed in as</b><small id="dz-s-foot"></small></div><div class="ctl" id="dz-s-user"></div></div>
+        </div>
+        <div class="dz-card">
+          <div class="dz-ph"><h2>Overview data</h2></div>
+          <p class="dz-note" style="padding-top:8px">The overview keeps a list of your tasks from the last 14 days in <code>checkpoints/dash_journal.jsonl</code> on this computer. Everything else comes from the coordinator's public numbers. Start the client with <code>CROWDGPT_DASH=0</code> to turn it off.</p>
+        </div>
+      </div>
       </div>
     </div>
   </div>
@@ -246,6 +644,10 @@ button:disabled{opacity:.4;cursor:not-allowed}
   <div class="overlay-subtitle" id="overlay-subtitle"></div>
   <div class="overlay-bar" id="overlay-bar"><div class="overlay-fill" id="overlay-fill"></div></div>
   <div class="overlay-sub"><span id="overlay-pct"></span><span id="overlay-mb"></span></div>
+</div></div>
+<div class="upd-ov dz-confirm" id="stop-confirm" role="dialog" aria-modal="true" aria-labelledby="stop-title"><div class="upd-card">
+  <h3 id="stop-title">Stop training?</h3><p id="stop-body"></p>
+  <div class="upd-row"><button type="button" class="btn-primary" id="stop-keep">Keep training</button><button type="button" class="btn-danger" id="stop-yes">Stop</button></div>
 </div></div>
 <div class="upd-ov" id="upd-overlay"><div class="upd-card">
   <h3 id="upd-title"></h3><p id="upd-sub"></p>
@@ -309,7 +711,7 @@ function faviconState(status,step,target){const busy=['waiting','uploading','dow
 function drawFavicon(ctx,size,state,col,glyph){const c=size/2,w=size*.08,q=.9,m=w/2/(q/Math.hypot(.5,q)),r=c-m,ir=r-m;const hex=(R,frac)=>{const p=[[0,-q],[.5,-q],[1,0],[.5,q],[-.5,q],[-1,0],[-.5,-q],[0,-q]],len=i=>Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);let left=frac*(2+4*Math.hypot(.5,q));ctx.beginPath();ctx.moveTo(c,c-q*R);for(let i=1;i<p.length&&left>0;i++){const k=Math.min(1,left/len(i)),a=p[i-1],b=p[i];ctx.lineTo(c+R*(a[0]+(b[0]-a[0])*k),c+R*(a[1]+(b[1]-a[1])*k));left-=len(i)}if(frac>=1)ctx.closePath()};ctx.clearRect(0,0,size,size);ctx.lineWidth=w;ctx.lineCap='butt';ctx.lineJoin='miter';hex(r,1);ctx.strokeStyle=col.text;ctx.stroke();if(state.ring!=='none'&&state.frac>0){hex(r,state.frac);ctx.strokeStyle=state.ring==='accent'?col.accent:col.muted;ctx.stroke()}if(!glyph)return;if(typeof glyph==='object'){ctx.save();hex(ir,1);ctx.clip();ctx.drawImage(glyph,c-ir,c-ir,ir*2,ir*2);ctx.restore();return}ctx.fillStyle=col.text;ctx.font='600 '+Math.round(size*.5)+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(glyph,c,c+size*.03,ir*1.5)}
 function sanitizeGlyph(text){const s=String(text||'').replace(/[\u0000-\u001f\u007f]/g,'').trim();if(!s)return '';const g=(typeof Intl!=='undefined'&&Intl.Segmenter)?Array.from(new Intl.Segmenter().segment(s),x=>x.segment):Array.from(s);return /\p{Extended_Pictographic}/u.test(g[0])?g[0]:g.slice(0,2).join('').trim()}
 function parseFaviconPref(raw){let p;try{p=JSON.parse(raw)}catch(e){return null}if(!p||typeof p!=='object')return null;if(p.type==='emoji'){const v=sanitizeGlyph(p.value);return v?{type:'emoji',value:v}:null}if(p.type==='image'&&typeof p.value==='string'&&p.value.length<=20000&&/^data:image\/png;base64,[A-Za-z0-9+\/]+=*$/.test(p.value))return {type:'image',value:p.value};return null}
-function applyT(){document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.getAttribute('data-i18n')));document.getElementById('status-indicator').textContent=t(statusKey);const lb=document.getElementById('btn-look');if(lb){lb.title=t('look_btn');lb.setAttribute('aria-label',t('look_btn'))}if(window.renderFoot)renderFoot()}
+function applyT(){document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.getAttribute('data-i18n')));document.getElementById('status-indicator').textContent=t(statusKey).replace(/\s*(\.\.\.|\u2026)$/,'');const lb=document.getElementById('btn-look');if(lb){lb.title=t('look_btn');lb.setAttribute('aria-label',t('look_btn'))}if(window.renderFoot)renderFoot()}
 document.getElementById('lang-select').addEventListener('change',e=>{lang=e.target.value;applyT();try{_updText();renderFoot()}catch(_){}});
 let pendingAuthRequest = null;
 function showAuthScreen(name){if(name==='register')document.getElementById('reg-server').value=document.getElementById('login-server').value;document.querySelectorAll('.auth-screen').forEach(s=>s.classList.remove('active'));document.getElementById('screen-'+name).classList.add('active');document.getElementById('login-error').classList.remove('show');document.getElementById('reg-error').classList.remove('show')}
@@ -436,11 +838,33 @@ document.getElementById('btn-start').addEventListener('click',()=>{
         document.getElementById('btn-stop').disabled = true;
     }
 });
-document.getElementById('btn-stop').addEventListener('click',()=>{
+function doStop(){
     if(_trainState !== 'starting' && _trainState !== 'running') return;
     _trainState = 'stopping';
     document.getElementById('btn-stop').disabled = true;
     callApi('stop');
+}
+// Stop asks first: the work on a task in progress is lost when the client stops
+const stopBox=document.getElementById('stop-confirm');
+function askStop(){
+    const s=(document.getElementById('status-indicator')||{dataset:{}}).dataset.s||'';
+    const h=((document.getElementById('dz-h1')||{}).textContent||'').trim();
+    let msg;
+    if(s==='uploading') msg='Your result is being sent right now. Wait until it is sent to have it counted.';
+    else if(['training','downloading','preparing','calibrating'].includes(s)) msg=(s==='training'&&h?h+'. ':'')+'If you stop now, the work on this task so far is lost.';
+    else msg='The client stops looking for tasks. You can start again at any time.';
+    document.getElementById('stop-body').textContent=msg;
+    stopBox.classList.add('show');
+    document.getElementById('stop-keep').focus();
+}
+function closeStop(){stopBox.classList.remove('show');document.getElementById('btn-stop').focus()}
+document.getElementById('stop-keep').addEventListener('click',closeStop);
+document.getElementById('stop-yes').addEventListener('click',()=>{stopBox.classList.remove('show');doStop()});
+stopBox.addEventListener('click',e=>{if(e.target===stopBox)closeStop()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&stopBox.classList.contains('show'))closeStop()});
+document.getElementById('btn-stop').addEventListener('click',()=>{
+    if(_trainState !== 'starting' && _trainState !== 'running') return;
+    askStop();
 });
 function showLoginError(code){const el=document.getElementById('login-error');el.textContent=t(code);el.classList.add('show')}
 function showRegError(code){const el=document.getElementById('reg-error');el.textContent=t(code);el.classList.add('show')}
@@ -499,7 +923,7 @@ else if(ev==='cal_stats'||ev==='stats'){const loss=Number(data.loss);const tps=N
 else if(ev==='model_preview'){const container=document.getElementById('model-preview');const stepEl=document.getElementById('preview-step');if(!container||!stepEl)return;stepEl.textContent='Step '+data.step;let html='';if(data.cards&&data.cards.length>0){data.cards.forEach(card=>{const cls=card.match?'good':'bad';const badge=card.match?'✓':'✗';const prob=(typeof card.prob==='number'&&isFinite(card.prob))?(card.prob*100).toFixed(1)+'%':'';html+='<div class="pred-line '+cls+'"><div class="pred-main"><span class="pred-text">'+escapeHtml(card.context)+'</span><span class="pred-token">'+escapeHtml(card.pred)+'</span></div><div class="pred-side"><span class="pred-badge">'+badge+'</span><span>target: '+escapeHtml(card.target)+'</span><span>'+prob+'</span></div></div>'})}else{html='<div class="preview-empty">'+escapeHtml(t('waiting_preview'))+'</div>'}container.innerHTML=html}
 else if(ev==='status'){
     statusKey=data;
-    document.getElementById('status-indicator').textContent=t(statusKey);
+    document.getElementById('status-indicator').textContent=t(statusKey).replace(/\s*(\.\.\.|\u2026)$/,'');
     if(data==='training'||data==='idle'||data==='calibrating'||data==='preparing')overlayHide();
     if(data==='idle'){
         _trainState = 'idle';
@@ -551,4 +975,437 @@ if(window.__CROWD_WEB__){const w=window.__CROWD_WEB__,local=/^(localhost|127\.\d
 applyT();
 (function(){const key='crowdgpt_motd_last_day';const today=new Date().toISOString().slice(0,10);let last=null;try{last=localStorage.getItem(key)}catch(e){}if(last===today)return;fetch('https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/motd.txt').then(r=>r.ok?r.text():'').then(text=>{text=(text||'').trim();if(!text)return;document.getElementById('motd-text').textContent=text;document.getElementById('motd-overlay').classList.add('show');try{localStorage.setItem(key,today)}catch(e){}}).catch(()=>{})})();
 document.getElementById('motd-close').addEventListener('click',()=>document.getElementById('motd-overlay').classList.remove('show'));
+</script>
+<script>
+// Overview dashboard: listens to the same events as the page above, plus 'task', 'task_end' and
+// 'dash' (crowd_dash.py), and draws the overview. Everything here is optional: an error in it is
+// caught, logged to the console, and the controls above keep working.
+(function(){
+const $=id=>document.getElementById(id);
+const S={status:'idle',cur:null,dash:null,loss:[],dl:null,stats:null,gpus:null,backend:null,gpuLive:null};
+const NF=new Intl.NumberFormat('en');
+const fmt=n=>NF.format(n);
+const esc=s=>escapeHtml(s);
+const plural=(n,w)=>fmt(n)+' '+w+(n===1?'':'s');
+const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
+const compact=n=>n>=1e9?(n/1e9).toFixed(1)+'B':n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?Math.round(n/1e3)+'k':String(n);
+const ICON={
+  ok:'<svg viewBox="0 0 16 16" class="dz-ic ok"><circle cx="8" cy="8" r="7"/><path d="M4.8 8.3l2.2 2.2 4.2-4.6" fill="none"/></svg>',
+  bad:'<svg viewBox="0 0 16 16" class="dz-ic bad"><circle cx="8" cy="8" r="7"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" fill="none"/></svg>',
+  wait:'<svg viewBox="0 0 16 16" class="dz-ic wait"><circle cx="8" cy="8" r="6.5" fill="none"/><path d="M8 4.6V8l2.3 1.6" fill="none"/></svg>',
+  info:'<svg viewBox="0 0 16 16" class="dz-ic info"><circle cx="8" cy="8" r="3"/></svg>',
+  upd:'<svg viewBox="0 0 16 16" class="dz-ic upd"><circle cx="8" cy="8" r="6.5" fill="none"/><path d="M8 11V5M5.6 7.2L8 4.8l2.4 2.4" fill="none"/></svg>'};
+const BACKEND={cuda:'CUDA',rocm:'ROCm',mps:'Apple MPS',xpu:'Intel XPU',directml:'DirectML',cpu:'CPU'};
+const hm=ts=>new Date(ts*1000).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+const hms=ts=>new Date(ts*1000).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const dmon=d=>d.toLocaleDateString('en-GB',{day:'numeric',month:'short'});
+function ago(ts){const s=Date.now()/1000-ts;if(s<90)return 'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400*2)return Math.round(s/3600)+' h ago';return Math.round(s/86400)+' days ago'}
+function dayLabel(ts){const d=new Date(ts*1000),t=new Date(),y=new Date();y.setDate(t.getDate()-1);const same=(a,b)=>a.toDateString()===b.toDateString();if(same(d,t))return 'Today, '+dmon(d);if(same(d,y))return 'Yesterday, '+dmon(d);return d.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})}
+const chunkName=c=>Number.isInteger(c)?'chunk '+fmt(c):null;
+// the task the status refers to: during waiting/downloading the last 'task' event is the previous one
+const live=()=>S.cur&&['preparing','training','uploading','calibrating'].includes(S.status);
+
+function renderTop(){
+  const st=S.status,c=S.cur,cn=live()?chunkName(c.chunk):null;
+  const pct=S.stats&&S.stats.target>0?Math.min(100,Math.floor(S.stats.step/S.stats.target*100)):null;
+  let h='Not training',lead='Press Start to train with the network.';
+  if(st==='training'){
+    h=cn?cap(cn)+' is '+(pct||0)+'% done':'Training'+(pct!=null?', '+pct+'% done':'');
+    const tl=S.stats&&Number(S.stats.time_left);
+    lead=isFinite(tl)&&tl>0?'<b>'+plural(Math.round(tl),'minute')+' left</b>, ends about '+hm(Date.now()/1000+tl*60)+'.':'';
+    const dc=S.dash&&S.dash.cur,pw=dc&&c&&dc.taskId===c.taskId?dc.paired:null;   // 'an RTX 3060', from crowd_dash.paired_with
+    if(c&&c.poolSize>1)lead+=' Same chunk as '+esc(pw||plural(c.poolSize-1,'other GPU'))+' in your pool, for the cross-check.';
+  }else if(st==='waiting'){h='Waiting for a task';lead='The coordinator hands out the next chunk when a pool is ready.'}
+  else if(st==='downloading'){h='Downloading the latest weights';lead=S.dl!=null?Math.round(S.dl*100)+'% done.':''}
+  else if(st==='preparing'){h=cn?'Preparing '+cn:'Preparing the model';lead=''}
+  else if(st==='calibrating'){h='Measuring your GPU';lead=''}
+  else if(st==='uploading'){h=cn?'Sending '+cn:'Sending your result';lead='Your result goes to the coordinator, then to the cross-check.'}
+  $('dz-h1').textContent=h;$('dz-lead').innerHTML=lead;
+  $('status-indicator').dataset.s=st;
+}
+
+function setBar(id,w,cls,label){const b=$('dz-p-'+id);if(w!=null)b.firstElementChild.style.width=w+'%';b.classList.toggle('ind',cls==='ind');b.classList.toggle('badf',cls==='bad');if(label!=null&&$('dz-l-'+id))$('dz-l-'+id).textContent=label}
+function renderPipe(){pipeBars();
+  for(const id of ['dl','tr','up','cc','mg']){const b=$('dz-p-'+id),w=parseFloat(b.firstElementChild.style.width)||0,busy=b.classList.contains('ind');
+    b.parentNode.classList.toggle('done',w>=100&&!busy&&!b.classList.contains('badf')&&!(id==='tr'&&S.status==='training'));b.parentNode.classList.toggle('todo',w<=0&&!busy)}
+  updTrain();
+}
+// "44%" at the end of the green part, the time left at the bar's right end while there is room for both
+function updTrain(){
+  const tr=S.status==='training'&&S.stats&&S.stats.target>0,pct=tr?Math.min(100,Math.floor(S.stats.step/S.stats.target*100)):null;
+  const pe=$('dz-tr-pct'),le=$('dz-tr-left'),bar=$('dz-p-tr');
+  if(pct==null){pe.textContent='';le.textContent='';return}
+  bar.firstElementChild.style.width=Math.min(100,S.stats.step/S.stats.target*100).toFixed(2)+'%';
+  pe.textContent=pct+'%';pe.style.left=pct+'%';pe.classList.toggle('out',pct<8);
+  const tl=Number(S.stats.time_left);le.textContent=isFinite(tl)&&tl>0?(tl<1?'under a minute':Math.round(tl)+' min')+' left':'';
+  const w=bar.clientWidth;le.style.visibility=w&&pct/100*w+pe.offsetWidth>w-le.offsetWidth-24?'hidden':'visible';
+}
+function pipeBars(){
+  const st=S.status,c=S.cur,dc=S.dash&&S.dash.cur;
+  $('dz-l-tr').style.visibility=S.stats&&S.stats.target>0?'visible':'hidden';
+  const dlS=dc&&c&&dc.taskId===c.taskId&&dc.dl_s!=null?dc.dl_s+' s':'done';
+  // the upload's own result first (from 'task_end'), then the pool's outcome (from the coordinator)
+  let res=c&&c.end?c.end:null;
+  if(c&&dc&&dc.taskId===c.taskId&&(!res||res==='submitted')){if(['ok','part','bad'].includes(dc.result))res=dc.result;else if(dc.result==='pend')res='submitted'}
+  if(st==='downloading'){setBar('dl',S.dl!=null?S.dl*100:null,S.dl==null?'ind':'',S.dl!=null?Math.round(S.dl*100)+'%':'starting');$('progress-bar').style.width='0%';setBar('up',0,'','');setBar('cc',0,'','');setBar('mg',0,'','');return}
+  if(live()&&st!=='uploading'){setBar('dl',100,'',dlS);setBar('up',0,'','next');setBar('cc',0,'',c&&c.poolSize>1?'with your pool':'');setBar('mg',0,'','');return}
+  if(st==='uploading'){setBar('dl',100,'',dlS);$('progress-bar').style.width='100%';setBar('up',null,'ind','sending');setBar('cc',0,'','');setBar('mg',0,'','');return}
+  // between tasks: show how the last task is doing
+  if(!c||!c.uploading){setBar('dl',0,'','');setBar('up',0,'','');setBar('cc',0,'','');setBar('mg',0,'','');return}
+  setBar('dl',100,'',dlS);$('progress-bar').style.width='100%';
+  if(!res){setBar('up',null,'ind','sending');setBar('cc',0,'','');setBar('mg',0,'','');return}
+  if(res==='lost'||res==='not_counted'){setBar('up',100,'bad',res==='lost'?'failed':'not counted');setBar('cc',0,'','');setBar('mg',0,'','');return}
+  setBar('up',100,'','done');
+  if(res==='submitted'){setBar('cc',null,'ind','waiting for your pool');setBar('mg',0,'','');return}
+  if(res==='bad'){setBar('cc',100,'bad','discarded');setBar('mg',0,'','');return}
+  setBar('cc',100,'',res==='part'?'some results kept':'passed');setBar('mg',res==='ok'?100:50,'',res==='ok'?'yes':'maybe');
+}
+
+function renderSide(){
+  const g=S.gpus&&S.gpus.list&&S.gpus.list.find(x=>x.idx===S.gpus.current);
+  // 'NVIDIA GeForce GTX 1080 Ti' fits the sidebar as 'GTX 1080 Ti'; the full name is in the tooltip
+  const short=g?String(g.name).replace(/^(NVIDIA\s+)?(GeForce\s+)?|^AMD\s+(Radeon\s+)?|^Intel\(R\)\s+/i,'').trim()||g.name:'Your GPU';
+  $('dz-gpu-name').textContent=short;$('dz-gpu-name').title=g?g.name:'';
+  const lv=S.gpuLive||{},gb=g&&g.vram_gb?(g.vram_gb>=4?Math.round(g.vram_gb):g.vram_gb):null;
+  $('dz-gpu-sub').textContent=[BACKEND[S.backend]||'',gb?gb+' GB':'',lv.precision||''].filter(Boolean).join(', ')||'—';
+  const num1=x=>x.toFixed(1).replace(/\.0$/,'');
+  $('dz-mem').textContent=lv.used_gb!=null&&lv.total_gb?num1(lv.used_gb)+' / '+num1(lv.total_gb)+' GB':'—';
+  $('dz-membar').style.width=lv.used_gb!=null&&lv.total_gb?Math.min(100,lv.used_gb/lv.total_gb*100).toFixed(1)+'%':'0';
+  $('dz-temp').textContent=lv.temp_c!=null?lv.temp_c+' °C':'—';
+}
+
+function renderWon(){
+  const l=S.dash&&S.dash.last,el=$('dz-won');
+  if(!l){el.hidden=true;return}
+  const cn=chunkName(l.chunk)||'your task';let txt;
+  if(l.k==='ok')txt=ICON.ok+'<span>Your last task counts: <b>'+esc(cn)+'</b> passed the cross-check.</span>';
+  else if(l.k==='part')txt=ICON.info+'<span>The pool for <b>'+esc(cn)+'</b> passed with '+esc(l.why||'some results kept')+'; yours may not be one of them.</span>';
+  else txt=ICON.bad+'<span><b>'+esc(cap(cn))+'</b> was discarded: '+esc(l.why||'the cross-check didn\'t pass')+'.</span>';
+  el.className='dz-won '+l.k;el.innerHTML=txt+'<span class="r">'+ago(l.ts)+'</span>';el.hidden=false;
+}
+
+function personalEmpty(what){const u=S.dash&&S.dash.user;return '<div class="dz-empty">'+(u==='anonymous'?'Sign in with an account to see '+what+'.':'Loading…')+'</div>'}
+
+function renderStreak(){
+  const s=S.dash&&S.dash.streak,el=$('dz-rib');
+  if(!s){el.className='';el.innerHTML=personalEmpty('your streak');$('dz-streak-s').innerHTML='';$('dz-streak-h').textContent='Your streak';return}
+  const map={};s.days.forEach(d=>map[d.d]=d.n);
+  const today=s.days[s.days.length-1].d,T=new Date(today+'T00:00:00Z'),wd=(T.getUTCDay()+6)%7;
+  const start=new Date(T);start.setUTCDate(start.getUTCDate()-(35+wd));
+  const ti=35+wd,v=[],keys=[];
+  for(let i=0;i<42;i++){const d=new Date(start);d.setUTCDate(start.getUTCDate()+i);const k=d.toISOString().slice(0,10);keys.push(k);v.push(i>ti?-1:(map[k]>0?1:0))}
+  let j=ti;if(v[j]===0)j--;while(j>=0&&v[j]>0){v[j]=2;j--}
+  let h='<span></span>'+['M','T','W','T','F','S','S'].map(d=>'<span class="dh">'+d+'</span>').join('');
+  for(let w=0;w<6;w++){
+    const d0=new Date(start);d0.setUTCDate(start.getUTCDate()+w*7);
+    h+='<span class="wk">'+d0.getUTCDate()+' '+d0.toLocaleString('en',{month:'short',timeZone:'UTC'})+'</span>';
+    for(let k=0;k<7;k++){
+      const i=w*7+k,x=v[i];
+      if(x<0){if(i===ti+1&&s.cur>0)h+='<span class="nowl">'+plural(s.cur,'day')+'</span>';continue}
+      const on=y=>y>=0&&y<42&&v[y]>0;
+      const cls=['d',x===2?'cur':x===1?'past':'off',k>0&&on(i)&&on(i-1)&&v[i-1]===x?'jl':'',k<6&&on(i)&&on(i+1)&&v[i+1]===x?'jr':'',i===ti?'today':''].join(' ');
+      h+='<span class="'+cls+'" title="'+keys[i]+': '+plural(map[keys[i]]||0,'accepted task')+'"><i></i></span>';
+    }
+  }
+  el.className='dz-rib';el.innerHTML=h;
+  $('dz-streak-h').textContent='Your streak'+(s.cur>0&&wd>4?', '+plural(s.cur,'day'):'');
+  $('dz-streak-s').innerHTML=s.best>0?'best <b>'+plural(s.best,'day')+'</b>'+(s.bestMonth?', in '+esc(s.bestMonth):''):'';
+}
+
+const KEY={ok:'Accepted',part:'Partly kept',pend:'Waiting for the cross-check',bad:'Discarded',unk:'Result not found',abort:'Stopped',wait:'Waiting',run:'Training now'};
+const SEG={ok:'Accepted',part:'Pool passed, some results kept',pend:'Waiting for the cross-check',bad:'Discarded',abort:'Stopped before the upload',unk:'Uploaded, result not found',wait:'Waiting for a task',run:'Training now'};
+function renderStrip(){
+  const st=S.dash&&S.dash.strip,el=$('dz-tl');
+  const now=Date.now()/1000,lo=now-11*3600,hi=now+3600,span=hi-lo,X=t=>(Math.max(lo,Math.min(hi,t))-lo)/span*100;
+  let segs='';
+  (st?st.segs:[]).forEach(s=>{
+    const e=s.k==='run'?now:s.e;if(e<=lo)return;
+    const a=X(s.s),w=Math.max(.3,X(e)-a),cn=chunkName(s.chunk);
+    segs+='<div class="dz-seg '+s.k+'" style="left:'+a.toFixed(3)+'%;width:'+w.toFixed(3)+'%" title="'+hm(s.s)+'–'+hm(e)+' '+esc(SEG[s.k]||'')+(cn?', '+cn:'')+'"></div>';
+  });
+  const tl=S.stats&&Number(S.stats.time_left);
+  if(S.status==='training'&&isFinite(tl)&&tl>0)segs+='<div class="dz-seg proj" style="left:'+X(now).toFixed(3)+'%;width:'+(X(now+tl*60)-X(now)).toFixed(3)+'%" title="Expected end, about '+hm(now+tl*60)+'"></div>';
+  let ticks='';const d=new Date(lo*1000);d.setMinutes(0,0,0);d.setHours(d.getHours()+1);if(d.getHours()%2)d.setHours(d.getHours()+1);
+  for(;d.getTime()/1000<hi-1200;d.setHours(d.getHours()+2)){const x=X(d.getTime()/1000);if(x>3)ticks+='<span style="left:'+x.toFixed(3)+'%">'+String(d.getHours()).padStart(2,'0')+':00</span>'}
+  // the newest discarded task in view says why, and how much work it cost
+  let note='';const bad=(st?st.segs:[]).filter(s=>s.k==='bad'&&s.e>lo).pop();
+  if(bad){const cx=Math.max(9,Math.min(X(now)-11,(X(bad.s)+X(bad.e))/2)),m=Math.round((bad.e-bad.s)/60);
+    note='<div class="dz-segnote" data-x="'+cx.toFixed(3)+'" style="left:'+cx.toFixed(3)+'%">'+esc(bad.why||'Discarded')+', '+fmt(m)+' min lost</div>'}
+  el.innerHTML='<div class="dz-track">'+segs+note+'<div class="dz-nowm" data-x="'+X(now).toFixed(3)+'" style="left:'+X(now).toFixed(3)+'%"><b>now</b></div></div><div class="dz-axis">'+ticks+'</div>';
+  placeNote(el);
+  if(document.fonts&&document.fonts.status!=='loaded')document.fonts.ready.then(()=>placeNote(el));   // widths change with the font
+  $('dz-tl-s').innerHTML=st?'<div><b>'+fmt(st.accepted)+'</b><small>accepted</small></div><div class="err"><b>'+fmt(st.discarded)+'</b><small>discarded</small></div>'+(st.busy!=null?'<div><b>'+Math.round(st.busy*100)+'%</b><small>GPU busy</small></div>':'')+
+    (st.tokens?'<div'+(st.tokens.waiting?' title="'+compact(st.tokens.waiting)+' more accepted, waiting for the next model update"':'')+'><b>'+compact(st.tokens.merged)+'</b><small>tokens merged</small></div>':''):'';
+  // legend: only the kinds that are on the strip now
+  const kinds=new Set((st?st.segs:[]).filter(s=>(s.k==='run'?now:s.e)>lo).map(s=>s.k));
+  $('dz-tl-key').innerHTML=Object.keys(KEY).filter(k=>kinds.has(k)).map(k=>'<span><i class="'+k+'"></i>'+KEY[k]+'</span>').join('');
+}
+
+// A task that ended just before now would put its label on top of "now": then the label ends
+// 22 px before the now line instead of being centred on the task.
+function placeNote(el){
+  const nt=el.querySelector('.dz-segnote'),nm=el.querySelector('.dz-nowm'),tk=el.querySelector('.dz-track');
+  if(!nt||!nm||!tk||!tk.getBoundingClientRect().width)return;
+  nt.style.right='';nt.style.transform='';nt.style.left=nt.dataset.x+'%';
+  const r=nt.getBoundingClientRect(),nx=nm.getBoundingClientRect().left;
+  if(r.right>nx-22){nt.style.left='auto';nt.style.transform='none';nt.style.right='calc('+(100-Number(nm.dataset.x)).toFixed(3)+'% + 22px)'}
+}
+
+function renderLog(){
+  const a=(S.dash&&S.dash.activity)||[],el=$('dz-log');
+  if(!a.length){el.innerHTML='<div class="dz-empty">Nothing yet. Your tasks show up here as they happen.</div>';return}
+  let h='',day='';
+  a.forEach(r=>{const dl=dayLabel(r.ts);if(dl!==day){day=dl;h+='<div class="dz-day">'+esc(dl)+'</div>'}
+    h+='<div class="dz-lr '+esc(r.k)+'">'+(ICON[r.k]||ICON.info)+'<div class="dz-lm"><span class="dz-la" title="'+esc(r.a)+'">'+esc(r.a)+'</span><span class="dz-lb" title="'+esc(r.b||'')+'">'+esc(r.b||'')+'</span></div><time>'+hms(r.ts)+'</time></div>'});
+  el.innerHTML=h;
+}
+
+function renderPredAcc(){
+  const p=S.dash&&S.dash.preds,el=$('dz-pacc');
+  if(!p||p.today==null){el.textContent='';return}
+  el.textContent=Math.round(p.today*100)+'% right today'+(p.first!=null?', '+Math.round(p.first*100)+'% on '+dmon(new Date(p.firstDay+'T12:00:00')):'');
+}
+function renderPreds(d){
+  const el=$('model-preview');if(!el)return;
+  const cards=(d&&d.cards)||[];
+  if(!cards.length){el.innerHTML='<div class="dz-empty">'+esc(t('waiting_preview'))+'</div>';return}
+  el.innerHTML=cards.map(c=>{const ok=!!c.match,pr=typeof c.prob==='number'&&isFinite(c.prob)?c.prob:null;
+    return '<div class="dz-pred '+(ok?'ok':'bad')+'"><div class="dz-pred-l"><span class="dz-pred-ctx">'+esc(c.context)+'</span> <span class="dz-pred-tok">'+esc(c.pred)+'</span></div>'
+      +'<div class="dz-pred-r">'+(ok?ICON.ok:ICON.bad)+'<span class="dz-pred-x">'+(ok?'correct':'expected '+esc(c.target))+'</span>'+(pr!=null?'<span class="dz-pred-p"><i style="width:'+(pr*100).toFixed(1)+'%"></i></span><span class="dz-pred-n">'+Math.round(pr*100)+'%</span>':'')+'</div></div>'}).join('');
+}
+
+
+// The same chart as before (grid, area, line, theme colours), fed with the whole current task
+// instead of the last 80 points, averaged down to the width of the box.
+drawGraph=function(){
+  const c=$('loss-graph');if(!c)return;const empty=$('graph-empty');
+  const src=S.loss.length>=2?S.loss.map(p=>p[1]):lossHistory.slice(-MAXP);
+  if(src.length<2){c.classList.add('hidden-graph');if(empty)empty.classList.remove('hidden-empty');return}
+  c.classList.remove('hidden-graph');if(empty)empty.classList.add('hidden-empty');
+  const rect=c.getBoundingClientRect(),W=rect.width,H=rect.height;if(W<10||H<10)return;
+  const n=Math.max(2,Math.floor(W/2));let data=src;
+  if(src.length>n){data=[];const k=src.length/n;for(let i=0;i<n;i++){const a=Math.floor(i*k),b=Math.max(a+1,Math.floor((i+1)*k));let s=0;for(let j=a;j<b;j++)s+=src[j];data.push(s/(b-a))}}
+  const ctx=c.getContext('2d'),dpr=window.devicePixelRatio||1;c.width=Math.round(W*dpr);c.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);
+  const mn=Math.min(...data),mx=Math.max(...data),range=(mx-mn)||1,pad=6,pH=H-pad*2,pW=W-pad*2,st=pW/(data.length-1);
+  const cs=getComputedStyle(document.body),accent=cs.getPropertyValue('--accent').trim();
+  ctx.strokeStyle=cs.getPropertyValue('--grid').trim();
+  for(let g=1;g<4;g++){const y=pad+pH*g/4;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(pad+pW,y);ctx.stroke()}
+  const pt=i=>[pad+i*st,pad+pH-(data[i]-mn)/range*pH];
+  ctx.beginPath();data.forEach((v,i)=>{const[x,y]=pt(i);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.lineTo(pad+pW,pad+pH);ctx.lineTo(pad,pad+pH);ctx.closePath();
+  const gr=ctx.createLinearGradient(0,0,0,H);ctx.fillStyle=accent;const a0=ctx.fillStyle;gr.addColorStop(0,accent);gr.addColorStop(1,a0[0]==='#'?a0+'00':'transparent');
+  ctx.fillStyle=gr;ctx.globalAlpha=.18;ctx.fill();ctx.globalAlpha=1;
+  ctx.beginPath();data.forEach((v,i)=>{const[x,y]=pt(i);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.strokeStyle=accent;ctx.lineWidth=1.5;ctx.stroke();
+};
+
+
+// ---------- pages ----------
+const PAGES=['overview','contrib','network','board','settings'];
+let page='overview';
+try{const p=localStorage.getItem('crowdgpt-dz-page');if(PAGES.includes(p))page=p}catch(e){}
+function showPage(p){
+  page=PAGES.includes(p)?p:'overview';
+  document.querySelectorAll('#dz-nav button').forEach(b=>{const on=b.dataset.page===page;b.classList.toggle('on',on);if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+  document.querySelectorAll('#dz-pages>.dz-page').forEach(d=>{d.hidden=d.dataset.page!==page});
+  $('dz-pages').scrollTop=0;
+  try{localStorage.setItem('crowdgpt-dz-page',page)}catch(e){}
+  renderPage();if(page==='overview')requestAnimationFrame(drawGraph);
+}
+$('dz-nav').addEventListener('click',e=>{const b=e.target.closest('button[data-page]');if(b)showPage(b.dataset.page)});
+
+// the header's controls live in Settings while signed in, and go back to the header on the sign-in screen
+const MOVED=[['logo','dz-brand','.logo'],['backend-select','dz-s-backend'],['gpu-select','dz-s-gpu'],['vram-select','dz-s-vram'],['lang-select','dz-s-lang'],
+             ['theme-toggle','dz-s-theme'],['btn-look','dz-s-look'],['user-info','dz-s-user'],['app-foot','dz-s-foot'],
+             ['web-conn','dz-badges'],['web-closed','dz-badges'],['web-noauth','dz-badges']];
+const home=new Map();
+function placeControls(inApp){
+  MOVED.forEach(([id,dest,sel])=>{
+    const el=sel?document.querySelector('header '+sel)||document.querySelector('#'+dest+' '+sel):$(id);
+    if(!el)return;
+    if(!home.has(el))home.set(el,{parent:el.parentNode,next:el.nextSibling});
+    if(inApp){if(el.parentNode!==$(dest))$(dest).appendChild(el)}
+    else{const h=home.get(el);if(el.parentNode!==h.parent)h.parent.insertBefore(el,h.next&&h.next.parentNode===h.parent?h.next:null)}
+  });
+  const gs=$('gpu-select');$('dz-s-gpu-row').hidden=!gs||gs.style.display==='none';
+}
+// below 860px the sidebar is a bar of tabs, and the GPU box goes to the end of the overview
+const narrow=window.matchMedia?window.matchMedia('(max-width:860px)'):null;
+function placeBoxes(){
+  const n=narrow&&narrow.matches,side=document.querySelector('.dz-side'),to=n?$('dz-sideboxes'):side;
+  ['dz-devbox'].forEach(id=>{const b=$(id);if(b.parentNode!==to)to.appendChild(b)});
+}
+if(narrow){if(narrow.addEventListener)narrow.addEventListener('change',placeBoxes);else if(narrow.addListener)narrow.addListener(placeBoxes)}
+
+const RES={ok:'Counted',part:'Pool passed, some results kept',pend:'Waiting for the cross-check',bad:'Discarded',abort:'Stopped before the upload',unk:'Result not found',run:'Training now'};
+function dur(s){if(s<90)return Math.round(s)+' s';const m=Math.round(s/60);return m<60?m+' min':Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')+' min'}
+function tile(label,value,sub){return '<div class="dz-tile"><small>'+label+'</small><b>'+value+'</b>'+(sub?'<span>'+sub+'</span>':'')+'</div>'}
+
+function renderNavCounts(){
+  const d=S.dash||{},r=d.rank;
+  $('dz-n-contrib').textContent=d.total!=null?fmt(d.total):'';
+  $('dz-n-board').textContent=r&&r.rank?'#'+r.rank:'';
+}
+
+function renderContrib(){
+  const d=S.dash||{},st=d.streak,anon=d.user==='anonymous';
+  $('dz-c-lead').textContent=anon?'Sign in with an account to see your contributions.':
+    (d.total!=null?plural(d.total,'accepted task')+' in total'+(st?', '+fmt(st.today)+' of them today.':'.'):'');
+  $('dz-c-tiles').innerHTML=anon?'':[tile('Accepted, all time',d.total!=null?fmt(d.total):'—'),
+    tile('Accepted today',st?fmt(st.today):'—'),
+    tile('Current streak',st?plural(st.cur,'day'):'—'),
+    tile('Best streak',st?plural(st.best,'day'):'—',st&&st.bestMonth?'in '+esc(st.bestMonth):'')].join('');
+  // per day: the days the coordinator has history for
+  const el=$('dz-c-days');
+  if(!st){el.innerHTML=personalEmpty('your days');$('dz-c-days-s').textContent='';}
+  else{
+    let days=st.days.slice();const first=days.findIndex(x=>x.n>0);if(first>0)days=days.slice(Math.max(0,first-1));
+    const max=Math.max(1,...days.map(x=>x.n));
+    el.innerHTML='<div class="dz-bars">'+days.map((x,i)=>'<i class="'+(i===days.length-1?'today':x.n?'':'z')+'" style="height:'+(x.n?Math.max(4,x.n/max*100):2)+'%" title="'+esc(dmon(new Date(x.d+'T12:00:00Z')))+': '+plural(x.n,'accepted task')+'"></i>').join('')+'</div>'+
+      '<div class="dz-baxis"><span>'+esc(dmon(new Date(days[0].d+'T12:00:00Z')))+'</span><span>today</span></div>';
+    $('dz-c-days-s').textContent='UTC days, from the daily leaderboard';
+  }
+  const tasks=d.tasks||[],te=$('dz-c-tasks');
+  $('dz-c-tasks-s').textContent=d.since?'since '+dmon(new Date(d.since*1000)):'';
+  if(!tasks.length){te.innerHTML='<div class="dz-empty">No tasks yet. Every task this client trains is listed here for 14 days.</div>';return}
+  te.innerHTML='<table class="dz-tbl"><thead><tr><th>Started</th><th>Chunk</th><th class="n">Steps</th><th class="n">Took</th><th>Result</th></tr></thead><tbody>'+
+    tasks.map(x=>'<tr><td>'+esc(dayLabel(x.ts).replace(/^(Today|Yesterday), .*/,'$1'))+', '+hm(x.ts)+'</td><td>'+(Number.isInteger(x.chunk)?fmt(x.chunk):'—')+'</td><td class="n">'+(x.steps?fmt(x.steps):'—')+'</td><td class="n">'+dur(x.dur)+(x.k==='run'?' so far':'')+'</td><td><span class="dz-res"><i class="'+x.k+'"></i>'+esc(RES[x.k]||x.k)+'</span></td></tr>').join('')+'</tbody></table>';
+}
+
+function boardTable(b,nCol){
+  if(!b)return personalEmpty('the leaderboard');
+  if(!b.rows.length)return '<div class="dz-empty">Nobody yet.</div>';
+  const row=x=>'<tr class="'+(x.me?'me':'')+'"><td>#'+x.r+'</td><td class="name">'+(x.me?'You':esc(x.name))+'</td><td class="n">'+compact(x.tokens)+'</td><td class="n">'+fmt(x.n)+'</td></tr>';
+  return '<table class="dz-tbl"><thead><tr><th></th><th>Name</th><th class="n">Tokens</th><th class="n">'+nCol+'</th></tr></thead><tbody>'+
+    b.rows.map(row).join('')+(b.me?'<tr class="gap"><td colspan="4">⋯</td></tr>'+row(b.me):'')+'</tbody></table>';
+}
+// one table and a period selector, like the website's leaderboard
+let boardMode='all';
+try{const m=localStorage.getItem('crowdgpt-dz-board');if(['all','week','day'].includes(m))boardMode=m}catch(e){}
+function renderBoard(){
+  const d=S.dash||{},b=d.board||{},cur=b[{all:'all',week:'week',day:'today'}[boardMode]];
+  const nx=new Date();nx.setUTCHours(24,0,0,0);
+  $('dz-b-lead').textContent=d.user==='anonymous'?'Sign in with an account to see where you stand.':
+    'Ranked by tokens trained'+(boardMode==='day'?', resets at '+hm(nx.getTime()/1000):boardMode==='week'?', over the last 7 days':'')+'.';
+  document.querySelectorAll('#dz-b-tabs button').forEach(x=>{const on=x.dataset.m===boardMode;x.classList.toggle('on',on);x.setAttribute('aria-selected',on)});
+  $('dz-b-table').innerHTML=boardTable(cur,'Tasks');
+  $('dz-b-s').textContent=cur?plural(cur.of,'contributor')+(boardMode==='day'?' today':boardMode==='week'?' this week':''):'';
+}
+$('dz-b-tabs').addEventListener('click',e=>{const x=e.target.closest('button[data-m]');if(!x)return;boardMode=x.dataset.m;try{localStorage.setItem('crowdgpt-dz-board',boardMode)}catch(e){}renderBoard()});
+
+// The overview's Network card (where the epoch map was): the coordinator's public numbers, with a
+// selector for the model loss per merged round, the hardware in pools, and this task's own loss.
+function renderNetwork(){
+  const n=(S.dash&&S.dash.net)||null,e=S.dash&&S.dash.epoch;
+  const cell=(l,v,sub,t)=>'<div class="dz-tile"'+(t?' title="'+esc(t)+'"':'')+'><small>'+l+'</small><b>'+v+'</b><span>'+(sub||'&nbsp;')+'</span></div>';
+  const since=S.dash&&S.dash.since?dmon(new Date(S.dash.since*1000)):null;
+  $('dz-n-tiles').innerHTML=[
+    cell('GPUs training',n&&n.gpus!=null?fmt(n.gpus):'—',n&&n.best?'best '+fmt(n.best):''),
+    cell('Pools',n&&n.pools!=null?fmt(n.pools):'—',n&&n.forming?fmt(n.forming)+' forming':''),
+    // the server counts epochs from 0
+    cell(e&&e.n!=null?'Epoch '+fmt(e.n+1):'Epoch',e&&e.size?Math.floor(e.done/e.size*100)+'%':'—',e&&e.size?fmt(e.done)+' of '+fmt(e.size)+' chunks':'',
+      e&&e.mine?fmt(e.mine)+' of them by you'+(since?' since '+since:''):''),
+    cell('Tokens trained',n&&n.tokens!=null?compact(n.tokens):'—',n&&n.users!=null?'by '+plural(n.users,'account'):'',n&&n.repo?n.repo:'')].join('');
+  $('dz-n-lead').textContent=n&&n.gpus!=null?(n.gpus===1?'1 GPU is':fmt(n.gpus)+' GPUs are')+' training right now'+(n.pools!=null?', in '+plural(n.pools,'pool')+(n.forming?' and '+fmt(n.forming)+' more forming':''):'')+'.'
+    +(n.users!=null&&n.tokens!=null?' '+plural(n.users,'account')+' have trained '+compact(n.tokens)+' tokens so far.':''):'';
+  $('dz-n-network').textContent=n&&n.gpus!=null?plural(n.gpus,'GPU'):'';
+  const rs=(S.dash&&S.dash.rounds)||[];
+  const l1=rs.length>1?rs[rs.length-1].loss:null,l0=rs.length>1?rs[0].loss:null;
+  $('dz-n-loss-s').innerHTML=l1!=null?'<b>'+l1.toFixed(2)+'</b> now, '+(l1<=l0?'down':'up')+' from <b>'+l0.toFixed(2)+'</b> over the last '+plural(rs.length-1,'merge'):'';
+  const hw=(n&&n.hardware)||[],he=$('dz-n-hw');
+  $('dz-n-hw-s').textContent=hw.length?plural(hw.length,'kind')+' of hardware':'';
+  if(!hw.length)he.innerHTML='<div class="dz-empty">Loading…</div>';
+  else{const max=Math.max(...hw.map(h=>h.gpus),1);
+    he.innerHTML=hw.map(h=>'<div title="'+esc(h.key)+'"><span>'+esc(h.label)+'</span><u><i style="width:'+(h.gpus/max*100).toFixed(1)+'%"></i></u><em>'+plural(h.gpus,'client')+', '+plural(h.pools,'pool')+'</em></div>').join('');}
+  if(page==='network')renderLossRounds();
+}
+
+let roundsDrawn=null;
+function renderLossRounds(){
+  const rs=(S.dash&&S.dash.rounds)||[],el=$('dz-n-loss');
+  if(rs.length<2){el.innerHTML='<div class="dz-empty">Loading…</div>';roundsDrawn=null;return}
+  const box=el.parentElement,W=Math.max(320,el.clientWidth-36),H=Math.max(Number(el.dataset.h)||170,(box?box.clientHeight:0)-14),L=34,R=8,T=8,B=22;
+  const lo=Math.min(...rs.map(r=>r.lo!=null?r.lo:r.loss)),hi=Math.max(...rs.map(r=>r.hi!=null?r.hi:r.loss));
+  const y0=Math.floor(lo*2)/2,y1=Math.ceil(hi*2)/2;
+  const X=i=>L+(W-L-R)*i/(rs.length-1),Y=v=>T+(H-T-B)*(1-(v-y0)/Math.max(.001,y1-y0));
+  let g='';for(let v=y0;v<=y1+1e-9;v+=y1-y0>4?1:.5)g+='<line class="grid" x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(v).toFixed(1)+'" y2="'+Y(v).toFixed(1)+'"/><text class="ax" x="'+(L-6)+'" y="'+(Y(v)+4).toFixed(1)+'" text-anchor="end">'+v.toFixed(1)+'</text>';
+  const band=rs.map((r,i)=>X(i).toFixed(1)+','+Y(r.hi!=null?r.hi:r.loss).toFixed(1)).join(' ')+' '+rs.map((r,i)=>[i,r]).reverse().map(([i,r])=>X(i).toFixed(1)+','+Y(r.lo!=null?r.lo:r.loss).toFixed(1)).join(' ');
+  const line=rs.map((r,i)=>X(i).toFixed(1)+','+Y(r.loss).toFixed(1)).join(' ');
+  const ticks=[0,Math.floor((rs.length-1)/2),rs.length-1].map(i=>'<text class="ax" x="'+X(i).toFixed(1)+'" y="'+(H-4)+'" text-anchor="'+(i===0?'start':i===rs.length-1?'end':'middle')+'">round '+fmt(rs[i].round)+'</text>').join('');
+  el.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" style="height:'+H+'px" role="img" aria-label="Loss per merged round">'+g+'<polygon class="band" points="'+band+'"/><polyline class="line" points="'+line+'"/>'+ticks+
+    '<line class="cross" id="dz-n-cross" y1="'+T+'" y2="'+(H-B)+'" visibility="hidden"/><circle class="dot" id="dz-n-dot" r="4" visibility="hidden"/></svg><div class="dz-tip" id="dz-n-tip" hidden></div>';
+  roundsDrawn={rs,X,Y,W,H,L,R};
+  const svg=el.querySelector('svg');
+  svg.addEventListener('mousemove',ev=>{const d=roundsDrawn;if(!d)return;const bb=svg.getBoundingClientRect(),x=(ev.clientX-bb.left)*d.W/bb.width;
+    const i=Math.max(0,Math.min(d.rs.length-1,Math.round((x-d.L)/(d.W-d.L-d.R)*(d.rs.length-1)))),r=d.rs[i],cx=d.X(i),cy=d.Y(r.loss);
+    const cr=$('dz-n-cross'),dt=$('dz-n-dot'),tp=$('dz-n-tip');cr.setAttribute('x1',cx);cr.setAttribute('x2',cx);cr.setAttribute('visibility','visible');dt.setAttribute('cx',cx);dt.setAttribute('cy',cy);dt.setAttribute('visibility','visible');
+    tp.innerHTML='<b>Round '+fmt(r.round)+'</b>, '+esc(new Date(r.ts*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))+'<br>loss '+r.loss.toFixed(3)+(r.lo!=null?' (pools '+r.lo.toFixed(2)+' to '+r.hi.toFixed(2)+')':'')+(r.deltas?'<br>'+plural(r.deltas,'result')+' merged':'');
+    tp.hidden=false;const px=cx*bb.width/d.W+18;tp.style.left=Math.min(px+12,el.clientWidth-tp.offsetWidth-4)+'px';tp.style.top=(cy*bb.height/d.H+10)+'px'});
+  svg.addEventListener('mouseleave',()=>{['dz-n-cross','dz-n-dot'].forEach(id=>$(id).setAttribute('visibility','hidden'));$('dz-n-tip').hidden=true});
+}
+
+function renderPage(){
+  renderNavCounts();
+  const f={contrib:renderContrib,network:renderNetwork,board:renderBoard}[page];
+  if(f)try{f()}catch(e){console.warn('[dash]',page,e)}
+  if(page==='settings')$('dz-s-gpu-row').hidden=!$('gpu-select')||$('gpu-select').style.display==='none';
+}
+
+// the next model update: one square per result the server took in since its last merge (oldest first, so
+// the grid fills column by column), shaded by loss, ours in ink; the model's loss per merge below it
+function renderModel(){
+  const P=S.dash&&S.dash.pending,R=(S.dash&&S.dash.rounds)||[];
+  const num=$('dz-mu-num'),grid=$('dz-mu-grid');
+  if(!P){$('dz-mu-s').textContent='';num.innerHTML='<span>Waiting for the network…</span>';grid.innerHTML='';$('dz-mu-key').hidden=true}
+  else{
+    $('dz-mu-s').textContent='collecting since '+hm(P.since);
+    const res=P.results||[],n=P.n||0;
+    num.innerHTML='<b>'+n.toLocaleString('en-US')+'</b><span>'+(n===1?'result':'results')+' in'+(P.mine?', '+P.mine+' of them yours':'')+'</span>'+
+      '<small>Each square is a chunk that passed the cross-check.'+(P.usual?' An update usually takes about '+P.usual+'.':'')+
+      (n>res.length?' Showing the latest '+res.length+'.':'')+'</small>';
+    const ls=res.map(r=>r.loss).filter(x=>x!=null).sort((a,b)=>a-b),q=f=>ls[Math.floor(f*(ls.length-1))];
+    const lv=x=>x==null||!ls.length?'l3':x<=q(.25)?'l1':x<=q(.5)?'l2':x<=q(.75)?'l3':'l4';
+    const cells=Math.min(210,Math.max(res.length,Math.ceil(Math.max(res.length,P.usual||0)/7)*7));
+    let g='';for(let i=0;i<cells;i++){const r=res[i];
+      g+=r?'<i class="'+(r.mine?'me':lv(r.loss))+(i===res.length-1?' new':'')+'" title="'+hm(r.ts)+(r.loss!=null?', loss '+r.loss.toFixed(2):'')+(r.mine?', yours':'')+'"></i>':'<i></i>'}
+    grid.innerHTML=g;$('dz-mu-key').hidden=!res.length;
+  }
+  const L=R.map(r=>r.loss).filter(x=>typeof x==='number');
+  if(L.length){const a=L[0],z=L[L.length-1];$('dz-mu-loss').textContent=z.toFixed(2);
+    $('dz-mu-from').textContent=L.length>1?(z<=a?'down':'up')+' from '+a.toFixed(2)+' on '+new Date(R[0].ts*1000).toLocaleDateString('en-GB',{day:'numeric',month:'short'}):''}
+  else{$('dz-mu-loss').textContent='—';$('dz-mu-from').textContent=''}
+  if(L.length>1){const lo=Math.min(...L),hi=Math.max(...L),sp=hi-lo||1;
+    $('dz-mu-line').setAttribute('points',L.map((v,i)=>(i/(L.length-1)*300).toFixed(1)+','+(4+(hi-v)/sp*72).toFixed(1)).join(' '));
+    $('dz-mu-cap').innerHTML='<span>'+new Date(R[0].ts*1000).toLocaleDateString('en-GB',{day:'numeric',month:'short'})+'</span><span>the last '+L.length+' updates</span><span>'+hm(R[R.length-1].ts)+'</span>'}
+  else{$('dz-mu-line').setAttribute('points','');$('dz-mu-cap').innerHTML=''}
+}
+function renderAll(){renderPage();[renderTop,renderPipe,renderSide,renderWon,renderStreak,renderStrip,renderLog,renderNetwork,renderPredAcc,renderModel].forEach(f=>{try{f()}catch(e){console.warn('[dash]',f.name,e)}});requestAnimationFrame(drawGraph)}
+
+function onEvent(ev,data){
+  if(ev==='dash'){S.dash=data;renderAll();return}
+  if(ev==='gpu_live'){S.gpuLive=data;renderSide();return}
+  if(ev==='status'){if(data==='downloading')S.dl=null;if(data==='uploading'&&S.cur)S.cur.uploading=true;S.status=data;renderTop();renderPipe();renderStrip();return}
+  if(ev==='task'){S.cur=Object.assign({},data,{uploading:false,end:null});S.loss=[];S.stats=null;$('progress-bar').style.width='0%';renderTop();renderPipe();return}
+  if(ev==='task_end'){if(S.cur&&data&&data.taskId===S.cur.taskId)S.cur.end=data.result;renderPipe();return}
+  if(ev==='stats'||ev==='cal_stats'){
+    S.stats={step:Number(data.step),target:Number(ev==='cal_stats'?data.total:data.target),time_left:Number(data.time_left)};
+    const loss=Number(data.loss),step=Number(data.step);
+    if(ev==='stats'&&S.status==='training'&&isFinite(loss)&&loss>0){if(!S.loss.length||step!==S.loss[S.loss.length-1][0])S.loss.push([step,loss]);else S.loss[S.loss.length-1][1]=loss;if(S.loss.length>6000)S.loss=S.loss.filter((p,i)=>i%2===0)}
+    renderTop();renderPipe();$('dz-l-tr').style.visibility=S.stats.target>0?'visible':'hidden';return}
+  if(ev==='overlay_progress'){if(data&&data.total>0)S.dl=Math.min(1,data.done/data.total);if(S.status==='downloading'){renderPipe();renderTop()}return}
+  if(ev==='gpus'){S.gpus=data;renderSide();renderPage();return}
+  if(ev==='backends'){S.backend=data&&data.current;renderSide();return}
+  if(ev==='model_preview'){renderPreds(data);return}
+  if(ev==='logged_out'){placeControls(false);S.cur=null;S.loss=[];S.stats=null;S.dash=null;S.status='idle';renderAll();renderPreds(null);return}
+  if(ev==='login_success'){placeControls(true);showPage(page);renderAll();return}
+}
+const prev=window.handleEvent;
+window.handleEvent=function(ev,data){prev(ev,data);try{onEvent(ev,data)}catch(e){console.warn('[dash]',ev,e)}};
+if(window.ResizeObserver){
+  let rw=0,rh=0;const nv=$('dz-n-loss').parentElement;
+  new ResizeObserver(()=>{const w=nv.clientWidth,h=nv.clientHeight;if(page==='network'&&w&&(Math.abs(w-rw)>8||Math.abs(h-rh)>8)){rw=w;rh=h;renderLossRounds()}}).observe(nv)}
+placeBoxes();
+if(document.body.classList.contains('dashboard-active'))placeControls(true);
+showPage(page);
+setInterval(()=>{try{renderStrip();renderWon()}catch(e){}},30000);
+renderAll();
+})();
 </script></body></html>

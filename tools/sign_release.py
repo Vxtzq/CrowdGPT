@@ -24,7 +24,8 @@ VERSION_TXT, SIG = ROOT / "docs" / "version.txt", ROOT / "docs" / "version.txt.s
 EXTRA = {"mx250_tiled.py": "sha256_mx250tiled",
          "mx250_head.py": "sha256_mx250head",
          "mx250_budget.py": "sha256_mx250budget",
-         "mx250_engram_pages.py": "sha256_mx250engrampages"}
+         "mx250_engram_pages.py": "sha256_mx250engrampages",
+         "crowd_dash.py": "sha256_crowddash"}
 
 
 def _crypto():
