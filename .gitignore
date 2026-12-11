@@ -4,3 +4,6 @@ __pycache__/
 .installer-venv/
 .env
 /logs/
+.coverage
+.coverage.*
+htmlcov/

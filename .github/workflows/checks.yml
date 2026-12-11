@@ -30,12 +30,14 @@ jobs:
 
       # Web UI route tests use FastAPI's TestClient and skip without it;
       # the compose test needs PyYAML. opentelemetry-api: see requirements.txt.
+      # pytest-xdist: pyproject.toml runs the suite on one worker per core.
       - name: Install web UI test dependencies
-        run: pip install fastapi uvicorn httpx pyyaml "opentelemetry-api<1.46"
+        run: pip install fastapi uvicorn httpx pyyaml "opentelemetry-api<1.46" pytest pytest-xdist
 
       # torch/numpy/requests are stubbed: no GPU, no network.
+      # Options (parallel run, output handling) come from [tool.pytest.ini_options] in pyproject.toml.
       - name: Unit tests
-        run: python -m unittest discover -s tests -v
+        run: python -m pytest
 
       - name: Website changes also land in docs/
         # GitHub Pages publishes docs/ only (source main:/docs), so a change
@@ -88,14 +90,19 @@ jobs:
           cache-dependency-path: requirements.txt
 
       # The same filter as docker/install-deps.sh: torch comes from the CPU index, no pywebview.
-      # pytest: 14 of the training tests import it and skip without it.
+      # pytest-xdist, pytest-cov: the parallel run and the coverage report configured in pyproject.toml.
       # cryptography: the round-certificate tests (test_ng_cert) skip without it.
       - name: Install the client's dependencies (CPU torch)
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           grep -Ev '^\s*(torch|torchvision|torchaudio|torch-directml|pywebview)(\s*[<>=!~].*)?$' \
               requirements.txt > "$RUNNER_TEMP/requirements.ci.txt"
-          pip install -r "$RUNNER_TEMP/requirements.ci.txt" httpx pyyaml pytest cryptography
+          pip install -r "$RUNNER_TEMP/requirements.ci.txt" httpx pyyaml pytest pytest-xdist pytest-cov cryptography
 
-      - name: Unit tests
-        run: python -m unittest discover -s tests -v
+      # Coverage is measured here only: the job above stubs torch, so most of the client does not run there.
+      - name: Unit tests with coverage
+        run: python -m pytest --cov --cov-report=term
+
+      - name: Coverage table in the job summary
+        if: always()
+        run: python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY" || true
