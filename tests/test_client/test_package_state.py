@@ -31,7 +31,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import stub_client as tcr  # noqa: E402
 from support.client_files import REPO, copy_client  # noqa: E402
-from support.release_signing import OTHER_SEED, PUBLIC_KEY, SEED, release_files, sign  # noqa: E402
+from support.release_signing import OTHER_SEED, PUBLIC_KEY, ROOTS, SEED, release_files, sign  # noqa: E402
 
 client = tcr.client   # the loader's temporary folder is removed by the loader's own atexit hook
 # As loaded by the test suite: a private copy of this checkout, with its signed docs/version.txt.
@@ -56,6 +56,7 @@ def manifest_for(home, version=None, without=(), expires="2999-01-01"):
     """The manifest scripts/sign_release.py would write for the files in `home`."""
     lines = [version or client.CLIENT_VERSION, f"sha256_clientpy: {_sha(home / 'client.py')}",
              f"sha256_clienthtml: {_sha(home / 'client.html')}"]
+    lines += [f"root: {r}" for r in ROOTS]
     lines += [f"file {name}: {_sha(home / name)}" for name in release_files(client) if name not in without]
     return ("\n".join(lines + [f"expires: {expires}"]) + "\n").encode()
 
@@ -140,10 +141,11 @@ class PackageStateTest(StateCase):
         write_signed(self.home, DOCS, manifest_for(self.home, without=(TRAIN,)))
         self.assertEqual(self.state(), ("dev", (TRAIN,)))
 
-    def test_a_manifest_from_before_the_package_names_every_package_file(self):
-        # What a checkout of this layout has until the first release that pins the package is signed.
+    def test_a_manifest_that_lists_no_package_file_names_every_file_of_its_root_folders(self):
+        # A file in a root folder that the manifest does not list is a change; a file outside the
+        # root folders that it does not list is none of the release's business.
         write_signed(self.home, DOCS, manifest_for(self.home, without=release_files(client)))
-        self.assertEqual(self.state(), ("dev", release_files(client)))
+        self.assertEqual(self.state(), ("dev", tuple(f for f in release_files(client) if f.startswith(ROOTS))))
 
     def test_line_ends_of_a_windows_checkout_do_not_count(self):
         manifest = manifest_for(self.home)

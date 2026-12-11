@@ -9,9 +9,10 @@ lives in this repository. For narrower views:
   [TUNING-MODEL-TRAINING.md](TUNING-MODEL-TRAINING.md),
   [TUNING-MODEL-JUDGING.md](TUNING-MODEL-JUDGING.md): the model, its training and its scoring, step
   by step.
-- [guides/autoupdate.md](guides/autoupdate.md), [guides/dev-mode.md](guides/dev-mode.md),
-  [guides/repair-mode.md](guides/repair-mode.md): how the client updates itself, what happens when
-  its files differ from the release, and how to put them back, step by step.
+- [guides/release-signing.md](guides/release-signing.md), [guides/autoupdate.md](guides/autoupdate.md),
+  [guides/dev-mode.md](guides/dev-mode.md), [guides/repair-mode.md](guides/repair-mode.md): how a
+  release is signed and checked, how the client updates itself, what happens when its files differ
+  from the release, and how to put them back, step by step.
 - [ARCHITECTURE.md](ARCHITECTURE.md): the short introduction.
 
 Paths are relative to the repository root. Line numbers are those of the commit that added this
@@ -90,17 +91,17 @@ flowchart TD
 
 | Step | Code |
 |---|---|
-| Hash `client.py`, `client.html` and every file of `crowdgpt/client/`, write and sign the manifest | `cmd_release` in [scripts/sign_release.py](../scripts/sign_release.py#L102); procedure in [SECURITY.md](../SECURITY.md) |
-| The list of files a release is made of | the `file` lines of `docs/version.txt`, written by `_release_files` in [scripts/sign_release.py](../scripts/sign_release.py); `SIGNED_ROOTS` in [client.py](../client.py) bounds them |
+| Hash `client.py`, `client.html` and every file under `ROOTS`, write and sign the manifest | `cmd_release` in [scripts/sign_release.py](../scripts/sign_release.py#L121); procedure in [SECURITY.md](../SECURITY.md) |
+| The list of files a release is made of | the `file` lines of `docs/version.txt`, and the folders it owns whole, its `root:` lines, both written by `_release_files` from `ROOTS` and `FILES` in [scripts/sign_release.py](../scripts/sign_release.py); `client.py` names no path of the release |
 
 ### Start-up
 
 | Step | Code |
 |---|---|
 | Install: detect the GPU, pick the PyTorch build, create the environment and launchers | `InstallerAPI` in [installer.py](../installer.py#L582); containers in [docker/](../docker), `prepare_client_dir` in [docker/docker-entrypoint.sh](../docker/docker-entrypoint.sh#L84) |
-| Verify the manifest's signature and expiry | `_fetch_remote_version`, `ed25519_verify` in [client.py](../client.py#L269) |
-| Update `client.py` and `client.html` when a newer release exists | `check_for_update` in [client.py](../client.py#L342) |
-| Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L690) |
+| Verify the manifest's signature and expiry | `_fetch_remote_version`, `ed25519_verify` in [client.py](../client.py#L190) |
+| Update `client.py` and `client.html` when a newer release exists | `check_for_update` in [client.py](../client.py#L351) |
+| Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L699) |
 | Arguments and choice of runner | `parse_args` in [crowdgpt/client/app/arguments.py](../crowdgpt/client/app/arguments.py#L8), `main` in [app/cli.py](../crowdgpt/client/app/cli.py#L16) |
 | Front ends | terminal: `run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py#L62) and [app/tui.py](../crowdgpt/client/app/tui.py); web: `run_web` in [app/web_runner.py](../crowdgpt/client/app/web_runner.py#L37) and `app/web*.py`; desktop: `run_gui` in [app/gui.py](../crowdgpt/client/app/gui.py#L95) |
 | The API the dashboard page calls | `Api` in [app/jsapi.py](../crowdgpt/client/app/jsapi.py#L10) and `app/api_*.py` |

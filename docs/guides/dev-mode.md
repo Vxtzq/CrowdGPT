@@ -41,8 +41,8 @@ anything.
 As soon as `client.py` has checked and imported its package, it asks the package to judge the
 files. This happens on every start that gets that far, in every mode.
 
-Code: the call in [client.py](../../client.py#L929); `_note_package_state` in
-[crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L34). The whole
+Code: the call in [client.py](../../client.py#L941); `_note_package_state` in
+[crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L32). The whole
 check lives in that one module.
 
 ## 2. Look for a signed manifest on disk
@@ -62,9 +62,9 @@ crowdgpt/release.txt
 crowdgpt/release.txt.sig
 ```
 
-Code: `_local_release` in [client.py](../../client.py#L389), which `client.py` also reads before
+Code: `_local_release` in [client.py](../../client.py#L398), which `client.py` also reads before
 importing the package (it is how a start knows the package is its own version); the files are written by
-`_save_release` in [client.py](../../client.py#L413).
+`_save_release` in [client.py](../../client.py#L422).
 
 ## 3. Signature valid, and for this version?
 

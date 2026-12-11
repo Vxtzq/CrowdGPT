@@ -6,10 +6,11 @@
     python scripts/sign_release.py verify                                          # re-check what you are about to push
 (`release` uses ~/release.pem unless you pass --key.  Asks for the passphrase once.)
 
-`release` reads CLIENT_VERSION, hashes client.py, client.html and every file under SIGNED_ROOTS (client.py),
-writes docs/version.txt (line 1 = version, then sha256_clientpy:, sha256_clienthtml:, one `file <path>:` line
-per file, expires:) and signs those exact bytes into docs/version.txt.sig. The file lines are the whole list
-of what a client fetches and what makes a build a release: nothing in client.py names the files.
+`release` reads CLIENT_VERSION, hashes client.py, client.html and every file under ROOTS (below), writes
+docs/version.txt (line 1 = version, then sha256_clientpy:, sha256_clienthtml:, one `root:` line per root, one
+`file <path>:` line per file, expires:) and signs those exact bytes into docs/version.txt.sig. The manifest is
+the whole definition of a release: what a client fetches, and where an unlisted file makes a development
+build. client.py names no path of it.
 Needs:  pip install cryptography      (not a client dependency)
 """
 import argparse, base64, datetime, getpass, hashlib, re, subprocess, sys
@@ -18,6 +19,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CLIENT, HTML = ROOT / "client.py", ROOT / "client.html"
 VERSION_TXT, SIG = ROOT / "docs" / "version.txt", ROOT / "docs" / "version.txt.sig"
+# What a release is made of, besides client.py and client.html. ROOTS are folders the release owns
+# whole: every file in them is signed, and a client treats any other file found there as a change
+# (`root:` lines). FILES are single files signed as well, outside those folders. The rest of crowdgpt/
+# (ng, hivemind, research) is not client code.
+ROOTS = ("crowdgpt/client/",)
+FILES = ("crowdgpt/__init__.py", "crowdgpt/__main__.py")
 
 def _crypto():
     try:
@@ -46,12 +53,19 @@ def _client_manifest_code(src: str):
     return mod
 
 
-def _release_files(mod):
-    """Every file under client.py's SIGNED_ROOTS, sorted. Stops when the folder holds a file git does
-    not track, or git tracks one that is gone: what is signed must be what is pushed."""
-    on_disk = mod._signed_files_on_disk(ROOT)
-    out = subprocess.run(["git", "ls-files", "-z", "--", *mod.SIGNED_ROOTS], cwd=ROOT, capture_output=True, check=True).stdout
-    tracked = {f for f in out.decode().split("\0") if f and mod._signed_path(f)}
+def _release_files(mod, roots=ROOTS, files=FILES):
+    """Every file in the folders `roots`, as client.py's own code finds them, plus `files`; sorted. Stops
+    when one of them is missing, when a folder holds a file git does not track, or git tracks one that
+    is gone: what is signed must be what is pushed."""
+    missing = [f for f in files if not (ROOT / f).is_file()]
+    if missing:
+        sys.exit(f"STOP: missing here: {', '.join(missing)}.")
+    on_disk = mod._signed_files_on_disk(ROOT, roots) | set(files)
+    out = subprocess.run(["git", "ls-files", "-z", "--", *roots, *files], cwd=ROOT, capture_output=True, check=True).stdout
+    tracked = {f for f in out.decode().split("\0") if f and not mod._UNSIGNED.search(f)}
+    bad = sorted(f for f in on_disk | tracked if not mod._signed_path(f))
+    if bad:
+        sys.exit(f"STOP: a client would refuse these paths: {', '.join(bad)}. Rename them.")
     if on_disk - tracked:
         sys.exit(f"STOP: not tracked by git, so not pushed with the release: {', '.join(sorted(on_disk - tracked))}. "
                  "Commit or remove them.")
@@ -113,7 +127,8 @@ def cmd_release(a):
              f"sha256_clienthtml: {hashlib.sha256(_client_bytes(HTML)).hexdigest()}"]
     # An install that updates from an older client receives client.py alone and fetches the rest,
     # exactly the files listed here, each against its hash; a start judges release or dev by them.
-    for fname in _release_files(_client_manifest_code(code.decode("utf-8"))):
+    lines += [f"root: {r}" for r in ROOTS]
+    for fname in _release_files(_client_manifest_code(code.decode("utf-8"))):          # ROOTS and FILES
         lines.append(f"file {fname}: {hashlib.sha256(_client_bytes(ROOT / fname)).hexdigest()}")
     if not a.no_expiry:
         lines.append("expires: " + (datetime.date.today() + datetime.timedelta(days=a.expires_days)).isoformat())
@@ -146,7 +161,11 @@ def cmd_verify(a):
     if (hashlib.sha256(_client_bytes()).hexdigest() != m.get("sha256_clientpy")
             or hashlib.sha256(_client_bytes(HTML)).hexdigest() != m.get("sha256_clienthtml")):
         sys.exit("FAIL: client.py/client.html changed after signing (hash mismatch). Run `release` again.")
-    files = _release_files(mod)
+    # The manifest's own root folders, as a client reads them, and its files outside them.
+    alone = [f for f in m["files"] if not any(f.startswith(r) for r in m["roots"])]
+    files = _release_files(mod, m["roots"], alone)
+    if set(m["roots"]) != set(ROOTS) or set(alone) != set(FILES):
+        print("NOTE: the manifest's root folders or single files differ from ROOTS and FILES in this script.")
     if set(files) != set(m["files"]):
         sys.exit(f"FAIL: the manifest and the folder list different files ({', '.join(sorted(set(files) ^ set(m['files'])))}). "
                  "Run `release` again.")

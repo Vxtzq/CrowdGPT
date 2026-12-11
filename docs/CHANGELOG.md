@@ -29,10 +29,11 @@ What someone running or operating the client can notice.
   Installed clients only know how to update `client.py`, `client.html` and `crowd_sparse.py`, so the new `client.py`
   checks the package on start-up and, to finish an update, downloads each file the signed
   manifest lists (`file <path>: <sha256>` lines in `docs/version.txt`) and verifies it against
-  its hash. A file that does not match, or a path outside `SIGNED_ROOTS`, is refused.
+  its hash. A file that does not match, or an unsafe path, is refused.
 - The signed manifest is the list of a release's files: `scripts/sign_release.py` writes every
-  file git tracks under `crowdgpt/__init__.py`, `crowdgpt/__main__.py` and `crowdgpt/client/`, and
-  `client.py` names none of them. An update removes a file the previous release had and the new
+  file git tracks in `crowdgpt/client/`, plus `crowdgpt/__init__.py` and `crowdgpt/__main__.py`,
+  and `client.py` names none of them. Its `root:` lines name the folders the release owns whole: a
+  file in one that the manifest does not list is a change. An update removes a file the previous release had and the new
   one does not, if it is still that release's.
 - Release or development build is decided from the disk alone: a release has exactly the files a
   signed manifest of its version lists (`crowdgpt/release.txt`, written after every file, or
@@ -42,6 +43,8 @@ What someone running or operating the client can notice.
   online or not. The package has no version number of its own: `CLIENT_VERSION` is the only one.
 - A missing `client.html` is no longer downloaded at start: the desktop window and `--web` exit
   with a line that names `python client.py --repair`, which restores it from the signed release.
+- New guide `docs/guides/release-signing.md`: signing, `verify`, and every check a client makes
+  against the signed list.
 - `scripts/sign_release.py` writes that list. **A release from this branch must be signed with the new script**,
   otherwise updated clients cannot fetch their package.
 - The update no longer fetches separate helper files (`crowd_sparse.py`, `mx250_*.py`): they are

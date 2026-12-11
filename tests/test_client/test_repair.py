@@ -36,7 +36,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from support import stub_client as tcr  # noqa: E402
 from support.client_files import REPO, copy_client  # noqa: E402
-from support.release_signing import OTHER_SEED, PUBLIC_KEY, SEED, release_files, sign  # noqa: E402
+from support.release_signing import OTHER_SEED, PUBLIC_KEY, ROOTS, SEED, release_files, sign  # noqa: E402
 
 client = tcr.client   # the loader's temporary folder is removed by the loader's own atexit hook
 
@@ -54,6 +54,7 @@ def _sha(data):
 def manifest_of(files, version, expires="2999-01-01", without=()):
     """The manifest scripts/sign_release.py would write for `files` (name -> bytes)."""
     lines = [version, f"sha256_clientpy: {_sha(files['client.py'])}", f"sha256_clienthtml: {_sha(files['client.html'])}"]
+    lines += [f"root: {r}" for r in ROOTS]
     lines += [f"file {name}: {_sha(files[name])}" for name in release_files(client) if name not in without]
     return ("\n".join(lines + [f"expires: {expires}"]) + "\n").encode()
 

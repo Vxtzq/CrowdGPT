@@ -8,7 +8,7 @@ log = logging.getLogger("client")
 
 # Judged at every start, without the network, once the package is imported:
 #   "release"  client.py, client.html and every file the signed manifest of this version lists have
-#              its hash, and no other file is under launcher.SIGNED_ROOTS;
+#              its hash, and the manifest's root folders hold no other file;
 #   "dev"      at least one differs, is missing or is not listed (DIFFERS names them). The files are
 #              used as they are: this is what a checkout with local changes looks like, and nothing
 #              here repairs, downloads or refuses anything;
@@ -25,7 +25,7 @@ def _package_state(base):
         if m is None: return "unknown", ()
         signed = {"client.py": m.get("sha256_clientpy", "").lower(), "client.html": m.get("sha256_clienthtml", "").lower(), **m["files"]}
         differs = [name for name, h in signed.items() if launcher._file_hash(base / name) != h]
-        differs += sorted(launcher._signed_files_on_disk(base) - set(signed))     # added: no release lists them
+        differs += sorted(launcher._signed_files_on_disk(base, m["roots"]) - set(signed))     # added: no release lists them
         return ("dev" if differs else "release"), tuple(differs)
     except Exception: return "unknown", ()
 

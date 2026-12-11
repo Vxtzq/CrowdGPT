@@ -261,8 +261,9 @@ Two rules hold this together, and `tests/test_client/test_package.py` enforces b
   module is written `module.name`, never imported directly, so patching `module.name` reaches
   every caller.
 - **The manifest is the list.** `scripts/sign_release.py` writes a `file <path>:` line for every
-  file git tracks under `SIGNED_ROOTS` in `client.py` (`crowdgpt/__init__.py`,
-  `crowdgpt/__main__.py`, `crowdgpt/client/`). Nothing in `client.py` names the files.
+  file git tracks in its `ROOTS` folders (`crowdgpt/client/`) and for its `FILES`
+  (`crowdgpt/__init__.py`, `crowdgpt/__main__.py`), and a `root:` line for each folder, where a
+  file nobody listed counts as a change. Nothing in `client.py` names a path of the release.
 
 `crowdgpt/__main__.py` provides the `crowdgpt` command and `python -m crowdgpt`; both run
 `client.py`.

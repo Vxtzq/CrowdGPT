@@ -204,26 +204,28 @@ def ed25519_verify(public_key, message, signature):
 # is what the installer and every already-installed updater fetch by name.
 PACKAGE = "crowdgpt"
 PACKAGE_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/"
-# Which files make up a release is said by its signed manifest: besides client.py and client.html,
-# one `file <path>: <sha256>` line for each, and nothing else is fetched. A path must lie under these
-# roots, which are also where a file the manifest does not list makes a build a development one.
-SIGNED_ROOTS = ("crowdgpt/__init__.py", "crowdgpt/__main__.py", "crowdgpt/client/")
+# Which files make up a release is said by its signed manifest alone: besides client.py and
+# client.html, one `file <path>: <sha256>` line for each. Its `root: <folder>/` lines name the folders
+# the release owns whole: a file in one that the manifest does not list makes a build a development
+# one. Nothing outside the listed files and those folders is looked at. This file names no path of
+# the release.
 # Never part of a release: Python's caches, the copies `--repair` keeps, unfinished writes.
 _UNSIGNED = re.compile(r"(^|/)__pycache__/|\.(pyc|bak|new)$")
 
 def _signed_path(p):
-    """True when a manifest may name `p`: a plain relative path under SIGNED_ROOTS."""
+    """True when `p` can be a path of a release: relative, plain characters, no empty, "." or ".."
+    part, not a cache, copy or unfinished write, and not client.py or client.html (those two have
+    their own keys). A root is a folder and ends with "/"."""
+    p = p[:-1] if isinstance(p, str) and p.endswith("/") else p
     return (isinstance(p, str) and re.fullmatch(r"[A-Za-z0-9_./-]+", p) is not None
             and all(s not in ("", ".", "..") for s in p.split("/")) and not _UNSIGNED.search(p)
-            and any(p == r or (r.endswith("/") and p.startswith(r)) for r in SIGNED_ROOTS))
+            and p not in ("client.py", "client.html"))
 
-def _signed_files_on_disk(base):
-    """The files under SIGNED_ROOTS in the folder `base`, as the manifest names them."""
+def _signed_files_on_disk(base, roots):
+    """The files in the folders `roots` (a manifest's `root:` lines) under `base`, as a manifest names them."""
     found = set()
-    for r in SIGNED_ROOTS:
-        if not r.endswith("/"):
-            if (base / r).is_file(): found.add(r)
-        elif (base / r).is_dir():
+    for r in roots:
+        if (base / r).is_dir():
             found.update(f.relative_to(base).as_posix() for f in (base / r).rglob("*") if f.is_file())
     return {f for f in found if not _UNSIGNED.search(f)}
 
@@ -241,14 +243,15 @@ def _verify_manifest(manifest_bytes, sig_text, pubkeys=None):
     return False
 
 def _parse_manifest(manifest_bytes):
-    """{"version": ..., "<key>": "<value>" for each other line, "files": {path: sha256}}.
+    """{"version": ..., "<key>": "<value>" for each other line, "files": {path: sha256}, "roots": (path, ...)}.
 
-    `files` holds the `file <path>: <sha256>` lines, paths in their own case. A path outside
-    SIGNED_ROOTS, one named twice or a malformed hash raises ValueError: the manifest is refused whole.
-    Clients from before these lines read them as keys they do not know, and ignore them.
+    `files` holds the `file <path>: <sha256>` lines, paths in their own case; `roots` the `root:`
+    lines, folders ending with "/". A path `_signed_path` refuses, a root that is not a folder, a path
+    named twice or a malformed hash raises ValueError: the manifest is refused whole. Clients from
+    before these lines read them as keys they do not know, and ignore them.
     """
     lines = [l.strip() for l in manifest_bytes.decode("utf-8").replace("\r\n", "\n").split("\n") if l.strip()]
-    m = {"version": lines[0], "files": {}}
+    m, roots = {"version": lines[0], "files": {}}, []
     for l in lines[1:]:
         if ":" in l:
             k, v = l.split(":", 1)
@@ -256,13 +259,19 @@ def _parse_manifest(manifest_bytes):
                 path, h = k[5:].strip(), v.strip().lower()
                 if not _signed_path(path) or path in m["files"] or not _is_sha256(h): raise ValueError(f"bad manifest line: {l}")
                 m["files"][path] = h
+            elif k.strip().lower() == "root":
+                if not v.strip().endswith("/") or not _signed_path(v.strip()) or v.strip() in roots:
+                    raise ValueError(f"bad manifest line: {l}")
+                roots.append(v.strip())
             else: m[k.strip().lower()] = v.strip()
+    m["roots"] = tuple(roots)
     return m
 
 def _is_sha256(h): return isinstance(h, str) and len(h) == 64 and all(c in "0123456789abcdef" for c in h)
 
-# sha256 of each package file, as listed by the signed manifest that was read last.
+# sha256 of each package file, as listed by the signed manifest that was read last, and its roots.
 _REMOTE_EXTRA = {}
+_REMOTE_ROOTS = []
 # [manifest bytes, signature text] of that manifest; empty when the last read failed.
 _REMOTE_MANIFEST = []
 
@@ -284,7 +293,7 @@ def _fetch_remote_version():
         if not (_is_sha256(hash_py) and _is_sha256(hash_html)): return None, None, None
         # The package files this release is made of, e.g. {"crowdgpt/client/training/rounds.py": "9f2c...e41a"};
         # none in a release from before the package existed.
-        _REMOTE_EXTRA.clear(); _REMOTE_EXTRA.update(m["files"])
+        _REMOTE_EXTRA.clear(); _REMOTE_EXTRA.update(m["files"]); _REMOTE_ROOTS[:] = m["roots"]
         _REMOTE_MANIFEST[:] = [manifest, rs.text]
         return m["version"], hash_py, hash_html
     except Exception: return None, None, None
@@ -693,8 +702,8 @@ def _ensure_package():
     An update is applied by the *previous* client, which delivers client.py and client.html and
     nothing else. So this file looks at its own package before importing it (`_must_fetch`):
 
-      - a release: the files under SIGNED_ROOTS are exactly those a signed manifest of this version
-        lists (`_local_release`: the one the last install kept, or docs/version.txt in a checkout),
+      - a release: every file a signed manifest of this version lists is there with its hash, and its
+        root folders hold no other file (`_local_release`: the one the last install kept, or docs/version.txt in a checkout),
         each with its hash. The package is imported; the network is not used.
       - an update to finish: the updater left the signed manifest of this version (PENDING_FILE), or
         there is no package at all (the first update from a single-file client). The files the
@@ -726,8 +735,8 @@ def _ensure_package():
             time.sleep(delay)
 
 def _release_matches(base, m):
-    """True when the files under SIGNED_ROOTS are exactly those the parsed manifest `m` lists, with its hashes."""
-    return (bool(m["files"]) and _signed_files_on_disk(base) == set(m["files"])
+    """True when every file the parsed manifest `m` lists has its hash, and its root folders hold no other file."""
+    return (bool(m["files"]) and not _signed_files_on_disk(base, m["roots"]) - set(m["files"])
             and all(_file_hash(base / f) == h for f, h in m["files"].items()))
 
 def _must_fetch(base):
@@ -799,11 +808,13 @@ def _install_package(base, fetched, release=None, backup=False):
         raise RuntimeError(f"could not write {name}: {e}") from e
     # A file of the previous release that this one no longer lists is removed, if it is still that
     # release's: anything else is someone's work and stays (a repair keeps it as <name>.bak).
-    kept = {}
+    kept, roots = {}, set(_REMOTE_ROOTS)
     for name in _LOCAL_MANIFESTS:
         m = _signed_manifest(base, name, version=None)
-        for f, h in (m["files"] if m else {}).items(): kept.setdefault(f, set()).add(h)
-    for name in sorted(_signed_files_on_disk(base) - set(_REMOTE_EXTRA)):
+        if m is None: continue
+        roots.update(m["roots"])
+        for f, h in m["files"].items(): kept.setdefault(f, set()).add(h)
+    for name in sorted((_signed_files_on_disk(base, roots) | set(kept)) - set(_REMOTE_EXTRA)):
         try:
             if _file_hash(base / name) in kept.get(name, ()): (base / name).unlink()
             elif backup: os.replace(base / name, base / (name + ".bak"))
@@ -829,7 +840,7 @@ def _file_hash(path):
 
 def _repair(say=None):
     """Restore client.py, client.html and the package files that differ from the signed release, and
-    set aside as `<name>.bak` any file under SIGNED_ROOTS that the release does not list.
+    set aside as `<name>.bak` any file in the release's root folders that it does not list.
 
     Returns (names of the restored files, newer). When the signed release is newer than this client,
     repairing means installing it: its client.py and client.html are put in place the way an update
@@ -845,7 +856,7 @@ def _repair(say=None):
     _UPDATE_SCREEN["repair"] = say
     _UPDATE["attempt"] = 0
     try:
-        had = {n: _file_hash(base / n) for n in ("client.py", "client.html", *_signed_files_on_disk(base))}
+        had = {n: _file_hash(base / n) for n in ("client.py", "client.html")}
         fetched = {}
         for delay in _PACKAGE_RETRY_DELAYS + (None,):
             _update_say("Reading the signed release.")
@@ -856,6 +867,7 @@ def _repair(say=None):
             if not newer and remote != CLIENT_VERSION:
                 raise RuntimeError(f"the signed release is version {remote} and this client is {CLIENT_VERSION}, an unreleased or "
                                    f"development build that no release describes; nothing was changed")
+            for n in (*_signed_files_on_disk(base, _REMOTE_ROOTS), *_REMOTE_EXTRA): had.setdefault(n, _file_hash(base / n))
             if not newer and not _REMOTE_EXTRA:
                 raise RuntimeError(f"the signed release {remote} does not describe the {PACKAGE} folder (it was signed before "
                                    f"that folder existed); nothing was changed")

@@ -6,6 +6,7 @@ in the client's `UPDATE_PUBKEYS`, without the `cryptography` package and without
 """
 import base64
 import hashlib
+from pathlib import Path
 
 _P = 2 ** 255 - 19
 _L = 2 ** 252 + 27742317777372353535851937790883648493
@@ -75,21 +76,32 @@ def signed_release(client, version, pins, hash_py="a" * 64, hash_html="b" * 64, 
     `PUBLIC_KEY` (patch `UPDATE_PUBKEYS`) for the kept manifest to count.
     """
     manifest = manifest_bytes(client, version, pins, hash_py, hash_html)
-    client._REMOTE_EXTRA.clear(); client._REMOTE_EXTRA.update(pins)
+    client._REMOTE_EXTRA.clear(); client._REMOTE_EXTRA.update(pins); client._REMOTE_ROOTS[:] = ROOTS
     client._REMOTE_MANIFEST[:] = [manifest, sign(seed, manifest)]
     return version, hash_py, hash_html
 
 
+def _setting(name):
+    """A tuple that scripts/sign_release.py declares, read from the script itself."""
+    return tuple(__import__("ast").literal_eval(next(
+        l.split("=", 1)[1].strip() for l in (Path(__file__).resolve().parents[2] / "scripts" / "sign_release.py")
+        .read_text(encoding="utf-8").splitlines() if l.startswith(f"{name} = "))))
+
+
+# The root folders and single files a release made by scripts/sign_release.py has.
+ROOTS, FILES = _setting("ROOTS"), _setting("FILES")
+
+
 def manifest_bytes(client, version, pins, hash_py="a" * 64, hash_html="b" * 64):
     lines = [version, f"sha256_clientpy: {hash_py}", f"sha256_clienthtml: {hash_html}"]
-    lines += [f"file {name}: {h}" for name, h in pins.items()]
+    lines += [f"root: {r}" for r in ROOTS] + [f"file {name}: {h}" for name, h in pins.items()]
     return ("\n".join(lines) + "\n").encode()
 
 
 def release_files(client):
-    """The files of a release made from this checkout: everything under client.py's SIGNED_ROOTS."""
+    """The files of a release made from this checkout: everything in ROOTS, and FILES."""
     from support.client_files import REPO
-    return tuple(sorted(client._signed_files_on_disk(REPO)))
+    return tuple(sorted(client._signed_files_on_disk(REPO, ROOTS) | set(FILES)))
 
 
 def keep_release(client, home, version, pins, seed=SEED, name=None):

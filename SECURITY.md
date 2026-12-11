@@ -10,11 +10,13 @@ A client only installs an update that was signed by the maintainer's private key
 |---|---|---|
 | **Private key** | The maintainer's secret. Only it can create valid signatures. | Maintainer's computer only, passphrase-protected. Never on GitHub. |
 | **Public key** | Can *check* a signature but not make one. | Built into `client.py` (`UPDATE_PUBKEYS`). |
-| **`docs/version.txt`** | The release manifest: version, SHA-256 of `client.py`, of `client.html` and of every file of the `crowdgpt/client/` package, expiry date. | This repo |
+| **`docs/version.txt`** | The release manifest: version, SHA-256 of `client.py` and `client.html`, a `file <path>: <sha256>` line for every other file of the client (everything under `crowdgpt/client/`, plus `crowdgpt/__init__.py` and `crowdgpt/__main__.py`), expiry date. That list is the whole release. | This repo |
 | **`docs/version.txt.sig`** | The signature of `version.txt`. | This repo |
 
 A SHA-256 hash is a fingerprint of a file: change one character and the fingerprint changes completely.
 The signature covers `version.txt`, so it covers those fingerprints. It says: *"I approve exactly these file contents."*
+
+Step by step, from signing to every check a client makes: [docs/guides/release-signing.md](docs/guides/release-signing.md).
 
 ## What a client does on every update check
 
@@ -27,7 +29,7 @@ The signature covers `version.txt`, so it covers those fingerprints. It says: *"
 7. On start, `client.py` checks whether the files next to it are exactly those a signed manifest of its version lists.
    Only to finish an update (the updater leaves that manifest as `crowdgpt/release-pending.txt`, or there is no
    package yet) does it download the files the signed manifest lists, a `file <path>: <sha256>` line each, and check
-   each against its SHA-256 before writing any of them. **Mismatch, or a path outside the client's roots: stop.**
+   each against its SHA-256 before writing any of them. **Mismatch, or an unsafe path: stop.**
    Anything else is a development build and is used as it is, never changed.
    While it does, an update screen shows the progress in the window or, with `--web`, at the web UI's address. That
    page is a constant inside `client.py` (so the manifest pins it) and loads nothing from the network or the disk. With
@@ -59,15 +61,15 @@ python3 scripts/sign_release.py gen-key --out ~/recovery.pem    # once; store it
 
 # every release:
 #   1. bump CLIENT_VERSION in client.py (the only version number; the package has none of its own)
-#   2. python3 scripts/sign.py            (hashes the client files, signs, self-verifies; asks for the passphrase once)
+#   2. python3 scripts/sign.py            (lists and hashes the client files, signs, self-verifies; asks for the passphrase once)
 #   3. git add client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && git commit && git push
 ```
 
 **Merge nothing into `client.py` / `client.html` / `crowdgpt/client/` after signing.** Any change, even one character, invalidates the
 signature. For `client.py` and `client.html`, clients (safely) refuse the update until you sign again. For a package file it is
 worse: a client that has just updated `client.py` cannot fetch its package, retries for about 9 minutes and does not start until
-the next signed release. The manifest lists every file git tracks under the client's roots; a file there that git does not
-track stops the signing.
+the next signed release. The manifest lists every file git tracks in the client's folders (`crowdgpt/client/`) plus
+`crowdgpt/__init__.py` and `crowdgpt/__main__.py`; a file there that git does not track stops the signing.
 
 If checks fail on the push that updates `docs/version.txt.sig`, the release images are skipped.
 After fixing the checks, go to **Actions → xpu-cuda-cpu-images → Run workflow**, select `main`, and leave

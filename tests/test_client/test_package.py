@@ -4,7 +4,7 @@ client.py is the entry point the installer and the updater ship by name; the cod
 package next to it. These tests cover what holds the two together:
 
   - which files make up a release is said by the signed manifest (`file <path>:` lines), never by
-    a list in client.py, and only paths under SIGNED_ROOTS are accepted; the package has no
+    a list in client.py; the manifest's `root:` lines say where they live; the package has no
     version number of its own;
   - a module only imports modules that come before it, so the package has no import cycle;
   - `_ensure_package` fetches the package only to finish an update (the handoff, or no package at
@@ -40,24 +40,30 @@ CONFIG, TRAIN = "crowdgpt/client/core/config.py", "crowdgpt/client/training/trai
 
 
 class LayoutTest(unittest.TestCase):
-    def test_client_py_names_no_package_file(self):
-        # The signed manifest is the list: client.py only knows where release files may live.
+    def test_client_py_names_no_path_of_the_release(self):
+        # The signed manifest is the list and says where the files live: client.py names neither.
         src = (REPO / "client.py").read_text(encoding="utf-8")
-        self.assertNotRegex(src, r'(?m)^[^#\n]*"crowdgpt/client/[a-z_/]+\.py"')           # outside comments
+        self.assertNotRegex(src, r'(?m)^[^#\n]*"crowdgpt/(client/[a-z_/]+\.py|__init__\.py|__main__\.py|client/)"')   # outside comments
         files = release_files(client)
         self.assertIn("crowdgpt/__main__.py", files)
         self.assertIn("crowdgpt/client/training/trainstep.py", files)
         self.assertTrue(all(client._signed_path(f) for f in files))
 
-    def test_a_manifest_may_only_name_files_under_the_signed_roots(self):
-        for path in ("../evil.py", "crowdgpt/client/../../evil.py", "/etc/passwd", "crowdgpt/ng/diloco.py",
+    def test_a_manifest_may_only_name_plain_paths_and_folder_roots(self):
+        roots = "root: crowdgpt/client/\n"
+        for path in ("../evil.py", "crowdgpt/client/../../evil.py", "/etc/passwd",
                      "crowdgpt/client//x.py", "crowdgpt/client/x.py.bak", "crowdgpt\\client\\x.py", "client.py"):
             with self.subTest(path=path), self.assertRaises(ValueError):
-                client._parse_manifest(f"9.9\nfile {path}: {'a' * 64}\n".encode())
+                client._parse_manifest(f"9.9\n{roots}file {path}: {'a' * 64}\n".encode())
+        for root in ("../", "/etc/", "client.py", "crowdgpt/./client/", "crowdgpt/__init__.py"):      # a root is a folder
+            with self.subTest(root=root), self.assertRaises(ValueError):
+                client._parse_manifest(f"9.9\nroot: {root}\n".encode())
         with self.assertRaises(ValueError):                                       # named twice
-            client._parse_manifest(f"9.9\nfile crowdgpt/__init__.py: {'a' * 64}\nfile crowdgpt/__init__.py: {'b' * 64}\n".encode())
-        m = client._parse_manifest(f"9.9\nsha256_clientpy: {'c' * 64}\nfile crowdgpt/client/App.py: {'A' * 64}\n".encode())
-        self.assertEqual(m["files"], {"crowdgpt/client/App.py": "a" * 64})       # the path keeps its case
+            client._parse_manifest(f"9.9\n{roots}file crowdgpt/__init__.py: {'a' * 64}\nfile crowdgpt/__init__.py: {'b' * 64}\n".encode())
+        m = client._parse_manifest(f"9.9\nsha256_clientpy: {'c' * 64}\n{roots}file crowdgpt/client/App.py: {'A' * 64}\n"
+                                   f"file crowdgpt/__init__.py: {'b' * 64}\n".encode())
+        self.assertEqual(m["files"], {"crowdgpt/client/App.py": "a" * 64, "crowdgpt/__init__.py": "b" * 64})   # case kept
+        self.assertEqual(m["roots"], ("crowdgpt/client/",))                     # a file needs no root
 
     def test_every_folder_is_a_package(self):
         for folder in {p.parent for p in CLIENT_PACKAGE.rglob("*.py")}:
