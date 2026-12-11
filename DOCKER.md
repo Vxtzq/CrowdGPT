@@ -89,6 +89,8 @@ podman-compose --podman-run-args=--ipc=host -f docker-compose.rocm-prebuilt.yml 
 Set `CROWDGPT_IMAGE` (in `.env` or the shell) to pick another family or pin a release, e.g.
 `ghcr.io/vxtzq/crowdgpt:rocm-gfx120x-4.11-b12`. The file fixes the project name to
 `crowdgpt`, so it reuses the `crowdgpt_crowdgpt-data` volume of an existing Compose install.
+Like `docker-compose.yml`, it uses bridge networking and publishes the web UI on the host's
+`127.0.0.1:8765`; see "Choosing where it listens" under Web UI.
 
 Without Compose, start it with `docker run` or `podman run`. The command applies the same
 settings as `docker-compose.rocm.yml`:
@@ -269,7 +271,7 @@ CROWDGPT_WEB=1
 ./docker/run.sh auto up -d --force-recreate
 ```
 
-`./docker/run.sh … up -d` prints the address (`[run.sh] Web UI: http://localhost:8765`). With plain `docker compose`, find it in the logs:
+`./docker/run.sh … up -d` prints the address (`[run.sh] Web UI: http://localhost:8765 (token: see logs)`). With plain `docker compose`, find it in the logs:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.<backend>.yml logs crowdgpt | grep '\[web\]'
@@ -282,7 +284,7 @@ In web mode the container logs in with your credentials or saved session and sta
 | Variable | Default | Description |
 |---|---|---|
 | `CROWDGPT_WEB` | `0` | Set `1` to serve the web UI (adds `--web --no-tui`) |
-| `CROWDGPT_WEB_HOST` | `127.0.0.1` | Bind address. `127.0.0.1` is this machine only; `0.0.0.0` (or `::`) is every interface |
+| `CROWDGPT_WEB_PUBLISH` | `127.0.0.1` | Host address the port is published on. `127.0.0.1` is this machine only; `0.0.0.0` is every interface |
 | `CROWDGPT_WEB_PORT` | `8765` | Port, `1`–`65535` |
 | `CROWDGPT_WEB_AUTH` | `auto` | `auto` asks for a token off loopback, `token` always, `none` never |
 | `CROWDGPT_WEB_TOKEN` | empty | Use this token (at least 16 characters) instead of the generated one |
@@ -291,17 +293,18 @@ In web mode the container logs in with your credentials or saved session and sta
 
 ### Choosing where it listens
 
-The Compose file uses host networking, so `CROWDGPT_WEB_HOST` is an address of the host itself.
+The Compose file uses bridge networking, so it also runs rootless. Inside the container the web UI listens on `0.0.0.0` (`CROWDGPT_WEB_HOST` is fixed there), and `CROWDGPT_WEB_PUBLISH` decides which host address the port is published on. Because the container's bind is not loopback, `CROWDGPT_WEB_AUTH=auto` always asks for a token: open the `[web] open http://localhost:8765/?token=…` link from the logs once.
 
-- **Same machine (default):** keep `127.0.0.1` and open `http://localhost:8765`. No token is asked for.
-- **Another machine, safely:** keep `127.0.0.1` and tunnel over SSH, then open `http://localhost:8765` on your own computer:
+- **Same machine (default):** keep `127.0.0.1` and open the token link from the logs.
+- **Another machine, safely:** keep `127.0.0.1` and tunnel over SSH, then open the token link on your own computer:
   ```bash
   ssh -L 8765:127.0.0.1:8765 user@training-box
   ```
-- **Your LAN:** set `CROWDGPT_WEB_HOST=0.0.0.0`. With `CROWDGPT_WEB_AUTH=auto` the page now asks for a token. Traffic is plain HTTP, so anyone on the network path can read it; prefer the SSH tunnel, or put a TLS reverse proxy in front and list its host name in `CROWDGPT_WEB_ALLOWED_HOSTS`.
-- **Bridge networking** (if you change `network_mode`): publish the port to the host only, as `"127.0.0.1:8765:8765"`, and set `CROWDGPT_WEB_HOST=0.0.0.0` inside the container.
+- **Your LAN:** set `CROWDGPT_WEB_PUBLISH=0.0.0.0` and list the name or address you browse to in `CROWDGPT_WEB_ALLOWED_HOSTS` (the container cannot see the host's own names, so they are not allowed by default). Traffic is plain HTTP, so anyone on the network path can read it; prefer the SSH tunnel, or put a TLS reverse proxy in front and list its host name there too.
 
-`CROWDGPT_WEB_AUTH=none` with a non-loopback address lets anyone who can reach the port control training. The client logs a warning when you do this.
+Two log lines describe the container, not the host: `[web] on your network:` shows the container's internal address, and `[WARNING] [web] http://0.0.0.0:8765 is reachable from other machines` refers to the container's bind. Ignore both; `CROWDGPT_WEB_PUBLISH` decides what the host exposes. `CROWDGPT_WEB_AUTH=none` skips the token, which is reasonable while the port is published on `127.0.0.1` only. With `CROWDGPT_WEB_PUBLISH=0.0.0.0` it lets anyone who can reach the port control training.
+
+Containers created before this change keep host networking until recreated: run `./docker/run.sh <backend> up -d --force-recreate`. If your `.env` sets `CROWDGPT_WEB_HOST=0.0.0.0` for LAN access, replace it with `CROWDGPT_WEB_PUBLISH=0.0.0.0` and `CROWDGPT_WEB_ALLOWED_HOSTS`.
 
 ### The token
 
