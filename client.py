@@ -8320,10 +8320,27 @@ def _research_device_class(device):
     if d.startswith("cuda"): return "rocm" if torch.version.hip else "cuda"
     return d if d in ("mps", "cpu", "xpu") else "other"
 
+def _research_warmup(a, tokens, device, steps=3):
+    """Untimed steps on a throwaway model so kernel compilation and allocator growth land in neither arm."""
+    model = ResearchLM(a).to(device)
+    opts = _RESEARCH_OPTIM[a["optimizer"]](model, a)
+    batches = _research_batches(tokens, a, 0, device)
+    for _ in range(steps):
+        x, y = next(batches)
+        F.cross_entropy(model(x).flatten(0, 1).float(), y.flatten()).backward()
+        for o in opts: o.step(); o.zero_grad(set_to_none=True)
+    _research_sync(device)
+    del model, opts
+
 def research_run_unit(u, tokens, device):
-    """Run baseline then candidate on this machine with the same seed, data order and time budget."""
+    """Run both arms on this machine with the same seed, data order and time budget.
+
+    The seed's parity picks which arm goes first (even: baseline); the server alternates it across replicas.
+    """
     out = {"device": _research_device_class(device)}
-    for name in ("baseline", "candidate"):
+    _research_warmup(u["arms"]["baseline"], tokens, device)
+    order = ("baseline", "candidate") if u["seed"] % 2 == 0 else ("candidate", "baseline")
+    for name in order:
         out[name] = research_run_arm(u["arms"][name], tokens, u["time_budget_s"], u["seed"], device)
     return out
 

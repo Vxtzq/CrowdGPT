@@ -233,6 +233,29 @@ class TrainTest(unittest.TestCase):
         json.dumps(r, allow_nan=False)  # what gets uploaded is plain finite JSON
 
 
+class ArmOrderTest(unittest.TestCase):
+    """Whichever arm runs first absorbs device warm-up; alternate the order and warm up untimed."""
+    def _order(self, seed):
+        u = client.research_validate_unit(unit(seed=seed))
+        calls = []
+        def fake(a, tokens, budget_s, seed, device, **kw):
+            calls.append(a["lr"]); return {"curve": [{"t": 1.0, "loss": a["lr"]}], "tokens": 1, "steps": 1}
+        with mock.patch.object(client, "research_run_arm", side_effect=fake), \
+                mock.patch.object(client, "_research_warmup") as warm:
+            r = client.research_run_unit(u, np.zeros(10, np.uint16), device="cpu")
+        warm.assert_called_once()
+        return calls, r
+
+    def test_order_follows_seed_parity_and_results_stay_keyed(self):
+        even, r0 = self._order(6)
+        odd, r1 = self._order(7)
+        self.assertEqual(even, [2.4e-3, 3e-3])     # baseline first
+        self.assertEqual(odd, [3e-3, 2.4e-3])      # candidate first
+        for r in (r0, r1):
+            self.assertEqual(r["baseline"]["curve"][0]["loss"], 2.4e-3)
+            self.assertEqual(r["candidate"]["curve"][0]["loss"], 3e-3)
+
+
 class NoCodePathsTest(unittest.TestCase):
     def test_research_section_has_no_dynamic_code(self):
         src = Path(client.__file__).read_text(encoding="utf-8")
