@@ -474,6 +474,7 @@ WEB_STATE_GROUPS = {
     "status": "status", "stats": "stats", "cal_stats": "stats", "model_preview": "preview",
     "round_note": "round_note",
     "backends": "backends", "vram": "vram", "gpus": "gpus", "meta": "meta",
+    "network": "network",
 }
 
 class WebSink:

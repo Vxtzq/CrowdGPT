@@ -91,6 +91,7 @@ class _FakeApi:
         self.thread = _Thread(calls)
         self.start = mock.MagicMock()
     def _add_sink(self, sink): self.sinks.append(sink)
+    def start_network_status(self): self.network_status = True
     def emit(self, ev, data): self.events.append((ev, data))
     def stop(self): self.calls.append(("api.stop",))
 
@@ -210,6 +211,7 @@ class RunWeb(unittest.TestCase):
         self.assertIn("127.0.0.1", opts["allowed_hosts"])
         self.assertIsNone(opts["token"])  # auto on loopback: no token
         self.assertEqual((srv.host, srv.port), ("127.0.0.1", 8765))
+        self.assertTrue(getattr(api, "network_status", False))  # the dashboard's epoch / GPUs line
 
     def test_token_required_off_loopback(self):
         self._run("--web-host", "10.0.0.5")
