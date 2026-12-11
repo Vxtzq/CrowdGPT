@@ -1274,5 +1274,103 @@ class ChunkedHttpResponses(unittest.TestCase):
                 client._post_json_with_retry(SERVER + "/fl/submit/init", {}, {}, _Events(), stopped)
 
 
+class FinalizeAfterNoAnswer(unittest.TestCase):
+    """Cloudflare answers 524 when finalize takes over 100 s, but the coordinator keeps going. A
+    retry meanwhile gets 409 "Upload not open"; when the first call is done the server replays
+    its result, or 404s if it kept none (Vxtzq/CrowdGPT-Server#74)."""
+
+    URL = SERVER + "/fl/submit/finalize"
+
+    @staticmethod
+    def _gateway(status=524):
+        r = _response(status, json_error=True)
+        r.raise_for_status.side_effect = RuntimeError(f"{status} Server Error: <none>")  # as requests does
+        return r
+
+    def _finalize(self, responses, wait_s=900):
+        """Run the finalize with a fake clock that only moves while the client waits."""
+        now = [0.0]
+        stopped = mock.Mock(is_set=lambda: False)
+        stopped.wait.side_effect = lambda s: now.__setitem__(0, now[0] + s) or False
+        events = _Events()
+        with mock.patch.object(client.requests, "post", side_effect=responses) as post, \
+             mock.patch.object(client, "FINALIZE_PENDING_WAIT_S", wait_s):
+            try:
+                result = client._finalize_chunked_upload(SERVER, {}, "up1", events, stopped, clock=lambda: now[0])
+            except client.UploadUnconfirmed as e:
+                result = e
+        return result, events, post
+
+    def test_a_409_after_a_524_waits_for_the_replayed_result(self):
+        ok = _response(200, {"status": "success"})
+        result, events, post = self._finalize([self._gateway(), _response(409, {"detail": "Upload not open"}),
+                                               _response(409, {"detail": "Upload not open"}), ok])
+        self.assertIs(result, ok)
+        self.assertEqual(post.call_count, 4)
+        self.assertFalse(any("refused" in l for l in events.logs()), "a 409 here is not a refusal")
+        self.assertEqual(sum("still finalizing" in l for l in events.logs()), 1, events.logs())
+
+    def test_a_409_on_the_first_attempt_is_still_a_refusal(self):
+        refused = _response(409, {"detail": "Upload not open"})
+        result, events, post = self._finalize([refused])
+        self.assertIs(result, refused)
+        post.assert_called_once()
+        self.assertIn(f"❌ 409 refused by {self.URL}: Upload not open", events.logs())
+
+    def test_a_404_after_a_timeout_is_unconfirmed_not_lost(self):
+        result, _, post = self._finalize([TimeoutError("Read timed out. (read timeout=900)"),
+                                          _response(404, {"detail": "Unknown uploadId"})])
+        self.assertIsInstance(result, client.UploadUnconfirmed)
+        self.assertEqual(post.call_count, 2)
+
+    def test_gives_up_unconfirmed_when_the_server_never_finishes(self):
+        busy = _response(409, {"detail": "Upload not open"})
+        result, _, post = self._finalize([self._gateway()] + [busy] * 50, wait_s=120)
+        self.assertIsInstance(result, client.UploadUnconfirmed)
+        self.assertLess(post.call_count, 10)
+
+    def test_other_refusals_after_a_524_are_returned(self):
+        missing = _response(400, {"detail": "Missing chunks"})
+        missing.raise_for_status.side_effect = RuntimeError("400 Client Error")
+        result, _, _ = self._finalize([self._gateway(502), missing])
+        self.assertIs(result, missing)
+
+    def test_stop_while_waiting_ends_the_wait(self):
+        stopped = mock.Mock(is_set=lambda: False, wait=lambda s: True)
+        with mock.patch.object(client.requests, "post", side_effect=[self._gateway(), _response(409, {})]):
+            with self.assertRaises(KeyboardInterrupt):
+                client._finalize_chunked_upload(SERVER, {}, "up1", _Events(), stopped)
+
+    def test_the_uploader_reports_unconfirmed_and_does_not_send_it_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for size in (5, client.MAX_DIRECT_UPLOAD_BYTES + 1):   # direct submit first, and chunked only
+                with self.subTest(size=size):
+                    delta = Path(tmp) / f"delta-{size}.gz"; delta.write_bytes(b"delta")
+                    emit = _Events()
+                    with mock.patch.object(client.requests, "post", return_value=_response(503)) as post, \
+                         mock.patch.object(client, "chunked_submit_delta",
+                                           side_effect=client.UploadUnconfirmed("no answer")) as chunked:
+                        ok = client._upload_delta_file(SERVER, {}, str(delta), size, {}, emit, threading.Event())
+                    self.assertFalse(ok)
+                    chunked.assert_called_once()
+                    self.assertLessEqual(post.call_count, 1)
+                    self.assertFalse(delta.exists())
+                    self.assertFalse(any("Round lost" in l or "Upload failed" in l for l in emit.logs()), emit.logs())
+                    self.assertTrue(any("not confirmed" in l for l in emit.logs()), emit.logs())
+
+    def test_chunked_upload_goes_through_the_new_finalize(self):
+        init = _response(200, {"uploadId": "up1"})
+        chunk = _response(200, {"ok": True})
+        ok = _response(200, {"status": "success"})
+        now = [0.0]
+        stopped = mock.Mock(is_set=lambda: False)
+        stopped.wait.side_effect = lambda s: now.__setitem__(0, now[0] + s) or False
+        with tempfile.TemporaryDirectory() as tmp:
+            delta = Path(tmp) / "delta.gz"; delta.write_bytes(b"update")
+            with mock.patch.object(client.requests, "post",
+                                   side_effect=[init, chunk, self._gateway(), _response(409, {}), ok]):
+                self.assertIs(client._chunked_submit_once(SERVER, {}, delta, {}, _Events(), stopped, 64), ok)
+
+
 if __name__ == "__main__":
     unittest.main()

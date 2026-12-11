@@ -405,6 +405,7 @@ class CohortAbort(Exception): pass
 class ArchIncompatible(Exception): pass
 class CoordinatorRejected(Exception):
     def __init__(self, message, status=None): super().__init__(message); self.status = status   # HTTP 403 or 426
+class UploadUnconfirmed(Exception): pass   # the delta may have landed, but the coordinator never said so
 
 def _parse_version(v):
     try: return tuple(int(x) for x in str(v).strip().split("-")[0].split(".")[:4])
@@ -917,6 +918,11 @@ USE_HF_WEIGHTS = True
 UPLOAD_CHUNK_BYTES = 64 * 1024 * 1024
 MAX_DIRECT_UPLOAD_BYTES = 80 * 1024 * 1024
 MAX_CHUNK_RETRY = 4
+# A finalize the proxy gives up on (Cloudflare answers 524 after 100 s) keeps running on the
+# coordinator. A retry meanwhile gets 409 "Upload not open"; once the first call is done the
+# server replays its result, or 404s if it kept none. How long to keep asking, and how often:
+FINALIZE_PENDING_WAIT_S = 900
+FINALIZE_PENDING_POLL_S = 30
 
 MODEL_CONFIG = {
     "vocabSize": 151669, "dim": 1536, "nLayers": 24, "nHeads": 16, "nKvHeads": 4,
@@ -4675,7 +4681,7 @@ def _failover_url(url, urls):
             return urls[(i + 1) % len(urls)] + rest
     return url
 
-def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_total_wait_s=7200, srv=None):
+def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_total_wait_s=7200, srv=None, quiet=()):
     last_err = None; real_attempts = 0; total_waited = 0.0
     urls = orchestrator_urls(srv)
     current = url
@@ -4700,8 +4706,9 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                     detail = r.json().get("detail")
                 except Exception:
                     detail = None
-                emit("log", f"❌ {r.status_code} refused by {current}: "
-                            f"{detail if detail is not None else r.text[:300]}")
+                if r.status_code not in quiet:   # statuses the caller explains itself
+                    emit("log", f"❌ {r.status_code} refused by {current}: "
+                                f"{detail if detail is not None else r.text[:300]}")
                 if r.status_code not in (408, 425):
                     return r  # The caller needs the coordinator's rejection and its response body.
             r.raise_for_status(); return r
@@ -4780,12 +4787,46 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
                 emit("log", f"Chunk {idx + 1}/{chunks} retry {attempt}: {e}"); time.sleep(min(20, 2 ** attempt))
         emit("overlay_progress", {"done": end, "total": total}); emit("log", f"  ✓ chunk {idx + 1}/{chunks} ({end / (1024 * 1024):.1f}/{total / (1024 * 1024):.1f} MB)")
     emit("log", "Finalizing chunked upload...")
-    return _post_json_with_retry(f"{srv}/fl/submit/finalize", {"uploadId": upload_id}, h, emit, se, timeout=900, retries=2, srv=srv)
+    return _finalize_chunked_upload(srv, h, upload_id, emit, se)
+
+def _finalize_chunked_upload(srv, h, upload_id, emit, se, clock=time.monotonic):
+    """POST /fl/submit/finalize. Once an attempt has gone unanswered (5xx, timeout, dropped
+    connection), the coordinator may still be working on it: a 409 then means "wait", and a 404
+    means it no longer knows the upload, so neither is reported as a lost round."""
+    url = f"{srv}/fl/submit/finalize"; payload = {"uploadId": upload_id}
+    unanswered = 0; deadline = None; told = False
+    while True:
+        try:
+            r = _post_json_with_retry(url, payload, h, emit, se, timeout=900, retries=1, srv=srv,
+                                      quiet=(404, 409) if unanswered else ())
+        except KeyboardInterrupt: raise
+        except Exception as e:
+            unanswered += 1
+            if deadline is None: deadline = clock() + FINALIZE_PENDING_WAIT_S
+            if clock() >= deadline:
+                raise UploadUnconfirmed(f"no answer to finalize for {FINALIZE_PENDING_WAIT_S // 60} min (last: {e})")
+            emit("log", f"Finalize retry {unanswered}: {e}")
+            if se.wait(min(FINALIZE_PENDING_POLL_S, 2 ** unanswered)): raise KeyboardInterrupt("Stop requested")
+            continue
+        if unanswered and r.status_code == 409:
+            if clock() >= deadline:
+                raise UploadUnconfirmed(f"the server was still finalizing it after {FINALIZE_PENDING_WAIT_S // 60} min")
+            if not told:
+                emit("log", f"⏳ The server is still finalizing this upload from the attempt that timed out; "
+                            f"checking every {FINALIZE_PENDING_POLL_S}s for up to {FINALIZE_PENDING_WAIT_S // 60} min")
+                told = True
+            if se.wait(FINALIZE_PENDING_POLL_S): raise KeyboardInterrupt("Stop requested")
+            continue
+        if unanswered and r.status_code == 404:
+            raise UploadUnconfirmed("the coordinator no longer knows this upload: the attempt that timed out "
+                                    "most likely finished it, unless the server restarted in between")
+        return r
 
 def chunked_submit_delta(srv, h, delta_path, meta, emit, se):
     chunk_size = UPLOAD_CHUNK_BYTES
     while True:
         try: return _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size)
+        except UploadUnconfirmed: raise
         except Exception as e:
             msg = str(e)
             if ("CHUNK_TOO_LARGE" in msg or "413" in msg) and chunk_size > 8 * 1024 * 1024:
@@ -6296,6 +6337,7 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
                     if r.status_code in (413, 429, 500, 502, 503, 504):
                         r = chunked_submit_delta(srv, h, delta_path, meta, emit, se)
                     break
+                except UploadUnconfirmed: raise   # it may be in: sending it again would count it twice
                 except Exception as e:
                     body = None
                     if attempt == 2:
@@ -6324,6 +6366,7 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
                 emit("log", f"❌ Round lost — client update required (HTTP 426): {detail or 'update the client'}")
             else:
                 emit("log", f"❌ Round lost — submit failed (HTTP {code}): {detail}")
+    except UploadUnconfirmed as e: emit("log", f"⚠️ Upload not confirmed: {e}. It may still have counted.")
     except Exception as e: emit("log", f"Upload failed: {e}")
     finally:
         try: os.unlink(delta_path)
