@@ -3011,6 +3011,18 @@ def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
         return False
     return True
 
+def _placement_fixed_bytes(bs, sl, lc, cd):
+    """GPU bytes every placement needs whatever stays resident: activations, two streamed blocks,
+    the loss chunk's logits and the allocator reserve."""
+    return (N_LAYERS * bs * sl * DIM * 4 + bs * sl * (DIM * 12 + MLP_HIDDEN * 3) * 4
+            + _bytes_per_block_params() * cd * 2 + bs * lc * VOCAB_SIZE * 4 * 3
+            + int(ALLOCATOR_RESERVE_GB * 1024 ** 3))
+
+def _min_round_vram_gb(bs=2, sl=MAX_SEQ_LEN, act_bytes=4):
+    """The smallest GPU footprint a round can get down to: every block and the head streamed, loss
+    chunk 32. The defaults are an fp32 pool at the usual cohort batch, since a pool can force fp32."""
+    return (_placement_fixed_bytes(bs, sl, 32, act_bytes) + VOCAB_SIZE * DIM * act_bytes * 2) / 1024 ** 3
+
 def _plan_placement(device, backend_name, budget_gb, bs=1, sl=MAX_SEQ_LEN,
                     u8=False, loss_chunk=LOSS_CHUNK, act_bytes=None, offload=False):
     if backend_name == "ROCM":
@@ -3022,9 +3034,7 @@ def _plan_placement(device, backend_name, budget_gb, bs=1, sl=MAX_SEQ_LEN,
     cd = act_bytes if act_bytes is not None else (2 if device.type in ("cuda", "xpu") else 4)
     budget = int(max(0.0, budget_gb) * GB); per_block = _bytes_per_block_params(); head_params = VOCAB_SIZE * DIM
     opt_b = 0 if offload else (2 if u8 else 8)   # offload: Adam state lives in host RAM
-    def fixed_cost(lc):
-        return (N_LAYERS * bs * sl * DIM * 4 + bs * sl * (DIM * 12 + MLP_HIDDEN * 3) * 4
-                + per_block * cd * 2 + bs * lc * VOCAB_SIZE * 4 * 3 + int(ALLOCATOR_RESERVE_GB * GB))
+    def fixed_cost(lc): return _placement_fixed_bytes(bs, sl, lc, cd)
     blk_res = per_block * (4 + 4 + opt_b); head_res = head_params * (4 + 4 + opt_b); head_stream = head_params * cd * 2
     lc = loss_chunk
     while lc > 32 and budget - fixed_cost(lc) <= head_stream: lc //= 2
@@ -6919,13 +6929,19 @@ def _gpu_preflight(vram_gb, se, emit):
     """Run before taking a task. Re-measures free VRAM; while the GPU is occupied by another process, wait instead of
     taking a task, downloading ~2 GB of weights and failing (a full GPU cannot even create a cuBLAS handle).
     Also refreshes the auto placement budget, which was measured once at Start and stayed tiny after the other
-    process exited. CROWDGPT_MIN_FREE_VRAM_GB sets the floor (default 1.0, 0 disables). Returns False only if stopped."""
+    process exited. The floor is the smallest placement a round can use (_min_round_vram_gb) plus SAFETY_MARGIN_GB,
+    the margin the auto budget keeps below free memory: with less free, the round would join a pool and abort at
+    its first step, and the pool's other member would lose its round too. Cards whose total memory can't hold that
+    floor keep 1.0 GB, and the MX250 path keeps 1.0 GB.
+    CROWDGPT_MIN_FREE_VRAM_GB sets the floor (0 disables). Returns False only if stopped."""
     if train_backend not in ("CUDA", "ROCM"): return True
     try:
         if not torch.cuda.is_available(): return True
-        need = float(os.environ.get("CROWDGPT_MIN_FREE_VRAM_GB", "1.0") or 1.0)
+        raw = os.environ.get("CROWDGPT_MIN_FREE_VRAM_GB")
+        need = float(raw) if raw else 1.0
     except Exception: return True
     if need <= 0: return True
+    model_floor = None if (raw or _MX250_ATTN_DEVICE is not None) else _min_round_vram_gb() + SAFETY_MARGIN_GB
     waited = False; last_log = 0.0
     while not se.is_set():
         try:
@@ -6934,6 +6950,8 @@ def _gpu_preflight(vram_gb, se, emit):
             free, total = torch.cuda.mem_get_info(idx)
         except Exception: return True
         free_gb = free / 1024**3
+        if model_floor is not None and model_floor <= total / 1024**3:
+            need = max(need, model_floor)
         if free_gb >= need:
             if waited: emit('log', f"✅ GPU memory is free again ({free_gb:.1f} GB) — resuming.")
             if "auto_gb" in memory_config:
@@ -6947,7 +6965,7 @@ def _gpu_preflight(vram_gb, se, emit):
         waited = True
         if time.monotonic() - last_log > 120 or last_log == 0.0:
             last_log = time.monotonic()
-            emit('log', f"⏸️ Only {free_gb:.1f} GB of GPU memory is free ({(total - free) / 1024**3:.1f} of {total / 1024**3:.1f} GB in use "
+            emit('log', f"⏸️ Only {free_gb:.1f} GB of GPU memory is free, a round needs {need:.1f} GB ({(total - free) / 1024**3:.1f} of {total / 1024**3:.1f} GB in use "
                         f"by other programs — a game, another AI app, or an old CrowdGPT window still running). "
                         f"Waiting for it to free up; check `nvidia-smi`. Set CROWDGPT_MIN_FREE_VRAM_GB=0 to try anyway.")
             emit('status', 'waiting')
