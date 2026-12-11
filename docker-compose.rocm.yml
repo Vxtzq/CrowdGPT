@@ -31,4 +31,4 @@ services:
       PYTORCH_HIP_ALLOC_CONF: "expandable_segments:False"
       MIOPEN_CUSTOM_CACHE_DIR: /data/cache/miopen
       HIP_CACHE_DIR: /data/cache/hip
-      CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-1}"
+      CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-}"
