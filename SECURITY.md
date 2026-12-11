@@ -105,3 +105,19 @@ rejects requests whose `Host` or `Origin` it doesn't recognise, which blocks DNS
 from other web pages. Neither your account token nor the web token is ever sent to the page in events. There is no TLS: to reach
 it from another machine, prefer an SSH tunnel or a TLS reverse proxy over binding to the network. `CROWDGPT_WEB_AUTH=none`
 off loopback turns all of this off except the Host check. Details: [DOCKER.md](./DOCKER.md#5-web-ui).
+
+# Crowd research units
+
+`--research` is opt-in. The coordinator sends small paired experiments (a baseline and a candidate configuration of a
+built-in toy model), and the client never receives code. A unit is JSON. The client accepts it only if both checks pass:
+
+1. Its Ed25519 signature, over the exact bytes received, checks against a key pinned in `RESEARCH_PUBKEYS`. That key
+   is used only for research. It is not an update key, so a leaked research key cannot ship a client. With no key
+   pinned, research is off.
+2. The client's own allowlist validator accepts every field. Architecture, optimizer and schedule are enums that map
+   to code in `client.py`. Every other field is a bounded number. Unknown keys, booleans posing as numbers, NaN and
+   infinity, duplicate JSON keys and oversized models are all rejected. So a compromised research key can still only
+   ask for a built-in model with bounded settings.
+
+Training data is named only by its SHA-256. The client builds the download URL from that hash, checks the hash and
+reads the file as raw `uint16` token ids. Results are plain finite numbers, and nothing is pickled in either direction.

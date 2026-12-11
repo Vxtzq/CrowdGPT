@@ -8023,6 +8023,354 @@ def _import_crowd_web():
     return crowd_web
 
 
+# ======== CROWD RESEARCH ========
+# Opt-in (--research). The coordinator hands out small paired experiments: a baseline and a candidate
+# configuration of a *built-in* toy language model, run back to back here for the same wall-clock budget.
+# A unit is JSON data, never code. It is accepted only if (1) its Ed25519 signature over the exact received
+# bytes checks against a key pinned below and (2) this validator, independent of the server's, accepts every
+# field. Each enum maps to code in this file, which is itself covered by the signed release manifest.
+# Training data is named only by sha256 and checked after download; results are plain finite numbers.
+
+RESEARCH_PUBKEYS = []   # hex Ed25519 keys of the research signer; empty = research disabled
+RESEARCH_RUNGS = (450, 1800, 7200)
+RESEARCH_VOCAB = 50304
+RESEARCH_MEM_CAP = int(3.5 * 2 ** 30)
+RESEARCH_MAX_TTL = 24 * 3600
+RESEARCH_MAX_SHARD = 1 << 30
+RESEARCH_ARCHES = ("rope_attn", "hybrid_mingru")
+RESEARCH_OPTIMIZERS = ("adamw", "muon")
+RESEARCH_SCHEDULES = ("wsd", "cosine")
+_RESEARCH_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+_RESEARCH_SHA = re.compile(r"^[0-9a-f]{64}$")
+_RESEARCH_INTS = {"d_model": (64, 1024, 32), "n_layers": (1, 24, 1), "n_heads": (1, 16, 1),
+                  "seq_len": (64, 2048, 32), "batch": (1, 128, 1)}
+_RESEARCH_FLOATS = {"lr": (1e-5, 5e-2), "warmup_frac": (0.0, 0.5)}
+_RESEARCH_ENUMS = {"arch": RESEARCH_ARCHES, "optimizer": RESEARCH_OPTIMIZERS, "schedule": RESEARCH_SCHEDULES}
+_RESEARCH_ARM_KEYS = frozenset(_RESEARCH_INTS) | frozenset(_RESEARCH_FLOATS) | frozenset(_RESEARCH_ENUMS) | {"attn_layers"}
+_RESEARCH_UNIT_KEYS = frozenset({"v", "unit_id", "experiment_id", "rung", "time_budget_s", "seed", "data_sha256",
+                                 "arms", "issued_at", "expires_at", "nonce"})
+
+
+class ResearchRejected(ValueError): pass
+
+
+def _r_int(v, name, lo, hi):
+    if type(v) is not int or not lo <= v <= hi: raise ResearchRejected(f"{name} must be an int in [{lo}, {hi}]")
+    return v
+
+def _r_float(v, name, lo, hi):
+    if type(v) not in (int, float): raise ResearchRejected(f"{name} must be a number")
+    v = float(v)
+    if not math.isfinite(v) or not lo <= v <= hi: raise ResearchRejected(f"{name} must be finite in [{lo}, {hi}]")
+    return v
+
+def _r_keys(obj, want, name):
+    if not isinstance(obj, dict) or set(obj) != set(want): raise ResearchRejected(f"{name}: wrong or missing keys")
+    return obj
+
+def research_train_bytes(a):
+    d, n, t, b = a["d_model"], a["n_layers"], a["seq_len"], a["batch"]
+    return (RESEARCH_VOCAB * d + n * 12 * d * d) * 16 + b * t * n * d * 16 * 4 + b * t * RESEARCH_VOCAB * 8
+
+def research_validate_arm(a, mem_cap_bytes=None):
+    a = _r_keys(a, _RESEARCH_ARM_KEYS, "arm")
+    out = {}
+    for k, opts in _RESEARCH_ENUMS.items():
+        if type(a[k]) is not str or a[k] not in opts: raise ResearchRejected(f"{k} must be one of {list(opts)}")
+        out[k] = a[k]
+    for k, (lo, hi, mult) in _RESEARCH_INTS.items():
+        out[k] = _r_int(a[k], k, lo, hi)
+        if out[k] % mult: raise ResearchRejected(f"{k} must be a multiple of {mult}")
+    for k, (lo, hi) in _RESEARCH_FLOATS.items():
+        out[k] = _r_float(a[k], k, lo, hi)
+    if out["d_model"] % out["n_heads"] or out["d_model"] // out["n_heads"] < 16:
+        raise ResearchRejected("n_heads must divide d_model with head size >= 16")
+    layers = a["attn_layers"]
+    if not isinstance(layers, list) or len(layers) > out["n_layers"]: raise ResearchRejected("bad attn_layers")
+    layers = [_r_int(x, "attn_layers[]", 0, out["n_layers"] - 1) for x in layers]
+    if len(set(layers)) != len(layers): raise ResearchRejected("attn_layers must be unique")
+    if out["arch"] == "rope_attn" and layers: raise ResearchRejected("rope_attn needs attn_layers == []")
+    out["attn_layers"] = sorted(layers)
+    cap = RESEARCH_MEM_CAP if mem_cap_bytes is None else min(RESEARCH_MEM_CAP, int(mem_cap_bytes))
+    if research_train_bytes(out) > cap: raise ResearchRejected("arm exceeds this machine's memory cap")
+    return out
+
+def research_validate_unit(u, mem_cap_bytes=None):
+    u = _r_keys(u, _RESEARCH_UNIT_KEYS, "unit")
+    if type(u["v"]) is not int or u["v"] != 1: raise ResearchRejected("unsupported unit version")
+    for k in ("unit_id", "experiment_id", "nonce"):
+        if type(u[k]) is not str or not _RESEARCH_ID.match(u[k]): raise ResearchRejected(f"bad {k}")
+    if type(u["data_sha256"]) is not str or not _RESEARCH_SHA.match(u["data_sha256"]):
+        raise ResearchRejected("bad data_sha256")
+    rung = _r_int(u["rung"], "rung", 0, len(RESEARCH_RUNGS) - 1)
+    if _r_int(u["time_budget_s"], "time_budget_s", 1, max(RESEARCH_RUNGS)) != RESEARCH_RUNGS[rung]:
+        raise ResearchRejected("time_budget_s must match the rung")
+    _r_int(u["seed"], "seed", 0, 2 ** 31 - 1)
+    issued, expires = _r_float(u["issued_at"], "issued_at", 0, 1e11), _r_float(u["expires_at"], "expires_at", 0, 1e11)
+    if not issued < expires <= issued + RESEARCH_MAX_TTL: raise ResearchRejected("bad expiry window")
+    arms = _r_keys(u["arms"], ("baseline", "candidate"), "arms")
+    out = dict(u)
+    out["arms"] = {k: research_validate_arm(v, mem_cap_bytes) for k, v in arms.items()}
+    return out
+
+def _research_loads(data):
+    def pairs(kv):
+        d = {}
+        for k, v in kv:
+            if k in d: raise ResearchRejected(f"duplicate key {k!r}")
+            d[k] = v
+        return d
+    def const(c): raise ResearchRejected(f"non-finite number {c}")
+    if not isinstance(data, (bytes, bytearray)) or len(data) > 64 * 1024: raise ResearchRejected("bad unit size")
+    try: return json.loads(bytes(data).decode("ascii"), object_pairs_hook=pairs, parse_constant=const)
+    except (UnicodeDecodeError, json.JSONDecodeError) as e: raise ResearchRejected(f"bad json: {e}") from None
+
+def research_verify_unit(payload, signature_hex, pubkeys=None, seen=None, now=None, mem_cap_bytes=None):
+    keys = RESEARCH_PUBKEYS if pubkeys is None else pubkeys
+    if not keys: raise ResearchRejected("no research key pinned in this release")
+    try: sig = bytes.fromhex(str(signature_hex))
+    except ValueError: raise ResearchRejected("bad signature encoding") from None
+    if not any(ed25519_verify(bytes.fromhex(k), bytes(payload), sig) for k in keys):
+        raise ResearchRejected("bad signature")
+    u = research_validate_unit(_research_loads(payload), mem_cap_bytes)
+    now = time.time() if now is None else now
+    if now >= u["expires_at"]: raise ResearchRejected("unit expired")
+    if now < u["issued_at"] - 300: raise ResearchRejected("unit issued in the future")
+    if seen is not None:
+        if u["nonce"] in seen: raise ResearchRejected("unit replayed")
+        seen.add(u["nonce"])
+    return u
+
+def research_fetch_shard(srv, sha, cache_dir=None):
+    """Download the token shard named by ``sha`` (uint16 token ids), check the hash, cache it by hash."""
+    if type(sha) is not str or not _RESEARCH_SHA.match(sha): raise ResearchRejected("bad shard hash")
+    cache_dir = Path(cache_dir or CHECKPOINT_DIR / "research")
+    path = cache_dir / f"{sha}.bin"
+    if not path.exists():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        h, size, tmp = hashlib.sha256(), 0, path.with_suffix(".part")
+        with requests.get(f"{srv.rstrip('/')}/research/data/{sha}", stream=True, timeout=60) as r:
+            r.raise_for_status()
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_content(1 << 20):
+                    size += len(chunk)
+                    if size > RESEARCH_MAX_SHARD: break
+                    h.update(chunk); f.write(chunk)
+        if size > RESEARCH_MAX_SHARD or h.hexdigest() != sha or size % 2:
+            tmp.unlink(missing_ok=True); raise ResearchRejected("shard hash or size mismatch")
+        os.replace(tmp, path)
+    elif hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+        path.unlink(missing_ok=True); raise ResearchRejected("cached shard corrupt")
+    toks = np.frombuffer(path.read_bytes(), dtype=np.uint16)
+    if toks.size and int(toks.max()) >= RESEARCH_VOCAB: raise ResearchRejected("shard has out-of-vocab ids")
+    return toks
+
+
+# ---- built-in models (the only code a unit can select) ----
+def _r_log_g(x): return torch.where(x >= 0, torch.log(F.relu(x) + 0.5), -F.softplus(-x))
+
+class _RMinGRU(nn.Module):
+    """minGRU (Feng et al. 2024) with a log-space parallel scan."""
+    def __init__(self, d):
+        super().__init__(); self.ln = nn.LayerNorm(d); self.zh = nn.Linear(d, 4 * d, bias=False); self.o = nn.Linear(2 * d, d, bias=False)
+    def forward(self, x):
+        k, hx = self.zh(self.ln(x)).chunk(2, -1)
+        log_a, log_b = -F.softplus(k), -F.softplus(-k) + _r_log_g(hx)
+        a_star = torch.cumsum(log_a, 1)
+        return x + self.o(torch.exp(a_star + torch.logcumsumexp(log_b - a_star, 1)))
+
+class _RAttn(nn.Module):
+    def __init__(self, d, heads, rope):
+        super().__init__(); self.ln = nn.LayerNorm(d); self.qkv = nn.Linear(d, 3 * d, bias=False); self.o = nn.Linear(d, d, bias=False)
+        self.h, self.rope = heads, rope
+    def forward(self, x):
+        B, T, D = x.shape
+        q, k, v = self.qkv(self.ln(x)).view(B, T, 3, self.h, D // self.h).permute(2, 0, 3, 1, 4)
+        if self.rope:
+            hd = D // self.h
+            f = 1.0 / (10000 ** (torch.arange(0, hd, 2, device=x.device, dtype=torch.float32) / hd))
+            ang = torch.outer(torch.arange(T, device=x.device, dtype=torch.float32), f)
+            cos, sin = ang.cos().to(q.dtype), ang.sin().to(q.dtype)
+            def rot(t):
+                t1, t2 = t[..., ::2], t[..., 1::2]
+                return torch.stack((t1 * cos - t2 * sin, t1 * sin + t2 * cos), -1).flatten(-2)
+            q, k = rot(q), rot(k)
+        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        return x + self.o(y.transpose(1, 2).reshape(B, T, D))
+
+class _RMLP(nn.Module):
+    def __init__(self, d):
+        super().__init__(); self.ln = nn.LayerNorm(d); self.up = nn.Linear(d, 4 * d, bias=False); self.down = nn.Linear(4 * d, d, bias=False)
+    def forward(self, x): return x + self.down(F.gelu(self.up(self.ln(x))))
+
+class ResearchLM(nn.Module):
+    """rope_attn: RoPE attention + MLP in every layer. hybrid_mingru: minGRU + MLP, NoPE attention at attn_layers."""
+    def __init__(self, a):
+        super().__init__()
+        d, rope = a["d_model"], a["arch"] == "rope_attn"
+        self.emb = nn.Embedding(RESEARCH_VOCAB, d); nn.init.normal_(self.emb.weight, std=0.02)
+        mix = lambda i: _RAttn(d, a["n_heads"], True) if rope else (_RAttn(d, a["n_heads"], False) if i in a["attn_layers"] else _RMinGRU(d))
+        self.body = nn.Sequential(*[nn.Sequential(mix(i), _RMLP(d)) for i in range(a["n_layers"])])
+        self.ln = nn.LayerNorm(d)
+    def forward(self, x): return self.ln(self.body(self.emb(x))) @ self.emb.weight.T
+
+def _r_newton_schulz(G, steps=5):
+    a, b, c = 3.4445, -4.7750, 2.0315
+    X = G.float(); tall = X.shape[0] > X.shape[1]
+    if tall: X = X.T
+    X = X / (X.norm() + 1e-7)
+    for _ in range(steps):
+        A = X @ X.T; X = a * X + (b * A + c * A @ A) @ X
+    return (X.T if tall else X).to(G.dtype)
+
+class _RMuon(torch.optim.Optimizer):
+    """Muon for 2-D hidden matrices, with update scaling 0.2*sqrt(max dim) so lr matches AdamW's."""
+    def __init__(self, params, lr, momentum=0.95, weight_decay=0.01):
+        super().__init__(list(params), dict(lr=lr, momentum=momentum, weight_decay=weight_decay))
+    @torch.no_grad()
+    def step(self):
+        for g in self.param_groups:
+            for p in g["params"]:
+                if p.grad is None: continue
+                buf = self.state[p].setdefault("m", torch.zeros_like(p))
+                buf.mul_(g["momentum"]).add_(p.grad)
+                u = _r_newton_schulz(p.grad.add(buf, alpha=g["momentum"])) * (0.2 * max(p.shape) ** 0.5)
+                p.mul_(1 - g["lr"] * g["weight_decay"]).add_(u, alpha=-g["lr"])
+
+def _r_adamw(model, a):
+    return [torch.optim.AdamW(model.parameters(), lr=a["lr"], betas=(0.9, 0.95), weight_decay=0.1)]
+
+def _r_muon(model, a):
+    hidden = [p for n, p in model.named_parameters() if p.ndim == 2 and not n.startswith("emb")]
+    rest = [p for n, p in model.named_parameters() if not (p.ndim == 2 and not n.startswith("emb"))]
+    return [_RMuon(hidden, lr=a["lr"]), torch.optim.AdamW(rest, lr=a["lr"], betas=(0.9, 0.95), weight_decay=0.1)]
+
+def _r_wsd(frac, warm):
+    if frac < warm: return frac / max(warm, 1e-9)
+    return 1.0 if frac < 0.8 else max(0.0, (1.0 - frac) / 0.2)
+
+def _r_cosine(frac, warm):
+    if frac < warm: return frac / max(warm, 1e-9)
+    return 0.5 * (1 + math.cos(math.pi * min(1.0, (frac - warm) / max(1e-9, 1 - warm))))
+
+_RESEARCH_OPTIM = {"adamw": _r_adamw, "muon": _r_muon}
+_RESEARCH_SCHED = {"wsd": _r_wsd, "cosine": _r_cosine}
+
+def _research_batches(tokens, a, seed, device):
+    """Seeded batches from the first 95% of the shard; both arms of a unit see the same sequence."""
+    T, B = a["seq_len"], a["batch"]
+    hi = int(len(tokens) * 0.95) - T - 1
+    if hi <= 0: raise ResearchRejected("shard too small for seq_len")
+    g = np.random.default_rng(seed)
+    while True:
+        idx = g.integers(0, hi, B)
+        x = torch.from_numpy(np.stack([tokens[i:i + T + 1].astype(np.int64) for i in idx]))
+        yield x[:, :-1].to(device), x[:, 1:].to(device)
+
+@torch.no_grad()
+def _research_heldout(model, tokens, a, device, n_batches=4):
+    T, B = a["seq_len"], a["batch"]
+    lo = int(len(tokens) * 0.95)
+    starts = np.linspace(lo, len(tokens) - T - 2, n_batches * B).astype(np.int64)
+    model.eval(); total = 0.0
+    for i in range(n_batches):
+        x = torch.from_numpy(np.stack([tokens[s:s + T + 1].astype(np.int64) for s in starts[i * B:(i + 1) * B]])).to(device)
+        total += F.cross_entropy(model(x[:, :-1]).flatten(0, 1).float(), x[:, 1:].flatten()).item()
+    model.train()
+    return total / n_batches
+
+def _research_sync(device):
+    if str(device).startswith("cuda"): torch.cuda.synchronize()
+    elif str(device) == "mps": torch.mps.synchronize()
+
+def research_run_arm(a, tokens, budget_s, seed, device, eval_points=16, clock=time.perf_counter):
+    """Train one arm for ``budget_s`` seconds of training time (evals excluded); return its held-out loss curve."""
+    torch.manual_seed(seed)
+    model = ResearchLM(a).to(device)
+    opts = _RESEARCH_OPTIM[a["optimizer"]](model, a)
+    sched = _RESEARCH_SCHED[a["schedule"]]
+    for o in opts:
+        for g in o.param_groups: g["base_lr"] = g["lr"]
+    batches = _research_batches(tokens, a, seed, device)
+    every = budget_s / max(1, min(64, int(eval_points)))
+    trained, next_eval, steps, curve = 0.0, every, 0, []
+    while trained < budget_s:
+        f = sched(trained / budget_s, a["warmup_frac"])
+        for o in opts:
+            for g in o.param_groups: g["lr"] = g["base_lr"] * f
+        t0 = clock()
+        x, y = next(batches)
+        loss = F.cross_entropy(model(x).flatten(0, 1).float(), y.flatten())
+        loss.backward()
+        for o in opts: o.step(); o.zero_grad(set_to_none=True)
+        _research_sync(device)
+        trained += clock() - t0; steps += 1
+        if trained >= next_eval or trained >= budget_s:
+            h = _research_heldout(model, tokens, a, device)
+            if not math.isfinite(h): break
+            t = min(trained, budget_s * 1.1)
+            if not curve or t > curve[-1]["t"]: curve.append({"t": round(t, 3), "loss": round(min(h, 20.0), 5)})
+            next_eval += every
+    if not curve: curve.append({"t": round(max(trained, 1e-3), 3), "loss": 20.0})
+    del model, opts
+    return {"curve": curve[:64], "tokens": steps * a["batch"] * a["seq_len"], "steps": steps}
+
+def _research_device_class(device):
+    d = str(device)
+    if d.startswith("cuda"): return "rocm" if torch.version.hip else "cuda"
+    return d if d in ("mps", "cpu", "xpu") else "other"
+
+def research_run_unit(u, tokens, device):
+    """Run baseline then candidate on this machine with the same seed, data order and time budget."""
+    out = {"device": _research_device_class(device)}
+    for name in ("baseline", "candidate"):
+        out[name] = research_run_arm(u["arms"][name], tokens, u["time_budget_s"], u["seed"], device)
+    return out
+
+def research_once(srv, token, device, seen, mem_cap_bytes=None):
+    """Fetch, verify, run and report one unit. Returns False when there is no work."""
+    h = {"Authorization": f"Bearer {token}"}
+    r = requests.get(f"{srv.rstrip('/')}/research/unit", headers=h, timeout=30)
+    if r.status_code == 204: return False
+    r.raise_for_status()
+    body = r.json()
+    payload = str(body["payload"]).encode("ascii")
+    u = research_verify_unit(payload, body["signature"], seen=seen, mem_cap_bytes=mem_cap_bytes)
+    tokens = research_fetch_shard(srv, u["data_sha256"])
+    log.info(f"[research] unit {u['unit_id'][:8]} rung {u['rung']}: 2 x {u['time_budget_s']}s")
+    result = research_run_unit(u, tokens, device)
+    data = json.dumps(result, allow_nan=False, separators=(",", ":")).encode()
+    requests.post(f"{srv.rstrip('/')}/research/result/{u['unit_id']}", data=data,
+                  headers={**h, "Content-Type": "application/json"}, timeout=60).raise_for_status()
+    log.info(f"[research] submitted {u['unit_id'][:8]}: baseline {result['baseline']['curve'][-1]['loss']:.4f}, "
+             f"candidate {result['candidate']['curve'][-1]['loss']:.4f}")
+    return True
+
+def run_research(args):
+    """--research: run research units only, until interrupted or --rounds units are done."""
+    if not RESEARCH_PUBKEYS:
+        log.error("[research] this release pins no research key; research is disabled"); return 2
+    token = args.token or os.environ.get("CROWDGPT_TOKEN")
+    if not token and AUTH_TOKEN_FILE.exists():
+        try: token = json.loads(AUTH_TOKEN_FILE.read_text(encoding="utf-8")).get("token")
+        except Exception: token = None
+    if not token: log.error("[research] log in first (--login); units go to accounts"); return 2
+    if torch.cuda.is_available(): device = "cuda"
+    elif torch.backends.mps.is_available(): device = "mps"
+    else: device = "cpu"
+    cap = int(args.vram_gb * 2 ** 30) if args.vram_gb else None
+    seen, done = set(), 0
+    while not args.rounds or done < args.rounds:
+        try:
+            if research_once(args.server, token, device, seen, cap): done += 1
+            else: time.sleep(60)
+        except ResearchRejected as e:
+            log.warning(f"[research] unit rejected: {e}"); time.sleep(60)
+        except requests.RequestException as e:
+            log.warning(f"[research] {e}; retrying in 60s"); time.sleep(60)
+    return 0
+# ======== END CROWD RESEARCH ========
+
 def parse_args():
     p = argparse.ArgumentParser(prog="client.py", description="CrowdGPT client. Runs GUI by default; use --headless for SSH/servers.", formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     p.add_argument("--headless", action="store_true", help="no window; train in the terminal")
@@ -8053,6 +8401,8 @@ def parse_args():
                    default=int(os.environ.get("CROWDGPT_DILOCO_INNER", "0") or 0),
                    help="DiLoCo inner steps per outer round (0 = sync every round, v1 behaviour)")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--research", action="store_true",
+                   help="opt in to crowd research: run signed, declarative experiment units (built-in models only)")
     p.add_argument("--debug", action="store_true")
     p.add_argument("--tui", action="store_true", help="force the full-screen terminal dashboard in headless mode")
     p.add_argument("--no-tui", action="store_true", help="use plain log lines instead of the dashboard")
@@ -8407,6 +8757,7 @@ def run_web(args, stop_event=None):
 
 def _pick_runner(args):
     """--web serves the UI over HTTP (with or without --headless, no TUI); else headless or the window."""
+    if getattr(args, "research", False): return run_research
     if args.web: return run_web
     return run_headless if args.headless else run_gui
 
