@@ -10,6 +10,8 @@ v4.18 changes
   - Linux watchdog: a page showing the login form while signed in (web view reset on its own) is detected within about 12 s and
     the session is put back. On Qt a reload cannot bring the pywebview bridge back (QtWebEngine hit pthread_create EAGAIN /
     bad_alloc, then "Registered new object after initialization"): the client restarts itself and resumes training, at most twice.
+  - Stop after current task: a button (GUI/web) / the x key (terminal dashboard) stops training
+    once the current task finishes and uploads, instead of aborting it. Clicking/pressing again cancels.
 
 v4.17 and older: see git history.
 v4.13 changes
@@ -3932,7 +3934,7 @@ class HeartbeatManager:
             except Exception: pass
             self.shutdown.wait(timeout=15)
 
-def wait_for_round(srv, h, se, emit):
+def wait_for_round(srv, h, se, emit, stop_after=None):
     overlay_on = False
     last_error = None
     last_cutoff_round = None
@@ -3943,7 +3945,7 @@ def wait_for_round(srv, h, se, emit):
     def hide():
         nonlocal overlay_on
         if overlay_on: emit('overlay_hide', {}); overlay_on = False
-    while not se.is_set():
+    while not se.is_set() and not (stop_after is not None and stop_after.is_set()):
         try:
             r = _get_with_failover(srv, "/fl/round_status", headers=h, timeout=30,
                                    emit=emit, se=se)
@@ -3960,7 +3962,7 @@ def wait_for_round(srv, h, se, emit):
                         last_cutoff_round = round_number
                 emit('status', 'waiting'); show_wait()
                 for _ in range(30):
-                    if se.is_set(): hide(); return None
+                    if se.is_set() or (stop_after is not None and stop_after.is_set()): hide(); return None
                     time.sleep(1)
             elif r.status_code == 403:
                 detail = _http_detail(r); hide()
@@ -4017,9 +4019,9 @@ def _wait_auth_rejected(se, emit, state=[0.0, 30.0]):
                 "If this persists, press Logout and sign in again.")
     se.wait(state[1]); state[1] = min(300.0, state[1] * 2)
 
-def fetch_task_metadata(srv, h, se, emit, hb=None):
+def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
     bad_4xx = 0
-    while not se.is_set() and (not hb or not hb.should_stop()):
+    while not se.is_set() and not (stop_after is not None and stop_after.is_set()) and (not hb or not hb.should_stop()):
         try:
             r = _get_with_failover(srv, "/fl/task?format=bf16&skip_weights=true",
                                    headers={**(h or {}), **_hardware_headers()},
@@ -4049,7 +4051,7 @@ def fetch_task_metadata(srv, h, se, emit, hb=None):
                 try: r.close()
                 except Exception: pass
                 for _ in range(10):
-                    if se.is_set() or (hb and hb.should_stop()): return None
+                    if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
                     time.sleep(1)
                 continue
             if r.status_code == 200:
@@ -4062,7 +4064,7 @@ def fetch_task_metadata(srv, h, se, emit, hb=None):
                         if fill and total: emit('log', f"⏳ Pool matchmaking {fill}/{total} (waiting for peers)")
                         elif md.get("message"): emit('log', f"⏳ {md.get('message')}")
                         for _ in range(10):
-                            if se.is_set() or (hb and hb.should_stop()): return None
+                            if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
                             time.sleep(1)
                         continue
                     return md
@@ -4087,7 +4089,7 @@ def fetch_task_metadata(srv, h, se, emit, hb=None):
             time.sleep(10)
         except (AuthRejected, CoordinatorRejected): raise
         except Exception as e:
-            if se.is_set() or (hb and hb.should_stop()): return None
+            if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
             emit('log', f"Task metadata fetch failed: {e}"); time.sleep(10)
     return None
 
@@ -6455,7 +6457,7 @@ class UserActivityMonitor:
             pass
         return reasons, False
 
-def run_single_round_wrapper(srv, at, se, emit):
+def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     global train_device, train_backend
     timing = TimingRecorder.from_env()
     round_started = time.monotonic()
@@ -6464,7 +6466,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     if DEVICE_ID: h["X-Client-Device"] = DEVICE_ID
     h["X-Client-Version"] = CLIENT_VERSION   # the server version-gates /fl/submit too
     h["X-Client-Engram-Codec"] = ENGRAM_CODEC_CAPABILITY
-    emit('status', 'waiting'); rs = wait_for_round(srv, h, se, emit)
+    emit('status', 'waiting'); rs = wait_for_round(srv, h, se, emit, stop_after=stop_after)
     if not rs:
         timing.finish(ok=False, error="no_round")
         return
@@ -6482,7 +6484,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     last_step_loss = None
     exc_type = None; exc_text = ""
     try:
-        emit('log', "Fetching task metadata..."); md = fetch_task_metadata(srv, h, se, emit, hb=hb)
+        emit('log', "Fetching task metadata..."); md = fetch_task_metadata(srv, h, se, emit, hb=hb, stop_after=stop_after)
         if md is None: return
         tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = _parse_task_meta(md, emit)
         cc_lr, cc_lr_from_srv = _parse_target_lr(md, emit=emit)
@@ -7048,6 +7050,7 @@ class PywebviewSink:
 class Api:
     def __init__(self):
         self.window = None; self.stop_event = threading.Event(); self.thread = None; self._activity_monitor = None
+        self.stop_after_current_event = threading.Event()
         self._hw_changed = False   # GPU/backend picked mid-run; _rs applies it before the next round
         self.auth_token = None; self.username = None; self.server_url = DEFAULT_SERVER
         self._lp = 0.0
@@ -7233,6 +7236,9 @@ class Api:
             return
         self._stop_activity_monitor()
         self.stop_event.clear()
+        _sac = getattr(self, "stop_after_current_event", None)
+        if _sac is None: _sac = self.stop_after_current_event = threading.Event()
+        _sac.clear()
         if _activity_pause_enabled():
             self._activity_monitor = UserActivityMonitor(self.stop_event, self.emit)
             self._activity_monitor.start()
@@ -7242,8 +7248,28 @@ class Api:
 
     def stop(self):
         self.stop_event.set()
+        _sac = getattr(self, "stop_after_current_event", None)
+        if _sac is not None: _sac.clear()
         self._stop_activity_monitor()
         self.emit('stopped', {})
+    def stop_after_current(self):
+        """Toggle 'stop after the current task': set/clear the deferred flag the
+        round loop checks between tasks. Never touches stop_event, so the
+        current round trains and uploads normally."""
+        ev = getattr(self, "stop_after_current_event", None)
+        if ev is None:
+            self.stop_after_current_event = ev = threading.Event()
+        if not (getattr(self, "thread", None) is not None and self.thread.is_alive()):
+            self.emit('log', "Stop after current task: nothing is running.")
+            return
+        if ev.is_set():
+            ev.clear()
+            self.emit('log', "▶ Stop-after-current cancelled; training continues.")
+            self.emit('stop_after_current', {'pending': False})
+        else:
+            ev.set()
+            self.emit('log', "⏹ Stop after current task armed: training stops when the current task finishes. Click again to cancel.")
+            self.emit('stop_after_current', {'pending': True})
     def set_ui_pref(self, key, value):
         """Called by the desktop page when the theme, custom CSS or tab icon changes."""
         _save_ui_pref(key, value)
@@ -7291,6 +7317,8 @@ class Api:
 
     def logout(self):
         self.stop_event.set()                                      # stops training after the current step; a new login can't start until it has ended
+        _sac = getattr(self, "stop_after_current_event", None)
+        if _sac is not None: _sac.clear()
         self._stop_activity_monitor()
         self.auth_token = None; self.username = None
         try: AUTH_TOKEN_FILE.unlink(missing_ok=True)
@@ -7305,6 +7333,9 @@ class Api:
         self.emit('log', f"Reached {self.max_rounds} rounds."); return True
 
     def _rs(self):
+        sac = getattr(self, "stop_after_current_event", None)
+        if sac is None: sac = self.stop_after_current_event = threading.Event()
+        pending = lambda: sac.is_set()
         start_tokenizer_loader()
         if _GUI_MODE and _HW_PROBE.get("data") is None:
             hw_probe(warm=True)
@@ -7314,15 +7345,17 @@ class Api:
             self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return
         round_count = 0; fails = 0
         while not self.stop_event.is_set():
+            if pending(): self.emit('log', "⏹ Stopping as requested (stop after current task)."); break
             if self._hw_changed:   # GPU or backend picked during the last round: switch between rounds
                 self._hw_changed = False
                 try: _do_backend_setup(self.selected_backend, self.vram_gb, self.emit)
                 except Exception as e:
                     self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return
             if not _gpu_preflight(self.vram_gb, self.stop_event, self.emit): break
+            if pending(): self.emit('log', "⏹ Stopping as requested (stop after current task)."); break
             round_count += 1; apply_vram_override(self.vram_gb)
             self.emit('log', f"{'='*40}\nStarting Round Cycle #{round_count}\n{'='*40}")
-            try: run_single_round_wrapper(self.server_url, self.auth_token, self.stop_event, self.emit)
+            try: run_single_round_wrapper(self.server_url, self.auth_token, self.stop_event, self.emit, stop_after=sac)
             except AuthRejected:
                 self.auth_token = None; self.emit('status', 'idle'); self.emit('log', "🔒 Session expired — please log in again.")
                 try: AUTH_TOKEN_FILE.unlink(missing_ok=True)
@@ -7349,13 +7382,14 @@ class Api:
                 fails += 1
             else: fails = 0
             if self.stop_event.is_set(): break
+            if pending(): self.emit('log', "⏹ Stopping after the current task (as requested)."); break
             if self._round_cap_reached(round_count): break
             wait_s = 10 if not fails else min(10 * 2 ** (fails - 1), 300)     # back off on repeated failures: each retry re-downloads the weights
             self._check_updates_between_rounds(); self.emit('status', 'waiting')
             self.emit('log', f"✅ Round complete. Auto-relaunching next round in {wait_s}s..." if not fails
                       else f"⚠️ Round failed ({fails} in a row). Retrying in {wait_s}s...")
             for _ in range(wait_s):
-                if self.stop_event.is_set(): break
+                if self.stop_event.is_set() or pending(): break
                 time.sleep(1)
         self.emit('status', 'idle'); self.emit('log', "👋 Training stopped by user.")
 
@@ -7512,11 +7546,14 @@ class HeadlessRunControl:
         self.quit_event = threading.Event()
         self.pause_event = threading.Event()
         self.halt_event = threading.Event()
+        self.stop_after_current_event = threading.Event()
 
     def request_quit(self, announce=True):
         if self.quit_event.is_set():
             return
         self.quit_event.set()
+        _sac = getattr(self, "stop_after_current_event", None)
+        if _sac is not None: _sac.clear()
         self.halt_event.set()
         if announce:  # never log from a signal handler; logging can deadlock
             log.info("Stopping at the next safe step…")
@@ -7536,6 +7573,18 @@ class HeadlessRunControl:
             if self.dashboard:
                 self.dashboard.set_paused(True)
             log.info("Training stopped at the next safe step. Press s to start again.")
+    def toggle_stop_after_current(self):
+        if self.quit_event.is_set():
+            return
+        ev = getattr(self, "stop_after_current_event", None)
+        if ev is None:
+            self.stop_after_current_event = ev = threading.Event()
+        if ev.is_set():
+            ev.clear()
+            log.info("Stop-after-current cancelled; training continues.")
+        else:
+            ev.set()
+            log.info("Stop after current task armed: will stop when the current task finishes. Press x again to cancel.")
 
     def wait_while_paused(self):
         while not self.quit_event.is_set() and self.pause_event.is_set():
@@ -7555,6 +7604,7 @@ class TerminalDashboard:
         self._key_stop = threading.Event()
         self._on_toggle = None
         self._on_quit = None
+        self._on_stop_after_current = None
         self.paused = False
         self._logs = deque(maxlen=300)
         self._losses = deque(maxlen=240)
@@ -7818,7 +7868,7 @@ class TerminalDashboard:
             activity = self._activity_panel(snap, wide, column_width)
             idle = snap["status"] in ("idle", "stopped", "error")
             action = "start" if snap["paused"] or idle else "stop"
-            footer = Text(f"[s] {action} training   [q] quit   ·   Ctrl+C quit   ·   --no-tui for plain logs", style="dim")
+            footer = Text(f"[s] {action} training   [x] stop after current task   [q] quit   ·   Ctrl+C quit   ·   --no-tui for plain logs", style="dim")
 
             layout = Layout()
             layout.split_column(
@@ -7850,10 +7900,11 @@ class TerminalDashboard:
         except Exception as exc:
             return Panel(Text(f"Dashboard render error: {exc}", style="red"), title="CrowdGPT")
 
-    def bind_controls(self, on_toggle, on_quit):
+    def bind_controls(self, on_toggle, on_quit, on_stop_after_current=None):
         """Read single keys from the terminal without blocking Rich's refresh."""
         self._on_toggle = on_toggle
         self._on_quit = on_quit
+        self._on_stop_after_current = on_stop_after_current
         try:
             if not sys.stdin or not sys.stdin.isatty():
                 return False
@@ -7877,6 +7928,8 @@ class TerminalDashboard:
         if key in ("s", " "):
             if self._on_toggle:
                 self._on_toggle()
+        elif key == "x":
+            if getattr(self, "_on_stop_after_current", None): self._on_stop_after_current()
         elif key in ("q", "\x03"):
             self._key_stop.set()
             if self._on_quit:
@@ -8171,7 +8224,7 @@ def run_headless(args):
     control = HeadlessRunControl(dashboard)
     rc = 1
     try:
-        if not dashboard.bind_controls(control.toggle, control.request_quit):
+        if not dashboard.bind_controls(control.toggle, control.request_quit, control.toggle_stop_after_current):
             log.info("Keyboard controls unavailable; use Ctrl+C to quit.")
         rc = _run_headless(args, dashboard.emit, dashboard, control)
         return rc
@@ -8222,6 +8275,8 @@ def _run_headless(args, emit, dashboard=None, control=None):
 
     if not args.no_tokenizer: _load_tokenizer_worker()
     stop_event = control.halt_event
+    sac = getattr(control, "stop_after_current_event", None)
+    if sac is None: sac = control.stop_after_current_event = threading.Event()
     _install_stop_signal_handlers(stop_event, lambda: control.request_quit(announce=False))
 
     if args.dry_run:
@@ -8237,10 +8292,11 @@ def _run_headless(args, emit, dashboard=None, control=None):
             control.wait_while_paused()
             if control.quit_event.is_set(): break
             continue
+        if sac.is_set(): log.info("⏹ Stopping as requested (stop after current task)."); break
         if not _gpu_preflight(args.vram_gb, stop_event, emit): break
         round_count += 1; apply_vram_override(args.vram_gb)
         log.info(f"Round {round_count}" + (f"/{max_rounds}" if max_rounds else ""))
-        try: run_single_round_wrapper(args.server, auth_token, stop_event, emit)
+        try: run_single_round_wrapper(args.server, auth_token, stop_event, emit, stop_after=sac)
         except AuthRejected: return 2
         except CoordinatorRejected:
             _join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None)); return 7   # let an earlier round's upload finish; if the user quit, wait at most 15s (a second Ctrl+C force-quits)
@@ -8263,6 +8319,7 @@ def _run_headless(args, emit, dashboard=None, control=None):
             import traceback; log.error(f"Round failed: {e}"); log.error(traceback.format_exc()[-2000:])
 
         if control.quit_event.is_set(): break
+        if sac.is_set(): log.info("⏹ Stopping after the current task (as requested)."); break
         if control.pause_event.is_set():
             control.wait_while_paused()
             if control.quit_event.is_set(): break
@@ -8270,7 +8327,9 @@ def _run_headless(args, emit, dashboard=None, control=None):
         if max_rounds and round_count >= max_rounds: break
         if not args.no_update: _check_updates_between_rounds(emit)
         if control.quit_event.is_set(): break
-        stop_event.wait(timeout=10.0)
+        for _ in range(100):
+            if stop_event.is_set() or sac.is_set(): break
+            stop_event.wait(0.1)
     # normal end of the run: the last round's upload must finish however long it takes; on quit wait at most 15s
     _join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None))
     return 0

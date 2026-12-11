@@ -382,8 +382,11 @@ class RenderWebHtml(unittest.TestCase):
 
     def test_shim_wires_bridge(self):
         out = cw.render_web_html(_HTML, {})
-        for needle in (".methods.forEach", "'/api/'", "response.ok", "EventSource('/events')", "handleEvent", "pywebviewready"):
+        for needle in (".methods.forEach", "'/api/'", "response.ok", "EventSource('/events')", "handleEvent", "pywebviewready",
+                       'id="btn-stop-after-current"', "'stop_after_current',", "cancel_stop_after_current"):
             self.assertIn(needle, out)
+        self.assertGreaterEqual(out.count("stop_after_current:"), 5)   # one entry per locale dict
+        self.assertGreaterEqual(out.count("cancel_stop_after_current:"), 5)
 
     def test_rest_of_page_unchanged(self):
         out = cw.render_web_html(_HTML, {})
@@ -985,6 +988,7 @@ class _RecordingApi(_FakeApi):
     def login_anon(self): self._rec("login_anon")
     def start(self): self._rec("start")
     def stop(self): self._rec("stop")
+    def stop_after_current(self): self._rec("stop_after_current")
     def logout(self): self._rec("logout")
     def emit(self, ev, data): self._rec("emit", ev, data)
     def _rs(self): self._rec("_rs")
@@ -1002,7 +1006,7 @@ class WebApiDispatch(unittest.TestCase):
         cases = [
             ("get_backends", []), ("set_gpu", [1]), ("set_vram", [6.5]), ("set_backend", ["cpu"]),
             ("login", ["https://s", "u", "pw", True]), ("register", ["https://s", "u", "e@x", "pw"]),
-            ("login_anon", []), ("start", []), ("stop", []), ("logout", []),
+            ("login_anon", []), ("start", []), ("stop", []), ("stop_after_current", []), ("logout", []),
         ]
         for name, args in cases:
             with self.subTest(name=name):

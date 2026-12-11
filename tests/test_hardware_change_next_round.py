@@ -43,7 +43,7 @@ class HardwareChangeMidRound(unittest.TestCase):
         """Run _rs for ROUNDS rounds, calling `change` during the first. Returns each round's outcome."""
         outcome = []
 
-        def round_fn(srv, tok, se, emit):
+        def round_fn(srv, tok, se, emit, **_kw):
             if len(outcome) == 0:
                 change()
             # run_single_round_wrapper's loop ends on se and then skips the upload

@@ -1007,7 +1007,7 @@ class Cli(unittest.TestCase):
         uploaded, upload_gate, file_seen_by_uploader = [], threading.Event(), []
         def fake_upload(srv, h, path, size, meta, emit, se):
             uploaded.append(path); threading.Event.wait(upload_gate, 10); file_seen_by_uploader.append(Path(path).exists())
-        def end_of_training(srv, h, se, emit, hb=None):
+        def end_of_training(srv, h, se, emit, hb=None, **_kw):
             # stands in for a finished training run: write the delta, hand it over, end the round
             self.assertTrue(threading.Event.wait(hb_entered, 5), "heartbeat check never started")
             delta.write_bytes(b"delta")
