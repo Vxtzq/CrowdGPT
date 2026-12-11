@@ -329,8 +329,10 @@ for plain log lines, or `--tui` to force the dashboard.
 While the dashboard is running:
 
 - `s` stops training at the next safe step; press `s` again to start a new round.
+- `x` stops after the current task finishes and uploads, instead of aborting it mid-round; press `x`
+  again before the round ends to cancel. If no task is in flight, training stops before the next one starts.
 - `q` or `Ctrl+C` quits.
-- The layout reflows when the terminal is resized. `s` and `q` are ordinary characters,
+- The layout reflows when the terminal is resized. `s`, `x` and `q` are ordinary characters,
   so they do not conflict with `tmux`/`screen` prefix bindings.
 - The dashboard needs a normal UTF-8 terminal. It falls back to plain logs on
   `TERM=dumb`/`unknown` and on legacy Windows consoles without VT support; use

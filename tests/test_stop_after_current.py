@@ -1,0 +1,174 @@
+"""Stop after current task: the current round finishes and uploads, then training stops.
+
+The deferred flag must never set the immediate stop event (that would abort the round mid-task
+and discard its delta). It is honored before a task is claimed and between rounds, and toggling
+it off again before the round ends cancels the stop.
+
+    python -m unittest discover -s tests -p test_stop_after_current.py -v
+"""
+import argparse
+import shutil
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from test_coordinator_rejected import SERVER, _Events, _FastEvent, _fast_sleep, client
+
+ROUNDS_SAFETY = 3
+
+
+class StopAfterCurrentApi(unittest.TestCase):
+    def setUp(self):
+        api = self.api = client.Api.__new__(client.Api)
+        api.emit = self.events = _Events()
+        api.stop_event = threading.Event()
+        api.stop_after_current_event = threading.Event()
+        api.auth_token = "tok"; api.server_url = SERVER
+        api.selected_backend = "cuda"; api.vram_gb = 0.0; api._hw_changed = False
+        tmp = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        api._backend_file = Path(tmp) / "selected_backend.json"; api._vram_file = Path(tmp) / "selected_vram.json"
+        api.thread = mock.MagicMock(); api.thread.is_alive.return_value = True   # a run is in progress
+        api.get_backends = mock.MagicMock()
+        api._check_updates_between_rounds = mock.MagicMock()
+        p = mock.patch.multiple(client, _do_backend_setup=mock.DEFAULT, apply_vram_override=mock.DEFAULT,
+                                _gpu_preflight=mock.DEFAULT, start_tokenizer_loader=mock.DEFAULT, _GPU_PIN=None)
+        self.patched = p.start(); self.addCleanup(p.stop)
+        self.patched["_gpu_preflight"].return_value = True
+        p = mock.patch.object(client.time, "sleep", side_effect=_fast_sleep(api.stop_event)); p.start(); self.addCleanup(p.stop)
+
+    def _run(self, round_fn):
+        with mock.patch.object(client, "run_single_round_wrapper", side_effect=round_fn):
+            self.api._rs()
+
+    def test_flag_set_mid_round_finishes_round_then_stops(self):
+        outcome = []
+
+        def round_fn(srv, tok, se, emit, **_kw):
+            if not outcome:
+                self.api.stop_after_current()
+            outcome.append("submitted" if not se.is_set() else "discarded")
+            if len(outcome) >= ROUNDS_SAFETY:
+                se.set()   # safety: a regression fails instead of hanging
+
+        self._run(round_fn)
+        self.assertEqual(outcome, ["submitted"])
+        self.assertFalse(self.api.stop_event.is_set())   # the deferred flag never aborts the round
+        self.assertIn(("stop_after_current", {"pending": True}), self.events.items)
+        self.assertIn(("status", "idle"), self.events.items)
+        self.assertTrue(any("Stopping after the current task" in line for line in self.events.logs()))
+
+    def test_toggle_off_mid_round_keeps_training(self):
+        rounds = []
+
+        def round_fn(srv, tok, se, emit, **_kw):
+            rounds.append(1)
+            if len(rounds) == 1:
+                self.api.stop_after_current()
+                self.api.stop_after_current()   # cancel again before the round ends
+            if len(rounds) >= ROUNDS_SAFETY:
+                se.set()
+
+        self._run(round_fn)
+        self.assertEqual(len(rounds), ROUNDS_SAFETY)
+        self.assertIn(("stop_after_current", {"pending": True}), self.events.items)
+        self.assertIn(("stop_after_current", {"pending": False}), self.events.items)
+
+    def test_flag_preset_stops_before_first_round(self):
+        self.api.stop_after_current_event.set()
+        calls = []
+        self._run(lambda *a, **k: calls.append(1))
+        self.assertEqual(calls, [])
+        self.assertTrue(any("Stopping as requested" in line for line in self.events.logs()))
+
+    def test_flag_set_during_preflight_stops_before_round(self):
+        def preflight(*_a, **_k):
+            self.api.stop_after_current_event.set()
+            return True
+
+        self.patched["_gpu_preflight"].side_effect = preflight
+        calls = []
+        self._run(lambda *a, **k: calls.append(1))
+        self.assertEqual(calls, [])
+
+    def test_stop_after_current_with_no_run_is_noop(self):
+        self.api.thread = None
+        self.api.stop_after_current()
+        self.assertFalse(self.api.stop_after_current_event.is_set())
+        self.assertTrue(any("nothing is running" in line for line in self.events.logs()))
+        self.assertNotIn(("stop_after_current", {"pending": True}), self.events.items)
+
+    def test_failed_round_is_not_retried(self):
+        rounds = []
+
+        def round_fn(srv, tok, se, emit, **_kw):
+            rounds.append(1)
+            if len(rounds) == 1:
+                self.api.stop_after_current()
+            if len(rounds) >= ROUNDS_SAFETY:
+                se.set()
+            raise RuntimeError("boom")
+
+        self._run(round_fn)
+        self.assertEqual(len(rounds), 1)
+
+
+class PreClaimWaits(unittest.TestCase):
+    """The flag stops the pre-claim waits without touching the task fetch after a claim."""
+
+    def test_wait_for_round_returns_none_when_flag_set(self):
+        sac = threading.Event(); sac.set()
+        with mock.patch.object(client, "_get_with_failover") as get, \
+             mock.patch.object(client.time, "sleep"):
+            self.assertIsNone(client.wait_for_round(SERVER, {}, threading.Event(), _Events(), stop_after=sac))
+        get.assert_not_called()
+
+    def test_fetch_task_metadata_returns_none_when_flag_set(self):
+        sac = threading.Event(); sac.set()
+        with mock.patch.object(client, "_get_with_failover") as get, \
+             mock.patch.object(client.time, "sleep"):
+            self.assertIsNone(client.fetch_task_metadata(SERVER, {}, threading.Event(), _Events(), stop_after=sac))
+        get.assert_not_called()
+
+
+class HeadlessStopAfterCurrent(unittest.TestCase):
+    def test_toggle_sets_clears_and_never_halts(self):
+        control = client.HeadlessRunControl(None)
+        control.toggle_stop_after_current()
+        self.assertTrue(control.stop_after_current_event.is_set())
+        self.assertFalse(control.halt_event.is_set())   # deferred: the round (and its upload) finish
+        control.toggle_stop_after_current()
+        self.assertFalse(control.stop_after_current_event.is_set())
+        control.request_quit()
+        control.toggle_stop_after_current()   # after quit: stays clear
+        self.assertFalse(control.stop_after_current_event.is_set())
+
+    def test_headless_stops_after_round_and_joins_upload_without_timeout(self):
+        control = client.HeadlessRunControl(None)
+        control.halt_event = _FastEvent()
+        seen = []
+
+        def round_fn(srv, tok, se, emit, **_kw):
+            seen.append(_kw.get("stop_after"))
+            control.toggle_stop_after_current()
+
+        args = argparse.Namespace(password=None, token="tok", anon=False, user=None, server=SERVER,
+                                  backend="cpu", vram_gb=0.0, no_tokenizer=True, dry_run=False,
+                                  rounds=0, no_update=True)
+        with mock.patch.multiple(client, _do_backend_setup=mock.DEFAULT, apply_vram_override=mock.DEFAULT,
+                                 _gpu_preflight=mock.DEFAULT) as m, \
+             mock.patch.object(client.signal, "signal"), \
+             mock.patch.object(client, "_join_upload") as join, \
+             mock.patch.object(client, "run_single_round_wrapper", side_effect=round_fn):
+            m["_gpu_preflight"].return_value = True
+            rc = client._run_headless(args, _Events(), control=control)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(seen), 1)
+        self.assertIs(seen[0], control.stop_after_current_event)
+        join.assert_called_once()
+        self.assertIsNone(join.call_args.kwargs["timeout"])   # deferred stop: the upload drains fully
+
+
+if __name__ == "__main__":
+    unittest.main()
