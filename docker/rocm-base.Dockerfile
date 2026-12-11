@@ -42,6 +42,12 @@ RUN set -eu; \
     cp -r "$(python -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"/bitsandbytes* /out/
 
 FROM torch
+# gcc: the client always compiles its blocks (torch.compile, inductor), and Triton builds a small C
+# launcher for each kernel. Without a compiler every start logs "Failed to find C compiler" and the
+# blocks run eager. Measured on gfx1151, batch 2, sequence 2048: 1,598 -> 2,572 tok/s (#262).
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc libc6-dev \
+ && rm -rf /var/lib/apt/lists/*
 RUN python -m pip install --no-cache-dir numpy packaging
 COPY --from=bnb /out/ /usr/local/lib/python3.12/site-packages/
 # Fail the build, not the user's first start, when a shared library is missing. Without a GPU
