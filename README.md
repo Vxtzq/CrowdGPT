@@ -304,6 +304,7 @@ and `--vram-gb` are honored for the checks.
 | `CROWDGPT_TOKEN` / `CROWDGPT_PASSWORD` | Credentials for headless runs |
 | `CROWDGPT_EMAIL` | Email for `--register` |
 | `CROWDGPT_VRAM_GB` | Same as `--vram-gb` |
+| `CROWDGPT_LOW_VRAM` | Low-VRAM mode for NVIDIA (CUDA) cards with about 2 GB: attention in 64-query tiles, the vocabulary weight in RAM, CPU AdamW in chunks, and a 768 MiB CUDA reserve. It starts self-tests and is on automatically for the GeForce MX250, when `VRAM ≤ 2 GB` is selected (or `--vram-gb 2`), and after a cohort round on a CUDA card up to 4 GB runs out of GPU memory. `1` forces it on, `0` turns it off. Only the MX250 has been tested on real hardware |
 | `CROWDGPT_OPTIM_OFFLOAD` | `auto` (default), `1` or `0`. Keeps AdamW state for GPU-resident parameters in host RAM so small cards keep the head and more blocks on the GPU. `auto` uses it on CUDA with fp32 AdamW when it improves the placement and enough RAM is free (~12 GB); `1` always (CUDA + fp32 AdamW); `0` off |
 | `CROWDGPT_ENGRAM=0` | Don't train the engram table (same as `--no-engram`) |
 | `CROWDGPT_UNIT_CHECKPOINT_EVERY` | Number of micro-steps between local checkpoints. The default is `0` (off). The client saves after an optimizer step. After a resume, the first save can come sooner. A restart of the same task resumes only when the base optimizers have the same types and parameter shapes. A different split of the parameters across devices (for example after an OOM step-down), optimizer offload, or 8-bit/fp32 mode discards the checkpoint, and the unit starts again. |
