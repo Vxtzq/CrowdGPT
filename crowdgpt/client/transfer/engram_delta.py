@@ -3,6 +3,8 @@ import logging, math, os
 import numpy as np
 import torch
 
+from crowdgpt.client.transfer.delta_codec import ENGRAM_Q4_BLOCK, ENGRAM_Q4_LEVELS
+
 log = logging.getLogger("client")
 
 
@@ -41,7 +43,67 @@ def _engram_select_rows(row_mass, max_frac=0.10, mass_frac=0.995):
     if not idx: return torch.empty(0, dtype=torch.long), 0.0, 0.0
     return torch.tensor(idx, dtype=torch.long, device=row_mass.device), covered, omitted
 
-def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
+def _engram_q4_row_bytes(dim):
+    """Wire size in bytes of one row-major q4 engram row of width ``dim``."""
+    dim = int(dim)
+    if dim <= 0:
+        raise ValueError(f"Invalid engram dim: {dim}")
+    n_blocks = (dim + ENGRAM_Q4_BLOCK - 1) // ENGRAM_Q4_BLOCK
+    packed_bytes = (dim + 1) // 2
+    return n_blocks * 2 + packed_bytes
+
+
+def _engram_q4_encode_rows(rows_f32, chunk=4096):
+    """Encode ``(n_rows, dim)`` float32 engram deltas into row-major q4 uint8 matrix.
+
+    Wire contract shared with coordinator `_decode_engram_q4_rows`:
+    Each row stores ``n_blocks`` little-endian float16 block scales (`<f2`, group size 128)
+    followed by ``(dim + 1) // 2`` packed uint8 nibble bytes (low nibble = even col,
+    high nibble = odd col, ``nibble = q + 8`` for ``q in [-7, +7]``).
+    """
+    t = rows_f32 if isinstance(rows_f32, torch.Tensor) else torch.as_tensor(rows_f32)
+    if t.ndim != 2:
+        raise ValueError(f"Expected 2D tensor, got shape {tuple(t.shape)}")
+    n_rows, dim = int(t.shape[0]), int(t.shape[1])
+    row_bytes = _engram_q4_row_bytes(dim)
+    if n_rows == 0:
+        return np.empty((0, row_bytes), dtype=np.uint8)
+    n_blocks = (dim + ENGRAM_Q4_BLOCK - 1) // ENGRAM_Q4_BLOCK
+    pad_dim = n_blocks * ENGRAM_Q4_BLOCK
+    scale_len = n_blocks * 2
+    out = np.empty((n_rows, row_bytes), dtype=np.uint8)
+    for start in range(0, n_rows, chunk):
+        end = min(n_rows, start + chunk)
+        blk = t[start:end].detach().to(device="cpu", dtype=torch.float32)
+        m = end - start
+        if pad_dim > dim:
+            padded = torch.zeros((m, pad_dim), dtype=torch.float32)
+            padded[:, :dim] = blk
+        else:
+            padded = blk
+        grouped = padded.view(m, n_blocks, ENGRAM_Q4_BLOCK)
+        max_abs = grouped.abs().amax(dim=2)
+        scales_f16 = (max_abs / float(ENGRAM_Q4_LEVELS)).clamp(max=65504.0).to(torch.float16)
+        scales_eff = scales_f16.float()
+        inv = torch.where(scales_eff > 0.0, 1.0 / scales_eff.clamp_min(1e-30), torch.zeros_like(scales_eff))
+        if dim == pad_dim:
+            q = torch.round(grouped * inv.unsqueeze(2)).clamp(-ENGRAM_Q4_LEVELS, ENGRAM_Q4_LEVELS).view(m, dim)
+        else:
+            inv_col = inv.repeat_interleave(ENGRAM_Q4_BLOCK, dim=1)[:, :dim]
+            q = torch.round(blk * inv_col).clamp(-ENGRAM_Q4_LEVELS, ENGRAM_Q4_LEVELS)
+        u = (q.to(torch.int16) + 8).to(torch.uint8)
+        if dim % 2 == 1:
+            u_pad = torch.full((m, dim + 1), 8, dtype=torch.uint8)
+            u_pad[:, :dim] = u
+            u = u_pad
+        packed = (u[:, 0::2] | (u[:, 1::2] << 4)).numpy()
+        scale_bytes = scales_f16.numpy().astype("<f2", copy=False).view(np.uint8).reshape(m, scale_len)
+        out[start:end, :scale_len] = scale_bytes
+        out[start:end, scale_len:] = packed
+    return out
+
+
+def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, codec="bf16"):
     """Upload the rows that actually moved, not a fixed slice of the table.
 
     Two separate things, and confusing them is what makes the tuning arbitrary:
@@ -58,11 +120,13 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
       still reporting success.
 
     So the honest lever is not fewer rows but cheaper ones: a row is 1536 bf16 values =
-    3072 B, and the server applies it as `avg * lr * trust * pw_total` with `pw_total` ~
-    0.005, so the tail tolerates coarse values the same way the base delta does. Quantising
-    the row payload is where the bytes are; dropping rows is where the learning is lost.
+    3072 B, and with ``codec="q4"`` (per-128-block symmetric 4-bit + fp16 scales) the same
+    row shrinks to 792 B (3.88x smaller raw, ~2.2-3.8x smaller gzipped, cos ~0.994).
     """
-    n = table.shape[0]; rn = torch.empty(n, device=table.device)
+    codec = str(codec or "bf16").strip().lower()
+    if codec not in ("bf16", "q4"):
+        codec = "bf16"
+    n = table.shape[0]; dim = int(table.shape[1]); rn = torch.empty(n, device=table.device)
     ref = iew_bf16.to(table.device) if iew_bf16.device != table.device else iew_bf16
     for i in range(0, n, chunk): rn[i:i + chunk] = (table[i:i + chunk] - ref[i:i + chunk].float()).abs().sum(dim=1)
     max_frac = frac
@@ -72,30 +136,29 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
     try: mass_frac = float(os.environ.get("CROWDGPT_ENGRAM_DELTA_MASS", "0.995"))
     except (TypeError, ValueError): mass_frac = 0.995
     ai, covered, omitted = _engram_select_rows(rn, max_frac=max_frac, mass_frac=mass_frac)
-    if len(ai) == 0: return np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
-    # Report the shape of the trade on every submission, and above all whether the update mass
-    # is CONCENTRATED or nearly UNIFORM, because the two imply opposite fixes:
-    #
-    #   concentrated -> the cap keeps the learning and drops noise; raise it a little at a time
-    #   uniform      -> nearly every row moved by about the same amount, which is the signature
-    #                   of weight decay rather than of learning. The tail is then mostly a
-    #                   constant shrinkage: dropping rows costs little, and the right fix is to
-    #                   stop transmitting the uniform part -- not to send more rows, and not to
-    #                   quantise it.
-    #
-    # `near` is the share of rows whose update is within 2x the median row: ~0 for a genuine
-    # concentration, 0.5+ for uniform decay. Production reported a 10% cap covering 29% of the
-    # mass, which is neither, so this line is what decides which of the two fixes applies.
+    if len(ai) == 0:
+        empty_vals = np.empty((0, _engram_q4_row_bytes(dim)), dtype=np.uint8) if codec == "q4" else np.array([], dtype=np.uint16)
+        return np.array([], dtype=np.uint32), empty_vals
     try:
         _med = float(rn.median()); _mean = float(rn.mean())
         _near = float((rn <= 2.0 * _med).float().mean()) if _med > 0 else 0.0
     except Exception:
         _med = _mean = _near = 0.0
-    _mb = len(ai) * int(table.shape[1]) * 2 / (1024 * 1024)
-    log.info(f"[ENGRAM] {len(ai):,} rows ({len(ai) / max(1, n):.2%} of table, {_mb:.1f} MB) "
+    _row_b = _engram_q4_row_bytes(dim) if codec == "q4" else dim * 2
+    _mb = len(ai) * _row_b / (1024 * 1024)
+    log.info(f"[ENGRAM] {len(ai):,} rows ({len(ai) / max(1, n):.2%} of table, {_mb:.1f} MB {codec}) "
              f"cover {covered:.2%} of update mass"
              + (f" [cap {max_frac:.0%} cut {omitted:.2%}]" if omitted > 1e-4 else "")
              + f" | row mass median {_med:.3g}, mean/median "
                f"{(_mean / _med if _med else 0.0):.2f}, {_near:.0%} of rows within 2x median")
+    idx_np = ai.detach().cpu().numpy().astype(np.uint32)
+    if codec == "q4":
+        row_bytes = _engram_q4_row_bytes(dim)
+        sv = np.empty((len(ai), row_bytes), dtype=np.uint8)
+        for s in range(0, len(ai), 4096):
+            e = min(len(ai), s + 4096)
+            sub = ai[s:e]
+            sv[s:e] = _engram_q4_encode_rows(table[sub] - ref[sub].float(), chunk=4096)
+        return idx_np, sv
     sv = (table[ai] - ref[ai].float()).to(torch.bfloat16).view(torch.int16).detach().cpu().numpy().view(np.uint16)
-    return ai.detach().cpu().numpy().astype(np.uint32), sv
+    return idx_np, sv

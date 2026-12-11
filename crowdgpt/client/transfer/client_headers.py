@@ -48,6 +48,7 @@ def _hardware_headers(force_mode=None):
         # requires sparse refuses clients that do not advertise it, at /fl/task time, rather
         # than after a 1.3 GB upload it would throw away.
         "X-Client-Delta-Codec": delta_codec.CODEC_CAPABILITY,
+        "X-Client-Engram-Codec": delta_codec.ENGRAM_CODEC_CAPABILITY,
         # Tells the coordinator this client honors crossCheck.targetLr (so mixed rolling-upgrade
         # cohorts with older clients automatically stay on 1e-4 instead of failing cross-check).
         "X-Client-Target-Lr": "1",

@@ -4,7 +4,7 @@ import torch
 
 from crowdgpt.client.core import launcher, phase_timing, profiler, errors, storage, device_id, config, jsonsafe, throughput, envvars
 from crowdgpt.client.transfer import (
-    dataset, heartbeat, round_wait, task_fetch, dense_delta, sparse_delta, delta_encode, upload, hf_cache, weights,
+    dataset, heartbeat, round_wait, task_fetch, delta_codec, dense_delta, sparse_delta, delta_encode, upload, hf_cache, weights,
 )
 from crowdgpt.client.device import device_state, memory_probe, accel, hardware, optim_capability, batch_sizing, placement, offload_plan
 from crowdgpt.client.model import tokenizer
@@ -24,6 +24,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     h = {"Authorization": f"Bearer {at}"} if at else {}
     if device_id.DEVICE_ID: h["X-Client-Device"] = device_id.DEVICE_ID
     h["X-Client-Version"] = launcher.CLIENT_VERSION   # the server version-gates /fl/submit too
+    h["X-Client-Engram-Codec"] = delta_codec.ENGRAM_CODEC_CAPABILITY
     emit('status', 'waiting'); rs = round_wait.wait_for_round(srv, h, se, emit)
     if not rs:
         timing.finish(ok=False, error="no_round")

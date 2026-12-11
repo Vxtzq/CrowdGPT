@@ -2,7 +2,7 @@
 
 ## Repository restructure (branch `refactor/repo-layout`)
 
-Base: upstream `main` at `50a58a5`. Client version unchanged: 4.23.
+Base: upstream `main` at `9821dcf` (merged in after the 4.24 release). Client version: 4.24, the same as `main`.
 
 The goal was a repository where each file has one job and can be found by its path, without
 changing what the client computes. Everything a volunteer's machine trains, uploads or displays

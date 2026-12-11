@@ -32,12 +32,17 @@ def _parse_task_meta(md, emit):
     # applies even in a solo/power pool. It is what makes 100 volunteers go sparse without a
     # per-machine env var; `_effective_codec()` still lets a local CROWDGPT_DELTA_CODEC win.
     _srv_codec = str(cc_cfg.get("targetDeltaCodec") or "").strip().lower() or None
-    if _srv_codec != delta_codec._SERVER_CODEC.get("codec") or cc_cfg.get("targetSparseFrac") != delta_codec._SERVER_CODEC.get("frac"):
+    _srv_engram_codec = str(cc_cfg.get("targetEngramCodec") or "").strip().lower() or None
+    if (_srv_codec != delta_codec._SERVER_CODEC.get("codec")
+            or cc_cfg.get("targetSparseFrac") != delta_codec._SERVER_CODEC.get("frac")
+            or _srv_engram_codec != delta_codec._SERVER_CODEC.get("engram_codec")):
         delta_codec._SERVER_CODEC["codec"] = _srv_codec
         delta_codec._SERVER_CODEC["frac"] = cc_cfg.get("targetSparseFrac")
-        if _srv_codec:
-            emit('log', f"[CODEC] server asks for {_srv_codec}"
-                        + (f" at {cc_cfg.get('targetSparseFrac'):.1%}" if cc_cfg.get("targetSparseFrac") else ""))
+        delta_codec._SERVER_CODEC["engram_codec"] = _srv_engram_codec
+        if _srv_codec or _srv_engram_codec:
+            emit('log', f"[CODEC] server asks for {_srv_codec or 'default'}"
+                        + (f" at {cc_cfg.get('targetSparseFrac'):.1%}" if cc_cfg.get("targetSparseFrac") else "")
+                        + (f", engram {_srv_engram_codec}" if _srv_engram_codec else ""))
     cohort_mode = bool(cc_cfg.get("enabled", False))
     cc_seed = cc_cfg.get("targetSeed") if cohort_mode else None
     cc_steps = cc_cfg.get("targetLocalSteps") if cohort_mode else None

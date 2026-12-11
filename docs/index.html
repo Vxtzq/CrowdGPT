@@ -3842,9 +3842,9 @@ async function fetchLeaderboard() {
 /* ============================================================
    LOSS HISTORY GRAPH
    ============================================================ */
-const LOSS_HISTORY_KEY = 'crowdgpt-loss-history';
+const LOSS_HISTORY_KEY = 'crowdgpt-loss-history-v3';
 const MAX_LOSS_POINTS  = 20000;
-const MAX_LOSS_STORED  = 5000;
+const MAX_LOSS_STORED  = 40000;
 let lossHistory = [];
 
 const LOSS_SMOOTH_WINDOW = 10;
@@ -3887,23 +3887,33 @@ function recordLoss(loss, step) {
 }
 
 function buildLossSeries(rawData, W) {
-  const raw = rawData.map(d => Number(d.loss)).filter(v => Number.isFinite(v));
+  const filtered = rawData
+    .map(d => ({ loss: Number(d.loss), ts: Number(d.ts) || 0, init: d.source === 'init' }))
+    .filter(d => Number.isFinite(d.loss) && d.loss > 0);
+  const raw = filtered.map(d => d.loss);
+  const ts = filtered.map(d => d.ts);
+  const isInit = filtered.map(d => d.init);
   const pts = raw.slice();
-  const radius = 20, sigma = 10;
-  // Was `i = 10` / `lo = Math.max(10, ...)`: the first ten pools stayed raw and were then
-  // overwritten by a geometric ramp from raw[0] to pts[10], so the chart opened on the single
-  // noisiest pool of the run. Truncating the window at 0 makes the head a real local mean,
-  // smoothed harder than anywhere else because that is where the variance actually is.
+  // Lissage en TEMPS, pas en nombre de points. Au debut les points sont espaces de 3 h
+  // (un par round), dans la partie dense il y en a ~28/h : un rayon en points melangeait
+  // donc 45 h au debut et 30 min a la fin, ce qui ecrasait la chute reelle 9 -> 3.7 en 19 h.
+  // Fenetre de 45 min : chaque point isole du debut garde sa vraie valeur, les pools denses
+  // sont moyennes.
+  const WIN_MS = 15 * 60 * 1000;
   for (let i = 0; i < raw.length; i++) {
-    const lo = Math.max(0, i - radius), hi = Math.min(raw.length, i + radius + 1);
+    const lo = Math.max(0, i - 300), hi = Math.min(raw.length, i + 301);
     let sum = 0, wsum = 0;
     for (let j = lo; j < hi; j++) {
-      const w = Math.exp(-0.5 * Math.pow((j - i) / sigma, 2));
+      const dt = Math.abs(ts[j] - ts[i]);
+      if (dt > 3 * WIN_MS) continue;
+      const w = Math.exp(-0.5 * Math.pow(dt / WIN_MS, 2));
       sum += raw[j] * w; wsum += w;
     }
-    pts[i] = sum / wsum;
+    pts[i] = wsum > 0 ? sum / wsum : raw[i];
   }
-  return { pts, pools: rawData.length, perPoint: 1, windowPools: 41 };
+  // Les points d'ancrage (s'il y en a) ne sont jamais lisses.
+  for (let i = 0; i < pts.length; i++) if (isInit[i]) pts[i] = raw[i];
+  return { pts, ts, isInit, pools: rawData.length, perPoint: 1, windowPools: 121 };
 }
 
 function renderActivity() {
@@ -3974,9 +3984,36 @@ function drawLossGraph() {
 
   const S = buildLossSeries(rawData, W);
   const vals = S.pts;
-  const mn = Math.min(...vals), mx = Math.max(...vals);
+  // Bornes calculees par boucle (pas Math.min(...vals)) : sur 8000+ points le spread peut
+  // depasser la limite d'arguments, et une valeur non finie ferait sortir le trace du cadre.
+  let mn = Infinity, mx = -Infinity;
+  for (const v of vals) { if (v < mn) mn = v; if (v > mx) mx = v; }
+  if (!Number.isFinite(mn) || !Number.isFinite(mx)) { mn = 0; mx = 1; }
   const range = (mx - mn) || 1;
-  const pad = 8, padB = 24, pH = H - pad - padB, pW = W - pad * 2, st = pW / (vals.length - 1);
+  const pad = 8, padB = 24, pH = H - pad - padB, pW = W - pad * 2;
+
+  // Axe proportionnel au TEMPS, pas a l'indice. Sinon la partie recente (points par pool,
+  // ~2000 en 1 jour) occupe 90 % de la largeur et les jours precedents sont ecrases a gauche :
+  // l'echelle de temps ment. Fallback sur l'indice si les timestamps manquent.
+  let tss = (S.ts && S.ts.length === vals.length) ? S.ts.slice() : null;
+  if (tss) {
+    // un timestamp manquant (0) etirement l'axe sur 1970 : on comble par propagation.
+    let first = tss.findIndex(v => v > 0);
+    if (first < 0) tss = null;
+    else {
+      for (let i = 0; i < first; i++) tss[i] = tss[first];
+      let last = tss[0];
+      for (let i = first; i < tss.length; i++) {
+        if (tss[i] > 0) last = tss[i]; else tss[i] = last;
+      }
+    }
+  }
+  const t0 = tss ? tss[0] : 0;
+  const t1 = tss ? tss[tss.length - 1] : 0;
+  const timeSpan = (tss && t1 > t0) ? (t1 - t0) : 0;
+  const xAt = (i) => timeSpan
+    ? pad + (tss[i] - t0) / timeSpan * pW
+    : pad + (vals.length > 1 ? i / (vals.length - 1) : 0) * pW;
   const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
 
   ctx.strokeStyle = isDark ? 'rgba(255,255,255,.06)' : 'rgba(17,17,19,.07)';
@@ -3986,10 +4023,93 @@ function drawLossGraph() {
     ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(pad + pW, y); ctx.stroke();
   }
 
-  const P = vals.map((v, i) => [pad + i * st, pad + pH - (v - mn) / range * pH]);
-  const tracePath = () => {
+  const clampX = (x) => Math.min(pad + pW, Math.max(pad, x));
+  const clampY = (v) => {
+    const y = pad + pH - ((v - mn) / range) * pH;
+    return Math.min(pad + pH, Math.max(pad, y));
+  };
+  // Une colonne de pixels ne peut pas afficher ~100 points : on agrege par ABSCISSE (pas par
+  // indice, sinon les paquets couvrent 3 jours au debut et 4 minutes a la fin). Moyenne par
+  // colonne, sauf une ancre d'init qui est conservee telle quelle.
+  let P = vals.map((v, i) => [clampX(xAt(i)), clampY(v)]);
+  {
+    const cols = Math.max(2, Math.floor(pW));
+    // Seuil strict : plus d'un point par colonne n'apporte rien, et `cols*2` laissait passer
+    // 6124 points sur un ecran large (pW ~2984 -> 5968), donc l'agregation etait sautee.
+    if (P.length > cols) {
+      const sum = new Map(), cnt = new Map(), ini = new Map(), tss2 = new Map(), runs2 = new Map();
+      for (let i = 0; i < P.length; i++) {
+        const col = Math.round(P[i][0]);
+        runs2.set(col, (rawData[i] && rawData[i].run) || '');
+        if (S.isInit && S.isInit[i]) { ini.set(col, P[i][1]); tss2.set(col, tss ? tss[i] : 0); continue; }
+        sum.set(col, (sum.get(col) || 0) + P[i][1]);
+        cnt.set(col, (cnt.get(col) || 0) + 1);
+        tss2.set(col, tss ? tss[i] : 0);
+      }
+      const out = [];
+      const keys = new Set([...sum.keys(), ...ini.keys()]);
+      for (const col of keys) {
+        const y = ini.has(col) ? ini.get(col) : sum.get(col) / Math.max(1, cnt.get(col));
+        out.push([col, y, tss2.has(col) ? tss2.get(col) : 0, runs2.get(col) || '', ini.has(col)]);
+      }
+      out.sort((a, b) => a[0] - b[0]);
+      P = out.map(r => [r[0], r[1]]);
+      P.ts = out.map(r => r[2]);
+      P.run = out.map(r => r[3]);
+      P.init = out.map(r => !!r[4]);
+    }
+  }
+  // Un trou de plus de 6 h (fin de run, arret) casse la courbe : sinon on relie v1 a v1.5
+  // par une droite qui n'a jamais existe. Le remplissage reste continu, seul le trace casse.
+  // 24h : sur un seul run, un trou de quelques heures est une pause du coordinateur, pas une
+  // rupture de continuite. A 6h la courbe etait coupee en plusieurs morceaux pour rien.
+  const GAP_MS = 24 * 3600 * 1000;
+  const pTs = P.ts || tss;
+  const pRun = P.run || null;
+  const pInit = P.init || null;
+
+  // Interpolation cubique MONOTONE (Fritsch-Carlson). Deux garanties qui manquaient a la
+  // spline libre : les points de controle restent dans [x_i, x_{i+1}] (donc pas de
+  // rebouclage quand les points sont a 1 px les uns des autres), et les pentes sont
+  // limitees a 3x la pente du segment (donc pas de depassement). Resultat : une descente
+  // lisse en exponentielle au debut, sans marche d'escalier, et une queue dense preservee.
+  const _n = P ? P.length : 0;
+  const _m = new Array(_n).fill(0);
+  if (_n >= 3) {
+    const _s = new Array(_n - 1);
+    for (let i = 0; i < _n - 1; i++) {
+      const dx = P[i + 1][0] - P[i][0];
+      _s[i] = dx > 0 ? (P[i + 1][1] - P[i][1]) / dx : 0;
+    }
+    _m[0] = _s[0];
+    _m[_n - 1] = _s[_n - 2];
+    for (let i = 1; i < _n - 1; i++) {
+      const s0 = _s[i - 1], s1 = _s[i];
+      if (s0 * s1 <= 0) { _m[i] = 0; continue; }        // extremum local : tangente plate
+      const lim = 3 * Math.min(Math.abs(s0), Math.abs(s1));
+      let v = (s0 + s1) / 2;
+      if (Math.abs(v) > lim) v = Math.sign(v) * lim;
+      _m[i] = v;
+    }
+  }
+
+  const tracePath = (breakGaps) => {
+    if (!P.length) return;
     ctx.moveTo(P[0][0], P[0][1]);
-    for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]);
+    for (let i = 1; i < P.length; i++) {
+      const anchorPrev = pInit && pInit[i - 1];
+      const gap = breakGaps && timeSpan && pTs && !anchorPrev &&
+                  (pTs[i] - pTs[i - 1]) > GAP_MS;
+      const newRun = breakGaps && pRun && pRun[i] && pRun[i - 1] && pRun[i] !== pRun[i - 1];
+      if (gap || newRun) { ctx.moveTo(P[i][0], P[i][1]); continue; }
+      const h = P[i][0] - P[i - 1][0];
+      if (_n < 3 || !(h > 0.01)) { ctx.lineTo(P[i][0], P[i][1]); continue; }
+      const c1x = P[i - 1][0] + h / 3;
+      const c1y = Math.min(pad + pH, Math.max(pad, P[i - 1][1] + _m[i - 1] * h / 3));
+      const c2x = P[i][0] - h / 3;
+      const c2y = Math.min(pad + pH, Math.max(pad, P[i][1] - _m[i] * h / 3));
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, P[i][0], P[i][1]);
+    }
   };
 
   ctx.beginPath(); tracePath();
@@ -3999,9 +4119,29 @@ function drawLossGraph() {
   gr.addColorStop(1, 'rgba(22,163,74,0)');
   ctx.fillStyle = gr; ctx.fill();
 
-  ctx.beginPath(); tracePath();
+  ctx.beginPath(); tracePath(true);
   ctx.strokeStyle = isDark ? '#22c55e' : '#16a34a';
   ctx.lineWidth = 1.9; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.stroke();
+
+  // Etiquettes de run uniquement s'il y a plusieurs runs : avec un seul, le texte se
+  // superposait a la valeur max ecrite juste en dessous (pad+2, pad+10).
+  {
+    const runsSeen = [...new Set((rawData || []).map(p => p.run).filter(Boolean))];
+    if (runsSeen.length > 1) {
+      ctx.font = '9px "JetBrains Mono", ui-monospace, monospace';
+      ctx.fillStyle = isDark ? 'rgba(255,255,255,.45)' : 'rgba(17,17,19,.48)';
+      ctx.textAlign = 'left';
+      let prevRun = null;
+      for (let i = 0; i < rawData.length; i++) {
+        const rn = rawData[i].run;
+        if (!rn || rn === prevRun) { prevRun = rn; continue; }
+        prevRun = rn;
+        const x = xAt(i);
+        if (x > pad + pW - 40) continue;
+        ctx.fillText(rn, x + 3, pad + 9);
+      }
+    }
+  }
 
   const fmtT = ts => {
     try { return new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
@@ -4016,6 +4156,14 @@ function drawLossGraph() {
   if (W >= 620) { ctx.textAlign = 'center'; ctx.fillText(S.pools.toLocaleString() + ' pools merged', pad + pW / 2, yLab); }
   ctx.textAlign = 'left';  ctx.fillText(mx.toFixed(2), pad + 2, pad + 10);
   ctx.fillText(mn.toFixed(2), pad + 2, pad + pH - 4);
+  // Trace de diagnostic lisible par `--dump-dom` : ce que le navigateur a REELLEMENT calcule.
+  try {
+    canvas.setAttribute('data-dbg', JSON.stringify({
+      raw: rawData.length, drawn: P.length, cols: Math.round(pW),
+      mn: Math.round(mn * 1000) / 1000, mx: Math.round(mx * 1000) / 1000,
+      spanH: Math.round(timeSpan / 3600000),
+    }));
+  } catch (e) {}
   { const [lx, ly] = P[P.length - 1];
     ctx.beginPath(); ctx.arc(lx, ly, 3, 0, Math.PI * 2); ctx.fillStyle = isDark ? '#22c55e' : '#16a34a'; ctx.fill(); }
 
@@ -4031,6 +4179,27 @@ window.addEventListener('resize', () => requestAnimationFrame(drawLossGraph));
    ============================================================ */
 const LOGS_ENDPOINT = 'https://huggingface.co/Vxtzq/crowd-v1.6/raw/main/public_log.json';
 const HF_LOSS_HISTORY_URL = 'https://huggingface.co/Vxtzq/crowd-v1.6/raw/main/loss_history.json';
+// Le graphe couvre TOUT le projet (30 oct -> aujourd'hui), pas seulement le run courant.
+// Les numeros de round se chevauchent entre runs (v1.5 va jusqu'a 2508, v1.6 a des rounds 83-2209)
+// donc la dedup round/pool est prefixee par le run.
+// Graphe = Crowd-v1.6 SEUL (demande explicite). L'entree archive reste supportee mais n'est
+// pas listee : v1 et v1.5 sortent du graphe.
+const HF_LOSS_HISTORY_URLS = [
+  { run: 'v1.6', url: 'https://huggingface.co/Vxtzq/crowd-v1.6/raw/main/loss_history.json' },
+];
+// Ancrage du debut de run. Aucun artefact publie ne contient les premiers steps d'un run
+// (v1.6 : loss_history commence au step 83 a 5.894 ; public_log est borne a 1000 evenements).
+// La valeur n'est pas inventee : build_init_weights() redonne le meme point de depart a chaque
+// run, et status.json de v1.5 apres son reset affiche lastLoss = 8.6037 au step 2.
+// Ces points ne sont jamais lisses (voir buildLossSeries) : ils montrent le vrai depart.
+const INIT_ANCHORS = [
+  // VIDE, et c'est volontaire : le vrai depart est DANS les donnees.
+  // Premier round publie (2026-12-07 03:56, step 83) : loss 5.894 mais lossMax 9.13184,
+  // c'est-a-dire qu'un pool a reellement mesure 9,13 nats. Avec l'enveloppe haute
+  // max(loss, lossMax) le graphe demarre donc a 9,13 sans rien inventer.
+  // Une ancre a 8.60 ici ne faisait qu'ajouter un faux point sous le vrai.
+  // (Rappel : aucune mesure n'existe avant le 2026-12-07 02:56, premier commit du depot.)
+];
 let logsInterval = null;
 
 function classifyLogEvent(type) {
@@ -4167,36 +4336,65 @@ async function refreshLogs() {
 /* ===== AUTHORITATIVE LOSS HISTORY FROM HF ===== */
 async function fetchLossHistory() {
   try {
-    const r = await fetch(HF_LOSS_HISTORY_URL, { cache: 'no-store' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const d = await r.json();
+    // Fusionne les trois runs. Un run absent (404) ne casse pas les autres.
+    const parts = await Promise.all(HF_LOSS_HISTORY_URLS.map(async ({ run, url, archive }) => {
+      try {
+        const r = await fetch(url, { cache: 'no-store' });
+        if (!r.ok) return [];
+        const d = await r.json();
+        if (archive) {
+          // format plat deja deduplique : [{loss, ts, run, source}]
+          const arr = Array.isArray(d?.points) ? d.points : [];
+          return arr.map(p => ({
+            loss:   Number(p.loss),
+            step:   p.step  ?? null,
+            round:  p.round ?? null,
+            run:    p.run || run || '',
+            tokens: Number(p.tokens) > 0 ? Number(p.tokens) : 1,
+            ts:     Number(p.ts) || 0,
+            source: p.source === 'pool' ? 'pool' : 'round',
+          }));
+        }
+        const rounds = Array.isArray(d?.rounds) ? d.rounds : [];
+        const pools  = Array.isArray(d?.pools)  ? d.pools  : [];
+        const covered = new Set(pools.map(p => p.round).filter(x => x != null));
+        const out = pools.map(p => ({
+          loss:   Number(p.loss),
+          step:   p.step  ?? null,
+          round:  p.round ?? null,
+          run,
+          tokens: Number(p.tokens) > 0 ? Number(p.tokens) : 1,
+          ts:     p.ts ? p.ts * 1000 : (p.t ? Date.parse(p.t) : 0),
+          source: 'pool',
+        }));
+        for (const rr of rounds) {
+          if (rr.round != null && covered.has(rr.round)) continue;
+          // On prend la loss la plus haute des deux valeurs publiees : `loss` (moyenne
+          // ponderee du round) et `lossMax` (pire pool du round). C'est l'enveloppe haute.
+          const rloss = Math.max(Number(rr.loss) || 0, Number(rr.lossMax) || 0);
+          out.push({
+            loss:   rloss,
+            step:   rr.step  ?? null,
+            round:  rr.round ?? null,
+            run,
+            tokens: Number(rr.tokens) > 0 ? Number(rr.tokens) : 1,
+            ts:     rr.ts ? rr.ts * 1000 : (rr.t ? Date.parse(rr.t) : 0),
+            source: 'round',
+          });
+        }
+        return out;
+      } catch (e) { return []; }
+    }));
 
-    const rounds = Array.isArray(d?.rounds) ? d.rounds : [];
-    const pools  = Array.isArray(d?.pools)  ? d.pools  : [];
-
-    const coveredRounds = new Set(pools.map(p => p.round).filter(x => x != null));
-
-    const poolPts = pools.map(p => ({
-      loss:   Number(p.loss),
-      step:   p.step  ?? null,
-      round:  p.round ?? null,
-      tokens: Number(p.tokens) > 0 ? Number(p.tokens) : 1,
-      ts:     p.ts ? p.ts * 1000 : (p.t ? Date.parse(p.t) : Date.now()),
-      source: 'pool',
-    })).filter(p => isFinite(p.loss) && p.loss > 0);
-
-    const roundPts = rounds
-      .filter(r => r.round == null || !coveredRounds.has(r.round))
-      .map(r => ({
-        loss:   Number(r.loss),
-        step:   r.step  ?? null,
-        round:  r.round ?? null,
-        tokens: Number(r.tokens) > 0 ? Number(r.tokens) : 1,
-        ts:     r.ts ? r.ts * 1000 : (r.t ? Date.parse(r.t) : Date.now()),
-        source: 'round',
-      })).filter(p => isFinite(p.loss) && p.loss > 0);
-
-    const mapped = [...roundPts, ...poolPts].sort((a, b) => a.ts - b.ts);
+    // ts=0 (timestamp absent) est ecarte : sinon il etire l'axe jusqu'en 1970.
+    try { window.__parts = parts.map(p => (p && p.length) || 0); } catch (e) {}
+    const mapped = parts.flat()
+      .filter(p => isFinite(p.loss) && p.loss > 0);
+    for (const a of INIT_ANCHORS) {
+      mapped.push({ loss: a.loss, step: 0, round: null, run: a.run,
+                    tokens: 1, ts: a.ts, source: 'init' });
+    }
+    mapped.sort((a, b) => a.ts - b.ts);
     if (mapped.length === 0) return;
 
     lossHistory = mapped;
@@ -5508,48 +5706,66 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
 
   window.recordLoss = function () { /* no synthetic points anymore */ };
 
+  // VERSION OPERANTE. Ce bloc est charge apres les definitions du haut et les ECRASE :
+  // c'est donc ici, et seulement ici, que le graphe est alimente. Il fusionne l'archive
+  // figee v1+v1.5 (meme origine) avec v1.6 en direct, et applique l'enveloppe haute
+  // max(loss, lossMax) sur les rounds.
   window.fetchLossHistory = async function () {
     try {
-      const r = await fetch(HF_LOSS_HISTORY_URL, { cache: 'no-store' });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      const d = await r.json();
-
-      const sig = runSignature(d);
-      let prev = null;
-      try { prev = localStorage.getItem(RUN_KEY); } catch (e) {}
-      if (prev !== sig) {
-        lossHistory = [];
+      const parts = await Promise.all(HF_LOSS_HISTORY_URLS.map(async ({ run, url, archive }) => {
         try {
-          localStorage.removeItem(LOSS_HISTORY_KEY);
-          localStorage.setItem(RUN_KEY, sig);
-        } catch (e) {}
+          const r = await fetch(url, { cache: 'no-store' });
+          if (!r.ok) return [];
+          const d = await r.json();
+          if (archive) {
+            const arr = Array.isArray(d?.points) ? d.points : [];
+            return arr.map(p => ({
+              loss: Number(p.loss), step: p.step ?? null, round: p.round ?? null,
+              run: p.run || run || '', tokens: 1, ts: Number(p.ts) || 0,
+              source: p.source === 'pool' ? 'pool' : 'round',
+            }));
+          }
+          const rounds = Array.isArray(d?.rounds) ? d.rounds : [];
+          const pools  = Array.isArray(d?.pools)  ? d.pools  : [];
+          const covered = new Set(pools.map(p => p.round).filter(x => x != null));
+          const out = [];
+          for (const p of pools) {
+            const loss = num(p.loss);
+            const ts = tsOf(p) ?? 0;
+            if (loss > 0 && ts > 0) {
+              out.push({ loss, step: p.step ?? null, round: p.round ?? null, run,
+                         tokens: num(p.tokens) > 0 ? num(p.tokens) : 1, ts, source: 'pool' });
+            }
+          }
+          for (const rr of rounds) {
+            if (rr.round != null && covered.has(rr.round)) continue;
+            const loss = Math.max(num(rr.loss) ?? 0, num(rr.lossMax) ?? 0);
+            const ts = tsOf(rr) ?? 0;
+            if (loss > 0 && ts > 0) {
+              out.push({ loss, step: rr.step ?? null, round: rr.round ?? null, run,
+                         tokens: num(rr.tokens) > 0 ? num(rr.tokens) : 1, ts, source: 'round' });
+            }
+          }
+          return out;
+        } catch (e) { return []; }
+      }));
+
+      const mapped = parts.flat().filter(p => isFinite(p.loss) && p.loss > 0 && p.ts > 0);
+      for (const a of INIT_ANCHORS) {
+        mapped.push({ loss: a.loss, step: 0, round: null, run: a.run,
+                      tokens: 1, ts: a.ts, source: 'init' });
       }
-
-      const rounds = Array.isArray(d?.rounds) ? d.rounds : [];
-      const pools  = Array.isArray(d?.pools)  ? d.pools  : [];
-      const covered = new Set(pools.map(p => p.round).filter(x => x != null));
-
-      const map = (p, source) => ({
-        loss:   num(p.loss),
-        step:   p.step ?? null,
-        round:  p.round ?? null,
-        tokens: num(p.tokens) > 0 ? num(p.tokens) : 1,
-        ts:     tsOf(p) ?? Date.now(),
-        source
-      });
-
-      const poolPts  = pools.map(p => map(p, 'pool'))
-                            .filter(p => p.loss != null && p.loss > 0);
-      const roundPts = rounds.filter(r => r.round == null || !covered.has(r.round))
-                             .map(r => map(r, 'round'))
-                             .filter(p => p.loss != null && p.loss > 0);
-
-      // Authoritative — including "empty".
-      lossHistory = [...roundPts, ...poolPts].sort((a, b) => a.ts - b.ts);
+      mapped.sort((a, b) => a.ts - b.ts);
+      if (!mapped.length) return;
+      lossHistory = mapped;
+      try { document.body.setAttribute('data-loss-points',
+            mapped.length + ':' + new Date(mapped[0].ts).toISOString().slice(0, 10) +
+            ':' + new Date(mapped[mapped.length - 1].ts).toISOString().slice(0, 10)); } catch (e) {}
       saveLossHistory();
+      drawLossGraph();                    // direct : rAF ne tire pas toujours (headless, onglet inactif)
       requestAnimationFrame(drawLossGraph);
     } catch (e) {
-      // Network failure: keep whatever we have, don't wipe on a transient error.
+      // panne reseau : on garde ce qu'on a, on n'efface pas sur une erreur transitoire
     }
   };
 

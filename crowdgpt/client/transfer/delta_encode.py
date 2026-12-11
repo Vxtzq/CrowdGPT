@@ -12,9 +12,10 @@ def encode(model, iw, iew, task_fields, submit_extra, emit):
     `task_fields` are the first fields of the header (task id, loss, steps, tokens); `submit_extra`
     the ones the round adds after the codec's. Returns (path, size in bytes, header fields).
     """
+    _engram_codec = delta_codec._effective_engram_codec()
     if config.ENGRAM_ACTIVE and iew is not None:
-        si, sv = engram_delta._engram_sparse_delta(model.engram.table.weight.data, iew)
-        if len(si) > 0: emit('log', f"[ENGRAM] uploading {len(si):,} sparse row updates")
+        si, sv = engram_delta._engram_sparse_delta(model.engram.table.weight.data, iew, codec=_engram_codec)
+        if len(si) > 0: emit('log', f"[ENGRAM] uploading {len(si):,} sparse row updates ({_engram_codec})")
     else: si, sv = np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
     has_engram = bool(len(si) > 0); engram_sparse_count = int(len(si))
 
@@ -37,7 +38,7 @@ def encode(model, iw, iew, task_fields, submit_extra, emit):
                                                        sparse_delta._SPARSE["feedback"])
         _base_meta = {"baseCodec": "sparse", "baseBytes": len(_block),
                       "baseCount": _sparse_stats["emitted"]}
-    meta = {**task_fields, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "deltaCodec": _codec, **_base_meta, **submit_extra}
+    meta = {**task_fields, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "engramCodec": _engram_codec, "deltaCodec": _codec, **_base_meta, **submit_extra}
     pl = json.dumps(meta).encode()
     delta_fd, delta_path = tempfile.mkstemp(prefix="delta-", suffix=".gz", dir=str(storage._state_dir())); os.close(delta_fd)
     try:
