@@ -135,9 +135,10 @@ class UnifiedBudgetTests(unittest.TestCase):
         self.assertLess(self._bs(unified=False, frac="0.85", ram_gb=ram_gb), biggest)
 
     def test_discrete_card_still_honours_the_fraction(self):
-        bs = self._bs(unified=False, frac="0.5", ram_gb=20.0)
+        # The estimate now counts the head-gradient copies and fragmentation, so 10 GiB no longer fits even batch 1.
+        bs = self._bs(unified=False, frac="0.5", ram_gb=24.0)
         fits = client.estimate_vram_bytes(bs, client.MAX_SEQ_LEN, True)
-        self.assertLessEqual(fits, int(10.0 * GiB))
+        self.assertLessEqual(fits, int(12.0 * GiB))
 
 
 class RocmSdpaDefaultTests(unittest.TestCase):
