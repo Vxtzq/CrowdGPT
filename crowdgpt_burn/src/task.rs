@@ -19,7 +19,7 @@ use crate::devices::{self, Selector};
 use crate::flat::Weights;
 use crate::model::{Model, ModelConfig, Schedule};
 use crate::placement::{self, Choice, Placed};
-use crate::upload::{self, DeltaFile, EngramRows, Report};
+use crate::upload::{self, DeltaFile, EngramCodec, EngramRows, Report};
 use crate::view::Status;
 use crate::weights::{self, Start};
 use crate::{net, spk2};
@@ -100,6 +100,7 @@ pub struct Task {
     pub seq: usize,
     pub schedule: Schedule,
     pub codec: Codec,
+    pub engram_codec: EngramCodec,
     pub config: ModelConfig,
     pub data: Source,
 }
@@ -275,6 +276,7 @@ impl Task {
             ..Schedule::CLIENT
         };
         let codec = codec(&cross["targetDeltaCodec"], &cross["targetSparseFrac"]);
+        let engram_codec = EngramCodec::from_server(&cross["targetEngramCodec"]);
         let id = task["taskId"].clone();
         Ok(Self {
             id,
@@ -284,6 +286,7 @@ impl Task {
             seq: tokens_per_sample - 1,
             schedule,
             codec,
+            engram_codec,
             config,
             data,
         })
@@ -606,7 +609,11 @@ fn write_delta(
             None
         }
     };
-    let engram = model.engram().map_or_else(EngramRows::default, |engram| {
+    let none = || EngramRows {
+        codec: task.engram_codec,
+        ..EngramRows::default()
+    };
+    let engram = model.engram().map_or_else(none, |engram| {
         let old = read(&mut before, engram.weights().len());
         upload::engram_rows(
             engram.weights(),
@@ -614,12 +621,14 @@ fn write_delta(
             engram.dim(),
             upload::ENGRAM_MAX_FRAC,
             upload::ENGRAM_MASS,
+            task.engram_codec,
         )
     });
     if !engram.rows.is_empty() {
         log::info!(
-            "[ENGRAM] uploading {} sparse row updates",
-            engram.rows.len()
+            "[ENGRAM] uploading {} sparse row updates ({})",
+            engram.rows.len(),
+            engram.codec.name()
         );
     }
 
@@ -627,7 +636,7 @@ fn write_delta(
         .as_ref()
         .map(|(block, entries)| (block.len(), *entries));
     let codec = if block.is_some() { "sparse" } else { "off" };
-    let header = upload::header(report, codec, base, engram.rows.len());
+    let header = upload::header(report, codec, base, &engram);
     let mut delta = DeltaFile::new(BufWriter::new(file), &header)?;
     match &block {
         Some((block, _)) => delta.write_block(block)?,
@@ -1099,9 +1108,7 @@ pub mod tests {
 
     fn engram_bytes(rows: &EngramRows) -> Vec<u8> {
         let rows_bytes = rows.rows.iter().flat_map(|row| row.to_le_bytes());
-        rows_bytes
-            .chain(rows.values.iter().flat_map(|value| value.to_le_bytes()))
-            .collect()
+        rows_bytes.chain(rows.values.iter().copied()).collect()
     }
 
     fn old_weights(start: &Start) -> Vec<f32> {
@@ -1117,7 +1124,7 @@ pub mod tests {
     fn tasks_train_and_write_their_delta() {
         let targets = json!({
             "targetLocalSteps": 5, "targetAccumSteps": 2, "targetLr": 3e-4, "targetWarmupSteps": 2,
-            "targetDeltaCodec": "sparse", "targetSparseFrac": 0.25,
+            "targetDeltaCodec": "sparse", "targetSparseFrac": 0.25, "targetEngramCodec": "q4",
         });
         let (task, start) = tiny(targets, None);
         let text = text(7);
@@ -1141,7 +1148,14 @@ pub mod tests {
         );
         let (block, entries) = writer.finish();
         let engram = model.engram().unwrap();
-        let rows = upload::engram_rows(engram.weights(), &old[new.len()..], TINY.dim, 0.1, 0.995);
+        let rows = upload::engram_rows(
+            engram.weights(),
+            &old[new.len()..],
+            TINY.dim,
+            0.1,
+            0.995,
+            EngramCodec::Q4,
+        );
 
         let (header, base, tail) = unpack(&delta.path, 0);
         assert_eq!(base, block);
@@ -1155,7 +1169,8 @@ pub mod tests {
         let want = json!({
             "taskId": "t", "loss": loss, "localSteps": 5, "tokensProcessed": 1300, "loraRank": 0,
             "isDelta": true, "weightFormat": "bf16", "hasEngram": true, "engramSparseCount": rows.rows.len(),
-            "deltaCodec": "sparse", "baseCodec": "sparse", "baseBytes": block.len(), "baseCount": entries,
+            "engramCodec": "q4", "deltaCodec": "sparse", "baseCodec": "sparse", "baseBytes": block.len(),
+            "baseCount": entries,
             "paradigm": "backprop", "deltaSchema": "embproj1", "dilocoInner": 0, "optimizerSteps": 3,
             "accum": 2, "crossCheckUsed": true, "actualSeed": 7, "actualSteps": 5, "actualBatchSize": 2,
             "declaredBatchSize": 2, "oomDownscales": 0, "lastLoss": losses.last, "lossStd": loss_std,
@@ -1248,16 +1263,30 @@ pub mod tests {
             TINY.dim,
             0.1,
             0.995,
+            EngramCodec::Bf16,
         );
 
         let (header, base, tail) = unpack(&delta.path, dense.len());
         assert_eq!(base, dense);
         assert_eq!(tail, engram_bytes(&rows));
-        let fields =
-            ["deltaCodec", "optimizerSteps", "accum", "baseCodec"].map(|key| header.get(key));
+        let fields = [
+            "deltaCodec",
+            "engramCodec",
+            "optimizerSteps",
+            "accum",
+            "baseCodec",
+        ]
+        .map(|key| header.get(key));
+        let want = [json!("off"), json!("bf16"), json!(1), json!(8)];
         assert_eq!(
             fields,
-            [Some(&json!("off")), Some(&json!(1)), Some(&json!(8)), None]
+            [
+                Some(&want[0]),
+                Some(&want[1]),
+                Some(&want[2]),
+                Some(&want[3]),
+                None
+            ]
         );
         fs::remove_dir_all(&dir).unwrap();
     }

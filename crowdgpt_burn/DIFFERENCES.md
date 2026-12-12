@@ -30,7 +30,7 @@ Names in `code` are client.py's.
   In crowdgpt-burn running out of GPU memory is a panic, and a panic during training stops training (exit code 6), as it would come back every round. So `oomDownscales` is always 0.
 - **Batch size.** It is always the pool's `targetBatchSize`. With a `targetBatchSize` of 0 (the server's per-client mode), training stops.
 - **Backend.** `X-Client-Backend` is `BURN-` and Burn's runtime: `BURN-VULKAN` or `BURN-CPU`. client.py's names are PyTorch's runtimes (`CUDA`, `ROCM`, `MPS`, ...). The coordinator pools only clients with the same backend, so crowdgpt-burn trains alongside other crowdgpt-burn clients on the same runtime.
-- **Version.** `X-Client-Version` is 4.23, the client.py release whose protocol crowdgpt-burn speaks.
+- **Version.** `X-Client-Version` is 4.24, the client.py release whose protocol crowdgpt-burn speaks.
 - **GPU memory** is measured through Vulkan, the API Burn trains through: the device-local heap, and what `VK_EXT_memory_budget` leaves this process of it. client.py asks CUDA or ROCm. The margins and the share of RAM an integrated GPU may take are client.py's, and so is `--vram-gb`, which only lowers the figure.
 - **GPU name.** `X-Client-Gpu-Name` is the adapter's name from wgpu, which can differ from torch's. `X-Client-Compute-Cap` is empty, as client.py sends it off CUDA.
 - **Own state.** The saved session (`auth_token.json`), the install's id (`device_id.json`) and the measured speed (`throughput.json`) are crowdgpt-burn's own, in `checkpoints/crowdgpt-burn/`. To the coordinator it is another device, and the two clients' speeds don't mix.
@@ -74,7 +74,7 @@ Names in `code` are client.py's.
 - **GPU check before a task** (`_gpu_preflight`): on CUDA and ROCm, client.py waits while another program holds the GPU's memory (`CROWDGPT_MIN_FREE_VRAM_GB`).
 - **Environment options.** Each one has client.py's default for now.
   - Training: `CROWDGPT_CLIENT_LR`, `CROWDGPT_CLIENT_ENGRAM_LR`, `CROWDGPT_CLIENT_GRAD_CLIP`, `CROWDGPT_EMB_SHARED`, `CROWDGPT_EMB_SHARED_AT` and `CROWDGPT_ENGRAM`. `bench` has `--no-engram`.
-  - Delta: `CROWDGPT_DELTA_CODEC` with crowd_sparse's `CROWDGPT_SPARSE_*` options, `CROWDGPT_SPARSE_CONTAINER` (SK1), `CROWDGPT_ENGRAM_DELTA_MAX_FRAC` and `CROWDGPT_ENGRAM_DELTA_MASS`. `CROWDGPT_DILOCO_INNER` is only reported.
+  - Delta: `CROWDGPT_DELTA_CODEC` with crowd_sparse's `CROWDGPT_SPARSE_*` options, `CROWDGPT_SPARSE_CONTAINER` (SK1), `CROWDGPT_ENGRAM_CODEC`, `CROWDGPT_ENGRAM_DELTA_MAX_FRAC` and `CROWDGPT_ENGRAM_DELTA_MASS`. `CROWDGPT_DILOCO_INNER` is only reported.
   - Weights: `CROWDGPT_PREFETCH`.
   - Coordinators: `CROWDGPT_ORCHESTRATORS`, further coordinators to move on to when one can't be reached. crowdgpt-burn already moves on, but knows only `--server`.
   - Mid-task checkpoints: `CROWDGPT_UNIT_CHECKPOINT_EVERY` (`UnitCheckpoint`), off by default.

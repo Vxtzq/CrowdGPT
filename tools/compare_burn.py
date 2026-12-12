@@ -276,33 +276,40 @@ def compare_upload(client, args, config, work: Path, tensors: list[tuple[str, in
         for _, p in server_params(client, model):
             p.copy_(torch.from_numpy(np.array(final[offset:offset + p.numel()])).view(p.shape))
             offset += p.numel()
-    si, sv = np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
-    if config["engramRows"]:
-        table = model.engram.table.weight
+    table = model.engram.table.weight if config["engramRows"] else None
+    if table is not None:
         with torch.no_grad():
             table.copy_(torch.from_numpy(np.array(final[base:])).view(table.shape))
-        si, sv = client._engram_sparse_delta(table.data, torch.from_numpy(np.array(start[base:])).view(table.shape))
+
+    def engram(codec: str):
+        if table is None:
+            return np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
+        before = torch.from_numpy(np.array(start[base:])).view(table.shape)
+        return client._engram_sparse_delta(table.data, before, codec=codec)
     # The SPK2 block is Burn's, checked against crowd_sparse.py on its own.
     block = (work / "burn_delta.spk2").read_bytes()
     _, chunks, _, m_full, m_last = struct.unpack("<IIIII", block[4:24])
     submit = config["submit"]
 
-    def header(codec: str, base_meta: dict) -> bytes:
+    def header(codec: str, base_meta: dict, rows: int, engram_codec: str) -> bytes:
         # As run_single_round_wrapper builds `pl`.
         pl = json.dumps({"taskId": submit["taskId"], "loss": submit["loss"], "localSteps": submit["localSteps"],
                          "tokensProcessed": submit["tokensProcessed"], "loraRank": 0, "isDelta": True,
-                         "weightFormat": "bf16", "hasEngram": bool(len(si) > 0), "engramSparseCount": int(len(si)),
-                         "deltaCodec": codec, **base_meta, **submit["extra"]}).encode()
+                         "weightFormat": "bf16", "hasEngram": rows > 0, "engramSparseCount": rows,
+                         "engramCodec": engram_codec, "deltaCodec": codec, **base_meta, **submit["extra"]}).encode()
         return struct.pack("<I", len(pl)) + pl
 
     lines = []
-    for codec in ("sparse", "off"):
+    # As crowdgpt-burn dump writes them: the sparse file with q4 engram rows, the dense one with bf16.
+    for codec, engram_codec in (("sparse", "q4"), ("off", "bf16")):
+        si, sv = engram(engram_codec)
         path = work / f"client_upload_{codec}.gz"
         if codec == "sparse":
             meta = {"baseCodec": "sparse", "baseBytes": len(block), "baseCount": m_full * (chunks - 1) + m_last}
-            client._write_delta_file_sparse(path, header(codec, meta), block, (si, sv))
+            client._write_delta_file_sparse(path, header(codec, meta, len(si), engram_codec), block, (si, sv))
         else:
-            client._write_delta_file(path, header(codec, {}), model, torch.from_numpy(np.array(start[:base])), (si, sv))
+            client._write_delta_file(path, header(codec, {}, len(si), engram_codec), model,
+                                     torch.from_numpy(np.array(start[:base])), (si, sv))
         (got_meta, got), (want_meta, want) = (unpack(gzip.decompress(file.read_bytes()))
                                               for file in (work / f"burn_upload_{codec}.gz", path))
         # Floats as read back by serde_json may be an ulp off.
@@ -311,14 +318,15 @@ def compare_upload(client, args, config, work: Path, tensors: list[tuple[str, in
                          math.isclose(got_meta[key], want_meta[key], rel_tol=1e-12)
                          if isinstance(want_meta[key], float) else got_meta[key] == want_meta[key]))
         if off:
-            lines.append(f"FAIL upload {codec}: header fields unlike client.py's: {', '.join(off)}")
+            lines.append(f"FAIL upload {codec}, engram {engram_codec}: header fields unlike client.py's: "
+                         f"{', '.join(off)}")
         elif got != want:
             first = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
-            lines.append(f"FAIL upload {codec}: unlike client.py's from byte {first:,} after the header "
-                         f"({len(got):,} against {len(want):,})")
+            lines.append(f"FAIL upload {codec}, engram {engram_codec}: unlike client.py's from byte {first:,} "
+                         f"after the header ({len(got):,} against {len(want):,})")
         else:
-            lines.append(f"ok   upload {codec}: header and the {len(got):,} bytes after it as client.py's; "
-                         f"{len(si):,} engram rows")
+            lines.append(f"ok   upload {codec}, engram {engram_codec}: header and the {len(got):,} bytes after it "
+                         f"as client.py's; {len(si):,} engram rows")
     return lines
 
 

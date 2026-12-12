@@ -863,6 +863,7 @@ mod tests {
             "authorization",
             "x-client-device",
             "x-client-version",
+            "x-client-engram-codec",
             "x-client-backend",
             "x-client-batch-size",
             "x-client-batch-size-declared",
@@ -884,7 +885,8 @@ mod tests {
         let want = [
             Some("Bearer tok"),
             Some("0123456789abcdef"),
-            Some("4.23"),
+            Some("4.24"),
+            Some("q4"),
             Some("BURN-CPU"),
             Some("2"),
             Some("2"),

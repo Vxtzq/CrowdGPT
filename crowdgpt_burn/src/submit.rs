@@ -411,7 +411,7 @@ mod tests {
                 Some("application/octet-stream"),
                 Some("gzip"),
                 Some("Bearer tok"),
-                Some("4.23")
+                Some("4.24")
             ]
         );
 

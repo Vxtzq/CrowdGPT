@@ -7,7 +7,8 @@
 //! clipping) and `burn_weights.f32`, both laid out like the weights. With
 //! `sparseFrac` in the config, `burn_delta.spk2`, the base model's delta as
 //! client.py would send it; with `submit` too, the files a task submits,
-//! `burn_upload_sparse.gz` and `burn_upload_off.gz` (dense).
+//! `burn_upload_sparse.gz` with q4 engram rows and `burn_upload_off.gz` (dense)
+//! with bf16 ones.
 
 use std::error::Error;
 use std::fs::{self, File};
@@ -23,7 +24,7 @@ use crate::flat::Weights;
 use crate::model::{Model, ModelConfig, Schedule};
 use crate::placement;
 use crate::spk2;
-use crate::upload::{self, DeltaFile, EngramRows, Report};
+use crate::upload::{self, DeltaFile, EngramCodec, EngramRows, Report};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -194,30 +195,34 @@ fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
         return Ok(());
     };
     let report = report(submit)?;
-    let engram = model.engram().map_or_else(EngramRows::default, |engram| {
-        let before = before(&mut start, engram.weights().len());
-        upload::engram_rows(
+    let engram_before = model
+        .engram()
+        .map(|engram| before(&mut start, engram.weights().len()));
+    let engram = |codec| match (model.engram(), &engram_before) {
+        (Some(engram), Some(before)) => upload::engram_rows(
             engram.weights(),
-            &before,
+            before,
             engram.dim(),
             upload::ENGRAM_MAX_FRAC,
             upload::ENGRAM_MASS,
-        )
-    });
-    let header = upload::header(
-        &report,
-        "sparse",
-        Some((block.len(), entries)),
-        engram.rows.len(),
-    );
+            codec,
+        ),
+        _ => EngramRows {
+            codec,
+            ..EngramRows::default()
+        },
+    };
+    let rows = engram(EngramCodec::Q4);
+    let header = upload::header(&report, "sparse", Some((block.len(), entries)), &rows);
     let mut delta = DeltaFile::new(
         BufWriter::new(File::create(file("burn_upload_sparse.gz"))?),
         &header,
     )?;
     delta.write_block(&block)?;
-    delta.finish(&engram)?;
+    delta.finish(&rows)?;
 
-    let header = upload::header(&report, "off", None, engram.rows.len());
+    let rows = engram(EngramCodec::Bf16);
+    let header = upload::header(&report, "off", None, &rows);
     let mut delta = DeltaFile::new(
         BufWriter::new(File::create(file("burn_upload_off.gz"))?),
         &header,
@@ -226,6 +231,6 @@ fn dump(args: &Args) -> Result<(), Box<dyn Error>> {
     for piece in pieces() {
         delta.write_dense(piece, &before(&mut start, piece.len()))?;
     }
-    delta.finish(&engram)?;
+    delta.finish(&rows)?;
     Ok(())
 }

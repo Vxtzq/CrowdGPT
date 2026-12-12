@@ -21,7 +21,7 @@ use crate::weights::{self, Start};
 
 pub const DEFAULT_SERVER: &str = "https://server.crowdgpt.net";
 /// The client.py release whose protocol this client speaks; the server gates requests on it.
-pub const CLIENT_VERSION: &str = "4.23";
+pub const CLIENT_VERSION: &str = "4.24";
 /// The last minutes of a round, kept for uploads: no task starts or trains on in them.
 const UPLOAD_RESERVE_MIN: f64 = 3.0;
 /// How long POSTs keep waiting out 429 and 503 replies.
@@ -393,6 +393,7 @@ impl Coordinator {
         }
         headers.insert("x-client-device", HeaderValue::from_str(device_id)?);
         headers.insert("x-client-version", HeaderValue::from_static(CLIENT_VERSION));
+        headers.insert("x-client-engram-codec", HeaderValue::from_static("q4"));
         Ok(Self {
             http: builder().build()?,
             uploads: builder().read_timeout(Duration::from_secs(900)).build()?,
@@ -1198,10 +1199,16 @@ mod tests {
             request.header("authorization"),
             request.header("x-client-device"),
             request.header("x-client-version"),
+            request.header("x-client-engram-codec"),
         ];
         assert_eq!(
             headers,
-            [Some("Bearer tok"), Some("0123456789abcdef"), Some("4.23")]
+            [
+                Some("Bearer tok"),
+                Some("0123456789abcdef"),
+                Some("4.24"),
+                Some("q4")
+            ]
         );
 
         let banned = scripted(vec![json(
