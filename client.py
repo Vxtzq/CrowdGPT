@@ -435,23 +435,26 @@ def _is_sha256(h): return isinstance(h, str) and len(h) == 64 and all(c in "0123
 # `sha256_clientsparse` (any release before 4.8) must keep working exactly as before.
 _REMOTE_EXTRA = {}
 
-# Modules the low-memory MX250 path imports lazily, each pinned by its own manifest key. They are
-# fetched at first use rather than through the updater: the updater delivers exactly
-# client.py/client.html/crowd_sparse.py, and it is the *old* client that runs during an update,
-# so a release that introduces new modules cannot ship them through that path. Nothing here is
-# executed unless the signed manifest pins its hash.
+# Modules imported lazily (the low-memory MX250 path, the overview dashboard), each pinned by its
+# own manifest key. They are fetched at first use rather than through the updater: the updater
+# delivers exactly client.py/client.html/crowd_sparse.py, and it is the *old* client that runs
+# during an update, so a release that introduces new modules cannot ship them through that path.
+# Nothing here is executed unless the signed manifest pins its hash.
 _EXTRA_MODULES = {
     "mx250_tiled.py": "sha256_mx250tiled",
     "mx250_head.py": "sha256_mx250head",
     "mx250_budget.py": "sha256_mx250budget",
     "mx250_engram_pages.py": "sha256_mx250engrampages",
+    "crowd_dash.py": "sha256_crowddash",
 }
+_MX250_MODULES = [n for n in _EXTRA_MODULES if n.startswith("mx250_")]
 EXTRA_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/"
 
-def _ensure_extra_modules():
-    """Download any pinned module that is missing next to client.py, then let the caller import it."""
+def _ensure_extra_modules(names=None):
+    """Download any of these pinned modules (all of them by default) that is missing next to
+    client.py, then let the caller import it."""
     base = Path(__file__).resolve().parent
-    missing = [n for n in _EXTRA_MODULES if not (base / n).exists()]
+    missing = [n for n in (names or _EXTRA_MODULES) if not (base / n).exists()]
     if not missing: return
     _fetch_remote_version()      # (re)reads the signed manifest into _REMOTE_EXTRA
     for name in missing:
@@ -2526,6 +2529,8 @@ def _hardware_headers(force_mode=None):
     native, can_fp32, can_8bit = _detect_optim_capability()
     if _multi_gpu_heterogeneous():
         autocast_str = "fp32"
+    global _LAST_AUTOCAST
+    if train_backend: _LAST_AUTOCAST = autocast_str   # shown in the overview's GPU box
 
     # NEW in v2.5: report CUDA compute capability so the coordinator can pool
     # same-arch GPUs together in bf16 and fall back to fp32 only for mixed pools.
@@ -6324,7 +6329,15 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
                 emit("log", f"❌ Round lost — client update required (HTTP 426): {detail or 'update the client'}")
             else:
                 emit("log", f"❌ Round lost — submit failed (HTTP {code}): {detail}")
-    except Exception as e: emit("log", f"Upload failed: {e}")
+        if r is not None and r.status_code == 200:
+            emit("task_end", {"taskId": meta.get("taskId"), "result": "submitted" if accepted else "not_counted",
+                              "detail": "" if accepted else j.get("reason", "duplicate")})
+        else:
+            emit("task_end", {"taskId": meta.get("taskId"), "result": "lost",
+                              "detail": f"HTTP {r.status_code}: {_http_detail(r)}" if r is not None else "no response"})
+    except Exception as e:
+        emit("log", f"Upload failed: {e}")
+        emit("task_end", {"taskId": (meta or {}).get("taskId"), "result": "lost", "detail": str(e)[:160]})
     finally:
         try: os.unlink(delta_path)
         except OSError: pass
@@ -6548,6 +6561,7 @@ def run_single_round_wrapper(srv, at, se, emit):
         _u8_override = True if optim_mode == "adamw8bit" else (False if optim_mode == "adamw32" else None)
         _act_bytes_override = 2 if ua else 4
 
+        emit('task', _task_event(md, tid, cc_steps, cr))
         emit('status', 'preparing'); emit('log', "Preparing model...")
         _beta_step = _emb_shared_beta(md.get("createdAt"))
         dc = md.get("datasetConfig", {}); sc = md.get("shardConfig", {}); slot = sc.get("slot", 0)
@@ -6967,7 +6981,7 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
     _reset_attention_choice()      # a new backend gets a fresh kernel pick at model build
     if (os.environ.get("CROWDGPT_MX250_ATTN64") == "1" and train_backend == "CUDA"
             and "MX250" in torch.cuda.get_device_name(train_device).upper()):
-        _ensure_extra_modules()      # the four mx250_*.py modules, pinned by the signed release
+        _ensure_extra_modules(_MX250_MODULES)      # the four mx250_*.py modules, pinned by the signed release
         from mx250_tiled import verify
         device = torch.device("cuda", train_device.index if train_device.index is not None else torch.cuda.current_device())
         phase = "attention-64"
@@ -7045,6 +7059,79 @@ class PywebviewSink:
             self._eval(script)
 
 
+
+def _task_event(md, tid, steps, rnd):
+    """What the overview shows about a task, from its metadata. peerGpus comes only from
+    coordinators that send it (the GPU names of the other pool members)."""
+    sc = md.get("shardConfig") or {}
+    dc = md.get("datasetConfig") or {}
+    peers = sc.get("peerGpus")
+    return {"taskId": tid, "pool": sc.get("shardId"), "chunk": dc.get("chunkIdx"), "steps": steps, "round": rnd,
+            "epoch": dc.get("epoch"), "poolSize": sc.get("total"),
+            "peers": [str(p)[:64] for p in peers][:8] if isinstance(peers, list) else None}
+
+def _dash_start(api):
+    """Start the overview dashboard (crowd_dash.py) for the desktop window: a local journal of this
+    client's tasks plus public coordinator data, pushed to the page as one 'dash' event.
+    Optional: CROWDGPT_DASH=0 turns it off, and any failure leaves the client as it was."""
+    if os.environ.get("CROWDGPT_DASH", "1").strip().lower() in {"0", "false", "no", "off"}: return
+    def go(fetch):
+        try:
+            if fetch: _ensure_extra_modules(["crowd_dash.py"])    # an update brings client.py/client.html, not this
+            import crowd_dash
+            api._dash = crowd_dash.Dash(CHECKPOINT_DIR, push=api.emit, server_fn=lambda: api.server_url,
+                                        user_fn=lambda: api.username)
+            api._dash.start()
+        except Exception as e:
+            api._dash = None; log.warning(f"[dash] overview data disabled: {e}")
+    try:
+        import crowd_dash  # noqa: F401
+    except ImportError:    # fetch it from the signed release without holding up the window
+        threading.Thread(target=go, args=(True,), daemon=True, name="dash-fetch").start()
+    else:
+        go(False)
+    try: _gpu_live_start(api)
+    except Exception as e: log.warning(f"[dash] GPU box readings disabled: {e}")
+
+_LAST_AUTOCAST = None   # "bf16"/"fp32" as last reported to the coordinator, once a backend is set up
+
+def _gpu_live_reading(backend, idx):
+    """For the overview's GPU box: precision, plus memory in use and temperature of the GPU we train on.
+    NVIDIA only for the last two, through nvidia-smi, which needs no CUDA context; None if nothing is known."""
+    out = {"precision": _LAST_AUTOCAST} if _LAST_AUTOCAST else {}
+    if str(backend or "").lower() == "cuda" and shutil.which("nvidia-smi"):
+        gpu_uuid = None
+        try:
+            if torch.cuda.is_available(): gpu_uuid = str(torch.cuda.get_device_properties(int(idx)).uuid)
+        except Exception: pass
+        try:
+            r = subprocess.run(["nvidia-smi", "--query-gpu=uuid,memory.used,memory.total,temperature.gpu",
+                                "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
+            if r.returncode == 0:
+                import crowd_dash
+                out.update(crowd_dash.parse_gpu_query(r.stdout, uuid=gpu_uuid, index=int(idx)) or {})
+        except Exception: pass
+    return out or None
+
+def _gpu_live_start(api, every=5.0):
+    """Send the GPU box its reading every few seconds while the window is open."""
+    def run():
+        while True:
+            try:
+                gpus = _BACKEND_CACHE.get("gpus") or []
+                saved = _load_saved_gpu_idx()
+                idx = saved if any(g.get("idx") == saved for g in gpus) else (gpus[0]["idx"] if gpus else 0)
+                r = _gpu_live_reading(api.selected_backend, idx)
+                if r: api.emit('gpu_live', r)
+            except Exception: pass
+            time.sleep(every)
+    threading.Thread(target=run, daemon=True, name="crowdgpt-gpu-live").start()
+
+def _dash_observe(api, ev, data):
+    d = getattr(api, "_dash", None)
+    if d is None or ev == "dash": return
+    d.observe(ev, data)
+
 class Api:
     def __init__(self):
         self.window = None; self.stop_event = threading.Event(); self.thread = None; self._activity_monitor = None
@@ -7100,6 +7187,7 @@ class Api:
             self._last_stats_emit = n
         try: data = sanitize_for_json(data)
         except Exception: return
+        _dash_observe(self, ev, data)
         for sink in self._sinks:
             try: sink.send(ev, data)
             except Exception as e: log.warning(f"Emit to {type(sink).__name__} failed: {e}")
@@ -8393,6 +8481,7 @@ def run_web(args, stop_event=None):
     _start_stall_watchdog()
     server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template, args.server, updates_managed=args.no_update),
                                     (cw.cli_credentials(args, os.environ), api._saved, do_login))
+    _dash_start(api)                                             # the overview's data, as in the window
     _start_hw_warmup(api, not (args.no_update or args.headless))  # headless: main() already checked
     _open_web_browser(args, open_url)
 
@@ -8594,6 +8683,7 @@ def run_gui(args):
     html_out = render_client_html(html_template, args.server, updates_managed=args.no_update)
     window = _create_window_safe("CrowdGPT", render_gui_html(html_out), kwargs); api.window = window
     api._add_sink(PywebviewSink(window, api._ui_ready))
+    _dash_start(api)
     _start_ui_health_watchdog(window, lambda: render_gui_html(html_out), api)
 
     def _on_loaded():

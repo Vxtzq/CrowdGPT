@@ -593,7 +593,7 @@ class ClientHtmlUserTheme(unittest.TestCase):
     def test_read_tokens_from_page_style(self):
         style = _TEMPLATE[_TEMPLATE.index("<style>") + 7:_TEMPLATE.index("</style>")]
         got = self._js(f"readTokens({json.dumps(style)})")
-        self.assertEqual(got["--bg"], ["#fafaf9", "#1a1a1e"])
+        self.assertEqual(got["--bg"], ["#fff", "#1a1a1e"])
         self.assertEqual(got["--r"], ["6px", "6px"])
         self.assertEqual(set(got), set(self._js("Object.keys(THEME_TOKENS)")))
 
@@ -1390,6 +1390,16 @@ class WebSinkReplay(unittest.TestCase):
             sink.send(ev, data)
         self.assertEqual([p["ev"] for _, p in self._replay(sink)],
                          ["status", "cal_stats", "logged_out", "overlay_hide", "stopped"])
+
+    def test_overview_snapshot_replays_until_logged_out(self):
+        sink = self._sink()
+        sink.send("dash", {"v": 1, "n": 1})
+        sink.send("gpu_live", {"temp_c": 60})
+        sink.send("dash", {"v": 1, "n": 2})
+        self.assertEqual([(p["ev"], p["data"]) for _, p in self._replay(sink)],
+                         [("gpu_live", {"temp_c": 60}), ("dash", {"v": 1, "n": 2})])
+        sink.send("logged_out", {})
+        self.assertEqual([p["ev"] for _, p in self._replay(sink)], ["gpu_live", "logged_out"])
 
     def test_round_notice_replays_until_cleared_or_logged_out(self):
         sink = self._sink()
