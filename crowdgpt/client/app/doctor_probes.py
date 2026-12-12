@@ -58,7 +58,6 @@ def _doctor_update_probe():
         "checked": False,
         "signature": None,
         "remote_version": None,
-        "expires": None,
         "client_present": None,
         "html_present": None,
         "client_matches": None,
@@ -73,7 +72,6 @@ def _doctor_update_probe():
         manifest = launcher._parse_manifest(response.content)
         result["checked"] = True
         result["remote_version"] = manifest.get("version")
-        result["expires"] = manifest.get("expires")
         result["signature"] = bool(launcher._verify_manifest(response.content, signature.text.strip()))
         local_py = _doctor_sha256_local(launcher.CLIENT_FILE.resolve())
         local_html = _doctor_sha256_local(launcher.CLIENT_FILE.resolve().parent / "client.html")

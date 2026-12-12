@@ -22,7 +22,7 @@ flowchart TD
         C --> D["4. Push; merge nothing after"]
     end
     subgraph CL["On every client"]
-        E["5. Update check: signature, expiry,<br/>newer version, client.py and client.html hashes"]
+        E["5. Update check: signature,<br/>newer version, client.py and client.html hashes"]
         F["6. Start: release, update to finish,<br/>or development build"]
         G["7. Finish an update: fetch the listed files,<br/>each against its hash"]
         H["8. Every start: compare the files<br/>with the manifest on disk"]
@@ -43,7 +43,7 @@ from the throwaway run (147 `file` lines, shortened here):
 
 ```
 4.24
-sha256_clientpy: c1c965fbc4ea8545838b999727edc882571d0dc44549caa7b933ad4781cbca33
+sha256_clientpy: 503fdc654521be20ea91b101fd9d30cfed21620a90db21c545fc0e981dbaf7d6
 sha256_clienthtml: e3412ac6429382a17a1fa67257a6ecac44f68b41198d9fad4abd7eaca2005425
 root: crowdgpt/client/
 file crowdgpt/__init__.py: 6eaad66fef4e3a9e3390292bba071ef5484595b99d3eee8865c8903910a0db9d
@@ -52,7 +52,6 @@ file crowdgpt/client/__init__.py: 3c80c18436a9d1245eb43d12bad0369c24d40a662381fc
 ...
 file crowdgpt/client/training/trainstep.py: 7b1b540a7cc4cb6abd6a965c254d3bf844d602519d77203246ce937b273e7a1f
 ...
-expires: 2027-06-09
 ```
 
 | Line | Meaning |
@@ -61,7 +60,7 @@ expires: 2027-06-09
 | `sha256_clientpy`, `sha256_clienthtml` | The two files the updater installs. Every client ever released reads these two keys. |
 | `root: <folder>/` | A folder the release owns whole. See below. |
 | `file <path>: <sha256>` | Every other file of the release, one line each, inside a root folder or not. This list is the whole release: the client fetches exactly these files and judges release or development build by them. |
-| `expires` | After this date the manifest is not accepted as an update, so an old release cannot be replayed. |
+| `expires` | Only in releases signed before this branch. Clients no longer read it: an old release cannot be installed anyway, since only a newer version is, and a date would stop updates, first installs and `--repair` whenever no release is signed for a while. |
 
 Every hash is the SHA-256 of the file with Windows line ends turned into `\n`, so a checkout on
 Windows hashes the same as the repository.
@@ -121,21 +120,19 @@ The key defaults to `~/release.pem` (`--key` to change it). The script then:
    one a client would refuse;
 3. hashes `client.py`, `client.html` and every listed file, and writes one `root:` line per folder
    of `ROOTS` and one `file` line per file, sorted;
-4. adds `expires:`, 180 days ahead by default (`--expires-days N`, or `--no-expiry`);
-5. asks for the key's passphrase once, and stops if the key's public half is not in
+4. asks for the key's passphrase once, and stops if the key's public half is not in
    `UPDATE_PUBKEYS` in `client.py`: clients would reject the release;
-6. writes `docs/version.txt` and `docs/version.txt.sig`;
-7. runs step 3 on what it just wrote.
+5. writes `docs/version.txt` and `docs/version.txt.sig`;
+6. runs step 3 on what it just wrote.
 
 ```
 Signed release 4.24
 4.24
-sha256_clientpy: c1c965fb...
+sha256_clientpy: 503fdc65...
 sha256_clienthtml: e3412ac6...
 root: crowdgpt/client/
 file crowdgpt/__init__.py: 6eaad66f...
 ...
-expires: 2027-06-09
 
 signing key: fGrkHBqnBSa6NYhX1Ypoc2zQU+yfTyOLtmtpv0wXyE8=
 OK: 147 files listed and matching
@@ -171,14 +168,14 @@ It checks the files as they are now against the signed manifest, with the client
 
 It reads the root folders and single files from the manifest, as a client does, and prints a `NOTE`
 when they differ from `ROOTS` and `FILES` in the script. It also stops, as signing does, when git and
-the folder disagree about which files exist. It does not look at `expires`.
+the folder disagree about which files exist.
 
 CI runs it on every push to `main` (`.github/workflows/checks.yml`, not on pull requests, since
 contributors cannot sign) and before publishing release images
 (`.github/workflows/xpu-cuda-cpu-images.yml`, `.github/workflows/rocm-images.yml`). It needs git,
 which a checkout in CI has.
 
-Code: `cmd_verify` in [scripts/sign_release.py](../../scripts/sign_release.py#L150).
+Code: `cmd_verify` in [scripts/sign_release.py](../../scripts/sign_release.py#L148).
 
 ## 4. Push, and merge nothing after
 
@@ -188,7 +185,9 @@ then until the next release, any change to a signed file breaks it for clients:
 - `client.py` or `client.html` changed: updating clients refuse the update until the next release.
 - A package file changed: a client that has just installed the new `client.py` cannot fetch its
   package. It retries for about 9 minutes and does not start until the next release. The files are
-  fetched from `main`, so this is the costly case.
+  fetched from `main`, so this is the costly case. Fetching only the files of a signed, tagged
+  release would remove it; how is an open question for the maintainers (see
+  [autoupdate.md](autoupdate.md#open-questions)).
 - A file added in a root folder: no harm to updates, but every checkout and install that has it
   is a development build (step 8) until the next release lists it.
 
@@ -198,10 +197,9 @@ A running client reads `docs/version.txt` and its signature from `main`, and ins
 unless:
 
 1. the signature verifies under a key in its own `UPDATE_PUBKEYS`;
-2. `expires` has not passed;
-3. both hashes, and every `file` line's hash and path, are well formed;
-4. the version is newer than its own (never a downgrade);
-5. the downloaded `client.py` and `client.html` have the signed hashes, `client.py` compiles and
+2. both hashes, and every `file` line's hash and path, are well formed;
+3. the version is newer than its own (never a downgrade, so an old signed release cannot be replayed);
+4. the downloaded `client.py` and `client.html` have the signed hashes, `client.py` compiles and
    declares that version, and the page has the dashboard's placeholders.
 
 It then replaces the two files (keeping `.bak` copies) and leaves the manifest it installed from
@@ -209,8 +207,8 @@ next to them as `crowdgpt/release-pending.txt` with its signature: the handoff t
 `client.py`. Details: steps 2 to 7 of [autoupdate.md](autoupdate.md).
 
 Code: `_fetch_remote_version` in [client.py](../../client.py#L278),
-`_download_new_client` at [L301](../../client.py#L301),
-`_apply_update` at [L317](../../client.py#L317).
+`_download_new_client` at [L302](../../client.py#L302),
+`_apply_update` at [L318](../../client.py#L318).
 
 ## 6. Every start: release, update to finish, or development build
 
@@ -222,13 +220,11 @@ Before importing anything of its own, `client.py` decides from the disk alone, w
 | An update to finish | The handoff `crowdgpt/release-pending.txt` of its own version, or no `crowdgpt/client/` at all (the first update from a single-file client). | Step 7. |
 | A development build | Anything else: files edited, missing or added, a manifest of another version, or none. | Uses the files as they are. Nothing is fetched, changed or refused. |
 
-A manifest on disk counts only if its signature verifies under the keys in `client.py`. Its
-`expires` is not read: it guards against replaying an old update, and says nothing about files
-already installed.
+A manifest on disk counts only if its signature verifies under the keys in `client.py`.
 
 Code: `_must_fetch` and `_release_matches` near `_ensure_package` in
-[client.py](../../client.py#L699); `_signed_manifest` and `_local_release` at
-[L398](../../client.py#L398).
+[client.py](../../client.py#L698); `_signed_manifest` and `_local_release` at
+[L397](../../client.py#L397).
 
 ## 7. Finish an update
 
@@ -244,8 +240,8 @@ Code: `_must_fetch` and `_release_matches` near `_ensure_package` in
 6. Keep the manifest as `crowdgpt/release.txt` with its signature, after every file, so an
    interrupted run leaves no record of a finished install. Then remove the handoff.
 
-Code: `_install_package` in [client.py](../../client.py#L750), `_save_release`
-at [L422](../../client.py#L422).
+Code: `_install_package` in [client.py](../../client.py#L749), `_save_release`
+at [L421](../../client.py#L421).
 
 ## 8. Every start: compare the files with the release
 
@@ -272,14 +268,13 @@ writing anything, puts back each file that differs, and keeps what it replaces a
 A file in a root folder that the release does not list is set aside as `<name>.bak` too. It changes
 nothing for a client whose version no release describes. See [repair-mode.md](repair-mode.md).
 
-Code: `_repair` in [client.py](../../client.py#L841).
+Code: `_repair` in [client.py](../../client.py#L840).
 
 ## What each check refuses
 
 | Check | Refuses | Where |
 |---|---|---|
 | Signature | A manifest no key in `client.py` signed | steps 3, 5, 6, 7, 8, 9 |
-| Expiry | An expired manifest offered as an update or a repair | steps 5, 7, 9 |
 | Version | A downgrade; a manifest of another version for this client's files | steps 3, 5, 6, 7, 8 |
 | Path rules | A manifest naming an absolute path, one with `..`, `client.py` as a `file`, or a `root` that is not a folder | everywhere a manifest is read |
 | File hash | Any file whose bytes are not the signed ones | steps 3, 5, 7, 9 |

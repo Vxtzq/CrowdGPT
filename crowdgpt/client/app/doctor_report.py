@@ -154,13 +154,6 @@ def _doctor_collect_report(args):
         signature_status = "ok" if update["signature"] else "fail"
         _doctor_add(checks, "Updates", "signature", signature_status, "signed manifest verified" if update["signature"] else "signature did not verify")
         _doctor_add(checks, "Updates", "version", "ok", f"local {launcher.CLIENT_VERSION}, remote {update['remote_version'] or 'unknown'}")
-        if update["expires"]:
-            try:
-                expired = datetime.date.fromisoformat(update["expires"]) < datetime.date.today()
-                _doctor_add(checks, "Updates", "expiry", "warn" if expired else "ok",
-                            f"manifest expires {update['expires']}" + (" (expired)" if expired else ""))
-            except ValueError:
-                _doctor_add(checks, "Updates", "expiry", "warn", f"unparseable expiry {update['expires']}")
         if update["client_present"] is False:
             _doctor_add(checks, "Updates", "client.py", "fail", "working file is missing")
         elif update["client_matches"] is False:

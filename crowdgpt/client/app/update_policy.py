@@ -1,10 +1,12 @@
 """Update consent (off / ask / auto) and the between-rounds update check."""
-import json, os, threading, time
+import json, logging, os, threading, time
 import torch
 
 from crowdgpt.client.core import launcher, storage, package_state
 from crowdgpt.client.device import device_state
 from crowdgpt.client.transfer import upload
+
+log = logging.getLogger("client")
 
 
 # ---- update consent (asked once, in the GUI, on a fresh install) ----
@@ -55,6 +57,20 @@ def _offer_update(emit):
         _UPDATE_PROMPTED.add(remote)
         emit('update_available', {"version": remote, "current": launcher.CLIENT_VERSION, "url": GITHUB_URL + "/commits/main"})
     return remote
+
+def _check_at_start():
+    """A headless start. 'auto': install a newer signed release and restart. 'ask': there is no
+    dashboard to offer it in, so say once, in the log, that one is available and how to install it."""
+    mode = _update_mode()
+    if mode == "auto":
+        if launcher.check_for_update(): launcher._restart_self()
+    elif mode == "ask":
+        remote = _offer_update(lambda *_: None)
+        if remote:
+            how = ("python client.py --repair installs it, keeping your changed files as <name>.bak" if _dev_mode()
+                   else "start once with CROWDGPT_UPDATE_POLICY=auto to install it")
+            log.warning(f"[update] version {remote} is available; this client is {launcher.CLIENT_VERSION}. "
+                        f"The update policy is 'ask', so nothing was installed: {how}.")
 
 def _check_updates_between_rounds(emit):
     try:

@@ -41,11 +41,8 @@ def main():
         try: ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Vxtzq.CrowdGPT.1")
         except Exception: pass
 
-    if not args.no_update and args.headless and update_policy._update_mode() == "auto":
-        try:
-            if launcher.check_for_update():
-                launcher._restart_self()
-        except Exception:
-            pass
+    if not args.no_update and args.headless:
+        try: update_policy._check_at_start()
+        except Exception: pass
 
     sys.exit(_pick_runner(args)(args))

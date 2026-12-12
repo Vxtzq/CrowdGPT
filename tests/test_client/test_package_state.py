@@ -52,13 +52,13 @@ def make_home(home):
     shutil.copy(REPO / "client.html", home)
 
 
-def manifest_for(home, version=None, without=(), expires="2999-01-01"):
+def manifest_for(home, version=None, without=(), expires=None):
     """The manifest scripts/sign_release.py would write for the files in `home`."""
     lines = [version or client.CLIENT_VERSION, f"sha256_clientpy: {_sha(home / 'client.py')}",
              f"sha256_clienthtml: {_sha(home / 'client.html')}"]
     lines += [f"root: {r}" for r in ROOTS]
     lines += [f"file {name}: {_sha(home / name)}" for name in release_files(client) if name not in without]
-    return ("\n".join(lines + [f"expires: {expires}"]) + "\n").encode()
+    return ("\n".join(lines + ([f"expires: {expires}"] if expires else [])) + "\n").encode()
 
 
 def write_signed(home, where, manifest, seed=SEED):
@@ -156,7 +156,7 @@ class PackageStateTest(StateCase):
         (self.home / DOCS).write_bytes(manifest.replace(b"\n", b"\r\n"))        # signed with LF
         self.assertEqual(self.state(), ("release", ()))
 
-    def test_an_expired_manifest_still_describes_the_installed_files(self):
+    def test_an_expiry_date_in_the_manifest_is_not_read(self):
         write_signed(self.home, DOCS, manifest_for(self.home, expires="2001-01-01"))
         self.assertEqual(self.state(), ("release", ()))
 

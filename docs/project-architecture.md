@@ -99,9 +99,9 @@ flowchart TD
 | Step | Code |
 |---|---|
 | Install: detect the GPU, pick the PyTorch build, create the environment and launchers | `InstallerAPI` in [installer.py](../installer.py#L582); containers in [docker/](../docker), `prepare_client_dir` in [docker/docker-entrypoint.sh](../docker/docker-entrypoint.sh#L84) |
-| Verify the manifest's signature and expiry | `_fetch_remote_version`, `ed25519_verify` in [client.py](../client.py#L190) |
-| Update `client.py` and `client.html` when a newer release exists | `check_for_update` in [client.py](../client.py#L351) |
-| Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L699) |
+| Verify the manifest's signature | `_fetch_remote_version`, `ed25519_verify` in [client.py](../client.py#L190) |
+| Update `client.py` and `client.html` when a newer release exists | `check_for_update` in [client.py](../client.py#L352) |
+| Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L698) |
 | Arguments and choice of runner | `parse_args` in [crowdgpt/client/app/arguments.py](../crowdgpt/client/app/arguments.py#L8), `main` in [app/cli.py](../crowdgpt/client/app/cli.py#L16) |
 | Front ends | terminal: `run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py#L62) and [app/tui.py](../crowdgpt/client/app/tui.py); web: `run_web` in [app/web_runner.py](../crowdgpt/client/app/web_runner.py#L37) and `app/web*.py`; desktop: `run_gui` in [app/gui.py](../crowdgpt/client/app/gui.py#L95) |
 | The API the dashboard page calls | `Api` in [app/jsapi.py](../crowdgpt/client/app/jsapi.py#L10) and `app/api_*.py` |

@@ -119,7 +119,7 @@ os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 # asked for. One worker still answers any lazy compile; the other 31 are pure overhead.
 os.environ.setdefault("TORCHINDUCTOR_COMPILE_THREADS", "1")
 
-import sys, io, re, base64, datetime, hashlib, logging, shutil, subprocess, time
+import sys, io, re, base64, hashlib, logging, shutil, subprocess, time
 _DOCTOR_ONLY = __name__ == "__main__" and "--doctor" in sys.argv[1:]
 if _DOCTOR_ONLY:
     sys.dont_write_bytecode = True
@@ -285,10 +285,11 @@ def _fetch_remote_version():
         if not _verify_manifest(manifest, rs.text): return None, None, None
         # m: the manifest as a dictionary, e.g.
         #   {"version": "4.23", "sha256_clientpy": "9f2c...e41a", "sha256_clienthtml": "07b1...c9d0",
-        #    "files": {"crowdgpt/client/core/config.py": "5e3c...1b77", ...}, "expires": "2027-06-05"}
+        #    "files": {"crowdgpt/client/core/config.py": "5e3c...1b77", ...}}
+        # An `expires:` line, which older releases carry, is not read: an old release cannot be
+        # installed anyway (only a newer version is), and a date would stop updates, first installs and
+        # --repair whenever no release is signed for a while.
         m = _parse_manifest(manifest)
-        exp = m.get("expires")
-        if exp and datetime.datetime.now(datetime.timezone.utc).date() > datetime.date.fromisoformat(exp): return None, None, None
         hash_py, hash_html = m.get("sha256_clientpy", "").lower(), m.get("sha256_clienthtml", "").lower()
         if not (_is_sha256(hash_py) and _is_sha256(hash_html)): return None, None, None
         # The package files this release is made of, e.g. {"crowdgpt/client/training/rounds.py": "9f2c...e41a"};
@@ -381,9 +382,7 @@ def _signed_manifest(base, name, version=CLIENT_VERSION):
     """The signed manifest `name` on disk, parsed, if it is of `version` (None: of any), else None.
     Never raises.
 
-    A file counts only if its signature verifies with the keys embedded in this file. `expires` is
-    not read: it stops an old release from being replayed as an update, and says nothing about
-    files that are already installed.
+    A file counts only if its signature verifies with the keys embedded in this file.
     """
     try:
         raw = (base / name).read_bytes()

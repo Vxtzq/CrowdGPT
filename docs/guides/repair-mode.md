@@ -108,8 +108,8 @@ normal start: exit status 1 (SyntaxError: source code string cannot contain null
 
 It prints plain lines, opens no window and no port, and does not start training.
 
-Code: the lines before `_ensure_package()` in [client.py](../../client.py#L915), `_repair_cli` at
-[L894](../../client.py#L894); the option is declared for `--help` in
+Code: the lines before `_ensure_package()` in [client.py](../../client.py#L914), `_repair_cli` at
+[L893](../../client.py#L893); the option is declared for `--help` in
 [crowdgpt/client/app/arguments.py](../../crowdgpt/client/app/arguments.py).
 
 ## 1b. From the dashboard
@@ -151,7 +151,7 @@ with the small CPU model of `crowdgpt-offline-round`; its loss means nothing.)
 
 Code: the refusals in `Api.repair`, [app/api_updates.py](../../crowdgpt/client/app/api_updates.py#L54);
 `_REPAIR_RUNNING` and `REPAIR_UPLOAD_WAIT` in
-[app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L18).
+[app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L20).
 
 ## 3. Read the signed release from the network
 
@@ -163,7 +163,7 @@ point of a repair is to compare with the real release.
 [repair] Reading the signed release.
 ```
 
-Code: `_repair` in [client.py](../../client.py#L841), `_fetch_remote_version` at
+Code: `_repair` in [client.py](../../client.py#L840), `_fetch_remote_version` at
 [L278](../../client.py#L278).
 
 ## 4. Which release is it?
@@ -173,7 +173,7 @@ Code: `_repair` in [client.py](../../client.py#L841), `_fetch_remote_version` at
 | this client's version | Goes on to step 5a. |
 | newer than this client | Says that repairing means installing that version, and does it (step 5b). |
 | older than this client | Changes nothing. This is an unreleased or development build that no release describes. |
-| unreadable, unsigned or expired | Changes nothing. |
+| unreadable or unsigned | Changes nothing. |
 | signed before the package existed | Changes nothing: that release does not describe the `crowdgpt/` folder. |
 
 In the last three cases the repair says why in one sentence and ends with a non-zero status,
@@ -197,8 +197,8 @@ An undamaged install therefore downloads nothing:
 [repair] Nothing to repair: every file matches the signed release 4.23.
 ```
 
-Code: `_install_package` in [client.py](../../client.py#L750), called with `backup=True`;
-`_download_new_client` at [L301](../../client.py#L301) for `client.py` and `client.html`.
+Code: `_install_package` in [client.py](../../client.py#L749), called with `backup=True`;
+`_download_new_client` at [L302](../../client.py#L302) for `client.py` and `client.html`.
 
 ## 5b. The release is newer
 
@@ -266,7 +266,7 @@ The manifest the repair verified against is saved as `crowdgpt/release.txt` with
 The next start compares the files with it and reports the state `release`, so the dev-mode notice
 is gone and updates install on their own again.
 
-Code: `_save_release` in [client.py](../../client.py#L422).
+Code: `_save_release` in [client.py](../../client.py#L421).
 
 ## 9a. Command line: report and exit
 

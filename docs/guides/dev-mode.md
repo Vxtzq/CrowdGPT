@@ -41,7 +41,7 @@ anything.
 As soon as `client.py` has checked and imported its package, it asks the package to judge the
 files. This happens on every start that gets that far, in every mode.
 
-Code: the call in [client.py](../../client.py#L941); `_note_package_state` in
+Code: the call in [client.py](../../client.py#L940); `_note_package_state` in
 [crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L32). The whole
 check lives in that one module.
 
@@ -62,9 +62,9 @@ crowdgpt/release.txt
 crowdgpt/release.txt.sig
 ```
 
-Code: `_local_release` in [client.py](../../client.py#L398), which `client.py` also reads before
+Code: `_local_release` in [client.py](../../client.py#L397), which `client.py` also reads before
 importing the package (it is how a start knows the package is its own version); the files are written by
-`_save_release` in [client.py](../../client.py#L422).
+`_save_release` in [client.py](../../client.py#L421).
 
 ## 3. Signature valid, and for this version?
 
@@ -76,9 +76,6 @@ A manifest is used only if:
 Otherwise it is ignored and the next place is tried. If neither qualifies the state is `unknown`
 and nothing else happens. That is the state of a private copy without `docs/`, and of an install
 whose manifest was signed for another version.
-
-The expiry date of the manifest is not checked here. Expiry exists to stop an old release being
-replayed as an update; it says nothing about files that are already installed.
 
 Because of the signature, the check cannot be fooled by editing the manifest: a manifest rewritten
 to match tampered files, or signed with another key, gives `unknown`, never `release`.
@@ -170,8 +167,18 @@ which would overwrite edited files. So in dev mode an update policy of `auto` be
 There is no setting that brings `auto` back in dev mode. An update still happens when it is
 explicitly approved ("Update now" in the dashboard).
 
+A headless client has no dashboard to offer it in, so with `ask` it says so once at start, in the
+log, with how to install it (`--repair` in dev mode, which keeps the changed files as `.bak`):
+
+```
+[WARNING] [update] version 4.25 is available; this client is 4.24. The update policy is 'ask', so nothing was installed: python client.py --repair installs it, keeping your changed files as <name>.bak.
+```
+
+Code: `_check_at_start` in
+[crowdgpt/client/app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L61).
+
 Code: `_update_mode` and `_dev_mode` in
-[crowdgpt/client/app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L21).
+[crowdgpt/client/app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L23).
 
 ## 10. The files are used as they are
 
@@ -202,8 +209,6 @@ A failure inside the check itself (an unreadable file, for instance) is swallowe
 
 ## Known gaps
 
-- In headless mode with policy `ask`, an offered update is not printed anywhere visible, so a
-  damaged headless install in dev mode shows nothing beyond the log line at start.
 - The dashboard notice is in five languages; the translations were not reviewed by native
   speakers.
 

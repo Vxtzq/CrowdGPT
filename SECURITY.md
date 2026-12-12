@@ -10,7 +10,7 @@ A client only installs an update that was signed by the maintainer's private key
 |---|---|---|
 | **Private key** | The maintainer's secret. Only it can create valid signatures. | Maintainer's computer only, passphrase-protected. Never on GitHub. |
 | **Public key** | Can *check* a signature but not make one. | Built into `client.py` (`UPDATE_PUBKEYS`). |
-| **`docs/version.txt`** | The release manifest: version, SHA-256 of `client.py` and `client.html`, a `file <path>: <sha256>` line for every other file of the client (everything under `crowdgpt/client/`, plus `crowdgpt/__init__.py` and `crowdgpt/__main__.py`), expiry date. That list is the whole release. | This repo |
+| **`docs/version.txt`** | The release manifest: version, SHA-256 of `client.py` and `client.html`, a `file <path>: <sha256>` line for every other file of the client (everything under `crowdgpt/client/`, plus `crowdgpt/__init__.py` and `crowdgpt/__main__.py`). That list is the whole release. | This repo |
 | **`docs/version.txt.sig`** | The signature of `version.txt`. | This repo |
 
 A SHA-256 hash is a fingerprint of a file: change one character and the fingerprint changes completely.
@@ -22,11 +22,10 @@ Step by step, from signing to every check a client makes: [docs/guides/release-s
 
 1. Download `version.txt` and `version.txt.sig`.
 2. Verify the signature with the public key(s) built into the running client. **Invalid or missing: stop.**
-3. Check the signed `expires:` date hasn't passed (stops replay of an old release).
-4. Check the version is newer than the running one (no downgrades).
-5. Download `client.py` and `client.html` and check each matches the SHA-256 in the signed manifest. **Mismatch: stop.**
-6. Install (with backup and rollback), then restart.
-7. On start, `client.py` checks whether the files next to it are exactly those a signed manifest of its version lists.
+3. Check the version is newer than the running one (no downgrades, so an old signed release cannot be replayed).
+4. Download `client.py` and `client.html` and check each matches the SHA-256 in the signed manifest. **Mismatch: stop.**
+5. Install (with backup and rollback), then restart.
+6. On start, `client.py` checks whether the files next to it are exactly those a signed manifest of its version lists.
    Only to finish an update (the updater leaves that manifest as `crowdgpt/release-pending.txt`, or there is no
    package yet) does it download the files the signed manifest lists, a `file <path>: <sha256>` line each, and check
    each against its SHA-256 before writing any of them. **Mismatch, or an unsafe path: stop.**
@@ -100,8 +99,7 @@ like every check a program runs on itself, it does not detect a changed `client.
 **Repair** button that does the same after a confirmation, then restarts the client. It is the only thing, apart from an update,
 that replaces a differing file, and it runs only when you ask: a start never repairs anything, so a checkout you edit is left alone.
 
-What it trusts: the manifest it downloads at that moment, and only if its signature verifies with the keys in `client.py` and it
-has not expired. The manifest kept on disk is not used, so an old or replaced copy cannot decide what "released" means. Every
+What it trusts: the manifest it downloads at that moment, and only if its signature verifies with the keys in `client.py`. The manifest kept on disk is not used, so an old or replaced copy cannot decide what "released" means. Every
 file is downloaded and checked against its SHA-256 in that manifest before any file is written; a mismatch stops the repair with
 nothing changed. What it does not trust: the files on disk, the download server, and the network. If the signed release is newer
 than the client, repairing means installing that release, and it says so. If the release cannot be read, or is older than the

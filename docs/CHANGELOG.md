@@ -41,6 +41,8 @@ What someone running or operating the client can notice.
   leaves the manifest it installed from as `crowdgpt/release-pending.txt`, or there is no package
   yet. Anything else is a development build, used as it is: never fetched, changed or stopped,
   online or not. The package has no version number of its own: `CLIENT_VERSION` is the only one.
+- A headless client with the update policy `ask` says at start, in the log, that a newer signed
+  release is available and how to install it; before, it said nothing.
 - A missing `client.html` is no longer downloaded at start: the desktop window and `--web` exit
   with a line that names `python client.py --repair`, which restores it from the signed release.
 - New guide `docs/guides/release-signing.md`: signing, `verify`, and every check a client makes

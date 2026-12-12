@@ -8,7 +8,7 @@
 
 `release` reads CLIENT_VERSION, hashes client.py, client.html and every file under ROOTS (below), writes
 docs/version.txt (line 1 = version, then sha256_clientpy:, sha256_clienthtml:, one `root:` line per root, one
-`file <path>:` line per file, expires:) and signs those exact bytes into docs/version.txt.sig. The manifest is
+`file <path>:` line per file) and signs those exact bytes into docs/version.txt.sig. The manifest is
 the whole definition of a release: what a client fetches, and where an unlisted file makes a development
 build. client.py names no path of it.
 Needs:  pip install cryptography      (not a client dependency)
@@ -130,8 +130,6 @@ def cmd_release(a):
     lines += [f"root: {r}" for r in ROOTS]
     for fname in _release_files(_client_manifest_code(code.decode("utf-8"))):          # ROOTS and FILES
         lines.append(f"file {fname}: {hashlib.sha256(_client_bytes(ROOT / fname)).hexdigest()}")
-    if not a.no_expiry:
-        lines.append("expires: " + (datetime.date.today() + datetime.timedelta(days=a.expires_days)).isoformat())
     manifest = ("\n".join(lines) + "\n").encode()
     priv = _load(a.key)
     if _pub_b64(priv) not in _embedded_keys(CLIENT.read_text(encoding="utf-8")):
@@ -183,6 +181,6 @@ if __name__ == "__main__":
     sub = ap.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("gen-key"); g.add_argument("--out", required=True); g.set_defaults(fn=cmd_gen_key)
     r = sub.add_parser("release"); r.add_argument("--key", default="~/release.pem")
-    r.add_argument("--expires-days", type=int, default=180); r.add_argument("--no-expiry", action="store_true"); r.set_defaults(fn=cmd_release)
+    r.set_defaults(fn=cmd_release)
     v = sub.add_parser("verify"); v.set_defaults(fn=cmd_verify)
     a = ap.parse_args(); a.fn(a)

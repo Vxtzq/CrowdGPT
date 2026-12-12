@@ -171,6 +171,42 @@ class NoUpdate(unittest.TestCase):
         self._check(no_update=True).assert_not_called()
 
 
+class HeadlessStart(unittest.TestCase):
+    """A headless start: 'auto' installs, 'ask' says in the log that a release is available."""
+
+    def _start(self, mode, remote="99.0", state="release"):
+        client.update_policy._UPDATE_PROMPTED.clear()
+        self.addCleanup(client.update_policy._UPDATE_PROMPTED.clear)
+        with mock.patch.object(client.update_policy, "_update_mode", return_value=mode), \
+             mock.patch.object(client.update_policy, "_update_blocked", return_value=False), \
+             mock.patch.object(client.package_state, "STATE", state), \
+             mock.patch.object(client, "_fetch_remote_version", return_value=(remote, "a" * 64, "b" * 64)), \
+             mock.patch.object(client, "check_for_update", return_value=False) as install, \
+             self.assertNoLogs("client", "WARNING") if remote is None else self.assertLogs("client", "WARNING") as logs:
+            client.update_policy._check_at_start()
+        return install, ("\n".join(logs.output) if remote is not None else "")
+
+    def test_ask_names_the_release_and_how_to_install_it(self):
+        install, said = self._start("ask")
+        install.assert_not_called()
+        self.assertIn("version 99.0 is available", said)
+        self.assertIn("CROWDGPT_UPDATE_POLICY=auto", said)
+
+    def test_ask_in_dev_mode_points_to_repair(self):
+        _install, said = self._start("ask", state="dev")
+        self.assertIn("--repair", said)
+        self.assertIn(".bak", said)
+
+    def test_ask_says_nothing_when_no_release_is_newer(self):
+        self._start("ask", remote=None)
+
+    def test_auto_installs(self):
+        with mock.patch.object(client.update_policy, "_update_mode", return_value="auto"), \
+             mock.patch.object(client, "check_for_update", return_value=False) as install:
+            client.update_policy._check_at_start()
+        install.assert_called_once_with()
+
+
 class ManagedUpdates(unittest.TestCase):
     def test_managed_mode_refuses_update_actions(self):
         api = client.jsapi.Api()

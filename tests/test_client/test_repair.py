@@ -51,12 +51,12 @@ def _sha(data):
     return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
 
 
-def manifest_of(files, version, expires="2999-01-01", without=()):
+def manifest_of(files, version, expires=None, without=()):
     """The manifest scripts/sign_release.py would write for `files` (name -> bytes)."""
     lines = [version, f"sha256_clientpy: {_sha(files['client.py'])}", f"sha256_clienthtml: {_sha(files['client.html'])}"]
     lines += [f"root: {r}" for r in ROOTS]
     lines += [f"file {name}: {_sha(files[name])}" for name in release_files(client) if name not in without]
-    return ("\n".join(lines + [f"expires: {expires}"]) + "\n").encode()
+    return ("\n".join(lines + ([f"expires: {expires}"] if expires else [])) + "\n").encode()
 
 
 def snapshot(home):
@@ -227,12 +227,18 @@ class TrustTest(RepairCase):
         self.assertEqual((self.home / SAVED).read_bytes(), self.manifest)       # the record is now the one repaired against
         self.assert_released()
 
+    def test_an_expiry_date_in_the_manifest_is_not_read(self):
+        # Older releases carry an `expires:` line. It no longer stops a repair (nor an update or a first install).
+        self.manifest = manifest_of(self.released, client.CLIENT_VERSION, expires="2001-01-01")
+        self.edit(TRAIN)
+        self.assertEqual(client._repair(), ([TRAIN], None))
+        self.assert_released()
+
     def test_a_release_that_cannot_be_trusted_changes_nothing(self):
         self.edit(TRAIN); self.edit("client.html"); (self.home / CONFIG).unlink()
         before = snapshot(self.home)
         cases = {"no network": lambda: setattr(self, "network", False),
                  "signed by an unknown key": lambda: setattr(self, "seed", OTHER_SEED),
-                 "expired": lambda: setattr(self, "manifest", manifest_of(self.released, client.CLIENT_VERSION, expires="2001-01-01")),
                  "not a manifest": lambda: setattr(self, "manifest", b"<html>captive portal</html>\n")}
         for label, damage in cases.items():
             with self.subTest(case=label):
