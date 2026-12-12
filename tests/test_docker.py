@@ -280,6 +280,11 @@ class ComposeWebTest(unittest.TestCase):
         self.assertEqual(env["CROWDGPT_NO_UPDATE"], "${CROWDGPT_NO_UPDATE:-0}")
         self.assertEqual(env["CROWDGPT_ROCM_AUTOUPDATE"], "${CROWDGPT_ROCM_AUTOUPDATE:-1}")
 
+    def test_rocm_uses_one_openblas_thread(self):
+        # Local builds start from rocm/pytorch, so the ENV in rocm-base.Dockerfile misses them.
+        self.assertIn('OPENBLAS_NUM_THREADS: "1"', Path(ROOT, "docker-compose.rocm.yml").read_text())
+        self.assertIn("ENV OPENBLAS_NUM_THREADS=1", Path(ROOT, "docker/rocm-base.Dockerfile").read_text())
+
     def test_web_variables_are_documented(self):
         keys = [k for k in self.service["environment"] if k.startswith("CROWDGPT_WEB")]
         self.assertTrue(keys)

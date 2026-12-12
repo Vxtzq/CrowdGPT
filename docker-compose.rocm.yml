@@ -31,4 +31,7 @@ services:
       PYTORCH_HIP_ALLOC_CONF: "expandable_segments:False"
       MIOPEN_CUSTOM_CACHE_DIR: /data/cache/miopen
       HIP_CACHE_DIR: /data/cache/hip
+      # torch's OpenBLAS is built without OpenMP but gets called from torch's OpenMP threads, where
+      # it prints "Detect OpenMP Loop and this application may hang". One BLAS thread avoids both.
+      OPENBLAS_NUM_THREADS: "1"
       CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-1}"
