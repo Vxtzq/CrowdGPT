@@ -916,7 +916,10 @@ HF_MODEL_REPO_ID = "Vxtzq/Crowd-v1.6"
 USE_HF_WEIGHTS = True
 UPLOAD_CHUNK_BYTES = 64 * 1024 * 1024
 MAX_DIRECT_UPLOAD_BYTES = 80 * 1024 * 1024
-MAX_CHUNK_RETRY = 4
+# How long a submit (init / chunk / finalize) waits out a transient server or
+# proxy outage before the round is given up. Observed origin outages run
+# 3-7 minutes (Cloudflare 502s); the old fixed counts gave up after ~20s.
+SUBMIT_TRANSIENT_BUDGET_S = 900
 
 MODEL_CONFIG = {
     "vocabSize": 151669, "dim": 1536, "nLayers": 24, "nHeads": 16, "nKvHeads": 4,
@@ -3895,7 +3898,7 @@ class HeartbeatManager:
         while not self.shutdown.is_set() and not self.se.is_set():
             try:
                 tid = self.tid
-                r = _get_with_failover(self.srv, "/fl/heartbeat", headers=self.h, timeout=10,
+                r = _get_with_failover(self.srv, "/fl/heartbeat", headers=self.h, timeout=30,
                                        params={"taskId": tid} if tid else None,
                                        emit=self.emit, se=self.se)
                 try: hj = r.json() if r.status_code == 200 else {}
@@ -3910,13 +3913,13 @@ class HeartbeatManager:
                     detail = "client blocked by the coordinator"
                     recorded = self._reject(f"coordinator rejected: {detail}")
                     try:   # heartbeat says only "blocked"; round_status carries the reason
-                        r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=10)
+                        r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=30)
                         if r.status_code == 403 and _http_detail(r) and self._reject(f"coordinator rejected: HTTP 403 — {_http_detail(r)}"):
                             detail = _http_detail(r)
                     except Exception: pass
                     if recorded: self._log_refusal(detail)
                     return
-                r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=10)
+                r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=30)
                 if r.status_code == 403:
                     detail = _http_detail(r) or "forbidden"
                     if self._reject(f"coordinator rejected: HTTP 403 — {detail}"): self._log_refusal(detail)
@@ -4675,21 +4678,31 @@ def _failover_url(url, urls):
             return urls[(i + 1) % len(urls)] + rest
     return url
 
-def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_total_wait_s=7200, srv=None):
-    last_err = None; real_attempts = 0; total_waited = 0.0
+def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_total_wait_s=7200, srv=None, budget_s=None):
+    # Transient proxy/server statuses (502/524 while the origin is down or still
+    # processing, 503 busy, 409 upload-finalizing) are not refusals. With budget_s
+    # (submit init/finalize pass SUBMIT_TRANSIENT_BUDGET_S) they are waited out —
+    # responses and network errors alike — until the budget is spent, instead of
+    # discarding a finished round after a handful of seconds of retries.
+    last_err = None; real_attempts = 0; total_waited = 0.0; transient_waits = 0
+    limit_s = budget_s if budget_s is not None else max_total_wait_s
     urls = orchestrator_urls(srv)
     current = url
     while True:
         if se.is_set(): raise KeyboardInterrupt("Stop requested")
         try:
             r = requests.post(current, json=payload, headers=h, timeout=timeout)
-            if r.status_code in (429, 503):
-                try: retry_after = max(1, int(r.headers.get("Retry-After", "60")))
-                except ValueError: retry_after = 60
-                if total_waited + retry_after > max_total_wait_s: return r
-                emit("log", f"⏳ {r.status_code} {current}; waiting {retry_after}s")
-                if se.wait(min(retry_after, 3600)): raise KeyboardInterrupt("Stop requested")
-                total_waited += retry_after; continue
+            if r.status_code in (409, 429, 500, 502, 503, 504, 524):
+                wait_s = None
+                _ra = r.headers.get("Retry-After") if getattr(r, "headers", None) else None
+                if _ra is not None:
+                    try: wait_s = max(1, int(_ra))
+                    except (TypeError, ValueError): wait_s = None
+                if wait_s is None: wait_s = min(60, 5 * 2 ** transient_waits)
+                if total_waited + wait_s > limit_s: return r
+                emit("log", f"⏳ {r.status_code} {current}; waiting {wait_s}s")
+                if se.wait(min(wait_s, 3600)): raise KeyboardInterrupt("Stop requested")
+                total_waited += wait_s; transient_waits += 1; continue
             if 400 <= r.status_code < 500:
                 # A refused submit explains itself in the body, and raise_for_status() throws
                 # that away: the operator then sees only "400 Client Error: Bad Request" and
@@ -4708,14 +4721,17 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
         except KeyboardInterrupt: raise
         except Exception as e:
             last_err = e; real_attempts += 1
-            if real_attempts >= retries: break
+            if budget_s is None and real_attempts >= retries: break
+            if budget_s is not None and total_waited >= budget_s: break
+            wait_s = min(60, 2 ** real_attempts) if budget_s is not None else min(20, 2 ** real_attempts)
             nxt = _failover_url(current, urls)
             if nxt != current:
                 emit("log", f"POST retry {real_attempts}/{retries} on {nxt}: {e}"); current = nxt
             else:
                 emit("log", f"POST retry {real_attempts}/{retries}: {e}")
-            if se.wait(min(20, 2 ** real_attempts)):
+            if se.wait(min(wait_s, 3600)):
                 raise KeyboardInterrupt("Stop requested")
+            total_waited += wait_s
     raise RuntimeError(f"POST {url} failed: {last_err}")
 
 def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=None,
@@ -4754,7 +4770,7 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
     total = os.path.getsize(delta_path); chunks = max(1, math.ceil(total / chunk_size)); checksum = _sha256_file(delta_path)
     init_payload = {**meta, "totalBytes": total, "chunkSize": chunk_size, "chunks": chunks, "checksum": checksum}
     emit("log", f"Initializing chunked upload: {chunks} chunks, {total / (1024 * 1024):.1f} MB total")
-    r = _post_json_with_retry(f"{srv}/fl/submit/init", init_payload, h, emit, se, timeout=60, retries=4, srv=srv)
+    r = _post_json_with_retry(f"{srv}/fl/submit/init", init_payload, h, emit, se, timeout=60, retries=4, srv=srv, budget_s=SUBMIT_TRANSIENT_BUDGET_S)
     if r.status_code == 413: raise RuntimeError("CHUNK_TOO_LARGE")
     if not 200 <= r.status_code < 300: return r
     j = r.json(); upload_id = j.get("uploadId")
@@ -4763,7 +4779,7 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
         if se.is_set(): raise KeyboardInterrupt("Stop requested")
         start = idx * chunk_size; end = min(total, start + chunk_size)
         with open(delta_path, 'rb') as f: f.seek(start); part = f.read(end - start)
-        part_sha = _sha256_hex(part); attempt = 0
+        part_sha = _sha256_hex(part); attempt = 0; chunk_deadline = time.monotonic() + SUBMIT_TRANSIENT_BUDGET_S
         while True:
             try:
                 rr = requests.post(f"{srv}/fl/submit/chunk?uploadId={upload_id}&index={idx}", data=part, headers={**h, "Content-Type": "application/octet-stream", "X-Chunk-Sha256": part_sha}, timeout=300)
@@ -4773,14 +4789,17 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
             except Exception as e:
                 if "CHUNK_TOO_LARGE" in str(e): raise
                 if getattr(e, "response", None) is not None and e.response.status_code == 429:
-                    retry_after = int(e.response.headers.get("Retry-After", "60"))
+                    try: retry_after = max(1, int(e.response.headers.get("Retry-After", "60")))
+                    except (TypeError, ValueError): retry_after = 60
                     emit("log", f"⏳ Server rate-limited chunk {idx+1}/{chunks}; waiting {retry_after}s"); time.sleep(min(retry_after, 3600)); continue
                 attempt += 1
-                if se.is_set() or attempt >= MAX_CHUNK_RETRY: raise
-                emit("log", f"Chunk {idx + 1}/{chunks} retry {attempt}: {e}"); time.sleep(min(20, 2 ** attempt))
+                if se.is_set() or time.monotonic() >= chunk_deadline: raise
+                emit("log", f"Chunk {idx + 1}/{chunks} retry {attempt}: {e}"); time.sleep(min(30, 2 ** attempt))
         emit("overlay_progress", {"done": end, "total": total}); emit("log", f"  ✓ chunk {idx + 1}/{chunks} ({end / (1024 * 1024):.1f}/{total / (1024 * 1024):.1f} MB)")
     emit("log", "Finalizing chunked upload...")
-    return _post_json_with_retry(f"{srv}/fl/submit/finalize", {"uploadId": upload_id}, h, emit, se, timeout=900, retries=2, srv=srv)
+    # taskId lets the coordinator answer "already submitted" when this finalize
+    # is a retry of one whose response was lost after the delta landed.
+    return _post_json_with_retry(f"{srv}/fl/submit/finalize", {"uploadId": upload_id, "taskId": meta.get("taskId")}, h, emit, se, timeout=900, retries=2, srv=srv, budget_s=SUBMIT_TRANSIENT_BUDGET_S)
 
 def chunked_submit_delta(srv, h, delta_path, meta, emit, se):
     chunk_size = UPLOAD_CHUNK_BYTES
@@ -6293,7 +6312,7 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
                     if meta.get("deltaCodec", "off") != "ngd1":
                         _hdr["Content-Encoding"] = "gzip"
                     r = requests.post(f"{srv}/fl/submit", headers=_hdr, data=body, timeout=600); body = None
-                    if r.status_code in (413, 429, 500, 502, 503, 504):
+                    if r.status_code in (413, 429, 500, 502, 503, 504, 524):
                         r = chunked_submit_delta(srv, h, delta_path, meta, emit, se)
                     break
                 except Exception as e:
@@ -6307,7 +6326,12 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
         if r is not None and r.status_code == 200:
             try: j = r.json()
             except Exception: j = {}
-            if j.get("duplicate"): emit("log", f"⏭️ Not counted by server ({j.get('reason','duplicate')})")
+            if j.get("duplicate") and j.get("reason") == "already_submitted":
+                # An earlier attempt landed and was counted; this response is a
+                # replay of that outcome after the first response was lost.
+                emit("log", "✅ Submitted successfully! (server already had this delta; an earlier attempt landed)")
+                accepted = True
+            elif j.get("duplicate"): emit("log", f"⏭️ Not counted by server ({j.get('reason','duplicate')})")
             else:
                 emit("log", "✅ Submitted successfully!")
                 accepted = True
