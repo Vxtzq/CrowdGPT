@@ -2276,13 +2276,13 @@ def _rocm_profile():
     info["bnb8"] = bool(_bnb_optimizer_works())
     return info
 
-def _engram_gpu_enabled(backend, device, bs, sl, u8):
+def _engram_gpu_enabled(backend, device, bs, sl, u8, act_bytes=None):
     if os.environ.get("CROWDGPT_ENGRAM_GPU") != "1":
         return False
     if backend != "ROCM" or device is None or getattr(device, "type", None) != "cuda":
         return False
     try:
-        spare = memory_config["ram_gb"] * 1024 ** 3 - estimate_vram_bytes(bs, sl, u8)
+        spare = memory_config["ram_gb"] * 1024 ** 3 - estimate_vram_bytes(bs, sl, u8, act_bytes)
         return spare > 2.0 * 1024 ** 3
     except Exception:
         return False
@@ -2292,14 +2292,41 @@ def _bytes_per_block_params():
             + DIM * (N_KV_HEADS * HEAD_DIM) + DIM * DIM + DIM * 2
             + DIM * MLP_HIDDEN + DIM * MLP_HIDDEN + MLP_HIDDEN * DIM)
 
-def estimate_vram_bytes(bs, sl, u8):
+def _head_grad_transient_bytes(act_bytes=None):
+    """Head-weight copies that are live during a micro-step's backward, on top of its `.grad`.
+
+    The loss runs in chunks, and each chunk's backward returns a full [vocab, dim] gradient for
+    the tied head weight. Autograd adds them up out of place, so from the second micro-step
+    on, the running sum, the newest chunk's gradient and their sum are live together. Under
+    autocast those are in the autocast dtype, and the head's cast copy is live as well.
+    Measured with an allocator snapshot on a 16 GB gfx1201 at bs 2, seq 2048, accum 4:
+    fp32 3 x 0.87 GB, bf16 4 x 0.43 GB.
+
+    ``act_bytes`` is the task's activation width (4 = fp32, 2 = bf16 autocast). ``None`` means
+    the precision is not known yet (the advertised batch size), so the largest of the
+    candidates is counted.
+    """
+    if act_bytes is None: return max(_head_grad_transient_bytes(4), _head_grad_transient_bytes(2))
+    h = 4 if int(act_bytes) >= 4 else int(act_bytes)
+    copies = 3 if h == 4 else 4
+    return VOCAB_SIZE * DIM * h * copies
+
+def _allocator_fragmentation_bytes(act_bytes=None):
+    """Allocator fragmentation beyond the ALLOCATOR_RESERVE_GB workspace the estimate already counts.
+    Measured reserved minus allocated at bs 2, seq 2048, accum 4 on a 16 GB gfx1201: fp32 14.25 - 13.08
+    = 1.17 GB, bf16 12.60 - 12.21 = 0.39 GB (below the workspace, so nothing extra). ``None`` = fp32."""
+    frag_gb = 0.39 if act_bytes is not None and int(act_bytes) < 4 else 1.17
+    return int(max(0.0, frag_gb - ALLOCATOR_RESERVE_GB) * 1024 ** 3)
+
+def estimate_vram_bytes(bs, sl, u8, act_bytes=None):
     per_block = _bytes_per_block_params(); head_params = VOCAB_SIZE * DIM
     head_bytes  = head_params * (4 + 4 + (2 if u8 else 8))
     blocks = N_LAYERS * per_block; opt_state_per_param = 2 if u8 else 8
     block_bytes = blocks * (4 + 4 + opt_state_per_param)
     act = N_LAYERS * bs * sl * DIM * 4 + bs * sl * (DIM * 12 + MLP_HIDDEN * 3) * 4; loss = bs * LOSS_CHUNK * VOCAB_SIZE * 4
     workspace = int(ALLOCATOR_RESERVE_GB * 1024**3)
-    return int(head_bytes + block_bytes + act + loss + workspace)
+    return int(head_bytes + block_bytes + act + loss + workspace + _head_grad_transient_bytes(act_bytes)
+               + _allocator_fragmentation_bytes(act_bytes))
 
 def _checkpoint_extra_bytes(bs, sl):
     """Extra activation memory if checkpointing is disabled.
@@ -2311,12 +2338,12 @@ def _checkpoint_extra_bytes(bs, sl):
     per_layer = bs * sl * (DIM * 12 + MLP_HIDDEN * 3) * 4
     return max(0, (N_LAYERS - 1) * per_layer)
 
-def _can_disable_checkpoint(bs, sl, u8, budget_gb, margin=1.25):
+def _can_disable_checkpoint(bs, sl, u8, budget_gb, margin=1.25, act_bytes=None):
     budget = int(max(0.0, float(budget_gb)) * 1024 ** 3)
-    spare = budget - estimate_vram_bytes(bs, sl, u8)
+    spare = budget - estimate_vram_bytes(bs, sl, u8, act_bytes)
     return spare > margin * _checkpoint_extra_bytes(bs, sl)
 
-def _initial_use_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8):
+def _initial_use_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8, act_bytes=None):
     """Activation checkpointing for a freshly built model.
 
     efa77ee made this VRAM-aware; the line that applied it was lost in merge a459833, so every
@@ -2327,7 +2354,7 @@ def _initial_use_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8
     ladder turns checkpointing back on and retries the same batch.
     """
     if is_cpu or int(gpu_layers) < N_LAYERS or not head_on_gpu or engram_on_gpu: return True
-    try: return not _can_disable_checkpoint(bs, sl, u8, memory_config["ram_gb"])
+    try: return not _can_disable_checkpoint(bs, sl, u8, memory_config["ram_gb"], act_bytes=act_bytes)
     except Exception: return True
 
 def _loss_head_extra_bytes(bs, sl):
@@ -2339,25 +2366,27 @@ def _loss_head_extra_bytes(bs, sl):
     """
     return max(0, int(bs) * int(sl) * VOCAB_SIZE * 4)
 
-def _can_disable_loss_checkpoint(bs, sl, u8, budget_gb, margin=1.25):
+def _can_disable_loss_checkpoint(bs, sl, u8, budget_gb, margin=1.25, act_bytes=None):
     budget = int(max(0.0, float(budget_gb)) * 1024 ** 3)
-    spare = budget - estimate_vram_bytes(bs, sl, u8)
+    spare = budget - estimate_vram_bytes(bs, sl, u8, act_bytes)
     return spare > margin * _loss_head_extra_bytes(bs, sl)
 
-def _initial_use_loss_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8):
+def _initial_use_loss_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8, act_bytes=None):
     """Decoupled loss-head checkpointing: lets 24–32 GB unified-memory Macs and 16–24 GB
     fp32 cards skip the expensive vocab-head recompute (and use `pos_step=loss_chunk`) even
     when the 24 transformer blocks still need checkpointing.
     """
     if is_cpu or int(gpu_layers) < N_LAYERS or not head_on_gpu or engram_on_gpu: return True
-    try: return not _can_disable_loss_checkpoint(bs, sl, u8, memory_config["ram_gb"])
+    try: return not _can_disable_loss_checkpoint(bs, sl, u8, memory_config["ram_gb"], act_bytes=act_bytes)
     except Exception: return True
 
-def recommend_batch_size(sl=MAX_SEQ_LEN, force_mode=None):
+def recommend_batch_size(sl=MAX_SEQ_LEN, force_mode=None, act_bytes=None):
     """force_mode: None = native (8bit if available, else 32); "adamw8bit" = force 8bit (2 bytes/param);
     "adamw32" = force fp32 (8 bytes/param). Forcing matters because 8bit<->fp32 changes the VRAM
     estimate by ~6 bytes per param on the optimizer state, which can be the difference between
-    fitting and OOMing at model build."""
+    fitting and OOMing at model build.
+    act_bytes: the task's precision (4 = fp32, 2 = bf16 autocast); None before a task has one,
+    which sizes for the most demanding precision the client can be handed."""
     if force_mode == "adamw8bit":
         u8 = True
     elif force_mode == "adamw32":
@@ -2368,10 +2397,12 @@ def recommend_batch_size(sl=MAX_SEQ_LEN, force_mode=None):
     rocm_cap = 0
     if train_backend == "ROCM":
         try:
-            frac = float(os.environ.get("CROWDGPT_ROCM_VRAM_FRACTION", "0.85"))
+            # Default 1.0 (no margin): the estimate counts the head-gradient copies and allocator
+            # fragmentation itself. The env var stays as an override for a smaller fraction.
+            frac = float(os.environ.get("CROWDGPT_ROCM_VRAM_FRACTION", "1.0"))
             # On unified memory the budget already came from the UMA ceiling
-            # (total RAM x CROWDGPT_UMA_VRAM_SHARE, 0.75 by default), so applying the
-            # ROCm fraction on top charges the share twice: 0.75 x 0.85 = 0.64 of RAM.
+            # (total RAM x CROWDGPT_UMA_VRAM_SHARE, 0.75 by default), so a fraction below 1.0
+            # on top charges the share twice (e.g. 0.75 x 0.85 = 0.64 of RAM).
             # Measured on a 30.5 GB Strix Halo: 21.9 GB budget became 18.6 GB, which
             # rejected batch 32 by 0.19 GB while the run peaked at 13.2 GB.
             if 0.5 <= frac <= 1.0 and not memory_config.get("unified"):
@@ -2383,7 +2414,7 @@ def recommend_batch_size(sl=MAX_SEQ_LEN, force_mode=None):
             except ValueError: rocm_cap = 0
     budget = int(budget_gb * 1024**3); best = 1
     for bs in ALLOWED_BATCH_SIZES:
-        if estimate_vram_bytes(bs, sl, u8) <= budget: best = bs
+        if estimate_vram_bytes(bs, sl, u8, act_bytes) <= budget: best = bs
         else: break
     if rocm_cap: best = min(best, rocm_cap)
     if train_backend == "CPU": best = min(best, 2)
@@ -3518,15 +3549,15 @@ class SotaGPT(nn.Module):
         self.cache_streamed_params = False
         if not is_cpu and self.gpu_layers < N_LAYERS:
             try:
-                spare = memory_config["ram_gb"] * 1024 ** 3 - estimate_vram_bytes(bs, sl, _u8)
+                spare = memory_config["ram_gb"] * 1024 ** 3 - estimate_vram_bytes(bs, sl, _u8, act_bytes_override)
                 self.cache_streamed_params = spare > 2.5 * 1024 ** 3
             except Exception:
                 self.cache_streamed_params = False
         _eng_u8 = u8_override if u8_override is not None else _optimizer_8bit_available(bn)
-        self.engram_on_gpu = _engram_gpu_enabled(bn, device, bs, sl, _eng_u8) if ENGRAM_ACTIVE else False
+        self.engram_on_gpu = _engram_gpu_enabled(bn, device, bs, sl, _eng_u8, act_bytes_override) if ENGRAM_ACTIVE else False
         self.engram_device = device if self.engram_on_gpu else self.cpu_device
-        self.use_ckpt = _initial_use_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8)
-        self.use_loss_ckpt = False if not self.use_ckpt else _initial_use_loss_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8)
+        self.use_ckpt = _initial_use_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8, act_bytes_override)
+        self.use_loss_ckpt = False if not self.use_ckpt else _initial_use_loss_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8, act_bytes_override)
         if not self.use_ckpt:
             log.info(f"[VRAM] activation checkpointing off: the {memory_config['ram_gb']:.1f} GB budget leaves room "
                      f"for every layer's activations at bs {bs}, seq {sl}")
@@ -6556,7 +6587,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                                    steps=cc_steps or 0, bs=cc_bs or 0)   # the pool's targets, not a local bs: every member must size the slice alike
         if cohort_mode: emit('log', f"[COHORT] chunk {ds.ci}: reading bytes {ds.off:,}-{min(ds.off + ds.sub_size, ds.chunk_size) - 1:,} of {ds.chunk_size:,} ({ds.n:,} windows for {cc_steps} steps x bs {cc_bs}, none repeated until all are read; same slice and order for all members)")
 
-        _bs_est = recommend_batch_size(sl, force_mode=optim_mode)
+        _bs_est = recommend_batch_size(sl, force_mode=optim_mode, act_bytes=_act_bytes_override)
         _BS_STATE["declared"] = int(_bs_est)
         _BS_STATE["downscales"] = 0
         bs = _bs_est

@@ -7,7 +7,9 @@ relying on the optional paths.
 ## Automatic behavior
 
 - ROCm batch selection is memory-aware instead of capped at 1. The planner uses
-  85% of the detected budget by default (`CROWDGPT_ROCM_VRAM_FRACTION`), and the
+  the full detected budget by default (`CROWDGPT_ROCM_VRAM_FRACTION` = `1.0`, no
+  margin): the estimate counts the head-gradient copies and allocator fragmentation
+  itself. The variable remains an override for a smaller fraction, and the
   existing OOM ladder remains the safety net.
 - `bitsandbytes` is self-tested with a tiny `AdamW8bit` step on the ROCm device.
   If the step does not change the parameter, the client reports `adamw32` and
@@ -30,7 +32,7 @@ relying on the optional paths.
 | Variable | Default | Purpose |
 |---|---|---|
 | `CROWDGPT_ROCM_BATCH` | unset (auto) | Hard cap on the recommended batch; set to `1` to restore the old behavior. |
-| `CROWDGPT_ROCM_VRAM_FRACTION` | `0.85` | Fraction of the detected budget used for batch selection. |
+| `CROWDGPT_ROCM_VRAM_FRACTION` | `1.0` | Fraction of the detected budget used for batch selection. The default is no margin; set a lower value (0.5 to 1.0) to override. |
 | `CROWDGPT_ROCM_LOSS_CHUNK` | `128` | Loss chunk size; raise to 256 only if memory allows. |
 | `CROWDGPT_DISABLE_BNB` | unset | Set to `1` to force fp32 AdamW. |
 | `CROWDGPT_ENGRAM_GPU` | unset | Set to `1` to keep the engram table on the GPU when spare VRAM exceeds 2 GiB. Validated on gfx1150 (see below); still opt-in. |
