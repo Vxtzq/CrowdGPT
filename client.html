@@ -205,7 +205,7 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-ev{display:none}
 .dz .controls{flex-wrap:nowrap}
 .dz .controls button{border-radius:8px;padding:8px 16px}
-.dz-pipe{display:grid;grid-template-columns:.7fr 3fr .8fr 1fr .7fr;gap:4px}
+.dz-pipe{display:grid;grid-template-columns:.7fr 2.6fr .8fr 1.4fr .7fr;gap:4px}
 .dz-pipe>div{display:flex;flex-direction:column;gap:9px;min-width:0}
 .dz-pipe .bar{display:block;height:34px;border-radius:4px;background:var(--dz-todo);overflow:hidden;position:relative}
 .dz-pipe .bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .4s ease}
@@ -268,6 +268,7 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-seg.part,.dz-key i.part{background:repeating-linear-gradient(90deg,var(--dz-done) 0 4px,var(--dz-g2) 4px 6px)}
 .dz-key i.abort{background:var(--dz-wait)}
 .dz-seg.pend,.dz-key i.pend{background:repeating-linear-gradient(135deg,var(--dz-done) 0 3px,transparent 3px 6px)}
+.dz-seg.send,.dz-key i.send{background:repeating-linear-gradient(135deg,var(--dz-now) 0 3px,transparent 3px 6px)}
 .dz-seg.bad,.dz-key i.bad{background:repeating-linear-gradient(135deg,var(--err) 0 3px,var(--err-soft) 3px 6px)}
 .dz-seg.abort{background:var(--dz-wait)}
 .dz-seg.unk,.dz-key i.unk{background:repeating-linear-gradient(135deg,var(--dz-wait) 0 3px,transparent 3px 6px)}
@@ -343,6 +344,7 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-res i.ok{background:var(--dz-done)}
 .dz-res i.part{background:repeating-linear-gradient(90deg,var(--dz-done) 0 4px,var(--dz-g2) 4px 6px)}
 .dz-res i.pend{background:repeating-linear-gradient(135deg,var(--dz-done) 0 3px,transparent 3px 6px);box-shadow:inset 0 0 0 1px var(--dz-done)}
+.dz-res i.send{background:repeating-linear-gradient(135deg,var(--dz-now) 0 3px,transparent 3px 6px);box-shadow:inset 0 0 0 1px var(--dz-now)}
 .dz-res i.bad{background:var(--err)}
 .dz-res i.abort{background:var(--dz-wait)}
 .dz-res i.unk{background:repeating-linear-gradient(135deg,var(--dz-wait) 0 3px,transparent 3px 6px);box-shadow:inset 0 0 0 1px var(--dz-wait)}
@@ -1007,6 +1009,7 @@ const live=()=>S.cur&&['preparing','training','uploading','calibrating'].include
 
 function renderTop(){
   const st=S.status,c=S.cur,cn=live()?chunkName(c.chunk):null;
+  const bg=st==='waiting'&&c&&c.uploading&&!c.end;   // the upload goes on in the background after 'waiting'
   const pct=S.stats&&S.stats.target>0?Math.min(100,Math.floor(S.stats.step/S.stats.target*100)):null;
   let h='Not training',lead='Press Start to train with the network.';
   if(st==='training'){
@@ -1015,13 +1018,15 @@ function renderTop(){
     lead=isFinite(tl)&&tl>0?'<b>'+plural(Math.round(tl),'minute')+' left</b>, ends about '+hm(Date.now()/1000+tl*60)+'.':'';
     const dc=S.dash&&S.dash.cur,pw=dc&&c&&dc.taskId===c.taskId?dc.paired:null;   // 'an RTX 3060', from crowd_dash.paired_with
     if(c&&c.poolSize>1)lead+=' Same chunk as '+esc(pw||plural(c.poolSize-1,'other GPU'))+' in your pool, for the cross-check.';
-  }else if(st==='waiting'){h='Waiting for a task';lead='The coordinator hands out the next chunk when a pool is ready.'}
+  }else if(bg){const n=chunkName(c.chunk);h=n?'Sending '+n:'Sending your result';lead='The client keeps sending it until the coordinator has it, then takes the next task.'}
+  else if(st==='waiting'){h='Waiting for a task';lead='The coordinator hands out the next chunk when a pool is ready.'}
   else if(st==='downloading'){h='Downloading the latest weights';lead=S.dl!=null?Math.round(S.dl*100)+'% done.':''}
   else if(st==='preparing'){h=cn?'Preparing '+cn:'Preparing the model';lead=''}
   else if(st==='calibrating'){h='Measuring your GPU';lead=''}
   else if(st==='uploading'){h=cn?'Sending '+cn:'Sending your result';lead='Your result goes to the coordinator, then to the cross-check.'}
   $('dz-h1').textContent=h;$('dz-lead').innerHTML=lead;
-  $('status-indicator').dataset.s=st;
+  const si=$('status-indicator');si.dataset.s=bg?'uploading':st;
+  if(st==='waiting')si.textContent=t(bg?'uploading':'waiting').replace(/\s*(\.\.\.|\u2026)$/,'');
 }
 
 function setBar(id,w,cls,label){const b=$('dz-p-'+id);if(w!=null)b.firstElementChild.style.width=w+'%';b.classList.toggle('ind',cls==='ind');b.classList.toggle('badf',cls==='bad');if(label!=null&&$('dz-l-'+id))$('dz-l-'+id).textContent=label}
@@ -1040,25 +1045,46 @@ function updTrain(){
   const tl=Number(S.stats.time_left);le.textContent=isFinite(tl)&&tl>0?(tl<1?'under a minute':Math.round(tl)+' min')+' left':'';
   const w=bar.clientWidth;le.style.visibility=w&&pct/100*w+pe.offsetWidth>w-le.offsetWidth-24?'hidden':'visible';
 }
+// S.cur's upload: its own result first (from 'task_end'), then the pool's outcome (from the coordinator)
+function curRes(){
+  const c=S.cur,dc=S.dash&&S.dash.cur;let res=c&&c.end?c.end:null;
+  if(c&&dc&&dc.taskId===c.taskId&&(!res||res==='submitted')){if(['ok','part','bad'].includes(dc.result))res=dc.result;else if(dc.result==='pend')res='submitted'}
+  return res;
+}
+// The upload before the running task. Its pool usually settles while the next task trains, so the
+// cross-check and counted steps keep showing it, with its chunk, until the new task uploads.
+function prevUpload(){
+  const c=S.cur,d=S.dash&&S.dash.prev,other=p=>p&&!(c&&p.taskId===c.taskId)?p:null;
+  if(S.prev===undefined)return other(d);        // no task switch seen on this page yet: the journal knows
+  if(!S.prev)return null;
+  return other(d&&d.taskId===S.prev.taskId?d:S.prev);
+}
+function ccmg(k,name,idle){
+  const n=name?name+' · ':'';$('dz-l-cc').title=name?cap(name)+', the task before this one':'';
+  if(k==='ok'||k==='part'){setBar('cc',100,'',n+(k==='part'?(name?'partly kept':'some results kept'):'passed'));setBar('mg',k==='ok'?100:50,'',k==='ok'?'yes':'maybe');return}
+  if(k==='bad'){setBar('cc',100,'bad',n+'discarded');setBar('mg',0,'','');return}
+  if(k==='unk'){setBar('cc',0,'',n+'no result found');setBar('mg',0,'','');return}
+  if(k==='pend'||k==='submitted'){setBar('cc',null,'ind',n+(name?'waiting':'waiting for your pool'));setBar('mg',0,'','');return}
+  setBar('cc',0,'',idle||'');setBar('mg',0,'','');
+}
+function prevBars(idle){const p=S.status!=='idle'&&prevUpload();ccmg(p?p.k:null,p?chunkName(p.chunk)||'last task':'',idle)}
 function pipeBars(){
   const st=S.status,c=S.cur,dc=S.dash&&S.dash.cur;
   $('dz-l-tr').style.visibility=S.stats&&S.stats.target>0?'visible':'hidden';
   const dlS=dc&&c&&dc.taskId===c.taskId&&dc.dl_s!=null?dc.dl_s+' s':'done';
-  // the upload's own result first (from 'task_end'), then the pool's outcome (from the coordinator)
-  let res=c&&c.end?c.end:null;
-  if(c&&dc&&dc.taskId===c.taskId&&(!res||res==='submitted')){if(['ok','part','bad'].includes(dc.result))res=dc.result;else if(dc.result==='pend')res='submitted'}
-  if(st==='downloading'){setBar('dl',S.dl!=null?S.dl*100:null,S.dl==null?'ind':'',S.dl!=null?Math.round(S.dl*100)+'%':'starting');$('progress-bar').style.width='0%';setBar('up',0,'','');setBar('cc',0,'','');setBar('mg',0,'','');return}
-  if(live()&&st!=='uploading'){setBar('dl',100,'',dlS);setBar('up',0,'','next');setBar('cc',0,'',c&&c.poolSize>1?'with your pool':'');setBar('mg',0,'','');return}
+  const res=curRes();
+  if(st==='downloading'){setBar('dl',S.dl!=null?S.dl*100:null,S.dl==null?'ind':'',S.dl!=null?Math.round(S.dl*100)+'%':'starting');$('progress-bar').style.width='0%';setBar('up',0,'','');
+    // the weights are for the next task; S.cur is still the last one until its 'task' event
+    if(c&&c.uploading&&['submitted','ok','part','bad'].includes(res))ccmg(res,chunkName(c.chunk)||'last task');else prevBars('');return}
+  if(live()&&st!=='uploading'){setBar('dl',100,'',dlS);setBar('up',0,'','next');prevBars(c&&c.poolSize>1?'with your pool':'');return}
   if(st==='uploading'){setBar('dl',100,'',dlS);$('progress-bar').style.width='100%';setBar('up',null,'ind','sending');setBar('cc',0,'','');setBar('mg',0,'','');return}
   // between tasks: show how the last task is doing
-  if(!c||!c.uploading){setBar('dl',0,'','');setBar('up',0,'','');setBar('cc',0,'','');setBar('mg',0,'','');return}
+  if(!c||!c.uploading){setBar('dl',0,'','');setBar('up',0,'','');prevBars('');return}
   setBar('dl',100,'',dlS);$('progress-bar').style.width='100%';
   if(!res){setBar('up',null,'ind','sending');setBar('cc',0,'','');setBar('mg',0,'','');return}
   if(res==='lost'||res==='not_counted'){setBar('up',100,'bad',res==='lost'?'failed':'not counted');setBar('cc',0,'','');setBar('mg',0,'','');return}
   setBar('up',100,'','done');
-  if(res==='submitted'){setBar('cc',null,'ind','waiting for your pool');setBar('mg',0,'','');return}
-  if(res==='bad'){setBar('cc',100,'bad','discarded');setBar('mg',0,'','');return}
-  setBar('cc',100,'',res==='part'?'some results kept':'passed');setBar('mg',res==='ok'?100:50,'',res==='ok'?'yes':'maybe');
+  ccmg(res,'');
 }
 
 function renderSide(){
@@ -1112,8 +1138,8 @@ function renderStreak(){
   $('dz-streak-s').innerHTML=s.best>0?'best <b>'+plural(s.best,'day')+'</b>'+(s.bestMonth?', in '+esc(s.bestMonth):''):'';
 }
 
-const KEY={ok:'Accepted',part:'Partly kept',pend:'Waiting for the cross-check',bad:'Discarded',unk:'Result not found',abort:'Stopped',wait:'Waiting',run:'Training now'};
-const SEG={ok:'Accepted',part:'Pool passed, some results kept',pend:'Waiting for the cross-check',bad:'Discarded',abort:'Stopped before the upload',unk:'Uploaded, result not found',wait:'Waiting for a task',run:'Training now'};
+const KEY={ok:'Accepted',part:'Partly kept',send:'Sending',pend:'Waiting for the cross-check',bad:'Discarded',unk:'Result not found',abort:'Stopped',wait:'Waiting',run:'Training now'};
+const SEG={ok:'Accepted',part:'Pool passed, some results kept',send:'Still sending the result',pend:'Waiting for the cross-check',bad:'Discarded',abort:'Stopped before the upload',unk:'Uploaded, result not found',wait:'Waiting for a task',run:'Training now'};
 function renderStrip(){
   const st=S.dash&&S.dash.strip,el=$('dz-tl');
   const now=Date.now()/1000,lo=now-11*3600,hi=now+3600,span=hi-lo,X=t=>(Math.max(lo,Math.min(hi,t))-lo)/span*100;
@@ -1235,7 +1261,7 @@ function placeBoxes(){
 }
 if(narrow){if(narrow.addEventListener)narrow.addEventListener('change',placeBoxes);else if(narrow.addListener)narrow.addListener(placeBoxes)}
 
-const RES={ok:'Counted',part:'Pool passed, some results kept',pend:'Waiting for the cross-check',bad:'Discarded',abort:'Stopped before the upload',unk:'Result not found',run:'Training now'};
+const RES={ok:'Counted',part:'Pool passed, some results kept',send:'Still sending',pend:'Waiting for the cross-check',bad:'Discarded',abort:'Stopped before the upload',unk:'Result not found',run:'Training now'};
 function dur(s){if(s<90)return Math.round(s)+' s';const m=Math.round(s/60);return m<60?m+' min':Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')+' min'}
 function tile(label,value,sub){return '<div class="dz-tile"><small>'+label+'</small><b>'+value+'</b>'+(sub?'<span>'+sub+'</span>':'')+'</div>'}
 
@@ -1383,8 +1409,10 @@ function onEvent(ev,data){
   if(ev==='dash'){S.dash=data;renderAll();return}
   if(ev==='gpu_live'){S.gpuLive=data;renderSide();return}
   if(ev==='status'){if(data==='downloading')S.dl=null;if(data==='uploading'&&S.cur)S.cur.uploading=true;S.status=data;renderTop();renderPipe();renderStrip();return}
-  if(ev==='task'){S.cur=Object.assign({},data,{uploading:false,end:null});S.loss=[];S.stats=null;$('progress-bar').style.width='0%';renderTop();renderPipe();return}
-  if(ev==='task_end'){if(S.cur&&data&&data.taskId===S.cur.taskId)S.cur.end=data.result;renderPipe();return}
+  if(ev==='task'){const o=S.cur;
+    if(o&&data&&o.taskId!==data.taskId&&o.end){const r=curRes();S.prev=o.end==='submitted'?{taskId:o.taskId,chunk:o.chunk,k:['ok','part','bad'].includes(r)?r:'pend'}:null}
+    S.cur=Object.assign({},data,{uploading:false,end:null});S.loss=[];S.stats=null;$('progress-bar').style.width='0%';renderTop();renderPipe();return}
+  if(ev==='task_end'){if(S.cur&&data&&data.taskId===S.cur.taskId)S.cur.end=data.result;renderTop();renderPipe();return}
   if(ev==='stats'||ev==='cal_stats'){
     S.stats={step:Number(data.step),target:Number(ev==='cal_stats'?data.total:data.target),time_left:Number(data.time_left)};
     const loss=Number(data.loss),step=Number(data.step);
@@ -1394,7 +1422,7 @@ function onEvent(ev,data){
   if(ev==='gpus'){S.gpus=data;renderSide();renderPage();return}
   if(ev==='backends'){S.backend=data&&data.current;renderSide();return}
   if(ev==='model_preview'){renderPreds(data);return}
-  if(ev==='logged_out'){placeControls(false);S.cur=null;S.loss=[];S.stats=null;S.dash=null;S.status='idle';renderAll();renderPreds(null);return}
+  if(ev==='logged_out'){placeControls(false);S.cur=null;S.prev=undefined;S.loss=[];S.stats=null;S.dash=null;S.status='idle';renderAll();renderPreds(null);return}
   if(ev==='login_success'){placeControls(true);showPage(page);renderAll();return}
 }
 const prev=window.handleEvent;

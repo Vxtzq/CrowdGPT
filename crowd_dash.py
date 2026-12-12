@@ -205,6 +205,44 @@ def task_result(t, items, now=None):
     return "abort"
 
 
+def _still_sending(t, items, now):
+    """The upload started and nothing has ended it yet: no result, no later task, no stop or restart.
+    The client keeps retrying in the background and takes no new work until the coordinator has it."""
+    up = next((e["ts"] for e in items if e.get("kind") == "status" and e.get("s") == "uploading" and e["ts"] > t["ts"]), None)
+    if up is None or now - up > NO_RESULT_S:
+        return False
+    return not any(e["ts"] > t["ts"] and (e.get("kind") == "task"
+                                          or (e.get("kind") == "task_end" and e.get("taskId") == t.get("taskId"))
+                                          or (e.get("kind") == "status" and e.get("s") in ("idle", "off")))
+                   for e in items)
+
+
+def _unsettled_upload(t, items, s, e, now):
+    """send while the upload is still going, pend when it reached the upload and then nothing came back."""
+    if not any(x.get("kind") == "status" and x.get("s") == "uploading" and s < x["ts"] <= e for x in items):
+        return None
+    return "send" if _still_sending(t, items, now) else "pend"
+
+
+def build_prev(items, now, cur_task=None):
+    """The last task we delivered before the running one, for the cross-check and counted steps: its pool
+    usually settles while the next task trains. {taskId, chunk, k}, or None when the newest upload of
+    another task failed or is older than NO_RESULT_S."""
+    for end in reversed([e for e in items if e.get("kind") == "task_end"]):
+        if now - end["ts"] > NO_RESULT_S:
+            return None
+        if cur_task is not None and end.get("taskId") == cur_task:
+            continue
+        if end.get("result") != "submitted":
+            return None
+        t = next((e for e in reversed(items) if e.get("kind") == "task" and e.get("taskId") == end.get("taskId")
+                  and e["ts"] <= end["ts"]), None)
+        if t is None:
+            return None
+        return {"taskId": t.get("taskId"), "chunk": t.get("chunk"), "k": task_result(t, items, now)}
+    return None
+
+
 def build_strip(items, now, window=WINDOW_S):
     lo = now - window
     segs, busy, accepted, discarded = [], 0.0, 0, 0
@@ -216,8 +254,8 @@ def build_strip(items, now, window=WINDOW_S):
         cut = k == "abort" and round_cut(items, s, e)
         if cut:
             k = "bad"
-        if k == "abort" and any(x.get("kind") == "status" and x.get("s") == "uploading" and s < x["ts"] <= e for x in items):
-            k = "pend"                        # reached the upload, whose result hasn't come back yet
+        if k == "abort":
+            k = _unsettled_upload(t, items, s, e, now) or k
         seg = {"s": max(s, lo), "e": e, "k": k, "chunk": t.get("chunk")}
         if k == "bad":
             seg["why"] = "Round ended first" if cut else short_reason(t, items)
@@ -515,8 +553,8 @@ def build_tasks(items, now, limit=60):
         k = task_result(t, items, now) if ended else "run"
         if k == "abort" and round_cut(items, s, e):
             k = "bad"
-        if k == "abort" and any(x.get("kind") == "status" and x.get("s") == "uploading" and s < x["ts"] <= e for x in items):
-            k = "pend"
+        if k == "abort":
+            k = _unsettled_upload(t, items, s, e, now) or k
         out.append({"ts": s, "chunk": t.get("chunk"), "pool": t.get("pool"), "steps": t.get("steps"),
                     "round": t.get("round"), "k": k, "dur": round(e - s)})
     out.reverse()
@@ -987,6 +1025,7 @@ class Dash:
             "v": 1, "now": now, "user": me, "since": items[0]["ts"] if items else None,
             "status": self.status,
             "cur": cur,
+            "prev": build_prev(recent, now, self.cur.get("taskId") if self.cur else None),
             "strip": strip,
             "activity": build_activity(recent, now),
             "last": build_last(items, now),

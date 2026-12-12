@@ -116,10 +116,20 @@ class StripTests(unittest.TestCase):
         up = [a for a in cd.build_activity(items, now=late) if a["a"] == "Uploaded chunk 1"]
         self.assertEqual(up[0]["b"], "no result found")
 
-    def test_upload_still_running_is_pending_not_stopped(self):
+    def test_upload_still_running_is_sending_not_stopped(self):
         # the upload runs in the background after 'waiting'; task_end comes later
+        # (12 Dec: chunk 4,533 showed "waiting for the cross-check" while the client was still retrying it)
         items = [task(0, "t1", "p1", 1), st(1, "training"), st(50, "uploading"), st(60, "waiting")]
-        self.assertEqual(cd.build_strip(items, 100)["segs"][0]["k"], "pend")
+        self.assertEqual(cd.build_strip(items, 100)["segs"][0]["k"], "send")
+        self.assertEqual(cd.build_tasks(items, 100)[0]["k"], "send")
+
+    def test_upload_cut_off_without_a_result_is_pending(self):
+        # the client was stopped or restarted before the coordinator answered: it may still count
+        base = [task(0, "t1", "p1", 1), st(1, "training"), st(50, "uploading"), st(60, "waiting")]
+        for after in ([st(70, "idle")], [{"ts": 70, "kind": "status", "s": "off"}],
+                      [task(80, "t2", "p2", 2), st(81, "training")]):
+            self.assertEqual(cd.build_strip(base + after, 100)["segs"][0]["k"], "pend", after)
+        self.assertEqual(cd.build_strip(base, 50 + 3 * H + 1)["segs"][0]["k"], "pend")
 
     def test_task_stopped_before_upload_is_marked_stopped(self):
         items = [task(0, "t1", "p1", 1), st(1, "training"), st(50, "idle")]
@@ -302,6 +312,39 @@ class TaskListTests(unittest.TestCase):
                          [(13, "run", 1000), (12, "abort", 900), (11, "ok", 3610)])
 
 
+class PrevUploadTests(unittest.TestCase):
+    # the cross-check and counted steps follow the last upload while the next task trains:
+    # its pool settles minutes after the client took new work
+    def test_last_delivered_task_while_the_next_one_trains(self):
+        items = [task(0, "t1", "p1", 11), st(1, "training"), st(50, "uploading"), st(60, "waiting"),
+                 {"ts": 70, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+                 task(90, "t2", "p2", 12), st(91, "training")]
+        self.assertEqual(cd.build_prev(items, 100, "t2"), {"taskId": "t1", "chunk": 11, "k": "pend"})
+        items.append({"ts": 200, "kind": "outcome", "pool": "p1", "chunk": 11, "passed": True,
+                      "clients": 2, "submitted": 2, "survivors": 2})
+        self.assertEqual(cd.build_prev(items, 300, "t2")["k"], "ok")
+
+    def test_nothing_when_the_last_upload_failed(self):
+        items = [task(0, "t1", "p1", 11), {"ts": 70, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+                 task(90, "t2", "p2", 12), {"ts": 170, "kind": "task_end", "taskId": "t2", "result": "lost"},
+                 task(190, "t3", "p3", 13)]
+        self.assertIsNone(cd.build_prev(items, 200, "t3"))
+
+    def test_a_retry_of_the_running_task_is_not_its_own_previous_upload(self):
+        # 11 Dec 23:18: a 409 on the finalize, then the client trained the same task again;
+        # its failed upload shows on the upload step, so the steps after it keep the one before
+        items = [task(0, "t1", "p1", 11), {"ts": 70, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+                 task(90, "t2", "p2", 12), {"ts": 170, "kind": "task_end", "taskId": "t2", "result": "lost"},
+                 task(190, "t2", "p2", 12)]
+        self.assertEqual(cd.build_prev(items, 200, "t2")["taskId"], "t1")
+        self.assertIsNone(cd.build_prev(items[2:], 200, "t2"))
+
+    def test_an_old_upload_is_not_shown(self):
+        items = [task(0, "t1", "p1", 11), {"ts": 70, "kind": "task_end", "taskId": "t1", "result": "submitted"}]
+        self.assertEqual(cd.build_prev(items, 70 + cd.NO_RESULT_S - 1)["taskId"], "t1")
+        self.assertIsNone(cd.build_prev(items, 70 + cd.NO_RESULT_S + 1))
+
+
 class LastResultTests(unittest.TestCase):
     def test_latest_settled_task_with_its_reason(self):
         items = [task(0, "t1", "p1", 11), {"ts": 2, "kind": "task_end", "taskId": "t1", "result": "submitted"},
@@ -471,6 +514,11 @@ class ObserveTests(unittest.TestCase):
             dash.observe("task_end", {"taskId": "t1", "result": "submitted"})
             snap = dash.snapshot()
             self.assertEqual((snap["cur"]["result"], snap["cur"]["poolSize"]), ("pend", 2))
+            self.assertIsNone(snap["prev"])
+            dash.observe("status", "preparing")
+            dash.observe("task", {"taskId": "t2", "pool": "p2", "chunk": 8, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2})
+            snap = dash.snapshot()
+            self.assertEqual((snap["cur"]["taskId"], snap["prev"]), ("t2", {"taskId": "t1", "chunk": 7, "k": "pend"}))
 
     def test_snapshot_without_network_data(self):
         with tempfile.TemporaryDirectory() as d:
