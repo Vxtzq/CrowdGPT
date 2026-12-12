@@ -48,6 +48,9 @@ FROM torch
 RUN apt-get update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc libc6-dev \
  && rm -rf /var/lib/apt/lists/*
+# torch's OpenBLAS is built without OpenMP but gets called from torch's OpenMP threads, where it
+# prints "Detect OpenMP Loop and this application may hang" per call. One BLAS thread avoids both.
+ENV OPENBLAS_NUM_THREADS=1
 RUN python -m pip install --no-cache-dir numpy packaging
 COPY --from=bnb /out/ /usr/local/lib/python3.12/site-packages/
 # Fail the build, not the user's first start, when a shared library is missing. Without a GPU
@@ -55,3 +58,8 @@ COPY --from=bnb /out/ /usr/local/lib/python3.12/site-packages/
 RUN python -c "import ctypes, glob, torch; assert torch.version.hip; \
 libs = glob.glob('/usr/local/lib/python3.12/site-packages/bitsandbytes/libbitsandbytes_rocm*.so'); \
 assert len(libs) == 1, libs; ctypes.CDLL(libs[0]); print('ok', torch.__version__, libs[0])"
+# The same for torch.compile: build triton's HIP bindings. Loading them needs a GPU.
+RUN TRITON_CACHE_DIR=/tmp/triton python -c "import os; from triton.backends.amd import driver; \
+from triton.runtime.build import compile_so_from_file; \
+print('ok', compile_so_from_file(os.path.join(driver.dirname, 'driver.c'), 'hip_utils', include_dirs=driver.include_dirs))" \
+ && rm -rf /tmp/triton
