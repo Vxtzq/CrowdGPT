@@ -1293,6 +1293,40 @@ class ChunkedHttpResponses(unittest.TestCase):
                                              {}, _Events(), stopped, srv=SERVER, budget_s=20)
         self.assertGreaterEqual(post.call_count, 4)
 
+    def test_async_finalize_polls_until_result(self):
+        stopped = mock.Mock(is_set=lambda: False, wait=lambda seconds: False)
+        init = _response(200, {"uploadId": "up1"})
+        chunk = _response(200, {"ok": True})
+        accepted = _response(202, {"status": "finalizing"})
+        still = _response(202, {"status": "finalizing"})
+        done = _response(200, {"status": "success"})
+        with tempfile.TemporaryDirectory() as tmp:
+            delta = Path(tmp) / "delta.gz"
+            delta.write_bytes(b"update")
+            with mock.patch.object(client.requests, "post", side_effect=[init, chunk, accepted]) as post, \
+                 mock.patch.object(client.requests, "get", side_effect=[still, done]) as get:
+                result = client._chunked_submit_once(SERVER, {}, delta, {"taskId": "t1"},
+                                                     _Events(), stopped, 64)
+        self.assertIs(result, done)
+        self.assertEqual(get.call_count, 2)
+        self.assertTrue(post.call_args_list[2].kwargs["json"]["async"])
+
+    def test_sync_finalize_answer_is_not_polled(self):
+        # An older coordinator ignores "async" and answers 200 directly: no polling.
+        stopped = mock.Mock(is_set=lambda: False, wait=lambda seconds: False)
+        init = _response(200, {"uploadId": "up1"})
+        chunk = _response(200, {"ok": True})
+        done = _response(200, {"status": "success"})
+        with tempfile.TemporaryDirectory() as tmp:
+            delta = Path(tmp) / "delta.gz"
+            delta.write_bytes(b"update")
+            with mock.patch.object(client.requests, "post", side_effect=[init, chunk, done]), \
+                 mock.patch.object(client.requests, "get") as get:
+                result = client._chunked_submit_once(SERVER, {}, delta, {"taskId": "t1"},
+                                                     _Events(), stopped, 64)
+        self.assertIs(result, done)
+        get.assert_not_called()
+
     def test_malformed_retry_after_uses_default_and_remains_cancellable(self):
         stopped = mock.Mock(is_set=lambda: False, wait=lambda seconds: True)
         retry = _response(429, headers={"Retry-After": "invalid"})
