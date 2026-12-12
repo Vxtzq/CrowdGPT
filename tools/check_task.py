@@ -40,6 +40,8 @@ NORM_BAN = 5000.0
 MIN_COSINE = 0.5
 MAX_NORM_RATIO = 4.0
 ENGRAM_ROW_NORM = 8.0
+Q4_BLOCK = 128
+Q4_LEVELS = 7
 WINDOW = 100
 
 
@@ -56,6 +58,22 @@ class Delta:
         return math.sqrt(float(np.dot(self.value.astype(np.float64), self.value)))
 
 
+def q4_rows(raw: bytes, count: int, dim: int) -> np.ndarray:
+    """Engram rows in q4, decoded as the coordinator does."""
+    blocks = -(-dim // Q4_BLOCK)
+    width = blocks * 2 + (dim + 1) // 2
+    if len(raw) != count * width:
+        raise ValueError(f"{len(raw)} bytes for {count} q4 rows of {dim}")
+    rows = np.frombuffer(raw, dtype=np.uint8).reshape(count, width)
+    scales = np.ascontiguousarray(rows[:, :blocks * 2]).view("<f2").astype(np.float32)
+    if (scales < 0).any():
+        raise ValueError("a negative q4 scale")
+    packed = rows[:, blocks * 2:].astype(np.int16)
+    levels = np.stack((packed & 0x0F, packed >> 4), axis=2).reshape(count, -1)[:, :dim] - 8
+    levels = np.clip(levels, -Q4_LEVELS, Q4_LEVELS).astype(np.float32)
+    return levels * np.repeat(scales, Q4_BLOCK, axis=1)[:, :dim]
+
+
 def read(path: Path, model_size: int, dim: int) -> Delta:
     """An upload file: its header, the SPK2 base block and the engram rows after it."""
     with gzip.open(path, "rb") as f:
@@ -69,10 +87,14 @@ def read(path: Path, model_size: int, dim: int) -> Delta:
     index, value = (t.numpy() for t in base)
     count = int(header.get("engramSparseCount") or 0)
     rows = np.frombuffer(content[end:end + 4 * count], dtype="<u4")
-    bits = np.frombuffer(content[end + 4 * count:], dtype="<u2")
-    if bits.size != count * dim:
-        raise SystemExit(f"{path}: {bits.size} engram values for {count} rows of {dim}")
-    row_values = (bits.astype(np.uint32) << 16).view(np.float32).reshape(count, dim)
+    tail = content[end + 4 * count:]
+    if header.get("engramCodec") == "q4":
+        row_values = q4_rows(tail, count, dim)
+    else:
+        bits = np.frombuffer(tail, dtype="<u2")
+        if bits.size != count * dim:
+            raise SystemExit(f"{path}: {bits.size} engram values for {count} rows of {dim}")
+        row_values = (bits.astype(np.uint32) << 16).view(np.float32).reshape(count, dim)
     return Delta(header, index, value, rows, row_values)
 
 
@@ -90,6 +112,8 @@ def rules(delta: Delta, task: dict) -> list[tuple[str, bool, str]]:
     finite = bool(np.isfinite(delta.value).all() and np.isfinite(delta.row_values).all())
     steps, accum = int(cross["targetLocalSteps"]), int(cross["targetAccumSteps"])
     scaled = f", scaled to {limit:.2f}" if delta.norm > limit else ""
+    asked_codec = str(cross.get("targetEngramCodec") or "").strip().lower()
+    engram_codec = "q4" if asked_codec == "q4" else "bf16"
     asked = [
         ("taskId", "taskId", task["taskId"]),
         ("steps", "localSteps", steps),
@@ -97,6 +121,7 @@ def rules(delta: Delta, task: dict) -> list[tuple[str, bool, str]]:
         ("accumulation", "accum", accum),
         ("seed", "actualSeed", cross["targetSeed"]),
         ("batch size", "actualBatchSize", cross["targetBatchSize"]),
+        ("engram codec", "engramCodec", engram_codec),
     ]
     return [
         ("loss in [1, 20]", loss is not None and LOSS_RANGE[0] <= loss <= LOSS_RANGE[1], f"{loss}"),

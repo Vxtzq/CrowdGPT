@@ -3,7 +3,8 @@
 
 The coordinator's ``_activate_pool`` and ``_build_task_payload`` (CrowdGPT-Server)
 with its default settings, for clients that declare what crowdgpt-burn declares:
-fp32, no AdamW8bit, the server's learning rate and warmup, the sparse codec.
+fp32, no AdamW8bit, the server's learning rate and warmup, the sparse codec and q4
+engram rows.
 The weights are the newest checkpoint on Hugging Face; the text is a chunk of the
 dataset picked at random, as the coordinator's shuffled order would.
 
@@ -38,10 +39,10 @@ API = "https://huggingface.co/api"
 BASE_STEPS = 500
 BATCH_SIZE = 2
 ACCUM_STEPS = 8
-# Granted when every member sends X-Client-Target-Lr and X-Client-Target-Warmup.
-TARGET_LR = 2e-4
+TARGET_LR = 1e-4
+# Granted when every member sends X-Client-Target-Warmup.
 WARMUP_STEPS = 10
-SPARSE_FRAC = 0.03125
+SPARSE_FRAC = 0.0625
 SUB_CHUNK_MB = 10
 ROUND = 1
 ROUND_HOURS = 4.0
@@ -144,6 +145,7 @@ def task(client, vram_gb: float) -> dict:
             "targetWarmupSteps": WARMUP_STEPS,
             "targetDeltaCodec": "sparse",
             "targetSparseFrac": SPARSE_FRAC,
+            "targetEngramCodec": "q4",
             "harmonizeMode": "strict",
         },
         "weights": weights(client.HF_MODEL_REPO_ID, revision, step),
