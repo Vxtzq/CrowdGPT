@@ -1,0 +1,90 @@
+{
+ "createdAt": 1796842144292,
+ "crossCheck": {
+  "cohortPosition": 1,
+  "cohortSize": 2,
+  "enabled": true,
+  "harmonizeMode": "strict",
+  "instruction": "Train on the assigned shard with EXACTLY: seed=targetSeed, micro_steps=targetLocalSteps, batch_size=min(your_max_bs, targetBatchSize), autocast=targetAutocast, lr=targetLr. Use accum_steps=targetAccumSteps; report the actual optimizerSteps and accum in the submit body. If targetOptimizer is set (adamw_fp32/adamw8bit), use that optimizer. Report actualOptimizer in submit body. If targetDeltaCodec is 'sparse', send the base delta as a top-k SPK1 block (crowd_sparse) at targetSparseFrac of the coordinates, with error feedback; omit the field to keep the local codec.",
+  "targetAccumSteps": 8,
+  "targetAutocast": "bf16",
+  "targetBatchSize": 2,
+  "targetDeltaCodec": "sparse",
+  "targetLocalSteps": 861,
+  "targetLr": 0.0001,
+  "targetOptimizer": "adamw_fp32",
+  "targetSeed": 243603991,
+  "targetSparseFrac": 0.03125,
+  "targetWarmupSteps": 10
+ },
+ "currentRound": 2568,
+ "datasetConfig": {
+  "chunkIdx": 5275,
+  "epoch": 0,
+  "repoId": "Vxtzq/CrowdGPT",
+  "subChunkSize": 10485760,
+  "tokenBytes": 4,
+  "tokensPerSample": 2049,
+  "totalChunks": 5649
+ },
+ "engramParams": 350000640,
+ "globalStep": 1603,
+ "modelConfig": {
+  "architecture": "SotaGPT",
+  "dim": 1536,
+  "features": {
+   "chunkedAttention": true,
+   "groupedQueryAttention": true,
+   "rotaryPositionEmbedding": true,
+   "swiGLU": true,
+   "weightTying": true
+  },
+  "headDim": 96,
+  "maxSeqLen": 2048,
+  "mlpHidden": 2560,
+  "nHeads": 16,
+  "nKvHeads": 4,
+  "nLayers": 24,
+  "vocabSize": 151669,
+  "weightTying": true
+ },
+ "modelSize": 657787392,
+ "roundConfig": {
+  "maxHours": 3.0,
+  "targetDurationHours": 3.0
+ },
+ "shardConfig": {
+  "shardId": "p1796842136674_f2f68e",
+  "slot": 1,
+  "total": 2
+ },
+ "taskId": "round_2568_p1796842136674_f2f68e",
+ "weightFormat": "bf16",
+ "weights": {
+  "files": {
+   "engram": {
+    "dtype": "bf16",
+    "layout": "flat",
+    "path": "engram_bf16.safetensors",
+    "sha256": "1f20ea9c09b70b123de6ff193dc4f8bd8b3c1c38c079f28b2d8bbdcff56171ad",
+    "size": 700001368,
+    "tensorKey": "weights",
+    "url": "https://huggingface.co/Vxtzq/Crowd-v1.6/resolve/1465a43ab0c1559b1d22d58f21544931c8694270/engram_bf16.safetensors"
+   },
+   "model": {
+    "dtype": "bf16",
+    "layout": "flat",
+    "path": "model_bf16.safetensors",
+    "sha256": "656991101f2371b08425b7fd6746a587a0a90f41a68b18e53045fb33f0eb63ca",
+    "size": 1315574872,
+    "tensorKey": "weights",
+    "url": "https://huggingface.co/Vxtzq/Crowd-v1.6/resolve/1465a43ab0c1559b1d22d58f21544931c8694270/model_bf16.safetensors"
+   }
+  },
+  "format": "bf16",
+  "repo": "Vxtzq/Crowd-v1.6",
+  "revision": "1465a43ab0c1559b1d22d58f21544931c8694270",
+  "source": "huggingface",
+  "step": 1603
+ }
+}

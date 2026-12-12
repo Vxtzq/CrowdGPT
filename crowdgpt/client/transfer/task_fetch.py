@@ -1,0 +1,165 @@
+"""Fetching a task: its metadata, and the weights when the coordinator serves them."""
+import json, struct, time
+
+from crowdgpt.client.core import errors, config
+from crowdgpt.client.transfer import download, accounts, transport, client_headers
+
+
+def fetch_task_metadata(srv, h, se, emit, hb=None):
+    bad_4xx = 0
+    while not se.is_set() and (not hb or not hb.should_stop()):
+        try:
+            r = transport._get_with_failover(srv, "/fl/task?format=bf16&skip_weights=true",
+                                   headers={**(h or {}), **client_headers._hardware_headers()},
+                                   timeout=30, emit=emit, se=se)
+            if r.status_code == 401:
+                if not accounts._auth_really_rejected(srv, h, emit):
+                    emit('log', "⚠️ HTTP 401 on the task request, but your session is still valid on the server (proxy hiccup?). Retrying...")
+                    se.wait(10); continue
+                accounts._wait_auth_rejected(se, emit); continue
+            if r.status_code == 403:
+                detail = transport._http_detail(r)
+                emit('log', f"⛔ coordinator rejected the task request (403): {detail or 'forbidden'}")
+                emit('login_error', {'code': 'forbidden'})
+                raise errors.CoordinatorRejected(f"coordinator rejected: HTTP 403{' — ' + detail if detail else ''}", status=403)
+            if r.status_code == 426:
+                detail = transport._http_detail(r)
+                emit('log', f"⬆️ update required by the coordinator: {detail or 'install a newer client'}")
+                raise errors.CoordinatorRejected(f"update required: HTTP 426{' — ' + detail if detail else ''}", status=426)
+            if r.headers.get("X-Status") == "wait":
+                pool_fill = r.headers.get("X-Pool-Fill"); pool_size_hdr = r.headers.get("X-Pool-Size")
+                if pool_fill:
+                    msg = f"⏳ Pool matchmaking {pool_fill}"
+                    if pool_size_hdr: msg += f"/{pool_size_hdr}"
+                    emit('log', msg + " (waiting for peers)")
+                else:
+                    emit('log', f"⏳ {transport._http_detail(r) or 'waiting for available work'}")
+                try: r.close()
+                except Exception: pass
+                for _ in range(10):
+                    if se.is_set() or (hb and hb.should_stop()): return None
+                    time.sleep(1)
+                continue
+            if r.status_code == 200:
+                bad_4xx = 0
+                ct = (r.headers.get("content-type") or "").lower()
+                if "json" in ct:
+                    md = r.json()
+                    if md.get("status") == "wait":
+                        fill = md.get("poolFill"); total = md.get("poolSize")
+                        if fill and total: emit('log', f"⏳ Pool matchmaking {fill}/{total} (waiting for peers)")
+                        elif md.get("message"): emit('log', f"⏳ {md.get('message')}")
+                        for _ in range(10):
+                            if se.is_set() or (hb and hb.should_stop()): return None
+                            time.sleep(1)
+                        continue
+                    return md
+                raw = r.content
+                if len(raw) >= 4:
+                    ml = struct.unpack('<I', raw[:4])[0]
+                    if len(raw) >= 4 + ml: return json.loads(raw[4:4 + ml].decode())
+                raise RuntimeError("Invalid task metadata response")
+            if r.status_code in (429, 503, 504):
+                detail = transport._http_detail(r)
+                emit('log', f"[wait] /fl/task HTTP {r.status_code}{': ' + detail if detail else ''} — retrying in 10s")
+                time.sleep(10); continue
+            if 400 <= r.status_code < 500:
+                bad_4xx += 1
+                detail = transport._http_detail(r)
+                emit('log', f"[wait] /fl/task HTTP {r.status_code}{': ' + detail if detail else ''} (attempt {bad_4xx}/3)")
+                if bad_4xx >= 3:
+                    return None
+                time.sleep(5); continue
+            detail = transport._http_detail(r)
+            emit('log', f"[wait] /fl/task HTTP {r.status_code}{': ' + detail if detail else ''} — retrying in 10s")
+            time.sleep(10)
+        except (errors.AuthRejected, errors.CoordinatorRejected): raise
+        except Exception as e:
+            if se.is_set() or (hb and hb.should_stop()): return None
+            emit('log', f"Task metadata fetch failed: {e}"); time.sleep(10)
+    return None
+
+def fetch_task(srv, h, prec, se, emit, hb=None):
+    while not se.is_set() and (not hb or not hb.should_stop()):
+        try:
+            emit('status', 'downloading')
+            emit('overlay_show', {'title_key': 'dl_weights', 'indeterminate': False})
+            req_headers = {**(h or {}), **client_headers._hardware_headers()}
+            r = transport._get_with_failover(srv, f"/fl/task?format={prec}", headers=req_headers,
+                                   timeout=(download.STREAM_CONNECT_TIMEOUT, download.STREAM_READ_TIMEOUT),
+                                   emit=emit, se=se, stream=True)
+            if r.status_code == 401:
+                r.close()
+                if not accounts._auth_really_rejected(srv, h, emit):
+                    emit('overlay_hide', {})
+                    emit('log', "⚠️ HTTP 401 on the weights download, but your session is still valid on the server (proxy hiccup?). Retrying...")
+                    se.wait(10); continue
+                emit('overlay_hide', {}); accounts._wait_auth_rejected(se, emit); continue
+            if r.status_code == 403:
+                detail = transport._http_detail(r); r.close(); emit('overlay_hide', {})
+                emit('log', f"⛔ coordinator rejected the task request (403): {detail or 'forbidden'}")
+                emit('login_error', {'code': 'forbidden'})
+                raise errors.CoordinatorRejected(f"coordinator rejected: HTTP 403{' — ' + detail if detail else ''}", status=403)
+            if r.status_code == 426:
+                detail = transport._http_detail(r); r.close(); emit('overlay_hide', {})
+                emit('log', f"⬆️ update required by the coordinator: {detail or 'update the client'}")
+                raise errors.CoordinatorRejected(f"update required: HTTP 426{' — ' + detail if detail else ''}", status=426)
+            if r.status_code != 200:
+                detail = transport._http_detail(r); r.close(); emit('overlay_hide', {})
+                emit('log', f"[wait] /fl/task HTTP {r.status_code}" + (f": {detail}" if detail else "") + " — retrying in 10s")
+                time.sleep(10); continue
+            if r.headers.get("X-Status") == "wait":
+                pool_fill = r.headers.get("X-Pool-Fill")
+                pool_size_hdr = r.headers.get("X-Pool-Size")
+                r.close(); emit('overlay_hide', {})
+                if pool_fill:
+                    msg = f"⏳ Pool matchmaking {pool_fill}"
+                    if pool_size_hdr: msg += f"/{pool_size_hdr}"
+                    emit('log', msg + " (waiting for peers)")
+                for _ in range(10):
+                    if se.is_set() or (hb and hb.should_stop()): return None, None
+                    time.sleep(1)
+                continue
+            cl_total = int(r.headers.get('content-length', 0) or 0)
+            total = cl_total if cl_total > 0 else config.EXPECTED_WEIGHT_BYTES
+            # One buffer, no list + join + full-payload slice: the inline
+            # payload is ~1.9 GiB, and the old path held two copies at once.
+            buf = bytearray(); done = 0; last = 0.0
+            for chunk in r.iter_content(chunk_size=512 * 1024):
+                if not chunk: continue
+                if se.is_set() or (hb and hb.should_stop()):
+                    r.close()
+                    # A heartbeat "task gone / round ended" is not a user stop. Raising
+                    # KeyboardInterrupt here made the caller set stop_event and go idle until
+                    # Start was pressed again — which is what parked clients for hours when a
+                    # round ended mid-download. Only se means the user asked to stop; a round
+                    # that ended just returns None, and the caller starts the next cycle.
+                    if se.is_set(): raise KeyboardInterrupt("Stop requested")
+                    emit('log', "Round ended while downloading weights; asking for the next task.")
+                    return None, None
+                buf.extend(chunk); done += len(chunk)
+                now = time.time()
+                if now - last > 0.25:
+                    emit('overlay_progress', {'done': done, 'total': total}); last = now
+            r.close()
+            emit('overlay_progress', {'done': done, 'total': total}); emit('overlay_hide', {}); emit('status', 'preparing')
+            if len(buf) < 4:
+                emit('log', f"/fl/task returned only {len(buf)} bytes; retrying"); time.sleep(5); continue
+            ml = struct.unpack('<I', buf[:4])[0]
+            if 4 + ml > len(buf):
+                emit('log', f"Truncated header; retrying"); time.sleep(5); continue
+            md = json.loads(bytes(buf[4:4 + ml]).decode()); wb = memoryview(buf)[4 + ml:]
+            emit('log', f"/fl/task inline: metadata OK, weights={len(wb):,} bytes")
+            if len(wb) < config.EXPECTED_WEIGHT_BYTES:
+                emit('log', f"⚠️ inline truncated at {len(wb):,}; retrying"); time.sleep(10); continue
+            return md, wb
+        except (errors.AuthRejected, errors.CoordinatorRejected):
+            raise
+        except KeyboardInterrupt:
+            raise
+        except Exception as e:
+            emit('overlay_hide', {})
+            if se.is_set() or (hb and hb.should_stop()): return None, None
+            emit('log', f"Task fetch failed: {e}")
+            time.sleep(15)
+    return None, None      # stop requested or the round already ended: the caller unpacks (metadata, weights)

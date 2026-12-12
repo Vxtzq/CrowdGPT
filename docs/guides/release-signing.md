@@ -1,0 +1,298 @@
+# How a release is signed and checked
+
+A release is a list of files and their hashes, signed by the maintainer. This guide follows that
+list from the maintainer's machine to every check a client makes against it: when it updates, at
+every start, and when someone asks for a repair.
+
+Paths are relative to the repository root. Line numbers are those of the commit that last changed
+this file; the name next to each link is what to search for if they have moved. Terminal output
+comes from a real run with a throwaway key on a copy of the repository.
+
+Related: [SECURITY.md](../../SECURITY.md) for the threat model and the keys,
+[autoupdate.md](autoupdate.md) for the update itself, [dev-mode.md](dev-mode.md) and
+[repair-mode.md](repair-mode.md) for what happens when files differ from the release.
+
+## The process
+
+```mermaid
+flowchart TD
+    subgraph M["On the maintainer's machine"]
+        A["1. Bump CLIENT_VERSION"] --> B["2. sign.py: list the files,<br/>hash them, sign the manifest"]
+        B --> C["3. verify: check it as a client would"]
+        C --> D["4. Push; merge nothing after"]
+    end
+    subgraph CL["On every client"]
+        E["5. Update check: signature,<br/>newer version, client.py and client.html hashes"]
+        F["6. Start: release, update to finish,<br/>or development build"]
+        G["7. Finish an update: fetch the listed files,<br/>each against its hash"]
+        H["8. Every start: compare the files<br/>with the manifest on disk"]
+        I["9. On request only: repair"]
+    end
+    D --> E
+    E --> F
+    F -- "update to finish" --> G
+    G --> H
+    F -- "release or development build" --> H
+    H -. "dev mode, the user asks" .-> I
+```
+
+## What a release is
+
+`docs/version.txt`, the manifest, and `docs/version.txt.sig`, its Ed25519 signature. A real one,
+from the throwaway run (147 `file` lines, shortened here):
+
+```
+4.24
+sha256_clientpy: 503fdc654521be20ea91b101fd9d30cfed21620a90db21c545fc0e981dbaf7d6
+sha256_clienthtml: e3412ac6429382a17a1fa67257a6ecac44f68b41198d9fad4abd7eaca2005425
+root: crowdgpt/client/
+file crowdgpt/__init__.py: 6eaad66fef4e3a9e3390292bba071ef5484595b99d3eee8865c8903910a0db9d
+file crowdgpt/__main__.py: 001c0e672c6ddf87da284b0c15caecf2732938c0b62efae46e9628a6e1c1b526
+file crowdgpt/client/__init__.py: 3c80c18436a9d1245eb43d12bad0369c24d40a662381fcf3bf4f313d232dbb68
+...
+file crowdgpt/client/training/trainstep.py: 7b1b540a7cc4cb6abd6a965c254d3bf844d602519d77203246ce937b273e7a1f
+...
+```
+
+| Line | Meaning |
+|---|---|
+| first line | The version. It must equal `CLIENT_VERSION` in the signed `client.py`. |
+| `sha256_clientpy`, `sha256_clienthtml` | The two files the updater installs. Every client ever released reads these two keys. |
+| `root: <folder>/` | A folder the release owns whole. See below. |
+| `file <path>: <sha256>` | Every other file of the release, one line each, inside a root folder or not. This list is the whole release: the client fetches exactly these files and judges release or development build by them. |
+| `expires` | Only in releases signed before this branch. Clients no longer read it: an old release cannot be installed anyway, since only a newer version is, and a date would stop updates, first installs and `--repair` whenever no release is signed for a while. |
+
+Every hash is the SHA-256 of the file with Windows line ends turned into `\n`, so a checkout on
+Windows hashes the same as the repository.
+
+**Which files.** The manifest alone says: `client.py` names no path of a release. The signing script
+decides, with two settings in `scripts/sign_release.py`: `ROOTS`, the folders whose every file is
+signed (`crowdgpt/client/`), and `FILES`, single files signed as well (`crowdgpt/__init__.py`,
+`crowdgpt/__main__.py`). The rest of `crowdgpt/` (`ng/`, `hivemind/`, `research/`) is not client
+code and is not signed. Python caches (`__pycache__/`, `*.pyc`), the copies a repair keeps
+(`*.bak`) and unfinished writes (`*.new`) never belong to a release.
+
+**What a root is for.** The `file` lines say what a release contains, and nothing about a file they
+do not list. A root folder settles that for one place: in it, every file must be a listed one.
+Outside the root folders, a file nobody listed is none of the release's business.
+
+| A file the manifest does not list | In a root folder (`crowdgpt/client/core/new_module.py`) | Anywhere else (`crowdgpt/extra.py`, `crowdgpt/ng/`, `checkpoints/`) |
+|---|---|---|
+| Start (step 6) and dev-mode check (step 8) | A change: a development build, `dev`, the file named | Ignored |
+| Finishing an update (step 7) | Removed if the previous release had it with that hash, otherwise kept | Removed in the same case, otherwise not looked at |
+| `--repair` (step 9) | Set aside as `<name>.bak` | Ignored |
+
+A listed file is checked wherever it is: `crowdgpt/__init__.py` edited is `dev` as much as a file
+in `crowdgpt/client/`. Without root folders, a module added to `crowdgpt/client/` would go
+unnoticed; and scanning everything next to `client.py` instead would count checkpoints and data,
+so every install would be a development build.
+
+**Which paths a manifest may name.** `_signed_path` accepts only a relative path made of letters,
+digits, `_`, `.`, `-` and `/`, with no empty, `.` or `..` segment, that is not one of the excluded
+names nor `client.py` or `client.html` (they have their own keys). `_parse_manifest` refuses the
+whole manifest when a `file` or `root` line breaks this, a `root` is not a folder (ending with
+`/`), a path is named twice, or a hash is malformed. A signed manifest is already trusted; this check means even a
+signing mistake cannot make a client write outside its folder.
+
+Clients from before the `file` lines read them as keys they do not know, and ignore them.
+
+Code: `_signed_path` and `_signed_files_on_disk` in
+[client.py](../../client.py#L224); `_parse_manifest` at
+[L245](../../client.py#L245).
+
+## 1. Bump `CLIENT_VERSION`
+
+`CLIENT_VERSION` in `client.py` is the client's only version number. The package has none of its
+own: `crowdgpt.client.__version__` returns `CLIENT_VERSION`, and `pyproject.toml` reads it.
+
+## 2. Sign
+
+```bash
+python3 scripts/sign.py                 # the same as: python3 scripts/sign_release.py release
+```
+
+The key defaults to `~/release.pem` (`--key` to change it). The script then:
+
+1. reads `CLIENT_VERSION` from `client.py`, and stops if `client.html` is missing;
+2. lists every file in the `ROOTS` folders, adds `FILES`, and compares that list with
+   `git ls-files`. It stops if one of `FILES` is missing, if a file in a root folder is not tracked
+   by git, if git tracks one that is gone (what is signed must be what is pushed), or if a path is
+   one a client would refuse;
+3. hashes `client.py`, `client.html` and every listed file, and writes one `root:` line per folder
+   of `ROOTS` and one `file` line per file, sorted;
+4. asks for the key's passphrase once, and stops if the key's public half is not in
+   `UPDATE_PUBKEYS` in `client.py`: clients would reject the release;
+5. writes `docs/version.txt` and `docs/version.txt.sig`;
+6. runs step 3 on what it just wrote.
+
+```
+Signed release 4.24
+4.24
+sha256_clientpy: 503fdc65...
+sha256_clienthtml: e3412ac6...
+root: crowdgpt/client/
+file crowdgpt/__init__.py: 6eaad66f...
+...
+
+signing key: fGrkHBqnBSa6NYhX1Ypoc2zQU+yfTyOLtmtpv0wXyE8=
+OK: 147 files listed and matching
+OK: release 4.24 verifies under the keys embedded in client.py.
+Now: git add client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && git commit && git push  (and merge nothing into client.py or crowdgpt/client afterwards)
+```
+
+The script does not import the client. It runs the part of `client.py` that holds the Ed25519
+check, the path rules, the folder scan and the manifest parser (`_client_manifest_code`), so the
+files it lists and the paths it accepts are found exactly as a client finds them.
+
+Code: `cmd_release` in [scripts/sign_release.py](../../scripts/sign_release.py#L121),
+`_release_files` at [L56](../../scripts/sign_release.py#L56),
+`_client_manifest_code` at [L47](../../scripts/sign_release.py#L47), `ROOTS` and `FILES` at
+[L26](../../scripts/sign_release.py#L26).
+
+## 3. Verify
+
+```bash
+python3 scripts/sign_release.py verify
+```
+
+It checks the files as they are now against the signed manifest, with the client's own code:
+
+| Check | Message when it fails |
+|---|---|
+| `UPDATE_PUBKEYS` is not empty | `FAIL: UPDATE_PUBKEYS in client.py is empty.` |
+| The signature verifies under one of those keys | `FAIL: docs/version.txt.sig does not verify against the keys in client.py.` |
+| `client.py` and `client.html` have their signed hashes | ``FAIL: client.py/client.html changed after signing (hash mismatch). Run `release` again.`` |
+| The files in the manifest's root folders, plus its other `file` lines, are exactly its `file` lines | `FAIL: the manifest and the folder list different files (...)` |
+| Each file has its signed hash | ``FAIL: <path> changed after signing (hash mismatch). Run `release` again.`` |
+| The manifest's version is `CLIENT_VERSION` | `FAIL: version.txt and CLIENT_VERSION disagree.` |
+
+It reads the root folders and single files from the manifest, as a client does, and prints a `NOTE`
+when they differ from `ROOTS` and `FILES` in the script. It also stops, as signing does, when git and
+the folder disagree about which files exist.
+
+CI runs it on every push to `main` (`.github/workflows/checks.yml`, not on pull requests, since
+contributors cannot sign) and before publishing release images
+(`.github/workflows/xpu-cuda-cpu-images.yml`, `.github/workflows/rocm-images.yml`). It needs git,
+which a checkout in CI has.
+
+Code: `cmd_verify` in [scripts/sign_release.py](../../scripts/sign_release.py#L148).
+
+## 4. Push, and merge nothing after
+
+Commit `client.py`, `client.html`, `crowdgpt` and the two `docs/version.txt*` files together. From
+then until the next release, any change to a signed file breaks it for clients:
+
+- `client.py` or `client.html` changed: updating clients refuse the update until the next release.
+- A package file changed: a client that has just installed the new `client.py` cannot fetch its
+  package. It retries for about 9 minutes and does not start until the next release. The files are
+  fetched from `main`, so this is the costly case. Fetching only the files of a signed, tagged
+  release would remove it; how is an open question for the maintainers (see
+  [autoupdate.md](autoupdate.md#open-questions)).
+- A file added in a root folder: no harm to updates, but every checkout and install that has it
+  is a development build (step 8) until the next release lists it.
+
+## 5. The update check
+
+A running client reads `docs/version.txt` and its signature from `main`, and installs nothing
+unless:
+
+1. the signature verifies under a key in its own `UPDATE_PUBKEYS`;
+2. both hashes, and every `file` line's hash and path, are well formed;
+3. the version is newer than its own (never a downgrade, so an old signed release cannot be replayed);
+4. the downloaded `client.py` and `client.html` have the signed hashes, `client.py` compiles and
+   declares that version, and the page has the dashboard's placeholders.
+
+It then replaces the two files (keeping `.bak` copies) and leaves the manifest it installed from
+next to them as `crowdgpt/release-pending.txt` with its signature: the handoff to the new
+`client.py`. Details: steps 2 to 7 of [autoupdate.md](autoupdate.md).
+
+Code: `_fetch_remote_version` in [client.py](../../client.py#L278),
+`_download_new_client` at [L302](../../client.py#L302),
+`_apply_update` at [L318](../../client.py#L318).
+
+## 6. Every start: release, update to finish, or development build
+
+Before importing anything of its own, `client.py` decides from the disk alone, with no network:
+
+| Case | What is on disk | What it does |
+|---|---|---|
+| A release | A signed manifest of its own version (`crowdgpt/release.txt`, kept by the last install, or `docs/version.txt` in a checkout), every file it lists, each with its hash, and no other file in its root folders. | Imports the package. |
+| An update to finish | The handoff `crowdgpt/release-pending.txt` of its own version, or no `crowdgpt/client/` at all (the first update from a single-file client). | Step 7. |
+| A development build | Anything else: files edited, missing or added, a manifest of another version, or none. | Uses the files as they are. Nothing is fetched, changed or refused. |
+
+A manifest on disk counts only if its signature verifies under the keys in `client.py`.
+
+Code: `_must_fetch` and `_release_matches` near `_ensure_package` in
+[client.py](../../client.py#L698); `_signed_manifest` and `_local_release` at
+[L397](../../client.py#L397).
+
+## 7. Finish an update
+
+1. Read the signed manifest again. It must be of this version (a newer one hands over to that
+   release's `client.py`, as in step 5) and must list files.
+2. For each `file` line: skip the file if the copy on disk already has the hash; otherwise download
+   it from `main`, compare it with the hash, and check that it compiles if it is Python.
+3. Hold everything in memory. One failure and nothing is written; the attempt is retried after 5,
+   15, 30, 60, 120 and 300 seconds.
+4. Write each file under a temporary name, flush it to disk, rename it into place.
+5. Remove a file the previous release listed and this one does not, only if it still has the hash
+   that release gave it. Any other file stays: it is someone's work.
+6. Keep the manifest as `crowdgpt/release.txt` with its signature, after every file, so an
+   interrupted run leaves no record of a finished install. Then remove the handoff.
+
+Code: `_install_package` in [client.py](../../client.py#L749), `_save_release`
+at [L421](../../client.py#L421).
+
+## 8. Every start: compare the files with the release
+
+Once the package is imported, the client hashes `client.py`, `client.html`, every listed file and
+every file in the root folders, and compares them with the signed manifest of its version on disk. About 3 ms.
+
+| State | Meaning |
+|---|---|
+| `release` | Every listed file has its hash, and the root folders hold no other file. |
+| `dev` | A listed file differs or is missing, or a root folder holds a file the manifest does not list. The client says so once, shows a notice in the dashboard, and offers updates instead of installing them. |
+| `unknown` | No signed manifest of this version on disk. |
+
+It reports and nothing else. `--doctor` shows it on the `package` line. See
+[dev-mode.md](dev-mode.md).
+
+Code: `_package_state` in
+[crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L21).
+
+## 9. On request only: repair
+
+`python client.py --repair`, or the Repair button of the dev-mode notice. It reads the signed
+manifest online at that moment (never the copy on disk), checks every download against it before
+writing anything, puts back each file that differs, and keeps what it replaces as `<name>.bak`.
+A file in a root folder that the release does not list is set aside as `<name>.bak` too. It changes
+nothing for a client whose version no release describes. See [repair-mode.md](repair-mode.md).
+
+Code: `_repair` in [client.py](../../client.py#L840).
+
+## What each check refuses
+
+| Check | Refuses | Where |
+|---|---|---|
+| Signature | A manifest no key in `client.py` signed | steps 3, 5, 6, 7, 8, 9 |
+| Version | A downgrade; a manifest of another version for this client's files | steps 3, 5, 6, 7, 8 |
+| Path rules | A manifest naming an absolute path, one with `..`, `client.py` as a `file`, or a `root` that is not a folder | everywhere a manifest is read |
+| File hash | Any file whose bytes are not the signed ones | steps 3, 5, 7, 9 |
+| Exact list | A listed file missing, or a root folder holding a file the manifest does not list | steps 2, 3 (stop); 6, 8 (development build, reported, never changed) |
+
+Nothing a client runs comes from anywhere but a file whose hash a signed manifest gives, except in
+a development build, which runs the files its developer put there.
+
+## What has and has not been exercised
+
+- The real `sign_release.py release` and `verify` were run with a throwaway key on a copy of the
+  repository: 147 files, both checks passing. A single-file install then fetched the package from a
+  local server serving that copy, and its next start was a `release` without the network.
+- The real `client.py` of that signed copy started offline as a `release`; as a development build
+  with a file edited (`crowdgpt/__init__.py` too), a file added in `crowdgpt/client/`, a file
+  deleted, and `CLIENT_VERSION` raised; and still as a `release` with a file added outside the root
+  folder (`crowdgpt/extra.py`).
+- The handoff, the removal of files a release dropped, the path rules and the refusals are
+  covered by the tests in `tests/test_client/` (`test_package.py`, `test_package_fetch.py`,
+  `test_package_state.py`, `test_repair.py`).
+- Not done: signing with the real key, a CI run of `verify` on this format, Windows and macOS.

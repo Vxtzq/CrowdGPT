@@ -48,7 +48,7 @@ jobs:
             echo "no base commit to compare against; nothing to check"
             exit 0
           fi
-          python tools/check_site_sync.py --base "$BASE_SHA"
+          python scripts/check_site_sync.py --base "$BASE_SHA"
 
       - name: Shell scripts parse
         run: |
@@ -60,16 +60,16 @@ jobs:
       - name: Docker Compose overlays validate
         run: |
           for overlay in cuda cuda-noruntime rocm xpu cpu; do
-            docker compose -f docker-compose.yml -f "docker-compose.${overlay}.yml" config -q
+            docker compose -f docker/docker-compose.yml -f "docker/docker-compose.${overlay}.yml" config -q
           done
-          docker compose -f docker-compose.rocm-prebuilt.yml config -q
+          docker compose -f docker/docker-compose.rocm-prebuilt.yml config -q
 
       # Fails when client.py / client.html changed after the release was signed,
       # i.e. when clients that are behind would fail the update hash check.
       # Contributors cannot sign releases in pull requests.
       - name: Release signature matches client files
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        run: python tools/sign_release.py verify
+        run: python scripts/sign_release.py verify
 
   # The job above stubs torch/numpy/requests, so every test that needs them is skipped there:
   # the training path, including the tests of #205-#210. This job installs the client's own

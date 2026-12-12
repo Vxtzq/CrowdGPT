@@ -1,0 +1,130 @@
+# Project metadata for working on CrowdGPT from a checkout, with uv (https://docs.astral.sh/uv/):
+#
+#     uv sync --extra cpu                 # or: --extra cuda / rocm / xpu
+#     uv run crowdgpt --headless --anon   # the client; same arguments as `python client.py`
+#     uv run pytest                       # the tests, in parallel; add --cov for coverage
+#     uv run crowdgpt-offline-round       # one complete round offline, against a fake coordinator
+#
+# Volunteers do not need this file: install.sh / install.bat build their environment from
+# requirements*.txt and the client updates itself in place. Only an editable install (what uv does
+# for a checkout) is supported: client.py expects client.html and checkpoints/ next to it.
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crowdgpt"
+description = "Volunteer client for CrowdGPT: train a shared language model across many machines."
+readme = "README.md"
+requires-python = ">=3.10"
+license-files = ["LICENSE"]
+dynamic = ["version"]
+dependencies = [
+    "numpy>=1.24.0",
+    "requests>=2.28.0",
+    "rich>=13.0.0",
+    "psutil>=5.9.0",
+    "safetensors",
+    "huggingface_hub",
+    "transformers",
+    "sentencepiece",
+    "tiktoken",
+    # The desktop window. On Linux pywebview has no window backend of its own, so Qt comes with it
+    # (about 200 MB), as install.sh does. It is not limited to Linux with a marker: that makes uv
+    # resolve Linux apart from the rest, and the other half then picks torch 2.6.0 for Intel on Windows.
+    "pywebview[qt]",
+    # The web UI (--web). opentelemetry-api: see requirements.txt.
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "opentelemetry-api<1.46",
+]
+
+[project.optional-dependencies]
+# Pick exactly one torch build; each comes from its own PyTorch index (see [tool.uv.sources]).
+cpu = ["torch>=2.6.0"]
+cuda = ["torch>=2.6.0 ; sys_platform != 'darwin'"]
+# triton-rocm is torch's own dependency; it is listed so that it can be pinned to the ROCm index.
+rocm = ["torch>=2.6.0 ; sys_platform == 'linux'", "triton-rocm ; sys_platform == 'linux'"]
+# Intel Arc / Data Center GPUs. triton-xpu is listed for the same reason as triton-rocm.
+xpu = ["torch>=2.6.0 ; sys_platform == 'linux' or sys_platform == 'win32'", "triton-xpu ; sys_platform == 'linux' and platform_machine == 'x86_64'"]
+
+
+[project.scripts]
+crowdgpt = "crowdgpt.__main__:main"
+# One complete round offline, against a fake coordinator on localhost: scripts/offline_round.py
+crowdgpt-offline-round = "crowdgpt.__main__:offline_round"
+
+[project.urls]
+Homepage = "https://crowdgpt.net"
+Repository = "https://github.com/Vxtzq/CrowdGPT"
+
+# Installed by `uv sync` unless --no-dev is given: what the tests need on top of the client.
+[dependency-groups]
+dev = ["pytest", "pytest-xdist", "pytest-cov", "httpx", "pyyaml", "cryptography", "ruff"]
+
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "cuda" }, { extra = "rocm" }, { extra = "xpu" }]]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cuda", extra = "cuda" },
+    { index = "pytorch-rocm", extra = "rocm" },
+    { index = "pytorch-xpu", extra = "xpu" },
+]
+triton-rocm = [{ index = "pytorch-rocm", extra = "rocm" }]
+triton-xpu = [{ index = "pytorch-xpu", extra = "xpu" }]
+
+# The same indexes as requirements.txt, requirements_cuda.txt and requirements_rocm.txt, plus Intel's.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cuda"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-rocm"
+url = "https://download.pytorch.org/whl/rocm7.2"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-xpu"
+url = "https://download.pytorch.org/whl/xpu"
+explicit = true
+
+[tool.setuptools]
+py-modules = ["client"]
+
+[tool.setuptools.packages.find]
+include = ["crowdgpt*"]
+
+[tool.setuptools.dynamic]
+# CLIENT_VERSION in client.py, the one version number of the client (read without importing it).
+version = { attr = "client.CLIENT_VERSION" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# -s: client.py rewraps stdout/stderr when it is imported, which pytest's capture cannot follow;
+#     tests/conftest.py logs the output of the code under test to a file instead.
+# -n auto --dist loadfile: one worker per core, each test file kept on one worker (pytest-xdist).
+#     `-n 0` runs in a single process.
+addopts = "-s -p no:cacheprovider -n auto --dist loadfile"
+
+# Coverage is opt-in:  uv run pytest --cov   (add --cov-report=html for htmlcov/index.html)
+[tool.coverage.run]
+branch = true
+# Matched by path, not by package name: many tests load a private copy of client.py and the
+# package from a temporary folder, and those runs count too ([tool.coverage.paths]
+# tests/support copies client.py and the package into folders named crowdgpt-<kind>-<random>-client.
+source = [".", "*/crowdgpt-*-client"]
+
+[tool.coverage.report]
+include = ["crowdgpt/*", "client.py"]
+skip_empty = true
+ignore_errors = true
+show_missing = false

@@ -1,0 +1,61 @@
+{
+ "losses": [
+  12.104809761047363,
+  12.082487106323242,
+  12.052188873291016,
+  12.128042221069336,
+  12.039793968200684,
+  12.172975540161133,
+  11.995601654052734,
+  12.070572853088379,
+  12.058834075927734,
+  12.089293479919434,
+  12.114605903625488,
+  12.163508415222168,
+  12.105569839477539,
+  12.091307640075684,
+  12.10482406616211,
+  12.144817352294922
+ ],
+ "model": {
+  "DIM": 32,
+  "ENG_NUM_BUCKETS": 4099,
+  "HEAD_DIM": 8,
+  "MLP_HIDDEN": 64,
+  "N_HEADS": 4,
+  "N_KV_HEADS": 2,
+  "N_LAYERS": 2,
+  "seed": 20261209,
+  "sequence": 128
+ },
+ "norms": {
+  "blocks.0.attn.wq.weight": 3.2490798658376736,
+  "blocks.1.mlp.w3.weight": 3.2311267411598372,
+  "engram.table.weight": 7.263063642188697,
+  "ln_f.weight": 5.6566881171539425,
+  "wte.weight": 224.80136953220648
+ },
+ "optimizer_steps": 2,
+ "settings": {
+  "accum": 8,
+  "autocast": "bf16",
+  "batch_size": 2,
+  "cohort": true,
+  "emb_shared": 0.1,
+  "lr": 0.0001,
+  "lr_from_server": true,
+  "optimizer": "adamw_fp32",
+  "seed": 243603991,
+  "steps": 861,
+  "warmup": 10,
+  "warmup_from_server": true
+ },
+ "torch": "2.15.0+cpu",
+ "update_norms": {
+  "blocks.0.attn.wq.weight": 0.0006998581398160744,
+  "blocks.1.mlp.w3.weight": 0.000989712563093069,
+  "engram.table.weight": 0.0038004086961946756,
+  "ln_f.weight": 0.00016618953973261374,
+  "wte.weight": 0.04000627847846259
+ }
+}

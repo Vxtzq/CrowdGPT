@@ -105,7 +105,7 @@ jobs:
       # The checks only verify this on push events, so manual releases need it here.
       - name: Release signature matches client files
         if: env.TEST_BUILD != 'true'
-        run: python3 tools/sign_release.py verify
+        run: python3 scripts/sign_release.py verify
 
       - name: Log in to GHCR
         env:
@@ -164,7 +164,7 @@ jobs:
       - name: Build the client image
         run: |
           set -euo pipefail
-          docker buildx build --push --provenance=false \
+          docker buildx build --push --provenance=false -f docker/Dockerfile \
             --build-arg BASE_IMAGE="$BASE_REF" \
             --build-arg BACKEND=rocm \
             --build-arg INSTALL_BITSANDBYTES=0 \

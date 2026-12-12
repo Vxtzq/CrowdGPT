@@ -68,8 +68,9 @@ fi
 # Updates are on unless CROWDGPT_NO_UPDATE=1; client.py also needs this to update on ROCm.
 export CROWDGPT_ROCM_AUTOUPDATE="${CROWDGPT_ROCM_AUTOUPDATE:-1}"
 
-# The files the client's signed updater replaces. Everything else comes from the image.
-UPDATABLE=(client.py client.html crowd_sparse.py)
+# What the client's signed updater replaces: client.py and client.html, and the crowdgpt package
+# whose client code client.py brings to its own version at start. Everything else comes from the image.
+UPDATABLE=(client.py client.html crowdgpt)
 
 # Prints nothing when the file is missing or has no version.
 client_version() {
@@ -89,9 +90,9 @@ prepare_client_dir() {
          [ "$(printf '%s\n%s\n' "$image_v" "$data_v" | sort -V | tail -n 1)" = "$image_v" ]; }; then
         log "installing client ${image_v:-?} from the image into $dir"
         for name in "${UPDATABLE[@]}"; do
-            rm -f "$dir/$name"
-            if [ -f "$APP_DIR/$name" ]; then
-                cp "$APP_DIR/$name" "$dir/$name.new"
+            rm -rf "$dir/$name" "$dir/$name.new"
+            if [ -e "$APP_DIR/$name" ]; then
+                cp -r "$APP_DIR/$name" "$dir/$name.new"
                 mv -f "$dir/$name.new" "$dir/$name"
             fi
         done

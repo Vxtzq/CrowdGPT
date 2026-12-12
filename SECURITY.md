@@ -10,20 +10,31 @@ A client only installs an update that was signed by the maintainer's private key
 |---|---|---|
 | **Private key** | The maintainer's secret. Only it can create valid signatures. | Maintainer's computer only, passphrase-protected. Never on GitHub. |
 | **Public key** | Can *check* a signature but not make one. | Built into `client.py` (`UPDATE_PUBKEYS`). |
-| **`docs/version.txt`** | The release manifest: version, SHA-256 of `client.py`, SHA-256 of `client.html`, expiry date. | This repo |
+| **`docs/version.txt`** | The release manifest: version, SHA-256 of `client.py` and `client.html`, a `file <path>: <sha256>` line for every other file of the client (everything under `crowdgpt/client/`, plus `crowdgpt/__init__.py` and `crowdgpt/__main__.py`). That list is the whole release. | This repo |
 | **`docs/version.txt.sig`** | The signature of `version.txt`. | This repo |
 
 A SHA-256 hash is a fingerprint of a file: change one character and the fingerprint changes completely.
 The signature covers `version.txt`, so it covers those fingerprints. It says: *"I approve exactly these file contents."*
 
+Step by step, from signing to every check a client makes: [docs/guides/release-signing.md](docs/guides/release-signing.md).
+
 ## What a client does on every update check
 
 1. Download `version.txt` and `version.txt.sig`.
 2. Verify the signature with the public key(s) built into the running client. **Invalid or missing: stop.**
-3. Check the signed `expires:` date hasn't passed (stops replay of an old release).
-4. Check the version is newer than the running one (no downgrades).
-5. Download `client.py` and `client.html` and check each matches the SHA-256 in the signed manifest. **Mismatch: stop.**
-6. Install (with backup and rollback), then restart.
+3. Check the version is newer than the running one (no downgrades, so an old signed release cannot be replayed).
+4. Download `client.py` and `client.html` and check each matches the SHA-256 in the signed manifest. **Mismatch: stop.**
+5. Install (with backup and rollback), then restart.
+6. On start, `client.py` checks whether the files next to it are exactly those a signed manifest of its version lists.
+   Only to finish an update (the updater leaves that manifest as `crowdgpt/release-pending.txt`, or there is no
+   package yet) does it download the files the signed manifest lists, a `file <path>: <sha256>` line each, and check
+   each against its SHA-256 before writing any of them. **Mismatch, or an unsafe path: stop.**
+   Anything else is a development build and is used as it is, never changed.
+   While it does, an update screen shows the progress in the window or, with `--web`, at the web UI's address. That
+   page is a constant inside `client.py` (so the manifest pins it) and loads nothing from the network or the disk. With
+   `--web` it is served by a small standard-library server on the host and port the web UI will use, never a wider
+   one, until the fetch ends. It answers GET only and needs no token, because it has nothing to protect: the step, the
+   file count and the version, no path, no account data, no error text, and nothing that acts on the client.
 
 An attacker who edits `client.py` breaks the hash. If they also edit the hash in `version.txt`, the signature breaks.
 To pass both they would need the private key.
@@ -43,18 +54,21 @@ drop the compromised key from the list). Keys must be in clients *before* they a
 
 ```bash
 pip install cryptography                      # on your own computer only
-python3 tools/sign_release.py gen-key --out ~/release.pem     # once
-python3 tools/sign_release.py gen-key --out ~/recovery.pem    # once; store it offline
+python3 scripts/sign_release.py gen-key --out ~/release.pem     # once
+python3 scripts/sign_release.py gen-key --out ~/recovery.pem    # once; store it offline
 # paste both printed lines into UPDATE_PUBKEYS in client.py
 
 # every release:
-#   1. bump CLIENT_VERSION in client.py
-#   2. python3 sign.py            (hashes both files, signs, self-verifies; asks for the passphrase once)
-#   3. git add client.py client.html docs/version.txt docs/version.txt.sig && git commit && git push
+#   1. bump CLIENT_VERSION in client.py (the only version number; the package has none of its own)
+#   2. python3 scripts/sign.py            (lists and hashes the client files, signs, self-verifies; asks for the passphrase once)
+#   3. git add client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && git commit && git push
 ```
 
-**Merge nothing into `client.py` / `client.html` after signing.** Any change, even one character, invalidates the
-signature and clients will (safely) refuse the update until you sign again.
+**Merge nothing into `client.py` / `client.html` / `crowdgpt/client/` after signing.** Any change, even one character, invalidates the
+signature. For `client.py` and `client.html`, clients (safely) refuse the update until you sign again. For a package file it is
+worse: a client that has just updated `client.py` cannot fetch its package, retries for about 9 minutes and does not start until
+the next signed release. The manifest lists every file git tracks in the client's folders (`crowdgpt/client/`) plus
+`crowdgpt/__init__.py` and `crowdgpt/__main__.py`; a file there that git does not track stops the signing.
 
 If checks fail on the push that updates `docs/version.txt.sig`, the release images are skipped.
 After fixing the checks, go to **Actions → xpu-cuda-cpu-images → Run workflow**, select `main`, and leave
@@ -70,6 +84,32 @@ maintainer reviews carelessly and then signs; clients older than the first signe
 until they update once); other code paths such as `install.sh` / `install.bat` or `trust_remote_code`.
 
 ## For users
+
+At every start the client compares its own files (`client.py`, `client.html`, the `crowdgpt` package) with the signed
+manifest it has on disk, without the network. `--doctor` shows the result on the `package` line, and a start in `dev` mode logs
+one line naming the files. `release` means every file is the signed one. `dev` means some file differs: expected in a checkout
+you edit, a reason to run `--repair` (below) if you did not change anything. `unknown` means there is no signed manifest of this version on
+disk to compare with. The check reports and nothing else: it never blocks a start, downloads or rewrites a file. A manifest
+counts only if its signature verifies with the keys in `client.py`, so editing it cannot make changed files pass as a release;
+like every check a program runs on itself, it does not detect a changed `client.py` that lies about the result.
+
+### Repair
+
+`python client.py --repair` puts back every file that differs from the signed release; the dashboard's dev-mode notice has a
+**Repair** button that does the same after a confirmation, then restarts the client. It is the only thing, apart from an update,
+that replaces a differing file, and it runs only when you ask: a start never repairs anything, so a checkout you edit is left alone.
+
+What it trusts: the manifest it downloads at that moment, and only if its signature verifies with the keys in `client.py`. The manifest kept on disk is not used, so an old or replaced copy cannot decide what "released" means. Every
+file is downloaded and checked against its SHA-256 in that manifest before any file is written; a mismatch stops the repair with
+nothing changed. What it does not trust: the files on disk, the download server, and the network. If the signed release is newer
+than the client, repairing means installing that release, and it says so. If the release cannot be read, or is older than the
+client (a development build), it changes nothing and says why.
+
+What it replaces is kept next to the new file as `<name>.bak` (one copy, overwritten by the next repair or update), so running
+it by mistake on edited code loses nothing. A `.bak` file is never loaded, compared or uploaded. The button is refused while a
+round is training, waits for an upload in flight, and in the web UI needs the access token like every other action. Limit: a
+repair is run by the `client.py` on disk. If that file was replaced by something hostile, do not expect it to repair itself:
+reinstall.
 
 Nothing to do. If an update is refused you'll see `Update refused: ...` in the log and the client keeps running
 the version you have. Setting `UPDATE_PUBKEYS = []` makes a client refuse all updates.

@@ -4,8 +4,8 @@ sys.path.insert(0, "/app/crowdgpt/CrowdGPT")
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT/tests")
 
 import torch
-import test_client_delta_layout as T
-import crowd_paradigm as CP
+from support import delta_models as T
+from crowdgpt.client.training.paradigms import registry as CP
 
 
 class Fake(T._Fake):

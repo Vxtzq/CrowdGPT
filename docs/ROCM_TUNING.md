@@ -90,8 +90,10 @@ desktop. The cap above yields 21.9 GB and a batch that fits alongside the OS.
 
 `installer.py` maps the detected ROCm version to the matching PyTorch index. PyTorch
 publishes one index per ROCm minor (6.1, 6.2, 6.3, 7.0, 7.1, 7.2), so a 7.2 machine gets
-`rocm7.2` and anything newer clamps to the newest published index. `gfx906` (MI50) still
-uses `rocm6.0` via `install_old.sh`; `requirements_rocm.txt` targets the current 7.2 tree.
+`rocm7.2` and anything newer clamps to the newest published index. `gfx906` (MI50,
+Radeon VII) is the exception: ROCm 6.4 and later dropped its kernels, so the installer pins such a
+card to the `rocm6.0` index whatever ROCm the host has, and pins `transformers` to 4.x for the
+older PyTorch that index carries. `requirements_rocm.txt` targets the current 7.2 tree.
 
 This applies to native installs. Docker builds instead use the PyTorch shipped in the base
 image, which `docker/run.sh` picks from the detected GPU: ROCm 10.2 for supported targets,

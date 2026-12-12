@@ -1,0 +1,57 @@
+"""Builds the model for a task: placement, base weights, optional objectives."""
+
+from crowdgpt.client.core import config, errors
+from crowdgpt.client.device import device_state, accel, batch_sizing
+from crowdgpt.client.model import kernel_select, compiling, transformer
+from crowdgpt.client.training import mtp_hook, paradigm_hook
+
+
+def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
+                 u8_override=None, act_bytes_override=None, force_head_cpu=False, optim_offload=False):
+    # Before the weights land on the device, so the check has memory to spare. Cached per device.
+    kernel_select._select_attention(device, sl, accel._pick_autocast(bn), emit)
+    model = transformer.SotaGPT(bn, device, gpu_layers=None, bs=bs, sl=sl,
+                    u8_override=u8_override, act_bytes_override=act_bytes_override,
+                    force_head_cpu=force_head_cpu, optim_offload=optim_offload)
+    model.engram.table.to(model.engram_device); model.load_base_weights(iw)
+    if config.ENGRAM_ACTIVE and ie is not None: model.engram.table.weight.data.copy_(ie.view(model.engram.table.weight.shape))
+    model.engram.table.to(model.engram_device)
+    paradigm_hook._attach_paradigm(model, emit)
+    mtp_hook._attach_mtp(model, emit)
+    model.train()
+    compiling._apply_block_compile(model, bs, sl, accel._pick_autocast(bn), emit)
+    return model
+
+
+def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, predegrade, offload, cohort_mode, cc_bs):
+    """Build the model, halving the batch size on out-of-memory unless the pool fixes it.
+
+    Returns (model, batch size). The model is None when the round has to be skipped.
+    """
+    model = None
+    while bs >= 1:
+        try:
+            accel._clear_accel_cache(device_state.train_device)
+            model = _build_model(
+                device_state.train_backend, device_state.train_device, iw, ie, emit, bs=bs, sl=sl,
+                u8_override=u8_override, act_bytes_override=act_bytes_override,
+                force_head_cpu=predegrade, optim_offload=offload,
+            )
+            break
+        except RuntimeError as e:
+            if not accel._is_oom(e): raise
+            if model: del model; model = None
+            accel._clear_accel_cache(device_state.train_device)
+            if offload:
+                offload = False; emit('log', "[OFFLOAD] model build OOM; retrying with the standard placement"); continue
+            if bs == 1 or (cohort_mode and cc_bs and bs <= int(cc_bs)):
+                emit('log', f"Model build OOM at bs={bs}; skipping this round (try a lower --vram-gb)"); break
+            batch_sizing._BS_STATE["downscales"] += 1
+            bs = max(1, bs // 2); emit('log', f"Model build OOM → bs={bs}")
+    if model is None:
+        if cohort_mode:
+            raise errors.CohortAbort(f"Insufficient memory to build the model at cohort batch size {bs}.")
+        return None, bs
+    if cohort_mode and cc_bs and bs < int(cc_bs):
+        raise errors.CohortAbort(f"Insufficient memory for the required cohort batch size {cc_bs}.")
+    return model, bs

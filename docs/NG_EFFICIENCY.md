@@ -9,10 +9,10 @@ place silently becomes a loss in another — a faster delta codec that costs
 
 ```bash
 # the shipped configuration on whatever accelerator is present
-python tools/bench_throughput.py --steps 50
+python scripts/bench_throughput.py --steps 50
 
 # a quick, heavily trimmed smoke run (CPU)
-python tools/bench_throughput.py --device cpu --seq 32 --batch 2 --layers 2 --steps 2
+python scripts/bench_throughput.py --device cpu --seq 32 --batch 2 --layers 2 --steps 2
 ```
 
 It drives `client.py`'s production step (`_fwl` → chunked cross-entropy, the
@@ -79,9 +79,9 @@ trains. Measured on an M1 Max (bs 2, seq 2048, MPS, AC power): 592 tok/s eager
 vs 694 tok/s compiled, +17%.
 
 ```bash
-python tools/bench_throughput.py --steps 20                       # baseline
-python tools/bench_throughput.py --steps 20 --attn fastest        # kernel pick
-python tools/bench_throughput.py --steps 20 --no-ckpt             # if it fits
+python scripts/bench_throughput.py --steps 20                       # baseline
+python scripts/bench_throughput.py --steps 20 --attn fastest        # kernel pick
+python scripts/bench_throughput.py --steps 20 --no-ckpt             # if it fits
 ```
 
 `config.attention`, `config.attentionTried` and `config.compile` in the JSON

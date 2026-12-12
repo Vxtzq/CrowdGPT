@@ -1,6 +1,17 @@
 checkpoints/
+# the signed manifest a self-updated client keeps next to its package
+/crowdgpt/release.txt
+/crowdgpt/release.txt.sig
+/crowdgpt/release-pending.txt
+/crowdgpt/release-pending.txt.sig
+# what an update or `client.py --repair` replaced: the previous copy, kept next to the new file
+*.bak
 __pycache__/
 *.pyc
 .installer-venv/
 .env
 /logs/
+*.egg-info/
+.coverage
+.coverage.*
+htmlcov/

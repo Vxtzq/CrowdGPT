@@ -20,6 +20,14 @@ The client trains for 1 hour, then sends back the trained model to the server as
 
 **The client is therefore 100% auditable, opensource, and safe to use** (no arbitrary code coming from server is ever executed)
 
+## The project end to end
+The parts of the project, what flows between them and where each step is implemented are in
+[project-architecture.md](project-architecture.md).
+
+## Repository layout
+Where the code, the tests, the scripts and the container files are, and where new code goes, is
+described in [repo-architecture.md](repo-architecture.md).
+
 ## Website
 The public site is `docs/`: GitHub Pages publishes this repository's `main`
 branch from `/docs`. It is the only copy of the site. `docs/index.html` is the

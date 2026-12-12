@@ -16,11 +16,11 @@ The Docker setup runs `client.py` in `--headless` mode with an unprivileged user
 
 | Backend | Host Requirements | Overlay used by `./docker/run.sh` |
 |---|---|---|
-| **NVIDIA CUDA** (with toolkit) | NVIDIA driver + [`nvidia-container-toolkit`](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) | `docker-compose.cuda.yml` |
-| **NVIDIA CUDA** (no toolkit fallback) | NVIDIA driver only (auto-selected when toolkit is absent, or `CROWDGPT_CUDA_NORUNTIME=1`) | `docker-compose.cuda-noruntime.yml` |
-| **AMD ROCm** | `amdgpu` kernel driver exposing `/dev/kfd` and `/dev/dri` (no ROCm install needed on the host; the image brings its own). See [AMD ROCm](#3-amd-rocm) | `docker-compose.rocm.yml` |
-| **Intel Arc / Data Center (XPU)** | `i915` or `xe` kernel driver exposing `/dev/dri` | `docker-compose.xpu.yml` |
-| **CPU** | Docker Engine + Compose v2 | `docker-compose.cpu.yml` |
+| **NVIDIA CUDA** (with toolkit) | NVIDIA driver + [`nvidia-container-toolkit`](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) | `docker/docker-compose.cuda.yml` |
+| **NVIDIA CUDA** (no toolkit fallback) | NVIDIA driver only (auto-selected when toolkit is absent, or `CROWDGPT_CUDA_NORUNTIME=1`) | `docker/docker-compose.cuda-noruntime.yml` |
+| **AMD ROCm** | `amdgpu` kernel driver exposing `/dev/kfd` and `/dev/dri` (no ROCm install needed on the host; the image brings its own). See [AMD ROCm](#3-amd-rocm) | `docker/docker-compose.rocm.yml` |
+| **Intel Arc / Data Center (XPU)** | `i915` or `xe` kernel driver exposing `/dev/dri` | `docker/docker-compose.xpu.yml` |
+| **CPU** | Docker Engine + Compose v2 | `docker/docker-compose.cpu.yml` |
 
 > ⚠️ **Security note:** The `cuda-noruntime` overlay runs the container in `--privileged` mode so it can create NVIDIA device nodes. Prefer installing [`nvidia-container-toolkit`](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html) and using the standard `cuda` overlay if possible.
 
@@ -38,7 +38,7 @@ The Docker setup runs `client.py` in `--headless` mode with an unprivileged user
 
 `./docker/run.sh` uses `docker compose` when it is installed and falls back to `podman-compose` otherwise, so rootless Podman hosts work with the same commands.
 
-You can also target a backend explicitly (or run `docker compose -f docker-compose.yml -f docker-compose.<backend>.yml ...` directly; for ROCm, prefer `./docker/run.sh`, which picks the image for your GPU and works around a `podman-compose` limitation, see [AMD ROCm](#3-amd-rocm)):
+You can also target a backend explicitly (or run `docker compose --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.<backend>.yml ...` from the repository root; `--env-file .env` is needed because Compose otherwise looks for `.env` next to the Compose files, in `docker/`; for ROCm, prefer `./docker/run.sh`, which picks the image for your GPU and works around a `podman-compose` limitation, see [AMD ROCm](#3-amd-rocm)):
 
 ```bash
 ./docker/run.sh cuda up -d
@@ -77,21 +77,22 @@ for that family's GPUs, plus the client. Images are published for each client re
 | `rocm-<family>-test` | Pre-release builds for testing. Not for normal use. |
 | `rocm-base-<family>-<hash>` | PyTorch and bitsandbytes only, without the client. Used to build the others. |
 
-To run one with Compose, use `docker-compose.rocm-prebuilt.yml` on its own (it does not
-combine with `docker-compose.yml`, and it also works copied out of the repository):
+To run one with Compose, use `docker/docker-compose.rocm-prebuilt.yml` on its own (it does not
+combine with `docker/docker-compose.yml`, and it also works copied out of the repository):
 
 ```bash
-docker compose -f docker-compose.rocm-prebuilt.yml up -d
+docker compose -f docker/docker-compose.rocm-prebuilt.yml up -d
 # podman-compose ignores the ipc key, so pass it yourself:
-podman-compose --podman-run-args=--ipc=host -f docker-compose.rocm-prebuilt.yml up -d
+podman-compose --podman-run-args=--ipc=host -f docker/docker-compose.rocm-prebuilt.yml up -d
 ```
 
-Set `CROWDGPT_IMAGE` (in `.env` or the shell) to pick another family or pin a release, e.g.
+Compose reads the `.env` next to the file, so from a checkout add `--env-file .env` to use the
+one at the repository root. Set `CROWDGPT_IMAGE` (in `.env` or the shell) to pick another family or pin a release, e.g.
 `ghcr.io/vxtzq/crowdgpt:rocm-gfx120x-4.11-b12`. The file fixes the project name to
 `crowdgpt`, so it reuses the `crowdgpt_crowdgpt-data` volume of an existing Compose install.
 
 Without Compose, start it with `docker run` or `podman run`. The command applies the same
-settings as `docker-compose.rocm.yml`:
+settings as `docker/docker-compose.rocm.yml`:
 
 ```bash
 docker run -d --init --name crowdgpt --pull=always \
@@ -185,7 +186,7 @@ which needs four times the optimizer memory. Set `CROWDGPT_DISABLE_BNB=1` to for
 ### Host IPC namespace
 
 The ROCm container must share the host IPC namespace (`ipc: host` in
-`docker-compose.rocm.yml`). Without it, the GPU is detected but the first allocation aborts
+`docker/docker-compose.rocm.yml`). Without it, the GPU is detected but the first allocation aborts
 with `Memory critical error by agent node-0 ... Reason: Memory in use` (exit code 139).
 
 `podman-compose` (tested with 1.6.0) silently ignores the `ipc:` key, so `./docker/run.sh`
@@ -194,7 +195,7 @@ yourself:
 
 ```bash
 podman-compose --podman-run-args="--ipc=host" \
-  -f docker-compose.yml -f docker-compose.rocm.yml up -d
+  -f docker/docker-compose.yml -f docker/docker-compose.rocm.yml up -d
 ```
 
 Host IPC uses the host's `/dev/shm`, so the ROCm overlay removes the base `shm_size`
@@ -272,7 +273,7 @@ CROWDGPT_WEB=1
 `./docker/run.sh … up -d` prints the address (`[run.sh] Web UI: http://localhost:8765`). With plain `docker compose`, find it in the logs:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.<backend>.yml logs crowdgpt | grep '\[web\]'
+docker compose --env-file .env -f docker/docker-compose.yml -f docker/docker-compose.<backend>.yml logs crowdgpt | grep '\[web\]'
 ```
 
 In web mode the container logs in with your credentials or saved session and starts training, as without the web UI. Set `CROWDGPT_WEB_AUTOSTART=0` to wait for **Start** in the page instead. With no credentials and no saved session, the page shows its login screen and training starts from there. `CROWDGPT_ROUNDS` still applies.
@@ -357,9 +358,9 @@ the rest of `/app` next to it, then runs the client from there. The client check
 signed release at startup and between rounds, installs it and restarts. Updates it installed
 are kept when you recreate the container; a newer image replaces them.
 
-The updater verifies each release's signature and hashes and only replaces `client.py`,
-`client.html` and `crowd_sparse.py`. The other modules (`crowd_web.py`, `crowd_mtp.py`,
-`crowd_paradigm.py`, `crowd_relora.py`) and the Python dependencies come from the image.
+The updater verifies each release's signature and hashes and only replaces `client.py` and
+`client.html`; the updated `client.py` then brings its code in `crowdgpt/client/` to the same
+release, checked against the same signed hashes. The Python dependencies come from the image.
 
 To turn updates off, set `CROWDGPT_NO_UPDATE=1`: the container then runs the image's client as
 it is. Choosing **Never update** in the web UI also stops them. To return to the image's client,
@@ -431,7 +432,7 @@ Set these in `.env` or in your shell:
   BASE_IMAGE=pytorch/pytorch:2.7.0-cuda12.8-cudnn9-runtime ./docker/run.sh cuda build
   ```
 - **NVIDIA host without `nvidia-container-toolkit`:**
-  `./docker/run.sh` automatically falls back to `docker-compose.cuda-noruntime.yml` when `nvidia-container-toolkit` is not detected. You can also force it explicitly with `CROWDGPT_CUDA_NORUNTIME=1 ./docker/run.sh cuda up -d`.
+  `./docker/run.sh` automatically falls back to `docker/docker-compose.cuda-noruntime.yml` when `nvidia-container-toolkit` is not detected. You can also force it explicitly with `CROWDGPT_CUDA_NORUNTIME=1 ./docker/run.sh cuda up -d`.
 - **AMD ROCm reports `ROCm reports no usable GPU` on consumer Radeon cards:**
   Check the GPU line `./docker/run.sh rocm build` prints. RDNA1 to RDNA4 cards are supported natively by the ROCm 10.2 image and normally need no override. For a card outside that list, set `HSA_OVERRIDE_GFX_VERSION` in `.env` to the nearest supported target (for example `10.3.0` for RDNA2 or `11.0.0` for RDNA3), then rebuild and recreate the container.
 - **AMD ROCm crashes with `Memory critical error ... Reason: Memory in use` (exit 139):**

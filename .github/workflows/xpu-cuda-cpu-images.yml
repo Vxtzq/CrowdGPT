@@ -129,7 +129,7 @@ jobs:
           }
 
           metadata="$RUNNER_TEMP/crowdgpt-build.json"
-          docker compose -f docker-compose.yml -f "docker-compose.$BACKEND.yml" -f - \
+          docker compose -f docker/docker-compose.yml -f "docker/docker-compose.$BACKEND.yml" -f - \
             build --print --push crowdgpt <<EOF \
             | docker buildx bake -f - --metadata-file "$metadata" crowdgpt
           services:
