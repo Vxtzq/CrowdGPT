@@ -1,11 +1,13 @@
 """The VRAM estimate counts the head-weight gradient copies a micro-step keeps live.
 
 Standard library only: the client is imported through the stubs from test_coordinator_rejected.
-Measured on a 16 GB Radeon RX 9070-class card (gfx1201, torch 2.14.1+rocm7.2) with the real model,
-a pool task at bs 2, seq 2048, accum 4, budget 13.79 GB:
+The estimate is checked against peaks measured on real cards, one row per GPU architecture in
+MEASUREMENTS (pool task at bs 2, seq 2048, adamw32; act_bytes -> (peak allocated GB, reserved GB)).
+The first row, gfx1201 (16 GB RX 9070-class, torch 2.14.1+rocm7.2, accum 4, budget 13.79 GB), was
+fp32 13.08 / 14.25 (estimate before this fix: 11.55 GB) and bf16 12.21 / 12.60.
 
-    fp32: 13.08 GB allocated, 14.25 GB reserved   (estimate before this fix: 11.55 GB)
-    bf16: 12.21 GB allocated, 12.60 GB reserved
+Adding a row is how a new card's measurement gets recorded: run tests/test_local_gpu_estimate.py on
+that card (CROWDGPT_GPU_TESTS=1), which prints a ready-to-paste row, and add it to MEASUREMENTS.
 
     python -m unittest discover -s tests -v
 """
@@ -23,21 +25,30 @@ except ImportError:
 client = base.client
 GiB = 1024 ** 3
 SL = 2048
-MEASURED_ALLOC_GB = {4: 13.08, 2: 12.21}    # act_bytes -> peak allocated at bs 2
-MEASURED_RESERVED_GB = {4: 14.25, 2: 12.60}  # act_bytes -> allocator reserved at bs 2
+# arch -> {"card": description, act_bytes: (peak allocated GB, peak reserved GB) at bs 2, seq 2048}
+MEASUREMENTS = {
+    "gfx1201": {"card": "16 GB RX 9070-class, torch 2.14.1+rocm7.2", 4: (13.08, 14.25), 2: (12.21, 12.60)},
+}
+
+
+def _rows():
+    for arch, row in MEASUREMENTS.items():
+        for act_bytes, value in row.items():
+            if act_bytes != "card":
+                yield arch, act_bytes, value[0], value[1]
 
 
 class HeadGradEstimateTests(unittest.TestCase):
     def test_estimate_covers_the_measured_peak_for_each_precision(self):
-        for act_bytes, measured in MEASURED_ALLOC_GB.items():
-            with self.subTest(act_bytes=act_bytes):
+        for arch, act_bytes, alloc, _ in _rows():
+            with self.subTest(arch=arch, act_bytes=act_bytes):
                 est = client.estimate_vram_bytes(2, SL, False, act_bytes) / GiB
-                self.assertGreaterEqual(est, measured)
+                self.assertGreaterEqual(est, alloc)
 
     def test_estimate_covers_the_measured_reserved_for_each_precision(self):
         # Reserved includes allocator fragmentation, which the allocated peak does not.
-        for act_bytes, reserved in MEASURED_RESERVED_GB.items():
-            with self.subTest(act_bytes=act_bytes):
+        for arch, act_bytes, _, reserved in _rows():
+            with self.subTest(arch=arch, act_bytes=act_bytes):
                 est = client.estimate_vram_bytes(2, SL, False, act_bytes) / GiB
                 self.assertGreaterEqual(est, reserved)
 
