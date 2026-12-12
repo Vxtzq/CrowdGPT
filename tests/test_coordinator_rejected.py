@@ -1266,6 +1266,67 @@ class ChunkedHttpResponses(unittest.TestCase):
                                                          threading.Event(), 64), refused)
         post.assert_called_once()
 
+    def test_transient_502_then_success_within_budget(self):
+        # A Cloudflare 502 (origin down) is waited out, not raised after one try.
+        stopped = mock.Mock(is_set=lambda: False, wait=lambda seconds: False)
+        down = _response(502)
+        success = _response(200, {"status": "success"})
+        with mock.patch.object(client.requests, "post", side_effect=[down, success]) as post:
+            response = client._post_json_with_retry(SERVER + "/fl/submit/init", {},
+                                                   {}, _Events(), stopped, srv=SERVER, budget_s=900)
+        self.assertIs(response, success)
+        self.assertEqual(post.call_count, 2)
+
+    def test_persistent_524_returns_response_when_budget_spent(self):
+        stopped = mock.Mock(is_set=lambda: False, wait=lambda seconds: False)
+        with mock.patch.object(client.requests, "post", return_value=_response(524)) as post:
+            response = client._post_json_with_retry(SERVER + "/fl/submit/finalize", {},
+                                                   {}, _Events(), stopped, srv=SERVER, budget_s=12)
+        self.assertEqual(response.status_code, 524)
+        self.assertEqual(post.call_count, 2)  # waits 5s, then 5+10s would pass the budget
+
+    def test_network_errors_retry_until_budget_spent(self):
+        stopped = mock.Mock(is_set=lambda: False, wait=lambda seconds: False)
+        with mock.patch.object(client.requests, "post", side_effect=OSError("down")) as post:
+            with self.assertRaises(RuntimeError):
+                client._post_json_with_retry(SERVER + "/fl/submit/init", {},
+                                             {}, _Events(), stopped, srv=SERVER, budget_s=20)
+        self.assertGreaterEqual(post.call_count, 4)
+
+    def test_async_finalize_polls_until_result(self):
+        stopped = mock.Mock(is_set=lambda: False, wait=lambda seconds: False)
+        init = _response(200, {"uploadId": "up1"})
+        chunk = _response(200, {"ok": True})
+        accepted = _response(202, {"status": "finalizing"})
+        still = _response(202, {"status": "finalizing"})
+        done = _response(200, {"status": "success"})
+        with tempfile.TemporaryDirectory() as tmp:
+            delta = Path(tmp) / "delta.gz"
+            delta.write_bytes(b"update")
+            with mock.patch.object(client.requests, "post", side_effect=[init, chunk, accepted]) as post, \
+                 mock.patch.object(client.requests, "get", side_effect=[still, done]) as get:
+                result = client._chunked_submit_once(SERVER, {}, delta, {"taskId": "t1"},
+                                                     _Events(), stopped, 64)
+        self.assertIs(result, done)
+        self.assertEqual(get.call_count, 2)
+        self.assertTrue(post.call_args_list[2].kwargs["json"]["async"])
+
+    def test_sync_finalize_answer_is_not_polled(self):
+        # An older coordinator ignores "async" and answers 200 directly: no polling.
+        stopped = mock.Mock(is_set=lambda: False, wait=lambda seconds: False)
+        init = _response(200, {"uploadId": "up1"})
+        chunk = _response(200, {"ok": True})
+        done = _response(200, {"status": "success"})
+        with tempfile.TemporaryDirectory() as tmp:
+            delta = Path(tmp) / "delta.gz"
+            delta.write_bytes(b"update")
+            with mock.patch.object(client.requests, "post", side_effect=[init, chunk, done]), \
+                 mock.patch.object(client.requests, "get") as get:
+                result = client._chunked_submit_once(SERVER, {}, delta, {"taskId": "t1"},
+                                                     _Events(), stopped, 64)
+        self.assertIs(result, done)
+        get.assert_not_called()
+
     def test_malformed_retry_after_uses_default_and_remains_cancellable(self):
         stopped = mock.Mock(is_set=lambda: False, wait=lambda seconds: True)
         retry = _response(429, headers={"Retry-After": "invalid"})
