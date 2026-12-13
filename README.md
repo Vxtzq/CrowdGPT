@@ -221,7 +221,7 @@ uv run pytest                                # the tests, in parallel; add --cov
 ```
 
 `uv sync` also installs the test tools (pytest and friends) and the desktop window's Qt backend on
-Linux (about 200 MB). Run it again after a `git pull` to update the environment. Windows with an
+Linux (about 200 MB to download). Run it again after a `git pull` to update the environment. Windows with an
 AMD GPU (DirectML) is not covered: use `install.bat` there.
 
 # ▶️ Running

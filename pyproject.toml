@@ -32,7 +32,7 @@ dependencies = [
     "sentencepiece",
     "tiktoken",
     # The desktop window. On Linux pywebview has no window backend of its own, so Qt comes with it
-    # (about 200 MB), as install.sh does. It is not limited to Linux with a marker: that makes uv
+    # (about 200 MB to download), as install.sh does. It is not limited to Linux with a marker: that makes uv
     # resolve Linux apart from the rest, and the other half then picks torch 2.6.0 for Intel on Windows.
     "pywebview[qt]",
     # The web UI (--web). opentelemetry-api: see requirements.txt.
@@ -94,6 +94,8 @@ url = "https://download.pytorch.org/whl/xpu"
 explicit = true
 
 [tool.setuptools]
+# Only client.py is installed (editable). It imports the modules next to it (crowd_web, crowd_mtp,
+# mx250_*, ...) from the checkout, so run commands from the repository root.
 py-modules = ["client"]
 
 [tool.setuptools.dynamic]
