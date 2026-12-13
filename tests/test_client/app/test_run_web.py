@@ -44,6 +44,7 @@ class CloseDuringUpload(unittest.TestCase):
              mock.patch.multiple(client.device_state, _GUI_MODE=False), \
              mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
              mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
+             mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT), \
              mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
              mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
              mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)), \
@@ -123,6 +124,7 @@ class RunWeb(unittest.TestCase):
             mock.patch.object(client.hw_warmup, "_start_hw_warmup"),
             mock.patch.object(client.stall_watchdog, "_start_stall_watchdog"),
             mock.patch.object(client.dash_glue, "_dash_start", side_effect=lambda api: self.calls.append(("dash.start",))),
+            mock.patch.object(client.dash_glue, "_gpu_live_stop", side_effect=lambda api: self.calls.append(("gpu.stop",))),
             mock.patch.object(client.headless, "_install_stop_signal_handlers"),
             mock.patch.object(client.web_runner.webbrowser, "open"),  # never a real browser from the tests
             mock.patch.object(client.webpage, "_load_client_html_template", return_value=_TEMPLATE),
@@ -145,7 +147,7 @@ class RunWeb(unittest.TestCase):
     def test_shutdown_runs_in_order(self):
         self.assertEqual(self._run(), 0)
         names = [c[0] for c in self.calls]
-        self.assertEqual(names, ["server.start", "dash.start", "api.stop", "thread.join", "join_upload", "server.stop"])
+        self.assertEqual(names, ["server.start", "dash.start", "api.stop", "thread.join", "join_upload", "gpu.stop", "server.stop"])
         join_timeout = self.calls[3][1]; upload_timeout = self.calls[4][1]
         self.assertLess(join_timeout + upload_timeout, 120)  # inside compose's stop_grace_period: 2m
 
@@ -348,12 +350,36 @@ class DashboardCoordinator(unittest.TestCase):
              mock.patch.multiple(client.device_state, _GUI_MODE=False), \
              mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
              mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
+             mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT), \
              mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
              mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
              mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)), \
              mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
             self.assertEqual(client.gui.run_gui(_parse("--server", url)), 0)
         self.assertEqual(window["api"].server_url, url)
+
+    def test_closing_the_desktop_window_stops_the_gpu_box_reader(self):
+        url = "https://coordinator.invalid"
+        window = {}
+
+        def create(title, html, kwargs):
+            window.update(html=html, api=kwargs["js_api"])
+            return mock.MagicMock()
+
+        template = (REPO / "client.html").read_text(encoding="utf-8")
+        self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
+        with mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT), \
+             mock.patch.multiple(client.device_state, _GUI_MODE=False), \
+             mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
+             mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
+             mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT, _gpu_live_stop=mock.DEFAULT) as gpu, \
+             mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
+             mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
+             mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)), \
+             mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
+            self.assertEqual(client.gui.run_gui(_parse("--server", url)), 0)
+        gpu["_gpu_live_start"].assert_called_once_with(window["api"])
+        gpu["_gpu_live_stop"].assert_called_once_with(window["api"])        # webview.start() returned: the window is closed
         self.assertIn(f'id="login-server" value="{url}"', window["html"])
         self.assertIn(f'id="reg-server" value="{url}"', window["html"])
 

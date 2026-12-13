@@ -108,6 +108,7 @@ class RunGuiUsesSavedSettings(_PrefsCase):
              mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
              mock.patch.multiple(client.webpage, _load_client_html_template=lambda: _PAGE), \
              mock.patch.multiple(client.gui, _start_icon_kwargs=lambda: {}, _create_window_safe=mock.DEFAULT) as m, \
+             mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT), \
              mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT) as m_watchdog:
             m.update(m_watchdog)
             self.assertEqual(client.gui.run_gui(mock.Mock(no_update=True)), 0)

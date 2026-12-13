@@ -60,5 +60,6 @@ def run_web(args, stop_event=None):
     api.stop()                                                   # compose allows 2 min: 90 s + 15 s + the server
     if api.thread is not None: api.thread.join(timeout=90.0)
     upload._join_upload(timeout=15.0)
+    dash_glue._gpu_live_stop(api)
     server.stop()                                                # last, so browsers still see stopped/idle
     return 0

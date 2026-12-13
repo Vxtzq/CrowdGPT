@@ -168,5 +168,6 @@ def run_gui(args):
             icon_kwargs = {}
     try: window.events.closing += _close_after_upload(api, window)
     except AttributeError: pass                # a pywebview without the event closes at once, as before
-    webviewlib.webview.start(debug=False, **icon_kwargs)
+    try: webviewlib.webview.start(debug=False, **icon_kwargs)
+    finally: dash_glue._gpu_live_stop(api)         # the window is gone: so is the GPU box
     return 0

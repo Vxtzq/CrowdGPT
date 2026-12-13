@@ -42,18 +42,26 @@ def _gpu_live_reading(backend, idx):
     return out or None
 
 def _gpu_live_start(api, every=5.0):
-    """Send the GPU box its reading every few seconds while the window is open."""
+    """Send the GPU box its reading every few seconds, until `_gpu_live_stop(api)` (the window closed
+    or the server stopped). The wait is on an event, so stopping ends the thread at once."""
+    stop = threading.Event()
+    api._gpu_live_stop = stop
     def run():
-        while True:
+        while not stop.is_set():
             try:
                 gpus = hwprobe._BACKEND_CACHE.get("gpus") or []
                 saved = gpu_pin._load_saved_gpu_idx()
                 idx = saved if any(g.get("idx") == saved for g in gpus) else (gpus[0]["idx"] if gpus else 0)
                 r = _gpu_live_reading(api.selected_backend, idx)
-                if r: api.emit('gpu_live', r)
+                if r and not stop.is_set(): api.emit('gpu_live', r)
             except Exception: pass
-            time.sleep(every)
+            stop.wait(every)
     threading.Thread(target=run, daemon=True, name="crowdgpt-gpu-live").start()
+
+def _gpu_live_stop(api):
+    """End the thread `_gpu_live_start` started for `api`; nothing to do when there is none."""
+    stop = getattr(api, "_gpu_live_stop", None)
+    if isinstance(stop, threading.Event): stop.set()
 
 def _dash_observe(api, ev, data):
     d = getattr(api, "_dash", None)

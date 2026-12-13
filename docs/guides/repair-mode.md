@@ -108,8 +108,8 @@ normal start: exit status 1 (SyntaxError: source code string cannot contain null
 
 It prints plain lines, opens no window and no port, and does not start training.
 
-Code: the lines before `_ensure_package()` in [client.py](../../client.py#L965), `_repair_cli` at
-[L944](../../client.py#L944); the option is declared for `--help` in
+Code: the lines before `_ensure_package()` in [client.py](../../client.py#L1055), `_repair_cli` at
+[L1034](../../client.py#L1034); the option is declared for `--help` in
 [crowdgpt/client/app/arguments.py](../../crowdgpt/client/app/arguments.py).
 
 ## 1b. From the dashboard
@@ -163,8 +163,8 @@ point of a repair is to compare with the real release.
 [repair] Reading the signed release.
 ```
 
-Code: `_repair` in [client.py](../../client.py#L891), `_fetch_remote_version` at
-[L283](../../client.py#L283).
+Code: `_repair` in [client.py](../../client.py#L981), `_fetch_remote_version` at
+[L306](../../client.py#L306).
 
 ## 4. Which release is it?
 
@@ -190,6 +190,10 @@ with the hash in the manifest. Files that match are left alone. Each file that d
 missing is downloaded, compared with its hash, and checked to compile. Everything is held in
 memory until all of them have passed.
 
+The files come from the commit the signed manifest it repairs against names (`commit:`), so the
+repair restores exactly the signed release, whatever `main` has become since; from `main` only when
+that manifest names no commit (a release signed before the line existed).
+
 An undamaged install therefore downloads nothing:
 
 ```
@@ -197,8 +201,8 @@ An undamaged install therefore downloads nothing:
 [repair] Nothing to repair: every file matches the signed release 4.23.
 ```
 
-Code: `_install_package` in [client.py](../../client.py#L800), called with `backup=True`;
-`_download_new_client` at [L307](../../client.py#L307) for `client.py` and `client.html`.
+Code: `_install_package` in [client.py](../../client.py#L883), called with `backup=True`;
+`_download_new_client` at [L330](../../client.py#L330) for `client.py` and `client.html`.
 
 ## 5b. The release is newer
 
@@ -266,7 +270,7 @@ The manifest the repair verified against is saved as `crowdgpt/release.txt` with
 The next start compares the files with it and reports the state `release`, so the dev-mode notice
 is gone and updates install on their own again.
 
-Code: `_save_release` in [client.py](../../client.py#L425).
+Code: `_save_release` in [client.py](../../client.py#L478).
 
 ## 9a. Command line: report and exit
 

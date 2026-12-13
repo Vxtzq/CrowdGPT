@@ -49,6 +49,23 @@ What someone running or operating the client can notice.
   against the signed list.
 - `scripts/sign_release.py` writes that list. **A release from this branch must be signed with the new script**,
   otherwise updated clients cannot fetch their package.
+- A release names the commit that holds its files (`commit:` line of the signed manifest, written by
+  `scripts/sign_release.py release`, which now makes two commits itself: the release files, then the
+  manifest on top). The new `client.py` downloads `client.py`, `client.html` and every package file from
+  that commit, and only the manifest from `main`, so a change merged into `main` after signing no longer
+  breaks an *updating* client; finishing an update uses the manifest the old client installed from, so it
+  installs exactly that release even if a newer one is online. If that commit is gone from GitHub (a squash
+  or rebase merge, never pushed), the last retry reads the live manifest once and installs that when it is
+  a newer release or the same version at another commit. A manifest without the line keeps the old
+  behaviour (files from `main`, a newer release replaces this `client.py`). **Still merge nothing into a
+  signed file between signing and the next release**: fresh installs and checkouts come from `main` and
+  judge release or development build by the files there (a changed signed file makes them a development
+  build), and already-released clients ignore the line and fetch `client.py` and `client.html` from
+  `main`. `verify` also checks the files at the signed commit, byte for byte as clients download them
+  (hashes are of the committed bytes; a file stored with CRLF is refused; `.gitattributes` stores LF),
+  and a release that deletes or renames a release file commits that with the release.
+- The dashboard's GPU reading stops when the window closes (or the web server stops) instead of polling
+  for ever.
 - The update no longer fetches separate helper files (`crowd_sparse.py`, `crowd_dash.py`, `mx250_*.py`): they are
   part of the package.
 - A failed fetch never needs a repair by hand. The fetch is retried after 5, 15, 30, 60, 120 and

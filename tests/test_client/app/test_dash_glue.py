@@ -7,6 +7,7 @@ Uses the stubbed client from support.stub_client: no torch, no GUI, no network
 import json
 import os
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -115,6 +116,26 @@ class GpuLiveTests(unittest.TestCase):
              mock.patch.object(client.dash_glue.subprocess, "run", side_effect=OSError("boom")):
             self.assertIsNone(client.dash_glue._gpu_live_reading("cuda", 0))
             self.assertIsNone(client.dash_glue._gpu_live_reading("mps", 0))
+
+    def test_the_reader_ends_when_it_is_stopped_and_never_sleeps_through_a_patched_clock(self):
+        emitted, slept = [], []
+        api = mock.Mock(selected_backend="cuda"); api.emit = lambda ev, data: emitted.append((ev, data))
+        with mock.patch.object(client.dash_glue, "_gpu_live_reading", return_value={"precision": "fp32"}), \
+             mock.patch.object(client.dash_glue.time, "sleep", slept.append):
+            before = set(threading.enumerate())
+            client.dash_glue._gpu_live_start(api, every=60.0)          # a minute: only a stop can end it in time
+            thread = next(t for t in threading.enumerate() if t.name == "crowdgpt-gpu-live" and t not in before)
+            deadline = time.time() + 5
+            while not emitted and time.time() < deadline: threading.Event().wait(0.01)
+            self.assertEqual(emitted[0], ("gpu_live", {"precision": "fp32"}))
+            client.dash_glue._gpu_live_stop(api)
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertNotIn(60.0, slept)                                  # it waited on its event, not on time.sleep
+
+    def test_stopping_what_never_started_is_harmless(self):
+        client.dash_glue._gpu_live_stop(mock.Mock(spec=[]))
+        client.dash_glue._gpu_live_stop(mock.Mock())                  # a mock's attribute is not an event
 
 
 if __name__ == "__main__":

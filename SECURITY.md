@@ -10,7 +10,7 @@ A client only installs an update that was signed by the maintainer's private key
 |---|---|---|
 | **Private key** | The maintainer's secret. Only it can create valid signatures. | Maintainer's computer only, passphrase-protected. Never on GitHub. |
 | **Public key** | Can *check* a signature but not make one. | Built into `client.py` (`UPDATE_PUBKEYS`). |
-| **`docs/version.txt`** | The release manifest: version, SHA-256 of `client.py` and `client.html`, a `file <path>: <sha256>` line for every other file of the client (everything under `crowdgpt/client/`, plus `crowdgpt/__init__.py` and `crowdgpt/__main__.py`). That list is the whole release. | This repo |
+| **`docs/version.txt`** | The release manifest: version, SHA-256 of `client.py` and `client.html`, the git commit that holds exactly those files (`commit:`), a `file <path>: <sha256>` line for every other file of the client (everything under `crowdgpt/client/`, plus `crowdgpt/__init__.py` and `crowdgpt/__main__.py`). That list is the whole release. | This repo |
 | **`docs/version.txt.sig`** | The signature of `version.txt`. | This repo |
 
 A SHA-256 hash is a fingerprint of a file: change one character and the fingerprint changes completely.
@@ -20,15 +20,18 @@ Step by step, from signing to every check a client makes: [docs/guides/release-s
 
 ## What a client does on every update check
 
-1. Download `version.txt` and `version.txt.sig`.
+1. Download `version.txt` and `version.txt.sig` (always from `main`).
 2. Verify the signature with the public key(s) built into the running client. **Invalid or missing: stop.**
 3. Check the version is newer than the running one (no downgrades, so an old signed release cannot be replayed).
-4. Download `client.py` and `client.html` and check each matches the SHA-256 in the signed manifest. **Mismatch: stop.**
+4. Download `client.py` and `client.html` from the commit the signed manifest names (from `main` when it names none, a release
+   signed before that line existed) and check each matches the SHA-256 in the signed manifest. **Mismatch: stop.**
 5. Install (with backup and rollback), then restart.
 6. On start, `client.py` checks whether the files next to it are exactly those a signed manifest of its version lists.
    Only to finish an update (the updater leaves that manifest as `crowdgpt/release-pending.txt`, or there is no
-   package yet) does it download the files the signed manifest lists, a `file <path>: <sha256>` line each, and check
-   each against its SHA-256 before writing any of them. **Mismatch, or an unsafe path: stop.**
+   package yet) does it download the files the signed manifest lists, a `file <path>: <sha256>` line each, from the
+   commit that manifest names, and check each against its SHA-256 before writing any of them. **Mismatch, or an unsafe
+   path: stop.** The commit is only used if it is exactly 40 lowercase hex digits; anything else counts as absent. It
+   is not what makes the files trustworthy (the hashes are), it makes them stay downloadable: a commit never changes.
    Anything else is a development build and is used as it is, never changed.
    While it does, an update screen shows the progress in the window or, with `--web`, at the web UI's address. That
    page is a constant inside `client.py` (so the manifest pins it) and loads nothing from the network or the disk. With
@@ -59,16 +62,31 @@ python3 scripts/sign_release.py gen-key --out ~/recovery.pem    # once; store it
 # paste both printed lines into UPDATE_PUBKEYS in client.py
 
 # every release:
-#   1. bump CLIENT_VERSION in client.py (the only version number; the package has none of its own)
-#   2. python3 scripts/sign.py            (lists and hashes the client files, signs, self-verifies; asks for the passphrase once)
-#   3. git add client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && git commit && git push
+#   1. bump CLIENT_VERSION in client.py (the only version number; the package has none of its own), on a branch that
+#      is merged without squashing or rebasing (or on main itself)
+#   2. python3 scripts/sign.py            (one command, two commits: commits the release files if they differ from HEAD,
+#                                          writes that commit's id as `commit:`, signs, self-verifies, then commits
+#                                          docs/version.txt and its .sig on top; asks for the passphrase once; pushes nothing)
+#   3. git push                           (both commits, together)
 ```
 
-**Merge nothing into `client.py` / `client.html` / `crowdgpt/client/` after signing.** Any change, even one character, invalidates the
-signature. For `client.py` and `client.html`, clients (safely) refuse the update until you sign again. For a package file it is
-worse: a client that has just updated `client.py` cannot fetch its package, retries for about 9 minutes and does not start until
-the next signed release. The manifest lists every file git tracks in the client's folders (`crowdgpt/client/`) plus
-`crowdgpt/__init__.py` and `crowdgpt/__main__.py`; a file there that git does not track stops the signing.
+The signing script refuses, before committing anything, when other changes are staged (they would end up in the release commit),
+when git does not track a file of the client's folders, or when the key's public half is not in `UPDATE_PUBKEYS`.
+
+**Keep the signed commit reachable.** Clients download the release's files from it, so it must be pushed and stay on GitHub: merge
+the two commits as they are (no squash, no rebase, which would give them other ids), or push them straight to `main`.
+
+**Merge nothing into a signed file (`client.py`, `client.html`, `crowdgpt/client/`, `crowdgpt/__init__.py`, `crowdgpt/__main__.py`) until the
+next release.** The signed commit protects one thing: a client that *updates* with this layout gets exactly the signed files from that commit,
+whatever `main` holds by then. It does not protect what reads `main`: `install.sh` and `install.bat` clone `main`, and a checkout decides
+release or development build from `docs/version.txt` in its own working tree, so a signed file changed on `main` after signing makes every
+fresh install and `git pull` a development build (updates go from `auto` to `ask`, with a notice) until the next release; and clients that
+predate the commit still download `client.py` and `client.html` from `main`, so any change there, even one character, makes them (safely)
+refuse the update until you sign again. `scripts/sign_release.py verify`, which CI runs on `main` with the full history, fails for the same
+reason: on a signed file that differs from its hash, and on one whose bytes at the signed commit are not the signed ones (hashes are of the
+committed bytes, which is what a client downloads; a file stored with CRLF is refused). The manifest lists every file git tracks in the
+client's folders (`crowdgpt/client/`) plus `crowdgpt/__init__.py` and `crowdgpt/__main__.py`; a file there that git does not track stops the
+signing, and one that was deleted or renamed since HEAD is removed by the release commit.
 
 If checks fail on the push that updates `docs/version.txt.sig`, the release images are skipped.
 After fixing the checks, go to **Actions → xpu-cuda-cpu-images → Run workflow**, select `main`, and leave
