@@ -587,12 +587,16 @@ def _apply_update(new_files):
             try: tmp.unlink(missing_ok=True)
             except Exception: pass
 
-def check_for_update():
+def _newer_release():
+    """(version, files) of a newer signed release, downloaded and checked but not installed, or (None, None)."""
     remote, hash_py, hash_html = _fetch_remote_version()
-    if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return False
+    if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return None, None
     downloaded = _download_new_client(remote, hash_py, hash_html)
-    if downloaded and _apply_update(downloaded): return True
-    return False
+    return (remote, downloaded) if downloaded else (None, None)
+
+def check_for_update():
+    _version, downloaded = _newer_release()
+    return bool(downloaded and _apply_update(downloaded))
 
 def _restart_self(resume_training=False):
     # resume_training=True only when an update lands WHILE training: the new process then logs back in and resumes by itself
@@ -600,7 +604,10 @@ def _restart_self(resume_training=False):
     else: os.environ.pop("CROWDGPT_RESUME_TRAINING", None)
     python = sys.executable; script = str(Path(__file__).resolve()); args = [python, script] + sys.argv[1:]
     if os.name == "nt":
-        subprocess.Popen(args, close_fds=True, creationflags=0x00000008); sys.exit(0)
+        subprocess.Popen(args, close_fds=True, creationflags=0x00000008)
+        # sys.exit in a thread (the training loop, "Update now") ends only that thread and leaves the old window open
+        if threading.current_thread() is not threading.main_thread(): os._exit(0)
+        sys.exit(0)
     else: os.execv(python, args)
 
 CHECKPOINT_DIR = Path(__file__).resolve().parent / "checkpoints"
@@ -7836,13 +7843,21 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
         emit('log', "ROCm profile: gfx=%s arch_supported=%s bf16=%s bnb8=%s budget=%.2f GB" % (
             prof.get("gfx") or "?", prof.get("arch_supported"), prof.get("bf16"), prof.get("bnb8"), memory_config["ram_gb"]))
 
-def _check_updates_between_rounds(emit):
+def _check_updates_between_rounds(emit, stop=None):
+    """Install a newer release and restart. The task that just ended is usually still uploading, and a restart
+    would kill that upload: the training loops pass `stop` (true once the user wants to stop), and a release that
+    is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later."""
     try:
-        if _upload_active(): return   # restarting would kill the in-flight upload; check again next round
         mode = _update_mode()
         if mode in ("off", "pending"): return
         if mode == "ask" and not _UPDATE_APPROVED.is_set():
             _offer_update(emit); return
+        if _upload_active():
+            version = _newer_release()[0] if stop is not None else None
+            if not version: return
+            emit('log', f"🔄 Version {version} is ready: restarting as soon as the upload finishes."); emit('status', 'waiting')
+            while _upload_active() and not stop(): time.sleep(0.5)
+            if stop(): return
         if check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); _restart_self(resume_training=True)
     except Exception: pass
 
@@ -8256,7 +8271,9 @@ class Api:
         self.emit('log', "Logged out.")
         self.emit('logged_out', {})
     def _check_updates_between_rounds(self):
-        if not self.no_update: _check_updates_between_rounds(self.emit)
+        if self.no_update: return
+        training = getattr(self, "thread", None) is threading.current_thread()
+        _check_updates_between_rounds(self.emit, (lambda: self.stop_event.is_set() or self.stop_after_current_event.is_set()) if training else None)
 
     def _round_cap_reached(self, round_count):
         if not self.max_rounds or round_count < self.max_rounds: return False
@@ -9274,7 +9291,7 @@ def _run_headless(args, emit, dashboard=None, control=None):
             if control.quit_event.is_set(): break
             continue
         if max_rounds and round_count >= max_rounds: break
-        if not args.no_update: _check_updates_between_rounds(emit)
+        if not args.no_update: _check_updates_between_rounds(emit, lambda: stop_event.is_set() or sac.is_set())
         if control.quit_event.is_set(): break
         for _ in range(100):
             if stop_event.is_set() or sac.is_set(): break
