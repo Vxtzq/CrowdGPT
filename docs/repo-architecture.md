@@ -259,8 +259,9 @@ from mixin classes, one per concern, each in its own module.
 
 Two rules hold this together, and `tests/test_client/test_package.py` enforces both:
 
-- **One import direction.** The modules that came out of `client.py` are ordered (the order is
-  `_MODULES` in `client.py`), and a module only imports modules before it. A name from another
+- **No import cycle.** The package's modules can be put in an order where each imports only modules
+  before it: the test sorts them by their imports and fails on a cycle, and `client.py` imports them
+  in such an order ([client.py](../client.py#L990), one line per area). A name from another
   module is written `module.name`, never imported directly, so patching `module.name` reaches
   every caller.
 - **The manifest is the list.** `scripts/sign_release.py` writes a `file <path>:` line for every
