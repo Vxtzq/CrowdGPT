@@ -33,11 +33,12 @@
   <strong>The best 0$ AI.</strong>
 </p>
 
-# 📢 CrowdGPT v4.21 changelog
-**Crowd-v1.5 failed. Due to a bad regime in early training, the model collapsed to a single direction in the embeddings space, that made it only able to look at token frequency, and not token identity**
+# 📢 CrowdGPT v4.28 changelog
+**Crowd-v1.6 is learning properly. We are already getting convincing results on benchmarks.**
 - Implemented SparseLoCo to support 100+ clients without blowing up disk
 - Merged many pull requests
-- Started Crowd-v1.6's training run
+- Revamped the client UI
+- Multi-GPU in GUI client support
   
 ## Crowd-v1.6 training run started 🥳
 Train as much as you want.
