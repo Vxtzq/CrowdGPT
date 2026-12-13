@@ -129,8 +129,8 @@ class DeliveryTests(unittest.TestCase):
              mock.patch.object(client, "_gpu_live_start"), mock.patch("builtins.print"), \
              mock.patch.object(client, "CHECKPOINT_DIR", Path(tmp.name)):
             client._dash_start(api)
-            t = next(t for t in __import__("threading").enumerate() if t.name == "dash-fetch")
-            t.join(5)
+            for t in __import__("threading").enumerate():    # not listed if it has already finished
+                if t.name == "dash-fetch": t.join(5)
         self.assertEqual(asked, [["crowd_dash.py"]])
         self.assertIsNotNone(api._dash)
         api._dash.stop(); api._dash._thread.join(5)
