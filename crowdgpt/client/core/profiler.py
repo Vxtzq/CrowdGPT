@@ -234,7 +234,8 @@ def end(profiler, emit=None):
     if profiler is None: return None
     if _ACTIVE is profiler: _ACTIVE = None
     try:
-        if Profiler.STEP not in profiler.sections:   # the round never trained (no task, say): no report
+        if not profiler.sections:   # nothing was timed (no task, say): no report. A build OOM, a calibration,
+                                    # or a multi-GPU round (no `step` section) still get theirs.
             profiler.finished = True; profiler._stop.set()
             if profiler._thread is not None: profiler._thread.join(profiler.interval + 2)
             return None

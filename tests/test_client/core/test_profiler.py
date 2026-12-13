@@ -135,7 +135,15 @@ class NeverBreaksTheRound(unittest.TestCase):
         self.assertFalse(any("written to" in l for l in self.lines), self.lines)
         self.assertTrue(self.lines[-1].startswith(f"[PROFILE] could not write {blocker / 'p.jsonl'}: "), self.lines)
 
-    def test_a_round_that_never_trained_gets_no_report(self):
+    def test_a_round_that_failed_before_its_first_step_is_still_reported(self):
+        # A model build that runs out of memory, a calibration, a multi-GPU round: no `step` section.
+        p = profiler.begin(path=Path(self.tmp.name) / "p.jsonl", memory=lambda: {"allocated": GB}, interval=0.01)
+        with self.assertRaises(RuntimeError):
+            with profiler.section("build"): raise RuntimeError("CUDA out of memory")
+        self.assertIsNotNone(profiler.end(p, self.emit))
+        self.assertTrue(any(" build " in l for l in self.lines), self.lines)
+
+    def test_a_round_that_timed_nothing_gets_no_report(self):
         path = Path(self.tmp.name) / "p.jsonl"
         p = profiler.begin(path=path, memory=lambda: {"allocated": GB}, interval=0.01)
         self.assertIsNone(profiler.end(p, self.emit))
