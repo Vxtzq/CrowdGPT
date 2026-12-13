@@ -342,6 +342,27 @@ While the dashboard is running:
   `--tui` to override the auto-fallback. Modern Windows Terminal is the
   recommended Windows host.
 
+### A complete round, offline
+
+```bash
+python3 tools/offline_round.py                        # small model on the CPU, a few seconds
+python3 tools/offline_round.py --profile full         # the real model, from the weights the client has cached
+python3 tools/offline_round.py --scenario bad-chunk   # a coordinator that misbehaves; --help lists them
+```
+
+`tools/offline_round.py` starts a fake coordinator on localhost (`tools/fake_coordinator.py`) and runs
+the unmodified `client.py`, from a temporary copy, against it for one round: task, weights, data, training,
+delta, upload. It needs no account and no network, uses its own `checkpoints/`, and nothing leaves the
+machine. The fake coordinator then decodes the delta and checks it against the task. Run it with the
+client's Python environment (torch, numpy, requests, safetensors). The scenarios are `wait`, `submit-503`,
+`bad-chunk`, `refused` and `update-required`; `--upload chunked` and `--codec dense` choose the other upload
+and codec paths, and arguments after `--` go to the client. `tests/test_offline_round.py` runs three of these
+rounds. The client reads the address it fetches weights and data from `HF_ENDPOINT` (the variable Hugging Face's
+own tools use); unset, it is `https://huggingface.co`.
+
+The fake coordinator is written from what the client expects, so a pass means the client's whole path works,
+not that the real coordinator would accept the result.
+
 ### Updates
 
 The client checks for updates on start and between rounds. An update is only installed if its manifest is signed with the maintainer's key, so a compromised repository or account can't push code to clients. `--no-update` (or `CROWDGPT_NO_UPDATE=1`) skips the check. Headless and web runs install signed updates automatically, the desktop app asks first. Set `CROWDGPT_UPDATE_POLICY=off` to stay on the version you have. Details in [SECURITY.md](./SECURITY.md).

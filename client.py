@@ -943,6 +943,9 @@ DEFAULT_SERVER ="https://server.crowdgpt.net"
 DATASET_REPO_ID = "Vxtzq/CrowdGPT"
 TOKENIZER_REPO = "Qwen/Qwen3-0.6B"
 HF_MODEL_REPO_ID = "Vxtzq/Crowd-v1.6"
+# Where the weights and the token shards are fetched from. HF_ENDPOINT is the variable Hugging Face's
+# own tools read, so a mirror set there is used here too; tools/offline_round.py points it at localhost.
+HF_ENDPOINT = (os.environ.get("HF_ENDPOINT") or "https://huggingface.co").rstrip("/")
 USE_HF_WEIGHTS = True
 UPLOAD_CHUNK_BYTES = 64 * 1024 * 1024
 MAX_DIRECT_UPLOAD_BYTES = 80 * 1024 * 1024
@@ -4257,12 +4260,12 @@ class StreamingShardDataset:
         need = -(-need // mib) * mib
         return max(1, min(int(chunk), max(int(ss), min(need, cls.COHORT_MAX_SLICE))))
 
-    def _url(self): return f"https://huggingface.co/datasets/{self.repo_id}/resolve/main/chunks/" + self._fmt.format(self.ci)
+    def _url(self): return f"{HF_ENDPOINT}/datasets/{self.repo_id}/resolve/main/chunks/" + self._fmt.format(self.ci)
 
     def _discover(self, idx):
         last = "no response"
         for fmt in ("chunk_{:04d}.bin", "chunk_{:d}.bin"):
-            url = f"https://huggingface.co/datasets/{self.repo_id}/resolve/main/chunks/" + fmt.format(idx)
+            url = f"{HF_ENDPOINT}/datasets/{self.repo_id}/resolve/main/chunks/" + fmt.format(idx)
             for _ in range(2):
                 try:
                     r = requests.head(url, allow_redirects=True, timeout=30)
@@ -4928,11 +4931,17 @@ def _weight_blob_path(role, cid, size, revision):
 
 def _require_hf_url(url, label):
     """The coordinator names the weight URLs. Only https://huggingface.co is accepted, so a wrong or
-    hostile coordinator cannot point the client at another host (one on the user's LAN, say)."""
+    hostile coordinator cannot point the client at another host (one on the user's LAN, say).
+    The origin the user set in HF_ENDPOINT, if any, is accepted as well."""
     from urllib.parse import urlsplit
-    try: u = urlsplit(str(url)); ok = u.scheme == "https" and u.hostname == "huggingface.co" and u.port in (None, 443) and not u.username
+    def same_origin(u, base):
+        port = {"https": 443, "http": 80}.get(base.scheme)
+        return (u.scheme == base.scheme and u.hostname == base.hostname
+                and (port if u.port is None else u.port) == (port if base.port is None else base.port) and not u.username)
+    allowed = ["https://huggingface.co"] + ([HF_ENDPOINT] if HF_ENDPOINT != "https://huggingface.co" else [])
+    try: u = urlsplit(str(url)); ok = any(same_origin(u, urlsplit(o)) for o in allowed)
     except ValueError: ok = False
-    if not ok: raise RuntimeError(f"{label}: weight URL is not on https://huggingface.co, refused: {str(url)[:120]}")
+    if not ok: raise RuntimeError(f"{label}: weight URL is not on {' or '.join(allowed)}, refused: {str(url)[:120]}")
     return url
 
 def fetch_weights_from_hf(md, se, emit):
@@ -4940,8 +4949,8 @@ def fetch_weights_from_hf(md, se, emit):
     if wcfg.get("source") != "huggingface": raise RuntimeError("Task metadata does not advertise Hugging Face weights.")
     revision = wcfg.get("revision") or "main"; files = wcfg.get("files") or {}
     model_info = files.get("model") or {}; engram_info = files.get("engram") or {}
-    model_url = model_info.get("url") or f"https://huggingface.co/{HF_MODEL_REPO_ID}/resolve/{revision}/model_bf16.safetensors"
-    engram_url = engram_info.get("url") or f"https://huggingface.co/{HF_MODEL_REPO_ID}/resolve/{revision}/engram_bf16.safetensors"
+    model_url = model_info.get("url") or f"{HF_ENDPOINT}/{HF_MODEL_REPO_ID}/resolve/{revision}/model_bf16.safetensors"
+    engram_url = engram_info.get("url") or f"{HF_ENDPOINT}/{HF_MODEL_REPO_ID}/resolve/{revision}/engram_bf16.safetensors"
     _require_hf_url(model_url, "model_bf16.safetensors")
     if ENGRAM_ACTIVE: _require_hf_url(engram_url, "engram_bf16.safetensors")
     # SHA-256 published by the coordinator (from the HF LFS listing); None/absent -> not verified
@@ -5002,14 +5011,14 @@ def prefetch_latest_hf_weights(se=None, emit=None):
     try:
         if os.environ.get("CROWDGPT_PREFETCH", "1") == "0": return
         if se is not None and not _wait_for_upload(se): return     # let the delta upload finish first
-        r = requests.get(f"https://huggingface.co/api/models/{HF_MODEL_REPO_ID}", timeout=15)
+        r = requests.get(f"{HF_ENDPOINT}/api/models/{HF_MODEL_REPO_ID}", timeout=15)
         if not r.ok: return
         revision = r.json().get("sha")
         if not revision: return
         for role, fn, active in (("model", "model_bf16.safetensors", True),
                                  ("engram", "engram_bf16.safetensors", bool(ENGRAM_ACTIVE))):
             if not active or (se is not None and se.is_set()): continue
-            url = f"https://huggingface.co/{HF_MODEL_REPO_ID}/resolve/{revision}/{fn}"
+            url = f"{HF_ENDPOINT}/{HF_MODEL_REPO_ID}/resolve/{revision}/{fn}"
             cid, size = _hf_head_identity(url)
             path = _weight_blob_path(role, cid, size, revision)
             if path.exists() and (size is None or path.stat().st_size == int(size)): continue
