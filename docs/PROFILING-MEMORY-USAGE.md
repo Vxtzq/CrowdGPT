@@ -16,8 +16,13 @@ python client.py --headless --anon --profile-log profile.jsonl
 CROWDGPT_PROFILE_LOG=profile.jsonl python client.py --headless --anon
 ```
 
-Every round appends to the file and logs a `[PROFILE]` report when it ends. A profiled round is
-slightly slower than a normal one: to time a GPU, the client waits for the device to finish its
+Every round that trains appends to the file and logs a `[PROFILE]` report when it ends. A round
+that never trains (no task, or the previous delta still uploading) leaves no report and no rows.
+Profiling never takes a round down: if the profiler cannot start (for example an unusable path
+such as `~nosuchuser/p.jsonl`) the round runs unprofiled with one `[PROFILE] profiling is off for
+this round: …` line, and an error while reporting is logged and contained. If the log cannot be
+written the report says `[PROFILE] could not write PATH: …` instead of `written to`.
+A profiled round is slightly slower than a normal one: to time a GPU, the client waits for the device to finish its
 queue at both ends of every timed section.
 
 ## How it works
@@ -47,20 +52,20 @@ flowchart TD
 
 | # | Step | What happens | Code |
 |---|---|---|---|
-| 1 | Switch on | `--profile-log PATH` is copied into `CROWDGPT_PROFILE_LOG`, which is what the round reads. | `parse_args` in [client.py](../client.py#L9257), the `__main__` block in [client.py](../client.py#L9957), `PROFILE_ENV_VAR` in [client.py](../client.py#L292) |
-| 2 | Start | When a round has been given (after the wait for one) a `Profiler` is created with two functions for the device (read memory, wait for the queue), and becomes the active one. Without a path nothing is created. | `profile_begin` in [client.py](../client.py#L490), called from `run_single_round_wrapper` in [client.py](../client.py#L7521) |
-| 3 | Memory samples | A background thread reads the memory every second, writes a `mem` row with the section it was taken in, and keeps the highest value of each reading. | `Profiler.start` and `Profiler.sample` in [client.py](../client.py#L377); the readings in `profile_memory_snapshot` in [client.py](../client.py#L511) |
-| 4 | Facts of the round | Once the model is built: number of blocks, how many are on the device, where the output head is, precision used and required, whether bf16 is available, batch size, the memory budget and the automatic budget, whether blocks are compiled. | `profile_note` in [client.py](../client.py#L309), called in [client.py](../client.py#L7649) |
-| 5 | Timed sections | `with profile_section(name):` waits for the device, starts a timer, and on exit waits again and adds the time to that name (calls, total, longest). With no active profiler it returns a shared do-nothing object. | `profile_section` and `_ProfileSection` in [client.py](../client.py#L304); the wait in `profile_device_sync` in [client.py](../client.py#L539) |
-| 5a | `data`, `step`, `optimizer`, `checkpoint` | The four parts of the accumulation loop (the calibration steps before it and the multi-GPU path are not timed this way). | `run_single_round_wrapper` in [client.py](../client.py#L7801) |
-| 5b | `step.forward`, `step.backward` | The two halves of a step. | `_train_step_safe` in [client.py](../client.py#L5544) |
-| 5c | `forward.embed` | Token embedding plus the engram term. | `forward_features` in [client.py](../client.py#L4469) |
-| 5d | `forward.block.device`, `forward.block.ram` | One call per transformer block, named by whether the block lives on the device or is streamed from system RAM. | `run_blocks` in [client.py](../client.py#L4456) |
-| 5e | `forward.loss` | Projection onto the vocabulary and cross-entropy. | `_fwl` in [client.py](../client.py#L5433) |
-| 6 | `build`, `encode` | Once per round: building and placing the model (one call per attempt, so an out-of-memory retry counts again), and writing the delta file. | `run_single_round_wrapper` in [client.py](../client.py#L7623) and [client.py](../client.py#L7863) |
-| 7 | End of round | The sampler is stopped, the sections are totalled, and the durations of the `step` section give the median step and the steps that took more than twice as long (the first two steps, which include compilation, are left out). | `Profiler.finish` and `_profile_step_stats` in [client.py](../client.py#L386); called through `profile_end` from the round's `finally` in [client.py](../client.py#L7948) |
-| 8 | Hotspots | A list of rules reads the report and writes one sentence per problem found. | `profile_diagnose` in [client.py](../client.py#L419) |
-| 9 | Report | The report is written as the `summary` row and logged line by line. | `profile_format_report` and `profile_end` in [client.py](../client.py#L466) |
+| 1 | Switch on | `--profile-log PATH` is copied into `CROWDGPT_PROFILE_LOG`, which is what the round reads. | `parse_args` in [client.py](../client.py#L9300), the `__main__` block in [client.py](../client.py#L10000), `PROFILE_ENV_VAR` in [client.py](../client.py#L292) |
+| 2 | Start | When a round has been given (after the wait for one) a `Profiler` is created with two functions for the device (read memory, wait for the queue), and becomes the active one. Without a path nothing is created; a failure to start gives no profiler and one log line. The call is inside the round's `try`. | `profile_begin` in [client.py](../client.py#L511), called from `run_single_round_wrapper` in [client.py](../client.py#L7565) |
+| 3 | Memory samples | A background thread reads the memory every second, writes a `mem` row with the section it was taken in, and keeps the highest value of each reading. Rows are held in memory (up to an hour of them) and written once the first `step` has been timed. | `Profiler.start` and `Profiler.sample` in [client.py](../client.py#L398); the readings in `profile_memory_snapshot` in [client.py](../client.py#L553) |
+| 4 | Facts of the round | Once the model is built: number of blocks, how many are on the device, where the output head is, precision used and required, whether bf16 is available, batch size, the memory budget and the automatic budget, whether blocks are compiled. | `profile_note` in [client.py](../client.py#L309), called in [client.py](../client.py#L7692) |
+| 5 | Timed sections | `with profile_section(name):` waits for the device, starts a timer, and on exit waits again and adds the time to that name (calls, total, longest). With no active profiler it returns a shared do-nothing object. | `profile_section` and `_ProfileSection` in [client.py](../client.py#L304); the wait in `profile_device_sync` in [client.py](../client.py#L581) |
+| 5a | `data`, `step`, `optimizer`, `checkpoint` | The four parts of the accumulation loop (the calibration steps before it and the multi-GPU path are not timed this way). | `run_single_round_wrapper` in [client.py](../client.py#L7844) |
+| 5b | `step.forward`, `step.backward` | The two halves of a step. | `_train_step_safe` in [client.py](../client.py#L5586) |
+| 5c | `forward.embed` | Token embedding plus the engram term. | `forward_features` in [client.py](../client.py#L4511) |
+| 5d | `forward.block.device`, `forward.block.ram` | One call per transformer block, named by whether the block lives on the device or is streamed from system RAM. | `run_blocks` in [client.py](../client.py#L4498) |
+| 5e | `forward.loss` | Projection onto the vocabulary and cross-entropy. | `_fwl` in [client.py](../client.py#L5475) |
+| 6 | `build`, `encode` | Once per round: building and placing the model (one call per attempt, so an out-of-memory retry counts again), and writing the delta file. | `run_single_round_wrapper` in [client.py](../client.py#L7666) and [client.py](../client.py#L7906) |
+| 7 | End of round | The sampler is stopped, the sections are totalled, and the durations of the `step` section give the median step and the steps that took more than twice as long (the first two steps, which include compilation, are left out). | `Profiler.finish` and `_profile_step_stats` in [client.py](../client.py#L407); called through `profile_end` from the round's `finally` in [client.py](../client.py#L7991) |
+| 8 | Hotspots | A list of rules reads the report and writes one sentence per problem found. | `profile_diagnose` in [client.py](../client.py#L440) |
+| 9 | Report | If any `step` was timed, the report is written as the `summary` row and logged line by line, ending with `written to PATH` (or `could not write PATH: …`). The call in the `finally` is wrapped so an error there cannot skip the heartbeat close. | `profile_format_report` and `profile_end` in [client.py](../client.py#L487) |
 
 ## The file
 
@@ -87,7 +92,7 @@ A backend that cannot give a reading leaves it out (the CPU gives only `rss`).
 Memory the client has released can stay counted as in use by the device for a while, which
 would look like another program's. The peak of `other` is therefore only taken from samples
 where the client is at its own highest reservation
-([client.py](../client.py#L369)).
+([client.py](../client.py#L390)).
 
 ## Reading the report
 
@@ -112,7 +117,7 @@ where the client is at its own highest reservation
 ## The hotspot rules
 
 Each rule is a few lines in `profile_diagnose`
-([client.py](../client.py#L419)); add one there.
+([client.py](../client.py#L440)); add one there.
 
 | Reported when | What to do about it |
 |---|---|

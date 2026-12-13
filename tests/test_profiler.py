@@ -231,5 +231,93 @@ class Wiring(unittest.TestCase):
         self.assertLessEqual(set(client.profile_memory_snapshot(cpu)), {"rss"})
 
 
+class RoundSafety(unittest.TestCase):
+    """Profiling never takes a round down, and a round that never trained leaves no report."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "profile.jsonl"
+        self.addCleanup(lambda: setattr(client, "_PROFILE_ACTIVE", None))
+        self.lines = []
+        self.emit = lambda event, text: self.lines.append((event, text))
+
+    def test_a_profiler_that_cannot_start_gives_none_and_one_line(self):
+        with mock.patch.dict(os.environ, {client.PROFILE_ENV_VAR: "~nosuchuser_crowdgpt/p.jsonl"}):
+            self.assertIsNone(client._round_profile_begin(self.emit))
+        self.assertFalse(client.profile_active())
+        self.assertEqual(len(self.lines), 1)
+        self.assertEqual(self.lines[0][0], "log")
+        self.assertIn("[PROFILE] profiling is off for this round", self.lines[0][1])
+
+    def test_a_round_helper_with_the_profiler_off_does_nothing(self):
+        with mock.patch.dict(os.environ, {client.PROFILE_ENV_VAR: ""}):
+            self.assertIsNone(client._round_profile_begin(self.emit))
+        self.assertIsNone(client._round_profile_end(None, self.emit))
+        self.assertEqual(self.lines, [])
+
+    def test_the_round_helper_starts_a_profiler_when_asked(self):
+        with mock.patch.dict(os.environ, {client.PROFILE_ENV_VAR: str(self.path)}):
+            prof = client._round_profile_begin(self.emit)
+        self.assertIsNotNone(prof)
+        client._round_profile_end(prof, self.emit)
+        self.assertFalse(client.profile_active())
+
+    def test_an_error_while_ending_is_contained_and_logged(self):
+        with mock.patch.dict(os.environ, {client.PROFILE_ENV_VAR: str(self.path)}):
+            prof = client._round_profile_begin(self.emit)
+        with mock.patch.object(prof, "finish", side_effect=RuntimeError("boom")):
+            client._round_profile_end(prof, self.emit)   # must not raise
+        self.assertFalse(client.profile_active())
+        self.assertTrue(any("boom" in text for _e, text in self.lines))
+        broken = mock.Mock(); broken.finish.side_effect = ValueError("bad")
+        client._round_profile_end(broken, mock.Mock(side_effect=OSError("emit down")))   # not even a failing emit
+
+    def test_a_failed_write_is_reported_as_such(self):
+        bad = Path(self.tmp.name) / "afile" / "p.jsonl"
+        (Path(self.tmp.name) / "afile").write_text("not a directory")
+        p = client.profile_begin(path=bad)
+        with client.profile_section("step"): pass
+        client.profile_end(p, self.emit)
+        texts = [t for _e, t in self.lines]
+        self.assertTrue(any(t.startswith("[PROFILE] could not write ") and str(bad) in t for t in texts))
+        self.assertFalse(any("written to" in t for t in texts))
+
+    def test_a_write_error_of_any_kind_is_contained(self):
+        p = client.Profiler(self.path)
+        with mock.patch("builtins.open", side_effect=RuntimeError("odd")):
+            p._arm(); p._write({"kind": "x"})
+        self.assertIn("odd", p.write_error)
+
+    def test_no_step_means_no_report_and_no_rows(self):
+        p = client.profile_begin(path=self.path, memory=lambda: {"rss": GB}, interval=0.01)
+        time.sleep(0.05)
+        with client.profile_section("build"): pass
+        report = client.profile_end(p, self.emit)
+        self.assertEqual(report["steps"]["count"], 0)
+        self.assertEqual(self.lines, [])
+        self.assertFalse(self.path.exists())
+
+    def test_rows_held_back_before_the_first_step_are_kept_in_order(self):
+        p = client.profile_begin(path=self.path, memory=lambda: {"rss": GB}, interval=0.01)
+        time.sleep(0.05)
+        with client.profile_section("step"): pass
+        client.profile_end(p, self.emit)
+        kinds = [json.loads(l)["kind"] for l in self.path.read_text().splitlines()]
+        self.assertEqual((kinds[0], kinds[-1]), ("start", "summary"))
+        self.assertIn("mem", kinds)
+        self.assertTrue(any(t.startswith("[PROFILE] written to") for _e, t in self.lines))
+
+    def test_the_wrapper_starts_inside_the_guarded_block_and_ends_before_the_heartbeat_closes(self):
+        text = (Path(__file__).resolve().parent.parent / "client.py").read_text(encoding="utf-8")
+        start = text.index("\ndef run_single_round_wrapper(")
+        src = text[start:text.index("\ndef _gpu_preflight(", start)]
+        begin = src.index("_round_profile_begin(emit)")
+        self.assertGreater(begin, src.index("\n    try:\n"))
+        self.assertLess(src.index("hb.start()"), src.index("\n    try:\n"))
+        self.assertNotIn("profile_begin(", src.replace("_round_profile_begin(", ""))
+        self.assertNotIn("profile_end(", src.replace("_round_profile_end(", ""))
+        self.assertLess(src.index("_round_profile_end(prof, emit)"), src.index("rejected = hb.close()"))
+        self.assertGreater(src.index("_round_profile_end(prof, emit)"), src.index("finally:"))
+
+
 if __name__ == "__main__":
     unittest.main()

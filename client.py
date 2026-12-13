@@ -328,12 +328,16 @@ class _ProfileSection:
 class Profiler:
     STEP = "step"              # the section whose durations are kept one by one, to find slow steps
     MAX_STEPS = 100_000
+    MAX_PENDING = 3600         # rows held back (about an hour of samples) until the first step has been timed
 
     def __init__(self, path, memory=None, sync=None, interval=1.0):
         self.path = Path(path).expanduser(); self.memory = memory; self.sync = sync; self.interval = float(interval)
         self.facts = {}; self.sections = {}; self.steps = []; self.peaks = {}; self.samples = 0
         self._stack = []; self._lock = threading.Lock(); self._stop = threading.Event(); self._thread = None
         self.started = time.perf_counter(); self.finished = False
+        # Rows are held back until a `step` section has been timed: a round that never trains (no task,
+        # an upload still running) leaves nothing in the log. `write_error` remembers the first failed write.
+        self._wlock = threading.Lock(); self._pending = []; self._armed = False; self.write_error = None
 
     def _sync(self):
         if self.sync is not None:
@@ -347,12 +351,29 @@ class Profiler:
             s[0] += 1; s[1] += seconds
             if seconds > s[2]: s[2] = seconds
             if name == self.STEP and len(self.steps) < self.MAX_STEPS: self.steps.append(seconds)
+        if name == self.STEP and not self._armed: self._arm()
+
+    def _arm(self):
+        with self._wlock:
+            if self._armed: return
+            self._armed = True; rows, self._pending = self._pending, []
+            if rows: self._append(rows)
 
     def _write(self, row):
+        with self._wlock:
+            if not self._armed:
+                if len(self._pending) < self.MAX_PENDING: self._pending.append(row)
+                return
+            self._append([row])
+
+    def _append(self, rows):
+        """Add JSON lines to the log (`_wlock` held). A failure is remembered, never raised."""
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            with open(self.path, "a", encoding="utf-8") as f: f.write(json.dumps(row, sort_keys=True) + "\n")
-        except OSError: pass
+            with open(self.path, "a", encoding="utf-8") as f:
+                for row in rows: f.write(json.dumps(row, sort_keys=True) + "\n")
+        except Exception as e:
+            if self.write_error is None: self.write_error = f"{type(e).__name__}: {e}"
 
     def sample(self):
         """Read the memory once: a `mem` row, and the running peaks."""
@@ -397,7 +418,7 @@ class Profiler:
         report = {"kind": "summary", "wall_seconds": round(wall, 3), "sections": sections, "peaks": peaks, "facts": facts,
                   "samples": self.samples, "steps": _profile_step_stats(steps)}
         report["hotspots"] = profile_diagnose(report)
-        self._write(report)
+        if report["steps"].get("count"): self._write(report)
         return report
 
 
@@ -502,10 +523,31 @@ def profile_end(profiler, emit=None):
     if profiler is None: return None
     if _PROFILE_ACTIVE is profiler: _PROFILE_ACTIVE = None
     report = profiler.finish()
-    if report is not None and emit is not None:
+    # A round that never trained (no task, an upload still running) has nothing worth reporting.
+    if report is not None and emit is not None and report["steps"].get("count"):
         for line in profile_format_report(report): emit('log', line)
-        emit('log', f"[PROFILE] written to {profiler.path}")
+        if profiler.write_error: emit('log', f"[PROFILE] could not write {profiler.path}: {profiler.write_error}")
+        else: emit('log', f"[PROFILE] written to {profiler.path}")
     return report
+
+
+def _round_profile_begin(emit):
+    """`profile_begin` for a round: profiling never takes a round down, so a failure gives None and one log line."""
+    try:
+        return profile_begin(memory=lambda: profile_memory_snapshot(train_device), sync=lambda: profile_device_sync(train_device))
+    except Exception as e:
+        try: emit('log', f"[PROFILE] profiling is off for this round: {type(e).__name__}: {e}")
+        except Exception: pass
+        return None
+
+
+def _round_profile_end(prof, emit):
+    """`profile_end` for a round's `finally`: an error here must not hide the round's own or skip its cleanup."""
+    if prof is None: return
+    try: profile_end(prof, emit)
+    except Exception as e:
+        try: emit('log', f"[PROFILE] the report failed: {type(e).__name__}: {e}")
+        except Exception: pass
 
 
 def profile_memory_snapshot(device):
@@ -7517,9 +7559,10 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     round_loss_sum = 0.0; round_loss_sq_sum = 0.0; round_loss_count = 0
     last_step_loss = None
     exc_type = None; exc_text = ""
-    # Started once a round exists (the wait for one is not part of the profile) and ended in the `finally` below.
-    prof = profile_begin(memory=lambda: profile_memory_snapshot(train_device), sync=lambda: profile_device_sync(train_device))
+    prof = None
     try:
+        # Started once a round exists (the wait for one is not part of the profile) and ended in the `finally` below.
+        prof = _round_profile_begin(emit)
         emit('log', "Fetching task metadata..."); md = fetch_task_metadata(srv, h, se, emit, hb=hb, stop_after=stop_after)
         if md is None: return
         tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = _parse_task_meta(md, emit)
@@ -7945,7 +7988,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             try: multi_runner.close()
             except Exception: pass
             multi_runner = None
-        profile_end(prof, emit)
+        _round_profile_end(prof, emit)
         rejected = hb.close(); model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = None
         # Trim only once the model and both optimizers are unreachable: the engram optimizer
         # owns two full-size moment tensors (2.8 GB for a 350M-parameter table), and trimming
