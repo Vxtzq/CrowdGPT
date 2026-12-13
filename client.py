@@ -283,6 +283,268 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
+# ---- Training profiler (opt-in) -------------------------------------------------------------------
+# Off by default; then `profile_section()` costs one global lookup and does nothing. `--profile-log PATH`
+# (or CROWDGPT_PROFILE_LOG) makes a round time every named part of a step (`with profile_section("step.forward"):`),
+# sample the device and process memory once a second, and write JSON lines to PATH plus a `[PROFILE]` report
+# with the hotspots found when the round ends. Timing a device waits for its queue at both ends of a section,
+# so a profiled round is a little slower. Docs: docs/PROFILING-MEMORY-USAGE.md.
+PROFILE_ENV_VAR = "CROWDGPT_PROFILE_LOG"
+_PROFILE_GB = 1024 ** 3
+_PROFILE_ACTIVE = None
+
+
+class _NoProfileSection:
+    def __enter__(self): return self
+    def __exit__(self, *exc): return False
+
+_NO_PROFILE_SECTION = _NoProfileSection()
+
+
+def profile_section(name):
+    """`with profile_section("step.forward"):` times the block when a profile is running."""
+    p = _PROFILE_ACTIVE
+    return _NO_PROFILE_SECTION if p is None else _ProfileSection(p, name)
+
+def profile_note(**facts):
+    """Record facts about the round (placement, precision, budget) for the report."""
+    p = _PROFILE_ACTIVE
+    if p is not None: p.facts.update({k: v for k, v in facts.items() if v is not None})
+
+def profile_active(): return _PROFILE_ACTIVE is not None
+
+
+class _ProfileSection:
+    __slots__ = ("p", "name", "t0")
+    def __init__(self, p, name): self.p = p; self.name = name
+    def __enter__(self):
+        self.p._sync(); self.p._stack.append(self.name); self.t0 = time.perf_counter(); return self
+    def __exit__(self, *exc):
+        self.p._sync(); dt = time.perf_counter() - self.t0
+        if self.p._stack and self.p._stack[-1] == self.name: self.p._stack.pop()
+        self.p._add(self.name, dt); return False
+
+
+class Profiler:
+    STEP = "step"              # the section whose durations are kept one by one, to find slow steps
+    MAX_STEPS = 100_000
+
+    def __init__(self, path, memory=None, sync=None, interval=1.0):
+        self.path = Path(path).expanduser(); self.memory = memory; self.sync = sync; self.interval = float(interval)
+        self.facts = {}; self.sections = {}; self.steps = []; self.peaks = {}; self.samples = 0
+        self._stack = []; self._lock = threading.Lock(); self._stop = threading.Event(); self._thread = None
+        self.started = time.perf_counter(); self.finished = False
+
+    def _sync(self):
+        if self.sync is not None:
+            try: self.sync()
+            except Exception: pass
+
+    def _add(self, name, seconds):
+        with self._lock:
+            s = self.sections.get(name)
+            if s is None: s = self.sections[name] = [0, 0.0, 0.0]
+            s[0] += 1; s[1] += seconds
+            if seconds > s[2]: s[2] = seconds
+            if name == self.STEP and len(self.steps) < self.MAX_STEPS: self.steps.append(seconds)
+
+    def _write(self, row):
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.path, "a", encoding="utf-8") as f: f.write(json.dumps(row, sort_keys=True) + "\n")
+        except OSError: pass
+
+    def sample(self):
+        """Read the memory once: a `mem` row, and the running peaks."""
+        if self.memory is None: return None
+        try: m = dict(self.memory() or {})
+        except Exception: return None
+        if not m: return None
+        if "device_used" in m and "reserved" in m: m["other"] = max(0, m["device_used"] - m["reserved"])
+        with self._lock:
+            self.samples += 1
+            # Memory this process has released can stay counted as "in use" by the device (seen on
+            # ROCm), which would look like another program's. So what others hold is only trusted
+            # while this process is at its own high-water mark.
+            at_high_water = m.get("reserved", 0) >= 0.98 * self.peaks.get("reserved", 0)
+            for k, v in m.items():
+                if k == "other" and not at_high_water: continue
+                if isinstance(v, (int, float)) and v > self.peaks.get(k, 0): self.peaks[k] = v
+            where = self._stack[-1] if self._stack else None
+        self._write({"kind": "mem", "t": round(time.perf_counter() - self.started, 3), "in": where, **m})
+        return m
+
+    def start(self):
+        self._write({"kind": "start", "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+        if self.memory is not None:
+            def run():
+                while not self._stop.wait(self.interval): self.sample()
+            self.sample()
+            self._thread = threading.Thread(target=run, daemon=True, name="crowdgpt-profiler"); self._thread.start()
+        return self
+
+    def finish(self):
+        """Stop sampling and return the report (also written as the `summary` row)."""
+        if self.finished: return None
+        self.finished = True; self._stop.set()
+        if self._thread is not None: self._thread.join(self.interval + 2)
+        self.sample()
+        wall = time.perf_counter() - self.started
+        with self._lock:
+            sections = {n: {"calls": c, "seconds": round(t, 6), "mean_ms": round(1000 * t / c, 3), "max_ms": round(1000 * mx, 3)}
+                        for n, (c, t, mx) in self.sections.items()}
+            steps = list(self.steps); peaks = dict(self.peaks); facts = dict(self.facts)
+        report = {"kind": "summary", "wall_seconds": round(wall, 3), "sections": sections, "peaks": peaks, "facts": facts,
+                  "samples": self.samples, "steps": _profile_step_stats(steps)}
+        report["hotspots"] = profile_diagnose(report)
+        self._write(report)
+        return report
+
+
+def _profile_step_stats(steps):
+    if not steps: return {"count": 0}
+    import statistics
+    body = steps[2:] if len(steps) > 4 else steps        # the first steps include compilation and warm-up
+    median = statistics.median(body)
+    slow = [s for s in body if s > 2 * median]
+    return {"count": len(steps), "median_ms": round(1000 * median, 3), "first_ms": round(1000 * steps[0], 3),
+            "max_ms": round(1000 * max(body), 3), "slow": len(slow), "slow_seconds": round(sum(slow) - len(slow) * median, 3)}
+
+
+def _profile_share(sections, name, of):
+    a = sections.get(name, {}).get("seconds", 0.0); b = sections.get(of, {}).get("seconds", 0.0)
+    return (a / b) if b > 0 else 0.0
+
+
+def profile_diagnose(report):
+    """What is slowing this round down, most important first: a list of sentences."""
+    GB = _PROFILE_GB
+    sec = report.get("sections", {}); facts = report.get("facts", {}); peaks = report.get("peaks", {}); out = []
+    blocks = int(facts.get("blocks") or 0); on_device = int(facts.get("blocks_on_device") or 0)
+    budget = facts.get("budget_gb"); auto = facts.get("auto_budget_gb"); total = peaks.get("device_total")
+    gpu = sec.get("forward.block.device"); ram = sec.get("forward.block.ram")
+    if facts.get("precision") == "fp32" and facts.get("bf16_available"):
+        out.append("The task was trained in fp32" + (" because the pool required it" if facts.get("precision_required") == "fp32" else "")
+                   + "; this device can do bf16, which is several times faster and needs about half the memory.")
+    if blocks and on_device < blocks and facts.get("device_type") != "cpu":
+        line = f"{blocks - on_device} of {blocks} blocks run from system RAM instead of the device"
+        if ram and gpu and gpu["calls"]: line += f"; one of them takes {ram['mean_ms']:.1f} ms in the forward pass against {gpu['mean_ms']:.1f} ms for a block on the device"
+        elif ram: line += f"; they take {100 * _profile_share(sec, 'forward.block.ram', 'step.forward'):.0f}% of the forward pass"
+        if facts.get("compiled") is False: line += "; none is compiled"
+        out.append(line + ".")
+        if budget is not None:
+            why = f"The memory budget is {budget:.2f} GB"
+            if auto is not None and budget < auto - 0.05: why += f", a limit set by hand (--vram-gb or the VRAM setting); the automatic budget would be {auto:.2f} GB"
+            if total: why += f"; the device has {total / GB:.1f} GB"
+            out.append(why + ".")
+    if facts.get("head_on_device") is False and facts.get("device_type") != "cpu":
+        out.append("The output head (the embedding matrix) is kept in system RAM, so the loss is computed from weights copied to the device at every step.")
+    used = peaks.get("device_used", 0)
+    if total and used >= 0.95 * total:
+        out.append(f"The device's memory was full ({used / GB:.1f} of {total / GB:.1f} GB in use). A full device makes every step slower, and some drivers "
+                   "then move memory to system RAM; a lower memory limit (--vram-gb) can be faster.")
+    other = peaks.get("other", 0)
+    if other > 2.0 * GB:        # a desktop alone holds about 1 GB
+        out.append(f"Other programs held up to {other / GB:.1f} GB of the device's memory during the round.")
+    reserved = peaks.get("reserved", 0)
+    if budget and reserved > 0.95 * budget * GB:
+        out.append(f"This process reserved up to {reserved / GB:.2f} GB, at or above the {budget:.2f} GB budget: one more allocation can run out of memory.")
+    steps = report.get("steps", {})
+    if steps.get("slow"):
+        out.append(f"{steps['slow']} of {steps['count']} steps took more than twice the median ({steps['median_ms']:.0f} ms; the longest {steps['max_ms']:.0f} ms), "
+                   f"{steps['slow_seconds']:.1f} s lost in total.")
+    step_total = sec.get("step", {}).get("seconds", 0.0); loop = step_total + sum(sec.get(n, {}).get("seconds", 0.0) for n in ("data", "optimizer", "checkpoint"))
+    for name, limit, text in (("data", 0.10, "reading batches"), ("optimizer", 0.25, "the optimizer step"), ("checkpoint", 0.05, "saving the resume checkpoint")):
+        t = sec.get(name, {}).get("seconds", 0.0)
+        if loop > 0 and t / loop > limit: out.append(f"{100 * t / loop:.0f}% of the training loop is {text}.")
+    if step_total > 0:
+        fwd = _profile_share(sec, "step.forward", "step"); bwd = _profile_share(sec, "step.backward", "step")
+        if bwd > 0.8: out.append(f"Backward takes {100 * bwd:.0f}% of a step (forward {100 * fwd:.0f}%): with activation checkpointing it runs every block a second time.")
+    return out
+
+
+def profile_format_report(report):
+    """The report as log lines."""
+    GB = _PROFILE_GB
+    sec = report.get("sections", {}); peaks = report.get("peaks", {}); facts = report.get("facts", {}); steps = report.get("steps", {})
+    lines = [f"[PROFILE] {report.get('wall_seconds', 0):.1f} s profiled, {steps.get('count', 0)} steps"
+             + (f", median step {steps['median_ms']:.0f} ms" if steps.get("count") else "")]
+    if peaks:
+        parts = []
+        if "allocated" in peaks: parts.append(f"allocated {peaks['allocated'] / GB:.2f} GB")
+        if "reserved" in peaks: parts.append(f"reserved {peaks['reserved'] / GB:.2f} GB")
+        if facts.get("budget_gb") is not None: parts.append(f"budget {facts['budget_gb']:.2f} GB")
+        if "device_used" in peaks and peaks.get("device_total"): parts.append(f"device {peaks['device_used'] / GB:.2f} of {peaks['device_total'] / GB:.1f} GB in use")
+        if "other" in peaks: parts.append(f"other programs {peaks['other'] / GB:.2f} GB")
+        if "rss" in peaks: parts.append(f"RAM {peaks['rss'] / GB:.2f} GB")
+        lines.append("[PROFILE] memory peaks: " + ", ".join(parts))
+    total = report.get("wall_seconds", 0.0)       # shares are of the profiled time; nested sections overlap
+    for name, s in sorted(sec.items(), key=lambda kv: -kv[1]["seconds"]):
+        lines.append(f"[PROFILE]   {name:24} {s['seconds']:9.2f} s  {100 * s['seconds'] / total if total else 0:5.1f}%  "
+                     f"{s['calls']:7d} calls  mean {s['mean_ms']:9.2f} ms  max {s['max_ms']:9.2f} ms")
+    for line in report.get("hotspots", []): lines.append("[PROFILE] hotspot: " + line)
+    if not report.get("hotspots"): lines.append("[PROFILE] no hotspot found")
+    return lines
+
+
+def profile_begin(path=None, memory=None, sync=None, interval=1.0):
+    """Start profiling if a log path is given (argument, or CROWDGPT_PROFILE_LOG). Returns the profiler or None."""
+    global _PROFILE_ACTIVE
+    raw = path if path is not None else os.environ.get(PROFILE_ENV_VAR, "")
+    if not str(raw or "").strip() or _PROFILE_ACTIVE is not None: return None
+    _PROFILE_ACTIVE = Profiler(raw, memory=memory, sync=sync, interval=interval).start()
+    return _PROFILE_ACTIVE
+
+
+def profile_end(profiler, emit=None):
+    """Stop the profiler started by `profile_begin` and log its report. Does nothing for None."""
+    global _PROFILE_ACTIVE
+    if profiler is None: return None
+    if _PROFILE_ACTIVE is profiler: _PROFILE_ACTIVE = None
+    report = profiler.finish()
+    if report is not None and emit is not None:
+        for line in profile_format_report(report): emit('log', line)
+        emit('log', f"[PROFILE] written to {profiler.path}")
+    return report
+
+
+def profile_memory_snapshot(device):
+    """Bytes: `allocated` and `reserved` by this process on the device, `device_used` and `device_total`
+    for the whole device, `rss` of the process. Keys the backend cannot give are left out."""
+    out = {}
+    try:
+        kind = getattr(device, "type", "cpu")
+        if kind == "cuda" and torch.cuda.is_available():
+            idx = device.index if device.index is not None else torch.cuda.current_device()
+            free, total = torch.cuda.mem_get_info(idx)
+            out.update(allocated=int(torch.cuda.memory_allocated(idx)), reserved=int(torch.cuda.memory_reserved(idx)),
+                       device_used=int(total - free), device_total=int(total))
+        elif kind == "mps":
+            out.update(allocated=int(torch.mps.current_allocated_memory()), reserved=int(torch.mps.driver_allocated_memory()))
+        elif kind == "xpu":
+            idx = device.index if device.index is not None else 0
+            out.update(allocated=int(torch.xpu.memory_allocated(idx)), reserved=int(torch.xpu.memory_reserved(idx)))
+            free, total = torch.xpu.mem_get_info(idx)
+            out.update(device_used=int(total - free), device_total=int(total))
+    except Exception:
+        pass
+    try:
+        import psutil
+        out["rss"] = int(psutil.Process(os.getpid()).memory_info().rss)
+    except Exception:
+        pass
+    return out
+
+
+def profile_device_sync(device):
+    """Wait until the device has finished what was queued, so that a timer measures the work and not its submission."""
+    kind = getattr(device, "type", "cpu")
+    if kind == "cuda": torch.cuda.synchronize(device)
+    elif kind == "mps": torch.mps.synchronize()
+    elif kind == "xpu": torch.xpu.synchronize(device)
+# ---- end of the training profiler -------------------------------------------------------------------
+
+
 CLIENT_VERSION = "4.26"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
@@ -4190,19 +4452,21 @@ class SotaGPT(nn.Module):
         else: cos, sin = self.freqs_cos_main, self.freqs_sin_main
         for i in range(max(0, int(start)), stop):
             block = self.blocks[i]
-            if dev.type == 'cpu' or i in self.gpu_layer_set:
-                if use_ckpt: x = checkpoint(block, x, cos, sin, use_chunked, use_reentrant=False, preserve_rng_state=False)
-                else: x = block(x, cos, sin, use_chunked)
-            else:
-                if getattr(self, 'cache_streamed_params', False):
-                    params = _streamed_block_params(block, dev, stream_dtype)
-                    x = checkpoint(_streamed_block_cached, block, params, dev, stream_dtype, x, cos, sin, use_chunked, use_reentrant=False, preserve_rng_state=False)
+            on_device = dev.type == 'cpu' or i in self.gpu_layer_set
+            with profile_section("forward.block.device" if on_device else "forward.block.ram"):
+                if on_device:
+                    if use_ckpt: x = checkpoint(block, x, cos, sin, use_chunked, use_reentrant=False, preserve_rng_state=False)
+                    else: x = block(x, cos, sin, use_chunked)
                 else:
-                    x = checkpoint(_streamed_block, block, dev, stream_dtype, x, cos, sin, use_chunked, use_reentrant=False, preserve_rng_state=False)
+                    if getattr(self, 'cache_streamed_params', False):
+                        params = _streamed_block_params(block, dev, stream_dtype)
+                        x = checkpoint(_streamed_block_cached, block, params, dev, stream_dtype, x, cos, sin, use_chunked, use_reentrant=False, preserve_rng_state=False)
+                    else:
+                        x = checkpoint(_streamed_block, block, dev, stream_dtype, x, cos, sin, use_chunked, use_reentrant=False, preserve_rng_state=False)
         return x
 
     def forward_features(self, idx, use_chunked=True, use_ckpt=True, stream_dtype=None, head_w=None):
-        x = self.embed(idx, head_w=head_w)
+        with profile_section("forward.embed"): x = self.embed(idx, head_w=head_w)
         return self.ln_f(self.run_blocks(x, use_chunked=use_chunked, use_ckpt=use_ckpt, stream_dtype=stream_dtype))
 
     def forward(self, idx, use_chunked=True, use_ckpt=True): return F.linear(self.forward_features(idx, use_chunked, use_ckpt), self.head_weight())
@@ -5165,9 +5429,12 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=LOSS_CHUNK):
         # its gradients in forward (M1 Max, bs 2: 979 ms / 2.99 GiB, against 1160 ms /
         # 3.83 GiB for checkpointed chunks). With room to spare, plain chunks are faster
         # still (924 ms) but keep every chunk's logits until backward (6.83 GiB).
-        if loss_ckpt: return _fused_head_loss(xe, w, y_dev, loss_chunk), xe, w
-        lo = sum(_chunk_ce(xe[:, i:i + loss_chunk, :], w, y_dev[:, i:i + loss_chunk], pos_step=loss_chunk)
-                 for i in range(0, sl, loss_chunk)) / nc
+        if loss_ckpt:
+            with profile_section("forward.loss"): lo = _fused_head_loss(xe, w, y_dev, loss_chunk)
+            return lo, xe, w
+        with profile_section("forward.loss"):
+            lo = sum(_chunk_ce(xe[:, i:i + loss_chunk, :], w, y_dev[:, i:i + loss_chunk], pos_step=loss_chunk)
+                     for i in range(0, sl, loss_chunk)) / nc
         return lo, xe, w
     if ua:
         with torch.autocast(device_type=m.main_device.type, dtype=ad): lo, xe, w = compute()
@@ -5274,9 +5541,10 @@ class DegradeLadder:
 def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
     while True:
         try:
-            lo, cards = _fwl(model, x, y, sl, ua, ad, ls, preview=preview, loss_chunk=ladder.loss_chunk)
-            lo = _add_mtp(model, lo, x, y, loss_scale=ls)
-            lo.backward()
+            with profile_section("step.forward"):
+                lo, cards = _fwl(model, x, y, sl, ua, ad, ls, preview=preview, loss_chunk=ladder.loss_chunk)
+                lo = _add_mtp(model, lo, x, y, loss_scale=ls)
+            with profile_section("step.backward"): lo.backward()
             if getattr(model, "_mx250_stream_reported", False) and not getattr(model, "_mx250_micro_reported", False):
                 emit("log", "MX250 first micro-step OK: forward and backward completed.")
                 model._mx250_micro_reported = True
@@ -7249,6 +7517,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     round_loss_sum = 0.0; round_loss_sq_sum = 0.0; round_loss_count = 0
     last_step_loss = None
     exc_type = None; exc_text = ""
+    # Started once a round exists (the wait for one is not part of the profile) and ended in the `finally` below.
+    prof = profile_begin(memory=lambda: profile_memory_snapshot(train_device), sync=lambda: profile_device_sync(train_device))
     try:
         emit('log', "Fetching task metadata..."); md = fetch_task_metadata(srv, h, se, emit, hb=hb, stop_after=stop_after)
         if md is None: return
@@ -7350,11 +7620,12 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         while bs >= 1:
             try:
                 _clear_accel_cache(train_device)
-                model = _build_model(
-                    train_backend, train_device, iw, ie, emit, bs=bs, sl=sl,
-                    u8_override=_u8_override, act_bytes_override=_act_bytes_override,
-                    force_head_cpu=predegrade, optim_offload=offload, autocast=(ua, ad),
-                )
+                with profile_section("build"):
+                    model = _build_model(
+                        train_backend, train_device, iw, ie, emit, bs=bs, sl=sl,
+                        u8_override=_u8_override, act_bytes_override=_act_bytes_override,
+                        force_head_cpu=predegrade, optim_offload=offload, autocast=(ua, ad),
+                    )
                 break
             except RuntimeError as e:
                 if not _is_oom(e): raise
@@ -7372,6 +7643,15 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             return
         if cohort_mode and cc_bs and bs < int(cc_bs):
             raise CohortMemoryAbort(f"Insufficient memory for the required cohort batch size {cc_bs}.")
+
+        if prof is not None:
+            _on_cpu = model.main_device.type == 'cpu'
+            profile_note(blocks=len(model.blocks), blocks_on_device=len(model.blocks) if _on_cpu else len(model.gpu_layer_set),
+                         head_on_device=True if _on_cpu else bool(model.head_on_gpu), device_type=model.main_device.type,
+                         backend=train_backend, precision="bf16" if ua else "fp32", precision_required=cc_autocast,
+                         bf16_available=bool(_pick_autocast(train_backend)[0]), batch_size=int(bs), sequence=int(sl),
+                         budget_gb=memory_config.get("ram_gb"), auto_budget_gb=memory_config.get("auto_gb"),
+                         compiled=bool(getattr(model, "_compiled_blocks", None)) if hasattr(model, "_compiled_blocks") else None)
 
         iew = ie.view(model.engram.table.weight.shape) if (ENGRAM_ACTIVE and ie is not None) else None; ie = None; _trim_heap()
         mbt = bs * sl; as_ = int(cc_accum) if (cohort_mode and cc_accum) else max(1, round(131072 / mbt))
@@ -7518,19 +7798,21 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     if not _inner_continue(): break
                     if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
                     sd = None if cohort_mode else (abs(hash("t")) % 10000) + micro_step * 1000 + mi   # a cohort's order comes from its seed (the slot) and the step
-                    x, y = ds.get_batch(bs, seed=sd, step=micro_step)
+                    with profile_section("data"): x, y = ds.get_batch(bs, seed=sd, step=micro_step)
                     want_preview = (model.main_device.type != 'cpu') and ((micro_step == 0) or ((micro_step + 1) % PREVIEW_EVERY == 0))
-                    lo, cards = _train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
+                    with profile_section("step"): lo, cards = _train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
                     _record_step(lo.item(), x.numel(), cards)
                     del lo, x, y
             if hb.should_stop() or se.is_set() or accum_count == 0: break
             _rescale_partial_grads(model, as_, accum_count)
-            if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
+            with profile_section("optimizer"):
+                if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
             if multi_runner is not None and multi_runner.active:
                 multi_runner.sync()
-            uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
-                           loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
-                           loss_count=round_loss_count, opt_steps=nfg.applied)
+            with profile_section("checkpoint"):
+                uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
+                               loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
+                               loss_count=round_loss_count, opt_steps=nfg.applied)
 
         _train_s = time.monotonic() - _train_t0
         timing.phase("train", _train_s, tokens=tt, steps=micro_step)
@@ -7578,71 +7860,72 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         for _p in model.parameters(): _p.grad = None
         _clear_accel_cache(train_device); _trim_heap()
 
-        _engram_codec = _effective_engram_codec()
-        if ENGRAM_ACTIVE and iew is not None:
-            si, sv = _engram_sparse_delta(model.engram.table.weight.data, iew, codec=_engram_codec)
-            if len(si) > 0: emit('log', f"[ENGRAM] uploading {len(si):,} sparse row updates ({_engram_codec})")
-        else: si, sv = np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
-        iew = None; has_engram = bool(len(si) > 0); engram_sparse_count = int(len(si))
+        with profile_section("encode"):
+            _engram_codec = _effective_engram_codec()
+            if ENGRAM_ACTIVE and iew is not None:
+                si, sv = _engram_sparse_delta(model.engram.table.weight.data, iew, codec=_engram_codec)
+                if len(si) > 0: emit('log', f"[ENGRAM] uploading {len(si):,} sparse row updates ({_engram_codec})")
+            else: si, sv = np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
+            iew = None; has_engram = bool(len(si) > 0); engram_sparse_count = int(len(si))
 
-        submit_extra = {
-            "paradigm": _paradigm_name() or "backprop",
-            "deltaSchema": "embproj1" if _beta_step < 1.0 else "plain",
-            "dilocoInner": int(os.environ.get("CROWDGPT_DILOCO_INNER", "0") or 0),
-            "optimizerSteps": int(nfg.applied),
-            "accum": int(as_),
-            "crossCheckUsed": cohort_mode,
-            "actualSeed": int(cc_seed) if (cohort_mode and cc_seed is not None) else None,
-            "actualSteps": int(micro_step),
-            "actualBatchSize": int(bs),
-            "declaredBatchSize": int(_BS_STATE["declared"] or bs),
-            "oomDownscales": int(_BS_STATE["downscales"]),
-            "lastLoss": float(last_step_loss) if last_step_loss is not None else None,
-            "lossStd": float(fl_std),
-            "lossSamples": int(round_loss_count),
-        }
-        _codec_want = _effective_codec()
-        # A local CROWDGPT_DELTA_CODEC decides everything, including the fraction; otherwise the
-        # server's sparsity applies. Passing None here is "no fraction given", not "no sparse".
-        _frac = None if os.environ.get("CROWDGPT_DELTA_CODEC") else _SERVER_CODEC.get("frac")
-        _sparse_cfg = _sparse_config(_frac) if _codec_want == "sparse" else None
-        _codec = ("sparse" if _sparse_cfg is not None
-                  else ("ngd1" if (_codec_want == "ngd1" and not has_engram) else "off"))
-        _block = None; _sparse_stats = None; _base_meta = {}
-        if _codec == "sparse":
-            # Built before the header: the server needs `baseBytes` to find the engram tail,
-            # and the length is only known once the entries exist.
-            if SPARSE_CONTAINER == "sk2":
-                _block, _sparse_stats = _spk2_base_block(model, iw, _sparse_cfg,
-                                                         _spk2_residual(int(iw.numel())))
-            else:
-                _block, _sparse_stats = _sparse_base_block(model, iw, _sparse_cfg,
-                                                           _SPARSE["feedback"])
-            _base_meta = {"baseCodec": "sparse", "baseBytes": len(_block),
-                          "baseCount": _sparse_stats["emitted"]}
-        pl = json.dumps({"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "engramCodec": _engram_codec, "deltaCodec": _codec, **_base_meta, **submit_extra}).encode()
-        delta_fd, delta_path = tempfile.mkstemp(prefix="delta-", suffix=".gz", dir=str(_state_dir())); os.close(delta_fd)
-        try:
+            submit_extra = {
+                "paradigm": _paradigm_name() or "backprop",
+                "deltaSchema": "embproj1" if _beta_step < 1.0 else "plain",
+                "dilocoInner": int(os.environ.get("CROWDGPT_DILOCO_INNER", "0") or 0),
+                "optimizerSteps": int(nfg.applied),
+                "accum": int(as_),
+                "crossCheckUsed": cohort_mode,
+                "actualSeed": int(cc_seed) if (cohort_mode and cc_seed is not None) else None,
+                "actualSteps": int(micro_step),
+                "actualBatchSize": int(bs),
+                "declaredBatchSize": int(_BS_STATE["declared"] or bs),
+                "oomDownscales": int(_BS_STATE["downscales"]),
+                "lastLoss": float(last_step_loss) if last_step_loss is not None else None,
+                "lossStd": float(fl_std),
+                "lossSamples": int(round_loss_count),
+            }
+            _codec_want = _effective_codec()
+            # A local CROWDGPT_DELTA_CODEC decides everything, including the fraction; otherwise the
+            # server's sparsity applies. Passing None here is "no fraction given", not "no sparse".
+            _frac = None if os.environ.get("CROWDGPT_DELTA_CODEC") else _SERVER_CODEC.get("frac")
+            _sparse_cfg = _sparse_config(_frac) if _codec_want == "sparse" else None
+            _codec = ("sparse" if _sparse_cfg is not None
+                      else ("ngd1" if (_codec_want == "ngd1" and not has_engram) else "off"))
+            _block = None; _sparse_stats = None; _base_meta = {}
             if _codec == "sparse":
-                delta_size = _write_delta_file_sparse(delta_path, struct.pack('<I', len(pl)) + pl,
-                                                      _block, (si, sv))
-                _m = (_sparse_stats["massSent"] / _sparse_stats["mass"]) if _sparse_stats["mass"] > 0 else 0.0
-                _res = _sparse_stats.get("feedbackBytes"); _qe = _sparse_stats.get("quantErr")
-                emit('log', f"[CODEC] {SPARSE_CONTAINER} {_sparse_cfg.frac:.1%}: "
-                            f"{_sparse_stats['emitted']:,}/{_sparse_stats['coords']:,} entries "
-                            f"({_m:.1%} of |delta|), {delta_size / (1024 * 1024):.1f} MB"
-                            + (f", 2-bit error {_qe:.1%} of sent values" if _qe is not None else "")
-                            + (f", residual {_res / (1024 * 1024):.0f} MB" if _res is not None else ""))
-            elif _codec == "ngd1":
-                delta_size = _write_delta_file_ngd1(delta_path, struct.pack('<I', len(pl)) + pl, model, iw)
-                emit('log', f"[CODEC] ngd1 payload {delta_size / (1024 * 1024):.1f} MB")
-            else:
-                delta_size = _write_delta_file(delta_path, struct.pack('<I', len(pl)) + pl, model, iw, (si, sv))
-        except BaseException:
-            try: os.unlink(delta_path)
-            except OSError: pass
-            raise
-        finally: iw = None; model = None; del si, sv, pl, _block; _clear_accel_cache(train_device)
+                # Built before the header: the server needs `baseBytes` to find the engram tail,
+                # and the length is only known once the entries exist.
+                if SPARSE_CONTAINER == "sk2":
+                    _block, _sparse_stats = _spk2_base_block(model, iw, _sparse_cfg,
+                                                             _spk2_residual(int(iw.numel())))
+                else:
+                    _block, _sparse_stats = _sparse_base_block(model, iw, _sparse_cfg,
+                                                               _SPARSE["feedback"])
+                _base_meta = {"baseCodec": "sparse", "baseBytes": len(_block),
+                              "baseCount": _sparse_stats["emitted"]}
+            pl = json.dumps({"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "engramCodec": _engram_codec, "deltaCodec": _codec, **_base_meta, **submit_extra}).encode()
+            delta_fd, delta_path = tempfile.mkstemp(prefix="delta-", suffix=".gz", dir=str(_state_dir())); os.close(delta_fd)
+            try:
+                if _codec == "sparse":
+                    delta_size = _write_delta_file_sparse(delta_path, struct.pack('<I', len(pl)) + pl,
+                                                          _block, (si, sv))
+                    _m = (_sparse_stats["massSent"] / _sparse_stats["mass"]) if _sparse_stats["mass"] > 0 else 0.0
+                    _res = _sparse_stats.get("feedbackBytes"); _qe = _sparse_stats.get("quantErr")
+                    emit('log', f"[CODEC] {SPARSE_CONTAINER} {_sparse_cfg.frac:.1%}: "
+                                f"{_sparse_stats['emitted']:,}/{_sparse_stats['coords']:,} entries "
+                                f"({_m:.1%} of |delta|), {delta_size / (1024 * 1024):.1f} MB"
+                                + (f", 2-bit error {_qe:.1%} of sent values" if _qe is not None else "")
+                                + (f", residual {_res / (1024 * 1024):.0f} MB" if _res is not None else ""))
+                elif _codec == "ngd1":
+                    delta_size = _write_delta_file_ngd1(delta_path, struct.pack('<I', len(pl)) + pl, model, iw)
+                    emit('log', f"[CODEC] ngd1 payload {delta_size / (1024 * 1024):.1f} MB")
+                else:
+                    delta_size = _write_delta_file(delta_path, struct.pack('<I', len(pl)) + pl, model, iw, (si, sv))
+            except BaseException:
+                try: os.unlink(delta_path)
+                except OSError: pass
+                raise
+            finally: iw = None; model = None; del si, sv, pl, _block; _clear_accel_cache(train_device)
         
         upload_size_mb = delta_size / (1024 * 1024); meta = {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "engramCodec": _engram_codec, "deltaCodec": _codec, **_base_meta, **submit_extra}
         timing_handoff = _submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused
@@ -7662,6 +7945,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             try: multi_runner.close()
             except Exception: pass
             multi_runner = None
+        profile_end(prof, emit)
         rejected = hb.close(); model = ob = oe = x = y = lo = iw = ie = iew = ds = ladder = None
         # Trim only once the model and both optimizers are unreachable: the engram optimizer
         # owns two full-size moment tensors (2.8 GB for a 350M-parameter table), and trimming
@@ -8970,6 +9254,8 @@ def parse_args():
                    help="DiLoCo inner steps per outer round (0 = sync every round, v1 behaviour)")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--debug", action="store_true")
+    p.add_argument("--profile-log", default=None, metavar="PATH",
+                   help="profile each round into PATH: time per training section, memory over time, and what slows it down (or env CROWDGPT_PROFILE_LOG)")
     p.add_argument("--tui", action="store_true", help="force the full-screen terminal dashboard in headless mode")
     p.add_argument("--no-tui", action="store_true", help="use plain log lines instead of the dashboard")
     p.add_argument("--doctor", action="store_true", help="run read-only environment diagnostics and exit")
@@ -9668,6 +9954,7 @@ def run_login(args):
 if __name__ == "__main__":
     args = parse_args()
     if args.debug: logging.getLogger().setLevel(logging.DEBUG)
+    if args.profile_log: os.environ[PROFILE_ENV_VAR] = args.profile_log
 
     if args.no_engram and ENGRAM_ACTIVE:
         os.environ["CROWDGPT_ENGRAM"] = "0"; ENGRAM_ACTIVE = False
