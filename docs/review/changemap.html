@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PR 256 change map and open questions</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: a sticky filter bar, then one band per scope; each change is a row of four cells read left to right
+   (in main -> problem -> in #256 -> how), stacked top to bottom on a phone. Diff colours mark the two sides. */
+:root{
+  --bg:#f6f7f9; --panel:#ffffff; --ink:#16191f; --muted:#5b6270; --line:#dde1e7;
+  --accent:#1f5fbf; --del:#a3261d; --del-bg:#fbeceb; --add:#14713f; --add-bg:#e8f5ed;
+  --arrow:#9aa3b2; --mark:#fff3bf; --doc:#1f5fbf; --doc-bg:#e9f0fb; --ok:#14713f; --part:#8a5a00; --part-bg:#fff4d6; --miss:#a3261d;
+  --sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#111419; --panel:#181c22; --ink:#e6e9ee; --muted:#9aa3b2; --line:#2a3038;
+  --accent:#7fb0ff; --del:#ff8f86; --del-bg:#3a1d1b; --add:#7fd8a2; --add-bg:#163222;
+  --arrow:#5d6676; --mark:#4a4220; --doc:#8fb8ff; --doc-bg:#1a2740; --ok:#7fd8a2; --part:#f0c46a; --part-bg:#3a2f14; --miss:#ff8f86; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#111419; --panel:#181c22; --ink:#e6e9ee; --muted:#9aa3b2; --line:#2a3038;
+  --accent:#7fb0ff; --del:#ff8f86; --del-bg:#3a1d1b; --add:#7fd8a2; --add-bg:#163222;
+  --arrow:#5d6676; --mark:#4a4220; --doc:#8fb8ff; --doc-bg:#1a2740; --ok:#7fd8a2; --part:#f0c46a; --part-bg:#3a2f14; --miss:#ff8f86; color-scheme:dark}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans);margin:0}
+.wrap{max-width:1280px;margin:0 auto;padding-block:28px 64px;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+h1{font-size:1.6rem;font-weight:600;margin:0 0 6px;text-wrap:balance}
+.sub{color:var(--muted);margin:0;max-width:70ch}
+.sub code,.legend code{font-family:var(--mono);font-size:.85em}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;margin:14px 0 0;color:var(--muted);font-size:.85rem}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:12px;height:12px;border-radius:3px;display:inline-block}
+.sw.del{background:var(--del-bg);border:1px solid var(--del)} .sw.add{background:var(--add-bg);border:1px solid var(--add)}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--bg)}
+.bar{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);border-bottom:1px solid var(--line);
+  margin:22px 0 0;padding:12px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.bar input{flex:1 1 220px;min-width:0;font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:6px;
+  background:var(--panel);color:var(--ink)}
+.bar input:focus-visible,.chip:focus-visible,.scopebtn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.scopes{display:flex;flex-wrap:wrap;gap:6px}
+.scopebtn{font:inherit;font-size:.82rem;padding:5px 10px;border:1px solid var(--line);border-radius:999px;background:var(--panel);
+  color:var(--ink);cursor:pointer}
+.scopebtn[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.count{color:var(--muted);font-size:.82rem;margin-left:auto;font-variant-numeric:tabular-nums}
+section.scope{margin-top:30px}
+section.scope>h2{font-size:1.05rem;font-weight:600;margin:0 0 10px;display:flex;gap:10px;align-items:baseline}
+section.scope>h2 small{color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
+.head,.change{display:grid;grid-template-columns:minmax(0,1fr) 22px minmax(0,1.1fr) 22px minmax(0,1fr) 22px minmax(0,1.2fr);gap:0 6px}
+.head{color:var(--muted);font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;padding:0 14px 6px}
+.change{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px 14px;margin-bottom:10px}
+.change h3{grid-column:1/-1;font-size:.95rem;font-weight:600;margin:0 0 8px}
+.cell{min-width:0;font-size:.88rem}
+.cell p{margin:0}
+.arrow{color:var(--arrow);display:flex;align-items:flex-start;justify-content:center;padding-top:2px;font-size:1rem}
+.refs{display:flex;flex-direction:column;gap:5px}
+.chip{display:block;font-family:var(--mono);font-size:.76rem;line-height:1.35;padding:4px 7px;border-radius:5px;
+  text-decoration:none;overflow-wrap:anywhere;border:1px solid transparent}
+.chip b{font-weight:500}
+.chip i{font-style:normal;opacity:.8}
+.chip.del{background:var(--del-bg);color:var(--del);border-color:color-mix(in srgb,var(--del) 30%,transparent)}
+.chip.add{background:var(--add-bg);color:var(--add);border-color:color-mix(in srgb,var(--add) 30%,transparent)}
+.chip:hover{text-decoration:underline}
+.chip.doc{background:var(--doc-bg);color:var(--doc);border-color:color-mix(in srgb,var(--doc) 30%,transparent)}
+.docs{margin-top:8px;display:flex;flex-direction:column;gap:5px}
+.docs .lbl2{color:var(--muted);font-size:.7rem;letter-spacing:.06em;text-transform:uppercase}
+.badge{font-size:.7rem;font-weight:500;letter-spacing:.04em;text-transform:uppercase;padding:2px 7px;border-radius:999px;margin-left:8px;
+  vertical-align:2px;border:1px solid currentColor;white-space:nowrap}
+.badge.explained{color:var(--ok)} .badge.partial{color:var(--part)} .badge.missing{color:var(--miss)}
+.q{margin-top:8px;padding:8px 10px;border-radius:6px;background:var(--part-bg);font-size:.85rem}
+.q b{font-weight:600}
+.qid{font-family:var(--mono);font-size:.74rem;font-weight:500;padding:1px 6px;border-radius:4px;background:var(--doc-bg);color:var(--doc);margin-right:6px;white-space:nowrap}
+.badge.open{color:var(--part)} .badge.resolved{color:var(--ok)}
+.contra{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-bottom:10px;font-size:.88rem}
+.contra h3{font-size:.95rem;font-weight:600;margin:0 0 8px}
+.contra .two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 18px}
+.contra .two p{margin:4px 0 0}
+.contra .lbl2{color:var(--muted);font-size:.7rem;letter-spacing:.06em;text-transform:uppercase}
+.sub a{color:var(--accent)}
+@media (max-width:820px){.contra .two{grid-template-columns:minmax(0,1fr)}}
+.tabs{display:flex;gap:4px;margin:20px 0 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tab{font:inherit;font-size:.9rem;padding:8px 14px;border:1px solid transparent;border-bottom:none;border-radius:6px 6px 0 0;
+  background:none;color:var(--muted);cursor:pointer;margin-bottom:-1px}
+.tab[aria-selected="true"]{background:var(--panel);color:var(--ink);border-color:var(--line)}
+.tab:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.stats{display:flex;flex-wrap:wrap;gap:6px 16px;color:var(--muted);font-size:.82rem;margin-top:10px;font-variant-numeric:tabular-nums}
+.mod{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr);gap:6px 18px;background:var(--panel);
+  border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-bottom:10px}
+.mod h3{grid-column:1/-1;font-size:.92rem;font-weight:600;margin:0;font-family:var(--mono);overflow-wrap:anywhere}
+.mod .cat{color:var(--muted);font-family:var(--sans);font-weight:400;font-size:.78rem;margin-left:8px}
+.mod .q{grid-column:1/-1;margin-top:2px}
+.qlist{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
+.qlist li{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 14px;font-size:.88rem}
+.qlist .src{display:block;color:var(--muted);font-size:.78rem;margin-bottom:3px}
+.qlist .src code{font-family:var(--mono)}
+@media (max-width:820px){.mod{grid-template-columns:minmax(0,1fr)}}
+.none{font-family:var(--mono);font-size:.76rem;color:var(--muted);padding:4px 0}
+.lbl{display:none}
+mark{background:var(--mark);color:inherit;border-radius:2px}
+.empty{color:var(--muted);padding:30px 0}
+@media (max-width:820px){
+  .head{display:none}
+  .change{grid-template-columns:minmax(0,1fr)}
+  .arrow{justify-content:flex-start;padding:2px 0 2px 4px;transform:rotate(90deg);width:1em}
+  .lbl{display:block;color:var(--muted);font-size:.7rem;letter-spacing:.06em;text-transform:uppercase;margin:4px 0 3px}
+}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>PR 256 change map and open questions</h1>
+  <p class="sub" id="sub"></p>
+  <div class="legend">
+    <span><i class="sw del"></i>in <code>main</code> before the change</span>
+    <span><i class="sw add"></i>in #256 after the change</span>
+    <span><i class="sw" style="background:var(--doc-bg);border:1px solid var(--doc)"></i>documentation that explains it</span>
+    <span>Each chip opens those exact lines on GitHub.</span>
+  </div>
+  <div class="tabs" role="tablist">
+    <button type="button" class="tab" role="tab" data-tab="changes" aria-selected="true">Changes in #256</button>
+    <button type="button" class="tab" role="tab" data-tab="modules" aria-selected="false">Client modules</button>
+    <button type="button" class="tab" role="tab" data-tab="contradictions" aria-selected="false">Contradictions</button>
+    <button type="button" class="tab" role="tab" data-tab="questions" aria-selected="false">Open questions</button>
+  </div>
+  <div class="stats" id="stats"></div>
+  <div class="bar">
+    <input id="q" type="search" placeholder="Filter by file, function or word" aria-label="Filter changes">
+    <div class="scopes" id="scopes" role="group" aria-label="Scopes"></div>
+    <span class="count" id="count"></span>
+  </div>
+  <div id="list"></div>
+</div>
+<script>
+fetch('changemap-data.json').then(r => r.json()).then(DATA => {
+
+const BEFORE_URL = "https://github.com/Vxtzq/CrowdGPT/blob/" + DATA.before + "/";
+const AFTER_URL = "https://github.com/LaTrissTitude/CrowdGPT/blob/" + DATA.after + "/";
+const MODS = DATA.modules || [];
+const CONTRA = DATA.contradictions || [];
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const scopes = [...new Set(DATA.entries.map(e => e.scope))];
+const areas = [...new Set(MODS.map(m => m.category))];
+let tab = "changes", active = null, focusId = null;
+try { const h = decodeURIComponent(location.hash.slice(1));
+  if (h === "modules" || h === "questions" || h === "contradictions") tab = h; else if (/^Q\d+$/.test(h)) { tab = "questions"; focusId = h; } else if (h) active = scopes.find(s => slug(s) === h) || null; } catch (e) {}
+document.getElementById("sub").innerHTML =
+  `${DATA.entries.length} changes in ${scopes.length} scopes, and ${MODS.length} client modules and screens audited for documentation. ` +
+  `Before: <code>Vxtzq/CrowdGPT</code> <code>main</code> at <code>${DATA.before.slice(0,7)}</code>. After: #256 at <code>${DATA.after.slice(0,7)}</code>. ` +
+  `Every line range was checked against its revision (<code>scripts/review_refs.py check</code>). ` +
+  `The same questions are listed in <a href="OPEN_QUESTIONS.md">OPEN_QUESTIONS.md</a>.`;
+function hl(text, q){ const t = esc(text); if (!q) return t;
+  const n = esc(q), i = t.toLowerCase().indexOf(n.toLowerCase()); if (i < 0) return t;
+  return t.slice(0, i) + "<mark>" + t.slice(i, i + n.length) + "</mark>" + t.slice(i + n.length); }
+function chip(r, cls, base, q){
+  const [a, b] = String(r.lines).split("-"); const md = /\.md$/.test(r.file) ? "?plain=1" : "";
+  const anchor = "#L" + a + (b && b !== a ? "-L" + b : "");
+  return `<a class="chip ${cls}" href="${esc(base + r.file + md + anchor)}" target="_blank" rel="noopener">` +
+    `<b>${hl(r.file, q)}</b>:${esc(r.lines)}${r.symbol ? ` <i>${hl(r.symbol, q)}</i>` : ""}</a>`;
+}
+function refs(list, side, q){
+  if (!list || !list.length) return `<div class="none">${side === "del" ? "(new)" : "(removed)"}</div>`;
+  return `<div class="refs">` + list.map(r => chip(r, side, side === "del" ? BEFORE_URL : AFTER_URL, q)).join("") + `</div>`;
+}
+function docs(list, q){
+  if (!list || !list.length) return `<div class="docs"><span class="lbl2">Documentation</span><div class="none">none</div></div>`;
+  return `<div class="docs"><span class="lbl2">Documentation</span>` + list.map(r => chip(r, "doc", AFTER_URL, q)).join("") + `</div>`;
+}
+const badge = c => c ? `<span class="badge ${esc(c)}">${esc(c)}</span>` : "";
+const qtag = o => o.id ? `<span class="qid">${esc(o.id)}</span>` : "";
+const stat = o => o.id ? badge(o.status || "open") : "";
+const text = o => [o.id, o.title, o.says_doc, o.says_code, o.status, o.change, o.item, o.what, o.problem, o.implementation, o.question,
+  ...[...(o.before||[]), ...(o.after||[]), ...(o.docs||[]), ...(o.code||[]), ...(o.doc||[])].map(r => r.file + " " + (r.symbol||""))].join(" ").toLowerCase();
+const counts = list => list.reduce((a, o) => (a[o.coverage || "unknown"] = (a[o.coverage || "unknown"] || 0) + 1, a), {});
+function statsLine(){
+  const c1 = counts(DATA.entries), c2 = counts(MODS), f = c => ["explained","partial","missing"].map(k => `${c[k]||0} ${k}`).join(" · ");
+  const qs = [...CONTRA, ...DATA.entries, ...MODS].filter(o => o.id), open = qs.filter(o => (o.status || "open") === "open").length;
+  document.getElementById("stats").innerHTML = `<span>Changes: ${f(c1)}</span>` + (MODS.length ? `<span>Modules: ${f(c2)}</span>` : "") +
+    `<span>Questions: ${open} open · ${qs.length - open} resolved</span><span>Contradictions: ${CONTRA.length}</span>`;
+}
+function filters(list){
+  const btns = document.getElementById("scopes");
+  btns.innerHTML = [`<button type="button" class="scopebtn" data-s="" aria-pressed="${active===null}">All</button>`]
+    .concat(list.map(s => `<button type="button" class="scopebtn" data-s="${esc(s)}" aria-pressed="${active===s}">${esc(s)}</button>`)).join("");
+}
+function renderChanges(q){
+  filters(scopes); let shown = 0, html = "";
+  for (const s of scopes){
+    if (active && s !== active) continue;
+    const items = DATA.entries.filter(e => e.scope === s && (!q || text(e).includes(q.toLowerCase())));
+    if (!items.length) continue; shown += items.length;
+    html += `<section class="scope" id="${slug(s)}"><h2>${esc(s)} <small>${items.length}</small></h2>` +
+      `<div class="head"><div>In main</div><div></div><div>Problem</div><div></div><div>In #256</div><div></div><div>Implementation</div></div>` +
+      items.map(e => `<article class="change" id="${esc(e.id || "")}"><h3>${qtag(e)}${hl(e.change, q)}${badge(e.coverage)}${stat(e)}</h3>` +
+        `<div class="cell"><span class="lbl">In main</span>${refs(e.before, "del", q)}</div><div class="arrow" aria-hidden="true">→</div>` +
+        `<div class="cell"><span class="lbl">Problem</span><p>${hl(e.problem, q)}</p></div><div class="arrow" aria-hidden="true">→</div>` +
+        `<div class="cell"><span class="lbl">In #256</span>${refs(e.after, "add", q)}</div><div class="arrow" aria-hidden="true">→</div>` +
+        `<div class="cell"><span class="lbl">Implementation</span><p>${hl(e.implementation, q)}</p>${docs(e.docs, q)}</div>` +
+        (e.question ? `<div class="q" style="grid-column:1/-1"><b>Question ${esc(e.id || "")}:</b> ${hl(e.question, q)}</div>` : "") + `</article>`).join("") +
+      `</section>`;
+  }
+  return [html, shown, DATA.entries.length];
+}
+function renderModules(q){
+  filters(areas); let shown = 0, html = "";
+  for (const a of areas){
+    if (active && a !== active) continue;
+    const items = MODS.filter(m => m.category === a && (!q || text(m).includes(q.toLowerCase())));
+    if (!items.length) continue; shown += items.length;
+    html += `<section class="scope"><h2>${esc(a)} <small>${items.length}</small></h2>` + items.map(m =>
+      `<article class="mod" id="${esc(m.id || "")}"><h3>${qtag(m)}${hl(m.item, q)}<span class="cat">${esc(m.area)}</span>${badge(m.coverage)}${stat(m)}</h3>` +
+      `<div class="cell"><span class="lbl2" style="color:var(--muted);font-size:.7rem;text-transform:uppercase;letter-spacing:.06em">Code</span>${refs(m.code, "add", q)}</div>` +
+      `<div class="cell"><p>${hl(m.what, q)}</p></div>` +
+      `<div class="cell">${docs(m.docs, q)}</div>` +
+      (m.question ? `<div class="q"><b>Question ${esc(m.id || "")}:</b> ${hl(m.question, q)}</div>` : "") + `</article>`).join("") + `</section>`;
+  }
+  return [html, shown, MODS.length];
+}
+function renderContradictions(q){
+  document.getElementById("scopes").innerHTML = "";
+  const items = CONTRA.filter(c => !q || text(c).includes(q.toLowerCase()));
+  const html = items.map(c => `<article class="contra" id="${esc(c.id)}"><h3>${qtag(c)}${hl(c.title, q)}${stat(c)}</h3>` +
+    `<div class="two"><div><span class="lbl2">The docs say</span><p>${hl(c.says_doc, q)}</p>${refs(c.doc, "doc", q)}</div>` +
+    `<div><span class="lbl2">The code does</span><p>${hl(c.says_code, q)}</p>${refs(c.code, "add", q)}</div></div>` +
+    `<div class="q"><b>Question:</b> ${hl(c.question, q)}</div></article>`).join("");
+  return [html, items.length, CONTRA.length];
+}
+function renderQuestions(q){
+  document.getElementById("scopes").innerHTML = "";
+  const rows = [
+    ...CONTRA.map(c => ({src: `Contradiction · ${c.title}`, cov: "", qq: c.question, o: c})),
+    ...DATA.entries.filter(e => e.question).map(e => ({src: `Change · ${e.scope} · ${e.change}`, cov: e.coverage, qq: e.question, o: e})),
+    ...MODS.filter(m => m.question).map(m => ({src: `Module · ${m.category} · <code>${esc(m.item)}</code>`, cov: m.coverage, qq: m.question, o: m, raw: true})),
+  ].filter(r => !q || text(r.o).includes(q.toLowerCase()));
+  const html = rows.length ? `<ol class="qlist" style="list-style:none">` + rows.map(r =>
+    `<li id="q-${esc(r.o.id)}"><span class="src">${qtag(r.o)}${r.raw ? r.src : esc(r.src)}${badge(r.cov)}${stat(r.o)}</span>${hl(r.qq, q)}</li>`).join("") + `</ol>` : "";
+  const total = CONTRA.length + DATA.entries.filter(e => e.question).length + MODS.filter(m => m.question).length;
+  return [html, rows.length, total];
+}
+function render(){
+  const q = document.getElementById("q").value.trim();
+  document.querySelectorAll(".tab").forEach(t => t.setAttribute("aria-selected", String(t.dataset.tab === tab)));
+  const [html, shown, total] = tab === "modules" ? renderModules(q) : tab === "questions" ? renderQuestions(q) : tab === "contradictions" ? renderContradictions(q) : renderChanges(q);
+  document.getElementById("list").innerHTML = html || `<p class="empty">Nothing matches${q ? ` “${esc(q)}”` : ""}.</p>`;
+  document.getElementById("count").textContent = `${shown} of ${total} shown`;
+}
+document.querySelector(".tabs").addEventListener("click", ev => {
+  const t = ev.target.closest(".tab"); if (!t) return; tab = t.dataset.tab; active = null;
+  try { history.replaceState(null, "", tab === "changes" ? location.pathname : "#" + tab); } catch (e) {}
+  render();
+});
+document.getElementById("scopes").addEventListener("click", ev => {
+  const b = ev.target.closest(".scopebtn"); if (!b) return; active = b.dataset.s || null;
+  if (tab === "changes") try { history.replaceState(null, "", active ? "#" + slug(active) : location.pathname); } catch (e) {}
+  render();
+});
+document.getElementById("q").addEventListener("input", render);
+statsLine(); render();
+if (focusId) { const el = document.getElementById("q-" + focusId); if (el) { el.scrollIntoView(); el.style.outline = "2px solid var(--accent)"; } }
+
+}).catch(() => { document.getElementById('list').innerHTML = '<p class="empty">The change data could not be loaded. Reload the page.</p>'; });
+</script>
+</body>
+</html>
+
