@@ -123,6 +123,11 @@ class Journal:
 
 # ---------- pure builders (tested) ----------
 
+def same_user(a, b):
+    """The coordinator signs people in whatever the case they type, and lists them by the name they registered."""
+    return str(a or "").lower() == str(b or "").lower()
+
+
 def with_sessions(items):
     """Close each run of the client where its journal stops: before every 'start' entry, add an
     'off' status at the time of the last thing written, so nothing stretches over the downtime."""
@@ -489,7 +494,7 @@ def build_rank(rows, me):
     if not me or not isinstance(rows, list):
         return None
     rows = sorted([r for r in rows if isinstance(r, dict)], key=lambda r: -(r.get("tokens") or 0))
-    idx = next((i for i, r in enumerate(rows) if r.get("username") == me), None)
+    idx = next((i for i, r in enumerate(rows) if same_user(r.get("username"), me)), None)
     if idx is None:
         return {"rank": None, "of": len(rows), "rows": [], "next": None}
     lo, hi = max(0, idx - 2), min(len(rows), idx + 2)
@@ -516,9 +521,9 @@ def build_board(rows, me, tok_key, n_key, top=100):
     def row(i):
         r = rows[i]
         return {"r": i + 1, "name": r.get("username"), "tokens": r.get(tok_key) or 0,
-                "n": r.get(n_key) or 0, "me": bool(me) and r.get("username") == me}
+                "n": r.get(n_key) or 0, "me": bool(me) and same_user(r.get("username"), me)}
     out = [row(i) for i in range(min(top, len(rows)))]
-    idx = next((i for i, r in enumerate(rows) if me and r.get("username") == me), None)
+    idx = next((i for i, r in enumerate(rows) if me and same_user(r.get("username"), me)), None)
     return {"rows": out, "of": len(rows), "me": row(idx) if idx is not None and idx >= top else None}
 
 
@@ -888,13 +893,14 @@ class Dash:
         me = self.user_fn()
         if not me or me == "anonymous":
             return
+        self._cache_for(me)
         if now - self._t["daily"] >= DAILY_EVERY_S:
             rows = self._get("/api/leaderboard/daily", limit=1000)
             if isinstance(rows, dict):
                 rows = rows.get("leaderboard")
             if isinstance(rows, list):
                 self.daily_rows = rows
-                mine = next((r for r in rows if r.get("username") == me), None)
+                mine = next((r for r in rows if same_user(r.get("username"), me)), None)
                 with self._cache_lock:
                     per = self.cache.setdefault("perDay", {})
                     per[dt.datetime.now(dt.timezone.utc).date().isoformat()] = int((mine or {}).get("submissions") or 0)
@@ -907,12 +913,28 @@ class Dash:
             rows = self._get("/api/leaderboard")
             if isinstance(rows, list):
                 self.alltime_rows = rows
-                mine = next((r for r in rows if r.get("username") == me), None)
+                mine = next((r for r in rows if same_user(r.get("username"), me)), None)
                 if mine is not None:
                     with self._cache_lock:
                         self.cache["contributions"] = int(mine.get("contributions") or 0)
                         self._save_cache()
             self._t["alltime"] = now
+
+    def _cache_for(self, me):
+        """The per-day counts and the total belong to one account, so they go when another one signs in.
+        A cache with no account yet is kept if it has a total: without one the name never matched a row,
+        and its days are zeros that would never be asked again."""
+        key = me.lower()
+        with self._cache_lock:
+            had = self.cache.get("account")
+            if had == key:
+                return
+            if had is not None or self.cache.get("contributions") is None:
+                self.cache.pop("perDay", None); self.cache.pop("contributions", None)
+                for k in ("daily", "alltime", "past"):
+                    self._t[k] = 0
+            self.cache["account"] = key
+            self._save_cache()
 
     def _start_past_days(self, me):
         """Fetch the per-day history on its own thread: ~40 requests must not hold back the pushes."""
@@ -933,6 +955,7 @@ class Dash:
         """Per-day counts, newest first. Stops at the first day the server has nobody (its daily history
         starts when the endpoint was deployed) and remembers that day, so older ones are never asked.
         Each request is slow on the server (~5 s), so results are saved and shown as they come in."""
+        self._cache_for(me)
         with self._cache_lock:
             known = dict(self.cache.get("perDay") or {})
             floor = self.cache.get("historyFrom")
@@ -948,7 +971,7 @@ class Dash:
             rows = body.get("leaderboard") if isinstance(body, dict) else body
             if not isinstance(rows, list):
                 break                             # server trouble: try again on the next round
-            mine = next((r for r in rows if r.get("username") == me), None)
+            mine = next((r for r in rows if same_user(r.get("username"), me)), None)
             got[d] = int((mine or {}).get("submissions") or 0)
             empty = isinstance(body, dict) and body.get("participants") == 0
             n += 1
@@ -986,7 +1009,7 @@ class Dash:
         subs = {}
         body = self._get("/api/public_log", type="submission", since=since, limit=lim)
         for ev in (body or {}).get("events", []) if isinstance(body, dict) else []:
-            if ev.get("pool") in waiting and ev.get("user") and ev.get("user") != me:
+            if ev.get("pool") in waiting and ev.get("user") and not same_user(ev["user"], me):
                 subs.setdefault(ev["pool"], [])
                 if ev["user"] not in subs[ev["pool"]]:
                     subs[ev["pool"]].append(ev["user"])
