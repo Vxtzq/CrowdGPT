@@ -528,6 +528,28 @@ public static class CrowdLnk {
 "@
 '''
 
+def _torch_below_2_6(torch_ver):
+    # transformers 5.x needs torch >= 2.6; older torch (torch-directml pins
+    # 2.4.1, cu124 aarch64 tops out at 2.5.1) must stay on transformers 4.x.
+    m = re.match(r"(\d+)\.(\d+)", torch_ver or "")
+    if not m:
+        return False
+    major, minor = int(m.group(1)), int(m.group(2))
+    return major < 2 or (major == 2 and minor < 6)
+
+
+def _with_no_cache_dir(cmd):
+    """pip/uv-pip install commands get --no-cache-dir (see InstallerAPI.run)."""
+    cmd = [str(c) for c in cmd]
+    if "--no-cache-dir" in cmd:
+        return cmd
+    for i, part in enumerate(cmd[:-1]):
+        if part == "pip" and cmd[i + 1] == "install":
+            cmd.insert(i + 2, "--no-cache-dir")
+            break
+    return cmd
+
+
 def run_capture(cmd, **kw):
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=120, **kw)
@@ -678,7 +700,12 @@ class InstallerAPI:
 
     # ---------- Process runner ----------
     def run(self, cmd, cwd=None, env=None, check=True, kind=""):
-        self.log(f"$ {' '.join(str(c) for c in cmd)}", kind)
+        # Never reuse pip's wheel cache: one corrupt/inaccessible cached wheel
+        # (e.g. an ACL-denied proxy_tools wheel from pywebview's sdist) makes
+        # pip abort the whole install with OSError Errno 13. This is a
+        # one-shot fresh-venv install, so the cache buys nothing anyway.
+        cmd = _with_no_cache_dir(cmd)
+        self.log(f"$ {' '.join(cmd)}", kind)
         if self.cancelled:
             raise RuntimeError("Cancelled by user")
         try:
@@ -1505,6 +1532,21 @@ class InstallerAPI:
             l for l in lines
             if not re.match(r"^\s*(torch|torchvision|torchaudio|torch-directml)(\s*[<>=!~].*)?$", l)
         ]
+        if _torch_below_2_6(self.torch_ver):
+            # Pin here, not just in install_extras(): installing transformers
+            # 5.x first and downgrading afterwards leaves a broken env if
+            # the extras step is skipped/cancelled, and churns tokenizers.
+            self.log(f"torch {self.torch_ver} < 2.6 -> pinning transformers 4.x in requirements")
+            pinned, found = [], False
+            for l in filtered:
+                if re.match(r"^\s*transformers\s*(#.*)?$", l):
+                    pinned.append("transformers>=4.45,<5.0")
+                    found = True
+                else:
+                    pinned.append(l)
+            if not found:
+                pinned.append("transformers>=4.45,<5.0")
+            filtered = pinned
         tmp = self.repo_dir / ".requirements.stripped"
         tmp.write_text("\n".join(filtered) + "\n", encoding="utf-8")
         try:
@@ -1514,14 +1556,11 @@ class InstallerAPI:
 
     def install_extras(self):
         py = str(self.installed_venv_py)
-        m = re.match(r"(\d+)\.(\d+)", self.torch_ver)
-        if m:
-            major, minor = int(m.group(1)), int(m.group(2))
-            # transformers 5 requires torch >= 2.6. cu124 aarch64 tops out at
-            # torch 2.5.1, so the old <2.5 check left that install broken.
-            if major < 2 or (major == 2 and minor < 6):
-                self.log(f"torch {self.torch_ver} < 2.6 → pinning transformers 4.x")
-                self.run([py, "-m", "pip", "install", "transformers>=4.45,<5.0"])
+        # Safety net: install_requirements already pins for torch < 2.6, but
+        # keep the downgrade here in case requirements.txt changes under us.
+        if _torch_below_2_6(self.torch_ver):
+            self.log(f"torch {self.torch_ver} < 2.6 → pinning transformers 4.x")
+            self.run([py, "-m", "pip", "install", "transformers>=4.45,<5.0"])
         if self.backend in ("nvidia", "amd") and not (self.os_name == "Windows" and self.backend == "amd"):
             self.log("Installing bitsandbytes (8-bit optimizer)...")
             rc = self.run([py, "-m", "pip", "install", "bitsandbytes"], check=False)
