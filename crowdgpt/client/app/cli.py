@@ -13,6 +13,10 @@ def _pick_runner(args):
     if args.web: return web_runner.run_web
     return headless.run_headless if args.headless else gui.run_gui
 
+def _warn_about_config():
+    """Say once, at start-up, what the client ignored in its environment (importing config logs nothing)."""
+    if config.MODELDATA_ENDPOINT_WARNING: log.warning(config.MODELDATA_ENDPOINT_WARNING)
+
 def main():
     args = arguments.parse_args()
     if args.repair:                     # client.py answers --repair itself, before it imports this package
@@ -33,6 +37,7 @@ def main():
     if args.doctor:
         sys.exit(doctor.run_doctor(args))
     filelog._configure_file_logging()
+    _warn_about_config()
     if args.register:
         sys.exit(account_cli.run_register(args))
     if args.login:

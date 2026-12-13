@@ -6,9 +6,31 @@ DEFAULT_SERVER ="https://server.crowdgpt.net"
 DATASET_REPO_ID = "Vxtzq/CrowdGPT"
 TOKENIZER_REPO = "Qwen/Qwen3-0.6B"
 HF_MODEL_REPO_ID = "Vxtzq/Crowd-v1.6"
-# Where the weights and the token shards are fetched from. HF_ENDPOINT is the variable Hugging Face's
-# own tools read, so a mirror set there is used here too; scripts/offline_round.py points it at localhost.
-HF_ENDPOINT = (os.environ.get("HF_ENDPOINT") or "https://huggingface.co").rstrip("/")
+HF_DEFAULT_ENDPOINT = "https://huggingface.co"
+
+def _parse_modeldata_endpoint(raw):
+    """(origin, warning) for the value of CROWDGPT_MODELDATA_ENDPOINT. Only `http(s)://host[:port]` (a path of `/` at most,
+    no userinfo, query or fragment) is used; anything else, `hf-mirror.com` without a scheme for one,
+    gives the default and a warning. Unset or blank gives the default and no warning."""
+    from urllib.parse import urlsplit
+    text = (raw or "").strip()
+    if not text: return HF_DEFAULT_ENDPOINT, None
+    try:
+        u = urlsplit(text); u.port                       # .port raises ValueError for a bad port
+        ok = (u.scheme in ("http", "https") and bool(u.hostname) and u.path in ("", "/") and not u.query and not u.fragment
+              and u.username is None and u.password is None and "?" not in text and "#" not in text)
+    except ValueError: ok = False
+    if not ok:
+        return HF_DEFAULT_ENDPOINT, (f"CROWDGPT_MODELDATA_ENDPOINT={text[:80]!r} is not an origin like https://host[:port]: "
+                                     f"ignored, weights and shards come from {HF_DEFAULT_ENDPOINT}")
+    return f"{u.scheme}://{u.netloc}", None
+
+# Where the weights and the token shards are fetched from (default: Hugging Face). Its own name, not Hugging
+# Face's HF_ENDPOINT, so a mirror set for other tools never changes where the client downloads from;
+# scripts/offline_round.py points it at localhost.
+# An invalid value falls back to the default; MODELDATA_ENDPOINT_WARNING says why, and the client logs it at start-up
+# (importing this module logs nothing).
+MODELDATA_ENDPOINT, MODELDATA_ENDPOINT_WARNING = _parse_modeldata_endpoint(os.environ.get("CROWDGPT_MODELDATA_ENDPOINT"))
 USE_HF_WEIGHTS = True
 UPLOAD_CHUNK_BYTES = 64 * 1024 * 1024
 MAX_DIRECT_UPLOAD_BYTES = 80 * 1024 * 1024

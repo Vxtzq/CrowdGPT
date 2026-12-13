@@ -2,7 +2,8 @@
 
 `FakeCoordinator` answers every request the client makes during a round: round status, task,
 heartbeat, the weight and shard files (with `HEAD` and `Range`), and the upload, direct or in
-chunks. It records each request, and checks an uploaded delta against the task it handed out
+chunks; a chunked upload is finalized the way the client asks (`async`: 202, then `GET
+/fl/submit/status` until the result), or at once for an older coordinator. It records each request, and checks an uploaded delta against the task it handed out
 (`check_delta`). It is written from what the client expects, not from the real coordinator, whose
 code is not in this repository: it shows that the client's whole path works, not that the real
 coordinator would accept the result.
@@ -27,6 +28,7 @@ SCENARIOS = {
     "wait": "the first task request is answered with 'wait for peers'",
     "submit-503": "the direct upload is answered 503 once; the client falls back to chunks",
     "bad-chunk": "the first chunk is answered 500 once; the client sends it again",
+    "sync-finalize": "chunked upload, and the finalize is answered at once (200), as a coordinator that ignores 'async' does",
     "refused": "the task request is answered 403; the client stops without training",
     "update-required": "the task request is answered 426; the client stops without training",
 }
@@ -122,7 +124,7 @@ class FakeCoordinator:
         self.requests = []          # (method, path without query, status), in order
         self.submissions = []       # {"via", "report", "problems"}
         self.problems = []          # protocol problems seen outside a delta's content
-        self._uploads = {}; self._once = set(); self._etags = {}; self._lock = threading.Lock()
+        self._uploads = {}; self._finalized = {}; self._once = set(); self._etags = {}; self._lock = threading.Lock()
         self._httpd = None; self._thread = None; self.url = None
 
     def start(self):
@@ -157,14 +159,16 @@ class FakeCoordinator:
             if path not in self._etags: self._etags[path] = sha256_file(path)
             return self._etags[path]
 
-    def _accept(self, raw, via, declared=None):
+    def _accept(self, raw, via, declared=None, finalize=None):
         try: report, problems = check_delta(raw, self.task, *self.geometry)
         except Exception as e: report, problems = {"bytes": len(raw)}, [f"the check itself failed: {type(e).__name__}: {e}"]
         if declared is not None and report.get("meta") is not None:
             for k, v in report["meta"].items():
                 if declared.get(k) != v: problems.append(f"chunked upload: init declared {k}={declared.get(k)!r}, the file's header says {v!r}")
-        with self._lock: self.submissions.append({"via": via, "report": report, "problems": problems})
-        return {"status": "ok", "accepted": not problems}
+        sub = {"via": via, "report": report, "problems": problems}
+        if finalize: sub["finalize"] = finalize; sub["collected"] = finalize != "async"     # async: until a status poll returns it
+        with self._lock: self.submissions.append(sub)
+        return {"status": "ok", "accepted": not problems}, sub
 
     def _handler(self):
         coordinator = self
@@ -210,6 +214,20 @@ class FakeCoordinator:
                         if not block: break
                         self.wfile.write(block); left -= len(block)
 
+            def _status(self, query, head):
+                """The result of an async finalize: 202 on the first poll, then the result."""
+                upload_id = (query.get("uploadId") or [""])[0]; task_id = (query.get("taskId") or [""])[0]
+                with coordinator._lock: done = coordinator._finalized.get(upload_id)
+                if done is None: return self._send(404, {"detail": "unknown uploadId"}, head=head)
+                if task_id != coordinator.task.get("taskId"):
+                    with coordinator._lock: coordinator.problems.append(f"status poll names taskId {task_id!r}, the task is {coordinator.task.get('taskId')!r}")
+                    return self._send(409, {"detail": "taskId does not match the upload"}, head=head)
+                with coordinator._lock:
+                    done["polls"] += 1; first = done["polls"] == 1
+                    if not first: done["submission"]["collected"] = True
+                if first: return self._send(202, {"status": "finalizing"}, head=head)
+                return self._send(200, done["result"], head=head)
+
             def do_HEAD(self): self._get(head=True)
             def do_GET(self): self._get(head=False)
 
@@ -225,6 +243,7 @@ class FakeCoordinator:
                     if coordinator.scenario == "wait" and coordinator._first_time("wait"):
                         return self._send(200, {"status": "wait", "poolFill": 1, "poolSize": 2}, head=head)
                     return self._send(200, coordinator.task, head=head)
+                if path == "/fl/submit/status": return self._status(parse_qs(urlsplit(self.path).query), head)
                 if path == "/fl/heartbeat": return self._send(200, {"status": "ok"}, head=head)
                 if path == "/auth/me": return self._send(200, {"username": "offline"}, head=head)
                 if path.startswith("/api/models/"): return self._send(200, {"sha": coordinator.revision}, head=head)
@@ -238,7 +257,7 @@ class FakeCoordinator:
                         return self._send(503, {"detail": "offline test: try again"})
                     if self.headers.get("Content-Encoding") != "gzip":
                         with coordinator._lock: coordinator.problems.append("direct upload without Content-Encoding: gzip")
-                    return self._send(200, coordinator._accept(body, "direct"))
+                    return self._send(200, coordinator._accept(body, "direct")[0])
                 if path == "/fl/submit/init":
                     declared = json.loads(body.decode()); upload_id = uuid.uuid4().hex
                     with coordinator._lock: coordinator._uploads[upload_id] = {"declared": declared, "parts": {}}
@@ -253,7 +272,8 @@ class FakeCoordinator:
                     upload["parts"][int((query.get("index") or ["0"])[0])] = body
                     return self._send(200, {"status": "ok"})
                 if path == "/fl/submit/finalize":
-                    upload = coordinator._uploads.pop(json.loads(body.decode()).get("uploadId"), None)
+                    request = json.loads(body.decode()); upload_id = request.get("uploadId")
+                    upload = coordinator._uploads.pop(upload_id, None)
                     if upload is None: return self._send(404, {"detail": "unknown uploadId"})
                     declared = upload["declared"]; parts = upload["parts"]
                     if sorted(parts) != list(range(int(declared.get("chunks") or 0))):
@@ -262,7 +282,14 @@ class FakeCoordinator:
                     if len(raw) != declared.get("totalBytes") or hashlib.sha256(raw).hexdigest() != declared.get("checksum"):
                         return self._send(400, {"detail": "assembled file does not match the declared size and checksum"})
                     extra = ("totalBytes", "chunkSize", "chunks", "checksum")
-                    return self._send(200, coordinator._accept(raw, f"chunked ({len(parts)} chunks)", {k: v for k, v in declared.items() if k not in extra}))
+                    deferred = bool(request.get("async")) and coordinator.scenario != "sync-finalize"
+                    if request.get("async") and request.get("taskId") != coordinator.task.get("taskId"):
+                        with coordinator._lock: coordinator.problems.append(f"async finalize names taskId {request.get('taskId')!r}, the task is {coordinator.task.get('taskId')!r}")
+                    result, sub = coordinator._accept(raw, f"chunked ({len(parts)} chunks)", {k: v for k, v in declared.items() if k not in extra},
+                                                      finalize="async" if deferred else "sync")
+                    if not deferred: return self._send(200, result)
+                    with coordinator._lock: coordinator._finalized[upload_id] = {"result": result, "submission": sub, "polls": 0}
+                    return self._send(202, {"status": "finalizing", "uploadId": upload_id})
                 with coordinator._lock: coordinator.problems.append(f"unexpected request: POST {path}")
                 self._send(404, {"detail": "not served by the fake coordinator"})
 

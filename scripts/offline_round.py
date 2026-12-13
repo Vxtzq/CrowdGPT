@@ -13,7 +13,7 @@ What happens, in order:
  2. Base weights and a token shard are prepared: generated from a seed (`tiny`), or the real
     weights found in checkpoints/hf_weights/blobs with a generated shard (`full`).
  3. A fake coordinator starts on 127.0.0.1 (tests/support/fake_coordinator.py). It also stands in
-    for Hugging Face: the client is pointed at it with HF_ENDPOINT.
+    for Hugging Face: the client is pointed at it with CROWDGPT_MODELDATA_ENDPOINT.
  4. The unmodified client runs one round in a child process: round status, task, weights, shard,
     training, delta encoding, upload. For `tiny`, the model sizes are overridden in that process.
  5. The fake coordinator decodes the uploaded delta and compares it with the task it handed out.
@@ -27,9 +27,11 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -100,24 +102,52 @@ def child_client(copy_dir, overrides, client_args):
 
 # ---------------------------------------------------------------- the launcher
 
+def _stop(proc):
+    """Make sure the child is gone: ask it to end, give it 10 s, then kill it."""
+    if proc.poll() is not None: return
+    proc.terminate()
+    try: proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill(); proc.wait()
+
+
 def _child(mode, copy_dir, overrides, *rest, env, on_line=None, timeout=None):
     cmd = [sys.executable, "-u", str(Path(__file__).resolve()), mode, str(copy_dir), json.dumps(overrides), *rest]
     proc = subprocess.Popen(cmd, env=env, cwd=str(copy_dir), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             encoding="utf-8", errors="replace")
     lines = []; deadline = None if timeout is None else time.monotonic() + timeout
-    import threading
     def pump():
         for line in proc.stdout:
             line = line.rstrip("\n"); lines.append(line)
             if on_line: on_line(line)
     reader = threading.Thread(target=pump, daemon=True); reader.start()
     timed_out = False
-    while proc.poll() is None:
-        if deadline is not None and time.monotonic() > deadline:
-            proc.kill(); timed_out = True; break
-        time.sleep(0.1)
-    proc.wait(); reader.join(5)
+    try:
+        while proc.poll() is None:
+            if deadline is not None and time.monotonic() > deadline:
+                proc.kill(); timed_out = True; break
+            time.sleep(0.1)
+        proc.wait()
+    finally:        # a signal or an error in this process must not leave the client running in a folder that is about to go
+        _stop(proc)
+        reader.join(5)
     return (None if timed_out else proc.returncode), lines
+
+
+def _child_env(environ, extra=None):
+    """The environment of the child: no CROWDGPT_* settings, and 127.0.0.1 never goes through a proxy.
+
+    The round is offline: with HTTP_PROXY or HTTPS_PROXY set, requests would otherwise send the client's
+    calls to the fake coordinator through the volunteer's proxy.
+    """
+    env = {k: v for k, v in environ.items() if not k.startswith("CROWDGPT_")}
+    env.update(extra or {})
+    hosts = [h.strip() for h in (env.get("NO_PROXY") or env.get("no_proxy") or "").split(",") if h.strip()]
+    for h in ("127.0.0.1", "localhost"):
+        if h not in hosts: hosts.append(h)
+    env["NO_PROXY"] = env["no_proxy"] = ",".join(hosts)
+    env.update(PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+    return env
 
 
 def _find_cached_weights(weights_dir):
@@ -142,8 +172,11 @@ def _write_shard(path, windows, tokens_per_sample, vocab, seed):
 
 
 def run(profile="tiny", scenario="ok", backend=None, steps=None, batch_size=2, accum=4, codec="sparse", upload="direct",
-        autocast=None, seed=1234, weights_dir=None, client_args=(), timeout=None, keep=False, out=print, show_client=True):
-    """One offline round. Returns a dict; its "ok" says whether every check passed."""
+        autocast=None, seed=1234, weights_dir=None, client_args=(), timeout=None, keep=False, out=print, show_client=True,
+        environ=None):
+    """One offline round. Returns a dict; its "ok" says whether every check passed.
+
+    `environ` adds variables to the client's environment (the test of a proxy sets HTTPS_PROXY this way)."""
     sys.path.insert(0, str(REPO)); sys.path.insert(0, str(REPO / "tests"))
     from support import fake_coordinator
     from support.client_files import copy_client
@@ -154,7 +187,7 @@ def run(profile="tiny", scenario="ok", backend=None, steps=None, batch_size=2, a
 
     if scenario not in fake_coordinator.SCENARIOS: raise SystemExit(f"unknown scenario {scenario!r}")
     overrides = dict(TINY) if profile == "tiny" else {}
-    if upload == "chunked" or scenario == "bad-chunk": overrides.update(CHUNKED)
+    if upload == "chunked" or scenario in ("bad-chunk", "sync-finalize"): overrides.update(CHUNKED)
     elif scenario == "submit-503": overrides.update(UPLOAD_CHUNK_BYTES=CHUNKED["UPLOAD_CHUNK_BYTES"])
     if profile == "full" and "UPLOAD_CHUNK_BYTES" in overrides: overrides["UPLOAD_CHUNK_BYTES"] = 8 * 1024 * 1024
     backend = backend or ("cpu" if profile == "tiny" else None)
@@ -167,13 +200,12 @@ def run(profile="tiny", scenario="ok", backend=None, steps=None, batch_size=2, a
     tokens_per_sample = config.MAX_SEQ_LEN + 1
     started = time.monotonic()
     copy_dir = Path(tempfile.mkdtemp(prefix="crowdgpt-offline-", suffix="-client"))
-    data_dir = copy_dir / "offline-data"; data_dir.mkdir()
-    env = {k: v for k, v in os.environ.items() if not k.startswith("CROWDGPT_")}
-    env.update(PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+    env = _child_env(os.environ, environ)
     result = {"ok": False, "profile": profile, "scenario": scenario, "failures": [], "folder": str(copy_dir)}
     fail = result["failures"].append
     coordinator = None
     try:
+        data_dir = copy_dir / "offline-data"; data_dir.mkdir()
         out(f"[1/6] Client copied to {copy_dir}")
         copy_client(copy_dir)
 
@@ -222,7 +254,7 @@ def run(profile="tiny", scenario="ok", backend=None, steps=None, batch_size=2, a
         for info in weight_files.values(): info["url"] = url + info.pop("url_path")
         out(f"[3/6] Fake coordinator listening on {url} (scenario: {scenario}, {fake_coordinator.SCENARIOS[scenario]})")
 
-        env["HF_ENDPOINT"] = url
+        env["CROWDGPT_MODELDATA_ENDPOINT"] = url
         args = ["--headless", "--anon", "--no-update", "--no-tui", "--no-tokenizer", "--rounds", "1", "--server", url]
         if backend: args += ["--backend", backend]
         args += list(client_args)
@@ -243,10 +275,12 @@ def run(profile="tiny", scenario="ok", backend=None, steps=None, batch_size=2, a
         else:
             sub = submissions[0]
             for problem in sub["problems"]: fail("delta: " + problem)
-            if scenario in ("submit-503", "bad-chunk") or upload == "chunked":
+            if scenario in ("submit-503", "bad-chunk", "sync-finalize") or upload == "chunked":
                 if not sub["via"].startswith("chunked"): fail(f"the delta arrived by {sub['via']} upload, expected chunked")
+                elif sub["finalize"] == "async" and not sub["collected"]: fail("the client never fetched the result of the asynchronous finalize")
+                elif sub["finalize"] == "sync" and scenario != "sync-finalize": fail("the client did not ask for an asynchronous finalize")
             elif sub["via"] != "direct": fail(f"the delta arrived by {sub['via']} upload, expected direct")
-            result["submission"] = {"via": sub["via"], **sub["report"]}
+            result["submission"] = {"via": sub["via"], "finalize": sub.get("finalize"), **sub["report"]}
         result.update(requests=coordinator.paths(), ok=not result["failures"], seconds=round(time.monotonic() - started, 1))
     finally:
         if coordinator: coordinator.stop()
@@ -268,10 +302,24 @@ def run(profile="tiny", scenario="ok", backend=None, steps=None, batch_size=2, a
     return result
 
 
+def _end_on_signals():
+    """Turn SIGTERM (a CI timeout, `kill`) and SIGHUP into SystemExit, so that the `finally` blocks stop the client
+    and delete the temporary folder instead of the process dying with both left behind. A signal already
+    set to be ignored (SIGHUP under `nohup`) stays ignored; a second signal does not interrupt the clean-up."""
+    names = [n for n in ("SIGTERM", "SIGHUP") if hasattr(signal, n)]
+    def end(signum, _frame):
+        for n in names: signal.signal(getattr(signal, n), signal.SIG_IGN)
+        raise SystemExit(128 + signum)
+    if threading.current_thread() is not threading.main_thread(): return
+    for name in names:
+        if signal.getsignal(getattr(signal, name)) is signal.SIG_DFL: signal.signal(getattr(signal, name), end)
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ["_weights"]: return child_weights(argv[1], json.loads(argv[2]), argv[3])
     if argv[:1] == ["_client"]: return child_client(argv[1], json.loads(argv[2]), argv[3:])
+    _end_on_signals()
     sys.path.insert(0, str(REPO / "tests"))
     from support.fake_coordinator import SCENARIOS
     p = argparse.ArgumentParser(prog="crowdgpt-offline-round", formatter_class=argparse.RawDescriptionHelpFormatter,

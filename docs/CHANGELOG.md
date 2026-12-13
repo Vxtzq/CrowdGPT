@@ -102,15 +102,22 @@ What someone running or operating the client can notice.
 - `--profile-log PATH` (or `CROWDGPT_PROFILE_LOG`): profiles each round. Time per section of the
   training step, a memory sample per second, and a report naming what slows the round down. Off
   by default. See `docs/PROFILING-MEMORY-USAGE.md`.
-- `HF_ENDPOINT`: the address weights and token shards are fetched from, previously written in
-  the code in seven places; six now read the setting (`--doctor` still probes huggingface.co). It is the variable Hugging Face's own tools read, so a mirror set there now applies
-  to the client too.
+- `CROWDGPT_MODELDATA_ENDPOINT`: the address weights and token shards are fetched from, previously written in
+  the code in seven places; six now read the setting (`--doctor` still probes huggingface.co). Set, the
+  shards, the default weights and the prefetched weights come from it, and the coordinator may name
+  weight URLs on that host. Hugging Face's own `HF_ENDPOINT` is not read, so a mirror set for other
+  tools does not change where the client downloads from. Weight URLs the coordinator names are used as given:
+  they are only checked against the two accepted origins, `https://huggingface.co` and the
+  `CROWDGPT_MODELDATA_ENDPOINT` origin. Unset, nothing changes.
+- `CROWDGPT_MODELDATA_ENDPOINT` is used only if it is `http://host[:port]` or `https://host[:port]` (no path other
+  than `/`, no user name or password, query or fragment). Anything else, `hf-mirror.com` without a
+  scheme for one, is ignored: the client uses `https://huggingface.co` and logs one warning at start-up.
 - `uv run crowdgpt`: the client from a checkout, through `pyproject.toml` and `uv.lock`
   (extras `cpu`, `cuda`, `rocm`, `xpu`). The web UI and the desktop window, with its Qt backend,
   are installed by default.
 - `uv run crowdgpt-offline-round`: one complete round against a fake coordinator on localhost,
   with a small model on the CPU or the real model from the cached weights; scenarios replay a
-  waiting pool, a 503, a lost chunk and refusals.
+  waiting pool, a 503, a lost chunk, a synchronous finalize and refusals.
 - `python scripts/capture_training_run.py`: records one real task without uploading it.
 
 **Changed behaviour**

@@ -13,9 +13,15 @@ import concurrent.futures
 import gzip
 import hashlib
 import json
+import os
+import queue
+import signal
 import struct
+import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -26,6 +32,7 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tests"))
 sys.path.insert(0, str(REPO / "scripts"))
 from support import fake_coordinator  # noqa: E402
+import offline_round  # noqa: E402  (standard library only until it runs a round)
 
 try:
     import numpy as np
@@ -157,12 +164,92 @@ class Server(unittest.TestCase):
         self.assertEqual((status, json.loads(body)["accepted"]), (200, True))
         self.assertEqual((c.submissions[0]["via"], c.submissions[0]["problems"]), ("chunked (2 chunks)", []))
 
+    def _chunked_upload(self, c, task_id="t1"):
+        """init + the one chunk of a small upload; returns (uploadId, the finalize request's fields)."""
+        raw = _delta(); header = json.loads(gzip.decompress(raw)[4:4 + struct.unpack("<I", gzip.decompress(raw)[:4])[0]])
+        init = {**header, "totalBytes": len(raw), "chunkSize": len(raw), "chunks": 1, "checksum": hashlib.sha256(raw).hexdigest()}
+        upload_id = json.loads(_request(c.url + "/fl/submit/init", "POST", json.dumps(init).encode())[2])["uploadId"]
+        status = _request(f"{c.url}/fl/submit/chunk?uploadId={upload_id}&index=0", "POST", raw, {"X-Chunk-Sha256": hashlib.sha256(raw).hexdigest()})[0]
+        self.assertEqual(status, 200)
+        return upload_id
+
+    def _finalize(self, c, **fields):
+        return _request(c.url + "/fl/submit/finalize", "POST", json.dumps(fields).encode())
+
+    @unittest.skipIf(np is None, "needs numpy")
+    def test_async_finalize_is_answered_202_and_the_result_comes_from_the_status_poll(self):
+        c = self._start(); upload_id = self._chunked_upload(c)
+        status, _h, body = self._finalize(c, uploadId=upload_id, taskId="t1", **{"async": True})
+        self.assertEqual(status, 202)
+        poll = f"{c.url}/fl/submit/status?uploadId={upload_id}&taskId=t1"
+        self.assertEqual(_request(poll)[0], 202)                      # still finalizing
+        self.assertFalse(c.submissions[0]["collected"])
+        status, _h, body = _request(poll)
+        self.assertEqual((status, json.loads(body)["accepted"]), (200, True))
+        self.assertEqual(_request(poll)[0], 200)                      # the result stays available
+        sub = c.submissions[0]
+        self.assertEqual((len(c.submissions), sub["finalize"], sub["collected"], sub["problems"], c.problems), (1, "async", True, [], []))
+
+    @unittest.skipIf(np is None, "needs numpy")
+    def test_finalize_without_async_is_answered_at_once(self):
+        c = self._start(); upload_id = self._chunked_upload(c)
+        status, _h, body = self._finalize(c, uploadId=upload_id)
+        self.assertEqual((status, json.loads(body)["accepted"]), (200, True))
+        self.assertEqual(c.submissions[0]["finalize"], "sync")
+        self.assertNotIn("GET /fl/submit/status", c.paths())
+
+    @unittest.skipIf(np is None, "needs numpy")
+    def test_sync_finalize_scenario_ignores_the_async_flag(self):
+        c = self._start("sync-finalize"); upload_id = self._chunked_upload(c)
+        status, _h, body = self._finalize(c, uploadId=upload_id, taskId="t1", **{"async": True})
+        self.assertEqual((status, json.loads(body)["accepted"]), (200, True))
+        self.assertEqual(c.submissions[0]["finalize"], "sync")
+
+    @unittest.skipIf(np is None, "needs numpy")
+    def test_async_finalize_and_status_check_the_task_and_the_upload(self):
+        c = self._start(); upload_id = self._chunked_upload(c)
+        self.assertEqual(self._finalize(c, uploadId=upload_id, taskId="other", **{"async": True})[0], 202)
+        self.assertEqual(c.problems, ["async finalize names taskId 'other', the task is 't1'"])
+        self.assertEqual(_request(f"{c.url}/fl/submit/status?uploadId={upload_id}&taskId=other")[0], 409)
+        self.assertEqual(_request(f"{c.url}/fl/submit/status?uploadId={upload_id}")[0], 409)
+        self.assertEqual(_request(f"{c.url}/fl/submit/status?uploadId=nope&taskId=t1")[0], 404)
+        self.assertEqual(len(c.problems), 3)
+        c2 = self._start(); self.assertEqual(self._finalize(c2, uploadId=self._chunked_upload(c2), **{"async": True})[0], 202)
+        self.assertEqual(c2.problems, ["async finalize names taskId None, the task is 't1'"])
+
     @unittest.skipIf(np is None, "needs numpy")
     def test_direct_upload_503_once(self):
         c = self._start("submit-503")
         self.assertEqual(_request(c.url + "/fl/submit", "POST", _delta(), {"Content-Encoding": "gzip"})[0], 503)
         self.assertEqual(_request(c.url + "/fl/submit", "POST", _delta(), {"Content-Encoding": "gzip"})[0], 200)
         self.assertEqual([s["problems"] for s in c.submissions], [[]])
+
+
+class ChildEnvironment(unittest.TestCase):
+    def test_loopback_never_goes_through_a_proxy(self):
+        env = offline_round._child_env({"HTTPS_PROXY": "http://127.0.0.1:9", "ALL_PROXY": "socks5://127.0.0.1:9"})
+        self.assertEqual((env["NO_PROXY"], env["no_proxy"]), ("127.0.0.1,localhost",) * 2)
+        self.assertEqual(env["HTTPS_PROXY"], "http://127.0.0.1:9")      # left alone: only the bypass is added
+
+    def test_an_existing_no_proxy_is_extended_not_replaced(self):
+        for key in ("NO_PROXY", "no_proxy"):
+            with self.subTest(key):
+                env = offline_round._child_env({key: "intranet.example, localhost"})
+                self.assertEqual((env["NO_PROXY"], env["no_proxy"]), ("intranet.example,localhost,127.0.0.1",) * 2)
+
+    def test_crowdgpt_settings_are_dropped_and_extras_added(self):
+        env = offline_round._child_env({"CROWDGPT_ENGRAM": "0", "PATH": "/bin"}, {"HTTPS_PROXY": "http://127.0.0.1:9"})
+        self.assertEqual((env.get("CROWDGPT_ENGRAM"), env["PATH"], env["HTTPS_PROXY"]), (None, "/bin", "http://127.0.0.1:9"))
+
+    def test_requests_skips_the_proxy_for_loopback_with_it(self):
+        try: import requests
+        except ImportError: self.skipTest("needs requests")
+        env = offline_round._child_env({"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9"})
+        from unittest import mock
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(requests.utils.get_environ_proxies("http://127.0.0.1:5000/fl/task"), {})
+        with mock.patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:9"}, clear=True):
+            self.assertTrue(requests.utils.get_environ_proxies("http://127.0.0.1:5000/fl/task"))     # without it, it would
 
 
 @unittest.skipIf(np is None, "needs numpy")
@@ -204,15 +291,19 @@ class DeltaCheck(unittest.TestCase):
 
 @unittest.skipUnless(_TORCH, "needs a working torch, numpy and safetensors")
 class OfflineRounds(unittest.TestCase):
-    """Real rounds with the small model. The three runs are independent processes, started together."""
+    """Real rounds with the small model. The four runs are independent processes, started together."""
 
     @classmethod
     def setUpClass(cls):
         import offline_round
         cls.tmp = tempfile.TemporaryDirectory(); cls.addClassCleanup(cls.tmp.cleanup)
         cls.profile_log = Path(cls.tmp.name) / "profile.jsonl"
-        runs = {"ok": {}, "bad-chunk": {"scenario": "bad-chunk", "client_args": ["--profile-log", str(cls.profile_log)]},
-                "refused": {"scenario": "refused"}}
+        # The normal round runs with a proxy in its environment that nothing listens on: it only completes if the
+        # launcher keeps 127.0.0.1 off the proxy.
+        proxy = {"HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9", "ALL_PROXY": "http://127.0.0.1:9"}
+        runs = {"ok": {"environ": proxy},
+                "bad-chunk": {"scenario": "bad-chunk", "client_args": ["--profile-log", str(cls.profile_log)]},
+                "sync-finalize": {"scenario": "sync-finalize"}, "refused": {"scenario": "refused"}}
         with concurrent.futures.ThreadPoolExecutor(len(runs)) as pool:
             futures = {name: pool.submit(offline_round.run, out=lambda *_: None, show_client=False, **kw) for name, kw in runs.items()}
             cls.results = {name: f.result() for name, f in futures.items()}
@@ -245,8 +336,22 @@ class OfflineRounds(unittest.TestCase):
         self.assertIn("POST /fl/submit/finalize", result["requests"])
         self.assertNotIn("POST /fl/submit", result["requests"])
 
-    def test_two_runs_of_the_same_task_give_the_same_delta(self):
-        self.assertEqual(self._passed("ok")["submission"]["payload_sha256"], self._passed("bad-chunk")["submission"]["payload_sha256"])
+    def test_the_async_finalize_is_polled_until_its_result(self):
+        result = self._passed("bad-chunk")
+        self.assertEqual(result["submission"]["finalize"], "async")
+        self.assertIn("GET /fl/submit/status", result["requests"])
+
+    def test_a_coordinator_that_finalizes_at_once_is_accepted(self):
+        result = self._passed("sync-finalize")
+        self.assertEqual((result["submission"]["finalize"], result["submission"]["via"].startswith("chunked")), ("sync", True))
+        self.assertNotIn("GET /fl/submit/status", result["requests"])
+
+    def test_a_proxy_in_the_environment_does_not_carry_the_round(self):
+        self.assertEqual(self._passed("ok")["submission"]["via"], "direct")
+
+    def test_runs_of_the_same_task_give_the_same_delta(self):
+        hashes = {name: self._passed(name)["submission"]["payload_sha256"] for name in ("ok", "bad-chunk", "sync-finalize")}
+        self.assertEqual(len(set(hashes.values())), 1, hashes)
 
     def test_a_profiled_round_logs_its_sections_and_memory(self):
         result = self._passed("bad-chunk")
@@ -271,6 +376,80 @@ class OfflineRounds(unittest.TestCase):
     def test_the_run_leaves_nothing_behind(self):
         for result in self.results.values():
             self.assertFalse(Path(result["folder"]).exists())
+
+
+@unittest.skipUnless(hasattr(signal, "SIGHUP"), "SIGHUP is POSIX only")
+class SignalHandlers(unittest.TestCase):
+    def setUp(self):
+        saved = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(n, h) for n, h in saved.items()])
+
+    def test_an_ignored_hangup_stays_ignored_under_nohup(self):
+        signal.signal(signal.SIGHUP, signal.SIG_IGN); signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        offline_round._end_on_signals()
+        self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+        self.assertTrue(callable(signal.getsignal(signal.SIGTERM)))
+
+    def test_a_second_signal_cannot_interrupt_the_clean_up(self):
+        signal.signal(signal.SIGHUP, signal.SIG_DFL); signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        offline_round._end_on_signals()
+        with self.assertRaises(SystemExit) as stop:
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+        self.assertEqual(stop.exception.code, 128 + signal.SIGTERM)
+        self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_IGN)
+        self.assertIs(signal.getsignal(signal.SIGHUP), signal.SIG_IGN)
+
+
+@unittest.skipUnless(_TORCH and sys.platform.startswith("linux"), "needs a working torch, and /proc to find the client")
+class StoppingTheLauncher(unittest.TestCase):
+    """SIGTERM to the launcher, say a CI timeout, must not leave the client training in its folder."""
+
+    def _client_pids(self, launcher_pid):
+        """Processes started by the launcher that run the client (`offline_round.py _client ...`)."""
+        found = []
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit(): continue
+            try:
+                with open(f"/proc/{entry}/stat") as f: ppid = int(f.read().rsplit(")", 1)[1].split()[1])
+                with open(f"/proc/{entry}/cmdline", "rb") as f: cmd = f.read().split(b"\0")
+            except (OSError, IndexError, ValueError): continue
+            if ppid == launcher_pid and b"_client" in cmd: found.append(int(entry))
+        return found
+
+    @staticmethod
+    def _alive(pid):
+        try:
+            with open(f"/proc/{pid}/stat") as f: return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError: return False
+
+    def test_sigterm_stops_the_client_and_removes_the_folder(self):
+        # 3000 steps: far longer than the test waits, so the client is still training when the signal arrives.
+        proc = subprocess.Popen([sys.executable, "-u", str(REPO / "scripts" / "offline_round.py"), "--steps", "3000", "--timeout", "600"],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", cwd=REPO)
+        self.addCleanup(lambda: proc.poll() is None and proc.kill())
+        lines = queue.Queue()
+        def pump():
+            for line in proc.stdout: lines.put(line.rstrip("\n"))
+        threading.Thread(target=pump, daemon=True).start()
+        seen, folder, deadline = [], None, time.monotonic() + 240
+        while time.monotonic() < deadline and not any("[train]" in line for line in seen):
+            try: line = lines.get(timeout=1)
+            except queue.Empty:
+                self.assertIsNone(proc.poll(), "the launcher ended early:\n" + "\n".join(seen[-30:]))
+                continue
+            seen.append(line)
+            if "Client copied to " in line: folder = Path(line.split("Client copied to ", 1)[1])
+        self.assertTrue(any("[train]" in line for line in seen), "the client never started training:\n" + "\n".join(seen[-30:]))
+        self.assertTrue(folder and folder.is_dir())
+        clients = self._client_pids(proc.pid)
+        self.assertTrue(clients, "found no client process")
+
+        proc.send_signal(signal.SIGTERM)
+        code = proc.wait(timeout=60)
+
+        self.assertEqual(code, 128 + signal.SIGTERM)
+        self.assertFalse([pid for pid in clients if self._alive(pid)], "the client is still running")
+        self.assertFalse(folder.exists(), "the temporary folder was left behind")
 
 
 if __name__ == "__main__":

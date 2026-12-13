@@ -160,17 +160,20 @@ through one whole round without the network:
    `checkpoints/hf_weights/blobs` (`--profile full`, about a minute on a GPU).
 3. A fake coordinator starts on `127.0.0.1`
    ([tests/support/fake_coordinator.py](../tests/support/fake_coordinator.py)). It also serves the
-   weights and the shard: the client is pointed at it through `HF_ENDPOINT`.
+   weights and the shard: the client is pointed at it through `CROWDGPT_MODELDATA_ENDPOINT`. The client is started
+   with `127.0.0.1` and `localhost` added to `NO_PROXY`, so a proxy set in the environment is not used.
 4. The client runs with `--headless --anon --rounds 1 --server http://127.0.0.1:PORT`: round
    status, task, weights, shard, training, delta encoding, upload.
 5. The fake coordinator decodes the uploaded delta and compares it with the task: task id, seed,
    steps, batch size, accumulation, optimizer steps, codec, sizes, finite and non-zero values.
 6. A summary is printed; the exit status is 0 only if every check passed.
 
-`--scenario` makes the coordinator misbehave: `wait`, `submit-503`, `bad-chunk`, `refused`,
-`update-required`. `--upload chunked` and `--codec dense` choose the other upload and codec paths,
-and anything after `--` goes to the client (`-- --gpu 1`). `tests/test_e2e/test_offline_round.py`
-runs three of these rounds with the small model.
+`--scenario` makes the coordinator misbehave: `wait`, `submit-503`, `bad-chunk`, `sync-finalize`,
+`refused`, `update-required`. `--upload chunked` and `--codec dense` choose the other upload and codec paths,
+and anything after `--` goes to the client (`-- --gpu 1`). A chunked upload is finalized the way the client
+asks (answer 202, then `GET /fl/submit/status` until the result); `sync-finalize` answers at once, as a
+coordinator that ignores the request does. Stopping the launcher (Ctrl-C, SIGTERM) stops the client and
+deletes the temporary folder. `tests/test_e2e/test_offline_round.py` runs four of these rounds with the small model.
 
 What it does not show: the fake coordinator is written from what the client expects, so a passing
 run means the client's whole path works, not that the real coordinator would accept the result.
