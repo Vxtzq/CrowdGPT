@@ -62,6 +62,32 @@ class GeneratedFilesTest(unittest.TestCase):
             if kind == "contradiction" or item.get("question"):
                 self.assertTrue(item.get("id"), rr.title_of(kind, item))
 
+    def test_records_and_questions_link_each_other(self):
+        """Every ``records`` entry names a file of docs/for-agents/decision-records/, and every record
+        whose Open question names a question of the data is listed by that question."""
+        records = rr.load_records()
+        self.assertTrue(records, "no decision record found in docs/for-agents/decision-records/")
+        self.assertEqual(rr.record_problems(self.data, records), [])
+        ids = {i["id"] for _, i in rr.items(self.data) if i.get("id")}
+        by_question = {}
+        for cd, rec in records.items():
+            for qid in rec["questions"]:
+                by_question.setdefault(qid, set()).add(cd)
+        for _, item in rr.items(self.data):
+            if item.get("id") in by_question:
+                self.assertEqual(set(item.get("records") or []), by_question[item["id"]], item["id"])
+            else:
+                self.assertFalse(item.get("records"), f"{item.get('id')} lists records no record points back to")
+        for cd in sorted(c for c, r in records.items() if r["questions"]):
+            self.assertTrue(any(q in ids for q in records[cd]["questions"]), f"{cd} names a question that does not exist")
+
+    def test_every_linked_question_shows_its_proposed_answer(self):
+        text = rr.MARKDOWN.read_text(encoding="utf-8")
+        records = rr.load_records()
+        for _, item in rr.items(self.data):
+            for cd in item.get("records") or []:
+                self.assertIn(f"[{cd}](../for-agents/decision-records/{records[cd]['file']})", text)
+
     def test_every_reference_holds_at_its_recorded_revision(self):
         repo = rr.Repo()
         bad, checked = [], 0
@@ -124,6 +150,72 @@ class ValidateTest(unittest.TestCase):
         data = _data()
         data["entries"].append({"scope": "s", "change": "no question", "coverage": "explained", "id": "Q009", "status": "open"})
         self.assertTrue(any("no question" in p for p in rr.validate(data)))
+
+
+def _records(**override):
+    """Two decision records: CD-001 answers Q001, CD-002 answers Q002 and a question that does not exist."""
+    records = {"CD-001": {"file": "CD-001-a.md", "status": "proposed", "grounding": "stated (x)", "questions": ["Q001"]},
+               "CD-002": {"file": "CD-002-b.md", "status": "proposed", "grounding": "inferred", "questions": ["Q002", "Q999"]}}
+    records.update(override)
+    return records
+
+
+def _linked(data):
+    data["contradictions"][0]["records"] = ["CD-001"]
+    data["entries"][0]["records"] = ["CD-002"]
+    data["record_files"] = {"CD-001": "CD-001-a.md", "CD-002": "CD-002-b.md"}
+    return data
+
+
+class RecordLinksTest(unittest.TestCase):
+    def test_links_that_agree_pass_and_a_question_the_data_lacks_is_ignored(self):
+        self.assertEqual(rr.validate(_linked(_data()), _records()), [])
+
+    def test_a_record_without_a_file_is_reported(self):
+        data = _linked(_data())
+        data["entries"][0]["records"] = ["CD-002", "CD-050"]
+        self.assertTrue(any("CD-050" in p and "no file" in p for p in rr.validate(data, _records())))
+
+    def test_a_record_the_question_does_not_list_is_reported(self):
+        data = _linked(_data())
+        del data["entries"][0]["records"]
+        problems = rr.validate(data, _records())
+        self.assertTrue(any("CD-002" in p and "Q002" in p and "does not list" in p for p in problems), problems)
+
+    def test_a_question_listing_a_record_that_names_another_question_is_reported(self):
+        data = _linked(_data())
+        data["modules"][0]["records"] = ["CD-001"]        # CD-001's Open question is Q001, not Q003
+        problems = rr.validate(data, _records())
+        self.assertTrue(any("Q003" in p and "CD-001" in p and "Open question is Q001" in p for p in problems), problems)
+
+    def test_a_wrong_file_name_or_an_unsorted_list_is_reported(self):
+        data = _linked(_data())
+        data["record_files"]["CD-001"] = "CD-001-old.md"
+        self.assertTrue(any("record_files" in p for p in rr.validate(data, _records())))
+        data = _linked(_data())
+        data["entries"][0]["records"] = ["CD-002", "CD-001"]
+        self.assertTrue(any("sorted" in p for p in rr.validate(data, _records())))
+
+    def test_records_are_not_checked_without_the_record_files(self):
+        self.assertEqual(rr.validate(_linked(_data())), [])
+
+    def test_load_records_reads_status_grounding_and_questions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "CD-007-x.md").write_text(
+                "# CD-007: x\n\n- **Status:** proposed\n- **Grounding:** stated (a; b)\n- **Open question:** Q039, Q041\n", encoding="utf-8")
+            Path(tmp, "CD-008-y.md").write_text("- **Status:** confirmed\n- **Grounding:** inferred\n- **Open question:** none\n", encoding="utf-8")
+            Path(tmp, "README.md").write_text("- **Open question:** Q001\n", encoding="utf-8")
+            records = rr.load_records(Path(tmp))
+        self.assertEqual(sorted(records), ["CD-007", "CD-008"])
+        self.assertEqual(records["CD-007"], {"file": "CD-007-x.md", "status": "proposed", "grounding": "stated (a; b)",
+                                             "questions": ["Q039", "Q041"]})
+        self.assertEqual(records["CD-008"]["questions"], [])
+
+    def test_a_question_with_records_shows_the_proposed_answer(self):
+        text = rr.render(_linked(_data()), _records())
+        self.assertIn("Proposed answer: [CD-002](../for-agents/decision-records/CD-002-b.md) (proposed, grounding: inferred)", text)
+        self.assertIn("Proposed answer: [CD-001](../for-agents/decision-records/CD-001-a.md) (proposed, grounding: stated (x))", text)
+        self.assertNotIn("Proposed answer: [", rr.render(_data(), _records()))
 
 
 class CategoryTest(unittest.TestCase):

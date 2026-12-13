@@ -13,6 +13,11 @@ and a status (``open`` or ``resolved``). Every file/line reference in it is pinn
     python3 scripts/review_refs.py build            regenerate docs/review/OPEN_QUESTIONS.md
     python3 scripts/review_refs.py build --check    fail if that file is not what ``build`` writes
 
+Each question can name the decision records of ``docs/for-agents/decision-records/`` that propose an
+answer: ``"records": ["CD-017"]`` on the item, with the file names in the top-level ``record_files``.
+``check`` and ``build`` verify that both directions agree with the record files (a record's ``Open
+question:`` line names the question IDs). The record files are the source of that mapping.
+
 A reference is ``{file, lines: "A-B", symbol}``; the symbol must occur inside the line range.
 ``check`` skips (and says so) when the recorded commit is not in this clone: a shallow clone or
 a repository that never had it is not a failure. ``check --at REV`` is for the maintainer who
@@ -36,9 +41,11 @@ REVIEW = ROOT / "docs" / "review"
 DATA = REVIEW / "changemap-data.json"
 MARKDOWN = REVIEW / "OPEN_QUESTIONS.md"
 PAGE = REVIEW / "changemap.html"
+RECORDS = ROOT / "docs" / "for-agents" / "decision-records"
 
 STATUSES = ("open", "resolved")
 ID_RE = re.compile(r"^Q\d{3,}$")
+RECORD_RE = re.compile(r"^CD-\d{3,}$")
 COVERAGE = ("explained", "partial", "missing")
 #: Order of the sections on the client in OPEN_QUESTIONS.md; ``build`` sorts the modules by it and
 #: ``validate`` rejects a category that is not listed.
@@ -82,8 +89,63 @@ def refs_of(data: dict):
             yield title_of(kind, item), "resolution", ref, data["after"]
 
 
-def validate(data: dict) -> list[str]:
-    """Problems with the IDs and statuses; an empty list means the data is well formed."""
+def load_records(folder: Path = RECORDS) -> dict:
+    """The decision records on disk: ``{"CD-002": {file, status, grounding, questions}}``.
+
+    ``questions`` is the list of question IDs the record's ``Open question:`` line names (empty for
+    ``none``). The record files are the source of the question-to-record mapping.
+    """
+    def field(text: str, name: str) -> str:
+        m = re.search(rf"^- \*\*{name}:\*\* (.+)$", text, re.M)
+        return m.group(1).strip() if m else ""
+
+    records = {}
+    for path in sorted(folder.glob("CD-*.md")):
+        m = re.match(r"(CD-\d{3,})-", path.name)
+        if not m:
+            continue
+        text = path.read_text(encoding="utf-8")
+        records[m.group(1)] = {"file": path.name, "status": field(text, "Status"), "grounding": field(text, "Grounding"),
+                               "questions": re.findall(r"Q\d{3,}", field(text, "Open question"))}
+    return records
+
+
+def record_problems(data: dict, records: dict) -> list[str]:
+    """Where ``records`` of the data and the ``Open question`` lines of the record files disagree."""
+    problems, linked, files = [], {}, data.get("record_files") or {}
+    for kind, item in items(data):
+        listed, qid = list(item.get("records") or []), item.get("id")
+        if listed and not qid:
+            problems.append(f"{title_of(kind, item)!r}: has `records` but no question ID")
+        if listed != sorted(set(listed)):
+            problems.append(f"{qid}: records must be sorted and without duplicates")
+        for cd in listed:
+            if not RECORD_RE.match(str(cd)):
+                problems.append(f"{qid}: record {cd!r} is not a record ID (want CD-001)")
+            elif cd not in records:
+                problems.append(f"{qid}: record {cd} has no file in docs/for-agents/decision-records/")
+            else:
+                linked.setdefault(qid, set()).add(cd)
+                if qid not in records[cd]["questions"]:
+                    problems.append(f"{qid}: lists {cd}, whose Open question is {', '.join(records[cd]['questions']) or 'none'}")
+                if files.get(cd) != records[cd]["file"]:
+                    problems.append(f"{qid}: record_files[{cd!r}] is {files.get(cd)!r}, the file is {records[cd]['file']!r}")
+    for cd in sorted(set(files) - set(records)):
+        problems.append(f"record_files names {cd}, which has no file in docs/for-agents/decision-records/")
+    ids = {i.get("id") for _, i in items(data) if i.get("id")}
+    for cd, rec in records.items():
+        for qid in rec["questions"]:
+            if qid in ids and cd not in linked.get(qid, ()):
+                problems.append(f"{cd} names {qid} as its open question, but {qid} does not list it in `records`")
+    return problems
+
+
+def validate(data: dict, records: dict | None = None) -> list[str]:
+    """Problems with the IDs and statuses; an empty list means the data is well formed.
+
+    With ``records`` (see ``load_records``) the links between questions and decision records are
+    checked in both directions too.
+    """
     problems, seen = [], {}
     for kind, item in items(data):
         has_question = kind == "contradiction" or bool(item.get("question"))
@@ -109,6 +171,8 @@ def validate(data: dict) -> list[str]:
             problems.append(f"{qid}: category {item.get('category')!r} is not one of {CATEGORIES}")
         if kind != "contradiction" and item.get("coverage") not in COVERAGE:
             problems.append(f"{qid}: coverage {item.get('coverage')!r} is not one of {COVERAGE}")
+    if records is not None:
+        problems += record_problems(data, records)
     return problems
 
 
@@ -180,7 +244,7 @@ def cmd_check(args) -> int:
         print(f"revision {args.at!r} does not exist in this clone (git rev-parse --verify failed); "
               f"fetch it or pass another commit, branch or tag", file=sys.stderr)
         return 2
-    bad = validate(data)
+    bad = validate(data, load_records())
     checked = skipped = drift = 0
     skipped_revs = set()
     seen = set()
@@ -236,7 +300,19 @@ def counts(rows) -> str:
     return ", ".join(f"{sum(1 for r in rows if r.get('coverage') == k)} {k}" for k in COVERAGE)
 
 
-def render(data: dict) -> str:
+def proposed(item: dict, records: dict) -> list[str]:
+    """The ``Proposed answer:`` line of a question that has decision records, else nothing."""
+    cds = item.get("records") or []
+    if not cds:
+        return []
+    shown = ", ".join(
+        f"[{cd}](../for-agents/decision-records/{records[cd]['file']}) "
+        f"({records[cd]['status']}, grounding: {records[cd]['grounding']})" for cd in cds)
+    return [f"Proposed answer: {shown}", ""]
+
+
+def render(data: dict, records: dict | None = None) -> str:
+    records = load_records() if records is None else records
     entries, modules, contradictions = data["entries"], data["modules"], data.get("contradictions", [])
     asked = [c for c in contradictions] + [i for i in entries + modules if i.get("question")]
     open_n = sum(1 for i in asked if i["status"] == "open")
@@ -263,6 +339,11 @@ def render(data: dict) -> str:
         "",
         "Coverage: *explained* = the documentation says how and why; *partial* = what, without why (or one table row); "
         "*missing* = no Markdown covers it.",
+        "",
+        "Decision records in `docs/for-agents/decision-records/` hold proposed answers. A question with a record shows "
+        "a `Proposed answer:` line that links it and gives its status and how sure its reason is (its grounding). "
+        "When the maintainer confirms a record, set its status to `confirmed` there and the question's `status` to "
+        "`resolved` in `changemap-data.json`.",
         "",
         "## How to resolve a question",
         "",
@@ -296,7 +377,7 @@ def render(data: dict) -> str:
         out += block(c, c["title"], "", [
             f"- Docs say: {plain(c['says_doc'])} {links(c['doc'])}",
             f"- Code does: {plain(c['says_code'])} {links(c['code'])}",
-            f"- Question: {plain(c['question'])}"])
+            f"- Question: {plain(c['question'])}"] + ([""] + proposed(c, records)[:1] if c.get("records") else []))
 
     out += ["## Questions on PR #256's changes", "",
             "One section per scope of the PR. The links go to the changed code and to the documentation that comes closest.", ""]
@@ -310,7 +391,7 @@ def render(data: dict) -> str:
         out += [f"#### {e['id']} · {plain(e['change'], True)}", "",
                 f"Status: `{e['status']}` · coverage: {e['coverage']}", "",
                 plain(e["question"]), "",
-                f"Code: {links(e.get('after'))}. Docs: {links(e.get('docs'))}.", ""]
+                f"Code: {links(e.get('after'))}. Docs: {links(e.get('docs'))}.", ""] + proposed(e, records)
         if e.get("resolution"):
             out += [f"Answered in: {links(e['resolution'])}", ""]
 
@@ -326,7 +407,7 @@ def render(data: dict) -> str:
         out += [f"#### {m['id']} · {plain(m['item'], True)}", "",
                 f"Status: `{m['status']}` · coverage: {m['coverage']}", "",
                 plain(m["question"]), "",
-                f"Code: {links(m.get('code'))}. Docs: {links(m.get('docs'))}.", ""]
+                f"Code: {links(m.get('code'))}. Docs: {links(m.get('docs'))}.", ""] + proposed(m, records)
         if m.get("resolution"):
             out += [f"Answered in: {links(m['resolution'])}", ""]
     return "\n".join(out).rstrip("\n") + "\n"
@@ -334,7 +415,7 @@ def render(data: dict) -> str:
 
 def cmd_build(args) -> int:
     data = load()
-    problems = validate(data)
+    problems = validate(data, load_records())
     # The page is static and fetches the data file; it must keep pointing at it.
     if "changemap-data.json" not in PAGE.read_text(encoding="utf-8"):
         problems.append(f"{PAGE.name} does not fetch changemap-data.json")

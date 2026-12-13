@@ -14,6 +14,8 @@ changes no behaviour.
 
 Coverage: *explained* = the documentation says how and why; *partial* = what, without why (or one table row); *missing* = no Markdown covers it.
 
+Decision records in `docs/for-agents/decision-records/` hold proposed answers. A question with a record shows a `Proposed answer:` line that links it and gives its status and how sure its reason is (its grounding). When the maintainer confirms a record, set its status to `confirmed` there and the question's `status` to `resolved` in `changemap-data.json`.
+
 ## How to resolve a question
 
 1. Answer it (the maintainer, or whoever knows why).
@@ -99,6 +101,8 @@ Status: `open` · coverage: partial
 
 Code: [`crowdgpt/client/core/phase_timing.py:9-62`](../../crowdgpt/client/core/phase_timing.py#L9-L62), [`crowdgpt/client/core/storage.py:14-40`](../../crowdgpt/client/core/storage.py#L14-L40), [`crowdgpt/client/core/config.py:5-50`](../../crowdgpt/client/core/config.py#L5-L50), [`crowdgpt/client/core/throughput.py:15-40`](../../crowdgpt/client/core/throughput.py#L15-L40). Docs: [`docs/repo-architecture.md:25-26`](../../docs/repo-architecture.md#L25-L26), [`docs/repo-architecture.md:75-94`](../../docs/repo-architecture.md#L75-L94), [`docs/repo-architecture.md:262-266`](../../docs/repo-architecture.md#L262-L266).
 
+Proposed answer: [CD-007](../for-agents/decision-records/CD-007-core-modules-and-qualified-names.md) (proposed, grounding: stated (commit messages `0819910` and `085fcb0`; `docs/repo-architecture.md`))
+
 #### Q009 · Machine and hardware code moves to device/
 
 Status: `open` · coverage: partial
@@ -106,6 +110,8 @@ Status: `open` · coverage: partial
 Nothing explains how `device/vram_budget.py` (`install_hard_vram_cap`: on MPS it sets the process memory fraction to 1.0 so an oversized batch raises an OOM instead of swapping), `device/low_vram.py` (LOW_VRAM_GB = 2.0, LOW_VRAM_AUTO_MAX_GB = 4.5, LOW_VRAM_RESERVE_GB = 0.75) and `device/placement.py` (`_placement_budget_gb` = ram_gb - PLACEMENT_SAFETY_GB) fit together, nor why those thresholds. What is the order in which the budget, the low-VRAM switch, placement and the degrade ladder are decided, and why these values?
 
 Code: [`crowdgpt/client/device/hardware.py:32-46`](../../crowdgpt/client/device/hardware.py#L32-L46), [`crowdgpt/client/device/gpu_pin.py:34-51`](../../crowdgpt/client/device/gpu_pin.py#L34-L51), [`crowdgpt/client/device/vram_budget.py:11-34`](../../crowdgpt/client/device/vram_budget.py#L11-L34), [`crowdgpt/client/device/placement.py:8-13`](../../crowdgpt/client/device/placement.py#L8-L13). Docs: [`docs/repo-architecture.md:96-115`](../../docs/repo-architecture.md#L96-L115), [`docs/TUNING-MODEL-ARCHITECTURE.md:71-71`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L71), [`docs/TUNING-MODEL-ARCHITECTURE.md:107-107`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L107).
+
+Proposed answer: [CD-008](../for-agents/decision-records/CD-008-device-modules-by-question.md) (proposed, grounding: stated (commit message `085fcb0`; `docs/repo-architecture.md`))
 
 #### Q010 · Model layers move to model/
 
@@ -115,6 +121,8 @@ Status: `open` · coverage: partial
 
 Code: [`crowdgpt/client/model/attention.py:9-41`](../../crowdgpt/client/model/attention.py#L9-L41), [`crowdgpt/client/model/transformer_block.py:9-16`](../../crowdgpt/client/model/transformer_block.py#L9-L16), [`crowdgpt/client/model/engram.py:8-25`](../../crowdgpt/client/model/engram.py#L8-L25), [`crowdgpt/client/model/transformer.py:14-93`](../../crowdgpt/client/model/transformer.py#L14-L93). Docs: [`docs/repo-architecture.md:116-134`](../../docs/repo-architecture.md#L116-L134), [`docs/TUNING-MODEL-ARCHITECTURE.md:59-59`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L59), [`docs/TUNING-MODEL-ARCHITECTURE.md:71-72`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L71-L72).
 
+Proposed answer: [CD-009](../for-agents/decision-records/CD-009-model-sotagpt-delegates.md) (proposed, grounding: stated (commit messages `2fc87bc`, `f260f2d` and `085fcb0`; the PR description))
+
 #### Q011 · Network code moves to transfer/
 
 Status: `open` · coverage: partial
@@ -122,6 +130,8 @@ Status: `open` · coverage: partial
 `transfer/transport.py` (`_fetch_with_retry`, orchestrator failover) and `transfer/chunked_upload.py` (`_chunked_submit_once`) hold the retry and failover policy, but no doc says it. How many attempts, on which errors, with what back-off, and when does the client switch to another orchestrator or give up on a chunked upload? Why is this the policy, and where in the docs should it live (project-architecture.md 'What crosses the network')?
 
 Code: [`crowdgpt/client/transfer/transport.py:31-37`](../../crowdgpt/client/transfer/transport.py#L31-L37), [`crowdgpt/client/transfer/heartbeat.py:20-99`](../../crowdgpt/client/transfer/heartbeat.py#L20-L99), [`crowdgpt/client/transfer/task_fetch.py:8-80`](../../crowdgpt/client/transfer/task_fetch.py#L8-L80), [`crowdgpt/client/transfer/chunked_upload.py:36-74`](../../crowdgpt/client/transfer/chunked_upload.py#L36-L74). Docs: [`docs/repo-architecture.md:136-159`](../../docs/repo-architecture.md#L136-L159), [`docs/project-architecture.md:142-154`](../../docs/project-architecture.md#L142-L154).
+
+Proposed answer: [CD-010](../for-agents/decision-records/CD-010-transfer-everything-that-crosses-the-network.md) (proposed, grounding: stated (commit message `085fcb0`; `docs/repo-architecture.md`))
 
 #### Q012 · Interfaces move to app/
 
@@ -131,6 +141,8 @@ The docs say `Api` (`app/jsapi.py`) and `TerminalDashboard` (`app/tui.py`) are a
 
 Code: [`crowdgpt/client/app/tui.py:21-100`](../../crowdgpt/client/app/tui.py#L21-L100), [`crowdgpt/client/app/jsapi.py:10-89`](../../crowdgpt/client/app/jsapi.py#L10-L89), [`crowdgpt/client/app/doctor.py:24-30`](../../crowdgpt/client/app/doctor.py#L24-L30), [`crowdgpt/client/app/headless.py:62-102`](../../crowdgpt/client/app/headless.py#L62-L102). Docs: [`docs/repo-architecture.md:208-210`](../../docs/repo-architecture.md#L208-L210), [`docs/repo-architecture.md:255-258`](../../docs/repo-architecture.md#L255-L258).
 
+Proposed answer: [CD-012](../for-agents/decision-records/CD-012-app-mixins-for-large-classes.md) (proposed, grounding: inferred (the commit says what moved, not why mixins))
+
 #### Q013 · crowd&#95;dash.py moves, its glue is split off
 
 Status: `open` · coverage: partial
@@ -138,6 +150,8 @@ Status: `open` · coverage: partial
 `app/dash_glue.py` (`_dash_start`, `_gpu_live_start`) is described by one table row. Why is the overview dashboard optional (`CROWDGPT_DASH=0`, 'any failure leaves the client as it was'), and what does `_gpu_live_start` read for the page's GPU box (memory, temperature, precision), from which tools, how often, and why did the glue move out of the same module as `dash.py`'s data code?
 
 Code: [`crowdgpt/client/app/dash.py:1-1048`](../../crowdgpt/client/app/dash.py#L1-L1048), [`crowdgpt/client/app/dash_glue.py:13-25`](../../crowdgpt/client/app/dash_glue.py#L13-L25), [`crowdgpt/client/app/dash_glue.py:44-59`](../../crowdgpt/client/app/dash_glue.py#L44-L59). Docs: [`docs/repo-architecture.md:219-220`](../../docs/repo-architecture.md#L219-L220).
+
+Proposed answer: [CD-016](../for-agents/decision-records/CD-016-dashboard-module-moved-unchanged.md) (proposed, grounding: inferred (the entry states what moved, not why the glue is apart); the reader thread's stop: decided in the review of #256)
 
 #### Q014 · Docker files move to docker/
 
@@ -147,6 +161,8 @@ Status: `open` · coverage: partial
 
 Code: [`docker/Dockerfile:1-66`](../../docker/Dockerfile#L1-L66), [`docker/docker-compose.yml:1-82`](../../docker/docker-compose.yml#L1-L82), [`docker/docker-compose.cpu.yml:1-1`](../../docker/docker-compose.cpu.yml#L1). Docs: [`DOCKER.md:39-41`](../../DOCKER.md#L39-L41), [`docs/repo-architecture.md:342-346`](../../docs/repo-architecture.md#L342-L346), [`DOCKER.md:89-93`](../../DOCKER.md#L89-L93).
 
+Proposed answer: [CD-021](../for-agents/decision-records/CD-021-docker-files-in-docker-folder.md) (proposed, grounding: stated (commit message `4e4a0fa`; `docker/run.sh` and the compose file's header))
+
 #### Q015 · client&#95;legacy.py and install&#95;old.&#42; are deleted
 
 Status: `open` · coverage: missing
@@ -154,6 +170,8 @@ Status: `open` · coverage: missing
 `client_legacy.py` (the v3.2 client, 4,457 lines) and `install_old.sh` / `install_old.bat` are deleted; only docs/CHANGELOG.md (the 'removed' lines) records it, and no explanatory doc mentions them. Please confirm for docs/repo-architecture.md: nothing imported `client_legacy.py`, and `installer.py` already selects the ROCm 6.0 index for gfx906 / MI50 (`wheel_note = "gfx906 -> rocm6.0"`), so `install_old.*` had no job left. Should anyone still on the v3.2 client be pointed anywhere?
 
 Code: none. Docs: none.
+
+Proposed answer: [CD-022](../for-agents/decision-records/CD-022-delete-client-legacy-and-install-old.md) (proposed, grounding: stated (commit messages `37c46c0` and `925a46d`; the PR description))
 
 ### Self-update and the release branch
 
@@ -165,6 +183,8 @@ Why were `crowd_sparse.py`, `crowd_dash.py` and the four `mx250_*.py` helpers fe
 
 Code: [`client.py:277-281`](../../client.py#L277-L281), [`crowdgpt/client/app/dash_glue.py:13-25`](../../crowdgpt/client/app/dash_glue.py#L13-L25), [`crowdgpt/client/device/backend_setup.py:72-76`](../../crowdgpt/client/device/backend_setup.py#L72-L76). Docs: [`docs/CHANGELOG.md:69-70`](../../docs/CHANGELOG.md#L69-L70), [`docs/repo-architecture.md:267-270`](../../docs/repo-architecture.md#L267-L270), [`docs/guides/autoupdate.md:356-358`](../../docs/guides/autoupdate.md#L356-L358).
 
+Proposed answer: [CD-001](../for-agents/decision-records/CD-001-package-signed-whole.md) (proposed, grounding: stated (the change's discussion; `docs/CHANGELOG.md`))
+
 #### Q017 · &#95;apply&#95;update refuses fewer than two files
 
 Status: `open` · coverage: partial
@@ -172,6 +192,8 @@ Status: `open` · coverage: partial
 Why does `_apply_update` in `client.py` (L323-327) refuse a tuple of fewer than two strings but silently ignore anything after the first two, instead of refusing a third file? Is there still a caller, or an old-style updater, that can hand it `(client.py, client.html, crowd_sparse.py)`, and what is supposed to happen to that third file now that `crowd_sparse.py` is part of the package? The docs say what is refused but not who sends three files.
 
 Code: [`client.py:323-327`](../../client.py#L323-L327). Docs: [`docs/guides/autoupdate.md:150-151`](../../docs/guides/autoupdate.md#L150-L151), [`docs/CHANGELOG.md:69-70`](../../docs/CHANGELOG.md#L69-L70), [`docs/guides/autoupdate.md:402-403`](../../docs/guides/autoupdate.md#L402-L403).
+
+Proposed answer: [CD-002](../for-agents/decision-records/CD-002-apply-update-takes-two-files.md) (proposed, grounding: not established)
 
 #### Q018 · Update screen served in the browser for --web
 
@@ -181,6 +203,8 @@ Why does `_update_screen_serve` in `client.py` (L641-691) retry a busy port ever
 
 Code: [`client.py:612-622`](../../client.py#L612-L622), [`client.py:624-639`](../../client.py#L624-L639), [`client.py:641-691`](../../client.py#L641-L691), [`client.py:693-700`](../../client.py#L693-L700). Docs: [`docs/guides/autoupdate.md:198-200`](../../docs/guides/autoupdate.md#L198-L200), [`SECURITY.md:33-37`](../../SECURITY.md#L33-L37), [`docs/guides/autoupdate.md:301-305`](../../docs/guides/autoupdate.md#L301-L305).
 
+Proposed answer: [CD-003](../for-agents/decision-records/CD-003-update-screen-waits-for-its-port.md) (proposed, grounding: inferred (the docstring states the behaviour, not the reason))
+
 #### Q019 · Update screen opens in the desktop window
 
 Status: `open` · coverage: partial
@@ -188,6 +212,8 @@ Status: `open` · coverage: partial
 Why does `_update_screen_desktop` in `client.py` (L702-743) run the fetch in a worker thread and restart the client afterwards, instead of opening the real window in the same process? Its docstring says "pywebview starts once per process": is that a pywebview/Qt limit on a second `webview.start()`? And why does closing the window exit with "it continues at the next start" rather than finishing the fetch in the background? The docs say the client restarts but not why it has to.
 
 Code: [`client.py:702-743`](../../client.py#L702-L743). Docs: [`docs/guides/autoupdate.md:194-196`](../../docs/guides/autoupdate.md#L194-L196), [`docs/guides/autoupdate.md:301-302`](../../docs/guides/autoupdate.md#L301-L302), [`docs/CHANGELOG.md:98-100`](../../docs/CHANGELOG.md#L98-L100).
+
+Proposed answer: [CD-004](../for-agents/decision-records/CD-004-desktop-update-screen-restarts.md) (proposed, grounding: stated (the docstring of `_update_screen_desktop`))
 
 #### Q020 · Web tab reloads after the client restarts
 
@@ -197,6 +223,8 @@ Status: `open` · coverage: partial
 
 Code: [`crowdgpt/client/app/web_app.py:25-41`](../../crowdgpt/client/app/web_app.py#L25-L41), [`crowdgpt/client/app/web_app.py:139-141`](../../crowdgpt/client/app/web_app.py#L139-L141), [`crowdgpt/client/app/web.py:48-50`](../../crowdgpt/client/app/web.py#L48-L50). Docs: [`docs/guides/repair-mode.md:284-285`](../../docs/guides/repair-mode.md#L284-L285), [`docs/guides/autoupdate.md:301-305`](../../docs/guides/autoupdate.md#L301-L305).
 
+Proposed answer: [CD-005](../for-agents/decision-records/CD-005-web-tab-reloads-on-new-process.md) (proposed, grounding: stated (the change's discussion and tests))
+
 #### Q021 · Docker entrypoint keeps the crowdgpt package
 
 Status: `open` · coverage: partial
@@ -204,6 +232,8 @@ Status: `open` · coverage: partial
 Why is the whole `crowdgpt` folder in `UPDATABLE` in `docker/docker-entrypoint.sh` (L74-76), copied as a real copy into `/data/client` and replaced only when the image's `CLIENT_VERSION` is newer, while the rest of `/app` is only symlinked? What breaks if `crowdgpt/` stays a link into the image (an update would write package files into the image layer and lose them with the container)? Also, `crowdgpt/ng` and `crowdgpt/hivemind` are not signed but are copied too: intended? DOCKER.md section 7 says the updater replaces `client.py` and `client.html` and that the updated `client.py` brings its code, but never says the package lives in the volume.
 
 Code: [`docker/docker-entrypoint.sh:74-76`](../../docker/docker-entrypoint.sh#L74-L76). Docs: [`DOCKER.md:357-368`](../../DOCKER.md#L357-L368).
+
+Proposed answer: [CD-006](../for-agents/decision-records/CD-006-docker-copies-the-package.md) (proposed, grounding: stated (the entrypoint's comments))
 
 ### Signing and integrity
 
@@ -215,6 +245,8 @@ Status: `open` · coverage: partial
 
 Code: [`client.py:385-399`](../../client.py#L385-L399), [`client.py:401-406`](../../client.py#L401-L406). Docs: [`docs/guides/autoupdate.md:309-323`](../../docs/guides/autoupdate.md#L309-L323), [`docs/guides/dev-mode.md:69-81`](../../docs/guides/dev-mode.md#L69-L81), [`docs/guides/release-signing.md:268-268`](../../docs/guides/release-signing.md#L268).
 
+Proposed answer: [CD-058](../for-agents/decision-records/CD-058-saved-manifest-needs-valid-signature.md) (proposed, grounding: stated (the docstring and comment of `_signed_manifest`; `docs/guides/dev-mode.md`))
+
 ### Dev mode and repair
 
 #### Q023 · --re no longer abbreviates --register
@@ -224,6 +256,8 @@ Status: `open` · coverage: missing
 Only docs/CHANGELOG.md:117-118 records that `--re` stopped abbreviating `--register` once `--repair` was added in `crowdgpt/client/app/arguments.py`; no guide or README says so. Is that a deliberate, documented CLI break (and should README/`--help` tell users to write `--reg` or the full name), or an accepted side effect that needs no more than the changelog line?
 
 Code: [`crowdgpt/client/app/arguments.py:12-12`](../../crowdgpt/client/app/arguments.py#L12), [`crowdgpt/client/app/arguments.py:47-48`](../../crowdgpt/client/app/arguments.py#L47-L48). Docs: none.
+
+Proposed answer: [CD-071](../for-agents/decision-records/CD-071-re-no-longer-abbreviates-register.md) (proposed, grounding: not established)
 
 ### Ported from main, with restorations
 
@@ -235,6 +269,8 @@ The README row for `CROWDGPT_HOST_RAM_GUARD` says the guard refuses placements a
 
 Code: [`crowdgpt/client/training/degrade_ladder.py:46-52`](../../crowdgpt/client/training/degrade_ladder.py#L46-L52). Docs: [`README.md:377`](../../README.md#L377).
 
+Proposed answer: [CD-083](../for-agents/decision-records/CD-083-host-ram-guard-at-ladder-rung-6.md) (proposed, grounding: stated (decided in the review of #256; commit `8bee9fc`; issue #280, fix PR #281 for `main`))
+
 #### Q025 · Host-RAM guard restored after the model build
 
 Status: `open` · coverage: partial
@@ -242,6 +278,8 @@ Status: `open` · coverage: partial
 README's `CROWDGPT_HOST_RAM_GUARD` and `CROWDGPT_HOST_RAM_RESERVE_GB` rows give the switch, the 2 GiB default and the reason, but not the check that `run_single_round_wrapper` in `crowdgpt/client/training/rounds.py` makes after the model is built: it trims the heap first (`heap._trim_heap()`, so the transient of the build is not read as steady state), measures the model's host footprint against `_available_training_ram`, logs the shortfall with the four ways out, then ends the round, or raises `CohortAbort` in a cohort. Why abort the whole cohort rather than let this member drop out, and where should this sequence be described (TUNING-MODEL-TRAINING.md row 7/12)?
 
 Code: [`crowdgpt/client/training/rounds.py:132-150`](../../crowdgpt/client/training/rounds.py#L132-L150). Docs: [`README.md:377-378`](../../README.md#L377-L378).
+
+Proposed answer: [CD-082](../for-agents/decision-records/CD-082-host-ram-guard-after-model-build.md) (proposed, grounding: stated (decided in the review of #256; commit `8bee9fc`; the comment in `rounds.py`; issue #280, fix PR #281 for `main`))
 
 #### Q026 · Overview dashboard module no longer fetched
 
@@ -259,6 +297,8 @@ docs/guides/autoupdate.md step 9 describes the update screen, its constant-in-cl
 
 Code: [`client.py:459-462`](../../client.py#L459-L462). Docs: [`docs/guides/autoupdate.md:189-215`](../../docs/guides/autoupdate.md#L189-L215).
 
+Proposed answer: [CD-084](../for-agents/decision-records/CD-084-update-screen-keeps-its-own-palette.md) (proposed, grounding: inferred)
+
 ### Behaviour changes and fixes
 
 #### Q028 · One setting for the model-data address
@@ -269,6 +309,8 @@ The only doc mention is the offline-round paragraph in docs/TUNING-MODEL-TRAININ
 
 Code: [`crowdgpt/client/core/config.py:28-33`](../../crowdgpt/client/core/config.py#L28-L33), [`crowdgpt/client/transfer/dataset.py:39-44`](../../crowdgpt/client/transfer/dataset.py#L39-L44), [`crowdgpt/client/transfer/weights.py:70-71`](../../crowdgpt/client/transfer/weights.py#L70-L71), [`crowdgpt/client/transfer/weights.py:132-139`](../../crowdgpt/client/transfer/weights.py#L132-L139). Docs: [`docs/TUNING-MODEL-TRAINING.md:160-165`](../../docs/TUNING-MODEL-TRAINING.md#L160-L165).
 
+Proposed answer: [CD-079](../for-agents/decision-records/CD-079-modeldata-endpoint-setting.md) (proposed, grounding: stated (decided in the review of #256; commits `c43a32a`, `1411695`; the comment above `MODELDATA_ENDPOINT`))
+
 #### Q029 · Endpoint value validated, warned once
 
 Status: `open` · coverage: missing
@@ -277,6 +319,8 @@ What does a user see when `CROWDGPT_MODELDATA_ENDPOINT` is mistyped? `_parse_mod
 
 Code: [`crowdgpt/client/core/config.py:11-26`](../../crowdgpt/client/core/config.py#L11-L26), [`crowdgpt/client/app/cli.py:16-18`](../../crowdgpt/client/app/cli.py#L16-L18), [`crowdgpt/client/app/cli.py:40-40`](../../crowdgpt/client/app/cli.py#L40). Docs: none.
 
+Proposed answer: [CD-080](../for-agents/decision-records/CD-080-modeldata-endpoint-validated.md) (proposed, grounding: stated (decided in the review of #256; the docstring and comment in `config.py`; commit `1411695`))
+
 #### Q030 · Weight URLs may be on the set endpoint
 
 Status: `open` · coverage: missing
@@ -284,6 +328,8 @@ Status: `open` · coverage: missing
 Why does `_require_hf_url` in `crowdgpt/client/transfer/weights.py` accept the user's `CROWDGPT_MODELDATA_ENDPOINT` origin in addition to https://huggingface.co for coordinator-named weight URLs? The docstring gives the threat (a hostile coordinator pointing the client at a LAN host); no guide records that threat model or the same-origin rule (scheme, host, port, no userinfo), and SECURITY.md does not mention the weight-URL check. Should SECURITY.md say what the coordinator can and cannot make the client fetch, and why a user-set endpoint widens that on purpose?
 
 Code: [`crowdgpt/client/transfer/weights.py:50-66`](../../crowdgpt/client/transfer/weights.py#L50-L66). Docs: none.
+
+Proposed answer: [CD-081](../for-agents/decision-records/CD-081-weight-urls-on-the-set-endpoint.md) (proposed, grounding: stated (the docstring of `_require_hf_url`; commit `8bee9fc`; PR description))
 
 #### Q031 · Desktop window without pywebview names a way out
 
@@ -301,6 +347,8 @@ docs/ROCM_TUNING.md explains why gfx906 is pinned to the rocm6.0 index, and ment
 
 Code: [`installer.py:1114-1127`](../../installer.py#L1114-L1127), [`installer.py:1128-1148`](../../installer.py#L1128-L1148), [`installer.py:1236-1236`](../../installer.py#L1236), [`installer.py:443-458`](../../installer.py#L443-L458). Docs: [`docs/ROCM_TUNING.md:90-98`](../../docs/ROCM_TUNING.md#L90-L98), [`docs/ROCM_TUNING.md:115-118`](../../docs/ROCM_TUNING.md#L115-L118).
 
+Proposed answer: [CD-078](../for-agents/decision-records/CD-078-installer-rocm-hints.md) (proposed, grounding: stated (commit `925a46d`: the hints were ported from `install_old.sh`))
+
 #### Q033 · Dashboard GPU reader thread stops
 
 Status: `open` · coverage: missing
@@ -309,6 +357,8 @@ Why was a stop Event needed for the GPU-box thread started by `_gpu_live_start` 
 
 Code: [`crowdgpt/client/app/dash_glue.py:44-64`](../../crowdgpt/client/app/dash_glue.py#L44-L64), [`crowdgpt/client/app/gui.py:171-172`](../../crowdgpt/client/app/gui.py#L171-L172), [`crowdgpt/client/app/web_runner.py:63-63`](../../crowdgpt/client/app/web_runner.py#L63). Docs: none.
 
+Proposed answer: [CD-077](../for-agents/decision-records/CD-077-gpu-reader-thread-stops.md) (proposed, grounding: stated (decided in the review of #256; commit `af3faa4`; `docs/CHANGELOG.md`))
+
 #### Q034 · test&#95;client&#95;version&#95;is&#95;4&#95;24 removed
 
 Status: `open` · coverage: missing
@@ -316,6 +366,8 @@ Status: `open` · coverage: missing
 A test-only deletion with no documentation to point to. Is it right that no doc needs to say that no test pins CLIENT_VERSION (`test_client_version_is_4_24` in `tests/test_engram_q4_codec.py` failed on every release), or should the maintainer-checklist in docs/guides/autoupdate.md ("What a maintainer must keep in mind", the CLIENT_VERSION bump) say that releases need no test edits?
 
 Code: none. Docs: none.
+
+Proposed answer: [CD-076](../for-agents/decision-records/CD-076-client-version-test-removed.md) (proposed, grounding: stated (decided in the review of #256; commit `aec6ec7`; PR description))
 
 ### Developer tooling
 
@@ -327,6 +379,8 @@ Status: `open` · coverage: partial
 
 Code: [`scripts/offline_round.py:105-111`](../../scripts/offline_round.py#L105-L111), [`scripts/offline_round.py:130-134`](../../scripts/offline_round.py#L130-L134), [`scripts/offline_round.py:305-315`](../../scripts/offline_round.py#L305-L315). Docs: [`docs/TUNING-MODEL-TRAINING.md:175-176`](../../docs/TUNING-MODEL-TRAINING.md#L175-L176).
 
+Proposed answer: [CD-036](../for-agents/decision-records/CD-036-offline-launcher-stops-the-client.md) (proposed, grounding: stated (commit message `1411695`; comments in `scripts/offline_round.py`))
+
 #### Q036 · Async finalize is run against a server
 
 Status: `open` · coverage: partial
@@ -335,6 +389,8 @@ The docs say the client asks for an `async` finalize (202, then `GET /fl/submit/
 
 Code: [`tests/support/fake_coordinator.py:274-293`](../../tests/support/fake_coordinator.py#L274-L293), [`tests/support/fake_coordinator.py:217-229`](../../tests/support/fake_coordinator.py#L217-L229), [`scripts/offline_round.py:280-280`](../../scripts/offline_round.py#L280). Docs: [`docs/TUNING-MODEL-TRAINING.md:173-176`](../../docs/TUNING-MODEL-TRAINING.md#L173-L176).
 
+Proposed answer: [CD-037](../for-agents/decision-records/CD-037-offline-async-finalize.md) (proposed, grounding: stated (the client's own comments; commit messages `602efa1` and `1411695`))
+
 #### Q037 · Offline round bypasses any proxy
 
 Status: `open` · coverage: partial
@@ -342,6 +398,8 @@ Status: `open` · coverage: partial
 The docs explain the proxy bypass (`_child_env` adds 127.0.0.1 and localhost to NO_PROXY / no_proxy, keeping hosts already there) but not that `_child_env` also drops every `CROWDGPT_*` variable of the caller. Why: so a developer's `CROWDGPT_SERVER`, tokens or `CROWDGPT_PROFILE_LOG` never reach the offline child? And how does `--profile-log` still get through (it is an argument after `--`)?
 
 Code: [`scripts/offline_round.py:137-150`](../../scripts/offline_round.py#L137-L150), [`tests/test_e2e/test_offline_round.py:230-233`](../../tests/test_e2e/test_offline_round.py#L230-L233). Docs: [`docs/TUNING-MODEL-TRAINING.md:164-164`](../../docs/TUNING-MODEL-TRAINING.md#L164).
+
+Proposed answer: [CD-038](../for-agents/decision-records/CD-038-offline-round-no-proxy-no-env.md) (proposed, grounding: stated (docstring of `_child_env`; commit message `1411695`))
 
 ### Tests layout
 
@@ -353,6 +411,8 @@ The rule 'tests never import other tests; shared code lives in `tests/support/`'
 
 Code: [`tests/test_client/transfer/test_close_drain_rejected_upload.py:45-45`](../../tests/test_client/transfer/test_close_drain_rejected_upload.py#L45), [`tests/test_client/app/test_api_cli.py:15-15`](../../tests/test_client/app/test_api_cli.py#L15), [`tests/test_client/training/paradigms/test_mosaic.py:24-24`](../../tests/test_client/training/paradigms/test_mosaic.py#L24), [`tests/test_client/transfer/test_failover.py:18-18`](../../tests/test_client/transfer/test_failover.py#L18). Docs: [`docs/repo-architecture.md:321-323`](../../docs/repo-architecture.md#L321-L323).
 
+Proposed answer: [CD-026](../for-agents/decision-records/CD-026-tests-never-import-tests.md) (proposed, grounding: stated (commit message `439b733`; the PR description))
+
 #### Q039 · stub&#95;client: one loader for the client under stubs
 
 Status: `open` · coverage: partial
@@ -361,13 +421,17 @@ Status: `open` · coverage: partial
 
 Code: [`tests/support/stub_client.py:68-99`](../../tests/support/stub_client.py#L68-L99), [`tests/support/stub_client.py:39-53`](../../tests/support/stub_client.py#L39-L53). Docs: [`docs/repo-architecture.md:321-323`](../../docs/repo-architecture.md#L321-L323).
 
+Proposed answer: [CD-027](../for-agents/decision-records/CD-027-tests-stub-and-real-client-loaders.md) (proposed, grounding: stated (docstrings of `tests/support/stub_client.py` and `real_client.py`; commit message `439b733`))
+
 #### Q040 · client&#95;files: copy client.py and its package
 
 Status: `open` · coverage: partial
 
-`tests/support/client_files.py` `copy_client` copies client.py, the package and `docs/version.txt(.sig)` (skipping `release.txt*`, `release-pending.txt*`, `__pycache__`), and `private_package` swaps the package out of `sys.modules` and restores `sys.modules` and `sys.path` afterwards. Please confirm the reason to write down: without the signed manifest next to the copy, client.py treats it as an update to finish and fetches the package from the network, so the copy would not start offline. What guarantees does `private_package` give (own module instances, own stubs)?
+`tests/support/client_files.py` `copy_client` copies client.py, the package and `docs/version.txt(.sig)` (skipping `release.txt*`, `release-pending.txt*`, `__pycache__`), and `private_package` swaps the package out of `sys.modules` and restores `sys.modules` and `sys.path` afterwards. Please confirm the reason to write down. The docstring says: without the signed manifest next to the copy, client.py treats it as an update to finish and fetches the package from the network, so the copy would not start offline. The code contradicts that reason: a test copy without the manifest that has its package is a development build and fetches nothing (`_must_fetch` in `client.py`), and `docs/version.txt` at this commit lists no package files, so the copy is a development build either way (see CD-028). Why is the manifest copied, then? What guarantees does `private_package` give (own module instances, own stubs)?
 
 Code: [`tests/support/client_files.py:17-29`](../../tests/support/client_files.py#L17-L29), [`tests/support/client_files.py:36-52`](../../tests/support/client_files.py#L36-L52). Docs: [`docs/repo-architecture.md:324-325`](../../docs/repo-architecture.md#L324-L325).
+
+Proposed answer: [CD-028](../for-agents/decision-records/CD-028-tests-copy-client-with-its-manifest.md) (proposed, grounding: stated for `private_package` (its docstring); not established for copying the manifest (the docstring's reason contradicts `_must_fetch`))
 
 #### Q041 · real&#95;client: the client with real torch
 
@@ -377,6 +441,8 @@ Status: `open` · coverage: partial
 
 Code: [`tests/support/real_client.py:27-68`](../../tests/support/real_client.py#L27-L68). Docs: [`docs/repo-architecture.md:321-323`](../../docs/repo-architecture.md#L321-L323).
 
+Proposed answer: [CD-027](../for-agents/decision-records/CD-027-tests-stub-and-real-client-loaders.md) (proposed, grounding: stated (docstrings of `tests/support/stub_client.py` and `real_client.py`; commit message `439b733`))
+
 #### Q042 · fake&#95;models: one small model for paradigm tests
 
 Status: `open` · coverage: partial
@@ -385,6 +451,8 @@ Status: `open` · coverage: partial
 
 Code: [`tests/support/fake_models.py:21-53`](../../tests/support/fake_models.py#L21-L53), [`tests/support/fake_models.py:56-60`](../../tests/support/fake_models.py#L56-L60). Docs: [`docs/repo-architecture.md:321-323`](../../docs/repo-architecture.md#L321-L323).
 
+Proposed answer: [CD-029](../for-agents/decision-records/CD-029-tests-shared-fake-model.md) (proposed, grounding: stated (commit message `439b733`; docstrings of `fake_models.py` and `test_solo.py`))
+
 #### Q043 · Coverage config follows the package
 
 Status: `open` · coverage: partial
@@ -392,6 +460,8 @@ Status: `open` · coverage: partial
 `pyproject.toml` `[tool.coverage.report] include = ["crowdgpt/*", "client.py"]` and a `source` list that must still match the `-client` temporary copies named in `tests/support`. The docs say only 'coverage of `client.py` and `crowdgpt/`'. Why must `source` match the temporary copies (tests run a private copy of client.py, not the checkout's), and what is and is not measured as a result?
 
 Code: [`pyproject.toml:131-135`](../../pyproject.toml#L131-L135), [`pyproject.toml:121-125`](../../pyproject.toml#L121-L125). Docs: [`docs/repo-architecture.md:335-335`](../../docs/repo-architecture.md#L335), [`docs/repo-architecture.md:353-353`](../../docs/repo-architecture.md#L353).
+
+Proposed answer: [CD-030](../for-agents/decision-records/CD-030-coverage-config-follows-the-package.md) (proposed, grounding: stated (comments in `pyproject.toml`; commit message `017007e`), except the reason for `include` (inferred))
 
 ## Questions on the client
 

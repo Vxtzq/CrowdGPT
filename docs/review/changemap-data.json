@@ -1,6 +1,41 @@
 {
  "before": "225d8c6958cb404de4fbcf804d26ac892257f8bb",
  "after": "9ec61f29dbd6bd7851d4a3bacec81584c417d9f1",
+ "record_files": {
+  "CD-001": "CD-001-package-signed-whole.md",
+  "CD-002": "CD-002-apply-update-takes-two-files.md",
+  "CD-003": "CD-003-update-screen-waits-for-its-port.md",
+  "CD-004": "CD-004-desktop-update-screen-restarts.md",
+  "CD-005": "CD-005-web-tab-reloads-on-new-process.md",
+  "CD-006": "CD-006-docker-copies-the-package.md",
+  "CD-007": "CD-007-core-modules-and-qualified-names.md",
+  "CD-008": "CD-008-device-modules-by-question.md",
+  "CD-009": "CD-009-model-sotagpt-delegates.md",
+  "CD-010": "CD-010-transfer-everything-that-crosses-the-network.md",
+  "CD-012": "CD-012-app-mixins-for-large-classes.md",
+  "CD-016": "CD-016-dashboard-module-moved-unchanged.md",
+  "CD-021": "CD-021-docker-files-in-docker-folder.md",
+  "CD-022": "CD-022-delete-client-legacy-and-install-old.md",
+  "CD-026": "CD-026-tests-never-import-tests.md",
+  "CD-027": "CD-027-tests-stub-and-real-client-loaders.md",
+  "CD-028": "CD-028-tests-copy-client-with-its-manifest.md",
+  "CD-029": "CD-029-tests-shared-fake-model.md",
+  "CD-030": "CD-030-coverage-config-follows-the-package.md",
+  "CD-036": "CD-036-offline-launcher-stops-the-client.md",
+  "CD-037": "CD-037-offline-async-finalize.md",
+  "CD-038": "CD-038-offline-round-no-proxy-no-env.md",
+  "CD-058": "CD-058-saved-manifest-needs-valid-signature.md",
+  "CD-071": "CD-071-re-no-longer-abbreviates-register.md",
+  "CD-076": "CD-076-client-version-test-removed.md",
+  "CD-077": "CD-077-gpu-reader-thread-stops.md",
+  "CD-078": "CD-078-installer-rocm-hints.md",
+  "CD-079": "CD-079-modeldata-endpoint-setting.md",
+  "CD-080": "CD-080-modeldata-endpoint-validated.md",
+  "CD-081": "CD-081-weight-urls-on-the-set-endpoint.md",
+  "CD-082": "CD-082-host-ram-guard-after-model-build.md",
+  "CD-083": "CD-083-host-ram-guard-at-ladder-rung-6.md",
+  "CD-084": "CD-084-update-screen-keeps-its-own-palette.md"
+ },
  "entries": [
   {
    "id": "Q008",
@@ -71,7 +106,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "`core/throughput.py` (THROUGHPUT_FILE, THROUGHPUT_MIN_TRAIN_S = 120, THROUGHPUT_EMA = 0.5, one estimate per backend|GPU key) and `core/phase_timing.py` (`TimingRecorder`, `CROWDGPT_TIMING_LOG`) are one-line rows in the `core/` table. Why does the client report a measured tokens-per-second figure (`X-Client-Tokens-Per-Sec`) at all, why a 120 s minimum and a 0.5 moving average, and what is the timing log for next to `--profile-log`? Only code comments say so today."
+   "question": "`core/throughput.py` (THROUGHPUT_FILE, THROUGHPUT_MIN_TRAIN_S = 120, THROUGHPUT_EMA = 0.5, one estimate per backend|GPU key) and `core/phase_timing.py` (`TimingRecorder`, `CROWDGPT_TIMING_LOG`) are one-line rows in the `core/` table. Why does the client report a measured tokens-per-second figure (`X-Client-Tokens-Per-Sec`) at all, why a 120 s minimum and a 0.5 moving average, and what is the timing log for next to `--profile-log`? Only code comments say so today.",
+   "records": [
+    "CD-007"
+   ]
   },
   {
    "id": "Q009",
@@ -142,7 +180,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "Nothing explains how `device/vram_budget.py` (`install_hard_vram_cap`: on MPS it sets the process memory fraction to 1.0 so an oversized batch raises an OOM instead of swapping), `device/low_vram.py` (LOW_VRAM_GB = 2.0, LOW_VRAM_AUTO_MAX_GB = 4.5, LOW_VRAM_RESERVE_GB = 0.75) and `device/placement.py` (`_placement_budget_gb` = ram_gb - PLACEMENT_SAFETY_GB) fit together, nor why those thresholds. What is the order in which the budget, the low-VRAM switch, placement and the degrade ladder are decided, and why these values?"
+   "question": "Nothing explains how `device/vram_budget.py` (`install_hard_vram_cap`: on MPS it sets the process memory fraction to 1.0 so an oversized batch raises an OOM instead of swapping), `device/low_vram.py` (LOW_VRAM_GB = 2.0, LOW_VRAM_AUTO_MAX_GB = 4.5, LOW_VRAM_RESERVE_GB = 0.75) and `device/placement.py` (`_placement_budget_gb` = ram_gb - PLACEMENT_SAFETY_GB) fit together, nor why those thresholds. What is the order in which the budget, the low-VRAM switch, placement and the degrade ladder are decided, and why these values?",
+   "records": [
+    "CD-008"
+   ]
   },
   {
    "id": "Q010",
@@ -213,7 +254,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "`model/transformer.py` (SotaGPT, now 100 lines) calls `residency`, `block_runner`, `base_weights`, and the kernel, compile and residency choices are separate modules. Why were kernel choice (`kernel_select`), `torch.compile` (`compiling`) and block residency taken out of `SotaGPT`, and is there an ordering the docs should state (e.g. placement before compile, probe before kernel demotion)? Today only a table row each describes them."
+   "question": "`model/transformer.py` (SotaGPT, now 100 lines) calls `residency`, `block_runner`, `base_weights`, and the kernel, compile and residency choices are separate modules. Why were kernel choice (`kernel_select`), `torch.compile` (`compiling`) and block residency taken out of `SotaGPT`, and is there an ordering the docs should state (e.g. placement before compile, probe before kernel demotion)? Today only a table row each describes them.",
+   "records": [
+    "CD-009"
+   ]
   },
   {
    "id": "Q011",
@@ -279,7 +323,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "`transfer/transport.py` (`_fetch_with_retry`, orchestrator failover) and `transfer/chunked_upload.py` (`_chunked_submit_once`) hold the retry and failover policy, but no doc says it. How many attempts, on which errors, with what back-off, and when does the client switch to another orchestrator or give up on a chunked upload? Why is this the policy, and where in the docs should it live (project-architecture.md 'What crosses the network')?"
+   "question": "`transfer/transport.py` (`_fetch_with_retry`, orchestrator failover) and `transfer/chunked_upload.py` (`_chunked_submit_once`) hold the retry and failover policy, but no doc says it. How many attempts, on which errors, with what back-off, and when does the client switch to another orchestrator or give up on a chunked upload? Why is this the policy, and where in the docs should it live (project-architecture.md 'What crosses the network')?",
+   "records": [
+    "CD-010"
+   ]
   },
   {
    "scope": "Package layout",
@@ -409,7 +456,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "The docs say `Api` (`app/jsapi.py`) and `TerminalDashboard` (`app/tui.py`) are assembled from mixins, one concern each, but not why mixins rather than helper modules, and not why `--doctor` is three modules (`doctor`, `doctor_probes`, `doctor_report`). What does each split buy (testability, import order, file size), and is there a rule for when a new method goes in a mixin vs a new module?"
+   "question": "The docs say `Api` (`app/jsapi.py`) and `TerminalDashboard` (`app/tui.py`) are assembled from mixins, one concern each, but not why mixins rather than helper modules, and not why `--doctor` is three modules (`doctor`, `doctor_probes`, `doctor_report`). What does each split buy (testability, import order, file size), and is there a rule for when a new method goes in a mixin vs a new module?",
+   "records": [
+    "CD-012"
+   ]
   },
   {
    "scope": "Package layout",
@@ -593,7 +643,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "`app/dash_glue.py` (`_dash_start`, `_gpu_live_start`) is described by one table row. Why is the overview dashboard optional (`CROWDGPT_DASH=0`, 'any failure leaves the client as it was'), and what does `_gpu_live_start` read for the page's GPU box (memory, temperature, precision), from which tools, how often, and why did the glue move out of the same module as `dash.py`'s data code?"
+   "question": "`app/dash_glue.py` (`_dash_start`, `_gpu_live_start`) is described by one table row. Why is the overview dashboard optional (`CROWDGPT_DASH=0`, 'any failure leaves the client as it was'), and what does `_gpu_live_start` read for the page's GPU box (memory, temperature, precision), from which tools, how often, and why did the glue move out of the same module as `dash.py`'s data code?",
+   "records": [
+    "CD-016"
+   ]
   },
   {
    "scope": "Package layout",
@@ -920,7 +973,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "`docker/docker-compose.yml` builds with `context: ..` and `dockerfile: docker/Dockerfile`, and its header comment says `run.sh` passes the project name and root `.env` (the volume is `<project>_crowdgpt-data`). Why were `Dockerfile` and the seven compose files moved to `docker/`, and what must a user who ran `docker compose up` from the root do now so that the data volume keeps its old name? DOCKER.md gives the new commands but not the reason or the volume consequence."
+   "question": "`docker/docker-compose.yml` builds with `context: ..` and `dockerfile: docker/Dockerfile`, and its header comment says `run.sh` passes the project name and root `.env` (the volume is `<project>_crowdgpt-data`). Why were `Dockerfile` and the seven compose files moved to `docker/`, and what must a user who ran `docker compose up` from the root do now so that the data volume keeps its old name? DOCKER.md gives the new commands but not the reason or the volume consequence.",
+   "records": [
+    "CD-021"
+   ]
   },
   {
    "id": "Q015",
@@ -949,7 +1005,10 @@
    "implementation": "Deleted. installer.py already picks the ROCm 6.0 index for old AMD cards, so install_old.* had no remaining job.",
    "docs": [],
    "coverage": "missing",
-   "question": "`client_legacy.py` (the v3.2 client, 4,457 lines) and `install_old.sh` / `install_old.bat` are deleted; only docs/CHANGELOG.md (the 'removed' lines) records it, and no explanatory doc mentions them. Please confirm for docs/repo-architecture.md: nothing imported `client_legacy.py`, and `installer.py` already selects the ROCm 6.0 index for gfx906 / MI50 (`wheel_note = \"gfx906 -> rocm6.0\"`), so `install_old.*` had no job left. Should anyone still on the v3.2 client be pointed anywhere?"
+   "question": "`client_legacy.py` (the v3.2 client, 4,457 lines) and `install_old.sh` / `install_old.bat` are deleted; only docs/CHANGELOG.md (the 'removed' lines) records it, and no explanatory doc mentions them. Please confirm for docs/repo-architecture.md: nothing imported `client_legacy.py`, and `installer.py` already selects the ROCm 6.0 index for gfx906 / MI50 (`wheel_note = \"gfx906 -> rocm6.0\"`), so `install_old.*` had no job left. Should anyone still on the v3.2 client be pointed anywhere?",
+   "records": [
+    "CD-022"
+   ]
   },
   {
    "scope": "Package layout",
@@ -1092,7 +1151,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "Why were `crowd_sparse.py`, `crowd_dash.py` and the four `mx250_*.py` helpers fetched on first use, each under its own `sha256_*` manifest key, and what went wrong with that (a first use offline, code running before any check, one module downloaded at a time)? In the new code `_REMOTE_EXTRA` in `client.py` (L277-281) holds the hash of every package file, and `dash_glue.py` and `backend_setup.py` import `dash` and `lowmem.mx250.tiled` directly. The CHANGELOG only says they are \"part of the package\"."
+   "question": "Why were `crowd_sparse.py`, `crowd_dash.py` and the four `mx250_*.py` helpers fetched on first use, each under its own `sha256_*` manifest key, and what went wrong with that (a first use offline, code running before any check, one module downloaded at a time)? In the new code `_REMOTE_EXTRA` in `client.py` (L277-281) holds the hash of every package file, and `dash_glue.py` and `backend_setup.py` import `dash` and `lowmem.mx250.tiled` directly. The CHANGELOG only says they are \"part of the package\".",
+   "records": [
+    "CD-001"
+   ]
   },
   {
    "scope": "Self-update and the release branch",
@@ -1356,7 +1418,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "Why does `_apply_update` in `client.py` (L323-327) refuse a tuple of fewer than two strings but silently ignore anything after the first two, instead of refusing a third file? Is there still a caller, or an old-style updater, that can hand it `(client.py, client.html, crowd_sparse.py)`, and what is supposed to happen to that third file now that `crowd_sparse.py` is part of the package? The docs say what is refused but not who sends three files."
+   "question": "Why does `_apply_update` in `client.py` (L323-327) refuse a tuple of fewer than two strings but silently ignore anything after the first two, instead of refusing a third file? Is there still a caller, or an old-style updater, that can hand it `(client.py, client.html, crowd_sparse.py)`, and what is supposed to happen to that third file now that `crowd_sparse.py` is part of the package? The docs say what is refused but not who sends three files.",
+   "records": [
+    "CD-002"
+   ]
   },
   {
    "scope": "Self-update and the release branch",
@@ -1454,7 +1519,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "Why does `_update_screen_serve` in `client.py` (L641-691) retry a busy port every 3 s (`stop.wait(3.0)`), say so once on the terminal, and carry on with the download, instead of choosing another port or stopping the update? What is the usual case: an earlier client still holding 8765, or another GPU's web UI? The docs describe the page and its GET-only status, but not what a volunteer sees when the port is taken."
+   "question": "Why does `_update_screen_serve` in `client.py` (L641-691) retry a busy port every 3 s (`stop.wait(3.0)`), say so once on the terminal, and carry on with the download, instead of choosing another port or stopping the update? What is the usual case: an earlier client still holding 8765, or another GPU's web UI? The docs describe the page and its GET-only status, but not what a volunteer sees when the port is taken.",
+   "records": [
+    "CD-003"
+   ]
   },
   {
    "id": "Q019",
@@ -1489,7 +1557,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "Why does `_update_screen_desktop` in `client.py` (L702-743) run the fetch in a worker thread and restart the client afterwards, instead of opening the real window in the same process? Its docstring says \"pywebview starts once per process\": is that a pywebview/Qt limit on a second `webview.start()`? And why does closing the window exit with \"it continues at the next start\" rather than finishing the fetch in the background? The docs say the client restarts but not why it has to."
+   "question": "Why does `_update_screen_desktop` in `client.py` (L702-743) run the fetch in a worker thread and restart the client afterwards, instead of opening the real window in the same process? Its docstring says \"pywebview starts once per process\": is that a pywebview/Qt limit on a second `webview.start()`? And why does closing the window exit with \"it continues at the next start\" rather than finishing the fetch in the background? The docs say the client restarts but not why it has to.",
+   "records": [
+    "CD-004"
+   ]
   },
   {
    "scope": "Self-update and the release branch",
@@ -1578,7 +1649,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "`start_web` (`crowdgpt/client/app/web.py`) draws a random boot id for each process, puts it in the page and returns it from `/healthz`; the shim in `web_app.py` reloads when the event stream comes back and the id differs. Why compare a per-process id and not reload on every reconnect (a short network loss would wipe the page's state)? Which stale state forced it (the \"Repairing...\" overlay, the dev-mode notice), and why ask `/healthz` rather than the stream? Neither the id nor the check is described in any guide; repair-mode.md and autoupdate.md only say the tab reloads."
+   "question": "`start_web` (`crowdgpt/client/app/web.py`) draws a random boot id for each process, puts it in the page and returns it from `/healthz`; the shim in `web_app.py` reloads when the event stream comes back and the id differs. Why compare a per-process id and not reload on every reconnect (a short network loss would wipe the page's state)? Which stale state forced it (the \"Repairing...\" overlay, the dev-mode notice), and why ask `/healthz` rather than the stream? Neither the id nor the check is described in any guide; repair-mode.md and autoupdate.md only say the tab reloads.",
+   "records": [
+    "CD-005"
+   ]
   },
   {
    "scope": "Self-update and the release branch",
@@ -1844,7 +1918,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "Why is the whole `crowdgpt` folder in `UPDATABLE` in `docker/docker-entrypoint.sh` (L74-76), copied as a real copy into `/data/client` and replaced only when the image's `CLIENT_VERSION` is newer, while the rest of `/app` is only symlinked? What breaks if `crowdgpt/` stays a link into the image (an update would write package files into the image layer and lose them with the container)? Also, `crowdgpt/ng` and `crowdgpt/hivemind` are not signed but are copied too: intended? DOCKER.md section 7 says the updater replaces `client.py` and `client.html` and that the updated `client.py` brings its code, but never says the package lives in the volume."
+   "question": "Why is the whole `crowdgpt` folder in `UPDATABLE` in `docker/docker-entrypoint.sh` (L74-76), copied as a real copy into `/data/client` and replaced only when the image's `CLIENT_VERSION` is newer, while the rest of `/app` is only symlinked? What breaks if `crowdgpt/` stays a link into the image (an update would write package files into the image layer and lose them with the container)? Also, `crowdgpt/ng` and `crowdgpt/hivemind` are not signed but are copied too: intended? DOCKER.md section 7 says the updater replaces `client.py` and `client.html` and that the updated `client.py` brings its code, but never says the package lives in the volume.",
+   "records": [
+    "CD-006"
+   ]
   },
   {
    "scope": "Signing and integrity",
@@ -2123,7 +2200,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "`_signed_manifest` in `client.py` (L385-399) retries the signature with CRLF turned into LF \"for a Windows checkout\". `.gitattributes` already pins `docs/version.txt` and `.sig` to LF (release-signing.md says so), so which checkouts still contain CRLF there (an install made before `.gitattributes`, `core.autocrlf` set by hand)? Is the retry only a safety net, and does the same rule apply to `crowdgpt/release.txt`? The guides explain the signature rule and the hash rule for CRLF, not this retry."
+   "question": "`_signed_manifest` in `client.py` (L385-399) retries the signature with CRLF turned into LF \"for a Windows checkout\". `.gitattributes` already pins `docs/version.txt` and `.sig` to LF (release-signing.md says so), so which checkouts still contain CRLF there (an install made before `.gitattributes`, `core.autocrlf` set by hand)? Is the retry only a safety net, and does the same rule apply to `crowdgpt/release.txt`? The guides explain the signature rule and the hash rule for CRLF, not this retry.",
+   "records": [
+    "CD-058"
+   ]
   },
   {
    "scope": "Signing and integrity",
@@ -2853,7 +2933,10 @@
    "implementation": "Adding --repair makes --re ambiguous, so argparse refuses it; --reg and the full names still work. Nothing was written to keep the old abbreviation.",
    "docs": [],
    "coverage": "missing",
-   "question": "Only docs/CHANGELOG.md:117-118 records that `--re` stopped abbreviating `--register` once `--repair` was added in `crowdgpt/client/app/arguments.py`; no guide or README says so. Is that a deliberate, documented CLI break (and should README/`--help` tell users to write `--reg` or the full name), or an accepted side effect that needs no more than the changelog line?"
+   "question": "Only docs/CHANGELOG.md:117-118 records that `--re` stopped abbreviating `--register` once `--repair` was added in `crowdgpt/client/app/arguments.py`; no guide or README says so. Is that a deliberate, documented CLI break (and should README/`--help` tell users to write `--reg` or the full name), or an accepted side effect that needs no more than the changelog line?",
+   "records": [
+    "CD-071"
+   ]
   },
   {
    "id": "Q024",
@@ -2884,7 +2967,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "The README row for `CROWDGPT_HOST_RAM_GUARD` says the guard refuses placements and VRAM-degrade rungs that would leave less than the reserve free, to avoid a swap freeze. It does not say that rung 6 (hard CPU-only fallback in `crowdgpt/client/training/degrade_ladder.py`) is now guarded, nor what happens when it is skipped (the ladder moves on to `continue`, with the log \"rung 6 (CPU-only) would exceed the RAM reserve; skipping\"). No doc describes the ladder rungs at all. What happens to the round when the last rung is skipped, and why is rung 6 asked with `engram_on_gpu=False` and no GPU layers?"
+   "question": "The README row for `CROWDGPT_HOST_RAM_GUARD` says the guard refuses placements and VRAM-degrade rungs that would leave less than the reserve free, to avoid a swap freeze. It does not say that rung 6 (hard CPU-only fallback in `crowdgpt/client/training/degrade_ladder.py`) is now guarded, nor what happens when it is skipped (the ladder moves on to `continue`, with the log \"rung 6 (CPU-only) would exceed the RAM reserve; skipping\"). No doc describes the ladder rungs at all. What happens to the round when the last rung is skipped, and why is rung 6 asked with `engram_on_gpu=False` and no GPU layers?",
+   "records": [
+    "CD-083"
+   ]
   },
   {
    "id": "Q025",
@@ -2915,7 +3001,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "README's `CROWDGPT_HOST_RAM_GUARD` and `CROWDGPT_HOST_RAM_RESERVE_GB` rows give the switch, the 2 GiB default and the reason, but not the check that `run_single_round_wrapper` in `crowdgpt/client/training/rounds.py` makes after the model is built: it trims the heap first (`heap._trim_heap()`, so the transient of the build is not read as steady state), measures the model's host footprint against `_available_training_ram`, logs the shortfall with the four ways out, then ends the round, or raises `CohortAbort` in a cohort. Why abort the whole cohort rather than let this member drop out, and where should this sequence be described (TUNING-MODEL-TRAINING.md row 7/12)?"
+   "question": "README's `CROWDGPT_HOST_RAM_GUARD` and `CROWDGPT_HOST_RAM_RESERVE_GB` rows give the switch, the 2 GiB default and the reason, but not the check that `run_single_round_wrapper` in `crowdgpt/client/training/rounds.py` makes after the model is built: it trims the heap first (`heap._trim_heap()`, so the transient of the build is not read as steady state), measures the model's host footprint against `_available_training_ram`, logs the shortfall with the four ways out, then ends the round, or raises `CohortAbort` in a cohort. Why abort the whole cohort rather than let this member drop out, and where should this sequence be described (TUNING-MODEL-TRAINING.md row 7/12)?",
+   "records": [
+    "CD-082"
+   ]
   },
   {
    "id": "Q026",
@@ -2991,7 +3080,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "docs/guides/autoupdate.md step 9 describes the update screen, its constant-in-client.py rule and its five languages, but not its look. Why does the page in `client.py` repeat the dashboard's light and dark colour variables (`--bg`, `--accent`, `--accent-dim`, ...) instead of sharing them with `client.html`, how does it pick the theme (saved `crowdgpt-theme` in localStorage, else the browser's dark preference), and what keeps the two palettes from drifting apart (is there a test)?"
+   "question": "docs/guides/autoupdate.md step 9 describes the update screen, its constant-in-client.py rule and its five languages, but not its look. Why does the page in `client.py` repeat the dashboard's light and dark colour variables (`--bg`, `--accent`, `--accent-dim`, ...) instead of sharing them with `client.html`, how does it pick the theme (saved `crowdgpt-theme` in localStorage, else the browser's dark preference), and what keeps the two palettes from drifting apart (is there a test)?",
+   "records": [
+    "CD-084"
+   ]
   },
   {
    "id": "Q028",
@@ -3047,7 +3139,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "The only doc mention is the offline-round paragraph in docs/TUNING-MODEL-TRAINING.md (the fake coordinator is reached through `CROWDGPT_MODELDATA_ENDPOINT`). The README and DOCKER.md environment tables do not list `CROWDGPT_MODELDATA_ENDPOINT` (default https://huggingface.co, set in `crowdgpt/client/core/config.py`), and no doc says which downloads use it (token shards, default and fallback weights, post-round prefetch in `transfer/dataset.py` and `transfer/weights.py`), why it is a setting of its own rather than Hugging Face's `HF_ENDPOINT`, or that `--doctor` still probes huggingface.co directly. What is it supported for besides tests (mirrors?), and should it be in the README table?"
+   "question": "The only doc mention is the offline-round paragraph in docs/TUNING-MODEL-TRAINING.md (the fake coordinator is reached through `CROWDGPT_MODELDATA_ENDPOINT`). The README and DOCKER.md environment tables do not list `CROWDGPT_MODELDATA_ENDPOINT` (default https://huggingface.co, set in `crowdgpt/client/core/config.py`), and no doc says which downloads use it (token shards, default and fallback weights, post-round prefetch in `transfer/dataset.py` and `transfer/weights.py`), why it is a setting of its own rather than Hugging Face's `HF_ENDPOINT`, or that `--doctor` still probes huggingface.co directly. What is it supported for besides tests (mirrors?), and should it be in the README table?",
+   "records": [
+    "CD-079"
+   ]
   },
   {
    "id": "Q029",
@@ -3076,7 +3171,10 @@
    "implementation": "Only http(s)://host[:port] is used (a path of / at most, no user name, query or fragment). Anything else falls back to the default and the client logs one warning at start-up; importing config logs nothing.",
    "docs": [],
    "coverage": "missing",
-   "question": "What does a user see when `CROWDGPT_MODELDATA_ENDPOINT` is mistyped? `_parse_modeldata_endpoint` in `crowdgpt/client/core/config.py` accepts only `http(s)://host[:port]` (path `/` at most, no userinfo/query/fragment), falls back to https://huggingface.co and logs one warning from `_warn_about_config` in `crowdgpt/client/app/cli.py`; only docs/CHANGELOG.md:129-131 says this. Why is a bad value ignored with a warning instead of refusing to start, and why must config import log nothing (the warning is deferred to start-up)?"
+   "question": "What does a user see when `CROWDGPT_MODELDATA_ENDPOINT` is mistyped? `_parse_modeldata_endpoint` in `crowdgpt/client/core/config.py` accepts only `http(s)://host[:port]` (path `/` at most, no userinfo/query/fragment), falls back to https://huggingface.co and logs one warning from `_warn_about_config` in `crowdgpt/client/app/cli.py`; only docs/CHANGELOG.md:129-131 says this. Why is a bad value ignored with a warning instead of refusing to start, and why must config import log nothing (the warning is deferred to start-up)?",
+   "records": [
+    "CD-080"
+   ]
   },
   {
    "id": "Q030",
@@ -3101,7 +3199,10 @@
    "implementation": "_require_hf_url accepts the same origin check for https://huggingface.co and, when set, the origin of CROWDGPT_MODELDATA_ENDPOINT (scheme, host and port, no user name). Any other host is still refused and the error names both allowed origins.",
    "docs": [],
    "coverage": "missing",
-   "question": "Why does `_require_hf_url` in `crowdgpt/client/transfer/weights.py` accept the user's `CROWDGPT_MODELDATA_ENDPOINT` origin in addition to https://huggingface.co for coordinator-named weight URLs? The docstring gives the threat (a hostile coordinator pointing the client at a LAN host); no guide records that threat model or the same-origin rule (scheme, host, port, no userinfo), and SECURITY.md does not mention the weight-URL check. Should SECURITY.md say what the coordinator can and cannot make the client fetch, and why a user-set endpoint widens that on purpose?"
+   "question": "Why does `_require_hf_url` in `crowdgpt/client/transfer/weights.py` accept the user's `CROWDGPT_MODELDATA_ENDPOINT` origin in addition to https://huggingface.co for coordinator-named weight URLs? The docstring gives the threat (a hostile coordinator pointing the client at a LAN host); no guide records that threat model or the same-origin rule (scheme, host, port, no userinfo), and SECURITY.md does not mention the weight-URL check. Should SECURITY.md say what the coordinator can and cannot make the client fetch, and why a user-set endpoint widens that on purpose?",
+   "records": [
+    "CD-081"
+   ]
   },
   {
    "id": "Q031",
@@ -3182,7 +3283,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "docs/ROCM_TUNING.md explains why gfx906 is pinned to the rocm6.0 index, and mentions `HSA_OVERRIDE_GFX_VERSION` only for `arch_supported=False`. Nothing says that `installer.py` reads `rocminfo` once (`_rocminfo`) and logs a hint per architecture (`_rocm_arch_hint`: HSA_OVERRIDE_GFX_VERSION=9.0.6 for gfx906, 10.3.0 for gfx103x, 11.0.0 for gfx110x, nothing for gfx120x, a generic line otherwise), nor why those values. Where did those overrides come from, are they validated on hardware, and why is gfx120x (RX 9000) silent? Also: why does `embedded_ico_bytes` read the icon from `crowdgpt/client/app/icons.py` first, with `client.py` as fallback?"
+   "question": "docs/ROCM_TUNING.md explains why gfx906 is pinned to the rocm6.0 index, and mentions `HSA_OVERRIDE_GFX_VERSION` only for `arch_supported=False`. Nothing says that `installer.py` reads `rocminfo` once (`_rocminfo`) and logs a hint per architecture (`_rocm_arch_hint`: HSA_OVERRIDE_GFX_VERSION=9.0.6 for gfx906, 10.3.0 for gfx103x, 11.0.0 for gfx110x, nothing for gfx120x, a generic line otherwise), nor why those values. Where did those overrides come from, are they validated on hardware, and why is gfx120x (RX 9000) silent? Also: why does `embedded_ico_bytes` read the icon from `crowdgpt/client/app/icons.py` first, with `client.py` as fallback?",
+   "records": [
+    "CD-078"
+   ]
   },
   {
    "id": "Q033",
@@ -3217,7 +3321,10 @@
    "implementation": "_gpu_live_start keeps a stop Event on the api and waits on it, so setting it ends the thread at once and no reading is emitted afterwards. run_gui sets it in a finally after the window closes; run_web sets it before it stops the server.",
    "docs": [],
    "coverage": "missing",
-   "question": "Why was a stop Event needed for the GPU-box thread started by `_gpu_live_start` in `crowdgpt/client/app/dash_glue.py`? docs/repo-architecture.md:220 only lists `dash_glue` as feeding the GPU box, and docs/CHANGELOG.md:67-68 has one line. What was observable before (a thread running after the window closed or after `run_web` stopped the server), and should the dashboard lifecycle (`_dash_start`, `_gpu_live_stop` called from `run_gui` and `run_web`) be written down somewhere?"
+   "question": "Why was a stop Event needed for the GPU-box thread started by `_gpu_live_start` in `crowdgpt/client/app/dash_glue.py`? docs/repo-architecture.md:220 only lists `dash_glue` as feeding the GPU box, and docs/CHANGELOG.md:67-68 has one line. What was observable before (a thread running after the window closed or after `run_web` stopped the server), and should the dashboard lifecycle (`_dash_start`, `_gpu_live_stop` called from `run_gui` and `run_web`) be written down somewhere?",
+   "records": [
+    "CD-077"
+   ]
   },
   {
    "id": "Q034",
@@ -3236,7 +3343,10 @@
    "implementation": "Deleted. The q4 capability it came with stays covered through its header by test_headers_advertise_engram_q4_capability.",
    "docs": [],
    "coverage": "missing",
-   "question": "A test-only deletion with no documentation to point to. Is it right that no doc needs to say that no test pins CLIENT_VERSION (`test_client_version_is_4_24` in `tests/test_engram_q4_codec.py` failed on every release), or should the maintainer-checklist in docs/guides/autoupdate.md (\"What a maintainer must keep in mind\", the CLIENT_VERSION bump) say that releases need no test edits?"
+   "question": "A test-only deletion with no documentation to point to. Is it right that no doc needs to say that no test pins CLIENT_VERSION (`test_client_version_is_4_24` in `tests/test_engram_q4_codec.py` failed on every release), or should the maintainer-checklist in docs/guides/autoupdate.md (\"What a maintainer must keep in mind\", the CLIENT_VERSION bump) say that releases need no test edits?",
+   "records": [
+    "CD-076"
+   ]
   },
   {
    "scope": "Developer tooling",
@@ -3503,7 +3613,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "`scripts/offline_round.py` `_stop` (terminate, wait 10 s, then kill) and `_end_on_signals` (SIGTERM and SIGHUP become `SystemExit(128 + signum)`, a signal already ignored such as SIGHUP under `nohup` stays ignored, a second signal does not interrupt the clean-up) are described as 'Ctrl-C, SIGTERM stops the client and deletes the temporary folder'. Why 10 s, why handle SIGHUP and leave `nohup` alone, and what is left behind after `kill -9` of the launcher?"
+   "question": "`scripts/offline_round.py` `_stop` (terminate, wait 10 s, then kill) and `_end_on_signals` (SIGTERM and SIGHUP become `SystemExit(128 + signum)`, a signal already ignored such as SIGHUP under `nohup` stays ignored, a second signal does not interrupt the clean-up) are described as 'Ctrl-C, SIGTERM stops the client and deletes the temporary folder'. Why 10 s, why handle SIGHUP and leave `nohup` alone, and what is left behind after `kill -9` of the launcher?",
+   "records": [
+    "CD-036"
+   ]
   },
   {
    "id": "Q036",
@@ -3544,7 +3657,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "The docs say the client asks for an `async` finalize (202, then `GET /fl/submit/status`) and that `sync-finalize` answers at once. They do not say why the client asks for async (which coordinator or proxy timeout does it avoid?), nor that `scripts/offline_round.py` fails the run in two cases: `finalize == 'async'` and the result never collected, and a sync finalize outside the `sync-finalize` scenario ('the client did not ask for an asynchronous finalize'). Please give the reason for async finalize and whether both checks should be documented."
+   "question": "The docs say the client asks for an `async` finalize (202, then `GET /fl/submit/status`) and that `sync-finalize` answers at once. They do not say why the client asks for async (which coordinator or proxy timeout does it avoid?), nor that `scripts/offline_round.py` fails the run in two cases: `finalize == 'async'` and the result never collected, and a sync finalize outside the `sync-finalize` scenario ('the client did not ask for an asynchronous finalize'). Please give the reason for async finalize and whether both checks should be documented.",
+   "records": [
+    "CD-037"
+   ]
   },
   {
    "id": "Q037",
@@ -3574,7 +3690,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "The docs explain the proxy bypass (`_child_env` adds 127.0.0.1 and localhost to NO_PROXY / no_proxy, keeping hosts already there) but not that `_child_env` also drops every `CROWDGPT_*` variable of the caller. Why: so a developer's `CROWDGPT_SERVER`, tokens or `CROWDGPT_PROFILE_LOG` never reach the offline child? And how does `--profile-log` still get through (it is an argument after `--`)?"
+   "question": "The docs explain the proxy bypass (`_child_env` adds 127.0.0.1 and localhost to NO_PROXY / no_proxy, keeping hosts already there) but not that `_child_env` also drops every `CROWDGPT_*` variable of the caller. Why: so a developer's `CROWDGPT_SERVER`, tokens or `CROWDGPT_PROFILE_LOG` never reach the offline child? And how does `--profile-log` still get through (it is an argument after `--`)?",
+   "records": [
+    "CD-038"
+   ]
   },
   {
    "scope": "Developer tooling",
@@ -3884,7 +4003,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "The rule 'tests never import other tests; shared code lives in `tests/support/`' is stated without its reason: 28 test files used to import another test file, so a test ran only if another file was importable and moving one broke the rest. Is that the reason to document, and is the rule enforced by anything (a test or CI check that fails on `from tests.test_... import`), or only by convention?"
+   "question": "The rule 'tests never import other tests; shared code lives in `tests/support/`' is stated without its reason: 28 test files used to import another test file, so a test ran only if another file was importable and moving one broke the rest. Is that the reason to document, and is the rule enforced by anything (a test or CI check that fails on `from tests.test_... import`), or only by convention?",
+   "records": [
+    "CD-026"
+   ]
   },
   {
    "id": "Q039",
@@ -3925,7 +4047,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "`tests/support/stub_client.py` (`_load_client`, `_install_stubs`) loads client.py from a temporary copy and working directory with torch, numpy and requests replaced by stubs, 'so its checkpoints/ migration never touches a real folder'. When should a test use `stub_client` rather than `real_client`, which names does `_install_stubs` replace, and does it now depend on `client_files.copy_client`? The docs list it in one parenthesis."
+   "question": "`tests/support/stub_client.py` (`_load_client`, `_install_stubs`) loads client.py from a temporary copy and working directory with torch, numpy and requests replaced by stubs, 'so its checkpoints/ migration never touches a real folder'. When should a test use `stub_client` rather than `real_client`, which names does `_install_stubs` replace, and does it now depend on `client_files.copy_client`? The docs list it in one parenthesis.",
+   "records": [
+    "CD-027"
+   ]
   },
   {
    "id": "Q040",
@@ -3961,7 +4086,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "`tests/support/client_files.py` `copy_client` copies client.py, the package and `docs/version.txt(.sig)` (skipping `release.txt*`, `release-pending.txt*`, `__pycache__`), and `private_package` swaps the package out of `sys.modules` and restores `sys.modules` and `sys.path` afterwards. Please confirm the reason to write down: without the signed manifest next to the copy, client.py treats it as an update to finish and fetches the package from the network, so the copy would not start offline. What guarantees does `private_package` give (own module instances, own stubs)?"
+   "question": "`tests/support/client_files.py` `copy_client` copies client.py, the package and `docs/version.txt(.sig)` (skipping `release.txt*`, `release-pending.txt*`, `__pycache__`), and `private_package` swaps the package out of `sys.modules` and restores `sys.modules` and `sys.path` afterwards. Please confirm the reason to write down. The docstring says: without the signed manifest next to the copy, client.py treats it as an update to finish and fetches the package from the network, so the copy would not start offline. The code contradicts that reason: a test copy without the manifest that has its package is a development build and fetches nothing (`_must_fetch` in `client.py`), and `docs/version.txt` at this commit lists no package files, so the copy is a development build either way (see CD-028). Why is the manifest copied, then? What guarantees does `private_package` give (own module instances, own stubs)?",
+   "records": [
+    "CD-028"
+   ]
   },
   {
    "id": "Q041",
@@ -3992,7 +4120,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "`tests/support/real_client.py` (`_load_real_client`, `_REAL` = the module and its folder, or None without torch) is the loader for tests that need real numerics, used to skip them where torch is absent. Which tests use it, how is the skip done, and why does it need its own loader instead of `stub_client`? The docs mention it only by name."
+   "question": "`tests/support/real_client.py` (`_load_real_client`, `_REAL` = the module and its folder, or None without torch) is the loader for tests that need real numerics, used to skip them where torch is absent. Which tests use it, how is the skip done, and why does it need its own loader instead of `stub_client`? The docs mention it only by name.",
+   "records": [
+    "CD-027"
+   ]
   },
   {
    "id": "Q042",
@@ -4033,7 +4164,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "`tests/support/fake_models.py` (`_FakeModel`, `_batch`) is 'the attributes the paradigm code reads from SotaGPT', and `delta_models.py` does the same for the delta layout. Which SotaGPT attributes are in that contract, and what keeps the fake from drifting when SotaGPT or a paradigm changes (is there a test comparing them)?"
+   "question": "`tests/support/fake_models.py` (`_FakeModel`, `_batch`) is 'the attributes the paradigm code reads from SotaGPT', and `delta_models.py` does the same for the delta layout. Which SotaGPT attributes are in that contract, and what keeps the fake from drifting when SotaGPT or a paradigm changes (is there a test comparing them)?",
+   "records": [
+    "CD-029"
+   ]
   },
   {
    "id": "Q043",
@@ -4079,7 +4213,10 @@
     }
    ],
    "coverage": "partial",
-   "question": "`pyproject.toml` `[tool.coverage.report] include = [\"crowdgpt/*\", \"client.py\"]` and a `source` list that must still match the `-client` temporary copies named in `tests/support`. The docs say only 'coverage of `client.py` and `crowdgpt/`'. Why must `source` match the temporary copies (tests run a private copy of client.py, not the checkout's), and what is and is not measured as a result?"
+   "question": "`pyproject.toml` `[tool.coverage.report] include = [\"crowdgpt/*\", \"client.py\"]` and a `source` list that must still match the `-client` temporary copies named in `tests/support`. The docs say only 'coverage of `client.py` and `crowdgpt/`'. Why must `source` match the temporary copies (tests run a private copy of client.py, not the checkout's), and what is and is not measured as a result?",
+   "records": [
+    "CD-030"
+   ]
   }
  ],
  "modules": [

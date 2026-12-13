@@ -70,6 +70,9 @@ section.scope>h2 small{color:var(--muted);font-weight:400;font-variant-numeric:t
 .badge.explained{color:var(--ok)} .badge.partial{color:var(--part)} .badge.missing{color:var(--miss)}
 .q{margin-top:8px;padding:8px 10px;border-radius:6px;background:var(--part-bg);font-size:.85rem}
 .q b{font-weight:600}
+.recs{margin-top:4px;font-size:.82rem}
+.recs a{font-family:var(--mono);font-size:.76rem;padding:1px 6px;border-radius:4px;background:var(--doc-bg);color:var(--doc);text-decoration:none;margin-left:4px}
+.recs a:hover{text-decoration:underline}
 .qid{font-family:var(--mono);font-size:.74rem;font-weight:500;padding:1px 6px;border-radius:4px;background:var(--doc-bg);color:var(--doc);margin-right:6px;white-space:nowrap}
 .badge.open{color:var(--part)} .badge.resolved{color:var(--ok)}
 .contra{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin-bottom:10px;font-size:.88rem}
@@ -137,6 +140,8 @@ fetch('changemap-data.json').then(r => r.json()).then(DATA => {
 
 const BEFORE_URL = "https://github.com/Vxtzq/CrowdGPT/blob/" + DATA.before + "/";
 const AFTER_URL = "https://github.com/Vxtzq/CrowdGPT/blob/" + DATA.after + "/";
+// Decision records of #256 (proposed answers): they are on main only once #256 is merged, so the links 404 until then.
+const RECORD_URL = "https://github.com/Vxtzq/CrowdGPT/blob/main/docs/for-agents/decision-records/";
 const MODS = DATA.modules || [];
 const CONTRA = DATA.contradictions || [];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -168,10 +173,12 @@ function docs(list, q){
   if (!list || !list.length) return `<div class="docs"><span class="lbl2">Documentation</span><div class="none">none</div></div>`;
   return `<div class="docs"><span class="lbl2">Documentation</span>` + list.map(r => chip(r, "doc", AFTER_URL, q)).join("") + `</div>`;
 }
+const recs = o => (o.records && o.records.length)
+  ? `<div class="recs">Proposed answer:` + o.records.map(cd => `<a href="${esc(RECORD_URL + ((DATA.record_files || {})[cd] || ""))}" target="_blank" rel="noopener">${esc(cd)}</a>`).join("") + `</div>` : "";
 const badge = c => c ? `<span class="badge ${esc(c)}">${esc(c)}</span>` : "";
 const qtag = o => o.id ? `<span class="qid">${esc(o.id)}</span>` : "";
 const stat = o => o.id ? badge(o.status || "open") : "";
-const text = o => [o.id, o.title, o.says_doc, o.says_code, o.status, o.change, o.item, o.what, o.problem, o.implementation, o.question,
+const text = o => [o.id, ...(o.records || []), o.title, o.says_doc, o.says_code, o.status, o.change, o.item, o.what, o.problem, o.implementation, o.question,
   ...[...(o.before||[]), ...(o.after||[]), ...(o.docs||[]), ...(o.code||[]), ...(o.doc||[])].map(r => r.file + " " + (r.symbol||""))].join(" ").toLowerCase();
 const counts = list => list.reduce((a, o) => (a[o.coverage || "unknown"] = (a[o.coverage || "unknown"] || 0) + 1, a), {});
 function statsLine(){
@@ -198,7 +205,7 @@ function renderChanges(q){
         `<div class="cell"><span class="lbl">Problem</span><p>${hl(e.problem, q)}</p></div><div class="arrow" aria-hidden="true">→</div>` +
         `<div class="cell"><span class="lbl">In #256</span>${refs(e.after, "add", q)}</div><div class="arrow" aria-hidden="true">→</div>` +
         `<div class="cell"><span class="lbl">Implementation</span><p>${hl(e.implementation, q)}</p>${docs(e.docs, q)}</div>` +
-        (e.question ? `<div class="q" style="grid-column:1/-1"><b>Question ${esc(e.id || "")}:</b> ${hl(e.question, q)}</div>` : "") + `</article>`).join("") +
+        (e.question ? `<div class="q" style="grid-column:1/-1"><b>Question ${esc(e.id || "")}:</b> ${hl(e.question, q)}${recs(e)}</div>` : "") + `</article>`).join("") +
       `</section>`;
   }
   return [html, shown, DATA.entries.length];
@@ -214,7 +221,7 @@ function renderModules(q){
       `<div class="cell"><span class="lbl2" style="color:var(--muted);font-size:.7rem;text-transform:uppercase;letter-spacing:.06em">Code</span>${refs(m.code, "add", q)}</div>` +
       `<div class="cell"><p>${hl(m.what, q)}</p></div>` +
       `<div class="cell">${docs(m.docs, q)}</div>` +
-      (m.question ? `<div class="q"><b>Question ${esc(m.id || "")}:</b> ${hl(m.question, q)}</div>` : "") + `</article>`).join("") + `</section>`;
+      (m.question ? `<div class="q"><b>Question ${esc(m.id || "")}:</b> ${hl(m.question, q)}${recs(m)}</div>` : "") + `</article>`).join("") + `</section>`;
   }
   return [html, shown, MODS.length];
 }
@@ -224,7 +231,7 @@ function renderContradictions(q){
   const html = items.map(c => `<article class="contra" id="${esc(c.id)}"><h3>${qtag(c)}${hl(c.title, q)}${stat(c)}</h3>` +
     `<div class="two"><div><span class="lbl2">The docs say</span><p>${hl(c.says_doc, q)}</p>${refs(c.doc, "doc", q)}</div>` +
     `<div><span class="lbl2">The code does</span><p>${hl(c.says_code, q)}</p>${refs(c.code, "add", q)}</div></div>` +
-    `<div class="q"><b>Question:</b> ${hl(c.question, q)}</div></article>`).join("");
+    `<div class="q"><b>Question:</b> ${hl(c.question, q)}${recs(c)}</div></article>`).join("");
   return [html, items.length, CONTRA.length];
 }
 function renderQuestions(q){
@@ -235,7 +242,7 @@ function renderQuestions(q){
     ...MODS.filter(m => m.question).map(m => ({src: `Module · ${m.category} · <code>${esc(m.item)}</code>`, cov: m.coverage, qq: m.question, o: m, raw: true})),
   ].filter(r => !q || text(r.o).includes(q.toLowerCase()));
   const html = rows.length ? `<ol class="qlist" style="list-style:none">` + rows.map(r =>
-    `<li id="q-${esc(r.o.id)}"><span class="src">${qtag(r.o)}${r.raw ? r.src : esc(r.src)}${badge(r.cov)}${stat(r.o)}</span>${hl(r.qq, q)}</li>`).join("") + `</ol>` : "";
+    `<li id="q-${esc(r.o.id)}"><span class="src">${qtag(r.o)}${r.raw ? r.src : esc(r.src)}${badge(r.cov)}${stat(r.o)}</span>${hl(r.qq, q)}${recs(r.o)}</li>`).join("") + `</ol>` : "";
   const total = CONTRA.length + DATA.entries.filter(e => e.question).length + MODS.filter(m => m.question).length;
   return [html, rows.length, total];
 }
