@@ -22,7 +22,11 @@ uv run crowdgpt-offline-round --profile full -- --profile-log profile.jsonl
 uv run crowdgpt-offline-round --profile full --autocast fp32 -- --profile-log profile.jsonl --vram-gb 8
 ```
 
-Every round appends to the file and logs a `[PROFILE]` report when it ends. A profiled round is
+Every round that trains appends to the file and logs a `[PROFILE]` report when it ends; a round
+that never reaches a training step (no task, say) logs none. The profiler never stops a round: a path
+it cannot use turns it off for that round (`[PROFILE] off for this round: …`), a file it cannot write
+is named in the report (`[PROFILE] could not write …`), and an error while reporting is logged and
+ignored. A profiled round is
 slightly slower than a normal one: to time a GPU, the client waits for the device to finish its
 queue at both ends of every timed section.
 

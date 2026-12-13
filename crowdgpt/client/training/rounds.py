@@ -18,7 +18,7 @@ log = logging.getLogger("client")
 
 def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     timing = phase_timing.TimingRecorder.from_env()
-    prof = profiler.begin(memory=lambda: memory_probe.snapshot(device_state.train_device), sync=lambda: memory_probe.sync(device_state.train_device))
+    prof = profiler.begin(memory=lambda: memory_probe.snapshot(device_state.train_device), sync=lambda: memory_probe.sync(device_state.train_device), emit=emit)
     round_started = time.monotonic()
     timing_handoff = False
     h = {"Authorization": f"Bearer {at}"} if at else {}

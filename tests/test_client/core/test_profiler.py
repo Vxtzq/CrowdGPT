@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -104,6 +105,42 @@ class Sections(unittest.TestCase):
         self.assertTrue(all(event == "log" and text.startswith("[PROFILE]") for event, text in lines))
         self.assertTrue(any(" step " in text for _e, text in lines))
         self.assertIn(str(self.path), lines[-1][1])
+
+
+class NeverBreaksTheRound(unittest.TestCase):
+    """A profiler problem must never take a round down nor skip its clean-up (heartbeat, memory)."""
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(lambda: setattr(profiler, "_ACTIVE", None))
+        self.lines = []; self.emit = lambda event, text: self.lines.append(text)
+
+    def test_a_path_that_cannot_be_used_leaves_the_round_unprofiled(self):
+        p = profiler.begin(path="~no-such-user-crowdgpt/p.jsonl", emit=self.emit)   # expanduser() raises
+        self.assertIsNone(p); self.assertIsNone(profiler._ACTIVE)
+        self.assertTrue(self.lines and self.lines[0].startswith("[PROFILE] off for this round"), self.lines)
+        with profiler.section("step"): pass                                          # sections still do nothing
+
+    def test_a_report_that_fails_is_contained(self):
+        p = profiler.begin(path=Path(self.tmp.name) / "p.jsonl")
+        with profiler.section("step"): pass
+        with unittest.mock.patch.object(profiler, "format_report", side_effect=ValueError("boom")):
+            self.assertIsNone(profiler.end(p, self.emit))
+        self.assertEqual(self.lines, ["[PROFILE] report failed: ValueError: boom"])
+
+    def test_a_log_that_cannot_be_written_is_not_reported_as_written(self):
+        blocker = Path(self.tmp.name) / "file"; blocker.write_text("")
+        p = profiler.begin(path=blocker / "p.jsonl")                                 # its parent is a file
+        with profiler.section("step"): pass
+        profiler.end(p, self.emit)
+        self.assertFalse(any("written to" in l for l in self.lines), self.lines)
+        self.assertTrue(self.lines[-1].startswith(f"[PROFILE] could not write {blocker / 'p.jsonl'}: "), self.lines)
+
+    def test_a_round_that_never_trained_gets_no_report(self):
+        path = Path(self.tmp.name) / "p.jsonl"
+        p = profiler.begin(path=path, memory=lambda: {"allocated": GB}, interval=0.01)
+        self.assertIsNone(profiler.end(p, self.emit))
+        self.assertEqual(self.lines, []); self.assertIsNone(profiler._ACTIVE)
+        self.assertNotIn('"summary"', path.read_text())
 
 
 class StepStats(unittest.TestCase):

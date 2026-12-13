@@ -63,7 +63,7 @@ class Profiler:
         self.path = Path(path).expanduser(); self.memory = memory; self.sync = sync; self.interval = float(interval)
         self.facts = {}; self.sections = {}; self.steps = []; self.peaks = {}; self.samples = 0
         self._stack = []; self._lock = threading.Lock(); self._stop = threading.Event(); self._thread = None
-        self.started = time.perf_counter(); self.finished = False
+        self.started = time.perf_counter(); self.finished = False; self.write_error = None
 
     def _sync(self):
         if self.sync is not None:
@@ -82,7 +82,8 @@ class Profiler:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with open(self.path, "a", encoding="utf-8") as f: f.write(json.dumps(row, sort_keys=True) + "\n")
-        except OSError: pass
+        except Exception as e:
+            if self.write_error is None: self.write_error = f"{type(e).__name__}: {e}"
 
     def sample(self):
         """Read the memory once: a `mem` row, and the running peaks."""
@@ -214,22 +215,37 @@ def format_report(report):
     return lines
 
 
-def begin(path=None, memory=None, sync=None, interval=1.0):
-    """Start profiling if a log path is given (argument, or CROWDGPT_PROFILE_LOG). Returns the profiler or None."""
+def begin(path=None, memory=None, sync=None, interval=1.0, emit=None):
+    """Start profiling if a log path is given (argument, or CROWDGPT_PROFILE_LOG). Returns the profiler or None.
+    Never raises: a profiler that cannot start (an unusable path, say) leaves the round unprofiled."""
     global _ACTIVE
     raw = path if path is not None else os.environ.get(ENV_VAR, "")
     if not str(raw or "").strip() or _ACTIVE is not None: return None
-    _ACTIVE = Profiler(raw, memory=memory, sync=sync, interval=interval).start()
+    try: _ACTIVE = Profiler(raw, memory=memory, sync=sync, interval=interval).start()
+    except Exception as e:
+        _ACTIVE = None
+        if emit is not None: emit('log', f"[PROFILE] off for this round: {type(e).__name__}: {e}")
     return _ACTIVE
 
 
 def end(profiler, emit=None):
-    """Stop the profiler started by `begin` and log its report. Does nothing for None."""
+    """Stop the profiler started by `begin` and log its report. Does nothing for None. Never raises."""
     global _ACTIVE
     if profiler is None: return None
     if _ACTIVE is profiler: _ACTIVE = None
-    report = profiler.finish()
-    if report is not None and emit is not None:
-        for line in format_report(report): emit('log', line)
-        emit('log', f"[PROFILE] written to {profiler.path}")
-    return report
+    try:
+        if Profiler.STEP not in profiler.sections:   # the round never trained (no task, say): no report
+            profiler.finished = True; profiler._stop.set()
+            if profiler._thread is not None: profiler._thread.join(profiler.interval + 2)
+            return None
+        report = profiler.finish()
+        if report is not None and emit is not None:
+            for line in format_report(report): emit('log', line)
+            emit('log', f"[PROFILE] could not write {profiler.path}: {profiler.write_error}" if profiler.write_error
+                 else f"[PROFILE] written to {profiler.path}")
+        return report
+    except Exception as e:   # never replace the round's own exception, nor skip its clean-up
+        if emit is not None:
+            try: emit('log', f"[PROFILE] report failed: {type(e).__name__}: {e}")
+            except Exception: pass
+        return None
