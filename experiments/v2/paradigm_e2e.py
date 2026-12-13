@@ -1,5 +1,6 @@
 """End-to-end smoke for the v2 paradigm selector: backprop / SOLO / ReLoRA."""
-import os, sys, time
+import os, sys, tempfile, time
+from pathlib import Path
 import numpy as np, torch, torch.nn as nn
 
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT")
@@ -8,7 +9,7 @@ import crowd_paradigm as CP
 V, D, L, H, T, B = 4096, 128, 4, 4, 256, 8
 DEV = torch.device(os.environ.get("PE_DEV", "cuda"))
 STEPS = int(os.environ.get("PE_STEPS", 40))
-TRAIN, VAL = "/tmp/v15data/tok/train.bin", "/tmp/v15data/tok/val.bin"
+TRAIN, VAL = str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "train.bin"), str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "val.bin")
 train = np.memmap(TRAIN, dtype=np.uint16, mode="r")
 val = np.memmap(VAL, dtype=np.uint16, mode="r")
 

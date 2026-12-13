@@ -7,7 +7,8 @@ because tensor blocks align differently with the outer trajectory, so it correct
 per block. Two data regimes: IID (all workers see the whole corpus) and non-IID
 (worker k sees a disjoint slice) -- the regime HeLoCo says is worst.
 """
-import os, sys, time, math
+import os, sys, tempfile, time, math
+from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
@@ -20,7 +21,7 @@ STALE = int(os.environ.get("SB_STALE", 2))
 ARM = os.environ.get("SB_ARM", "naive")          # naive | mla | block
 NONIID = os.environ.get("SB_NONIID", "0") == "1"
 TARGET = int(float(sys.argv[1]) * 1e6) if len(sys.argv) > 1 else 2_000_000
-TRAIN, VAL = "/tmp/v15data/tok/train.bin", "/tmp/v15data/tok/val.bin"
+TRAIN, VAL = str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "train.bin"), str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "val.bin")
 train = np.memmap(TRAIN, dtype=np.uint16, mode="r")
 val = np.memmap(VAL, dtype=np.uint16, mode="r")
 

@@ -329,7 +329,7 @@ class UnitCheckpoint:
         if not self.enabled or not self.path.exists(): return None
         applied = False
         try:
-            state = torch.load(self.path, map_location="cpu", weights_only=False)
+            state = torch.load(self.path, map_location="cpu", weights_only=True)
             model_state = state["model"]
             if isinstance(optimizers[0], _MultiOpt): optimizers[0].check_state_dict(state["optim_base"])
             applied = True   # a failure from here on can leave a partial restore, so the round must stop

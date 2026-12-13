@@ -222,7 +222,7 @@ class UnitCheckpoint:
     def load(self, model, optimizers):
         if not self.enabled or not self.path.exists(): return None
         try:
-            state = torch.load(self.path, map_location="cpu", weights_only=False)
+            state = torch.load(self.path, map_location="cpu", weights_only=True)
             model.load_state_dict(state["model"], strict=False)
             for opt, key in zip(optimizers, ("optim_base", "optim_engram")):
                 if state.get(key): opt.load_state_dict(state[key])

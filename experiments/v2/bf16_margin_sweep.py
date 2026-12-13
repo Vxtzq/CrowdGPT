@@ -8,7 +8,8 @@ reported from v1.
 Sweep delta size: 1..20 AdamW steps at 1e-5..1e-3, replay the SAME delta as fp32
 and as bf16, and judge it with the old rule and the paired rule.
 """
-import sys, math
+import sys, math, tempfile
+from pathlib import Path
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT-Server")
 import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
 from solo_check import paired_margin, judge_paired
@@ -54,13 +55,13 @@ class Tiny(nn.Module):
 
 def batch(seed):
     rng = np.random.default_rng(seed)
-    data = np.memmap("/tmp/v15data/tok/train.bin", dtype=np.uint16, mode="r")
+    data = np.memmap(str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "train.bin"), dtype=np.uint16, mode="r")
     off = rng.integers(0, data.size - (T + 1) * B)
     blk = np.asarray(data[off:off + (T + 1) * B], dtype=np.int64).reshape(B, T + 1)
     return torch.from_numpy(blk[:, :-1]), torch.from_numpy(blk[:, 1:])
 
 def val_windows():
-    data = np.memmap("/tmp/v15data/tok/val.bin", dtype=np.uint16, mode="r")
+    data = np.memmap(str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "val.bin"), dtype=np.uint16, mode="r")
     out = []
     for i in range(W):
         blk = np.asarray(data[i * (T + 1) * B:(i + 1) * (T + 1) * B], dtype=np.int64).reshape(B, T + 1)

@@ -174,12 +174,12 @@ class TestConfigParsing(unittest.TestCase):
     def test_from_env_state_path_prefix_and_factory(self) -> None:
         config = hes.ServiceConfig.from_env(
             env(
-                CROWDGPT_HIVEMIND_STATE_PATH="/tmp/eval-state.json",
+                CROWDGPT_HIVEMIND_STATE_PATH=str(Path(tempfile.gettempdir()) / "eval-state.json"),
                 CROWDGPT_HIVEMIND_ROUTE_PREFIX="/custom/loss/",
                 CROWDGPT_HIVEMIND_MODEL_FACTORY=f"{__name__}:fake_model_factory",
             )
         )
-        self.assertEqual(config.state_path, Path("/tmp/eval-state.json"))
+        self.assertEqual(config.state_path, Path(tempfile.gettempdir()) / "eval-state.json")
         self.assertEqual(config.route_prefix, "/custom/loss")
         self.assertIs(config.model_factory, fake_model_factory)
 
@@ -217,7 +217,7 @@ class TestConfigParsing(unittest.TestCase):
                     hes.create_router(config, RecordingLoader())
 
     def test_safe_summary_masks_secrets(self) -> None:
-        config = config_for(Path("/tmp/state.json"))
+        config = config_for(Path(tempfile.gettempdir()) / "state.json")
         summary = config.safe_summary()
         rendered = json.dumps(summary) + repr(config)
         self.assertNotIn(SECRET, rendered)
@@ -225,7 +225,7 @@ class TestConfigParsing(unittest.TestCase):
         self.assertEqual(summary["evaluator_ids"], ["eval-a", "eval-b"])
         self.assertEqual(summary["server_secret_bytes"], len(SECRET))
         self.assertIsNone(summary["eval_fn"])
-        configured = hes.ServiceConfig(state_path=Path("/tmp/state.json"), evaluator_keys={"a": KEY_A},
+        configured = hes.ServiceConfig(state_path=Path(tempfile.gettempdir()) / "state.json", evaluator_keys={"a": KEY_A},
                                        server_secret=KEY_A, eval_fn=fake_eval)
         self.assertEqual(configured.safe_summary()["eval_fn"], f"{__name__}:fake_eval")
 
@@ -250,9 +250,13 @@ class TestConfigParsing(unittest.TestCase):
 
 class TestLocalArtifacts(unittest.TestCase):
     def test_resolve_local_path(self) -> None:
-        self.assertEqual(hes.resolve_local_path("/tmp/a b"), Path("/tmp/a b"))
-        self.assertEqual(hes.resolve_local_path("file:///tmp/a%20b"), Path("/tmp/a b"))
-        self.assertEqual(hes.resolve_local_path("file://localhost/tmp/x"), Path("/tmp/x"))
+        import urllib.parse
+        tmp = Path(tempfile.gettempdir())
+        self.assertEqual(hes.resolve_local_path(str(tmp / "a b")), tmp / "a b")
+        for uri in ((tmp / "a b").as_uri(), (tmp / "x").as_uri().replace("file:///", "file://localhost/", 1)):
+            with self.subTest(uri=uri):
+                self.assertEqual(hes.resolve_local_path(uri),
+                                 Path(urllib.parse.unquote(urllib.parse.urlsplit(uri).path)))
         for bad in ("", "https://example.test/x", "ftp://example.test/x", "file://otherhost/tmp/x"):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):

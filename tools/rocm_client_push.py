@@ -21,14 +21,16 @@ import shlex
 import subprocess
 import sys
 import tarfile
+import tempfile
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 ENV_FILE = pathlib.Path(os.environ.get("CROWDGPT_ENV_FILE", "/app/crowdgpt/.env"))
-TARBALL = pathlib.Path("/tmp/opencode/rocm/client.tgz")
-RRUN = pathlib.Path(os.environ.get("CROWDGPT_RRUN", "/tmp/opencode/rocm/rrun.sh"))
-ASKPASS = pathlib.Path("/tmp/opencode/rocm/askpass.sh")
-KNOWN_HOSTS = pathlib.Path("/tmp/opencode/rocm/known_hosts")
-REMOTE_DIR = "/tmp/crowdclient"
+_TMPROOT = pathlib.Path(os.environ.get("CROWDGPT_TMP_ROOT", tempfile.gettempdir())) / "opencode" / "rocm"
+TARBALL = _TMPROOT / "client.tgz"
+RRUN = pathlib.Path(os.environ.get("CROWDGPT_RRUN", str(_TMPROOT / "rrun.sh")))
+ASKPASS = _TMPROOT / "askpass.sh"
+KNOWN_HOSTS = _TMPROOT / "known_hosts"
+REMOTE_DIR = os.environ.get("CROWDGPT_REMOTE_DIR", "crowdclient")
 PY = "/root/rocm-venv/bin/python"
 
 
@@ -92,7 +94,7 @@ def driver(args) -> str:
     else:
         lines.append(f"{PY} client.py --doctor --json 2>&1 | tail -40")
     lines.append("echo PUSH_DONE")
-    path = pathlib.Path("/tmp/opencode/rocm/push_driver.sh")
+    path = _TMPROOT / "push_driver.sh"
     path.write_text("\n".join(lines) + "\n")
     return str(path)
 

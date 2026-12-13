@@ -47,7 +47,36 @@ RUN --mount=type=cache,target=/root/.cache/pip \
  && rm -f /tmp/requirements.txt /tmp/requirements.docker.txt
 
 # Copy application code into /app (read-only at runtime; persistent state lives in /data).
-COPY . /app
+COPY client.html /app/
+COPY client.py /app/
+COPY client_legacy.py /app/
+COPY crowd_dash.py /app/
+COPY crowd_diloco.py /app/
+COPY crowd_dust.py /app/
+COPY crowd_jepa.py /app/
+COPY crowd_mosaic.py /app/
+COPY crowd_mtp.py /app/
+COPY crowd_paradigm.py /app/
+COPY crowd_relora.py /app/
+COPY crowd_solo.py /app/
+COPY crowd_sparse.py /app/
+COPY crowd_web.py /app/
+COPY hivemind_bridge.py /app/
+COPY hivemind_loss_check.py /app/
+COPY hivemind_loss_check_service.py /app/
+COPY installer.py /app/
+COPY mx250_budget.py /app/
+COPY mx250_engram_pages.py /app/
+COPY mx250_head.py /app/
+COPY mx250_tiled.py /app/
+COPY requirements.txt /app/
+COPY requirements_cuda.txt /app/
+COPY requirements_directml.txt /app/
+COPY requirements_rocm.txt /app/
+COPY sign.py /app/
+COPY uninstall.py /app/
+COPY docker/run.sh /app/docker/run.sh
+COPY docker/docker-entrypoint.sh /app/docker/docker-entrypoint.sh
 
 RUN mkdir -p /data/checkpoints /data/hf_home /data/torch_home /data/cache \
  && rm -rf /app/checkpoints \

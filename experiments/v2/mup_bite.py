@@ -5,7 +5,8 @@ Sweeps lr at L=4 and L=12 under two parametrisations:
   mup  : residual branches scaled by 1/sqrt(2L), the depth part of muP
 If mup works, the best lr is the same at both depths; under std it moves.
 """
-import os, sys, math, time
+import os, sys, math, tempfile, time
+from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
@@ -14,7 +15,7 @@ V, H, T, B = 4096, 4, 256, 8
 D = 128
 DEV = torch.device(os.environ.get("SOLO_DEV", "cuda"))
 STEPS = int(sys.argv[1]) if len(sys.argv) > 1 else 100
-TRAIN, VAL = "/tmp/v15data/tok/train.bin", "/tmp/v15data/tok/val.bin"
+TRAIN, VAL = str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "train.bin"), str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "val.bin")
 train = np.memmap(TRAIN, dtype=np.uint16, mode="r")
 val = np.memmap(VAL, dtype=np.uint16, mode="r")
 

@@ -1,6 +1,7 @@
 """The case that actually hurt v1: an honest peer whose delta is neutral-to-slightly-worse
 on the server's held-out slice, judged with one/few windows and a fixed 1e-4 floor."""
-import sys, math
+import sys, math, tempfile
+from pathlib import Path
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT-Server")
 import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
 from solo_check import paired_margin, judge_paired
@@ -39,7 +40,7 @@ def win(path, off, k):
         out.append((torch.from_numpy(blk[:, :-1]), torch.from_numpy(blk[:, 1:])))
     return out
 
-VAL = win("/tmp/v15data/tok/val.bin", 0, 8)
+VAL = win(str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "val.bin"), 0, 8)
 model = Tiny()
 def losses(ws):
     out = []
@@ -70,8 +71,8 @@ def replay(delta, quant, ws):
 
 # an honest peer who trained on a *different* shard (train data), judged on val
 print(f"{'case':>26} {'windows':>8} {'fp32 d':>10} {'bf16 d':>10} {'band':>9} {'3sig':>9} {'old':>6} {'new':>6}")
-for label, train_ws, steps in (("peer trained 1 step 1e-4", win("/tmp/v15data/tok/train.bin", 100_000, 4), 1),
-                               ("peer trained 4 steps 1e-4", win("/tmp/v15data/tok/train.bin", 100_000, 4), 4)):
+for label, train_ws, steps in (("peer trained 1 step 1e-4", win(str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "train.bin"), 100_000, 4), 1),
+                               ("peer trained 4 steps 1e-4", win(str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "train.bin"), 100_000, 4), 4)):
     d = delta_from(train_ws, steps, 1e-4)
     for k in (1, 4, 8):
         ws = VAL[:k]; bl = base_l[:k]

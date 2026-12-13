@@ -4,7 +4,8 @@ DiLoCo already cut uploads 25x. This asks the next question: each upload is stil
 full parameter tensor. ReLoRA's premise is that the *update* is low rank, so we
 factor the transmitted pseudo-gradient per weight matrix and send the factors.
 """
-import os, sys, time
+import os, sys, tempfile, time
+from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
@@ -15,7 +16,7 @@ K = 4
 INNER = int(os.environ.get("RELORA_INNER", 25))
 RANK = int(os.environ.get("RELORA_RANK", 0))     # 0 = full-rank delta
 TARGET = int(float(sys.argv[1]) * 1e6) if len(sys.argv) > 1 else 8_000_000
-TRAIN, VAL = "/tmp/v15data/tok/train.bin", "/tmp/v15data/tok/val.bin"
+TRAIN, VAL = str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "train.bin"), str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "val.bin")
 train = np.memmap(TRAIN, dtype=np.uint16, mode="r")
 val = np.memmap(VAL, dtype=np.uint16, mode="r")
 

@@ -4,7 +4,8 @@ FineWeb-Edu is quality-filtered but not deduplicated. This measures the duplicat
 rate of the corpus at 128-token granularity and then trains identical arms on the
 raw stream versus the deduplicated stream at fixed compute.
 """
-import hashlib, os, sys, time
+import hashlib, os, sys, tempfile, time
+from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
@@ -13,8 +14,8 @@ V, D, Lh, H, T, B = 4096, 128, 4, 4, 256, 8
 DEV = torch.device(os.environ.get("SOLO_DEV", "cuda"))
 STEPS = int(sys.argv[1]) if len(sys.argv) > 1 else 200
 CHUNK = 128
-train = np.memmap("/tmp/v15data/tok/train.bin", dtype=np.uint16, mode="r")
-val = np.memmap("/tmp/v15data/tok/val.bin", dtype=np.uint16, mode="r")
+train = np.memmap(str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "train.bin"), dtype=np.uint16, mode="r")
+val = np.memmap(str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "val.bin"), dtype=np.uint16, mode="r")
 
 # --- dedup: keep the first occurrence of every 128-token chunk --------------
 t0 = time.perf_counter()
