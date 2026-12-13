@@ -1,0 +1,175 @@
+"""client.py hands its events to the overview dashboard (crowd_dash.py), and the dashboard's
+snapshot comes back to the page as one 'dash' event.
+
+Reuses the stubbed client import from test_coordinator_rejected: no torch, no GUI, no network
+(the server URL is empty, so the dashboard's poller asks nothing).
+"""
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # crowd_dash.py sits next to client.py
+from test_coordinator_rejected import client  # noqa: E402
+
+
+class _Sink:
+    def __init__(self): self.got = []
+    def send(self, ev, data): self.got.append((ev, data))
+
+
+class DashGlue(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        self.ckpt = Path(tmp.name)
+        p = mock.patch.object(client, "CHECKPOINT_DIR", self.ckpt); p.start(); self.addCleanup(p.stop)
+        p = mock.patch("builtins.print"); p.start(); self.addCleanup(p.stop)
+        self.api = client.Api.__new__(client.Api)   # skip __init__: no backend probing, no files
+        self.api._lp = 0.0
+        self.api.server_url = ""
+        self.api.username = "me"
+        self.sink = _Sink()
+        self.api._add_sink(self.sink)
+
+    def _stop(self):
+        d = getattr(self.api, "_dash", None)
+        if d is not None:
+            d.stop(); d._thread.join(5)
+
+    def _wait_for(self, cond, timeout=5.0):
+        end = time.time() + timeout
+        while time.time() < end:
+            if cond(): return True
+            time.sleep(0.05)
+        return False
+
+    def test_nothing_runs_until_the_window_starts_it(self):
+        self.api.emit("status", "training")
+        self.assertIsNone(getattr(self.api, "_dash", None))
+        self.assertEqual(list(self.ckpt.iterdir()), [])
+        self.assertEqual([e for e, _ in self.sink.got], ["status"])
+
+    def test_events_reach_the_journal_and_the_snapshot_reaches_the_page(self):
+        client._dash_start(self.api); self.addCleanup(self._stop)
+        self.assertIsNotNone(self.api._dash)
+        self.api.emit("task", {"taskId": "t1", "pool": "p1", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2})
+        self.api.emit("status", "training")
+        self.assertTrue(self._wait_for(lambda: any(e == "dash" and (d.get("cur") or {}).get("chunk") == 7 for e, d in self.sink.got)))
+        snap = next(d for e, d in reversed(self.sink.got) if e == "dash")
+        json.dumps(snap)                                            # it went through sanitize_for_json and stays JSON
+        lines = (self.ckpt / "dash_journal.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.loads(x)["kind"] for x in lines], ["start", "task", "status"])
+
+    def test_switched_off_by_the_environment(self):
+        with mock.patch.dict(os.environ, {"CROWDGPT_DASH": "0"}):
+            client._dash_start(self.api)
+        self.assertIsNone(getattr(self.api, "_dash", None))
+
+    def test_a_broken_dashboard_leaves_emit_working(self):
+        client._dash_start(self.api); self.addCleanup(self._stop)
+        with mock.patch.object(self.api._dash.journal, "add", side_effect=OSError("disk full")):
+            self.api.emit("status", "uploading")
+        self.assertIn(("status", "uploading"), self.sink.got)
+
+
+class TaskEventTests(unittest.TestCase):
+    MD = {"taskId": "round_7_p1_ab12", "shardConfig": {"shardId": "p1_ab12", "slot": 0, "total": 2},
+          "datasetConfig": {"chunkIdx": 1814, "epoch": 0}}
+
+    def test_task_event_from_the_metadata(self):
+        ev = client._task_event(self.MD, "round_7_p1_ab12", 527, 2585)
+        self.assertEqual(ev, {"taskId": "round_7_p1_ab12", "pool": "p1_ab12", "chunk": 1814, "steps": 527,
+                              "round": 2585, "epoch": 0, "poolSize": 2, "peers": None})
+
+    def test_peer_gpus_from_a_server_that_sends_them(self):
+        md = json.loads(json.dumps(self.MD))
+        md["shardConfig"]["peerGpus"] = ["NVIDIA GeForce RTX 3060", 42, "x" * 300]
+        self.assertEqual(client._task_event(md, "t", 527, 2585)["peers"], ["NVIDIA GeForce RTX 3060", "42", "x" * 64])
+
+
+
+class DeliveryTests(unittest.TestCase):
+    """crowd_dash.py is new, and an update only brings client.py/client.html: the release pins it like
+    the MX250 modules, and the client fetches it the first time the window opens."""
+
+    def test_pinned_by_the_release_tool_and_the_client(self):
+        src = (Path(__file__).resolve().parents[1] / "tools" / "sign_release.py").read_text(encoding="utf-8")
+        self.assertIn('"crowd_dash.py": "sha256_crowddash"', src)
+        self.assertEqual(client._EXTRA_MODULES.get("crowd_dash.py"), "sha256_crowddash")
+        self.assertNotIn("crowd_dash.py", client._MX250_MODULES)
+
+    def test_fetches_only_the_module_asked_for_and_checks_its_hash(self):
+        import hashlib
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        src = "X = 1\n"
+        got = []
+        def fake_get(url, timeout=None):
+            got.append(url); return mock.Mock(text=src, raise_for_status=lambda: None)
+        def fake_manifest():
+            client._REMOTE_EXTRA["crowd_dash.py"] = hashlib.sha256(src.encode()).hexdigest()
+        with mock.patch.object(client, "__file__", str(Path(tmp.name) / "client.py")), \
+             mock.patch.object(client, "_fetch_remote_version", side_effect=fake_manifest), \
+             mock.patch.object(client.requests, "get", side_effect=fake_get):
+            client._ensure_extra_modules(["crowd_dash.py"])
+        self.assertEqual(got, [client.EXTRA_URL + "crowd_dash.py"])     # no mx250_*.py along with it
+        self.assertEqual((Path(tmp.name) / "crowd_dash.py").read_text(), src)
+
+    def test_a_missing_module_is_fetched_in_the_background(self):
+        api = client.Api.__new__(client.Api); api.server_url = ""; api.username = "me"
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        asked = []
+        def fake_ensure(names=None):
+            asked.append(names); sys.modules.pop("crowd_dash", None)    # "downloaded": importable again
+        with mock.patch.dict(sys.modules, {"crowd_dash": None}), \
+             mock.patch.object(client, "_ensure_extra_modules", side_effect=fake_ensure), \
+             mock.patch.object(client, "_gpu_live_start"), mock.patch("builtins.print"), \
+             mock.patch.object(client, "CHECKPOINT_DIR", Path(tmp.name)):
+            client._dash_start(api)
+            t = next(t for t in __import__("threading").enumerate() if t.name == "dash-fetch")
+            t.join(5)
+        self.assertEqual(asked, [["crowd_dash.py"]])
+        self.assertIsNotNone(api._dash)
+        api._dash.stop(); api._dash._thread.join(5)
+
+    def test_a_wrong_hash_is_refused(self):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        def fake_manifest():
+            client._REMOTE_EXTRA["crowd_dash.py"] = "0" * 64
+        with mock.patch.object(client, "__file__", str(Path(tmp.name) / "client.py")), \
+             mock.patch.object(client, "_fetch_remote_version", side_effect=fake_manifest), \
+             mock.patch.object(client.requests, "get", return_value=mock.Mock(text="X = 2\n", raise_for_status=lambda: None)):
+            with self.assertRaises(RuntimeError):
+                client._ensure_extra_modules(["crowd_dash.py"])
+        self.assertFalse((Path(tmp.name) / "crowd_dash.py").exists())
+
+
+class GpuLiveTests(unittest.TestCase):
+    """The reading behind the sidebar's GPU box."""
+
+    def test_precision_is_what_the_client_reports_to_the_coordinator(self):
+        with mock.patch.object(client, "_LAST_AUTOCAST", "fp32"), \
+             mock.patch.object(client.shutil, "which", return_value=None):
+            self.assertEqual(client._gpu_live_reading("cuda", 0), {"precision": "fp32"})
+
+    def test_memory_and_temperature_from_nvidia_smi(self):
+        out = "GPU-1b2c3d4e-0000-1111-2222-333344445555, 10035, 11264, 71\n"
+        with mock.patch.object(client, "_LAST_AUTOCAST", None), \
+             mock.patch.object(client.shutil, "which", return_value="/usr/bin/nvidia-smi"), \
+             mock.patch.object(client.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=out)) as run:
+            self.assertEqual(client._gpu_live_reading("cuda", 0), {"used_gb": 9.8, "total_gb": 11.0, "temp_c": 71})
+        self.assertIn("--query-gpu=uuid,memory.used,memory.total,temperature.gpu", run.call_args[0][0])
+
+    def test_other_backends_and_a_failing_query_give_nothing(self):
+        with mock.patch.object(client, "_LAST_AUTOCAST", None), \
+             mock.patch.object(client.shutil, "which", return_value="/usr/bin/nvidia-smi"), \
+             mock.patch.object(client.subprocess, "run", side_effect=OSError("boom")):
+            self.assertIsNone(client._gpu_live_reading("cuda", 0))
+            self.assertIsNone(client._gpu_live_reading("mps", 0))
+
+
+if __name__ == "__main__":
+    unittest.main()
