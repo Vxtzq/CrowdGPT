@@ -220,6 +220,9 @@ of the round function. Cross-module names are written `module.name`.
   `docs/guides/autoupdate.md`, `docs/guides/dev-mode.md`, `docs/guides/repair-mode.md`,
   `docs/TUNING-MODEL-ARCHITECTURE.md`, `docs/TUNING-MODEL-TRAINING.md`,
   `docs/TUNING-MODEL-JUDGING.md`, and "Run locally through UV" in the README.
+- New: `docs/for-agents/decision-records/`, one record per design decision of this change (what was
+  decided, why, what else was considered, what it costs, how sure the reason is), for agents and
+  contributors to read before changing that code and for the maintainer to confirm. All are `proposed`.
 - Updated for the new paths: `SECURITY.md`, `DOCKER.md`, `docs/ARCHITECTURE.md`,
   `docs/ROCM_TUNING.md` and the NG and HiveMind documents.
 - `docs/review/` holds an audit of the documentation (every change and client module mapped to the docs that explain it, 148 numbered open questions, 7 contradictions between docs and code) and `scripts/review_refs.py`, which verifies it; nothing in it is answered or changed yet.

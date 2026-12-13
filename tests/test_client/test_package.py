@@ -10,9 +10,12 @@ package next to it. These tests cover what holds the two together:
   - `_ensure_package` fetches the package only to finish an update (the handoff, or no package at
     all), against the signed manifest's hashes; a release starts without the network, and a
     development build (any other state) is never fetched, changed or stopped;
-  - `client.<name>` still reads, assigns and patches names that moved into the package.
+  - the signing tool lists every file under the signed roots.
 
-Standard library only. client.py is loaded through the stubbed loader in test_coordinator_rejected.
+Code that loads client.py reaches the package's code as `client.<module>.<name>`: client.py imports
+every package module under its own name (the old flat names, `client.<name>`, no longer resolve).
+
+Standard library only. client.py is loaded through the stubbed loader in `tests/support/stub_client.py`.
 """
 import ast
 import hashlib
