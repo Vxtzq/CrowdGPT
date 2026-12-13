@@ -170,16 +170,18 @@ class RunShWebHintTest(unittest.TestCase):
         rc, err = self.run_sh(["up", "-d"], {"CROWDGPT_WEB": "1"})
         self.assertEqual(rc, 0)
         self.assertIn("Web UI: http://localhost:8765", err)
-        self.assertNotIn("token", err)
 
-    def test_custom_port_and_lan_host(self):
+    def test_custom_port_and_lan_publish_address(self):
         _, err = self.run_sh(["up", "-d"], {
-            "CROWDGPT_WEB": "1", "CROWDGPT_WEB_HOST": "192.168.1.5", "CROWDGPT_WEB_PORT": "9000"})
+            "CROWDGPT_WEB": "1", "CROWDGPT_WEB_PUBLISH": "192.168.1.5", "CROWDGPT_WEB_PORT": "9000"})
         self.assertIn("Web UI: http://192.168.1.5:9000", err)
 
     def test_token_hint_when_auth_needs_one(self):
+        # The container binds 0.0.0.0, so `auto` asks for a token even when published on loopback.
         cases = [
-            {"CROWDGPT_WEB_HOST": "0.0.0.0"},
+            {},
+            {"CROWDGPT_WEB_PUBLISH": "0.0.0.0"},
+            {"CROWDGPT_WEB_AUTH": "auto"},
             {"CROWDGPT_WEB_AUTH": "token"},
         ]
         for extra in cases:
@@ -189,8 +191,7 @@ class RunShWebHintTest(unittest.TestCase):
                 self.assertIn("token: see logs", err)
 
     def test_no_token_hint_when_auth_is_none(self):
-        _, err = self.run_sh(["up", "-d"], {
-            "CROWDGPT_WEB": "1", "CROWDGPT_WEB_HOST": "0.0.0.0", "CROWDGPT_WEB_AUTH": "none"})
+        _, err = self.run_sh(["up", "-d"], {"CROWDGPT_WEB": "1", "CROWDGPT_WEB_AUTH": "none"})
         self.assertIn("Web UI:", err)
         self.assertNotIn("token", err)
 
@@ -221,7 +222,7 @@ class ComposeWebTest(unittest.TestCase):
         env = self.service["environment"]
         expected = {
             "CROWDGPT_WEB": "${CROWDGPT_WEB:-0}",
-            "CROWDGPT_WEB_HOST": "${CROWDGPT_WEB_HOST:-127.0.0.1}",
+            "CROWDGPT_WEB_HOST": "0.0.0.0",
             "CROWDGPT_WEB_PORT": "${CROWDGPT_WEB_PORT:-8765}",
             "CROWDGPT_WEB_AUTH": "${CROWDGPT_WEB_AUTH:-auto}",
             "CROWDGPT_WEB_TOKEN": "${CROWDGPT_WEB_TOKEN:-}",
@@ -251,19 +252,15 @@ class ComposeWebTest(unittest.TestCase):
                                  text=True, timeout=10, check=True).stdout.split()
         return next((a for a in out if a.startswith("http")), None)
 
-    def test_healthcheck_probes_the_bind_address(self):
-        cases = {
-            None: "http://127.0.0.1:8765/healthz",
-            "127.0.0.1": "http://127.0.0.1:8765/healthz",
-            "0.0.0.0": "http://127.0.0.1:8765/healthz",
-            "::": "http://127.0.0.1:8765/healthz",
-            "192.168.1.20": "http://192.168.1.20:8765/healthz",
-            "fd00::20": "http://[fd00::20]:8765/healthz",
-        }
-        for host, url in cases.items():
-            with self.subTest(host=host):
-                env = {} if host is None else {"CROWDGPT_WEB_HOST": host}
-                self.assertEqual(self.probe_url(env), url)
+    def test_healthcheck_probes_container_loopback(self):
+        self.assertEqual(self.probe_url({}), "http://127.0.0.1:8765/healthz")
+        self.assertEqual(self.probe_url({"CROWDGPT_WEB_PORT": "9000"}), "http://127.0.0.1:9000/healthz")
+
+    def test_bridge_networking_publishes_web_port_on_loopback(self):
+        self.assertNotIn("network_mode", self.service)
+        self.assertNotIn("network", self.service["build"])
+        self.assertEqual(self.service["ports"], [
+            "${CROWDGPT_WEB_PUBLISH:-127.0.0.1}:${CROWDGPT_WEB_PORT:-8765}:${CROWDGPT_WEB_PORT:-8765}"])
 
     def test_healthcheck_skips_probe_when_web_is_off(self):
         self.assertIsNone(self.probe_url({"CROWDGPT_WEB": "0"}))
@@ -282,6 +279,7 @@ class ComposeWebTest(unittest.TestCase):
 
     def test_web_variables_are_documented(self):
         keys = [k for k in self.service["environment"] if k.startswith("CROWDGPT_WEB")]
+        keys.append("CROWDGPT_WEB_PUBLISH")
         self.assertTrue(keys)
         for doc in DOCS:
             text = doc.read_text(encoding="utf-8")
