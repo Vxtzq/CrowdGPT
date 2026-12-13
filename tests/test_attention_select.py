@@ -91,6 +91,17 @@ class DefaultOrderTest(_Clean):
             self.assertEqual(client._attn_default_order(dev), ["mx250"])
             self.assertEqual(client._select_attention(dev, 64), "mx250")   # no probe on its device
 
+    def test_selection_reaches_tensors_on_the_indexed_device(self):
+        # The model selects on torch.device("mps"); its tensors live on mps:0. The forward
+        # looked up ("mps", 0), missed, and ran the default order's first kernel instead.
+        for bare, indexed in ((torch.device("mps"), torch.device("mps", 0)),
+                              (torch.device("cuda"), torch.device("cuda", 0))):
+            client._reset_attention_choice()
+            with mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "sdpa_expanded"}), \
+                    mock.patch.object(client, "_attn_probe", return_value=0.0):
+                self.assertEqual(client._select_attention(bare, 64), "sdpa_expanded")
+            self.assertEqual(client._attention_kernel(indexed), "sdpa_expanded", bare)
+
     def test_unselected_device_falls_back_to_the_default_without_probing(self):
         with mock.patch.object(client, "_attn_probe", side_effect=AssertionError("probed")):
             self.assertEqual(client._attention_kernel(CPU), "sdpa")
@@ -124,7 +135,7 @@ class SelectTest(_Clean):
 
     def test_fastest_times_every_candidate(self):
         os.environ["CROWDGPT_ATTN"] = "fastest"
-        fake = {"sdpa": 0.03, "sdpa_expanded": 0.02, "chunked": 0.01}
+        fake = {"sdpa": 0.03, "sdpa_expanded": 0.02, "chunked": 0.01, "sdpa_chunkbwd": 0.04, "flash_metal": 0.05}
         with mock.patch.object(client, "_attn_probe", side_effect=lambda n, *a, **kw: fake[n]):
             self.assertEqual(client._select_attention(CPU, 64), "chunked")
         self.assertEqual(set(client._ATTN_REPORT[("cpu", None)]["tried"]), set(fake))
