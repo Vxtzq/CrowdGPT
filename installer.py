@@ -31,6 +31,7 @@ Windows AMD pipeline (patched):
 
 import argparse
 import base64
+import importlib.util
 import json
 import os
 import platform
@@ -540,6 +541,15 @@ def run_capture(cmd, **kw):
 
 def which(binary):
     return shutil.which(binary)
+
+
+def _window_toolkit():
+    """Toolkit to ask pywebview for, or None for its own order. On Linux that order tries GTK first and prints a
+    traceback when PyGObject is missing, before opening the window with Qt."""
+    if (platform.system() == "Linux" and not os.environ.get("PYWEBVIEW_GUI")
+            and importlib.util.find_spec("gi") is None):
+        return "qt"
+    return None
 
 
 def _webview_backend_ok() -> bool:
@@ -2146,7 +2156,7 @@ def main():
     # process alive and restore the same console when the user closes the GUI.
     console_hidden = _set_windows_console_visible(False)
     try:
-        webview.start(debug=False)
+        webview.start(debug=False, gui=_window_toolkit())
     except Exception as e:
         if console_hidden:
             _set_windows_console_visible(True)
