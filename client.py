@@ -5400,6 +5400,33 @@ def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=Non
             time.sleep(min(2, 2 ** attempt))
     raise RuntimeError(f"GET {path} failed on every orchestrator: {last}")
 
+def _await_async_finalize(srv, h, upload_id, task_id, emit, se):
+    """Poll /fl/submit/status on the node that took the chunks until the async finalize lands.
+
+    Only that node knows the upload, so polling deliberately does not fail over.
+    Returns the terminal response (200 result, or the stored refusal)."""
+    deadline = time.monotonic() + SUBMIT_TRANSIENT_BUDGET_S
+    told = False
+    while True:
+        if se.is_set(): raise KeyboardInterrupt("Stop requested")
+        try:
+            r = requests.get(f"{srv}/fl/submit/status", headers=h,
+                             params={"uploadId": upload_id, "taskId": task_id}, timeout=30)
+        except Exception as e:
+            if time.monotonic() >= deadline: raise
+            emit("log", f"Finalize poll retry: {e}")
+            if se.wait(5): raise KeyboardInterrupt("Stop requested")
+            continue
+        if r.status_code == 202:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"Async finalize still running after {SUBMIT_TRANSIENT_BUDGET_S}s")
+            if not told:
+                emit("log", "⏳ Server is finishing the upload in the background; waiting for its result...")
+                told = True
+            if se.wait(5): raise KeyboardInterrupt("Stop requested")
+            continue
+        return r
+
 def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
     total = os.path.getsize(delta_path); chunks = max(1, math.ceil(total / chunk_size)); checksum = _sha256_file(delta_path)
     init_payload = {**meta, "totalBytes": total, "chunkSize": chunk_size, "chunks": chunks, "checksum": checksum}
