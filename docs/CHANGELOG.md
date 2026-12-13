@@ -49,7 +49,7 @@ What someone running or operating the client can notice.
   against the signed list.
 - `scripts/sign_release.py` writes that list. **A release from this branch must be signed with the new script**,
   otherwise updated clients cannot fetch their package.
-- The update no longer fetches separate helper files (`crowd_sparse.py`, `mx250_*.py`): they are
+- The update no longer fetches separate helper files (`crowd_sparse.py`, `crowd_dash.py`, `mx250_*.py`): they are
   part of the package.
 - A failed fetch never needs a repair by hand. The fetch is retried after 5, 15, 30, 60, 120 and
   300 seconds, keeping the files already verified; nothing unverified is ever written, so a later
@@ -135,7 +135,7 @@ What someone running or operating the client can notice.
 | Before | After |
 |---|---|
 | `client.py`, 8,681 lines | `client.py`, 917 lines (trust root, package check and its update screen, repair) and `crowdgpt/client/`, about 145 files |
-| `crowd_web.py`, `crowd_sparse.py`, `crowd_mtp.py`, paradigm and MX250 files in the root | `crowdgpt/client/app/`, `transfer/`, `training/`, `training/paradigms/`, `training/lowmem/mx250/` |
+| `crowd_web.py`, `crowd_dash.py`, `crowd_sparse.py`, `crowd_mtp.py`, paradigm and MX250 files in the root | `crowdgpt/client/app/` (`web*.py`, `dash.py`), `transfer/`, `training/`, `training/paradigms/`, `training/lowmem/mx250/` |
 | `crowdgpt_ng/` | `crowdgpt/ng/` (imports change from `crowdgpt_ng` to `crowdgpt.ng`) |
 | `hivemind_bridge.py`, loss-check files | `crowdgpt/hivemind/` |
 | `crowd_diloco.py`, `crowd_jepa.py` | `crowdgpt/research/` |

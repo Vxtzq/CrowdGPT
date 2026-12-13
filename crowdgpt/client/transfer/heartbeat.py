@@ -66,7 +66,7 @@ class HeartbeatManager:
         while not self.shutdown.is_set() and not self.se.is_set():
             try:
                 tid = self.tid
-                r = transport._get_with_failover(self.srv, "/fl/heartbeat", headers=self.h, timeout=10,
+                r = transport._get_with_failover(self.srv, "/fl/heartbeat", headers=self.h, timeout=30,
                                        params={"taskId": tid} if tid else None,
                                        emit=self.emit, se=self.se)
                 try: hj = r.json() if r.status_code == 200 else {}
@@ -81,13 +81,13 @@ class HeartbeatManager:
                     detail = "client blocked by the coordinator"
                     recorded = self._reject(f"coordinator rejected: {detail}")
                     try:   # heartbeat says only "blocked"; round_status carries the reason
-                        r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=10)
+                        r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=30)
                         if r.status_code == 403 and transport._http_detail(r) and self._reject(f"coordinator rejected: HTTP 403 — {transport._http_detail(r)}"):
                             detail = transport._http_detail(r)
                     except Exception: pass
                     if recorded: self._log_refusal(detail)
                     return
-                r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=10)
+                r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=30)
                 if r.status_code == 403:
                     detail = transport._http_detail(r) or "forbidden"
                     if self._reject(f"coordinator rejected: HTTP 403 — {detail}"): self._log_refusal(detail)

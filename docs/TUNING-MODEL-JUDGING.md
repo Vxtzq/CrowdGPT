@@ -55,9 +55,9 @@ flowchart TD
 |---|---|---|---|
 | 1 | Hidden features | The model's output before the head: one 1536-wide vector per position. | `forward_features` in [crowdgpt/client/model/transformer.py](../crowdgpt/client/model/transformer.py#L93) |
 | 2 | Scores | The features are projected onto the vocabulary with the embedding matrix, 64 positions at a time. | `_head_linear` in [training/head_projection.py](../crowdgpt/client/training/head_projection.py#L38) |
-| 3 | Loss of each position | `F.cross_entropy` applies softmax and takes the negative log-probability of the true token. | `_chunk_ce` in [training/cross_entropy.py](../crowdgpt/client/training/cross_entropy.py#L14) |
-| 4 | Loss of the batch | Summed in fp32 over chunks of 256 positions and divided by the number of positions: the plain mean. | `_fwl` in [training/cross_entropy.py](../crowdgpt/client/training/cross_entropy.py#L32) |
-| 5 | Preview | For a few positions the client decodes the predicted and the true token and their probability, for the dashboard. | the `cards` built at the end of `_fwl`, [training/cross_entropy.py](../crowdgpt/client/training/cross_entropy.py#L74) |
+| 3 | Loss of each position | `F.cross_entropy` applies softmax and takes the negative log-probability of the true token. | `_chunk_ce` in [training/cross_entropy.py](../crowdgpt/client/training/cross_entropy.py#L13) |
+| 4 | Loss of the batch | Summed in fp32 over chunks of 256 positions and divided by the number of positions: the plain mean. | `_fwl` in [training/cross_entropy.py](../crowdgpt/client/training/cross_entropy.py#L88) |
+| 5 | Preview | For a few positions the client decodes the predicted and the true token and their probability, for the dashboard. | the `cards` built at the end of `_fwl`, [training/cross_entropy.py](../crowdgpt/client/training/cross_entropy.py#L132) |
 
 Steps 2 to 4 are computed in slices only to limit memory; the value is that of one cross-entropy
 over the whole batch. On 2 GiB cards the same loss is computed with the head kept on the CPU
@@ -103,9 +103,9 @@ Tools around it:
 
 | What | Where | Notes |
 |---|---|---|
-| What the model is rewarded for | The `F.cross_entropy` call in [training/cross_entropy.py](../crowdgpt/client/training/cross_entropy.py#L14) | Hard-coded: no label smoothing, no per-token weights, no auxiliary reward. Every volunteer has to run the same objective, so a change here is a coordinated release. |
+| What the model is rewarded for | The `F.cross_entropy` call in [training/cross_entropy.py](../crowdgpt/client/training/cross_entropy.py#L13) | Hard-coded: no label smoothing, no per-token weights, no auxiliary reward. Every volunteer has to run the same objective, so a change here is a coordinated release. |
 | An additional reward for looking further ahead | `CROWDGPT_MTP_TOKENS`, `CROWDGPT_MTP_WEIGHT` in [training/mtp.py](../crowdgpt/client/training/mtp.py#L125) | The only switch that changes the objective. |
-| Memory used to compute the loss | `LOSS_CHUNK` in [core/config.py](../crowdgpt/client/core/config.py#L25), `pos_step` in `_chunk_ce` | Does not change the value. |
+| Memory used to compute the loss | `LOSS_CHUNK` in [core/config.py](../crowdgpt/client/core/config.py#L34), `pos_step` in `_chunk_ce` | Does not change the value. |
 | What the model is judged on | The manifest: shards, sequence length, stride | A new evaluation set is a new manifest with a new name; numbers from different manifests are not comparable. |
 | How precisely it is judged | `count`, `seed`, `bootstrap_iterations` of `evaluate` | More windows narrow the interval. |
 | Whether a worse round is rejected | `CROWDGPT_LOSS_CHECK_MODE` (`off`, `log`, `enforce`) on the coordinator | Off by default; see the runbook. |

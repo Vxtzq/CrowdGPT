@@ -477,7 +477,6 @@ class DevModeUpdatePolicyTest(unittest.TestCase):
         with mock.patch.object(tcr.client.package_state, "STATE", "dev"), \
              mock.patch.object(tcr.client, "check_for_update") as update, \
              mock.patch.object(tcr.client, "_fetch_remote_version", return_value=("99.0", "0" * 64, "0" * 64)), \
-             mock.patch.object(self.policy, "_update_blocked", return_value=False), \
              mock.patch.object(self.policy, "_UPDATE_PROMPTED", set()):
             events = []
             self.policy._check_updates_between_rounds(lambda name, data=None: events.append(name))

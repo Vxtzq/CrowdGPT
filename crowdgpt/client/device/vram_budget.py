@@ -3,7 +3,7 @@ import logging, os, subprocess
 import torch
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import device_state
+from crowdgpt.client.device import device_state, low_vram
 
 log = logging.getLogger("client")
 
@@ -21,9 +21,10 @@ def install_hard_vram_cap(device, safety_gb=config.SAFETY_MARGIN_GB):
     try:
         idx = device.index if device.index is not None else 0
         props = torch.cuda.get_device_properties(idx); total = int(props.total_memory)
-        mx250_trial = os.environ.get("CROWDGPT_MX250_RESERVE075") == "1" and "MX250" in props.name.upper()
+        mx250_trial = (low_vram._LOW_VRAM_INDEX == idx or (os.environ.get("CROWDGPT_MX250_RESERVE075") == "1"
+                                                          and "MX250" in props.name.upper()))
         if mx250_trial:
-            safety_gb = 0.75
+            safety_gb = low_vram.LOW_VRAM_RESERVE_GB
         cap_bytes = max(int(config.MIN_HEADROOM_GB * 1024**3), total - int(safety_gb * 1024**3))
         frac = max(0.05, min(1.0, cap_bytes / total))
         torch.cuda.set_per_process_memory_fraction(frac, idx)

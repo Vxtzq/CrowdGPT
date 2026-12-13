@@ -2,7 +2,7 @@
 import gc, os, threading, time
 import requests
 
-from crowdgpt.client.core import config
+from crowdgpt.client.core import config, errors
 from crowdgpt.client.transfer import accounts, transport, chunked_upload
 
 
@@ -109,9 +109,10 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
                     if meta.get("deltaCodec", "off") != "ngd1":
                         _hdr["Content-Encoding"] = "gzip"
                     r = requests.post(f"{srv}/fl/submit", headers=_hdr, data=body, timeout=600); body = None
-                    if r.status_code in (413, 429, 500, 502, 503, 504):
+                    if r.status_code in (413, 429, 500, 502, 503, 504, 524):
                         r = chunked_upload.chunked_submit_delta(srv, h, delta_path, meta, emit, se)
                     break
+                except errors.UploadUnconfirmed: raise   # it may be in: sending it again would count it twice
                 except Exception as e:
                     body = None
                     if attempt == 2:
@@ -123,7 +124,12 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
         if r is not None and r.status_code == 200:
             try: j = r.json()
             except Exception: j = {}
-            if j.get("duplicate"): emit("log", f"⏭️ Not counted by server ({j.get('reason','duplicate')})")
+            if j.get("duplicate") and j.get("reason") == "already_submitted":
+                # An earlier attempt landed and was counted; this response is a
+                # replay of that outcome after the first response was lost.
+                emit("log", "✅ Submitted successfully! (server already had this delta; an earlier attempt landed)")
+                accepted = True
+            elif j.get("duplicate"): emit("log", f"⏭️ Not counted by server ({j.get('reason','duplicate')})")
             else:
                 emit("log", "✅ Submitted successfully!")
                 accepted = True
@@ -140,7 +146,16 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
                 emit("log", f"❌ Round lost — client update required (HTTP 426): {detail or 'update the client'}")
             else:
                 emit("log", f"❌ Round lost — submit failed (HTTP {code}): {detail}")
-    except Exception as e: emit("log", f"Upload failed: {e}")
+        if r is not None and r.status_code == 200:
+            emit("task_end", {"taskId": meta.get("taskId"), "result": "submitted" if accepted else "not_counted",
+                              "detail": "" if accepted else j.get("reason", "duplicate")})
+        else:
+            emit("task_end", {"taskId": meta.get("taskId"), "result": "lost",
+                              "detail": f"HTTP {r.status_code}: {transport._http_detail(r)}" if r is not None else "no response"})
+    except errors.UploadUnconfirmed as e: emit("log", f"⚠️ Upload not confirmed: {e}. It may still have counted.")
+    except Exception as e:
+        emit("log", f"Upload failed: {e}")
+        emit("task_end", {"taskId": (meta or {}).get("taskId"), "result": "lost", "detail": str(e)[:160]})
     finally:
         try: os.unlink(delta_path)
         except OSError: pass

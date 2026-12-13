@@ -6,6 +6,8 @@ from crowdgpt.client.transfer import delta_codec
 from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, optim_capability, batch_sizing
 from crowdgpt.client.model import compiling
 
+_LAST_AUTOCAST = None   # "bf16"/"fp32" as last reported to the coordinator, once a backend is set up
+
 
 def _hardware_headers(force_mode=None):
     try: bs = batch_sizing.recommend_batch_size(config.MAX_SEQ_LEN, force_mode=force_mode)
@@ -17,6 +19,8 @@ def _hardware_headers(force_mode=None):
     native, can_fp32, can_8bit = optim_capability._detect_optim_capability()
     if gpu_pin._multi_gpu_heterogeneous():
         autocast_str = "fp32"
+    global _LAST_AUTOCAST
+    if device_state.train_backend: _LAST_AUTOCAST = autocast_str   # shown in the overview's GPU box
 
     # NEW in v2.5: report CUDA compute capability so the coordinator can pool
     # same-arch GPUs together in bf16 and fall back to fp32 only for mixed pools.

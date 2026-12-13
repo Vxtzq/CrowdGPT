@@ -41,7 +41,7 @@ anything.
 As soon as `client.py` has checked and imported its package, it asks the package to judge the
 files. This happens on every start that gets that far, in every mode.
 
-Code: the call in [client.py](../../client.py#L940); `_note_package_state` in
+Code: the call in [client.py](../../client.py#L950); `_note_package_state` in
 [crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L32). The whole
 check lives in that one module.
 
@@ -62,9 +62,9 @@ crowdgpt/release.txt
 crowdgpt/release.txt.sig
 ```
 
-Code: `_local_release` in [client.py](../../client.py#L397), which `client.py` also reads before
+Code: `_local_release` in [client.py](../../client.py#L401), which `client.py` also reads before
 importing the package (it is how a start knows the package is its own version); the files are written by
-`_save_release` in [client.py](../../client.py#L421).
+`_save_release` in [client.py](../../client.py#L425).
 
 ## 3. Signature valid, and for this version?
 
@@ -135,7 +135,7 @@ demand, a **Repair** button and a **Close** button:
 Closing it hides it until the next start. It does not appear in the `release` and `unknown`
 states.
 
-Code: `_package_state_js` in [crowdgpt/client/app/webpage.py](../../crowdgpt/client/app/webpage.py#L22)
+Code: `_package_state_js` in [crowdgpt/client/app/webpage.py](../../crowdgpt/client/app/webpage.py#L21)
 passes the state to the page; `renderDevNotice` in [client.html](../../client.html) shows it.
 
 ## 8. `--doctor` shows a warning
@@ -175,7 +175,7 @@ log, with how to install it (`--repair` in dev mode, which keeps the changed fil
 ```
 
 Code: `_check_at_start` in
-[crowdgpt/client/app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L61).
+[crowdgpt/client/app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L75).
 
 Code: `_update_mode` and `_dev_mode` in
 [crowdgpt/client/app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L23).

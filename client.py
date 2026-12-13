@@ -10,6 +10,8 @@ v4.18 changes
   - Linux watchdog: a page showing the login form while signed in (web view reset on its own) is detected within about 12 s and
     the session is put back. On Qt a reload cannot bring the pywebview bridge back (QtWebEngine hit pthread_create EAGAIN /
     bad_alloc, then "Registered new object after initialization"): the client restarts itself and resumes training, at most twice.
+  - Stop after current task: a button (GUI/web) / the x key (terminal dashboard) stops training
+    once the current task finishes and uploads, instead of aborting it. Clicking/pressing again cancels.
 
 v4.17 and older: see git history.
 v4.13 changes
@@ -110,9 +112,12 @@ v1.9 changes (retained):
 
 import os
 
-os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:False")
-os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
+# PYTORCH_{CUDA,ALLOC}_CONF defaults are set after the torch import below: on ROCm
+# builds the CUDA variable (not the HIP one) drives the allocator, and expandable
+# segments there reserve tens of GiB of VA segments on the first allocation
+# (measured: one Block.to(cuda) -> +45 GiB RSS, avail 52 -> 7 GiB). Non-ROCm CUDA
+# keeps expandable segments; ROCm gets them off. User presets always win.
 # torch._inductor spawns one compile worker per core (up to 32) the first time anything in
 # the process graph-compiles, and each worker carries its own copy of the torch runtime:
 # 32 extra processes, about 0.2 GB of resident memory each, for a pool the client never
@@ -350,7 +355,6 @@ def _apply_update(new_files):
             except Exception: pass
 
 def check_for_update():
-    if getattr(torch.version, "hip", None) and os.environ.get("CROWDGPT_ROCM_AUTOUPDATE") != "1": return False
     remote, hash_py, hash_html = _fetch_remote_version()
     if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return False
     downloaded = _download_new_client(remote, hash_py, hash_html)
@@ -450,7 +454,7 @@ _UPDATE_SCREEN = {}
 _UPDATE_STATUS_PATH = "/crowdgpt-update-status"
 _UPDATE_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CrowdGPT</title><style>
-:root{--bg:#fafaf9;--card:#fff;--soft:#f0f0ee;--text:#111113;--dim:#3a3a40;--muted:#6b6b73;--border:#e4e4e1;--accent:#16a34a;--accent-dim:#15803d;--warn:#b45309;--err:#dc2626}
+:root{--bg:#fff;--card:#fff;--soft:#f0f0ee;--text:#141414;--dim:#46464b;--muted:#76767c;--border:#e7e7e3;--accent:#16a34a;--accent-dim:#15803d;--warn:#b45309;--err:#dc2626}
 .dark{color-scheme:dark;--bg:#1a1a1e;--card:#242428;--soft:#2e2e33;--text:#e8e8ec;--dim:#b8b8be;--muted:#888890;--border:#3a3a40;--accent:#22c55e;--accent-dim:#4ade80;--warn:#fbbf24;--err:#f87171}
 *{margin:0;padding:0;box-sizing:border-box}html,body{height:100%}
 body{background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;display:flex;align-items:center;justify-content:center}
@@ -920,6 +924,12 @@ from crowdgpt.client.core import launcher as _launcher
 _launcher.bind(globals())
 from crowdgpt.client.app import webviewlib      # before torch, as in the single-file client
 import torch
+if getattr(torch.version, "hip", None):
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:False")
+    os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:False")
+else:
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
 for _stream_name in ("stdout", "stderr"):
     _stream = getattr(sys, _stream_name)
@@ -931,11 +941,11 @@ for _stream_name in ("stdout", "stderr"):
 del _stream_name, _stream
 logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
 from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, migration, device_id, filelog, config, jsonsafe, throughput, envvars, profiler, package_state
-from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe
+from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe, low_vram
 from crowdgpt.client.model import param_layout, tokenizer, rotary, kernels, kernel_select, attention, swiglu, transformer_block, engram, compiling, base_weights, embedding, residency, block_runner, transformer
 from crowdgpt.client.transfer import download, accounts, delta_codec, transport, client_headers, dataset, heartbeat, round_wait, task_fetch, chunked_upload, dense_delta, sparse_delta, engram_delta, ngd1, upload, hf_cache, weights, delta_encode
 from crowdgpt.client.training import head_projection, degrade_ladder, mtp_hook, paradigm_hook, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, loss_summary, round_autocast, cross_entropy, trainstep, model_build, multigpu, rounds
-from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, event_sink, tui_text, run_control, arguments, stall_watchdog, ui_watchdog, account_cli, api_account, api_devices, tui_events, tui_keys, tui_labels, tui_panels, tui, update_policy, webpage, hw_warmup, doctor_probes, doctor_report, doctor, api_updates, api_training, jsapi, gui, headless, web_runner, cli
+from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, event_sink, tui_text, run_control, arguments, stall_watchdog, ui_watchdog, account_cli, api_account, api_devices, tui_events, tui_keys, tui_labels, tui_panels, tui, update_policy, webpage, hw_warmup, doctor_probes, doctor_report, doctor, api_updates, api_training, dash, dash_glue, jsapi, gui, headless, web_runner, cli
 
 package_state._note_package_state()      # dev mode: are these the files of the signed release?
 

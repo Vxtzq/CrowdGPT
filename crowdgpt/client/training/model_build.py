@@ -7,7 +7,10 @@ from crowdgpt.client.training import mtp_hook, paradigm_hook
 
 
 def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
-                 u8_override=None, act_bytes_override=None, force_head_cpu=False, optim_offload=False):
+                 u8_override=None, act_bytes_override=None, force_head_cpu=False, optim_offload=False,
+                 autocast=None):
+    # autocast: what the round trains with (None = this backend's native choice). The compile
+    # warm-up must use it: a cohort that forces fp32 would otherwise warm up a bf16 graph.
     # Before the weights land on the device, so the check has memory to spare. Cached per device.
     kernel_select._select_attention(device, sl, accel._pick_autocast(bn), emit)
     model = transformer.SotaGPT(bn, device, gpu_layers=None, bs=bs, sl=sl,
@@ -19,11 +22,11 @@ def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
     paradigm_hook._attach_paradigm(model, emit)
     mtp_hook._attach_mtp(model, emit)
     model.train()
-    compiling._apply_block_compile(model, bs, sl, accel._pick_autocast(bn), emit)
+    compiling._apply_block_compile(model, bs, sl, accel._pick_autocast(bn) if autocast is None else autocast, emit)
     return model
 
 
-def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, predegrade, offload, cohort_mode, cc_bs):
+def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, predegrade, offload, cohort_mode, cc_bs, autocast=None):
     """Build the model, halving the batch size on out-of-memory unless the pool fixes it.
 
     Returns (model, batch size). The model is None when the round has to be skipped.
@@ -35,7 +38,7 @@ def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, 
             model = _build_model(
                 device_state.train_backend, device_state.train_device, iw, ie, emit, bs=bs, sl=sl,
                 u8_override=u8_override, act_bytes_override=act_bytes_override,
-                force_head_cpu=predegrade, optim_offload=offload,
+                force_head_cpu=predegrade, optim_offload=offload, autocast=autocast,
             )
             break
         except RuntimeError as e:
@@ -50,8 +53,8 @@ def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, 
             bs = max(1, bs // 2); emit('log', f"Model build OOM → bs={bs}")
     if model is None:
         if cohort_mode:
-            raise errors.CohortAbort(f"Insufficient memory to build the model at cohort batch size {bs}.")
+            raise errors.CohortMemoryAbort(f"Insufficient memory to build the model at cohort batch size {bs}.")
         return None, bs
     if cohort_mode and cc_bs and bs < int(cc_bs):
-        raise errors.CohortAbort(f"Insufficient memory for the required cohort batch size {cc_bs}.")
+        raise errors.CohortMemoryAbort(f"Insufficient memory for the required cohort batch size {cc_bs}.")
     return model, bs

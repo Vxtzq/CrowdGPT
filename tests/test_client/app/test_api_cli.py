@@ -178,7 +178,6 @@ class HeadlessStart(unittest.TestCase):
         client.update_policy._UPDATE_PROMPTED.clear()
         self.addCleanup(client.update_policy._UPDATE_PROMPTED.clear)
         with mock.patch.object(client.update_policy, "_update_mode", return_value=mode), \
-             mock.patch.object(client.update_policy, "_update_blocked", return_value=False), \
              mock.patch.object(client.package_state, "STATE", state), \
              mock.patch.object(client, "_fetch_remote_version", return_value=(remote, "a" * 64, "b" * 64)), \
              mock.patch.object(client, "check_for_update", return_value=False) as install, \

@@ -84,13 +84,17 @@ class _MultiGpuMicrobatchRunner:
             if bn in ("CUDA", "ROCM") and not hardware._check_arch_and_warn(emit, idx):
                 emit('log', f"[MULTI-GPU] skipping GPU {idx} (incompatible arch)")
                 continue
-            if config.ENGRAM_ACTIVE:
-                try:
-                    if offload_plan._available_training_ram() < 3.0 * 1024 ** 3:
-                        emit('log', f"[MULTI-GPU] low host RAM — stopping replica setup before GPU {idx}")
+            try:
+                if offload_plan._host_ram_guard_enabled():
+                    # Conservative: upper-bounds a replica by the primary's footprint
+                    # minus the shared flat weights (replicas have no optimizer of their own).
+                    _flats = config.EXPECTED_MODEL_BYTES + (config.EXPECTED_ENGRAM_BYTES if config.ENGRAM_ACTIVE else 0)
+                    _need = offload_plan._model_host_ram_bytes(primary) - _flats + offload_plan._host_ram_reserve_bytes()
+                    if offload_plan._available_training_ram() < _need:
+                        emit('log', f"[MULTI-GPU] low host RAM — stopping replica setup before GPU {idx} (needs ~{_need / 1024**3:.1f} GiB available)")
                         break
-                except Exception:
-                    pass
+            except Exception:
+                pass
             dev = torch.device(f"{dev_type}:{idx}")
             try:
                 vram_budget.install_hard_vram_cap(dev, config.SAFETY_MARGIN_GB)

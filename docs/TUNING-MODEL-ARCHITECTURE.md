@@ -55,21 +55,21 @@ flowchart TD
 | # | Step | What happens | Code |
 |---|---|---|---|
 | 1 | Layer sizes | Vocabulary 151,669, width 1536, 24 layers, 16 query heads, 4 key/value heads, head dimension 96, sequence length 2048, MLP width 2560, tied input/output embedding. | `MODEL_CONFIG` in [crowdgpt/client/core/config.py](../crowdgpt/client/core/config.py#L14) |
-| 2 | Parameter count | 657,787,392 dense parameters, computed from the sizes; the client refuses weights of another size. | `_calc_model_size` in [core/config.py](../crowdgpt/client/core/config.py#L40) |
+| 2 | Parameter count | 657,787,392 dense parameters, computed from the sizes; the client refuses weights of another size. | `_calc_model_size` in [core/config.py](../crowdgpt/client/core/config.py#L49) |
 | 3 | Model object | Creates the embedding, the engram table, the blocks, the final LayerNorm and the output head, and ties the head to the embedding. | `SotaGPT.__init__` in [model/transformer.py](../crowdgpt/client/model/transformer.py#L14) |
 | 4 | Token embedding | Looks up one 1536-wide vector per token id. | `embed` in [model/embedding.py](../crowdgpt/client/model/embedding.py#L9) |
 | 5 | Engram memory | Adds a second vector chosen by hashing the previous and current token into a 227,865-row table. | `EngramMemory` in [model/engram.py](../crowdgpt/client/model/engram.py#L8) |
 | 6 | Transformer block | `x = x + attention(norm(x))`, then `x = x + mlp(norm(x))`. | `Block` in [model/transformer_block.py](../crowdgpt/client/model/transformer_block.py#L9) |
 | 7 | Attention | Grouped-query attention: 16 query heads share 4 key/value heads; causal. | `GroupedQueryAttention` in [model/attention.py](../crowdgpt/client/model/attention.py#L9) |
 | 8 | Positions | Rotary position tables, applied to queries and keys. | `precompute_freqs` in [model/rotary.py](../crowdgpt/client/model/rotary.py#L5) |
-| 9 | Attention kernel | Several implementations of the same attention; one is picked per device by probing. | [model/kernels.py](../crowdgpt/client/model/kernels.py#L98), `_select_attention` in [model/kernel_select.py](../crowdgpt/client/model/kernel_select.py#L84) |
+| 9 | Attention kernel | Several implementations of the same attention; one is picked per device by probing. | [model/kernels.py](../crowdgpt/client/model/kernels.py#L455), `_select_attention` in [model/kernel_select.py](../crowdgpt/client/model/kernel_select.py#L93) |
 | 10 | Feed-forward | SwiGLU: `w3(silu(w1 x) * w2 x)`, 1536 to 2560 to 1536. | `SwiGLU` in [model/swiglu.py](../crowdgpt/client/model/swiglu.py#L8) |
 | 11 | Running the blocks | Runs the 24 blocks with activation checkpointing; blocks that do not fit on the GPU are streamed from RAM. | `run_blocks` in [model/block_runner.py](../crowdgpt/client/model/block_runner.py#L7) |
 | 12 | Final LayerNorm | Normalises the last block's output into the hidden features. | `forward_features` in [model/transformer.py](../crowdgpt/client/model/transformer.py#L93) |
 | 13 | Output head | The embedding matrix reused as the projection onto the vocabulary. | `head_weight` in [model/transformer.py](../crowdgpt/client/model/transformer.py#L81), `_head_linear` in [training/head_projection.py](../crowdgpt/client/training/head_projection.py#L38) |
 | 14 | Base weights | Copies the coordinator's flat weight vector into the parameters, in a fixed order. | `load_base_weights` in [model/base_weights.py](../crowdgpt/client/model/base_weights.py#L7), order in [model/param_layout.py](../crowdgpt/client/model/param_layout.py#L38) |
-| 15 | Placement | Decides how many blocks, and whether the head, live on the GPU within the memory budget. | `_plan_placement` in [device/placement.py](../crowdgpt/client/device/placement.py#L15), `set_gpu_layers` in [model/residency.py](../crowdgpt/client/model/residency.py#L11) |
-| 16 | Compilation | `torch.compile` of the blocks that live on the device, with fallback to eager. | `_apply_block_compile` in [model/compiling.py](../crowdgpt/client/model/compiling.py#L62) |
+| 15 | Placement | Decides how many blocks, and whether the head, live on the GPU within the memory budget. | `_plan_placement` in [device/placement.py](../crowdgpt/client/device/placement.py#L27), `set_gpu_layers` in [model/residency.py](../crowdgpt/client/model/residency.py#L11) |
+| 16 | Compilation | `torch.compile` of the blocks that live on the device, with fallback to eager. | `_apply_block_compile` in [model/compiling.py](../crowdgpt/client/model/compiling.py#L81) |
 | 17 | Build for a task | Puts 3, 14, 15 and 16 together, and retries with a smaller batch when memory runs out. | `_build_model`, `build_with_oom_retry` in [training/model_build.py](../crowdgpt/client/training/model_build.py#L9) |
 
 ## The forward pass in detail
@@ -104,13 +104,13 @@ rejects. Changing them means starting a new model, with a coordinated release.
 
 | Setting | Effect | Read in |
 |---|---|---|
-| `--vram-gb`, `CROWDGPT_VRAM_GB` | Memory budget the placement works within. | [device/vram_budget.py](../crowdgpt/client/device/vram_budget.py#L64) |
+| `--vram-gb`, `CROWDGPT_VRAM_GB` | Memory budget the placement works within. | [device/vram_budget.py](../crowdgpt/client/device/vram_budget.py#L65) |
 | `CROWDGPT_UMA_VRAM_SHARE` | Share of system RAM counted as GPU memory on integrated graphics. | [device/vram_budget.py](../crowdgpt/client/device/vram_budget.py) |
-| `CROWDGPT_ATTN` | Force an attention kernel (`sdpa`, `sdpa_expanded`, `chunked`) instead of probing. | [model/kernels.py](../crowdgpt/client/model/kernels.py#L28) |
+| `CROWDGPT_ATTN` | Force an attention kernel (`sdpa`, `sdpa_expanded`, `chunked`) instead of probing. | [model/kernels.py](../crowdgpt/client/model/kernels.py#L30) |
 | `CROWDGPT_ROCM_SDPA` | On ROCm, try the built-in attention before the chunked one, or not. | [model/kernels.py](../crowdgpt/client/model/kernels.py) |
-| `CROWDGPT_COMPILE_BACKEND` | Backend used by `torch.compile`. | [model/compiling.py](../crowdgpt/client/model/compiling.py#L52) |
+| `CROWDGPT_COMPILE_BACKEND` | Backend used by `torch.compile`. | [model/compiling.py](../crowdgpt/client/model/compiling.py#L54) |
 | `CROWDGPT_OPTIM_OFFLOAD` | Keep optimizer state in host RAM so more blocks fit on the GPU (`auto`, `1`, `0`). | [device/offload_plan.py](../crowdgpt/client/device/offload_plan.py) |
-| `CROWDGPT_ENGRAM=0`, `--no-engram` | Runs without the engram term. This does change what is computed; use it only for experiments. | [core/config.py](../crowdgpt/client/core/config.py#L23) |
+| `CROWDGPT_ENGRAM=0`, `--no-engram` | Runs without the engram term. This does change what is computed; use it only for experiments. | [core/config.py](../crowdgpt/client/core/config.py#L32) |
 
 Activation checkpointing and where each block runs are chosen automatically from the budget
 (`_initial_use_ckpt` in [device/memory_estimate.py](../crowdgpt/client/device/memory_estimate.py#L68)).

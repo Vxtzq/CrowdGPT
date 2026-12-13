@@ -2,7 +2,7 @@
 import json, logging, os, threading, time
 from crowdgpt.client.core import storage, ui_prefs, filelog, config, jsonsafe
 
-from crowdgpt.client.app import api_account, api_devices, api_training, api_updates
+from crowdgpt.client.app import api_account, api_devices, api_training, api_updates, dash_glue
 
 log = logging.getLogger("client")
 
@@ -10,6 +10,7 @@ log = logging.getLogger("client")
 class Api(api_devices.DeviceSettings, api_account.AccountActions, api_training.TrainingControl, api_updates.UpdateActions):
     def __init__(self):
         self.window = None; self.stop_event = threading.Event(); self.thread = None; self._activity_monitor = None
+        self.stop_after_current_event = threading.Event()
         self._hw_changed = False   # GPU/backend picked mid-run; _rs applies it before the next round
         self.auth_token = None; self.username = None; self.server_url = config.DEFAULT_SERVER
         self._lp = 0.0
@@ -62,6 +63,7 @@ class Api(api_devices.DeviceSettings, api_account.AccountActions, api_training.T
             self._last_stats_emit = n
         try: data = jsonsafe.sanitize_for_json(data)
         except Exception: return
+        dash_glue._dash_observe(self, ev, data)
         for sink in self._sinks:
             try: sink.send(ev, data)
             except Exception as e: log.warning(f"Emit to {type(sink).__name__} failed: {e}")

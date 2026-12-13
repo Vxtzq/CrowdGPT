@@ -23,8 +23,8 @@ MODEL_SIZE = 4096          # synthetic tiny weights -- nothing like the real ~1.
 ENGRAM_SIZE = 2048
 MODEL_CID = "a" * 64       # stand-in for the X-Linked-Etag sha256 the HEAD check returns
 ENGRAM_CID = "b" * 64
-MODEL_URL = "https://hf.example/offline/model_bf16.safetensors"
-ENGRAM_URL = "https://hf.example/offline/engram_bf16.safetensors"
+MODEL_URL = "https://huggingface.co/offline/resolve/testrev/model_bf16.safetensors"
+ENGRAM_URL = "https://huggingface.co/offline/resolve/testrev/engram_bf16.safetensors"
 REVISION = "testrev"
 DOWNLOAD_BYTE = b"W"
 
@@ -297,6 +297,28 @@ class WeightStatusVerification(unittest.TestCase):
         with self.assertRaises(RuntimeError) as ctx:
             _run_fetch(CLIENT, self.cache, {"weights": {"source": "coordinator"}})
         self.assertIn("does not advertise Hugging Face", str(ctx.exception))
+
+    # -- guard: weight URLs must be on the Hugging Face endpoint (https://huggingface.co unless HF_ENDPOINT is set) ---------------------------------
+    def test_weight_url_on_another_host_refused_before_any_request(self):
+        for bad in ("http://192.168.1.1/admin", "http://huggingface.co/x/resolve/main/model_bf16.safetensors",
+                    "https://huggingface.co.evil.example/m", "https://huggingface.co@10.0.0.5/m",
+                    "https://huggingface.co:8443/m", "file:///etc/passwd"):
+            md = make_md()
+            md["weights"]["files"]["model"]["url"] = bad
+            calls = []
+            with self.subTest(url=bad), self.assertRaises(RuntimeError) as ctx:
+                _run_fetch(CLIENT, self.cache, md, calls=calls)
+            self.assertIn("not on " + CLIENT.config.HF_ENDPOINT, str(ctx.exception))
+            self.assertEqual(calls, [])
+
+    def test_engram_url_on_another_host_refused_before_any_request(self):
+        md = make_md()
+        md["weights"]["files"]["engram"]["url"] = "http://10.0.0.5:8080/engram"
+        calls = []
+        with mock.patch.object(CLIENT.weights, "_hf_head_identity") as head, self.assertRaises(RuntimeError):
+            _run_fetch(CLIENT, self.cache, md, calls=calls)
+        head.assert_not_called()
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

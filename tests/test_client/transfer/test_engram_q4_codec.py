@@ -16,24 +16,38 @@ Covers:
 
 from __future__ import annotations
 
+import ast
 import gzip
-import inspect
 import json
 import os
 import struct
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-import numpy as np
+try:  # not in the stdlib-only CI job; the encoding tests skip there, the negotiation ones still run
+    import numpy as np
+except ImportError:
+    np = None
 
 REPO = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from support.client_files import module_source  # noqa: E402
 
 
 def _stub_client():
     from support import stub_client as base
     return base.client
+
+
+def _source(module, name):
+    """Source of a top-level function in the repo's package module. Not inspect.getsource on the stub
+    client: that is a copy in a temp folder test_coordinator_rejected deletes when its own tests end."""
+    src = module_source(module)
+    node = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == name)
+    return ast.get_source_segment(src, node)
 
 
 def _real_client():
@@ -82,11 +96,11 @@ class EngramQ4NegotiationTests(unittest.TestCase):
 
     def test_headers_advertise_engram_q4_capability(self):
         self.assertEqual(self.codec.ENGRAM_CODEC_CAPABILITY, "q4")
-        hw_src = inspect.getsource(self.client.client_headers._hardware_headers)
+        hw_src = _source("client_headers", "_hardware_headers")
         self.assertIn('"X-Client-Engram-Codec": delta_codec.ENGRAM_CODEC_CAPABILITY', hw_src)
-        run_src = inspect.getsource(self.client.rounds.run_single_round_wrapper)
+        run_src = _source("rounds", "run_single_round_wrapper")
         self.assertIn('h["X-Client-Engram-Codec"] = delta_codec.ENGRAM_CODEC_CAPABILITY', run_src)
-        encode_src = inspect.getsource(self.client.delta_encode.encode)
+        encode_src = _source("delta_encode", "encode")
         self.assertIn('"engramCodec": _engram_codec', encode_src)
 
     def test_effective_engram_codec_defaults_to_bf16_for_old_servers(self):

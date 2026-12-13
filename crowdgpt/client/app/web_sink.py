@@ -9,11 +9,12 @@ from collections import deque
 # each other (a logout replaces the login). Events not listed, like login_error, aren't replayed.
 WEB_STATE_GROUPS = {
     "login_success": "auth", "logged_out": "auth",
-    "started": "train", "stopped": "train", "start_refused": "train",
+    "started": "train", "stopped": "train", "start_refused": "train", "stop_after_current": "train",
     "overlay_show": "overlay", "overlay_hide": "overlay", "overlay_progress": "overlay_progress",
     "status": "status", "stats": "stats", "cal_stats": "stats", "model_preview": "preview",
     "round_note": "round_note",
     "backends": "backends", "vram": "vram", "gpus": "gpus", "meta": "meta",
+    "dash": "dash", "gpu_live": "gpu_live",
 }
 
 class WebSink:
@@ -86,4 +87,5 @@ class WebSink:
         elif ev in WEB_STATE_GROUPS:
             if ev == "logged_out":
                 self._state.pop("round_note", None)
+                self._state.pop("dash", None)           # the overview's snapshot is the old account's
             self._state[WEB_STATE_GROUPS[ev]] = (self._seq, frame)

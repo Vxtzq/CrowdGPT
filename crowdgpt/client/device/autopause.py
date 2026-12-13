@@ -2,7 +2,9 @@
 import os, threading
 import torch
 
+from crowdgpt.client.core import config
 from crowdgpt.client.device import hardware, offload_plan
+from crowdgpt.client.model import kernels
 
 
 def _activity_pause_enabled():
@@ -45,7 +47,7 @@ class UserActivityMonitor:
         self.emit = emit
         self.interval_s = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_INTERVAL", 6.0, 2.0)
         self.cpu_busy_pct = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_CPU", 98.0, 50.0)
-        self.ram_floor_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_RAM", 0.5, 0.25)
+        self.ram_floor_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_RAM", config.HOST_RAM_RESERVE_GB, 0.25)
         self.vram_other_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_VRAM", 8.0, 0.25)
         # consecutive busy samples before pausing (default 20 x 6 s = ~2 min), so a short CPU spike does not stop training
         self.samples_needed = int(_activity_env_float("CROWDGPT_ACTIVITY_PAUSE_SAMPLES", 20, 1))
@@ -92,7 +94,9 @@ class UserActivityMonitor:
         reasons = []
         try:
             avail = offload_plan._available_training_ram() / 1024**3
-            if avail < self.ram_floor_gb:
+            # The low-VRAM mode keeps the vocabulary and optimizer state in RAM on purpose and plans each
+            # update against free RAM itself, so the floor would stop every round on a small laptop.
+            if kernels._MX250_ATTN_DEVICE is None and avail < self.ram_floor_gb:
                 return [f"RAM low: {avail:.1f} GiB available"], True
         except Exception:
             pass

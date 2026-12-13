@@ -1,10 +1,10 @@
 """The headless runner: terminal events, stop signals, the round loop."""
-import json, logging, os, signal, time
+import json, logging, os, signal, threading, time
 
 from crowdgpt.client.core import errors, storage, filelog
 from crowdgpt.client.transfer import accounts, task_fetch, upload
 from crowdgpt.client.model import tokenizer
-from crowdgpt.client.device import hwprobe, vram_budget, backend_setup
+from crowdgpt.client.device import hwprobe, vram_budget, backend_setup, low_vram
 from crowdgpt.client.app import update_policy, tui, run_control
 from crowdgpt.client.training import rounds
 
@@ -90,7 +90,7 @@ def run_headless(args):
     control = run_control.HeadlessRunControl(dashboard)
     rc = 1
     try:
-        if not dashboard.bind_controls(control.toggle, control.request_quit):
+        if not dashboard.bind_controls(control.toggle, control.request_quit, control.toggle_stop_after_current):
             log.info("Keyboard controls unavailable; use Ctrl+C to quit.")
         rc = _run_headless(args, dashboard.emit, dashboard, control)
         return rc
@@ -141,6 +141,8 @@ def _run_headless(args, emit, dashboard=None, control=None):
 
     if not args.no_tokenizer: tokenizer._load_tokenizer_worker()
     stop_event = control.halt_event
+    sac = getattr(control, "stop_after_current_event", None)
+    if sac is None: sac = control.stop_after_current_event = threading.Event()
     _install_stop_signal_handlers(stop_event, lambda: control.request_quit(announce=False))
 
     if args.dry_run:
@@ -156,14 +158,23 @@ def _run_headless(args, emit, dashboard=None, control=None):
             control.wait_while_paused()
             if control.quit_event.is_set(): break
             continue
+        if sac.is_set(): log.info("⏹ Stopping as requested (stop after current task)."); break
         if not backend_setup._gpu_preflight(args.vram_gb, stop_event, emit): break
         round_count += 1; vram_budget.apply_vram_override(args.vram_gb)
         log.info(f"Round {round_count}" + (f"/{max_rounds}" if max_rounds else ""))
-        try: rounds.run_single_round_wrapper(args.server, auth_token, stop_event, emit)
+        try: rounds.run_single_round_wrapper(args.server, auth_token, stop_event, emit, stop_after=sac)
         except errors.AuthRejected: return 2
         except errors.CoordinatorRejected:
             upload._join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None)); return 7   # let an earlier round's upload finish; if the user quit, wait at most 15s (a second Ctrl+C force-quits)
         except errors.CohortAbort as e:
+            if isinstance(e, errors.CohortMemoryAbort) and low_vram._low_vram_fallback_ok():
+                emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {low_vram.LOW_VRAM_GB:g} GB) for the next round.")
+                args.vram_gb = low_vram.LOW_VRAM_GB
+                try: backend_setup._do_backend_setup(selected, args.vram_gb, emit)
+                except Exception: return 3
+                round_count -= 1
+                stop_event.wait(timeout=10.0)
+                continue
             emit('log', f"Training stopped: {e}")
             upload._join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None))
             return 6
@@ -182,6 +193,7 @@ def _run_headless(args, emit, dashboard=None, control=None):
             import traceback; log.error(f"Round failed: {e}"); log.error(traceback.format_exc()[-2000:])
 
         if control.quit_event.is_set(): break
+        if sac.is_set(): log.info("⏹ Stopping after the current task (as requested)."); break
         if control.pause_event.is_set():
             control.wait_while_paused()
             if control.quit_event.is_set(): break
@@ -189,7 +201,9 @@ def _run_headless(args, emit, dashboard=None, control=None):
         if max_rounds and round_count >= max_rounds: break
         if not args.no_update: update_policy._check_updates_between_rounds(emit)
         if control.quit_event.is_set(): break
-        stop_event.wait(timeout=10.0)
+        for _ in range(100):
+            if stop_event.is_set() or sac.is_set(): break
+            stop_event.wait(0.1)
     # normal end of the run: the last round's upload must finish however long it takes; on quit wait at most 15s
     upload._join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None))
     return 0

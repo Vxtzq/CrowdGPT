@@ -55,6 +55,7 @@ def _clean_env():
 
 
 def _new_home(base_id=BASE_ID):
+    # The -client suffix lets coverage find this copy of client.py: see [tool.coverage] in pyproject.toml.
     home = Path(tempfile.mkdtemp(prefix="crowdgpt-gpu-", suffix="-client"))
     if base_id:
         (home / "checkpoints").mkdir()
@@ -276,7 +277,7 @@ class PerProcessFiles(unittest.TestCase):
         """fetch_weights_from_hf on a cache hit: no download, then its leftover-.part cleanup runs."""
         blobs = mod.storage.CHECKPOINT_DIR / "hf_weights" / "blobs"; blobs.mkdir(parents=True, exist_ok=True)
         (blobs / "model__cid1__16.safetensors").write_bytes(b"\0" * 16)
-        md = {"weights": {"source": "huggingface", "revision": "r1", "files": {"model": {"url": "https://hf.invalid/m", "size": 16}}}}
+        md = {"weights": {"source": "huggingface", "revision": "r1", "files": {"model": {"url": "https://huggingface.co/x/resolve/r1/m", "size": 16}}}}
         with mock.patch.object(mod.weights, "_hf_head_identity", return_value=("cid1", 16)), \
              mock.patch.object(mod.config, "ENGRAM_ACTIVE", False), \
              mock.patch.object(mod.weights, "_load_safetensors_flat", return_value="weights"):

@@ -1,0 +1,230 @@
+"""Host-RAM guardrail: footprint accounting, ladder refusal, offload gate, RSS.
+
+Run:  python3 -m unittest tests.test_host_ram_budget -v
+"""
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+try:  # pragma: no cover - depends on the environment, not on the code
+    import torch
+except ImportError as _missing:  # pragma: no cover
+    raise unittest.SkipTest(f"needs torch: {_missing}")
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+import client  # noqa: E402
+
+GIB = 1024 ** 3
+HEAD = client.config.VOCAB_SIZE * client.config.DIM
+
+
+class _StubModel:
+    """Placement attributes DegradeLadder/_model_host_ram_bytes read."""
+
+    def __init__(self, head_on_gpu=True, gpu_layers=client.config.N_LAYERS, backend_name="CUDA"):
+        self.head_on_gpu = head_on_gpu
+        self.gpu_layers = gpu_layers
+        self.backend_name = backend_name
+        self.main_device = torch.device("cuda", 0)
+        self.accel_device = self.main_device
+        self.loss_chunk_hint = 256
+        self.optim_offload = False
+        self.engram_on_gpu = False
+        self.calls = []
+
+    def force_head_cpu(self):
+        self.calls.append(("force_head_cpu",))
+        self.head_on_gpu = False
+
+    def set_gpu_layers(self, n):
+        self.calls.append(("set_gpu_layers", n))
+        self.gpu_layers = n
+        if n < client.config.N_LAYERS:
+            self.head_on_gpu = False
+
+    def to_cpu_only(self):
+        self.calls.append(("to_cpu_only",))
+        self.head_on_gpu = False
+        self.gpu_layers = 0
+        self.main_device = torch.device("cpu")
+
+
+class _Emit:
+    def __init__(self):
+        self.events = []
+
+    def __call__(self, kind, data=None):
+        self.events.append((kind, data))
+
+    def text(self):
+        return "\n".join(str(d) for _, d in self.events)
+
+
+class FootprintTest(unittest.TestCase):
+    def test_streamed_costs_more_host_ram_than_resident(self):
+        resident = client.offload_plan._host_ram_footprint_bytes(True, client.config.N_LAYERS)
+        streamed = client.offload_plan._host_ram_footprint_bytes(False, 0)
+        self.assertGreater(streamed, resident)
+        # Every streamed dense param pays weights+grads+moments (16 B) on the host.
+        self.assertEqual(streamed - resident, client.offload_plan._dense_param_count() * 16)
+
+    def test_head_on_cpu_alone_costs_16_bytes_per_param(self):
+        on_gpu = client.offload_plan._host_ram_footprint_bytes(True, client.config.N_LAYERS)
+        head_cpu = client.offload_plan._host_ram_footprint_bytes(False, client.config.N_LAYERS)
+        self.assertEqual(head_cpu - on_gpu, HEAD * 16)
+
+    def test_offload_counts_resident_params_on_host(self):
+        plain = client.offload_plan._host_ram_footprint_bytes(True, client.config.N_LAYERS)
+        offloaded = client.offload_plan._host_ram_footprint_bytes(True, client.config.N_LAYERS, optim_offload=True)
+        self.assertEqual(offloaded - plain, client.offload_plan._dense_param_count() * 16)
+
+    def test_engram_off_saves_table_moments_and_flat(self):
+        on = client.offload_plan._host_ram_footprint_bytes(False, 0, engram_active=True)
+        off = client.offload_plan._host_ram_footprint_bytes(False, 0, engram_active=False)
+        self.assertEqual(on - off, client.config.EXPECTED_ENGRAM_BYTES + client.config.EXPECTED_ENGRAM_SIZE * 12)
+
+    def test_unified_counts_resident_params_on_host(self):
+        discrete = client.offload_plan._host_ram_footprint_bytes(True, client.config.N_LAYERS)
+        unified = client.offload_plan._host_ram_footprint_bytes(True, client.config.N_LAYERS, unified=True)
+        self.assertEqual(unified - discrete, client.offload_plan._dense_param_count() * 16)
+
+
+class FitsTest(unittest.TestCase):
+    def test_only_the_unallocated_rest_must_fit(self):
+        total = 10 * GIB
+        now = 4 * GIB
+        # 6 GiB still to allocate; 9 GiB available with the default 2 GiB reserve fits.
+        self.assertTrue(client.offload_plan._host_ram_fits(total, allocated_now=now, avail=9 * GIB))
+        # 7 GiB available leaves 5 GiB, short of the 6 GiB still needed.
+        self.assertFalse(client.offload_plan._host_ram_fits(total, allocated_now=now, avail=7 * GIB))
+
+    def test_guard_disabled_always_fits(self):
+        with mock.patch.dict(client.os.environ, {"CROWDGPT_HOST_RAM_GUARD": "0"}):
+            self.assertFalse(client.offload_plan._host_ram_guard_enabled())
+            self.assertTrue(client.offload_plan._host_ram_fits(10 ** 12, avail=0))
+
+    def test_reserve_env_override(self):
+        with mock.patch.dict(client.os.environ, {"CROWDGPT_HOST_RAM_RESERVE_GB": "3.5"}):
+            self.assertEqual(client.offload_plan._host_ram_reserve_bytes(), int(3.5 * GIB))
+        with mock.patch.dict(client.os.environ, {"CROWDGPT_HOST_RAM_RESERVE_GB": "bogus"}):
+            self.assertEqual(client.offload_plan._host_ram_reserve_bytes(), int(client.config.HOST_RAM_RESERVE_GB * GIB))
+
+
+class LadderGuardTest(unittest.TestCase):
+    def test_rungs_that_would_exceed_the_reserve_are_skipped(self):
+        model = _StubModel()
+        ladder = client.degrade_ladder.DegradeLadder(model)
+        emit = _Emit()
+        with mock.patch.object(client.offload_plan, "_available_training_ram", return_value=1 * GIB), \
+             mock.patch.object(client.accel, "_clear_accel_cache"):
+            self.assertTrue(ladder.step_down(emit))
+        # Rungs 1-3 skipped (placement untouched); the loss-chunk rung still applies.
+        self.assertEqual(model.calls, [])
+        self.assertTrue(model.head_on_gpu)
+        self.assertEqual(model.gpu_layers, client.config.N_LAYERS)
+        self.assertEqual(ladder.stage, 4)
+        self.assertIn("host-RAM guard", emit.text())
+
+    def test_rung_applies_when_ram_is_plentiful(self):
+        model = _StubModel()
+        ladder = client.degrade_ladder.DegradeLadder(model)
+        with mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB), \
+             mock.patch.object(client.accel, "_clear_accel_cache"):
+            self.assertTrue(ladder.step_down(_Emit()))
+        self.assertEqual(model.calls, [("force_head_cpu",)])
+        self.assertFalse(model.head_on_gpu)
+
+
+    def _last_rung(self, avail_gib):
+        model = _StubModel(head_on_gpu=False, gpu_layers=0)
+        ladder = client.degrade_ladder.DegradeLadder(model)
+        ladder.stage = 5                                     # rungs 1-5 already taken
+        emit = _Emit()
+        with mock.patch.object(client.offload_plan, "_available_training_ram", return_value=int(avail_gib * GIB)), \
+             mock.patch.object(client.accel, "_clear_accel_cache"):
+            stepped = ladder.step_down(emit)
+        return model, stepped, emit
+
+    def test_cpu_only_rung_is_skipped_when_it_would_exceed_the_reserve(self):
+        model, stepped, emit = self._last_rung(1)
+        self.assertFalse(stepped)                            # nothing left to try: the round gives up
+        self.assertNotIn(("to_cpu_only",), model.calls)
+        self.assertIn("rung 6 (CPU-only) would exceed the RAM reserve", emit.text())
+
+    def test_cpu_only_rung_applies_when_ram_is_plentiful(self):
+        model, stepped, _ = self._last_rung(256)
+        self.assertTrue(stepped)
+        self.assertEqual(model.calls, [("to_cpu_only",)])
+
+
+class PostBuildGuardTest(unittest.TestCase):
+    def test_the_round_checks_host_ram_once_the_model_is_built(self):
+        # The guard sits between the build and the first use of the model: a placement that does
+        # not fit in host RAM is refused (CohortAbort in a cohort) before training starts.
+        src = (Path(client.rounds.__file__)).read_text(encoding="utf-8")
+        build = src.index("model_build.build_with_oom_retry(")
+        guard = src.index("offload_plan._host_ram_fits(", build)
+        self.assertLess(guard, src.index("iew = ie.view(", build))
+        self.assertIn('raise errors.CohortAbort("Host RAM guard', src[guard:guard + 2000])
+
+
+class OffloadGateTest(unittest.TestCase):
+    def _ok(self, avail_gib):
+        with mock.patch.object(client.optim_capability, "_predict_optim", return_value="adamw32"), \
+             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=int(avail_gib * GIB)), \
+             mock.patch.dict(client.os.environ, {"CROWDGPT_OPTIM_OFFLOAD": "auto"}):
+            return client.offload_plan._optim_offload_ok("CUDA", torch.device("cuda", 0), None)
+
+    def test_gate_charges_worst_case_engram_moments(self):
+        need = (client.offload_plan._optim_offload_host_bytes()
+                + (client.config.EXPECTED_ENGRAM_SIZE * 8 if client.config.ENGRAM_ACTIVE else 0)
+                + int(client.config.OFFLOAD_HOST_MARGIN_GB * GIB))
+        self.assertFalse(self._ok(need / GIB - 1))
+        self.assertTrue(self._ok(need / GIB + 1))
+
+
+class RssTest(unittest.TestCase):
+    def test_rss_reports_on_any_platform_with_psutil(self):
+        try:
+            import psutil  # noqa: F401
+        except ImportError:
+            self.skipTest("needs psutil")
+        self.assertGreater(client.heap._rss_gb(), 0.0)
+
+
+
+class CompileProbeTest(unittest.TestCase):
+    def test_inductor_skipped_without_triton_on_cuda(self):
+        import importlib.util
+        import types
+        if importlib.util.find_spec("triton") is not None:
+            self.skipTest("triton installed; probe would not skip")
+        block = mock.Mock()
+        model = types.SimpleNamespace(
+            blocks=[block], main_device=torch.device("cuda", 0), gpu_layer_set={0})
+        with mock.patch.object(client.compiling, "_compile_backend", return_value="inductor"):
+            self.assertFalse(client.compiling._apply_block_compile(model, 1, 16))
+        block.compile.assert_not_called()
+        self.assertEqual(model._compile_status, "off (no triton)")
+
+class AllocatorConfTest(unittest.TestCase):
+    def test_expandable_segments_off_on_rocm(self):
+        # Fresh-interpreter check: client.py sets the allocator conf at import,
+        # before any CUDA allocation in this process could mask the default.
+        import subprocess
+        code = ("import client, os, torch;"
+                "print(os.environ.get('PYTORCH_CUDA_ALLOC_CONF',''));"
+                "print(os.environ.get('PYTORCH_ALLOC_CONF',''));"
+                "print('hip' if getattr(torch.version,'hip',None) else 'nohip')")
+        env = {k: v for k, v in client.os.environ.items()
+               if k not in ("PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_ALLOC_CONF", "PYTORCH_HIP_ALLOC_CONF")}
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                           cwd=str(Path(client.__file__).resolve().parent), env=env, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr[-500:])
+        cuda_conf, alloc_conf, flavor = r.stdout.strip().splitlines()[-3:]
+        want = "expandable_segments:False" if flavor == "hip" else "expandable_segments:True"
+        self.assertEqual(cuda_conf, want)
+        self.assertEqual(alloc_conf, want)
+if __name__ == "__main__":
+    unittest.main()

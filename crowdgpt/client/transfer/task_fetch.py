@@ -5,9 +5,9 @@ from crowdgpt.client.core import errors, config
 from crowdgpt.client.transfer import download, accounts, transport, client_headers
 
 
-def fetch_task_metadata(srv, h, se, emit, hb=None):
+def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
     bad_4xx = 0
-    while not se.is_set() and (not hb or not hb.should_stop()):
+    while not se.is_set() and not (stop_after is not None and stop_after.is_set()) and (not hb or not hb.should_stop()):
         try:
             r = transport._get_with_failover(srv, "/fl/task?format=bf16&skip_weights=true",
                                    headers={**(h or {}), **client_headers._hardware_headers()},
@@ -37,7 +37,7 @@ def fetch_task_metadata(srv, h, se, emit, hb=None):
                 try: r.close()
                 except Exception: pass
                 for _ in range(10):
-                    if se.is_set() or (hb and hb.should_stop()): return None
+                    if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
                     time.sleep(1)
                 continue
             if r.status_code == 200:
@@ -50,7 +50,7 @@ def fetch_task_metadata(srv, h, se, emit, hb=None):
                         if fill and total: emit('log', f"⏳ Pool matchmaking {fill}/{total} (waiting for peers)")
                         elif md.get("message"): emit('log', f"⏳ {md.get('message')}")
                         for _ in range(10):
-                            if se.is_set() or (hb and hb.should_stop()): return None
+                            if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
                             time.sleep(1)
                         continue
                     return md
@@ -75,7 +75,7 @@ def fetch_task_metadata(srv, h, se, emit, hb=None):
             time.sleep(10)
         except (errors.AuthRejected, errors.CoordinatorRejected): raise
         except Exception as e:
-            if se.is_set() or (hb and hb.should_stop()): return None
+            if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
             emit('log', f"Task metadata fetch failed: {e}"); time.sleep(10)
     return None
 

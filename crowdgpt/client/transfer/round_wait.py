@@ -5,7 +5,7 @@ from crowdgpt.client.core import errors
 from crowdgpt.client.transfer import transport, heartbeat
 
 
-def wait_for_round(srv, h, se, emit):
+def wait_for_round(srv, h, se, emit, stop_after=None):
     overlay_on = False
     last_error = None
     last_cutoff_round = None
@@ -16,7 +16,7 @@ def wait_for_round(srv, h, se, emit):
     def hide():
         nonlocal overlay_on
         if overlay_on: emit('overlay_hide', {}); overlay_on = False
-    while not se.is_set():
+    while not se.is_set() and not (stop_after is not None and stop_after.is_set()):
         try:
             r = transport._get_with_failover(srv, "/fl/round_status", headers=h, timeout=30,
                                    emit=emit, se=se)
@@ -33,7 +33,7 @@ def wait_for_round(srv, h, se, emit):
                         last_cutoff_round = round_number
                 emit('status', 'waiting'); show_wait()
                 for _ in range(30):
-                    if se.is_set(): hide(); return None
+                    if se.is_set() or (stop_after is not None and stop_after.is_set()): hide(); return None
                     time.sleep(1)
             elif r.status_code == 403:
                 detail = transport._http_detail(r); hide()

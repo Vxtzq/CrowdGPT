@@ -47,6 +47,21 @@ def _weight_blob_path(role, cid, size, revision):
     key = cid or ("rev-" + re.sub(r"[^0-9A-Za-z]", "", str(revision or "main"))[:40])
     return d / f"{role}__{key}__{int(size or 0)}.safetensors"
 
+def _require_hf_url(url, label):
+    """The coordinator names the weight URLs. Only https://huggingface.co is accepted, so a wrong or
+    hostile coordinator cannot point the client at another host (one on the user's LAN, say).
+    The origin the user set in HF_ENDPOINT (config.HF_ENDPOINT), if any, is accepted as well."""
+    from urllib.parse import urlsplit
+    def same_origin(u, base):
+        port = {"https": 443, "http": 80}.get(base.scheme)
+        return (u.scheme == base.scheme and u.hostname == base.hostname
+                and (u.port or port) == (base.port or port) and not u.username)
+    allowed = ["https://huggingface.co"] + ([config.HF_ENDPOINT] if config.HF_ENDPOINT.rstrip("/") != "https://huggingface.co" else [])
+    try: u = urlsplit(str(url)); ok = any(same_origin(u, urlsplit(o)) for o in allowed)
+    except ValueError: ok = False
+    if not ok: raise RuntimeError(f"{label}: weight URL is not on {' or '.join(allowed)}, refused: {str(url)[:120]}")
+    return url
+
 def fetch_weights_from_hf(md, se, emit):
     wcfg = md.get("weights") or {}
     if wcfg.get("source") != "huggingface": raise RuntimeError("Task metadata does not advertise Hugging Face weights.")
@@ -54,6 +69,8 @@ def fetch_weights_from_hf(md, se, emit):
     model_info = files.get("model") or {}; engram_info = files.get("engram") or {}
     model_url = model_info.get("url") or f"{config.HF_ENDPOINT}/{config.HF_MODEL_REPO_ID}/resolve/{revision}/model_bf16.safetensors"
     engram_url = engram_info.get("url") or f"{config.HF_ENDPOINT}/{config.HF_MODEL_REPO_ID}/resolve/{revision}/engram_bf16.safetensors"
+    _require_hf_url(model_url, "model_bf16.safetensors")
+    if config.ENGRAM_ACTIVE: _require_hf_url(engram_url, "engram_bf16.safetensors")
     # SHA-256 published by the coordinator (from the HF LFS listing); None/absent -> not verified
     expected_sha = {"model": (model_info.get("sha256") or "").lower() or None,
                     "engram": (engram_info.get("sha256") or "").lower() or None}

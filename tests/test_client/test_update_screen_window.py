@@ -152,7 +152,10 @@ class WindowTest(unittest.TestCase):
         self.assertNotIn("someone", "\n".join(pages))
         self.assertEqual(seen[-1], {"closing": True})                      # no restart, nothing past the check
         self.assertEqual(self.installed(), [])
-        self.assertIn("Nothing needs to be repaired: start the client again later", done.stderr.strip().splitlines()[-1])
+        # Qt may log its own teardown after the client's last line ("Release of profile requested but
+        # WebEnginePage still not deleted"); the client's last word is what this checks.
+        own = [l for l in done.stderr.strip().splitlines() if "WebEngine" not in l]
+        self.assertIn("Nothing needs to be repaired: start the client again later", own[-1])
         self.assertNotIn("Traceback", done.stderr)
 
     def test_closing_the_window_during_the_fetch_stops_the_client(self):

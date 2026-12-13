@@ -19,7 +19,7 @@ against it, and [SECURITY.md](../../SECURITY.md) for the keys.
 ```mermaid
 flowchart TD
     A["1. A maintainer signs a release<br/>docs/version.txt + .sig"] --> B["2. A running client looks for a release<br/>at start and between rounds"]
-    B --> C{"3. Is it allowed to update?<br/>policy, ROCm guard, dev mode"}
+    B --> C{"3. Is it allowed to update?<br/>policy, CROWDGPT_NO_UPDATE, dev mode"}
     C -- "off, or not approved" --> B
     C -- yes --> D["4. Read the manifest and verify its signature"]
     D --> E["5. Download client.py and client.html,<br/>check both against the manifest"]
@@ -70,8 +70,8 @@ manifest with an unsafe path or a root that is not a folder. Clients from before
 each check made against it: [release-signing.md](release-signing.md).
 
 Code: `cmd_release` and `_release_files` in [scripts/sign_release.py](../../scripts/sign_release.py);
-`_signed_path` in [client.py](../../client.py#L215), and `_parse_manifest`, which reads the `file`
-and `root:` lines, at [L245](../../client.py#L245). Procedure:
+`_signed_path` in [client.py](../../client.py#L220), and `_parse_manifest`, which reads the `file`
+and `root:` lines, at [L250](../../client.py#L250). Procedure:
 [SECURITY.md](../../SECURITY.md).
 
 ## 2. A running client looks for a release
@@ -84,9 +84,9 @@ The client checks in two places:
   does the same from its warm-up thread, [app/hw_warmup.py](../../crowdgpt/client/app/hw_warmup.py#L58).
 - **Between two rounds**, never during one and never while an upload is in flight:
   `_check_updates_between_rounds` in
-  [app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L75).
+  [app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L89).
 
-Both end in `check_for_update` in [client.py](../../client.py#L352). `--no-update` turns all of
+Both end in `check_for_update` in [client.py](../../client.py#L357). `--no-update` turns all of
 this off (a launcher or a container then manages the files).
 
 ## 3. Is it allowed to update?
@@ -102,17 +102,10 @@ Three things can stop an update before anything is downloaded.
 | `off` | Nothing. |
 | not chosen yet (desktop) | Nothing until the question in the window is answered. |
 
-**The ROCm guard.** On an AMD ROCm build of PyTorch the client does not update unless
-`CROWDGPT_ROCM_AUTOUPDATE=1`.
-
-Why: it dates from the commit that added ROCm support (`10c034e`, October 2026). ROCm machines
-then ran a locally patched `client.py`, and the guard came with this comment: "Keep this local ROCm
-compatibility fix from being silently overwritten. Opt in to upstream updates with
-CROWDGPT_ROCM_AUTOUPDATE=1." The ROCm support has since become part of the released client, and
-the comment and its log line are gone, but the guard is still there. The Docker images set the
-variable to 1, so containers update. An install made with `install.sh` does not set it, so a ROCm
-volunteer outside Docker gets no update, automatic or approved, and nothing says so. Whether the
-guard should still exist is a question for the maintainers; it is not changed here.
+**Turning updates off.** `CROWDGPT_NO_UPDATE=1` (or `--no-update`) stops every update check.
+ROCm builds of PyTorch update like the others since 4.24 (#257). Up to 4.23 they updated only with
+`CROWDGPT_ROCM_AUTOUPDATE=1`; that variable is now deprecated: the client logs a warning once when it
+is set, and on ROCm only `0` is read, as `CROWDGPT_NO_UPDATE=1`.
 
 **Dev mode.** When the files on disk differ from the signed release (see step 13), `auto` behaves
 as `ask`, wherever it was set. An update would overwrite the edited files, so it is offered and
@@ -124,7 +117,7 @@ never installed unasked. The client says so once at start:
 
 See [dev-mode.md](dev-mode.md).
 
-Code: `_update_mode`, `_update_blocked` and `_dev_mode` in
+Code: `_update_mode`, `_no_update_env` and `_dev_mode` in
 [app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L23).
 
 ## 4. Read the manifest and verify its signature
@@ -134,8 +127,8 @@ keys it carries. A manifest that fails the check, or carries a malformed hash or
 treated as if there were none. Then the version is compared: only a version newer than the
 running one is an update. A downgrade is never installed.
 
-Code: `_fetch_remote_version` in [client.py](../../client.py#L278), `_verify_manifest` at
-[L236](../../client.py#L236), `ed25519_verify` at [L190](../../client.py#L190).
+Code: `_fetch_remote_version` in [client.py](../../client.py#L283), `_verify_manifest` at
+[L236](../../client.py#L241), `ed25519_verify` at [L190](../../client.py#L195).
 
 ## 5. Download `client.py` and `client.html`
 
@@ -143,7 +136,7 @@ Both files are downloaded and each is compared with its hash in the manifest. Th
 must also compile and declare the announced version, and the page must look like the dashboard.
 One failed check and nothing is installed.
 
-Code: `_download_new_client` in [client.py](../../client.py#L302).
+Code: `_download_new_client` in [client.py](../../client.py#L307).
 
 ## 6. Replace the two files
 
@@ -158,14 +151,14 @@ It then leaves the signed manifest it installed from next to them, as
 `crowdgpt/release-pending.txt` with its signature: the handoff that tells the new `client.py` it
 has an update to finish (step 8).
 
-Code: `_apply_update` in [client.py](../../client.py#L318).
+Code: `_apply_update` in [client.py](../../client.py#L323).
 
 ## 7. Restart
 
 The client starts itself again with the same arguments. When the update landed between two
 rounds, the new process logs back in and resumes training by itself.
 
-Code: `_restart_self` in [client.py](../../client.py#L360).
+Code: `_restart_self` in [client.py](../../client.py#L364).
 
 ## 8. The new `client.py` checks its package
 
@@ -186,9 +179,9 @@ refactored away, a file added, a `CLIENT_VERSION` raised before the release is s
 If the code itself cannot run, the error is Python's own, at import. Step 13 then says how the files
 differ from the release, and [repair-mode.md](repair-mode.md) puts them back when asked.
 
-Code: `_ensure_package` in [client.py](../../client.py#L698), `_must_fetch` and `_release_matches`
-just below it, `_local_release` at [L397](../../client.py#L397), `PENDING_FILE` at
-[L379](../../client.py#L379).
+Code: `_ensure_package` in [client.py](../../client.py#L702), `_must_fetch` and `_release_matches`
+just below it, `_local_release` at [L397](../../client.py#L401), `PENDING_FILE` at
+[L379](../../client.py#L383).
 
 ## 9. Show the update screen
 
@@ -218,10 +211,10 @@ The screen is a constant inside `client.py`, loads nothing from the network or t
 shows the step, the counts and the version only. On a normal start none of this exists: no
 window, no port, no import.
 
-Code: `_package_progress` in [client.py](../../client.py#L509) receives every step;
-`_update_screen_mode` at [L561](../../client.py#L561) picks desktop, web or terminal;
-`_update_screen_desktop` at [L651](../../client.py#L651) and `_update_screen_serve` at
-[L590](../../client.py#L590) show it.
+Code: `_package_progress` in [client.py](../../client.py#L513) receives every step;
+`_update_screen_mode` at [L561](../../client.py#L565) picks desktop, web or terminal;
+`_update_screen_desktop` at [L651](../../client.py#L655) and `_update_screen_serve` at
+[L590](../../client.py#L594) show it.
 
 ## 10. Download and check each package file
 
@@ -240,7 +233,7 @@ are no longer on `main`. The client then installs the newer release's `client.py
 `client.html` (steps 5 to 7) and starts over from step 8. This one path does not consult the
 update policy, because the client cannot start otherwise.
 
-Code: `_install_package` in [client.py](../../client.py#L749).
+Code: `_install_package` in [client.py](../../client.py#L753).
 
 ## 11. A download fails: wait and try again
 
@@ -267,8 +260,8 @@ repaired: the next start repeats step 8, and files that were already correct on 
 downloaded again.
 
 Code: the loop in `_ensure_package` and `_PACKAGE_RETRY_DELAYS` in
-[client.py](../../client.py#L696); the plain sentences in `_update_reason` at
-[L495](../../client.py#L495).
+[client.py](../../client.py#L700); the plain sentences in `_update_reason` at
+[L495](../../client.py#L499).
 
 ## 12. Write the files
 
@@ -297,7 +290,7 @@ and the page reloads itself:
 
 <img src="../screenshots/update-screen-web-after.png" width="560" alt="The same browser tab once the real web UI answered">
 
-Code: the end of `_install_package` and `_save_release` in [client.py](../../client.py#L421).
+Code: the end of `_install_package` and `_save_release` in [client.py](../../client.py#L425).
 
 ## 13. Compare the files on disk with the release
 
@@ -317,14 +310,14 @@ action: see [repair-mode.md](repair-mode.md).
 
 Code: `_package_state` in
 [crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L21) and
-`_local_release` in [client.py](../../client.py#L397), called from
-[client.py](../../client.py#L397) once the package is imported.
+`_local_release` in [client.py](../../client.py#L401), called from
+[client.py](../../client.py#L401) once the package is imported.
 
 ## 14. Start
 
 The client runs as before.
 
-Code: the lines after `_ensure_package()` in [client.py](../../client.py#L914).
+Code: the lines after `_ensure_package()` in [client.py](../../client.py#L918).
 
 ## What is trusted, in short
 

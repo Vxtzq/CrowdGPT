@@ -17,10 +17,11 @@ except Exception:
 class DashboardKeys:
     """Keyboard controls of the dashboard: pause, resume, stop."""
 
-    def bind_controls(self, on_toggle, on_quit):
+    def bind_controls(self, on_toggle, on_quit, on_stop_after_current=None):
         """Read single keys from the terminal without blocking Rich's refresh."""
         self._on_toggle = on_toggle
         self._on_quit = on_quit
+        self._on_stop_after_current = on_stop_after_current
         try:
             if not sys.stdin or not sys.stdin.isatty():
                 return False
@@ -44,6 +45,8 @@ class DashboardKeys:
         if key in ("s", " "):
             if self._on_toggle:
                 self._on_toggle()
+        elif key == "x":
+            if getattr(self, "_on_stop_after_current", None): self._on_stop_after_current()
         elif key in ("q", "\x03"):
             self._key_stop.set()
             if self._on_quit:

@@ -60,21 +60,33 @@ def _failover_url(url, urls):
             return urls[(i + 1) % len(urls)] + rest
     return url
 
-def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_total_wait_s=7200, srv=None):
-    last_err = None; real_attempts = 0; total_waited = 0.0
+def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_total_wait_s=7200, srv=None, budget_s=None, quiet=()):
+    # Transient proxy/server statuses (502/524 while the origin is down or still
+    # processing, 503 busy, 409 upload-finalizing) are not refusals. With budget_s
+    # (submit init/finalize pass SUBMIT_TRANSIENT_BUDGET_S) they are waited out —
+    # responses and network errors alike — until the budget is spent, instead of
+    # discarding a finished round after a handful of seconds of retries.
+    last_err = None; real_attempts = 0; total_waited = 0.0; transient_waits = 0
+    limit_s = budget_s if budget_s is not None else max_total_wait_s
     urls = orchestrator_urls(srv)
     current = url
     while True:
         if se.is_set(): raise KeyboardInterrupt("Stop requested")
         try:
             r = requests.post(current, json=payload, headers=h, timeout=timeout)
-            if r.status_code in (429, 503):
-                try: retry_after = max(1, int(r.headers.get("Retry-After", "60")))
-                except ValueError: retry_after = 60
-                if total_waited + retry_after > max_total_wait_s: return r
-                emit("log", f"⏳ {r.status_code} {current}; waiting {retry_after}s")
-                if se.wait(min(retry_after, 3600)): raise KeyboardInterrupt("Stop requested")
-                total_waited += retry_after; continue
+            # Only a caller with a budget (submit init) waits out the 5xx/409 family; without one (finalize,
+            # which has its own wait for "unanswered, then 409") they keep raising and retrying as before.
+            if r.status_code in ((409, 429, 500, 502, 503, 504, 524) if budget_s is not None else (429, 503)):
+                wait_s = None
+                _ra = r.headers.get("Retry-After") if getattr(r, "headers", None) else None
+                if _ra is not None:
+                    try: wait_s = max(1, int(_ra))
+                    except (TypeError, ValueError): wait_s = None
+                if wait_s is None: wait_s = min(60, 5 * 2 ** transient_waits)
+                if total_waited + wait_s > limit_s: return r
+                emit("log", f"⏳ {r.status_code} {current}; waiting {wait_s}s")
+                if se.wait(min(wait_s, 3600)): raise KeyboardInterrupt("Stop requested")
+                total_waited += wait_s; transient_waits += 1; continue
             if 400 <= r.status_code < 500:
                 # A refused submit explains itself in the body, and raise_for_status() throws
                 # that away: the operator then sees only "400 Client Error: Bad Request" and
@@ -85,22 +97,26 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                     detail = r.json().get("detail")
                 except Exception:
                     detail = None
-                emit("log", f"❌ {r.status_code} refused by {current}: "
-                            f"{detail if detail is not None else r.text[:300]}")
+                if r.status_code not in quiet:   # statuses the caller explains itself
+                    emit("log", f"❌ {r.status_code} refused by {current}: "
+                                f"{detail if detail is not None else r.text[:300]}")
                 if r.status_code not in (408, 425):
                     return r  # The caller needs the coordinator's rejection and its response body.
             r.raise_for_status(); return r
         except KeyboardInterrupt: raise
         except Exception as e:
             last_err = e; real_attempts += 1
-            if real_attempts >= retries: break
+            if budget_s is None and real_attempts >= retries: break
+            if budget_s is not None and total_waited >= budget_s: break
+            wait_s = min(60, 2 ** real_attempts) if budget_s is not None else min(20, 2 ** real_attempts)
             nxt = _failover_url(current, urls)
             if nxt != current:
                 emit("log", f"POST retry {real_attempts}/{retries} on {nxt}: {e}"); current = nxt
             else:
                 emit("log", f"POST retry {real_attempts}/{retries}: {e}")
-            if se.wait(min(20, 2 ** real_attempts)):
+            if se.wait(min(wait_s, 3600)):
                 raise KeyboardInterrupt("Stop requested")
+            total_waited += wait_s
     raise RuntimeError(f"POST {url} failed: {last_err}")
 
 def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=None,

@@ -16,7 +16,7 @@ from crowdgpt.client.training import (
 log = logging.getLogger("client")
 
 
-def run_single_round_wrapper(srv, at, se, emit):
+def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     timing = phase_timing.TimingRecorder.from_env()
     prof = profiler.begin(memory=lambda: memory_probe.snapshot(device_state.train_device), sync=lambda: memory_probe.sync(device_state.train_device))
     round_started = time.monotonic()
@@ -25,7 +25,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     if device_id.DEVICE_ID: h["X-Client-Device"] = device_id.DEVICE_ID
     h["X-Client-Version"] = launcher.CLIENT_VERSION   # the server version-gates /fl/submit too
     h["X-Client-Engram-Codec"] = delta_codec.ENGRAM_CODEC_CAPABILITY
-    emit('status', 'waiting'); rs = round_wait.wait_for_round(srv, h, se, emit)
+    emit('status', 'waiting'); rs = round_wait.wait_for_round(srv, h, se, emit, stop_after=stop_after)
     if not rs:
         timing.finish(ok=False, error="no_round")
         return
@@ -43,7 +43,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     last_step_loss = None
     exc_type = None; exc_text = ""
     try:
-        emit('log', "Fetching task metadata..."); md = task_fetch.fetch_task_metadata(srv, h, se, emit, hb=hb)
+        emit('log', "Fetching task metadata..."); md = task_fetch.fetch_task_metadata(srv, h, se, emit, hb=hb, stop_after=stop_after)
         if md is None: return
         tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = task_meta._parse_task_meta(md, emit)
         cc_lr, cc_lr_from_srv = learning_rate._parse_target_lr(md, emit=emit)
@@ -103,6 +103,7 @@ def run_single_round_wrapper(srv, at, se, emit):
         _u8_override = True if optim_mode == "adamw8bit" else (False if optim_mode == "adamw32" else None)
         _act_bytes_override = 2 if ua else 4
 
+        emit('task', task_meta._task_event(md, tid, cc_steps, cr))
         emit('status', 'preparing'); emit('log', "Preparing model...")
         _beta_step = projection._emb_shared_beta(md.get("createdAt"))
         dc = md.get("datasetConfig", {}); sc = md.get("shardConfig", {}); slot = sc.get("slot", 0)
@@ -126,8 +127,27 @@ def run_single_round_wrapper(srv, at, se, emit):
 
         with profiler.section("build"):
             model, bs = model_build.build_with_oom_retry(iw, ie, emit, bs, sl, _u8_override, _act_bytes_override,
-                                                         predegrade, offload, cohort_mode, cc_bs)
+                                                         predegrade, offload, cohort_mode, cc_bs, autocast=(ua, ad))
         if model is None: return
+        # Host-RAM guard (dde7e3f; its call sites were lost in upstream's merge c78fea1). Release the
+        # model-build transient (CPU-side construction copies freed by the device moves) before
+        # measuring, or the guard reads the spike, not steady state.
+        heap._trim_heap()
+        _host_total = offload_plan._model_host_ram_bytes(model)
+        _host_now = offload_plan._host_ram_allocated_now_bytes(
+            model.head_on_gpu, model.gpu_layers,
+            engram_on_gpu=bool(getattr(model, "engram_on_gpu", False)),
+            unified=offload_plan._model_on_unified_memory(model))
+        try: _host_avail = offload_plan._available_training_ram()
+        except Exception: _host_avail = None
+        if _host_avail is not None and not offload_plan._host_ram_fits(_host_total, allocated_now=_host_now, avail=_host_avail):
+            emit('log', f"⛔ Host RAM guard: this placement needs ~{(_host_total - _host_now) / 1024**3:.1f} GiB more RAM "
+                        f"(~{_host_total / 1024**3:.1f} GiB total) but only {_host_avail / 1024**3:.1f} GiB is available; "
+                        f"keeping {offload_plan._host_ram_reserve_bytes() / 1024**3:.1f} GiB in reserve. Free RAM, use a larger --vram-gb "
+                        f"(keeps more on the accelerator), set CROWDGPT_ENGRAM=0, or override with CROWDGPT_HOST_RAM_GUARD=0.")
+            if cohort_mode:
+                raise errors.CohortAbort("Host RAM guard: insufficient system RAM for this placement (see log).")
+            return
         if prof is not None:
             _on_cpu = model.main_device.type == 'cpu'
             profiler.note(blocks=len(model.blocks), blocks_on_device=len(model.blocks) if _on_cpu else len(model.gpu_layer_set),

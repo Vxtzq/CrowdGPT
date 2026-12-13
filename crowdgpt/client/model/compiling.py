@@ -43,6 +43,8 @@ def _predict_compiled(device=None):
         return False
     if dev is not None and accel._is_directml_device(dev):
         return False
+    if dev is not None and _inductor_skip_reason(dev):
+        return False
     nn_mod = getattr(nn, "Module", None)
     if nn_mod is None or not hasattr(nn_mod, "compile"):
         return False
@@ -50,6 +52,23 @@ def _predict_compiled(device=None):
 
 def _compile_backend():
     return (os.environ.get("CROWDGPT_COMPILE_BACKEND") or "inductor").strip()
+
+def _inductor_skip_reason(dev, autocast=(False, None)):
+    """Why inductor would leave the blocks eager on this CUDA device, or None.
+
+    Triton needs compute capability 7.0+. Below 8.0, inductor skips bf16 graphs with only a
+    warning, so a warm-up under bf16 autocast passes and the blocks still run eager (dynamo then
+    keeps that code eager for the rest of the process, fp32 calls included).
+    """
+    if getattr(dev, "type", None) != "cuda" or getattr(torch.version, "hip", None) or _compile_backend() != "inductor":
+        return None
+    try: major, minor = torch.cuda.get_device_capability(dev)
+    except Exception: return None
+    if major < 7:
+        return f"Triton needs CUDA compute capability 7.0+, this GPU is {major}.{minor}"
+    if autocast and autocast[0] and autocast[1] is torch.bfloat16 and major < 8:
+        return f"inductor does not compile bf16 below compute capability 8.0, this GPU is {major}.{minor}"
+    return None
 
 def _set_block_compiled(block, on, backend="inductor"):
     if on: block.compile(backend=backend, dynamic=False)
@@ -76,11 +95,25 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
     if not hasattr(nn.Module, "compile"):
         _COMPILE_RUNTIME_OK = False
         model._compile_status = "unsupported (torch too old)"; say(f"⚙️ torch.compile skipped: torch {torch.__version__} has no nn.Module.compile"); return False
+    reason = _inductor_skip_reason(dev, autocast)
+    if reason:
+        _COMPILE_RUNTIME_OK = False
+        model._compile_status = f"unsupported ({reason})"; say(f"⚙️ torch.compile skipped: {reason}; the blocks run eager"); return False
     ids = _resident_block_ids(model)
     if not ids:
         _COMPILE_RUNTIME_OK = False
         model._compile_status = "no resident blocks"; say("⚙️ torch.compile skipped: every block is streamed from RAM"); return False
     backend = _compile_backend()
+    if backend == "inductor" and dev.type == "cuda":
+        # Inductor on CUDA/ROCm generates Triton kernels; without Triton the warm-up
+        # below runs codegen subprocesses and allocates heavily before failing. Probe
+        # cheaply and stay eager instead (CPU/MPS inductor does not need Triton).
+        try:
+            import triton  # noqa: F401
+        except ImportError:
+            _COMPILE_RUNTIME_OK = False
+            model._compile_status = "off (no triton)"
+            say("⚙️ torch.compile skipped: no working Triton installation; running eager"); return False
     try:
         for i in ids: _set_block_compiled(model.blocks[i], True, backend)
         model._compiled_blocks = set(ids)

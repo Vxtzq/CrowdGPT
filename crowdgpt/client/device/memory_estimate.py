@@ -55,7 +55,7 @@ def _checkpoint_extra_bytes(bs, sl):
 
     Checkpointing retains one block input per layer plus one layer's transient
     working set. Without it every layer's working set stays live until backward.
-    The loss term is not included because `_chunk_ce` remains checkpointed.
+    The loss term is not included: the loss head has its own switch (`use_loss_ckpt`).
     """
     per_layer = bs * sl * (config.DIM * 12 + config.MLP_HIDDEN * 3) * 4
     return max(0, (config.N_LAYERS - 1) * per_layer)
@@ -82,7 +82,7 @@ def _initial_use_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8
 def _loss_head_extra_bytes(bs, sl):
     """Conservative extra memory for skipping loss-head checkpointing.
 
-    Without checkpointing `_chunk_ce`, all `sl // loss_chunk` chunks' logits/log-softmax
+    Without the fused head (`_fused_head_loss`), all `sl // loss_chunk` chunks' logits/log-softmax
     tensors stay live until `lo.backward()` (~`bs * sl * VOCAB_SIZE * 4` bytes worst case;
     measured +0.90 GB peak on M1 Max at bs=2, sl=2048).
     """
@@ -94,9 +94,10 @@ def _can_disable_loss_checkpoint(bs, sl, u8, budget_gb, margin=1.25):
     return spare > margin * _loss_head_extra_bytes(bs, sl)
 
 def _initial_use_loss_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8):
-    """Decoupled loss-head checkpointing: lets 24–32 GB unified-memory Macs and 16–24 GB
-    fp32 cards skip the expensive vocab-head recompute (and use `pos_step=loss_chunk`) even
-    when the 24 transformer blocks still need checkpointing.
+    """Decoupled loss-head memory saving: True runs the fused head (`_fused_head_loss`, one
+    chunk of logits live); False lets 24–32 GB unified-memory Macs and 16–24 GB fp32 cards
+    keep every chunk's logits for a slightly faster head even when the 24 transformer
+    blocks still need checkpointing.
     """
     if is_cpu or int(gpu_layers) < config.N_LAYERS or not head_on_gpu or engram_on_gpu: return True
     try: return not _can_disable_loss_checkpoint(bs, sl, u8, device_state.memory_config["ram_gb"])

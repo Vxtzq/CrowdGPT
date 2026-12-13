@@ -98,14 +98,14 @@ flowchart TD
 
 | Step | Code |
 |---|---|
-| Install: detect the GPU, pick the PyTorch build, create the environment and launchers | `InstallerAPI` in [installer.py](../installer.py#L582); containers in [docker/](../docker), `prepare_client_dir` in [docker/docker-entrypoint.sh](../docker/docker-entrypoint.sh#L84) |
-| Verify the manifest's signature | `_fetch_remote_version`, `ed25519_verify` in [client.py](../client.py#L190) |
-| Update `client.py` and `client.html` when a newer release exists | `check_for_update` in [client.py](../client.py#L352) |
-| Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L698) |
-| Arguments and choice of runner | `parse_args` in [crowdgpt/client/app/arguments.py](../crowdgpt/client/app/arguments.py#L8), `main` in [app/cli.py](../crowdgpt/client/app/cli.py#L16) |
+| Install: detect the GPU, pick the PyTorch build, create the environment and launchers | `InstallerAPI` in [installer.py](../installer.py#L582); containers in [docker/](../docker), `prepare_client_dir` in [docker/docker-entrypoint.sh](../docker/docker-entrypoint.sh#L87) |
+| Verify the manifest's signature | `_fetch_remote_version`, `ed25519_verify` in [client.py](../client.py#L195) |
+| Update `client.py` and `client.html` when a newer release exists | `check_for_update` in [client.py](../client.py#L357) |
+| Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L702) |
+| Arguments and choice of runner | `parse_args` in [crowdgpt/client/app/arguments.py](../crowdgpt/client/app/arguments.py#L9), `main` in [app/cli.py](../crowdgpt/client/app/cli.py#L16) |
 | Front ends | terminal: `run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py#L62) and [app/tui.py](../crowdgpt/client/app/tui.py); web: `run_web` in [app/web_runner.py](../crowdgpt/client/app/web_runner.py#L37) and `app/web*.py`; desktop: `run_gui` in [app/gui.py](../crowdgpt/client/app/gui.py#L95) |
 | The API the dashboard page calls | `Api` in [app/jsapi.py](../crowdgpt/client/app/jsapi.py#L10) and `app/api_*.py` |
-| Hardware probe, backend and device choice | `hw_probe` in [device/hwprobe.py](../crowdgpt/client/device/hwprobe.py#L258), `detect_training_backend` in [device/hardware.py](../crowdgpt/client/device/hardware.py#L86), `_do_backend_setup` in [device/backend_setup.py](../crowdgpt/client/device/backend_setup.py#L52) |
+| Hardware probe, backend and device choice | `hw_probe` in [device/hwprobe.py](../crowdgpt/client/device/hwprobe.py#L258), `detect_training_backend` in [device/hardware.py](../crowdgpt/client/device/hardware.py#L86), `_do_backend_setup` in [device/backend_setup.py](../crowdgpt/client/device/backend_setup.py#L60) |
 | Sign in | `do_login` in [transfer/accounts.py](../crowdgpt/client/transfer/accounts.py#L30) |
 | Diagnostics (`--doctor`) | `run_doctor` in [app/doctor.py](../crowdgpt/client/app/doctor.py#L24) |
 
@@ -113,20 +113,20 @@ flowchart TD
 
 | Step | Code |
 |---|---|
-| The loop that runs rounds, with the update check between them | `_rs` in [app/api_training.py](../crowdgpt/client/app/api_training.py#L46), `_run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py), `_check_updates_between_rounds` in [app/update_policy.py](../crowdgpt/client/app/update_policy.py#L50) |
+| The loop that runs rounds, with the update check between them | `_rs` in [app/api_training.py](../crowdgpt/client/app/api_training.py#L71), `_run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py), `_check_updates_between_rounds` in [app/update_policy.py](../crowdgpt/client/app/update_policy.py#L89) |
 | Wait for a round | `wait_for_round` in [transfer/round_wait.py](../crowdgpt/client/transfer/round_wait.py#L8) |
 | Heartbeat, and stopping when the coordinator says so | `HeartbeatManager` in [transfer/heartbeat.py](../crowdgpt/client/transfer/heartbeat.py#L20) |
-| Describe this machine to the coordinator | `_hardware_headers` in [transfer/client_headers.py](../crowdgpt/client/transfer/client_headers.py#L10) |
+| Describe this machine to the coordinator | `_hardware_headers` in [transfer/client_headers.py](../crowdgpt/client/transfer/client_headers.py#L12) |
 | Get the task | `fetch_task_metadata` in [transfer/task_fetch.py](../crowdgpt/client/transfer/task_fetch.py#L8) |
-| Base weights | `fetch_weights_from_hf` in [transfer/weights.py](../crowdgpt/client/transfer/weights.py#L50) |
-| Token shard | `StreamingShardDataset` in [transfer/dataset.py](../crowdgpt/client/transfer/dataset.py#L12) |
-| Requests with retry and failover between coordinator addresses | `_get_with_failover` in [transfer/transport.py](../crowdgpt/client/transfer/transport.py#L106) |
+| Base weights | `fetch_weights_from_hf` in [transfer/weights.py](../crowdgpt/client/transfer/weights.py#L65) |
+| Token shard | `StreamingShardDataset` in [transfer/dataset.py](../crowdgpt/client/transfer/dataset.py#L13) |
+| Requests with retry and failover between coordinator addresses | `_get_with_failover` in [transfer/transport.py](../crowdgpt/client/transfer/transport.py#L122) |
 | Sequence the round | `run_single_round_wrapper` in [training/rounds.py](../crowdgpt/client/training/rounds.py#L19) |
-| Build the model | `build_with_oom_retry` in [training/model_build.py](../crowdgpt/client/training/model_build.py#L26); see [TUNING-MODEL-ARCHITECTURE.md](TUNING-MODEL-ARCHITECTURE.md) |
+| Build the model | `build_with_oom_retry` in [training/model_build.py](../crowdgpt/client/training/model_build.py#L29); see [TUNING-MODEL-ARCHITECTURE.md](TUNING-MODEL-ARCHITECTURE.md) |
 | Train | `_train_step_safe` in [training/trainstep.py](../crowdgpt/client/training/trainstep.py#L11), `_NonFiniteGuard` in [training/guard.py](../crowdgpt/client/training/guard.py#L13); see [TUNING-MODEL-TRAINING.md](TUNING-MODEL-TRAINING.md) |
-| Pause while the machine is in use | `UserActivityMonitor` in [device/autopause.py](../crowdgpt/client/device/autopause.py#L30) |
+| Pause while the machine is in use | `UserActivityMonitor` in [device/autopause.py](../crowdgpt/client/device/autopause.py#L32) |
 | Encode the delta | `encode` in [transfer/delta_encode.py](../crowdgpt/client/transfer/delta_encode.py#L9) |
-| Upload | `_submit_delta_background` in [transfer/upload.py](../crowdgpt/client/transfer/upload.py#L45), `chunked_submit_delta` in [transfer/chunked_upload.py](../crowdgpt/client/transfer/chunked_upload.py#L41) |
+| Upload | `_submit_delta_background` in [transfer/upload.py](../crowdgpt/client/transfer/upload.py#L45), `chunked_submit_delta` in [transfer/chunked_upload.py](../crowdgpt/client/transfer/chunked_upload.py#L109) |
 
 ### Coordinator side and evaluation
 

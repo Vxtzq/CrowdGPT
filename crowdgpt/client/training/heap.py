@@ -3,7 +3,13 @@ import ctypes, gc, os, sys
 
 
 def _rss_gb():
-    """Resident set of this process in GB, or 0.0 where /proc is unavailable."""
+    """Resident set of this process in GB, or 0.0 where it cannot be measured.
+    psutil first so Windows/macOS report too; the /proc fallback is Linux-only."""
+    try:
+        import psutil
+        return psutil.Process().memory_info().rss / (1024 ** 3)
+    except Exception:
+        pass
     try:
         with open(f"/proc/{os.getpid()}/status", "r", encoding="ascii") as f:
             for line in f:

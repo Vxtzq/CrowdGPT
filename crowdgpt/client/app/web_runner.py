@@ -4,7 +4,7 @@ import logging, os, threading, webbrowser
 from crowdgpt.client.core import storage
 from crowdgpt.client.transfer import accounts, upload
 from crowdgpt.client.model import tokenizer
-from crowdgpt.client.app import jsapi, webpage, headless, stall_watchdog, hw_warmup
+from crowdgpt.client.app import jsapi, webpage, headless, stall_watchdog, hw_warmup, dash_glue
 
 log = logging.getLogger("client")
 
@@ -50,6 +50,7 @@ def run_web(args, stop_event=None):
     stall_watchdog._start_stall_watchdog()
     server, open_url = cw.start_web(api, cfg, token, webpage.render_client_html(html_template, args.server, updates_managed=args.no_update),
                                     (web_login.cli_credentials(args, os.environ), api._saved, accounts.do_login))
+    dash_glue._dash_start(api)                                   # the overview's data, as in the window
     hw_warmup._start_hw_warmup(api, not (args.no_update or args.headless))  # headless: main() already checked
     _open_web_browser(args, open_url)
 

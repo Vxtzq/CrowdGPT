@@ -13,7 +13,9 @@ _ATTN_CHOICE = {}    # (device.type, device.index) -> kernel name
 _ATTN_REPORT = {}    # same key -> what _select_attention measured, for logs and the bench
 
 def _attn_key(device):
-    return (device.type, device.index)
+    # The model selects on torch.device("mps"), but its tensors report mps:0.
+    index = device.index if device.index is not None or device.type == "cpu" else 0
+    return (device.type, index)
 
 def _attn_default_order(device):
     """The kernels the old inline dispatch tried on ``device``, in its order."""
@@ -22,6 +24,13 @@ def _attn_default_order(device):
     if device.type == 'cuda' and getattr(torch.version, 'hip', None):
         if os.environ.get('CROWDGPT_ROCM_SDPA', kernels._rocm_sdpa_default()) != '0': return ["sdpa", "chunked"]
         return ["chunked"]
+    # MPS: SDPA's own backward is 77 ms of 84 per block; same forward, chunked backward.
+    # flash_metal goes first where its shader compiles: +3.7% over sdpa_chunkbwd end to end
+    # (M1 Max, production shape). The setup check still verifies it before training uses it.
+    if device.type == 'mps':
+        order = ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"] if kernels._SDPA_GQA else ["sdpa", "sdpa_expanded"]
+        if kernels._FLASH_METAL_OK and config.HEAD_DIM == 96: order = ["flash_metal"] + order
+        return order
     return ["sdpa", "sdpa_expanded"]
 
 def _attention_kernel(device):

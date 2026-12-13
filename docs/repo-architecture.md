@@ -105,6 +105,7 @@ Each module has one responsibility, stated in its first line:
 | `gpu_pin` | Pinning a worker to one GPU (--gpu) or to several (--gpus), and the saved GPU choice |
 | `hardware` | Choosing the training device: per-backend picks and architecture warnings |
 | `hwprobe` | Hardware probe in a child process, its on-disk cache, and the list of usable backends and GPUs |
+| `low_vram` | The low-VRAM CUDA mode: when it turns on (VRAM <= 2 GB, MX250, environment), its limits, and when a cohort out-of-memory switches to it |
 | `memory_probe` | Reads the memory in use on the training device and by the process, and waits for the device's queue (for the profiler) |
 | `memory_estimate` | Byte estimates for a batch, and whether activation and loss-head checkpointing can be turned off |
 | `offload_plan` | Whether to keep optimizer state in host RAM, and how much host RAM is available for it |
@@ -215,6 +216,8 @@ Each module has one responsibility, stated in its first line:
 | `api_updates` | The dashboard API's update actions |
 | `arguments` | Command-line arguments |
 | `cli` | Picks the runner for the given arguments; main() |
+| `dash` | Data for the overview dashboard: a local journal of this client's tasks plus the public coordinator data, pushed to the page as one `dash` event |
+| `dash_glue` | Hands the client's events to the overview dashboard, and feeds the page's GPU box (memory, temperature, precision) |
 | `doctor` | `--doctor`: print the diagnostics report and set the exit code |
 | `doctor_probes` | The individual checks of --doctor: package versions, saved session, signed release, network reachability, device self-test |
 | `doctor_report` | Collects the --doctor checks into one report |

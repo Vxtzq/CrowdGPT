@@ -3,6 +3,7 @@ import argparse, os
 
 from crowdgpt.client.core import launcher, config
 from crowdgpt.client.device import gpu_pin
+from crowdgpt.client.app import update_policy
 
 
 def parse_args():
@@ -17,7 +18,8 @@ def parse_args():
     p.add_argument("--token", default=None, help="auth token (or env CROWDGPT_TOKEN)")
     p.add_argument("--anon", action="store_true", help="train without an account")
     p.add_argument("--backend", default=None, choices=["auto", "cpu", "cuda", "rocm", "mps", "xpu", "directml"])
-    p.add_argument("--vram-gb", type=float, default=0.0)
+    p.add_argument("--vram-gb", type=float, default=0.0,
+                   help="max VRAM to use in GB (0 = auto); 2 or less turns on the low-VRAM mode on CUDA")
     p.add_argument("--gpu", type=int, metavar="N", default=os.environ.get("CROWDGPT_GPU", "").strip() or None,
                    help="train on GPU N only (CUDA/ROCm/XPU index) as a device of its own, so one install can run "
                         "one process per GPU (or env CROWDGPT_GPU)")
@@ -26,7 +28,7 @@ def parse_args():
                         "(e.g. '0,1' or 'all', or env CROWDGPT_GPUS)")
     p.add_argument("--rounds", type=int, default=0)
     p.add_argument("--no-tokenizer", action="store_true")
-    p.add_argument("--no-update", action="store_true")
+    p.add_argument("--no-update", action="store_true", help="skip update checks (or env CROWDGPT_NO_UPDATE=1)")
     p.add_argument("--no-engram", action="store_true")
     p.add_argument("--paradigm", default=os.environ.get("CROWDGPT_PARADIGM", ""),
                    choices=("", "backprop", "solo", "relora", "dust", "mosaic"),
@@ -54,6 +56,8 @@ def parse_args():
     p.add_argument("--web-token", default=None, help="fixed web UI token, 16+ characters (or env CROWDGPT_WEB_TOKEN)")
     p.add_argument("--version", action="version", version=f"crowdgpt-client {launcher.CLIENT_VERSION}")
     args = p.parse_args()
+    # The Docker entrypoint turns CROWDGPT_NO_UPDATE=1 into --no-update; read it here too for installs outside Docker.
+    if update_policy._no_update_env(): args.no_update = True
     if getattr(args, "paradigm", ""): os.environ["CROWDGPT_PARADIGM"] = str(args.paradigm)
     os.environ["CROWDGPT_DILOCO_INNER"] = str(int(getattr(args, "diloco_inner", 0) or 0))
     if args.json and not args.doctor:

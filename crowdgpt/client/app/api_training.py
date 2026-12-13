@@ -1,7 +1,7 @@
 """The dashboard API's training control: start, stop, and the loop that runs the rounds."""
 import threading, time
 from crowdgpt.client.core import errors, storage
-from crowdgpt.client.device import device_state, hwprobe, vram_budget, autopause, backend_setup
+from crowdgpt.client.device import device_state, hwprobe, vram_budget, autopause, backend_setup, low_vram
 from crowdgpt.client.model import tokenizer
 from crowdgpt.client.app import update_policy
 from crowdgpt.client.training import rounds
@@ -26,6 +26,9 @@ class TrainingControl:
             self.emit('log', "A repair is in progress: training can start again after the restart."); self.emit('start_refused', {}); return
         self._stop_activity_monitor()
         self.stop_event.clear()
+        _sac = getattr(self, "stop_after_current_event", None)
+        if _sac is None: _sac = self.stop_after_current_event = threading.Event()
+        _sac.clear()
         if autopause._activity_pause_enabled():
             self._activity_monitor = autopause.UserActivityMonitor(self.stop_event, self.emit)
             self._activity_monitor.start()
@@ -35,8 +38,28 @@ class TrainingControl:
 
     def stop(self):
         self.stop_event.set()
+        _sac = getattr(self, "stop_after_current_event", None)
+        if _sac is not None: _sac.clear()
         self._stop_activity_monitor()
         self.emit('stopped', {})
+    def stop_after_current(self):
+        """Toggle 'stop after the current task': set/clear the deferred flag the
+        round loop checks between tasks. Never touches stop_event, so the
+        current round trains and uploads normally."""
+        ev = getattr(self, "stop_after_current_event", None)
+        if ev is None:
+            self.stop_after_current_event = ev = threading.Event()
+        if not (getattr(self, "thread", None) is not None and self.thread.is_alive()):
+            self.emit('log', "Stop after current task: nothing is running.")
+            return
+        if ev.is_set():
+            ev.clear()
+            self.emit('log', "▶ Stop-after-current cancelled; training continues.")
+            self.emit('stop_after_current', {'pending': False})
+        else:
+            ev.set()
+            self.emit('log', "⏹ Stop after current task armed: training stops when the current task finishes. Click again to cancel.")
+            self.emit('stop_after_current', {'pending': True})
 
     def _check_updates_between_rounds(self):
         if not self.no_update: update_policy._check_updates_between_rounds(self.emit)
@@ -46,6 +69,9 @@ class TrainingControl:
         self.emit('log', f"Reached {self.max_rounds} rounds."); return True
 
     def _rs(self):
+        sac = getattr(self, "stop_after_current_event", None)
+        if sac is None: sac = self.stop_after_current_event = threading.Event()
+        pending = lambda: sac.is_set()
         tokenizer.start_tokenizer_loader()
         if device_state._GUI_MODE and hwprobe._HW_PROBE.get("data") is None:
             hwprobe.hw_probe(warm=True)
@@ -55,15 +81,17 @@ class TrainingControl:
             self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return
         round_count = 0; fails = 0
         while not self.stop_event.is_set():
+            if pending(): self.emit('log', "⏹ Stopping as requested (stop after current task)."); break
             if self._hw_changed:   # GPU or backend picked during the last round: switch between rounds
                 self._hw_changed = False
                 try: backend_setup._do_backend_setup(self.selected_backend, self.vram_gb, self.emit)
                 except Exception as e:
                     self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return
             if not backend_setup._gpu_preflight(self.vram_gb, self.stop_event, self.emit): break
+            if pending(): self.emit('log', "⏹ Stopping as requested (stop after current task)."); break
             round_count += 1; vram_budget.apply_vram_override(self.vram_gb)
             self.emit('log', f"{'='*40}\nStarting Round Cycle #{round_count}\n{'='*40}")
-            try: rounds.run_single_round_wrapper(self.server_url, self.auth_token, self.stop_event, self.emit)
+            try: rounds.run_single_round_wrapper(self.server_url, self.auth_token, self.stop_event, self.emit, stop_after=sac)
             except errors.AuthRejected:
                 self.auth_token = None; self.emit('status', 'idle'); self.emit('log', "🔒 Session expired — please log in again.")
                 try: storage.AUTH_TOKEN_FILE.unlink(missing_ok=True)
@@ -76,6 +104,14 @@ class TrainingControl:
                 else:                                          # 403: the reason may be temporary (e.g. a timed subnet block)
                     self.emit('log', f"⛔ The coordinator refused to hand out work ({e}). Training stopped — press Start again once this is resolved.")
                 self.emit('status', 'idle'); return            # idle last: Start must not be re-enabled while the check runs
+            except errors.CohortMemoryAbort as e:
+                if not low_vram._low_vram_fallback_ok():
+                    self.emit('log', f"Training stopped: {e} Choose another backend or retry when compatible work is available.")
+                    self.emit('status', 'idle')
+                    return
+                self.emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {low_vram.LOW_VRAM_GB:g} GB) from the next round.")
+                self.set_vram(low_vram.LOW_VRAM_GB); self.emit('vram', {'current': self.vram_gb})
+                self._hw_changed = True; fails += 1
             except errors.CohortAbort as e:
                 self.emit('log', f"Training stopped: {e} Choose another backend or retry when compatible work is available.")
                 self.emit('status', 'idle')
@@ -90,12 +126,13 @@ class TrainingControl:
                 fails += 1
             else: fails = 0
             if self.stop_event.is_set(): break
+            if pending(): self.emit('log', "⏹ Stopping after the current task (as requested)."); break
             if self._round_cap_reached(round_count): break
             wait_s = 10 if not fails else min(10 * 2 ** (fails - 1), 300)     # back off on repeated failures: each retry re-downloads the weights
             self._check_updates_between_rounds(); self.emit('status', 'waiting')
             self.emit('log', f"✅ Round complete. Auto-relaunching next round in {wait_s}s..." if not fails
                       else f"⚠️ Round failed ({fails} in a row). Retrying in {wait_s}s...")
             for _ in range(wait_s):
-                if self.stop_event.is_set(): break
+                if self.stop_event.is_set() or pending(): break
                 time.sleep(1)
         self.emit('status', 'idle'); self.emit('log', "👋 Training stopped by user.")

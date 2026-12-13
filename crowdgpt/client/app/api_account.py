@@ -41,6 +41,8 @@ class AccountActions:
 
     def logout(self):
         self.stop_event.set()                                      # stops training after the current step; a new login can't start until it has ended
+        _sac = getattr(self, "stop_after_current_event", None)
+        if _sac is not None: _sac.clear()
         self._stop_activity_monitor()
         self.auth_token = None; self.username = None
         try: storage.AUTH_TOKEN_FILE.unlink(missing_ok=True)

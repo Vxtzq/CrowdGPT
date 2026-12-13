@@ -32,6 +32,7 @@ class TerminalDashboard(tui_events.DashboardEvents, tui_panels.DashboardPanels, 
         self._key_stop = threading.Event()
         self._on_toggle = None
         self._on_quit = None
+        self._on_stop_after_current = None
         self.paused = False
         self._logs = deque(maxlen=300)
         self._losses = deque(maxlen=240)

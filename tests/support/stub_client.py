@@ -107,6 +107,11 @@ atexit.register(shutil.rmtree, _TMP, ignore_errors=True)
 
 # ── fake HTTP and small test doubles ───────────────────────────────────────────────────────────────
 
+class _FastEvent(threading.Event):
+    """An Event whose timed waits last 10 ms: the 10 s pause between CLI rounds becomes 10 ms."""
+    def wait(self, timeout=None): return super().wait(0.01 if timeout else timeout)
+
+
 def _response(status, body=None, headers=None, json_error=False):
     r = mock.MagicMock()
     r.status_code = status

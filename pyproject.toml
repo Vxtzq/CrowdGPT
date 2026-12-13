@@ -119,9 +119,14 @@ addopts = "-s -p no:cacheprovider -n auto --dist loadfile"
 [tool.coverage.run]
 branch = true
 # Matched by path, not by package name: many tests load a private copy of client.py and the
-# package from a temporary folder, and those runs count too ([tool.coverage.paths]
-# tests/support copies client.py and the package into folders named crowdgpt-<kind>-<random>-client.
+# package from a temporary folder (tests/support names it crowdgpt-<kind>-<random>-client), and
+# those runs count too.
 source = [".", "*/crowdgpt-*-client"]
+omit = ["tests/*", "experiments/*"]
+
+[tool.coverage.paths]
+# Folds the temporary copies back onto the files of the repository.
+repo = [".", "*/crowdgpt-*-client"]
 
 [tool.coverage.report]
 include = ["crowdgpt/*", "client.py"]

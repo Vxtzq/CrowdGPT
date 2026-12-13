@@ -145,7 +145,7 @@ class DashboardPanels:
             activity = self._activity_panel(snap, wide, column_width)
             idle = snap["status"] in ("idle", "stopped", "error")
             action = "start" if snap["paused"] or idle else "stop"
-            footer = richlib.Text(f"[s] {action} training   [q] quit   ·   Ctrl+C quit   ·   --no-tui for plain logs", style="dim")
+            footer = richlib.Text(f"[s] {action} training   [x] stop after current task   [q] quit   ·   Ctrl+C quit   ·   --no-tui for plain logs", style="dim")
 
             layout = richlib.Layout()
             layout.split_column(

@@ -58,3 +58,14 @@ def _parse_task_meta(md, emit):
     if cohort_mode: emit('log', f"[COHORT] ENABLED: seed={cc_seed} steps={cc_steps} bs_target={cc_bs} accum={cc_accum} autocast={cc_autocast} optim={cc_optim} lr={_cc_lr:g} warmup={_cc_warmup}")
     else: emit('log', "[COHORT] disabled (server will use Krum for this shard)")
     return tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim
+
+
+def _task_event(md, tid, steps, rnd):
+    """What the overview shows about a task, from its metadata. peerGpus comes only from
+    coordinators that send it (the GPU names of the other pool members)."""
+    sc = md.get("shardConfig") or {}
+    dc = md.get("datasetConfig") or {}
+    peers = sc.get("peerGpus")
+    return {"taskId": tid, "pool": sc.get("shardId"), "chunk": dc.get("chunkIdx"), "steps": steps, "round": rnd,
+            "epoch": dc.get("epoch"), "poolSize": sc.get("total"),
+            "peers": [str(p)[:64] for p in peers][:8] if isinstance(peers, list) else None}
