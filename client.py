@@ -7861,6 +7861,20 @@ def _check_updates_between_rounds(emit, stop=None):
         if check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); _restart_self(resume_training=True)
     except Exception: pass
 
+def _idle_update_start(api, every=1800.0, first=60.0):
+    """While the window is open and nothing trains, look for a newer release now and then and show the update notice.
+    It never restarts by itself: the user may have stopped training to do something else, and the window would pop up
+    over it. During training the check between tasks does the update."""
+    def run():
+        time.sleep(first)
+        while True:
+            try:
+                busy = _upload_active() or (api.thread is not None and api.thread.is_alive())
+                if not busy and _update_mode() in ("ask", "auto"): _offer_update(api.emit)
+            except Exception: pass
+            time.sleep(every)
+    threading.Thread(target=run, daemon=True, name="crowdgpt-idle-update").start()
+
 class PywebviewSink:
     """Delivers Api events to the desktop window: a bounded queue drained by one thread once the page has loaded."""
     def __init__(self, window, ready_event):
@@ -9622,6 +9636,7 @@ def run_gui(args):
     window = _create_window_safe("CrowdGPT", render_gui_html(html_out), kwargs); api.window = window
     api._add_sink(PywebviewSink(window, api._ui_ready))
     _dash_start(api)
+    if not args.no_update: _idle_update_start(api)
     _start_ui_health_watchdog(window, lambda: render_gui_html(html_out), api)
 
     def _on_loaded():

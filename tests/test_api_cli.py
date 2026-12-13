@@ -197,7 +197,7 @@ class ManagedUpdates(unittest.TestCase):
             args = client.parse_args()
         with mock.patch.multiple(client, _WEBVIEW_OK=True, _GUI_MODE=False, webview=mock.DEFAULT,
                                  _load_hw_cache=mock.DEFAULT, _start_stall_watchdog=mock.DEFAULT,
-                                 _start_ui_health_watchdog=mock.DEFAULT, PywebviewSink=mock.DEFAULT,
+                                 _start_ui_health_watchdog=mock.DEFAULT, PywebviewSink=mock.DEFAULT, _idle_update_start=mock.DEFAULT,
                                  _load_client_html_template=mock.MagicMock(return_value=template),
                                  _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
             self.assertEqual(client.run_gui(args), 0)
