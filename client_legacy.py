@@ -1980,8 +1980,8 @@ class StreamingShardDataset:
                 r = self._pfr; self._pfr = None
             if r and r[0] == no: self.off = no; self._set(r[1])
             else: self._load(no)
-            self._prefetch(no + self.sub_size); return True
-        self._req(srv, fmt); self.chunk_size = self._discover(self.ci); self.off = 0; self._load(0); self._prefetch(self.sub_size); return True
+            self._prefetch(no + self.sub_size); return
+        self._req(srv, fmt); self.chunk_size = self._discover(self.ci); self.off = 0; self._load(0); self._prefetch(self.sub_size)
 
     def _req(self, srv, fmt="bf16"):
         if not srv or self.cohort_mode: return False

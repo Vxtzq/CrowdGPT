@@ -338,7 +338,8 @@ def eggroll_step(
         stacked = torch.tensor(losses, device=tokens.device)
         # z-scored fitness; population std is 1 by construction, so this is the
         # standard ES gradient estimate with a unit-variance scalar per member.
-        scores = (stacked - stacked.mean()) / (stacked.std(unbiased=False) + 1e-8)
+        centered = stacked - stacked.mean()
+        scores = centered / ((centered * centered).mean().sqrt() + 1e-8)
         score_list = scores.tolist()
         n = options.population
         matrix_coef = options.lr / (n * math.sqrt(options.rank))

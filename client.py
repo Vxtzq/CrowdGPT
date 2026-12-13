@@ -3653,7 +3653,7 @@ def _fm_backward(q, k, v, o, lse, do):
 def _fm_register_ops():
     """Expose the kernels as custom ops: opaque to torch.compile, so compiled blocks keep one graph."""
     if hasattr(torch.ops, "crowdgpt") and hasattr(torch.ops.crowdgpt, "flash_metal_fwd"):
-        return True    # registered by another import of this file (the bench loads it under its own name)
+        return    # registered by another import of this file (the bench loads it under its own name)
     lib = torch.library
 
     @lib.custom_op("crowdgpt::flash_metal_fwd", mutates_args=())
@@ -3684,11 +3684,11 @@ def _fm_register_ops():
         return dq.transpose(1, 2), dk, dv
 
     _fwd_op.register_autograd(_backward, setup_context=_setup)
-    return True
 
 try:
+    _already_registered = hasattr(torch.ops, "crowdgpt") and hasattr(torch.ops.crowdgpt, "flash_metal_fwd")
     _FLASH_METAL_OK = (hasattr(torch, "mps") and hasattr(torch.mps, "compile_shader")
-                       and hasattr(torch.library, "custom_op") and _fm_register_ops())
+                       and hasattr(torch.library, "custom_op") and (_already_registered or _fm_register_ops() is None))
 except Exception as _fm_exc:    # pragma: no cover - old torch or a registration clash: SDPA paths only
     log.debug(f"flash_metal unavailable: {_fm_exc}")
     _FLASH_METAL_OK = False
@@ -4384,8 +4384,8 @@ class StreamingShardDataset:
                 r = self._pfr; self._pfr = None
             if r and r[0] == no: self.off = no; self._set(r[1])
             else: self._load(no)
-            self._prefetch(no + self.sub_size); return True
-        self._req(srv, fmt); self.chunk_size = self._discover(self.ci); self.off = 0; self._load(0); self._prefetch(self.sub_size); return True
+            self._prefetch(no + self.sub_size); return
+        self._req(srv, fmt); self.chunk_size = self._discover(self.ci); self.off = 0; self._load(0); self._prefetch(self.sub_size)
 
     def _req(self, srv, fmt="bf16"):
         if not srv or self.cohort_mode: return False
@@ -6146,10 +6146,12 @@ class _EngramAdam:
         self.slot_of_row, self.m, self.v = slot, m, v
 
 
-def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
+def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False, engram_lr=None, inner=None):
     """force_mode: None = native, "adamw8bit" = force 8bit, "adamw32" = force fp32.
     force_lr: True when a cross-checked cohort receives an explicit server `targetLr`
     (prevents a local `CROWDGPT_CLIENT_*LR` env var from diverging from cohort peers).
+    engram_lr: explicit engram lr; None = CROWDGPT_CLIENT_ENGRAM_LR env, else `lr`.
+    inner: None = the AdamW builds above; "sgd_nesterov" = SGD momentum build.
     Both must be preserved across OOM-driven rebuilds (_on_step_down) or a client will
     silently flip back to native/1e-4 after a VRAM step-down and fail cross-check."""
     if force_lr:
@@ -6157,7 +6159,7 @@ def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
         eng_lr = float(lr)
     else:
         base_lr = _env_float_client("CROWDGPT_CLIENT_LR", lr)
-        eng_lr = _env_float_client("CROWDGPT_CLIENT_ENGRAM_LR", lr)
+        eng_lr = float(engram_lr) if engram_lr is not None else _env_float_client("CROWDGPT_CLIENT_ENGRAM_LR", lr)
     ep = list(model.engram.parameters())
     # Exclude 1D parameters (LayerNorm weights/biases) and token embeddings (wte/lm_head)
     # from weight decay: decaying LayerNorm gains toward 0 and shrinking unseen vocab rows
@@ -6176,7 +6178,9 @@ def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
         if nodecay_ps: pgs.append({"params": nodecay_ps, "weight_decay": 0.0})
         if not pgs: continue
         o = None
-        if dev_type == 'cuda' and offload:
+        if inner == "sgd_nesterov":
+            o = torch.optim.SGD(pgs, lr=base_lr, momentum=0.9, nesterov=True)
+        elif dev_type == 'cuda' and offload:
             o = _OffloadAdamW(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01)
         elif dev_type == 'cuda' and use_8bit:
             try:

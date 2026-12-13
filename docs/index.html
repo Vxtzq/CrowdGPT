@@ -3845,7 +3845,7 @@ async function fetchLeaderboard() {
 const LOSS_HISTORY_KEY = 'crowdgpt-loss-history-v5';
 const MAX_LOSS_POINTS  = 20000;
 const MAX_LOSS_STORED  = 40000;
-let lossHistory = [];
+var lossHistory = [];
 
 const LOSS_SMOOTH_WINDOW = 10;
 
@@ -4460,8 +4460,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeLogs();
 });
 
-let apiReachable = null;
-let failedAttempts = 0;
+var apiReachable = null;
+var failedAttempts = 0;
 let statsInterval, lbInterval;
 let lastStatusPayload = null;
 
@@ -5728,8 +5728,8 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
   window.loadLossHistory = function () {
     try {
       const raw = localStorage.getItem(LOSS_HISTORY_KEY);
-      lossHistory = raw ? (JSON.parse(raw) || []) : [];
-    } catch (e) { lossHistory = []; }
+      window.lossHistory = raw ? (JSON.parse(raw) || []) : [];
+    } catch (e) { window.lossHistory = []; }
   };
 
   window.recordLoss = function () { /* no synthetic points anymore */ };
@@ -5799,7 +5799,7 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
       }
       mapped.sort((a, b) => a.ts - b.ts);
       if (!mapped.length) return;
-      lossHistory = mapped;
+      window.lossHistory = mapped;
       try { document.body.setAttribute('data-loss-points',
             mapped.length + ':' + new Date(mapped[0].ts).toISOString().slice(0, 10) +
             ':' + new Date(mapped[mapped.length - 1].ts).toISOString().slice(0, 10)); } catch (e) {}
@@ -5825,16 +5825,16 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
     }
 
     if (!d) {
-      failedAttempts++;
+      window.failedAttempts++;
       if (failedAttempts >= 3) {
-        apiReachable = false;
+        window.apiReachable = false;
         if (statsInterval) clearInterval(statsInterval);
       }
       return;
     }
 
-    failedAttempts = 0;
-    apiReachable = true;
+    window.failedAttempts = 0;
+    window.apiReachable = true;
 
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
     set('home-stat-epoch',  (d.globalStep || 0).toLocaleString());

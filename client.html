@@ -1339,7 +1339,7 @@ function renderPreds(d){
 
 // The same chart as before (grid, area, line, theme colours), fed with the whole current task
 // instead of the last 80 points, averaged down to the width of the box.
-drawGraph=function(){
+var drawGraph=function(){
   const c=$('loss-graph');if(!c)return;const empty=$('graph-empty');
   const src=S.loss.length>=2?S.loss.map(p=>p[1]):lossHistory.slice(-MAXP);
   if(src.length<2){c.classList.add('hidden-graph');if(empty)empty.classList.remove('hidden-empty');return}
