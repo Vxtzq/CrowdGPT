@@ -188,7 +188,7 @@ def _web_status(api, sink=None):
 
 # The Api methods client.html calls; nothing else on Api is reachable over HTTP.
 WEB_API_METHODS = frozenset({"get_backends", "set_gpu", "set_vram", "set_backend", "login",
-                             "register", "login_anon", "start", "stop", "logout"})
+                             "register", "login_anon", "start", "stop", "stop_after_current", "logout"})
 
 def _web_api_args(body, fn):
     """Positional args from a JSON array body, or None if it isn't one or doesn't fit fn's signature."""
@@ -469,7 +469,7 @@ class WebServer:
 # each other (a logout replaces the login). Events not listed, like login_error, aren't replayed.
 WEB_STATE_GROUPS = {
     "login_success": "auth", "logged_out": "auth",
-    "started": "train", "stopped": "train", "start_refused": "train",
+    "started": "train", "stopped": "train", "start_refused": "train", "stop_after_current": "train",
     "overlay_show": "overlay", "overlay_hide": "overlay", "overlay_progress": "overlay_progress",
     "status": "status", "stats": "stats", "cal_stats": "stats", "model_preview": "preview",
     "round_note": "round_note",
