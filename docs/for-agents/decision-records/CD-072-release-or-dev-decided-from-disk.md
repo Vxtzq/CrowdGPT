@@ -3,6 +3,7 @@
 - **Status:** proposed
 - **Grounding:** stated (decided in the review of #256; the docstring of `_ensure_package`)
 - **Open question:** none
+- **See also:** [CD-042](CD-042-package-checked-from-disk-before-import.md), the same decision seen from the update: how the package is fetched and installed when an update is to finish.
 
 ## Decision
 

@@ -3,6 +3,7 @@
 - **Status:** proposed
 - **Grounding:** stated (decided in the review of #256; the docstring of `_ensure_package`)
 - **Open question:** none
+- **See also:** [CD-072](CD-072-release-or-dev-decided-from-disk.md), the same decision seen from dev mode: what each of the three states means for a development build.
 
 ## Decision
 
