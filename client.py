@@ -4926,6 +4926,15 @@ def _weight_blob_path(role, cid, size, revision):
     key = cid or ("rev-" + re.sub(r"[^0-9A-Za-z]", "", str(revision or "main"))[:40])
     return d / f"{role}__{key}__{int(size or 0)}.safetensors"
 
+def _require_hf_url(url, label):
+    """The coordinator names the weight URLs. Only https://huggingface.co is accepted, so a wrong or
+    hostile coordinator cannot point the client at another host (one on the user's LAN, say)."""
+    from urllib.parse import urlsplit
+    try: u = urlsplit(str(url)); ok = u.scheme == "https" and u.hostname == "huggingface.co" and u.port in (None, 443) and not u.username
+    except ValueError: ok = False
+    if not ok: raise RuntimeError(f"{label}: weight URL is not on https://huggingface.co, refused: {str(url)[:120]}")
+    return url
+
 def fetch_weights_from_hf(md, se, emit):
     wcfg = md.get("weights") or {}
     if wcfg.get("source") != "huggingface": raise RuntimeError("Task metadata does not advertise Hugging Face weights.")
@@ -4933,6 +4942,8 @@ def fetch_weights_from_hf(md, se, emit):
     model_info = files.get("model") or {}; engram_info = files.get("engram") or {}
     model_url = model_info.get("url") or f"https://huggingface.co/{HF_MODEL_REPO_ID}/resolve/{revision}/model_bf16.safetensors"
     engram_url = engram_info.get("url") or f"https://huggingface.co/{HF_MODEL_REPO_ID}/resolve/{revision}/engram_bf16.safetensors"
+    _require_hf_url(model_url, "model_bf16.safetensors")
+    if ENGRAM_ACTIVE: _require_hf_url(engram_url, "engram_bf16.safetensors")
     # SHA-256 published by the coordinator (from the HF LFS listing); None/absent -> not verified
     expected_sha = {"model": (model_info.get("sha256") or "").lower() or None,
                     "engram": (engram_info.get("sha256") or "").lower() or None}
