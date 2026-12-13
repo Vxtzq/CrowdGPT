@@ -5246,6 +5246,7 @@ class DegradeLadder:
                     emit('log', "   host-RAM guard: rung 2 would exceed the RAM reserve; skipping"); continue
                 emit('log', f"🔻 VRAM rung 2: resident blocks {cur} → {nxt}"); m.set_gpu_layers(nxt)
             elif s == 3:
+                if m.gpu_layers <= 0: continue
                 if not _ladder_host_ram_ok(m, False, 0, emit):
                     emit('log', "   host-RAM guard: rung 3 would exceed the RAM reserve; skipping"); continue
                 emit('log', "🔻 VRAM rung 3: all blocks streamed"); m.set_gpu_layers(0)
@@ -5328,15 +5329,20 @@ def _failover_url(url, urls):
             return urls[(i + 1) % len(urls)] + rest
     return url
 
-def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_total_wait_s=7200, srv=None, quiet=()):
-    last_err = None; real_attempts = 0; total_waited = 0.0
+def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_total_wait_s=7200, srv=None, quiet=(), budget_s=None):
+    # With budget_s set (e.g. /fl/submit/init), transient server/proxy statuses and network errors
+    # are waited out until the budget is spent. With budget_s=None (default, and _finalize_chunked_upload's
+    # single-shot probe), only 429/503 wait inline so 5xx/409 still surface to the caller's own logic.
+    last_err = None; real_attempts = 0; total_waited = 0.0; transient_waits = 0
+    limit_s = budget_s if budget_s is not None else max_total_wait_s
+    transient_codes = (409, 429, 500, 502, 503, 504, 524) if budget_s is not None else (429, 503)
     urls = orchestrator_urls(srv)
     current = url
     while True:
         if se.is_set(): raise KeyboardInterrupt("Stop requested")
         try:
             r = requests.post(current, json=payload, headers=h, timeout=timeout)
-            if r.status_code in (409, 429, 500, 502, 503, 504, 524):
+            if r.status_code in transient_codes:
                 wait_s = None
                 _ra = r.headers.get("Retry-After") if getattr(r, "headers", None) else None
                 if _ra is not None:
@@ -5469,13 +5475,18 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
                 emit("log", f"Chunk {idx + 1}/{chunks} retry {attempt}: {e}"); time.sleep(min(30, 2 ** attempt))
         emit("overlay_progress", {"done": end, "total": total}); emit("log", f"  ✓ chunk {idx + 1}/{chunks} ({end / (1024 * 1024):.1f}/{total / (1024 * 1024):.1f} MB)")
     emit("log", "Finalizing chunked upload...")
-    return _finalize_chunked_upload(srv, h, upload_id, emit, se)
+    return _finalize_chunked_upload(srv, h, upload_id, emit, se, task_id=meta.get("taskId"))
 
-def _finalize_chunked_upload(srv, h, upload_id, emit, se, clock=time.monotonic):
-    """POST /fl/submit/finalize. Once an attempt has gone unanswered (5xx, timeout, dropped
-    connection), the coordinator may still be working on it: a 409 then means "wait", and a 404
-    means it no longer knows the upload, so neither is reported as a lost round."""
-    url = f"{srv}/fl/submit/finalize"; payload = {"uploadId": upload_id}
+def _finalize_chunked_upload(srv, h, upload_id, emit, se, clock=time.monotonic, task_id=None):
+    """POST /fl/submit/finalize. Asks for async finalize (202 + poll /fl/submit/status) when
+    supported; older synchronous coordinators ignore the flag and answer directly. Once an
+    attempt has gone unanswered (5xx, timeout, dropped connection), the coordinator may still
+    be working on it: a 409 then means "wait", and a 404 means it no longer knows the upload,
+    so neither is reported as a lost round."""
+    url = f"{srv}/fl/submit/finalize"
+    payload = {"uploadId": upload_id, "async": True}
+    if task_id is not None:
+        payload["taskId"] = task_id
     unanswered = 0; deadline = None; told = False
     while True:
         try:
@@ -5490,6 +5501,8 @@ def _finalize_chunked_upload(srv, h, upload_id, emit, se, clock=time.monotonic):
             emit("log", f"Finalize retry {unanswered}: {e}")
             if se.wait(min(FINALIZE_PENDING_POLL_S, 2 ** unanswered)): raise KeyboardInterrupt("Stop requested")
             continue
+        if r.status_code == 202:
+            return _await_async_finalize(srv, h, upload_id, task_id, emit, se)
         if unanswered and r.status_code == 409:
             if clock() >= deadline:
                 raise UploadUnconfirmed(f"the server was still finalizing it after {FINALIZE_PENDING_WAIT_S // 60} min")
@@ -7072,6 +7085,9 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
         else:
             emit("task_end", {"taskId": meta.get("taskId"), "result": "lost",
                               "detail": f"HTTP {r.status_code}: {_http_detail(r)}" if r is not None else "no response"})
+    except UploadUnconfirmed as e:
+        emit("log", f"⚠️ Upload not confirmed: {e}. It may still have counted.")
+        emit("task_end", {"taskId": (meta or {}).get("taskId"), "result": "not_counted", "detail": str(e)[:160]})
     except Exception as e:
         emit("log", f"Upload failed: {e}")
         emit("task_end", {"taskId": (meta or {}).get("taskId"), "result": "lost", "detail": str(e)[:160]})
@@ -7731,12 +7747,9 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
             _LOW_VRAM_INDEX = train_device.index if train_device.index is not None else torch.cuda.current_device()
     emit('log', f"Placement budget: {memory_config['ram_gb']:.2f} GB"); install_hard_vram_cap(train_device, SAFETY_MARGIN_GB)
     _reset_attention_choice()      # a new backend gets a fresh kernel pick at model build
-    if (os.environ.get("CROWDGPT_MX250_ATTN64") == "1" and train_backend == "CUDA"
-            and "MX250" in torch.cuda.get_device_name(train_device).upper()):
-        _ensure_extra_modules(_MX250_MODULES)      # the four mx250_*.py modules, pinned by the signed release
     if low_vram:
         emit('log', f"Low-VRAM mode on ({low_vram}); set CROWDGPT_LOW_VRAM=0 to turn it off.")
-        _ensure_extra_modules()      # the four mx250_*.py modules, pinned by the signed release
+        _ensure_extra_modules(_MX250_MODULES)      # the four mx250_*.py modules, pinned by the signed release
         from mx250_tiled import verify
         device = torch.device("cuda", train_device.index if train_device.index is not None else torch.cuda.current_device())
         phase = "attention-64"

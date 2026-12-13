@@ -299,11 +299,13 @@ class InductorSupportTest(_Clean):
         client._COMPILE_RUNTIME_OK = self._ok
         super().tearDown()
 
-    def _apply(self, cap, autocast, hip=None):
+    def _apply(self, cap, autocast, hip=None, has_triton=True):
         m = _StubModel(device=CUDA0)
         logs = []
         cap_patch, hip_patch = _gpu(cap, hip)
-        with cap_patch, hip_patch, mock.patch.object(client, "_warm_compiled_block") as warm:
+        triton_mod = mock.MagicMock() if has_triton else None
+        with cap_patch, hip_patch, mock.patch.dict(sys.modules, {"triton": triton_mod}), \
+             mock.patch.object(client, "_warm_compiled_block") as warm:
             ok = client._apply_block_compile(m, 1, 16, autocast, emit=lambda kind, msg: logs.append(msg))
         return ok, m, warm, logs
 
@@ -345,6 +347,13 @@ class InductorSupportTest(_Clean):
         ok, _, warm, _ = self._apply((6, 1), (False, None))
         self.assertTrue(ok)
         warm.assert_called_once()
+
+    def test_missing_triton_skips_inductor_on_cuda(self):
+        ok, m, warm, logs = self._apply((8, 6), (True, torch.bfloat16), has_triton=False)
+        self.assertFalse(ok)
+        warm.assert_not_called()
+        self.assertEqual(m._compile_status, "off (no triton)")
+        self.assertTrue(any("Triton" in s for s in logs), logs)
 
     def test_build_model_warms_up_with_the_round_autocast(self):
         with mock.patch.object(client, "SotaGPT", return_value=mock.MagicMock()), \

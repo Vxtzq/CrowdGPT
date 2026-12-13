@@ -34,4 +34,4 @@ services:
       # torch's OpenBLAS is built without OpenMP but gets called from torch's OpenMP threads, where
       # it prints "Detect OpenMP Loop and this application may hang". One BLAS thread avoids both.
       OPENBLAS_NUM_THREADS: "1"
-      CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-1}"
+      CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-}"

@@ -109,7 +109,8 @@ prepare_client_dir() {
         case " ${UPDATABLE[*]} checkpoints __pycache__ " in
             *" $name "*) continue ;;
         esac
-        ln -s "$src" "$dir/$name"
+        # -f replaces regular files an older container may have auto-downloaded via _ensure_extra_modules
+        ln -sfn "$src" "$dir/$name"
     done
     ln -s "$DATA_DIR/checkpoints" "$dir/checkpoints"
 }

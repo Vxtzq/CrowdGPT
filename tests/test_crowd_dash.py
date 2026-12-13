@@ -861,6 +861,19 @@ class GpuQueryTests(unittest.TestCase):
         self.assertIsNone(cd.parse_gpu_query(""))
         self.assertIsNone(cd.parse_gpu_query("NVIDIA-SMI has failed because it couldn't communicate with the driver\n"))
 
+    def test_non_numeric_total_tokens_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dash = cd.Dash(tmp, push=lambda *a: None, server_fn=lambda: "http://coord.invalid", user_fn=lambda: "anonymous")
+            with mock.patch.object(dash, "_get", side_effect=[{"totalTokens": "<img src=x onerror=1>"}, None, None]):
+                dash.poll()
+            self.assertIsNone(dash.net["tokens"])
+            with mock.patch.object(dash, "_get", side_effect=[{"totalTokens": True}, None, None]):
+                dash.poll()
+            self.assertIsNone(dash.net["tokens"])
+            with mock.patch.object(dash, "_get", side_effect=[{"totalTokens": 123456}, None, None]):
+                dash.poll()
+            self.assertEqual(dash.net["tokens"], 123456)
+
 
 if __name__ == "__main__":
     unittest.main()

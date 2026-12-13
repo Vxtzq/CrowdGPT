@@ -539,6 +539,7 @@ body.dashboard-active #view-dashboard{height:100%}
           <div class="controls">
             <button id="btn-start" class="btn-primary" data-i18n="start"></button>
             <button id="btn-stop" class="btn-danger" data-i18n="stop" disabled></button>
+            <button id="btn-stop-after-current" data-i18n="stop_after_current" disabled></button>
           </div>
         </section>
         <div class="error-box" id="action-error" role="alert"></div>
@@ -637,12 +638,6 @@ body.dashboard-active #view-dashboard{height:100%}
           <p class="dz-note" style="padding-top:8px">The overview keeps a list of your tasks from the last 14 days in <code>checkpoints/dash_journal.jsonl</code> on this computer. Everything else comes from the coordinator's public numbers. Start the client with <code>CROWDGPT_DASH=0</code> to turn it off.</p>
         </div>
       </div>
-      <div class="error-box" id="action-error" role="alert"></div>
-      <div class="status-strip"><span class="ss-event" id="status-event"></span></div>
-      <div class="controls">
-        <button id="btn-start" class="btn-primary" data-i18n="start"></button>
-        <button id="btn-stop" class="btn-danger" data-i18n="stop" disabled></button>
-        <button id="btn-stop-after-current" data-i18n="stop_after_current" disabled></button>
       </div>
     </div>
   </div>
@@ -1015,7 +1010,7 @@ const fmt=n=>NF.format(n);
 const esc=s=>escapeHtml(s);
 const plural=(n,w)=>fmt(n)+' '+w+(n===1?'':'s');
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
-const compact=n=>n>=1e9?(n/1e9).toFixed(1)+'B':n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?Math.round(n/1e3)+'k':String(n);
+const compact=n=>{const v=Number(n);if(!isFinite(v))return esc(String(n));return v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?Math.round(v/1e3)+'k':String(v)};
 const ICON={
   ok:'<svg viewBox="0 0 16 16" class="dz-ic ok"><circle cx="8" cy="8" r="7"/><path d="M4.8 8.3l2.2 2.2 4.2-4.6" fill="none"/></svg>',
   bad:'<svg viewBox="0 0 16 16" class="dz-ic bad"><circle cx="8" cy="8" r="7"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" fill="none"/></svg>',
