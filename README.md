@@ -226,7 +226,15 @@ To use the dashboard in a browser instead of the window, run `crowdgpt --web` (a
 
 ### Several GPUs in one machine
 
-One client process trains on one GPU. To use more, log in once, then start one headless process per GPU from the same install:
+In the window or the web UI, open **Settings** and tick the GPUs to use. They share each task and count as one client, from the next task on. Without the window, `--gpus` does the same:
+
+```bash
+crowdgpt --headless --gpus 0,1    # or --gpus all
+```
+
+Each card gets the same share of a task, so this is best with equal cards: a slow one holds the others back, and NVIDIA cards of different generations train in fp32 together.
+
+To run the cards as separate clients instead, each with its own task, log in once, then start one headless process per GPU from the same install:
 
 ```bash
 crowdgpt --headless --gpu 0      # terminal 1

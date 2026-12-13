@@ -1614,15 +1614,7 @@ def _publish_backends(api, data):
             api.selected_backend = pref
     api.emit('backends', {'available': data.get("available") or {"cpu": True},
                           'current': api.selected_backend, 'probing': False})
-    gpus = data.get("gpus") or []
-    saved = _load_saved_gpu_idx()
-    if not gpus:
-        cur = 0
-    elif saved is None or not any(g["idx"] == saved for g in gpus):
-        cur = gpus[0]["idx"]
-    else:
-        cur = saved
-    api.emit('gpus', {'list': gpus, 'current': cur})
+    api.emit('gpus', _gpus_event(data.get("gpus") or []))
 
 
 def _probe_backends_now(api=None):
@@ -2047,11 +2039,45 @@ def _load_saved_gpu_idx():
     return None
 
 
-def _save_saved_gpu_idx(idx):
+def _save_saved_gpu_idx(idx, indices=()):
+    """`index` alone is what every client reads; `indices` is added when several GPUs are ticked."""
     try:
-        GPU_SELECTION_FILE.write_text(json.dumps({"index": int(idx)}))
+        data = {"index": int(idx)}
+        if len(indices) > 1: data["indices"] = [int(i) for i in indices]
+        GPU_SELECTION_FILE.write_text(json.dumps(data))
     except Exception:
         pass
+
+
+def _load_saved_gpus():
+    """Every GPU to train on: the ones named by --gpu/--gpus, else the ones ticked in the window."""
+    if _GPU_PIN is not None: return list(_MULTI_GPU_INDICES) or [_GPU_PIN]
+    try:
+        several = sorted({int(i) for i in json.loads(GPU_SELECTION_FILE.read_text()).get("indices") or []})
+        if len(several) > 1: return several
+    except Exception: pass
+    one = _load_saved_gpu_idx()
+    return [] if one is None else [one]
+
+
+def _gpus_event(gpus):
+    """The page's 'gpus' event: the cards found, the ones ticked, and the first of those."""
+    known = [g["idx"] for g in gpus]
+    picked = [i for i in _load_saved_gpus() if i in known] or known[:1]
+    return {'list': gpus, 'current': picked[0] if picked else 0, 'selected': picked}
+
+
+def _use_ticked_gpus():
+    """Several GPUs ticked in the window turn on the --gpus engine, with the card the model was set up on first.
+    Cards that are gone or that this PyTorch build can't use are left out. --gpu and --gpus are not touched."""
+    global _MULTI_GPU_INDICES
+    if _GPU_PIN is not None: return
+    _MULTI_GPU_INDICES = []
+    if train_backend not in ("CUDA", "ROCM"): return
+    first = train_device.index or 0
+    usable = [i for i in _load_saved_gpus() if i < torch.cuda.device_count() and _check_arch_compat(i)[0]]
+    if first in usable and len(usable) > 1:
+        _MULTI_GPU_INDICES = [first] + [i for i in usable if i != first]
 
 
 def _pick_cuda_device(preferred_idx=None):
@@ -2193,18 +2219,42 @@ def _uma_ram_ceiling_gb(idx, total_bytes):
     share = max(0.4, min(1.0, share))
     return total_ram * share / 1024**3
 
+def _cuda_budget_gb(idx):
+    """(GB a CUDA/ROCm card can give to training, whether that memory is shared with the system)."""
+    fb, tb = torch.cuda.mem_get_info(idx)
+    total_gb = tb / 1024**3; free_gb = fb / 1024**3
+    usable = max(0.25, min(total_gb, free_gb) - SAFETY_MARGIN_GB - ALLOCATOR_RESERVE_GB)
+    ceiling = _uma_ram_ceiling_gb(idx, tb)
+    if ceiling is not None: usable = max(0.25, min(usable, ceiling - SAFETY_MARGIN_GB))
+    return round(usable, 2), ceiling is not None
+
+def _xpu_budget_gb(idx):
+    total = int(torch.xpu.get_device_properties(idx).total_memory); free = total
+    try: free, _t = torch.xpu.mem_get_info(idx)
+    except Exception: pass
+    total_gb, free_gb = total / 1024**3, int(free) / 1024**3
+    return round(max(0.25, min(total_gb, free_gb) - SAFETY_MARGIN_GB - ALLOCATOR_RESERVE_GB), 2)
+
+@contextmanager
+def _card_budget(device):
+    """Plan a model for another card of this computer with that card's own free VRAM (and the same VRAM limit).
+    memory_config describes the first card; its budget is back when the block ends."""
+    first = memory_config.get("ram_gb")
+    try:
+        own = _xpu_budget_gb(device.index) if device.type == "xpu" else _cuda_budget_gb(device.index)[0]
+        cap = float(memory_config.get("cap_gb") or 0.0)
+        memory_config["ram_gb"] = min(own, cap) if cap > 0 else own
+    except Exception as e: log.warning(f"[VRAM] could not read the memory of {device}: {e}; using the first card's budget")
+    try: yield
+    finally: memory_config["ram_gb"] = first
+
 def auto_detect_vram_budget():
     global train_backend
     if train_backend in ("CUDA", "ROCM") and torch.cuda.is_available():
         try:
             idx = train_device.index if train_device is not None and train_device.index is not None else 0
-            fb, tb = torch.cuda.mem_get_info(idx)
-            total_gb = tb / 1024**3; free_gb = fb / 1024**3
-            usable = max(0.25, min(total_gb, free_gb) - SAFETY_MARGIN_GB - ALLOCATOR_RESERVE_GB)
-            ceiling = _uma_ram_ceiling_gb(idx, tb)
-            if ceiling is not None: usable = max(0.25, min(usable, ceiling - SAFETY_MARGIN_GB))
-            memory_config.update({"ram_gb": round(usable, 2), "is_auto_detected": True,
-                                  "unified": ceiling is not None}); return
+            usable, unified = _cuda_budget_gb(idx)
+            memory_config.update({"ram_gb": usable, "is_auto_detected": True, "unified": unified}); return
         except Exception: pass
     if train_backend == "MPS":
         try:
@@ -2223,12 +2273,7 @@ def auto_detect_vram_budget():
     if train_backend == "XPU":
         try:
             idx = train_device.index if train_device is not None and train_device.index is not None else 0
-            total = int(torch.xpu.get_device_properties(idx).total_memory); free = total
-            try: free, _t = torch.xpu.mem_get_info(idx)
-            except Exception: pass
-            total_gb, free_gb = total / 1024**3, int(free) / 1024**3
-            usable = max(0.25, min(total_gb, free_gb) - SAFETY_MARGIN_GB - ALLOCATOR_RESERVE_GB)
-            memory_config.update({"ram_gb": round(usable, 2), "is_auto_detected": True}); return
+            memory_config.update({"ram_gb": _xpu_budget_gb(idx), "is_auto_detected": True}); return
         except Exception: pass
     if train_backend == "DIRECTML": memory_config.update({"ram_gb": 1.5, "is_auto_detected": True}); return
     try:
@@ -2251,7 +2296,7 @@ def apply_vram_override(user_gb=0.0):
             if v and float(v) > 0: cap = float(v)
     except ValueError: pass
     new = min(auto, cap) if cap > 0 else auto
-    memory_config["ram_gb"] = round(new, 2)
+    memory_config["ram_gb"] = round(new, 2); memory_config["cap_gb"] = cap
     if cap > 0: memory_config["is_auto_detected"] = False
 
 def has_bitsandbytes():
@@ -5766,11 +5811,12 @@ class _MultiGpuMicrobatchRunner:
             try:
                 install_hard_vram_cap(dev, SAFETY_MARGIN_GB)
                 _clear_accel_cache(dev)
-                rep = SotaGPT(
-                    bn, dev, gpu_layers=None, bs=bs, sl=sl,
-                    u8_override=u8_override, act_bytes_override=act_bytes_override,
-                    force_head_cpu=force_head_cpu, optim_offload=False,
-                )
+                with _card_budget(dev):
+                    rep = SotaGPT(
+                        bn, dev, gpu_layers=None, bs=bs, sl=sl,
+                        u8_override=u8_override, act_bytes_override=act_bytes_override,
+                        force_head_cpu=force_head_cpu, optim_offload=False,
+                    )
                 rep.engram.table.to(rep.engram_device)
                 _sync_replica_weights(primary, [rep])
                 rep.train()
@@ -7748,6 +7794,7 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
     global train_device, train_backend
     train_device, train_backend = detect_training_backend(selected_backend)
     emit('meta', {'backend': train_backend}); emit('log', f"Backend: {train_backend} ({train_device})")
+    _use_ticked_gpus()
     auto_detect_vram_budget(); memory_config["auto_gb"] = memory_config["ram_gb"]; apply_vram_override(vram_gb)
     global _MX250_ATTN_DEVICE, _LOW_VRAM_INDEX
     _MX250_ATTN_DEVICE = None; _LOW_VRAM_INDEX = None
@@ -7894,21 +7941,23 @@ def _dash_start(api):
 
 _LAST_AUTOCAST = None   # "bf16"/"fp32" as last reported to the coordinator, once a backend is set up
 
-def _gpu_live_reading(backend, idx):
+def _gpu_live_reading(backend, idx, several=()):
     """For the overview's GPU box: precision, plus memory in use and temperature of the GPU we train on.
-    NVIDIA only for the last two, through nvidia-smi, which needs no CUDA context; None if nothing is known."""
+    With `several` GPUs, "gpus" has those two for each of them. NVIDIA only, through nvidia-smi, which needs no
+    CUDA context; None if nothing is known."""
     out = {"precision": _LAST_AUTOCAST} if _LAST_AUTOCAST else {}
     if str(backend or "").lower() == "cuda" and shutil.which("nvidia-smi"):
-        gpu_uuid = None
-        try:
-            if torch.cuda.is_available(): gpu_uuid = str(torch.cuda.get_device_properties(int(idx)).uuid)
-        except Exception: pass
+        def uuid_of(i):
+            try: return str(torch.cuda.get_device_properties(int(i)).uuid) if torch.cuda.is_available() else None
+            except Exception: return None
         try:
             r = subprocess.run(["nvidia-smi", "--query-gpu=uuid,memory.used,memory.total,temperature.gpu",
                                 "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
             if r.returncode == 0:
                 import crowd_dash
-                out.update(crowd_dash.parse_gpu_query(r.stdout, uuid=gpu_uuid, index=int(idx)) or {})
+                read = lambda i: crowd_dash.parse_gpu_query(r.stdout, uuid=uuid_of(i), index=int(i)) or {}
+                out.update(read(idx))
+                if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
         except Exception: pass
     return out or None
 
@@ -7917,10 +7966,8 @@ def _gpu_live_start(api, every=5.0):
     def run():
         while True:
             try:
-                gpus = _BACKEND_CACHE.get("gpus") or []
-                saved = _load_saved_gpu_idx()
-                idx = saved if any(g.get("idx") == saved for g in gpus) else (gpus[0]["idx"] if gpus else 0)
-                r = _gpu_live_reading(api.selected_backend, idx)
+                now = _gpus_event(_BACKEND_CACHE.get("gpus") or [])
+                r = _gpu_live_reading(api.selected_backend, now["current"], now["selected"])
                 if r: api.emit('gpu_live', r)
             except Exception: pass
             time.sleep(every)
@@ -8031,30 +8078,28 @@ class Api:
         self.emit('backends', {'available': cached or {"cpu": True},
                                'current': self.selected_backend, 'probing': probing})
         self.emit('vram', {'current': self.vram_gb})
-        gpus = _BACKEND_CACHE.get("gpus") or []
-        saved = _load_saved_gpu_idx()
-        if not gpus:
-            current = 0
-        elif saved is None or not any(g["idx"] == saved for g in gpus):
-            current = gpus[0]["idx"]
-        else:
-            current = saved
-        self.emit('gpus', {'list': gpus, 'current': current})
+        self.emit('gpus', _gpus_event(_BACKEND_CACHE.get("gpus") or []))
         if probing:
             probe_backends_async(self)
 
     def set_gpu(self, idx):
+        """One GPU index, or a list of them to train on together."""
         try:
-            idx = int(idx)
+            picked = sorted({int(i) for i in (idx if isinstance(idx, (list, tuple)) else [idx])})
         except (TypeError, ValueError):
-            return
-        if _GPU_PIN is not None:   # a --web --gpu worker: its GPU is its identity, and the saved choice is the window's
-            self.emit('log', f"This worker is pinned to GPU {_GPU_PIN} by --gpu; start another worker for GPU {idx}.")
+            picked = []
+        if not picked:
             self.get_backends(); return
-        _save_saved_gpu_idx(idx)
+        names = ", ".join(map(str, picked))
+        if _GPU_PIN is not None:   # a --web --gpu worker: its GPU is its identity, and the saved choice is the window's
+            if _MULTI_GPU_INDICES: self.emit('log', f"The GPUs were set by --gpus ({', '.join(map(str, _MULTI_GPU_INDICES))}); restart without it to pick them here.")
+            else: self.emit('log', f"This worker is pinned to GPU {_GPU_PIN} by --gpu; start another worker for GPU {names}.")
+            self.get_backends(); return
+        if len(picked) > 1: _save_saved_gpu_idx(picked[0], picked)
+        else: _save_saved_gpu_idx(picked[0])
         busy = self.thread is not None and self.thread.is_alive()
         if busy: self._hw_changed = True   # _rs sets the device up again before the next round
-        self.emit('log', f"GPU → {idx}" + (" (applies from the next round)" if busy else ""))
+        self.emit('log', f"GPU{'s' if len(picked) > 1 else ''} → {names}" + (" (applies from the next round)" if busy else ""))
         self.get_backends()
 
     def set_vram(self, gb):
