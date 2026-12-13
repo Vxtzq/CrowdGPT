@@ -13,7 +13,8 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     # A normal run takes under 2 min; a hung test otherwise holds the runner for hours.
-    timeout-minutes: 5
+    # 30 (not 5): pip-audit resolves four requirements files sequentially.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,6 +39,25 @@ jobs:
       # Options (parallel run, output handling) come from [tool.pytest.ini_options] in pyproject.toml.
       - name: Unit tests
         run: python -m pytest
+
+      - name: Audit Python dependencies
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install --quiet "pip-audit==2.10.1"
+          pip-audit -r requirements.txt
+          pip-audit -r requirements_cuda.txt
+          pip-audit -r requirements_rocm.txt
+          # requirements_directml.txt excluded: torch-directml hard-pins
+          # torch==2.4.1 (24 known CVEs, no fixed build within that pin).
+
+      - name: Scan repo for known vulnerabilities
+        if: runner.os == 'Linux'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+          ignore-unfixed: true
 
       - name: Website changes also land in docs/
         # GitHub Pages publishes docs/ only (source main:/docs), so a change
