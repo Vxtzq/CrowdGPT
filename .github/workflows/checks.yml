@@ -68,14 +68,15 @@ jobs:
 
       # Fails when client.py / client.html changed after the release was signed,
       # i.e. when clients that are behind would fail the update hash check.
-      # `main` holds signed releases only, so it is checked on pushes to main and on pull requests
-      # that target it. `dev` is work in progress: its files differ from the last manifest until
-      # the next release is signed, so a mismatch there is expected and nothing is checked.
+      # `release` holds signed releases only, so it is checked on pushes to release (and, through
+      # workflow_call or workflow_dispatch, when run on it) and on pull requests that target it.
+      # `main` is the development branch: its files differ from the last manifest until the next
+      # release is signed, so a mismatch there is expected and nothing is checked.
       # Forks cannot sign releases, and every pushed branch of one that touches the client would fail.
       - name: Release signature matches client files
         if: >-
-          ((github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
-          || (github.event_name == 'pull_request' && github.base_ref == 'main'))
+          ((github.ref == 'refs/heads/release' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
+          || (github.event_name == 'pull_request' && github.base_ref == 'release'))
           && !github.event.repository.fork
         run: python scripts/sign_release.py verify
 

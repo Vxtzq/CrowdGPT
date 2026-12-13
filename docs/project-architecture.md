@@ -25,7 +25,7 @@ file; the symbol name next to each link is what to search for if they have moved
 | Volunteer client | Runs on a volunteer's machine: trains the shared model on a slice of data for a round and sends back a weight delta. | `client.py`, `crowdgpt/client/` |
 | Coordinator | Hands out tasks, cross-checks and merges the deltas, publishes the new weights. | `server.crowdgpt.net`. Its code is not in this repository. |
 | Hugging Face | Stores the base weights (`Vxtzq/Crowd-v1.6`) and the pre-tokenised training shards (`Vxtzq/CrowdGPT`). | External. Names in [crowdgpt/client/core/config.py](../crowdgpt/client/core/config.py#L5) |
-| Release channel | The signed manifest and the client files that installed clients update from. | `docs/version.txt`, `docs/version.txt.sig`, this repository's `main` branch, which holds signed releases only (work happens on `dev`) |
+| Release channel | The signed manifest and the client files that installed clients update from. | `docs/version.txt`, `docs/version.txt.sig`, this repository's `release` branch, which holds signed releases only (work happens on `main`, the development branch) |
 | Evaluator | Measures a model's loss on held-out text, for publishing and for the coordinator's accept-or-roll-back gate. | `crowdgpt/ng/`, `crowdgpt/hivemind/`, `scripts/hivemind_eval_service.py` |
 | Installer and containers | Put a working client on a machine. | `installer.py`, `install.sh`, `install.bat`, `docker/` |
 | Public site | Landing page and network status. | `docs/` (GitHub Pages), `data/` |
@@ -35,7 +35,7 @@ file; the symbol name next to each link is what to search for if they have moved
 ```mermaid
 flowchart TD
     subgraph REL["Release (maintainer)"]
-        R1["Sign client.py, client.html<br/>and every package file<br/>scripts/sign_release.py"] --> R2["docs/version.txt + .sig<br/>on the main branch"]
+        R1["Sign client.py, client.html<br/>and every package file<br/>scripts/sign_release.py"] --> R2["docs/version.txt + .sig<br/>on the release branch"]
     end
 
     subgraph SETUP["On a volunteer's machine: start"]
@@ -91,7 +91,7 @@ flowchart TD
 
 | Step | Code |
 |---|---|
-| Hash `client.py`, `client.html` and every file under `ROOTS`, write and sign the manifest | `cmd_release` in [scripts/sign_release.py](../scripts/sign_release.py#L154); procedure in [SECURITY.md](../SECURITY.md) |
+| Hash `client.py`, `client.html` and every file under `ROOTS`, write and sign the manifest | `cmd_release` in [scripts/sign_release.py](../scripts/sign_release.py#L156); procedure in [SECURITY.md](../SECURITY.md) |
 | The list of files a release is made of | the `file` lines of `docs/version.txt`, and the folders it owns whole, its `root:` lines, both written by `_release_files` from `ROOTS` and `FILES` in [scripts/sign_release.py](../scripts/sign_release.py); `client.py` names no path of the release |
 
 ### Start-up
@@ -143,7 +143,7 @@ flowchart TD
 
 | From the client's point of view | To or from | Content |
 |---|---|---|
-| Manifest and client files | GitHub (this repository's `main`) | Signed manifest; `client.py`, `client.html` and the package files, each checked against its hash |
+| Manifest and client files | GitHub (this repository's `release`) | Signed manifest; `client.py`, `client.html` and the package files, each checked against its hash |
 | Login, round status, heartbeat, task | Coordinator | Small JSON requests, with headers describing the machine |
 | Base weights | Hugging Face, or the coordinator as a fallback | About 2 GB in bf16, cached by content hash |
 | Training data | Hugging Face | A slice of one token shard per task |

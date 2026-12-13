@@ -143,9 +143,9 @@ log = logging.getLogger("client")
 CLIENT_FILE = Path(__file__)
 
 CLIENT_VERSION = "4.26"
-VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
-CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
-HTML_URL    = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.html"
+VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/docs/version.txt"
+CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.py"
+HTML_URL    = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.html"
 VERSION_SIG_URL = VERSION_URL + ".sig"
 
 UPDATE_PUBKEYS = [
@@ -208,7 +208,7 @@ def ed25519_verify(public_key, message, signature):
 # entry point and keeps the trust root (release version, signed manifest, self-update), because it
 # is what the installer and every already-installed updater fetch by name.
 PACKAGE = "crowdgpt"
-PACKAGE_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/"
+PACKAGE_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/"
 # Which files make up a release is said by its signed manifest alone: besides client.py and
 # client.html, one `file <path>: <sha256>` line for each. Its `root: <folder>/` lines name the folders
 # the release owns whole: a file in one that the manifest does not list makes a build a development

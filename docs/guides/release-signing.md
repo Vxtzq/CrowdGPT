@@ -19,7 +19,7 @@ flowchart TD
     subgraph M["On the maintainer's machine"]
         A["1. Bump CLIENT_VERSION"] --> B["2. sign.py: list the files,<br/>hash them, sign the manifest"]
         B --> C["3. verify: check it as a client would"]
-        C --> D["4. Commit on dev,<br/>bring dev into main in one push"]
+        C --> D["4. Commit on main, push main<br/>and release in one atomic push"]
     end
     subgraph CL["On every client"]
         E["5. Update check: signature,<br/>newer version, client.py and client.html hashes"]
@@ -63,7 +63,7 @@ file crowdgpt/client/training/trainstep.py: 7b1b540a7cc4cb6abd6a965c254d3bf844d6
 | `expires` | Only in releases signed before this branch. Clients no longer read it: an old release cannot be installed anyway, since only a newer version is, and a date would stop updates, first installs and `--repair` whenever no release is signed for a while. |
 
 Every hash is the SHA-256 of the file as the repository stores it, which is what a client downloads
-from `main`: with line ends `\n`. `.gitattributes` keeps `*.py`, `client.html` and the manifest LF in
+from `release`: with line ends `\n`. `.gitattributes` keeps `*.py`, `client.html` and the manifest LF in
 the repository and in every checkout, so a checkout on Windows hashes the same. The signing script
 turns Windows line ends into `\n` before it hashes, as a client does when it compares its own copy,
 and refuses a file that git would store with CRLF: its stored bytes could not be both signed and recognised.
@@ -81,7 +81,7 @@ Outside the root folders, a file nobody listed is none of the release's business
 
 | A file the manifest does not list | In a root folder (`crowdgpt/client/core/new_module.py`) | Anywhere else (`crowdgpt/extra.py`, `crowdgpt/ng/`, `checkpoints/`) |
 |---|---|---|
-| Start (step 6) and dev-mode check (step 8) | A change: a development build, `dev`, the file named | Ignored |
+| Start (step 6) and dev-mode check (step 8) | A change: a development build, state `dev`, the file named | Ignored |
 | Finishing an update (step 7) | Removed if the previous release had it with that hash, otherwise kept | Removed in the same case, otherwise not looked at |
 | `--repair` (step 9) | Set aside as `<name>.bak` | Ignored |
 
@@ -144,17 +144,17 @@ file crowdgpt/__init__.py: 6eaad66f...
 signing key: fGrkHBqnBSa6NYhX1Ypoc2zQU+yfTyOLtmtpv0wXyE8=
 OK: 147 files listed and matching
 OK: release 4.24 verifies under the keys embedded in client.py.
-Now, on `dev`: git add -A client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && git commit, then bring `dev` into `main` in one push (nothing else is ever merged into `main`).
+Now, on `main`: git add -A client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && git commit, git push --atomic origin main main:release (one push: main and a fast-forward of release to that commit; nothing else is ever pushed to `release`).
 ```
 
 The script does not import the client. It runs the part of `client.py` that holds the Ed25519
 check, the path rules, the folder scan and the manifest parser (`_client_manifest_code`), so the
 files it lists and the paths it accepts are found exactly as a client finds them.
 
-Code: `cmd_release` in [scripts/sign_release.py](../../scripts/sign_release.py#L154),
-`_release_files` at [L63](../../scripts/sign_release.py#L63),
-`_client_manifest_code` at [L54](../../scripts/sign_release.py#L54), `ROOTS` and `FILES` at
-[L30](../../scripts/sign_release.py#L30).
+Code: `cmd_release` in [scripts/sign_release.py](../../scripts/sign_release.py#L156),
+`_release_files` at [L65](../../scripts/sign_release.py#L65),
+`_client_manifest_code` at [L56](../../scripts/sign_release.py#L56), `ROOTS` and `FILES` at
+[L32](../../scripts/sign_release.py#L32).
 
 ## 3. Verify
 
@@ -177,32 +177,40 @@ It reads the root folders and single files from the manifest, as a client does, 
 when they differ from `ROOTS` and `FILES` in the script. It also stops, as signing does, when git and
 the folder disagree about which files exist.
 
-CI runs it, and fails, on every push to `main` and on every pull request that targets `main`
-(`.github/workflows/checks.yml`): `main` holds signed releases only. It does not run on `dev`, nor on
-pull requests that target it: there the files are expected to differ from the manifest until the next
-release is signed. It also runs before publishing release images
+CI runs it, and fails, on every push to `release`, when the workflow is run by hand or called on `release`,
+and on every pull request that targets `release` (`.github/workflows/checks.yml`): `release` holds signed
+releases only. It does not run on `main`, nor on pull requests that target it: there the files are expected
+to differ from the manifest until the next release is signed. Nor does it run in a fork, which cannot sign
+a release. It also runs before publishing release images
 (`.github/workflows/xpu-cuda-cpu-images.yml`, `.github/workflows/rocm-images.yml`). It needs git,
 which a checkout in CI has.
 
-Code: `cmd_verify` in [scripts/sign_release.py](../../scripts/sign_release.py#L191).
+Code: `cmd_verify` in [scripts/sign_release.py](../../scripts/sign_release.py#L193).
 
-## 4. Commit on `dev`, bring `dev` into `main`
+## 4. Commit on `main`, push `main` and `release` together
 
 The repository has two long-lived branches:
 
 | Branch | What it is | What lands on it |
 |---|---|---|
-| `dev` | Work in progress. A checkout is normally a development build ([dev-mode.md](dev-mode.md)): the signed files change before the next release is signed. | Pull requests, the maintainer's included, and the release commit. |
-| `main` | Releases only. Every commit on it is a signed release: its `docs/version.txt` and `.sig` match its files, and `scripts/sign_release.py verify` passes on it. Clients, `install.sh` and `install.bat` use it. | Nothing but a signed release, fast-forwarded or merged from `dev`. |
+| `main` | The development branch. A checkout is normally a development build ([dev-mode.md](dev-mode.md)): the signed files change before the next release is signed. Every pull request targets it. | Pull requests, the maintainer's included, and the release commit. |
+| `release` | Releases only. Every commit on it is a signed release: its `docs/version.txt` and `.sig` match its files, and `scripts/sign_release.py verify` passes on it. Clients, `install.sh`, `install.bat` and the release images use it; a checkout of it is in the state `release`. | Nothing but a release commit of `main`, by fast-forward. |
 
-The procedure, once `dev` holds everything the release should contain:
+`release` must exist before installers that clone it are on `main`: it was created at the last signed release commit. A fresh install from it before the next release is a 4.26 client reading `main`, which migrates at the next release.
 
-1. on `dev`, bump `CLIENT_VERSION` (step 1) and sign (step 2);
+A release is prepared on `main`, once it holds everything the release should contain:
+
+1. bump `CLIENT_VERSION` (step 1) and sign (step 2: `python3 scripts/sign.py`);
 2. commit `client.py`, `client.html`, `crowdgpt` and the two `docs/version.txt*` files together, with
-   `git add -A` so that a deleted or renamed file is committed too (step 3 passes on that commit);
-3. bring `dev` into `main`, fast-forward or merge, in one push.
+   `git add -A client.py client.html crowdgpt docs/version.txt docs/version.txt.sig` so that a deleted or
+   renamed file is committed too (step 3 passes on that commit);
+3. `git push --atomic origin main main:release`: one push that moves `main` and fast-forwards `release` to
+   that same commit. Atomic means both refs move or neither does, so `release` never lags behind `main`'s
+   release commit. Two separate pushes leave a gap: a 4.26 client that checks between them installs the
+   new `client.py` and `client.html` from `main` and then reads only `release`, which still describes the
+   old version, so it retries for about 9 minutes and refuses to start until `release` is pushed.
 
-Nothing else ever lands on `main`: a change to a signed file that is not accompanied by a new
+Nothing else is ever pushed to `release`: a change to a signed file that is not accompanied by a new
 signature breaks it for clients:
 
 - `client.py` or `client.html` changed: updating clients refuse the update until the next release.
@@ -211,13 +219,26 @@ signature breaks it for clients:
 - A file added in a root folder: no harm to updates, but every checkout and install that has it
   is a development build (step 8) until the next release lists it.
 
-Push the release to `main` at once, as one push, so that `main` never holds the files without the
-manifest, or the manifest without the files. The retries of step 7 only wait out the CDN's lag of a
-few minutes between two pushes made together; they are not meant for a `main` that stays out of step.
+`release` only ever receives a commit that carries the files and the manifest together, so it never
+holds the files without the manifest, or the manifest without the files. The retries of step 7 only wait
+out the CDN's lag of a few minutes after a push; they are not meant for a `release` that stays out of step.
+
+**Clients up to 4.26 read `main`.** They were installed when `main` held the releases. Such a client
+fetches only `main`'s `docs/version.txt` and `.sig`, `client.py` and `client.html` (checked by hash); the rest of
+its package then comes from `release`. So it updates as long as `main`'s manifest, `client.py` and
+`client.html` are the release's: right after a release commit, until a pull request changes one of those
+files (a pull request that touches only other files, the package included, does not close the window).
+There is no need to freeze `main`; hold off changes to `client.py`, `client.html` and `docs/version.txt*`
+for a while after a release, to give old clients time. That window is the accepted migration path, and the
+first release with this layout is made as above for that reason. An old client that updates reads
+`release` from then on. One that misses the window stays on its version until a later release, or until it
+is reinstalled (the installers clone `release`).
+
+Reinstalling over an install whose `client.py` or `client.html` the client has updated in place stops with "Local changes detected" (those updates count as local changes): if you edited nothing, run `git -C <dir> stash` (or `git -C <dir> checkout -- .`) and rerun the installer, or delete the folder and install again. A checkout the installer is run from that sits on `main` is a development build: the installer warns, stays on `main`, and tells you to `git checkout release` to follow the releases. The exception is an old install: a clean checkout on `main` whose commit `release` contains (`git merge-base --is-ancestor HEAD origin/release`; unreleased commits are not in `release`, so a checkout with work not yet released stays on `main`; a clean checkout at or behind the latest release commit, a developer's included, is switched too, and `git checkout main` takes it back) counts as the installer's own, so rerunning the installer from inside it switches it to `release`.
 
 ## 5. The update check
 
-A running client reads `docs/version.txt` and its signature from `main`, and installs nothing
+A running client reads `docs/version.txt` and its signature from `release`, and installs nothing
 unless:
 
 1. the signature verifies under a key in its own `UPDATE_PUBKEYS`;
@@ -255,7 +276,7 @@ Code: `_must_fetch` and `_release_matches` near `_ensure_package` in
 1. Read the signed manifest again. It must be of this version (a newer one hands over to that
    release's `client.py`, as in step 5) and must list files.
 2. For each `file` line: skip the file if the copy on disk already has the hash; otherwise download
-   it from `main`, compare it with the hash, and check that it compiles if it is Python.
+   it from `release`, compare it with the hash, and check that it compiles if it is Python.
 3. Hold everything in memory. One failure and nothing is written; the attempt is retried after 5,
    15, 30, 60, 120 and 300 seconds.
 4. Write each file under a temporary name, flush it to disk, rename it into place.

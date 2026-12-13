@@ -19,6 +19,9 @@ def _import_web_stack():
 
 # Stands in for pywebview in a browser: api calls POST to /api/<name>, events arrive over SSE.
 # Both the stream and pywebviewready wait for DOMContentLoaded so the page's handlers exist.
+# When the stream comes back after a loss, /healthz says which process answers: another one than the page
+# came from (the client restarted after a repair or an update) means the page's state is stale (the
+# "Repairing..." overlay, the notices), so it reloads, as the update screen does.
 _WEB_SHIM = (
     "<script>window.__CROWD_WEB__=%s;(function(){var d=document.documentElement;d.dataset.web='1';"
     "document.title='CrowdGPT';"
@@ -29,8 +32,10 @@ _WEB_SHIM = (
     "error.status=response.status;throw error}})}});"
     "window.pywebview={api:api};"
     "document.addEventListener('DOMContentLoaded',function(){"
-    "var es=new EventSource('/events');es.onopen=function(){d.dataset.webConn='open'};"
-    "es.onerror=function(){d.dataset.webConn=es.readyState===EventSource.CLOSED?'closed':'retrying'};es.onmessage=function(m){var p;try{p=JSON.parse(m.data)}catch(e){return}"
+    "var es=new EventSource('/events'),lost=false;es.onopen=function(){d.dataset.webConn='open';if(!lost)return;lost=false;"
+    "fetch('/healthz',{cache:'no-store'}).then(function(r){return r.json()}).then(function(h){"
+    "if(h.boot&&h.boot!==window.__CROWD_WEB__.boot)location.reload()}).catch(function(){})};"
+    "es.onerror=function(){lost=true;d.dataset.webConn=es.readyState===EventSource.CLOSED?'closed':'retrying'};es.onmessage=function(m){var p;try{p=JSON.parse(m.data)}catch(e){return}"
     "if(window.handleEvent)window.handleEvent(p.ev,p.data);"
     "if(p.ev==='status')document.title=(window.t?window.t(p.data):p.data)+' \\u00b7 CrowdGPT'};"
     "window.dispatchEvent(new Event('pywebviewready'))})})();</script>"
@@ -105,8 +110,8 @@ def _add_events_route(app, sink, heartbeat):
 def create_web_app(api, opts):
     """FastAPI app: opts["html"] at /, a health check, allow-listed Api calls and, with opts["sink"],
     the /events stream. The docs endpoints are off. With opts["token"], every route but /healthz
-    needs it (see _TokenGate). With opts["allowed_hosts"] (from web_allowed_hosts), Host and Origin
-    are checked first (see _HostGate); missing or None turns that check off."""
+    needs it (see _TokenGate). With opts["boot"], /healthz names this process. With opts["allowed_hosts"]
+    (from web_allowed_hosts), Host and Origin are checked first (see _HostGate); missing or None turns that check off."""
     fastapi, _ = _import_web_stack()
     from fastapi.responses import HTMLResponse, Response
     from starlette.concurrency import run_in_threadpool
@@ -133,6 +138,6 @@ def create_web_app(api, opts):
 
     @app.get("/healthz")
     async def healthz():  # on the loop, where the sink's state lives
-        return {"ok": True, "status": _web_status(api, sink)}
+        return {"ok": True, "status": _web_status(api, sink), **({"boot": opts["boot"]} if opts.get("boot") else {})}
 
     return app

@@ -499,7 +499,7 @@ class _Response:
     def __init__(self, body): self.content = body; self.text = body.decode("utf-8")
     def raise_for_status(self): pass
 def get(url, timeout=None, **kw):
-    prefix = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/"
+    prefix = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/"
     if not url.startswith(prefix): raise OSError("no network in this test: " + url)
     with open(os.path.join(ROOT, url[len(prefix):]), "rb") as f: return _Response(f.read())
 '''

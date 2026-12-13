@@ -58,38 +58,51 @@ python3 scripts/sign_release.py gen-key --out ~/release.pem     # once
 python3 scripts/sign_release.py gen-key --out ~/recovery.pem    # once; store it offline
 # paste both printed lines into UPDATE_PUBKEYS in client.py
 
-# every release, on `dev`:
+# every release, on `main`:
 #   1. bump CLIENT_VERSION in client.py (the only version number; the package has none of its own)
 #   2. python3 scripts/sign.py            (lists and hashes the client files, signs, self-verifies; asks for the passphrase once;
 #                                          commits and pushes nothing)
 #   3. git add -A client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && git commit
-#   4. bring `dev` into `main` (fast-forward or merge), in one push
+#   4. git push --atomic origin main main:release     (one push: `main` and a fast-forward of `release` to that same commit)
 ```
 
-**Two branches.** `dev` is work in progress: pull requests, including the maintainer's, merge into `dev`, and a release is
-prepared there. `main` holds releases only: every commit on it is a signed release (its `docs/version.txt` and `.sig` match its
-files), and nothing else is ever merged into it. Clients update from the tip of `main`, and `install.sh` / `install.bat` clone it. A
-checkout of `dev` is normally a development build: its signed files differ from the manifest until the next release is signed.
-The signature check (`scripts/sign_release.py verify`) runs in CI on pushes to `main` and on pull requests that target it, and not
-on `dev`.
+**Two branches.** `main` is the development branch: every pull request, the maintainer's included, targets it, and a release is
+prepared on it. `release` holds releases only: every commit on it is a signed release (its `docs/version.txt` and `.sig` match its
+files), it only ever moves by fast-forward to a release commit of `main`, and nothing else is pushed to it. Clients update from the
+tip of `release`, and `install.sh` / `install.bat` clone it. A checkout of `main` is normally a development build: its signed files
+differ from the manifest until the next release is signed; a checkout of `release` is `release`. The signature check
+(`scripts/sign_release.py verify`) runs in CI on pushes to `release` and on pull requests that target it, and not on `main`. `release` must exist before installers that clone it are on `main` (it was created at the last signed release commit): a fresh install from it before the next release is a 4.26 client reading `main`, which migrates at the next release.
 
-**Bring a release into `main` in one push**, so that `main` never holds changed files with the old manifest, or the new manifest
-without its files. The retries of a client that updates (about 9 minutes) only cover the CDN's lag between two pushes that are
-seconds apart; they do not cover a `main` that is left out of step. A signed file changed on `main` without a new signature makes
-every fresh install and `git pull` a development build and makes updating clients refuse the update; for a package file it is worse:
+**Push the release commit to `main` and to `release` in one atomic push** (`git push --atomic origin main main:release`: both refs
+move or neither does), so that `release` never lags behind `main`'s release commit and never holds changed files with the old manifest,
+or the new manifest without its files (the commit that moves it is the one that carries both). Two separate pushes leave a gap: a
+4.26 client that checks between them installs the new `client.py` and `client.html` from `main`, then reads only `release`, which still
+describes the old version, and it retries for about 9 minutes and refuses to start until `release` is pushed. The retries of a client that updates
+(about 9 minutes) only cover the CDN's lag after a push; they do not cover a `release` that is left out of step. A signed file changed
+on `release` without a new signature makes every fresh install and `git pull` a development build and makes updating clients refuse the update; for a package file it is worse:
 a client that has just updated `client.py` cannot fetch its package and does not start until the next signed release. The
 manifest lists every file git tracks in the client's folders (`crowdgpt/client/`) plus `crowdgpt/__init__.py` and
 `crowdgpt/__main__.py`; a file there that git does not track stops the signing, a file deleted or renamed since HEAD is left out of
 the manifest (commit its removal with the release), and a file git would store with CRLF line ends is refused (`.gitattributes`
 keeps those files LF), because clients hash the bytes they download.
 
+**Old clients (4.26 and earlier) read `main`.** They were installed when `main` held the releases. Such a client fetches only
+`main`'s `docs/version.txt` and `.sig`, `client.py` and `client.html` (checked by hash); the rest of its package then comes from
+`release`. So it updates as long as `main`'s manifest, `client.py` and `client.html` are the release's: right after a release
+commit, until a pull request changes one of those files (a pull request that touches only other files, the package included,
+does not close the window). There is no need to freeze `main`; hold off changes to `client.py`, `client.html` and `docs/version.txt*` for
+a while after a release, to give old clients time. The first release with this layout is made that way, and every old client that
+checks in that time updates and reads `release` from then on. One that misses it stays on its version until a later release,
+or until it is reinstalled (the installers clone `release`). Reinstalling over an install whose `client.py` or `client.html` the client has updated in place stops with "Local changes detected" (those updates count as local changes): if you edited nothing, run `git -C <dir> stash` (or `git -C <dir> checkout -- .`) and rerun the installer, or delete the folder and install again.
+A checkout the installer is run from that sits on `main` is a development build: the installer warns, stays on `main`, and tells you to `git checkout release` to follow the releases. The exception is an old install: a clean checkout on `main` whose commit `release` contains (`git merge-base --is-ancestor HEAD origin/release`; unreleased commits are not in `release`, so a checkout with work not yet released stays on `main`; a clean checkout at or behind the latest release commit, a developer's included, is switched too, and `git checkout main` takes it back) counts as the installer's own, so rerunning the installer from inside it switches it to `release`.
+
 If checks fail on the push that updates `docs/version.txt.sig`, the release images are skipped.
-After fixing the checks, go to **Actions → xpu-cuda-cpu-images → Run workflow**, select `main`, and leave
+After fixing the checks, go to **Actions → xpu-cuda-cpu-images → Run workflow**, select `release`, and leave
 `skip_checks` off to publish the current signed release.
 
 ## What this does and does not protect against
 
-Protects against: a compromised GitHub account/token, a malicious or mistaken commit to `main`, tampering of the
+Protects against: a compromised GitHub account/token, a malicious or mistaken commit to `main` or `release`, tampering of the
 download in transit. Pushing to the repo is no longer enough to deliver an in-app update.
 
 Does **not** protect against: theft of the private key *and* its passphrase; a malicious change that the
@@ -131,7 +144,7 @@ the version you have. Setting `UPDATE_PUBKEYS = []` makes a client refuse all up
 
 CI checks the maintainer's signed release manifest and the client files it covers before publishing
 release images. Cosign signs each image digest using the GitHub Actions workflow identity.
-Anyone who can push changes to `main` can modify the publishing workflow or its checks
+Anyone who can push changes to `release` can modify the publishing workflow or its checks
 and get CI to sign an image without the maintainer's release key.
 
 Cosign verification is a separate step from `docker pull`. With Docker Buildx and Cosign installed,
@@ -141,7 +154,7 @@ these commands verify the CPU release and pull the same digest.
 IMAGE=ghcr.io/vxtzq/crowdgpt
 DIGEST=$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$IMAGE:cpu-latest")
 cosign verify "$IMAGE@$DIGEST" -a channel=release \
-  --certificate-identity "https://github.com/Vxtzq/CrowdGPT/.github/workflows/xpu-cuda-cpu-images.yml@refs/heads/main" \
+  --certificate-identity "https://github.com/Vxtzq/CrowdGPT/.github/workflows/xpu-cuda-cpu-images.yml@refs/heads/release" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
   && docker pull "$IMAGE@$DIGEST"
 ```

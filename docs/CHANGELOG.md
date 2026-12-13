@@ -49,11 +49,18 @@ What someone running or operating the client can notice.
   against the signed list.
 - `scripts/sign_release.py` writes that list. **A release from this branch must be signed with the new script**,
   otherwise updated clients cannot fetch their package.
-- Branches: `dev` is the work-in-progress branch, where pull requests merge and a release is prepared; `main` holds
-  releases only, every commit on it a signed release, and clients use it; `install.sh` / `install.bat` now clone it
-  explicitly (`git clone -b main`), whatever the repository's default branch. A release is
-  brought into `main` from `dev` in one push. CI checks the signature on pushes to `main` and on pull requests that
-  target it, not on `dev`, where a checkout is normally a development build. `scripts/sign_release.py release`
+- Branches: `main` is the development branch, where every pull request merges and a release is prepared;
+  `release` holds releases only, every commit on it a signed release, and clients, the release images and
+  the installers use it; `install.sh` / `install.bat` now clone it explicitly (`git clone -b release`),
+  whatever the repository's default branch, and an existing install they made on `main` is switched to `release`
+  (a checkout the script is run from, or on another branch, is left alone). A release is signed and committed on
+  `main`, then `main` and `release` are pushed together (`git push --atomic origin main main:release`, so `release` never lags behind the release commit). CI checks
+  the signature on pushes to `release` and on pull requests that target it, not on `main`, where a checkout is
+  normally a development build. Clients up to 4.26 read `main`: they fetch its manifest, `client.py` and `client.html`
+  (the rest of the package comes from `release`), so they update as long as those three are the release's, i.e.
+  right after a release commit and until a change to one of them lands on `main` (changes to them are held off for a
+  while after a release); a client that misses that window stays on its version until a later release, or until it is
+  reinstalled (the installers stop on files the client updated in place and say how to reset the folder; a checkout on `main` they are run from gets a warning and is left on `main`). `scripts/sign_release.py release`
   commits nothing; it refuses a file git would store with CRLF (clients hash the bytes they download; `.gitattributes`
   keeps `*.py`, `client.html` and the manifest LF) and leaves a release file deleted or renamed since HEAD out of the
   manifest.
@@ -63,7 +70,7 @@ What someone running or operating the client can notice.
   part of the package.
 - A failed fetch never needs a repair by hand. The fetch is retried after 5, 15, 30, 60, 120 and
   300 seconds, keeping the files already verified; nothing unverified is ever written, so a later
-  start simply repeats the check. This also covers the minutes during which `main` and the
+  start simply repeats the check. This also covers the minutes during which `release` and the
   manifest are out of step. If a newer release was published before this one got its package,
   `client.py` installs that release's signed `client.py` and restarts; this path does not consult
   the update policy, because the client cannot start otherwise.

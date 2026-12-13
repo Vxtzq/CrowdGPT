@@ -136,7 +136,7 @@ Release images are signed with [cosign](https://docs.sigstore.dev/cosign/) by th
 
 ```bash
 cosign verify ghcr.io/vxtzq/crowdgpt:rocm-gfx120x-latest -a channel=release \
-  --certificate-identity https://github.com/Vxtzq/CrowdGPT/.github/workflows/rocm-images.yml@refs/heads/main \
+  --certificate-identity https://github.com/Vxtzq/CrowdGPT/.github/workflows/rocm-images.yml@refs/heads/release \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 

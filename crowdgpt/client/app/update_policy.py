@@ -69,7 +69,7 @@ def _offer_update(emit):
     if not remote or launcher._parse_version(remote) <= launcher._parse_version(launcher.CLIENT_VERSION): return None
     if remote not in _UPDATE_PROMPTED:
         _UPDATE_PROMPTED.add(remote)
-        emit('update_available', {"version": remote, "current": launcher.CLIENT_VERSION, "url": GITHUB_URL + "/commits/main"})
+        emit('update_available', {"version": remote, "current": launcher.CLIENT_VERSION, "url": GITHUB_URL + "/commits/release"})
     return remote
 
 def _check_at_start():

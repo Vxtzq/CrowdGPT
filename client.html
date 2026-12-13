@@ -1038,7 +1038,7 @@ document.getElementById('upd-now').addEventListener('click',async()=>{
     finally { document.getElementById('upd-avail').classList.remove('show'); }
 });
 document.getElementById('upd-later').addEventListener('click',()=>document.getElementById('upd-avail').classList.remove('show'));
-document.getElementById('upd-view').addEventListener('click',()=>{const u=(_updAvail&&_updAvail.url)||'https://github.com/Vxtzq/CrowdGPT/commits/main';if(!callApi('open_github',u))window.open(u,'_blank','noopener')});
+document.getElementById('upd-view').addEventListener('click',()=>{const u=(_updAvail&&_updAvail.url)||'https://github.com/Vxtzq/CrowdGPT/commits/release';if(!callApi('open_github',u))window.open(u,'_blank','noopener')});
 function canConfigureUpdates(){
     return _updMode!=='managed' && !window.__CROWD_WEB__ && typeof window.pywebview?.api?.set_update_policy==='function';
 }

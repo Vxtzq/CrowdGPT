@@ -300,7 +300,7 @@ assert.deepEqual(calls, expected ? ['repair'] : []);
 
     def test_the_page_stays_self_contained(self):
         before = "https://fonts.googleapis.com/css2", "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/motd.txt", \
-                 "https://github.com/Vxtzq/CrowdGPT/commits/main", "https://server.crowdgpt.net", \
+                 "https://github.com/Vxtzq/CrowdGPT/commits/release", "https://server.crowdgpt.net", \
                  "https://cdn.jsdelivr.net/npm/country-flag-emoji-polyfill"
         urls = set(re.findall(r"https?://[^\s\"'<>)]+", _TEMPLATE))
         self.assertEqual({u for u in urls if not u.startswith(before)}, set())   # the repair brought no address of its own

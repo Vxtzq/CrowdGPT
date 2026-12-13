@@ -118,10 +118,11 @@ reads.
 In dev mode the client logs one line at start with the number of files and the first three names.
 `release` and `unknown` log nothing.
 
-A checkout of `dev`, the work-in-progress branch where pull requests merge, is normally a development
+A checkout of `main`, the development branch where pull requests merge, is normally a development
 build: its signed files change before the next release is signed, so they differ from the
-`docs/version.txt` it holds, which still describes the previous release. A checkout of `main`, which
-only ever holds signed releases, is in the state `release`. The example below is a checkout of `dev` with the
+`docs/version.txt` it holds, which still describes the previous release (right after a release commit,
+until the next pull request, it is `release` too). A checkout of `release`, which only ever holds signed
+releases, is in the state `release`. The example below is a checkout of `main` with the
 restructured layout, before it is released: almost everything differs.
 
 ```

@@ -1,7 +1,7 @@
 """`scripts/sign_release.py release` and `verify`, run for real in a scratch git repository.
 
-The script signs what is in the working tree; the maintainer commits it on `dev` and brings `dev`
-into `main`. These tests run the repository's own script, with a throwaway key that the scratch copy
+The script signs what is in the working tree; the maintainer commits it on `main`, then pushes `main` and
+that commit to `release` in one atomic push. These tests run the repository's own script, with a throwaway key that the scratch copy
 of client.py trusts, and check:
 
   - `release` writes and signs docs/version.txt and commits nothing, stages nothing, and leaves
@@ -147,7 +147,8 @@ class ReleaseTest(SigningTestCase):
         self.assertEqual(sorted(l.strip() for l in status), sorted([f"M {PKG}", "M README.md", "?? docs/version.txt", "?? docs/version.txt.sig"]))
         self.assertIn("OK: ", self.repo.verify())
         self.assertIn("verifies under the keys embedded in client.py", out)
-        self.assertIn("on `dev`", out)
+        self.assertIn("on `main`", out)
+        self.assertIn("git push --atomic origin main main:release", out)
 
     def test_the_manifest_names_no_commit_and_hashes_the_stored_bytes(self):
         self.edit()

@@ -151,6 +151,14 @@ class RunWeb(unittest.TestCase):
         join_timeout = self.calls[3][1]; upload_timeout = self.calls[4][1]
         self.assertLess(join_timeout + upload_timeout, 120)  # inside compose's stop_grace_period: 2m
 
+    def test_page_and_healthz_share_a_boot_id_that_differs_per_start(self):
+        # the page reloads when /healthz names another boot id than the one in it (client restarted)
+        self._run(); self._run()
+        first, second = self.app_opts
+        self.assertTrue(first["boot"])
+        self.assertIn(f'"boot": "{first["boot"]}"', first["html"])
+        self.assertNotEqual(first["boot"], second["boot"])
+
     def _run_desktop(self, *argv):
         with mock.patch.object(client.web_runner.webbrowser, "open") as opened, \
              mock.patch.object(client.gui, "_create_window_safe") as window:

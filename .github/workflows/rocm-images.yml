@@ -6,17 +6,17 @@ name: rocm-images
 #   rocm-<family>-latest
 # Manual runs with skip_checks publish rocm-<family>-test-<version>-b<run> and rocm-<family>-test.
 #
-# Publishes when a push to main changes docs/version.txt.sig and passes the checks. If the checks
+# Publishes when a push to release changes docs/version.txt.sig and passes the checks. If the checks
 # fail on that push, fix them and run this workflow by hand with skip_checks off: a later push
 # does not publish the release by itself.
 #
 # Verify a release image (test images are signed by the same workflow, with channel=test):
 #   cosign verify ghcr.io/<owner>/crowdgpt@<digest> -a channel=release \
-#     --certificate-identity https://github.com/<owner>/CrowdGPT/.github/workflows/rocm-images.yml@refs/heads/main \
+#     --certificate-identity https://github.com/<owner>/CrowdGPT/.github/workflows/rocm-images.yml@refs/heads/release \
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com
 on:
   push:
-    branches: [main]
+    branches: [release]
   workflow_dispatch:
     inputs:
       skip_checks:
@@ -29,7 +29,7 @@ permissions:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/release'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -67,7 +67,7 @@ jobs:
     needs: [release, checks]
     if: >-
       ${{
-        !cancelled() && github.ref == 'refs/heads/main' && (
+        !cancelled() && github.ref == 'refs/heads/release' && (
           needs.checks.result == 'success' ||
           (github.event_name == 'workflow_dispatch' && inputs.skip_checks)
         )

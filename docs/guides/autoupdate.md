@@ -45,8 +45,10 @@ itself.
 
 ## 1. A maintainer signs a release
 
-A release is a commit on the `main` branch, which only receives signed releases: the maintainer prepares it on
-`dev`, signs it, and brings `dev` into `main` in one push. `docs/version.txt`, the
+A release is a commit on the `release` branch, which only receives signed releases: the maintainer prepares it on
+`main` (the development branch), signs it, then pushes `main` and that commit to `release` in one atomic push
+(`git push --atomic origin main main:release`: both refs move or neither, so `release` never lags behind `main`'s
+release commit). Clients read `release`, never `main`. `docs/version.txt`, the
 manifest, lists the version, a hash for `client.py`, one for `client.html`, one `file` line for
 every other file of the client. Its shape, with made-up values:
 
@@ -234,14 +236,14 @@ The client reads the manifest again (step 4) and requires it to describe its own
 each file its `file` lines list (145 of them when the pictures here were taken) it then:
 
 1. skips the file if the copy on disk already has the right hash;
-2. downloads it from `main`;
+2. downloads it from `release`;
 3. compares it with its hash in the manifest;
 4. checks that it compiles, for a Python file.
 
 Everything is held in memory. Nothing is written until all of them have passed.
 
 If the manifest describes a version **newer** than this `client.py`, the files of this version
-are no longer on `main`. The client then installs the newer release's `client.py` and
+are no longer on `release`. The client then installs the newer release's `client.py` and
 `client.html` (steps 5 to 7) and starts over from step 8. This one path does not consult the
 update policy, because the client cannot start otherwise.
 
@@ -252,7 +254,7 @@ Code: `_install_package` in [client.py](../../client.py#L800).
 A network error, an HTTP error, a truncated file or a hash that does not match all end the
 attempt without writing anything. The client waits and tries again, keeping the files that had
 already passed: after 5, 15, 30, 60, 120 and 300 seconds. The pauses add up to about 9 minutes,
-enough to outlast the moment after a release when `main` and the published manifest do not yet
+enough to outlast the moment after a release when `release` and the published manifest do not yet
 agree.
 
 <img src="../screenshots/update-screen-web-waiting.png" width="560" alt="The update screen while the client waits before a new try, with the reason">
@@ -354,22 +356,38 @@ Code: the lines after `_ensure_package()` in [client.py](../../client.py#L965).
 - A file added to `crowdgpt/client/` is signed and fetched with the next release without being
   listed anywhere: the signing script lists every file git tracks in the root folders. A file
   there that git does not track stops the signing.
-- Work goes to `dev`, and `main` receives nothing but signed releases, brought from `dev` in one push.
-  A file changed on `main` without a new signature no longer matches its hash: updating clients refuse
+- Work goes to `main`, and `release` receives nothing but signed releases, fast-forwarded from `main`.
+  A file changed on `release` without a new signature no longer matches its hash: updating clients refuse
   a changed `client.py` or `client.html`, and a client that updates cannot fetch a changed package
   file: it retries for about 9 minutes and then does not start until the next signed release. The
-  retries cover the CDN's lag after a push, not a `main` left out of step. A checkout of `dev` is
+  retries cover the CDN's lag after a push, not a `release` left out of step. A checkout of `main` is
   normally a development build (see [dev-mode.md](dev-mode.md)).
 - A release whose package fails to import on some platform cannot be fixed by a later release,
   since step 2 runs after the import. Those machines need `--repair` or a reinstall.
 
 ## Decisions
 
-**Where are the files of a release downloaded from? From `main`, which only receives signed
-releases.** Every file is downloaded from the tip of `main`; since each commit on it is a signed
+**Where are the files of a release downloaded from? From `release`, which only receives signed
+releases.** Every file is downloaded from the tip of `release`; since each commit on it is a signed
 release, the files there are the ones the manifest signed, and the "newer release" case of step 10
-covers the moment when the next release has replaced them. Considered as alternatives: a version tag
-per release, a release branch fast-forwarded at each release, and a commit id in the signed manifest.
+covers the moment when the next release has replaced them. Development happens on `main`, which
+clients never read. Considered as alternatives: a version tag per release, and a commit id in the
+signed manifest.
+
+**Clients up to 4.26 read `main`**, the branch that held the releases before `release` existed, and
+their `client.py` cannot be changed from here. Such a client fetches only `main`'s `docs/version.txt`
+and `.sig`, `client.py` and `client.html` (by hash); its package then comes from `release`. So it
+updates as long as `main`'s manifest, `client.py` and `client.html` are the release's: right after a
+release commit, until a pull request changes one of those files (pull requests touching other files,
+the package included, do not close the window). `main` need not be frozen; changes to `client.py`,
+`client.html` and `docs/version.txt*` are held off for a while after a release, to give old clients
+time. The first release with this layout is made that way. A client that updates reads `release` from
+then on; one that misses the window stays on its version until a later release, or until it is
+reinstalled (reinstalling over an install the client updated in place needs the install folder reset first, see
+[SECURITY.md](../../SECURITY.md)). The release is pushed to both branches in one atomic push (`git push --atomic origin main
+main:release`): with two pushes, a 4.26 client checking in between would install the new `client.py`
+from `main`, read only `release`, which still describes the old version, and refuse to start for about
+9 minutes until `release` is pushed.
 
 ## What has and has not been exercised
 

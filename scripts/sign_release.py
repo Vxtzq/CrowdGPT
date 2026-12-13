@@ -11,7 +11,9 @@ docs/version.txt (line 1 = version, then sha256_clientpy:, sha256_clienthtml:, o
 `file <path>:` line per file) and signs those exact bytes into docs/version.txt.sig. The manifest is
 the whole definition of a release: what a client fetches, and where an unlisted file makes a development
 build. client.py names no path of it. `release` commits and pushes nothing: you commit the release files and
-the manifest together on `dev`, then bring `dev` into `main`, the branch clients download from (see
+the manifest together on `main`, then push `main` and that same commit to `release` in one atomic push
+(`git push --atomic origin main main:release`: both refs or neither, so `release` never lags behind
+`main`'s release commit), the branch clients download from (see
 docs/guides/release-signing.md). A release file deleted or renamed since HEAD (staged or not) is part of the
 release: it is left out of the manifest, and you commit its removal with the rest. A file git would store
 with CRLF line ends is refused: clients hash the bytes they download, which must be the bytes signed.
@@ -184,8 +186,8 @@ def cmd_release(a):
     print(f"Signed release {version}\n{manifest.decode()}")
     print(f"signing key: {_pub_b64(priv)}")
     cmd_verify(a)      # prove a real client would accept it before you push
-    print("Now, on `dev`: git add -A client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && git commit, then bring `dev` "
-          "into `main` in one push (nothing else is ever merged into `main`).")
+    print("Now, on `main`: git add -A client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && git commit, "
+          "git push --atomic origin main main:release (one push: main and a fast-forward of release to that commit; nothing else is ever pushed to `release`).")
 
 
 def cmd_verify(a):

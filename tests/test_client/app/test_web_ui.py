@@ -404,6 +404,75 @@ class RenderWebHtml(unittest.TestCase):
                        "'closed'", "EventSource.CLOSED"):
             self.assertIn(needle, shim)
 
+    def _run_shim(self, script, boot="A"):
+        """Runs the shim's JS in node against a fake browser (EventSource, fetch, location); script drives it
+        and checks with assert. `streams` are the EventSource objects, `reloads` counts location.reload()."""
+        out = web_app.render_web_html(_HTML, {"boot": boot})
+        start = out.index(_SHIM_MARK)
+        shim = out[start:out.index("</script>", start)]
+        harness = r"""
+const assert = require('node:assert/strict');
+const streams = [], listeners = {}, health = {answer: null}; let reloads = 0;
+class EventSource { constructor(url) { this.url = url; this.readyState = 0; streams.push(this); } }
+EventSource.CLOSED = 2;
+const documentElement = {dataset: {}};
+const document = {documentElement, addEventListener(name, fn) { listeners[name] = fn; }};
+const window = {dispatchEvent() {}};
+class Event { constructor(name) { this.name = name; } }
+const location = {reload() { reloads++; }};
+function fetch(url, options) {
+    assert.equal(url, '/healthz'); assert.equal(options.cache, 'no-store');
+    return health.answer();
+}
+const answers = body => () => Promise.resolve({json: () => Promise.resolve(body)});
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+"""
+        src = harness + shim + "\nlisteners.DOMContentLoaded();\n(async () => {\n" + script + "\n})().catch(e => { console.error(e); process.exitCode = 1; });"
+        result = subprocess.run(["node", "-e", src], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_shim_reloads_when_the_stream_returns_to_a_restarted_client(self):
+        # after a repair the client restarts: the same address, another process. The page's state (the
+        # Repairing overlay, "CrowdGPT is restarting") is the old one's, so the page reloads itself.
+        self._run_shim(r"""
+    const es = streams[0];
+    health.answer = answers({ok: true, status: 'idle', boot: 'B'});
+    es.onopen(); await settle();
+    assert.equal(reloads, 0);                       // the first connection: nothing was lost
+    es.onerror(); assert.equal(documentElement.dataset.webConn, 'retrying');
+    await settle(); assert.equal(reloads, 0);        // still down: nothing to ask yet
+    es.onopen(); await settle();
+    assert.equal(documentElement.dataset.webConn, 'open');
+    assert.equal(reloads, 1);
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_shim_keeps_the_page_when_the_same_client_answers_again(self):
+        self._run_shim(r"""
+    const es = streams[0];
+    health.answer = answers({ok: true, status: 'training', boot: 'A'});
+    es.onopen(); es.onerror(); es.onopen(); await settle();
+    es.onerror(); es.onopen(); await settle();
+    assert.equal(reloads, 0);                       // a dropped connection to the same client: the backlog catches up
+""")
+
+    @unittest.skipUnless(shutil.which("node"), "node not installed")
+    def test_shim_does_not_reload_without_a_boot_or_an_answer(self):
+        self._run_shim(r"""
+    const es = streams[0];
+    health.answer = answers({ok: true, status: 'idle'});   // an older client: no boot id to compare
+    es.onopen(); es.onerror(); es.onopen(); await settle();
+    health.answer = () => Promise.reject(new Error('down'));
+    es.onerror(); es.onopen(); await settle();
+    health.answer = answers('not an object');
+    es.onerror(); es.onopen(); await settle();
+    assert.equal(reloads, 0);
+""")
+
+    def test_shim_carries_the_boot_id(self):
+        self.assertIn('"boot": "A"', web_app.render_web_html(_HTML, {"boot": "A"}))
+
     def test_shim_sets_title_from_status(self):
         out = web_app.render_web_html(_HTML, {})
         shim = out[out.index(_SHIM_MARK):out.index("</script>", out.index(_SHIM_MARK))]
@@ -972,6 +1041,11 @@ class WebApp(unittest.TestCase):
     def test_healthz_running(self):
         api = _FakeApi(); api.thread = _Alive()
         self.assertEqual(self._client(api).get("/healthz").json(), {"ok": True, "status": "running"})
+
+    def test_healthz_names_the_process_when_it_has_a_boot_id(self):
+        from fastapi.testclient import TestClient
+        app = web_app.create_web_app(_FakeApi(), {"html": "<html>page</html>", "boot": "abc123"})
+        self.assertEqual(TestClient(app).get("/healthz").json(), {"ok": True, "status": "idle", "boot": "abc123"})
 
     def _healthz_after_status(self, api, status):
         from fastapi.testclient import TestClient
