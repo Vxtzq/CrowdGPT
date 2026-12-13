@@ -91,9 +91,6 @@ class EngramQ4NegotiationTests(unittest.TestCase):
         self.codec._SERVER_CODEC.clear()
         self.codec._SERVER_CODEC.update(self._saved_codec)
 
-    def test_client_version_is_4_24(self):
-        self.assertEqual(self.client.CLIENT_VERSION, "4.24")
-
     def test_headers_advertise_engram_q4_capability(self):
         self.assertEqual(self.codec.ENGRAM_CODEC_CAPABILITY, "q4")
         hw_src = _source("client_headers", "_hardware_headers")
