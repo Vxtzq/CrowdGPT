@@ -125,6 +125,7 @@ class RunWeb(unittest.TestCase):
             mock.patch.object(client, "_load_hw_cache"),
             mock.patch.object(client, "_start_hw_warmup"),
             mock.patch.object(client, "_start_stall_watchdog"),
+            mock.patch.object(client, "_dash_start", side_effect=lambda api: self.calls.append(("dash.start",))),
             mock.patch.object(client, "_install_stop_signal_handlers"),
             mock.patch.object(client.webbrowser, "open"),  # never a real browser from the tests
             mock.patch.object(client, "_load_client_html_template", return_value=_TEMPLATE),
@@ -147,8 +148,8 @@ class RunWeb(unittest.TestCase):
     def test_shutdown_runs_in_order(self):
         self.assertEqual(self._run(), 0)
         names = [c[0] for c in self.calls]
-        self.assertEqual(names, ["server.start", "api.stop", "thread.join", "join_upload", "server.stop"])
-        join_timeout = self.calls[2][1]; upload_timeout = self.calls[3][1]
+        self.assertEqual(names, ["server.start", "dash.start", "api.stop", "thread.join", "join_upload", "server.stop"])
+        join_timeout = self.calls[3][1]; upload_timeout = self.calls[4][1]
         self.assertLess(join_timeout + upload_timeout, 120)  # inside compose's stop_grace_period: 2m
 
     def _run_desktop(self, *argv):
