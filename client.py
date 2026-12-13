@@ -7952,7 +7952,8 @@ def _gpu_live_reading(backend, idx, several=()):
             except Exception: return None
         try:
             r = subprocess.run(["nvidia-smi", "--query-gpu=uuid,memory.used,memory.total,temperature.gpu",
-                                "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
+                                "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5,
+                               creationflags=_NO_WINDOW)
             if r.returncode == 0:
                 import crowd_dash
                 read = lambda i: crowd_dash.parse_gpu_query(r.stdout, uuid=uuid_of(i), index=int(i)) or {}
