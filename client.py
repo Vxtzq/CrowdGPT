@@ -464,11 +464,22 @@ _EXTRA_MODULES = {
 _MX250_MODULES = [n for n in _EXTRA_MODULES if n.startswith("mx250_")]
 EXTRA_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/"
 
-def _ensure_extra_modules(names=None):
-    """Download any of these pinned modules (all of them by default) that is missing next to
-    client.py, then let the caller import it."""
+def _extra_module_outdated(name):
+    """True when an update left an older copy of this module next to client.py: the signed release of
+    this exact version pins another hash. A git checkout is left alone, its copy may be work in progress."""
     base = Path(__file__).resolve().parent
-    missing = [n for n in (names or _EXTRA_MODULES) if not (base / n).exists()]
+    if (base / ".git").exists(): return False
+    try: src = (base / name).read_text(encoding="utf-8")      # text mode: on Windows it is saved with CRLF
+    except (OSError, UnicodeDecodeError): return False
+    version = _fetch_remote_version()[0]
+    want = _REMOTE_EXTRA.get(name)
+    return version == CLIENT_VERSION and bool(want) and hashlib.sha256(src.encode("utf-8")).hexdigest() != want
+
+def _ensure_extra_modules(names=None, refresh=False):
+    """Download any of these pinned modules (all of them by default) that is missing next to
+    client.py, then let the caller import it. refresh=True replaces the copies already there too."""
+    base = Path(__file__).resolve().parent
+    missing = [n for n in (names or _EXTRA_MODULES) if refresh or not (base / n).exists()]
     if not missing: return
     _fetch_remote_version()      # (re)reads the signed manifest into _REMOTE_EXTRA
     for name in missing:
@@ -7838,26 +7849,46 @@ def _task_event(md, tid, steps, rnd):
             "epoch": dc.get("epoch"), "poolSize": sc.get("total"),
             "peers": [str(p)[:64] for p in peers][:8] if isinstance(peers, list) else None}
 
+DASH_FETCH_RETRY_S = 30    # first wait after a failed crowd_dash.py download; doubles up to 15 min
+
 def _dash_start(api):
     """Start the overview dashboard (crowd_dash.py) for the desktop window: a local journal of this
     client's tasks plus public coordinator data, pushed to the page as one 'dash' event.
     Optional: CROWDGPT_DASH=0 turns it off, and any failure leaves the client as it was."""
     if os.environ.get("CROWDGPT_DASH", "1").strip().lower() in {"0", "false", "no", "off"}: return
-    def go(fetch):
+    def go():
         try:
-            if fetch: _ensure_extra_modules(["crowd_dash.py"])    # an update brings client.py/client.html, not this
             import crowd_dash
             api._dash = crowd_dash.Dash(CHECKPOINT_DIR, push=api.emit, server_fn=lambda: api.server_url,
                                         user_fn=lambda: api.username)
             api._dash.start()
         except Exception as e:
             api._dash = None; log.warning(f"[dash] overview data disabled: {e}")
+    def fetch():           # an update brings client.py/client.html, not this
+        wait = DASH_FETCH_RETRY_S
+        while True:
+            try: _ensure_extra_modules(["crowd_dash.py"]); break
+            except Exception as e:
+                log.warning(f"[dash] no overview data yet, trying again in {wait} s: {e}")
+                time.sleep(wait); wait = min(wait * 2, 900)
+        go()
+    def refresh():         # a copy from an older release: the page that came with the update expects the new one
+        try:
+            if not _extra_module_outdated("crowd_dash.py"): return
+            _ensure_extra_modules(["crowd_dash.py"], refresh=True)
+        except Exception as e:
+            log.warning(f"[dash] could not update crowd_dash.py: {e}"); return
+        old = api._dash
+        if old is not None: old.stop(); old._thread.join(30)      # it still journals events until it is replaced
+        sys.modules.pop("crowd_dash", None); go()
     try:
         import crowd_dash  # noqa: F401
     except ImportError:    # fetch it from the signed release without holding up the window
-        threading.Thread(target=go, args=(True,), daemon=True, name="dash-fetch").start()
+        threading.Thread(target=fetch, daemon=True, name="dash-fetch").start()
     else:
-        go(False)
+        go()
+        if not (api.no_update or _update_mode() == "off"):
+            threading.Thread(target=refresh, daemon=True, name="dash-refresh").start()
     try: _gpu_live_start(api)
     except Exception as e: log.warning(f"[dash] GPU box readings disabled: {e}")
 

@@ -146,6 +146,75 @@ class DeliveryTests(unittest.TestCase):
                 client._ensure_extra_modules(["crowd_dash.py"])
         self.assertFalse((Path(tmp.name) / "crowd_dash.py").exists())
 
+    def _run(self, name, **patches):
+        """_dash_start with these client functions replaced; returns the Api once the named thread is done."""
+        import threading
+        api = client.Api.__new__(client.Api); api.server_url = ""; api.username = "me"
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        started, real = [], threading.Thread
+        def thread(*a, **k):
+            t = real(*a, **k); started.append(t); return t
+        with mock.patch.multiple(client, _gpu_live_start=mock.DEFAULT, CHECKPOINT_DIR=Path(tmp.name), **patches), \
+             mock.patch.object(client.threading, "Thread", side_effect=thread), mock.patch("builtins.print"):
+            client._dash_start(api)
+            first = getattr(api, "_dash", None)
+            for t in [t for t in started if t.name == name]: t.join(10)
+        self.addCleanup(lambda: api._dash and (api._dash.stop(), api._dash._thread.join(5)))
+        return api, first, [t.name for t in started]
+
+    def test_a_failed_download_is_tried_again(self):
+        tries = []
+        def ensure(names=None, refresh=False):
+            tries.append(names)
+            if len(tries) < 3: raise RuntimeError("could not download crowd_dash.py: 429")
+            sys.modules.pop("crowd_dash", None)
+        with mock.patch.dict(sys.modules, {"crowd_dash": None}):
+            api, first, _ = self._run("dash-fetch", _ensure_extra_modules=ensure, DASH_FETCH_RETRY_S=0.01)
+        self.assertIsNone(first)
+        self.assertEqual(len(tries), 3)
+        self.assertIsNotNone(api._dash)
+
+    def test_an_outdated_copy_is_replaced_and_the_new_one_runs(self):
+        got = []
+        with mock.patch.dict(sys.modules):
+            api, first, _ = self._run("dash-refresh", _extra_module_outdated=lambda name: name == "crowd_dash.py",
+                                      _ensure_extra_modules=lambda names=None, refresh=False: got.append((names, refresh)))
+        self.assertEqual(got, [(["crowd_dash.py"], True)])
+        self.assertIsNot(api._dash, first)
+        self.assertTrue(first._stop.is_set())
+        self.assertFalse(first._thread.is_alive())
+
+    def test_a_failed_replacement_keeps_the_old_copy_running(self):
+        with mock.patch.dict(sys.modules):
+            api, first, _ = self._run("dash-refresh", _extra_module_outdated=lambda name: True,
+                                      _ensure_extra_modules=mock.Mock(side_effect=RuntimeError("offline")))
+        self.assertIs(api._dash, first)
+        self.assertFalse(first._stop.is_set())
+
+    def test_updates_turned_off_leave_the_copy_alone(self):
+        _, _, names = self._run("dash-refresh", _update_mode=lambda: "off")
+        self.assertNotIn("dash-refresh", names)
+
+    def test_what_counts_as_outdated(self):
+        import hashlib
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup); base = Path(tmp.name)
+        pinned = hashlib.sha256(b"X = 2\n").hexdigest()
+        def outdated(version=client.CLIENT_VERSION):
+            def manifest():
+                client._REMOTE_EXTRA["crowd_dash.py"] = pinned; return version, "", ""
+            with mock.patch.object(client, "__file__", str(base / "client.py")), \
+                 mock.patch.object(client, "_fetch_remote_version", side_effect=manifest):
+                return client._extra_module_outdated("crowd_dash.py")
+        self.assertFalse(outdated())                                     # no copy: that is the download's job
+        (base / "crowd_dash.py").write_bytes(b"X = 2\r\n")
+        self.assertFalse(outdated())                                     # the same text, as Windows saves it
+        (base / "crowd_dash.py").write_bytes(b"X = 1\n")
+        self.assertTrue(outdated())
+        self.assertFalse(outdated("99.0"))                               # pinned for another client
+        self.assertFalse(outdated(None))                                 # no manifest
+        (base / ".git").mkdir()
+        self.assertFalse(outdated())
+
 
 class GpuLiveTests(unittest.TestCase):
     """The reading behind the sidebar's GPU box."""
