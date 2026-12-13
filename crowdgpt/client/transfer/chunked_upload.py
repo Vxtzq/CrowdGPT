@@ -77,7 +77,10 @@ def _finalize_chunked_upload(srv, h, upload_id, emit, se, clock=time.monotonic, 
     """POST /fl/submit/finalize. Once an attempt has gone unanswered (5xx, timeout, dropped
     connection), the coordinator may still be working on it: a 409 then means "wait", and a 404
     means it no longer knows the upload, so neither is reported as a lost round."""
-    url = f"{srv}/fl/submit/finalize"; payload = {"uploadId": upload_id, "taskId": task_id, "async": True}
+    url = f"{srv}/fl/submit/finalize"
+    payload = {"uploadId": upload_id, "async": True}
+    if task_id is not None:
+        payload["taskId"] = task_id
     unanswered = 0; deadline = None; told = False
     while True:
         try:

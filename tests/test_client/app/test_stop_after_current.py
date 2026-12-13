@@ -173,5 +173,28 @@ class HeadlessStopAfterCurrent(unittest.TestCase):
         self.assertIsNone(join.call_args.kwargs["timeout"])   # deferred stop: the upload drains fully
 
 
+class StopAfterCurrentUiAndReplay(unittest.TestCase):
+    def test_client_html_has_balanced_divs_and_unique_ids(self):
+        import collections, re
+        html = (Path(__file__).resolve().parents[3] / "client.html").read_text(encoding="utf-8")
+        body = html.split("<script", 1)[0]
+        opens = len(re.findall(r"<div\b", body, re.I))
+        closes = len(re.findall(r"</div\s*>", body, re.I))
+        self.assertEqual(opens, closes, f"Unbalanced <div> tags in client.html: {opens} opens vs {closes} closes")
+        dups = {k: v for k, v in collections.Counter(re.findall(r'\bid="([^"]+)"', body)).items() if v > 1}
+        self.assertEqual(dups, {}, f"Duplicate DOM IDs in client.html: {dups}")
+
+    def test_websink_stop_after_current_preserves_started_and_clears_on_stop(self):
+        from crowdgpt.client.app import web_sink
+        sink = web_sink.WebSink()
+        sink._publish("started", '{"ev":"started","data":{}}', {})
+        sink._publish("stop_after_current", '{"ev":"stop_after_current","data":{"pending":true}}', {"pending": True})
+        backlog = "".join(sink.backlog())
+        self.assertIn('"ev":"started"', backlog)
+        self.assertIn('"ev":"stop_after_current"', backlog)
+        sink._publish("stopped", '{"ev":"stopped","data":{}}', {})
+        self.assertNotIn('"ev":"stop_after_current"', "".join(sink.backlog()))
+
+
 if __name__ == "__main__":
     unittest.main()

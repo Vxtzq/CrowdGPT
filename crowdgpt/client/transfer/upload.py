@@ -152,7 +152,9 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
         else:
             emit("task_end", {"taskId": meta.get("taskId"), "result": "lost",
                               "detail": f"HTTP {r.status_code}: {transport._http_detail(r)}" if r is not None else "no response"})
-    except errors.UploadUnconfirmed as e: emit("log", f"⚠️ Upload not confirmed: {e}. It may still have counted.")
+    except errors.UploadUnconfirmed as e:
+        emit("log", f"⚠️ Upload not confirmed: {e}. It may still have counted.")
+        emit("task_end", {"taskId": (meta or {}).get("taskId"), "result": "not_counted", "detail": str(e)[:160]})
     except Exception as e:
         emit("log", f"Upload failed: {e}")
         emit("task_end", {"taskId": (meta or {}).get("taskId"), "result": "lost", "detail": str(e)[:160]})

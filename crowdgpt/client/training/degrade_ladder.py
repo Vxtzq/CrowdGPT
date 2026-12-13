@@ -31,6 +31,7 @@ class DegradeLadder:
                     emit('log', "   host-RAM guard: rung 2 would exceed the RAM reserve; skipping"); continue
                 emit('log', f"🔻 VRAM rung 2: resident blocks {cur} → {nxt}"); m.set_gpu_layers(nxt)
             elif s == 3:
+                if m.gpu_layers <= 0: continue
                 if not offload_plan._ladder_host_ram_ok(m, False, 0, emit):
                     emit('log', "   host-RAM guard: rung 3 would exceed the RAM reserve; skipping"); continue
                 emit('log', "🔻 VRAM rung 3: all blocks streamed"); m.set_gpu_layers(0)

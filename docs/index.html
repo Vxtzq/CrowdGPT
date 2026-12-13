@@ -3428,7 +3428,7 @@ function setLanguage(lang) {
   applyTranslations();
   document.dispatchEvent(new CustomEvent('cgpt:lang'));
   if (lastStatusPayload) renderLossStat(lastStatusPayload);
-  renderActivity();
+  drawLossGraph();
 }
 
 const langSelect = document.getElementById('lang-select');
@@ -3842,7 +3842,7 @@ async function fetchLeaderboard() {
 /* ============================================================
    LOSS HISTORY GRAPH
    ============================================================ */
-const LOSS_HISTORY_KEY = 'crowdgpt-loss-history-v3';
+const LOSS_HISTORY_KEY = 'crowdgpt-loss-history-v5';
 const MAX_LOSS_POINTS  = 20000;
 const MAX_LOSS_STORED  = 40000;
 let lossHistory = [];
@@ -3888,32 +3888,37 @@ function recordLoss(loss, step) {
 
 function buildLossSeries(rawData, W) {
   const filtered = rawData
-    .map(d => ({ loss: Number(d.loss), ts: Number(d.ts) || 0, init: d.source === 'init' }))
+    .map(d => ({
+      loss: Number(d.loss),
+      ts: Number(d.ts) || 0,
+      tokens: Number(d.tokens) > 0 ? Number(d.tokens) : 1,
+      source: d.source || 'pool',
+      init: d.source === 'init',
+    }))
     .filter(d => Number.isFinite(d.loss) && d.loss > 0);
   const raw = filtered.map(d => d.loss);
   const ts = filtered.map(d => d.ts);
   const isInit = filtered.map(d => d.init);
   const pts = raw.slice();
-  // Lissage en TEMPS, pas en nombre de points. Au debut les points sont espaces de 3 h
-  // (un par round), dans la partie dense il y en a ~28/h : un rayon en points melangeait
-  // donc 45 h au debut et 30 min a la fin, ce qui ecrasait la chute reelle 9 -> 3.7 en 19 h.
-  // Fenetre de 45 min : chaque point isole du debut garde sa vraie valeur, les pools denses
-  // sont moyennes.
-  const WIN_MS = 15 * 60 * 1000;
+  // Round points are already 3-hour token-weighted averages; leave them intact and smooth only
+  // individual pool points with a lighter token-weighted 45-minute Gaussian window so natural
+  // training texture stays visible while filtering single-chunk outlier spikes.
+  const WIN_MS = 45 * 60 * 1000;
   for (let i = 0; i < raw.length; i++) {
-    const lo = Math.max(0, i - 300), hi = Math.min(raw.length, i + 301);
+    if (filtered[i].source !== 'pool') continue;
+    const lo = Math.max(0, i - 500), hi = Math.min(raw.length, i + 501);
     let sum = 0, wsum = 0;
     for (let j = lo; j < hi; j++) {
+      if (filtered[j].source !== 'pool') continue;
       const dt = Math.abs(ts[j] - ts[i]);
       if (dt > 3 * WIN_MS) continue;
-      const w = Math.exp(-0.5 * Math.pow(dt / WIN_MS, 2));
+      const w = Math.exp(-0.5 * Math.pow(dt / WIN_MS, 2)) * filtered[j].tokens;
       sum += raw[j] * w; wsum += w;
     }
     pts[i] = wsum > 0 ? sum / wsum : raw[i];
   }
-  // Les points d'ancrage (s'il y en a) ne sont jamais lisses.
-  for (let i = 0; i < pts.length; i++) if (isInit[i]) pts[i] = raw[i];
-  return { pts, ts, isInit, pools: rawData.length, perPoint: 1, windowPools: 121 };
+  const mergedCount = filtered.filter(d => !d.init).length;
+  return { pts, ts, isInit, pools: mergedCount, perPoint: 1, windowPools: 61 };
 }
 
 function renderActivity() {
@@ -3924,6 +3929,7 @@ function renderActivity() {
   const since = Date.now() - 7 * 24 * 3600 * 1000;
   let max = 0;
   (lossHistory || []).forEach(p => {
+    if (p.source === 'init') return;
     const t = Number(p.ts);
     if (!t || t < since) return;
     const d = new Date(t);
@@ -3989,8 +3995,12 @@ function drawLossGraph() {
   let mn = Infinity, mx = -Infinity;
   for (const v of vals) { if (v < mn) mn = v; if (v > mx) mx = v; }
   if (!Number.isFinite(mn) || !Number.isFinite(mx)) { mn = 0; mx = 1; }
-  const range = (mx - mn) || 1;
-  const pad = 8, padB = 24, pH = H - pad - padB, pW = W - pad * 2;
+  const rawRange = (mx - mn) || 1;
+  const yMin = mn - rawRange * 0.04;
+  const yMax = mx + rawRange * 0.04;
+  const range = (yMax - yMin) || 1;
+  const padL = 44, padR = 12, padT = 12, padB = 26;
+  const pH = H - padT - padB, pW = W - padL - padR;
 
   // Axe proportionnel au TEMPS, pas a l'indice. Sinon la partie recente (points par pool,
   // ~2000 en 1 jour) occupe 90 % de la largeur et les jours precedents sont ecrases a gauche :
@@ -4012,21 +4022,27 @@ function drawLossGraph() {
   const t1 = tss ? tss[tss.length - 1] : 0;
   const timeSpan = (tss && t1 > t0) ? (t1 - t0) : 0;
   const xAt = (i) => timeSpan
-    ? pad + (tss[i] - t0) / timeSpan * pW
-    : pad + (vals.length > 1 ? i / (vals.length - 1) : 0) * pW;
+    ? padL + (tss[i] - t0) / timeSpan * pW
+    : padL + (vals.length > 1 ? i / (vals.length - 1) : 0) * pW;
   const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
 
   ctx.strokeStyle = isDark ? 'rgba(255,255,255,.06)' : 'rgba(17,17,19,.07)';
   ctx.lineWidth = 1;
-  for (let g = 1; g < 4; g++) {
-    const y = pad + pH * g / 4;
-    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(pad + pW, y); ctx.stroke();
+  ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
+  ctx.fillStyle = isDark ? 'rgba(255,255,255,.5)' : 'rgba(17,17,19,.55)';
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (let g = 0; g <= 4; g++) {
+    const y = padT + pH * g / 4;
+    const v = yMax - range * g / 4;
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + pW, y); ctx.stroke();
+    ctx.fillText(v.toFixed(2), padL - 6, y);
   }
 
-  const clampX = (x) => Math.min(pad + pW, Math.max(pad, x));
+  const clampX = (x) => Math.min(padL + pW, Math.max(padL, x));
   const clampY = (v) => {
-    const y = pad + pH - ((v - mn) / range) * pH;
-    return Math.min(pad + pH, Math.max(pad, y));
+    const y = padT + pH - ((v - yMin) / range) * pH;
+    return Math.min(padT + pH, Math.max(padT, y));
   };
   // Une colonne de pixels ne peut pas afficher ~100 points : on agrege par ABSCISSE (pas par
   // indice, sinon les paquets couvrent 3 jours au debut et 4 minutes a la fin). Moyenne par
@@ -4105,15 +4121,15 @@ function drawLossGraph() {
       const h = P[i][0] - P[i - 1][0];
       if (_n < 3 || !(h > 0.01)) { ctx.lineTo(P[i][0], P[i][1]); continue; }
       const c1x = P[i - 1][0] + h / 3;
-      const c1y = Math.min(pad + pH, Math.max(pad, P[i - 1][1] + _m[i - 1] * h / 3));
+      const c1y = Math.min(padT + pH, Math.max(padT, P[i - 1][1] + _m[i - 1] * h / 3));
       const c2x = P[i][0] - h / 3;
-      const c2y = Math.min(pad + pH, Math.max(pad, P[i][1] - _m[i] * h / 3));
+      const c2y = Math.min(padT + pH, Math.max(padT, P[i][1] - _m[i] * h / 3));
       ctx.bezierCurveTo(c1x, c1y, c2x, c2y, P[i][0], P[i][1]);
     }
   };
 
   ctx.beginPath(); tracePath();
-  ctx.lineTo(pad + pW, pad + pH); ctx.lineTo(pad, pad + pH); ctx.closePath();
+  ctx.lineTo(padL + pW, padT + pH); ctx.lineTo(padL, padT + pH); ctx.closePath();
   const gr = ctx.createLinearGradient(0, 0, 0, H);
   gr.addColorStop(0, isDark ? 'rgba(34,197,94,.20)' : 'rgba(22,163,74,.16)');
   gr.addColorStop(1, 'rgba(22,163,74,0)');
@@ -4137,25 +4153,24 @@ function drawLossGraph() {
         if (!rn || rn === prevRun) { prevRun = rn; continue; }
         prevRun = rn;
         const x = xAt(i);
-        if (x > pad + pW - 40) continue;
-        ctx.fillText(rn, x + 3, pad + 9);
+        if (x > padL + pW - 40) continue;
+        ctx.fillText(rn, x + 3, padT + 9);
       }
     }
   }
 
+  const loc = currentLang === 'en' ? 'en-US' : (currentLang || undefined);
   const fmtT = ts => {
-    try { return new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
+    try { return new Date(ts).toLocaleString(loc, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
     catch (e) { return ''; }
   };
   ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
   ctx.fillStyle = isDark ? 'rgba(255,255,255,.5)' : 'rgba(17,17,19,.55)';
   ctx.textBaseline = 'alphabetic';
   const yLab = H - 7;
-  ctx.textAlign = 'left';  ctx.fillText(fmtT(rawData[0].ts), pad, yLab);
-  ctx.textAlign = 'right'; ctx.fillText(fmtT(rawData[rawData.length - 1].ts) + '  → newest', pad + pW, yLab);
-  if (W >= 620) { ctx.textAlign = 'center'; ctx.fillText(S.pools.toLocaleString() + ' pools merged', pad + pW / 2, yLab); }
-  ctx.textAlign = 'left';  ctx.fillText(mx.toFixed(2), pad + 2, pad + 10);
-  ctx.fillText(mn.toFixed(2), pad + 2, pad + pH - 4);
+  ctx.textAlign = 'left';  ctx.fillText(fmtT(rawData[0].ts), padL, yLab);
+  ctx.textAlign = 'right'; ctx.fillText(fmtT(rawData[rawData.length - 1].ts) + '  → newest', padL + pW, yLab);
+  if (W >= 620) { ctx.textAlign = 'center'; ctx.fillText(S.pools.toLocaleString(loc) + ' pools merged', padL + pW / 2, yLab); }
   // Trace de diagnostic lisible par `--dump-dom` : ce que le navigateur a REELLEMENT calcule.
   try {
     canvas.setAttribute('data-dbg', JSON.stringify({
@@ -4367,19 +4382,33 @@ async function fetchLossHistory() {
           ts:     p.ts ? p.ts * 1000 : (p.t ? Date.parse(p.t) : 0),
           source: 'pool',
         }));
+        let firstRound = null, firstTs = Infinity;
         for (const rr of rounds) {
+          const ts = rr.ts ? rr.ts * 1000 : (rr.t ? Date.parse(rr.t) : 0);
+          if (ts > 0 && ts < firstTs) { firstTs = ts; firstRound = rr; }
           if (rr.round != null && covered.has(rr.round)) continue;
-          // On prend la loss la plus haute des deux valeurs publiees : `loss` (moyenne
-          // ponderee du round) et `lossMax` (pire pool du round). C'est l'enveloppe haute.
-          const rloss = Math.max(Number(rr.loss) || 0, Number(rr.lossMax) || 0);
+          // Use the token-weighted round mean (rr.loss) so rounds and pools sit on the same scale
+          // instead of jumping down from single-pool outlier peaks (lossMax) where pools begin.
+          const rloss = Number(rr.loss) > 0 ? Number(rr.loss) : (Number(rr.lossMax) || 0);
           out.push({
             loss:   rloss,
             step:   rr.step  ?? null,
             round:  rr.round ?? null,
             run,
             tokens: Number(rr.tokens) > 0 ? Number(rr.tokens) : 1,
-            ts:     rr.ts ? rr.ts * 1000 : (rr.t ? Date.parse(rr.t) : 0),
+            ts,
             source: 'round',
+          });
+        }
+        if (firstRound && Number(firstRound.lossMax) > Number(firstRound.loss || 0) && firstTs < Infinity) {
+          out.push({
+            loss:   Number(firstRound.lossMax),
+            step:   0,
+            round:  firstRound.round ?? null,
+            run,
+            tokens: 1,
+            ts:     firstTs - 3 * 3600 * 1000,
+            source: 'init',
           });
         }
         return out;
@@ -5243,7 +5272,6 @@ applyTranslations();
 
 fetchStats();
 fetchLeaderboard();
-loadCountryBoard();
 fetchLossHistory();
 statsInterval = setInterval(fetchStats, 15000);
 lbInterval = setInterval(fetchLeaderboard, 30000);
@@ -5737,14 +5765,28 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
                          tokens: num(p.tokens) > 0 ? num(p.tokens) : 1, ts, source: 'pool' });
             }
           }
+          let firstRound = null, firstTs = Infinity;
           for (const rr of rounds) {
-            if (rr.round != null && covered.has(rr.round)) continue;
-            const loss = Math.max(num(rr.loss) ?? 0, num(rr.lossMax) ?? 0);
             const ts = tsOf(rr) ?? 0;
+            if (ts > 0 && ts < firstTs) { firstTs = ts; firstRound = rr; }
+            if (rr.round != null && covered.has(rr.round)) continue;
+            const rMean = num(rr.loss);
+            const loss = (rMean && rMean > 0) ? rMean : (num(rr.lossMax) ?? 0);
             if (loss > 0 && ts > 0) {
               out.push({ loss, step: rr.step ?? null, round: rr.round ?? null, run,
                          tokens: num(rr.tokens) > 0 ? num(rr.tokens) : 1, ts, source: 'round' });
             }
+          }
+          if (firstRound && num(firstRound.lossMax) > (num(firstRound.loss) || 0) && firstTs < Infinity) {
+            out.push({
+              loss: num(firstRound.lossMax),
+              step: 0,
+              round: firstRound.round ?? null,
+              run,
+              tokens: 1,
+              ts: firstTs - 3 * 3600 * 1000,
+              source: 'init',
+            });
           }
           return out;
         } catch (e) { return []; }

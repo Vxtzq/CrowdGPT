@@ -1319,6 +1319,8 @@ class FinalizeAfterNoAnswer(unittest.TestCase):
                     self.assertFalse(delta.exists())
                     self.assertFalse(any("Round lost" in l or "Upload failed" in l for l in emit.logs()), emit.logs())
                     self.assertTrue(any("not confirmed" in l for l in emit.logs()), emit.logs())
+                    ends = [d for ev, d in emit.items if ev == "task_end"]
+                    self.assertEqual([e["result"] for e in ends], ["not_counted"])   # as 4.25: the overview shows it
 
     def test_chunked_upload_goes_through_the_new_finalize(self):
         init = _response(200, {"uploadId": "up1"})
