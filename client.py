@@ -110,9 +110,12 @@ v1.9 changes (retained):
 
 import os
 
-os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:False")
-os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
+# PYTORCH_{CUDA,ALLOC}_CONF defaults are set after the torch import below: on ROCm
+# builds the CUDA variable (not the HIP one) drives the allocator, and expandable
+# segments there reserve tens of GiB of VA segments on the first allocation
+# (measured: one Block.to(cuda) -> +45 GiB RSS, avail 52 -> 7 GiB). Non-ROCm CUDA
+# keeps expandable segments; ROCm gets them off. User presets always win.
 # torch._inductor spawns one compile worker per core (up to 32) the first time anything in
 # the process graph-compiles, and each worker carries its own copy of the torch runtime:
 # 32 extra processes, about 0.2 GB of resident memory each, for a pool the client never
@@ -167,6 +170,12 @@ except Exception as _e:
 
 import numpy as np
 import torch
+if getattr(torch.version, "hip", None):
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:False")
+    os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:False")
+else:
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 import torch.nn as nn
 import torch.nn.functional as F
 import requests
@@ -997,6 +1006,12 @@ PLACEMENT_SAFETY_GB = 1.0
 # CROWDGPT_OPTIM_OFFLOAD: "auto" (default: when the planner keeps more on the GPU with it and
 # enough system RAM is free), "1" (whenever the optimizer is fp32 AdamW on CUDA), "0" (off).
 OFFLOAD_HOST_MARGIN_GB = 2.0
+# Host-RAM guardrail (see _host_ram_footprint_bytes): the VRAM planner budgets only
+# accelerator memory, so anything streamed, offloaded or CPU-fallback lands in system
+# RAM. Keep this much available RAM untouched as reserve for the OS/GUI/allocator
+# slack; CROWDGPT_HOST_RAM_RESERVE_GB overrides it, CROWDGPT_HOST_RAM_GUARD=0 disables
+# the guard (legacy behavior).
+HOST_RAM_RESERVE_GB = 2.0
 CAL_TIME_BUDGET = 90.0; CAL_MIN_MICRO = 3; CAL_MAX_MICRO_HARD = 20
 
 def _calc_model_size():
@@ -3011,6 +3026,93 @@ def _available_training_ram():
     headroom = _cgroup_memory_headroom()
     return available if headroom is None else min(available, headroom)
 
+def _host_ram_reserve_bytes():
+    try:
+        gb = float(os.environ.get("CROWDGPT_HOST_RAM_RESERVE_GB", "") or HOST_RAM_RESERVE_GB)
+    except ValueError:
+        gb = HOST_RAM_RESERVE_GB
+    return int(max(0.0, gb) * 1024 ** 3)
+
+def _host_ram_guard_enabled():
+    return (os.environ.get("CROWDGPT_HOST_RAM_GUARD", "1") or "1").strip().lower() not in ("0", "false", "no", "off")
+
+def _dense_param_count():
+    return VOCAB_SIZE * DIM + N_LAYERS * _bytes_per_block_params()
+
+def _host_ram_footprint_bytes(head_on_gpu, gpu_layers, *, optim_offload=False,
+                              engram_on_gpu=False, engram_active=None, unified=False):
+    """Total live host RAM (bytes) once grads + optimizer moments exist, for a placement.
+
+    Counts what the VRAM planner does not: fp32 weights/grads/Adam moments of every
+    CPU-resident dense parameter (16 B/param; the CPU optimizer bucket is always fp32
+    AdamW), the offload optimizer's pinned host copies for GPU-resident parameters
+    (also 16 B/param), the bf16 flat weights held for the whole round, and the engram
+    table + moments in the worst case (every row touched, 8 B/param). On unified-memory
+    backends (MPS/DirectML) GPU-resident parameters live in the same RAM, so they are
+    counted too. Approximate by design: a guardrail, not an accounting ledger.
+    """
+    if engram_active is None: engram_active = ENGRAM_ACTIVE
+    per_block = _bytes_per_block_params(); head_params = VOCAB_SIZE * DIM
+    gpu_layers = max(0, min(N_LAYERS, int(gpu_layers)))
+    resident = gpu_layers * per_block + (head_params if head_on_gpu else 0)
+    cpu_params = _dense_param_count() - resident
+    total = EXPECTED_MODEL_BYTES + cpu_params * 16
+    if engram_active: total += EXPECTED_ENGRAM_BYTES
+    if optim_offload or unified: total += resident * 16
+    if engram_active and not engram_on_gpu:
+        total += EXPECTED_ENGRAM_SIZE * (4 + 8)  # fp32 table + two fp32 moments (worst case)
+    return total
+
+def _host_ram_allocated_now_bytes(head_on_gpu, gpu_layers, *, engram_on_gpu=False,
+                                  engram_active=None, unified=False):
+    """Host bytes already live at model-build time: flat bf16 weights, CPU-resident
+    fp32 weights, the CPU engram table (and, unified, the resident weights)."""
+    if engram_active is None: engram_active = ENGRAM_ACTIVE
+    per_block = _bytes_per_block_params(); head_params = VOCAB_SIZE * DIM
+    gpu_layers = max(0, min(N_LAYERS, int(gpu_layers)))
+    resident = gpu_layers * per_block + (head_params if head_on_gpu else 0)
+    total = EXPECTED_MODEL_BYTES + (_dense_param_count() - resident) * 4
+    if engram_active:
+        total += EXPECTED_ENGRAM_BYTES
+        if not engram_on_gpu: total += EXPECTED_ENGRAM_SIZE * 4
+    if unified: total += resident * 4
+    return total
+
+def _host_ram_fits(total_bytes, allocated_now=0, avail=None):
+    """True when a total host footprint leaves the reserve free. `allocated_now` is the
+    part of the footprint already taken out of `avail` (weights/flats built so far), so
+    only the rest must still fit. Fail-open: an unmeasurable system keeps legacy behavior."""
+    if not _host_ram_guard_enabled(): return True
+    try:
+        if avail is None: avail = _available_training_ram()
+    except Exception:
+        return True
+    return total_bytes - allocated_now <= avail - _host_ram_reserve_bytes()
+
+def _model_on_unified_memory(model):
+    dev_type = getattr(getattr(model, "main_device", None), "type", None)
+    return getattr(model, "backend_name", None) in ("MPS", "DIRECTML") or dev_type in ("mps", "privateuseone")
+
+def _model_host_ram_bytes(model, head_on_gpu=None, gpu_layers=None, engram_on_gpu=None):
+    return _host_ram_footprint_bytes(
+        model.head_on_gpu if head_on_gpu is None else head_on_gpu,
+        model.gpu_layers if gpu_layers is None else gpu_layers,
+        optim_offload=bool(getattr(model, "optim_offload", False)),
+        engram_on_gpu=(bool(getattr(model, "engram_on_gpu", False))
+                       if engram_on_gpu is None else engram_on_gpu),
+        unified=_model_on_unified_memory(model))
+
+def _ladder_host_ram_ok(model, head_on_gpu, gpu_layers, emit, engram_on_gpu=None):
+    """False when moving to this placement would need more host RAM than is available
+    beyond the reserve. Fail-open on any measurement/shape error (legacy behavior)."""
+    if not _host_ram_guard_enabled(): return True
+    try:
+        delta = (_model_host_ram_bytes(model, head_on_gpu, gpu_layers, engram_on_gpu)
+                 - _model_host_ram_bytes(model))
+        return delta <= _available_training_ram() - _host_ram_reserve_bytes()
+    except Exception:
+        return True
+
 
 def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
     """Rung 0 is only used where it was validated: CUDA, fp32 AdamW, stock backprop."""
@@ -3022,7 +3124,9 @@ def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
         avail = _available_training_ram()
     except Exception:
         avail = 0
-    need = _optim_offload_host_bytes() + int(OFFLOAD_HOST_MARGIN_GB * 1024 ** 3)
+    need = _optim_offload_host_bytes()
+    if ENGRAM_ACTIVE: need += EXPECTED_ENGRAM_SIZE * 8  # worst-case engram moments (_EngramAdam)
+    need += int(OFFLOAD_HOST_MARGIN_GB * 1024 ** 3)
     if avail < need:
         if emit: emit('log', f"[OFFLOAD] skipped: {avail / 1024**3:.1f} GB system RAM available, needs ~{need / 1024**3:.1f} GB")
         return False
@@ -3902,6 +4006,16 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
         _COMPILE_RUNTIME_OK = False
         model._compile_status = "no resident blocks"; say("⚙️ torch.compile skipped: every block is streamed from RAM"); return False
     backend = _compile_backend()
+    if backend == "inductor" and dev.type == "cuda":
+        # Inductor on CUDA/ROCm generates Triton kernels; without Triton the warm-up
+        # below runs codegen subprocesses and allocates heavily before failing. Probe
+        # cheaply and stay eager instead (CPU/MPS inductor does not need Triton).
+        try:
+            import triton  # noqa: F401
+        except ImportError:
+            _COMPILE_RUNTIME_OK = False
+            model._compile_status = "off (no triton)"
+            say("⚙️ torch.compile skipped: no working Triton installation; running eager"); return False
     try:
         for i in ids: _set_block_compiled(model.blocks[i], True, backend)
         model._compiled_blocks = set(ids)
@@ -5094,13 +5208,18 @@ class DegradeLadder:
             self.stage += 1; s = self.stage
             if s == 1:
                 if not m.head_on_gpu: continue
+                if not _ladder_host_ram_ok(m, False, m.gpu_layers, emit):
+                    emit('log', "   host-RAM guard: rung 1 would exceed the RAM reserve; skipping"); continue
                 emit('log', "🔻 VRAM rung 1: head weights → system RAM"); m.force_head_cpu()
             elif s == 2:
                 if m.gpu_layers <= 0: continue
                 cur, nxt = m.gpu_layers, m.gpu_layers // 2
+                if not _ladder_host_ram_ok(m, bool(m.head_on_gpu) and nxt >= N_LAYERS, nxt, emit):
+                    emit('log', "   host-RAM guard: rung 2 would exceed the RAM reserve; skipping"); continue
                 emit('log', f"🔻 VRAM rung 2: resident blocks {cur} → {nxt}"); m.set_gpu_layers(nxt)
             elif s == 3:
-                if m.gpu_layers <= 0: continue
+                if not _ladder_host_ram_ok(m, False, 0, emit):
+                    emit('log', "   host-RAM guard: rung 3 would exceed the RAM reserve; skipping"); continue
                 emit('log', "🔻 VRAM rung 3: all blocks streamed"); m.set_gpu_layers(0)
             elif s == 4:
                 old, new = self.loss_chunk, max(32, self.loss_chunk // 2)
@@ -5510,13 +5629,17 @@ class _MultiGpuMicrobatchRunner:
             if bn in ("CUDA", "ROCM") and not _check_arch_and_warn(emit, idx):
                 emit('log', f"[MULTI-GPU] skipping GPU {idx} (incompatible arch)")
                 continue
-            if ENGRAM_ACTIVE:
-                try:
-                    if _available_training_ram() < 3.0 * 1024 ** 3:
-                        emit('log', f"[MULTI-GPU] low host RAM — stopping replica setup before GPU {idx}")
+            try:
+                if _host_ram_guard_enabled():
+                    # Conservative: upper-bounds a replica by the primary's footprint
+                    # minus the shared flat weights (replicas have no optimizer of their own).
+                    _flats = EXPECTED_MODEL_BYTES + (EXPECTED_ENGRAM_BYTES if ENGRAM_ACTIVE else 0)
+                    _need = _model_host_ram_bytes(primary) - _flats + _host_ram_reserve_bytes()
+                    if _available_training_ram() < _need:
+                        emit('log', f"[MULTI-GPU] low host RAM — stopping replica setup before GPU {idx} (needs ~{_need / 1024**3:.1f} GiB available)")
                         break
-                except Exception:
-                    pass
+            except Exception:
+                pass
             dev = torch.device(f"{dev_type}:{idx}")
             try:
                 install_hard_vram_cap(dev, SAFETY_MARGIN_GB)
@@ -6100,7 +6223,13 @@ def _weights_finite(model, chunk=1 << 24):
     return True
 
 def _rss_gb():
-    """Resident set of this process in GB, or 0.0 where /proc is unavailable."""
+    """Resident set of this process in GB, or 0.0 where it cannot be measured.
+    psutil first so Windows/macOS report too; the /proc fallback is Linux-only."""
+    try:
+        import psutil
+        return psutil.Process().memory_info().rss / (1024 ** 3)
+    except Exception:
+        pass
     try:
         with open(f"/proc/{os.getpid()}/status", "r", encoding="ascii") as f:
             for line in f:
@@ -6888,7 +7017,7 @@ class UserActivityMonitor:
         self.emit = emit
         self.interval_s = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_INTERVAL", 6.0, 2.0)
         self.cpu_busy_pct = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_CPU", 98.0, 50.0)
-        self.ram_floor_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_RAM", 0.5, 0.25)
+        self.ram_floor_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_RAM", HOST_RAM_RESERVE_GB, 0.25)
         self.vram_other_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_VRAM", 8.0, 0.25)
         # consecutive busy samples before pausing (default 20 x 6 s = ~2 min), so a short CPU spike does not stop training
         self.samples_needed = int(_activity_env_float("CROWDGPT_ACTIVITY_PAUSE_SAMPLES", 20, 1))
