@@ -6158,15 +6158,10 @@
      "file": "README.md",
      "lines": "218-224",
      "symbol": "crowdgpt --headless                      # reuses the login saved by the app"
-    },
-    {
-     "file": "docs/CHANGELOG.md",
-     "lines": "248-248",
-     "symbol": "A round that raises is logged and the headless client still exits 0."
     }
    ],
    "coverage": "partial",
-   "question": "`_run_headless` returns 2, 3, 5, 6 and 7 for different failures and 0 after a failed round (the changelog lists that as 'found on the way'): which exit code means what for a supervisor such as systemd or Docker `restart: on-failure`, and which of them should restart the client?"
+   "question": "`_run_headless` returns 2, 3, 5, 6 and 7 when the client itself fails, and 0 after a failed round, which is intended (a failed round is not a failure of the client; decided in the review of #256). No doc says which code means what: which of them should a supervisor such as systemd or Docker `restart: on-failure` restart on, and should that table be in DOCKER.md or the README?"
   },
   {
    "category": "behaviour",

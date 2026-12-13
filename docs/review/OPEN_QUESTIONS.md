@@ -883,9 +883,9 @@ Code: [`crowdgpt/client/app/cli.py:20-53`](../../crowdgpt/client/app/cli.py#L20-
 
 Status: `open` · coverage: partial
 
-`_run_headless` returns 2, 3, 5, 6 and 7 for different failures and 0 after a failed round (the changelog lists that as 'found on the way'): which exit code means what for a supervisor such as systemd or Docker `restart: on-failure`, and which of them should restart the client?
+`_run_headless` returns 2, 3, 5, 6 and 7 when the client itself fails, and 0 after a failed round, which is intended (a failed round is not a failure of the client; decided in the review of #256). No doc says which code means what: which of them should a supervisor such as systemd or Docker `restart: on-failure` restart on, and should that table be in DOCKER.md or the README?
 
-Code: [`crowdgpt/client/app/headless.py:104-183`](../../crowdgpt/client/app/headless.py#L104-L183), [`crowdgpt/client/app/headless.py:37-60`](../../crowdgpt/client/app/headless.py#L37-L60). Docs: [`README.md:218-224`](../../README.md#L218-L224), [`docs/CHANGELOG.md:248-248`](../../docs/CHANGELOG.md#L248).
+Code: [`crowdgpt/client/app/headless.py:104-183`](../../crowdgpt/client/app/headless.py#L104-L183), [`crowdgpt/client/app/headless.py:37-60`](../../crowdgpt/client/app/headless.py#L37-L60). Docs: [`README.md:218-224`](../../README.md#L218-L224).
 
 #### Q096 · crowdgpt/client/app/ui&#95;watchdog.py (restore a dashboard page that lost its session)
 
