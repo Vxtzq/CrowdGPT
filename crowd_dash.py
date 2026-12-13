@@ -863,8 +863,11 @@ class Dash:
         if isinstance(stats, dict):
             mm = stats.get("matchmaking") or {}
             gpus = stats.get("activeGpus")
+            tok = stats.get("totalTokens")
+            if isinstance(tok, bool) or not isinstance(tok, (int, float)):
+                tok = None
             self.net = {"gpus": gpus, "pools": mm.get("trainingPools"), "forming": mm.get("formingPools"),
-                        "round": stats.get("currentRound"), "tokens": stats.get("totalTokens"),
+                        "round": stats.get("currentRound"), "tokens": tok,
                         "step": stats.get("globalStep"), "users": stats.get("totalUsers"),
                         "loss": stats.get("lastLoss"), "hardware": build_hardware(mm.get("poolBreakdown")),
                         "repo": (stats.get("huggingface") or {}).get("repoId")}
