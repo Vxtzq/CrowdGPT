@@ -3466,7 +3466,7 @@ if (langSelect && langBtn) {
 }
 
 function fmtNum(n) {
-  if (n == null || isNaN(n)) return '—';
+  if (n == null || Number.isNaN(Number(n))) return '—';
   if (n >= 1e12) return (n / 1e12).toFixed(3) + 'T';
   if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
   if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
@@ -3727,7 +3727,7 @@ function renderLeaderboardTable() {
       paginationEl.querySelectorAll('button[data-page]').forEach(btn => {
         btn.addEventListener('click', () => {
           const target = Number(btn.dataset.page);
-          if (isNaN(target)) return;
+          if (Number.isNaN(target)) return;
           lbPage = target;
           renderLeaderboardTable();
           window.scrollTo(0, 0);
@@ -3878,7 +3878,7 @@ function saveLossHistory() {
 }
 function recordLoss(loss, step) {
   const n = Number(loss);
-  if (!isFinite(n) || n <= 0) return;
+  if (!Number.isFinite(n) || n <= 0) return;
   const last = lossHistory[lossHistory.length - 1];
   if (last && last.loss === n && last.step === (step || null)) return;
   lossHistory.push({ loss: n, step: step || null, ts: Date.now() });
@@ -4418,7 +4418,7 @@ async function fetchLossHistory() {
     // ts=0 (timestamp absent) est ecarte : sinon il etire l'axe jusqu'en 1970.
     try { window.__parts = parts.map(p => (p && p.length) || 0); } catch (e) {}
     const mapped = parts.flat()
-      .filter(p => isFinite(p.loss) && p.loss > 0);
+      .filter(p => Number.isFinite(p.loss) && p.loss > 0);
     for (const a of INIT_ANCHORS) {
       mapped.push({ loss: a.loss, step: 0, round: null, run: a.run,
                     tokens: 1, ts: a.ts, source: 'init' });
@@ -4541,7 +4541,7 @@ async function fetchStats() {
       lossHistory = d.lossHistory.map(p => typeof p === 'number'
         ? { loss: p, step: null, ts: Date.now() }
         : { loss: Number(p.loss ?? p.value ?? 0), step: p.step ?? null, ts: p.ts ?? Date.now() }
-      ).filter(p => isFinite(p.loss) && p.loss > 0);
+      ).filter(p => Number.isFinite(p.loss) && p.loss > 0);
       saveLossHistory();
     } else if (!lossHistory.length) {
       recordLoss(currentLoss, d.globalStep || null);
@@ -4855,7 +4855,7 @@ function updateHeaderMode() {
   if (!header || !inner || !measure) return;
 
   const cs = getComputedStyle(inner);
-  const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  const padX = (Number.parseFloat(cs.paddingLeft) || 0) + (Number.parseFloat(cs.paddingRight) || 0);
   const available = inner.clientWidth - padX;
   const needed = measure.scrollWidth;
 
@@ -5714,11 +5714,11 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
 
   const RUN_KEY = 'crowdgpt-loss-run';
 
-  function num(v) { const n = Number(v); return isFinite(n) ? n : null; }
+  function num(v) { const n = Number(v);     return Number.isFinite(n) ? n : null; }
 
   function tsOf(p) {
     if (p.ts != null) return Number(p.ts) * 1000;
-    if (p.t) { const d = Date.parse(p.t); if (!isNaN(d)) return d; }
+    if (p.t) { const d = Date.parse(p.t); if (!Number.isNaN(d)) return d; }
     return null;
   }
 
@@ -5800,7 +5800,7 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
         } catch (e) { return []; }
       }));
 
-      const mapped = parts.flat().filter(p => isFinite(p.loss) && p.loss > 0 && p.ts > 0);
+      const mapped = parts.flat().filter(p => Number.isFinite(p.loss) && p.loss > 0 && p.ts > 0);
       for (const a of INIT_ANCHORS) {
         mapped.push({ loss: a.loss, step: 0, round: null, run: a.run,
                       tokens: 1, ts: a.ts, source: 'init' });
