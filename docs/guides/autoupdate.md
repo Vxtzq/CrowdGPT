@@ -79,7 +79,7 @@ and `root:` lines, at [L250](../../client.py#L250). Procedure:
 The client checks in two places:
 
 - **At start**, in headless mode, before training: `_check_at_start`, called by `main` in
-  [crowdgpt/client/app/cli.py](../../crowdgpt/client/app/cli.py#L45). With the policy `ask` it only
+  [crowdgpt/client/app/cli.py](../../crowdgpt/client/app/cli.py#L50). With the policy `ask` it only
   says in the log that a newer release is available and how to install it. The desktop window
   does the same from its warm-up thread, [app/hw_warmup.py](../../crowdgpt/client/app/hw_warmup.py#L58).
 - **Between two rounds**, never during one and never while an upload is in flight:

@@ -54,8 +54,8 @@ flowchart TD
 
 | # | Step | What happens | Code |
 |---|---|---|---|
-| 1 | Layer sizes | Vocabulary 151,669, width 1536, 24 layers, 16 query heads, 4 key/value heads, head dimension 96, sequence length 2048, MLP width 2560, tied input/output embedding. | `MODEL_CONFIG` in [crowdgpt/client/core/config.py](../crowdgpt/client/core/config.py#L14) |
-| 2 | Parameter count | 657,787,392 dense parameters, computed from the sizes; the client refuses weights of another size. | `_calc_model_size` in [core/config.py](../crowdgpt/client/core/config.py#L49) |
+| 1 | Layer sizes | Vocabulary 151,669, width 1536, 24 layers, 16 query heads, 4 key/value heads, head dimension 96, sequence length 2048, MLP width 2560, tied input/output embedding. | `MODEL_CONFIG` in [crowdgpt/client/core/config.py](../crowdgpt/client/core/config.py#L36) |
+| 2 | Parameter count | 657,787,392 dense parameters, computed from the sizes; the client refuses weights of another size. | `_calc_model_size` in [core/config.py](../crowdgpt/client/core/config.py#L71) |
 | 3 | Model object | Creates the embedding, the engram table, the blocks, the final LayerNorm and the output head, and ties the head to the embedding. | `SotaGPT.__init__` in [model/transformer.py](../crowdgpt/client/model/transformer.py#L14) |
 | 4 | Token embedding | Looks up one 1536-wide vector per token id. | `embed` in [model/embedding.py](../crowdgpt/client/model/embedding.py#L9) |
 | 5 | Engram memory | Adds a second vector chosen by hashing the previous and current token into a 227,865-row table. | `EngramMemory` in [model/engram.py](../crowdgpt/client/model/engram.py#L8) |
@@ -110,7 +110,7 @@ rejects. Changing them means starting a new model, with a coordinated release.
 | `CROWDGPT_ROCM_SDPA` | On ROCm, try the built-in attention before the chunked one, or not. | [model/kernels.py](../crowdgpt/client/model/kernels.py) |
 | `CROWDGPT_COMPILE_BACKEND` | Backend used by `torch.compile`. | [model/compiling.py](../crowdgpt/client/model/compiling.py#L54) |
 | `CROWDGPT_OPTIM_OFFLOAD` | Keep optimizer state in host RAM so more blocks fit on the GPU (`auto`, `1`, `0`). | [device/offload_plan.py](../crowdgpt/client/device/offload_plan.py) |
-| `CROWDGPT_ENGRAM=0`, `--no-engram` | Runs without the engram term. This does change what is computed; use it only for experiments. | [core/config.py](../crowdgpt/client/core/config.py#L32) |
+| `CROWDGPT_ENGRAM=0`, `--no-engram` | Runs without the engram term. This does change what is computed; use it only for experiments. | [core/config.py](../crowdgpt/client/core/config.py#L54) |
 
 Activation checkpointing and where each block runs are chosen automatically from the budget
 (`_initial_use_ckpt` in [device/memory_estimate.py](../crowdgpt/client/device/memory_estimate.py#L68)).

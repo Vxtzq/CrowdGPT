@@ -102,7 +102,7 @@ flowchart TD
 | Verify the manifest's signature | `_fetch_remote_version`, `ed25519_verify` in [client.py](../client.py#L195) |
 | Update `client.py` and `client.html` when a newer release exists | `check_for_update` in [client.py](../client.py#L357) |
 | Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L749) |
-| Arguments and choice of runner | `parse_args` in [crowdgpt/client/app/arguments.py](../crowdgpt/client/app/arguments.py#L9), `main` in [app/cli.py](../crowdgpt/client/app/cli.py#L16) |
+| Arguments and choice of runner | `parse_args` in [crowdgpt/client/app/arguments.py](../crowdgpt/client/app/arguments.py#L9), `main` in [app/cli.py](../crowdgpt/client/app/cli.py#L20) |
 | Front ends | terminal: `run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py#L62) and [app/tui.py](../crowdgpt/client/app/tui.py); web: `run_web` in [app/web_runner.py](../crowdgpt/client/app/web_runner.py#L37) and `app/web*.py`; desktop: `run_gui` in [app/gui.py](../crowdgpt/client/app/gui.py#L95) |
 | The API the dashboard page calls | `Api` in [app/jsapi.py](../crowdgpt/client/app/jsapi.py#L10) and `app/api_*.py` |
 | Hardware probe, backend and device choice | `hw_probe` in [device/hwprobe.py](../crowdgpt/client/device/hwprobe.py#L258), `detect_training_backend` in [device/hardware.py](../crowdgpt/client/device/hardware.py#L86), `_do_backend_setup` in [device/backend_setup.py](../crowdgpt/client/device/backend_setup.py#L60) |

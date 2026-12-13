@@ -57,9 +57,9 @@ flowchart TD
 
 | # | Step | What happens | Code |
 |---|---|---|---|
-| 1 | Switch on | `--profile-log PATH` is copied into `CROWDGPT_PROFILE_LOG`, which is what the round reads. | `parse_args` in [app/arguments.py](../crowdgpt/client/app/arguments.py#L41), `main` in [app/cli.py](../crowdgpt/client/app/cli.py#L19), `ENV_VAR` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L22) |
-| 2 | Start | At the start of a round a `Profiler` is created with two functions for the device (read memory, wait for the queue), and becomes the active one. Without a path nothing is created. | `begin` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L217), called from `run_single_round_wrapper` in [training/rounds.py](../crowdgpt/client/training/rounds.py#L21) |
-| 3 | Memory samples | A background thread reads the memory every second, writes a `mem` row with the section it was taken in, and keeps the highest value of each reading. | `Profiler.start` and `Profiler.sample` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L87); the readings in `snapshot` in [device/memory_probe.py](../crowdgpt/client/device/memory_probe.py#L14) |
+| 1 | Switch on | `--profile-log PATH` is copied into `CROWDGPT_PROFILE_LOG`, which is what the round reads. | `parse_args` in [app/arguments.py](../crowdgpt/client/app/arguments.py#L41), `main` in [app/cli.py](../crowdgpt/client/app/cli.py#L23), `ENV_VAR` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L22) |
+| 2 | Start | At the start of a round a `Profiler` is created with two functions for the device (read memory, wait for the queue), and becomes the active one. Without a path nothing is created. | `begin` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L218), called from `run_single_round_wrapper` in [training/rounds.py](../crowdgpt/client/training/rounds.py#L21) |
+| 3 | Memory samples | A background thread reads the memory every second, writes a `mem` row with the section it was taken in, and keeps the highest value of each reading. | `Profiler.start` and `Profiler.sample` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L88); the readings in `snapshot` in [device/memory_probe.py](../crowdgpt/client/device/memory_probe.py#L14) |
 | 4 | Facts of the round | Once the model is built: number of blocks, how many are on the device, where the output head is, precision used and required, whether bf16 is available, batch size, the memory budget and the automatic budget, whether blocks are compiled. | `note` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L39), called in [training/rounds.py](../crowdgpt/client/training/rounds.py#L152) |
 | 5 | Timed sections | `with profiler.section(name):` waits for the device, starts a timer, and on exit waits again and adds the time to that name (calls, total, longest). With no active profiler it returns a shared do-nothing object. | `section` and `_Section` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L34); the wait in `sync` in [device/memory_probe.py](../crowdgpt/client/device/memory_probe.py#L39) |
 | 5a | `data`, `step`, `optimizer`, `checkpoint` | The four parts of the accumulation loop. | [training/rounds.py](../crowdgpt/client/training/rounds.py#L304) |
@@ -68,9 +68,9 @@ flowchart TD
 | 5d | `forward.block.device`, `forward.block.ram` | One call per transformer block, named by whether the block lives on the device or is streamed from system RAM. | `run_blocks` in [model/block_runner.py](../crowdgpt/client/model/block_runner.py#L17) |
 | 5e | `forward.loss` | Projection onto the vocabulary and cross-entropy. | `_fwl` in [training/cross_entropy.py](../crowdgpt/client/training/cross_entropy.py#L123) |
 | 6 | `build`, `encode` | Once per round: building and placing the model, and encoding the delta. | [training/rounds.py](../crowdgpt/client/training/rounds.py#L127) |
-| 7 | End of round | The sampler is stopped, the sections are totalled, and the durations of the `step` section give the median step and the steps that took more than twice as long (the first two steps, which include compilation, are left out). | `Profiler.finish` and `_step_stats` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L116); called through `end` from the round's `finally` in [training/rounds.py](../crowdgpt/client/training/rounds.py#L399) |
-| 8 | Hotspots | A list of rules reads the report and writes one sentence per problem found. | `diagnose` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L148) |
-| 9 | Report | The report is written as the `summary` row and logged line by line. | `format_report` and `end` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L194) |
+| 7 | End of round | The sampler is stopped, the sections are totalled, and the durations of the `step` section give the median step and the steps that took more than twice as long (the first two steps, which include compilation, are left out). | `Profiler.finish` and `_step_stats` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L117); called through `end` from the round's `finally` in [training/rounds.py](../crowdgpt/client/training/rounds.py#L399) |
+| 8 | Hotspots | A list of rules reads the report and writes one sentence per problem found. | `diagnose` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L149) |
+| 9 | Report | The report is written as the `summary` row and logged line by line. | `format_report` and `end` in [core/profiler.py](../crowdgpt/client/core/profiler.py#L195) |
 
 ## The file
 
@@ -97,7 +97,7 @@ A backend that cannot give a reading leaves it out (the CPU gives only `rss`).
 Memory the client has released can stay counted as in use by the device for a while, which
 would look like another program's. The peak of `other` is therefore only taken from samples
 where the client is at its own highest reservation
-([core/profiler.py](../crowdgpt/client/core/profiler.py#L99)).
+([core/profiler.py](../crowdgpt/client/core/profiler.py#L100)).
 
 ## Reading the report
 
@@ -122,7 +122,7 @@ where the client is at its own highest reservation
 ## The hotspot rules
 
 Each rule is a few lines in `diagnose`
-([core/profiler.py](../crowdgpt/client/core/profiler.py#L148)); add one there.
+([core/profiler.py](../crowdgpt/client/core/profiler.py#L149)); add one there.
 
 | Reported when | What to do about it |
 |---|---|

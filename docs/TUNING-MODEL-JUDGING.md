@@ -105,7 +105,7 @@ Tools around it:
 |---|---|---|
 | What the model is rewarded for | The `F.cross_entropy` call in [training/cross_entropy.py](../crowdgpt/client/training/cross_entropy.py#L13) | Hard-coded: no label smoothing, no per-token weights, no auxiliary reward. Every volunteer has to run the same objective, so a change here is a coordinated release. |
 | An additional reward for looking further ahead | `CROWDGPT_MTP_TOKENS`, `CROWDGPT_MTP_WEIGHT` in [training/mtp.py](../crowdgpt/client/training/mtp.py#L125) | The only switch that changes the objective. |
-| Memory used to compute the loss | `LOSS_CHUNK` in [core/config.py](../crowdgpt/client/core/config.py#L34), `pos_step` in `_chunk_ce` | Does not change the value. |
+| Memory used to compute the loss | `LOSS_CHUNK` in [core/config.py](../crowdgpt/client/core/config.py#L56), `pos_step` in `_chunk_ce` | Does not change the value. |
 | What the model is judged on | The manifest: shards, sequence length, stride | A new evaluation set is a new manifest with a new name; numbers from different manifests are not comparable. |
 | How precisely it is judged | `count`, `seed`, `bootstrap_iterations` of `evaluate` | More windows narrow the interval. |
 | Whether a worse round is rejected | `CROWDGPT_LOSS_CHECK_MODE` (`off`, `log`, `enforce`) on the coordinator | Off by default; see the runbook. |
