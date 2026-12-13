@@ -101,7 +101,7 @@ flowchart TD
 | Install: detect the GPU, pick the PyTorch build, create the environment and launchers | `InstallerAPI` in [installer.py](../installer.py#L582); containers in [docker/](../docker), `prepare_client_dir` in [docker/docker-entrypoint.sh](../docker/docker-entrypoint.sh#L87) |
 | Verify the manifest's signature | `_fetch_remote_version`, `ed25519_verify` in [client.py](../client.py#L195) |
 | Update `client.py` and `client.html` when a newer release exists | `check_for_update` in [client.py](../client.py#L357) |
-| Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L702) |
+| Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L749) |
 | Arguments and choice of runner | `parse_args` in [crowdgpt/client/app/arguments.py](../crowdgpt/client/app/arguments.py#L9), `main` in [app/cli.py](../crowdgpt/client/app/cli.py#L16) |
 | Front ends | terminal: `run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py#L62) and [app/tui.py](../crowdgpt/client/app/tui.py); web: `run_web` in [app/web_runner.py](../crowdgpt/client/app/web_runner.py#L37) and `app/web*.py`; desktop: `run_gui` in [app/gui.py](../crowdgpt/client/app/gui.py#L95) |
 | The API the dashboard page calls | `Api` in [app/jsapi.py](../crowdgpt/client/app/jsapi.py#L10) and `app/api_*.py` |
@@ -126,7 +126,7 @@ flowchart TD
 | Train | `_train_step_safe` in [training/trainstep.py](../crowdgpt/client/training/trainstep.py#L11), `_NonFiniteGuard` in [training/guard.py](../crowdgpt/client/training/guard.py#L13); see [TUNING-MODEL-TRAINING.md](TUNING-MODEL-TRAINING.md) |
 | Pause while the machine is in use | `UserActivityMonitor` in [device/autopause.py](../crowdgpt/client/device/autopause.py#L32) |
 | Encode the delta | `encode` in [transfer/delta_encode.py](../crowdgpt/client/transfer/delta_encode.py#L9) |
-| Upload | `_submit_delta_background` in [transfer/upload.py](../crowdgpt/client/transfer/upload.py#L45), `chunked_submit_delta` in [transfer/chunked_upload.py](../crowdgpt/client/transfer/chunked_upload.py#L109) |
+| Upload | `_submit_delta_background` in [transfer/upload.py](../crowdgpt/client/transfer/upload.py#L45), `chunked_submit_delta` in [transfer/chunked_upload.py](../crowdgpt/client/transfer/chunked_upload.py#L112) |
 
 ### Coordinator side and evaluation
 

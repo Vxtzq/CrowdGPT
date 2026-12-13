@@ -128,7 +128,7 @@ treated as if there were none. Then the version is compared: only a version newe
 running one is an update. A downgrade is never installed.
 
 Code: `_fetch_remote_version` in [client.py](../../client.py#L283), `_verify_manifest` at
-[L236](../../client.py#L241), `ed25519_verify` at [L190](../../client.py#L195).
+[L241](../../client.py#L241), `ed25519_verify` at [L195](../../client.py#L195).
 
 ## 5. Download `client.py` and `client.html`
 
@@ -179,9 +179,9 @@ refactored away, a file added, a `CLIENT_VERSION` raised before the release is s
 If the code itself cannot run, the error is Python's own, at import. Step 13 then says how the files
 differ from the release, and [repair-mode.md](repair-mode.md) puts them back when asked.
 
-Code: `_ensure_package` in [client.py](../../client.py#L702), `_must_fetch` and `_release_matches`
-just below it, `_local_release` at [L397](../../client.py#L401), `PENDING_FILE` at
-[L379](../../client.py#L383).
+Code: `_ensure_package` in [client.py](../../client.py#L749), `_must_fetch` and `_release_matches`
+just below it, `_local_release` at [L401](../../client.py#L401), `PENDING_FILE` at
+[L383](../../client.py#L383).
 
 ## 9. Show the update screen
 
@@ -211,10 +211,21 @@ The screen is a constant inside `client.py`, loads nothing from the network or t
 shows the step, the counts and the version only. On a normal start none of this exists: no
 window, no port, no import.
 
-Code: `_package_progress` in [client.py](../../client.py#L513) receives every step;
-`_update_screen_mode` at [L561](../../client.py#L565) picks desktop, web or terminal;
-`_update_screen_desktop` at [L651](../../client.py#L655) and `_update_screen_serve` at
-[L590](../../client.py#L594) show it.
+**Language.** The screen speaks English, French, Spanish, German or Turkish, the languages of the
+dashboard. The page picks one itself from the language list of the browser (`navigator.languages`;
+in the desktop window, the language of the system, which Qt WebEngine reports): the first entry
+whose primary subtag is one of the five (`fr-CA` gives French, `es-419` Spanish), English when none
+is. There is no setting to save and no option; nothing about the choice is sent anywhere, and the
+web status server stays GET-only. Every sentence on the page is translated, and the status carries,
+next to its English `text` and `reason`, a message key for each (`key`, `reason_key`, such as
+`step_downloading` or `reason_download`) that the page looks up in its single dictionary
+(`UPD_I18N`). A key the page does not know is shown in the English of the status. The terminal
+`[update]` lines stay English.
+
+Code: `_package_progress` in [client.py](../../client.py#L559) receives every step;
+`_update_screen_mode` at [L612](../../client.py#L612) picks desktop, web or terminal;
+`_update_screen_desktop` at [L702](../../client.py#L702) and `_update_screen_serve` at
+[L641](../../client.py#L641) show it.
 
 ## 10. Download and check each package file
 
@@ -233,7 +244,7 @@ are no longer on `main`. The client then installs the newer release's `client.py
 `client.html` (steps 5 to 7) and starts over from step 8. This one path does not consult the
 update policy, because the client cannot start otherwise.
 
-Code: `_install_package` in [client.py](../../client.py#L753).
+Code: `_install_package` in [client.py](../../client.py#L800).
 
 ## 11. A download fails: wait and try again
 
@@ -260,8 +271,8 @@ repaired: the next start repeats step 8, and files that were already correct on 
 downloaded again.
 
 Code: the loop in `_ensure_package` and `_PACKAGE_RETRY_DELAYS` in
-[client.py](../../client.py#L700); the plain sentences in `_update_reason` at
-[L495](../../client.py#L499).
+[client.py](../../client.py#L747); the plain sentences in `_UPDATE_REASONS` at
+[L535](../../client.py#L535).
 
 ## 12. Write the files
 
@@ -317,7 +328,7 @@ Code: `_package_state` in
 
 The client runs as before.
 
-Code: the lines after `_ensure_package()` in [client.py](../../client.py#L918).
+Code: the lines after `_ensure_package()` in [client.py](../../client.py#L965).
 
 ## What is trusted, in short
 

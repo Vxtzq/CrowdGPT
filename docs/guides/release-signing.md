@@ -98,7 +98,7 @@ Clients from before the `file` lines read them as keys they do not know, and ign
 
 Code: `_signed_path` and `_signed_files_on_disk` in
 [client.py](../../client.py#L229); `_parse_manifest` at
-[L245](../../client.py#L250).
+[L250](../../client.py#L250).
 
 ## 1. Bump `CLIENT_VERSION`
 
@@ -207,8 +207,8 @@ next to them as `crowdgpt/release-pending.txt` with its signature: the handoff t
 `client.py`. Details: steps 2 to 7 of [autoupdate.md](autoupdate.md).
 
 Code: `_fetch_remote_version` in [client.py](../../client.py#L283),
-`_download_new_client` at [L302](../../client.py#L307),
-`_apply_update` at [L318](../../client.py#L323).
+`_download_new_client` at [L307](../../client.py#L307),
+`_apply_update` at [L323](../../client.py#L323).
 
 ## 6. Every start: release, update to finish, or development build
 
@@ -223,8 +223,8 @@ Before importing anything of its own, `client.py` decides from the disk alone, w
 A manifest on disk counts only if its signature verifies under the keys in `client.py`.
 
 Code: `_must_fetch` and `_release_matches` near `_ensure_package` in
-[client.py](../../client.py#L702); `_signed_manifest` and `_local_release` at
-[L397](../../client.py#L401).
+[client.py](../../client.py#L749); `_signed_manifest` and `_local_release` at
+[L401](../../client.py#L401).
 
 ## 7. Finish an update
 
@@ -240,8 +240,8 @@ Code: `_must_fetch` and `_release_matches` near `_ensure_package` in
 6. Keep the manifest as `crowdgpt/release.txt` with its signature, after every file, so an
    interrupted run leaves no record of a finished install. Then remove the handoff.
 
-Code: `_install_package` in [client.py](../../client.py#L753), `_save_release`
-at [L421](../../client.py#L425).
+Code: `_install_package` in [client.py](../../client.py#L800), `_save_release`
+at [L425](../../client.py#L425).
 
 ## 8. Every start: compare the files with the release
 
@@ -268,7 +268,7 @@ writing anything, puts back each file that differs, and keeps what it replaces a
 A file in a root folder that the release does not list is set aside as `<name>.bak` too. It changes
 nothing for a client whose version no release describes. See [repair-mode.md](repair-mode.md).
 
-Code: `_repair` in [client.py](../../client.py#L844).
+Code: `_repair` in [client.py](../../client.py#L891).
 
 ## What each check refuses
 

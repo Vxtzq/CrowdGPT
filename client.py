@@ -448,7 +448,11 @@ def _save_release(base):
 # web UI will listen on (--web). That screen is the page below, held in this file because nothing
 # else is verified yet: it loads nothing from the network or the disk, and its status holds the
 # progress and the version only (no path, no account, no error text), with no way to act on the client.
-_UPDATE = {"crowdgpt_update": 1, "version": CLIENT_VERSION, "state": "checking", "text": "", "reason": "",
+# The page speaks the language of the browser or the system (English, French, Spanish, German or
+# Turkish; English otherwise, see `UPD_I18N` in the page). The status keeps its English `text` and
+# `reason`, and names each of them with a message key (`key`, `reason_key`) that the page translates;
+# a key the page does not know is shown in English.
+_UPDATE = {"crowdgpt_update": 1, "version": CLIENT_VERSION, "state": "checking", "text": "", "key": "", "reason": "", "reason_key": "",
            "file": 0, "files": 0, "attempt": 0, "attempts": 0, "until": 0.0}
 _UPDATE_SCREEN = {}
 _UPDATE_STATUS_PATH = "/crowdgpt-update-status"
@@ -459,7 +463,7 @@ _UPDATE_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><me
 *{margin:0;padding:0;box-sizing:border-box}html,body{height:100%}
 body{background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;display:flex;align-items:center;justify-content:center}
 .card{width:min(440px,90vw);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:24px 26px}
-h1{font-size:18px;font-weight:600}h1 span{color:var(--accent)}
+h1{font-size:18px;font-weight:600}h1 .app{color:var(--accent)}
 #ver{font-size:12.5px;color:var(--muted);margin-bottom:16px}#status{color:var(--dim);margin-bottom:12px;min-height:21px}
 .bar{height:10px;background:var(--soft);border:1px solid var(--border);border-radius:5px;overflow:hidden}
 .fill{height:100%;width:0;background:linear-gradient(90deg,var(--accent-dim),var(--accent));transition:width .25s ease}
@@ -467,25 +471,56 @@ h1{font-size:18px;font-weight:600}h1 span{color:var(--accent)}
 @keyframes indet{0%{margin-left:-35%}100%{margin-left:100%}}
 #count,#wait{margin-top:10px;font-family:'JetBrains Mono',ui-monospace,Menlo,monospace;font-size:11px;color:var(--muted);min-height:17px}
 #wait{color:var(--warn)}#reason{margin-top:6px;font-size:12.5px;color:var(--muted)}.failed #status{color:var(--err)}
-</style></head><body><div class="card"><h1>Updating <span>CrowdGPT</span></h1><div id="ver">&nbsp;</div>
+</style></head><body><div class="card"><h1><span id="h1a">Updating </span><span class="app">CrowdGPT</span><span id="h1b"></span></h1><div id="ver">&nbsp;</div>
 <div id="status">Preparing the update.</div><div class="bar indet" id="bar"><div class="fill" id="fill"></div></div>
 <div id="count"></div><div id="wait"></div><div id="reason"></div></div><script>
-(function(){var th=null;try{th=localStorage.getItem('crowdgpt-theme')}catch(e){}
+var UPD_LANGS=['en','fr','es','de','tr'];
+var UPD_I18N={
+title:{en:"Updating {app}",fr:"Mise à jour de {app}",es:"Actualizando {app}",de:"{app} wird aktualisiert",tr:"{app} güncelleniyor"},
+preparing:{en:"Preparing the update.",fr:"Préparation de la mise à jour.",es:"Preparando la actualización.",de:"Update wird vorbereitet.",tr:"Güncelleme hazırlanıyor."},
+version:{en:"Version {v}",fr:"Version {v}",es:"Versión {v}",de:"Version {v}",tr:"Sürüm {v}"},
+file_of:{en:"File {file} of {files}",fr:"Fichier {file} sur {files}",es:"Archivo {file} de {files}",de:"Datei {file} von {files}",tr:"Dosya {file} / {files}"},
+next_try:{en:"Next try in {time} (try {attempt} of {attempts})",fr:"Prochain essai dans {time} (essai {attempt} sur {attempts})",es:"Próximo intento en {time} (intento {attempt} de {attempts})",de:"Nächster Versuch in {time} (Versuch {attempt} von {attempts})",tr:"Sonraki deneme {time} içinde (deneme {attempt}/{attempts})"},
+clock_s:{en:"{s} s",fr:"{s} s",es:"{s} s",de:"{s} s",tr:"{s} sn"},
+clock_min:{en:"{m} min {s} s",fr:"{m} min {s} s",es:"{m} min {s} s",de:"{m} min {s} s",tr:"{m} dk {s} sn"},
+lost:{en:"Waiting for CrowdGPT to answer.",fr:"En attente de la réponse de CrowdGPT.",es:"Esperando la respuesta de CrowdGPT.",de:"Warten auf Antwort von CrowdGPT.",tr:"CrowdGPT'nin yanıt vermesi bekleniyor."},
+step_start:{en:"CrowdGPT is getting the files of version {v}.",fr:"CrowdGPT récupère les fichiers de la version {v}.",es:"CrowdGPT está obteniendo los archivos de la versión {v}.",de:"CrowdGPT holt die Dateien der Version {v}.",tr:"CrowdGPT, {v} sürümünün dosyalarını alıyor."},
+step_checking:{en:"Checking the new version.",fr:"Vérification de la nouvelle version.",es:"Comprobando la nueva versión.",de:"Neue Version wird geprüft.",tr:"Yeni sürüm kontrol ediliyor."},
+step_downloading:{en:"Downloading the update.",fr:"Téléchargement de la mise à jour.",es:"Descargando la actualización.",de:"Update wird heruntergeladen.",tr:"Güncelleme indiriliyor."},
+step_writing:{en:"Saving the new files.",fr:"Enregistrement des nouveaux fichiers.",es:"Guardando los archivos nuevos.",de:"Neue Dateien werden gespeichert.",tr:"Yeni dosyalar kaydediliyor."},
+step_waiting:{en:"The update is not finished yet. CrowdGPT will try again by itself.",fr:"La mise à jour n'est pas encore terminée. CrowdGPT réessaiera automatiquement.",es:"La actualización aún no ha terminado. CrowdGPT volverá a intentarlo automáticamente.",de:"Das Update ist noch nicht abgeschlossen. CrowdGPT versucht es automatisch erneut.",tr:"Güncelleme henüz tamamlanmadı. CrowdGPT otomatik olarak yeniden deneyecek."},
+step_restarting:{en:"A newer version is available. CrowdGPT is restarting.",fr:"Une version plus récente est disponible. CrowdGPT redémarre.",es:"Hay una versión más reciente. CrowdGPT se está reiniciando.",de:"Eine neuere Version ist verfügbar. CrowdGPT startet neu.",tr:"Daha yeni bir sürüm mevcut. CrowdGPT yeniden başlıyor."},
+step_done:{en:"Update finished. CrowdGPT is starting.",fr:"Mise à jour terminée. CrowdGPT démarre.",es:"Actualización terminada. CrowdGPT se está iniciando.",de:"Update abgeschlossen. CrowdGPT startet.",tr:"Güncelleme tamamlandı. CrowdGPT başlıyor."},
+step_failed:{en:"The update could not be finished. Start CrowdGPT again later; nothing needs to be repaired.",fr:"La mise à jour n'a pas pu être terminée. Relancez CrowdGPT plus tard ; rien n'a besoin d'être réparé.",es:"No se pudo terminar la actualización. Vuelve a iniciar CrowdGPT más tarde; no hace falta reparar nada.",de:"Das Update konnte nicht abgeschlossen werden. Starte CrowdGPT später erneut; es muss nichts repariert werden.",tr:"Güncelleme tamamlanamadı. CrowdGPT'yi daha sonra yeniden başlatın; herhangi bir onarım gerekmiyor."},
+reason_write:{en:"CrowdGPT could not save the new files in its folder (disk full, or no permission to write).",fr:"CrowdGPT n'a pas pu enregistrer les nouveaux fichiers dans son dossier (disque plein ou pas d'autorisation d'écriture).",es:"CrowdGPT no pudo guardar los archivos nuevos en su carpeta (disco lleno o sin permiso de escritura).",de:"CrowdGPT konnte die neuen Dateien nicht in seinem Ordner speichern (Datenträger voll oder keine Schreibberechtigung).",tr:"CrowdGPT yeni dosyaları klasörüne kaydedemedi (disk dolu veya yazma izni yok)."},
+reason_download:{en:"A file could not be downloaded. Please check the internet connection.",fr:"Un fichier n'a pas pu être téléchargé. Vérifiez votre connexion internet.",es:"No se pudo descargar un archivo. Comprueba la conexión a internet.",de:"Eine Datei konnte nicht heruntergeladen werden. Bitte prüfe die Internetverbindung.",tr:"Bir dosya indirilemedi. Lütfen internet bağlantısını kontrol edin."},
+reason_read:{en:"The download server did not answer, or the new version is not published yet.",fr:"Le serveur de téléchargement n'a pas répondu ou la nouvelle version n'est pas encore publiée.",es:"El servidor de descargas no respondió o la nueva versión aún no está publicada.",de:"Der Download-Server hat nicht geantwortet, oder die neue Version ist noch nicht veröffentlicht.",tr:"İndirme sunucusu yanıt vermedi veya yeni sürüm henüz yayımlanmadı."},
+reason_publishing:{en:"The new version is still being published. This usually takes a few minutes.",fr:"La nouvelle version est encore en cours de publication. Cela prend généralement quelques minutes.",es:"La nueva versión aún se está publicando. Suele tardar unos minutos.",de:"Die neue Version wird noch veröffentlicht. Das dauert meist ein paar Minuten.",tr:"Yeni sürüm hâlâ yayımlanıyor. Bu genellikle birkaç dakika sürer."}};
+function updLang(list){for(var i=0;i<list.length;i++){var c=String(list[i]||'').toLowerCase().split(/[-_]/)[0];if(UPD_LANGS.indexOf(c)>=0)return c}return 'en'}
+function updPick(){var n=typeof navigator==='undefined'?{}:navigator;return updLang(n.languages&&n.languages.length?Array.prototype.slice.call(n.languages):[n.language||''])}
+(function(){var L=updPick(),th=null;try{th=localStorage.getItem('crowdgpt-theme')}catch(e){}
 if(th==='dark'||(!th&&window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches))document.documentElement.className='dark';
+document.documentElement.lang=L;
 var desktop='__DESKTOP__'==='1',last=null,lost=0;function el(i){return document.getElementById(i)}
-function clock(n){return n<60?n+' s':Math.floor(n/60)+' min '+(n%60<10?'0':'')+n%60+' s'}
+function tr(k,p){var m=UPD_I18N[k],s=m?(m[L]||m.en):null;return s==null?null:s.replace(/[{]([a-z]+)[}]/g,function(a,n){return p&&n in p?p[n]:a})}
+function say(k,p,fb){return tr(k,p)||fb||''}
+function heading(){var a=say('title',0,'Updating {app}').split('{app}');el('h1a').textContent=a[0];el('h1b').textContent=a[1]||'';document.title=say('title',{app:'CrowdGPT'},'CrowdGPT')}
+function clock(n){return n<60?say('clock_s',{s:n},n+' s'):say('clock_min',{m:Math.floor(n/60),s:(n%60<10?'0':'')+n%60},Math.floor(n/60)+' min '+n%60+' s')}
+function nums(s){return{v:s.version,file:s.file,files:s.files,attempt:s.attempt,attempts:s.attempts}}
+function words(s){return say(s.key,nums(s),s.text)}
 function show(s){last=s;lost=0;var det=s.state==='downloading'&&s.files>0;
-el('ver').textContent='Version '+s.version;el('status').textContent=s.text;
+el('ver').textContent=say('version',nums(s),'Version '+s.version);el('status').textContent=words(s);
 el('bar').className='bar'+(s.state==='failed'||s.state==='waiting'?' off':det?'':' indet');
-el('fill').style.width=det?Math.round(100*s.file/s.files)+'%':'';el('count').textContent=det?'File '+s.file+' of '+s.files:'';
-el('wait').textContent=s.state==='waiting'?'Next try in '+clock(s.wait)+' (try '+s.attempt+' of '+s.attempts+')':'';
-el('reason').textContent=s.reason||'';document.body.className=s.state}
+el('fill').style.width=det?Math.round(100*s.file/s.files)+'%':'';el('count').textContent=det?say('file_of',nums(s),'File '+s.file+' of '+s.files):'';
+el('wait').textContent=s.state==='waiting'?say('next_try',{time:clock(s.wait),attempt:s.attempt,attempts:s.attempts},'Next try in '+clock(s.wait)+' (try '+s.attempt+' of '+s.attempts+')'):'';
+el('reason').textContent=say(s.reason_key,nums(s),s.reason);document.body.className=s.state}
 function gone(){if(!last||last.state==='failed')return;lost++;var over=last.state==='done'||last.state==='restarting';
-if(over||lost>3){el('status').textContent=over?last.text:'Waiting for CrowdGPT to answer.';el('bar').className='bar indet';el('count').textContent=el('wait').textContent=el('reason').textContent=''}}
+if(over||lost>3){el('status').textContent=over?words(last):say('lost',0,'Waiting for CrowdGPT to answer.');el('bar').className='bar indet';el('count').textContent=el('wait').textContent=el('reason').textContent=''}}
 function tick(){var p;if(desktop){if(!(window.pywebview&&pywebview.api&&pywebview.api.status))return;p=pywebview.api.status()}
 else p=fetch('__STATUS__',{cache:'no-store',credentials:'omit'}).then(function(r){return r.text()}).then(function(t){
 var j=null;try{j=JSON.parse(t)}catch(e){}if(j&&j.crowdgpt_update)return j;location.reload();return null});
 p.then(function(s){if(s)show(s)},gone)}
+heading();el('status').textContent=say('preparing',0,'Preparing the update.');
 setInterval(tick,1000);tick()})();</script></body></html>
 """.replace("__STATUS__", _UPDATE_STATUS_PATH)
 
@@ -496,13 +531,24 @@ def _update_say(text):
     try: (_UPDATE_SCREEN.get("repair") or str)(text)      # a repair asked from the dashboard shows the lines there too
     except Exception: pass
 
-def _update_reason(message):
-    """Why a try failed, in words for the volunteer: never a path, an address or an error text."""
+# The plain reasons, by the message key the page translates them with (`UPD_I18N` in the page).
+_UPDATE_REASONS = {
+    "reason_write": "CrowdGPT could not save the new files in its folder (disk full, or no permission to write).",
+    "reason_download": "A file could not be downloaded. Please check the internet connection.",
+    "reason_read": "The download server did not answer, or the new version is not published yet.",
+    "reason_publishing": "The new version is still being published. This usually takes a few minutes."}
+
+def _update_reason_key(message):
+    """Why a try failed, as the key of one of `_UPDATE_REASONS`: never a path, an address or an error text."""
     m = str(message)
-    if "could not write" in m: return "CrowdGPT could not save the new files in its folder (disk full, or no permission to write)."
-    if "could not download" in m: return "A file could not be downloaded. Please check the internet connection."
-    if "could not be read" in m: return "The download server did not answer, or the new version is not published yet."
-    return "The new version is still being published. This usually takes a few minutes."
+    if "could not write" in m: return "reason_write"
+    if "could not download" in m: return "reason_download"
+    if "could not be read" in m: return "reason_read"
+    return "reason_publishing"
+
+def _update_reason(message):
+    """Why a try failed, in English words for the volunteer (the terminal and the status's `reason`)."""
+    return _UPDATE_REASONS[_update_reason_key(message)]
 
 def _update_status():
     """What the update screen shows: the step, the counts and the version."""
@@ -518,29 +564,30 @@ def _package_progress(event, **info):
     (version=: a newer release takes over), done (count=), failed (reason=: gave up).
     """
     try:
-        names = list(_REMOTE_EXTRA); u = {"state": event, "reason": ""}; line = None
+        names = list(_REMOTE_EXTRA); u = {"state": event, "reason": "", "reason_key": ""}; line = None
         if event == "start":
-            u.update(state="checking", attempt=0, text=f"CrowdGPT is getting the files of version {CLIENT_VERSION}.")
+            u.update(state="checking", attempt=0, key="step_start", text=f"CrowdGPT is getting the files of version {CLIENT_VERSION}.")
             if "mode" in _UPDATE_SCREEN: line = ""   # the fetch behind the window starts a second time
-        elif event == "checking": u["text"] = "Checking the new version."
+        elif event == "checking": u.update(key="step_checking", text="Checking the new version.")
         elif event in ("downloading", "verified"):
-            u.update(state="downloading", file=names.index(info["name"]) + 1, files=len(names), text="Downloading the update.")
+            u.update(state="downloading", file=names.index(info["name"]) + 1, files=len(names), key="step_downloading", text="Downloading the update.")
             line = ""                               # one line every two seconds is enough for the terminal
             if event == "downloading" and time.monotonic() - _UPDATE_SCREEN.get("said", -9.0) >= 2.0:
                 _UPDATE_SCREEN["said"] = time.monotonic(); line = f"Downloading file {u['file']} of {u['files']}."
         elif event == "writing":
-            u["text"] = "Saving the new files."
+            u.update(key="step_writing", text="Saving the new files.")
             if not info.get("count", 1): line = ""
         elif event == "waiting":
             u.update(attempt=_UPDATE["attempt"] + 1, attempts=len(_PACKAGE_RETRY_DELAYS), until=time.monotonic() + info["seconds"],
-                     reason=_update_reason(info.get("reason")), text="The update is not finished yet. CrowdGPT will try again by itself.")
+                     reason=_update_reason(info.get("reason")), reason_key=_update_reason_key(info.get("reason")),
+                     key="step_waiting", text="The update is not finished yet. CrowdGPT will try again by itself.")
             line = f"{u['reason']} Trying again in {info['seconds']} seconds (try {u['attempt']} of {u['attempts']})."
-        elif event == "restarting": u["text"] = "A newer version is available. CrowdGPT is restarting."
+        elif event == "restarting": u.update(key="step_restarting", text="A newer version is available. CrowdGPT is restarting.")
         elif event == "done":
-            u["text"] = "Update finished. CrowdGPT is starting."
+            u.update(key="step_done", text="Update finished. CrowdGPT is starting.")
             if "repair" in _UPDATE_SCREEN: line = ""   # `_repair` says what was restored, and nothing starts
         elif event == "failed":
-            u.update(reason=_update_reason(info.get("reason")),
+            u.update(reason=_update_reason(info.get("reason")), reason_key=_update_reason_key(info.get("reason")), key="step_failed",
                      text="The update could not be finished. Start CrowdGPT again later; nothing needs to be repaired.")
             line = f"{u['text']} {u['reason']}"
         else: return

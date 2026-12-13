@@ -9,7 +9,10 @@ and reads the page inside the window while a fake release is fetched:
   - at the end the process restarts with its own arguments, and the package is on disk;
   - when the fetch gives up the window keeps the last message, and closing it ends the process;
   - closing the window during the fetch ends the process, and the next start can carry on;
-  - without a display, or without pywebview, the same fetch runs with terminal lines only.
+  - without a display, or without pywebview, the same fetch runs with terminal lines only;
+  - the window speaks the language of the system (Qt WebEngine reports it): English in these tests,
+    whatever the locale of the machine that runs them, and French when the process is started in a
+    French locale (the other languages are checked on the page itself, in test_update_screen.py).
 
 The copy differs from client.py by a few lines added around its `_ensure_package()` call: the fake
 release (no network, no signature), short pauses, a `_restart_self` that only records the restart,
@@ -92,7 +95,7 @@ PYTHON = gui_python() if sys.platform.startswith("linux") else None
 
 @unittest.skipUnless(PYTHON, "needs pywebview with Qt WebEngine (set CROWDGPT_TEST_GUI_PYTHON to an interpreter that has them)")
 class WindowTest(unittest.TestCase):
-    def run_client(self, scenario, *argv, display=True):
+    def run_client(self, scenario, *argv, display=True, locale="en_US.UTF-8"):
         home = Path(tempfile.mkdtemp(prefix="crowdgpt-window-"))
         self.addCleanup(shutil.rmtree, home, ignore_errors=True)
         src = (REPO / "client.py").read_text(encoding="utf-8")
@@ -101,6 +104,7 @@ class WindowTest(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM", "CROWDGPT_UPDATE_SCREEN")}
         env.update(T_SCENARIO=scenario, T_LOG=str(home / "seen.jsonl"), T_REPO=str(REPO), PYWEBVIEW_GUI="qt",
                    QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox", PYTHONDONTWRITEBYTECODE="1")
+        env.update(LANG=locale, LANGUAGE=locale.split(".")[0], LC_ALL=locale)      # the window's language is the system's
         if display: env["QT_QPA_PLATFORM"] = "offscreen"               # a window that is drawn nowhere
         done = subprocess.run([PYTHON, str(home / "client.py"), *argv], cwd=home, env=env, capture_output=True, text=True, timeout=180)
         log = home / "seen.jsonl"
@@ -140,6 +144,22 @@ class WindowTest(unittest.TestCase):
         self.assertFalse([s for s in seen if "continued" in s])
         self.assertEqual(len(self.installed()), FILES)
         self.assertIn("[update] Update finished. CrowdGPT is starting.", done.stderr)
+
+    def test_the_window_speaks_the_language_of_the_system(self):
+        done, seen, pages = self.run_client("retry", "--no-update", locale="fr_FR.UTF-8")
+        self.assertEqual(done.returncode, 0, done.stderr[-2000:])
+        text = "\n".join(pages)
+        self.assertTrue(all("Mise à jour de CrowdGPT" in p for p in pages), pages[:2])
+        self.assertIn("Téléchargement de la mise à jour.", text)
+        self.assertRegex(text, r"Fichier \d+ sur " + str(FILES))
+        waits = [p for p in pages if p.startswith("waiting|bar off|")]
+        self.assertTrue(waits, pages)
+        self.assertIn("La mise à jour n'est pas encore terminée. CrowdGPT réessaiera automatiquement.", waits[0])
+        self.assertIn("Un fichier n'a pas pu être téléchargé. Vérifiez votre connexion internet.", waits[0])
+        self.assertRegex(waits[0], r"Prochain essai dans [34] s \(essai 1 sur 1\)")
+        self.assertIn("Mise à jour terminée. CrowdGPT démarre.", pages[-1])
+        for english in ("Updating", "Downloading", "Next try", "File "): self.assertNotIn(english, text)
+        self.assertIn("[update] Update finished. CrowdGPT is starting.", done.stderr)      # the terminal stays English
 
     def test_giving_up_keeps_the_last_message_until_the_window_is_closed(self):
         done, seen, pages = self.run_client("offline")

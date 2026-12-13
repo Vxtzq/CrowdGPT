@@ -11,7 +11,10 @@ fake signed release behind `requests.get`, as test_package_fetch.py does, and ch
     error text;
   - the status server: what it serves, what it refuses, that it follows the fetch, frees its port
     when the fetch ends, and never stops the fetch when the port is taken;
-  - how the run mode, host and port are read from the command line without the package.
+  - how the run mode, host and port are read from the command line without the package;
+  - the page's languages: the same keys and placeholders in the five languages of the dashboard,
+    the language chosen from the browser's, and every message the status carries translated
+    (the page's own script is run with `node`, against a small stand-in for the document).
 
 Standard library only; loopback only, on a port chosen by the system. client.py is loaded through
 the stubbed loader in support.
@@ -22,6 +25,7 @@ import json
 import re
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -41,7 +45,7 @@ client = tcr.client
 
 DELAYS = (1, 2)
 pause = time.sleep          # the real one: the tests replace time.sleep, which client.py shares
-STATUS_KEYS = {"crowdgpt_update", "version", "state", "text", "reason", "file", "files", "attempt", "attempts", "wait"}
+STATUS_KEYS = {"crowdgpt_update", "version", "state", "text", "key", "reason", "reason_key", "file", "files", "attempt", "attempts", "wait"}
 
 
 def free_port():
@@ -297,6 +301,185 @@ class PageTest(unittest.TestCase):
         self.assertIn('-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif', client._UPDATE_HTML)
         self.assertIn("'crowdgpt-theme'", dashboard)                    # the saved light/dark choice is followed
         self.assertIn("'crowdgpt-theme'", client._UPDATE_HTML)
+
+# The page's script, run in node against a stand-in for the few parts of the document it uses.
+# Input (stdin): {"script": ..., "cases": [{"languages": [...], "language": "...", "status": {...}, "drop": bool}]}
+# Output: for every case, what the page chose and what it shows.
+PAGE_HARNESS = r"""
+const vm = require('vm'), input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const settle = () => new Promise(r => setImmediate(r));
+async function run(script, c) {
+  const els = {}, make = () => ({textContent: '', className: '', style: {}});
+  const doc = {documentElement: {className: '', lang: 'en'}, title: '', body: {className: ''},
+               getElementById: id => els[id] || (els[id] = make())};
+  let status = () => Promise.resolve(c.status), tick = null;
+  const nav = {}; if (c.languages !== undefined) nav.languages = c.languages; if (c.language !== undefined) nav.language = c.language;
+  const ctx = {document: doc, navigator: nav, pywebview: {api: {status: () => status()}}, localStorage: {getItem: () => null},
+               setInterval: f => { tick = f; return 0; }, fetch: () => Promise.reject(new Error('no network in this test')), location: {reload() {}}};
+  ctx.window = ctx; vm.createContext(ctx); vm.runInContext(script.replace('__DESKTOP__', '1'), ctx); await settle();
+  if (c.drop) { status = () => Promise.reject(new Error('gone')); for (let i = 0; i < c.drop; i++) { tick(); await settle(); } }
+  const t = id => els[id] ? els[id].textContent : null;
+  return {picked: vm.runInContext('updPick()', ctx), html: doc.documentElement.lang, title: doc.title, h1: t('h1a') + 'CrowdGPT' + t('h1b'),
+          ver: t('ver'), status: t('status'), count: t('count'), wait: t('wait'), reason: t('reason'), bar: els.bar && els.bar.className,
+          width: els.fill && els.fill.style.width, body: doc.body.className};
+}
+(async () => {
+  const ctx = vm.createContext({}); vm.runInContext(input.script.split('(function(){var L=')[0], ctx);
+  const out = [];
+  for (const c of input.cases) out.push(c.pick ? ctx.updLang(c.pick) : await run(input.script, c));
+  console.log(JSON.stringify({out, langs: ctx.UPD_LANGS, dict: ctx.UPD_I18N}));
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
+def page_script():
+    page = client._UPDATE_HTML
+    return page[page.index("<script>") + len("<script>"):page.index("</script>")]
+
+
+def run_page(*cases):
+    """(results, languages, dictionary) of the page's own script, run in node on each case."""
+    done = subprocess.run(["node", "-e", PAGE_HARNESS], input=json.dumps({"script": page_script(), "cases": list(cases)}),
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    got = json.loads(done.stdout)
+    return got["out"], got["langs"], got["dict"]
+
+
+def placeholders(text):
+    return sorted(re.findall(r"\{([a-z]+)\}", text))
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class LanguageTest(ScreenCase):
+    """The page speaks the language of the browser (or of the system, in the window): the five of the dashboard."""
+
+    def test_the_languages_are_those_of_the_dashboard_and_every_key_is_in_all_of_them(self):
+        _, langs, words = run_page()
+        dashboard = (REPO / "client.html").read_text(encoding="utf-8")
+        select = re.search(r'<select[^>]*id="lang-select">(.*?)</select>', dashboard, re.S).group(1)
+        self.assertEqual(langs, re.findall(r'<option value="([a-z]{2})"', select))
+        self.assertEqual(langs, ["en", "fr", "es", "de", "tr"])
+        same_everywhere = {"version", "clock_s", "clock_min"}        # "Version 4.26", "5 s": the same words in some languages
+        for key, by_lang in words.items():
+            with self.subTest(key=key):
+                self.assertEqual(sorted(by_lang), sorted(langs))
+                for lang, text in by_lang.items():
+                    self.assertTrue(text.strip(), (key, lang))
+                    self.assertEqual(placeholders(text), placeholders(by_lang["en"]), (key, lang))
+                    self.assertNotRegex(text, r"[<>\\]", (key, lang))
+                    if lang != "en" and key not in same_everywhere: self.assertNotEqual(text, by_lang["en"], (key, lang))
+        # The tone follows the dashboard: "vous" / "tú" / "du" / "siz", seen in the imperative of step_failed.
+        for lang, verb in (("fr", "Relancez"), ("es", "Vuelve"), ("de", "Starte"), ("tr", "başlatın")):
+            self.assertIn(verb, words["step_failed"][lang], lang)
+
+    def test_the_language_is_picked_from_the_browser_languages_by_their_first_part(self):
+        cases = [
+            ({"languages": ["fr-CA"], "language": "fr-CA"}, "fr"), ({"languages": ["de"], "language": "de"}, "de"),
+            ({"languages": ["tr-TR"], "language": "tr-TR"}, "tr"), ({"languages": ["es-419"], "language": "es-419"}, "es"),
+            ({"languages": ["pt-BR"], "language": "pt-BR"}, "en"), ({"languages": [], "language": ""}, "en"), ({"languages": [""]}, "en"),
+            ({"languages": ["en-GB"]}, "en"), ({"languages": ["EN_us"]}, "en"), ({"languages": ["FR_ca"]}, "fr"),
+            ({"languages": ["zh-Hant-TW"]}, "en"), ({"languages": ["fra"]}, "en"),                  # only the primary subtag counts
+            ({"languages": ["pt-BR", "de-AT", "fr"]}, "de"),        # the first language of the list that the page has
+            ({"languages": ["en-US", "fr"]}, "en"),                 # a preferred English is not skipped
+            ({"languages": ["ja", "ko"]}, "en"), ({"language": "tr"}, "tr"),                     # no list: the single language
+            ({"languages": [], "language": "es-ES"}, "es"), ({}, "en")]
+        results, _, _ = run_page(*[c for c, _ in cases], *[{"pick": c["languages"]} for c, _ in cases if c.get("languages")])
+        for (case, expected), got in zip(cases, results):
+            with self.subTest(case=case):
+                self.assertEqual((got["picked"], got["html"]), (expected, expected))        # <html lang> follows
+        self.assertEqual(results[len(cases):], [e for c, e in cases if c.get("languages")])
+
+    def statuses(self):
+        """What the Python side puts in the status: every step, every plain reason, a long wait and the final failure."""
+        seen = []
+        real = client._package_progress
+        def progress(event, **info):
+            real(event, **info); seen.append(client._update_status())
+        self.broken[self.names[3]] = [OSError("reset")]
+        with mock.patch.object(client, "_package_progress", progress):
+            client._ensure_package()
+            progress("restarting", version="99.0")
+            for message in PlainWordsTest.MESSAGES:
+                progress("waiting", seconds=70, reason=message); progress("failed", reason=message)
+        return json.loads(json.dumps(seen))
+
+    def test_every_message_of_the_status_has_a_key_the_page_knows_and_is_shown_in_every_language(self):
+        seen = self.statuses()
+        self.assertEqual({s["key"] for s in seen}, {"step_start", "step_checking", "step_downloading", "step_writing",
+                                                      "step_waiting", "step_done", "step_restarting", "step_failed"})
+        self.assertEqual({s["reason_key"] for s in seen}, {"", *client._UPDATE_REASONS})
+        source = __import__("inspect").getsource(client._package_progress)
+        _, langs, words = run_page()
+        for key in re.findall(r'key="([a-z_]+)"', source) + list(client._UPDATE_REASONS): self.assertIn(key, words, key)
+        for key, english in client._UPDATE_REASONS.items(): self.assertEqual(words[key]["en"], english, key)
+        for lang in langs:
+            results, _, _ = run_page(*[{"languages": [lang], "status": s} for s in seen])
+            for s, got in zip(seen, results):
+                with self.subTest(lang=lang, state=s["state"], key=s["key"], reason=s["reason_key"], file=s["file"]):
+                    self.assertEqual(got["html"], lang)
+                    self.assertEqual(got["body"], s["state"])
+                    shown = [got[k] for k in ("title", "h1", "ver", "status", "count", "wait", "reason")]
+                    self.assertFalse([t for t in shown if "{" in t or "}" in t or "undefined" in t or "null" in t], shown)
+                    self.assertEqual(got["ver"], words["version"][lang].replace("{v}", s["version"]))
+                    self.assertEqual(got["status"], words[s["key"]][lang].replace("{v}", s["version"]))
+                    self.assertEqual(got["reason"], words[s["reason_key"]][lang] if s["reason_key"] else "")
+                    self.assertEqual(got["h1"], words["title"][lang].replace("{app}", "CrowdGPT"))
+                    self.assertEqual(got["title"], got["h1"])
+                    det = s["state"] == "downloading" and s["files"] > 0
+                    self.assertEqual(got["count"], words["file_of"][lang].replace("{file}", str(s["file"])).replace("{files}", str(s["files"])) if det else "")
+                    self.assertEqual(bool(got["wait"]), s["state"] == "waiting")
+                    if lang == "en":                                   # English: exactly what Python says
+                        self.assertEqual((got["status"], got["reason"]), (s["text"], s["reason"]))
+                        self.assertEqual(got["ver"], f"Version {s['version']}")
+                    if s["state"] == "waiting":                        # the countdown runs on the clock: 70 s, then 69 s at most
+                        self.assertRegex(got["wait"], "^" + re.escape(words["next_try"][lang]).replace(r"\{time\}", r"\d+ .+?")
+                                         .replace(r"\{attempt\}", str(s["attempt"])).replace(r"\{attempts\}", str(s["attempts"])) + "$")
+                    if lang != "en" and s["text"]: self.assertNotEqual(got["status"], s["text"])
+
+    def test_the_countdown_is_written_in_the_language_of_the_page(self):
+        wait = {"crowdgpt_update": 1, "version": "4.26", "state": "waiting", "text": "x", "key": "step_waiting", "reason": "y",
+                "reason_key": "reason_download", "file": 0, "files": 0, "attempt": 2, "attempts": 6, "wait": 5}
+        longer = dict(wait, wait=125)
+        results, _, _ = run_page(*[{"languages": [l], "status": s} for l in ("en", "fr", "es", "de", "tr") for s in (wait, longer)])
+        self.assertEqual([r["wait"] for r in results], [
+            "Next try in 5 s (try 2 of 6)", "Next try in 2 min 05 s (try 2 of 6)",
+            "Prochain essai dans 5 s (essai 2 sur 6)", "Prochain essai dans 2 min 05 s (essai 2 sur 6)",
+            "Próximo intento en 5 s (intento 2 de 6)", "Próximo intento en 2 min 05 s (intento 2 de 6)",
+            "Nächster Versuch in 5 s (Versuch 2 von 6)", "Nächster Versuch in 2 min 05 s (Versuch 2 von 6)",
+            "Sonraki deneme 5 sn içinde (deneme 2/6)", "Sonraki deneme 2 dk 05 sn içinde (deneme 2/6)"])
+        self.assertEqual(results[2]["bar"], "bar off")
+
+    def test_a_key_the_page_does_not_know_is_shown_in_the_english_of_the_status(self):
+        status = {"crowdgpt_update": 1, "version": "5.0", "state": "waiting", "text": "A step of a newer client.", "key": "step_from_the_future",
+                  "reason": "A new reason.", "reason_key": "reason_from_the_future", "file": 0, "files": 0, "attempt": 1, "attempts": 2, "wait": 3}
+        old = {k: v for k, v in status.items() if k not in ("key", "reason_key")}       # a status without keys at all
+        results, _, _ = run_page({"languages": ["de"], "status": status}, {"languages": ["fr"], "status": old})
+        for got in results:
+            self.assertEqual((got["status"], got["reason"]), (status["text"], status["reason"]))
+
+    def test_the_page_before_the_first_status_and_after_the_connection_is_lost_is_translated(self):
+        status = {"crowdgpt_update": 1, "version": "4.26", "state": "downloading", "text": "Downloading the update.", "key": "step_downloading",
+                  "reason": "", "reason_key": "", "file": 3, "files": 9, "attempt": 0, "attempts": 0, "wait": 0}
+        done = dict(status, state="done", text="Update finished. CrowdGPT is starting.", key="step_done")
+        results, _, words = run_page(
+            *[{"languages": [l], "status": status, "drop": 5} for l in ("en", "fr", "tr")],
+            *[{"languages": [l], "status": done, "drop": 1} for l in ("en", "de")],
+            {"languages": ["fr"], "status": None})
+        for got, lang in zip(results[:3], ("en", "fr", "tr")):
+            self.assertEqual((got["status"], got["bar"], got["count"]), (words["lost"][lang], "bar indet", ""))
+        for got, lang in zip(results[3:5], ("en", "de")):
+            self.assertEqual(got["status"], words["step_done"][lang])      # the last words stay once the program is over
+        self.assertEqual(results[5]["status"], words["preparing"]["fr"])  # nothing came back yet
+        self.assertEqual(results[5]["h1"], "Mise à jour de CrowdGPT")
+
+    def test_the_page_stays_self_contained_and_keeps_its_english_without_a_script(self):
+        page = client._UPDATE_HTML
+        self.assertIn('<html lang="en">', page)
+        self.assertIn('<span id="h1a">Updating </span><span class="app">CrowdGPT</span>', page)
+        self.assertIn('<div id="status">Preparing the update.</div>', page)
+        self.assertIn("<title>CrowdGPT</title>", page)
+        self.assertNotRegex(page, r"Accept-Language|localStorage\.setItem|document\.cookie")      # no saved setting, nothing sent about the machine
 
 
 class StatusServerTest(ScreenCase):

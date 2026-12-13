@@ -72,9 +72,15 @@ What someone running or operating the client can notice.
   else, and its status address (`/crowdgpt-update-status`, GET only) gives the step, the counts and
   the version, nothing about the machine or the account. `CROWDGPT_UPDATE_SCREEN=0` keeps the
   terminal lines only. A start that finds its package never creates any of this.
+- The update screen is translated into the dashboard's five languages (English, French, Spanish,
+  German, Turkish). The page picks one from the browser's language list (the system language in
+  the desktop window), matching the primary subtag (`fr-CA` is French), English otherwise; there is
+  no setting. The status gains a message key for its text and its reason (`key`, `reason_key`) next
+  to the unchanged English; the terminal `[update]` lines stay English. In a browser the tab now
+  reads "Updating CrowdGPT" in the chosen language; the desktop window's title stays "CrowdGPT".
 - Known limits: the desktop launchers do not restart the client, so after the retries run out a
   volunteer has to start it again (the window keeps saying so until it is closed). The update
-  screen is in English only, and needs pywebview and a display on the desktop.
+  screen needs pywebview and a display on the desktop, and speaks only the dashboard's five languages (English otherwise).
 
 **New options and commands**
 
