@@ -1,4 +1,4 @@
-# Change decisions
+# Decision records
 
 Design decisions taken while changing the client, written down so that agents and future
 contributors can see why the code is the way it is before they change it, and so that the
