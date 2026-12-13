@@ -22,6 +22,13 @@ CARDS = [{"idx": 0, "name": "RTX 4090", "vram_gb": 24.0, "arch_ok": True, "arch_
          {"idx": 2, "name": "GT 710", "vram_gb": 2.0, "arch_ok": False, "arch_needed": "sm_35"}]
 
 
+def _torch(**cuda):
+    """A torch of our own for the client: the stub in client.torch is shared with the other test files."""
+    return mock.patch.object(client, "torch", types.SimpleNamespace(
+        cuda=types.SimpleNamespace(is_available=lambda: True, **cuda),
+        device=lambda name: types.SimpleNamespace(type="cuda", index=int(name.split(":")[1]))))
+
+
 class _Choice(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
@@ -91,8 +98,7 @@ class FromTheNextRound(_Choice):
                                  auto_detect_vram_budget=mock.DEFAULT, apply_vram_override=mock.DEFAULT, install_hard_vram_cap=mock.DEFAULT,
                                  _reset_attention_choice=mock.DEFAULT, _low_vram_reason=lambda *_a: None, _rocm_profile=lambda: {},
                                  _check_arch_compat=lambda i: (ok.get(i, False), "", "")), \
-             mock.patch.object(client.torch.cuda, "device_count", return_value=count, create=True), \
-             mock.patch.object(client.torch.cuda, "get_device_name", return_value="RTX 4090", create=True):
+             _torch(device_count=lambda: count, get_device_name=lambda _i: "RTX 4090"):
             client._do_backend_setup("auto", 0.0, self.events)
         return client._MULTI_GPU_INDICES
 
@@ -128,8 +134,7 @@ class FromTheNextRound(_Choice):
 class EachCardItsOwnMemory(unittest.TestCase):
     def setUp(self):
         self.free = {0: (23 * GB, 24 * GB), 1: (11 * GB, 12 * GB)}
-        for p in (mock.patch.object(client.torch.cuda, "mem_get_info", side_effect=lambda i: self.free[i], create=True),
-                  mock.patch.object(client.torch.cuda, "is_available", return_value=True, create=True),
+        for p in (_torch(mem_get_info=lambda i: self.free[i]),
                   mock.patch.object(client, "_uma_ram_ceiling_gb", return_value=None),
                   mock.patch.dict(client.memory_config, clear=True),
                   mock.patch.multiple(client, train_backend="CUDA", train_device=types.SimpleNamespace(type="cuda", index=0))):
@@ -168,8 +173,7 @@ class EachCardItsOwnMemory(unittest.TestCase):
         def build(_bn, dev, **_kw):
             seen.append((dev.index, client.memory_config["ram_gb"])); raise RuntimeError("stop here")
         with mock.patch.multiple(client, SotaGPT=build, _check_arch_and_warn=lambda *_a: True, _host_ram_guard_enabled=lambda: False,
-                                 install_hard_vram_cap=mock.DEFAULT, _clear_accel_cache=mock.DEFAULT), \
-             mock.patch.object(client.torch, "device", side_effect=lambda s: types.SimpleNamespace(type="cuda", index=int(s.split(":")[1]))):
+                                 install_hard_vram_cap=mock.DEFAULT, _clear_accel_cache=mock.DEFAULT):
             primary = types.SimpleNamespace(main_device=types.SimpleNamespace(type="cuda", index=0))
             client._MultiGpuMicrobatchRunner(primary, None, [0, 1], "CUDA", 2, 2048, None, None, False, _Events())
         self.assertEqual([i for i, _ in seen], [1])
@@ -184,8 +188,7 @@ class SidebarReadings(unittest.TestCase):
         uuids = {0: "bbbb", 1: "aaaa"}      # nvidia-smi lists the cards in another order than CUDA
         with mock.patch.object(client, "_LAST_AUTOCAST", "bf16"), \
              mock.patch.object(client.shutil, "which", return_value="/usr/bin/nvidia-smi"), \
-             mock.patch.object(client.torch.cuda, "is_available", return_value=True, create=True), \
-             mock.patch.object(client.torch.cuda, "get_device_properties", side_effect=lambda i: types.SimpleNamespace(uuid=uuids[i]), create=True), \
+             _torch(get_device_properties=lambda i: types.SimpleNamespace(uuid=uuids[i])), \
              mock.patch.object(client.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=self.OUT)) as run:
             return client._gpu_live_reading(*args), run.call_count
 
