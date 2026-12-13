@@ -16,8 +16,8 @@ Covers:
 
 from __future__ import annotations
 
+import ast
 import gzip
-import inspect
 import json
 import os
 import struct
@@ -26,7 +26,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import numpy as np
+try:  # not in the stdlib-only CI job; the encoding tests skip there, the negotiation ones still run
+    import numpy as np
+except ImportError:
+    np = None
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -37,6 +40,14 @@ def _stub_client():
     except ImportError:
         from tests import test_coordinator_rejected as base
     return base.client
+
+
+def _source(name):
+    """Source of a top-level function in the repo's client.py. Not inspect.getsource on the stub
+    client: that is a copy in a temp folder test_coordinator_rejected deletes when its own tests end."""
+    src = (REPO / "client.py").read_text(encoding="utf-8")
+    node = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == name)
+    return ast.get_source_segment(src, node)
 
 
 def _real_client():
@@ -87,9 +98,9 @@ class EngramQ4NegotiationTests(unittest.TestCase):
 
     def test_headers_advertise_engram_q4_capability(self):
         self.assertEqual(self.client.ENGRAM_CODEC_CAPABILITY, "q4")
-        hw_src = inspect.getsource(self.client._hardware_headers)
+        hw_src = _source("_hardware_headers")
         self.assertIn('"X-Client-Engram-Codec": ENGRAM_CODEC_CAPABILITY', hw_src)
-        run_src = inspect.getsource(self.client.run_single_round_wrapper)
+        run_src = _source("run_single_round_wrapper")
         self.assertIn('h["X-Client-Engram-Codec"] = ENGRAM_CODEC_CAPABILITY', run_src)
         self.assertIn('"engramCodec": _engram_codec', run_src)
 
