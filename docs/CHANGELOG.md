@@ -245,8 +245,13 @@ the real coordinator (no unreleased code was allowed to submit).
 ### Found on the way, not fixed here
 
 - On a ROCm card (gfx1201), an fp32 task runs about 13 times slower than bf16 (one block's
-  forward pass: 80 ms against 2.9 ms).
-- In fp32 the client reserved 14.25 GB against a 13.79 GB budget on a 16 GB card.
+  forward pass: 80 ms against 2.9 ms). Addressed in #259.
+- In fp32 the client reserved 14.25 GB against a 13.79 GB budget on a 16 GB card. Addressed in #274.
 - After a round, the card can still report the client's released memory as in use; the next
   start in the same process then waits for "other programs" to free it.
-- A round that raises is logged and the headless client still exits 0.
+- When the host-RAM guard refuses a placement outside a cohort, the client fetches the task and the
+  weights and builds the model again every 10 s, with no back-off; a model build that runs out of
+  memory does the same.
+
+A round that raises is logged and the headless client still exits 0: that is intended, a failed
+round is not a failure of the client (non-zero codes are for the client itself failing).
