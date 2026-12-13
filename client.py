@@ -7843,10 +7843,11 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
         emit('log', "ROCm profile: gfx=%s arch_supported=%s bf16=%s bnb8=%s budget=%.2f GB" % (
             prof.get("gfx") or "?", prof.get("arch_supported"), prof.get("bf16"), prof.get("bnb8"), memory_config["ram_gb"]))
 
-def _check_updates_between_rounds(emit, stop=None):
+def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
     """Install a newer release and restart. The task that just ended is usually still uploading, and a restart
     would kill that upload: the training loops pass `stop` (true once the user wants to stop), and a release that
-    is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later."""
+    is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later.
+    `resume` says, right before the restart, whether the new client starts training by itself."""
     try:
         mode = _update_mode()
         if mode in ("off", "pending"): return
@@ -7858,7 +7859,7 @@ def _check_updates_between_rounds(emit, stop=None):
             emit('log', f"🔄 Version {version} is ready: restarting as soon as the upload finishes."); emit('status', 'waiting')
             while _upload_active() and not stop(): time.sleep(0.5)
             if stop(): return
-        if check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); _restart_self(resume_training=True)
+        if check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); _restart_self(resume_training=resume())
     except Exception: pass
 
 def _idle_update_start(api, every=1800.0, first=60.0):
@@ -8288,7 +8289,8 @@ class Api:
     def _check_updates_between_rounds(self):
         if self.no_update: return
         training = getattr(self, "thread", None) is threading.current_thread()
-        _check_updates_between_rounds(self.emit, (lambda: self.stop_event.is_set() or self.stop_after_current_event.is_set()) if training else None)
+        _check_updates_between_rounds(self.emit, (lambda: self.stop_event.is_set() or self.stop_after_current_event.is_set()) if training else None,
+                                      resume=lambda: self.thread is not None and self.thread.is_alive())
 
     def _round_cap_reached(self, round_count):
         if not self.max_rounds or round_count < self.max_rounds: return False
