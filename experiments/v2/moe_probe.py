@@ -393,8 +393,6 @@ def main():
     out = {"device": str(DEV), "vocab": V, "dim": D, "layers": L, "experts": N_EXP,
            "topK": TOP_K, "hExp": H_EXP, "hDense": H_DENSE}
 
-    if a.skip_baselines:
-        windows = windows
     if not a.skip_baselines:
         torch.manual_seed(0)
         dense = Net(moe=False).to(DEV)

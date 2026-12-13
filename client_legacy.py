@@ -1789,7 +1789,7 @@ class EngramMemory(nn.Module):
         idx_cpu = idx.detach().cpu()
         px = torch.cat([torch.zeros_like(idx_cpu[:, :1]), idx_cpu[:, :-1]], dim=1)
         hi = (px * 1000003 + idx_cpu) % ENG_NUM_BUCKETS
-        uq, inv = torch.unique(hi.reshape(-1), return_inverse=True)
+        uq, inv = torch.unique(hi.reshape(-1), dim=0, return_inverse=True)
         cr = self.table(uq)
         out = cr[inv].view(idx.shape[0], idx.shape[1], DIM)
         return out.to(self.device)

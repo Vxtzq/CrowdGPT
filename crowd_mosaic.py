@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+import math
+
 import torch
 
 from crowd_solo import chunked_solo_ce, split_layers
@@ -223,7 +225,7 @@ def local_delta(model, *, slices: list[tuple[int, int]], k: int, x, y, steps: in
     groups = [{"params": [p for _, p in params], "lr": lr}]
     if head is not None:
         head_params = [p for _, p in head.named_parameters()]
-        if float(head_lr_mult) != 1.0:
+        if not math.isclose(float(head_lr_mult), 1.0, rel_tol=1e-12, abs_tol=0.0):
             groups.append({"params": head_params, "lr": lr * float(head_lr_mult),
                            "is_head": True})
         else:

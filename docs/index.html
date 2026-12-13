@@ -1671,7 +1671,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
         <input
           type="search"
           id="lb-search"
-          class="lb-search"
+          class="lb-search" aria-label="Search by username"
           placeholder="Search by username…"
           data-i18n-placeholder="contrib.full.search"
           autocomplete="off"
@@ -1772,9 +1772,9 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
       </div>
 
       <div class="form-field">
-        <label data-i18n="submit.file.label">Or upload files</label>
+        <label for="submit-files" data-i18n="submit.file.label">Or upload files</label>
         <div class="file-drop" id="file-drop" role="button" tabindex="0" aria-label="Upload files">
-          <input type="file" id="submit-files" multiple accept=".txt,.md,.json,.jsonl,.csv">
+          <input type="file" id="submit-files" aria-label="Upload files" multiple accept=".txt,.md,.json,.jsonl,.csv">
           <div class="drop-icon" aria-hidden="true">⇪</div>
           <div class="drop-hint" data-i18n="submit.file.hint">Click or drag files here</div>
           <div class="drop-types" data-i18n="submit.file.types">.txt, .md, .json, .jsonl, .csv - max 50 MB</div>
@@ -5567,7 +5567,13 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
   var currentSignature = '';
 
   function normalize(raw) {
-    return String(raw || '').replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').trim();
+    var lines = String(raw || '').replace(/\r\n/g, '\n').split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i];
+      while (l.endsWith(' ') || l.endsWith('\t')) l = l.slice(0, -1);
+      lines[i] = l;
+    }
+    return lines.join('\n').trim();
   }
 
   function hashString(str) {           // FNV-1a 32-bit
@@ -5592,7 +5598,9 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
     var re = /(https?:\/\/[^\s<>"']+)/g, last = 0, m;
     while ((m = re.exec(text)) !== null) {
       var urlText = m[0], after = '';
-      var trailing = urlText.match(/[),.;!?]+$/);
+      var _ti = urlText.length;
+      while (_ti > 0 && "),.;!?".indexOf(urlText.charAt(_ti - 1)) >= 0) _ti--;
+      var trailing = _ti < urlText.length ? [urlText.slice(_ti)] : null;
       if (trailing) { after = trailing[0]; urlText = urlText.slice(0, -after.length); }
 
       if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));

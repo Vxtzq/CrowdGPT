@@ -1,6 +1,7 @@
 """MOSAIC: slicing, median-clipped uploads, outer step, slice-local training."""
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 
@@ -243,7 +244,7 @@ def test_head_skip_lets_the_head_see_the_slice_input():
     def skip_mag(model):
         return float(model.solo_heads["0"].skip.weight.abs().max())
 
-    assert skip_mag(plain) == 0.0, "the skip path must stay untouched when it is off"
+    assert not skip_mag(plain), "the skip path must stay untouched when it is off"
     assert skip_mag(skipping) > 0.0, "head_skip must give the skip path a gradient"
     # The head is still client-local: no head tensor may reach the wire.
     delta = local_delta(skipping, slices=skipping.mosaic_splits, k=0, x=x, y=y,
@@ -262,7 +263,7 @@ def test_fit_head_trains_the_head_and_freezes_the_trunk():
     x, y = _batch(2, 4)
     loss = fit_head(model, slices=model.mosaic_splits, k=0, x=x, y=y, steps=5,
                     lr=1e-2, loss_chunk=4)
-    assert loss == loss  # finite, not nan
+    assert math.isfinite(loss)  # finite, not nan
     moved = {n: float((p.detach() - before_head[n]).abs().max())
              for n, p in head.named_parameters() if not n.startswith("skip.")}
     assert all(v > 0 for v in moved.values()), f"head did not move: {moved}"

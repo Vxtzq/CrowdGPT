@@ -47,7 +47,7 @@ def jepa_step(seed: int, step: int, alpha: float) -> bool:
     Keep lambda * (1 - alpha) roughly constant when changing alpha (the paper's guidance). alpha = 0 always applies it."""
     if not 0.0 <= alpha <= 1.0:
         raise ValueError("alpha must be in [0, 1]")
-    if alpha == 0.0:
+    if alpha <= 0.0:
         return True
     h = hashlib.sha256(f"crowd-jepa:{int(seed)}:{int(step)}".encode()).digest()
     u = int.from_bytes(h[:8], "big") / 2**64

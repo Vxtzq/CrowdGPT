@@ -102,7 +102,7 @@ class PersistenceTest(_Base):
     def test_value_survives_a_restart(self):
         self.record("fp32", 450.0)
         saved = json.loads(self.path.read_text(encoding="utf-8"))
-        self.assertEqual(list(saved["devices"].values())[0]["fp32"]["tok_s"], 450.0)
+        self.assertEqual(next(iter(saved["devices"].values()))["fp32"]["tok_s"], 450.0)
         # A fresh interpreter, i.e. a restarted client, reading the same file.
         out = Path(self.tmp.name) / "headers.json"
         code = ("import json, sys; from pathlib import Path; import client; "

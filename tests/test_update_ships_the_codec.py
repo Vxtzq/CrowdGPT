@@ -75,18 +75,18 @@ class UpdateShipsTheCodecTest(unittest.TestCase):
         self._http()
         self.C._REMOTE_EXTRA.pop("crowd_sparse.py", None)
         got = self.C._download_new_client("9.9", SHA(CODE), SHA(HTML))
-        self.assertEqual(len(got), 2)
+        self.assertEqual(got, (CODE, HTML, None))
 
     def test_a_tampered_module_is_refused(self):
         self._http(sparse=SPARSE + "# injected\n")
         self.C._REMOTE_EXTRA["crowd_sparse.py"] = SHA(SPARSE)
-        self.assertIsNone(self.C._download_new_client("9.9", SHA(CODE), SHA(HTML)))
+        self.assertEqual(self.C._download_new_client("9.9", SHA(CODE), SHA(HTML)), (None, None, None))
 
     def test_a_module_that_does_not_compile_is_refused(self):
         broken = "def (:\n"
         self._http(sparse=broken)
         self.C._REMOTE_EXTRA["crowd_sparse.py"] = SHA(broken)
-        self.assertIsNone(self.C._download_new_client("9.9", SHA(CODE), SHA(HTML)))
+        self.assertEqual(self.C._download_new_client("9.9", SHA(CODE), SHA(HTML)), (None, None, None))
 
     def test_apply_update_writes_three_files_and_keeps_backups(self):
         import tempfile
