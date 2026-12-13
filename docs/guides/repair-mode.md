@@ -141,10 +141,11 @@ A repair restarts the client, so it never runs over work in progress:
 - **When a launcher manages the files** (`--no-update`), it is refused.
 - **Training cannot start** while a repair runs, and only one repair runs at a time.
 
-This is the dashboard while a round trains, after a repair call was sent straight to the client's
-API. The line above the buttons is the client's own refusal:
+This is the dashboard while a round trains: the Repair button is disabled and the notice says why.
+A repair call sent straight to the client's API at that moment was refused by the client itself
+(its event stream answered `repair_result {"ok": false, "code": "training"}`):
 
-<img src="../screenshots/dashboard-repair-refused-while-training.png" width="640" alt="Dashboard while a round trains: the Repair button is disabled and the log line shows the client refusing a repair">
+<img src="../screenshots/dashboard-repair-refused-while-training.png" width="640" alt="Dashboard while a round trains: the Repair button is disabled and the notice says to stop training first">
 
 (The round in this picture is real but runs offline against the repository's fake coordinator,
 with the small CPU model of `crowdgpt-offline-round`; its loss means nothing.)
@@ -280,9 +281,10 @@ file.
 ## 9b. Dashboard: report and restart
 
 The lines of the repair go to the dashboard's log, an overlay shows that it is running, and the
-client then restarts itself. After the restart the notice is gone:
+client then restarts itself. In the web UI the open tab reloads by itself once the restarted client
+answers. After the restart the notice is gone:
 
-<img src="../screenshots/dashboard-after-repair.png" width="640" alt="Dashboard after the repair and restart: no notice">
+<img src="../screenshots/dashboard-after-repair.png" width="640" alt="The same browser tab after the repair and restart: the dashboard, no notice">
 
 If the repair fails, nothing restarts and the notice says so.
 
