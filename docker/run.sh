@@ -178,21 +178,20 @@ is_detached_up() {
     [ "$up" = 1 ] && [ "$detach" = 1 ]
 }
 
-# Where the web UI listens (host networking), and whether it asks for a token
-# (same rule as the client: always for `token`, off loopback for `auto`).
+# Where the web UI is published on the host, and whether it asks for a token. Inside the
+# container it listens on 0.0.0.0, which is not loopback, so `auto` asks for one as `token` does.
 web_hint() {
     [ "$(env_or_dotenv CROWDGPT_WEB)" = "1" ] || return 0
-    local host port auth url_host loopback=0 token=""
-    host="$(env_or_dotenv CROWDGPT_WEB_HOST)"; host="${host:-127.0.0.1}"
+    local host port auth url_host token=""
+    host="$(env_or_dotenv CROWDGPT_WEB_PUBLISH)"; host="${host:-127.0.0.1}"
     port="$(env_or_dotenv CROWDGPT_WEB_PORT)"; port="${port:-8765}"
     auth="$(env_or_dotenv CROWDGPT_WEB_AUTH)"; auth="${auth:-auto}"
     case "$host" in
-        127.*|::1|localhost) url_host=localhost; loopback=1 ;;
-        0.0.0.0|::) url_host=localhost ;;
+        127.*|::1|localhost|0.0.0.0|::) url_host=localhost ;;
         *:*) url_host="[$host]" ;;
         *) url_host="$host" ;;
     esac
-    if [ "$auth" = "token" ] || { [ "$auth" = "auto" ] && [ "$loopback" = 0 ]; }; then
+    if [ "$auth" != "none" ]; then
         token=" (token: see logs)"
     fi
     echo "[run.sh] Web UI: http://${url_host}:${port}${token}" >&2

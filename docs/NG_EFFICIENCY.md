@@ -84,6 +84,16 @@ python tools/bench_throughput.py --steps 20 --attn fastest        # kernel pick
 python tools/bench_throughput.py --steps 20 --no-ckpt             # if it fits
 ```
 
+`--profile` adds a per-phase breakdown of one step (embedding, blocks,
+head forward/backward, both optimizers), with the device synchronised at
+every boundary: read the shares, not the total. On MPS it also splits the
+vocab projection's backward into the split-K input gradient and the weight
+gradient.
+
+```bash
+python tools/bench_throughput.py --device mps --steps 5 --profile
+```
+
 `config.attention`, `config.attentionTried` and `config.compile` in the JSON
 record what ran. Before this change the harness did not synchronise MPS, so
 earlier Apple-silicon tokens/s from it are optimistic.
