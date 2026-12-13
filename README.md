@@ -208,6 +208,22 @@ pip install -r requirements.txt
 python client.py
 ```
 
+### Developing with uv
+
+To work on the code from a checkout, [uv](https://docs.astral.sh/uv/) can create an isolated
+`.venv/` with pinned versions (`pyproject.toml` and `uv.lock`). Volunteers do not need it: the
+installers and Docker images keep using `requirements*.txt`.
+
+```bash
+uv sync --extra cpu                          # or --extra cuda / rocm / xpu: pick exactly one
+uv run python client.py --headless --anon    # the client; same arguments as `python client.py`
+uv run pytest                                # the tests, in parallel; add --cov for coverage
+```
+
+`uv sync` also installs the test tools (pytest and friends) and the desktop window's Qt backend on
+Linux (about 200 MB). Run it again after a `git pull` to update the environment. Windows with an
+AMD GPU (DirectML) is not covered: use `install.bat` there.
+
 # ▶️ Running
 
 The installer adds a `crowdgpt` command and a desktop / Start Menu shortcut. The app opens a window by default.
