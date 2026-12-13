@@ -22,7 +22,7 @@ unset _var
 #   CROWDGPT_ENGRAM      - enables/disables engram training (default: 1)
 #   CROWDGPT_PASSWORD    - password for --user login
 #   CROWDGPT_TOKEN       - pre-existing bearer token
-#   CROWDGPT_ROCM_AUTOUPDATE - allows auto-update on ROCm (default here: 1)
+#   CROWDGPT_ROCM_AUTOUPDATE - deprecated; on ROCm the client reads 0 as CROWDGPT_NO_UPDATE=1
 
 if [ "$(id -u)" = "0" ]; then
     # 1. Optional NVIDIA device node creation for hosts without nvidia-container-toolkit.
@@ -65,8 +65,11 @@ if [ "$(id -u)" = "0" ]; then
     exec gosu "$USER_NAME" "$SELF" "$@"
 fi
 
-# Updates are on unless CROWDGPT_NO_UPDATE=1; client.py also needs this to update on ROCm.
-export CROWDGPT_ROCM_AUTOUPDATE="${CROWDGPT_ROCM_AUTOUPDATE:-1}"
+# Updates are on unless CROWDGPT_NO_UPDATE=1. CROWDGPT_ROCM_AUTOUPDATE is deprecated and no longer set
+# here: the client warns whenever it is set and, on a ROCm build of PyTorch only, reads 0 as
+# CROWDGPT_NO_UPDATE=1 (the entrypoint cannot tell the backend, so it leaves that to the client).
+# An empty value from Compose counts as unset.
+[ -z "${CROWDGPT_ROCM_AUTOUPDATE:-}" ] && unset CROWDGPT_ROCM_AUTOUPDATE
 
 # The files the client's signed updater replaces. Everything else comes from the image.
 UPDATABLE=(client.py client.html crowd_sparse.py)

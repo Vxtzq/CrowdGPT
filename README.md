@@ -304,6 +304,7 @@ and `--vram-gb` are honored for the checks.
 | `CROWDGPT_TOKEN` / `CROWDGPT_PASSWORD` | Credentials for headless runs |
 | `CROWDGPT_EMAIL` | Email for `--register` |
 | `CROWDGPT_VRAM_GB` | Same as `--vram-gb` |
+| `CROWDGPT_LOW_VRAM` | Low-VRAM mode for NVIDIA (CUDA) cards with about 2 GB: attention in 64-query tiles, the vocabulary weight in RAM, CPU AdamW in chunks, and a 768 MiB CUDA reserve. It starts self-tests and is on automatically for the GeForce MX250, when `VRAM ≤ 2 GB` is selected (or `--vram-gb 2`), and after a cohort round on a CUDA card up to 4 GB runs out of GPU memory. `1` forces it on, `0` turns it off. Only the MX250 has been tested on real hardware |
 | `CROWDGPT_OPTIM_OFFLOAD` | `auto` (default), `1` or `0`. Keeps AdamW state for GPU-resident parameters in host RAM so small cards keep the head and more blocks on the GPU. `auto` uses it on CUDA with fp32 AdamW when it improves the placement and enough RAM is free (~12 GB); `1` always (CUDA + fp32 AdamW); `0` off |
 | `CROWDGPT_ENGRAM=0` | Don't train the engram table (same as `--no-engram`) |
 | `CROWDGPT_HOST_RAM_GUARD` | `1` (default) or `0`. Refuses placements and VRAM-degrade rungs whose estimated host-RAM footprint (streamed/offloaded weights, grads, optimizer moments, engram, flat weights) would leave less than the reserve free, instead of swapping the OS into a freeze. `0` restores legacy behavior |
@@ -341,7 +342,9 @@ While the dashboard is running:
 
 ### Updates
 
-The client checks for updates on start and between rounds. An update is only installed if its manifest is signed with the maintainer's key, so a compromised repository or account can't push code to clients. `--no-update` skips the check. Headless and web runs install signed updates automatically, the desktop app asks first. Set `CROWDGPT_UPDATE_POLICY=off` to stay on the version you have. Details in [SECURITY.md](./SECURITY.md).
+The client checks for updates on start and between rounds. An update is only installed if its manifest is signed with the maintainer's key, so a compromised repository or account can't push code to clients. `--no-update` (or `CROWDGPT_NO_UPDATE=1`) skips the check. Headless and web runs install signed updates automatically, the desktop app asks first. Set `CROWDGPT_UPDATE_POLICY=off` to stay on the version you have. Details in [SECURITY.md](./SECURITY.md).
+
+**AMD (ROCm) installs update like the others.** Up to version 4.23, a client on a ROCm build of PyTorch skipped the update check unless `CROWDGPT_ROCM_AUTOUPDATE=1` was set, which only the Docker images did, so an install made with `install.sh` stayed on its version without saying so. If you are on 4.23 or older with an AMD GPU outside Docker, update once by hand (run the installer again from outside the install folder, or start the client once with `CROWDGPT_ROCM_AUTOUPDATE=1`); later releases arrive on their own. `CROWDGPT_ROCM_AUTOUPDATE` is now deprecated and the client warns when it is set; to turn updates off, set `CROWDGPT_NO_UPDATE=1` (any backend, in or out of Docker). On ROCm, `CROWDGPT_ROCM_AUTOUPDATE=0` is read as `CROWDGPT_NO_UPDATE=1` for now; other values, and any value on other backends, do nothing.
 
 When releasing a client change, bump `CLIENT_VERSION` in `client.py` to a strictly newer value and re-sign `docs/version.txt` (the client fetches `docs/version.txt.sig`). Clients ignore a version they already run, so re-signing the same version will not reach anyone.
 
