@@ -85,7 +85,7 @@ if exist "client.py" if exist ".git" ( set "REPO_DIR=." & goto have_repo )
 if exist "%REPO_DIR%\.git" goto have_repo
 if exist "%REPO_DIR%" ( echo ERROR: %REPO_DIR% is not a git repo & pause & exit /b 1 )
 echo Cloning %REPO_URL% into %REPO_DIR% ...
-git clone "%REPO_URL%" "%REPO_DIR%"
+git clone -b main "%REPO_URL%" "%REPO_DIR%"
 if errorlevel 1 ( echo ERROR: git clone failed & pause & exit /b 1 )
 :have_repo
 cd /d "%REPO_DIR%"

@@ -91,7 +91,7 @@ class RepairCase(unittest.TestCase):
             if url == client.VERSION_URL: body = self.manifest
             elif url == client.VERSION_SIG_URL: body = (sign(self.seed, self.manifest) + "\n").encode()
             else:
-                name = url[len(client.PACKAGE_URL):]
+                name = {client.CLIENT_URL: "client.py", client.HTML_URL: "client.html"}.get(url) or url[len(client.PACKAGE_URL):]
                 failure = self.failing[name].pop(0) if self.failing.get(name) else None
                 if isinstance(failure, BaseException): raise failure
                 body = self.released[name] if failure is None else failure(self.released[name])
@@ -117,7 +117,8 @@ class RepairCase(unittest.TestCase):
 
     def downloads(self):
         """Names of the files asked for, without the manifest and its signature."""
-        return [u[len(client.PACKAGE_URL):] for u in self.asked if u not in (client.VERSION_URL, client.VERSION_SIG_URL)]
+        urls = {client.CLIENT_URL: "client.py", client.HTML_URL: "client.html"}
+        return [urls.get(u) or u[len(client.PACKAGE_URL):] for u in self.asked if u not in (client.VERSION_URL, client.VERSION_SIG_URL)]
 
     def assert_released(self):
         """Every file is the released one, and nothing temporary is left."""

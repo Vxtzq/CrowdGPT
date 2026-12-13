@@ -143,12 +143,9 @@ log = logging.getLogger("client")
 CLIENT_FILE = Path(__file__)
 
 CLIENT_VERSION = "4.26"
-# Where the repository is served from. The signed manifest is always read from `main`; the files of
-# a release come from the commit the manifest names (`_release_base`), and from `main` only when it
-# names none (a release signed before the `commit:` line existed).
-RAW_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/"
-PACKAGE_URL = RAW_URL + "main/"
-VERSION_URL = PACKAGE_URL + "docs/version.txt"
+VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
+CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
+HTML_URL    = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.html"
 VERSION_SIG_URL = VERSION_URL + ".sig"
 
 UPDATE_PUBKEYS = [
@@ -211,6 +208,7 @@ def ed25519_verify(public_key, message, signature):
 # entry point and keeps the trust root (release version, signed manifest, self-update), because it
 # is what the installer and every already-installed updater fetch by name.
 PACKAGE = "crowdgpt"
+PACKAGE_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/"
 # Which files make up a release is said by its signed manifest alone: besides client.py and
 # client.html, one `file <path>: <sha256>` line for each. Its `root: <folder>/` lines name the folders
 # the release owns whole: a file in one that the manifest does not list makes a build a development
@@ -256,18 +254,13 @@ def _parse_manifest(manifest_bytes):
     lines, folders ending with "/". A path `_signed_path` refuses, a root that is not a folder, a path
     named twice or a malformed hash raises ValueError: the manifest is refused whole. Clients from
     before these lines read them as keys they do not know, and ignore them.
-
-    `commit` is the git commit the release's files are downloaded from (`_release_base`). It is
-    kept only when it is exactly 40 lowercase hex digits, so it can never reach a URL as anything
-    else; a malformed one, or two of them, are dropped as if the line were absent.
     """
     lines = [l.strip() for l in manifest_bytes.decode("utf-8").replace("\r\n", "\n").split("\n") if l.strip()]
-    m, roots, commits = {"version": lines[0], "files": {}}, [], []
+    m, roots = {"version": lines[0], "files": {}}, []
     for l in lines[1:]:
         if ":" in l:
             k, v = l.split(":", 1)
-            if k.strip().lower() == "commit": commits.append(v.strip())
-            elif k.startswith("file "):
+            if k.startswith("file "):
                 path, h = k[5:].strip(), v.strip().lower()
                 if not _signed_path(path) or path in m["files"] or not _is_sha256(h): raise ValueError(f"bad manifest line: {l}")
                 m["files"][path] = h
@@ -277,31 +270,15 @@ def _parse_manifest(manifest_bytes):
                 roots.append(v.strip())
             else: m[k.strip().lower()] = v.strip()
     m["roots"] = tuple(roots)
-    if len(commits) == 1 and _is_commit(commits[0]): m["commit"] = commits[0]
     return m
 
 def _is_sha256(h): return isinstance(h, str) and len(h) == 64 and all(c in "0123456789abcdef" for c in h)
-
-def _is_commit(c): return isinstance(c, str) and re.fullmatch(r"[0-9a-f]{40}", c) is not None
-
-def _release_base(m):
-    """The URL, ending with "/", under which the files of the release parsed as `m` are downloaded:
-    the commit its signed manifest names, else `main` (a release signed before `commit:` existed).
-    The one place that decides this: every file of a release (client.py, client.html, the package)
-    is fetched from the base this returns, and only the manifest itself is always read from `main`."""
-    commit = m.get("commit") if isinstance(m, dict) else None
-    return RAW_URL + commit + "/" if _is_commit(commit) else PACKAGE_URL
 
 # sha256 of each package file, as listed by the signed manifest that was read last, and its roots.
 _REMOTE_EXTRA = {}
 _REMOTE_ROOTS = []
 # [manifest bytes, signature text] of that manifest; empty when the last read failed.
 _REMOTE_MANIFEST = []
-
-def _remote_base():
-    """`_release_base` of the manifest read last (`_REMOTE_MANIFEST`); `main` when there is none."""
-    try: return _release_base(_parse_manifest(_REMOTE_MANIFEST[0]))
-    except Exception: return PACKAGE_URL
 
 def _fetch_remote_version():
     del _REMOTE_MANIFEST[:]
@@ -328,10 +305,9 @@ def _fetch_remote_version():
     except Exception: return None, None, None
 
 def _download_new_client(expected_version, expected_hash_py=None, expected_hash_html=None):
-    base = _remote_base()           # the release's own commit: the same files the manifest hashed
     try:
-        response = requests.get(base + "client.py", timeout=60); response.raise_for_status(); code = response.text
-        response = requests.get(base + "client.html", timeout=60); response.raise_for_status(); html = response.text
+        response = requests.get(CLIENT_URL, timeout=60); response.raise_for_status(); code = response.text
+        response = requests.get(HTML_URL, timeout=60); response.raise_for_status(); html = response.text
     except Exception as e:
         log.warning(f"Could not download client update: {e}"); return None
     if not (_is_sha256(expected_hash_py) and _is_sha256(expected_hash_html)): return None
@@ -406,12 +382,11 @@ _LOCAL_MANIFESTS = (RELEASE_FILE, "docs/version.txt")
 # stale cached copy) is waited out instead of being taken for a development build.
 PENDING_FILE = PACKAGE + "/release-pending.txt"
 
-def _read_signed(base, name, version=CLIENT_VERSION, accept=None):
-    """(manifest bytes as signed, signature text, parsed manifest) of the signed manifest `name` on
-    disk if it is of `version` (None: of any) and `accept(parsed)` holds, else None. Never raises.
+def _signed_manifest(base, name, version=CLIENT_VERSION):
+    """The signed manifest `name` on disk, parsed, if it is of `version` (None: of any), else None.
+    Never raises.
 
-    A file counts only if its signature verifies with the keys embedded in this file; that is
-    checked last, so a manifest that would be refused anyway is not verified.
+    A file counts only if its signature verifies with the keys embedded in this file.
     """
     try:
         raw = (base / name).read_bytes()
@@ -419,37 +394,9 @@ def _read_signed(base, name, version=CLIENT_VERSION, accept=None):
         for manifest in dict.fromkeys((raw, raw.replace(b"\r\n", b"\n"))):
             m = _parse_manifest(manifest)
             if version is not None and m["version"] != version: return None   # of another release: not worth verifying
-            if accept is not None and not accept(m): return None
-            sig = (base / (name + ".sig")).read_text(encoding="ascii")
-            if _verify_manifest(manifest, sig): return manifest, sig, m
+            if _verify_manifest(manifest, (base / (name + ".sig")).read_text(encoding="ascii")): return m
     except Exception: pass
     return None
-
-def _signed_manifest(base, name, version=CLIENT_VERSION):
-    """The signed manifest `name` on disk, parsed, if it is of `version` (None: of any), else None. Never raises."""
-    found = _read_signed(base, name, version)
-    return found[2] if found else None
-
-def _handoff_release(base):
-    """The release an update handed over (PENDING_FILE), as `_fetch_remote_version` would return it, or None.
-
-    Only a handoff that names a commit counts: the signed manifest the old client installed from is
-    then used as it is, with no network read of the manifest, so the files installed are exactly that
-    release's even if a newer one was published since. It becomes the manifest read last
-    (`_REMOTE_MANIFEST` and the globals that go with it), so `_remote_base` and `_save_release` use it.
-    A handoff without a commit (a release signed before `commit:` existed), or none, gives None:
-    the caller then reads the live manifest from `main`, as before.
-    """
-    def usable(m):
-        return bool(m.get("commit") and m["files"] and _is_sha256(m.get("sha256_clientpy", "").lower())
-                    and _is_sha256(m.get("sha256_clienthtml", "").lower()))
-    found = _read_signed(base, PENDING_FILE, accept=usable)
-    if found is None: return None
-    manifest, sig, m = found
-    hash_py, hash_html = m["sha256_clientpy"].lower(), m["sha256_clienthtml"].lower()
-    _REMOTE_EXTRA.clear(); _REMOTE_EXTRA.update(m["files"]); _REMOTE_ROOTS[:] = m["roots"]
-    _REMOTE_MANIFEST[:] = [manifest, sig]
-    return m["version"], hash_py, hash_html
 
 def _local_release(base):
     """The signed manifest of this client's version that the files on disk are, parsed, or None."""
@@ -799,31 +746,6 @@ def _update_screen_desktop():
 # the few minutes during which the CDN may still serve a manifest and files of two different pushes.
 _PACKAGE_RETRY_DELAYS = (5, 15, 30, 60, 120, 300)
 
-def _live_release_instead_of_handoff(base, fetched):
-    """After the last attempt under a handoff that names a commit failed: True when the live signed
-    manifest says something else and installing that worked, else False (the caller reports the failure).
-
-    The commit can be gone from GitHub (a squash or rebase merge gave it a new id, or it was never
-    pushed), and then retrying it for ever helps nobody. The live manifest, read from `main` and
-    verified like every other, is then taken when it is a newer release (the existing path: its
-    client.py replaces this one, which fetches its own package) or the same version with a different
-    manifest, that is, another commit to download the same version from. The same manifest is not
-    tried again: it is the one that just failed. Nothing is installed that its hashes do not pin."""
-    try:
-        handoff = _handoff_release(base)
-        if handoff is None: return False                             # no handoff with a commit: nothing to fall back from
-        handed = bytes(_REMOTE_MANIFEST[0])
-        live = _fetch_remote_version()
-        remote = live[0]
-        if not remote or not _REMOTE_MANIFEST or bytes(_REMOTE_MANIFEST[0]) == handed: return False
-        if _parse_version(remote) < _parse_version(CLIENT_VERSION): return False
-        log.warning(f"the commit the update named could not be downloaded; trying the live signed release {remote}")
-        _install_package(base, fetched, release=live)
-        return True
-    except RuntimeError as e:
-        log.warning(f"the live signed release does not help either: {e}")
-        return False
-
 def _ensure_package():
     """Make the package match this client.py when an update left it behind; otherwise touch nothing.
 
@@ -835,11 +757,7 @@ def _ensure_package():
         each with its hash. The package is imported; the network is not used.
       - an update to finish: the updater left the signed manifest of this version (PENDING_FILE), or
         there is no package at all (the first update from a single-file client). The files the
-        signed release lists are fetched, each checked against its hash before any is written, from
-        the commit that manifest names (`_release_base`). When the handoff names one, that manifest
-        is the release (`_handoff_release`); otherwise the live manifest is read from `main`. If
-        every attempt under a handoff commit fails, the live manifest gets one chance to take over
-        (`_live_release_instead_of_handoff`): that commit may no longer exist.
+        signed release lists are fetched, each checked against its hash before any is written.
       - anything else is a development build: its files are used as they are, even with some
         missing or added, and nothing is fetched, replaced or refused. Dev mode
         (crowdgpt/client/core/package_state.py) says how they differ from the release.
@@ -857,7 +775,6 @@ def _ensure_package():
             return _install_package(base, fetched)
         except RuntimeError as e:
             if delay is None:
-                if _live_release_instead_of_handoff(base, fetched): return
                 _package_progress("failed", reason=str(e))
                 raise RuntimeError(
                     f"{e}. CrowdGPT {CLIENT_VERSION} cannot start without its {PACKAGE}/client folder. Nothing "
@@ -883,18 +800,12 @@ def _must_fetch(base):
 def _install_package(base, fetched, release=None, backup=False):
     """One attempt of `_ensure_package`. `fetched` keeps the verified downloads between attempts.
     `_repair` passes the `release` it has just read (version, client.py hash, client.html hash) and
-    `backup=True`: a file that is replaced then stays next to the new one as `<name>.bak`.
-    Every file is downloaded from `_remote_base()`: the commit of the manifest in `_REMOTE_MANIFEST`."""
-    if release is None:
-        _package_progress("checking")
-        # An update that names its commit finishes with exactly the release it was told to install
-        # (the manifest of the handoff), whatever has been published since; the manifest is not read.
-        release = _handoff_release(base)
+    `backup=True`: a file that is replaced then stays next to the new one as `<name>.bak`."""
+    if release is None: _package_progress("checking")
     remote, hash_py, hash_html = release or _fetch_remote_version()
     if remote and _parse_version(remote) > _parse_version(CLIENT_VERSION):
-        # Only without a commit to go by (the handoff names none, or there is no handoff): a newer
-        # release was published before this one got its package, and `main` no longer serves the
-        # files of this version. Take the entry point of that release, as the updater would have.
+        # A newer release was published before this one got its package: the files of this version
+        # are no longer served. Take the entry point of that release, as the updater would have.
         downloaded = _download_new_client(remote, hash_py, hash_html)
         if downloaded and _apply_update(downloaded):
             log.warning(f"release {remote} replaced {CLIENT_VERSION} before its package was fetched; restarting as {remote}")
@@ -908,7 +819,6 @@ def _install_package(base, fetched, release=None, backup=False):
     if not _REMOTE_EXTRA:
         raise RuntimeError(f"the signed release {remote} lists no {PACKAGE} files (it was signed before the package existed)")
     for name in set(fetched) - set(_REMOTE_EXTRA): del fetched[name]       # no longer part of the release
-    url_base = _remote_base()                                              # the signed commit, else main
     for name, want in _REMOTE_EXTRA.items():
         target = base / name
         try:
@@ -920,7 +830,7 @@ def _install_package(base, fetched, release=None, backup=False):
         _package_progress("downloading", name=name)
         try:
             # The bytes as served: the hash must not depend on the charset the server declares.
-            r = requests.get(url_base + name, timeout=60); r.raise_for_status(); code = r.content
+            r = requests.get(PACKAGE_URL + name, timeout=60); r.raise_for_status(); code = r.content
         except Exception as e:
             raise RuntimeError(f"could not download {name}: {e}") from e
         if hashlib.sha256(code).hexdigest() != want:

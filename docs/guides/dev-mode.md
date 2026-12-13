@@ -41,7 +41,7 @@ anything.
 As soon as `client.py` has checked and imported its package, it asks the package to judge the
 files. This happens on every start that gets that far, in every mode.
 
-Code: the call in [client.py](../../client.py#L1087); `_note_package_state` in
+Code: the call in [client.py](../../client.py#L997); `_note_package_state` in
 [crowdgpt/client/core/package_state.py](../../crowdgpt/client/core/package_state.py#L32). The whole
 check lives in that one module.
 
@@ -62,9 +62,9 @@ crowdgpt/release.txt
 crowdgpt/release.txt.sig
 ```
 
-Code: `_local_release` in [client.py](../../client.py#L454), which `client.py` also reads before
+Code: `_local_release` in [client.py](../../client.py#L401), which `client.py` also reads before
 importing the package (it is how a start knows the package is its own version); the files are written by
-`_save_release` in [client.py](../../client.py#L478).
+`_save_release` in [client.py](../../client.py#L425).
 
 ## 3. Signature valid, and for this version?
 
@@ -118,8 +118,11 @@ reads.
 In dev mode the client logs one line at start with the number of files and the first three names.
 `release` and `unknown` log nothing.
 
-On a checkout of this branch before it is released, almost everything differs, because
-`docs/version.txt` still describes the previous release:
+A checkout of `dev`, the work-in-progress branch where pull requests merge, is normally a development
+build: its signed files change before the next release is signed, so they differ from the
+`docs/version.txt` it holds, which still describes the previous release. A checkout of `main`, which
+only ever holds signed releases, is in the state `release`. The example below is a checkout of `dev` with the
+restructured layout, before it is released: almost everything differs.
 
 ```
 02:51:11 [INFO] dev mode: 147 file(s) differ from the signed release 4.23 (client.py, client.html, crowdgpt/__init__.py, ...); they are used as they are, and updates are offered, never installed unasked

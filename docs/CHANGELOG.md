@@ -49,21 +49,14 @@ What someone running or operating the client can notice.
   against the signed list.
 - `scripts/sign_release.py` writes that list. **A release from this branch must be signed with the new script**,
   otherwise updated clients cannot fetch their package.
-- A release names the commit that holds its files (`commit:` line of the signed manifest, written by
-  `scripts/sign_release.py release`, which now makes two commits itself: the release files, then the
-  manifest on top). The new `client.py` downloads `client.py`, `client.html` and every package file from
-  that commit, and only the manifest from `main`, so a change merged into `main` after signing no longer
-  breaks an *updating* client; finishing an update uses the manifest the old client installed from, so it
-  installs exactly that release even if a newer one is online. If that commit is gone from GitHub (a squash
-  or rebase merge, never pushed), the last retry reads the live manifest once and installs that when it is
-  a newer release or the same version at another commit. A manifest without the line keeps the old
-  behaviour (files from `main`, a newer release replaces this `client.py`). **Still merge nothing into a
-  signed file between signing and the next release**: fresh installs and checkouts come from `main` and
-  judge release or development build by the files there (a changed signed file makes them a development
-  build), and already-released clients ignore the line and fetch `client.py` and `client.html` from
-  `main`. `verify` also checks the files at the signed commit, byte for byte as clients download them
-  (hashes are of the committed bytes; a file stored with CRLF is refused; `.gitattributes` stores LF),
-  and a release that deletes or renames a release file commits that with the release.
+- Branches: `dev` is the work-in-progress branch, where pull requests merge and a release is prepared; `main` holds
+  releases only, every commit on it a signed release, and clients use it; `install.sh` / `install.bat` now clone it
+  explicitly (`git clone -b main`), whatever the repository's default branch. A release is
+  brought into `main` from `dev` in one push. CI checks the signature on pushes to `main` and on pull requests that
+  target it, not on `dev`, where a checkout is normally a development build. `scripts/sign_release.py release`
+  commits nothing; it refuses a file git would store with CRLF (clients hash the bytes they download; `.gitattributes`
+  keeps `*.py`, `client.html` and the manifest LF) and leaves a release file deleted or renamed since HEAD out of the
+  manifest.
 - The dashboard's GPU reading stops when the window closes (or the web server stops) instead of polling
   for ever.
 - The update no longer fetches separate helper files (`crowd_sparse.py`, `crowd_dash.py`, `mx250_*.py`): they are

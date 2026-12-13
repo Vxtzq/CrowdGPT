@@ -131,7 +131,7 @@ if [[ "$DIR_EXPLICIT" -eq 1 ]]; then
     if [[ ! -d "$REPO_DIR/.git" ]]; then
         [[ -e "$REPO_DIR" ]] && die "$REPO_DIR exists but is not a git repo."
         log "Cloning $REPO_URL into $REPO_DIR ..."
-        git clone "$REPO_URL" "$REPO_DIR" || die "git clone failed"
+        git clone -b main "$REPO_URL" "$REPO_DIR" || die "git clone failed"
     fi
 elif [[ -f "$SCRIPT_DIR/client.py" && -d "$SCRIPT_DIR/.git" ]]; then
     REPO_DIR="$SCRIPT_DIR"
@@ -142,7 +142,7 @@ elif [[ -d "$REPO_DIR/.git" ]]; then
 else
     [[ -e "$REPO_DIR" ]] && die "$REPO_DIR exists but is not a git repo."
     log "Cloning $REPO_URL into $REPO_DIR ..."
-    git clone "$REPO_URL" "$REPO_DIR" || die "git clone failed"
+    git clone -b main "$REPO_URL" "$REPO_DIR" || die "git clone failed"
 fi
 cd "$REPO_DIR"
 
