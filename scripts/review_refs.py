@@ -19,8 +19,8 @@ a repository that never had it is not a failure. ``check --at REV`` is for the m
 updates the audit after the code or the docs moved; it exits 1 when something drifted, and
 prints where each symbol is now.
 
-Exit codes: 0 fine, 1 a reference, ID or status is wrong (or ``--at`` found drift),
-2 the data could not be read.  Standard library only.
+Exit codes: 0 fine, 1 a reference, ID, status or category is wrong (or ``--at`` found drift),
+2 the data could not be read or the ``--at`` revision does not exist.  Standard library only.
 """
 from __future__ import annotations
 
@@ -40,7 +40,8 @@ PAGE = REVIEW / "changemap.html"
 STATUSES = ("open", "resolved")
 ID_RE = re.compile(r"^Q\d{3,}$")
 COVERAGE = ("explained", "partial", "missing")
-#: Order of the sections of OPEN_QUESTIONS.md; the data is written in the same order.
+#: Order of the sections on the client in OPEN_QUESTIONS.md; ``build`` sorts the modules by it and
+#: ``validate`` rejects a category that is not listed.
 CATEGORIES = ("screen", "behaviour", "client architecture", "model design", "training process", "tooling")
 #: Where the references of an item live, and at which revision each list is verified.
 ENTRY_SIDES = (("before", "before"), ("after", "after"), ("docs", "after"))
@@ -104,6 +105,8 @@ def validate(data: dict) -> list[str]:
             problems.append(f"{qid}: resolved without `resolution` (a list of references to the doc lines that answer it)")
         elif status == "open" and item.get("resolution"):
             problems.append(f"{qid}: open but has a `resolution`; set status to resolved or remove it")
+        if kind == "module" and item.get("category") not in CATEGORIES:
+            problems.append(f"{qid}: category {item.get('category')!r} is not one of {CATEGORIES}")
         if kind != "contradiction" and item.get("coverage") not in COVERAGE:
             problems.append(f"{qid}: coverage {item.get('coverage')!r} is not one of {COVERAGE}")
     return problems
@@ -123,6 +126,10 @@ class Repo:
         if rev not in self._have:
             self._have[rev] = self._git("cat-file", "-e", f"{rev}^{{commit}}").returncode == 0
         return self._have[rev]
+
+    def exists(self, rev: str) -> bool:
+        """True when ``rev`` names a commit of this clone (a branch, tag, SHA or ``HEAD``)."""
+        return self._git("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}").returncode == 0
 
     def resolve(self, rev: str) -> str:
         return self._git("rev-parse", rev).stdout.strip() or rev
@@ -169,6 +176,10 @@ def problem_with(repo: Repo, rev: str, ref: dict):
 def cmd_check(args) -> int:
     data = load()
     repo = Repo()
+    if args.at and not repo.exists(args.at):
+        print(f"revision {args.at!r} does not exist in this clone (git rev-parse --verify failed); "
+              f"fetch it or pass another commit, branch or tag", file=sys.stderr)
+        return 2
     bad = validate(data)
     checked = skipped = drift = 0
     skipped_revs = set()
@@ -225,10 +236,6 @@ def counts(rows) -> str:
     return ", ".join(f"{sum(1 for r in rows if r.get('coverage') == k)} {k}" for k in COVERAGE)
 
 
-def tag(item: dict) -> str:
-    return f"**{item['id']}** `{item['status']}`"
-
-
 def render(data: dict) -> str:
     entries, modules, contradictions = data["entries"], data["modules"], data.get("contradictions", [])
     asked = [c for c in contradictions] + [i for i in entries + modules if i.get("question")]
@@ -267,6 +274,14 @@ def render(data: dict) -> str:
         "4. Run `python3 scripts/review_refs.py build` to regenerate this file and `python3 scripts/review_refs.py check` "
         "to verify the references. `check --at HEAD` lists the references that moved since the audit.",
         "",
+        "## For maintainers: the pinned commits",
+        "",
+        f"`before` is upstream `main` at `{data['before'][:7]}`; `after` is `{data['after'][:7]}`, the last commit of #256 "
+        "before this audit. A squash merge of #256 drops that commit from the history, and then `check` only prints "
+        "\"revision not available\" and verifies nothing. After #256 merges, run "
+        "`python3 scripts/review_refs.py check --at <merge commit>`; if it is clean, set `after` in `changemap-data.json` "
+        "to that commit (the dashboard links follow it), otherwise fix the references it lists first, then re-run `build`.",
+        "",
     ]
 
     def block(item: dict, title: str, lead: str, body: list[str]) -> list[str]:
@@ -302,7 +317,7 @@ def render(data: dict) -> str:
     out += ["## Questions on the client", "",
             "One section per category: screen, behaviour, client architecture, model design, training process, tooling.", ""]
     category = None
-    for m in modules:
+    for m in sorted(modules, key=lambda m: CATEGORIES.index(m["category"]) if m["category"] in CATEGORIES else len(CATEGORIES)):
         if not m.get("question"):
             continue
         if m["category"] != category:

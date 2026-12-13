@@ -7,7 +7,9 @@ by a reader.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import os
 import shutil
 import subprocess
@@ -124,6 +126,23 @@ class ValidateTest(unittest.TestCase):
         self.assertTrue(any("no question" in p for p in rr.validate(data)))
 
 
+class CategoryTest(unittest.TestCase):
+    def test_an_unknown_category_is_reported(self):
+        data = _data()
+        data["modules"][0]["category"] = "vibes"
+        self.assertTrue(any("category" in p and "vibes" in p for p in rr.validate(data)))
+
+    def test_client_sections_follow_the_category_order(self):
+        data = _data()
+        base = data["modules"][0]
+        data["modules"] = [dict(base, id=f"Q{3 + n:03d}", category=c, item=f"item-{c}")
+                           for n, c in enumerate(reversed(rr.CATEGORIES))]
+        text = rr.render(data)
+        positions = [text.index(f"### {c.capitalize()}") for c in rr.CATEGORIES]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(text.count("### Screen"), 1)
+
+
 class RenderTest(unittest.TestCase):
     def test_links_are_relative_to_docs_review(self):
         self.assertEqual(rr.link(_ref("crowdgpt/client/x.py", "10-40")),
@@ -145,6 +164,29 @@ class RenderTest(unittest.TestCase):
         before = copy.deepcopy(data)
         rr.render(data)
         self.assertEqual(data, before)
+
+
+class CheckAtRevisionTest(unittest.TestCase):
+    """``check --at`` with a revision that does not exist must fail loudly, not skip everything."""
+
+    def run_check(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = rr.main(["check", *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_an_unknown_revision_exits_2_with_a_message(self):
+        code, out, err = self.run_check("--at", "no-such-revision-" + "f" * 12)
+        self.assertEqual(code, 2)
+        self.assertIn("does not exist", err)
+        self.assertNotIn("skipped", out)
+
+    def test_an_existing_revision_is_accepted(self):
+        if not rr.Repo().exists("HEAD"):
+            self.skipTest("not a git checkout")
+        code, _, err = self.run_check("--at", "HEAD")
+        self.assertIn(code, (0, 1))
+        self.assertEqual(err, "")
 
 
 class CheckAgainstGitTest(unittest.TestCase):

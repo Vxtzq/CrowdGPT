@@ -136,7 +136,7 @@ mark{background:var(--mark);color:inherit;border-radius:2px}
 fetch('changemap-data.json').then(r => r.json()).then(DATA => {
 
 const BEFORE_URL = "https://github.com/Vxtzq/CrowdGPT/blob/" + DATA.before + "/";
-const AFTER_URL = "https://github.com/LaTrissTitude/CrowdGPT/blob/" + DATA.after + "/";
+const AFTER_URL = "https://github.com/Vxtzq/CrowdGPT/blob/" + DATA.after + "/";
 const MODS = DATA.modules || [];
 const CONTRA = DATA.contradictions || [];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -150,7 +150,7 @@ document.getElementById("sub").innerHTML =
   `${DATA.entries.length} changes in ${scopes.length} scopes, and ${MODS.length} client modules and screens audited for documentation. ` +
   `Before: <code>Vxtzq/CrowdGPT</code> <code>main</code> at <code>${DATA.before.slice(0,7)}</code>. After: #256 at <code>${DATA.after.slice(0,7)}</code>. ` +
   `Every line range was checked against its revision (<code>scripts/review_refs.py check</code>). ` +
-  `The same questions are listed in <a href="OPEN_QUESTIONS.md">OPEN_QUESTIONS.md</a>.`;
+  `The same questions are listed in <a href="https://github.com/Vxtzq/CrowdGPT/blob/main/docs/review/OPEN_QUESTIONS.md" target="_blank" rel="noopener">OPEN_QUESTIONS.md</a>.`;
 function hl(text, q){ const t = esc(text); if (!q) return t;
   const n = esc(q), i = t.toLowerCase().indexOf(n.toLowerCase()); if (i < 0) return t;
   return t.slice(0, i) + "<mark>" + t.slice(i, i + n.length) + "</mark>" + t.slice(i + n.length); }

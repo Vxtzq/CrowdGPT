@@ -222,6 +222,7 @@ of the round function. Cross-module names are written `module.name`.
   `docs/TUNING-MODEL-JUDGING.md`, and "Run locally through UV" in the README.
 - Updated for the new paths: `SECURITY.md`, `DOCKER.md`, `docs/ARCHITECTURE.md`,
   `docs/ROCM_TUNING.md` and the NG and HiveMind documents.
+- `docs/review/` holds an audit of the documentation (every change and client module mapped to the docs that explain it, 148 numbered open questions, 7 contradictions between docs and code) and `scripts/review_refs.py`, which verifies it; nothing in it is answered or changed yet.
 
 ### Verification
 
@@ -246,4 +247,3 @@ the real coordinator (no unreleased code was allowed to submit).
 - After a round, the card can still report the client's released memory as in use; the next
   start in the same process then waits for "other programs" to free it.
 - A round that raises is logged and the headless client still exits 0.
-- `docs/review/` holds an audit of the documentation (every change and client module mapped to the docs that explain it, 148 numbered open questions, 7 contradictions between docs and code) and `scripts/review_refs.py`, which verifies it; nothing in it is answered or changed yet.

@@ -21,6 +21,10 @@ Coverage: *explained* = the documentation says how and why; *partial* = what, wi
 3. In `changemap-data.json`, set the item's `status` to `resolved` and add `resolution`: a list of references (`file`, `lines`, `symbol`) to the lines that now answer it.
 4. Run `python3 scripts/review_refs.py build` to regenerate this file and `python3 scripts/review_refs.py check` to verify the references. `check --at HEAD` lists the references that moved since the audit.
 
+## For maintainers: the pinned commits
+
+`before` is upstream `main` at `225d8c6`; `after` is `9ec61f2`, the last commit of #256 before this audit. A squash merge of #256 drops that commit from the history, and then `check` only prints "revision not available" and verifies nothing. After #256 merges, run `python3 scripts/review_refs.py check --at <merge commit>`; if it is clean, set `after` in `changemap-data.json` to that commit (the dashboard links follow it), otherwise fix the references it lists first, then re-run `build`.
+
 ## Contradictions
 
 The documentation says one thing and the code does another. Which is right, and what should the other say?
@@ -41,13 +45,13 @@ Status: `open`
 - Code does: `accum` is the task's `targetAccumSteps` only in a cohort that sent one; otherwise it is `max(1, round(131072 / (batch * sequence)))`, a fixed target of 131,072 tokens per optimizer step. `targetOptimizerSteps` appears nowhere in the code. [`crowdgpt/client/training/rounds.py:161`](../../crowdgpt/client/training/rounds.py#L161)
 - Question: Which rule is current, and why a 131,072-token target? What should the README say, and should the paragraph about `targetOptimizerSteps` and 500 micro-steps be removed?
 
-### Q003 · Engram learning rate: independent of the base rate, or the same?
+### Q003 · Engram learning rate: what its default is, and what a pool does to it
 
 Status: `open`
 
-- Docs say: `CROWDGPT_CLIENT_ENGRAM_LR` defaults to `1e-4` and is independent of the base learning rate. [`README.md:385`](../../README.md#L385)
-- Code does: Its default is the same `lr` as the base (the task's `targetLr`, or 1e-4), so the two move together; in a cohort with a server `targetLr` both are forced to it and the variable is ignored. [`crowdgpt/client/training/adamw.py:37-49`](../../crowdgpt/client/training/adamw.py#L37-L49)
-- Question: Is the engram rate meant to follow the server's `targetLr`? What should the README say about the default, and about the cohort override?
+- Docs say: `CROWDGPT_CLIENT_ENGRAM_LR`: "Engram learning rate, default `1e-4`. Independent of the base lr". [`README.md:385`](../../README.md#L385)
+- Code does: Independent of the base rate in one respect only: `CROWDGPT_CLIENT_LR` does not change it. Its default is the `lr` the round passes in, which is the task's `crossCheck.targetLr` when the server sends one and 1e-4 otherwise, so by default it equals the base rate. In a cohort whose `targetLr` comes from the server, both rates are forced to it and `CROWDGPT_CLIENT_ENGRAM_LR` is ignored (the client logs it). [`crowdgpt/client/training/adamw.py:37-49`](../../crowdgpt/client/training/adamw.py#L37-L49)
+- Question: The README is right that the base-rate variable does not move the engram rate, but wrong that the default is a fixed `1e-4`, and it does not say that a pool ignores the variable. Should it say "defaults to the task's `targetLr` (1e-4 when none is sent); ignored in a pool"? Is it intended that both rates are equal by default?
 
 ### Q004 · SOLO: 2 modules or 4
 
@@ -689,7 +693,7 @@ Code: [`crowdgpt/client/device/batch_sizing.py:8-42`](../../crowdgpt/client/devi
 
 Status: `open` · coverage: partial
 
-technical_paper.md §4.3 describes CPU &#62; 85 %, a 1.5 GB VRAM-growth margin and 4 debounce samples, but the code uses `cpu_busy_pct = 98`, `vram_other_gb = 8`, `samples_needed = 20` at a 6 s interval: which values are intended, why, and does the dashboard show why training paused?
+Q005 covers which thresholds are right (technical_paper.md §4.3 against `cpu_busy_pct = 98`, `vram_other_gb = 8`, `samples_needed = 20`). What remains here: why were these values chosen (what use of the machine should pause training, and what is the cost of pausing too eagerly or too late), and does the dashboard tell the user that training paused because the machine is in use, and by which measure?
 
 Code: [`crowdgpt/client/device/autopause.py:32-111`](../../crowdgpt/client/device/autopause.py#L32-L111), [`crowdgpt/client/device/autopause.py:93-126`](../../crowdgpt/client/device/autopause.py#L93-L126). Docs: [`docs/technical_paper.md:88-88`](../../docs/technical_paper.md#L88), [`docs/project-architecture.md:127-127`](../../docs/project-architecture.md#L127).
 

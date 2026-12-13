@@ -5485,7 +5485,7 @@
     }
    ],
    "coverage": "partial",
-   "question": "technical_paper.md §4.3 describes CPU > 85 %, a 1.5 GB VRAM-growth margin and 4 debounce samples, but the code uses `cpu_busy_pct = 98`, `vram_other_gb = 8`, `samples_needed = 20` at a 6 s interval: which values are intended, why, and does the dashboard show why training paused?"
+   "question": "Q005 covers which thresholds are right (technical_paper.md §4.3 against `cpu_busy_pct = 98`, `vram_other_gb = 8`, `samples_needed = 20`). What remains here: why were these values chosen (what use of the machine should pause training, and what is the cost of pausing too eagerly or too late), and does the dashboard tell the user that training paused because the machine is in use, and by which measure?"
   },
   {
    "id": "Q081",
@@ -8485,7 +8485,7 @@
   {
    "id": "Q003",
    "status": "open",
-   "title": "Engram learning rate: independent of the base rate, or the same?",
+   "title": "Engram learning rate: what its default is, and what a pool does to it",
    "doc": [
     {
      "file": "README.md",
@@ -8500,9 +8500,9 @@
      "symbol": "def _build_optimizers"
     }
    ],
-   "says_doc": "`CROWDGPT_CLIENT_ENGRAM_LR` defaults to `1e-4` and is independent of the base learning rate.",
-   "says_code": "Its default is the same `lr` as the base (the task's `targetLr`, or 1e-4), so the two move together; in a cohort with a server `targetLr` both are forced to it and the variable is ignored.",
-   "question": "Is the engram rate meant to follow the server's `targetLr`? What should the README say about the default, and about the cohort override?",
+   "says_doc": "`CROWDGPT_CLIENT_ENGRAM_LR`: \"Engram learning rate, default `1e-4`. Independent of the base lr\".",
+   "says_code": "Independent of the base rate in one respect only: `CROWDGPT_CLIENT_LR` does not change it. Its default is the `lr` the round passes in, which is the task's `crossCheck.targetLr` when the server sends one and 1e-4 otherwise, so by default it equals the base rate. In a cohort whose `targetLr` comes from the server, both rates are forced to it and `CROWDGPT_CLIENT_ENGRAM_LR` is ignored (the client logs it).",
+   "question": "The README is right that the base-rate variable does not move the engram rate, but wrong that the default is a fixed `1e-4`, and it does not say that a pool ignores the variable. Should it say \"defaults to the task's `targetLr` (1e-4 when none is sent); ignored in a pool\"? Is it intended that both rates are equal by default?",
    "kind": "contradiction"
   },
   {
