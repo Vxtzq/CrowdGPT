@@ -62,6 +62,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
+      attestations: write # actions/attest-build-provenance uploads here
 
     strategy:
       fail-fast: false
@@ -150,10 +151,38 @@ jobs:
             python -c "import torch"
             python client.py --help
           '
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
+            image --severity HIGH,CRITICAL --exit-code 1 "$image_ref"
           cosign sign --yes -a "channel=$channel" "$image_ref"
+          {
+            echo "IMAGE_REF=$image_ref"
+            echo "IMAGE_DIGEST=$digest"
+            echo "IMAGE_NAME=$image"
+          } >> "$GITHUB_ENV"
 
           # Checks may finish out of order across runs.
           current_build=$(image_build "$moving_tag")
           if (( build_number >= current_build )); then
             docker buildx imagetools create --prefer-index=false --tag "$moving_tag" "$image_ref"
           fi
+
+      - name: Generate SBOM and attest provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE_NAME }}
+          subject-digest: ${{ env.IMAGE_DIGEST }}
+          push-to-registry: false
+
+      - name: Generate SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE_REF }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.backend }}.spdx.json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ matrix.backend }}
+          path: sbom-${{ matrix.backend }}.spdx.json

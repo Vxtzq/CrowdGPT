@@ -7,7 +7,7 @@
 #   podman build -f docker/rocm-base.Dockerfile --build-arg GFX_TARGETS="gfx1200 gfx1201" \
 #     -t crowdgpt-rocm-base:gfx120x docker
 
-ARG PYTHON_IMAGE=python:3.12-slim-bookworm
+ARG PYTHON_IMAGE=python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
 
 FROM ${PYTHON_IMAGE} AS torch
 # Space-separated GPU targets; each needs a torch "device-<target>" extra in AMD's index.
