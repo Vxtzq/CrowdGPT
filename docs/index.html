@@ -3842,7 +3842,7 @@ async function fetchLeaderboard() {
 /* ============================================================
    LOSS HISTORY GRAPH
    ============================================================ */
-const LOSS_HISTORY_KEY = 'crowdgpt-loss-history-v4';
+const LOSS_HISTORY_KEY = 'crowdgpt-loss-history-v5';
 const MAX_LOSS_POINTS  = 20000;
 const MAX_LOSS_STORED  = 40000;
 let lossHistory = [];
@@ -3901,9 +3901,9 @@ function buildLossSeries(rawData, W) {
   const isInit = filtered.map(d => d.init);
   const pts = raw.slice();
   // Round points are already 3-hour token-weighted averages; leave them intact and smooth only
-  // individual pool points with a token-weighted 90-minute Gaussian window so per-chunk domain
-  // variance averages out to match the round-level curve seamlessly.
-  const WIN_MS = 90 * 60 * 1000;
+  // individual pool points with a lighter token-weighted 45-minute Gaussian window so natural
+  // training texture stays visible while filtering single-chunk outlier spikes.
+  const WIN_MS = 45 * 60 * 1000;
   for (let i = 0; i < raw.length; i++) {
     if (filtered[i].source !== 'pool') continue;
     const lo = Math.max(0, i - 500), hi = Math.min(raw.length, i + 501);
@@ -3917,7 +3917,8 @@ function buildLossSeries(rawData, W) {
     }
     pts[i] = wsum > 0 ? sum / wsum : raw[i];
   }
-  return { pts, ts, isInit, pools: rawData.length, perPoint: 1, windowPools: 121 };
+  const mergedCount = filtered.filter(d => !d.init).length;
+  return { pts, ts, isInit, pools: mergedCount, perPoint: 1, windowPools: 61 };
 }
 
 function renderActivity() {
@@ -3928,6 +3929,7 @@ function renderActivity() {
   const since = Date.now() - 7 * 24 * 3600 * 1000;
   let max = 0;
   (lossHistory || []).forEach(p => {
+    if (p.source === 'init') return;
     const t = Number(p.ts);
     if (!t || t < since) return;
     const d = new Date(t);
@@ -4380,7 +4382,10 @@ async function fetchLossHistory() {
           ts:     p.ts ? p.ts * 1000 : (p.t ? Date.parse(p.t) : 0),
           source: 'pool',
         }));
+        let firstRound = null, firstTs = Infinity;
         for (const rr of rounds) {
+          const ts = rr.ts ? rr.ts * 1000 : (rr.t ? Date.parse(rr.t) : 0);
+          if (ts > 0 && ts < firstTs) { firstTs = ts; firstRound = rr; }
           if (rr.round != null && covered.has(rr.round)) continue;
           // Use the token-weighted round mean (rr.loss) so rounds and pools sit on the same scale
           // instead of jumping down from single-pool outlier peaks (lossMax) where pools begin.
@@ -4391,8 +4396,19 @@ async function fetchLossHistory() {
             round:  rr.round ?? null,
             run,
             tokens: Number(rr.tokens) > 0 ? Number(rr.tokens) : 1,
-            ts:     rr.ts ? rr.ts * 1000 : (rr.t ? Date.parse(rr.t) : 0),
+            ts,
             source: 'round',
+          });
+        }
+        if (firstRound && Number(firstRound.lossMax) > Number(firstRound.loss || 0) && firstTs < Infinity) {
+          out.push({
+            loss:   Number(firstRound.lossMax),
+            step:   0,
+            round:  firstRound.round ?? null,
+            run,
+            tokens: 1,
+            ts:     firstTs - 3 * 3600 * 1000,
+            source: 'init',
           });
         }
         return out;
@@ -5749,15 +5765,28 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
                          tokens: num(p.tokens) > 0 ? num(p.tokens) : 1, ts, source: 'pool' });
             }
           }
+          let firstRound = null, firstTs = Infinity;
           for (const rr of rounds) {
+            const ts = tsOf(rr) ?? 0;
+            if (ts > 0 && ts < firstTs) { firstTs = ts; firstRound = rr; }
             if (rr.round != null && covered.has(rr.round)) continue;
             const rMean = num(rr.loss);
             const loss = (rMean && rMean > 0) ? rMean : (num(rr.lossMax) ?? 0);
-            const ts = tsOf(rr) ?? 0;
             if (loss > 0 && ts > 0) {
               out.push({ loss, step: rr.step ?? null, round: rr.round ?? null, run,
                          tokens: num(rr.tokens) > 0 ? num(rr.tokens) : 1, ts, source: 'round' });
             }
+          }
+          if (firstRound && num(firstRound.lossMax) > (num(firstRound.loss) || 0) && firstTs < Infinity) {
+            out.push({
+              loss: num(firstRound.lossMax),
+              step: 0,
+              round: firstRound.round ?? null,
+              run,
+              tokens: 1,
+              ts: firstTs - 3 * 3600 * 1000,
+              source: 'init',
+            });
           }
           return out;
         } catch (e) { return []; }
