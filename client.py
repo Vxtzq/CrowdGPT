@@ -8010,7 +8010,7 @@ def _dash_observe(api, ev, data):
 
 class Api:
     def __init__(self):
-        self.window = None; self.stop_event = threading.Event(); self.thread = None; self._activity_monitor = None
+        self._window = None; self.stop_event = threading.Event(); self.thread = None; self._activity_monitor = None
         self.stop_after_current_event = threading.Event()
         self._hw_changed = False   # GPU/backend picked mid-run; _rs applies it before the next round
         self.auth_token = None; self.username = None; self.server_url = DEFAULT_SERVER
@@ -9633,7 +9633,10 @@ def run_gui(args):
     if html_template is None: return 4
 
     html_out = render_client_html(html_template, args.server, updates_managed=args.no_update)
-    window = _create_window_safe("CrowdGPT", render_gui_html(html_out), kwargs); api.window = window
+    # Private on purpose: pywebview builds window.pywebview.api by walking every public attribute of the
+    # js_api object. A public Window led it into the native WinForms form, whose property reads from that
+    # thread could wedge the start ("not responding", no "page loaded").
+    window = _create_window_safe("CrowdGPT", render_gui_html(html_out), kwargs); api._window = window
     api._add_sink(PywebviewSink(window, api._ui_ready))
     _dash_start(api)
     if not args.no_update: _idle_update_start(api)
