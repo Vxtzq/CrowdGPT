@@ -43,7 +43,7 @@ None written for this area.
 ## Code
 
 - [device/hardware.py:32](../../../crowdgpt/client/device/hardware.py#L32) (`_pick_cuda_device`).
-- [device/vram_budget.py:11-34](../../../crowdgpt/client/device/vram_budget.py#L11-L34) (`install_hard_vram_cap`).
+- [device/vram_budget.py:12-35](../../../crowdgpt/client/device/vram_budget.py#L12-L35) (`install_hard_vram_cap`).
 - [device/low_vram.py:11-13](../../../crowdgpt/client/device/low_vram.py#L11-L13) (the thresholds).
 - [device/placement.py:8-9](../../../crowdgpt/client/device/placement.py#L8-L9) (`_placement_budget_gb`).
 - Guide: [docs/repo-architecture.md](../../repo-architecture.md), `device/`.

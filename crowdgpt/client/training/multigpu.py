@@ -99,11 +99,12 @@ class _MultiGpuMicrobatchRunner:
             try:
                 vram_budget.install_hard_vram_cap(dev, config.SAFETY_MARGIN_GB)
                 accel._clear_accel_cache(dev)
-                rep = transformer.SotaGPT(
-                    bn, dev, gpu_layers=None, bs=bs, sl=sl,
-                    u8_override=u8_override, act_bytes_override=act_bytes_override,
-                    force_head_cpu=force_head_cpu, optim_offload=False,
-                )
+                with vram_budget._card_budget(dev):
+                    rep = transformer.SotaGPT(
+                        bn, dev, gpu_layers=None, bs=bs, sl=sl,
+                        u8_override=u8_override, act_bytes_override=act_bytes_override,
+                        force_head_cpu=force_head_cpu, optim_offload=False,
+                    )
                 rep.engram.table.to(rep.engram_device)
                 _sync_replica_weights(primary, [rep])
                 rep.train()

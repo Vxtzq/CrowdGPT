@@ -24,20 +24,23 @@ def _dash_start(api):
     try: _gpu_live_start(api)
     except Exception as e: log.warning(f"[dash] GPU box readings disabled: {e}")
 
-def _gpu_live_reading(backend, idx):
+def _gpu_live_reading(backend, idx, several=()):
     """For the overview's GPU box: precision, plus memory in use and temperature of the GPU we train on.
-    NVIDIA only for the last two, through nvidia-smi, which needs no CUDA context; None if nothing is known."""
+    With `several` GPUs, "gpus" has those two for each of them. NVIDIA only, through nvidia-smi, which needs no
+    CUDA context; None if nothing is known."""
     out = {"precision": client_headers._LAST_AUTOCAST} if client_headers._LAST_AUTOCAST else {}
     if str(backend or "").lower() == "cuda" and shutil.which("nvidia-smi"):
-        gpu_uuid = None
-        try:
-            if torch.cuda.is_available(): gpu_uuid = str(torch.cuda.get_device_properties(int(idx)).uuid)
-        except Exception: pass
+        def uuid_of(i):
+            try: return str(torch.cuda.get_device_properties(int(i)).uuid) if torch.cuda.is_available() else None
+            except Exception: return None
         try:
             r = subprocess.run(["nvidia-smi", "--query-gpu=uuid,memory.used,memory.total,temperature.gpu",
-                                "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
+                                "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5,
+                               creationflags=hwprobe._NO_WINDOW)
             if r.returncode == 0:
-                out.update(dash.parse_gpu_query(r.stdout, uuid=gpu_uuid, index=int(idx)) or {})
+                read = lambda i: dash.parse_gpu_query(r.stdout, uuid=uuid_of(i), index=int(i)) or {}
+                out.update(read(idx))
+                if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
         except Exception: pass
     return out or None
 
@@ -49,10 +52,8 @@ def _gpu_live_start(api, every=5.0):
     def run():
         while not stop.is_set():
             try:
-                gpus = hwprobe._BACKEND_CACHE.get("gpus") or []
-                saved = gpu_pin._load_saved_gpu_idx()
-                idx = saved if any(g.get("idx") == saved for g in gpus) else (gpus[0]["idx"] if gpus else 0)
-                r = _gpu_live_reading(api.selected_backend, idx)
+                now = gpu_pin._gpus_event(hwprobe._BACKEND_CACHE.get("gpus") or [])
+                r = _gpu_live_reading(api.selected_backend, now["current"], now["selected"])
                 if r and not stop.is_set(): api.emit('gpu_live', r)
             except Exception: pass
             stop.wait(every)

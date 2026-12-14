@@ -37,5 +37,5 @@ install record (`crowdgpt/release.txt`) or handoff (`crowdgpt/release-pending.tx
 
 - [tests/support/client_files.py:17-29](../../../tests/support/client_files.py#L17-L29) (`copy_client`).
 - [tests/support/client_files.py:36-52](../../../tests/support/client_files.py#L36-L52) (`private_package`).
-- [client.py:792-798](../../../client.py#L792-L798) (`_must_fetch`).
+- [client.py:857-863](../../../client.py#L857-L863) (`_must_fetch`).
 - Guide: [docs/repo-architecture.md](../../repo-architecture.md), "Many tests load a private copy".

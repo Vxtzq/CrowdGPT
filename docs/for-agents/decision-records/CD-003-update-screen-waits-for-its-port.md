@@ -38,5 +38,5 @@ the whole fetch; the terminal still shows progress, and the web UI itself will t
 
 ## Code
 
-- [client.py:641-691](../../../client.py#L641-L691) (`_update_screen_serve`).
+- [client.py:704-754](../../../client.py#L704-L754) (`_update_screen_serve`).
 - Guide: [docs/guides/autoupdate.md](../../guides/autoupdate.md), the update screen.

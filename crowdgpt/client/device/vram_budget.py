@@ -1,5 +1,6 @@
-"""How much device memory the client may use: detection, shared-memory ceiling, hard cap, user override."""
+"""How much device memory the client may use: detection, shared-memory ceiling, hard cap, user override, and the budget of each further card in a multi-GPU run"""
 import logging, os, subprocess
+from contextlib import contextmanager
 import torch
 
 from crowdgpt.client.core import config
@@ -62,17 +63,42 @@ def _uma_ram_ceiling_gb(idx, total_bytes):
     share = max(0.4, min(1.0, share))
     return total_ram * share / 1024**3
 
+def _cuda_budget_gb(idx):
+    """(GB a CUDA/ROCm card can give to training, whether that memory is shared with the system)."""
+    fb, tb = torch.cuda.mem_get_info(idx)
+    total_gb = tb / 1024**3; free_gb = fb / 1024**3
+    usable = max(0.25, min(total_gb, free_gb) - config.SAFETY_MARGIN_GB - config.ALLOCATOR_RESERVE_GB)
+    ceiling = _uma_ram_ceiling_gb(idx, tb)
+    if ceiling is not None: usable = max(0.25, min(usable, ceiling - config.SAFETY_MARGIN_GB))
+    return round(usable, 2), ceiling is not None
+
+def _xpu_budget_gb(idx):
+    total = int(torch.xpu.get_device_properties(idx).total_memory); free = total
+    try: free, _t = torch.xpu.mem_get_info(idx)
+    except Exception: pass
+    total_gb, free_gb = total / 1024**3, int(free) / 1024**3
+    return round(max(0.25, min(total_gb, free_gb) - config.SAFETY_MARGIN_GB - config.ALLOCATOR_RESERVE_GB), 2)
+
+@contextmanager
+def _card_budget(device):
+    """Plan a model for another card of this computer with that card's own free VRAM (and the same VRAM limit).
+    memory_config describes the first card; its budget is back when the block ends."""
+    memory_config = device_state.memory_config
+    first = memory_config.get("ram_gb")
+    try:
+        own = _xpu_budget_gb(device.index) if device.type == "xpu" else _cuda_budget_gb(device.index)[0]
+        cap = float(memory_config.get("cap_gb") or 0.0)
+        memory_config["ram_gb"] = min(own, cap) if cap > 0 else own
+    except Exception as e: log.warning(f"[VRAM] could not read the memory of {device}: {e}; using the first card's budget")
+    try: yield
+    finally: memory_config["ram_gb"] = first
+
 def auto_detect_vram_budget():
     if device_state.train_backend in ("CUDA", "ROCM") and torch.cuda.is_available():
         try:
             idx = device_state.train_device.index if device_state.train_device is not None and device_state.train_device.index is not None else 0
-            fb, tb = torch.cuda.mem_get_info(idx)
-            total_gb = tb / 1024**3; free_gb = fb / 1024**3
-            usable = max(0.25, min(total_gb, free_gb) - config.SAFETY_MARGIN_GB - config.ALLOCATOR_RESERVE_GB)
-            ceiling = _uma_ram_ceiling_gb(idx, tb)
-            if ceiling is not None: usable = max(0.25, min(usable, ceiling - config.SAFETY_MARGIN_GB))
-            device_state.memory_config.update({"ram_gb": round(usable, 2), "is_auto_detected": True,
-                                  "unified": ceiling is not None}); return
+            usable, unified = _cuda_budget_gb(idx)
+            device_state.memory_config.update({"ram_gb": usable, "is_auto_detected": True, "unified": unified}); return
         except Exception: pass
     if device_state.train_backend == "MPS":
         try:
@@ -91,12 +117,7 @@ def auto_detect_vram_budget():
     if device_state.train_backend == "XPU":
         try:
             idx = device_state.train_device.index if device_state.train_device is not None and device_state.train_device.index is not None else 0
-            total = int(torch.xpu.get_device_properties(idx).total_memory); free = total
-            try: free, _t = torch.xpu.mem_get_info(idx)
-            except Exception: pass
-            total_gb, free_gb = total / 1024**3, int(free) / 1024**3
-            usable = max(0.25, min(total_gb, free_gb) - config.SAFETY_MARGIN_GB - config.ALLOCATOR_RESERVE_GB)
-            device_state.memory_config.update({"ram_gb": round(usable, 2), "is_auto_detected": True}); return
+            device_state.memory_config.update({"ram_gb": _xpu_budget_gb(idx), "is_auto_detected": True}); return
         except Exception: pass
     if device_state.train_backend == "DIRECTML": device_state.memory_config.update({"ram_gb": 1.5, "is_auto_detected": True}); return
     try:
@@ -119,5 +140,5 @@ def apply_vram_override(user_gb=0.0):
             if v and float(v) > 0: cap = float(v)
     except ValueError: pass
     new = min(auto, cap) if cap > 0 else auto
-    device_state.memory_config["ram_gb"] = round(new, 2)
+    device_state.memory_config["ram_gb"] = round(new, 2); device_state.memory_config["cap_gb"] = cap
     if cap > 0: device_state.memory_config["is_auto_detected"] = False

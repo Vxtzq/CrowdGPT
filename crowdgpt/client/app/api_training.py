@@ -62,7 +62,9 @@ class TrainingControl:
             self.emit('stop_after_current', {'pending': True})
 
     def _check_updates_between_rounds(self):
-        if not self.no_update: update_policy._check_updates_between_rounds(self.emit)
+        if self.no_update: return
+        training = getattr(self, "thread", None) is threading.current_thread()
+        update_policy._check_updates_between_rounds(self.emit, (lambda: self.stop_event.is_set() or self.stop_after_current_event.is_set()) if training else None)
 
     def _round_cap_reached(self, round_count):
         if not self.max_rounds or round_count < self.max_rounds: return False

@@ -168,6 +168,7 @@ def _install_real_gui_window(testcase):
          mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
          mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
          mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT), \
+         mock.patch.multiple(client.update_policy, _idle_update_start=mock.DEFAULT), \
          mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
          mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
          mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=tcr._TEMPLATE)), \

@@ -1,9 +1,9 @@
-"""Pinning a worker to one GPU (--gpu) or to several (--gpus), and the saved GPU choice."""
+"""Pinning a worker to one GPU (--gpu) or to several (--gpus), the saved GPU choice, and the GPUs ticked in the window (they switch the `--gpus` engine on from the next round)"""
 import hashlib, json, logging, re
 import torch
 
 from crowdgpt.client.core import storage, device_id
-from crowdgpt.client.device import device_state
+from crowdgpt.client.device import device_state, accel
 
 log = logging.getLogger("client")
 
@@ -125,8 +125,41 @@ def _load_saved_gpu_idx():
     return None
 
 
-def _save_saved_gpu_idx(idx):
+def _save_saved_gpu_idx(idx, indices=()):
+    """`index` alone is what every client reads; `indices` is added when several GPUs are ticked."""
     try:
-        storage.GPU_SELECTION_FILE.write_text(json.dumps({"index": int(idx)}))
+        data = {"index": int(idx)}
+        if len(indices) > 1: data["indices"] = [int(i) for i in indices]
+        storage.GPU_SELECTION_FILE.write_text(json.dumps(data))
     except Exception:
         pass
+
+
+def _load_saved_gpus():
+    """Every GPU to train on: the ones named by --gpu/--gpus, else the ones ticked in the window."""
+    if storage._GPU_PIN is not None: return list(storage._MULTI_GPU_INDICES) or [storage._GPU_PIN]
+    try:
+        several = sorted({int(i) for i in json.loads(storage.GPU_SELECTION_FILE.read_text()).get("indices") or []})
+        if len(several) > 1: return several
+    except Exception: pass
+    one = _load_saved_gpu_idx()
+    return [] if one is None else [one]
+
+
+def _gpus_event(gpus):
+    """The page's 'gpus' event: the cards found, the ones ticked, and the first of those."""
+    known = [g["idx"] for g in gpus]
+    picked = [i for i in _load_saved_gpus() if i in known] or known[:1]
+    return {'list': gpus, 'current': picked[0] if picked else 0, 'selected': picked}
+
+
+def _use_ticked_gpus():
+    """Several GPUs ticked in the window turn on the --gpus engine, with the card the model was set up on first.
+    Cards that are gone or that this PyTorch build can't use are left out. --gpu and --gpus are not touched."""
+    if storage._GPU_PIN is not None: return
+    storage._MULTI_GPU_INDICES = []
+    if device_state.train_backend not in ("CUDA", "ROCM"): return
+    first = device_state.train_device.index or 0
+    usable = [i for i in _load_saved_gpus() if i < torch.cuda.device_count() and accel._check_arch_compat(i)[0]]
+    if first in usable and len(usable) > 1:
+        storage._MULTI_GPU_INDICES = [first] + [i for i in usable if i != first]

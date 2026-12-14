@@ -298,8 +298,8 @@ class ReleaseOutOfStepTest(FetchCase):
         for name in self.pending: (self.home / name).unlink()
         (self.home / "client.py").write_text("old", encoding="utf-8")
         (self.home / "client.html").write_text("old", encoding="utf-8")
-        signed_release(client, client.CLIENT_VERSION, self.pins)              # what the updater read
-        self.assertTrue(client._apply_update(("new", "new")))
+        release = signed_release(client, client.CLIENT_VERSION, self.pins)    # what the updater read
+        self.assertTrue(client._apply_update(("new", "new"), release.manifest))
         self.assertEqual(client._signed_manifest(self.home, client.PENDING_FILE)["version"], client.CLIENT_VERSION)
         client._ensure_package()
         self.assertFalse((self.home / client.PENDING_FILE).exists())
@@ -315,7 +315,7 @@ class ReleaseOutOfStepTest(FetchCase):
             with self.assertRaises(Killed):
                 client._ensure_package()
         download.assert_called_once_with("999.0", "a" * 64, "b" * 64)         # the hashes of the signed manifest
-        apply.assert_called_once_with(("py", "html"))
+        apply.assert_called_once_with(("py", "html"), mock.ANY)   # and the manifest it was read from, for the handoff
         restart.assert_called_once()
         self.assertEqual(self.downloads(), [])
         self.assertEqual(self.on_disk(), self.pending)

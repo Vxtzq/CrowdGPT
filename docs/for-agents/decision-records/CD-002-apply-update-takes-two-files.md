@@ -22,9 +22,15 @@ more files").
 The refusal of fewer than two files is clear: a partial update must not replace `client.py` without
 `client.html`. The reason for accepting and ignoring a third item, rather than refusing it, is not
 established. The function is only called by this client's own code
-([client.py:361](../../../client.py#L361), [client.py:810](../../../client.py#L810),
-[client.py:933](../../../client.py#L933)), and an older release never calls the new function (it
+([client.py:415](../../../client.py#L415), [client.py:878](../../../client.py#L878),
+[client.py:1001](../../../client.py#L1001)), and an older release never calls the new function (it
 runs its own copy), so compatibility with old releases does not explain it.
+
+Since the merge of 4.28, `_apply_update(files, manifest=None)` also writes the handoff of the release
+(CD-043) from the manifest its caller read, never from the shared `_REMOTE_MANIFEST`, which other threads
+replace: a third item that is a tuple (what `_newer_release` returns) is that manifest, and
+`manifest=None` means the caller wants no handoff. An update whose handoff cannot be written is not
+installed, and a handoff that was there stays.
 
 To find out: whether any caller still builds a three-item tuple (for example from an older download
 helper), and if none does, whether the function should refuse anything but exactly two files.
@@ -40,4 +46,4 @@ A caller that passes extra items gets no error and no warning; those items are d
 
 ## Code
 
-- [client.py:323-327](../../../client.py#L323-L327) (`_apply_update`).
+- [client.py:349-401](../../../client.py#L349-L401) (`_apply_update`).

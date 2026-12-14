@@ -15,6 +15,13 @@ box became `crowdgpt/client/app/dash_glue.py`.
 On `main`, `crowd_dash.py` was an extra module the updater fetched at first use, pinned by
 `sha256_crowddash`. It is now a package module signed with the rest ([CD-001](CD-001-package-signed-whole.md)).
 
+Upstream 4.28 added a retry and a refresh for downloading `crowd_dash.py` as an extra module
+(`DASH_FETCH_RETRY_S`, `_extra_module_outdated`, `_ensure_extra_modules(refresh=True)`, and a `refresh()`
+thread in `_dash_start`). They are not ported: `dash.py` ships inside the signed package and is
+verified with it, so there is nothing to fetch at first use and no older copy to replace. The rest of
+4.28's changes to `crowd_dash.py` (user names compared without regard to case, the cache kept per
+account) came in with the merge, so `dash.py` is still the same file as `main`'s.
+
 ## Why
 
 Inferred: keeping `dash.py` byte-identical lets the move be checked as a rename, and the code that
@@ -45,7 +52,7 @@ None written. The glue could have stayed in `client.py`, which the restructure s
 ## Code
 
 - [app/dash_glue.py:13-25](../../../crowdgpt/client/app/dash_glue.py#L13-L25) (`_dash_start`).
-- [app/dash_glue.py:44-59](../../../crowdgpt/client/app/dash_glue.py#L44-L59) (`_gpu_live_start`).
-- [app/dash_glue.py:61-64](../../../crowdgpt/client/app/dash_glue.py#L61-L64) (`_gpu_live_stop`).
+- [app/dash_glue.py:47-60](../../../crowdgpt/client/app/dash_glue.py#L47-L60) (`_gpu_live_start`).
+- [app/dash_glue.py:62-65](../../../crowdgpt/client/app/dash_glue.py#L62-L65) (`_gpu_live_stop`).
 - [app/dash.py:1-12](../../../crowdgpt/client/app/dash.py#L1-L12) (the module docstring).
 - Guide: [docs/repo-architecture.md](../../repo-architecture.md), the `dash` and `dash_glue` rows.

@@ -2,12 +2,31 @@
 
 ## Repository restructure (branch `refactor/repo-layout`)
 
-Base: upstream `main` at `9821dcf` (merged in after the 4.24 release). Client version: 4.24, the same as `main`.
+Base: upstream `main` at `795c177` (client 4.28). Client version: 4.28, the same as `main`.
 
 The goal was a repository where each file has one job and can be found by its path, without
 changing what the client computes. Everything a volunteer's machine trains, uploads or displays
 is meant to be the same as before; the differences in behaviour are listed under "Functional
 changes" and are small.
+
+### Merged from upstream `main` (client 4.28)
+
+The branch follows upstream `main` up to 4.28, and each change of 4.27 and 4.28 is in the package layout:
+a newer release that is ready waits for the upload in flight before it installs (`update_policy`, with the
+`stop` the training loops pass), a window that trains nothing looks for a release now and then
+(`update_policy._idle_update_start`, started by `gui`), GPUs ticked in the window train together from the next
+round (`gpu_pin`, `hwprobe`, `api_devices`, `backend_setup`), each further card plans its memory from its own
+VRAM (`vram_budget._card_budget`, used by `multigpu`), the GPU box reads each ticked card (`dash_glue`), and on
+Windows a restart from a thread ends the whole process (`client.py`). The 4.28 changes to the dashboard data
+module (`dash.py`, user names compared without regard to case) came in as they were.
+
+The release that ships this branch must carry a version above 4.28: a 4.28 client reading `main` takes only a
+strictly newer version for an update.
+
+Not ported: the retry and the refresh of `crowd_dash.py` as an extra module (`DASH_FETCH_RETRY_S`,
+`_extra_module_outdated`, `_ensure_extra_modules(refresh=True)`, the `refresh()` thread of `_dash_start`, and
+their tests). `dash.py` ships inside the signed package and is verified with it, so there is no download at
+first use and no older copy to replace ([CD-016](for-agents/decision-records/CD-016-dashboard-module-moved-unchanged.md)).
 
 ### Functional changes
 
@@ -56,7 +75,7 @@ What someone running or operating the client can notice.
   (a checkout the script is run from, or on another branch, is left alone). A release is signed and committed on
   `main`, then `main` and `release` are pushed together (`git push --atomic origin main main:release`, so `release` never lags behind the release commit). CI checks
   the signature on pushes to `release` and on pull requests that target it, not on `main`, where a checkout is
-  normally a development build. Clients up to 4.26 read `main`: they fetch its manifest, `client.py` and `client.html`
+  normally a development build. Clients up to 4.28 read `main`: they fetch its manifest, `client.py` and `client.html`
   (the rest of the package comes from `release`), so they update as long as those three are the release's, i.e.
   right after a release commit and until a change to one of them lands on `main` (changes to them are held off for a
   while after a release); a client that misses that window stays on its version until a later release, or until it is
@@ -164,7 +183,7 @@ What someone running or operating the client can notice.
 
 | Before | After |
 |---|---|
-| `client.py`, 9,700 lines | `client.py`, 1,003 lines (trust root, package check and its update screen, repair) and `crowdgpt/client/`, 148 modules |
+| `client.py`, 9,700 lines | `client.py`, 1,011 lines (trust root, package check and its update screen, repair) and `crowdgpt/client/`, 148 modules |
 | `crowd_web.py`, `crowd_dash.py`, `crowd_sparse.py`, `crowd_mtp.py`, paradigm and MX250 files in the root | `crowdgpt/client/app/` (`web*.py`, `dash.py`), `transfer/`, `training/`, `training/paradigms/`, `training/lowmem/mx250/` |
 | `crowdgpt_ng/` | `crowdgpt/ng/` (imports change from `crowdgpt_ng` to `crowdgpt.ng`) |
 | `hivemind_bridge.py`, loss-check files | `crowdgpt/hivemind/` |

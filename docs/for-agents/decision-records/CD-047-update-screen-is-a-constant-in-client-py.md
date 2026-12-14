@@ -39,6 +39,6 @@ the terminal lines only.
 
 ## Code
 
-- [client.py:459-525](../../../client.py#L459-L525) (`_UPDATE_HTML`).
-- [client.py:527-532](../../../client.py#L527-L532) (`_update_say`).
-- [client.py:553-599](../../../client.py#L553-L599) (`_update_status`, `_package_progress`).
+- [client.py:522-588](../../../client.py#L522-L588) (`_UPDATE_HTML`).
+- [client.py:590-595](../../../client.py#L590-L595) (`_update_say`).
+- [client.py:616-662](../../../client.py#L616-L662) (`_update_status`, `_package_progress`).

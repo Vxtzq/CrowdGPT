@@ -34,5 +34,5 @@ build never gets here, because it is never fetched.
 
 ## Code
 
-- [client.py:806-814](../../../client.py#L806-L814) (`_install_package`, the newer-release branch).
-- [client.py:307-321](../../../client.py#L307-L321) (`_download_new_client`).
+- [client.py:872-882](../../../client.py#L872-L882) (`_install_package`, the newer-release branch).
+- [client.py:331-345](../../../client.py#L331-L345) (`_download_new_client`).

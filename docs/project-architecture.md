@@ -100,8 +100,8 @@ flowchart TD
 |---|---|
 | Install: detect the GPU, pick the PyTorch build, create the environment and launchers | `InstallerAPI` in [installer.py](../installer.py#L582); containers in [docker/](../docker), `prepare_client_dir` in [docker/docker-entrypoint.sh](../docker/docker-entrypoint.sh#L87) |
 | Verify the manifest's signature | `_fetch_remote_version`, `ed25519_verify` in [client.py](../client.py#L195) |
-| Update `client.py` and `client.html` when a newer release exists | `check_for_update` in [client.py](../client.py#L357) |
-| Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L749) |
+| Update `client.py` and `client.html` when a newer release exists | `check_for_update` in [client.py](../client.py#L414) |
+| Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L814) |
 | Arguments and choice of runner | `parse_args` in [crowdgpt/client/app/arguments.py](../crowdgpt/client/app/arguments.py#L9), `main` in [app/cli.py](../crowdgpt/client/app/cli.py#L20) |
 | Front ends | terminal: `run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py#L62) and [app/tui.py](../crowdgpt/client/app/tui.py); web: `run_web` in [app/web_runner.py](../crowdgpt/client/app/web_runner.py#L37) and `app/web*.py`; desktop: `run_gui` in [app/gui.py](../crowdgpt/client/app/gui.py#L95) |
 | The API the dashboard page calls | `Api` in [app/jsapi.py](../crowdgpt/client/app/jsapi.py#L10) and `app/api_*.py` |
@@ -113,7 +113,7 @@ flowchart TD
 
 | Step | Code |
 |---|---|
-| The loop that runs rounds, with the update check between them | `_rs` in [app/api_training.py](../crowdgpt/client/app/api_training.py#L71), `_run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py), `_check_updates_between_rounds` in [app/update_policy.py](../crowdgpt/client/app/update_policy.py#L89) |
+| The loop that runs rounds, with the update check between them | `_rs` in [app/api_training.py](../crowdgpt/client/app/api_training.py#L73), `_run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py), `_check_updates_between_rounds` in [app/update_policy.py](../crowdgpt/client/app/update_policy.py#L89) |
 | Wait for a round | `wait_for_round` in [transfer/round_wait.py](../crowdgpt/client/transfer/round_wait.py#L8) |
 | Heartbeat, and stopping when the coordinator says so | `HeartbeatManager` in [transfer/heartbeat.py](../crowdgpt/client/transfer/heartbeat.py#L20) |
 | Describe this machine to the coordinator | `_hardware_headers` in [transfer/client_headers.py](../crowdgpt/client/transfer/client_headers.py#L12) |

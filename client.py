@@ -142,7 +142,7 @@ log = logging.getLogger("client")
 # when the client was this one file.
 CLIENT_FILE = Path(__file__)
 
-CLIENT_VERSION = "4.26"
+CLIENT_VERSION = "4.28"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.py"
 HTML_URL    = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.html"
@@ -280,8 +280,32 @@ _REMOTE_ROOTS = []
 # [manifest bytes, signature text] of that manifest; empty when the last read failed.
 _REMOTE_MANIFEST = []
 
+class _Release(tuple):
+    """(version, client.py hash, client.html hash) of a signed release that also carries `manifest`, the
+    (bytes, signature) it was read from: this read's own copy, which no other thread's read can change."""
+    manifest = ()
+    def __new__(cls, values, manifest=()):
+        self = super().__new__(cls, values); self.manifest = tuple(manifest); return self
+
+def _manifest_of(release):
+    """The (bytes, signature) `release` was read from, if it holds one that names its own version, else None."""
+    manifest = tuple(getattr(release, "manifest", ()) or ())
+    try:
+        if len(manifest) == 2 and _parse_manifest(manifest[0])["version"] == release[0]: return manifest
+    except Exception: pass
+    return None
+
 def _fetch_remote_version():
-    del _REMOTE_MANIFEST[:]
+    """The signed release as a `_Release`, or (None, None, None). The manifest that was read is also kept in
+    `_REMOTE_MANIFEST` by one assignment at the end (a failed read empties it the same way); the list is never
+    emptied while the network is being read. Whoever installs something takes `release.manifest`, not the list."""
+    pair = []
+    try:
+        found = _read_release(pair)
+        return _Release(found, pair) if found[0] else found
+    finally: _REMOTE_MANIFEST[:] = pair
+
+def _read_release(pair):
     if not UPDATE_PUBKEYS: return None, None, None
     try:
         rv = requests.get(VERSION_URL, timeout=5); rv.raise_for_status()
@@ -300,7 +324,7 @@ def _fetch_remote_version():
         # The package files this release is made of, e.g. {"crowdgpt/client/training/rounds.py": "9f2c...e41a"};
         # none in a release from before the package existed.
         _REMOTE_EXTRA.clear(); _REMOTE_EXTRA.update(m["files"]); _REMOTE_ROOTS[:] = m["roots"]
-        _REMOTE_MANIFEST[:] = [manifest, rs.text]
+        pair[:] = [manifest, rs.text]
         return m["version"], hash_py, hash_html
     except Exception: return None, None, None
 
@@ -320,12 +344,27 @@ def _download_new_client(expected_version, expected_hash_py=None, expected_hash_
     if not all(ph in html for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__")): return None
     return code, html
 
-def _apply_update(new_files):
+_APPLY_ERROR = ""      # why the last `_apply_update` returned False
+
+def _apply_update(new_files, manifest=None):
+    """Install client.py and client.html (the first two of `new_files`). `manifest` is (bytes, signature) of the
+    release they were checked against, written as the handoff for the package; a third item of `new_files` can
+    carry it, as `_newer_release` returns it. `manifest=None` is the caller's decision that there is no package
+    handoff to write (nothing is read from `_REMOTE_MANIFEST`). An update whose handoff cannot be written is not
+    installed, and the handoff that was there before stays."""
+    global _APPLY_ERROR
+    _APPLY_ERROR = ""
+    if isinstance(new_files, tuple) and len(new_files) == 3 and isinstance(new_files[2], tuple):
+        new_files, manifest = new_files[:2], new_files[2]
     if (not isinstance(new_files, tuple) or len(new_files) < 2
             or not all(isinstance(x, str) for x in new_files)): return False
     base = Path(__file__).resolve().parent
     targets = {base / n: c for n, c in zip(("client.py", "client.html"), new_files)}
     backups, temps, replaced = {}, {}, []
+    handoff = {}                    # the handoff files as they were, to put back if this update fails
+    for name in (PENDING_FILE, PENDING_FILE + ".sig"):
+        try: handoff[name] = (base / name).read_bytes()
+        except OSError: handoff[name] = None
     try:
         for target, content in targets.items():
             if target.exists():
@@ -338,10 +377,16 @@ def _apply_update(new_files):
             temps[target] = tmp
         for target, tmp in temps.items():
             os.replace(str(tmp), str(target)); replaced.append(target)
-        _keep_manifest(base, PENDING_FILE)
+        if manifest and not _keep_manifest(base, PENDING_FILE, manifest): raise OSError(f"the handoff {PENDING_FILE} could not be written")
         return True
     except Exception as e:
+        _APPLY_ERROR = str(e)
         log.error(f"Could not apply update: {e}; attempting rollback")
+        for name, data in handoff.items():
+            try:
+                if data is None: (base / name).unlink(missing_ok=True)
+                else: (base / name).write_bytes(data)
+            except OSError: pass
         for target in reversed(replaced):
             try:
                 b = backups.get(target)
@@ -354,12 +399,25 @@ def _apply_update(new_files):
             try: tmp.unlink(missing_ok=True)
             except Exception: pass
 
-def check_for_update():
-    remote, hash_py, hash_html = _fetch_remote_version()
-    if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return False
+def _newer_release():
+    """(version, files) of a newer signed release, downloaded and checked but not installed, or (None, None).
+    `files` is (client.py, client.html, manifest): the manifest and signature this very read verified, for the
+    handoff. Without one that names the release's own version there is nothing to install."""
+    release = _fetch_remote_version()
+    remote, hash_py, hash_html = release
+    if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return None, None
+    manifest = _manifest_of(release)
+    if manifest is None: return None, None
     downloaded = _download_new_client(remote, hash_py, hash_html)
-    if downloaded and _apply_update(downloaded): return True
-    return False
+    return (remote, (*downloaded, manifest)) if downloaded else (None, None)
+
+def check_for_update():
+    _version, downloaded = _newer_release()
+    return bool(downloaded and _apply_update(downloaded))
+
+# True while the update screen's worker thread may restart: it ends only its own thread with sys.exit, and
+# the main thread, which holds the window, then shows the last message and leaves (see `finish` below).
+_SCREEN_WORKER_RESTARTS = False
 
 def _restart_self(resume_training=False):
     # resume_training=True only when an update lands WHILE training: the new process then logs back in and resumes by itself
@@ -367,7 +425,11 @@ def _restart_self(resume_training=False):
     else: os.environ.pop("CROWDGPT_RESUME_TRAINING", None)
     python = sys.executable; script = str(Path(__file__).resolve()); args = [python, script] + sys.argv[1:]
     if os.name == "nt":
-        subprocess.Popen(args, close_fds=True, creationflags=0x00000008); sys.exit(0)
+        subprocess.Popen(args, close_fds=True, creationflags=0x00000008)
+        # sys.exit in a thread (the training loop, "Update now") ends only that thread and leaves the old window open
+        import threading        # not at the top: the fast path of a start imports neither it nor the update screen's modules
+        if threading.current_thread() is not threading.main_thread() and not _SCREEN_WORKER_RESTARTS: os._exit(0)
+        sys.exit(0)
     else: os.execv(python, args)
 
 # The signed manifest the package was installed from is kept next to it; a checkout has its own in
@@ -405,11 +467,11 @@ def _local_release(base):
         if m is not None: return m
     return None
 
-def _keep_manifest(base, name):
-    """Write the signed manifest read last (`_REMOTE_MANIFEST`) as `name` and its signature.
-    A failure is ignored."""
+def _keep_manifest(base, name, manifest=None):
+    """Write a signed manifest and its signature as `name`: `manifest` is (bytes, signature), by default the one
+    read last (`_REMOTE_MANIFEST`). Returns whether it was written; a caller that can do without ignores a False."""
     try:
-        manifest, sig = _REMOTE_MANIFEST
+        manifest, sig = tuple(_REMOTE_MANIFEST) if manifest is None else manifest
         (base / name).parent.mkdir(parents=True, exist_ok=True)
         for target, data in ((name + ".sig", sig.strip().encode("ascii") + b"\n"), (name, manifest)):
             try:
@@ -420,7 +482,8 @@ def _keep_manifest(base, name):
                 tmp.write_bytes(data); os.replace(tmp, base / target)
             finally:
                 tmp.unlink(missing_ok=True)
-    except Exception: pass
+        return True
+    except Exception: return False
 
 def _save_release(base):
     """Keep the signed manifest the package was just checked against, as RELEASE_FILE and its signature.
@@ -716,6 +779,8 @@ def _update_screen_desktop():
     except Exception as e:
         return _update_say(f"no window for the update ({type(e).__name__}); progress is shown here.")
     outcome, no_window = [], threading.Event()
+    global _SCREEN_WORKER_RESTARTS
+    _SCREEN_WORKER_RESTARTS = True
 
     def finish():
         if not outcome: _update_say("Update interrupted: the window was closed. It continues at the next start."); sys.exit(0)
@@ -725,7 +790,7 @@ def _update_screen_desktop():
 
     def fetch():
         try: _ensure_package(); outcome.append(None)
-        except SystemExit as e: outcome.append(e)   # `_restart_self` on Windows: the new process is started
+        except SystemExit as e: outcome.append(e)   # `_restart_self` on Windows (_SCREEN_WORKER_RESTARTS): the new process is started, the main thread leaves
         except BaseException as e: outcome.append(e); return        # the window keeps the final message until it is closed
         if no_window.is_set(): return
         try: time.sleep(1.5); window.destroy()      # long enough to read the last line
@@ -802,12 +867,15 @@ def _install_package(base, fetched, release=None, backup=False):
     `_repair` passes the `release` it has just read (version, client.py hash, client.html hash) and
     `backup=True`: a file that is replaced then stays next to the new one as `<name>.bak`."""
     if release is None: _package_progress("checking")
-    remote, hash_py, hash_html = release or _fetch_remote_version()
+    release = release or _fetch_remote_version()
+    remote, hash_py, hash_html = release
     if remote and _parse_version(remote) > _parse_version(CLIENT_VERSION):
         # A newer release was published before this one got its package: the files of this version
         # are no longer served. Take the entry point of that release, as the updater would have.
+        manifest = _manifest_of(release)       # the one this read came with, for the handoff
+        if manifest is None: raise RuntimeError(f"the signed release {remote} was read without its manifest; trying again")
         downloaded = _download_new_client(remote, hash_py, hash_html)
-        if downloaded and _apply_update(downloaded):
+        if downloaded and _apply_update(downloaded, manifest):
             log.warning(f"release {remote} replaced {CLIENT_VERSION} before its package was fetched; restarting as {remote}")
             _package_progress("restarting", version=remote)
             _restart_self(os.environ.get("CROWDGPT_RESUME_TRAINING") == "1")
@@ -930,7 +998,11 @@ def _repair(say=None):
                     entry = _download_new_client(remote, hash_py, hash_html)
                     if entry is None: raise RuntimeError("could not download client.py and client.html as the signed release pins them")
                 if not newer: _install_package(base, fetched, release, backup=True)
-                if entry and not _apply_update(entry): raise RuntimeError("could not write client.py and client.html")
+                if entry:
+                    manifest = _manifest_of(release)
+                    if newer and manifest is None: raise RuntimeError(f"the signed release {remote} was read without its manifest")
+                    if not _apply_update(entry, manifest):
+                        raise RuntimeError(f"could not install client.py and client.html ({_APPLY_ERROR or 'see the log'})")
                 if newer: return [n for n in ("client.py", "client.html") if had[n] != pins[n]], remote
                 # Restored, plus the files the release does not list (removed, or kept as <name>.bak).
                 return [n for n in pins if had.get(n) != pins[n]] + sorted(set(had) - set(pins)), None

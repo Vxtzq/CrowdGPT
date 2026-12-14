@@ -3,7 +3,7 @@ import os, time
 import torch
 
 from crowdgpt.client.core import launcher, config
-from crowdgpt.client.device import device_state, accel, hardware, vram_budget, memory_estimate, placement, low_vram
+from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, vram_budget, memory_estimate, placement, low_vram
 from crowdgpt.client.model import kernels, kernel_select
 from crowdgpt.client.training import engram_adam
 
@@ -60,6 +60,7 @@ def _gpu_preflight(vram_gb, se, emit):
 def _do_backend_setup(selected_backend, vram_gb, emit):
     device_state.train_device, device_state.train_backend = hardware.detect_training_backend(selected_backend)
     emit('meta', {'backend': device_state.train_backend}); emit('log', f"Backend: {device_state.train_backend} ({device_state.train_device})")
+    gpu_pin._use_ticked_gpus()
     vram_budget.auto_detect_vram_budget(); device_state.memory_config["auto_gb"] = device_state.memory_config["ram_gb"]; vram_budget.apply_vram_override(vram_gb)
     kernels._MX250_ATTN_DEVICE = None; low_vram._LOW_VRAM_INDEX = None
     low_vram_why = None

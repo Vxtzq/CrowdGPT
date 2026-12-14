@@ -1,4 +1,4 @@
-"""Update consent (off / ask / auto) and the between-rounds update check."""
+"""Update consent (off / ask / auto), the between-rounds update check (it waits for the upload in flight before it installs), and the look for a newer release while the window is idle"""
 import json, logging, os, threading, time
 import torch
 
@@ -86,12 +86,36 @@ def _check_at_start():
             log.warning(f"[update] version {remote} is available; this client is {launcher.CLIENT_VERSION}. "
                         f"The update policy is 'ask', so nothing was installed: {how}.")
 
-def _check_updates_between_rounds(emit):
+def _check_updates_between_rounds(emit, stop=None):
+    """Install a newer release and restart. The task that just ended is usually still uploading, and a restart
+    would kill that upload: the training loops pass `stop` (true once the user wants to stop), and a release that
+    is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later."""
     try:
-        if upload._upload_active(): return   # restarting would kill the in-flight upload; check again next round
         mode = _update_mode()
         if mode in ("off", "pending"): return
         if mode == "ask" and not _UPDATE_APPROVED.is_set():
             _offer_update(emit); return
+        if upload._upload_active():
+            version = launcher._newer_release()[0] if stop is not None else None
+            if not version: return
+            emit('log', f"🔄 Version {version} is ready: restarting as soon as the upload finishes."); emit('status', 'waiting')
+            while upload._upload_active() and not stop(): time.sleep(0.5)
+            if stop(): return
         if launcher.check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=True)
     except Exception: pass
+
+def _idle_update_start(api, every=1800.0, first=60.0):
+    """While the window is open and nothing trains, look for a newer release now and then and show the update notice.
+    It never restarts by itself: the user may have stopped training to do something else, and the window would pop up
+    over it. During training the check between tasks does the update. It also waits while Repair runs: a repair reads
+    the release's file list from the shared manifest, and a newer release read in the middle would mix two releases."""
+    def run():
+        time.sleep(first)
+        while True:
+            try:
+                busy = (upload._upload_active() or _REPAIR_RUNNING.locked()
+                        or (api.thread is not None and api.thread.is_alive()))
+                if not busy and _update_mode() in ("ask", "auto"): _offer_update(api.emit)
+            except Exception: pass
+            time.sleep(every)
+    threading.Thread(target=run, daemon=True, name="crowdgpt-idle-update").start()

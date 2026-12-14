@@ -14,30 +14,28 @@ class DeviceSettings:
         self.emit('backends', {'available': cached or {"cpu": True},
                                'current': self.selected_backend, 'probing': probing})
         self.emit('vram', {'current': self.vram_gb})
-        gpus = hwprobe._BACKEND_CACHE.get("gpus") or []
-        saved = gpu_pin._load_saved_gpu_idx()
-        if not gpus:
-            current = 0
-        elif saved is None or not any(g["idx"] == saved for g in gpus):
-            current = gpus[0]["idx"]
-        else:
-            current = saved
-        self.emit('gpus', {'list': gpus, 'current': current})
+        self.emit('gpus', gpu_pin._gpus_event(hwprobe._BACKEND_CACHE.get("gpus") or []))
         if probing:
             hwprobe.probe_backends_async(self)
 
     def set_gpu(self, idx):
+        """One GPU index, or a list of them to train on together."""
         try:
-            idx = int(idx)
+            picked = sorted({int(i) for i in (idx if isinstance(idx, (list, tuple)) else [idx])})
         except (TypeError, ValueError):
-            return
-        if storage._GPU_PIN is not None:   # a --web --gpu worker: its GPU is its identity, and the saved choice is the window's
-            self.emit('log', f"This worker is pinned to GPU {storage._GPU_PIN} by --gpu; start another worker for GPU {idx}.")
+            picked = []
+        if not picked:
             self.get_backends(); return
-        gpu_pin._save_saved_gpu_idx(idx)
+        names = ", ".join(map(str, picked))
+        if storage._GPU_PIN is not None:   # a --web --gpu worker: its GPU is its identity, and the saved choice is the window's
+            if storage._MULTI_GPU_INDICES: self.emit('log', f"The GPUs were set by --gpus ({', '.join(map(str, storage._MULTI_GPU_INDICES))}); restart without it to pick them here.")
+            else: self.emit('log', f"This worker is pinned to GPU {storage._GPU_PIN} by --gpu; start another worker for GPU {names}.")
+            self.get_backends(); return
+        if len(picked) > 1: gpu_pin._save_saved_gpu_idx(picked[0], picked)
+        else: gpu_pin._save_saved_gpu_idx(picked[0])
         busy = self.thread is not None and self.thread.is_alive()
         if busy: self._hw_changed = True   # _rs sets the device up again before the next round
-        self.emit('log', f"GPU → {idx}" + (" (applies from the next round)" if busy else ""))
+        self.emit('log', f"GPU{'s' if len(picked) > 1 else ''} → {names}" + (" (applies from the next round)" if busy else ""))
         self.get_backends()
 
     def set_vram(self, gb):
