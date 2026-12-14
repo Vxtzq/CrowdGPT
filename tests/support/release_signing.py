@@ -104,11 +104,11 @@ def release_files(client):
     return tuple(sorted(client._signed_files_on_disk(REPO, ROOTS) | set(FILES)))
 
 
-def keep_release(client, home, version, pins, seed=SEED, name=None):
+def keep_release(client, home, version, pins, seed=SEED, name=None, hash_py="a" * 64, hash_html="b" * 64):
     """Write the signed manifest an install of `version` keeps next to its package (crowdgpt/release.txt),
     or, with `name=client.PENDING_FILE`, the one an update hands over to the new client.py."""
     name = name or client.RELEASE_FILE
-    manifest = manifest_bytes(client, version, pins)
+    manifest = manifest_bytes(client, version, pins, hash_py, hash_html)
     target = home / name
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(manifest)

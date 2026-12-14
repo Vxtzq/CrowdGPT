@@ -1032,23 +1032,59 @@ def _repair_cli():
                       f"{', ...' if len(restored) > 5 else ''}). The previous copies are kept next to them as <name>.bak.")
     return 0
 
+def _is_release_install(base):
+    """True when client.py, client.html and every package file are those of a signed manifest of this version, and the
+    manifest's root folders hold nothing else: the same judgement as `package_state._package_state` ("release"), made
+    without the package, which may be what does not import. Anything else is a development build, or has nothing to
+    compare with, and is left as it is."""
+    mine = _local_release(base)
+    return (mine is not None and _release_matches(base, mine)
+            and _file_hash(base / "client.py") == mine.get("sha256_clientpy", "").lower()
+            and _file_hash(base / "client.html") == mine.get("sha256_clienthtml", "").lower())
+
+def _fault_in_package(error, base):
+    """True when `error` comes from the package of this install: an import of a `crowdgpt...` name that fails, a file of
+    the package that does not compile, or an exception raised by code of the package (the last frame of its traceback).
+    A failure of torch, pywebview or another library is a fault of the machine, and a newer release does not fix it."""
+    root = str((base / PACKAGE).resolve()) + os.sep
+    def inside(name):
+        try: return bool(name) and str(Path(name).resolve()).startswith(root)
+        except Exception: return False
+    if isinstance(error, ImportError) and str(getattr(error, "name", None) or "").split(".")[0] == PACKAGE: return True
+    if inside(getattr(error, "filename", None)): return True
+    last, tb = None, error.__traceback__
+    while tb is not None: last, tb = tb.tb_frame.f_code.co_filename, tb.tb_next
+    return inside(last)
+
+def _updates_turned_off(base):
+    """True when the user or the launcher turned updates off, read the way `update_policy._update_mode` and the
+    command line read it, but without the package: --no-update, CROWDGPT_NO_UPDATE=1, CROWDGPT_UPDATE_POLICY (a/off/never/no/0),
+    else the saved choice in checkpoints/update_policy.json."""
+    if "--no-update" in sys.argv[1:] or os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1": return True
+    off, others = {"a", "off", "never", "no", "0"}, {"b", "ask", "c", "auto", "yes", "1"}
+    env = os.environ.get("CROWDGPT_UPDATE_POLICY", "").strip().lower()
+    if env in off | others: return env in off              # the environment wins over the saved choice
+    try:
+        import json
+        return str(json.loads((base / "checkpoints" / "update_policy.json").read_text(encoding="utf-8")).get("mode", "")).lower() in off
+    except Exception: return False
+
 def _fix_broken_package(error):
     """The package this release came with does not import (`error`): look for a newer signed release and, if
     there is one, install its client.py and client.html with their handoff and restart into it, as `_install_package`
     does for a release that moved on. Returns when nothing is done, and the caller then raises `error` itself.
 
-    Only a release install is touched: the files must be those of a signed manifest of this version, so a development
-    build, or an install with no manifest to compare with, is never fetched or changed (see `_must_fetch`).
-    `--no-update` and CROWDGPT_NO_UPDATE=1 are read here, because the launcher or container that sets them manages the
-    files. The update policy (off / ask / auto) is not: it lives in the package that cannot be imported, and, as with a
-    newer release found by `_install_package`, a client that cannot start is no update to ask about. It cannot loop:
-    the restart is only into a strictly newer version."""
+    Nothing is looked for, and the network is not used, unless all of these hold:
+      - the error comes from the package of this install (`_fault_in_package`), not from torch or another library;
+      - this is a release install (`_is_release_install`): a development build is never fetched or changed (see `_must_fetch`);
+      - updates are not turned off (`_updates_turned_off`): --no-update, CROWDGPT_NO_UPDATE=1, an "off" in
+        CROWDGPT_UPDATE_POLICY or in the saved choice. "ask" does not stop it: as with a newer release found by
+        `_install_package`, a client that cannot start is no update to ask about.
+    It cannot loop: the restart is only into a strictly newer version."""
     try:
         base = Path(__file__).resolve().parent
-        mine = _local_release(base)
-        if mine is None or not _release_matches(base, mine):
-            return                                  # a development build, or nothing to compare with: left as it is
-        if "--no-update" in sys.argv[1:] or os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1":
+        if not _fault_in_package(error, base) or not _is_release_install(base): return
+        if _updates_turned_off(base):
             return _update_say(f"The {PACKAGE} package does not import ({type(error).__name__}: {error}); updates are turned off, so no fix is looked for.")
         release = _fetch_remote_version()
         remote = release[0]
@@ -1103,7 +1139,8 @@ try:
     package_state._note_package_state()      # dev mode: are these the files of the signed release?
 except Exception as _import_error:
     # The files are the signed release's own, and they do not import here: only a newer release can fix that.
-    _fix_broken_package(_import_error)      # returns when there is nothing to do (or restarts into the fix)
+    if __name__ == "__main__":              # as the entry point only: not when a script or a test loads this file
+        _fix_broken_package(_import_error)  # returns when there is nothing to do (or restarts into the fix)
     raise
 
 # Every module of the package is imported above under its own name, so code that loads this file

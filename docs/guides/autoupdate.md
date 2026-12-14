@@ -187,16 +187,19 @@ refactored away, a file added, a `CLIENT_VERSION` raised before the release is s
 If the code itself cannot run, the error is Python's own, at import. Step 13 then says how the files
 differ from the release, and [repair-mode.md](repair-mode.md) puts them back when asked.
 
-When the imports of a release install raise (a module that does not import on this platform), the files
-are the release's own and `--repair` would restore the same ones. So `client.py` looks for a newer
-signed release (`_fix_broken_package`): if the signed manifest is strictly newer than `CLIENT_VERSION`
-it does what step 10's newer-release case does (downloads `client.py` and `client.html`, installs them with
-the handoff of step 6, restarts), and the newer client fetches its own package. Otherwise (the same
-version, no network, a bad signature, a failed download) it prints one line saying why no fix was applied and
-the original error is raised, with its traceback. It cannot loop, since it only restarts into a newer version.
-A development build is never touched: without a signed manifest that its files match, nothing is fetched and the
-network is not used. `--no-update` and `CROWDGPT_NO_UPDATE=1` are respected; the update policy is not, as it
-lives in the package that cannot be imported ([CD-086](../for-agents/decision-records/CD-086-broken-release-fixed-by-the-next.md)).
+When the imports of a release install raise because of the package itself (a module of `crowdgpt/` that does not
+import on this platform; not torch or another library failing), the files are the release's own and `--repair` would
+restore the same ones. So, when `client.py` is the entry point, it looks for a newer signed release
+(`_fix_broken_package`): if the signed manifest is strictly newer than `CLIENT_VERSION` it does what step 10's
+newer-release case does (downloads `client.py` and `client.html`, installs them with the handoff of step 6,
+restarts), and the newer client fetches its own package. Otherwise (the same version, no network, a bad
+signature, a failed download) it prints one line saying why no fix was applied and the original error is raised, with
+its traceback. It cannot loop, since it only restarts into a newer version.
+A development build is never touched, and the network is not used for it: `client.py`, `client.html` and the package
+files must all match a signed manifest of this version, as step 13 judges. `--no-update`, `CROWDGPT_NO_UPDATE=1` and an
+"off" policy, from `CROWDGPT_UPDATE_POLICY` or the saved choice in `checkpoints/update_policy.json`, stop it; "ask" does
+not, because a client that cannot start is no update to ask about
+([CD-086](../for-agents/decision-records/CD-086-broken-release-fixed-by-the-next.md)).
 
 Code: `_ensure_package` in [client.py](../../client.py#L814), `_must_fetch` and `_release_matches`
 just below it, `_local_release` at [L463](../../client.py#L463), `PENDING_FILE` at
@@ -347,7 +350,7 @@ Code: `_package_state` in
 
 The client runs as before.
 
-Code: the lines after `_ensure_package()` in [client.py](../../client.py#L1070); `_fix_broken_package` at [L1035](../../client.py#L1035).
+Code: the lines after `_ensure_package()` in [client.py](../../client.py#L1106); `_fix_broken_package` at [L1072](../../client.py#L1072), `_is_release_install` at [L1035](../../client.py#L1035).
 
 ## What is trusted, in short
 

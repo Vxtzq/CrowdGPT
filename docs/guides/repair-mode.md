@@ -108,7 +108,7 @@ normal start: exit status 1 (SyntaxError: source code string cannot contain null
 
 It prints plain lines, opens no window and no port, and does not start training.
 
-Code: the lines before `_ensure_package()` in [client.py](../../client.py#L1070), `_repair_cli` at
+Code: the lines before `_ensure_package()` in [client.py](../../client.py#L1106), `_repair_cli` at
 [L1016](../../client.py#L1016); the option is declared for `--help` in
 [crowdgpt/client/app/arguments.py](../../crowdgpt/client/app/arguments.py).
 
