@@ -113,7 +113,7 @@ flowchart TD
 
 | Step | Code |
 |---|---|
-| The loop that runs rounds, with the update check between them | `_rs` in [app/api_training.py](../crowdgpt/client/app/api_training.py#L71), `_run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py), `_check_updates_between_rounds` in [app/update_policy.py](../crowdgpt/client/app/update_policy.py#L89) |
+| The loop that runs rounds, with the update check between them | `_rs` in [app/api_training.py](../crowdgpt/client/app/api_training.py#L73), `_run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py), `_check_updates_between_rounds` in [app/update_policy.py](../crowdgpt/client/app/update_policy.py#L89) |
 | Wait for a round | `wait_for_round` in [transfer/round_wait.py](../crowdgpt/client/transfer/round_wait.py#L8) |
 | Heartbeat, and stopping when the coordinator says so | `HeartbeatManager` in [transfer/heartbeat.py](../crowdgpt/client/transfer/heartbeat.py#L20) |
 | Describe this machine to the coordinator | `_hardware_headers` in [transfer/client_headers.py](../crowdgpt/client/transfer/client_headers.py#L12) |

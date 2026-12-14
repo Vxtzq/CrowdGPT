@@ -102,7 +102,7 @@ Each module has one responsibility, stated in its first line:
 | `backend_setup` | Selects and prepares the training backend before a round (and the MX250 self-tests) |
 | `batch_sizing` | The batch size the client declares for this device |
 | `device_state` | The device and backend the client currently trains on, and its memory budget |
-| `gpu_pin` | Pinning a worker to one GPU (--gpu) or to several (--gpus), and the saved GPU choice |
+| `gpu_pin` | Pinning a worker to one GPU (--gpu) or to several (--gpus), the saved GPU choice, and the GPUs ticked in the window (they switch the `--gpus` engine on from the next round) |
 | `hardware` | Choosing the training device: per-backend picks and architecture warnings |
 | `hwprobe` | Hardware probe in a child process, its on-disk cache, and the list of usable backends and GPUs |
 | `low_vram` | The low-VRAM CUDA mode: when it turns on (VRAM <= 2 GB, MX250, environment), its limits, and when a cohort out-of-memory switches to it |
@@ -111,7 +111,7 @@ Each module has one responsibility, stated in its first line:
 | `offload_plan` | Whether to keep optimizer state in host RAM, and how much host RAM is available for it |
 | `optim_capability` | Whether 8-bit AdamW (bitsandbytes) works here, and which optimizer the client will use |
 | `placement` | Which blocks, and whether the head, go on the GPU within the memory budget |
-| `vram_budget` | How much device memory the client may use: detection, shared-memory ceiling, hard cap, user override |
+| `vram_budget` | How much device memory the client may use: detection, shared-memory ceiling, hard cap, user override, and the budget of each further card in a multi-GPU run |
 
 **`model/`** — The model
 
@@ -238,7 +238,7 @@ Each module has one responsibility, stated in its first line:
 | `tui_panels` | The terminal dashboard's rendering: its panels and layout |
 | `tui_text` | Text formatting for the terminal dashboard: numbers, durations, bars, charts |
 | `ui_watchdog` | Detects a dashboard page that lost its session and restores it |
-| `update_policy` | Update consent (off / ask / auto) and the between-rounds update check |
+| `update_policy` | Update consent (off / ask / auto) the between-rounds update check (it waits for the upload in flight before it installs), and the look for a newer release while the window is idle |
 | `web` | Starting the web UI: the server thread, and wiring configuration, token, page and login together |
 | `web_app` | The web application: the page, the API routes, the event stream |
 | `web_asgi` | Sends a plain ASGI response |

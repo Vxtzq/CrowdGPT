@@ -35,6 +35,6 @@ described only by one line in `docs/CHANGELOG.md` and a mention of `dash_glue` i
 
 ## Code
 
-- [crowdgpt/client/app/dash_glue.py:44-64](../../../crowdgpt/client/app/dash_glue.py#L44-L64) (`_gpu_live_start`, `_gpu_live_stop`).
-- [crowdgpt/client/app/gui.py:171-172](../../../crowdgpt/client/app/gui.py#L171-L172) (`run_gui`).
+- [crowdgpt/client/app/dash_glue.py:47-65](../../../crowdgpt/client/app/dash_glue.py#L47-L65) (`_gpu_live_start`, `_gpu_live_stop`).
+- [crowdgpt/client/app/gui.py:172-173](../../../crowdgpt/client/app/gui.py#L172-L173) (`run_gui`).
 - [crowdgpt/client/app/web_runner.py:63](../../../crowdgpt/client/app/web_runner.py#L63) (`run_web`).

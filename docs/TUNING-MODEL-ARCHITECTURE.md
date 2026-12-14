@@ -104,7 +104,7 @@ rejects. Changing them means starting a new model, with a coordinated release.
 
 | Setting | Effect | Read in |
 |---|---|---|
-| `--vram-gb`, `CROWDGPT_VRAM_GB` | Memory budget the placement works within. | [device/vram_budget.py](../crowdgpt/client/device/vram_budget.py#L65) |
+| `--vram-gb`, `CROWDGPT_VRAM_GB` | Memory budget the placement works within. | [device/vram_budget.py](../crowdgpt/client/device/vram_budget.py#L96) |
 | `CROWDGPT_UMA_VRAM_SHARE` | Share of system RAM counted as GPU memory on integrated graphics. | [device/vram_budget.py](../crowdgpt/client/device/vram_budget.py) |
 | `CROWDGPT_ATTN` | Force an attention kernel (`sdpa`, `sdpa_expanded`, `chunked`) instead of probing. | [model/kernels.py](../crowdgpt/client/model/kernels.py#L30) |
 | `CROWDGPT_ROCM_SDPA` | On ROCm, try the built-in attention before the chunked one, or not. | [model/kernels.py](../crowdgpt/client/model/kernels.py) |
