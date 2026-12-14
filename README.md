@@ -33,7 +33,7 @@
   <strong>The best 0$ AI.</strong>
 </p>
 
-# 📢 CrowdGPT v4.28 changelog
+# 📢 CrowdGPT v4.29 changelog
 **Crowd-v1.6 is learning properly. We are already getting convincing results on benchmarks.**
 - Implemented SparseLoCo to support 100+ clients without blowing up disk
 - Merged many pull requests
