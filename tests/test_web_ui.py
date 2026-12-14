@@ -382,8 +382,11 @@ class RenderWebHtml(unittest.TestCase):
 
     def test_shim_wires_bridge(self):
         out = cw.render_web_html(_HTML, {})
-        for needle in (".methods.forEach", "'/api/'", "response.ok", "EventSource('/events')", "handleEvent", "pywebviewready"):
+        for needle in (".methods.forEach", "'/api/'", "response.ok", "EventSource('/events')", "handleEvent", "pywebviewready",
+                       'id="btn-stop-after-current"', "'stop_after_current',", "cancel_stop_after_current"):
             self.assertIn(needle, out)
+        self.assertGreaterEqual(out.count("stop_after_current:"), 5)   # one entry per locale dict
+        self.assertGreaterEqual(out.count("cancel_stop_after_current:"), 5)
 
     def test_rest_of_page_unchanged(self):
         out = cw.render_web_html(_HTML, {})
@@ -593,7 +596,7 @@ class ClientHtmlUserTheme(unittest.TestCase):
     def test_read_tokens_from_page_style(self):
         style = _TEMPLATE[_TEMPLATE.index("<style>") + 7:_TEMPLATE.index("</style>")]
         got = self._js(f"readTokens({json.dumps(style)})")
-        self.assertEqual(got["--bg"], ["#fafaf9", "#1a1a1e"])
+        self.assertEqual(got["--bg"], ["#fff", "#1a1a1e"])
         self.assertEqual(got["--r"], ["6px", "6px"])
         self.assertEqual(set(got), set(self._js("Object.keys(THEME_TOKENS)")))
 
@@ -985,6 +988,7 @@ class _RecordingApi(_FakeApi):
     def login_anon(self): self._rec("login_anon")
     def start(self): self._rec("start")
     def stop(self): self._rec("stop")
+    def stop_after_current(self): self._rec("stop_after_current")
     def logout(self): self._rec("logout")
     def emit(self, ev, data): self._rec("emit", ev, data)
     def _rs(self): self._rec("_rs")
@@ -1002,7 +1006,7 @@ class WebApiDispatch(unittest.TestCase):
         cases = [
             ("get_backends", []), ("set_gpu", [1]), ("set_vram", [6.5]), ("set_backend", ["cpu"]),
             ("login", ["https://s", "u", "pw", True]), ("register", ["https://s", "u", "e@x", "pw"]),
-            ("login_anon", []), ("start", []), ("stop", []), ("logout", []),
+            ("login_anon", []), ("start", []), ("stop", []), ("stop_after_current", []), ("logout", []),
         ]
         for name, args in cases:
             with self.subTest(name=name):
@@ -1390,6 +1394,16 @@ class WebSinkReplay(unittest.TestCase):
             sink.send(ev, data)
         self.assertEqual([p["ev"] for _, p in self._replay(sink)],
                          ["status", "cal_stats", "logged_out", "overlay_hide", "stopped"])
+
+    def test_overview_snapshot_replays_until_logged_out(self):
+        sink = self._sink()
+        sink.send("dash", {"v": 1, "n": 1})
+        sink.send("gpu_live", {"temp_c": 60})
+        sink.send("dash", {"v": 1, "n": 2})
+        self.assertEqual([(p["ev"], p["data"]) for _, p in self._replay(sink)],
+                         [("gpu_live", {"temp_c": 60}), ("dash", {"v": 1, "n": 2})])
+        sink.send("logged_out", {})
+        self.assertEqual([p["ev"] for _, p in self._replay(sink)], ["gpu_live", "logged_out"])
 
     def test_round_notice_replays_until_cleared_or_logged_out(self):
         sink = self._sink()
