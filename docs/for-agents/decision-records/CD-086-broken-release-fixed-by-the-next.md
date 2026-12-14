@@ -76,6 +76,13 @@ needed `--repair` or a reinstall, which restore the same broken files of the sam
 A client with the policy `ask` (not `off`) can move to a newer release when its own package does not import. A broken
 release is fixed only when a newer one is signed. Without a network the original error is shown, as before.
 
+One package fault is left alone on purpose: package code doing `from torch import new_api` on a torch that lacks it
+raises an `ImportError` named `torch`, which rule (a) counts as the machine's, while `torch.new_api` (an
+`AttributeError` raised with a package frame) counts as the package's. The miss keeps the old behaviour (the error is
+shown, nothing is fetched). Telling them apart would need `ImportError.name_from` (Python 3.12 and later) and was not
+worth a fourth rule. Rule (c) would also count a library's runtime failure while package code runs at import, such
+as a CUDA driver error; no package module touches the GPU or starts a thread at import today.
+
 ## Explained in
 
 [docs/guides/autoupdate.md](../../guides/autoupdate.md) (step 8) and [docs/CHANGELOG.md](../../CHANGELOG.md).
