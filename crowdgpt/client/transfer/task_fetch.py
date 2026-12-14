@@ -2,7 +2,7 @@
 import json, struct, time
 
 from crowdgpt.client.core import errors, config
-from crowdgpt.client.transfer import download, accounts, transport, client_headers
+from crowdgpt.client.transfer import download, accounts, transport, client_headers, heartbeat
 
 
 def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
@@ -62,21 +62,21 @@ def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
             if r.status_code in (429, 503, 504):
                 detail = transport._http_detail(r)
                 emit('log', f"[wait] /fl/task HTTP {r.status_code}{': ' + detail if detail else ''} — retrying in 10s")
-                time.sleep(10); continue
+                heartbeat._sleep_unless_stopped(se, 10, stop_after=stop_after, hb=hb); continue
             if 400 <= r.status_code < 500:
                 bad_4xx += 1
                 detail = transport._http_detail(r)
                 emit('log', f"[wait] /fl/task HTTP {r.status_code}{': ' + detail if detail else ''} (attempt {bad_4xx}/3)")
                 if bad_4xx >= 3:
                     return None
-                time.sleep(5); continue
+                heartbeat._sleep_unless_stopped(se, 5, stop_after=stop_after, hb=hb); continue
             detail = transport._http_detail(r)
             emit('log', f"[wait] /fl/task HTTP {r.status_code}{': ' + detail if detail else ''} — retrying in 10s")
-            time.sleep(10)
+            heartbeat._sleep_unless_stopped(se, 10, stop_after=stop_after, hb=hb)
         except (errors.AuthRejected, errors.CoordinatorRejected): raise
         except Exception as e:
             if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
-            emit('log', f"Task metadata fetch failed: {e}"); time.sleep(10)
+            emit('log', f"Task metadata fetch failed: {e}"); heartbeat._sleep_unless_stopped(se, 10, stop_after=stop_after, hb=hb)
     return None
 
 def fetch_task(srv, h, prec, se, emit, hb=None):

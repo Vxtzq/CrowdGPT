@@ -627,6 +627,37 @@ for (const status of [401, 403, 500, 503, 400, undefined]) {
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
+class ClientHtmlOverlayStop(unittest.TestCase):
+    """The waiting/download overlay covers the dashboard, Stop button included: its own Stop
+    button must be enabled exactly while a run is up, so the user can always leave the wait."""
+
+    def test_overlay_stop_enabled_only_while_running(self):
+        src = re.search(r"^function overlayShow\(d\) \{.*?^\}", _TEMPLATE, re.M | re.S).group()
+        script = r"""
+const assert = require('node:assert/strict');
+let _trainState = 'running';
+function t(k) { return k; }
+function placeRoundNote() {}
+function element(id) {
+    const classes = new Set();
+    return {id, disabled: false, textContent: '', style: {},
+            classList: {add: c => classes.add(c), remove: c => classes.delete(c),
+                        contains: c => classes.has(c), toggle: (c, f) => { f ? classes.add(c) : classes.delete(c); }}};
+}
+const elements = {};
+const document = {getElementById: id => (elements[id] ||= element(id))};
+overlayShow({title_key: 'wait_coord', subtitle_key: 'wait_coord_sub', indeterminate: true});
+assert(elements['overlay'].classList.contains('show'));
+assert.equal(elements['btn-overlay-stop'].disabled, false);   // running: the way out is live
+_trainState = 'idle';
+overlayShow({title_key: 'dl_weights', indeterminate: false});
+assert.equal(elements['btn-overlay-stop'].disabled, true);    // nothing running: no dead button
+"""
+        result = subprocess.run(["node", "-e", src + "\n" + script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
 class ClientHtmlUserTheme(unittest.TestCase):
     """The pasted theme is reduced to known CSS tokens; the AI prompt describes them."""
 

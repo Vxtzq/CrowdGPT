@@ -36,7 +36,7 @@ EPOCH_CELLS = 91
 # Log lines worth keeping in the activity list: (prefix, kind). Upload results come from
 # 'task_end' instead, so their log lines are not repeated here.
 LOG_KINDS = (("🔄", "upd"), ("⬆️ update required", "upd"), ("⛔", "bad"), ("🔒", "bad"),
-             ("⏸️", "wait"), ("👋", "info"), ("⚠️", "wait"), ("Training stopped:", "bad"))
+             ("⏸️", "wait"), ("🛑", "wait"), ("👋", "info"), ("⚠️", "wait"), ("Training stopped:", "bad"))
 LOG_SKIP = ("Submitted successfully", "Round lost", "Not counted", "Uploading")
 # the coordinator's round ended while the task was still training: the work is lost, not stopped by the user
 ROUND_CUT_RE = re.compile(r"^Round \d+ ended before local training finished")

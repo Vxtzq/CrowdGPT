@@ -1,5 +1,5 @@
 """Heartbeat to the coordinator while a task runs, and the upload cutoff of a round."""
-import math, threading
+import math, threading, time
 import requests
 
 from crowdgpt.client.transfer import transport
@@ -102,3 +102,12 @@ class HeartbeatManager:
                 return  # Stop requested: _get_with_failover raises this once se is set
             except Exception: pass
             self.shutdown.wait(timeout=15)
+
+def _sleep_unless_stopped(se, seconds, stop_after=None, hb=None):
+    """Sleep in 1 s slices so a Stop request (or a round cut-off via hb) wakes the wait at once
+    instead of after a fixed 5-10 s pause. True if a stop is now requested."""
+    for _ in range(int(seconds)):
+        if (se is not None and se.is_set()) or (stop_after is not None and stop_after.is_set()) or (hb is not None and hb.should_stop()):
+            return True
+        time.sleep(1)
+    return (se is not None and se.is_set()) or (stop_after is not None and stop_after.is_set()) or (hb is not None and hb.should_stop())

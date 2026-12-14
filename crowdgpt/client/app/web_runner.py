@@ -30,6 +30,7 @@ def _apply_cli_settings(api, args):
     api.server_url = args.server
     api.max_rounds = args.rounds if args.rounds and args.rounds > 0 else 0
     api.no_update = bool(args.no_update)
+    api.no_tokenizer = bool(args.no_tokenizer)
     if args.backend: api.selected_backend = args.backend
     elif storage._GPU_PIN is not None: api.selected_backend = "auto"   # likewise: not a CPU/MPS choice saved by the window
     if args.vram_gb > 0: api.vram_gb = args.vram_gb

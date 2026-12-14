@@ -113,6 +113,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
 .overlay-bar.indet .overlay-fill{width:35%;transition:none;animation:indet 1.15s ease-in-out infinite}
 @keyframes indet{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
 .overlay-sub{margin-top:10px;font-family:var(--mono);font-size:11px;color:var(--text-muted);display:flex;justify-content:space-between;gap:8px}
+.overlay-stop{margin-top:16px;width:100%}
 .upd-ov{position:fixed;inset:0;background:var(--bg);display:none;align-items:center;justify-content:center;z-index:300}
 .upd-ov.show{display:flex}
 .upd-card{width:min(460px,92vw);background:var(--bg-soft);border:1px solid var(--border);border-radius:10px;padding:22px 22px 18px}
@@ -734,6 +735,7 @@ body.dashboard-active #view-dashboard{height:100%}
   <div class="overlay-subtitle" id="overlay-subtitle"></div>
   <div class="overlay-bar" id="overlay-bar"><div class="overlay-fill" id="overlay-fill"></div></div>
   <div class="overlay-sub"><span id="overlay-pct"></span><span id="overlay-mb"></span></div>
+  <button type="button" class="btn-danger overlay-stop" id="btn-overlay-stop" data-i18n="stop">Stop</button>
 </div></div>
 <div class="upd-ov dz-confirm" id="stop-confirm" role="dialog" aria-modal="true" aria-labelledby="stop-title"><div class="upd-card">
   <h3 id="stop-title">Stop training?</h3><p id="stop-body"></p>
@@ -964,6 +966,7 @@ function doStop(){
     _trainState = 'stopping';
     document.getElementById('btn-stop').disabled = true;
     document.getElementById('btn-stop-after-current').disabled = true;
+    document.getElementById('btn-overlay-stop').disabled = true;
     callApi('stop');
 }
 // Stop asks first: the work on a task in progress is lost when the client stops
@@ -992,6 +995,13 @@ document.getElementById('btn-stop-after-current').addEventListener('click',()=>{
     if(_trainState !== 'starting' && _trainState !== 'running') return;
     callApi('stop_after_current');
 });
+// The overlay covers the dashboard (and its Stop button) while waiting for the coordinator or
+// downloading weights, possibly for a whole round aggregation: give it its own way out, through
+// the same confirmation as the main Stop button.
+document.getElementById('btn-overlay-stop').addEventListener('click',()=>{
+    if(_trainState !== 'starting' && _trainState !== 'running') return;
+    askStop();
+});
 function showLoginError(code){const el=document.getElementById('login-error');el.textContent=t(code);el.classList.add('show')}
 function showRegError(code){const el=document.getElementById('reg-error');el.textContent=t(code);el.classList.add('show')}
 function showAuthError(code) {
@@ -1012,6 +1022,7 @@ function overlayShow(d) {
     subtitle.classList.toggle('show', !!d.subtitle_key);
     document.getElementById('overlay-bar').classList.toggle('indet', !!d.indeterminate);
     document.getElementById('overlay-fill').style.width = d.indeterminate ? '' : '0%';
+    document.getElementById('btn-overlay-stop').disabled = !(_trainState === 'starting' || _trainState === 'running');
     placeRoundNote(d.title_key === 'wait_coord');
 }
 function overlayHide() {

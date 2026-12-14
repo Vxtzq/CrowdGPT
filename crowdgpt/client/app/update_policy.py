@@ -86,10 +86,11 @@ def _check_at_start():
             log.warning(f"[update] version {remote} is available; this client is {launcher.CLIENT_VERSION}. "
                         f"The update policy is 'ask', so nothing was installed: {how}.")
 
-def _check_updates_between_rounds(emit, stop=None):
+def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
     """Install a newer release and restart. The task that just ended is usually still uploading, and a restart
     would kill that upload: the training loops pass `stop` (true once the user wants to stop), and a release that
-    is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later."""
+    is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later.
+    `resume` says, right before the restart, whether the new client starts training by itself."""
     try:
         mode = _update_mode()
         if mode in ("off", "pending"): return
@@ -101,7 +102,7 @@ def _check_updates_between_rounds(emit, stop=None):
             emit('log', f"🔄 Version {version} is ready: restarting as soon as the upload finishes."); emit('status', 'waiting')
             while upload._upload_active() and not stop(): time.sleep(0.5)
             if stop(): return
-        if launcher.check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=True)
+        if launcher.check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=resume())
     except Exception: pass
 
 def _idle_update_start(api, every=1800.0, first=60.0):

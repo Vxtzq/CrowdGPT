@@ -64,7 +64,8 @@ class TrainingControl:
     def _check_updates_between_rounds(self):
         if self.no_update: return
         training = getattr(self, "thread", None) is threading.current_thread()
-        update_policy._check_updates_between_rounds(self.emit, (lambda: self.stop_event.is_set() or self.stop_after_current_event.is_set()) if training else None)
+        update_policy._check_updates_between_rounds(self.emit, (lambda: self.stop_event.is_set() or self.stop_after_current_event.is_set()) if training else None,
+                                                resume=lambda: self.thread is not None and self.thread.is_alive())
 
     def _round_cap_reached(self, round_count):
         if not self.max_rounds or round_count < self.max_rounds: return False
@@ -74,7 +75,7 @@ class TrainingControl:
         sac = getattr(self, "stop_after_current_event", None)
         if sac is None: sac = self.stop_after_current_event = threading.Event()
         pending = lambda: sac.is_set()
-        tokenizer.start_tokenizer_loader()
+        if not self.no_tokenizer: tokenizer.start_tokenizer_loader()
         if device_state._GUI_MODE and hwprobe._HW_PROBE.get("data") is None:
             hwprobe.hw_probe(warm=True)
         self._hw_changed = False
@@ -137,4 +138,7 @@ class TrainingControl:
             for _ in range(wait_s):
                 if self.stop_event.is_set() or pending(): break
                 time.sleep(1)
-        self.emit('status', 'idle'); self.emit('log', "👋 Training stopped by user.")
+        monitor = getattr(self, "_activity_monitor", None)
+        paused = monitor is not None and monitor._fired        # it sets stop_event too, and has logged its reason
+        by_user = not paused and (self.stop_event.is_set() or pending())
+        self.emit('status', 'idle'); self.emit('log', "👋 Training stopped by user." if by_user else "👋 Training stopped.")
