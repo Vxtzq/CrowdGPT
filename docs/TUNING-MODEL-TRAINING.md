@@ -72,7 +72,7 @@ flowchart TD
 | 21 | Final checks | The task is dropped if the weights contain NaN or Inf, or if a pool's step count was not reached. | `_weights_finite` in [training/guard.py](../crowdgpt/client/training/guard.py#L82), [training/rounds.py](../crowdgpt/client/training/rounds.py) |
 | 22 | Reported loss | Mean and standard deviation of the finite step losses. | `loss_summary` in [training/loss_summary.py](../crowdgpt/client/training/loss_summary.py#L5) |
 | 23 | Delta | Trained minus base weights, in the codec the round uses, plus the engram rows that moved. | `encode` in [transfer/delta_encode.py](../crowdgpt/client/transfer/delta_encode.py#L9), [dense_delta.py](../crowdgpt/client/transfer/dense_delta.py#L13), [sparse_delta.py](../crowdgpt/client/transfer/sparse_delta.py#L129), [engram_delta.py](../crowdgpt/client/transfer/engram_delta.py#L44) |
-| 24 | Upload | Chunked, in the background, while the next task starts. | `_submit_delta_background` in [transfer/upload.py](../crowdgpt/client/transfer/upload.py#L45) |
+| 24 | Upload | Chunked, in the background, while the next task starts. | `_submit_delta_background` in [transfer/upload.py](../crowdgpt/client/transfer/upload.py#L47) |
 | 25 | Merge | The coordinator cross-checks pool members against each other and merges the deltas. | Not in this repository. |
 
 The sequencing of all of this is `run_single_round_wrapper` in

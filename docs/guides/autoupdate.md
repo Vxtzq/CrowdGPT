@@ -379,7 +379,7 @@ covers the moment when the next release has replaced them. Development happens o
 clients never read. Considered as alternatives: a version tag per release, and a commit id in the
 signed manifest.
 
-**Clients up to 4.28 read `main`**, the branch that held the releases before `release` existed, and
+**Clients up to 4.29 read `main`**, the branch that held the releases before `release` existed, and
 their `client.py` cannot be changed from here. Such a client fetches only `main`'s `docs/version.txt`
 and `.sig`, `client.py` and `client.html` (by hash); its package then comes from `release`. So it
 updates as long as `main`'s manifest, `client.py` and `client.html` are the release's: right after a
@@ -390,7 +390,7 @@ time. The first release with this layout is made that way. A client that updates
 then on; one that misses the window stays on its version until a later release, or until it is
 reinstalled (reinstalling over an install the client updated in place needs the install folder reset first, see
 [SECURITY.md](../../SECURITY.md)). The release is pushed to both branches in one atomic push (`git push --atomic origin main
-main:release`): with two pushes, a 4.28 client checking in between would install the new `client.py`
+main:release`): with two pushes, a 4.29 client checking in between would install the new `client.py`
 from `main`, read only `release`, which still describes the old version, and refuse to start for about
 9 minutes until `release` is pushed.
 

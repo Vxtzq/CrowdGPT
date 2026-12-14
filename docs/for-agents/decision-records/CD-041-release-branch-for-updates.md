@@ -29,7 +29,7 @@ clients never read it.
 
 ## Consequences
 
-- Clients up to 4.28 still read `main`. They update only while `main`'s manifest, `client.py` and
+- Clients up to 4.29 still read `main`. They update only while `main`'s manifest, `client.py` and
   `client.html` are the release's, so changes to those three are held off for a while after a release.
 - A change pushed to `release` without a new signature breaks updating clients (see the guide).
 

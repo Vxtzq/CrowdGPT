@@ -196,7 +196,7 @@ The repository has two long-lived branches:
 | `main` | The development branch. A checkout is normally a development build ([dev-mode.md](dev-mode.md)): the signed files change before the next release is signed. Every pull request targets it. | Pull requests, the maintainer's included, and the release commit. |
 | `release` | Releases only. Every commit on it is a signed release: its `docs/version.txt` and `.sig` match its files, and `scripts/sign_release.py verify` passes on it. Clients, `install.sh`, `install.bat` and the release images use it; a checkout of it is in the state `release`. | Nothing but a release commit of `main`, by fast-forward. |
 
-`release` must exist before installers that clone it are on `main`: it was created at the last signed release commit. A fresh install from it before the next release is a 4.28 client reading `main`, which migrates at the next release.
+`release` must exist before installers that clone it are on `main`: it was created at the last signed release commit. A fresh install from it before the next release is a 4.29 client reading `main`, which migrates at the next release.
 
 A release is prepared on `main`, once it holds everything the release should contain:
 
@@ -206,7 +206,7 @@ A release is prepared on `main`, once it holds everything the release should con
    renamed file is committed too (step 3 passes on that commit);
 3. `git push --atomic origin main main:release`: one push that moves `main` and fast-forwards `release` to
    that same commit. Atomic means both refs move or neither does, so `release` never lags behind `main`'s
-   release commit. Two separate pushes leave a gap: a 4.28 client that checks between them installs the
+   release commit. Two separate pushes leave a gap: a 4.29 client that checks between them installs the
    new `client.py` and `client.html` from `main` and then reads only `release`, which still describes the
    old version, so it retries for about 9 minutes and refuses to start until `release` is pushed.
 
@@ -223,7 +223,7 @@ signature breaks it for clients:
 holds the files without the manifest, or the manifest without the files. The retries of step 7 only wait
 out the CDN's lag of a few minutes after a push; they are not meant for a `release` that stays out of step.
 
-**Clients up to 4.28 read `main`.** They were installed when `main` held the releases. Such a client
+**Clients up to 4.29 read `main`.** They were installed when `main` held the releases. Such a client
 fetches only `main`'s `docs/version.txt` and `.sig`, `client.py` and `client.html` (checked by hash); the rest of
 its package then comes from `release`. So it updates as long as `main`'s manifest, `client.py` and
 `client.html` are the release's: right after a release commit, until a pull request changes one of those
