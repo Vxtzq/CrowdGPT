@@ -30,7 +30,9 @@ import json
 import math
 import os
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -42,7 +44,7 @@ import crowd_mosaic as mosaic_mod  # noqa: E402
 
 V, D, L, H, T, B = 4096, 1024, 24, 16, 512, 4
 DEV = torch.device(os.environ.get("SOLO_DEV") or ("cuda" if torch.cuda.is_available() else "cpu"))
-TRAIN, VAL = "/tmp/v15data/tok/train.bin", "/tmp/v15data/tok/val.bin"
+TRAIN, VAL = str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "train.bin"), str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "val.bin")
 
 train = np.memmap(TRAIN, dtype=np.uint16, mode="r")
 val = np.memmap(VAL, dtype=np.uint16, mode="r")

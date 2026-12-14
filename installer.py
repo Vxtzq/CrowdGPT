@@ -2146,7 +2146,7 @@ def main():
 
     if headless:
         run_headless(api)
-        return 0
+        return
 
     logo_light_uri = _logo_data_uri(args.logo)
     logo_dark_uri  = _logo_data_uri(args.logo_dark)
@@ -2209,7 +2209,6 @@ def main():
     finally:
         if console_hidden:
             _set_windows_console_visible(True)
-    return 0
 
 
 if __name__ == "__main__":

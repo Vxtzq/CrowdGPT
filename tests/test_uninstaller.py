@@ -210,8 +210,8 @@ class LayoutTest(unittest.TestCase):
         self.assertTrue(all(p.suffix == ".lnk" for p in paths))
 
     def test_hf_cache_follows_hf_home(self):
-        with mock.patch.dict("os.environ", {"HF_HOME": "/tmp/hf"}):
-            self.assertEqual(uninstall._hf_cache(), Path("/tmp/hf"))
+        with mock.patch.dict("os.environ", {"HF_HOME": str(Path(tempfile.gettempdir()) / "hf")}):
+            self.assertEqual(uninstall._hf_cache(), Path(tempfile.gettempdir()) / "hf")
 
 
 class CliTest(_Base):

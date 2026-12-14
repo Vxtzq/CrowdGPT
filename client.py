@@ -329,7 +329,7 @@ class UnitCheckpoint:
         if not self.enabled or not self.path.exists(): return None
         applied = False
         try:
-            state = torch.load(self.path, map_location="cpu", weights_only=False)
+            state = torch.load(self.path, map_location="cpu", weights_only=True)
             model_state = state["model"]
             if isinstance(optimizers[0], _MultiOpt): optimizers[0].check_state_dict(state["optim_base"])
             applied = True   # a failure from here on can leave a partial restore, so the round must stop
@@ -532,33 +532,34 @@ def _download_new_client(expected_version, expected_hash_py=None, expected_hash_
         response = requests.get(CLIENT_URL, timeout=60); response.raise_for_status(); code = response.text
         response = requests.get(HTML_URL, timeout=60); response.raise_for_status(); html = response.text
     except Exception as e:
-        log.warning(f"Could not download client update: {e}"); return None
-    if not (_is_sha256(expected_hash_py) and _is_sha256(expected_hash_html)): return None
-    if hashlib.sha256(code.encode('utf-8')).hexdigest() != expected_hash_py: return None
-    if hashlib.sha256(html.encode('utf-8')).hexdigest() != expected_hash_html: return None
+        log.warning(f"Could not download client update: {e}"); return None, None, None
+    if not (_is_sha256(expected_hash_py) and _is_sha256(expected_hash_html)): return None, None, None
+    if hashlib.sha256(code.encode('utf-8')).hexdigest() != expected_hash_py: return None, None, None
+    if hashlib.sha256(html.encode('utf-8')).hexdigest() != expected_hash_html: return None, None, None
     try: compile(code, "client.py", "exec")
-    except Exception: return None
-    if not any(m in code for m in (f'CLIENT_VERSION = "{expected_version}"', f"CLIENT_VERSION = '{expected_version}'")): return None
-    if not html.lstrip().lower().startswith("<!doctype html") and "<html" not in html[:500].lower(): return None
-    if not all(ph in html for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__")): return None
+    except Exception: return None, None, None
+    if not any(m in code for m in (f'CLIENT_VERSION = "{expected_version}"', f"CLIENT_VERSION = '{expected_version}'")): return None, None, None
+    if not html.lstrip().lower().startswith("<!doctype html") and "<html" not in html[:500].lower(): return None, None, None
+    if not all(ph in html for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__")): return None, None, None
     want_sparse = _REMOTE_EXTRA.get("crowd_sparse.py")
     if not want_sparse:
-        return code, html
+        return code, html, None
     try:
         sparse = requests.get(SPARSE_URL, timeout=60); sparse.raise_for_status(); sparse = sparse.text
     except Exception as e:
-        log.warning(f"Could not download crowd_sparse.py: {e}"); return None
-    if hashlib.sha256(sparse.encode('utf-8')).hexdigest() != want_sparse: return None
+        log.warning(f"Could not download crowd_sparse.py: {e}"); return None, None, None
+    if hashlib.sha256(sparse.encode('utf-8')).hexdigest() != want_sparse: return None, None, None
     try: compile(sparse, "crowd_sparse.py", "exec")
-    except Exception: return None
+    except Exception: return None, None, None
     return code, html, sparse
 
 def _apply_update(new_files):
     if (not isinstance(new_files, tuple) or len(new_files) not in (2, 3)
-            or not all(isinstance(x, str) for x in new_files)): return False
+            or not all(isinstance(x, str) for x in new_files[:2])
+            or (len(new_files) == 3 and new_files[2] is not None and not isinstance(new_files[2], str))): return False
     base = Path(__file__).resolve().parent
     targets = {base / n: c for n, c in zip(("client.py", "client.html", "crowd_sparse.py"),
-                                           new_files)}
+                                           new_files) if c is not None}
     backups, temps, replaced = {}, {}, []
     try:
         for target, content in targets.items():
@@ -592,7 +593,7 @@ def _newer_release():
     remote, hash_py, hash_html = _fetch_remote_version()
     if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return None, None
     downloaded = _download_new_client(remote, hash_py, hash_html)
-    return (remote, downloaded) if downloaded else (None, None)
+    return (remote, downloaded) if downloaded and downloaded[0] is not None else (None, None)
 
 def check_for_update():
     _version, downloaded = _newer_release()
@@ -3653,7 +3654,7 @@ def _fm_backward(q, k, v, o, lse, do):
 def _fm_register_ops():
     """Expose the kernels as custom ops: opaque to torch.compile, so compiled blocks keep one graph."""
     if hasattr(torch.ops, "crowdgpt") and hasattr(torch.ops.crowdgpt, "flash_metal_fwd"):
-        return True    # registered by another import of this file (the bench loads it under its own name)
+        return    # registered by another import of this file (the bench loads it under its own name)
     lib = torch.library
 
     @lib.custom_op("crowdgpt::flash_metal_fwd", mutates_args=())
@@ -3684,11 +3685,11 @@ def _fm_register_ops():
         return dq.transpose(1, 2), dk, dv
 
     _fwd_op.register_autograd(_backward, setup_context=_setup)
-    return True
 
 try:
+    _already_registered = hasattr(torch.ops, "crowdgpt") and hasattr(torch.ops.crowdgpt, "flash_metal_fwd")
     _FLASH_METAL_OK = (hasattr(torch, "mps") and hasattr(torch.mps, "compile_shader")
-                       and hasattr(torch.library, "custom_op") and _fm_register_ops())
+                       and hasattr(torch.library, "custom_op") and (_already_registered or _fm_register_ops() is None))
 except Exception as _fm_exc:    # pragma: no cover - old torch or a registration clash: SDPA paths only
     log.debug(f"flash_metal unavailable: {_fm_exc}")
     _FLASH_METAL_OK = False
@@ -3969,7 +3970,7 @@ class EngramMemory(nn.Module):
         idx_dev = idx.detach().to(self.table.weight.device)
         px = torch.cat([torch.zeros_like(idx_dev[:, :1]), idx_dev[:, :-1]], dim=1)
         hi = (px * 1000003 + idx_dev) % ENG_NUM_BUCKETS
-        uq, inv = torch.unique(hi.reshape(-1), return_inverse=True)
+        uq, inv = torch.unique(hi.reshape(-1), dim=0, return_inverse=True)
         cr = self.table(uq)
         out = cr[inv].view(idx.shape[0], idx.shape[1], DIM)
         return out.to(self.device)
@@ -4384,8 +4385,8 @@ class StreamingShardDataset:
                 r = self._pfr; self._pfr = None
             if r and r[0] == no: self.off = no; self._set(r[1])
             else: self._load(no)
-            self._prefetch(no + self.sub_size); return True
-        self._req(srv, fmt); self.chunk_size = self._discover(self.ci); self.off = 0; self._load(0); self._prefetch(self.sub_size); return True
+            self._prefetch(no + self.sub_size); return
+        self._req(srv, fmt); self.chunk_size = self._discover(self.ci); self.off = 0; self._load(0); self._prefetch(self.sub_size)
 
     def _req(self, srv, fmt="bf16"):
         if not srv or self.cohort_mode: return False
@@ -6146,10 +6147,12 @@ class _EngramAdam:
         self.slot_of_row, self.m, self.v = slot, m, v
 
 
-def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
+def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False, engram_lr=None, inner=None):
     """force_mode: None = native, "adamw8bit" = force 8bit, "adamw32" = force fp32.
     force_lr: True when a cross-checked cohort receives an explicit server `targetLr`
     (prevents a local `CROWDGPT_CLIENT_*LR` env var from diverging from cohort peers).
+    engram_lr: explicit engram lr; None = CROWDGPT_CLIENT_ENGRAM_LR env, else `lr`.
+    inner: None = the AdamW builds above; "sgd_nesterov" = SGD momentum build.
     Both must be preserved across OOM-driven rebuilds (_on_step_down) or a client will
     silently flip back to native/1e-4 after a VRAM step-down and fail cross-check."""
     if force_lr:
@@ -6157,7 +6160,7 @@ def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
         eng_lr = float(lr)
     else:
         base_lr = _env_float_client("CROWDGPT_CLIENT_LR", lr)
-        eng_lr = _env_float_client("CROWDGPT_CLIENT_ENGRAM_LR", lr)
+        eng_lr = float(engram_lr) if engram_lr is not None else _env_float_client("CROWDGPT_CLIENT_ENGRAM_LR", lr)
     ep = list(model.engram.parameters())
     # Exclude 1D parameters (LayerNorm weights/biases) and token embeddings (wte/lm_head)
     # from weight decay: decaying LayerNorm gains toward 0 and shrinking unseen vocab rows
@@ -6176,7 +6179,9 @@ def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
         if nodecay_ps: pgs.append({"params": nodecay_ps, "weight_decay": 0.0})
         if not pgs: continue
         o = None
-        if dev_type == 'cuda' and offload:
+        if inner == "sgd_nesterov":
+            o = torch.optim.SGD(pgs, lr=base_lr, momentum=0.9, nesterov=True)
+        elif dev_type == 'cuda' and offload:
             o = _OffloadAdamW(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01)
         elif dev_type == 'cuda' and use_8bit:
             try:
@@ -7765,7 +7770,7 @@ def _gpu_preflight(vram_gb, se, emit):
     except Exception: return True
     if need <= 0: return True
     model_floor = None if (raw or _MX250_ATTN_DEVICE is not None) else _min_round_vram_gb() + SAFETY_MARGIN_GB
-    waited = False; last_log = 0.0
+    waited = False; last_log = None
     while not se.is_set():
         try:
             idx = train_device.index if train_device is not None and train_device.index is not None else 0
@@ -7786,7 +7791,7 @@ def _gpu_preflight(vram_gb, se, emit):
                 except Exception: pass
             return True
         waited = True
-        if time.monotonic() - last_log > 120 or last_log == 0.0:
+        if last_log is None or time.monotonic() - last_log > 120:
             last_log = time.monotonic()
             emit('log', f"⏸️ Only {free_gb:.1f} GB of GPU memory is free, a round needs {need:.1f} GB ({(total - free) / 1024**3:.1f} of {total / 1024**3:.1f} GB in use "
                         f"by other programs — a game, another AI app, or an old CrowdGPT window still running). "

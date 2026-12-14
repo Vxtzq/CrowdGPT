@@ -4,18 +4,19 @@ Not a proxy: we train, take the actual weight delta, compress it exactly the way
 the client does, decode it, apply it, and score held-out loss. The question is
 how many bytes buy how much of the update.
 """
-import sys, time
+import sys, tempfile, time
+from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
 
-sys.path.insert(0, "/tmp/crowd-v15")
+sys.path.insert(0, str(Path(tempfile.gettempdir()) / "crowd-v15"))
 from crowd_v15.codec import (CODECS, compression_ratio, compress_frame,
                             decode_dense, decompress_frame, encode_dense)
 
 V, D, L, H, T, B = 4096, 128, 4, 4, 256, 8
 DEV = torch.device("cpu")
-TRAIN, VAL = "/tmp/v15data/tok/train.bin", "/tmp/v15data/tok/val.bin"
+TRAIN, VAL = str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "train.bin"), str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "val.bin")
 train = np.memmap(TRAIN, dtype=np.uint16, mode="r")
 val = np.memmap(VAL, dtype=np.uint16, mode="r")
 

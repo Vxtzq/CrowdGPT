@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html><head><meta charset="UTF-8">
+<html lang="en"><head><title>CrowdGPT</title><meta charset="UTF-8">
 <link rel="icon" id="favicon" href="data:,">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -239,10 +239,10 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-pipe .bar .left{right:12px;transform:translateY(-50%);color:var(--text-dim)}
 .dz-pipe .bar.ind i{width:35%!important;transition:none;animation:indet 1.4s ease-in-out infinite}
 .dz-pipe .bar.badf i{background:var(--err)}
-.dz-pipe label{font-size:13px;color:var(--text-muted);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dz-pipe label b{display:block;color:var(--text);font-weight:600;font-size:14px}
-.dz-pipe>div.todo label b{color:var(--text-muted);font-weight:500}
-@media(max-width:600px){.dz-pipe{grid-template-columns:1fr 2fr 1fr 1fr 1fr}.dz-pipe .bar{height:26px}.dz-pipe label{font-size:11px}.dz-pipe label b{font-size:12px}}
+.dz-pipe .dz-lbl{font-size:13px;color:var(--text-muted);line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dz-pipe .dz-lbl b{display:block;color:var(--text);font-weight:600;font-size:14px}
+.dz-pipe>div.todo .dz-lbl b{color:var(--text-muted);font-weight:500}
+@media(max-width:600px){.dz-pipe{grid-template-columns:1fr 2fr 1fr 1fr 1fr}.dz-pipe .bar{height:26px}.dz-pipe .dz-lbl{font-size:11px}.dz-pipe .dz-lbl b{font-size:12px}}
 .dz #round-note{margin:0}
 .dz-won{display:flex;align-items:center;gap:10px;border-radius:10px;padding:9px 14px;font-size:13px;color:var(--text-dim);background:var(--dz-won);border:1px solid var(--dz-won-border)}
 .dz-won[hidden]{display:none}
@@ -493,8 +493,8 @@ body.dashboard-active #view-dashboard{height:100%}
   .dz .controls button{padding:7px 12px;font-size:13px}
   .dz-pipe>div{gap:5px}
   .dz-pipe .bar{height:24px}
-  .dz-pipe label{font-size:12px}
-  .dz-pipe label b{font-size:13px}
+  .dz-pipe .dz-lbl{font-size:12px}
+  .dz-pipe .dz-lbl b{font-size:13px}
   .dz-tlcard{padding-bottom:9px}
   .dz-tlcard>.dz-ph{padding:10px 14px 0}
   .dz-tlstats{gap:18px}
@@ -538,12 +538,12 @@ body.dashboard-active #view-dashboard{height:100%}
     <span class="status-badge web-warn" id="web-closed" data-i18n="web_closed" hidden></span>
     <span class="status-badge web-warn" id="web-noauth" data-i18n="web_noauth" hidden></span>
     <span id="user-info"></span>
-    <select class="backend-select" id="backend-select" disabled></select>
-    <select class="backend-select" id="vram-select" title="Max VRAM to use. Lower = less VRAM, more streaming from RAM (slower). VRAM ≤ 2 GB turns on the low-VRAM mode on NVIDIA (CUDA) cards. Applies from the next round.">
+    <select class="backend-select" id="backend-select" aria-label="Backend" disabled></select>
+    <select class="backend-select" id="vram-select" aria-label="Max VRAM" title="Max VRAM to use. Lower = less VRAM, more streaming from RAM (slower). VRAM ≤ 2 GB turns on the low-VRAM mode on NVIDIA (CUDA) cards. Applies from the next round.">
       <option value="0">VRAM: Auto</option><option value="2">VRAM ≤ 2 GB</option><option value="3">VRAM ≤ 3 GB</option><option value="4">VRAM ≤ 4 GB</option><option value="5">VRAM ≤ 5 GB</option><option value="6">VRAM ≤ 6 GB</option><option value="8">VRAM ≤ 8 GB</option><option value="10">VRAM ≤ 10 GB</option><option value="12">VRAM ≤ 12 GB</option>
     </select>
     <!-- v2.1 GPU SELECTOR -->
-    <select class="lang-select" id="lang-select">
+    <select class="lang-select" id="lang-select" aria-label="Language">
       <option value="en">🇬🇧 English</option>
       <option value="fr">🇫🇷 Français</option>
       <option value="es">🇪🇸 Español</option>
@@ -561,10 +561,10 @@ body.dashboard-active #view-dashboard{height:100%}
       <div class="auth-screen active" id="screen-login">
         <h2><span data-i18n="login_pre"></span><span class="em">CrowdGPT</span></h2>
         <p class="login-sub" data-i18n="login_sub"></p>
-        <div class="fg"><label data-i18n="server_url"></label><input type="text" id="login-server" value="https://server.crowdgpt.net"></div>
-        <div class="fg"><label data-i18n="username"></label><input type="text" id="login-user" autocomplete="username"></div>
-        <div class="fg"><label data-i18n="password"></label><input type="password" id="login-pass" autocomplete="current-password"></div>
-        <label class="remember"><input type="checkbox" id="login-remember" checked><span data-i18n="remember"></span></label>
+        <div class="fg"><label for="login-server" data-i18n="server_url">Server address</label><input type="text" id="login-server" value="https://server.crowdgpt.net"></div>
+        <div class="fg"><label for="login-user" data-i18n="username">Username</label><input type="text" id="login-user" autocomplete="username"></div>
+        <div class="fg"><label for="login-pass" data-i18n="password">Password</label><input type="password" id="login-pass" autocomplete="current-password"></div>
+        <label class="remember"><input type="checkbox" id="login-remember" checked><span data-i18n="remember">Remember me</span></label>
         <div class="error-box" id="login-error"></div>
         <button id="btn-login" class="btn-primary auth-btn" data-i18n="login_btn"></button>
         <div class="auth-switch"><span data-i18n="no_account"></span> <a id="go-to-register" data-i18n="register_link"></a></div>
@@ -573,11 +573,11 @@ body.dashboard-active #view-dashboard{height:100%}
       <div class="auth-screen" id="screen-register">
         <h2><span data-i18n="register_title_pre"></span><span class="em">CrowdGPT</span></h2>
         <p class="login-sub" data-i18n="register_sub"></p>
-        <div class="fg"><label data-i18n="server_url"></label><input type="text" id="reg-server" value="https://server.crowdgpt.net"></div>
-        <div class="fg"><label data-i18n="username"></label><input type="text" id="reg-user" autocomplete="username"></div>
-        <div class="fg"><label data-i18n="email"></label><input type="email" id="reg-email" autocomplete="email"></div>
-        <div class="fg"><label data-i18n="password"></label><input type="password" id="reg-pass" autocomplete="new-password"></div>
-        <label class="remember"><input type="checkbox" id="reg-remember" checked><span data-i18n="remember"></span></label>
+        <div class="fg"><label for="reg-server" data-i18n="server_url">Server address</label><input type="text" id="reg-server" value="https://server.crowdgpt.net"></div>
+        <div class="fg"><label for="reg-user" data-i18n="username">Username</label><input type="text" id="reg-user" autocomplete="username"></div>
+        <div class="fg"><label for="reg-email" data-i18n="email">Email</label><input type="email" id="reg-email" autocomplete="email"></div>
+        <div class="fg"><label for="reg-pass" data-i18n="password">Password</label><input type="password" id="reg-pass" autocomplete="new-password"></div>
+        <label class="remember"><input type="checkbox" id="reg-remember" checked><span data-i18n="remember">Remember me</span></label>
         <div class="error-box" id="reg-error"></div>
         <button id="btn-register" class="btn-primary auth-btn" data-i18n="register_btn"></button>
         <div class="auth-switch"><span data-i18n="have_account"></span> <a id="go-to-login" data-i18n="login_link"></a></div>
@@ -628,11 +628,11 @@ body.dashboard-active #view-dashboard{height:100%}
         </section>
         <div class="error-box" id="action-error" role="alert"></div>
         <section class="dz-pipe" id="round-progress">
-          <div><span class="bar" id="dz-p-dl"><i></i></span><label><b>Download</b><span id="dz-l-dl"></span></label></div>
-          <div><span class="bar" id="dz-p-tr"><i id="progress-bar"></i><span class="pct" id="dz-tr-pct"></span><span class="left" id="dz-tr-left"></span></span><label><b>Train</b><span id="dz-l-tr">step <span id="stat-step-cur">0</span> of <span id="stat-step-tot">0</span></span></label></div>
-          <div><span class="bar" id="dz-p-up"><i></i></span><label><b>Upload</b><span id="dz-l-up"></span></label></div>
-          <div><span class="bar" id="dz-p-cc"><i></i></span><label><b>Cross-check</b><span id="dz-l-cc"></span></label></div>
-          <div><span class="bar" id="dz-p-mg"><i></i></span><label><b>Counted</b><span id="dz-l-mg"></span></label></div>
+          <div><span class="bar" id="dz-p-dl"><i></i></span><span class="dz-lbl"><b>Download</b><span id="dz-l-dl"></span></span></div>
+          <div><span class="bar" id="dz-p-tr"><i id="progress-bar"></i><span class="pct" id="dz-tr-pct"></span><span class="left" id="dz-tr-left"></span></span><span class="dz-lbl"><b>Train</b><span id="dz-l-tr">step <span id="stat-step-cur">0</span> of <span id="stat-step-tot">0</span></span></span></div>
+          <div><span class="bar" id="dz-p-up"><i></i></span><span class="dz-lbl"><b>Upload</b><span id="dz-l-up"></span></span></div>
+          <div><span class="bar" id="dz-p-cc"><i></i></span><span class="dz-lbl"><b>Cross-check</b><span id="dz-l-cc"></span></span></div>
+          <div><span class="bar" id="dz-p-mg"><i></i></span><span class="dz-lbl"><b>Counted</b><span id="dz-l-mg"></span></span></div>
         </section>
         <p id="round-note" role="status" hidden></p>
         <section class="dz-won" id="dz-won" hidden></section>
@@ -739,7 +739,7 @@ body.dashboard-active #view-dashboard{height:100%}
   <div class="upd-row"><button type="button" class="btn-primary" id="stop-keep">Keep training</button><button type="button" class="btn-danger" id="stop-yes">Stop</button></div>
 </div></div>
 <div class="upd-ov" id="upd-overlay"><div class="upd-card">
-  <h3 id="upd-title"></h3><p id="upd-sub"></p>
+  <h3 id="upd-title">Automatic updates</h3><p id="upd-sub"></p>
   <div id="upd-choices">
     <button type="button" class="upd-opt rec" data-mode="auto"><b><span id="upd-c" style="display:inline;margin:0;font-size:inherit;color:inherit"></span><i class="upd-tag" id="upd-rec" style="font-style:normal"></i></b><span id="upd-c-d"></span></button>
     <button type="button" class="upd-opt" data-mode="ask"><b id="upd-b"></b><span id="upd-b-d"></span></button>
@@ -749,16 +749,16 @@ body.dashboard-active #view-dashboard{height:100%}
   <div class="upd-row"><button type="button" class="btn-primary" id="upd-close" style="display:none"></button></div>
 </div></div>
 <div class="upd-ov" id="upd-avail"><div class="upd-card">
-  <h3 id="upd-avail-title"></h3><p id="upd-avail-body"></p>
+  <h3 id="upd-avail-title">Update available</h3><p id="upd-avail-body"></p>
   <div class="upd-row"><button type="button" class="btn-primary" id="upd-now"></button>
   <button type="button" id="upd-view" class="upd-opt" style="margin:0;text-align:center;flex:1 1 auto"></button>
   <button type="button" id="upd-later" class="upd-opt" style="margin:0;text-align:center;flex:1 1 auto"></button></div>
 </div></div>
 <div class="upd-ov look-ov" id="look-overlay"><div class="upd-card look-card">
-  <h3 id="look-title" data-i18n="look_title"></h3><p id="look-sub" data-i18n="look_sub"></p>
+  <h3 id="look-title" data-i18n="look_title">Customize look</h3><p id="look-sub" data-i18n="look_sub"></p>
   <textarea id="look-css" aria-labelledby="look-title" aria-describedby="look-sub" spellcheck="false" placeholder=":root{--accent:#7c3aed}"></textarea>
-  <div class="fav-row"><span data-i18n="fav_label"></span><input id="fav-emoji" type="text" maxlength="16" autocomplete="off">
-  <label class="upd-opt" for="fav-file" data-i18n="fav_choose"></label><input id="fav-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+  <div class="fav-row"><label for="fav-emoji" data-i18n="fav_label">Tab icon</label><input id="fav-emoji" type="text" maxlength="16" autocomplete="off">
+  <label class="upd-opt" for="fav-file" data-i18n="fav_choose">Choose image…</label><input id="fav-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
   <img id="fav-preview" alt="" hidden><button type="button" class="upd-opt" id="fav-clear" data-i18n="fav_clear"></button></div>
   <div id="look-msg" aria-live="polite"></div>
   <div class="upd-row look-row"><button type="button" class="btn-primary" id="look-apply" data-i18n="look_apply"></button>
@@ -795,17 +795,18 @@ I18N.en.updates_managed = 'Updates managed by the launcher';
 let lang='en',statusKey='idle';
 const lossHistory=[];const MAXP=80;
 function t(k){return (I18N[lang]&&I18N[lang][k])||I18N.en[k]||k}
+function _stripEllipsis(s){return (s.endsWith('...')||s.endsWith('\u2026'))?s.slice(0,s.endsWith('...')?-3:-1).trimEnd():s}
 const THEME_TOKENS={'--bg':'page background','--bg-soft':'cards, inputs and panels','--bg-softer':'subtle fills and hover states','--text':'main text','--text-dim':'secondary text','--text-muted':'labels and hints','--border':'borders','--border-strong':'emphasized borders','--accent':'highlight colour: loss graph, links, progress bar','--accent-dim':'darker highlight, for text on light tints','--warn':'warning colour','--err':'error colour, Stop button','--err-soft':'error tint background (keep semi-transparent)','--err-border':'error tint border (keep semi-transparent)','--on-accent':'text on filled highlight and error buttons','--accent-soft':'highlight tint background (keep semi-transparent)','--accent-border':'highlight tint border (keep semi-transparent)','--warn-soft':'warning tint background (keep semi-transparent)','--warn-border':'warning tint border (keep semi-transparent)','--overlay':'backdrop behind loading screens (keep semi-transparent)','--shadow':'popup shadow colour','--grid':'loss graph grid lines','--sans':'main font stack','--mono':'monospace font stack','--r':'corner radius'};
 function readTokens(css){const val={':root':{},'body.dark':{}};const re=/(:root|body\.dark)\s*\{([^}]*)\}/g;let m;while((m=re.exec(css))){m[2].split(';').forEach(d=>{const i=d.indexOf(':');if(i<0)return;const k=d.slice(0,i).trim();if(k in THEME_TOKENS)val[m[1]][k]=d.slice(i+1).trim()})}const out={};Object.keys(THEME_TOKENS).forEach(k=>{const l=val[':root'][k];if(l!==undefined)out[k]=[l,k in val['body.dark']?val['body.dark'][k]:l]});return out}
 function sanitizeTheme(css){const BAD=/[;{}<>\\@]|url\(|image-set|expression|javascript:|binding|behavior/i;const keep={':root':{},'body.dark':{}};let dropped=0;const stray=t=>{t.split(';').forEach(x=>{if(x.trim())dropped++})};const src=String(css||'').replace(/\/\*[\s\S]*?\*\//g,'');const re=/([^{}]*)\{([^{}]*)\}/g;let m,end=0;while((m=re.exec(src))){end=re.lastIndex;const head=m[1].split(';');const sel=head.pop().trim();stray(head.join(';'));m[2].split(';').forEach(d=>{if(!d.trim())return;const i=d.indexOf(':');const k=i<0?'':d.slice(0,i).trim();const v=i<0?'':d.slice(i+1).trim();if(sel in keep&&k in THEME_TOKENS&&v&&v.length<=200&&!BAD.test(v))keep[sel][k]=v;else dropped++})}stray(src.slice(end));const out=[];Object.keys(keep).forEach(sel=>{const ks=Object.keys(keep[sel]);if(ks.length)out.push(sel+'{'+ks.map(k=>k+':'+keep[sel][k]).join(';')+'}')});return {css:out.join('\n'),dropped}}
 function buildThemePrompt(wish,tokens){const rows=Object.keys(tokens).map(k=>'- '+k+': '+tokens[k][0]+' / '+tokens[k][1]+' \u2014 '+(THEME_TOKENS[k]||''));return ['I want a custom look for the CrowdGPT client page. It is styled only through these CSS variables '+'(name: light value / dark value \u2014 what it controls):','',...rows,'','Rules for your answer:','- Reply with CSS only: one :root{...} block with light-mode values, and optionally one body.dark{...} block with dark-mode values.','- Inside the blocks, only set variables from the list, as --name: value; declarations. Set every one of them, so the whole page matches.','- If I want the same look in light and dark mode, repeat the values in body.dark{...}.','- No url(), image-set(), @import, other selectors or other properties: they are ignored.','- Keep text readable: at least WCAG AA contrast between each text colour and the backgrounds it sits on.','- Keep the variables marked semi-transparent semi-transparent, for example rgba(...).','','My wish: '+(String(wish||'').trim()||'___')].join('\n')}
 function themePlaceholder(isDark){return isDark?'body.dark{--accent:#a78bfa}':':root{--accent:#7c3aed}'}
 function themeApplyMessage({css,dropped},isDark){const hasLight=/^:root\{/m.test(css),hasDark=/^body\.dark\{/m.test(css),parts=[];if(hasLight&&!hasDark&&isDark)parts.push(t('look_saved_light'));else if(hasDark&&!hasLight&&!isDark)parts.push(t('look_saved_dark'));if(dropped)parts.push(t('look_dropped').replace('{n}',dropped));return parts.join(' ')}
-function faviconState(status,step,target){const busy=['waiting','uploading','downloading','preparing','calibrating'];const ring=status==='training'?'accent':busy.indexOf(status)>=0?'muted':'none';if(ring==='none')return {ring,frac:0};const f=target>0?step/target:0;return {ring,frac:isFinite(f)?Math.min(1,Math.max(0,f)):0}}
+function faviconState(status,step,target){const busy=['waiting','uploading','downloading','preparing','calibrating'];const ring=status==='training'?'accent':busy.indexOf(status)>=0?'muted':'none';if(ring==='none')return {ring,frac:0};const f=target>0?step/target:0;return {ring,frac:Number.isFinite(f)?Math.min(1,Math.max(0,f)):0}}
 function drawFavicon(ctx,size,state,col,glyph){const c=size/2,w=size*.08,q=.9,m=w/2/(q/Math.hypot(.5,q)),r=c-m,ir=r-m;const hex=(R,frac)=>{const p=[[0,-q],[.5,-q],[1,0],[.5,q],[-.5,q],[-1,0],[-.5,-q],[0,-q]],len=i=>Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);let left=frac*(2+4*Math.hypot(.5,q));ctx.beginPath();ctx.moveTo(c,c-q*R);for(let i=1;i<p.length&&left>0;i++){const k=Math.min(1,left/len(i)),a=p[i-1],b=p[i];ctx.lineTo(c+R*(a[0]+(b[0]-a[0])*k),c+R*(a[1]+(b[1]-a[1])*k));left-=len(i)}if(frac>=1)ctx.closePath()};ctx.clearRect(0,0,size,size);ctx.lineWidth=w;ctx.lineCap='butt';ctx.lineJoin='miter';hex(r,1);ctx.strokeStyle=col.text;ctx.stroke();if(state.ring!=='none'&&state.frac>0){hex(r,state.frac);ctx.strokeStyle=state.ring==='accent'?col.accent:col.muted;ctx.stroke()}if(!glyph)return;if(typeof glyph==='object'){ctx.save();hex(ir,1);ctx.clip();ctx.drawImage(glyph,c-ir,c-ir,ir*2,ir*2);ctx.restore();return}ctx.fillStyle=col.text;ctx.font='600 '+Math.round(size*.5)+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(glyph,c,c+size*.03,ir*1.5)}
 function sanitizeGlyph(text){const s=String(text||'').replace(/[\u0000-\u001f\u007f]/g,'').trim();if(!s)return '';const g=(typeof Intl!=='undefined'&&Intl.Segmenter)?Array.from(new Intl.Segmenter().segment(s),x=>x.segment):Array.from(s);return /\p{Extended_Pictographic}/u.test(g[0])?g[0]:g.slice(0,2).join('').trim()}
 function parseFaviconPref(raw){let p;try{p=JSON.parse(raw)}catch(e){return null}if(!p||typeof p!=='object')return null;if(p.type==='emoji'){const v=sanitizeGlyph(p.value);return v?{type:'emoji',value:v}:null}if(p.type==='image'&&typeof p.value==='string'&&p.value.length<=20000&&/^data:image\/png;base64,[A-Za-z0-9+\/]+=*$/.test(p.value))return {type:'image',value:p.value};return null}
-function applyT(){document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.getAttribute('data-i18n')));document.getElementById('status-indicator').textContent=t(statusKey).replace(/\s*(\.\.\.|\u2026)$/,'');const lb=document.getElementById('btn-look');if(lb){lb.title=t('look_btn');lb.setAttribute('aria-label',t('look_btn'))}if(window.renderFoot)renderFoot()}
+function applyT(){document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.getAttribute('data-i18n')));document.getElementById('status-indicator').textContent=_stripEllipsis(t(statusKey));const lb=document.getElementById('btn-look');if(lb){lb.title=t('look_btn');lb.setAttribute('aria-label',t('look_btn'))}if(window.renderFoot)renderFoot()}
 document.getElementById('lang-select').addEventListener('change',e=>{lang=e.target.value;applyT();try{_updText();renderFoot()}catch(_){}});
 let pendingAuthRequest = null;
 function showAuthScreen(name){if(name==='register')document.getElementById('reg-server').value=document.getElementById('login-server').value;document.querySelectorAll('.auth-screen').forEach(s=>s.classList.remove('active'));document.getElementById('screen-'+name).classList.add('active');document.getElementById('login-error').classList.remove('show');document.getElementById('reg-error').classList.remove('show')}
@@ -868,7 +869,7 @@ window.addEventListener('pywebviewready',()=>{
     if(_updMode==='pending'&&canConfigureUpdates())updShowPolicy();
     renderFoot();
 });
-document.getElementById('vram-select').addEventListener('change',e=>{callApi('set_vram',parseFloat(e.target.value)||0)});
+document.getElementById('vram-select').addEventListener('change',e=>{callApi('set_vram',Number.parseFloat(e.target.value)||0)});
 // v2.1 GPU SELECTOR
 // the GPUs to train on: one tick box per card, shown when there is more than one
 let gpuData=null;
@@ -1039,12 +1040,12 @@ else if(ev==='update_available'&&canConfigureUpdates()){_updAvail=data;updShowAv
 else if(ev==='overlay_show'){overlayShow(data)}
 else if(ev==='overlay_progress'){const bar=document.getElementById('overlay-bar');if(data.total>0){bar.classList.remove('indet');const pct=Math.min(100,data.done/data.total*100);document.getElementById('overlay-fill').style.width=pct+'%';document.getElementById('overlay-pct').textContent=pct.toFixed(1)+'%';document.getElementById('overlay-mb').textContent=mb(data.done)+' / '+mb(data.total)+' MB'}}
 else if(ev==='overlay_hide'){overlayHide()}
-else if(ev==='cal_stats'||ev==='stats'){const loss=Number(data.loss);const tps=Number(data.tps);const step=Number(data.step);const target=ev==='cal_stats'?Number(data.total):Number(data.target);const tl=Number(data.time_left);if(isFinite(loss)){document.getElementById('stat-loss').textContent=loss.toFixed(4);document.getElementById('graph-last').textContent=loss.toFixed(4);if(loss>0){lossHistory.push(loss);if(lossHistory.length>MAXP*2)lossHistory.splice(0,lossHistory.length-MAXP*2)}}if(isFinite(tps))document.getElementById('stat-tps').textContent=Math.round(tps);if(isFinite(tl))document.getElementById('stat-time').textContent=Math.round(tl)+'m';document.getElementById('stat-round').textContent=ev==='cal_stats'?'—':(data.round!=null?data.round:'—');document.getElementById('stat-step-cur').textContent=isFinite(step)?step:0;document.getElementById('stat-step-tot').textContent=isFinite(target)?target:0;const pct=(isFinite(step)&&isFinite(target)&&target>0)?Math.min(100,(step/target)*100):0;document.getElementById('progress-bar').style.width=pct+'%';document.getElementById('progress-text').textContent=pct.toFixed(1)+'%';requestAnimationFrame(drawGraph)}
-else if(ev==='model_preview'){const container=document.getElementById('model-preview');const stepEl=document.getElementById('preview-step');if(!container||!stepEl)return;stepEl.textContent='Step '+data.step;let html='';if(data.cards&&data.cards.length>0){data.cards.forEach(card=>{const cls=card.match?'good':'bad';const badge=card.match?'✓':'✗';const prob=(typeof card.prob==='number'&&isFinite(card.prob))?(card.prob*100).toFixed(1)+'%':'';html+='<div class="pred-line '+cls+'"><div class="pred-main"><span class="pred-text">'+escapeHtml(card.context)+'</span><span class="pred-token">'+escapeHtml(card.pred)+'</span></div><div class="pred-side"><span class="pred-badge">'+badge+'</span><span>target: '+escapeHtml(card.target)+'</span><span>'+prob+'</span></div></div>'})}else{html='<div class="preview-empty">'+escapeHtml(t('waiting_preview'))+'</div>'}container.innerHTML=html}
+else if(ev==='cal_stats'||ev==='stats'){const loss=Number(data.loss);const tps=Number(data.tps);const step=Number(data.step);const target=ev==='cal_stats'?Number(data.total):Number(data.target);const tl=Number(data.time_left);if(Number.isFinite(loss)){document.getElementById('stat-loss').textContent=loss.toFixed(4);document.getElementById('graph-last').textContent=loss.toFixed(4);if(loss>0){lossHistory.push(loss);if(lossHistory.length>MAXP*2)lossHistory.splice(0,lossHistory.length-MAXP*2)}}if(Number.isFinite(tps))document.getElementById('stat-tps').textContent=Math.round(tps);if(Number.isFinite(tl))document.getElementById('stat-time').textContent=Math.round(tl)+'m';document.getElementById('stat-round').textContent=ev==='cal_stats'?'—':(data.round!=null?data.round:'—');document.getElementById('stat-step-cur').textContent=Number.isFinite(step)?step:0;document.getElementById('stat-step-tot').textContent=Number.isFinite(target)?target:0;const pct=(Number.isFinite(step)&&Number.isFinite(target)&&target>0)?Math.min(100,(step/target)*100):0;document.getElementById('progress-bar').style.width=pct+'%';document.getElementById('progress-text').textContent=pct.toFixed(1)+'%';requestAnimationFrame(drawGraph)}
+else if(ev==='model_preview'){const container=document.getElementById('model-preview');const stepEl=document.getElementById('preview-step');if(!container||!stepEl)return;stepEl.textContent='Step '+data.step;let html='';if(data.cards&&data.cards.length>0){data.cards.forEach(card=>{const cls=card.match?'good':'bad';const badge=card.match?'✓':'✗';const prob=(typeof card.prob==='number'&&Number.isFinite(card.prob))?(card.prob*100).toFixed(1)+'%':'';html+='<div class="pred-line '+cls+'"><div class="pred-main"><span class="pred-text">'+escapeHtml(card.context)+'</span><span class="pred-token">'+escapeHtml(card.pred)+'</span></div><div class="pred-side"><span class="pred-badge">'+badge+'</span><span>target: '+escapeHtml(card.target)+'</span><span>'+prob+'</span></div></div>'})}else{html='<div class="preview-empty">'+escapeHtml(t('waiting_preview'))+'</div>'}container.innerHTML=html}
 else if(ev==='stop_after_current'){const b=document.getElementById('btn-stop-after-current');const p=!!(data&&data.pending);b.dataset.i18n=p?'cancel_stop_after_current':'stop_after_current';b.textContent=t(b.dataset.i18n);b.classList.toggle('pending',p)}
 else if(ev==='status'){
     statusKey=data;
-    document.getElementById('status-indicator').textContent=t(statusKey).replace(/\s*(\.\.\.|\u2026)$/,'');
+    document.getElementById('status-indicator').textContent=_stripEllipsis(t(statusKey));
     if(data==='training'||data==='idle'||data==='calibrating'||data==='preparing')overlayHide();
     if(data==='idle'){
         _trainState = 'idle';
@@ -1112,7 +1113,7 @@ const fmt=n=>NF.format(n);
 const esc=s=>escapeHtml(s);
 const plural=(n,w)=>fmt(n)+' '+w+(n===1?'':'s');
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
-const compact=n=>{const v=Number(n);if(!isFinite(v))return esc(String(n));return v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?Math.round(v/1e3)+'k':String(v)};
+const compact=n=>{const v=Number(n);if(!Number.isFinite(v))return esc(String(n));return v>=1e9?(v/1e9).toFixed(1)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?Math.round(v/1e3)+'k':String(v)};
 const ICON={
   ok:'<svg viewBox="0 0 16 16" class="dz-ic ok"><circle cx="8" cy="8" r="7"/><path d="M4.8 8.3l2.2 2.2 4.2-4.6" fill="none"/></svg>',
   bad:'<svg viewBox="0 0 16 16" class="dz-ic bad"><circle cx="8" cy="8" r="7"/><path d="M5.5 5.5l5 5M10.5 5.5l-5 5" fill="none"/></svg>',
@@ -1137,7 +1138,7 @@ function renderTop(){
   if(st==='training'){
     h=cn?cap(cn)+' is '+(pct||0)+'% done':'Training'+(pct!=null?', '+pct+'% done':'');
     const tl=S.stats&&Number(S.stats.time_left);
-    lead=isFinite(tl)&&tl>0?'<b>'+plural(Math.round(tl),'minute')+' left</b>, ends about '+hm(Date.now()/1000+tl*60)+'.':'';
+    lead=Number.isFinite(tl)&&tl>0?'<b>'+plural(Math.round(tl),'minute')+' left</b>, ends about '+hm(Date.now()/1000+tl*60)+'.':'';
     const dc=S.dash&&S.dash.cur,pw=dc&&c&&dc.taskId===c.taskId?dc.paired:null;   // 'an RTX 3060', from crowd_dash.paired_with
     if(c&&c.poolSize>1)lead+=' Same chunk as '+esc(pw||plural(c.poolSize-1,'other GPU'))+' in your pool, for the cross-check.';
   }else if(bg){const n=chunkName(c.chunk);h=n?'Sending '+n:'Sending your result';lead='The client keeps sending it until the coordinator has it, then takes the next task.'}
@@ -1148,12 +1149,12 @@ function renderTop(){
   else if(st==='uploading'){h=cn?'Sending '+cn:'Sending your result';lead='Your result goes to the coordinator, then to the cross-check.'}
   $('dz-h1').textContent=h;$('dz-lead').innerHTML=lead;
   const si=$('status-indicator');si.dataset.s=bg?'uploading':st;
-  if(st==='waiting')si.textContent=t(bg?'uploading':'waiting').replace(/\s*(\.\.\.|\u2026)$/,'');
+  if(st==='waiting')si.textContent=_stripEllipsis(t(bg?'uploading':'waiting'));
 }
 
 function setBar(id,w,cls,label){const b=$('dz-p-'+id);if(w!=null)b.firstElementChild.style.width=w+'%';b.classList.toggle('ind',cls==='ind');b.classList.toggle('badf',cls==='bad');if(label!=null&&$('dz-l-'+id))$('dz-l-'+id).textContent=label}
 function renderPipe(){pipeBars();
-  for(const id of ['dl','tr','up','cc','mg']){const b=$('dz-p-'+id),w=parseFloat(b.firstElementChild.style.width)||0,busy=b.classList.contains('ind');
+  for(const id of ['dl','tr','up','cc','mg']){const b=$('dz-p-'+id),w=Number.parseFloat(b.firstElementChild.style.width)||0,busy=b.classList.contains('ind');
     b.parentNode.classList.toggle('done',w>=100&&!busy&&!b.classList.contains('badf')&&!(id==='tr'&&S.status==='training'));b.parentNode.classList.toggle('todo',w<=0&&!busy)}
   updTrain();
 }
@@ -1164,7 +1165,7 @@ function updTrain(){
   if(pct==null){pe.textContent='';le.textContent='';return}
   bar.firstElementChild.style.width=Math.min(100,S.stats.step/S.stats.target*100).toFixed(2)+'%';
   pe.textContent=pct+'%';pe.style.left=pct+'%';pe.classList.toggle('out',pct<8);
-  const tl=Number(S.stats.time_left);le.textContent=isFinite(tl)&&tl>0?(tl<1?'under a minute':Math.round(tl)+' min')+' left':'';
+  const tl=Number(S.stats.time_left);le.textContent=Number.isFinite(tl)&&tl>0?(tl<1?'under a minute':Math.round(tl)+' min')+' left':'';
   const w=bar.clientWidth;le.style.visibility=w&&pct/100*w+pe.offsetWidth>w-le.offsetWidth-24?'hidden':'visible';
 }
 // S.cur's upload: its own result first (from 'task_end'), then the pool's outcome (from the coordinator)
@@ -1286,7 +1287,7 @@ function renderStrip(){
     segs+='<div class="dz-seg '+s.k+'" style="left:'+a.toFixed(3)+'%;width:'+w.toFixed(3)+'%" title="'+hm(s.s)+'–'+hm(e)+' '+esc(SEG[s.k]||'')+(cn?', '+cn:'')+'"></div>';
   });
   const tl=S.stats&&Number(S.stats.time_left);
-  if(S.status==='training'&&isFinite(tl)&&tl>0)segs+='<div class="dz-seg proj" style="left:'+X(now).toFixed(3)+'%;width:'+(X(now+tl*60)-X(now)).toFixed(3)+'%" title="Expected end, about '+hm(now+tl*60)+'"></div>';
+  if(S.status==='training'&&Number.isFinite(tl)&&tl>0)segs+='<div class="dz-seg proj" style="left:'+X(now).toFixed(3)+'%;width:'+(X(now+tl*60)-X(now)).toFixed(3)+'%" title="Expected end, about '+hm(now+tl*60)+'"></div>';
   let ticks='';const d=new Date(lo*1000);d.setMinutes(0,0,0);d.setHours(d.getHours()+1);if(d.getHours()%2)d.setHours(d.getHours()+1);
   for(;d.getTime()/1000<hi-1200;d.setHours(d.getHours()+2)){const x=X(d.getTime()/1000);if(x>3)ticks+='<span style="left:'+x.toFixed(3)+'%">'+String(d.getHours()).padStart(2,'0')+':00</span>'}
   // the newest discarded task in view says why, and how much work it cost
@@ -1331,7 +1332,7 @@ function renderPreds(d){
   const el=$('model-preview');if(!el)return;
   const cards=(d&&d.cards)||[];
   if(!cards.length){el.innerHTML='<div class="dz-empty">'+esc(t('waiting_preview'))+'</div>';return}
-  el.innerHTML=cards.map(c=>{const ok=!!c.match,pr=typeof c.prob==='number'&&isFinite(c.prob)?c.prob:null;
+  el.innerHTML=cards.map(c=>{const ok=!!c.match,pr=typeof c.prob==='number'&&Number.isFinite(c.prob)?c.prob:null;
     return '<div class="dz-pred '+(ok?'ok':'bad')+'"><div class="dz-pred-l"><span class="dz-pred-ctx">'+esc(c.context)+'</span> <span class="dz-pred-tok">'+esc(c.pred)+'</span></div>'
       +'<div class="dz-pred-r">'+(ok?ICON.ok:ICON.bad)+'<span class="dz-pred-x">'+(ok?'correct':'expected '+esc(c.target))+'</span>'+(pr!=null?'<span class="dz-pred-p"><i style="width:'+(pr*100).toFixed(1)+'%"></i></span><span class="dz-pred-n">'+Math.round(pr*100)+'%</span>':'')+'</div></div>'}).join('');
 }
@@ -1339,7 +1340,7 @@ function renderPreds(d){
 
 // The same chart as before (grid, area, line, theme colours), fed with the whole current task
 // instead of the last 80 points, averaged down to the width of the box.
-drawGraph=function(){
+var drawGraph=function(){
   const c=$('loss-graph');if(!c)return;const empty=$('graph-empty');
   const src=S.loss.length>=2?S.loss.map(p=>p[1]):lossHistory.slice(-MAXP);
   if(src.length<2){c.classList.add('hidden-graph');if(empty)empty.classList.remove('hidden-empty');return}
@@ -1559,7 +1560,7 @@ function onEvent(ev,data){
   if(ev==='stats'||ev==='cal_stats'){
     S.stats={step:Number(data.step),target:Number(ev==='cal_stats'?data.total:data.target),time_left:Number(data.time_left)};
     const loss=Number(data.loss),step=Number(data.step);
-    if(ev==='stats'&&S.status==='training'&&isFinite(loss)&&loss>0){if(!S.loss.length||step!==S.loss[S.loss.length-1][0])S.loss.push([step,loss]);else S.loss[S.loss.length-1][1]=loss;if(S.loss.length>6000)S.loss=S.loss.filter((p,i)=>i%2===0)}
+    if(ev==='stats'&&S.status==='training'&&Number.isFinite(loss)&&loss>0){if(!S.loss.length||step!==S.loss[S.loss.length-1][0])S.loss.push([step,loss]);else S.loss[S.loss.length-1][1]=loss;if(S.loss.length>6000)S.loss=S.loss.filter((p,i)=>i%2===0)}
     renderTop();renderPipe();$('dz-l-tr').style.visibility=S.stats.target>0?'visible':'hidden';return}
   if(ev==='overlay_progress'){if(data&&data.total>0)S.dl=Math.min(1,data.done/data.total);if(S.status==='downloading'){renderPipe();renderTop()}return}
   if(ev==='gpus'){S.gpus=data;renderSide();renderPage();return}

@@ -224,7 +224,7 @@ def test_only_the_terminal_loss_writes_the_readout():
     x, y = _batch()
     solo_step(model, x, y, splits=model.solo_splits)
     assert model.lm_head.weight.grad is not None
-    assert torch.count_nonzero(model.lm_head.weight.grad) > 0
+    assert torch.count_nonzero(model.lm_head.weight.grad, dim=None) > 0
 
 
 def test_weight_tied_readout_still_gets_a_gradient():

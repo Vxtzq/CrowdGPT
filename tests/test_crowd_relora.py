@@ -65,8 +65,8 @@ def test_merge_is_output_preserving_and_zeroes_adapters():
     assert torch.allclose(m(x), before, atol=1e-5)
     for mod in m.modules():
         if isinstance(mod, LoRALinear):
-            assert torch.count_nonzero(mod.A) == 0
-            assert torch.count_nonzero(mod.B) == 0
+            assert torch.count_nonzero(mod.A, dim=None) == 0
+            assert torch.count_nonzero(mod.B, dim=None) == 0
 
 
 def test_schedule_jagged_lr_and_restart():

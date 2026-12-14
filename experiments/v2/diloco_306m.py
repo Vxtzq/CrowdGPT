@@ -7,7 +7,8 @@ optimizer state, because four sets of Adam moments for 306 M params do not fit
 alongside the weights. Inner steps per round are what the tiny-model result
 turned on, and that is preserved exactly.
 """
-import os, sys, time
+import os, sys, tempfile, time
+from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
@@ -18,7 +19,7 @@ K = 4
 TARGET = int(float(os.environ.get("DL_TARGET_M", "4")) * 1e6)
 INNERS = [int(x) for x in os.environ.get("DL_INNER", "1,25,100").split(",")]
 EVAL_EVERY = 500_000
-TRAIN, VAL = "/tmp/v15data/tok/train.bin", "/tmp/v15data/tok/val.bin"
+TRAIN, VAL = str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "train.bin"), str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "val.bin")
 train = np.memmap(TRAIN, dtype=np.uint16, mode="r")
 val = np.memmap(VAL, dtype=np.uint16, mode="r")
 

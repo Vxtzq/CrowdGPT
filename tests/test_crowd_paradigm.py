@@ -104,9 +104,9 @@ def test_mosaic_ships_the_measured_optimum_and_uses_it(monkeypatch):
 
     cfg = ParadigmConfig(name="mosaic")
     assert cfg.mosaic_local_steps == 5
-    assert cfg.mosaic_inner_lr == 1e-3
-    assert cfg.mosaic_outer_lr == 0.15
-    assert cfg.mosaic_outer_momentum == 0.9
+    assert cfg.mosaic_inner_lr == pytest.approx(1e-3)
+    assert cfg.mosaic_outer_lr == pytest.approx(0.15)
+    assert cfg.mosaic_outer_momentum == pytest.approx(0.9)
     assert cfg.mosaic_share_trunk is True
 
     seen = {}

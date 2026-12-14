@@ -5,7 +5,8 @@ averages their weights and applies one outer Nesterov-SGD step. The only thing
 that crosses the network is that average, once per round. So the currency is
 "uploads per million tokens" and the question is what it costs in held-out loss.
 """
-import os, sys, time
+import os, sys, tempfile, time
+from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
@@ -15,7 +16,7 @@ DEV = torch.device(os.environ.get("SOLO_DEV", "cuda"))
 K = int(os.environ.get("DILOCO_WORKERS", 4))
 TARGET_TOKENS = int(float(sys.argv[1]) * 1e6) if len(sys.argv) > 1 else 8_000_000
 INNER = [int(x) for x in os.environ.get("DILOCO_INNER", "1,50,500").split(",")]
-TRAIN, VAL = "/tmp/v15data/tok/train.bin", "/tmp/v15data/tok/val.bin"
+TRAIN, VAL = str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "train.bin"), str(Path(tempfile.gettempdir()) / "v15data" / "tok" / "val.bin")
 train = np.memmap(TRAIN, dtype=np.uint16, mode="r")
 val = np.memmap(VAL, dtype=np.uint16, mode="r")
 

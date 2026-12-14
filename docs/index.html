@@ -1671,7 +1671,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
         <input
           type="search"
           id="lb-search"
-          class="lb-search"
+          class="lb-search" aria-label="Search by username"
           placeholder="Search by username…"
           data-i18n-placeholder="contrib.full.search"
           autocomplete="off"
@@ -1772,9 +1772,9 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
       </div>
 
       <div class="form-field">
-        <label data-i18n="submit.file.label">Or upload files</label>
+        <label for="submit-files" data-i18n="submit.file.label">Or upload files</label>
         <div class="file-drop" id="file-drop" role="button" tabindex="0" aria-label="Upload files">
-          <input type="file" id="submit-files" multiple accept=".txt,.md,.json,.jsonl,.csv">
+          <input type="file" id="submit-files" aria-label="Upload files" multiple accept=".txt,.md,.json,.jsonl,.csv">
           <div class="drop-icon" aria-hidden="true">⇪</div>
           <div class="drop-hint" data-i18n="submit.file.hint">Click or drag files here</div>
           <div class="drop-types" data-i18n="submit.file.types">.txt, .md, .json, .jsonl, .csv - max 50 MB</div>
@@ -3466,7 +3466,7 @@ if (langSelect && langBtn) {
 }
 
 function fmtNum(n) {
-  if (n == null || isNaN(n)) return '—';
+  if (n == null || Number.isNaN(Number(n))) return '—';
   if (n >= 1e12) return (n / 1e12).toFixed(3) + 'T';
   if (n >= 1e9) return (n / 1e9).toFixed(2) + 'B';
   if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
@@ -3727,7 +3727,7 @@ function renderLeaderboardTable() {
       paginationEl.querySelectorAll('button[data-page]').forEach(btn => {
         btn.addEventListener('click', () => {
           const target = Number(btn.dataset.page);
-          if (isNaN(target)) return;
+          if (Number.isNaN(target)) return;
           lbPage = target;
           renderLeaderboardTable();
           window.scrollTo(0, 0);
@@ -3845,7 +3845,7 @@ async function fetchLeaderboard() {
 const LOSS_HISTORY_KEY = 'crowdgpt-loss-history-v5';
 const MAX_LOSS_POINTS  = 20000;
 const MAX_LOSS_STORED  = 40000;
-let lossHistory = [];
+var lossHistory = [];
 
 const LOSS_SMOOTH_WINDOW = 10;
 
@@ -3878,7 +3878,7 @@ function saveLossHistory() {
 }
 function recordLoss(loss, step) {
   const n = Number(loss);
-  if (!isFinite(n) || n <= 0) return;
+  if (!Number.isFinite(n) || n <= 0) return;
   const last = lossHistory[lossHistory.length - 1];
   if (last && last.loss === n && last.step === (step || null)) return;
   lossHistory.push({ loss: n, step: step || null, ts: Date.now() });
@@ -4418,7 +4418,7 @@ async function fetchLossHistory() {
     // ts=0 (timestamp absent) est ecarte : sinon il etire l'axe jusqu'en 1970.
     try { window.__parts = parts.map(p => (p && p.length) || 0); } catch (e) {}
     const mapped = parts.flat()
-      .filter(p => isFinite(p.loss) && p.loss > 0);
+      .filter(p => Number.isFinite(p.loss) && p.loss > 0);
     for (const a of INIT_ANCHORS) {
       mapped.push({ loss: a.loss, step: 0, round: null, run: a.run,
                     tokens: 1, ts: a.ts, source: 'init' });
@@ -4460,8 +4460,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeLogs();
 });
 
-let apiReachable = null;
-let failedAttempts = 0;
+var apiReachable = null;
+var failedAttempts = 0;
 let statsInterval, lbInterval;
 let lastStatusPayload = null;
 
@@ -4541,7 +4541,7 @@ async function fetchStats() {
       lossHistory = d.lossHistory.map(p => typeof p === 'number'
         ? { loss: p, step: null, ts: Date.now() }
         : { loss: Number(p.loss ?? p.value ?? 0), step: p.step ?? null, ts: p.ts ?? Date.now() }
-      ).filter(p => isFinite(p.loss) && p.loss > 0);
+      ).filter(p => Number.isFinite(p.loss) && p.loss > 0);
       saveLossHistory();
     } else if (!lossHistory.length) {
       recordLoss(currentLoss, d.globalStep || null);
@@ -4855,7 +4855,7 @@ function updateHeaderMode() {
   if (!header || !inner || !measure) return;
 
   const cs = getComputedStyle(inner);
-  const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+  const padX = (Number.parseFloat(cs.paddingLeft) || 0) + (Number.parseFloat(cs.paddingRight) || 0);
   const available = inner.clientWidth - padX;
   const needed = measure.scrollWidth;
 
@@ -5567,7 +5567,13 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
   var currentSignature = '';
 
   function normalize(raw) {
-    return String(raw || '').replace(/\r\n/g, '\n').replace(/[ \t]+\n/g, '\n').trim();
+    var lines = String(raw || '').replace(/\r\n/g, '\n').split('\n');
+    for (var i = 0; i < lines.length; i++) {
+      var l = lines[i];
+      while (l.endsWith(' ') || l.endsWith('\t')) l = l.slice(0, -1);
+      lines[i] = l;
+    }
+    return lines.join('\n').trim();
   }
 
   function hashString(str) {           // FNV-1a 32-bit
@@ -5592,7 +5598,9 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
     var re = /(https?:\/\/[^\s<>"']+)/g, last = 0, m;
     while ((m = re.exec(text)) !== null) {
       var urlText = m[0], after = '';
-      var trailing = urlText.match(/[),.;!?]+$/);
+      var _ti = urlText.length;
+      while (_ti > 0 && "),.;!?".indexOf(urlText.charAt(_ti - 1)) >= 0) _ti--;
+      var trailing = _ti < urlText.length ? [urlText.slice(_ti)] : null;
       if (trailing) { after = trailing[0]; urlText = urlText.slice(0, -after.length); }
 
       if (m.index > last) el.appendChild(document.createTextNode(text.slice(last, m.index)));
@@ -5706,11 +5714,11 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
 
   const RUN_KEY = 'crowdgpt-loss-run';
 
-  function num(v) { const n = Number(v); return isFinite(n) ? n : null; }
+  function num(v) { const n = Number(v);     return Number.isFinite(n) ? n : null; }
 
   function tsOf(p) {
     if (p.ts != null) return Number(p.ts) * 1000;
-    if (p.t) { const d = Date.parse(p.t); if (!isNaN(d)) return d; }
+    if (p.t) { const d = Date.parse(p.t); if (!Number.isNaN(d)) return d; }
     return null;
   }
 
@@ -5728,8 +5736,8 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
   window.loadLossHistory = function () {
     try {
       const raw = localStorage.getItem(LOSS_HISTORY_KEY);
-      lossHistory = raw ? (JSON.parse(raw) || []) : [];
-    } catch (e) { lossHistory = []; }
+      window.lossHistory = raw ? (JSON.parse(raw) || []) : [];
+    } catch (e) { window.lossHistory = []; }
   };
 
   window.recordLoss = function () { /* no synthetic points anymore */ };
@@ -5792,14 +5800,14 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
         } catch (e) { return []; }
       }));
 
-      const mapped = parts.flat().filter(p => isFinite(p.loss) && p.loss > 0 && p.ts > 0);
+      const mapped = parts.flat().filter(p => Number.isFinite(p.loss) && p.loss > 0 && p.ts > 0);
       for (const a of INIT_ANCHORS) {
         mapped.push({ loss: a.loss, step: 0, round: null, run: a.run,
                       tokens: 1, ts: a.ts, source: 'init' });
       }
       mapped.sort((a, b) => a.ts - b.ts);
       if (!mapped.length) return;
-      lossHistory = mapped;
+      window.lossHistory = mapped;
       try { document.body.setAttribute('data-loss-points',
             mapped.length + ':' + new Date(mapped[0].ts).toISOString().slice(0, 10) +
             ':' + new Date(mapped[mapped.length - 1].ts).toISOString().slice(0, 10)); } catch (e) {}
@@ -5825,16 +5833,16 @@ html{scroll-padding-top:calc(var(--header-h) + 24px);}
     }
 
     if (!d) {
-      failedAttempts++;
+      window.failedAttempts++;
       if (failedAttempts >= 3) {
-        apiReachable = false;
+        window.apiReachable = false;
         if (statsInterval) clearInterval(statsInterval);
       }
       return;
     }
 
-    failedAttempts = 0;
-    apiReachable = true;
+    window.failedAttempts = 0;
+    window.apiReachable = true;
 
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
     set('home-stat-epoch',  (d.globalStep || 0).toLocaleString());

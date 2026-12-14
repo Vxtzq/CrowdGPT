@@ -23,7 +23,9 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 import time
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -45,7 +47,7 @@ TOP_K = 2         # active routed experts
 H_EXP = 64        # per-expert hidden; active MLP rows = TOP_K*H_EXP + H_EXP(shared)
 H_DENSE = (TOP_K + 1) * H_EXP   # dense control, matched on *active* compute
 
-TOK = os.environ.get("V15_TOK", "/tmp/v15data/tok")
+TOK = os.environ.get("V15_TOK", str(Path(tempfile.gettempdir()) / "v15data" / "tok"))
 
 
 # ---------------------------------------------------------------- model
@@ -391,8 +393,6 @@ def main():
     out = {"device": str(DEV), "vocab": V, "dim": D, "layers": L, "experts": N_EXP,
            "topK": TOP_K, "hExp": H_EXP, "hDense": H_DENSE}
 
-    if a.skip_baselines:
-        windows = windows
     if not a.skip_baselines:
         torch.manual_seed(0)
         dense = Net(moe=False).to(DEV)

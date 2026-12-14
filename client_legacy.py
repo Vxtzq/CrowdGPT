@@ -222,7 +222,7 @@ class UnitCheckpoint:
     def load(self, model, optimizers):
         if not self.enabled or not self.path.exists(): return None
         try:
-            state = torch.load(self.path, map_location="cpu", weights_only=False)
+            state = torch.load(self.path, map_location="cpu", weights_only=True)
             model.load_state_dict(state["model"], strict=False)
             for opt, key in zip(optimizers, ("optim_base", "optim_engram")):
                 if state.get(key): opt.load_state_dict(state[key])
@@ -1789,7 +1789,7 @@ class EngramMemory(nn.Module):
         idx_cpu = idx.detach().cpu()
         px = torch.cat([torch.zeros_like(idx_cpu[:, :1]), idx_cpu[:, :-1]], dim=1)
         hi = (px * 1000003 + idx_cpu) % ENG_NUM_BUCKETS
-        uq, inv = torch.unique(hi.reshape(-1), return_inverse=True)
+        uq, inv = torch.unique(hi.reshape(-1), dim=0, return_inverse=True)
         cr = self.table(uq)
         out = cr[inv].view(idx.shape[0], idx.shape[1], DIM)
         return out.to(self.device)
@@ -1980,8 +1980,8 @@ class StreamingShardDataset:
                 r = self._pfr; self._pfr = None
             if r and r[0] == no: self.off = no; self._set(r[1])
             else: self._load(no)
-            self._prefetch(no + self.sub_size); return True
-        self._req(srv, fmt); self.chunk_size = self._discover(self.ci); self.off = 0; self._load(0); self._prefetch(self.sub_size); return True
+            self._prefetch(no + self.sub_size); return
+        self._req(srv, fmt); self.chunk_size = self._discover(self.ci); self.off = 0; self._load(0); self._prefetch(self.sub_size)
 
     def _req(self, srv, fmt="bf16"):
         if not srv or self.cohort_mode: return False

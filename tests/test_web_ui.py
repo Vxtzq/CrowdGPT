@@ -423,7 +423,7 @@ class ClientHtmlThemeTokens(unittest.TestCase):
         return _TEMPLATE[_TEMPLATE.index("<style>"):_TEMPLATE.index("</style>")]
 
     def test_colour_literals_only_in_token_definitions(self):
-        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", self._style()):
+        for selector, body in re.findall(r"([^{}++])\{([^{}]*+)\}", self._style()):
             for decl in body.split(";"):
                 decl = decl.strip()
                 if decl.startswith("--"):

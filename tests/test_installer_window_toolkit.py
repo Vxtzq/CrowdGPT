@@ -38,7 +38,7 @@ class WindowToolkit(unittest.TestCase):
                                  InstallerAPI=mock.DEFAULT, _prepare_qt_icon_early=mock.DEFAULT, _set_windows_console_visible=lambda _v: False), \
              mock.patch.object(sys, "argv", ["installer.py", "--repo-dir", str(REPO)]), \
              mock.patch.dict(os.environ, {"DISPLAY": ":0"}), mock.patch("builtins.print"):
-            self.assertEqual(installer.main(), 0)
+            self.assertIsNone(installer.main())
         webview.start.assert_called_once_with(debug=False, gui="qt")
 
 

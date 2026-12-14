@@ -401,7 +401,8 @@ def short_gpu(name):
     n = re.sub(r"\((R|TM)\)", "", str(name or ""))
     n = re.sub(r"^\s*(NVIDIA\s+)?(GeForce\s+)?", "", n, flags=re.I)
     n = re.sub(r"^(AMD|Intel)\s+", "", n, flags=re.I)
-    n = re.sub(r"\s+Graphics$", "", n, flags=re.I)
+    _gm = re.search(r"Graphics$", n, flags=re.I)
+    if _gm and _gm.start() > 0 and n[_gm.start() - 1].isspace(): n = n[:_gm.start()].rstrip()
     return re.sub(r"\s+", " ", n).strip()
 
 

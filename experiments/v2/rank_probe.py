@@ -9,7 +9,8 @@ Compares, at MATCHED BYTES, three ways to ship one 512x512 bf16 matrix:
   lowrank= r*(d0+d1) bf16 factors
 and reports the relative Frobenius error each recovery leaves behind.
 """
-import sys, json
+import sys, json, tempfile
+from pathlib import Path
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT")
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT/experiments/v2")
 import torch
@@ -110,6 +111,7 @@ def analyse(tag, delta):
 out = {"rounds": ROUNDS}
 out["mosaic"] = analyse("MOSAIC round (merged deltas)", merged)
 out["backprop"] = analyse("backprop 5 AdamW steps", bpd)
+_rank_out = Path(tempfile.gettempdir()) / "opencode" / "rank" / "rank.json"
 json.dump({"rounds": ROUNDS, "mosaic": out["mosaic"], "backprop": out["backprop"]},
-          open("/tmp/opencode/rank/rank.json", "w"), indent=1)
-print("wrote /tmp/opencode/rank/rank.json")
+          open(_rank_out, "w"), indent=1)
+print(f"wrote {_rank_out}")
