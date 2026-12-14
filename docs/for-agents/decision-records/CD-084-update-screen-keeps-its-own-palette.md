@@ -37,6 +37,6 @@ edited. Because the names differ, a search for a dashboard variable name does no
 
 ## Code
 
-- [client.py:497-498](../../../client.py#L497-L498) (the `:root` and `.dark` variables).
-- [client.py:537-538](../../../client.py#L537-L538) (the theme choice).
+- [client.py:524-525](../../../client.py#L524-L525) (the `:root` and `.dark` variables).
+- [client.py:564-565](../../../client.py#L564-L565) (the theme choice).
 - [client.html:6-7](../../../client.html#L6-L7) (the dashboard's `:root` and `body.dark`).

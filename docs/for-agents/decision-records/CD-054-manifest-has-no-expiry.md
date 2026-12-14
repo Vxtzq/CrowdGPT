@@ -32,6 +32,6 @@ check alone.
 
 ## Code
 
-- [client.py:283-312](../../../client.py#L283-L312) (`_fetch_remote_version`, the comment on `expires`).
+- [client.py:283-328](../../../client.py#L283-L328) (`_fetch_remote_version`, the comment on `expires`).
 - [crowdgpt/client/app/doctor_probes.py:55-84](../../../crowdgpt/client/app/doctor_probes.py#L55-L84) (`_doctor_update_probe`).
 - [crowdgpt/client/app/doctor_report.py:150-168](../../../crowdgpt/client/app/doctor_report.py#L150-L168) (the "Updates" lines of `--doctor`).

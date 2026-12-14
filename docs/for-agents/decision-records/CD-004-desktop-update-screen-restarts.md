@@ -35,5 +35,5 @@ lines.
 
 ## Code
 
-- [client.py:738-781](../../../client.py#L738-L781) (`_update_screen_desktop`).
+- [client.py:765-808](../../../client.py#L765-L808) (`_update_screen_desktop`).
 - Guide: [docs/guides/autoupdate.md](../../guides/autoupdate.md), the update screen.

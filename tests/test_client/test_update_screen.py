@@ -192,7 +192,7 @@ class HookEventsTest(ScreenCase):
 
     def test_a_newer_release_reports_restarting_before_the_restart(self):
         order = []
-        with mock.patch.object(client, "_fetch_remote_version", lambda: ("99.0", "a" * 64, "b" * 64)), \
+        with mock.patch.object(client, "_fetch_remote_version", lambda: client._Release(("99.0", "a" * 64, "b" * 64), (b"99.0\n", "sig"))), \
              mock.patch.object(client, "_download_new_client", lambda *a: ("code", "html")), \
              mock.patch.object(client, "_apply_update", lambda files, manifest=None: True), \
              mock.patch.object(client, "_restart_self", lambda resume=False: order.append(self.kinds()[-1]) or sys.exit(0)):

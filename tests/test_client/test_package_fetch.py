@@ -298,8 +298,8 @@ class ReleaseOutOfStepTest(FetchCase):
         for name in self.pending: (self.home / name).unlink()
         (self.home / "client.py").write_text("old", encoding="utf-8")
         (self.home / "client.html").write_text("old", encoding="utf-8")
-        signed_release(client, client.CLIENT_VERSION, self.pins)              # what the updater read
-        self.assertTrue(client._apply_update(("new", "new")))
+        release = signed_release(client, client.CLIENT_VERSION, self.pins)    # what the updater read
+        self.assertTrue(client._apply_update(("new", "new"), release.manifest))
         self.assertEqual(client._signed_manifest(self.home, client.PENDING_FILE)["version"], client.CLIENT_VERSION)
         client._ensure_package()
         self.assertFalse((self.home / client.PENDING_FILE).exists())

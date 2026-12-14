@@ -28,5 +28,5 @@ package"; [docs/guides/dev-mode.md](../../guides/dev-mode.md), "The files are us
 
 ## Code
 
-- [client.py:787-823](../../../client.py#L787-L823) (`_ensure_package`).
-- [client.py:825-836](../../../client.py#L825-L836) (`_release_matches`, `_must_fetch`).
+- [client.py:814-850](../../../client.py#L814-L850) (`_ensure_package`).
+- [client.py:852-863](../../../client.py#L852-L863) (`_release_matches`, `_must_fetch`).

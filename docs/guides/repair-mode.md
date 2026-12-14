@@ -108,8 +108,8 @@ normal start: exit status 1 (SyntaxError: source code string cannot contain null
 
 It prints plain lines, opens no window and no port, and does not start training.
 
-Code: the lines before `_ensure_package()` in [client.py](../../client.py#L1003), `_repair_cli` at
-[L982](../../client.py#L982); the option is declared for `--help` in
+Code: the lines before `_ensure_package()` in [client.py](../../client.py#L1037), `_repair_cli` at
+[L1016](../../client.py#L1016); the option is declared for `--help` in
 [crowdgpt/client/app/arguments.py](../../crowdgpt/client/app/arguments.py).
 
 ## 1b. From the dashboard
@@ -164,8 +164,8 @@ point of a repair is to compare with the real release.
 [repair] Reading the signed release.
 ```
 
-Code: `_repair` in [client.py](../../client.py#L929), `_fetch_remote_version` at
-[L283](../../client.py#L283).
+Code: `_repair` in [client.py](../../client.py#L959), `_fetch_remote_version` at
+[L298](../../client.py#L298).
 
 ## 4. Which release is it?
 
@@ -198,8 +198,8 @@ An undamaged install therefore downloads nothing:
 [repair] Nothing to repair: every file matches the signed release 4.23.
 ```
 
-Code: `_install_package` in [client.py](../../client.py#L838), called with `backup=True`;
-`_download_new_client` at [L315](../../client.py#L315) for `client.py` and `client.html`.
+Code: `_install_package` in [client.py](../../client.py#L865), called with `backup=True`;
+`_download_new_client` at [L331](../../client.py#L331) for `client.py` and `client.html`.
 
 ## 5b. The release is newer
 
@@ -267,7 +267,7 @@ The manifest the repair verified against is saved as `crowdgpt/release.txt` with
 The next start compares the files with it and reports the state `release`, so the dev-mode notice
 is gone and updates install on their own again.
 
-Code: `_save_release` in [client.py](../../client.py#L461).
+Code: `_save_release` in [client.py](../../client.py#L488).
 
 ## 9a. Command line: report and exit
 

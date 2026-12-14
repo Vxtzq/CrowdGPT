@@ -68,5 +68,50 @@ class Handoff(unittest.TestCase):
         self.assertFalse(self.pending().exists())
 
 
+    def test_a_concurrent_failed_read_cannot_leave_the_update_without_its_manifest(self):
+        def fetch():
+            release = signed_release(client, "9.9", PINS)
+            client._REMOTE_MANIFEST[:] = []                # the idle look's read failed, right after ours
+            return release
+        with mock.patch.object(client, "_fetch_remote_version", fetch):
+            version, files = client._newer_release()
+        self.assertEqual(version, "9.9")
+        self.assertTrue(client._apply_update(files))
+        self.assertEqual(self.pending().read_bytes(), files[2][0])
+
+    def test_a_release_read_without_its_manifest_is_not_installed(self):
+        with mock.patch.object(client, "_fetch_remote_version", lambda: ("9.9", "a" * 64, "b" * 64)):
+            self.assertEqual(client._newer_release(), (None, None))
+        release = signed_release(client, "8.8", PINS)       # a manifest of another version
+        with mock.patch.object(client, "_fetch_remote_version", lambda: client._Release(("9.9", "a" * 64, "b" * 64), release.manifest)):
+            self.assertEqual(client._newer_release(), (None, None))
+
+    def test_repair_writes_the_manifest_it_read_even_if_the_shared_copy_is_cleared(self):
+        def fetch():
+            release = signed_release(client, "9.9", PINS)
+            client._REMOTE_MANIFEST[:] = []
+            return release
+        with mock.patch.object(client, "_fetch_remote_version", fetch):
+            restored, newer = client._repair(lambda *_a: None)
+        self.assertEqual(newer, "9.9")
+        self.assertEqual(self.pending().read_bytes(), signed_release(client, "9.9", PINS).manifest[0])
+
+    def test_a_failed_update_puts_back_the_handoff_that_was_there(self):
+        _version, files = client._newer_release()
+        self.pending().parent.mkdir(parents=True, exist_ok=True)
+        self.pending().write_bytes(b"older handoff"); Path(str(self.pending()) + ".sig").write_bytes(b"older sig")
+        with mock.patch.object(client, "_keep_manifest", return_value=False):
+            self.assertFalse(client._apply_update(files))
+        self.assertEqual(self.pending().read_bytes(), b"older handoff")
+        self.assertEqual(Path(str(self.pending()) + ".sig").read_bytes(), b"older sig")
+        self.assertIn("handoff", client._APPLY_ERROR)
+
+    def test_repair_says_when_it_was_the_handoff_that_failed(self):
+        with mock.patch.object(client, "_keep_manifest", return_value=False), \
+             mock.patch.object(client, "_PACKAGE_RETRY_DELAYS", ()):
+            with self.assertRaisesRegex(RuntimeError, "handoff"):
+                client._repair(lambda *_a: None)
+
+
 if __name__ == "__main__":
     unittest.main()

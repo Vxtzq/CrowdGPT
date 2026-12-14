@@ -44,5 +44,5 @@ hand-set `core.autocrlf`) and whether any real install needs it.
 
 ## Code
 
-- [client.py:420-434](../../../client.py#L420-L434) (`_signed_manifest`).
-- [client.py:436-434](../../../client.py#L436-L434) (`_local_release`).
+- [client.py:447-461](../../../client.py#L447-L461) (`_signed_manifest`).
+- [client.py:463-468](../../../client.py#L463-L468) (`_local_release`).

@@ -34,6 +34,6 @@ sets an unlisted file in a root folder aside as `<name>.bak`.
 
 ## Code
 
-- [client.py:825-828](../../../client.py#L825-L828) (`_release_matches`).
+- [client.py:852-855](../../../client.py#L852-L855) (`_release_matches`).
 - [client.py:229-235](../../../client.py#L229-L235) (`_signed_files_on_disk`).
 - [crowdgpt/client/core/package_state.py:21-30](../../../crowdgpt/client/core/package_state.py#L21-L30) (`_package_state`).

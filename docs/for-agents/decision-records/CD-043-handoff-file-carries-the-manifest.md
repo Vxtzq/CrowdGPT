@@ -33,7 +33,7 @@ release again.
 
 The first update from a single-file client has no handoff, because its updater is the old code. A
 missing `crowdgpt/client/` folder therefore also counts as an update to finish (`_must_fetch`,
-[client.py:836](../../../client.py#L836)).
+[client.py:863](../../../client.py#L863)).
 
 ## Explained in
 
@@ -41,7 +41,7 @@ missing `crowdgpt/client/` folder therefore also counts as an update to finish (
 
 ## Code
 
-- [client.py:331-372](../../../client.py#L331-L372) (`_apply_update`, the call of `_keep_manifest`).
-- [client.py:412-418](../../../client.py#L412-L418) (`RELEASE_FILE`, `PENDING_FILE`).
-- [client.py:443-458](../../../client.py#L443-L458) (`_keep_manifest`).
-- [client.py:461-476](../../../client.py#L461-L476) (`_save_release`).
+- [client.py:349-401](../../../client.py#L349-L401) (`_apply_update`, the call of `_keep_manifest`).
+- [client.py:439-445](../../../client.py#L439-L445) (`RELEASE_FILE`, `PENDING_FILE`).
+- [client.py:470-486](../../../client.py#L470-L486) (`_keep_manifest`).
+- [client.py:488-504](../../../client.py#L488-L504) (`_save_release`).

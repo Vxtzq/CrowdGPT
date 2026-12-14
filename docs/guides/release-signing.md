@@ -251,9 +251,9 @@ It then replaces the two files (keeping `.bak` copies) and leaves the manifest i
 next to them as `crowdgpt/release-pending.txt` with its signature: the handoff to the new
 `client.py`. Details: steps 2 to 7 of [autoupdate.md](autoupdate.md).
 
-Code: `_fetch_remote_version` in [client.py](../../client.py#L283),
-`_download_new_client` at [L315](../../client.py#L315),
-`_apply_update` at [L331](../../client.py#L331).
+Code: `_fetch_remote_version` in [client.py](../../client.py#L298),
+`_download_new_client` at [L331](../../client.py#L331),
+`_apply_update` at [L349](../../client.py#L349).
 
 ## 6. Every start: release, update to finish, or development build
 
@@ -268,8 +268,8 @@ Before importing anything of its own, `client.py` decides from the disk alone, w
 A manifest on disk counts only if its signature verifies under the keys in `client.py`.
 
 Code: `_must_fetch` and `_release_matches` near `_ensure_package` in
-[client.py](../../client.py#L787); `_signed_manifest` at [L420](../../client.py#L420) and
-`_local_release` at [L436](../../client.py#L436).
+[client.py](../../client.py#L814); `_signed_manifest` at [L447](../../client.py#L447) and
+`_local_release` at [L463](../../client.py#L463).
 
 ## 7. Finish an update
 
@@ -285,8 +285,8 @@ Code: `_must_fetch` and `_release_matches` near `_ensure_package` in
 6. Keep the manifest as `crowdgpt/release.txt` with its signature, after every file, so an
    interrupted run leaves no record of a finished install. Then remove the handoff.
 
-Code: `_install_package` in [client.py](../../client.py#L838), `_save_release`
-at [L461](../../client.py#L461).
+Code: `_install_package` in [client.py](../../client.py#L865), `_save_release`
+at [L488](../../client.py#L488).
 
 ## 8. Every start: compare the files with the release
 
@@ -313,7 +313,7 @@ writing anything, puts back each file that differs, and keeps what it replaces a
 A file in a root folder that the release does not list is set aside as `<name>.bak` too. It changes
 nothing for a client whose version no release describes. See [repair-mode.md](repair-mode.md).
 
-Code: `_repair` in [client.py](../../client.py#L929).
+Code: `_repair` in [client.py](../../client.py#L959).
 
 ## What each check refuses
 

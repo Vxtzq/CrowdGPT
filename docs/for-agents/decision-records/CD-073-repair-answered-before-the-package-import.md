@@ -28,7 +28,7 @@ Explained in: [docs/guides/repair-mode.md](../../guides/repair-mode.md), "From t
 
 ## Code
 
-- [client.py:982-999](../../../client.py#L982-L999) (`_repair_cli`).
-- [client.py:1001-1002](../../../client.py#L1001-L1002) (the call, before `_ensure_package`).
-- [client.py:954-965](../../../client.py#L954-L965) (the newer, older and no-package cases in `_repair`).
-- [client.py:902-865](../../../client.py#L902-L865) (unlisted files removed or set aside as `.bak`, in `_install_package`).
+- [client.py:1016-1033](../../../client.py#L1016-L1033) (`_repair_cli`).
+- [client.py:1035-1036](../../../client.py#L1035-L1036) (the call, before `_ensure_package`).
+- [client.py:984-995](../../../client.py#L984-L995) (the newer, older and no-package cases in `_repair`).
+- [client.py:929-939](../../../client.py#L929-L939) (unlisted files removed or set aside as `.bak`, in `_install_package`).

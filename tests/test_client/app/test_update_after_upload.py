@@ -14,6 +14,7 @@ import types
 import unittest
 from unittest import mock
 
+from support.release_signing import manifest_bytes
 from support.stub_client import _Events, client
 
 NEW = ("9.9", "a" * 64, "b" * 64)          # version, client.py hash, client.html hash
@@ -28,7 +29,7 @@ class _Case(unittest.TestCase):
                   mock.patch.multiple(client.update_policy, _UPDATE_APPROVED=threading.Event(), _UPDATE_PROMPTED=set(),
                                       _update_mode=lambda: self.mode),
                   # client.py's own functions, which the package reaches through `launcher`
-                  mock.patch.multiple(client, _fetch_remote_version=lambda: self.remote,
+                  mock.patch.multiple(client, _fetch_remote_version=lambda: self.fetched(),
                                       _download_new_client=lambda *_a: self.files,
                                       _apply_update=lambda _f: self.order.append("install") or True,
                                       _restart_self=lambda resume_training=False: self.order.append(("restart", resume_training))),
@@ -36,6 +37,11 @@ class _Case(unittest.TestCase):
                   mock.patch.object(client.update_policy, "time", types.SimpleNamespace(**{**vars(time), "sleep": lambda _s: time.sleep(0.002)}))):
             p.start(); self.addCleanup(p.stop)
         self.mode, self.remote, self.files = "auto", NEW, ("client", "html")
+
+    def fetched(self):
+        """What `_fetch_remote_version` returns: the release with the manifest it was read from."""
+        version = self.remote[0]
+        return client._Release(self.remote, (manifest_bytes(client, version, {}), "sig")) if version else self.remote
 
     def upload(self):
         """An upload that is still running, until self.release is set."""

@@ -36,5 +36,5 @@ test checks every key in every language with the same placeholders.
 
 ## Code
 
-- [client.py:513-536](../../../client.py#L513-L536) (`UPD_LANGS`, `UPD_I18N`, `updLang`, `updPick` in the page).
-- [client.py:571-583](../../../client.py#L571-L583) (`_UPDATE_REASONS`, `_update_reason_key`).
+- [client.py:540-563](../../../client.py#L540-L563) (`UPD_LANGS`, `UPD_I18N`, `updLang`, `updPick` in the page).
+- [client.py:598-610](../../../client.py#L598-L610) (`_UPDATE_REASONS`, `_update_reason_key`).

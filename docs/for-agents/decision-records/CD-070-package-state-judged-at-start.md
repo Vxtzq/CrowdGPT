@@ -25,5 +25,5 @@ Explained in: [docs/guides/dev-mode.md](../../guides/dev-mode.md), steps 1 to 5.
 ## Code
 
 - [crowdgpt/client/core/package_state.py:21-39](../../../crowdgpt/client/core/package_state.py#L21-L39) (`_package_state`, `_note_package_state`).
-- The saved signed manifest of this version: [client.py:436-434](../../../client.py#L436-L434) (`_local_release`, which reads it through `_signed_manifest`).
-- The call at start: [client.py:1035](../../../client.py#L1035).
+- The saved signed manifest of this version: [client.py:463-468](../../../client.py#L463-L468) (`_local_release`, which reads it through `_signed_manifest`).
+- The call at start: [client.py:1069](../../../client.py#L1069).

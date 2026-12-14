@@ -78,7 +78,7 @@ def signed_release(client, version, pins, hash_py="a" * 64, hash_html="b" * 64, 
     manifest = manifest_bytes(client, version, pins, hash_py, hash_html)
     client._REMOTE_EXTRA.clear(); client._REMOTE_EXTRA.update(pins); client._REMOTE_ROOTS[:] = ROOTS
     client._REMOTE_MANIFEST[:] = [manifest, sign(seed, manifest)]
-    return version, hash_py, hash_html
+    return client._Release((version, hash_py, hash_html), client._REMOTE_MANIFEST)
 
 
 def _setting(name):
