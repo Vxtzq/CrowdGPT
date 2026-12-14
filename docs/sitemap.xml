@@ -1,11 +1,72 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>https://crowdgpt.net/</loc>
-    <lastmod>2026-11-15</lastmod>
-  </url>
-  <url>
-    <loc>https://crowdgpt.net/status.html</loc>
-    <lastmod>2026-11-28</lastmod>
-  </url>
+<url><loc>https://www.crowdgpt.net/</loc></url>
+<url><loc>https://www.crowdgpt.net/install/</loc></url>
+<url><loc>https://www.crowdgpt.net/network/</loc></url>
+<url><loc>https://www.crowdgpt.net/roadmap/</loc></url>
+<url><loc>https://www.crowdgpt.net/people/</loc></url>
+<url><loc>https://www.crowdgpt.net/give-text/</loc></url>
+<url><loc>https://www.crowdgpt.net/contact/</loc></url>
+<url><loc>https://www.crowdgpt.net/console/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/what-is-crowdgpt/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/requirements/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/first-task/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/is-it-safe/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/uninstall/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/questions/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/settings/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/command-line/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/several-gpus/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/docker/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/accounts/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/updates/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/troubleshooting/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/tasks/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/comparing-results/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/merging/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/the-model/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/training-data/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/limits/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/architecture/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/inside-the-program/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/inside-the-server/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/use-the-model/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/contribute-code/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/run-a-server/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/environment-variables/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/files/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/public-data/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/changes/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/glossary/</loc></url>
+<url><loc>https://www.crowdgpt.net/docs/</loc></url>
+<url><loc>https://www.crowdgpt.net/pt/</loc></url>
+<url><loc>https://www.crowdgpt.net/pt/install/</loc></url>
+<url><loc>https://www.crowdgpt.net/pt/docs/first-task/</loc></url>
+<url><loc>https://www.crowdgpt.net/pt/docs/is-it-safe/</loc></url>
+<url><loc>https://www.crowdgpt.net/pt/docs/questions/</loc></url>
+<url><loc>https://www.crowdgpt.net/es/</loc></url>
+<url><loc>https://www.crowdgpt.net/es/install/</loc></url>
+<url><loc>https://www.crowdgpt.net/es/docs/first-task/</loc></url>
+<url><loc>https://www.crowdgpt.net/es/docs/is-it-safe/</loc></url>
+<url><loc>https://www.crowdgpt.net/es/docs/questions/</loc></url>
+<url><loc>https://www.crowdgpt.net/fr/</loc></url>
+<url><loc>https://www.crowdgpt.net/fr/install/</loc></url>
+<url><loc>https://www.crowdgpt.net/fr/docs/first-task/</loc></url>
+<url><loc>https://www.crowdgpt.net/fr/docs/is-it-safe/</loc></url>
+<url><loc>https://www.crowdgpt.net/fr/docs/questions/</loc></url>
+<url><loc>https://www.crowdgpt.net/de/</loc></url>
+<url><loc>https://www.crowdgpt.net/de/install/</loc></url>
+<url><loc>https://www.crowdgpt.net/de/docs/first-task/</loc></url>
+<url><loc>https://www.crowdgpt.net/de/docs/is-it-safe/</loc></url>
+<url><loc>https://www.crowdgpt.net/de/docs/questions/</loc></url>
+<url><loc>https://www.crowdgpt.net/zh/</loc></url>
+<url><loc>https://www.crowdgpt.net/zh/install/</loc></url>
+<url><loc>https://www.crowdgpt.net/zh/docs/first-task/</loc></url>
+<url><loc>https://www.crowdgpt.net/zh/docs/is-it-safe/</loc></url>
+<url><loc>https://www.crowdgpt.net/zh/docs/questions/</loc></url>
+<url><loc>https://www.crowdgpt.net/ja/</loc></url>
+<url><loc>https://www.crowdgpt.net/ja/install/</loc></url>
+<url><loc>https://www.crowdgpt.net/ja/docs/first-task/</loc></url>
+<url><loc>https://www.crowdgpt.net/ja/docs/is-it-safe/</loc></url>
+<url><loc>https://www.crowdgpt.net/ja/docs/questions/</loc></url>
 </urlset>
