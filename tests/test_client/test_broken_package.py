@@ -154,6 +154,42 @@ class BrokenPackage(unittest.TestCase):
             self.assertEqual(self.asked, ["manifest", "download"])
             self.reset()
 
+    def test_a_library_that_a_package_module_cannot_import_is_the_machines_fault(self):
+        inside = self.home / "crowdgpt" / "client" / "core" / "a.py"
+        error = self._raised_in(inside, "import somelib_that_is_not_installed")
+        self.assertIsInstance(error, ModuleNotFoundError)
+        self.assertEqual(Path(error.__traceback__.tb_next.tb_frame.f_code.co_filename), inside)     # the last frame IS the package's
+        client._fix_broken_package(error)
+        self.assertEqual(self.asked, []); client._restart_self.assert_not_called()
+        self.assertFalse(client._fault_in_package(error, self.home))
+
+    def test_import_torch_failing_in_client_py_itself_is_the_machines_fault(self):
+        for code in ("import torch_that_does_not_load", "raise OSError('libcudart.so: cannot open shared object file')"):
+            with self.subTest(code=code):
+                error = self._raised_in(self.home / "client.py", code)
+                client._fix_broken_package(error)
+                self.assertEqual(self.asked, []); client._restart_self.assert_not_called()
+
+    def test_a_library_raising_when_package_code_calls_it_is_looked_into(self):
+        outside = Path(tempfile.gettempdir()) / "site-packages" / "fakelib.py"
+        namespace = {}
+        exec(compile("def __getattr__(name):\n    raise AttributeError(f'module fakelib has no attribute {name}')\n", str(outside), "exec"), namespace)
+        fake = types.ModuleType("fakelib"); fake.__getattr__ = namespace["__getattr__"]
+        inside = self.home / "crowdgpt" / "client" / "core" / "a.py"
+        with mock.patch.dict(sys.modules, {"fakelib": fake}):
+            errors = {"a missing attribute": self._raised_in(inside, "import fakelib\nfakelib.missing_attr"),
+                      "a bad regular expression": self._raised_in(inside, "import re\nre.compile('(')")}
+        self.assertIsInstance(errors["a missing attribute"], AttributeError)
+        self.assertNotEqual(Path(errors["a missing attribute"].__traceback__.tb_next.tb_next.tb_frame.f_code.co_filename), inside)  # last frame: the library
+        for what, error in errors.items():
+            with self.subTest(what=what), self.assertRaises(Restarted):
+                self.asked.clear(); client._fix_broken_package(error)
+            self.reset()
+
+    def test_an_error_with_no_package_frame_is_not_looked_into(self):
+        self.assertFalse(client._fault_in_package(self._raised_in(self.home / "client.py", "re = __import__('re'); re.compile('(')"), self.home))
+        self.assertFalse(client._fault_in_package(RuntimeError("no traceback"), self.home))
+
     def test_an_added_file_makes_it_a_development_build_too(self):
         (self.home / "crowdgpt/client/core/c.py").write_bytes(b"C = 3\n")
         self.fix(); self.assertEqual(self.asked, [])

@@ -14,10 +14,14 @@ original exception is raised again with its traceback.
 
 `_fix_broken_package` looks for a fix only when all of these hold, and uses the network only after they do:
 
-1. The error comes from the package of this install (`_fault_in_package`): an `ImportError` whose `name` is a
-   `crowdgpt...` module, an exception with a `filename` in `crowdgpt/` (a `SyntaxError`), or one whose last traceback
-   frame is in `crowdgpt/`. A failure of torch, pywebview or another library is a fault of the machine: a newer
-   release does not change it.
+1. The error is a fault of the package of this install (`_fault_in_package`), by three rules in this order:
+   (a) an `ImportError` (`ModuleNotFoundError` included) whose `name` is set and is not a `crowdgpt` module is the
+   machine's: a library that is missing or does not load (torch, pywebview, a graphics library), whoever imports it,
+   including a package module that does `import somelib`; (b) an `ImportError` naming a `crowdgpt` module, or a
+   `SyntaxError` in a file of `crowdgpt/`, is the package's; (c) anything else is the package's when any frame of its
+   traceback is in a file of `crowdgpt/`, i.e. package code was running, even if the last frame is a library's (a
+   missing attribute of a library, a bad `re.compile`). Frames of `client.py` and libraries alone (an `OSError`
+   from `import torch` in `client.py`) are not.
 2. This is a release install (`_is_release_install`): `client.py`, `client.html` and every package file are those of a
    signed manifest of this version, with nothing else in its root folders. It is the judgement of `package_state`
    ("release"), made without the package. A development build, with any one of those files edited, is never
@@ -49,8 +53,11 @@ needed `--repair` or a reinstall, which restore the same broken files of the sam
   match a signed manifest of this version, so a checkout whose `client.py` import list was edited is left alone. A
   development build is meant to hold work in progress, and its import error is Python's own
   ([CD-042](CD-042-package-checked-from-disk-before-import.md)).
-- Only the package's own faults are looked into: a broken torch or a missing graphics library is the machine's, and
-  updating against the user's policy for it would change files for nothing.
+- Only the package's own faults are looked into: a broken torch, a missing graphics library or a third-party module that
+  the package imports and the machine lacks is the machine's, and updating against the user's policy for it would
+  change files for nothing. The last frame is not enough to tell: importlib's frames are hidden, so a failed
+  `import somelib` looks like the package's line, and a library that raises when the package calls it looks like the
+  library's, so rule (a) goes first and rule (c) looks at every frame.
 - An explicit "off" wins, wherever it is set: the command line, the environment or the saved choice. The saved choice is
   a plain JSON file, so it can be read without the package. "ask" does not stop the fix: as in CD-046, a client that
   cannot start is not an update to ask about, and there is no window to ask in. The new files are checked against the
@@ -75,7 +82,7 @@ release is fixed only when a newer one is signed. Without a network the original
 
 ## Code
 
-- [client.py:1035-1043](../../../client.py#L1035-L1043) (`_is_release_install`), [client.py:1045-1057](../../../client.py#L1045-L1057) (`_fault_in_package`), [client.py:1059-1070](../../../client.py#L1059-L1070) (`_updates_turned_off`).
-- [client.py:1072-1103](../../../client.py#L1072-L1103) (`_fix_broken_package`).
-- [client.py:1111-1144](../../../client.py#L1111-L1144) (the imports in a `try`, the handler).
+- [client.py:1035-1043](../../../client.py#L1035-L1043) (`_is_release_install`), [client.py:1045-1065](../../../client.py#L1045-L1065) (`_fault_in_package`), [client.py:1067-1078](../../../client.py#L1067-L1078) (`_updates_turned_off`).
+- [client.py:1080-1111](../../../client.py#L1080-L1111) (`_fix_broken_package`).
+- [client.py:1119-1152](../../../client.py#L1119-L1152) (the imports in a `try`, the handler).
 - Tests: [tests/test_client/test_broken_package.py](../../../tests/test_client/test_broken_package.py).

@@ -1043,18 +1043,26 @@ def _is_release_install(base):
             and _file_hash(base / "client.html") == mine.get("sha256_clienthtml", "").lower())
 
 def _fault_in_package(error, base):
-    """True when `error` comes from the package of this install: an import of a `crowdgpt...` name that fails, a file of
-    the package that does not compile, or an exception raised by code of the package (the last frame of its traceback).
-    A failure of torch, pywebview or another library is a fault of the machine, and a newer release does not fix it."""
+    """True when `error` is a fault of the package of this install, which a newer release can fix. In this order:
+      1. An ImportError (ModuleNotFoundError included) that names a module outside `crowdgpt`: a library that is
+         missing or does not load (torch, pywebview, a graphics library). That is the machine's, whoever imports it.
+      2. An ImportError that names a `crowdgpt` module, or a SyntaxError in a file of `crowdgpt/`: the package's own.
+      3. Anything else: true when a frame of the traceback is in a file of `crowdgpt/`, i.e. package code was running
+         (a library it calls may be what raised, with a message about the package's use of it). Frames of client.py
+         and of libraries alone, as when `import torch` fails in client.py, are not.
+    """
     root = str((base / PACKAGE).resolve()) + os.sep
     def inside(name):
         try: return bool(name) and str(Path(name).resolve()).startswith(root)
         except Exception: return False
-    if isinstance(error, ImportError) and str(getattr(error, "name", None) or "").split(".")[0] == PACKAGE: return True
-    if inside(getattr(error, "filename", None)): return True
-    last, tb = None, error.__traceback__
-    while tb is not None: last, tb = tb.tb_frame.f_code.co_filename, tb.tb_next
-    return inside(last)
+    if isinstance(error, ImportError) and getattr(error, "name", None):
+        return str(error.name).split(".")[0] == PACKAGE                                  # rules 1 and 2
+    if isinstance(error, SyntaxError) and inside(getattr(error, "filename", None)): return True
+    tb = error.__traceback__
+    while tb is not None:
+        if inside(tb.tb_frame.f_code.co_filename): return True
+        tb = tb.tb_next
+    return False
 
 def _updates_turned_off(base):
     """True when the user or the launcher turned updates off, read the way `update_policy._update_mode` and the
