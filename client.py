@@ -4575,6 +4575,15 @@ class HeartbeatManager:
             except Exception: pass
             self.shutdown.wait(timeout=15)
 
+def _sleep_unless_stopped(se, seconds, stop_after=None, hb=None):
+    """Sleep in 1 s slices so a Stop request (or a round cut-off via hb) wakes the wait at once
+    instead of after a fixed 5-10 s pause. True if a stop is now requested."""
+    for _ in range(int(seconds)):
+        if (se is not None and se.is_set()) or (stop_after is not None and stop_after.is_set()) or (hb is not None and hb.should_stop()):
+            return True
+        time.sleep(1)
+    return (se is not None and se.is_set()) or (stop_after is not None and stop_after.is_set()) or (hb is not None and hb.should_stop())
+
 def wait_for_round(srv, h, se, emit, stop_after=None):
     overlay_on = False
     last_error = None
@@ -4619,7 +4628,7 @@ def wait_for_round(srv, h, se, emit, stop_after=None):
                     emit('log', msg + " — retrying in 10s")
                     next_error_log = now + 30
                 last_error = key
-                time.sleep(10)
+                _sleep_unless_stopped(se, 10, stop_after=stop_after)
         except CoordinatorRejected: raise
         except Exception as exc:
             now = time.time()
@@ -4629,7 +4638,7 @@ def wait_for_round(srv, h, se, emit, stop_after=None):
                 emit('log', f"[wait] coordinator status request failed: {detail} — retrying in 10s")
                 next_error_log = now + 30
             last_error = key
-            time.sleep(10)
+            _sleep_unless_stopped(se, 10, stop_after=stop_after)
     hide(); return None
 
 def _auth_really_rejected(srv, h, emit=None):
@@ -4717,21 +4726,21 @@ def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
             if r.status_code in (429, 503, 504):
                 detail = _http_detail(r)
                 emit('log', f"[wait] /fl/task HTTP {r.status_code}{': ' + detail if detail else ''} — retrying in 10s")
-                time.sleep(10); continue
+                _sleep_unless_stopped(se, 10, stop_after=stop_after, hb=hb); continue
             if 400 <= r.status_code < 500:
                 bad_4xx += 1
                 detail = _http_detail(r)
                 emit('log', f"[wait] /fl/task HTTP {r.status_code}{': ' + detail if detail else ''} (attempt {bad_4xx}/3)")
                 if bad_4xx >= 3:
                     return None
-                time.sleep(5); continue
+                _sleep_unless_stopped(se, 5, stop_after=stop_after, hb=hb); continue
             detail = _http_detail(r)
             emit('log', f"[wait] /fl/task HTTP {r.status_code}{': ' + detail if detail else ''} — retrying in 10s")
-            time.sleep(10)
+            _sleep_unless_stopped(se, 10, stop_after=stop_after, hb=hb)
         except (AuthRejected, CoordinatorRejected): raise
         except Exception as e:
             if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
-            emit('log', f"Task metadata fetch failed: {e}"); time.sleep(10)
+            emit('log', f"Task metadata fetch failed: {e}"); _sleep_unless_stopped(se, 10, stop_after=stop_after, hb=hb)
     return None
 
 def _weight_cache_path(revision, filename):
@@ -7024,8 +7033,10 @@ def _wait_for_upload(se, emit=None, poll=0.5, hb=None):
     """Block until the in-flight upload (if any) finishes. Returns False if stopped (or refused, via hb) first."""
     announced = False
     while _upload_active():
-        # A training pause/Stop must not cancel an upload; only a coordinator
-        # refusal makes this round's delta not worth writing.
+        # A training pause must not cancel an upload, and neither must this wait: returning
+        # False only abandons the not-yet-started delta/upload, never the running one. Only a
+        # coordinator refusal (hb) or a full Stop (se) makes that delta not worth writing.
+        if se is not None and se.is_set(): return False
         if hb is not None and hb.rejected is not None: return False
         if emit is not None and not announced:
             emit('log', "⏳ Previous upload still in progress; this round's delta will upload right after it."); emit('status', 'waiting'); announced = True
