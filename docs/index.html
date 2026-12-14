@@ -1190,7 +1190,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
     <div class="container">
       <div class="loss-panel" id="map-panel">
         <div class="loss-panel-head">
-          <div class="loss-panel-title" data-i18n="status.map.title">Where contributions are</div>
+          <div class="loss-panel-title" id="map-title" data-i18n="status.map.title">Where contributors are</div>
           <div class="loss-panel-sub" id="map-total"></div>
         </div>
         <div class="map-tabs" id="map-tabs">
@@ -1199,7 +1199,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
         </div>
         <div class="map-body">
           <div class="map-wrap">
-            <svg class="world-map" id="world-map" viewBox="0 10 1000 400" role="img" aria-label="Contributions by country"></svg>
+            <svg class="world-map" id="world-map" viewBox="0 10 1000 400" role="img" aria-label="Contributors by country"></svg>
           </div>
         </div>
         <p class="map-info" id="map-info" data-i18n="status.map.hint">Hover a country</p>
@@ -2028,13 +2028,17 @@ const TRANSLATIONS = {
     'status.activity.title': 'Contributions',
     'status.activity.sub': 'Pools merged per hour, last 7 days (UTC)',
     'status.activity.summary': '{n} merges over the last 7 days. Busiest hour: {hour} UTC.',
-    'status.map.title': 'Where contributions are',
+    'status.map.title': 'Where contributors are',
     'status.map.active': 'Active now',
     'status.map.all': 'All time',
-    'status.map.total': '{n} contributions in {countries} countries',
+    'status.map.total': '{n} contributors in {countries} countries',
     'status.map.hint': 'Hover a country',
-    'status.map.country': '{country} - {n} contributions ({pct}% of total)',
-    'status.map.none': '{country} - no contributions yet',
+    'status.map.country': '{country} - {n} contributors ({pct}% of total)',
+    'status.map.none': '{country} - no contributors yet',
+    'status.map.alltime.title': 'Where contributions are',
+    'status.map.alltime.total': '{n} contributions in {countries} countries',
+    'status.map.alltime.country': '{country} - {n} contributions ({pct}% of total)',
+    'status.map.alltime.none': '{country} - no contributions yet',
     'contrib.view.users': 'Users',
     'contrib.view.countries': 'Countries',
     'contrib.th.country': 'Country',
@@ -2375,13 +2379,17 @@ const TRANSLATIONS = {
     'status.activity.title': 'Contributions',
     'status.activity.sub': 'Pools fusionnés par heure, 7 derniers jours (UTC)',
     'status.activity.summary': '{n} fusions sur les 7 derniers jours. Heure la plus active : {hour} UTC.',
-    'status.map.title': 'Où sont les contributions',
+    'status.map.title': 'Où sont les contributeurs',
     'status.map.active': 'Actifs maintenant',
     'status.map.all': 'Depuis le début',
-    'status.map.total': '{n} contributions dans {countries} pays',
+    'status.map.total': '{n} contributeurs dans {countries} pays',
     'status.map.hint': 'Survolez un pays',
-    'status.map.country': '{country} - {n} contributions ({pct} % du total)',
-    'status.map.none': "{country} - aucune contribution pour l'instant",
+    'status.map.country': '{country} - {n} contributeurs ({pct} % du total)',
+    'status.map.none': "{country} - aucun contributeur pour l'instant",
+    'status.map.alltime.title': 'Où sont les contributions',
+    'status.map.alltime.total': '{n} contributions dans {countries} pays',
+    'status.map.alltime.country': '{country} - {n} contributions ({pct} % du total)',
+    'status.map.alltime.none': "{country} - aucune contribution pour l'instant",
     'contrib.view.users': 'Utilisateurs',
     'contrib.view.countries': 'Pays',
     'contrib.th.country': 'Pays',
@@ -2619,13 +2627,17 @@ const TRANSLATIONS = {
     'status.activity.title': 'Beiträge',
     'status.activity.sub': 'Pools pro Stunde zusammengeführt, letzte 7 Tage (UTC)',
     'status.activity.summary': '{n} Zusammenführungen in den letzten 7 Tagen. Geschäftigste Stunde: {hour} UTC.',
-    'status.map.title': 'Wo die Beiträge sind',
+    'status.map.title': 'Wo die Beitragenden sind',
     'status.map.active': 'Gerade aktiv',
     'status.map.all': 'Seit Beginn',
-    'status.map.total': '{n} Beiträge in {countries} Ländern',
+    'status.map.total': '{n} Beitragende in {countries} Ländern',
     'status.map.hint': 'Land überfahren',
-    'status.map.country': '{country} - {n} Beiträge ({pct} % aller)',
-    'status.map.none': '{country} - noch keine Beiträge',
+    'status.map.country': '{country} - {n} Beitragende ({pct} % aller)',
+    'status.map.none': '{country} - noch keine Beitragenden',
+    'status.map.alltime.title': 'Wo die Beiträge sind',
+    'status.map.alltime.total': '{n} Beiträge in {countries} Ländern',
+    'status.map.alltime.country': '{country} - {n} Beiträge ({pct} % aller)',
+    'status.map.alltime.none': '{country} - noch keine Beiträge',
     'contrib.view.users': 'Nutzer',
     'contrib.view.countries': 'Länder',
     'contrib.th.country': 'Land',
@@ -2863,13 +2875,17 @@ const TRANSLATIONS = {
     'status.activity.title': 'Contribuciones',
     'status.activity.sub': 'Pools fusionados por hora, últimos 7 días (UTC)',
     'status.activity.summary': '{n} fusiones en los últimos 7 días. Hora más activa: {hour} UTC.',
-    'status.map.title': 'Dónde están las contribuciones',
+    'status.map.title': 'Dónde están los contribuyentes',
     'status.map.active': 'Activos ahora',
     'status.map.all': 'Histórico',
-    'status.map.total': '{n} contribuciones en {countries} países',
+    'status.map.total': '{n} contribuyentes en {countries} países',
     'status.map.hint': 'Pasa el cursor por un país',
-    'status.map.country': '{country} - {n} contribuciones ({pct} % del total)',
-    'status.map.none': '{country} - aún sin contribuciones',
+    'status.map.country': '{country} - {n} contribuyentes ({pct} % del total)',
+    'status.map.none': '{country} - aún sin contribuyentes',
+    'status.map.alltime.title': 'Dónde están las contribuciones',
+    'status.map.alltime.total': '{n} contribuciones en {countries} países',
+    'status.map.alltime.country': '{country} - {n} contribuciones ({pct} % del total)',
+    'status.map.alltime.none': '{country} - aún sin contribuciones',
     'contrib.view.users': 'Usuarios',
     'contrib.view.countries': 'Países',
     'contrib.th.country': 'País',
@@ -3107,13 +3123,17 @@ const TRANSLATIONS = {
     'status.activity.title': 'Katkılar',
     'status.activity.sub': 'Saat başına birleştirilen havuzlar, son 7 gün (UTC)',
     'status.activity.summary': 'Son 7 günde {n} birleştirme. En yoğun saat: {hour} UTC.',
-    'status.map.title': 'Katkılar nerede',
+    'status.map.title': 'Katkıda bulunanlar nerede',
     'status.map.active': 'Şu anda aktif',
     'status.map.all': 'Tüm zamanlar',
-    'status.map.total': '{countries} ülkede {n} katkı',
+    'status.map.total': '{countries} ülkede {n} katkıda bulunan',
     'status.map.hint': 'Bir ülkenin üzerine gelin',
-    'status.map.country': '{country} - {n} katkı (toplamın %{pct})',
-    'status.map.none': '{country} - henüz katkı yok',
+    'status.map.country': '{country} - {n} katkıda bulunan (toplamın %{pct})',
+    'status.map.none': '{country} - henüz katkıda bulunan yok',
+    'status.map.alltime.title': 'Katkılar nerede',
+    'status.map.alltime.total': '{countries} ülkede {n} katkı',
+    'status.map.alltime.country': '{country} - {n} katkı (toplamın %{pct})',
+    'status.map.alltime.none': '{country} - henüz katkı yok',
     'contrib.view.users': 'Kullanıcılar',
     'contrib.view.countries': 'Ülkeler',
     'contrib.th.country': 'Ülke',
@@ -3247,13 +3267,17 @@ const TRANSLATIONS = {
     'status.activity.title': '贡献',
     'status.activity.sub': '每小时合并的训练池，最近 7 天（UTC）',
     'status.activity.summary': '过去 7 天合并 {n} 次。最活跃时段：{hour} UTC。',
-    'status.map.title': '贡献分布',
+    'status.map.title': '贡献者分布',
     'status.map.active': '当前活跃',
     'status.map.all': '全部时间',
-    'status.map.total': '{countries} 个国家/地区的 {n} 次贡献',
+    'status.map.total': '{countries} 个国家/地区的 {n} 位贡献者',
     'status.map.hint': '将鼠标移到国家上',
-    'status.map.country': '{country} - {n} 次贡献（占总数 {pct}%）',
-    'status.map.none': '{country} - 暂无贡献',
+    'status.map.country': '{country} - {n} 位贡献者（占总数 {pct}%）',
+    'status.map.none': '{country} - 暂无贡献者',
+    'status.map.alltime.title': '贡献分布',
+    'status.map.alltime.total': '{countries} 个国家/地区的 {n} 次贡献',
+    'status.map.alltime.country': '{country} - {n} 次贡献（占总数 {pct}%）',
+    'status.map.alltime.none': '{country} - 暂无贡献',
     'contrib.view.users': '用户',
     'contrib.view.countries': '国家/地区',
     'contrib.th.country': '国家/地区',
@@ -5876,6 +5900,21 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
   let totalCount = 0;
   let hoverIso = '';
 
+  // "Active now" counts real connected clients (contributors); "All time" is the cumulative
+  // counter (contributions). The wording follows the tab, in every language.
+  function mapKey(suffix) {
+    return (mode === 'active' ? 'status.map.' : 'status.map.alltime.') + suffix;
+  }
+
+  function setTitle() {
+    const el = document.getElementById('map-title');
+    if (!el) return;
+    const key = mapKey('title');
+    el.setAttribute('data-i18n', key);
+    el.textContent = t(key);
+    if (svg) svg.setAttribute('aria-label', el.textContent);
+  }
+
   function countryName(iso) {
     try {
       return new Intl.DisplayNames([currentLang || 'en'], { type: 'region' }).of(iso) || iso;
@@ -5904,9 +5943,9 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
     if (!infoEl) return;
     if (!iso) { infoEl.textContent = t('status.map.hint'); return; }
     const v = countsByIso[iso] || 0;
-    if (!v) { infoEl.textContent = t('status.map.none', { country: flagEmoji(iso) + ' ' + countryName(iso) }); return; }
+    if (!v) { infoEl.textContent = t(mapKey('none'), { country: flagEmoji(iso) + ' ' + countryName(iso) }); return; }
     const pct = totalCount ? (v / totalCount) * 100 : 0;
-    infoEl.textContent = t('status.map.country', {
+    infoEl.textContent = t(mapKey('country'), {
       country: flagEmoji(iso) + ' ' + countryName(iso),
       n: v.toLocaleString(),
       pct: pct.toFixed(pct < 10 ? 1 : 0)
@@ -5915,6 +5954,7 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
 
   function renderGeo(d) {
     last = d;
+    setTitle();
     panel.style.display = '';
     const counts = (d && d.by_alpha2) || {};
     countsByIso = counts;
@@ -5940,7 +5980,7 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
         '<span class="bar"><i style="width:' + Math.max(4, (v / top) * 100) + '%"></i></span>' +
         '<span class="n">' + v.toLocaleString() + '</span></div>').join('');
     }
-    if (totalEl) totalEl.textContent = t('status.map.total', {
+    if (totalEl) totalEl.textContent = t(mapKey('total'), {
       n: (d && d.total ? d.total : 0).toLocaleString(),
       countries: countries
     });
@@ -5957,6 +5997,7 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
     btn.addEventListener('click', () => {
       document.querySelectorAll('.map-tab').forEach(b => b.classList.toggle('active', b === btn));
       mode = btn.dataset.mode;
+      setTitle();
       load();
     });
   });
@@ -5985,6 +6026,7 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
   });
 
   document.addEventListener('cgpt:lang', () => {
+    setTitle();
     renderInfo(hoverIso);
     if (last) renderGeo(last);
   });
