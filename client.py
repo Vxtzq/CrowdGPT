@@ -1045,6 +1045,7 @@ OFFLOAD_HOST_MARGIN_GB = 2.0
 # slack; CROWDGPT_HOST_RAM_RESERVE_GB overrides it, CROWDGPT_HOST_RAM_GUARD=0 disables
 # the guard (legacy behavior).
 HOST_RAM_RESERVE_GB = 2.0
+RAM_CRITICAL_GB = 0.5   # with less free than this the activity monitor pauses at once, without waiting for more readings
 CAL_TIME_BUDGET = 90.0; CAL_MIN_MICRO = 3; CAL_MAX_MICRO_HARD = 20
 
 def _calc_model_size():
@@ -7195,11 +7196,12 @@ class UserActivityMonitor:
     """Best-effort watchdog: pauses training when the user starts another heavy task (a game,
     a render, …) so the client stops competing for GPU / CPU / RAM.
 
-    Any one of these, after a short debounce, sets the training stop event — the same path as the
+    Any one of these, when it lasts about two minutes, sets the training stop event — the same path as the
     red Stop button — so the current round stops and the user can press Start to resume.
       - VRAM: another process holds accelerator memory beyond this client's own reservation
       - CPU : total CPU is busy while this client is not the main consumer
-      - RAM : free system RAM drops below a floor
+      - RAM : free system RAM stays below a floor (2 GB; on a Mac 0.5 GB, because the GPU shares the RAM and a
+              round itself takes most of it). Below 0.5 GB it pauses at once.
 
     Disable with CROWDGPT_ACTIVITY_PAUSE=0. Tunables: CROWDGPT_ACTIVITY_PAUSE_INTERVAL (seconds),
     CROWDGPT_ACTIVITY_PAUSE_CPU (%), CROWDGPT_ACTIVITY_PAUSE_RAM (GB), CROWDGPT_ACTIVITY_PAUSE_VRAM (GB).
@@ -7209,7 +7211,8 @@ class UserActivityMonitor:
         self.emit = emit
         self.interval_s = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_INTERVAL", 6.0, 2.0)
         self.cpu_busy_pct = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_CPU", 98.0, 50.0)
-        self.ram_floor_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_RAM", HOST_RAM_RESERVE_GB, 0.25)
+        self.ram_floor_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_RAM",
+                                                RAM_CRITICAL_GB if sys.platform == "darwin" else HOST_RAM_RESERVE_GB, 0.25)
         self.vram_other_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_VRAM", 8.0, 0.25)
         # consecutive busy samples before pausing (default 20 x 6 s = ~2 min), so a short CPU spike does not stop training
         self.samples_needed = int(_activity_env_float("CROWDGPT_ACTIVITY_PAUSE_SAMPLES", 20, 1))
@@ -7237,10 +7240,10 @@ class UserActivityMonitor:
             if self.stop_event.is_set():
                 self._busy_streak = 0
                 continue
-            reasons, ram_low = self._detect()
+            reasons, ram_critical = self._detect()
             if reasons:
                 self._busy_streak += 1
-                if (ram_low or self._busy_streak >= self.samples_needed) and not self._fired:
+                if (ram_critical or self._busy_streak >= self.samples_needed) and not self._fired:
                     self._fired = True
                     self.stop_event.set()
                     try:
@@ -7259,7 +7262,8 @@ class UserActivityMonitor:
             # The low-VRAM mode keeps the vocabulary and optimizer state in RAM on purpose and plans each
             # update against free RAM itself, so the floor would stop every round on a small laptop.
             if _MX250_ATTN_DEVICE is None and avail < self.ram_floor_gb:
-                return [f"RAM low: {avail:.1f} GiB available"], True
+                reasons.append(f"RAM low: {avail:.1f} GiB available")
+                if avail < RAM_CRITICAL_GB: return reasons, True
         except Exception:
             pass
         try:
