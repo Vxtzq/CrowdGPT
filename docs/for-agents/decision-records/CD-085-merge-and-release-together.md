@@ -6,14 +6,14 @@
 
 ## Decision
 
-The commit that merges this change into `main` is followed at once by a signed release above 4.29,
+The commit that merges this change into `main` is followed at once by a signed release above 4.30,
 pushed with `git push --atomic origin main main:release` ([CD-041](CD-041-release-branch-for-updates.md)).
 Nothing else lands on `main` in between. The root copies of the helper modules are not kept for an
 extra release.
 
 ## Context
 
-Clients up to 4.29 read `main`, not `release`. Besides `client.py` and `client.html` at an update, they
+Clients up to 4.30 read `main`, not `release`. Besides `client.py` and `client.html` at an update, they
 download some modules from the root of `main` the first time they need them, pinned by the manifest:
 
 - `crowd_dash.py`, for the overview dashboard;

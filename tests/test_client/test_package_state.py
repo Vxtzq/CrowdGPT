@@ -110,8 +110,10 @@ class StateCase(unittest.TestCase):
 
 class PackageStateTest(StateCase):
     def test_the_suite_s_own_copy_is_judged_against_the_checkout_s_manifest(self):
-        # "release" on a signed commit, "dev" on a branch that changed files since the signature.
-        self.assertIn(STATE_AS_LOADED[0], ("release", "dev"))
+        # "release" on a signed commit, "dev" on a branch that changed files since the signature, and "unknown" while
+        # CLIENT_VERSION is ahead of the signed manifest (the version is raised before the release is signed).
+        signed = (REPO / "docs" / "version.txt").read_text(encoding="utf-8").split("\n", 1)[0].strip()
+        self.assertIn(STATE_AS_LOADED[0], ("release", "dev") if signed == client.CLIENT_VERSION else ("unknown",))
 
     def test_without_a_manifest_the_state_is_unknown(self):
         self.assertEqual(self.state(), ("unknown", ()))

@@ -22,7 +22,7 @@ When no branch can be read from an existing folder, `BRANCH` defaults to `releas
 ## Consequences
 
 `release` must exist before installers that clone it are in use. A fresh install made before the next
-release is a 4.29 client that reads `main`, and it moves to `release` at that release.
+release is a 4.30 client that reads `main`, and it moves to `release` at that release.
 
 ## Explained in
 
