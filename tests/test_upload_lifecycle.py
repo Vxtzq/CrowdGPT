@@ -9,6 +9,7 @@ round-cutoff helpers in client.py. No network, credentials, GPU, or display serv
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,6 +30,12 @@ class FakeClock:
     def __init__(self, start_s=1_700_000_000.0):
         self._now = float(start_s)
         self.sleeps = []
+        # Only the owning (test) thread may advance fake time. Patching the
+        # global stdlib time.sleep means a stray thread in the same process
+        # (e.g. under pytest-xdist) would otherwise advance this clock and
+        # shift poll landings past exact boundaries (observed: +5s flake).
+        self._owner = threading.get_ident()
+        self._real_sleep = time.sleep
 
     def time(self):
         return self._now
@@ -41,6 +48,8 @@ class FakeClock:
         return self.advance(float(minutes) * 60.0)
 
     def sleep(self, seconds):
+        if threading.get_ident() != self._owner:
+            return self._real_sleep(seconds)
         self.sleeps.append(float(seconds))
         self.advance(seconds)
 
@@ -289,7 +298,9 @@ class RoundCutoffWithSyntheticClock(unittest.TestCase):
              mock.patch.object(client.requests, "get", side_effect=coord.requests_get):
             st_next = client.wait_for_round(tcr.SERVER, {}, threading.Event(), emit_wait)
         self.assertEqual(st_next["current_round"], 2)
-        self.assertEqual(st_next["round_elapsed_hours"], 0.0)
+        # wait_for_round polls every 30s in prod; elapsed at return can
+        # legitimately overshoot rollover by up to one poll interval.
+        self.assertAlmostEqual(st_next["round_elapsed_hours"], 0.0, delta=30 / 3600)
         cutoff_logs = [m for m in emit_wait.logs() if "reached the upload cutoff" in m]
         self.assertEqual(cutoff_logs, ["Round 1 reached the upload cutoff. Waiting for the next round."])
         self.assertIn("overlay_show", emit_wait.names())

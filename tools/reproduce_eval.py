@@ -33,7 +33,6 @@ from crowdgpt_ng.eval import (  # noqa: E402
 from crowdgpt_ng.loss_gate import client_logits_from_safetensors, load_client_module  # noqa: E402
 
 DEFAULT_MANIFEST = "eval/ng-eval-v1/manifest.json"
-HF_REPO = "Vxtzq/Crowd-v1"
 
 
 def checkpoint_paths(model_path: str | None, engram_path: str | None) -> tuple[str, str]:
@@ -41,10 +40,11 @@ def checkpoint_paths(model_path: str | None, engram_path: str | None) -> tuple[s
         return model_path, engram_path
     from huggingface_hub import hf_hub_download
 
+    repo = load_client_module(REPO_ROOT).HF_MODEL_REPO_ID   # the model in training changes; client.py knows which one
     if not model_path:
-        model_path = hf_hub_download(HF_REPO, "model_bf16.safetensors", revision="main")
+        model_path = hf_hub_download(repo, "model_bf16.safetensors", revision="main")
     if not engram_path:
-        engram_path = hf_hub_download(HF_REPO, "engram_bf16.safetensors", revision="main")
+        engram_path = hf_hub_download(repo, "engram_bf16.safetensors", revision="main")
     return model_path, engram_path
 
 
