@@ -1190,7 +1190,7 @@ footer { border-top: 1px solid var(--border); padding: 38px 0; padding-bottom: c
     <div class="container">
       <div class="loss-panel" id="map-panel">
         <div class="loss-panel-head">
-          <div class="loss-panel-title" data-i18n="status.map.title">Where contributors are</div>
+          <div class="loss-panel-title" id="map-title" data-i18n="status.map.title">Where contributors are</div>
           <div class="loss-panel-sub" id="map-total"></div>
         </div>
         <div class="map-tabs" id="map-tabs">
@@ -2035,6 +2035,10 @@ const TRANSLATIONS = {
     'status.map.hint': 'Hover a country',
     'status.map.country': '{country} - {n} contributors ({pct}% of total)',
     'status.map.none': '{country} - no contributors yet',
+    'status.map.alltime.title': 'Where contributions are',
+    'status.map.alltime.total': '{n} contributions in {countries} countries',
+    'status.map.alltime.country': '{country} - {n} contributions ({pct}% of total)',
+    'status.map.alltime.none': '{country} - no contributions yet',
     'contrib.view.users': 'Users',
     'contrib.view.countries': 'Countries',
     'contrib.th.country': 'Country',
@@ -2382,6 +2386,10 @@ const TRANSLATIONS = {
     'status.map.hint': 'Survolez un pays',
     'status.map.country': '{country} - {n} contributeurs ({pct} % du total)',
     'status.map.none': "{country} - aucun contributeur pour l'instant",
+    'status.map.alltime.title': 'Où sont les contributions',
+    'status.map.alltime.total': '{n} contributions dans {countries} pays',
+    'status.map.alltime.country': '{country} - {n} contributions ({pct} % du total)',
+    'status.map.alltime.none': "{country} - aucune contribution pour l'instant",
     'contrib.view.users': 'Utilisateurs',
     'contrib.view.countries': 'Pays',
     'contrib.th.country': 'Pays',
@@ -2626,6 +2634,10 @@ const TRANSLATIONS = {
     'status.map.hint': 'Land überfahren',
     'status.map.country': '{country} - {n} Beitragende ({pct} % aller)',
     'status.map.none': '{country} - noch keine Beitragenden',
+    'status.map.alltime.title': 'Wo die Beiträge sind',
+    'status.map.alltime.total': '{n} Beiträge in {countries} Ländern',
+    'status.map.alltime.country': '{country} - {n} Beiträge ({pct} % aller)',
+    'status.map.alltime.none': '{country} - noch keine Beiträge',
     'contrib.view.users': 'Nutzer',
     'contrib.view.countries': 'Länder',
     'contrib.th.country': 'Land',
@@ -2870,6 +2882,10 @@ const TRANSLATIONS = {
     'status.map.hint': 'Pasa el cursor por un país',
     'status.map.country': '{country} - {n} contribuyentes ({pct} % del total)',
     'status.map.none': '{country} - aún sin contribuyentes',
+    'status.map.alltime.title': 'Dónde están las contribuciones',
+    'status.map.alltime.total': '{n} contribuciones en {countries} países',
+    'status.map.alltime.country': '{country} - {n} contribuciones ({pct} % del total)',
+    'status.map.alltime.none': '{country} - aún sin contribuciones',
     'contrib.view.users': 'Usuarios',
     'contrib.view.countries': 'Países',
     'contrib.th.country': 'País',
@@ -3114,6 +3130,10 @@ const TRANSLATIONS = {
     'status.map.hint': 'Bir ülkenin üzerine gelin',
     'status.map.country': '{country} - {n} katkıda bulunan (toplamın %{pct})',
     'status.map.none': '{country} - henüz katkıda bulunan yok',
+    'status.map.alltime.title': 'Katkılar nerede',
+    'status.map.alltime.total': '{countries} ülkede {n} katkı',
+    'status.map.alltime.country': '{country} - {n} katkı (toplamın %{pct})',
+    'status.map.alltime.none': '{country} - henüz katkı yok',
     'contrib.view.users': 'Kullanıcılar',
     'contrib.view.countries': 'Ülkeler',
     'contrib.th.country': 'Ülke',
@@ -3254,6 +3274,10 @@ const TRANSLATIONS = {
     'status.map.hint': '将鼠标移到国家上',
     'status.map.country': '{country} - {n} 位贡献者（占总数 {pct}%）',
     'status.map.none': '{country} - 暂无贡献者',
+    'status.map.alltime.title': '贡献分布',
+    'status.map.alltime.total': '{countries} 个国家/地区的 {n} 次贡献',
+    'status.map.alltime.country': '{country} - {n} 次贡献（占总数 {pct}%）',
+    'status.map.alltime.none': '{country} - 暂无贡献',
     'contrib.view.users': '用户',
     'contrib.view.countries': '国家/地区',
     'contrib.th.country': '国家/地区',
@@ -5876,6 +5900,21 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
   let totalCount = 0;
   let hoverIso = '';
 
+  // "Active now" counts real connected clients (contributors); "All time" is the cumulative
+  // counter (contributions). The wording follows the tab, in every language.
+  function mapKey(suffix) {
+    return (mode === 'active' ? 'status.map.' : 'status.map.alltime.') + suffix;
+  }
+
+  function setTitle() {
+    const el = document.getElementById('map-title');
+    if (!el) return;
+    const key = mapKey('title');
+    el.setAttribute('data-i18n', key);
+    el.textContent = t(key);
+    if (svg) svg.setAttribute('aria-label', el.textContent);
+  }
+
   function countryName(iso) {
     try {
       return new Intl.DisplayNames([currentLang || 'en'], { type: 'region' }).of(iso) || iso;
@@ -5904,9 +5943,9 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
     if (!infoEl) return;
     if (!iso) { infoEl.textContent = t('status.map.hint'); return; }
     const v = countsByIso[iso] || 0;
-    if (!v) { infoEl.textContent = t('status.map.none', { country: flagEmoji(iso) + ' ' + countryName(iso) }); return; }
+    if (!v) { infoEl.textContent = t(mapKey('none'), { country: flagEmoji(iso) + ' ' + countryName(iso) }); return; }
     const pct = totalCount ? (v / totalCount) * 100 : 0;
-    infoEl.textContent = t('status.map.country', {
+    infoEl.textContent = t(mapKey('country'), {
       country: flagEmoji(iso) + ' ' + countryName(iso),
       n: v.toLocaleString(),
       pct: pct.toFixed(pct < 10 ? 1 : 0)
@@ -5915,6 +5954,7 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
 
   function renderGeo(d) {
     last = d;
+    setTitle();
     panel.style.display = '';
     const counts = (d && d.by_alpha2) || {};
     countsByIso = counts;
@@ -5940,7 +5980,7 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
         '<span class="bar"><i style="width:' + Math.max(4, (v / top) * 100) + '%"></i></span>' +
         '<span class="n">' + v.toLocaleString() + '</span></div>').join('');
     }
-    if (totalEl) totalEl.textContent = t('status.map.total', {
+    if (totalEl) totalEl.textContent = t(mapKey('total'), {
       n: (d && d.total ? d.total : 0).toLocaleString(),
       countries: countries
     });
@@ -5957,6 +5997,7 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
     btn.addEventListener('click', () => {
       document.querySelectorAll('.map-tab').forEach(b => b.classList.toggle('active', b === btn));
       mode = btn.dataset.mode;
+      setTitle();
       load();
     });
   });
@@ -5985,6 +6026,7 @@ const WORLD={"FJ":"M1000,295 1000,296 998,297 996,297 996,296 998,296 998,296 10
   });
 
   document.addEventListener('cgpt:lang', () => {
+    setTitle();
     renderInfo(hoverIso);
     if (last) renderGeo(last);
   });

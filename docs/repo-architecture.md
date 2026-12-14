@@ -261,7 +261,7 @@ Two rules hold this together, and `tests/test_client/test_package.py` enforces b
 
 - **No import cycle.** The package's modules can be put in an order where each imports only modules
   before it: the test sorts them by their imports and fails on a cycle, and `client.py` imports them
-  in such an order ([client.py](../client.py#L1062), one line per area). A name from another
+  in such an order ([client.py](../client.py#L1140), one line per area). A name from another
   module is written `module.name`, never imported directly, so patching `module.name` reaches
   every caller.
 - **The manifest is the list.** `scripts/sign_release.py` writes a `file <path>:` line for every

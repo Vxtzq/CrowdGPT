@@ -1032,6 +1032,83 @@ def _repair_cli():
                       f"{', ...' if len(restored) > 5 else ''}). The previous copies are kept next to them as <name>.bak.")
     return 0
 
+def _is_release_install(base):
+    """True when client.py, client.html and every package file are those of a signed manifest of this version, and the
+    manifest's root folders hold nothing else: the same judgement as `package_state._package_state` ("release"), made
+    without the package, which may be what does not import. Anything else is a development build, or has nothing to
+    compare with, and is left as it is."""
+    mine = _local_release(base)
+    return (mine is not None and _release_matches(base, mine)
+            and _file_hash(base / "client.py") == mine.get("sha256_clientpy", "").lower()
+            and _file_hash(base / "client.html") == mine.get("sha256_clienthtml", "").lower())
+
+def _fault_in_package(error, base):
+    """True when `error` is a fault of the package of this install, which a newer release can fix. In this order:
+      1. An ImportError (ModuleNotFoundError included) that names a module outside `crowdgpt`: a library that is
+         missing or does not load (torch, pywebview, a graphics library). That is the machine's, whoever imports it.
+      2. An ImportError that names a `crowdgpt` module, or a SyntaxError in a file of `crowdgpt/`: the package's own.
+      3. Anything else: true when a frame of the traceback is in a file of `crowdgpt/`, i.e. package code was running
+         (a library it calls may be what raised, with a message about the package's use of it). Frames of client.py
+         and of libraries alone, as when `import torch` fails in client.py, are not.
+    """
+    root = str((base / PACKAGE).resolve()) + os.sep
+    def inside(name):
+        try: return bool(name) and str(Path(name).resolve()).startswith(root)
+        except Exception: return False
+    if isinstance(error, ImportError) and getattr(error, "name", None):
+        return str(error.name).split(".")[0] == PACKAGE                                  # rules 1 and 2
+    if isinstance(error, SyntaxError) and inside(getattr(error, "filename", None)): return True
+    tb = error.__traceback__
+    while tb is not None:
+        if inside(tb.tb_frame.f_code.co_filename): return True
+        tb = tb.tb_next
+    return False
+
+def _updates_turned_off(base):
+    """True when the user or the launcher turned updates off, read the way `update_policy._update_mode` and the
+    command line read it, but without the package: --no-update, CROWDGPT_NO_UPDATE=1, CROWDGPT_UPDATE_POLICY (a/off/never/no/0),
+    else the saved choice in checkpoints/update_policy.json."""
+    if "--no-update" in sys.argv[1:] or os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1": return True
+    off, others = {"a", "off", "never", "no", "0"}, {"b", "ask", "c", "auto", "yes", "1"}
+    env = os.environ.get("CROWDGPT_UPDATE_POLICY", "").strip().lower()
+    if env in off | others: return env in off              # the environment wins over the saved choice
+    try:
+        import json
+        return str(json.loads((base / "checkpoints" / "update_policy.json").read_text(encoding="utf-8")).get("mode", "")).lower() in off
+    except Exception: return False
+
+def _fix_broken_package(error):
+    """The package this release came with does not import (`error`): look for a newer signed release and, if
+    there is one, install its client.py and client.html with their handoff and restart into it, as `_install_package`
+    does for a release that moved on. Returns when nothing is done, and the caller then raises `error` itself.
+
+    Nothing is looked for, and the network is not used, unless all of these hold:
+      - the error comes from the package of this install (`_fault_in_package`), not from torch or another library;
+      - this is a release install (`_is_release_install`): a development build is never fetched or changed (see `_must_fetch`);
+      - updates are not turned off (`_updates_turned_off`): --no-update, CROWDGPT_NO_UPDATE=1, an "off" in
+        CROWDGPT_UPDATE_POLICY or in the saved choice. "ask" does not stop it: as with a newer release found by
+        `_install_package`, a client that cannot start is no update to ask about.
+    It cannot loop: the restart is only into a strictly newer version."""
+    try:
+        base = Path(__file__).resolve().parent
+        if not _fault_in_package(error, base) or not _is_release_install(base): return
+        if _updates_turned_off(base):
+            return _update_say(f"The {PACKAGE} package does not import ({type(error).__name__}: {error}); updates are turned off, so no fix is looked for.")
+        release = _fetch_remote_version()
+        remote = release[0]
+        if not remote:
+            return _update_say(f"The {PACKAGE} package does not import ({type(error).__name__}: {error}); the signed release could not be read, so no fix was applied.")
+        if _parse_version(remote) <= _parse_version(CLIENT_VERSION):
+            return _update_say(f"The {PACKAGE} package does not import ({type(error).__name__}: {error}); the signed release is {remote}, not newer than {CLIENT_VERSION}, so no fix was applied.")
+        manifest = _manifest_of(release)
+        downloaded = _download_new_client(*release) if manifest is not None else None
+        if not downloaded or not _apply_update(downloaded, manifest):
+            return _update_say(f"The {PACKAGE} package does not import ({type(error).__name__}: {error}); release {remote} could not be installed ({_APPLY_ERROR or 'download or verification failed'}), so no fix was applied.")
+        _update_say(f"The {PACKAGE} package of {CLIENT_VERSION} does not import ({type(error).__name__}: {error}); restarting as {remote}.")
+        _restart_self(os.environ.get("CROWDGPT_RESUME_TRAINING") == "1")
+    except Exception as e:
+        _update_say(f"The {PACKAGE} package does not import ({type(error).__name__}: {error}); looking for a fix failed too ({type(e).__name__}: {e}).")
+
 if __name__ == "__main__" and _cli_option("--repair", 5) is not None and "-h" not in sys.argv[1:] and _cli_option("--help", 5) is None:
     sys.exit(_repair_cli())         # before the package is imported: it may be too damaged to import
 _ensure_package()
@@ -1039,34 +1116,40 @@ _ensure_package()
 if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from crowdgpt.client.core import launcher as _launcher
-_launcher.bind(globals())
-from crowdgpt.client.app import webviewlib      # before torch, as in the single-file client
-import torch
-if getattr(torch.version, "hip", None):
-    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:False")
-    os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:False")
-else:
-    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
-    os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
+try:
+    from crowdgpt.client.core import launcher as _launcher
+    _launcher.bind(globals())
+    from crowdgpt.client.app import webviewlib      # before torch, as in the single-file client
+    import torch
+    if getattr(torch.version, "hip", None):
+        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:False")
+        os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:False")
+    else:
+        os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+        os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 
-for _stream_name in ("stdout", "stderr"):
-    _stream = getattr(sys, _stream_name)
-    if _stream is None:
-        _stream = open(os.devnull, "w", encoding="utf-8")
-    elif getattr(_stream, "buffer", None) is not None:
-        _stream = io.TextIOWrapper(_stream.buffer, encoding="utf-8", errors="replace")
-    setattr(sys, _stream_name, _stream)
-del _stream_name, _stream
-logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
-from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, migration, device_id, filelog, config, jsonsafe, throughput, envvars, profiler, package_state
-from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe, low_vram
-from crowdgpt.client.model import param_layout, tokenizer, rotary, kernels, kernel_select, attention, swiglu, transformer_block, engram, compiling, base_weights, embedding, residency, block_runner, transformer
-from crowdgpt.client.transfer import download, accounts, delta_codec, transport, client_headers, dataset, heartbeat, round_wait, task_fetch, chunked_upload, dense_delta, sparse_delta, engram_delta, ngd1, upload, hf_cache, weights, delta_encode
-from crowdgpt.client.training import head_projection, degrade_ladder, mtp_hook, paradigm_hook, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, loss_summary, round_autocast, cross_entropy, trainstep, model_build, multigpu, rounds
-from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, event_sink, tui_text, run_control, arguments, stall_watchdog, ui_watchdog, account_cli, api_account, api_devices, tui_events, tui_keys, tui_labels, tui_panels, tui, update_policy, webpage, hw_warmup, doctor_probes, doctor_report, doctor, api_updates, api_training, dash, dash_glue, jsapi, gui, headless, web_runner, cli
+    for _stream_name in ("stdout", "stderr"):
+        _stream = getattr(sys, _stream_name)
+        if _stream is None:
+            _stream = open(os.devnull, "w", encoding="utf-8")
+        elif getattr(_stream, "buffer", None) is not None:
+            _stream = io.TextIOWrapper(_stream.buffer, encoding="utf-8", errors="replace")
+        setattr(sys, _stream_name, _stream)
+    del _stream_name, _stream
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
+    from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, migration, device_id, filelog, config, jsonsafe, throughput, envvars, profiler, package_state
+    from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe, low_vram
+    from crowdgpt.client.model import param_layout, tokenizer, rotary, kernels, kernel_select, attention, swiglu, transformer_block, engram, compiling, base_weights, embedding, residency, block_runner, transformer
+    from crowdgpt.client.transfer import download, accounts, delta_codec, transport, client_headers, dataset, heartbeat, round_wait, task_fetch, chunked_upload, dense_delta, sparse_delta, engram_delta, ngd1, upload, hf_cache, weights, delta_encode
+    from crowdgpt.client.training import head_projection, degrade_ladder, mtp_hook, paradigm_hook, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, loss_summary, round_autocast, cross_entropy, trainstep, model_build, multigpu, rounds
+    from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, event_sink, tui_text, run_control, arguments, stall_watchdog, ui_watchdog, account_cli, api_account, api_devices, tui_events, tui_keys, tui_labels, tui_panels, tui, update_policy, webpage, hw_warmup, doctor_probes, doctor_report, doctor, api_updates, api_training, dash, dash_glue, jsapi, gui, headless, web_runner, cli
 
-package_state._note_package_state()      # dev mode: are these the files of the signed release?
+    package_state._note_package_state()      # dev mode: are these the files of the signed release?
+except Exception as _import_error:
+    # The files are the signed release's own, and they do not import here: only a newer release can fix that.
+    if __name__ == "__main__":              # as the entry point only: not when a script or a test loads this file
+        _fix_broken_package(_import_error)  # returns when there is nothing to do (or restarts into the fix)
+    raise
 
 # Every module of the package is imported above under its own name, so code that loads this file
 # reaches the client's code as `client.<module>.<name>`, e.g. `client.rounds.run_single_round_wrapper`.
