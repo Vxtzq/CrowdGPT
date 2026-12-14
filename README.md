@@ -1,10 +1,10 @@
 <p align="center">
   <a href="https://crowdgpt.net">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-dark2.webp">
-      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-light2.webp">
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-dark.webp">
+      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-light.webp">
       <img
-        src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/res/logo-light.png"
+        src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-light.webp"
         alt="CrowdGPT"
         width="100%"
         style="width: 100%; max-width: 100%; height: auto; display: block; border-radius: 12px;"
@@ -33,7 +33,7 @@
   <strong>The best 0$ AI.</strong>
 </p>
 
-# 📢 CrowdGPT v4.28 changelog
+# 📢 CrowdGPT v4.29 changelog
 **Crowd-v1.6 is learning properly. We are already getting convincing results on benchmarks.**
 - Implemented SparseLoCo to support 100+ clients without blowing up disk
 - Merged many pull requests
@@ -47,12 +47,12 @@ Train as much as you want.
   and no environment variables the client behaves exactly as it did in v1, so a
   v1.5 coordinator still serves v1 volunteers.
 
-# 📊 Crowd-v1.5 Benchmarks
+# 📊 Crowd-v1.6 Benchmarks
 <p align="center">
   <a href="https://crowdgpt.net">
     <picture>
       <img
-        src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/refs/heads/main/docs/benchmarks/benchmarks2.png"
+        src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/refs/heads/main/docs/benchmarks/benchmarks3.webp"
         alt="CrowdGPT"
         width="100%"
         style="width: 100%; max-width: 100%; height: auto; display: block; border-radius: 12px;"
@@ -422,7 +422,7 @@ While the dashboard is running:
 
 The client checks for updates on start and between rounds. An update is only installed if its manifest is signed with the maintainer's key, so a compromised repository or account can't push code to clients. `--no-update` (or `CROWDGPT_NO_UPDATE=1`) skips the check. Headless and web runs install signed updates automatically, the desktop app asks first. Set `CROWDGPT_UPDATE_POLICY=off` to stay on the version you have. Details in [SECURITY.md](./SECURITY.md).
 
-**Branches.** `main` is the development branch: every pull request targets it, and a checkout of it is normally a development build (some file differs from the signed release). `release` holds signed releases only; the installers, the client's updates and the release images all use it, and a checkout of it is a release. A release is prepared on `main` (`python3 scripts/sign.py`, commit) and published with one atomic push, `git push --atomic origin main main:release`, so `release` never lags behind `main`'s release commit. Clients up to 4.29 still read `main`: they fetch its manifest, `client.py` and `client.html`, so they update as long as those three are the release's, i.e. right after a release commit and until a change to one of them lands on `main` (other files do not close the window; hold off changes to those files for a while after a release). One that misses that window stays on its version until a later release, or until you reinstall (the installers clone `release`). Reinstalling over an install whose `client.py` or `client.html` the client has updated in place stops with "Local changes detected" (those updates count as local changes): if you edited nothing, run `git -C <dir> stash` (or `git -C <dir> checkout -- .`) and rerun the installer, or delete the folder and install again. A checkout the installer is run from that sits on `main` is a development build: the installer warns, stays on `main`, and tells you to `git checkout release` to follow the releases. The exception is an old install: a clean checkout on `main` whose commit `release` contains (unreleased commits are not in it, so a checkout with work not yet released stays on `main`) counts as the installer's own, so rerunning the installer from inside it switches it to `release`; `git checkout main` takes it back.
+**Branches.** `main` is the development branch: every pull request targets it, and a checkout of it is normally a development build (some file differs from the signed release). `release` holds signed releases only; the installers, the client's updates and the release images all use it, and a checkout of it is a release. A release is prepared on `main` (`python3 scripts/sign.py`, commit) and published with one atomic push, `git push --atomic origin main main:release`, so `release` never lags behind `main`'s release commit. Clients up to 4.30 still read `main`: they fetch its manifest, `client.py` and `client.html`, so they update as long as those three are the release's, i.e. right after a release commit and until a change to one of them lands on `main` (other files do not close the window; hold off changes to those files for a while after a release). One that misses that window stays on its version until a later release, or until you reinstall (the installers clone `release`). Reinstalling over an install whose `client.py` or `client.html` the client has updated in place stops with "Local changes detected" (those updates count as local changes): if you edited nothing, run `git -C <dir> stash` (or `git -C <dir> checkout -- .`) and rerun the installer, or delete the folder and install again. A checkout the installer is run from that sits on `main` is a development build: the installer warns, stays on `main`, and tells you to `git checkout release` to follow the releases. The exception is an old install: a clean checkout on `main` whose commit `release` contains (unreleased commits are not in it, so a checkout with work not yet released stays on `main`) counts as the installer's own, so rerunning the installer from inside it switches it to `release`; `git checkout main` takes it back.
 
 **AMD (ROCm) installs update like the others.** Up to version 4.23, a client on a ROCm build of PyTorch skipped the update check unless `CROWDGPT_ROCM_AUTOUPDATE=1` was set, which only the Docker images did, so an install made with `install.sh` stayed on its version without saying so. If you are on 4.23 or older with an AMD GPU outside Docker, update once by hand (run the installer again from outside the install folder, or start the client once with `CROWDGPT_ROCM_AUTOUPDATE=1`); later releases arrive on their own. `CROWDGPT_ROCM_AUTOUPDATE` is now deprecated and the client warns when it is set; to turn updates off, set `CROWDGPT_NO_UPDATE=1` (any backend, in or out of Docker). On ROCm, `CROWDGPT_ROCM_AUTOUPDATE=0` is read as `CROWDGPT_NO_UPDATE=1` for now; other values, and any value on other backends, do nothing.
 

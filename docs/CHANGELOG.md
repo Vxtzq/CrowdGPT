@@ -2,16 +2,16 @@
 
 ## Repository restructure (branch `refactor/repo-layout`)
 
-Base: upstream `main` at `60f159d` (client 4.29). Client version: 4.29, the same as `main`.
+Base: upstream `main` at `ca04a21` (client 4.30, signed). Client version: 4.30, the same as `main`.
 
 The goal was a repository where each file has one job and can be found by its path, without
 changing what the client computes. Everything a volunteer's machine trains, uploads or displays
 is meant to be the same as before; the differences in behaviour are listed under "Functional
 changes" and are small.
 
-### Merged from upstream `main` (client 4.29)
+### Merged from upstream `main` (client 4.30)
 
-The branch follows upstream `main` up to 4.29, and each change of 4.27, 4.28 and 4.29 is in the package layout.
+The branch follows upstream `main` up to 4.30, and each change of 4.27 to 4.30 is in the package layout.
 
 4.27 and 4.28:
 a newer release that is ready waits for the upload in flight before it installs (`update_policy`, with the
@@ -34,10 +34,25 @@ automatically" with nothing running no longer starts training after the restart
 pywebview does not walk into the native form. The overview lists the pause line (`dash.py`, as upstream), and
 `scripts/reproduce_eval.py` takes the model repository from the client (`config.HF_MODEL_REPO_ID`).
 
-The release that ships this branch must carry a version above 4.29: a 4.29 client reading `main` takes only a
+4.30:
+The window's logo is drawn in the code and its application icon is a new embedded one, because an update brings
+`client.py` but not `docs/` (`app/logos.py`: the three-colour mark, light and dark; `app/icons.py`:
+`_EMBEDDED_ICO_B64`, which the installer reads for `icon.ico`). The files `docs/logo-black.svg` and
+`docs/logo-white.svg` and the old embedded logos are no longer read.
+
+The new site of upstream `main` (#317) is merged as it is, with the installer commands in its install pages
+(`docs/install/` and one per language, and the search index) pointing at `release`, as the README's do. Upstream
+removed `test_site_loss_label.py` with the old `docs/index.html` (kept as `docs/index_old.html`), so
+`tests/test_site/` is gone here too, and `test_release_branch` reads the install pages instead of `docs/index.html`.
+The site's pages are built outside this repository, so the same change (`release` in the install commands and
+in their "read it first" links) has to be made in the site's source, or the next build puts `main` back and
+`test_release_branch` fails. The site's "inside the program" page still lists `crowd_web.py`, `crowd_dash.py`,
+`crowd_sparse.py` and `mx250_*.py` as root files; after this change they live in `crowdgpt/client/`.
+
+The release that ships this branch must carry a version above 4.30: a 4.30 client reading `main` takes only a
 strictly newer version for an update.
 It is released together with the merge ([CD-085](for-agents/decision-records/CD-085-merge-and-release-together.md)):
-until then, clients up to 4.29 that need `crowd_dash.py` or the `mx250_*.py` modules for the first time
+until then, clients up to 4.30 that need `crowd_dash.py` or the `mx250_*.py` modules for the first time
 cannot download them from the root of `main`, and low-VRAM mode cannot start.
 
 Not ported: the retry and the refresh of `crowd_dash.py` as an extra module (`DASH_FETCH_RETRY_S`,
@@ -96,7 +111,7 @@ What someone running or operating the client can notice.
   (a checkout the script is run from, or on another branch, is left alone). A release is signed and committed on
   `main`, then `main` and `release` are pushed together (`git push --atomic origin main main:release`, so `release` never lags behind the release commit). CI checks
   the signature on pushes to `release` and on pull requests that target it, not on `main`, where a checkout is
-  normally a development build. Clients up to 4.29 read `main`: they fetch its manifest, `client.py` and `client.html`
+  normally a development build. Clients up to 4.30 read `main`: they fetch its manifest, `client.py` and `client.html`
   (the rest of the package comes from `release`), so they update as long as those three are the release's, i.e.
   right after a release commit and until a change to one of them lands on `main` (changes to them are held off for a
   while after a release); a client that misses that window stays on its version until a later release, or until it is
@@ -230,7 +245,7 @@ of the round function. Cross-module names are written `module.name`.
 **Tests**
 
 - Laid out like the code: `tests/test_client/<area>/`, `test_ng/`, `test_hivemind/`,
-  `test_scripts/`, `test_install/`, `test_docker/`, `test_site/`, `test_e2e/`. Tests no longer
+  `test_scripts/`, `test_install/`, `test_docker/`, `test_e2e/`. Tests no longer
   import each other; shared helpers are in `tests/support/`.
 - Runs under pytest as well as unittest: parallel by default, quiet output (the code under
   test logs to a file), coverage with `--cov`.

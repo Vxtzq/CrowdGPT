@@ -227,7 +227,7 @@ Each module has one responsibility, stated in its first line:
 | `hw_warmup` | Hardware warm-up at desktop start: cached probe, background refresh, update check |
 | `icons` | The embedded application icon and the icon files made from it |
 | `jsapi` | The API object the dashboard page calls (pywebview js_api and the web UI) |
-| `logos` | The embedded logo, as data URIs for the dashboard page |
+| `logos` | The logo (the three-colour mark, drawn in the code), as data URIs for the dashboard page |
 | `richlib` | Optional import of rich; the client runs with plain line logs without it |
 | `run_control` | Pause, resume and stop of a headless run |
 | `stall_watchdog` | Dumps thread stacks when the UI thread stalls |
@@ -313,7 +313,7 @@ tests/
     training/paradigms/
   test_hivemind/  test_ng/  test_research/
   test_e2e/                complete rounds against the fake coordinator
-  test_scripts/   test_install/  test_docker/  test_site/
+  test_scripts/   test_install/  test_docker/
 ```
 
 - The top-level folders carry a `test_` prefix because a `tests/client/` package would shadow

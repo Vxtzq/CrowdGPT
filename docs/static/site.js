@@ -1,0 +1,268 @@
+{
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)]
+const root = document.documentElement, UP = root.dataset.root || './', NS = 'http://www.w3.org/2000/svg'
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e }
+const svg = (tag, attrs = {}, text) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e }
+const LANG = root.lang || 'en', EN = LANG === 'en', tr = (s, v = {}) => (window.L10N?.[s] ?? s).replace(/\{(\w+)\}/g, (_, k) => v[k])   // tr: the words in the language of the page
+const num = (n, d = 0, least = 0) => Number(n).toLocaleString(LANG, { maximumFractionDigits: d, minimumFractionDigits: least }), short = n => !EN ? Number(n).toLocaleString(LANG, { notation: 'compact', compactDisplay: 'long', maximumFractionDigits: 1 }) : n >= 1e9 ? num(n / 1e9, 1) + ' billion' : n >= 1e6 ? num(n / 1e6, 1) + ' million' : num(n)
+const clock = ts => new Date(ts * 1000).toLocaleString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const store = { get: k => { try { return localStorage.getItem(k) } catch { return null } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k) } catch {} } }
+const script = src => new Promise((ok, no) => { const s = el('script', { src: UP + src, onload: ok, onerror: no }); document.head.append(s) })
+
+// ---- colours
+for (const i of $$('input[name=theme]')) { i.checked = i.value === (store.get('theme') || ''); i.onchange = () => { store.set('theme', i.value); i.value ? root.dataset.theme = i.value : delete root.dataset.theme } }
+
+// ---- one small box for details, shared by every picture
+const tip = document.body.appendChild(el('div', { className: 'tip', hidden: true }))
+const showTip = (x, y, head, ...rows) => { tip.replaceChildren(el('b', { textContent: head }), ...rows.flatMap((r, i) => i ? [el('br'), r] : [r])); tip.hidden = false; const b = tip.getBoundingClientRect(); tip.style.left = Math.max(8, Math.min(innerWidth - b.width - 8, x + 16)) + 'px'; tip.style.top = (y - b.height - 14 < 4 ? y + 20 : y - b.height - 14) + 'px' }
+const hideTip = () => { tip.hidden = true }
+addEventListener('scroll', hideTip, { passive: true })
+
+// ---- copy buttons
+for (const b of $$('.copy')) b.onclick = async () => {
+  const code = b.closest('.code').querySelector('code'); let ok = true
+  try { await navigator.clipboard.writeText(code.textContent) } catch { const s = getSelection(); s.selectAllChildren(code); ok = document.execCommand?.('copy') }
+  b.textContent = ok ? tr('Copied') : tr('Press Ctrl+C'); setTimeout(() => { b.textContent = tr('Copy') }, 1800)
+}
+
+// ---- tabs: start on the visitor's own system and remember another choice
+const ua = navigator.userAgent, own = /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'macOS' : 'Linux'
+for (const t of $$('[data-tabs]')) {
+  const tabs = $$('[role=tab]', t), pick = (b, focus) => { for (const x of tabs) { const on = x === b; x.setAttribute('aria-selected', on); x.tabIndex = on ? 0 : -1; document.getElementById(x.getAttribute('aria-controls')).hidden = !on } if (focus) b.focus() }
+  for (const [i, b] of tabs.entries()) { b.onclick = () => { pick(b); store.set('system', b.dataset.name) }; b.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); pick(tabs[(i + d + tabs.length) % tabs.length], true) } } }
+  const want = [store.get('system'), own].map(n => tabs.find(b => b.dataset.name === n)).find(Boolean); if (want) pick(want)
+}
+
+// ---- does this computer's card work? The browser gives the name; nothing is sent
+const mine = $('#mine'); if (mine) {
+  const win = own === 'Windows', SAY = {
+    nv: ['Yes, it can take part.', 'The installer sets everything up for this card.'],
+    nv10: ['Yes, it can take part.', 'It needs an older build of PyTorch, which the installer picks for you.'],
+    nvold: ['Probably not.', 'The program is made for the GTX 10 series and newer. The processor can do the work instead, but slowly.'],
+    amd: ['Yes, it can take part.', win ? 'On Windows it works through ROCm or DirectML.' : 'On Linux it works through ROCm.'],
+    amdold: ['Maybe.', 'Some older Radeon cards work, and some need extra steps. The installer shows what it found before you start.'],
+    arc: ['Yes, it can take part.', 'Intel Arc cards have had less testing than the others.'],
+    apple: ['Yes, it can take part.', 'It shares the memory of the whole computer.'],
+    oldmac: ['Maybe.', 'On a Mac, the program is made for the M-series chips.'],
+    cpu: ['It will run, but slowly.', 'The processor does the work, and it may not finish its tasks in time.'] }
+  const show = (name, kind) => { const [a, b] = SAY[kind] || ['', '']; $('.mine-name', mine).textContent = name; $('.mine-say', mine).replaceChildren(...(a ? [el('b', { textContent: a }), ' ' + b] : [b])); mine.dataset.kind = kind || '' }
+  const judge = n => /swiftshader|llvmpipe|basic render|or similar/i.test(n) ? '' : /apple m\d/i.test(n) ? 'apple' : /nvidia|geforce|quadro/i.test(n) ? (/rtx|gtx 16\d\d|\bmx[45]\d0\b|\bt\d{3,4}\b/i.test(n) ? 'nv' : /gtx 10\d\d|gt 10[13]0|\bmx(150|[23]\d0)\b|quadro p\d/i.test(n) ? 'nv10' : /\bg(t|tx|ts) ?[2-9]\d\dm?\b|\bmx1[123]0\b/i.test(n) ? 'nvold' : '') : /\barc\b/i.test(n) ? 'arc' : /intel/i.test(n) ? 'cpu' : /radeon rx ?[679]\d{3}/i.test(n) ? 'amd' : /radeon|\bamd\b/i.test(n) ? 'amdold' : ''
+  let raw = ''; try { const g = document.createElement('canvas').getContext('webgl'), x = g.getExtension('WEBGL_debug_renderer_info'); raw = g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER) || '' } catch {}
+  const name = (/^ANGLE \([^,]+, (?:ANGLE Metal Renderer: )?(.+?)(?:,[^,]*)?\)$/.exec(raw)?.[1] || raw).replace(/\/PCIe.*| Direct3D.*| \(0x.*| \((?:radeonsi|RADV|TU|AD|GA|GP|LLVM).*|\((?:TM|R)\)/gi, '').replace(/\s+/g, ' ').trim(), phone = /Android|iPhone|iPad|Mobile/.test(ua), kind = phone ? '' : own === 'macOS' && /radeon|\bamd\b/i.test(name) ? 'oldmac' : judge(name)
+  if (kind) show(name, kind); else if (phone) { $('.mine-say', mine).textContent = 'Open this page on the computer you want to use, or choose its card here.'; $('.field', mine).firstChild.textContent = 'Choose the card' } else if (name && /nvidia|radeon/i.test(name) && !/or similar/i.test(name)) { $('.mine-name', mine).textContent = name; $('.mine-say', mine).textContent = 'This page doesn\u2019t know this card. Choose the closest one.' } else { $('.mine-say', mine).textContent = 'Your browser doesn\u2019t say which card you have.'; $('.field', mine).firstChild.textContent = 'Choose yours' }
+  if (kind === 'cpu' || kind === 'amdold') $('.field', mine).firstChild.textContent = 'Have a second card? Choose it'
+  $('#mine-pick').onchange = e => { const o = e.target.selectedOptions[0]; if (o.value) show((o.parentElement.label && !/^(Others)$/.test(o.parentElement.label) ? o.parentElement.label + ' ' : '') + o.textContent, o.value) }
+}
+
+// ---- words explained in place
+for (const d of $$('.def')) d.addEventListener('toggle', e => {
+  if (e.newState !== 'open') return
+  const b = $(`[popovertarget="${d.id}"]`).getBoundingClientRect(), w = d.offsetWidth, h = d.offsetHeight
+  d.style.left = Math.max(16, Math.min(innerWidth - w - 16, b.left)) + 'px'; d.style.top = (b.bottom + h + 12 < innerHeight ? b.bottom + 8 : Math.max(8, b.top - h - 8)) + 'px'
+})
+addEventListener('scroll', () => { for (const d of $$('.def:popover-open')) d.hidePopover() }, { passive: true })
+
+// ---- docs: all pages menu on phones, and where you are on the page
+const side = $('[data-side]'); if (side) { const wide = matchMedia('(min-width:961px)'), set = () => { side.open = wide.matches }; set(); wide.addEventListener('change', set); const at = $('.side a[aria-current]'); if (at && wide.matches) { const box = at.closest('.side'); box.scrollTop = at.offsetTop - box.clientHeight / 2 } }
+const toc = $$('.toc a'); if (toc.length) {
+  const heads = toc.map(a => document.getElementById(decodeURIComponent(a.hash.slice(1)))), mark = () => { let k = 0; heads.forEach((h, i) => { if (h.getBoundingClientRect().top < 130) k = i }); if (innerHeight + scrollY > document.body.scrollHeight - 4) k = heads.length - 1; toc.forEach((a, i) => a.classList.toggle('at', i === k)) }
+  addEventListener('scroll', mark, { passive: true }); mark()
+}
+
+// ---- search
+const dlg = $('dialog.search'), q = $('#q'), hits = $('#hits'), hint = $('.search .hint'); let at = 0
+const openSearch = async () => { if (dlg.open) return; dlg.showModal(); q.select(); if (!window.SEARCH) { try { await script(EN ? 'static/search.js' : `static/lang/${LANG.slice(0, 2)}-search.js`) } catch { hint.textContent = tr('The search list could not be loaded.'); return } } find() }
+const find = () => {
+  const words = q.value.toLowerCase().replace(/[’]/g, "'").split(/\s+/).filter(Boolean); at = 0; hits.replaceChildren()
+  if (!words.length) { hint.textContent = tr('Type a word, such as “disk”, “pause” or “pool”.'); return }
+  const found = window.SEARCH.map(e => {
+    let s = 0; const t = e.t.toLowerCase(), h = e.h.toLowerCase(), x = e.x.toLowerCase()
+    for (const w of words) { const a = t.includes(w) ? (e.h ? 4 : 14) : 0, b = h.includes(w) ? 10 + (h.startsWith(w) ? 4 : 0) : 0, c = x.includes(w) ? 2 + (new RegExp('\\b' + w.replace(/[^\w]/g, '\\$&')).test(x) ? 2 : 0) : 0; if (!(a + b + c)) return null; s += a + b + c }
+    return { e, s }
+  }).filter(Boolean).sort((a, b) => b.s - a.s).slice(0, 12)
+  for (const [i, { e }] of found.entries()) {
+    const near = Math.max(0, e.x.toLowerCase().indexOf(words[0]) - 40), k = near ? e.x.indexOf(' ', near) + 1 : 0, text = (k ? '…' : '') + e.x.slice(k, k + 150).replace(e.x.length > k + 150 ? /\s\S*$/ : /$^/, '').trim() + (e.x.length > k + 150 ? '…' : ''), p = el('p'), re = new RegExp('(' + words.map(w => w.replace(/[^\w]/g, '\\$&')).join('|') + ')', 'gi')
+    text.split(re).forEach((s, j) => p.append(j % 2 ? el('mark', { textContent: s }) : s))
+    const [path, hash] = e.u.slice(1).split('#'), a = el('a', { href: UP + path + (path === '' || path.endsWith('/') ? 'index.html' : '') + (hash ? '#' + hash : '') }, el('b', { textContent: e.h || e.t }), el('small', { textContent: e.h ? e.t : e.s }), p)
+    a.setAttribute('role', 'option'); a.setAttribute('aria-selected', !i); a.onclick = () => dlg.close(); hits.append(a)
+  }
+  hint.textContent = found.length ? tr('Arrow keys to move, Enter to open.') : tr('Nothing in the docs mentions “{q}”.', { q: q.value.trim() })
+}
+const move = d => { const a = [...hits.children]; if (!a.length) return; at = (at + d + a.length) % a.length; a.forEach((x, i) => x.setAttribute('aria-selected', i === at)); a[at].scrollIntoView({ block: 'nearest' }) }
+$('.search-open').onclick = openSearch; q.oninput = () => window.SEARCH && find()
+q.onkeydown = e => { if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); move(e.key === 'ArrowDown' ? 1 : -1) } if (e.key === 'Enter') { e.preventDefault(); hits.children[at]?.click() } }
+dlg.onclick = e => { if (e.target === dlg) dlg.close() }
+addEventListener('keydown', e => { if ((e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) || (e.key === 'k' && (e.ctrlKey || e.metaKey))) { e.preventDefault(); openSearch() } })
+
+// ---- numbers: a dash until the server answers. If it doesn't, the saved copy, which says so
+const API = 'https://server.crowdgpt.net', views = []
+window.kit = { API, $, $$, el, svg, num, short, store, showTip, hideTip }   // for console.js
+let D = null
+const draw = () => { for (const v of views) try { v(D) } catch (e) { console.error(e) } }
+const refresh = async () => {
+  try {
+    const get = async p => { const r = await fetch(API + p, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw Error(p + ' ' + r.status); return r.json() }
+    const [stats, loss, geo, log, ever] = await Promise.all([get('/api/stats'), get('/api/loss_history?rounds=5000'), get('/api/geo?mode=active'), get('/api/public_log'), get('/api/geo?mode=all_time')])
+    if (!loss.pools?.length || !stats.matchmaking) throw Error('the answer has no tasks in it')
+    D = { at: Date.now() / 1000, stats, pools: loss.pools, rounds: loss.rounds, geo, ever: Object.keys(ever.by_alpha2), log: log.events, live: true }; draw()
+  } catch (e) {
+    console.info('Showing the saved numbers:', e.message); if (D) return
+    try { await script('static/data/snapshot.js'); D = { ...window.SNAPSHOT, live: false }; draw() } catch {}
+  }
+}
+
+// ---- tasks finished in each of the last 24 hours
+const hours = $('#hours'); if (hours) {
+  const pic = hours.appendChild(svg('svg', { role: 'img', tabindex: 0 })), N = 24, H = 240, T = 14, B = 30, L = 34; let n = [], k = -1, slot = 0, W = 0, Y
+  const hour = t => new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })
+  const render = () => {
+    W = hours.clientWidth; if (!W || !D) return
+    n = Array(N).fill(0); for (const p of D.pools) { const h = Math.floor((D.at - p.ts) / 3600); if (h >= 0 && h < N) n[N - 1 - h]++ }
+    const most = Math.max(...n, 1), step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].find(s => most / s <= 4) || 1000, top = Math.ceil(most / step) * step; slot = (W - L) / N; Y = v => T + (1 - v / top) * (H - T - B)
+    pic.setAttribute('viewBox', `0 0 ${W} ${H}`); pic.setAttribute('aria-label', `Tasks finished in each of the last 24 hours, between ${Math.min(...n)} and ${most} an hour. Use the arrow keys to read each hour.`); pic.replaceChildren()
+    for (let v = 0; v <= top; v += step) pic.append(svg('line', { class: 'grid', x1: L, x2: W, y1: Y(v), y2: Y(v) }), svg('text', { x: 0, y: Y(v) + 5 }, v))
+    const w = Math.min(28, slot - Math.max(2, slot * .28)), r = Math.min(4, w / 2)
+    n.forEach((v, i) => { if (!v) return; const x = L + i * slot + (slot - w) / 2, y = Y(v), h = Math.min(r, Y(0) - y); pic.append(svg('path', { class: 'col', d: `M${x.toFixed(1)} ${Y(0)}V${(y + h).toFixed(1)}q0 ${-h} ${r} ${-h}h${(w - 2 * r).toFixed(1)}q${r} 0 ${r} ${h}V${Y(0)}Z`, 'data-i': i })) })
+    for (const h of W < 600 ? [24, 12] : [24, 18, 12, 6]) pic.append(svg('text', { x: L + (N - h) * slot, y: H - 8 }, h + ' hours ago')); pic.append(svg('text', { x: W, y: H - 8, 'text-anchor': 'end' }, 'Now'))
+  }
+  const at = (i, x, y) => { for (const c of $$('.col.on', pic)) c.classList.remove('on'); k = i; if (i < 0) return hideTip(); $(`[data-i="${i}"]`, pic)?.classList.add('on'); const b = pic.getBoundingClientRect(), from = D.at - (N - i) * 3600; showTip(x ?? b.left + L + (i + .5) * slot, y ?? b.top + Y(n[i]), n[i] === 1 ? '1 task' : `${num(n[i])} tasks`, `From ${hour(from)} to ${hour(from + 3600)}`) }
+  pic.onpointermove = e => { if (!D) return; const i = Math.floor((e.clientX - pic.getBoundingClientRect().left - L) / slot); at(i >= 0 && i < N ? i : -1, e.clientX, e.clientY) }
+  pic.onpointerleave = pic.onblur = () => at(-1); pic.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d && D) { e.preventDefault(); at(k < 0 ? N - 1 : Math.max(0, Math.min(N - 1, k + d))) } }
+  new ResizeObserver(render).observe(hours); views.push(render)
+}
+
+// ---- plain numbers in the text
+const perplexity = l => Math.round(Math.exp(l)), placed = d => Object.entries(d.geo.by_alpha2).filter(([k, n]) => n && /^[A-Z]{2}$/.test(k) && !/^(XX|T1)$/.test(k))
+views.push(d => {
+  const put = (k, v) => { for (const e of $$(`[data-n="${k}"]`)) e.textContent = v }, r = d.rounds, done = r.at(-1), mm = d.stats.matchmaking
+  put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', num(done.loss, 2, 2)); put('loss-first', num(r[0].loss, 2, 2)); put('choices', num(perplexity(done.loss))); put('choices-first', num(perplexity(r[0].loss)))
+  put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : tr('Saved copy of the server’s numbers, {t}', { t: clock(d.at) }))
+})
+
+// ---- what the model would write next
+const G = $('#guess'); if (G && window.GUESS) {
+  const line = $('.sentence', G), list = $('.guess', G), starts = $('.pick', G), again = $('#again'), auto = $('#auto'); line.lang = 'en'; let s = 0, path = []
+  const node = () => path.reduce((n, i) => n[i][2] || [], GUESS[s].n), pct = p => p >= 100 ? num(p / 100) + '%' : p >= 10 ? num(p / 100, 1) + '%' : tr('under 0.1%')
+  const show = focus => {
+    let n = GUESS[s].n; line.replaceChildren(GUESS[s].text); if (path.length) { const m = el('mark'); for (const i of path) { m.append(n[i][0]); n = n[i][2] || [] } line.append(m) } line.append(el('i')); const kids = node()
+    list.replaceChildren(...kids.map(([t, p], i) => { const b = el('button', { type: 'button' }, el('b', { textContent: /^\s/.test(t) ? t.trim() || tr('a space') : t, lang: 'en' }), el('span', { textContent: pct(p) })); b.style.setProperty('--p', p / 100 + '%'); b.setAttribute('aria-label', `${t.trim() || tr('a space')}, ${pct(p)}`); b.onclick = () => { path.push(i); show(true) }; return b }))
+    if (kids.length) list.append(el('div', { className: 'rest' }, tr('Any of 151,665 other pieces'), el('span', { textContent: pct(10000 - kids.reduce((a, k) => a + k[1], 0)) })))
+    else list.append(el('p', { textContent: tr('This page keeps five guesses for each sentence. Start again and take another path.') }))
+    again.disabled = !path.length; auto.disabled = !kids.length; if (focus) (list.querySelector('button') || again).focus({ preventScroll: true })
+    for (const [i, b] of $$('button', starts).entries()) b.setAttribute('aria-pressed', i === s)
+  }
+  starts.append(...GUESS.map((g, i) => el('button', { type: 'button', textContent: g.text + '…', lang: 'en', onclick: () => { s = i; path = []; show() } })))
+  again.onclick = () => { path = []; show() }; auto.onclick = () => { if (node().length) { path.push(0); show(); if (!node().length) again.focus() } }; show()
+}
+
+// ---- electricity
+const bill = $('.bill'); if (bill) { const f = () => { const [w, h, p] = $$('input', bill).map(i => Math.max(0, parseFloat(i.value.replace(',', '.')) || 0)), day = w * Math.min(h, 24) / 1000 * p; $('#cost').textContent = tr('{day} a day, about {month} a month', { day: num(day, 2, 2), month: num(day * 30, day * 30 < 10 ? 2 : 0) }) }; bill.oninput = f; f() }
+
+// ---- network page
+const NAMES = { pascal: 'NVIDIA GTX 10 series', turing: 'NVIDIA RTX 20 and GTX 16 series', ampere: 'NVIDIA RTX 30 series', ada: 'NVIDIA RTX 40 series', blackwell_rtx: 'NVIDIA RTX 50 series', blackwell_dc: 'NVIDIA data centre cards', rocm: 'AMD cards' }
+const nameOf = k => { const [b, , a] = k.split('-'); return b === 'CPU' ? 'Processor only' : b === 'MPS' ? 'Apple computers' : b === 'XPU' ? 'Intel Arc cards' : b === 'DIRECTML' ? 'AMD cards on Windows' : b === 'ROCM' ? 'AMD cards' : NAMES[a] || 'Other NVIDIA cards' }
+const bars = (box, rows) => { const top = Math.max(...rows.map(r => r[1])); box.replaceChildren(...rows.map(([n, v]) => { const i = el('i'); i.style.setProperty('--p', v / top * 82 + '%'); return el('li', {}, el('span', { textContent: n }), el('div', {}, i, String(v))) })) }
+const hw = $('#hardware'); if (hw) views.push(d => { const m = new Map(); for (const [k, v] of Object.entries(d.stats.matchmaking.poolBreakdown || {})) if (v.clients) m.set(nameOf(k), (m.get(nameOf(k)) || 0) + v.clients); bars(hw, [...m].sort((a, b) => b[1] - a[1])) })
+const lands = $('#countries'); if (lands) views.push(d => { const names = new Intl.DisplayNames(['en'], { type: 'region' }), all = placed(d).sort((a, b) => b[1] - a[1]), rest = all.slice(9).reduce((s, x) => s + x[1], 0); bars(lands, [...all.slice(0, 9).map(([k, v]) => [names.of(k), v]), ...(rest ? [['Other countries', rest]] : [])]) })
+const SAY = {
+  submission: e => e.filled === '2/2' ? [e.user, ' sent a result, the last one the pair was waiting for'] : [e.user, ' sent a result'],
+  pool_start: e => ['', e.power_solo ? 'An approved person started a task alone' : 'A pair started a task'], pool_passed: e => ['', e.power_solo ? 'A result made alone was accepted' : 'Two results agreed'], aggregation: e => ['', `Change number ${num(e.step)} was made to the model`], hf_upload: e => ['', `The model was published, with ${num(e.step)} changes so far`],
+  pool_discarded: e => ['', e.submitted < 2 ? 'A task was dropped for lack of two usable results' : 'Two results disagreed and were thrown away'] }
+const logBox = $('#log'); if (logBox) views.push(d => {
+  const ev = d.log.filter(e => SAY[e.type]).sort((a, b) => b.ts - a.ts), has = t => ev.filter(e => e.type === t).length, mins = Math.round((ev[0].ts - ev.at(-1).ts) / 60)
+  $('#log-say').textContent = `In the last ${mins < 100 ? mins + ' minutes' : Math.round(mins / 60) + ' hours'} on record, ${has('pool_passed')} results were accepted and ${has('pool_discarded')} ${has('pool_discarded') === 1 ? 'task was' : 'tasks were'} dropped.`
+  logBox.replaceChildren(...ev.slice(0, 16).map(e => { const [who, text] = SAY[e.type](e); return el('li', { className: e.type }, el('time', { textContent: new Date(e.ts * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) }), el('span', {}, ...(who ? [el('b', { textContent: who === 'anonymous' ? 'Somebody without an account' : who })] : []), text)) }))
+})
+views.push(d => { const up = d.log.filter(e => e.type === 'hf_upload').sort((a, b) => a.ts - b.ts).at(-1); if (up) for (const e of $$('[data-n=published]')) e.textContent = tr('Last published on {t}, after {n} changes.', { t: clock(up.ts), n: num(up.step) }) })
+// ---- stars on GitHub, asked for at most once an hour
+const starred = $('[data-stars]'); if (starred) { const put = n => { starred.textContent = num(n); starred.setAttribute('aria-label', tr('{n} stars', { n: num(n) })); starred.hidden = false }, [n, at] = (store.get('stars') || '').split(' ').map(Number); if (n) put(n)
+  if (!(Date.now() - at < 36e5)) fetch('https://api.github.com/repos/Vxtzq/CrowdGPT', { signal: AbortSignal.timeout(8000) }).then(r => r.ok ? r.json() : Promise.reject(Error(r.status))).then(d => { if (d.stargazers_count) { put(d.stargazers_count); store.set('stars', d.stargazers_count + ' ' + Date.now()) } }).catch(() => {}) }
+
+// ---- how much of the planned training is done, a hexagon per billion tokens
+const hexAt = (x, y, r) => `M${(x - r).toFixed(1)} ${y.toFixed(1)}L${(x - r / 2).toFixed(1)} ${(y - r * .866).toFixed(1)}H${(x + r / 2).toFixed(1)}L${(x + r).toFixed(1)} ${y.toFixed(1)}L${(x + r / 2).toFixed(1)} ${(y + r * .866).toFixed(1)}H${(x - r / 2).toFixed(1)}Z`
+function billions(n, done, label, rest = 'off') {
+  const cols = 20, r = 10, hh = r * Math.sqrt(3); let on = '', off = ''
+  for (let i = 0; i < n; i++) { const c = Math.floor(i / 5), k = i % 5, p = hexAt(r + c * r * 1.5, (5 - k) * hh - hh / 2 + (c % 2 ? 0 : hh / 2), r - 1); i < done ? on += p : off += p }
+  const s = svg('svg', { viewBox: `0 0 ${(cols - 1) * r * 1.5 + 2 * r} ${(5.5 * hh).toFixed(1)}`, ...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': 'true' }) }); s.append(svg('path', { class: rest, d: off }), svg('path', { class: 'g', d: on })); return s }
+views.push(d => { const done = Math.min(100, Math.floor(d.stats.totalTokens / 1e9)); for (const e of $$('[data-n=goal]')) e.textContent = done; for (const e of $$('[data-bar] i')) e.style.width = done + '%'
+  for (const b of $$('[data-goal]')) b.replaceChildren(billions(100, done, tr('{n} of 100 billion tokens', { n: done }))) })
+// the runs on the roadmap use the same scale, so their lengths can be compared
+for (const b of $$('[data-run]')) b.replaceChildren(billions(+b.dataset.run, 0, '', 'ever'))
+const eta = $('#eta'); if (eta) Promise.all(['/api/leaderboard/daily?days=7&limit=1', '/api/stats'].map(p => fetch(API + p, { signal: AbortSignal.timeout(15000) }).then(r => r.ok ? r.json() : Promise.reject(Error(r.status))))).then(([week, stats]) => {
+  const pace = week.totalTokens / (6 + Date.now() / 864e5 % 1), left = 100e9 - stats.totalTokens; if (!(pace > 0)) return
+  eta.textContent = `In the last seven days we did about ${num(pace / 1e9, 1)} billion a day. ` + (left > 0 ? `At that pace it would reach 100 billion around ${new Date(Date.now() + left / pace * 864e5).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}.` : 'It has reached the 100 billion that were planned.') }).catch(() => {})
+// ---- the world in hexagons
+const M = $('#map'); if (M && window.LAND) {
+  const R = 5, hh = R * Math.sqrt(3), W = (LAND.cols - 1) * R * 1.5 + 2 * R, H = (LAND.rows + .5) * hh, pic = M.appendChild(svg('svg', { viewBox: `0 0 ${W} ${H.toFixed(1)}`, role: 'img' })), names = new Intl.DisplayNames([LANG], { type: 'region' }), cell = new Map(); let seen = new Set(), now = {}
+  const xy = (c, k) => [R + c * R * 1.5, (k + .5 + (c % 2) / 2) * hh], draw = a => { let s = ''; for (let i = 0; i < a.length; i += 2) s += hexAt(...xy(a[i], a[i + 1]), R - .5); return s }
+  for (const [iso, a] of Object.entries(LAND.at)) for (let i = 0; i < a.length; i += 2) cell.set(a[i] + ',' + a[i + 1], iso)
+  const paint = d => { now = d ? d.geo.by_alpha2 : {}; seen = new Set(d?.ever); const p = { off: '', ever: '', g: '' }; for (const [iso, a] of Object.entries(LAND.at)) p[now[iso] ? 'g' : seen.has(iso) ? 'ever' : 'off'] += draw(a); pic.replaceChildren(...Object.entries(p).map(([c, d]) => svg('path', { class: c, d }))); pic.setAttribute('aria-label', d ? tr('Map of the world. Computers are training in {n} countries now.', { n: placed(d).length }) : '') }
+  paint(); views.push(paint)
+  pic.onpointermove = e => { const b = pic.getBoundingClientRect(), x = (e.clientX - b.left) * W / b.width, y = (e.clientY - b.top) * H / b.height; let iso, near = 9; for (let c = Math.round((x - R) / R / 1.5) - 1, n = c + 2; c <= n; c++) { const k = Math.round(y / hh - .5 - (c % 2) / 2), [X, Y] = xy(c, k), q = Math.hypot(x - X, y - Y); if (q < near && cell.has(c + ',' + k)) { near = q; iso = cell.get(c + ',' + k) } }
+    $('.on', pic)?.remove(); if (!iso) return hideTip(); pic.append(svg('path', { class: 'on', d: draw(LAND.at[iso]) })); showTip(e.clientX, e.clientY, names.of(iso), ...(D ? [now[iso] ? tr('{n} training now', { n: num(now[iso]) }) : seen.has(iso) ? tr('Nobody now, but somebody has been here before') : tr('Nobody yet')] : [])) }
+  pic.onpointerleave = () => { $('.on', pic)?.remove(); hideTip() }
+}
+const chart = $('#loss'); if (chart) {
+  const pic = chart.appendChild(svg('svg', { role: 'img', tabindex: 0 })); let pts = [], k = -1, box = {}
+  const render = () => {
+    const W = chart.clientWidth, H = 330, L = 34, R = 70, T = 12, B = 34, r = D?.rounds; if (!W || !r) return; const t0 = r[0].ts, t1 = r.at(-1).ts, lo = Math.floor(Math.min(...r.map(q => q.loss)) - .1), hi = Math.ceil(Math.max(...r.map(q => q.loss))), X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B)
+    pts = r.map(q => ({ x: X(q.ts), y: Y(q.loss), q })); box = { L, R, T, B, H, W }; pic.setAttribute('viewBox', `0 0 ${W} ${H}`); pic.setAttribute('aria-label', tr('Average loss per round, from {a} on {t} to {b} on {u}. Lower is better. Use the arrow keys to read each round.', { a: num(r[0].loss, 2, 2), t: clock(t0), b: num(r.at(-1).loss, 2, 2), u: clock(t1) })); pic.replaceChildren()
+    for (let v = lo; v <= hi; v++) pic.append(svg('line', { class: 'grid', x1: L, x2: W - R, y1: Y(v), y2: Y(v) }), svg('text', { x: 0, y: Y(v) + 5 }, v))
+    const day = new Date(t0 * 1000); day.setHours(24, 0, 0, 0); const step = W < 600 ? 2 : 1; for (let i = 0, t = day / 1000; t < t1; t += 86400, i++) if (i % step === 0) pic.append(svg('text', { x: X(t), y: H - 8, 'text-anchor': 'middle' }, new Date(t * 1000).toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short' })))
+    const e = pts.at(-1); pic.append(svg('path', { class: 'line', d: pts.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join('') }), svg('circle', { class: 'dot', cx: e.x, cy: e.y, r: 5 }), svg('text', { class: 'last', x: e.x + 12, y: e.y + 6 }, num(e.q.loss, 2, 2)))
+  }
+  const at = (i, cx, cy) => { for (const n of $$('.cross,.here', pic)) n.remove(); if (i < 0) return hideTip(); const p = pts[i], b = pic.getBoundingClientRect(); pic.append(svg('line', { class: 'cross', x1: p.x, x2: p.x, y1: box.T, y2: box.H - box.B }), svg('circle', { class: 'dot here', cx: p.x, cy: p.y, r: 6 })); showTip(cx ?? b.left + p.x, cy ?? b.top + p.y, tr('Loss {n}', { n: num(p.q.loss, 2, 2) }), tr('Like choosing between {n} words', { n: num(perplexity(p.q.loss)) }), tr('{t}, {n} results', { t: clock(p.q.ts), n: num(p.q.deltas) })) }
+  pic.onpointermove = e => { const x = e.clientX - pic.getBoundingClientRect().left; k = pts.reduce((b, p, i) => Math.abs(p.x - x) < Math.abs(pts[b].x - x) ? i : b, 0); at(k, e.clientX, e.clientY) }
+  pic.onpointerleave = pic.onblur = () => { k = -1; at(-1) }; pic.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); k = k < 0 ? pts.length - 1 : Math.max(0, Math.min(pts.length - 1, k + d)); at(k) } }
+  const ro = new ResizeObserver(render); ro.observe(chart); views.push(render)
+}
+// ---- people
+const lb = $('#lb'); if (lb && window.PEOPLE) {
+  const P = window.PEOPLE, who = $('#who'), more = $('#lb-more'), say = $('#lb-say'); let period = 'week', size = 15, ready = false
+  const shield = () => { const s = svg('svg', { class: 'shield', viewBox: '0 0 24 24', role: 'img', 'aria-label': 'Power user' }); s.append(svg('path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' })); s.onpointerenter = e => showTip(e.clientX, e.clientY, 'Power user'); s.onpointerleave = hideTip; return s }
+  const list = () => { if (!ready) return; const q = who.value.trim().toLowerCase(), all = P[period].map((u, i) => [i + 1, ...u]), found = q ? all.filter(u => u[1].toLowerCase().includes(q)) : all, total = P[period].reduce((s, u) => s + u[1], 0)
+    lb.replaceChildren(...found.slice(0, size).map(([i, name, tokens, tasks, power]) => { const n = el('td', { textContent: name }); if (power) n.append(shield()); return el('tr', {}, el('td', { textContent: num(i) }), n, el('td', { textContent: tokens >= 1e9 ? num(tokens / 1e9, 2) + ' billion' : tokens >= 1e6 ? num(Math.round(tokens / 1e6)) + ' million' : short(tokens) }), el('td', { textContent: num(tasks) })) }))
+    say.textContent = q ? (found.length ? `${num(found.length)} ${found.length === 1 ? 'name' : 'names'} with “${who.value.trim()}”.` : `Nobody with “${who.value.trim()}” in this period.`) : `${num(all.length)} people, ${short(total)} tokens.`; more.hidden = found.length <= size }
+  for (const i of $$('#period input')) i.onchange = () => { period = i.value; size = 15; list() }
+  who.oninput = () => { size = 15; list() }; more.onclick = () => { size += 50; list() }; more.hidden = true; say.textContent = 'Loading the list'
+  $('#coders').replaceChildren(...P.code.map(n => el('li', {}, el('a', { href: 'https://github.com/' + encodeURIComponent(n), textContent: n }))))
+  const row = u => [u.username, u.tokens ?? u.totalTokens, u.submissions ?? u.contributions, u.power ? 1 : 0], get = async p => { const r = await fetch(API + p, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw Error(r.status); return r.json() }
+  Promise.all([get('/api/leaderboard/daily?days=1&limit=1000'), get('/api/leaderboard/daily?days=7&limit=1000'), get('/api/leaderboard')]).then(([a, b, c]) => { P.day = a.leaderboard.map(row); P.week = b.leaderboard.map(row); P.all = c.map(row).sort((x, y) => y[1] - x[1]) }).catch(e => console.info('Showing the saved list:', e.message)).finally(() => { ready = true; list() })
+}
+
+// ---- giving text: sent only from the real address, never from a draft
+const give = $('#give'); if (give) {
+  const real = /(^|\.)crowdgpt\.net$/.test(location.hostname), files = $('#g-files'), say = $('#g-say'), listed = $('#g-list'), good = f => /\.(txt|md|json|jsonl|csv)$/i.test(f.name) && f.size <= 50 * 1024 * 1024, size = n => n < 1048576 ? num(n / 1024, 1) + ' KB' : num(n / 1048576, 1) + ' MB'
+  files.onchange = () => listed.replaceChildren(...[...files.files].map(f => el('li', { textContent: `${f.name}, ${size(f.size)}` + (good(f) ? '' : '. This one can’t be sent: wrong type or too large') })))
+  give.onsubmit = async e => {
+    e.preventDefault(); const text = $('#g-text').value.trim(), all = [...files.files], send = $('#g-send')
+    if (!text && !all.length) { say.textContent = 'Paste some text or choose a file first.'; return $('#g-text').focus() }
+    if (!all.every(good)) { say.textContent = 'Remove the files that can’t be sent and try again.'; return files.focus() }
+    if (!$('#g-ok').checked) { say.textContent = 'Please confirm that the text may be used.'; return $('#g-ok').focus() }
+    if (!real) { say.textContent = 'This is a draft of the site, so nothing was sent.'; return }
+    const fd = new FormData(); if (text) fd.append('file', new Blob([text], { type: 'text/plain' }), `${Date.now()}_${$('#g-name').value.trim().replace(/[^a-z0-9]/gi, '_') || 'anon'}_text.txt`); for (const f of all) fd.append('file', f, f.name)
+    send.disabled = true; say.textContent = 'Sending…'
+    try { const r = await fetch('https://upload.crowdgpt.net', { method: 'POST', body: fd, signal: AbortSignal.timeout(120000) }); if (!r.ok) throw Error(r.status); give.reset(); listed.replaceChildren(); say.textContent = 'It arrived. Thank you. A maintainer will read it before it is used.' }
+    catch { say.textContent = 'It couldn’t be sent. Your text is still here, so you can try again in a moment.' } finally { send.disabled = false }
+  }
+}
+
+// ---- a line of news from the maintainer, if there is one
+const news = $('.news'); if (!$('.draft')) fetch('https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/announcement.txt', { signal: AbortSignal.timeout(8000) }).then(r => r.ok ? r.text() : '').then(t => { t = t.trim().slice(0, 200); if (!t || store.get('news') === t) return; $('p', news).textContent = t; $('p', news).lang = 'en'; news.hidden = false; $('button', news).onclick = () => { store.set('news', t); news.hidden = true } }).catch(() => {})
+
+{ const on = $('.side [aria-current]'), box = on?.closest('.side'); if (box && box.scrollHeight > box.clientHeight) box.scrollTop += on.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3 }
+
+// ---- addresses of the previous site
+if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/', install: 'install/', about: 'docs/tasks/', status: 'network/', contributors: 'people/', leaderboard: 'people/', submit: 'give-text/', contact: 'contact/' }[location.hash.replace(/^#\/?/, '')]; if (to) location.replace(UP + to + 'index.html') }
+// ---- languages: the menu opens under its button, and a visitor is asked once, never moved
+const pick = $('.lang-open'); if (pick) {
+  const box = $('#langs'); box.addEventListener('beforetoggle', e => { if (e.newState !== 'open') return; const b = pick.getBoundingClientRect(); box.style.top = b.bottom + 6 + 'px'; box.style.right = root.clientWidth - b.right + 'px' })
+  for (const a of $$('[data-lang]')) a.addEventListener('click', () => { store.set('lang', a.dataset.lang); if (location.hash && a.dataset.offer !== undefined) a.hash = location.hash })
+  const want = EN && !store.get('lang') && (navigator.languages || []).map(l => l.slice(0, 2).toLowerCase()), first = want && want.find(l => l === 'en' || $(`#langs [data-lang="${l}"]`)), a = first && first !== 'en' && $(`#langs [data-lang="${first}"][data-offer]`)
+  if (a) { const [say, go, no] = a.dataset.offer.split('|'), bar = el('div', { className: 'news offer', lang: a.lang }, el('p', { textContent: say }), el('a', { href: a.href, textContent: go, onclick: () => store.set('lang', first) }), el('button', { type: 'button', textContent: no, onclick: () => { store.set('lang', 'en'); bar.remove() } })); $('.top').before(bar) }
+}
+$('#menu').addEventListener('click', e => { if (e.target.closest('a') && e.currentTarget.matches(':popover-open')) e.currentTarget.hidePopover() })
+$('#menu').addEventListener('beforetoggle', e => { if (e.newState === 'open') e.currentTarget.style.top = $('.top').getBoundingClientRect().bottom + 'px' })
+{ const m = $('#menu'), small = matchMedia('(max-width:960px)'), set = () => { small.matches ? m.setAttribute('popover', '') : m.removeAttribute('popover') }; set(); small.addEventListener('change', set) }
+if ($('[data-n],[data-goal],[data-bar],#map,#hours,#loss')) { refresh(); setInterval(() => { if (!document.hidden) refresh() }, 300000) }
+}

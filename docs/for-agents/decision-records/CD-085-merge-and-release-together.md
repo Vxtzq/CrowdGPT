@@ -6,14 +6,14 @@
 
 ## Decision
 
-The commit that merges this change into `main` is followed at once by a signed release above 4.29,
+The commit that merges this change into `main` is followed at once by a signed release above 4.30,
 pushed with `git push --atomic origin main main:release` ([CD-041](CD-041-release-branch-for-updates.md)).
 Nothing else lands on `main` in between. The root copies of the helper modules are not kept for an
 extra release.
 
 ## Context
 
-Clients up to 4.29 read `main`, not `release`. Besides `client.py` and `client.html` at an update, they
+Clients up to 4.30 read `main`, not `release`. Besides `client.py` and `client.html` at an update, they
 download some modules from the root of `main` the first time they need them, pinned by the manifest:
 
 - `crowd_dash.py`, for the overview dashboard;
@@ -22,10 +22,10 @@ download some modules from the root of `main` the first time they need them, pin
 
 This change moves them into the package (`crowdgpt/client/app/dash.py`,
 `crowdgpt/client/training/lowmem/mx250/`). Between the merge and the next release, `main`'s manifest
-is still 4.29's and still pins them, but the files are gone from the root, so these downloads fail:
+is still 4.30's and still pins them, but the files are gone from the root, so these downloads fail:
 
 - The overview has no data until the client updates.
-- Low-VRAM mode cannot start, because 4.29's backend setup imports `mx250_tiled` right after the
+- Low-VRAM mode cannot start, because 4.30's backend setup imports `mx250_tiled` right after the
   download. A low-VRAM card cannot train.
 
 Only clients that have never downloaded the file are affected; a copy already on disk is used.
@@ -46,5 +46,5 @@ Only clients that have never downloaded the file are affected; a copy already on
 ## Consequences
 
 - The maintainer merges #256 when a release can follow right away. A release made later leaves
-  low-VRAM machines on 4.29 unable to train for that time, if they had not downloaded the modules yet.
+  low-VRAM machines on 4.30 unable to train for that time, if they had not downloaded the modules yet.
 - `docs/guides/release-signing.md` says so under step 4.

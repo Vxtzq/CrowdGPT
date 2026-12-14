@@ -46,6 +46,7 @@ button{font-family:inherit;font-size:12.5px;font-weight:500;cursor:pointer;borde
 .btn-primary{background-color:var(--text);color:var(--bg);border:1px solid var(--text);padding:9px 14px}
 .btn-primary:hover:not(:disabled){opacity:.85}
 body.dark .btn-primary{background-color:var(--bg-softer)!important;color:var(--text)!important;border-color:var(--border-strong)!important}
+#btn-start,body.dark #btn-start{background-color:var(--dz-go)!important;border-color:var(--dz-go)!important;color:var(--dz-on-go)!important}
 .btn-danger{background:transparent;color:var(--err);border:1px solid var(--err);padding:9px 14px}
 .btn-danger:hover:not(:disabled){background:var(--err);color:var(--on-accent)}
 button:disabled{opacity:.4;cursor:not-allowed}
@@ -149,8 +150,8 @@ button:disabled{opacity:.4;cursor:not-allowed}
 #fav-emoji{width:56px;text-align:center;font-size:16px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:var(--r);padding:4px;outline:none}
 #fav-preview{width:24px;height:24px;clip-path:polygon(25% 5%,75% 5%,100% 50%,75% 95%,25% 95%,0 50%)}
 /* overview dashboard */
-:root{--dz-won:rgba(34,197,94,.08);--dz-won-border:rgba(34,197,94,.28);--dz-tick:#fff;--dz-todo:#efefec;--dz-done:#15803d;--dz-now:#86efac;--dz-side:#f7f7f5;--dz-nav-on:#fff;--dz-nav-ring:var(--border);--dz-g2:#86efac;--dz-g3:#22c55e;--dz-g4:#15803d;--dz-wait:#c4c4be;--dz-stage-done:var(--text);--dz-mu1:#15803d;--dz-mu2:#22c55e;--dz-mu3:#86efac;--dz-mu4:#dcfce7}
-body.dark{--dz-side:transparent;--dz-nav-on:var(--bg-softer);--dz-nav-ring:transparent;--dz-todo:#2c2e33;--dz-done:#16a34a;--dz-now:#bbf7d0;--dz-g2:#15803d;--dz-g3:#22c55e;--dz-g4:#86efac;--dz-wait:#4a4c52;--dz-stage-done:#9b9da4;--dz-mu1:#86efac;--dz-mu2:#22c55e;--dz-mu3:#15803d;--dz-mu4:#14532d}
+:root{--dz-won:rgba(34,197,94,.08);--dz-won-border:rgba(34,197,94,.28);--dz-tick:#fff;--dz-todo:#efefec;--dz-done:#15803d;--dz-now:#86efac;--dz-side:#f7f7f5;--dz-nav-on:#fff;--dz-nav-ring:var(--border);--dz-g2:#86efac;--dz-g3:#22c55e;--dz-g4:#15803d;--dz-wait:#c4c4be;--dz-stage-done:var(--text);--dz-mu1:#0f7f38;--dz-mu2:#1fa64a;--dz-mu3:#97ca3d;--dz-mu4:#ffd21f;--dz-mu0:#b9b9b2;--dz-go:#15803d;--dz-on-go:#fff}
+body.dark{--dz-side:transparent;--dz-nav-on:var(--bg-softer);--dz-nav-ring:transparent;--dz-todo:#2c2e33;--dz-done:#16a34a;--dz-now:#bbf7d0;--dz-g2:#15803d;--dz-g3:#22c55e;--dz-g4:#86efac;--dz-wait:#4a4c52;--dz-stage-done:#9b9da4;--dz-mu1:#15803d;--dz-mu2:#22b455;--dz-mu3:#a3d24a;--dz-mu4:#ffd62e;--dz-mu0:#55575e}
 body.dashboard-active>header{display:none}
 body.dashboard-active main{padding:0;overflow:hidden}
 #view-dashboard{height:auto}
@@ -379,14 +380,16 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-bars i:hover{opacity:.8}
 .dz-baxis{display:flex;justify-content:space-between;padding:6px 18px 14px;font-size:11px;color:var(--text-muted)}
 .dz-chart{position:relative;padding:8px 18px 14px}
-/* Overview: the next model update, one square per result the server took in since its last merge */
+/* Overview: the next model update, one hexagon per result the server took in since its last merge */
 .dz-munum{padding:12px 18px 0;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .dz-munum b{font-size:22px;font-weight:600;letter-spacing:-.01em}
 .dz-munum span{font-size:13px;color:var(--text-dim)}
 .dz-munum small{flex-basis:100%;font-size:12px;color:var(--text-muted);margin-top:2px;line-height:1.45}
 .dz-mugrid{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,auto);grid-auto-columns:minmax(0,24px);justify-content:start;gap:3px;padding:12px 18px 10px}
 .dz-mugrid:empty{display:none}
-.dz-mugrid i{aspect-ratio:1;border-radius:2px;background:var(--dz-todo)}
+.dz-mugrid i,.dz-mugrid i:not([class])::after{clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
+.dz-mugrid i{aspect-ratio:1.155;position:relative;background:var(--dz-mu0)}
+.dz-mugrid i:not([class])::after{content:"";position:absolute;inset:1.5px;background:var(--bg-soft)}
 .dz-mugrid i.l1,.dz-mukey i.l1{background:var(--dz-mu1)}.dz-mugrid i.l2,.dz-mukey i.l2{background:var(--dz-mu2)}
 .dz-mugrid i.l3,.dz-mukey i.l3{background:var(--dz-mu3)}.dz-mugrid i.l4,.dz-mukey i.l4{background:var(--dz-mu4)}
 .dz-mugrid i.me,.dz-mukey i.me{background:var(--text)}
@@ -395,7 +398,7 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-mukey{display:flex;justify-content:space-between;gap:10px;padding:0 18px 12px;font-size:11.5px;color:var(--text-dim)}
 .dz-mukey[hidden]{display:none}
 .dz-mukey span{display:inline-flex;align-items:center;gap:4px}
-.dz-mukey i{width:10px;height:10px;border-radius:2px;display:inline-block}
+.dz-mukey i{width:12px;height:10.4px;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);display:inline-block}
 .dz-muloss{border-top:1px solid var(--border);padding:12px 18px 14px;display:flex;flex-direction:column;gap:4px;min-height:150px}
 .dz-muloss small{font-size:12px;color:var(--text-muted)}
 .dz-muloss .r{display:flex;align-items:baseline;gap:8px}
@@ -1571,8 +1574,8 @@ function renderPage(){
   if(f)try{f()}catch(e){console.warn('[dash]',page,e)}
 }
 
-// the next model update: one square per result the server took in since its last merge (oldest first, so
-// the grid fills column by column), shaded by loss, ours in ink; the model's loss per merge below it
+// the next model update: one hexagon per result the server took in since its last merge (oldest first, so
+// the grid fills column by column), coloured by loss, ours in ink, outlines for the ones still to come; the model's loss per merge below it
 function renderModel(){
   const P=S.dash&&S.dash.pending,R=(S.dash&&S.dash.rounds)||[];
   const num=$('dz-mu-num'),grid=$('dz-mu-grid');
@@ -1581,7 +1584,7 @@ function renderModel(){
     $('dz-mu-s').textContent='collecting since '+hm(P.since);
     const res=P.results||[],n=P.n||0;
     num.innerHTML='<b>'+n.toLocaleString('en-US')+'</b><span>'+(n===1?'result':'results')+' in'+(P.mine?', '+P.mine+' of them yours':'')+'</span>'+
-      '<small>Each square is a chunk that passed the cross-check.'+(P.usual?' An update usually takes about '+P.usual+'.':'')+
+      '<small>Each hexagon is a chunk that passed the cross-check.'+(P.usual?' An update usually takes about '+P.usual+'.':'')+
       (n>res.length?' Showing the latest '+res.length+'.':'')+'</small>';
     const ls=res.map(r=>r.loss).filter(x=>x!=null).sort((a,b)=>a-b),q=f=>ls[Math.floor(f*(ls.length-1))];
     const lv=x=>x==null||!ls.length?'l3':x<=q(.25)?'l1':x<=q(.5)?'l2':x<=q(.75)?'l3':'l4';
