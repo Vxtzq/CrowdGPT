@@ -93,8 +93,8 @@ class EngramQ4NegotiationTests(unittest.TestCase):
         self.client._SERVER_CODEC.clear()
         self.client._SERVER_CODEC.update(self._saved_codec)
 
-    def test_client_version_is_4_24(self):
-        self.assertEqual(self.client.CLIENT_VERSION, "4.24")
+    def test_client_version_is_at_least_4_24(self):   # the first release that can send q4
+        self.assertGreaterEqual(self.client._parse_version(self.client.CLIENT_VERSION), (4, 24))
 
     def test_headers_advertise_engram_q4_capability(self):
         self.assertEqual(self.client.ENGRAM_CODEC_CAPABILITY, "q4")

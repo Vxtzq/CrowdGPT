@@ -768,6 +768,38 @@ class PollTests(unittest.TestCase):
         self.assertEqual(dash.snapshot()["net"]["gpus"], 5)
 
 
+    def test_the_name_typed_at_login_may_differ_in_case(self):
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "ME")
+        dash.journal.add("task", taskId="t1", pool="p_mine", chunk=7)
+        dash.poll()
+        snap = dash.snapshot()
+        self.assertEqual(snap["total"], 93)
+        self.assertEqual(snap["streak"]["today"], 4)
+        self.assertIsNotNone(snap["rank"])
+        self.assertEqual([r["name"] for r in snap["board"]["all"]["rows"] if r["me"]], ["me"])
+        out = [e for e in dash.journal.snapshot() if e["kind"] == "outcome"]
+        self.assertEqual([e["partners"] for e in out], [["thekk"]])          # not "with me"
+
+    def test_days_saved_without_a_match_are_asked_again(self):
+        path = Path(self.tmp.name) / "dash_cache.json"
+        path.write_text(json.dumps({"perDay": {"2026-12-01": 0}}), encoding="utf-8")
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "Me")
+        dash.poll()
+        self.assertNotIn("2026-12-01", dash.cache["perDay"])
+
+    def test_the_cache_follows_the_account(self):
+        path = Path(self.tmp.name) / "dash_cache.json"
+        path.write_text(json.dumps({"perDay": {"2026-12-01": 6}, "contributions": 90}), encoding="utf-8")
+        who = ["me"]
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: who[0])
+        dash.poll()
+        self.assertEqual(dash.cache["perDay"]["2026-12-01"], 6)              # it had a total: the name matched
+        who[0] = "ME"; dash.poll()
+        self.assertEqual(dash.cache["perDay"]["2026-12-01"], 6)
+        who[0] = "a"; dash.poll()
+        self.assertNotIn("2026-12-01", dash.cache["perDay"])
+        self.assertEqual(dash.snapshot()["total"], 7)
+
 
 class PendingTests(unittest.TestCase):
     """The overview's next-update grid, from /api/loss_history."""

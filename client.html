@@ -21,7 +21,7 @@ header{flex:0 0 auto;height:54px;border-bottom:1px solid var(--border);display:f
 .theme-toggle .icon-sun{display:none}
 body.dark .theme-toggle .icon-sun{display:inline}
 body.dark .theme-toggle .icon-moon{display:none}
-body:not(.dashboard-active) #backend-select,body:not(.dashboard-active) #vram-select,body:not(.dashboard-active) #gpu-select{display:none}
+body:not(.dashboard-active) #backend-select,body:not(.dashboard-active) #vram-select{display:none}
 .backend-select,.lang-select{font-family:var(--sans);font-size:12px;background-color:var(--bg-soft);color:var(--text);border:1px solid var(--border);padding:5px 8px;border-radius:4px;cursor:pointer;outline:none;-webkit-appearance:none;appearance:none}
 .backend-select:hover,.lang-select:hover{border-color:var(--border-strong)}
 .backend-select:disabled{opacity:.5;cursor:not-allowed}
@@ -160,8 +160,16 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-pages{min-width:0;min-height:0;overflow-y:auto;padding:22px clamp(14px,2.2vw,26px)}
 .dz-page{display:flex;flex-direction:column;gap:16px;min-width:0}
 .dz-page[hidden]{display:none}
+.dz-brand-wrap{display:flex;flex-direction:column;gap:4px;min-width:0}
 .dz-brand .logo{padding:0 6px}
 .dz-brand .logo-ver{border:0;padding:0;font-family:inherit;font-size:13px;font-weight:400}
+.dz-user{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:3px 6px;border:0;border-radius:6px;background:none;color:var(--text-muted);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;overflow:hidden}
+.dz-user:hover{color:var(--text);background:var(--bg-softer)}
+.dz-user:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.dz-user[hidden]{display:none}
+.dz-user svg{width:13px;height:13px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;opacity:.8}
+.dz-user span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--text-dim)}
+.dz-user:hover span{color:var(--text)}
 .dz-nav{display:flex;flex-direction:column;gap:2px}
 .dz-nav button{display:flex;justify-content:space-between;align-items:baseline;gap:8px;width:100%;padding:7px 10px;border:0;border-radius:7px;background:none;color:var(--text-dim);font:inherit;font-size:14px;text-align:left;cursor:pointer}
 .dz-nav button:hover{color:var(--text)}
@@ -174,13 +182,16 @@ body.dashboard-active #view-dashboard{height:100%}
 @media(max-width:860px){
   .dz{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
   .dz-side{flex-direction:row;align-items:center;gap:14px;padding:8px 12px;border-right:0;border-bottom:1px solid var(--border);overflow-x:auto;overflow-y:hidden}
+  .dz-brand-wrap{flex-direction:row;align-items:center;gap:8px;flex:none}
   .dz-brand .logo-ver{display:none}
+  .dz-user{max-width:120px}
   .dz-nav{flex-direction:row}
   .dz-nav button{width:auto;white-space:nowrap;padding:6px 10px}
   .dz-sideboxes{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-  .dz-sideboxes .dz-dev{margin-top:0}
+  .dz-sideboxes .dz-dev,.dz-sideboxes .dz-devs{margin-top:0}
+  .dz-sideboxes .dz-devs{grid-column:1/-1}.dz-sideboxes .dz-devlist{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
 }
-@media(max-width:560px){.dz-sideboxes{grid-template-columns:1fr}.dz-nav em{display:none}}
+@media(max-width:560px){.dz-sideboxes{grid-template-columns:1fr}.dz-nav em,.dz-user{display:none}}
 .dz-box{background:var(--bg-soft);border:1px solid var(--border);border-radius:10px;padding:14px}
 .dz-box h3{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dz-box p{font-size:12px;color:var(--text-muted);margin-top:2px}
@@ -189,6 +200,17 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-dl{display:grid;grid-template-columns:1fr auto;gap:6px 8px;font-size:13px;margin-top:10px}
 .dz-dl dt{color:var(--text-muted)}.dz-dl dd{text-align:right;font-weight:500;white-space:nowrap}
 .dz-dl .dz-membar{grid-column:1/-1;height:4px;border-radius:3px;background:var(--dz-todo);overflow:hidden;margin:-1px 0 2px}
+.dz-dev[hidden],.dz-devs[hidden]{display:none}
+.dz-devs{margin-top:auto}.dz-devs .dz-dev{margin-top:0}
+.dz-devlist{display:grid;gap:8px;margin-top:8px}
+.dz-devtot{display:flex;justify-content:space-between;align-items:baseline;gap:8px;padding:0 2px 0 4px;font-size:13px;color:var(--text-muted)}
+.dz-devtot b{font-weight:600;color:var(--text);white-space:nowrap}
+.dz-devs h3{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.dz-devs h3 span{overflow:hidden;text-overflow:ellipsis}
+.dz-devs h3 em{font-style:normal;font-weight:400;font-size:12px;color:var(--text-muted)}
+.dz-devs.small .dz-dev{padding:10px 12px}.dz-devs.small h3{font-size:13px}.dz-devs.small p,.dz-devs.small dt{display:none}
+.dz-devs.small .dz-dl{margin-top:7px;font-size:12px}.dz-devs.small .dz-membar{order:-1;margin:0}
+.dz-devs.small .dz-dl dd{font-weight:400;color:var(--text-dim)}.dz-devs.small .dz-dl dt+dd:first-of-type{text-align:left}
 .dz-membar i{display:block;height:100%;width:0;background:var(--text-dim);border-radius:3px;transition:width .6s ease}
 .dz-main{display:flex;flex-direction:column;gap:16px;min-width:0}
 .dz-top{display:flex;justify-content:space-between;align-items:flex-start;gap:16px 20px;flex-wrap:wrap}
@@ -425,6 +447,16 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-field small{display:block;font-size:12px;color:var(--text-muted)}
 .dz-field .ctl{display:flex;gap:8px;align-items:center;justify-content:flex-end}
 .dz-field .ctl select{min-width:190px}
+.dz-gpus{grid-column:1/-1;display:grid;gap:6px;margin-top:8px}
+.dz-gpus label{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 12px;border:1px solid var(--border);border-radius:6px;font-size:13px;cursor:pointer}
+.dz-gpus label:hover{border-color:var(--border-strong)}
+.dz-gpus label.off{color:var(--text-muted)}
+.dz-gpus input{width:15px;height:15px;margin:0;accent-color:var(--text);cursor:inherit}
+.dz-gpus input:disabled{cursor:not-allowed}
+.dz-gpus span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dz-gpus em{font-style:normal;font-size:12px;color:var(--text-muted);white-space:nowrap}
+.dz-gpunote{grid-column:1/-1;margin:4px 0 0;font-size:12px;color:var(--text-muted);line-height:1.5}
+.dz-gpunote.warn{color:var(--warn)}
 .dz-set #app-foot{display:block;border:0;padding:0;font-family:inherit;font-size:13px;color:var(--text-dim)}
 .dz-set #user-info{max-width:none;font-size:13px}
 .dz-pred{display:flex;flex-direction:column;gap:5px;padding:9px 0;border-bottom:1px solid var(--border);animation:dzFade .3s ease}
@@ -440,7 +472,7 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-pred-p{flex:1 1 auto;max-width:170px;min-width:40px;height:4px;border-radius:2px;background:var(--dz-todo);overflow:hidden}
 .dz-pred-p i{display:block;height:100%;background:var(--text-dim)}
 .dz-pred-n{width:34px;margin-left:auto;text-align:right;color:var(--text-dim)}
-#preview-step:not(:empty)::before{content:" · "}
+#preview-step:not(:empty)::before{content:" - "}
 #dz-pacc:empty+#preview-step::before{content:none}
 /* Compact / default desktop windows (e.g. 1000x720): tighten header + 12 h card and stack a compact
    Activity card over Model predictions on the left while Next model update / Model loss fills the
@@ -511,7 +543,6 @@ body.dashboard-active #view-dashboard{height:100%}
       <option value="0">VRAM: Auto</option><option value="2">VRAM ≤ 2 GB</option><option value="3">VRAM ≤ 3 GB</option><option value="4">VRAM ≤ 4 GB</option><option value="5">VRAM ≤ 5 GB</option><option value="6">VRAM ≤ 6 GB</option><option value="8">VRAM ≤ 8 GB</option><option value="10">VRAM ≤ 10 GB</option><option value="12">VRAM ≤ 12 GB</option>
     </select>
     <!-- v2.1 GPU SELECTOR -->
-    <select class="backend-select" id="gpu-select" title="GPU to use for training. Multiple GPUs detected; applies from the next round." style="display:none;"></select>
     <select class="lang-select" id="lang-select">
       <option value="en">🇬🇧 English</option>
       <option value="fr">🇫🇷 Français</option>
@@ -556,7 +587,10 @@ body.dashboard-active #view-dashboard{height:100%}
   <div id="view-dashboard" class="view">
     <div class="dz" id="dz">
       <aside class="dz-side">
-        <div class="dz-brand" id="dz-brand"></div>
+        <div class="dz-brand-wrap">
+          <div class="dz-brand" id="dz-brand"></div>
+          <button type="button" class="dz-user" id="dz-user" hidden title="Account settings"></button>
+        </div>
         <nav class="dz-nav" id="dz-nav" aria-label="Pages">
           <button type="button" data-page="overview" class="on">Overview</button>
           <button type="button" data-page="contrib">Contributions <em id="dz-n-contrib"></em></button>
@@ -567,13 +601,14 @@ body.dashboard-active #view-dashboard{height:100%}
         <div class="dz-box dz-dev" id="dz-devbox">
           <h3 id="dz-gpu-name">Your GPU</h3><p id="dz-gpu-sub">—</p>
           <dl class="dz-dl">
-            <dt>Speed</dt><dd><span id="stat-tps">—</span> tok/s</dd>
+            <dt>Speed</dt><dd id="dz-tps-one"><span id="stat-tps">—</span> tok/s</dd>
             <dt>Memory</dt><dd id="dz-mem">—</dd>
             <dd class="dz-membar"><i id="dz-membar"></i></dd>
             <dt>Temperature</dt><dd id="dz-temp">—</dd>
           </dl>
           <span hidden><span id="stat-time"></span><span id="stat-round"></span><span id="stat-loss"></span><span id="graph-last"></span><span id="progress-text"></span></span><!-- still written by the status handlers above -->
         </div>
+        <div class="dz-devs" id="dz-devs" hidden><div class="dz-devtot"><span id="dz-devs-n"></span><b id="dz-tps-all"> tok/s</b></div><div class="dz-devlist" id="dz-devlist"></div></div>
       </aside>
       <div class="dz-pages" id="dz-pages">
       <div class="dz-badges" id="dz-badges"></div>
@@ -669,7 +704,8 @@ body.dashboard-active #view-dashboard{height:100%}
         <div class="dz-card">
           <div class="dz-ph"><h2>Training</h2></div>
           <div class="dz-field"><div><b>Compute backend</b><small>What the client trains with on this computer.</small></div><div class="ctl" id="dz-s-backend"></div></div>
-          <div class="dz-field" id="dz-s-gpu-row" hidden><div><b>GPU</b><small>Several GPUs found. Applies from the next task.</small></div><div class="ctl" id="dz-s-gpu"></div></div>
+          <div class="dz-field" id="dz-s-gpu-row" hidden><div><b>GPUs</b><small>Tick more than one to share each task between them. Applies from the next task.</small></div>
+            <div class="dz-gpus" id="gpu-select" role="group" aria-label="GPUs to train on"></div><p class="dz-gpunote" id="gpu-note" hidden></p></div>
           <div class="dz-field"><div><b>VRAM limit</b><small>Lower uses less VRAM and streams more from RAM, which is slower. Applies from the next task.</small></div><div class="ctl" id="dz-s-vram"></div></div>
         </div>
         <div class="dz-card">
@@ -808,7 +844,8 @@ function showActionError(name, error) {
         document.getElementById('btn-stop').disabled = false;
         document.getElementById('btn-stop-after-current').disabled = false;
     }
-    const fieldId = {set_backend:'backend-select',set_gpu:'gpu-select',set_vram:'vram-select'}[name];
+    const fieldId = {set_backend:'backend-select',set_vram:'vram-select'}[name];
+    if (name === 'set_gpu') drawGpus();
     if (fieldId) {
         const field = document.getElementById(fieldId);
         if (field.dataset.current !== undefined) field.value = field.dataset.current;
@@ -833,7 +870,23 @@ window.addEventListener('pywebviewready',()=>{
 });
 document.getElementById('vram-select').addEventListener('change',e=>{callApi('set_vram',parseFloat(e.target.value)||0)});
 // v2.1 GPU SELECTOR
-document.getElementById('gpu-select').addEventListener('change',e=>{const v=parseInt(e.target.value,10);if(!isNaN(v))callApi('set_gpu',v)});
+// the GPUs to train on: one tick box per card, shown when there is more than one
+let gpuData=null;
+const tickedGpus=()=>[...document.querySelectorAll('#gpu-select input:checked')].map(i=>Number(i.value));
+function drawGpus(){
+    const list=(gpuData&&gpuData.list)||[],on=(gpuData&&gpuData.selected)||[gpuData?gpuData.current:0];
+    const box=document.getElementById('gpu-select'),focus=box.contains(document.activeElement)?document.activeElement.value:null;
+    document.getElementById('dz-s-gpu-row').hidden=list.length<2;
+    box.innerHTML=list.map(g=>{const ticked=on.includes(g.idx);
+        return '<label'+(g.arch_ok?'':' class="off"')+'><input type="checkbox" value="'+g.idx+'"'+(ticked?' checked':'')+(g.arch_ok||ticked?'':' disabled')+'><span>GPU '+g.idx+': '+escapeHtml(g.name)+'</span><em>'+(g.arch_ok?g.vram_gb+' GB':'not supported by this PyTorch build')+'</em></label>'}).join('');
+    if(focus!==null){const f=box.querySelector('input[value="'+focus+'"]');if(f)f.focus()}
+    const sel=list.filter(g=>on.includes(g.idx)),note=document.getElementById('gpu-note');
+    const same=new Set(sel.map(g=>g.name)).size<2,fp32=new Set(sel.map(g=>g.arch_needed)).size>1;
+    note.hidden=sel.length<2;note.classList.toggle('warn',!same);
+    note.textContent=same?sel.length+' GPUs share each task and count as one client.':
+        'These cards are different. Each one gets the same share of a task, so the slower one sets the pace.'+(fp32?' They also have to train in fp32. The faster card alone may finish sooner.':'');
+}
+document.getElementById('gpu-select').addEventListener('change',e=>{const on=tickedGpus();if(on.length)callApi('set_gpu',on);else e.target.checked=true});
 document.getElementById('backend-select').addEventListener('change',e=>{const nb=e.target.value;if(nb===window._currentBackend)return;callApi('set_backend',nb);});
 function setPendingAuth(request) {
     pendingAuthRequest = request;
@@ -980,7 +1033,7 @@ else if(ev==='logged_out'){document.getElementById('view-dashboard').classList.r
 else if(ev==='log'){document.getElementById('status-event').textContent=data}
 else if(ev==='backends'){const sel=document.getElementById('backend-select');sel.innerHTML='';window._currentBackend=data.current;const order=[{key:'cuda',label:'CUDA (NVIDIA)'},{key:'rocm',label:'ROCm (AMD)'},{key:'mps',label:'MPS (Apple)'},{key:'xpu',label:'XPU (Intel)'},{key:'directml',label:'DirectML (Windows)'},{key:'cpu',label:'CPU'}];order.forEach(bk=>{const opt=document.createElement('option');opt.value=bk.key;opt.textContent=bk.label;opt.disabled=!data.available[bk.key];if(bk.key===data.current)opt.selected=true;sel.appendChild(opt)});sel.dataset.current=sel.value;sel.disabled=false}
 else if(ev==='vram'){const vs=document.getElementById('vram-select');if(vs){const vv=String(Math.round(data.current||0));vs.value=[...vs.options].some(o=>o.value===vv)?vv:'0';vs.dataset.current=vs.value}}
-else if(ev==='gpus'){const sel=document.getElementById('gpu-select');if(!sel)return;const gpus=(data&&data.list)||[];if(gpus.length<=1){sel.style.display='none';return}sel.style.display='';sel.innerHTML='';gpus.forEach(g=>{const opt=document.createElement('option');opt.value=String(g.idx);const warn=g.arch_ok?'':'⚠️ ';opt.textContent=`${warn}GPU ${g.idx}: ${g.name} (${g.vram_gb} GB)`;if(g.idx===data.current)opt.selected=true;if(!g.arch_ok)opt.style.color='var(--warn)';sel.appendChild(opt)});sel.dataset.current=sel.value}
+else if(ev==='gpus'){gpuData=data;drawGpus()}
 else if(ev==='update_policy'){_updMode=data.managed?'managed':data.mode;if(_updMode==='pending'&&canConfigureUpdates())updShowPolicy();renderFoot()}
 else if(ev==='update_available'&&canConfigureUpdates()){_updAvail=data;updShowAvail()}
 else if(ev==='overlay_show'){overlayShow(data)}
@@ -1035,7 +1088,7 @@ document.getElementById('upd-view').addEventListener('click',()=>{const u=(_updA
 function canConfigureUpdates(){
     return _updMode!=='managed' && !window.__CROWD_WEB__ && typeof window.pywebview?.api?.set_update_policy==='function';
 }
-function renderFoot(){const f=document.getElementById('app-foot');if(!f)return;const u=window._user;const _us=_updMode==='managed'?' · '+escapeHtml(t('updates_managed')):canConfigureUpdates()?' · <a id="btn-upd">'+escapeHtml(t('upd_settings'))+'</a>':'';if(!u){f.innerHTML='';return}if(u==='anonymous')f.innerHTML=escapeHtml(t('anon_session'))+' <a id="btn-logout">'+escapeHtml(t('login_instead'))+'</a>'+_us;else f.innerHTML=escapeHtml(t('not_user').replace('{u}',u))+' <a id="btn-logout">'+escapeHtml(t('logout'))+'</a>'+_us}
+function renderFoot(){const f=document.getElementById('app-foot');if(!f)return;const u=window._user;const _us=_updMode==='managed'?' - '+escapeHtml(t('updates_managed')):canConfigureUpdates()?' - <a id="btn-upd">'+escapeHtml(t('upd_settings'))+'</a>':'';if(!u){f.innerHTML='';return}if(u==='anonymous')f.innerHTML=escapeHtml(t('anon_session'))+' <a id="btn-logout">'+escapeHtml(t('login_instead'))+'</a>'+_us;else f.innerHTML=escapeHtml(t('not_user').replace('{u}',u))+' <a id="btn-logout">'+escapeHtml(t('logout'))+'</a>'+_us}
 document.getElementById('app-foot').addEventListener('click',e=>{if(e.target&&e.target.id==='btn-logout'){e.preventDefault();callApi('logout')}if(e.target&&e.target.id==='btn-upd'){e.preventDefault();updShowPolicy()}});
 (function(){const KEY='crowdgpt-user-theme',st=document.getElementById('user-theme'),ov=document.getElementById('look-overlay'),ta=document.getElementById('look-css'),msg=document.getElementById('look-msg');function use(css){st.textContent=css;requestAnimationFrame(drawGraph)}try{use(sanitizeTheme(localStorage.getItem('crowdgpt-user-theme')).css)}catch(e){}function save(css){try{if(css)localStorage.setItem(KEY,css);else localStorage.removeItem(KEY)}catch(e){}}const FKEY='crowdgpt-favicon',fe=document.getElementById('fav-emoji'),ff=document.getElementById('fav-file'),fp=document.getElementById('fav-preview');function setFav(pref,store){if(store){try{if(pref)localStorage.setItem(FKEY,JSON.stringify(pref));else localStorage.removeItem(FKEY)}catch(e){}}if(pref&&pref.type==='image'){const im=new Image();im.onload=()=>{window.favGlyph=im;fp.src=pref.value;fp.hidden=false;window.favRedraw()};im.src=pref.value;return}window.favGlyph=pref?pref.value:'';fp.hidden=true;fp.removeAttribute('src');window.favRedraw()}try{const fv=parseFaviconPref(localStorage.getItem('crowdgpt-favicon'));if(fv&&fv.type==='emoji')fe.value=fv.value;setFav(fv,false)}catch(e){}fe.addEventListener('input',()=>{const v=sanitizeGlyph(fe.value);setFav(v?{type:'emoji',value:v}:null,true)});document.getElementById('fav-clear').addEventListener('click',()=>{fe.value='';msg.textContent='';setFav(null,true)});ff.addEventListener('change',()=>{const f=ff.files[0];ff.value='';if(!f)return;const bad=()=>{msg.textContent=t('fav_bad_file')};if(!/^image\/(png|jpeg|webp)$/.test(f.type)||f.size>2097152){bad();return}const url=URL.createObjectURL(f),im=new Image();im.onload=()=>{URL.revokeObjectURL(url);const cv=document.createElement('canvas');cv.width=cv.height=48;const sz=Math.min(im.width,im.height);cv.getContext('2d').drawImage(im,(im.width-sz)/2,(im.height-sz)/2,sz,sz,0,0,48,48);const pref=parseFaviconPref(JSON.stringify({type:'image',value:cv.toDataURL('image/png')}));if(!pref){bad();return}fe.value='';msg.textContent='';setFav(pref,true)};im.onerror=()=>{URL.revokeObjectURL(url);bad()};im.src=url});document.getElementById('btn-look').addEventListener('click',()=>{ta.value=st.textContent;ta.placeholder=themePlaceholder(document.body.classList.contains('dark'));msg.textContent='';ov.classList.add('show')});document.getElementById('look-close').addEventListener('click',()=>ov.classList.remove('show'));document.getElementById('look-apply').addEventListener('click',()=>{const r=sanitizeTheme(ta.value);use(r.css);save(r.css);ta.value=r.css;msg.textContent=themeApplyMessage(r,document.body.classList.contains('dark'))});document.getElementById('look-reset').addEventListener('click',()=>{use('');save('');ta.value='';msg.textContent=''});document.getElementById('look-copy').addEventListener('click',()=>{const p=buildThemePrompt('',readTokens(document.querySelector('style').textContent));const done=()=>{msg.textContent=t('look_copied')};const legacy=()=>{const x=document.createElement('textarea');x.value=p;document.body.appendChild(x);x.select();try{document.execCommand('copy');done()}catch(e){}x.remove()};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(p).then(done,legacy);else legacy()})})();
 function escapeHtml(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -1129,7 +1182,7 @@ function prevUpload(){
   return other(d&&d.taskId===S.prev.taskId?d:S.prev);
 }
 function ccmg(k,name,idle){
-  const n=name?name+' · ':'';$('dz-l-cc').title=name?cap(name)+', the task before this one':'';
+  const n=name?name+' - ':'';$('dz-l-cc').title=name?cap(name)+', the task before this one':'';
   if(k==='ok'||k==='part'){setBar('cc',100,'',n+(k==='part'?(name?'partly kept':'some results kept'):'passed'));setBar('mg',k==='ok'?100:50,'',k==='ok'?'yes':'maybe');return}
   if(k==='bad'){setBar('cc',100,'bad',n+'discarded');setBar('mg',0,'','');return}
   if(k==='unk'){setBar('cc',0,'',n+'no result found');setBar('mg',0,'','');return}
@@ -1156,17 +1209,31 @@ function pipeBars(){
   ccmg(res,'');
 }
 
+// 'NVIDIA GeForce GTX 1080 Ti' fits the sidebar as 'GTX 1080 Ti'; the full name is in the tooltip
+const shortGpu=n=>String(n).replace(/^(NVIDIA\s+)?(GeForce\s+)?|^AMD\s+(Radeon\s+)?|^Intel\(R\)\s+/i,'').trim()||n;
+// what a GPU box shows: kind and size, memory in use (text and bar) and temperature
+function gpuFacts(g,lv,precision){
+  const gb=g&&g.vram_gb?(g.vram_gb>=4?Math.round(g.vram_gb):g.vram_gb):null,num1=x=>x.toFixed(1).replace(/\.0$/,'');
+  const mem=lv.used_gb!=null&&lv.total_gb;
+  return {sub:[BACKEND[S.backend]||'',gb?gb+' GB':'',precision||''].filter(Boolean).join(', ')||'—',
+    mem:mem?num1(lv.used_gb)+' / '+num1(lv.total_gb)+' GB':'—',bar:mem?Math.min(100,lv.used_gb/lv.total_gb*100).toFixed(1)+'%':'0',
+    temp:lv.temp_c!=null?lv.temp_c+' °C':'—'};
+}
 function renderSide(){
-  const g=S.gpus&&S.gpus.list&&S.gpus.list.find(x=>x.idx===S.gpus.current);
-  // 'NVIDIA GeForce GTX 1080 Ti' fits the sidebar as 'GTX 1080 Ti'; the full name is in the tooltip
-  const short=g?String(g.name).replace(/^(NVIDIA\s+)?(GeForce\s+)?|^AMD\s+(Radeon\s+)?|^Intel\(R\)\s+/i,'').trim()||g.name:'Your GPU';
-  $('dz-gpu-name').textContent=short;$('dz-gpu-name').title=g?g.name:'';
-  const lv=S.gpuLive||{},gb=g&&g.vram_gb?(g.vram_gb>=4?Math.round(g.vram_gb):g.vram_gb):null;
-  $('dz-gpu-sub').textContent=[BACKEND[S.backend]||'',gb?gb+' GB':'',lv.precision||''].filter(Boolean).join(', ')||'—';
-  const num1=x=>x.toFixed(1).replace(/\.0$/,'');
-  $('dz-mem').textContent=lv.used_gb!=null&&lv.total_gb?num1(lv.used_gb)+' / '+num1(lv.total_gb)+' GB':'—';
-  $('dz-membar').style.width=lv.used_gb!=null&&lv.total_gb?Math.min(100,lv.used_gb/lv.total_gb*100).toFixed(1)+'%':'0';
-  $('dz-temp').textContent=lv.temp_c!=null?lv.temp_c+' °C':'—';
+  const list=(S.gpus&&S.gpus.list)||[],lv=S.gpuLive||{},g=list.find(x=>x.idx===S.gpus.current);
+  const several=['cuda','rocm','auto'].includes(S.backend)?list.filter(x=>(S.gpus.selected||[]).includes(x.idx)):[],many=several.length>1;
+  $('dz-devbox').hidden=many;$('dz-devs').hidden=!many;
+  $(many?'dz-tps-all':'dz-tps-one').prepend($('stat-tps'));    // one speed for all of them: they work on the same task
+  if(many){
+    $('dz-devs-n').textContent=several.length+' GPUs together';$('dz-devs').classList.toggle('small',several.length>2);
+    $('dz-devlist').innerHTML=several.map(x=>{const f=gpuFacts(x,(lv.gpus||[]).find(r=>r.idx===x.idx)||{},lv.precision);
+      return '<div class="dz-box dz-dev" title="'+esc(x.name+', '+f.sub)+'"><h3><span>'+esc(shortGpu(x.name))+'</span><em>GPU '+x.idx+'</em></h3><p>'+esc(f.sub)+'</p><dl class="dz-dl"><dt>Memory</dt><dd>'+f.mem+
+        '</dd><dd class="dz-membar"><i style="width:'+f.bar+'"></i></dd><dt>Temperature</dt><dd>'+f.temp+'</dd></dl></div>'}).join('');
+    return;
+  }
+  const f=gpuFacts(g,lv,lv.precision);
+  $('dz-gpu-name').textContent=g?shortGpu(g.name):'Your GPU';$('dz-gpu-name').title=g?g.name:'';$('dz-gpu-sub').textContent=f.sub;
+  $('dz-mem').textContent=f.mem;$('dz-membar').style.width=f.bar;$('dz-temp').textContent=f.temp;
 }
 
 function renderWon(){
@@ -1308,7 +1375,7 @@ function showPage(p){
 $('dz-nav').addEventListener('click',e=>{const b=e.target.closest('button[data-page]');if(b)showPage(b.dataset.page)});
 
 // the header's controls live in Settings while signed in, and go back to the header on the sign-in screen
-const MOVED=[['logo','dz-brand','.logo'],['backend-select','dz-s-backend'],['gpu-select','dz-s-gpu'],['vram-select','dz-s-vram'],['lang-select','dz-s-lang'],
+const MOVED=[['logo','dz-brand','.logo'],['backend-select','dz-s-backend'],['vram-select','dz-s-vram'],['lang-select','dz-s-lang'],
              ['theme-toggle','dz-s-theme'],['btn-look','dz-s-look'],['user-info','dz-s-user'],['app-foot','dz-s-foot'],
              ['web-conn','dz-badges'],['web-closed','dz-badges'],['web-noauth','dz-badges']];
 const home=new Map();
@@ -1320,13 +1387,12 @@ function placeControls(inApp){
     if(inApp){if(el.parentNode!==$(dest))$(dest).appendChild(el)}
     else{const h=home.get(el);if(el.parentNode!==h.parent)h.parent.insertBefore(el,h.next&&h.next.parentNode===h.parent?h.next:null)}
   });
-  const gs=$('gpu-select');$('dz-s-gpu-row').hidden=!gs||gs.style.display==='none';
 }
 // below 860px the sidebar is a bar of tabs, and the GPU box goes to the end of the overview
 const narrow=window.matchMedia?window.matchMedia('(max-width:860px)'):null;
 function placeBoxes(){
   const n=narrow&&narrow.matches,side=document.querySelector('.dz-side'),to=n?$('dz-sideboxes'):side;
-  ['dz-devbox'].forEach(id=>{const b=$(id);if(b.parentNode!==to)to.appendChild(b)});
+  ['dz-devbox','dz-devs'].forEach(id=>{const b=$(id);if(b.parentNode!==to)to.appendChild(b)});
 }
 if(narrow){if(narrow.addEventListener)narrow.addEventListener('change',placeBoxes);else if(narrow.addListener)narrow.addListener(placeBoxes)}
 
@@ -1441,7 +1507,6 @@ function renderPage(){
   renderNavCounts();
   const f={contrib:renderContrib,network:renderNetwork,board:renderBoard}[page];
   if(f)try{f()}catch(e){console.warn('[dash]',page,e)}
-  if(page==='settings')$('dz-s-gpu-row').hidden=!$('gpu-select')||$('gpu-select').style.display==='none';
 }
 
 // the next model update: one square per result the server took in since its last merge (oldest first, so
@@ -1472,7 +1537,16 @@ function renderModel(){
     $('dz-mu-cap').innerHTML='<span>'+new Date(R[0].ts*1000).toLocaleDateString('en-GB',{day:'numeric',month:'short'})+'</span><span>the last '+L.length+' updates</span><span>'+hm(R[R.length-1].ts)+'</span>'}
   else{$('dz-mu-line').setAttribute('points','');$('dz-mu-cap').innerHTML=''}
 }
-function renderAll(){renderPage();[renderTop,renderPipe,renderSide,renderWon,renderStreak,renderStrip,renderLog,renderNetwork,renderPredAcc,renderModel].forEach(f=>{try{f()}catch(e){console.warn('[dash]',f.name,e)}});requestAnimationFrame(drawGraph)}
+function renderUser(){
+  const el=$('dz-user');if(!el)return;
+  const u=window._user||(S.dash&&S.dash.user)||'';
+  if(!u){el.hidden=true;el.innerHTML='';return}
+  el.hidden=false;
+  el.title=(u==='anonymous'?'Training anonymously':'Signed in as '+u)+' - open Account settings';
+  el.innerHTML='<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.8"/><path d="M2.8 13.8c.7-2.4 2.7-3.8 5.2-3.8s4.5 1.4 5.2 3.8"/></svg><span>'+esc(u)+'</span>';
+}
+$('dz-user').addEventListener('click',()=>showPage('settings'));
+function renderAll(){renderPage();[renderUser,renderTop,renderPipe,renderSide,renderWon,renderStreak,renderStrip,renderLog,renderNetwork,renderPredAcc,renderModel].forEach(f=>{try{f()}catch(e){console.warn('[dash]',f.name,e)}});requestAnimationFrame(drawGraph)}
 
 function onEvent(ev,data){
   if(ev==='dash'){S.dash=data;renderAll();return}
