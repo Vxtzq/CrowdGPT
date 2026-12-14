@@ -8375,7 +8375,10 @@ class Api:
             for _ in range(wait_s):
                 if self.stop_event.is_set() or pending(): break
                 time.sleep(1)
-        self.emit('status', 'idle'); self.emit('log', "👋 Training stopped by user.")
+        monitor = getattr(self, "_activity_monitor", None)
+        paused = monitor is not None and monitor._fired        # it sets stop_event too, and has logged its reason
+        by_user = not paused and (self.stop_event.is_set() or pending())
+        self.emit('status', 'idle'); self.emit('log', "👋 Training stopped by user." if by_user else "👋 Training stopped.")
 
 def _apply_gtk_icon_list():
     """GTK backend only: give the WM every real size so it never has to scale one big image."""
