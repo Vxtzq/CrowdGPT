@@ -196,7 +196,7 @@ The repository has two long-lived branches:
 | `main` | The development branch. A checkout is normally a development build ([dev-mode.md](dev-mode.md)): the signed files change before the next release is signed. Every pull request targets it. | Pull requests, the maintainer's included, and the release commit. |
 | `release` | Releases only. Every commit on it is a signed release: its `docs/version.txt` and `.sig` match its files, and `scripts/sign_release.py verify` passes on it. Clients, `install.sh`, `install.bat` and the release images use it; a checkout of it is in the state `release`. | Nothing but a release commit of `main`, by fast-forward. |
 
-`release` must exist before installers that clone it are on `main`: it was created at the last signed release commit. A fresh install from it before the next release is a 4.30 client reading `main`, which migrates at the next release.
+`release` must exist before installers that clone it are on `main`: it was created at 4.26 and has not moved since (4.27 to 4.30 were signed on `main` only); it fast-forwards to the release that ships this change ([CD-085](../for-agents/decision-records/CD-085-merge-and-release-together.md)). A fresh install from it before the next release is a 4.30 client reading `main`, which migrates at the next release.
 
 A release is prepared on `main`, once it holds everything the release should contain:
 

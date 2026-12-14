@@ -71,7 +71,7 @@ prepared on it. `release` holds releases only: every commit on it is a signed re
 files), it only ever moves by fast-forward to a release commit of `main`, and nothing else is pushed to it. Clients update from the
 tip of `release`, and `install.sh` / `install.bat` clone it. A checkout of `main` is normally a development build: its signed files
 differ from the manifest until the next release is signed; a checkout of `release` is `release`. The signature check
-(`scripts/sign_release.py verify`) runs in CI on pushes to `release` and on pull requests that target it, and not on `main`. `release` must exist before installers that clone it are on `main` (it was created at the last signed release commit): a fresh install from it before the next release is a 4.30 client reading `main`, which migrates at the next release.
+(`scripts/sign_release.py verify`) runs in CI on pushes to `release` and on pull requests that target it, and not on `main`. `release` must exist before installers that clone it are on `main` (it was created at 4.26 and has not moved since; it fast-forwards to the release that ships this change): a fresh install from it before the next release is a 4.30 client reading `main`, which migrates at the next release.
 
 **Push the release commit to `main` and to `release` in one atomic push** (`git push --atomic origin main main:release`: both refs
 move or neither does), so that `release` never lags behind `main`'s release commit and never holds changed files with the old manifest,

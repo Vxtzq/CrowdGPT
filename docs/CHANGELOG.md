@@ -44,6 +44,10 @@ The new site of upstream `main` (#317) is merged as it is, with the installer co
 (`docs/install/` and one per language, and the search index) pointing at `release`, as the README's do. Upstream
 removed `test_site_loss_label.py` with the old `docs/index.html` (kept as `docs/index_old.html`), so
 `tests/test_site/` is gone here too, and `test_release_branch` reads the install pages instead of `docs/index.html`.
+The site's pages are built outside this repository, so the same change (`release` in the install commands and
+in their "read it first" links) has to be made in the site's source, or the next build puts `main` back and
+`test_release_branch` fails. The site's "inside the program" page still lists `crowd_web.py`, `crowd_dash.py`,
+`crowd_sparse.py` and `mx250_*.py` as root files; after this change they live in `crowdgpt/client/`.
 
 The release that ships this branch must carry a version above 4.30: a 4.30 client reading `main` takes only a
 strictly newer version for an update.
