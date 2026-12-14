@@ -36,6 +36,9 @@ pywebview does not walk into the native form. The overview lists the pause line 
 
 The release that ships this branch must carry a version above 4.29: a 4.29 client reading `main` takes only a
 strictly newer version for an update.
+It is released together with the merge ([CD-085](for-agents/decision-records/CD-085-merge-and-release-together.md)):
+until then, clients up to 4.29 that need `crowd_dash.py` or the `mx250_*.py` modules for the first time
+cannot download them from the root of `main`, and low-VRAM mode cannot start.
 
 Not ported: the retry and the refresh of `crowd_dash.py` as an extra module (`DASH_FETCH_RETRY_S`,
 `_extra_module_outdated`, `_ensure_extra_modules(refresh=True)`, the `refresh()` thread of `_dash_start`, and
