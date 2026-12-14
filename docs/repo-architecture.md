@@ -313,7 +313,7 @@ tests/
     training/paradigms/
   test_hivemind/  test_ng/  test_research/
   test_e2e/                complete rounds against the fake coordinator
-  test_scripts/   test_install/  test_docker/  test_site/
+  test_scripts/   test_install/  test_docker/
 ```
 
 - The top-level folders carry a `test_` prefix because a `tests/client/` package would shadow

@@ -2,7 +2,7 @@
 
 ## Repository restructure (branch `refactor/repo-layout`)
 
-Base: upstream `main` at `ba81bab` (client 4.30). Client version: 4.30, the same as `main`.
+Base: upstream `main` at `ca04a21` (client 4.30, signed). Client version: 4.30, the same as `main`.
 
 The goal was a repository where each file has one job and can be found by its path, without
 changing what the client computes. Everything a volunteer's machine trains, uploads or displays
@@ -39,6 +39,11 @@ The window's logo is drawn in the code and its application icon is a new embedde
 `client.py` but not `docs/` (`app/logos.py`: the three-colour mark, light and dark; `app/icons.py`:
 `_EMBEDDED_ICO_B64`, which the installer reads for `icon.ico`). The files `docs/logo-black.svg` and
 `docs/logo-white.svg` and the old embedded logos are no longer read.
+
+The new site of upstream `main` (#317) is merged as it is, with the installer commands in its install pages
+(`docs/install/` and one per language, and the search index) pointing at `release`, as the README's do. Upstream
+removed `test_site_loss_label.py` with the old `docs/index.html` (kept as `docs/index_old.html`), so
+`tests/test_site/` is gone here too, and `test_release_branch` reads the install pages instead of `docs/index.html`.
 
 The release that ships this branch must carry a version above 4.30: a 4.30 client reading `main` takes only a
 strictly newer version for an update.
@@ -236,7 +241,7 @@ of the round function. Cross-module names are written `module.name`.
 **Tests**
 
 - Laid out like the code: `tests/test_client/<area>/`, `test_ng/`, `test_hivemind/`,
-  `test_scripts/`, `test_install/`, `test_docker/`, `test_site/`, `test_e2e/`. Tests no longer
+  `test_scripts/`, `test_install/`, `test_docker/`, `test_e2e/`. Tests no longer
   import each other; shared helpers are in `tests/support/`.
 - Runs under pytest as well as unittest: parallel by default, quiet output (the code under
   test logs to a file), coverage with `--cov`.

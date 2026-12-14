@@ -4,7 +4,7 @@
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-dark.webp">
       <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-light.webp">
       <img
-        src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/res/logo-light.png"
+        src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-light.webp"
         alt="CrowdGPT"
         width="100%"
         style="width: 100%; max-width: 100%; height: auto; display: block; border-radius: 12px;"

@@ -7,7 +7,7 @@
 ## Decision
 
 Tests outside the client are in `test_ng`, `test_hivemind`, `test_research`, `test_scripts`,
-`test_install`, `test_docker`, `test_site` and `test_e2e`. The top-level folders keep a `test_` prefix.
+`test_install`, `test_docker` and `test_e2e`. The top-level folders keep a `test_` prefix.
 
 ## Why
 
@@ -20,4 +20,4 @@ Explained in: [docs/repo-architecture.md](../../repo-architecture.md), the `test
 
 ## Code
 
-- [tests/test_ng/test_diloco.py](../../../tests/test_ng/test_diloco.py), [tests/test_research/test_jepa.py](../../../tests/test_research/test_jepa.py), [tests/test_site/test_loss_label.py](../../../tests/test_site/test_loss_label.py), [tests/test_install/test_installer_icon.py](../../../tests/test_install/test_installer_icon.py).
+- [tests/test_ng/test_diloco.py](../../../tests/test_ng/test_diloco.py), [tests/test_research/test_jepa.py](../../../tests/test_research/test_jepa.py), [tests/test_install/test_installer_icon.py](../../../tests/test_install/test_installer_icon.py).

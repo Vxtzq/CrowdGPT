@@ -88,7 +88,9 @@ class InstallerTest(unittest.TestCase):
         self.assertLess(bat.index("local changes detected"), bat.index("git checkout -q -B !BRANCH!"))
 
     def test_the_install_commands_fetch_the_installer_from_release(self):
-        for name in ("README.md", "docs/easy_install.md", "docs/index.html"):
+        pages = sorted(p.relative_to(REPO).as_posix() for p in (REPO / "docs").glob("**/install/index.html"))   # the site, in every language
+        self.assertIn("docs/install/index.html", pages)
+        for name in ("README.md", "docs/easy_install.md", *pages):
             text = (REPO / name).read_text(encoding="utf-8")
             found = re.findall(re.escape(RAW) + r"([^/]+)/install\.(?:sh|bat)", text)
             self.assertTrue(found, name)
