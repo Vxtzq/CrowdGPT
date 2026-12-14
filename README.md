@@ -1,8 +1,8 @@
 <p align="center">
   <a href="https://crowdgpt.net">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-dark2.webp">
-      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-light2.webp">
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-dark.webp">
+      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-light.webp">
       <img
         src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/res/logo-light.png"
         alt="CrowdGPT"
@@ -47,12 +47,12 @@ Train as much as you want.
   and no environment variables the client behaves exactly as it did in v1, so a
   v1.5 coordinator still serves v1 volunteers.
 
-# 📊 Crowd-v1.5 Benchmarks
+# 📊 Crowd-v1.6 Benchmarks
 <p align="center">
   <a href="https://crowdgpt.net">
     <picture>
       <img
-        src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/refs/heads/main/docs/benchmarks/benchmarks2.png"
+        src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/refs/heads/main/docs/benchmarks/benchmarks3.webp"
         alt="CrowdGPT"
         width="100%"
         style="width: 100%; max-width: 100%; height: auto; display: block; border-radius: 12px;"
