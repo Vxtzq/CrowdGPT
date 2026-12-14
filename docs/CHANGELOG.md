@@ -61,6 +61,10 @@ What someone running or operating the client can notice.
 
 **Self-update**
 
+- A release whose package does not import is fixed by the next release: `client.py` wraps the imports that follow
+  `_ensure_package()`, and when one raises on a release install it installs a strictly newer signed release (with
+  the handoff) and restarts; otherwise the original error is raised. Development builds are never touched
+  ([CD-086](for-agents/decision-records/CD-086-broken-release-fixed-by-the-next.md)).
 - `client.py` is now a small entry point; the code lives in the `crowdgpt/client/` package.
   Installed clients only know how to update `client.py`, `client.html` and `crowd_sparse.py`, so the new `client.py`
   checks the package on start-up and, to finish an update, downloads each file the signed

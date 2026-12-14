@@ -25,4 +25,4 @@ Explained in: [docs/repo-architecture.md](../../repo-architecture.md), "No impor
 ## Code
 
 - [tests/test_client/test_package.py:83-102](../../../tests/test_client/test_package.py#L83-L102) (`test_package_modules_do_not_import_each_other_in_a_circle`).
-- [client.py:1062-1067](../../../client.py#L1062-L1067) (the imports, one line per area).
+- [client.py:1096-1101](../../../client.py#L1096-L1101) (the imports, one line per area).
