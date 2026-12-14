@@ -172,6 +172,7 @@ def _install_real_gui_window(testcase):
         _load_hw_cache=mock.DEFAULT,
         _start_stall_watchdog=mock.DEFAULT,
         _start_ui_health_watchdog=mock.DEFAULT,
+        _idle_update_start=mock.DEFAULT,
         PywebviewSink=mock.DEFAULT,
         _load_client_html_template=mock.MagicMock(return_value=trw._TEMPLATE),
         _start_icon_kwargs=mock.MagicMock(return_value={}),
