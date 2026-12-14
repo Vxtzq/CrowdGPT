@@ -1,0 +1,26 @@
+# Tool configuration only: the client is not an installable package, so there is no [project] table.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# -s: client.py rewraps stdout/stderr when it is imported, which pytest's capture cannot follow;
+#     tests/conftest.py logs the output of the code under test to a file instead.
+# -n auto --dist loadfile: one worker per core, each test file kept on one worker (pytest-xdist).
+#     `-n 0` runs in a single process.
+addopts = "-s -p no:cacheprovider -n auto --dist loadfile"
+
+# Coverage is opt-in:  python -m pytest --cov   (add --cov-report=html for htmlcov/index.html)
+[tool.coverage.run]
+branch = true
+# Matched by path, not by module name: several tests load a private copy of client.py from a
+# temporary folder named crowdgpt-<kind>-<random>-client, and those runs count too.
+source = [".", "*/crowdgpt-*-client"]
+omit = ["tests/*", "experiments/*"]
+
+[tool.coverage.paths]
+# Folds the temporary copies back onto the files of the repository.
+repo = [".", "*/crowdgpt-*-client"]
+
+[tool.coverage.report]
+skip_empty = true
+ignore_errors = true
+show_missing = false
