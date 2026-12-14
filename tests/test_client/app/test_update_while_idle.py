@@ -65,6 +65,13 @@ class IdleLook(unittest.TestCase):
     def test_waits_for_the_next_look_while_an_upload_runs(self):
         self.assertEqual(self._run(uploading=True)[2], 0)
 
+    def test_waits_for_the_next_look_while_a_repair_runs(self):
+        # a repair reads the release's file list from the shared manifest: a look in the middle could swap the release
+        lock = client.update_policy._REPAIR_RUNNING
+        self.assertTrue(lock.acquire(blocking=False))
+        try: self.assertEqual(self._run()[2], 0)
+        finally: lock.release()
+
     def test_off_and_unanswered_never_look(self):
         for mode in ("off", "pending"):
             with self.subTest(mode=mode): self.assertEqual(self._run(mode=mode)[2], 0)
