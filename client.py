@@ -8044,6 +8044,7 @@ class Api:
     _sinks = ()  # class default: an Api built with __new__ (tests) has no sinks
     max_rounds = 0  # the web entry point sets it from --rounds; 0 = no cap
     no_update = False  # the web entry point sets it from --no-update
+    no_tokenizer = False  # the web and window entry points set it from --no-tokenizer
 
     def _add_sink(self, sink):
         self._sinks = [*self._sinks, sink]  # copy-on-write: emit() iterates a stable snapshot
@@ -8298,7 +8299,7 @@ class Api:
         sac = getattr(self, "stop_after_current_event", None)
         if sac is None: sac = self.stop_after_current_event = threading.Event()
         pending = lambda: sac.is_set()
-        start_tokenizer_loader()
+        if not self.no_tokenizer: start_tokenizer_loader()
         if _GUI_MODE and _HW_PROBE.get("data") is None:
             hw_probe(warm=True)
         self._hw_changed = False
@@ -9414,6 +9415,7 @@ def _apply_cli_settings(api, args):
     api.server_url = args.server
     api.max_rounds = args.rounds if args.rounds and args.rounds > 0 else 0
     api.no_update = bool(args.no_update)
+    api.no_tokenizer = bool(args.no_tokenizer)
     if args.backend: api.selected_backend = args.backend
     elif _GPU_PIN is not None: api.selected_backend = "auto"   # likewise: not a CPU/MPS choice saved by the window
     if args.vram_gb > 0: api.vram_gb = args.vram_gb
@@ -9626,6 +9628,7 @@ def run_gui(args):
     api = Api()
     api.server_url = args.server
     api.no_update = bool(args.no_update)
+    api.no_tokenizer = bool(getattr(args, "no_tokenizer", False))   # callers may pass a partial namespace
     _start_stall_watchdog()
     kwargs = {"js_api": api, "width": 1000, "height": 720, "min_size": (320, 240)}
 
