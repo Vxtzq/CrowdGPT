@@ -29,7 +29,7 @@ describes, read the record and update or supersede it in the same change.
 
 ## Records
 
-84 records, all `proposed`. By grounding: 76 `stated`, 5 `inferred`, 3 `not established`. A record whose reason is only partly grounded is counted by the part that matters most and says so in its Grounding line.
+85 records: 84 `proposed`, 1 `confirmed` (CD-085). By grounding: 77 `stated`, 5 `inferred`, 3 `not established`. A record whose reason is only partly grounded is counted by the part that matters most and says so in its Grounding line.
 
 ### Package layout
 
@@ -101,6 +101,7 @@ describes, read the record and update or supersede it in the same change.
 | [CD-050](CD-050-installers-clone-release.md) | install.sh and install.bat run git clone -b release so a fresh install is a release whatever the default branch | stated | none |
 | [CD-051](CD-051-installers-switch-old-installs.md) | An owned install, or one whose HEAD is in origin/release, is switched; a checkout with unreleased work stays on main with a warning | stated | none |
 | [CD-052](CD-052-installer-messages-for-main-and-local-changes.md) | Warns that main is a development build; explains that client-updated files count as local changes and how to reset them | stated | none |
+| [CD-085](CD-085-merge-and-release-together.md) | #256 is merged and released in one go: clients up to 4.29 fetch crowd_dash.py and mx250_*.py from main's root at first use | stated | none |
 
 ### Signing and integrity
 
