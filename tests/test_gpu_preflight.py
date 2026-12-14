@@ -30,7 +30,9 @@ class GpuPreflight(unittest.TestCase):
                   mock.patch.object(client, "memory_config", {}),
                   mock.patch.object(client, "_clear_accel_cache", lambda *a: None),
                   mock.patch.object(client.time, "sleep", lambda s: None),
-                  mock.patch.object(client.torch.cuda, "is_available", return_value=True)):
+                  # create=True: client.torch is a shared stub (test_coordinator_rejected); an earlier
+                  # file in this worker may have patched-and-deleted cuda.is_available off it (#295).
+                  mock.patch.object(client.torch.cuda, "is_available", return_value=True, create=True)):
             p.start(); self.addCleanup(p.stop)
 
     def emit(self, kind, msg):
@@ -43,7 +45,7 @@ class GpuPreflight(unittest.TestCase):
             try: return int(next(frees) * GB), int(total_gb * GB)
             except StopIteration:
                 self.stop.set(); return 0, int(total_gb * GB)
-        with mock.patch.object(client.torch.cuda, "mem_get_info", side_effect=mem_get_info) as m:
+        with mock.patch.object(client.torch.cuda, "mem_get_info", side_effect=mem_get_info, create=True) as m:
             return client._gpu_preflight(0.0, self.stop, self.emit), m.call_count
 
     def floor(self):

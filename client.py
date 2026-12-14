@@ -283,7 +283,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.26"
+CLIENT_VERSION = "4.28"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 # The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
@@ -464,11 +464,22 @@ _EXTRA_MODULES = {
 _MX250_MODULES = [n for n in _EXTRA_MODULES if n.startswith("mx250_")]
 EXTRA_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/"
 
-def _ensure_extra_modules(names=None):
-    """Download any of these pinned modules (all of them by default) that is missing next to
-    client.py, then let the caller import it."""
+def _extra_module_outdated(name):
+    """True when an update left an older copy of this module next to client.py: the signed release of
+    this exact version pins another hash. A git checkout is left alone, its copy may be work in progress."""
     base = Path(__file__).resolve().parent
-    missing = [n for n in (names or _EXTRA_MODULES) if not (base / n).exists()]
+    if (base / ".git").exists(): return False
+    try: src = (base / name).read_text(encoding="utf-8")      # text mode: on Windows it is saved with CRLF
+    except (OSError, UnicodeDecodeError): return False
+    version = _fetch_remote_version()[0]
+    want = _REMOTE_EXTRA.get(name)
+    return version == CLIENT_VERSION and bool(want) and hashlib.sha256(src.encode("utf-8")).hexdigest() != want
+
+def _ensure_extra_modules(names=None, refresh=False):
+    """Download any of these pinned modules (all of them by default) that is missing next to
+    client.py, then let the caller import it. refresh=True replaces the copies already there too."""
+    base = Path(__file__).resolve().parent
+    missing = [n for n in (names or _EXTRA_MODULES) if refresh or not (base / n).exists()]
     if not missing: return
     _fetch_remote_version()      # (re)reads the signed manifest into _REMOTE_EXTRA
     for name in missing:
@@ -576,12 +587,16 @@ def _apply_update(new_files):
             try: tmp.unlink(missing_ok=True)
             except Exception: pass
 
-def check_for_update():
+def _newer_release():
+    """(version, files) of a newer signed release, downloaded and checked but not installed, or (None, None)."""
     remote, hash_py, hash_html = _fetch_remote_version()
-    if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return False
+    if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return None, None
     downloaded = _download_new_client(remote, hash_py, hash_html)
-    if downloaded and _apply_update(downloaded): return True
-    return False
+    return (remote, downloaded) if downloaded else (None, None)
+
+def check_for_update():
+    _version, downloaded = _newer_release()
+    return bool(downloaded and _apply_update(downloaded))
 
 def _restart_self(resume_training=False):
     # resume_training=True only when an update lands WHILE training: the new process then logs back in and resumes by itself
@@ -589,7 +604,10 @@ def _restart_self(resume_training=False):
     else: os.environ.pop("CROWDGPT_RESUME_TRAINING", None)
     python = sys.executable; script = str(Path(__file__).resolve()); args = [python, script] + sys.argv[1:]
     if os.name == "nt":
-        subprocess.Popen(args, close_fds=True, creationflags=0x00000008); sys.exit(0)
+        subprocess.Popen(args, close_fds=True, creationflags=0x00000008)
+        # sys.exit in a thread (the training loop, "Update now") ends only that thread and leaves the old window open
+        if threading.current_thread() is not threading.main_thread(): os._exit(0)
+        sys.exit(0)
     else: os.execv(python, args)
 
 CHECKPOINT_DIR = Path(__file__).resolve().parent / "checkpoints"
@@ -1603,15 +1621,7 @@ def _publish_backends(api, data):
             api.selected_backend = pref
     api.emit('backends', {'available': data.get("available") or {"cpu": True},
                           'current': api.selected_backend, 'probing': False})
-    gpus = data.get("gpus") or []
-    saved = _load_saved_gpu_idx()
-    if not gpus:
-        cur = 0
-    elif saved is None or not any(g["idx"] == saved for g in gpus):
-        cur = gpus[0]["idx"]
-    else:
-        cur = saved
-    api.emit('gpus', {'list': gpus, 'current': cur})
+    api.emit('gpus', _gpus_event(data.get("gpus") or []))
 
 
 def _probe_backends_now(api=None):
@@ -2036,11 +2046,45 @@ def _load_saved_gpu_idx():
     return None
 
 
-def _save_saved_gpu_idx(idx):
+def _save_saved_gpu_idx(idx, indices=()):
+    """`index` alone is what every client reads; `indices` is added when several GPUs are ticked."""
     try:
-        GPU_SELECTION_FILE.write_text(json.dumps({"index": int(idx)}))
+        data = {"index": int(idx)}
+        if len(indices) > 1: data["indices"] = [int(i) for i in indices]
+        GPU_SELECTION_FILE.write_text(json.dumps(data))
     except Exception:
         pass
+
+
+def _load_saved_gpus():
+    """Every GPU to train on: the ones named by --gpu/--gpus, else the ones ticked in the window."""
+    if _GPU_PIN is not None: return list(_MULTI_GPU_INDICES) or [_GPU_PIN]
+    try:
+        several = sorted({int(i) for i in json.loads(GPU_SELECTION_FILE.read_text()).get("indices") or []})
+        if len(several) > 1: return several
+    except Exception: pass
+    one = _load_saved_gpu_idx()
+    return [] if one is None else [one]
+
+
+def _gpus_event(gpus):
+    """The page's 'gpus' event: the cards found, the ones ticked, and the first of those."""
+    known = [g["idx"] for g in gpus]
+    picked = [i for i in _load_saved_gpus() if i in known] or known[:1]
+    return {'list': gpus, 'current': picked[0] if picked else 0, 'selected': picked}
+
+
+def _use_ticked_gpus():
+    """Several GPUs ticked in the window turn on the --gpus engine, with the card the model was set up on first.
+    Cards that are gone or that this PyTorch build can't use are left out. --gpu and --gpus are not touched."""
+    global _MULTI_GPU_INDICES
+    if _GPU_PIN is not None: return
+    _MULTI_GPU_INDICES = []
+    if train_backend not in ("CUDA", "ROCM"): return
+    first = train_device.index or 0
+    usable = [i for i in _load_saved_gpus() if i < torch.cuda.device_count() and _check_arch_compat(i)[0]]
+    if first in usable and len(usable) > 1:
+        _MULTI_GPU_INDICES = [first] + [i for i in usable if i != first]
 
 
 def _pick_cuda_device(preferred_idx=None):
@@ -2182,18 +2226,42 @@ def _uma_ram_ceiling_gb(idx, total_bytes):
     share = max(0.4, min(1.0, share))
     return total_ram * share / 1024**3
 
+def _cuda_budget_gb(idx):
+    """(GB a CUDA/ROCm card can give to training, whether that memory is shared with the system)."""
+    fb, tb = torch.cuda.mem_get_info(idx)
+    total_gb = tb / 1024**3; free_gb = fb / 1024**3
+    usable = max(0.25, min(total_gb, free_gb) - SAFETY_MARGIN_GB - ALLOCATOR_RESERVE_GB)
+    ceiling = _uma_ram_ceiling_gb(idx, tb)
+    if ceiling is not None: usable = max(0.25, min(usable, ceiling - SAFETY_MARGIN_GB))
+    return round(usable, 2), ceiling is not None
+
+def _xpu_budget_gb(idx):
+    total = int(torch.xpu.get_device_properties(idx).total_memory); free = total
+    try: free, _t = torch.xpu.mem_get_info(idx)
+    except Exception: pass
+    total_gb, free_gb = total / 1024**3, int(free) / 1024**3
+    return round(max(0.25, min(total_gb, free_gb) - SAFETY_MARGIN_GB - ALLOCATOR_RESERVE_GB), 2)
+
+@contextmanager
+def _card_budget(device):
+    """Plan a model for another card of this computer with that card's own free VRAM (and the same VRAM limit).
+    memory_config describes the first card; its budget is back when the block ends."""
+    first = memory_config.get("ram_gb")
+    try:
+        own = _xpu_budget_gb(device.index) if device.type == "xpu" else _cuda_budget_gb(device.index)[0]
+        cap = float(memory_config.get("cap_gb") or 0.0)
+        memory_config["ram_gb"] = min(own, cap) if cap > 0 else own
+    except Exception as e: log.warning(f"[VRAM] could not read the memory of {device}: {e}; using the first card's budget")
+    try: yield
+    finally: memory_config["ram_gb"] = first
+
 def auto_detect_vram_budget():
     global train_backend
     if train_backend in ("CUDA", "ROCM") and torch.cuda.is_available():
         try:
             idx = train_device.index if train_device is not None and train_device.index is not None else 0
-            fb, tb = torch.cuda.mem_get_info(idx)
-            total_gb = tb / 1024**3; free_gb = fb / 1024**3
-            usable = max(0.25, min(total_gb, free_gb) - SAFETY_MARGIN_GB - ALLOCATOR_RESERVE_GB)
-            ceiling = _uma_ram_ceiling_gb(idx, tb)
-            if ceiling is not None: usable = max(0.25, min(usable, ceiling - SAFETY_MARGIN_GB))
-            memory_config.update({"ram_gb": round(usable, 2), "is_auto_detected": True,
-                                  "unified": ceiling is not None}); return
+            usable, unified = _cuda_budget_gb(idx)
+            memory_config.update({"ram_gb": usable, "is_auto_detected": True, "unified": unified}); return
         except Exception: pass
     if train_backend == "MPS":
         try:
@@ -2212,12 +2280,7 @@ def auto_detect_vram_budget():
     if train_backend == "XPU":
         try:
             idx = train_device.index if train_device is not None and train_device.index is not None else 0
-            total = int(torch.xpu.get_device_properties(idx).total_memory); free = total
-            try: free, _t = torch.xpu.mem_get_info(idx)
-            except Exception: pass
-            total_gb, free_gb = total / 1024**3, int(free) / 1024**3
-            usable = max(0.25, min(total_gb, free_gb) - SAFETY_MARGIN_GB - ALLOCATOR_RESERVE_GB)
-            memory_config.update({"ram_gb": round(usable, 2), "is_auto_detected": True}); return
+            memory_config.update({"ram_gb": _xpu_budget_gb(idx), "is_auto_detected": True}); return
         except Exception: pass
     if train_backend == "DIRECTML": memory_config.update({"ram_gb": 1.5, "is_auto_detected": True}); return
     try:
@@ -2240,7 +2303,7 @@ def apply_vram_override(user_gb=0.0):
             if v and float(v) > 0: cap = float(v)
     except ValueError: pass
     new = min(auto, cap) if cap > 0 else auto
-    memory_config["ram_gb"] = round(new, 2)
+    memory_config["ram_gb"] = round(new, 2); memory_config["cap_gb"] = cap
     if cap > 0: memory_config["is_auto_detected"] = False
 
 def has_bitsandbytes():
@@ -5755,11 +5818,12 @@ class _MultiGpuMicrobatchRunner:
             try:
                 install_hard_vram_cap(dev, SAFETY_MARGIN_GB)
                 _clear_accel_cache(dev)
-                rep = SotaGPT(
-                    bn, dev, gpu_layers=None, bs=bs, sl=sl,
-                    u8_override=u8_override, act_bytes_override=act_bytes_override,
-                    force_head_cpu=force_head_cpu, optim_offload=False,
-                )
+                with _card_budget(dev):
+                    rep = SotaGPT(
+                        bn, dev, gpu_layers=None, bs=bs, sl=sl,
+                        u8_override=u8_override, act_bytes_override=act_bytes_override,
+                        force_head_cpu=force_head_cpu, optim_offload=False,
+                    )
                 rep.engram.table.to(rep.engram_device)
                 _sync_replica_weights(primary, [rep])
                 rep.train()
@@ -7737,6 +7801,7 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
     global train_device, train_backend
     train_device, train_backend = detect_training_backend(selected_backend)
     emit('meta', {'backend': train_backend}); emit('log', f"Backend: {train_backend} ({train_device})")
+    _use_ticked_gpus()
     auto_detect_vram_budget(); memory_config["auto_gb"] = memory_config["ram_gb"]; apply_vram_override(vram_gb)
     global _MX250_ATTN_DEVICE, _LOW_VRAM_INDEX
     _MX250_ATTN_DEVICE = None; _LOW_VRAM_INDEX = None
@@ -7778,15 +7843,37 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
         emit('log', "ROCm profile: gfx=%s arch_supported=%s bf16=%s bnb8=%s budget=%.2f GB" % (
             prof.get("gfx") or "?", prof.get("arch_supported"), prof.get("bf16"), prof.get("bnb8"), memory_config["ram_gb"]))
 
-def _check_updates_between_rounds(emit):
+def _check_updates_between_rounds(emit, stop=None):
+    """Install a newer release and restart. The task that just ended is usually still uploading, and a restart
+    would kill that upload: the training loops pass `stop` (true once the user wants to stop), and a release that
+    is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later."""
     try:
-        if _upload_active(): return   # restarting would kill the in-flight upload; check again next round
         mode = _update_mode()
         if mode in ("off", "pending"): return
         if mode == "ask" and not _UPDATE_APPROVED.is_set():
             _offer_update(emit); return
+        if _upload_active():
+            version = _newer_release()[0] if stop is not None else None
+            if not version: return
+            emit('log', f"🔄 Version {version} is ready: restarting as soon as the upload finishes."); emit('status', 'waiting')
+            while _upload_active() and not stop(): time.sleep(0.5)
+            if stop(): return
         if check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); _restart_self(resume_training=True)
     except Exception: pass
+
+def _idle_update_start(api, every=1800.0, first=60.0):
+    """While the window is open and nothing trains, look for a newer release now and then and show the update notice.
+    It never restarts by itself: the user may have stopped training to do something else, and the window would pop up
+    over it. During training the check between tasks does the update."""
+    def run():
+        time.sleep(first)
+        while True:
+            try:
+                busy = _upload_active() or (api.thread is not None and api.thread.is_alive())
+                if not busy and _update_mode() in ("ask", "auto"): _offer_update(api.emit)
+            except Exception: pass
+            time.sleep(every)
+    threading.Thread(target=run, daemon=True, name="crowdgpt-idle-update").start()
 
 class PywebviewSink:
     """Delivers Api events to the desktop window: a bounded queue drained by one thread once the page has loaded."""
@@ -7838,46 +7925,69 @@ def _task_event(md, tid, steps, rnd):
             "epoch": dc.get("epoch"), "poolSize": sc.get("total"),
             "peers": [str(p)[:64] for p in peers][:8] if isinstance(peers, list) else None}
 
+DASH_FETCH_RETRY_S = 30    # first wait after a failed crowd_dash.py download; doubles up to 15 min
+
 def _dash_start(api):
     """Start the overview dashboard (crowd_dash.py) for the desktop window: a local journal of this
     client's tasks plus public coordinator data, pushed to the page as one 'dash' event.
     Optional: CROWDGPT_DASH=0 turns it off, and any failure leaves the client as it was."""
     if os.environ.get("CROWDGPT_DASH", "1").strip().lower() in {"0", "false", "no", "off"}: return
-    def go(fetch):
+    def go():
         try:
-            if fetch: _ensure_extra_modules(["crowd_dash.py"])    # an update brings client.py/client.html, not this
             import crowd_dash
             api._dash = crowd_dash.Dash(CHECKPOINT_DIR, push=api.emit, server_fn=lambda: api.server_url,
                                         user_fn=lambda: api.username)
             api._dash.start()
         except Exception as e:
             api._dash = None; log.warning(f"[dash] overview data disabled: {e}")
+    def fetch():           # an update brings client.py/client.html, not this
+        wait = DASH_FETCH_RETRY_S
+        while True:
+            try: _ensure_extra_modules(["crowd_dash.py"]); break
+            except Exception as e:
+                log.warning(f"[dash] no overview data yet, trying again in {wait} s: {e}")
+                time.sleep(wait); wait = min(wait * 2, 900)
+        go()
+    def refresh():         # a copy from an older release: the page that came with the update expects the new one
+        try:
+            if not _extra_module_outdated("crowd_dash.py"): return
+            _ensure_extra_modules(["crowd_dash.py"], refresh=True)
+        except Exception as e:
+            log.warning(f"[dash] could not update crowd_dash.py: {e}"); return
+        old = api._dash
+        if old is not None: old.stop(); old._thread.join(30)      # it still journals events until it is replaced
+        sys.modules.pop("crowd_dash", None); go()
     try:
         import crowd_dash  # noqa: F401
     except ImportError:    # fetch it from the signed release without holding up the window
-        threading.Thread(target=go, args=(True,), daemon=True, name="dash-fetch").start()
+        threading.Thread(target=fetch, daemon=True, name="dash-fetch").start()
     else:
-        go(False)
+        go()
+        if not (api.no_update or _update_mode() == "off"):
+            threading.Thread(target=refresh, daemon=True, name="dash-refresh").start()
     try: _gpu_live_start(api)
     except Exception as e: log.warning(f"[dash] GPU box readings disabled: {e}")
 
 _LAST_AUTOCAST = None   # "bf16"/"fp32" as last reported to the coordinator, once a backend is set up
 
-def _gpu_live_reading(backend, idx):
+def _gpu_live_reading(backend, idx, several=()):
     """For the overview's GPU box: precision, plus memory in use and temperature of the GPU we train on.
-    NVIDIA only for the last two, through nvidia-smi, which needs no CUDA context; None if nothing is known."""
+    With `several` GPUs, "gpus" has those two for each of them. NVIDIA only, through nvidia-smi, which needs no
+    CUDA context; None if nothing is known."""
     out = {"precision": _LAST_AUTOCAST} if _LAST_AUTOCAST else {}
     if str(backend or "").lower() == "cuda" and shutil.which("nvidia-smi"):
-        gpu_uuid = None
-        try:
-            if torch.cuda.is_available(): gpu_uuid = str(torch.cuda.get_device_properties(int(idx)).uuid)
-        except Exception: pass
+        def uuid_of(i):
+            try: return str(torch.cuda.get_device_properties(int(i)).uuid) if torch.cuda.is_available() else None
+            except Exception: return None
         try:
             r = subprocess.run(["nvidia-smi", "--query-gpu=uuid,memory.used,memory.total,temperature.gpu",
-                                "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
+                                "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5,
+                               creationflags=_NO_WINDOW)
             if r.returncode == 0:
                 import crowd_dash
-                out.update(crowd_dash.parse_gpu_query(r.stdout, uuid=gpu_uuid, index=int(idx)) or {})
+                read = lambda i: crowd_dash.parse_gpu_query(r.stdout, uuid=uuid_of(i), index=int(i)) or {}
+                out.update(read(idx))
+                if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
         except Exception: pass
     return out or None
 
@@ -7886,10 +7996,8 @@ def _gpu_live_start(api, every=5.0):
     def run():
         while True:
             try:
-                gpus = _BACKEND_CACHE.get("gpus") or []
-                saved = _load_saved_gpu_idx()
-                idx = saved if any(g.get("idx") == saved for g in gpus) else (gpus[0]["idx"] if gpus else 0)
-                r = _gpu_live_reading(api.selected_backend, idx)
+                now = _gpus_event(_BACKEND_CACHE.get("gpus") or [])
+                r = _gpu_live_reading(api.selected_backend, now["current"], now["selected"])
                 if r: api.emit('gpu_live', r)
             except Exception: pass
             time.sleep(every)
@@ -8000,30 +8108,28 @@ class Api:
         self.emit('backends', {'available': cached or {"cpu": True},
                                'current': self.selected_backend, 'probing': probing})
         self.emit('vram', {'current': self.vram_gb})
-        gpus = _BACKEND_CACHE.get("gpus") or []
-        saved = _load_saved_gpu_idx()
-        if not gpus:
-            current = 0
-        elif saved is None or not any(g["idx"] == saved for g in gpus):
-            current = gpus[0]["idx"]
-        else:
-            current = saved
-        self.emit('gpus', {'list': gpus, 'current': current})
+        self.emit('gpus', _gpus_event(_BACKEND_CACHE.get("gpus") or []))
         if probing:
             probe_backends_async(self)
 
     def set_gpu(self, idx):
+        """One GPU index, or a list of them to train on together."""
         try:
-            idx = int(idx)
+            picked = sorted({int(i) for i in (idx if isinstance(idx, (list, tuple)) else [idx])})
         except (TypeError, ValueError):
-            return
-        if _GPU_PIN is not None:   # a --web --gpu worker: its GPU is its identity, and the saved choice is the window's
-            self.emit('log', f"This worker is pinned to GPU {_GPU_PIN} by --gpu; start another worker for GPU {idx}.")
+            picked = []
+        if not picked:
             self.get_backends(); return
-        _save_saved_gpu_idx(idx)
+        names = ", ".join(map(str, picked))
+        if _GPU_PIN is not None:   # a --web --gpu worker: its GPU is its identity, and the saved choice is the window's
+            if _MULTI_GPU_INDICES: self.emit('log', f"The GPUs were set by --gpus ({', '.join(map(str, _MULTI_GPU_INDICES))}); restart without it to pick them here.")
+            else: self.emit('log', f"This worker is pinned to GPU {_GPU_PIN} by --gpu; start another worker for GPU {names}.")
+            self.get_backends(); return
+        if len(picked) > 1: _save_saved_gpu_idx(picked[0], picked)
+        else: _save_saved_gpu_idx(picked[0])
         busy = self.thread is not None and self.thread.is_alive()
         if busy: self._hw_changed = True   # _rs sets the device up again before the next round
-        self.emit('log', f"GPU → {idx}" + (" (applies from the next round)" if busy else ""))
+        self.emit('log', f"GPU{'s' if len(picked) > 1 else ''} → {names}" + (" (applies from the next round)" if busy else ""))
         self.get_backends()
 
     def set_vram(self, gb):
@@ -8180,7 +8286,9 @@ class Api:
         self.emit('log', "Logged out.")
         self.emit('logged_out', {})
     def _check_updates_between_rounds(self):
-        if not self.no_update: _check_updates_between_rounds(self.emit)
+        if self.no_update: return
+        training = getattr(self, "thread", None) is threading.current_thread()
+        _check_updates_between_rounds(self.emit, (lambda: self.stop_event.is_set() or self.stop_after_current_event.is_set()) if training else None)
 
     def _round_cap_reached(self, round_count):
         if not self.max_rounds or round_count < self.max_rounds: return False
@@ -9198,7 +9306,7 @@ def _run_headless(args, emit, dashboard=None, control=None):
             if control.quit_event.is_set(): break
             continue
         if max_rounds and round_count >= max_rounds: break
-        if not args.no_update: _check_updates_between_rounds(emit)
+        if not args.no_update: _check_updates_between_rounds(emit, lambda: stop_event.is_set() or sac.is_set())
         if control.quit_event.is_set(): break
         for _ in range(100):
             if stop_event.is_set() or sac.is_set(): break
@@ -9528,6 +9636,7 @@ def run_gui(args):
     window = _create_window_safe("CrowdGPT", render_gui_html(html_out), kwargs); api.window = window
     api._add_sink(PywebviewSink(window, api._ui_ready))
     _dash_start(api)
+    if not args.no_update: _idle_update_start(api)
     _start_ui_health_watchdog(window, lambda: render_gui_html(html_out), api)
 
     def _on_loaded():

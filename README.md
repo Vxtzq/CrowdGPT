@@ -1,8 +1,8 @@
 <p align="center">
   <a href="https://crowdgpt.net">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-dark2.png">
-      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-light2.png">
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-dark2.webp">
+      <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/logo-light2.webp">
       <img
         src="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/res/logo-light.png"
         alt="CrowdGPT"
@@ -24,20 +24,21 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white">
   <img src="https://img.shields.io/badge/License-GPL--3.0-green?style=for-the-badge">
-  <img src="https://img.shields.io/badge/Version-v3.4-green?style=for-the-badge">
+  <img src="https://img.shields.io/badge/Version-v4.28-green?style=for-the-badge">
   <a href="https://discord.gg/2Shwqj3Xpx"><img src="https://img.shields.io/badge/Discord-Join%20Server-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>
-  <img src="https://img.shields.io/endpoint?style=for-the-badge&url=https%3A%2F%2Fhuggingface.co%2FVxtzq%2FCrowd-v2%2Fraw%2Fmain%2Fbadge_tokens.json" alt="Tokens Processed">
+  <img src="https://img.shields.io/endpoint?style=for-the-badge&url=https%3A%2F%2Fhuggingface.co%2FVxtzq%2FCrowd-v1.6%2Fraw%2Fmain%2Fbadge_tokens.json" alt="Tokens Processed">
 </p>
 
 <p align="center">
   <strong>The best 0$ AI.</strong>
 </p>
 
-# 📢 CrowdGPT v4.21 changelog
-**Crowd-v1.5 failed. Due to a bad regime in early training, the model collapsed to a single direction in the embeddings space, that made it only able to look at token frequency, and not token identity**
+# 📢 CrowdGPT v4.28 changelog
+**Crowd-v1.6 is learning properly. We are already getting convincing results on benchmarks.**
 - Implemented SparseLoCo to support 100+ clients without blowing up disk
 - Merged many pull requests
-- Started Crowd-v1.6's training run
+- Revamped the client UI
+- Multi-GPU in GUI client support
   
 ## Crowd-v1.6 training run started 🥳
 Train as much as you want.
@@ -242,7 +243,15 @@ To use the dashboard in a browser instead of the window, run `crowdgpt --web` (a
 
 ### Several GPUs in one machine
 
-One client process trains on one GPU. To use more, log in once, then start one headless process per GPU from the same install:
+In the window or the web UI, open **Settings** and tick the GPUs to use. They share each task and count as one client, from the next task on. Without the window, `--gpus` does the same:
+
+```bash
+crowdgpt --headless --gpus 0,1    # or --gpus all
+```
+
+Each card gets the same share of a task, so this is best with equal cards: a slow one holds the others back, and NVIDIA cards of different generations train in fp32 together.
+
+To run the cards as separate clients instead, each with its own task, log in once, then start one headless process per GPU from the same install:
 
 ```bash
 crowdgpt --headless --gpu 0      # terminal 1
