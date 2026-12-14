@@ -41,6 +41,6 @@ PR description lists it under "Breaking changes".
 
 ## Code
 
-- [client.py:990-995](../../../client.py#L990-L995) (the imports that give `client.<module>`).
-- [client.py:999-1000](../../../client.py#L999-L1000) (the comment describing it).
+- [client.py:1028-1033](../../../client.py#L1028-L1033) (the imports that give `client.<module>`).
+- [client.py:1037-1038](../../../client.py#L1037-L1038) (the comment describing it).
 - Guide: [docs/repo-architecture.md](../../repo-architecture.md), the paragraph after the `client.py` list.

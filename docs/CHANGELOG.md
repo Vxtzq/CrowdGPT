@@ -20,6 +20,9 @@ VRAM (`vram_budget._card_budget`, used by `multigpu`), the GPU box reads each ti
 Windows a restart from a thread ends the whole process (`client.py`). The 4.28 changes to the dashboard data
 module (`dash.py`, user names compared without regard to case) came in as they were.
 
+The release that ships this branch must carry a version above 4.28: a 4.28 client reading `main` takes only a
+strictly newer version for an update.
+
 Not ported: the retry and the refresh of `crowd_dash.py` as an extra module (`DASH_FETCH_RETRY_S`,
 `_extra_module_outdated`, `_ensure_extra_modules(refresh=True)`, the `refresh()` thread of `_dash_start`, and
 their tests). `dash.py` ships inside the signed package and is verified with it, so there is no download at

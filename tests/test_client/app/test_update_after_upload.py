@@ -218,6 +218,15 @@ class RestartOnWindows(unittest.TestCase):
         self.assertEqual(self.calls[:2], ["new process", ("end the process", 0)])
         self.assertEqual(client.os.environ, {"CROWDGPT_RESUME_TRAINING": "1"})
 
+    def test_the_update_screen_keeps_its_thread_exit(self):
+        """The screen's worker restarts from a thread and ends only that thread: the main thread shows the last line."""
+        def run():
+            try: client._restart_self(resume_training=True)
+            except SystemExit: self.calls.append("only the thread ends")
+        with mock.patch.object(client, "_SCREEN_WORKER_RESTARTS", True):
+            t = threading.Thread(target=run); t.start(); t.join(5)
+        self.assertEqual(self.calls, ["new process", "only the thread ends"])
+
     def test_from_the_main_thread_it_exits_normally(self):
         with self.assertRaises(SystemExit): client._restart_self()
         self.assertEqual(self.calls, ["new process"])

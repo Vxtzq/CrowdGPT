@@ -25,6 +25,6 @@ Explained in: [docs/guides/repair-mode.md](../../guides/repair-mode.md), "When t
 
 ## Code
 
-- [client.py:891-942](../../../client.py#L891-L942) (`_repair`).
-- [client.py:800-878](../../../client.py#L800-L878) (`_install_package`, with `backup=True`).
+- [client.py:929-980](../../../client.py#L929-L980) (`_repair`).
+- [client.py:838-916](../../../client.py#L838-L916) (`_install_package`, with `backup=True`).
 - [crowdgpt/client/app/arguments.py:47-48](../../../crowdgpt/client/app/arguments.py#L47-L48) (the `--repair` option).

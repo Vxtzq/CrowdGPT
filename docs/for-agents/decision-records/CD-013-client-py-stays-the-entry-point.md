@@ -24,7 +24,7 @@ signed whole), [CD-002](CD-002-apply-update-takes-two-files.md) (`_apply_update`
 
 ## Code
 
-- [client.py:749-785](../../../client.py#L749-L785) (`_ensure_package`).
-- [client.py:891-942](../../../client.py#L891-L942) (`_repair`).
-- [client.py:990-995](../../../client.py#L990-L995) (the imports, one line per area).
-- [client.py:1002-1003](../../../client.py#L1002-L1003) (`cli.main()`).
+- [client.py:787-823](../../../client.py#L787-L823) (`_ensure_package`).
+- [client.py:929-980](../../../client.py#L929-L980) (`_repair`).
+- [client.py:1028-1033](../../../client.py#L1028-L1033) (the imports, one line per area).
+- [client.py:1040-1041](../../../client.py#L1040-L1041) (`cli.main()`).

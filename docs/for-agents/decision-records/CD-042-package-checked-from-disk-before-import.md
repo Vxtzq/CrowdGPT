@@ -50,6 +50,6 @@ import; `--repair` puts the release back when asked.
 
 ## Code
 
-- [client.py:749-785](../../../client.py#L749-L785) (`_ensure_package`).
-- [client.py:787-798](../../../client.py#L787-L798) (`_release_matches`, `_must_fetch`).
-- [client.py:401-406](../../../client.py#L401-L406) (`_local_release`).
+- [client.py:787-823](../../../client.py#L787-L823) (`_ensure_package`).
+- [client.py:825-836](../../../client.py#L825-L836) (`_release_matches`, `_must_fetch`).
+- [client.py:436-434](../../../client.py#L436-L434) (`_local_release`).

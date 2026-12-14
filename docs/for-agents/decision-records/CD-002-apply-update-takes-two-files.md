@@ -22,8 +22,8 @@ more files").
 The refusal of fewer than two files is clear: a partial update must not replace `client.py` without
 `client.html`. The reason for accepting and ignoring a third item, rather than refusing it, is not
 established. The function is only called by this client's own code
-([client.py:361](../../../client.py#L361), [client.py:810](../../../client.py#L810),
-[client.py:933](../../../client.py#L933)), and an older release never calls the new function (it
+([client.py:389](../../../client.py#L389), [client.py:848](../../../client.py#L848),
+[client.py:971](../../../client.py#L971)), and an older release never calls the new function (it
 runs its own copy), so compatibility with old releases does not explain it.
 
 To find out: whether any caller still builds a three-item tuple (for example from an older download
@@ -40,4 +40,4 @@ A caller that passes extra items gets no error and no warning; those items are d
 
 ## Code
 
-- [client.py:323-327](../../../client.py#L323-L327) (`_apply_update`).
+- [client.py:331-372](../../../client.py#L331-L372) (`_apply_update`).

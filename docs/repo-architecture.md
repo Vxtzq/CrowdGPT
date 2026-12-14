@@ -238,7 +238,7 @@ Each module has one responsibility, stated in its first line:
 | `tui_panels` | The terminal dashboard's rendering: its panels and layout |
 | `tui_text` | Text formatting for the terminal dashboard: numbers, durations, bars, charts |
 | `ui_watchdog` | Detects a dashboard page that lost its session and restores it |
-| `update_policy` | Update consent (off / ask / auto) the between-rounds update check (it waits for the upload in flight before it installs), and the look for a newer release while the window is idle |
+| `update_policy` | Update consent (off / ask / auto), the between-rounds update check (it waits for the upload in flight before it installs), and the look for a newer release while the window is idle |
 | `web` | Starting the web UI: the server thread, and wiring configuration, token, page and login together |
 | `web_app` | The web application: the page, the API routes, the event stream |
 | `web_asgi` | Sends a plain ASGI response |
@@ -261,7 +261,7 @@ Two rules hold this together, and `tests/test_client/test_package.py` enforces b
 
 - **No import cycle.** The package's modules can be put in an order where each imports only modules
   before it: the test sorts them by their imports and fails on a cycle, and `client.py` imports them
-  in such an order ([client.py](../client.py#L990), one line per area). A name from another
+  in such an order ([client.py](../client.py#L1028), one line per area). A name from another
   module is written `module.name`, never imported directly, so patching `module.name` reaches
   every caller.
 - **The manifest is the list.** `scripts/sign_release.py` writes a `file <path>:` line for every

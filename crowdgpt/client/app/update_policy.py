@@ -1,4 +1,4 @@
-"""Update consent (off / ask / auto) and the between-rounds update check."""
+"""Update consent (off / ask / auto), the between-rounds update check (it waits for the upload in flight before it installs), and the look for a newer release while the window is idle"""
 import json, logging, os, threading, time
 import torch
 

@@ -315,7 +315,7 @@ class ReleaseOutOfStepTest(FetchCase):
             with self.assertRaises(Killed):
                 client._ensure_package()
         download.assert_called_once_with("999.0", "a" * 64, "b" * 64)         # the hashes of the signed manifest
-        apply.assert_called_once_with(("py", "html"))
+        apply.assert_called_once_with(("py", "html"), mock.ANY)   # and the manifest it was read from, for the handoff
         restart.assert_called_once()
         self.assertEqual(self.downloads(), [])
         self.assertEqual(self.on_disk(), self.pending)

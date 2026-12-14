@@ -1,4 +1,4 @@
-"""Pinning a worker to one GPU (--gpu) or to several (--gpus), and the saved GPU choice."""
+"""Pinning a worker to one GPU (--gpu) or to several (--gpus), the saved GPU choice, and the GPUs ticked in the window (they switch the `--gpus` engine on from the next round)"""
 import hashlib, json, logging, re
 import torch
 

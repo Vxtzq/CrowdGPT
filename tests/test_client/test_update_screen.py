@@ -194,7 +194,7 @@ class HookEventsTest(ScreenCase):
         order = []
         with mock.patch.object(client, "_fetch_remote_version", lambda: ("99.0", "a" * 64, "b" * 64)), \
              mock.patch.object(client, "_download_new_client", lambda *a: ("code", "html")), \
-             mock.patch.object(client, "_apply_update", lambda files: True), \
+             mock.patch.object(client, "_apply_update", lambda files, manifest=None: True), \
              mock.patch.object(client, "_restart_self", lambda resume=False: order.append(self.kinds()[-1]) or sys.exit(0)):
             with self.assertRaises(SystemExit):
                 client._ensure_package()

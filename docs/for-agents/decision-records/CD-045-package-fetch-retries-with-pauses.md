@@ -36,5 +36,5 @@ repaired and that starting again later is enough.
 
 ## Code
 
-- [client.py:745-747](../../../client.py#L745-L747) (`_PACKAGE_RETRY_DELAYS`).
-- [client.py:749-785](../../../client.py#L749-L785) (`_ensure_package`, the retry loop).
+- [client.py:783-785](../../../client.py#L783-L785) (`_PACKAGE_RETRY_DELAYS`).
+- [client.py:787-823](../../../client.py#L787-L823) (`_ensure_package`, the retry loop).

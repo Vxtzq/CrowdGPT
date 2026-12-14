@@ -43,7 +43,7 @@ helpers were fetched separately, when first needed, each checked against its own
 
 ## Code
 
-- The package fetch and install: [client.py:749-878](../../../client.py#L749-L878) (`_ensure_package`,
+- The package fetch and install: [client.py:787-916](../../../client.py#L787-L916) (`_ensure_package`,
   `_install_package`).
 - The dashboard module now imported directly: [crowdgpt/client/app/dash_glue.py:13-25](../../../crowdgpt/client/app/dash_glue.py#L13-L25).
 - The manifest lines: [scripts/sign_release.py](../../../scripts/sign_release.py) (`ROOTS`, `FILES`).

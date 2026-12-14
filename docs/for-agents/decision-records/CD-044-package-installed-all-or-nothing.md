@@ -36,4 +36,4 @@ or imported, so a later start simply repeats the check.
 
 ## Code
 
-- [client.py:800-878](../../../client.py#L800-L878) (`_install_package`).
+- [client.py:838-916](../../../client.py#L838-L916) (`_install_package`).
