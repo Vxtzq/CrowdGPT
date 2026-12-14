@@ -75,6 +75,7 @@ OFFLOAD_HOST_MARGIN_GB = 2.0
 # slack; CROWDGPT_HOST_RAM_RESERVE_GB overrides it, CROWDGPT_HOST_RAM_GUARD=0 disables
 # the guard (legacy behavior).
 HOST_RAM_RESERVE_GB = 2.0
+RAM_CRITICAL_GB = 0.5   # with less free than this the activity monitor pauses at once, without waiting for more readings
 CAL_TIME_BUDGET = 90.0; CAL_MIN_MICRO = 3; CAL_MAX_MICRO_HARD = 20
 
 def _calc_model_size():

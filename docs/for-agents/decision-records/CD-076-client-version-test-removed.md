@@ -14,7 +14,7 @@ The test `test_client_version_is_4_24` is deleted. A release needs no test edit 
 
 ## Why
 
-- It only pinned the version of the commit that added it, so it failed at every release (4.28 is out on
+- It only pinned the version of the commit that added it, so it failed at every release (4.29 is out on
   `main` too).
 - The capability it came with, the q4 engram delta codec, stays covered through its header by
   `test_headers_advertise_engram_q4_capability`.

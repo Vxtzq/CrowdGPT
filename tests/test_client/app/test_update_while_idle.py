@@ -118,5 +118,39 @@ class Window(unittest.TestCase):
         self._open(no_update=True)[0].assert_not_called()
 
 
+class ChoosingAutomatic(unittest.TestCase):
+    """Picking "Update automatically" looks for an update at once. With nothing running, the client that comes back
+    must not start training: nobody pressed Start."""
+    def _choose(self, training=None, start_meanwhile=False):
+        api = client.jsapi.Api.__new__(client.jsapi.Api)
+        api.thread, api.emit = training, lambda ev, data=None: None
+        ran = []
+
+        def pause(_s):
+            if start_meanwhile: api.thread = thread(True)
+        now = lambda target, **kw: SimpleNamespace(start=lambda: (ran.append(1), target()))
+        with mock.patch.multiple(client.update_policy, _save_update_mode=lambda mode: mode, _update_mode=lambda: "auto",
+                                 time=SimpleNamespace(sleep=pause)), \
+             mock.patch.object(client.upload, "_upload_active", lambda: False), \
+             mock.patch.object(client.api_updates, "threading", SimpleNamespace(Thread=now)), \
+             mock.patch.object(client.api_training, "threading", SimpleNamespace(current_thread=threading.current_thread)), \
+             mock.patch.object(client, "check_for_update", lambda: True), \
+             mock.patch.object(client, "_restart_self") as restart:
+            api.set_update_policy("auto")
+        return restart, ran
+
+    def test_an_idle_client_comes_back_idle(self):
+        for before in (None, thread(False)):
+            with self.subTest(thread=before):
+                self._choose(before)[0].assert_called_once_with(resume_training=False)
+
+    def test_start_pressed_meanwhile_is_kept(self):
+        self._choose(start_meanwhile=True)[0].assert_called_once_with(resume_training=True)
+
+    def test_while_training_it_is_left_to_the_check_between_tasks(self):
+        restart, ran = self._choose(thread(True))
+        restart.assert_not_called(); self.assertEqual(ran, [])
+
+
 if __name__ == "__main__":
     unittest.main()

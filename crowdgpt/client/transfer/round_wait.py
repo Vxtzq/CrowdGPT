@@ -49,7 +49,7 @@ def wait_for_round(srv, h, se, emit, stop_after=None):
                     emit('log', msg + " — retrying in 10s")
                     next_error_log = now + 30
                 last_error = key
-                time.sleep(10)
+                heartbeat._sleep_unless_stopped(se, 10, stop_after=stop_after)
         except errors.CoordinatorRejected: raise
         except Exception as exc:
             now = time.time()
@@ -59,5 +59,5 @@ def wait_for_round(srv, h, se, emit, stop_after=None):
                 emit('log', f"[wait] coordinator status request failed: {detail} — retrying in 10s")
                 next_error_log = now + 30
             last_error = key
-            time.sleep(10)
+            heartbeat._sleep_unless_stopped(se, 10, stop_after=stop_after)
     hide(); return None

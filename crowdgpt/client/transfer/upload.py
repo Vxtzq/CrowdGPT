@@ -27,8 +27,10 @@ def _wait_for_upload(se, emit=None, poll=0.5, hb=None):
     """Block until the in-flight upload (if any) finishes. Returns False if stopped (or refused, via hb) first."""
     announced = False
     while _upload_active():
-        # A training pause/Stop must not cancel an upload; only a coordinator
-        # refusal makes this round's delta not worth writing.
+        # A training pause must not cancel an upload, and neither must this wait: returning
+        # False only abandons the not-yet-started delta/upload, never the running one. Only a
+        # coordinator refusal (hb) or a full Stop (se) makes that delta not worth writing.
+        if se is not None and se.is_set(): return False
         if hb is not None and hb.rejected is not None: return False
         if emit is not None and not announced:
             emit('log', "⏳ Previous upload still in progress; this round's delta will upload right after it."); emit('status', 'waiting'); announced = True

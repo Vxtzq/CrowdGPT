@@ -41,7 +41,7 @@ size, or import order).
 
 ## Code
 
-- [app/jsapi.py:10-104](../../../crowdgpt/client/app/jsapi.py#L10-L104) (`Api`).
+- [app/jsapi.py:10-105](../../../crowdgpt/client/app/jsapi.py#L10-L104) (`Api`).
 - [app/tui.py:21-139](../../../crowdgpt/client/app/tui.py#L21-L139) (`TerminalDashboard`).
 - [app/doctor.py:24-30](../../../crowdgpt/client/app/doctor.py#L24-L30) (`run_doctor`).
 - Guide: [docs/repo-architecture.md](../../repo-architecture.md), `app/`.

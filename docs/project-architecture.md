@@ -103,7 +103,7 @@ flowchart TD
 | Update `client.py` and `client.html` when a newer release exists | `check_for_update` in [client.py](../client.py#L414) |
 | Bring the package to the client's version | `_ensure_package` in [client.py](../client.py#L814) |
 | Arguments and choice of runner | `parse_args` in [crowdgpt/client/app/arguments.py](../crowdgpt/client/app/arguments.py#L9), `main` in [app/cli.py](../crowdgpt/client/app/cli.py#L20) |
-| Front ends | terminal: `run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py#L62) and [app/tui.py](../crowdgpt/client/app/tui.py); web: `run_web` in [app/web_runner.py](../crowdgpt/client/app/web_runner.py#L37) and `app/web*.py`; desktop: `run_gui` in [app/gui.py](../crowdgpt/client/app/gui.py#L95) |
+| Front ends | terminal: `run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py#L62) and [app/tui.py](../crowdgpt/client/app/tui.py); web: `run_web` in [app/web_runner.py](../crowdgpt/client/app/web_runner.py#L38) and `app/web*.py`; desktop: `run_gui` in [app/gui.py](../crowdgpt/client/app/gui.py#L95) |
 | The API the dashboard page calls | `Api` in [app/jsapi.py](../crowdgpt/client/app/jsapi.py#L10) and `app/api_*.py` |
 | Hardware probe, backend and device choice | `hw_probe` in [device/hwprobe.py](../crowdgpt/client/device/hwprobe.py#L258), `detect_training_backend` in [device/hardware.py](../crowdgpt/client/device/hardware.py#L86), `_do_backend_setup` in [device/backend_setup.py](../crowdgpt/client/device/backend_setup.py#L60) |
 | Sign in | `do_login` in [transfer/accounts.py](../crowdgpt/client/transfer/accounts.py#L30) |
@@ -113,7 +113,7 @@ flowchart TD
 
 | Step | Code |
 |---|---|
-| The loop that runs rounds, with the update check between them | `_rs` in [app/api_training.py](../crowdgpt/client/app/api_training.py#L73), `_run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py), `_check_updates_between_rounds` in [app/update_policy.py](../crowdgpt/client/app/update_policy.py#L89) |
+| The loop that runs rounds, with the update check between them | `_rs` in [app/api_training.py](../crowdgpt/client/app/api_training.py#L74), `_run_headless` in [app/headless.py](../crowdgpt/client/app/headless.py), `_check_updates_between_rounds` in [app/update_policy.py](../crowdgpt/client/app/update_policy.py#L89) |
 | Wait for a round | `wait_for_round` in [transfer/round_wait.py](../crowdgpt/client/transfer/round_wait.py#L8) |
 | Heartbeat, and stopping when the coordinator says so | `HeartbeatManager` in [transfer/heartbeat.py](../crowdgpt/client/transfer/heartbeat.py#L20) |
 | Describe this machine to the coordinator | `_hardware_headers` in [transfer/client_headers.py](../crowdgpt/client/transfer/client_headers.py#L12) |
@@ -126,7 +126,7 @@ flowchart TD
 | Train | `_train_step_safe` in [training/trainstep.py](../crowdgpt/client/training/trainstep.py#L11), `_NonFiniteGuard` in [training/guard.py](../crowdgpt/client/training/guard.py#L13); see [TUNING-MODEL-TRAINING.md](TUNING-MODEL-TRAINING.md) |
 | Pause while the machine is in use | `UserActivityMonitor` in [device/autopause.py](../crowdgpt/client/device/autopause.py#L32) |
 | Encode the delta | `encode` in [transfer/delta_encode.py](../crowdgpt/client/transfer/delta_encode.py#L9) |
-| Upload | `_submit_delta_background` in [transfer/upload.py](../crowdgpt/client/transfer/upload.py#L45), `chunked_submit_delta` in [transfer/chunked_upload.py](../crowdgpt/client/transfer/chunked_upload.py#L112) |
+| Upload | `_submit_delta_background` in [transfer/upload.py](../crowdgpt/client/transfer/upload.py#L47), `chunked_submit_delta` in [transfer/chunked_upload.py](../crowdgpt/client/transfer/chunked_upload.py#L112) |
 
 ### Coordinator side and evaluation
 

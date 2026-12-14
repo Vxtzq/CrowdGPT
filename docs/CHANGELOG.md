@@ -2,16 +2,18 @@
 
 ## Repository restructure (branch `refactor/repo-layout`)
 
-Base: upstream `main` at `795c177` (client 4.28). Client version: 4.28, the same as `main`.
+Base: upstream `main` at `60f159d` (client 4.29). Client version: 4.29, the same as `main`.
 
 The goal was a repository where each file has one job and can be found by its path, without
 changing what the client computes. Everything a volunteer's machine trains, uploads or displays
 is meant to be the same as before; the differences in behaviour are listed under "Functional
 changes" and are small.
 
-### Merged from upstream `main` (client 4.28)
+### Merged from upstream `main` (client 4.29)
 
-The branch follows upstream `main` up to 4.28, and each change of 4.27 and 4.28 is in the package layout:
+The branch follows upstream `main` up to 4.29, and each change of 4.27, 4.28 and 4.29 is in the package layout.
+
+4.27 and 4.28:
 a newer release that is ready waits for the upload in flight before it installs (`update_policy`, with the
 `stop` the training loops pass), a window that trains nothing looks for a release now and then
 (`update_policy._idle_update_start`, started by `gui`), GPUs ticked in the window train together from the next
@@ -20,7 +22,19 @@ VRAM (`vram_budget._card_budget`, used by `multigpu`), the GPU box reads each ti
 Windows a restart from a thread ends the whole process (`client.py`). The 4.28 changes to the dashboard data
 module (`dash.py`, user names compared without regard to case) came in as they were.
 
-The release that ships this branch must carry a version above 4.28: a 4.28 client reading `main` takes only a
+4.29:
+Stop works from the waiting overlay (a Stop button in `client.html`, and the waits for the coordinator and the
+task end at once on Stop: `heartbeat._sleep_unless_stopped`, used by `round_wait` and `task_fetch`;
+`upload._wait_for_upload` gives up on a full Stop). The activity monitor pauses for low RAM only when it lasts
+about two minutes, at once below 0.5 GB, and on a Mac the floor is 0.5 GB (`autopause`, `config.RAM_CRITICAL_GB`).
+The last log line says "stopped by user" only when the user stopped it (`api_training`). Choosing "update
+automatically" with nothing running no longer starts training after the restart
+(`update_policy._check_updates_between_rounds(resume=)`). `--no-tokenizer` holds for the web UI and the window
+(`jsapi.Api.no_tokenizer`, `web_runner`, `gui`). The window object is private in the js_api (`Api._window`), so
+pywebview does not walk into the native form. The overview lists the pause line (`dash.py`, as upstream), and
+`scripts/reproduce_eval.py` takes the model repository from the client (`config.HF_MODEL_REPO_ID`).
+
+The release that ships this branch must carry a version above 4.29: a 4.29 client reading `main` takes only a
 strictly newer version for an update.
 
 Not ported: the retry and the refresh of `crowd_dash.py` as an extra module (`DASH_FETCH_RETRY_S`,
@@ -75,7 +89,7 @@ What someone running or operating the client can notice.
   (a checkout the script is run from, or on another branch, is left alone). A release is signed and committed on
   `main`, then `main` and `release` are pushed together (`git push --atomic origin main main:release`, so `release` never lags behind the release commit). CI checks
   the signature on pushes to `release` and on pull requests that target it, not on `main`, where a checkout is
-  normally a development build. Clients up to 4.28 read `main`: they fetch its manifest, `client.py` and `client.html`
+  normally a development build. Clients up to 4.29 read `main`: they fetch its manifest, `client.py` and `client.html`
   (the rest of the package comes from `release`), so they update as long as those three are the release's, i.e.
   right after a release commit and until a change to one of them lands on `main` (changes to them are held off for a
   while after a release); a client that misses that window stays on its version until a later release, or until it is

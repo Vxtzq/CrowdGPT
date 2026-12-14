@@ -122,6 +122,19 @@ class ReproduceTests(unittest.TestCase):
         ])
         self.assertEqual(code, 1)
 
+    def test_weights_come_from_the_repo_the_client_trains(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        asked = []
+        hub = SimpleNamespace(hf_hub_download=lambda repo, name, **kw: asked.append((repo, name)) or f"/cache/{name}")
+        client = SimpleNamespace(config=SimpleNamespace(HF_MODEL_REPO_ID="someone/current-model"))
+        with mock.patch.dict(sys.modules, {"huggingface_hub": hub}), \
+                mock.patch.object(self.repro, "load_client_module", return_value=client):
+            self.repro.checkpoint_paths(None, None)
+        self.assertEqual(asked, [("someone/current-model", "model_bf16.safetensors"),
+                                 ("someone/current-model", "engram_bf16.safetensors")])
+
 
 if __name__ == "__main__":
     unittest.main()

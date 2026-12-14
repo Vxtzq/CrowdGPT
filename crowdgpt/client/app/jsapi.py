@@ -9,7 +9,7 @@ log = logging.getLogger("client")
 
 class Api(api_devices.DeviceSettings, api_account.AccountActions, api_training.TrainingControl, api_updates.UpdateActions):
     def __init__(self):
-        self.window = None; self.stop_event = threading.Event(); self.thread = None; self._activity_monitor = None
+        self._window = None; self.stop_event = threading.Event(); self.thread = None; self._activity_monitor = None
         self.stop_after_current_event = threading.Event()
         self._hw_changed = False   # GPU/backend picked mid-run; _rs applies it before the next round
         self.auth_token = None; self.username = None; self.server_url = config.DEFAULT_SERVER
@@ -43,6 +43,7 @@ class Api(api_devices.DeviceSettings, api_account.AccountActions, api_training.T
     _sinks = ()  # class default: an Api built with __new__ (tests) has no sinks
     max_rounds = 0  # the web entry point sets it from --rounds; 0 = no cap
     no_update = False  # the web entry point sets it from --no-update
+    no_tokenizer = False  # the web and window entry points set it from --no-tokenizer
 
     def _add_sink(self, sink):
         self._sinks = [*self._sinks, sink]  # copy-on-write: emit() iterates a stable snapshot

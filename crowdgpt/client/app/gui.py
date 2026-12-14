@@ -119,6 +119,7 @@ def run_gui(args):
     api = jsapi.Api()
     api.server_url = args.server
     api.no_update = bool(args.no_update)
+    api.no_tokenizer = bool(getattr(args, "no_tokenizer", False))   # callers may pass a partial namespace
     stall_watchdog._start_stall_watchdog()
     kwargs = {"js_api": api, "width": 1000, "height": 720, "min_size": (320, 240)}
 
@@ -126,7 +127,10 @@ def run_gui(args):
     if html_template is None: return 4
 
     html_out = webpage.render_client_html(html_template, args.server, updates_managed=args.no_update)
-    window = _create_window_safe("CrowdGPT", webpage.render_gui_html(html_out), kwargs); api.window = window
+    # Private on purpose: pywebview builds window.pywebview.api by walking every public attribute of the
+    # js_api object. A public Window led it into the native WinForms form, whose property reads from that
+    # thread could wedge the start ("not responding", no "page loaded").
+    window = _create_window_safe("CrowdGPT", webpage.render_gui_html(html_out), kwargs); api._window = window
     api._add_sink(event_sink.PywebviewSink(window, api._ui_ready))
     dash_glue._dash_start(api)
     if not args.no_update: update_policy._idle_update_start(api)

@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support.stub_client import SERVER, _Events, _FastEvent, _fast_sleep, client
+from support.stub_client import SERVER, _Events, _FastEvent, _fast_sleep, _response, client
 
 ROUNDS_SAFETY = 3
 
@@ -173,6 +173,59 @@ class HeadlessStopAfterCurrent(unittest.TestCase):
         self.assertIsNone(join.call_args.kwargs["timeout"])   # deferred stop: the upload drains fully
 
 
+class WaitEscapeOnStop(unittest.TestCase):
+    """A client parked in a coordinator wait (round aggregation, outage retries, pool
+    matchmaking) must leave that wait at once when Stop is pressed, instead of sleeping
+    through the fixed retry pause — the overlay Stop button is useless if the backend
+    stays parked for the whole pause or forever."""
+
+    def test_sleep_unless_stopped_wakes_immediately(self):
+        se = threading.Event(); woke = []
+        t = threading.Thread(target=lambda: woke.append(client.heartbeat._sleep_unless_stopped(se, 30)))
+        t.start(); se.set(); t.join(3)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(woke, [True])
+
+    def test_sleep_unless_stopped_sleeps_full_duration(self):
+        sleeps = []
+        with mock.patch.object(client.heartbeat.time, "sleep", side_effect=lambda s: sleeps.append(s)):
+            self.assertFalse(client.heartbeat._sleep_unless_stopped(threading.Event(), 3))
+        self.assertEqual(sleeps, [1, 1, 1])
+
+    def _parked_until_stopped(self, fn, se):
+        """Run fn(se) in a thread and give it a moment to reach its retry pause."""
+        box = {}
+        t = threading.Thread(target=lambda: box.setdefault("r", fn(se)))
+        t.start(); se.wait(0.2)
+        return t, box
+
+    def test_wait_for_round_stops_promptly_during_outage(self):
+        se = threading.Event()
+        with mock.patch.object(client.transport, "_get_with_failover", return_value=_response(502, {"detail": "bad gateway"})):
+            t, box = self._parked_until_stopped(lambda e: client.round_wait.wait_for_round(SERVER, {}, e, _Events()), se)
+            se.set(); t.join(3)
+        self.assertFalse(t.is_alive(), "wait_for_round stayed parked after Stop")
+        self.assertIsNone(box.get("r"))
+
+    def test_fetch_task_metadata_stops_promptly_on_5xx(self):
+        se = threading.Event()
+        with mock.patch.object(client.transport, "_get_with_failover", return_value=_response(503, {"detail": "unavailable"})):
+            t, box = self._parked_until_stopped(lambda e: client.task_fetch.fetch_task_metadata(SERVER, {}, e, _Events()), se)
+            se.set(); t.join(3)
+        self.assertFalse(t.is_alive(), "fetch_task_metadata stayed parked after Stop")
+        self.assertIsNone(box.get("r"))
+
+    def test_wait_for_upload_abandons_on_stop_but_not_otherwise(self):
+        se = threading.Event(); se.set()
+        with mock.patch.object(client.upload, "_upload_active", return_value=True), \
+             mock.patch.object(client.upload.time, "sleep"):
+            self.assertFalse(client.upload._wait_for_upload(se))   # stopped: give up waiting at once
+        active = iter([True, False])
+        with mock.patch.object(client.upload, "_upload_active", side_effect=lambda: next(active)), \
+             mock.patch.object(client.upload.time, "sleep"):
+            self.assertTrue(client.upload._wait_for_upload(threading.Event()))
+
+
 class StopAfterCurrentUiAndReplay(unittest.TestCase):
     def test_client_html_has_balanced_divs_and_unique_ids(self):
         import collections, re
@@ -183,6 +236,14 @@ class StopAfterCurrentUiAndReplay(unittest.TestCase):
         self.assertEqual(opens, closes, f"Unbalanced <div> tags in client.html: {opens} opens vs {closes} closes")
         dups = {k: v for k, v in collections.Counter(re.findall(r'\bid="([^"]+)"', body)).items() if v > 1}
         self.assertEqual(dups, {}, f"Duplicate DOM IDs in client.html: {dups}")
+
+    def test_waiting_overlay_has_its_own_stop_button(self):
+        html = (Path(__file__).resolve().parents[3] / "client.html").read_text(encoding="utf-8")
+        overlay = html[html.index('id="overlay"'):html.index('id="stop-confirm"')]
+        self.assertIn('id="btn-overlay-stop"', overlay)   # inside the overlay, reachable while it covers the dashboard
+        handler = html[html.index("getElementById('btn-overlay-stop').addEventListener('click'"):]
+        handler = handler[:handler.index("});", handler.index("askStop()")) + 3]
+        self.assertIn("askStop()", handler)   # same confirmation flow as the main Stop button
 
     def test_websink_stop_after_current_preserves_started_and_clears_on_stop(self):
         from crowdgpt.client.app import web_sink

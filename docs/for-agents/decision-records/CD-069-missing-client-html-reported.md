@@ -24,4 +24,4 @@ Explained in: [docs/guides/repair-mode.md](../../guides/repair-mode.md), "Nothin
 ## Code
 
 - [crowdgpt/client/app/webpage.py:58-73](../../../crowdgpt/client/app/webpage.py#L58-L73) (`_load_client_html_template`).
-- The two callers that return status 4: [crowdgpt/client/app/gui.py:125-126](../../../crowdgpt/client/app/gui.py#L125-L126), [crowdgpt/client/app/web_runner.py:44-45](../../../crowdgpt/client/app/web_runner.py#L44-L45).
+- The two callers that return status 4: [crowdgpt/client/app/gui.py:126-127](../../../crowdgpt/client/app/gui.py#L126-L127), [crowdgpt/client/app/web_runner.py:45-46](../../../crowdgpt/client/app/web_runner.py#L45-L46).
