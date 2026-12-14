@@ -313,15 +313,7 @@ def _publish_backends(api, data):
             api.selected_backend = pref
     api.emit('backends', {'available': data.get("available") or {"cpu": True},
                           'current': api.selected_backend, 'probing': False})
-    gpus = data.get("gpus") or []
-    saved = gpu_pin._load_saved_gpu_idx()
-    if not gpus:
-        cur = 0
-    elif saved is None or not any(g["idx"] == saved for g in gpus):
-        cur = gpus[0]["idx"]
-    else:
-        cur = saved
-    api.emit('gpus', {'list': gpus, 'current': cur})
+    api.emit('gpus', gpu_pin._gpus_event(data.get("gpus") or []))
 
 
 def _probe_backends_now(api=None):

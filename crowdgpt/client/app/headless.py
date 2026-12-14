@@ -199,7 +199,7 @@ def _run_headless(args, emit, dashboard=None, control=None):
             if control.quit_event.is_set(): break
             continue
         if max_rounds and round_count >= max_rounds: break
-        if not args.no_update: update_policy._check_updates_between_rounds(emit)
+        if not args.no_update: update_policy._check_updates_between_rounds(emit, lambda: stop_event.is_set() or sac.is_set())
         if control.quit_event.is_set(): break
         for _ in range(100):
             if stop_event.is_set() or sac.is_set(): break

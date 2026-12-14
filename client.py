@@ -142,7 +142,7 @@ log = logging.getLogger("client")
 # when the client was this one file.
 CLIENT_FILE = Path(__file__)
 
-CLIENT_VERSION = "4.26"
+CLIENT_VERSION = "4.28"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.py"
 HTML_URL    = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.html"
@@ -354,12 +354,16 @@ def _apply_update(new_files):
             try: tmp.unlink(missing_ok=True)
             except Exception: pass
 
-def check_for_update():
+def _newer_release():
+    """(version, files) of a newer signed release, downloaded and checked but not installed, or (None, None)."""
     remote, hash_py, hash_html = _fetch_remote_version()
-    if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return False
+    if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return None, None
     downloaded = _download_new_client(remote, hash_py, hash_html)
-    if downloaded and _apply_update(downloaded): return True
-    return False
+    return (remote, downloaded) if downloaded else (None, None)
+
+def check_for_update():
+    _version, downloaded = _newer_release()
+    return bool(downloaded and _apply_update(downloaded))
 
 def _restart_self(resume_training=False):
     # resume_training=True only when an update lands WHILE training: the new process then logs back in and resumes by itself
@@ -367,7 +371,11 @@ def _restart_self(resume_training=False):
     else: os.environ.pop("CROWDGPT_RESUME_TRAINING", None)
     python = sys.executable; script = str(Path(__file__).resolve()); args = [python, script] + sys.argv[1:]
     if os.name == "nt":
-        subprocess.Popen(args, close_fds=True, creationflags=0x00000008); sys.exit(0)
+        subprocess.Popen(args, close_fds=True, creationflags=0x00000008)
+        # sys.exit in a thread (the training loop, "Update now") ends only that thread and leaves the old window open
+        import threading        # not at the top: the fast path of a start imports neither it nor the update screen's modules
+        if threading.current_thread() is not threading.main_thread(): os._exit(0)
+        sys.exit(0)
     else: os.execv(python, args)
 
 # The signed manifest the package was installed from is kept next to it; a checkout has its own in

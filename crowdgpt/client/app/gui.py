@@ -1,7 +1,7 @@
 """The desktop window: pywebview start-up and shutdown."""
 import base64, logging, os, sys, threading, time
 
-from crowdgpt.client.app import webviewlib, icons, win_icon, event_sink, jsapi, webpage, stall_watchdog, hw_warmup, ui_watchdog, dash_glue
+from crowdgpt.client.app import webviewlib, icons, win_icon, event_sink, jsapi, webpage, stall_watchdog, hw_warmup, ui_watchdog, dash_glue, update_policy
 from crowdgpt.client.device import device_state
 from crowdgpt.client.transfer import upload
 
@@ -129,6 +129,7 @@ def run_gui(args):
     window = _create_window_safe("CrowdGPT", webpage.render_gui_html(html_out), kwargs); api.window = window
     api._add_sink(event_sink.PywebviewSink(window, api._ui_ready))
     dash_glue._dash_start(api)
+    if not args.no_update: update_policy._idle_update_start(api)
     ui_watchdog._start_ui_health_watchdog(window, lambda: webpage.render_gui_html(html_out), api)
 
     def _on_loaded():
