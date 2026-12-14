@@ -283,7 +283,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.28"
+CLIENT_VERSION = "4.29"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 # The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
@@ -1045,6 +1045,7 @@ OFFLOAD_HOST_MARGIN_GB = 2.0
 # slack; CROWDGPT_HOST_RAM_RESERVE_GB overrides it, CROWDGPT_HOST_RAM_GUARD=0 disables
 # the guard (legacy behavior).
 HOST_RAM_RESERVE_GB = 2.0
+RAM_CRITICAL_GB = 0.5   # with less free than this the activity monitor pauses at once, without waiting for more readings
 CAL_TIME_BUDGET = 90.0; CAL_MIN_MICRO = 3; CAL_MAX_MICRO_HARD = 20
 
 def _calc_model_size():
@@ -4606,6 +4607,15 @@ class HeartbeatManager:
             except Exception: pass
             self.shutdown.wait(timeout=15)
 
+def _sleep_unless_stopped(se, seconds, stop_after=None, hb=None):
+    """Sleep in 1 s slices so a Stop request (or a round cut-off via hb) wakes the wait at once
+    instead of after a fixed 5-10 s pause. True if a stop is now requested."""
+    for _ in range(int(seconds)):
+        if (se is not None and se.is_set()) or (stop_after is not None and stop_after.is_set()) or (hb is not None and hb.should_stop()):
+            return True
+        time.sleep(1)
+    return (se is not None and se.is_set()) or (stop_after is not None and stop_after.is_set()) or (hb is not None and hb.should_stop())
+
 def wait_for_round(srv, h, se, emit, stop_after=None):
     overlay_on = False
     last_error = None
@@ -4650,7 +4660,7 @@ def wait_for_round(srv, h, se, emit, stop_after=None):
                     emit('log', msg + " — retrying in 10s")
                     next_error_log = now + 30
                 last_error = key
-                time.sleep(10)
+                _sleep_unless_stopped(se, 10, stop_after=stop_after)
         except CoordinatorRejected: raise
         except Exception as exc:
             now = time.time()
@@ -4660,7 +4670,7 @@ def wait_for_round(srv, h, se, emit, stop_after=None):
                 emit('log', f"[wait] coordinator status request failed: {detail} — retrying in 10s")
                 next_error_log = now + 30
             last_error = key
-            time.sleep(10)
+            _sleep_unless_stopped(se, 10, stop_after=stop_after)
     hide(); return None
 
 def _auth_really_rejected(srv, h, emit=None):
@@ -4748,21 +4758,21 @@ def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
             if r.status_code in (429, 503, 504):
                 detail = _http_detail(r)
                 emit('log', f"[wait] /fl/task HTTP {r.status_code}{': ' + detail if detail else ''} — retrying in 10s")
-                time.sleep(10); continue
+                _sleep_unless_stopped(se, 10, stop_after=stop_after, hb=hb); continue
             if 400 <= r.status_code < 500:
                 bad_4xx += 1
                 detail = _http_detail(r)
                 emit('log', f"[wait] /fl/task HTTP {r.status_code}{': ' + detail if detail else ''} (attempt {bad_4xx}/3)")
                 if bad_4xx >= 3:
                     return None
-                time.sleep(5); continue
+                _sleep_unless_stopped(se, 5, stop_after=stop_after, hb=hb); continue
             detail = _http_detail(r)
             emit('log', f"[wait] /fl/task HTTP {r.status_code}{': ' + detail if detail else ''} — retrying in 10s")
-            time.sleep(10)
+            _sleep_unless_stopped(se, 10, stop_after=stop_after, hb=hb)
         except (AuthRejected, CoordinatorRejected): raise
         except Exception as e:
             if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
-            emit('log', f"Task metadata fetch failed: {e}"); time.sleep(10)
+            emit('log', f"Task metadata fetch failed: {e}"); _sleep_unless_stopped(se, 10, stop_after=stop_after, hb=hb)
     return None
 
 def _weight_cache_path(revision, filename):
@@ -7055,8 +7065,10 @@ def _wait_for_upload(se, emit=None, poll=0.5, hb=None):
     """Block until the in-flight upload (if any) finishes. Returns False if stopped (or refused, via hb) first."""
     announced = False
     while _upload_active():
-        # A training pause/Stop must not cancel an upload; only a coordinator
-        # refusal makes this round's delta not worth writing.
+        # A training pause must not cancel an upload, and neither must this wait: returning
+        # False only abandons the not-yet-started delta/upload, never the running one. Only a
+        # coordinator refusal (hb) or a full Stop (se) makes that delta not worth writing.
+        if se is not None and se.is_set(): return False
         if hb is not None and hb.rejected is not None: return False
         if emit is not None and not announced:
             emit('log', "⏳ Previous upload still in progress; this round's delta will upload right after it."); emit('status', 'waiting'); announced = True
@@ -7226,11 +7238,12 @@ class UserActivityMonitor:
     """Best-effort watchdog: pauses training when the user starts another heavy task (a game,
     a render, …) so the client stops competing for GPU / CPU / RAM.
 
-    Any one of these, after a short debounce, sets the training stop event — the same path as the
+    Any one of these, when it lasts about two minutes, sets the training stop event — the same path as the
     red Stop button — so the current round stops and the user can press Start to resume.
       - VRAM: another process holds accelerator memory beyond this client's own reservation
       - CPU : total CPU is busy while this client is not the main consumer
-      - RAM : free system RAM drops below a floor
+      - RAM : free system RAM stays below a floor (2 GB; on a Mac 0.5 GB, because the GPU shares the RAM and a
+              round itself takes most of it). Below 0.5 GB it pauses at once.
 
     Disable with CROWDGPT_ACTIVITY_PAUSE=0. Tunables: CROWDGPT_ACTIVITY_PAUSE_INTERVAL (seconds),
     CROWDGPT_ACTIVITY_PAUSE_CPU (%), CROWDGPT_ACTIVITY_PAUSE_RAM (GB), CROWDGPT_ACTIVITY_PAUSE_VRAM (GB).
@@ -7240,7 +7253,8 @@ class UserActivityMonitor:
         self.emit = emit
         self.interval_s = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_INTERVAL", 6.0, 2.0)
         self.cpu_busy_pct = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_CPU", 98.0, 50.0)
-        self.ram_floor_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_RAM", HOST_RAM_RESERVE_GB, 0.25)
+        self.ram_floor_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_RAM",
+                                                RAM_CRITICAL_GB if sys.platform == "darwin" else HOST_RAM_RESERVE_GB, 0.25)
         self.vram_other_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_VRAM", 8.0, 0.25)
         # consecutive busy samples before pausing (default 20 x 6 s = ~2 min), so a short CPU spike does not stop training
         self.samples_needed = int(_activity_env_float("CROWDGPT_ACTIVITY_PAUSE_SAMPLES", 20, 1))
@@ -7268,10 +7282,10 @@ class UserActivityMonitor:
             if self.stop_event.is_set():
                 self._busy_streak = 0
                 continue
-            reasons, ram_low = self._detect()
+            reasons, ram_critical = self._detect()
             if reasons:
                 self._busy_streak += 1
-                if (ram_low or self._busy_streak >= self.samples_needed) and not self._fired:
+                if (ram_critical or self._busy_streak >= self.samples_needed) and not self._fired:
                     self._fired = True
                     self.stop_event.set()
                     try:
@@ -7290,7 +7304,8 @@ class UserActivityMonitor:
             # The low-VRAM mode keeps the vocabulary and optimizer state in RAM on purpose and plans each
             # update against free RAM itself, so the floor would stop every round on a small laptop.
             if _MX250_ATTN_DEVICE is None and avail < self.ram_floor_gb:
-                return [f"RAM low: {avail:.1f} GiB available"], True
+                reasons.append(f"RAM low: {avail:.1f} GiB available")
+                if avail < RAM_CRITICAL_GB: return reasons, True
         except Exception:
             pass
         try:
@@ -7874,10 +7889,11 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
         emit('log', "ROCm profile: gfx=%s arch_supported=%s bf16=%s bnb8=%s budget=%.2f GB" % (
             prof.get("gfx") or "?", prof.get("arch_supported"), prof.get("bf16"), prof.get("bnb8"), memory_config["ram_gb"]))
 
-def _check_updates_between_rounds(emit, stop=None):
+def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
     """Install a newer release and restart. The task that just ended is usually still uploading, and a restart
     would kill that upload: the training loops pass `stop` (true once the user wants to stop), and a release that
-    is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later."""
+    is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later.
+    `resume` says, right before the restart, whether the new client starts training by itself."""
     try:
         mode = _update_mode()
         if mode in ("off", "pending"): return
@@ -7889,7 +7905,7 @@ def _check_updates_between_rounds(emit, stop=None):
             emit('log', f"🔄 Version {version} is ready: restarting as soon as the upload finishes."); emit('status', 'waiting')
             while _upload_active() and not stop(): time.sleep(0.5)
             if stop(): return
-        if check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); _restart_self(resume_training=True)
+        if check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); _restart_self(resume_training=resume())
     except Exception: pass
 
 def _idle_update_start(api, every=1800.0, first=60.0):
@@ -8041,7 +8057,7 @@ def _dash_observe(api, ev, data):
 
 class Api:
     def __init__(self):
-        self.window = None; self.stop_event = threading.Event(); self.thread = None; self._activity_monitor = None
+        self._window = None; self.stop_event = threading.Event(); self.thread = None; self._activity_monitor = None
         self.stop_after_current_event = threading.Event()
         self._hw_changed = False   # GPU/backend picked mid-run; _rs applies it before the next round
         self.auth_token = None; self.username = None; self.server_url = DEFAULT_SERVER
@@ -8075,6 +8091,7 @@ class Api:
     _sinks = ()  # class default: an Api built with __new__ (tests) has no sinks
     max_rounds = 0  # the web entry point sets it from --rounds; 0 = no cap
     no_update = False  # the web entry point sets it from --no-update
+    no_tokenizer = False  # the web and window entry points set it from --no-tokenizer
 
     def _add_sink(self, sink):
         self._sinks = [*self._sinks, sink]  # copy-on-write: emit() iterates a stable snapshot
@@ -8319,7 +8336,8 @@ class Api:
     def _check_updates_between_rounds(self):
         if self.no_update: return
         training = getattr(self, "thread", None) is threading.current_thread()
-        _check_updates_between_rounds(self.emit, (lambda: self.stop_event.is_set() or self.stop_after_current_event.is_set()) if training else None)
+        _check_updates_between_rounds(self.emit, (lambda: self.stop_event.is_set() or self.stop_after_current_event.is_set()) if training else None,
+                                      resume=lambda: self.thread is not None and self.thread.is_alive())
 
     def _round_cap_reached(self, round_count):
         if not self.max_rounds or round_count < self.max_rounds: return False
@@ -8329,7 +8347,7 @@ class Api:
         sac = getattr(self, "stop_after_current_event", None)
         if sac is None: sac = self.stop_after_current_event = threading.Event()
         pending = lambda: sac.is_set()
-        start_tokenizer_loader()
+        if not self.no_tokenizer: start_tokenizer_loader()
         if _GUI_MODE and _HW_PROBE.get("data") is None:
             hw_probe(warm=True)
         self._hw_changed = False
@@ -8392,7 +8410,10 @@ class Api:
             for _ in range(wait_s):
                 if self.stop_event.is_set() or pending(): break
                 time.sleep(1)
-        self.emit('status', 'idle'); self.emit('log', "👋 Training stopped by user.")
+        monitor = getattr(self, "_activity_monitor", None)
+        paused = monitor is not None and monitor._fired        # it sets stop_event too, and has logged its reason
+        by_user = not paused and (self.stop_event.is_set() or pending())
+        self.emit('status', 'idle'); self.emit('log', "👋 Training stopped by user." if by_user else "👋 Training stopped.")
 
 def _apply_gtk_icon_list():
     """GTK backend only: give the WM every real size so it never has to scale one big image."""
@@ -9445,6 +9466,7 @@ def _apply_cli_settings(api, args):
     api.server_url = args.server
     api.max_rounds = args.rounds if args.rounds and args.rounds > 0 else 0
     api.no_update = bool(args.no_update)
+    api.no_tokenizer = bool(args.no_tokenizer)
     if args.backend: api.selected_backend = args.backend
     elif _GPU_PIN is not None: api.selected_backend = "auto"   # likewise: not a CPU/MPS choice saved by the window
     if args.vram_gb > 0: api.vram_gb = args.vram_gb
@@ -9657,6 +9679,7 @@ def run_gui(args):
     api = Api()
     api.server_url = args.server
     api.no_update = bool(args.no_update)
+    api.no_tokenizer = bool(getattr(args, "no_tokenizer", False))   # callers may pass a partial namespace
     _start_stall_watchdog()
     kwargs = {"js_api": api, "width": 1000, "height": 720, "min_size": (320, 240)}
 
@@ -9664,7 +9687,10 @@ def run_gui(args):
     if html_template is None: return 4
 
     html_out = render_client_html(html_template, args.server, updates_managed=args.no_update)
-    window = _create_window_safe("CrowdGPT", render_gui_html(html_out), kwargs); api.window = window
+    # Private on purpose: pywebview builds window.pywebview.api by walking every public attribute of the
+    # js_api object. A public Window led it into the native WinForms form, whose property reads from that
+    # thread could wedge the start ("not responding", no "page loaded").
+    window = _create_window_safe("CrowdGPT", render_gui_html(html_out), kwargs); api._window = window
     api._add_sink(PywebviewSink(window, api._ui_ready))
     _dash_start(api)
     if not args.no_update: _idle_update_start(api)
