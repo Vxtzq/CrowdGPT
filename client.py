@@ -10,6 +10,8 @@ v4.18 changes
   - Linux watchdog: a page showing the login form while signed in (web view reset on its own) is detected within about 12 s and
     the session is put back. On Qt a reload cannot bring the pywebview bridge back (QtWebEngine hit pthread_create EAGAIN /
     bad_alloc, then "Registered new object after initialization"): the client restarts itself and resumes training, at most twice.
+  - Stop after current task: a button (GUI/web) / the x key (terminal dashboard) stops training
+    once the current task finishes and uploads, instead of aborting it. Clicking/pressing again cancels.
 
 v4.17 and older: see git history.
 v4.13 changes
@@ -110,9 +112,12 @@ v1.9 changes (retained):
 
 import os
 
-os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:False")
-os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
+# PYTORCH_{CUDA,ALLOC}_CONF defaults are set after the torch import below: on ROCm
+# builds the CUDA variable (not the HIP one) drives the allocator, and expandable
+# segments there reserve tens of GiB of VA segments on the first allocation
+# (measured: one Block.to(cuda) -> +45 GiB RSS, avail 52 -> 7 GiB). Non-ROCm CUDA
+# keeps expandable segments; ROCm gets them off. User presets always win.
 # torch._inductor spawns one compile worker per core (up to 32) the first time anything in
 # the process graph-compiles, and each worker carries its own copy of the torch runtime:
 # 32 extra processes, about 0.2 GB of resident memory each, for a pool the client never
@@ -167,6 +172,12 @@ except Exception as _e:
 
 import numpy as np
 import torch
+if getattr(torch.version, "hip", None):
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:False")
+    os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:False")
+else:
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:True")
 import torch.nn as nn
 import torch.nn.functional as F
 import requests
@@ -272,7 +283,7 @@ class TimingRecorder:
         self.phase("total", time.monotonic() - self.started, ok=ok, **fields)
 
 
-CLIENT_VERSION = "4.23"
+CLIENT_VERSION = "4.28"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/client.py"
 # The client is not one file any more: `crowd_sparse` is imported lazily, so an install that
@@ -402,9 +413,12 @@ def ed25519_verify(public_key, message, signature):
 
 class AuthRejected(Exception): pass
 class CohortAbort(Exception): pass
+class CohortMemoryAbort(CohortAbort):
+    """A cohort round ran out of accelerator memory (the round cannot fall back to CPU)."""
 class ArchIncompatible(Exception): pass
 class CoordinatorRejected(Exception):
     def __init__(self, message, status=None): super().__init__(message); self.status = status   # HTTP 403 or 426
+class UploadUnconfirmed(Exception): pass   # the delta may have landed, but the coordinator never said so
 
 def _parse_version(v):
     try: return tuple(int(x) for x in str(v).strip().split("-")[0].split(".")[:4])
@@ -435,23 +449,37 @@ def _is_sha256(h): return isinstance(h, str) and len(h) == 64 and all(c in "0123
 # `sha256_clientsparse` (any release before 4.8) must keep working exactly as before.
 _REMOTE_EXTRA = {}
 
-# Modules the low-memory MX250 path imports lazily, each pinned by its own manifest key. They are
-# fetched at first use rather than through the updater: the updater delivers exactly
-# client.py/client.html/crowd_sparse.py, and it is the *old* client that runs during an update,
-# so a release that introduces new modules cannot ship them through that path. Nothing here is
-# executed unless the signed manifest pins its hash.
+# Modules imported lazily (the low-memory MX250 path, the overview dashboard), each pinned by its
+# own manifest key. They are fetched at first use rather than through the updater: the updater
+# delivers exactly client.py/client.html/crowd_sparse.py, and it is the *old* client that runs
+# during an update, so a release that introduces new modules cannot ship them through that path.
+# Nothing here is executed unless the signed manifest pins its hash.
 _EXTRA_MODULES = {
     "mx250_tiled.py": "sha256_mx250tiled",
     "mx250_head.py": "sha256_mx250head",
     "mx250_budget.py": "sha256_mx250budget",
     "mx250_engram_pages.py": "sha256_mx250engrampages",
+    "crowd_dash.py": "sha256_crowddash",
 }
+_MX250_MODULES = [n for n in _EXTRA_MODULES if n.startswith("mx250_")]
 EXTRA_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/"
 
-def _ensure_extra_modules():
-    """Download any pinned module that is missing next to client.py, then let the caller import it."""
+def _extra_module_outdated(name):
+    """True when an update left an older copy of this module next to client.py: the signed release of
+    this exact version pins another hash. A git checkout is left alone, its copy may be work in progress."""
     base = Path(__file__).resolve().parent
-    missing = [n for n in _EXTRA_MODULES if not (base / n).exists()]
+    if (base / ".git").exists(): return False
+    try: src = (base / name).read_text(encoding="utf-8")      # text mode: on Windows it is saved with CRLF
+    except (OSError, UnicodeDecodeError): return False
+    version = _fetch_remote_version()[0]
+    want = _REMOTE_EXTRA.get(name)
+    return version == CLIENT_VERSION and bool(want) and hashlib.sha256(src.encode("utf-8")).hexdigest() != want
+
+def _ensure_extra_modules(names=None, refresh=False):
+    """Download any of these pinned modules (all of them by default) that is missing next to
+    client.py, then let the caller import it. refresh=True replaces the copies already there too."""
+    base = Path(__file__).resolve().parent
+    missing = [n for n in (names or _EXTRA_MODULES) if refresh or not (base / n).exists()]
     if not missing: return
     _fetch_remote_version()      # (re)reads the signed manifest into _REMOTE_EXTRA
     for name in missing:
@@ -559,13 +587,16 @@ def _apply_update(new_files):
             try: tmp.unlink(missing_ok=True)
             except Exception: pass
 
-def check_for_update():
-    if getattr(torch.version, "hip", None) and os.environ.get("CROWDGPT_ROCM_AUTOUPDATE") != "1": return False
+def _newer_release():
+    """(version, files) of a newer signed release, downloaded and checked but not installed, or (None, None)."""
     remote, hash_py, hash_html = _fetch_remote_version()
-    if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return False
+    if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return None, None
     downloaded = _download_new_client(remote, hash_py, hash_html)
-    if downloaded and _apply_update(downloaded): return True
-    return False
+    return (remote, downloaded) if downloaded else (None, None)
+
+def check_for_update():
+    _version, downloaded = _newer_release()
+    return bool(downloaded and _apply_update(downloaded))
 
 def _restart_self(resume_training=False):
     # resume_training=True only when an update lands WHILE training: the new process then logs back in and resumes by itself
@@ -573,7 +604,10 @@ def _restart_self(resume_training=False):
     else: os.environ.pop("CROWDGPT_RESUME_TRAINING", None)
     python = sys.executable; script = str(Path(__file__).resolve()); args = [python, script] + sys.argv[1:]
     if os.name == "nt":
-        subprocess.Popen(args, close_fds=True, creationflags=0x00000008); sys.exit(0)
+        subprocess.Popen(args, close_fds=True, creationflags=0x00000008)
+        # sys.exit in a thread (the training loop, "Update now") ends only that thread and leaves the old window open
+        if threading.current_thread() is not threading.main_thread(): os._exit(0)
+        sys.exit(0)
     else: os.execv(python, args)
 
 CHECKPOINT_DIR = Path(__file__).resolve().parent / "checkpoints"
@@ -676,12 +710,26 @@ def _save_ui_pref(key, value):
         try: _write_private(UI_PREFS_FILE, json.dumps(prefs))
         except OSError as e: log.warning(f"[ui] could not save appearance settings: {e}")
 
-def _update_blocked():
-    return bool(getattr(torch.version, "hip", None)) and os.environ.get("CROWDGPT_ROCM_AUTOUPDATE") != "1"
+ROCM_AUTOUPDATE_DEPRECATED = ("CROWDGPT_ROCM_AUTOUPDATE is deprecated. To disable automated updates, use "
+                              "CROWDGPT_NO_UPDATE=1 instead. Auto-updates for ROCm is now supported by default.")
+_ROCM_AUTOUPDATE_WARNED = threading.Event()
+
+def _no_update_env():
+    """True when the environment turns updates off: CROWDGPT_NO_UPDATE=1, or, on a ROCm build of PyTorch
+    only, the deprecated CROWDGPT_ROCM_AUTOUPDATE=0.
+
+    Until 4.23 CROWDGPT_ROCM_AUTOUPDATE gated updates on ROCm by itself (they ran only when it was 1), so
+    ROCm installs made with install.sh never updated. It no longer blocks anything on its own; any value
+    logs the deprecation warning once, and only 0 is read, as a toggle for CROWDGPT_NO_UPDATE=1 on ROCm."""
+    rocm = os.environ.get("CROWDGPT_ROCM_AUTOUPDATE", "").strip()
+    if rocm and not _ROCM_AUTOUPDATE_WARNED.is_set():
+        _ROCM_AUTOUPDATE_WARNED.set()
+        log.warning(ROCM_AUTOUPDATE_DEPRECATED)
+    rocm_off = rocm == "0" and bool(getattr(torch.version, "hip", None))
+    return os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1" or rocm_off
 
 def _offer_update(emit):
     """'Ask' mode: announce a newer signed release once per version; nothing is downloaded or installed."""
-    if _update_blocked(): return None
     remote, _hp, _hh = _fetch_remote_version()
     if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return None
     if remote not in _UPDATE_PROMPTED:
@@ -916,7 +964,16 @@ HF_MODEL_REPO_ID = "Vxtzq/Crowd-v1.6"
 USE_HF_WEIGHTS = True
 UPLOAD_CHUNK_BYTES = 64 * 1024 * 1024
 MAX_DIRECT_UPLOAD_BYTES = 80 * 1024 * 1024
+# How long a submit (init / chunk / finalize) waits out a transient server or
+# proxy outage before the round is given up. Observed origin outages run
+# 3-7 minutes (Cloudflare 502s); the old fixed counts gave up after ~20s.
+SUBMIT_TRANSIENT_BUDGET_S = 900
 MAX_CHUNK_RETRY = 4
+# A finalize the proxy gives up on (Cloudflare answers 524 after 100 s) keeps running on the
+# coordinator. A retry meanwhile gets 409 "Upload not open"; once the first call is done the
+# server replays its result, or 404s if it kept none. How long to keep asking, and how often:
+FINALIZE_PENDING_WAIT_S = 900
+FINALIZE_PENDING_POLL_S = 30
 
 MODEL_CONFIG = {
     "vocabSize": 151669, "dim": 1536, "nLayers": 24, "nHeads": 16, "nKvHeads": 4,
@@ -936,8 +993,11 @@ DELTA_CODEC = (os.environ.get("CROWDGPT_DELTA_CODEC", "off") or "off").strip().l
 # (`crossCheck.targetDeltaCodec`), so a fleet of 100 volunteers converges on sparse without
 # CROWDGPT_DELTA_CODEC being set on every machine.  An explicit local value still wins: the
 # person running the box is the one who knows its uplink.  `_effective_codec()` reads this.
-_SERVER_CODEC = {"codec": None, "frac": None}
+_SERVER_CODEC = {"codec": None, "frac": None, "engram_codec": None}
 CODEC_CAPABILITY = "sparse"          # advertised as X-Client-Delta-Codec
+ENGRAM_CODEC_CAPABILITY = "q4"       # advertised as X-Client-Engram-Codec
+ENGRAM_Q4_BLOCK = 128                # per-block symmetric 4-bit quantization group size
+ENGRAM_Q4_LEVELS = 7                 # signed levels in [-7, +7], stored as nibble (q + 8)
 # Which sparse container to write. "sk2" is the SparseLoCo configuration (chunk-wise top-k
 # plus 2-bit values, ~2.25 B/entry); "sk1" is the older global top-k at bf16 (6 B/entry).
 # The coordinator picks the decoder from the block magic, so the two sides need no agreement
@@ -953,6 +1013,19 @@ def _effective_codec():
     srv = _SERVER_CODEC.get("codec")
     return srv if srv in ("off", "sparse", "ngd1") else "off"
 
+
+def _effective_engram_codec():
+    """Which engram delta codec this round uses: explicit local env > server instruction > bf16.
+
+    Defaults to ``bf16`` when the server does not advertise ``targetEngramCodec`` so an
+    updated client stays 100% compatible with an older coordinator during rolling upgrades.
+    """
+    env_val = (os.environ.get("CROWDGPT_ENGRAM_CODEC", "") or "").strip().lower()
+    if env_val in ("bf16", "q4"):
+        return env_val
+    srv = _SERVER_CODEC.get("engram_codec")
+    return srv if srv in ("bf16", "q4") else "bf16"
+
 LOSS_CHUNK = 256; UPLOAD_BUFFER_MIN = 25; ALLOWED_BATCH_SIZES = [1, 2, 4, 8, 16, 32, 64, 128]
 SAFETY_MARGIN_GB = 1.0; ALLOCATOR_RESERVE_GB = 0.5; MIN_HEADROOM_GB = 0.25
 # The planner's byte estimate is tight enough that a 512 MiB allocation can
@@ -966,6 +1039,12 @@ PLACEMENT_SAFETY_GB = 1.0
 # CROWDGPT_OPTIM_OFFLOAD: "auto" (default: when the planner keeps more on the GPU with it and
 # enough system RAM is free), "1" (whenever the optimizer is fp32 AdamW on CUDA), "0" (off).
 OFFLOAD_HOST_MARGIN_GB = 2.0
+# Host-RAM guardrail (see _host_ram_footprint_bytes): the VRAM planner budgets only
+# accelerator memory, so anything streamed, offloaded or CPU-fallback lands in system
+# RAM. Keep this much available RAM untouched as reserve for the OS/GUI/allocator
+# slack; CROWDGPT_HOST_RAM_RESERVE_GB overrides it, CROWDGPT_HOST_RAM_GUARD=0 disables
+# the guard (legacy behavior).
+HOST_RAM_RESERVE_GB = 2.0
 CAL_TIME_BUDGET = 90.0; CAL_MIN_MICRO = 3; CAL_MAX_MICRO_HARD = 20
 
 def _calc_model_size():
@@ -1542,15 +1621,7 @@ def _publish_backends(api, data):
             api.selected_backend = pref
     api.emit('backends', {'available': data.get("available") or {"cpu": True},
                           'current': api.selected_backend, 'probing': False})
-    gpus = data.get("gpus") or []
-    saved = _load_saved_gpu_idx()
-    if not gpus:
-        cur = 0
-    elif saved is None or not any(g["idx"] == saved for g in gpus):
-        cur = gpus[0]["idx"]
-    else:
-        cur = saved
-    api.emit('gpus', {'list': gpus, 'current': cur})
+    api.emit('gpus', _gpus_event(data.get("gpus") or []))
 
 
 def _probe_backends_now(api=None):
@@ -1975,11 +2046,45 @@ def _load_saved_gpu_idx():
     return None
 
 
-def _save_saved_gpu_idx(idx):
+def _save_saved_gpu_idx(idx, indices=()):
+    """`index` alone is what every client reads; `indices` is added when several GPUs are ticked."""
     try:
-        GPU_SELECTION_FILE.write_text(json.dumps({"index": int(idx)}))
+        data = {"index": int(idx)}
+        if len(indices) > 1: data["indices"] = [int(i) for i in indices]
+        GPU_SELECTION_FILE.write_text(json.dumps(data))
     except Exception:
         pass
+
+
+def _load_saved_gpus():
+    """Every GPU to train on: the ones named by --gpu/--gpus, else the ones ticked in the window."""
+    if _GPU_PIN is not None: return list(_MULTI_GPU_INDICES) or [_GPU_PIN]
+    try:
+        several = sorted({int(i) for i in json.loads(GPU_SELECTION_FILE.read_text()).get("indices") or []})
+        if len(several) > 1: return several
+    except Exception: pass
+    one = _load_saved_gpu_idx()
+    return [] if one is None else [one]
+
+
+def _gpus_event(gpus):
+    """The page's 'gpus' event: the cards found, the ones ticked, and the first of those."""
+    known = [g["idx"] for g in gpus]
+    picked = [i for i in _load_saved_gpus() if i in known] or known[:1]
+    return {'list': gpus, 'current': picked[0] if picked else 0, 'selected': picked}
+
+
+def _use_ticked_gpus():
+    """Several GPUs ticked in the window turn on the --gpus engine, with the card the model was set up on first.
+    Cards that are gone or that this PyTorch build can't use are left out. --gpu and --gpus are not touched."""
+    global _MULTI_GPU_INDICES
+    if _GPU_PIN is not None: return
+    _MULTI_GPU_INDICES = []
+    if train_backend not in ("CUDA", "ROCM"): return
+    first = train_device.index or 0
+    usable = [i for i in _load_saved_gpus() if i < torch.cuda.device_count() and _check_arch_compat(i)[0]]
+    if first in usable and len(usable) > 1:
+        _MULTI_GPU_INDICES = [first] + [i for i in usable if i != first]
 
 
 def _pick_cuda_device(preferred_idx=None):
@@ -2080,9 +2185,10 @@ def install_hard_vram_cap(device, safety_gb=SAFETY_MARGIN_GB):
     try:
         idx = device.index if device.index is not None else 0
         props = torch.cuda.get_device_properties(idx); total = int(props.total_memory)
-        mx250_trial = os.environ.get("CROWDGPT_MX250_RESERVE075") == "1" and "MX250" in props.name.upper()
+        mx250_trial = (_LOW_VRAM_INDEX == idx or (os.environ.get("CROWDGPT_MX250_RESERVE075") == "1"
+                                                 and "MX250" in props.name.upper()))
         if mx250_trial:
-            safety_gb = 0.75
+            safety_gb = LOW_VRAM_RESERVE_GB
         cap_bytes = max(int(MIN_HEADROOM_GB * 1024**3), total - int(safety_gb * 1024**3))
         frac = max(0.05, min(1.0, cap_bytes / total))
         torch.cuda.set_per_process_memory_fraction(frac, idx)
@@ -2120,18 +2226,42 @@ def _uma_ram_ceiling_gb(idx, total_bytes):
     share = max(0.4, min(1.0, share))
     return total_ram * share / 1024**3
 
+def _cuda_budget_gb(idx):
+    """(GB a CUDA/ROCm card can give to training, whether that memory is shared with the system)."""
+    fb, tb = torch.cuda.mem_get_info(idx)
+    total_gb = tb / 1024**3; free_gb = fb / 1024**3
+    usable = max(0.25, min(total_gb, free_gb) - SAFETY_MARGIN_GB - ALLOCATOR_RESERVE_GB)
+    ceiling = _uma_ram_ceiling_gb(idx, tb)
+    if ceiling is not None: usable = max(0.25, min(usable, ceiling - SAFETY_MARGIN_GB))
+    return round(usable, 2), ceiling is not None
+
+def _xpu_budget_gb(idx):
+    total = int(torch.xpu.get_device_properties(idx).total_memory); free = total
+    try: free, _t = torch.xpu.mem_get_info(idx)
+    except Exception: pass
+    total_gb, free_gb = total / 1024**3, int(free) / 1024**3
+    return round(max(0.25, min(total_gb, free_gb) - SAFETY_MARGIN_GB - ALLOCATOR_RESERVE_GB), 2)
+
+@contextmanager
+def _card_budget(device):
+    """Plan a model for another card of this computer with that card's own free VRAM (and the same VRAM limit).
+    memory_config describes the first card; its budget is back when the block ends."""
+    first = memory_config.get("ram_gb")
+    try:
+        own = _xpu_budget_gb(device.index) if device.type == "xpu" else _cuda_budget_gb(device.index)[0]
+        cap = float(memory_config.get("cap_gb") or 0.0)
+        memory_config["ram_gb"] = min(own, cap) if cap > 0 else own
+    except Exception as e: log.warning(f"[VRAM] could not read the memory of {device}: {e}; using the first card's budget")
+    try: yield
+    finally: memory_config["ram_gb"] = first
+
 def auto_detect_vram_budget():
     global train_backend
     if train_backend in ("CUDA", "ROCM") and torch.cuda.is_available():
         try:
             idx = train_device.index if train_device is not None and train_device.index is not None else 0
-            fb, tb = torch.cuda.mem_get_info(idx)
-            total_gb = tb / 1024**3; free_gb = fb / 1024**3
-            usable = max(0.25, min(total_gb, free_gb) - SAFETY_MARGIN_GB - ALLOCATOR_RESERVE_GB)
-            ceiling = _uma_ram_ceiling_gb(idx, tb)
-            if ceiling is not None: usable = max(0.25, min(usable, ceiling - SAFETY_MARGIN_GB))
-            memory_config.update({"ram_gb": round(usable, 2), "is_auto_detected": True,
-                                  "unified": ceiling is not None}); return
+            usable, unified = _cuda_budget_gb(idx)
+            memory_config.update({"ram_gb": usable, "is_auto_detected": True, "unified": unified}); return
         except Exception: pass
     if train_backend == "MPS":
         try:
@@ -2150,12 +2280,7 @@ def auto_detect_vram_budget():
     if train_backend == "XPU":
         try:
             idx = train_device.index if train_device is not None and train_device.index is not None else 0
-            total = int(torch.xpu.get_device_properties(idx).total_memory); free = total
-            try: free, _t = torch.xpu.mem_get_info(idx)
-            except Exception: pass
-            total_gb, free_gb = total / 1024**3, int(free) / 1024**3
-            usable = max(0.25, min(total_gb, free_gb) - SAFETY_MARGIN_GB - ALLOCATOR_RESERVE_GB)
-            memory_config.update({"ram_gb": round(usable, 2), "is_auto_detected": True}); return
+            memory_config.update({"ram_gb": _xpu_budget_gb(idx), "is_auto_detected": True}); return
         except Exception: pass
     if train_backend == "DIRECTML": memory_config.update({"ram_gb": 1.5, "is_auto_detected": True}); return
     try:
@@ -2178,7 +2303,7 @@ def apply_vram_override(user_gb=0.0):
             if v and float(v) > 0: cap = float(v)
     except ValueError: pass
     new = min(auto, cap) if cap > 0 else auto
-    memory_config["ram_gb"] = round(new, 2)
+    memory_config["ram_gb"] = round(new, 2); memory_config["cap_gb"] = cap
     if cap > 0: memory_config["is_auto_detected"] = False
 
 def has_bitsandbytes():
@@ -2290,7 +2415,7 @@ def _checkpoint_extra_bytes(bs, sl):
 
     Checkpointing retains one block input per layer plus one layer's transient
     working set. Without it every layer's working set stays live until backward.
-    The loss term is not included because `_chunk_ce` remains checkpointed.
+    The loss term is not included: the loss head has its own switch (`use_loss_ckpt`).
     """
     per_layer = bs * sl * (DIM * 12 + MLP_HIDDEN * 3) * 4
     return max(0, (N_LAYERS - 1) * per_layer)
@@ -2317,7 +2442,7 @@ def _initial_use_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8
 def _loss_head_extra_bytes(bs, sl):
     """Conservative extra memory for skipping loss-head checkpointing.
 
-    Without checkpointing `_chunk_ce`, all `sl // loss_chunk` chunks' logits/log-softmax
+    Without the fused head (`_fused_head_loss`), all `sl // loss_chunk` chunks' logits/log-softmax
     tensors stay live until `lo.backward()` (~`bs * sl * VOCAB_SIZE * 4` bytes worst case;
     measured +0.90 GB peak on M1 Max at bs=2, sl=2048).
     """
@@ -2329,9 +2454,10 @@ def _can_disable_loss_checkpoint(bs, sl, u8, budget_gb, margin=1.25):
     return spare > margin * _loss_head_extra_bytes(bs, sl)
 
 def _initial_use_loss_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8):
-    """Decoupled loss-head checkpointing: lets 24–32 GB unified-memory Macs and 16–24 GB
-    fp32 cards skip the expensive vocab-head recompute (and use `pos_step=loss_chunk`) even
-    when the 24 transformer blocks still need checkpointing.
+    """Decoupled loss-head memory saving: True runs the fused head (`_fused_head_loss`, one
+    chunk of logits live); False lets 24–32 GB unified-memory Macs and 16–24 GB fp32 cards
+    keep every chunk's logits for a slightly faster head even when the 24 transformer
+    blocks still need checkpointing.
     """
     if is_cpu or int(gpu_layers) < N_LAYERS or not head_on_gpu or engram_on_gpu: return True
     try: return not _can_disable_loss_checkpoint(bs, sl, u8, memory_config["ram_gb"])
@@ -2510,6 +2636,8 @@ def _hardware_headers(force_mode=None):
     native, can_fp32, can_8bit = _detect_optim_capability()
     if _multi_gpu_heterogeneous():
         autocast_str = "fp32"
+    global _LAST_AUTOCAST
+    if train_backend: _LAST_AUTOCAST = autocast_str   # shown in the overview's GPU box
 
     # NEW in v2.5: report CUDA compute capability so the coordinator can pool
     # same-arch GPUs together in bf16 and fall back to fp32 only for mixed pools.
@@ -2541,6 +2669,7 @@ def _hardware_headers(force_mode=None):
         # requires sparse refuses clients that do not advertise it, at /fl/task time, rather
         # than after a 1.3 GB upload it would throw away.
         "X-Client-Delta-Codec": CODEC_CAPABILITY,
+        "X-Client-Engram-Codec": ENGRAM_CODEC_CAPABILITY,
         # Tells the coordinator this client honors crossCheck.targetLr (so mixed rolling-upgrade
         # cohorts with older clients automatically stay on 1e-4 instead of failing cross-check).
         "X-Client-Target-Lr": "1",
@@ -2977,6 +3106,93 @@ def _available_training_ram():
     headroom = _cgroup_memory_headroom()
     return available if headroom is None else min(available, headroom)
 
+def _host_ram_reserve_bytes():
+    try:
+        gb = float(os.environ.get("CROWDGPT_HOST_RAM_RESERVE_GB", "") or HOST_RAM_RESERVE_GB)
+    except ValueError:
+        gb = HOST_RAM_RESERVE_GB
+    return int(max(0.0, gb) * 1024 ** 3)
+
+def _host_ram_guard_enabled():
+    return (os.environ.get("CROWDGPT_HOST_RAM_GUARD", "1") or "1").strip().lower() not in ("0", "false", "no", "off")
+
+def _dense_param_count():
+    return VOCAB_SIZE * DIM + N_LAYERS * _bytes_per_block_params()
+
+def _host_ram_footprint_bytes(head_on_gpu, gpu_layers, *, optim_offload=False,
+                              engram_on_gpu=False, engram_active=None, unified=False):
+    """Total live host RAM (bytes) once grads + optimizer moments exist, for a placement.
+
+    Counts what the VRAM planner does not: fp32 weights/grads/Adam moments of every
+    CPU-resident dense parameter (16 B/param; the CPU optimizer bucket is always fp32
+    AdamW), the offload optimizer's pinned host copies for GPU-resident parameters
+    (also 16 B/param), the bf16 flat weights held for the whole round, and the engram
+    table + moments in the worst case (every row touched, 8 B/param). On unified-memory
+    backends (MPS/DirectML) GPU-resident parameters live in the same RAM, so they are
+    counted too. Approximate by design: a guardrail, not an accounting ledger.
+    """
+    if engram_active is None: engram_active = ENGRAM_ACTIVE
+    per_block = _bytes_per_block_params(); head_params = VOCAB_SIZE * DIM
+    gpu_layers = max(0, min(N_LAYERS, int(gpu_layers)))
+    resident = gpu_layers * per_block + (head_params if head_on_gpu else 0)
+    cpu_params = _dense_param_count() - resident
+    total = EXPECTED_MODEL_BYTES + cpu_params * 16
+    if engram_active: total += EXPECTED_ENGRAM_BYTES
+    if optim_offload or unified: total += resident * 16
+    if engram_active and not engram_on_gpu:
+        total += EXPECTED_ENGRAM_SIZE * (4 + 8)  # fp32 table + two fp32 moments (worst case)
+    return total
+
+def _host_ram_allocated_now_bytes(head_on_gpu, gpu_layers, *, engram_on_gpu=False,
+                                  engram_active=None, unified=False):
+    """Host bytes already live at model-build time: flat bf16 weights, CPU-resident
+    fp32 weights, the CPU engram table (and, unified, the resident weights)."""
+    if engram_active is None: engram_active = ENGRAM_ACTIVE
+    per_block = _bytes_per_block_params(); head_params = VOCAB_SIZE * DIM
+    gpu_layers = max(0, min(N_LAYERS, int(gpu_layers)))
+    resident = gpu_layers * per_block + (head_params if head_on_gpu else 0)
+    total = EXPECTED_MODEL_BYTES + (_dense_param_count() - resident) * 4
+    if engram_active:
+        total += EXPECTED_ENGRAM_BYTES
+        if not engram_on_gpu: total += EXPECTED_ENGRAM_SIZE * 4
+    if unified: total += resident * 4
+    return total
+
+def _host_ram_fits(total_bytes, allocated_now=0, avail=None):
+    """True when a total host footprint leaves the reserve free. `allocated_now` is the
+    part of the footprint already taken out of `avail` (weights/flats built so far), so
+    only the rest must still fit. Fail-open: an unmeasurable system keeps legacy behavior."""
+    if not _host_ram_guard_enabled(): return True
+    try:
+        if avail is None: avail = _available_training_ram()
+    except Exception:
+        return True
+    return total_bytes - allocated_now <= avail - _host_ram_reserve_bytes()
+
+def _model_on_unified_memory(model):
+    dev_type = getattr(getattr(model, "main_device", None), "type", None)
+    return getattr(model, "backend_name", None) in ("MPS", "DIRECTML") or dev_type in ("mps", "privateuseone")
+
+def _model_host_ram_bytes(model, head_on_gpu=None, gpu_layers=None, engram_on_gpu=None):
+    return _host_ram_footprint_bytes(
+        model.head_on_gpu if head_on_gpu is None else head_on_gpu,
+        model.gpu_layers if gpu_layers is None else gpu_layers,
+        optim_offload=bool(getattr(model, "optim_offload", False)),
+        engram_on_gpu=(bool(getattr(model, "engram_on_gpu", False))
+                       if engram_on_gpu is None else engram_on_gpu),
+        unified=_model_on_unified_memory(model))
+
+def _ladder_host_ram_ok(model, head_on_gpu, gpu_layers, emit, engram_on_gpu=None):
+    """False when moving to this placement would need more host RAM than is available
+    beyond the reserve. Fail-open on any measurement/shape error (legacy behavior)."""
+    if not _host_ram_guard_enabled(): return True
+    try:
+        delta = (_model_host_ram_bytes(model, head_on_gpu, gpu_layers, engram_on_gpu)
+                 - _model_host_ram_bytes(model))
+        return delta <= _available_training_ram() - _host_ram_reserve_bytes()
+    except Exception:
+        return True
+
 
 def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
     """Rung 0 is only used where it was validated: CUDA, fp32 AdamW, stock backprop."""
@@ -2988,11 +3204,25 @@ def _optim_offload_ok(backend_name, device, optim_mode, emit=None):
         avail = _available_training_ram()
     except Exception:
         avail = 0
-    need = _optim_offload_host_bytes() + int(OFFLOAD_HOST_MARGIN_GB * 1024 ** 3)
+    need = _optim_offload_host_bytes()
+    if ENGRAM_ACTIVE: need += EXPECTED_ENGRAM_SIZE * 8  # worst-case engram moments (_EngramAdam)
+    need += int(OFFLOAD_HOST_MARGIN_GB * 1024 ** 3)
     if avail < need:
         if emit: emit('log', f"[OFFLOAD] skipped: {avail / 1024**3:.1f} GB system RAM available, needs ~{need / 1024**3:.1f} GB")
         return False
     return True
+
+def _placement_fixed_bytes(bs, sl, lc, cd):
+    """GPU bytes every placement needs whatever stays resident: activations, two streamed blocks,
+    the loss chunk's logits and the allocator reserve."""
+    return (N_LAYERS * bs * sl * DIM * 4 + bs * sl * (DIM * 12 + MLP_HIDDEN * 3) * 4
+            + _bytes_per_block_params() * cd * 2 + bs * lc * VOCAB_SIZE * 4 * 3
+            + int(ALLOCATOR_RESERVE_GB * 1024 ** 3))
+
+def _min_round_vram_gb(bs=2, sl=MAX_SEQ_LEN, act_bytes=4):
+    """The smallest GPU footprint a round can get down to: every block and the head streamed, loss
+    chunk 32. The defaults are an fp32 pool at the usual cohort batch, since a pool can force fp32."""
+    return (_placement_fixed_bytes(bs, sl, 32, act_bytes) + VOCAB_SIZE * DIM * act_bytes * 2) / 1024 ** 3
 
 def _plan_placement(device, backend_name, budget_gb, bs=1, sl=MAX_SEQ_LEN,
                     u8=False, loss_chunk=LOSS_CHUNK, act_bytes=None, offload=False):
@@ -3005,9 +3235,7 @@ def _plan_placement(device, backend_name, budget_gb, bs=1, sl=MAX_SEQ_LEN,
     cd = act_bytes if act_bytes is not None else (2 if device.type in ("cuda", "xpu") else 4)
     budget = int(max(0.0, budget_gb) * GB); per_block = _bytes_per_block_params(); head_params = VOCAB_SIZE * DIM
     opt_b = 0 if offload else (2 if u8 else 8)   # offload: Adam state lives in host RAM
-    def fixed_cost(lc):
-        return (N_LAYERS * bs * sl * DIM * 4 + bs * sl * (DIM * 12 + MLP_HIDDEN * 3) * 4
-                + per_block * cd * 2 + bs * lc * VOCAB_SIZE * 4 * 3 + int(ALLOCATOR_RESERVE_GB * GB))
+    def fixed_cost(lc): return _placement_fixed_bytes(bs, sl, lc, cd)
     blk_res = per_block * (4 + 4 + opt_b); head_res = head_params * (4 + 4 + opt_b); head_stream = head_params * cd * 2
     lc = loss_chunk
     while lc > 32 and budget - fixed_cost(lc) <= head_stream: lc //= 2
@@ -3049,6 +3277,40 @@ def _sdpa_supports_gqa():
 
 _SDPA_GQA = _sdpa_supports_gqa()
 _MX250_ATTN_DEVICE = None
+# Low-VRAM CUDA mode (the path first tested on the GeForce MX250): 64-query attention tiles, the tied
+# vocabulary weight in RAM, chunked CPU AdamW and paged Engram moments (mx250_*.py modules).
+LOW_VRAM_GB = 2.0             # the "VRAM <= 2 GB" choice turns the mode on
+LOW_VRAM_AUTO_MAX_GB = 4.5    # a cohort OOM on a CUDA card up to this size switches to the mode
+LOW_VRAM_RESERVE_GB = 0.75    # CUDA reserve in the mode (the stock reserve leaves too little on 2 GiB)
+_LOW_VRAM_INDEX = None        # CUDA device index the mode was set up for
+
+def _low_vram_env():
+    v = os.environ.get("CROWDGPT_LOW_VRAM", "").strip().lower()
+    if v in ("1", "true", "yes", "on"): return True
+    if v in ("0", "false", "no", "off"): return False
+    return None
+
+def _low_vram_reason(vram_gb, device_name):
+    """Why the low-VRAM mode should run on this CUDA device, or None. CROWDGPT_LOW_VRAM=0 always wins."""
+    env = _low_vram_env()
+    if env is False: return None
+    if env: return "CROWDGPT_LOW_VRAM=1"
+    if os.environ.get("CROWDGPT_MX250_ATTN64") == "1": return "CROWDGPT_MX250_ATTN64=1"
+    try: gb = float(vram_gb or 0)
+    except (TypeError, ValueError): gb = 0.0
+    if 0 < gb <= LOW_VRAM_GB: return f"VRAM <= {LOW_VRAM_GB:g} GB selected"
+    if "MX250" in str(device_name or "").upper(): return "GeForce MX250 detected"
+    return None
+
+def _low_vram_fallback_ok():
+    """True when a cohort OOM should switch this client to the low-VRAM mode for the next round:
+    CUDA, mode not yet active, not disabled, and a card small enough that the OOM is not just another app."""
+    if train_backend != "CUDA" or _MX250_ATTN_DEVICE is not None or _low_vram_env() is False: return False
+    try:
+        idx = train_device.index if train_device.index is not None else torch.cuda.current_device()
+        total = int(torch.cuda.get_device_properties(idx).total_memory)
+    except Exception: return False
+    return total <= LOW_VRAM_AUTO_MAX_GB * 1024**3
 
 # ---------------------------------------------------------------------------
 # Attention kernels, picked once per device instead of on every forward.
@@ -3065,7 +3327,7 @@ _MX250_ATTN_DEVICE = None
 #            once on a small batch; the fleet keeps its numerics
 #   fastest  time every candidate that passes the check and keep the quickest
 #   legacy   the old inline dispatch, verbatim
-#   sdpa | sdpa_expanded | chunked   force one kernel (checked, then auto order)
+#   sdpa | sdpa_expanded | chunked | sdpa_chunkbwd | flash_metal   force one kernel (checked, then auto order)
 # ---------------------------------------------------------------------------
 
 def _expand_kv_heads(t, nh):
@@ -3084,6 +3346,361 @@ def _attn_sdpa(q, k, v):
 def _attn_sdpa_expanded(q, k, v):
     nh = q.size(1)
     return F.scaled_dot_product_attention(q, _expand_kv_heads(k, nh), _expand_kv_heads(v, nh), is_causal=True)
+
+_ATTN_BWD_CHUNK = 512   # query rows per backward step; 256: 79 ms, 512: 56, 1024: 61 (M1 Max)
+
+class _SdpaChunkedBackward(torch.autograd.Function):
+    """SDPA's causal forward with a backward that recomputes the probabilities per query chunk.
+
+    MPS, M1 Max, bs 2, seq 2048, 16/4 heads, hd 96: SDPA's forward is 7 ms but its
+    backward 77 ms, and it keeps ~800 MiB per block for that backward. This keeps q, k,
+    v and the output (294 MiB per compiled block) and recomputes each chunk's
+    probabilities against only the keys it can see, skipping the masked half: 56 ms
+    forward+backward. Grouped KV heads are folded into the row axis instead of copied.
+    """
+
+    @staticmethod
+    def forward(ctx, q, k, v, cs):
+        o = F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)
+        ctx.save_for_backward(q, k, v, o); ctx.cs = cs
+        return o
+
+    @staticmethod
+    def backward(ctx, do):
+        q, k, v, o = ctx.saved_tensors; cs = ctx.cs
+        B, H, T, D = q.shape; KV = k.size(1); R = H // KV; scale = 1.0 / math.sqrt(D)
+        qg = q.reshape(B, KV, R, T, D); dog = do.reshape(B, KV, R, T, D)
+        delta = (do * o).sum(-1, keepdim=True).reshape(B, KV, R, T, 1)
+        dq = torch.empty_like(qg); dk = torch.zeros_like(k); dv = torch.zeros_like(v)
+        for i in range(0, T, cs):
+            e = min(i + cs, T); n = e - i
+            qs = qg[:, :, :, i:e].reshape(B, KV, R * n, D)
+            dos = dog[:, :, :, i:e].reshape(B, KV, R * n, D)
+            ke, ve = k[:, :, :e], v[:, :, :e]
+            s = (qs @ ke.transpose(-2, -1)).mul_(scale).view(B, KV, R, n, e)
+            s.masked_fill_(~torch.ones(n, e, dtype=torch.bool, device=q.device).tril(i), float("-inf"))
+            p = torch.softmax(s, -1).view(B, KV, R * n, e)
+            dv[:, :, :e] += p.transpose(-2, -1) @ dos
+            ds = dos @ ve.transpose(-2, -1)                     # dP, then dS in place
+            ds.sub_(delta[:, :, :, i:e].reshape(B, KV, R * n, 1)).mul_(p).mul_(scale)
+            dq[:, :, :, i:e] = (ds @ ke).view(B, KV, R, n, D)
+            dk[:, :, :e] += ds.transpose(-2, -1) @ qs
+        return dq.view_as(q), dk, dv, None
+
+def _attn_sdpa_chunkbwd(q, k, v, cs=None):
+    return _SdpaChunkedBackward.apply(q, k, v, cs or _ATTN_BWD_CHUNK)
+
+# ---------------------------------------------------------------------------
+# flash_metal: fused causal attention in Metal for MPS (fp32, head dim 96).
+#
+# Forward: per 32 queries, online softmax over 16-key blocks; saves the row
+# log-sum-exp. Backward (FlashAttention-2 split, nothing T x T, no partials):
+#   fm_dq    query-outer: recompute P from the log-sum-exp, dQ += dS K
+#   fm_dkdv  key-outer, one query head per threadgroup; dK, dV summed over each
+#            KV head's query heads afterwards
+# M1 Max, bs 2, seq 2048, 16/4 heads: fwd 9.8 + dq 10.1 + dkdv 19.4 ms, about
+# 40 ms fwd+bwd vs 58 for sdpa_chunkbwd and 85 for SDPA. Compiled, sdpa_chunkbwd's
+# PyTorch backward is fused by inductor (44 ms) while this stays 40, so end to end
+# it is +2-4% (1168 -> 1211 tok/s; 933 -> 952 at the 12 GB plan): opt-in for now,
+# via CROWDGPT_ATTN=flash_metal, or CROWDGPT_ATTN=fastest when it wins the timing.
+#
+# The register file is the constraint: about 36 live 8x8 fp32 matrices per
+# thread fit; more spill and run up to 9x slower. Hence K/V live in threadgroup
+# memory in fm_dkdv, and every shape and stride is a compile-time constant (one
+# library per layout, cached). Started from crowd_flash (mps/flash-attention-rope).
+# ---------------------------------------------------------------------------
+
+_FM_COMMON = r"""
+#include <metal_simdgroup_matrix>
+using namespace metal;
+constant constexpr uint D = 96, DP = 100, BQ = 32, BK = 16, NTHREADS = 128, BKV = 32;
+constant constexpr uint T = %(T)du, H = %(H)du, KVH = %(KVH)du, R = H / KVH;
+constant constexpr uint QSB = %(qsb)du, QSH = %(qsh)du, QST = %(qst)du;
+constant constexpr uint KSB = %(ksb)du, KSH = %(ksh)du, KST = %(kst)du;
+constant constexpr uint VSB = %(vsb)du, VSH = %(vsh)du, VST = %(vst)du;
+constant constexpr uint GSB = %(gsb)du, GSH = %(gsh)du, GST = %(gst)du;
+constant constexpr float SCALE = 0.10206207261596575f;   // 1 / sqrt(96)
+typedef simdgroup_matrix<float, 8, 8> M8;
+// Lane -> (row fr, columns fc and fc + 1) of an 8x8 simdgroup matrix's thread_elements().
+#define FM_FRAG ushort qid = lane / 4, fr = (qid & 4) + (lane / 2) %% 4, fc = (qid & 2) * 2 + (lane %% 2) * 2;
+"""
+
+_FM_FWD = r"""
+[[max_total_threads_per_threadgroup(128)]]
+kernel void fm_fwd(device const float* q, device const float* k, device const float* v,
+                   device float* o, device float* lse,
+                   uint tg [[threadgroup_position_in_grid]], uint ltid [[thread_position_in_threadgroup]]) {
+    threadgroup float Ks[BK][DP];
+    threadgroup float Vs[BK][DP];
+    const uint nqb = T / BQ;
+    uint bh = tg / nqb, qb = tg % nqb, b = bh / H, h = bh % H, kvh = h / R;
+    uint sg = ltid / 32, lane = ltid % 32, r0 = qb * BQ + sg * 8;
+    FM_FRAG
+    uint qi = r0 + fr;
+    M8 Qt[D / 8], Ot[D / 8];
+    for (uint d = 0; d < D / 8; d++) { simdgroup_load(Qt[d], q + b * QSB + h * QSH + r0 * QST + d * 8, QST); Ot[d] = M8(0); }
+    float mrow = -INFINITY, lrow = 0;
+    for (uint j0 = 0; j0 < qb * BQ + BQ; j0 += BK) {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint idx = ltid; idx < BK * D / 4; idx += NTHREADS) {
+            uint r = idx / (D / 4), c4 = idx % (D / 4);
+            ((threadgroup float4*)&Ks[r][c4 * 4])[0] = ((const device float4*)(k + b * KSB + kvh * KSH + (j0 + r) * KST))[c4];
+            ((threadgroup float4*)&Vs[r][c4 * 4])[0] = ((const device float4*)(v + b * VSB + kvh * VSH + (j0 + r) * VST))[c4];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (j0 > r0 + 7) continue;                   // the whole block is in this simdgroup's future
+        M8 S0(0), S1(0);
+        for (uint d = 0; d < D / 8; d++) {
+            M8 K0; simdgroup_load(K0, &Ks[0][d * 8], DP, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(S0, Qt[d], K0, S0);
+            M8 K1; simdgroup_load(K1, &Ks[8][d * 8], DP, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(S1, Qt[d], K1, S1);
+        }
+        thread auto& e0 = S0.thread_elements();
+        thread auto& e1 = S1.thread_elements();
+        float a0 = (j0 + fc     <= qi) ? e0[0] * SCALE : -INFINITY;
+        float a1 = (j0 + fc + 1 <= qi) ? e0[1] * SCALE : -INFINITY;
+        float c0 = (j0 + 8 + fc     <= qi) ? e1[0] * SCALE : -INFINITY;
+        float c1 = (j0 + 8 + fc + 1 <= qi) ? e1[1] * SCALE : -INFINITY;
+        float mx = max(max(a0, a1), max(c0, c1));
+        mx = max(mx, simd_shuffle_xor(mx, 1)); mx = max(mx, simd_shuffle_xor(mx, 8));
+        float mnew = max(mrow, mx), alpha = exp(mrow - mnew);
+        a0 = exp(a0 - mnew); a1 = exp(a1 - mnew); c0 = exp(c0 - mnew); c1 = exp(c1 - mnew);
+        float sm = a0 + a1 + c0 + c1; sm += simd_shuffle_xor(sm, 1); sm += simd_shuffle_xor(sm, 8);
+        lrow = lrow * alpha + sm; mrow = mnew;
+        e0[0] = a0; e0[1] = a1; e1[0] = c0; e1[1] = c1;
+        for (uint d = 0; d < D / 8; d++) {
+            thread auto& oe = Ot[d].thread_elements(); oe[0] *= alpha; oe[1] *= alpha;
+            M8 V0; simdgroup_load(V0, &Vs[0][d * 8], DP);
+            simdgroup_multiply_accumulate(Ot[d], S0, V0, Ot[d]);
+            M8 V1; simdgroup_load(V1, &Vs[8][d * 8], DP);
+            simdgroup_multiply_accumulate(Ot[d], S1, V1, Ot[d]);
+        }
+    }
+    float inv = 1.0f / lrow;
+    for (uint d = 0; d < D / 8; d++) {
+        thread auto& oe = Ot[d].thread_elements(); oe[0] *= inv; oe[1] *= inv;
+        simdgroup_store(Ot[d], o + ((b * T + r0) * H + h) * D + d * 8, H * D);   // [B, T, H, D]
+    }
+    if (fc == 0) lse[(b * H + h) * T + qi] = mrow + log(lrow);
+}
+"""
+
+_FM_BWD = r"""
+[[max_total_threads_per_threadgroup(128)]]
+kernel void fm_dq(device const float* q, device const float* k, device const float* v,
+                  device const float* dO, device const float* lse, device const float* delta, device float* dq,
+                  uint tg [[threadgroup_position_in_grid]], uint ltid [[thread_position_in_threadgroup]]) {
+    threadgroup float Ks[BK][DP];
+    threadgroup float Vs[BK][DP];
+    const uint nqb = T / BQ;
+    uint bh = tg / nqb, qb = tg % nqb, b = bh / H, h = bh % H, kvh = h / R;
+    uint sg = ltid / 32, lane = ltid % 32, r0 = qb * BQ + sg * 8;
+    FM_FRAG
+    float L = lse[(b * H + h) * T + r0 + fr], Dl = delta[(b * H + h) * T + r0 + fr];
+    M8 Qt[D / 8], dOt[D / 8];
+    for (uint d = 0; d < D / 8; d++) {
+        simdgroup_load(Qt[d], q + b * QSB + h * QSH + r0 * QST + d * 8, QST);
+        simdgroup_load(dOt[d], dO + b * GSB + h * GSH + r0 * GST + d * 8, GST);
+    }
+    M8 dQ[D / 8];
+    for (uint d = 0; d < D / 8; d++) dQ[d] = M8(0);
+    for (uint j0 = 0; j0 < qb * BQ + BQ; j0 += BK) {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint idx = ltid; idx < BK * D / 4; idx += NTHREADS) {
+            uint r = idx / (D / 4), c4 = idx % (D / 4);
+            ((threadgroup float4*)&Ks[r][c4 * 4])[0] = ((const device float4*)(k + b * KSB + kvh * KSH + (j0 + r) * KST))[c4];
+            ((threadgroup float4*)&Vs[r][c4 * 4])[0] = ((const device float4*)(v + b * VSB + kvh * VSH + (j0 + r) * VST))[c4];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint kt = 0; kt < BK / 8; kt++) {
+            uint jb = j0 + kt * 8;
+            if (jb > r0 + 7) break;
+            M8 S(0);
+            for (uint d = 0; d < D / 8; d++) {
+                M8 Kt; simdgroup_load(Kt, &Ks[kt * 8][d * 8], DP, ulong2(0, 0), true);
+                simdgroup_multiply_accumulate(S, Qt[d], Kt, S);
+            }
+            M8 dP(0);
+            for (uint d = 0; d < D / 8; d++) {
+                M8 Vt; simdgroup_load(Vt, &Vs[kt * 8][d * 8], DP, ulong2(0, 0), true);
+                simdgroup_multiply_accumulate(dP, dOt[d], Vt, dP);
+            }
+            thread auto& e = S.thread_elements();
+            thread auto& g = dP.thread_elements();
+            float p0 = (jb + fc     <= r0 + fr) ? exp(e[0] * SCALE - L) : 0.0f;
+            float p1 = (jb + fc + 1 <= r0 + fr) ? exp(e[1] * SCALE - L) : 0.0f;
+            e[0] = p0 * (g[0] - Dl) * SCALE; e[1] = p1 * (g[1] - Dl) * SCALE;   // S now holds dS
+            for (uint d = 0; d < D / 8; d++) {
+                M8 Kd; simdgroup_load(Kd, &Ks[kt * 8][d * 8], DP);
+                simdgroup_multiply_accumulate(dQ[d], S, Kd, dQ[d]);
+            }
+        }
+    }
+    for (uint d = 0; d < D / 8; d++) simdgroup_store(dQ[d], dq + ((b * T + r0) * H + h) * D + d * 8, H * D);
+}
+
+[[max_total_threads_per_threadgroup(128)]]
+kernel void fm_dkdv(device const float* q, device const float* k, device const float* v,
+                    device const float* dO, device const float* lse, device const float* delta,
+                    device float* dk, device float* dv,
+                    uint tg [[threadgroup_position_in_grid]], uint ltid [[thread_position_in_threadgroup]]) {
+    threadgroup float Ks[BKV][DP];
+    threadgroup float Vs[BKV][DP];
+    threadgroup float Qs[8][DP];
+    threadgroup float Gs[8][DP];
+    threadgroup float Ls[8], Dls[8];
+    const uint nkb = T / BKV;
+    uint bh = tg / nkb, kb = tg % nkb, b = bh / H, h = bh % H, kvh = h / R;
+    uint sg = ltid / 32, lane = ltid % 32, j0 = kb * BKV, js = j0 + sg * 8;
+    FM_FRAG
+    for (uint idx = ltid; idx < BKV * D / 4; idx += NTHREADS) {
+        uint r = idx / (D / 4), c4 = idx % (D / 4);
+        ((threadgroup float4*)&Ks[r][c4 * 4])[0] = ((const device float4*)(k + b * KSB + kvh * KSH + (j0 + r) * KST))[c4];
+        ((threadgroup float4*)&Vs[r][c4 * 4])[0] = ((const device float4*)(v + b * VSB + kvh * VSH + (j0 + r) * VST))[c4];
+    }
+    M8 dK[D / 8], dV[D / 8];
+    for (uint d = 0; d < D / 8; d++) { dK[d] = M8(0); dV[d] = M8(0); }
+    for (uint i0 = j0; i0 < T; i0 += 8) {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint idx = ltid; idx < 8 * D / 4; idx += NTHREADS) {
+            uint r = idx / (D / 4), c4 = idx % (D / 4);
+            ((threadgroup float4*)&Qs[r][c4 * 4])[0] = ((const device float4*)(q + b * QSB + h * QSH + (i0 + r) * QST))[c4];
+            ((threadgroup float4*)&Gs[r][c4 * 4])[0] = ((const device float4*)(dO + b * GSB + h * GSH + (i0 + r) * GST))[c4];
+        }
+        if (ltid < 8) { Ls[ltid] = lse[(b * H + h) * T + i0 + ltid]; Dls[ltid] = delta[(b * H + h) * T + i0 + ltid]; }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (i0 + 7 < js) continue;                   // every query of the block precedes every key
+        M8 S(0), dP(0);                              // [keys x queries]
+        for (uint d = 0; d < D / 8; d++) {
+            M8 K8; simdgroup_load(K8, &Ks[sg * 8][d * 8], DP);
+            M8 QT; simdgroup_load(QT, &Qs[0][d * 8], DP, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(S, K8, QT, S);
+        }
+        for (uint d = 0; d < D / 8; d++) {
+            M8 V8; simdgroup_load(V8, &Vs[sg * 8][d * 8], DP);
+            M8 GT; simdgroup_load(GT, &Gs[0][d * 8], DP, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(dP, V8, GT, dP);
+        }
+        thread auto& e = S.thread_elements();
+        thread auto& g = dP.thread_elements();
+        uint kj = js + fr;
+        float p0 = (kj <= i0 + fc)     ? exp(e[0] * SCALE - Ls[fc])     : 0.0f;
+        float p1 = (kj <= i0 + fc + 1) ? exp(e[1] * SCALE - Ls[fc + 1]) : 0.0f;
+        e[0] = p0; e[1] = p1;                                                    // S now holds P^T
+        g[0] = p0 * (g[0] - Dls[fc]) * SCALE; g[1] = p1 * (g[1] - Dls[fc + 1]) * SCALE;   // dP now dS^T
+        for (uint d = 0; d < D / 8; d++) {
+            M8 G; simdgroup_load(G, &Gs[0][d * 8], DP);
+            simdgroup_multiply_accumulate(dV[d], S, G, dV[d]);
+        }
+        for (uint d = 0; d < D / 8; d++) {
+            M8 Q; simdgroup_load(Q, &Qs[0][d * 8], DP);
+            simdgroup_multiply_accumulate(dK[d], dP, Q, dK[d]);
+        }
+    }
+    for (uint d = 0; d < D / 8; d++) {                // per query head: [B, H, T, D]
+        simdgroup_store(dK[d], dk + ((b * H + h) * T + js) * D + d * 8, D);
+        simdgroup_store(dV[d], dv + ((b * H + h) * T + js) * D + d * 8, D);
+    }
+}
+"""
+
+_FM_LIBS = {}
+
+def _fm_ready(t):
+    """A [B, H, T, 96] view the kernels can read: unit last stride, 16-byte-aligned rows."""
+    if t.stride(-1) == 1 and t.storage_offset() % 4 == 0 and all(s % 4 == 0 for s in t.stride()[:3]):
+        return t
+    return t.contiguous()
+
+def _fm_library(q, k, v, g=None):
+    key = (q.shape[1], k.shape[1], q.shape[2], q.stride()[:3], k.stride()[:3], v.stride()[:3],
+           None if g is None else g.stride()[:3])
+    lib = _FM_LIBS.get(key)
+    if lib is None:
+        gs = (0, 0, 0) if g is None else g.stride()[:3]
+        p = dict(T=q.shape[2], H=q.shape[1], KVH=k.shape[1],
+                 qsb=q.stride(0), qsh=q.stride(1), qst=q.stride(2), ksb=k.stride(0), ksh=k.stride(1), kst=k.stride(2),
+                 vsb=v.stride(0), vsh=v.stride(1), vst=v.stride(2), gsb=gs[0], gsh=gs[1], gst=gs[2])
+        lib = _FM_LIBS[key] = torch.mps.compile_shader(_FM_COMMON % p + (_FM_FWD if g is None else _FM_BWD))
+    return lib
+
+def _fm_forward(q, k, v):
+    """(o in [B, T, H, D] memory, lse [B, H, T]) for [B, H, T, D] q and [B, KVH, T, D] k, v."""
+    q, k, v = _fm_ready(q), _fm_ready(k), _fm_ready(v)
+    B, H, T, D = q.shape
+    o = q.new_empty(B, T, H, D)
+    lse = q.new_empty(B, H, T)
+    _fm_library(q, k, v).fm_fwd(q, k, v, o, lse, threads=B * H * (T // 32) * 128, group_size=128)
+    return o, lse
+
+def _fm_backward(q, k, v, o, lse, do):
+    """dq in [B, T, H, D] memory, dk and dv as [B, KVH, T, D]; o and do are [B, T, H, D]."""
+    q, k, v = _fm_ready(q), _fm_ready(k), _fm_ready(v)
+    B, H, T, D = q.shape
+    KVH = k.shape[1]
+    g = _fm_ready(do.transpose(1, 2))
+    delta = (do * o).sum(-1).transpose(1, 2).contiguous()          # rowsum(dO * O): [B, H, T]
+    dq = q.new_empty(B, T, H, D)
+    dkh = q.new_empty(B, H, T, D)
+    dvh = q.new_empty(B, H, T, D)
+    lib = _fm_library(q, k, v, g)
+    lib.fm_dq(q, k, v, g, lse, delta, dq, threads=B * H * (T // 32) * 128, group_size=128)
+    lib.fm_dkdv(q, k, v, g, lse, delta, dkh, dvh, threads=B * H * (T // 32) * 128, group_size=128)
+    if H == KVH: return dq, dkh, dvh
+    return dq, dkh.view(B, KVH, H // KVH, T, D).sum(2), dvh.view(B, KVH, H // KVH, T, D).sum(2)
+
+def _fm_register_ops():
+    """Expose the kernels as custom ops: opaque to torch.compile, so compiled blocks keep one graph."""
+    if hasattr(torch.ops, "crowdgpt") and hasattr(torch.ops.crowdgpt, "flash_metal_fwd"):
+        return True    # registered by another import of this file (the bench loads it under its own name)
+    lib = torch.library
+
+    @lib.custom_op("crowdgpt::flash_metal_fwd", mutates_args=())
+    def _fwd_op(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        return _fm_forward(q, k, v)
+
+    @_fwd_op.register_fake
+    def _(q, k, v):
+        B, H, T, D = q.shape
+        return q.new_empty(B, T, H, D), q.new_empty(B, H, T)
+
+    @lib.custom_op("crowdgpt::flash_metal_bwd", mutates_args=())
+    def _bwd_op(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, o: torch.Tensor, lse: torch.Tensor,
+                do: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        return _fm_backward(q, k, v, o, lse, do)
+
+    @_bwd_op.register_fake
+    def _(q, k, v, o, lse, do):
+        B, H, T, D = q.shape
+        return q.new_empty(B, T, H, D), k.new_empty(k.shape), v.new_empty(v.shape)
+
+    def _setup(ctx, inputs, output):
+        ctx.save_for_backward(*inputs, *output)
+
+    def _backward(ctx, do, _dlse):
+        q, k, v, o, lse = ctx.saved_tensors
+        dq, dk, dv = torch.ops.crowdgpt.flash_metal_bwd(q, k, v, o, lse, do.contiguous())
+        return dq.transpose(1, 2), dk, dv
+
+    _fwd_op.register_autograd(_backward, setup_context=_setup)
+    return True
+
+try:
+    _FLASH_METAL_OK = (hasattr(torch, "mps") and hasattr(torch.mps, "compile_shader")
+                       and hasattr(torch.library, "custom_op") and _fm_register_ops())
+except Exception as _fm_exc:    # pragma: no cover - old torch or a registration clash: SDPA paths only
+    log.debug(f"flash_metal unavailable: {_fm_exc}")
+    _FLASH_METAL_OK = False
+
+def _attn_flash_metal(q, k, v):
+    """Fused Metal attention on MPS; any shape it does not cover takes the chunked-backward SDPA."""
+    if (_FLASH_METAL_OK and q.device.type == "mps" and q.dtype == torch.float32 and k.dtype == torch.float32
+            and v.dtype == torch.float32 and q.size(-1) == 96 and q.size(2) >= 32 and q.size(2) % 32 == 0
+            and q.size(1) % k.size(1) == 0 and k.shape[2:] == q.shape[2:] and v.shape == k.shape):
+        o, _ = torch.ops.crowdgpt.flash_metal_fwd(q, k, v)
+        return o.transpose(1, 2)
+    return _attn_sdpa_chunkbwd(q, k, v) if _SDPA_GQA else _attn_sdpa(q, k, v)
 
 def _attn_chunked(q, k, v, cs=64):
     """Causal attention in 64-row query chunks with an fp32 softmax."""
@@ -3133,8 +3750,9 @@ def _attn_legacy(q, k, v):
 _ATTN_KERNELS = {
     "sdpa": _attn_sdpa, "sdpa_expanded": _attn_sdpa_expanded, "chunked": _attn_chunked,
     "sdpa_host": _attn_sdpa_host, "mx250": _attn_mx250, "legacy": _attn_legacy,
+    "sdpa_chunkbwd": _attn_sdpa_chunkbwd, "flash_metal": _attn_flash_metal,
 }
-_ATTN_FORCEABLE = ("sdpa", "sdpa_expanded", "chunked")
+_ATTN_FORCEABLE = ("sdpa", "sdpa_expanded", "chunked", "sdpa_chunkbwd", "flash_metal")
 _ATTN_CHOICE = {}    # (device.type, device.index) -> kernel name
 _ATTN_REPORT = {}    # same key -> what _select_attention measured, for logs and the bench
 
@@ -3143,7 +3761,9 @@ except AttributeError:            # torch < 2.3: nothing can be compiling
     def _torch_is_compiling(): return False
 
 def _attn_key(device):
-    return (device.type, device.index)
+    # The model selects on torch.device("mps"), but its tensors report mps:0.
+    index = device.index if device.index is not None or device.type == "cpu" else 0
+    return (device.type, index)
 
 def _attn_default_order(device):
     """The kernels the old inline dispatch tried on ``device``, in its order."""
@@ -3152,6 +3772,13 @@ def _attn_default_order(device):
     if device.type == 'cuda' and getattr(torch.version, 'hip', None):
         if os.environ.get('CROWDGPT_ROCM_SDPA', _rocm_sdpa_default()) != '0': return ["sdpa", "chunked"]
         return ["chunked"]
+    # MPS: SDPA's own backward is 77 ms of 84 per block; same forward, chunked backward.
+    # flash_metal goes first where its shader compiles: +3.7% over sdpa_chunkbwd end to end
+    # (M1 Max, production shape). The setup check still verifies it before training uses it.
+    if device.type == 'mps':
+        order = ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"] if _SDPA_GQA else ["sdpa", "sdpa_expanded"]
+        if _FLASH_METAL_OK and HEAD_DIM == 96: order = ["flash_metal"] + order
+        return order
     return ["sdpa", "sdpa_expanded"]
 
 def _attention_kernel(device):
@@ -3398,6 +4025,8 @@ def _predict_compiled(device=None):
         return False
     if dev is not None and _is_directml_device(dev):
         return False
+    if dev is not None and _inductor_skip_reason(dev):
+        return False
     nn_mod = getattr(nn, "Module", None)
     if nn_mod is None or not hasattr(nn_mod, "compile"):
         return False
@@ -3405,6 +4034,23 @@ def _predict_compiled(device=None):
 
 def _compile_backend():
     return (os.environ.get("CROWDGPT_COMPILE_BACKEND") or "inductor").strip()
+
+def _inductor_skip_reason(dev, autocast=(False, None)):
+    """Why inductor would leave the blocks eager on this CUDA device, or None.
+
+    Triton needs compute capability 7.0+. Below 8.0, inductor skips bf16 graphs with only a
+    warning, so a warm-up under bf16 autocast passes and the blocks still run eager (dynamo then
+    keeps that code eager for the rest of the process, fp32 calls included).
+    """
+    if getattr(dev, "type", None) != "cuda" or getattr(torch.version, "hip", None) or _compile_backend() != "inductor":
+        return None
+    try: major, minor = torch.cuda.get_device_capability(dev)
+    except Exception: return None
+    if major < 7:
+        return f"Triton needs CUDA compute capability 7.0+, this GPU is {major}.{minor}"
+    if autocast and autocast[0] and autocast[1] is torch.bfloat16 and major < 8:
+        return f"inductor does not compile bf16 below compute capability 8.0, this GPU is {major}.{minor}"
+    return None
 
 def _set_block_compiled(block, on, backend="inductor"):
     if on: block.compile(backend=backend, dynamic=False)
@@ -3431,11 +4077,25 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
     if not hasattr(nn.Module, "compile"):
         _COMPILE_RUNTIME_OK = False
         model._compile_status = "unsupported (torch too old)"; say(f"⚙️ torch.compile skipped: torch {torch.__version__} has no nn.Module.compile"); return False
+    reason = _inductor_skip_reason(dev, autocast)
+    if reason:
+        _COMPILE_RUNTIME_OK = False
+        model._compile_status = f"unsupported ({reason})"; say(f"⚙️ torch.compile skipped: {reason}; the blocks run eager"); return False
     ids = _resident_block_ids(model)
     if not ids:
         _COMPILE_RUNTIME_OK = False
         model._compile_status = "no resident blocks"; say("⚙️ torch.compile skipped: every block is streamed from RAM"); return False
     backend = _compile_backend()
+    if backend == "inductor" and dev.type == "cuda":
+        # Inductor on CUDA/ROCm generates Triton kernels; without Triton the warm-up
+        # below runs codegen subprocesses and allocates heavily before failing. Probe
+        # cheaply and stay eager instead (CPU/MPS inductor does not need Triton).
+        try:
+            import triton  # noqa: F401
+        except ImportError:
+            _COMPILE_RUNTIME_OK = False
+            model._compile_status = "off (no triton)"
+            say("⚙️ torch.compile skipped: no working Triton installation; running eager"); return False
     try:
         for i in ids: _set_block_compiled(model.blocks[i], True, backend)
         model._compiled_blocks = set(ids)
@@ -3878,7 +4538,7 @@ class HeartbeatManager:
         while not self.shutdown.is_set() and not self.se.is_set():
             try:
                 tid = self.tid
-                r = _get_with_failover(self.srv, "/fl/heartbeat", headers=self.h, timeout=10,
+                r = _get_with_failover(self.srv, "/fl/heartbeat", headers=self.h, timeout=30,
                                        params={"taskId": tid} if tid else None,
                                        emit=self.emit, se=self.se)
                 try: hj = r.json() if r.status_code == 200 else {}
@@ -3893,13 +4553,13 @@ class HeartbeatManager:
                     detail = "client blocked by the coordinator"
                     recorded = self._reject(f"coordinator rejected: {detail}")
                     try:   # heartbeat says only "blocked"; round_status carries the reason
-                        r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=10)
+                        r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=30)
                         if r.status_code == 403 and _http_detail(r) and self._reject(f"coordinator rejected: HTTP 403 — {_http_detail(r)}"):
                             detail = _http_detail(r)
                     except Exception: pass
                     if recorded: self._log_refusal(detail)
                     return
-                r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=10)
+                r = requests.get(f"{self.srv}/fl/round_status", headers=self.h, timeout=30)
                 if r.status_code == 403:
                     detail = _http_detail(r) or "forbidden"
                     if self._reject(f"coordinator rejected: HTTP 403 — {detail}"): self._log_refusal(detail)
@@ -3915,7 +4575,7 @@ class HeartbeatManager:
             except Exception: pass
             self.shutdown.wait(timeout=15)
 
-def wait_for_round(srv, h, se, emit):
+def wait_for_round(srv, h, se, emit, stop_after=None):
     overlay_on = False
     last_error = None
     last_cutoff_round = None
@@ -3926,7 +4586,7 @@ def wait_for_round(srv, h, se, emit):
     def hide():
         nonlocal overlay_on
         if overlay_on: emit('overlay_hide', {}); overlay_on = False
-    while not se.is_set():
+    while not se.is_set() and not (stop_after is not None and stop_after.is_set()):
         try:
             r = _get_with_failover(srv, "/fl/round_status", headers=h, timeout=30,
                                    emit=emit, se=se)
@@ -3943,7 +4603,7 @@ def wait_for_round(srv, h, se, emit):
                         last_cutoff_round = round_number
                 emit('status', 'waiting'); show_wait()
                 for _ in range(30):
-                    if se.is_set(): hide(); return None
+                    if se.is_set() or (stop_after is not None and stop_after.is_set()): hide(); return None
                     time.sleep(1)
             elif r.status_code == 403:
                 detail = _http_detail(r); hide()
@@ -4000,9 +4660,9 @@ def _wait_auth_rejected(se, emit, state=[0.0, 30.0]):
                 "If this persists, press Logout and sign in again.")
     se.wait(state[1]); state[1] = min(300.0, state[1] * 2)
 
-def fetch_task_metadata(srv, h, se, emit, hb=None):
+def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
     bad_4xx = 0
-    while not se.is_set() and (not hb or not hb.should_stop()):
+    while not se.is_set() and not (stop_after is not None and stop_after.is_set()) and (not hb or not hb.should_stop()):
         try:
             r = _get_with_failover(srv, "/fl/task?format=bf16&skip_weights=true",
                                    headers={**(h or {}), **_hardware_headers()},
@@ -4032,7 +4692,7 @@ def fetch_task_metadata(srv, h, se, emit, hb=None):
                 try: r.close()
                 except Exception: pass
                 for _ in range(10):
-                    if se.is_set() or (hb and hb.should_stop()): return None
+                    if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
                     time.sleep(1)
                 continue
             if r.status_code == 200:
@@ -4045,7 +4705,7 @@ def fetch_task_metadata(srv, h, se, emit, hb=None):
                         if fill and total: emit('log', f"⏳ Pool matchmaking {fill}/{total} (waiting for peers)")
                         elif md.get("message"): emit('log', f"⏳ {md.get('message')}")
                         for _ in range(10):
-                            if se.is_set() or (hb and hb.should_stop()): return None
+                            if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
                             time.sleep(1)
                         continue
                     return md
@@ -4070,7 +4730,7 @@ def fetch_task_metadata(srv, h, se, emit, hb=None):
             time.sleep(10)
         except (AuthRejected, CoordinatorRejected): raise
         except Exception as e:
-            if se.is_set() or (hb and hb.should_stop()): return None
+            if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
             emit('log', f"Task metadata fetch failed: {e}"); time.sleep(10)
     return None
 
@@ -4329,6 +4989,15 @@ def _weight_blob_path(role, cid, size, revision):
     key = cid or ("rev-" + re.sub(r"[^0-9A-Za-z]", "", str(revision or "main"))[:40])
     return d / f"{role}__{key}__{int(size or 0)}.safetensors"
 
+def _require_hf_url(url, label):
+    """The coordinator names the weight URLs. Only https://huggingface.co is accepted, so a wrong or
+    hostile coordinator cannot point the client at another host (one on the user's LAN, say)."""
+    from urllib.parse import urlsplit
+    try: u = urlsplit(str(url)); ok = u.scheme == "https" and u.hostname == "huggingface.co" and u.port in (None, 443) and not u.username
+    except ValueError: ok = False
+    if not ok: raise RuntimeError(f"{label}: weight URL is not on https://huggingface.co, refused: {str(url)[:120]}")
+    return url
+
 def fetch_weights_from_hf(md, se, emit):
     wcfg = md.get("weights") or {}
     if wcfg.get("source") != "huggingface": raise RuntimeError("Task metadata does not advertise Hugging Face weights.")
@@ -4336,6 +5005,8 @@ def fetch_weights_from_hf(md, se, emit):
     model_info = files.get("model") or {}; engram_info = files.get("engram") or {}
     model_url = model_info.get("url") or f"https://huggingface.co/{HF_MODEL_REPO_ID}/resolve/{revision}/model_bf16.safetensors"
     engram_url = engram_info.get("url") or f"https://huggingface.co/{HF_MODEL_REPO_ID}/resolve/{revision}/engram_bf16.safetensors"
+    _require_hf_url(model_url, "model_bf16.safetensors")
+    if ENGRAM_ACTIVE: _require_hf_url(engram_url, "engram_bf16.safetensors")
     # SHA-256 published by the coordinator (from the HF LFS listing); None/absent -> not verified
     expected_sha = {"model": (model_info.get("sha256") or "").lower() or None,
                     "engram": (engram_info.get("sha256") or "").lower() or None}
@@ -4465,6 +5136,64 @@ def _chunk_ce(xs, w, ys, pos_step=64):
         )
     return total / (B * T)
 
+
+def _fused_head_pass(xe, w, y, loss_chunk, need_x, need_w):
+    """The vocab head's loss, and optionally its gradients, in one pass over the chunks.
+
+    Same value as `_chunk_ce` summed over `loss_chunk` slices and divided by the chunk
+    count. For each chunk the fp32 logits become their own gradient in place
+    (softmax - onehot, scaled by that chunk's share of the loss), feed the input and
+    weight gradients, and are freed: one projection per chunk, one chunk of logits live.
+    """
+    B, T, _ = xe.shape
+    nc = max(1, math.ceil(T / loss_chunk))
+    total = torch.zeros((), dtype=torch.float32, device=xe.device)
+    gx = torch.empty_like(xe) if need_x else None
+    gw = torch.zeros_like(w) if need_w else None
+    for i in range(0, T, loss_chunk):
+        xs = xe[:, i:i + loss_chunk].to(w.dtype)
+        n = xs.shape[0] * xs.shape[1]
+        x2 = xs.reshape(n, -1)
+        y2 = y[:, i:i + loss_chunk].reshape(-1)
+        valid = y2 != -100                      # F.cross_entropy's ignore_index
+        tgt = y2.clamp_min(0).unsqueeze(1)
+        # log_softmax rather than logsumexp: 3.8 vs 9.2 ms per [512, 151 669] on an M1 Max.
+        logp = torch.log_softmax(F.linear(x2, w).float(), dim=-1)
+        total = total - (logp.gather(1, tgt).squeeze(1) * valid).sum() / n
+        if not (need_x or need_w):
+            continue
+        grad = logp.exp_()
+        grad.scatter_add_(1, tgt, -valid.to(grad.dtype).unsqueeze(1))
+        grad.mul_((valid.to(grad.dtype) / (n * nc)).unsqueeze(1))
+        grad = grad.to(w.dtype)
+        if need_x: gx[:, i:i + loss_chunk] = _splitk_grad_x(grad, w).reshape(xs.shape).to(xe.dtype)
+        if need_w: gw.addmm_(grad.t(), x2)
+        del logp, grad
+    return total / nc, gx, gw
+
+
+class _FusedHeadCE(torch.autograd.Function):
+    """Vocab projection + cross-entropy whose gradients are computed in forward."""
+    @staticmethod
+    def forward(ctx, xe, w, y, loss_chunk):
+        lo, ctx.gx, ctx.gw = _fused_head_pass(xe, w, y, loss_chunk, ctx.needs_input_grad[0], ctx.needs_input_grad[1])
+        return lo
+
+    @staticmethod
+    def backward(ctx, g):
+        gx, gw = ctx.gx, ctx.gw
+        ctx.gx = ctx.gw = None                  # hand the buffers over instead of holding them
+        if gx is not None: gx.mul_(g)
+        if gw is not None: gw.mul_(g)
+        return gx, gw, None, None
+
+
+def _fused_head_loss(xe, w, y, loss_chunk):
+    """The head loss; with autograd on, its gradients are already computed when it returns."""
+    if torch.is_grad_enabled() and (xe.requires_grad or w.requires_grad):
+        return _FusedHeadCE.apply(xe, w, y, loss_chunk)
+    return _fused_head_pass(xe, w, y, loss_chunk, False, False)[0]
+
 def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=LOSS_CHUNK):
     sd = ad if ua else None; nc = max(1, math.ceil(sl / loss_chunk))
     ckpt = bool(getattr(m, 'use_ckpt', True))
@@ -4495,14 +5224,13 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=LOSS_CHUNK):
         w = m.head_weight(sd)
         xe = m.forward_features(x, use_chunked=True, use_ckpt=ckpt, stream_dtype=sd, head_w=w)
         y_dev = y.to(xe.device)
-        def loss_chunk_sum(i):
-            args = (xe[:, i:i + loss_chunk, :], w, y_dev[:, i:i + loss_chunk])
-            # Recomputing the loss head is only worth it when memory is tight. With room to
-            # spare, project a whole chunk at once: 64-position slices shrink the
-            # weight-gradient GEMMs and measured ~25% slower on MPS.
-            if loss_ckpt: return checkpoint(_chunk_ce, *args, use_reentrant=False, preserve_rng_state=False)
-            return _chunk_ce(*args, pos_step=loss_chunk)
-        lo = sum(loss_chunk_sum(i) for i in range(0, sl, loss_chunk)) / nc
+        # When memory is tight, the fused head keeps one chunk of logits live by computing
+        # its gradients in forward (M1 Max, bs 2: 979 ms / 2.99 GiB, against 1160 ms /
+        # 3.83 GiB for checkpointed chunks). With room to spare, plain chunks are faster
+        # still (924 ms) but keep every chunk's logits until backward (6.83 GiB).
+        if loss_ckpt: return _fused_head_loss(xe, w, y_dev, loss_chunk), xe, w
+        lo = sum(_chunk_ce(xe[:, i:i + loss_chunk, :], w, y_dev[:, i:i + loss_chunk], pos_step=loss_chunk)
+                 for i in range(0, sl, loss_chunk)) / nc
         return lo, xe, w
     if ua:
         with torch.autocast(device_type=m.main_device.type, dtype=ad): lo, xe, w = compute()
@@ -4571,13 +5299,19 @@ class DegradeLadder:
             self.stage += 1; s = self.stage
             if s == 1:
                 if not m.head_on_gpu: continue
+                if not _ladder_host_ram_ok(m, False, m.gpu_layers, emit):
+                    emit('log', "   host-RAM guard: rung 1 would exceed the RAM reserve; skipping"); continue
                 emit('log', "🔻 VRAM rung 1: head weights → system RAM"); m.force_head_cpu()
             elif s == 2:
                 if m.gpu_layers <= 0: continue
                 cur, nxt = m.gpu_layers, m.gpu_layers // 2
+                if not _ladder_host_ram_ok(m, bool(m.head_on_gpu) and nxt >= N_LAYERS, nxt, emit):
+                    emit('log', "   host-RAM guard: rung 2 would exceed the RAM reserve; skipping"); continue
                 emit('log', f"🔻 VRAM rung 2: resident blocks {cur} → {nxt}"); m.set_gpu_layers(nxt)
             elif s == 3:
                 if m.gpu_layers <= 0: continue
+                if not _ladder_host_ram_ok(m, False, 0, emit):
+                    emit('log', "   host-RAM guard: rung 3 would exceed the RAM reserve; skipping"); continue
                 emit('log', "🔻 VRAM rung 3: all blocks streamed"); m.set_gpu_layers(0)
             elif s == 4:
                 old, new = self.loss_chunk, max(32, self.loss_chunk // 2)
@@ -4590,7 +5324,7 @@ class DegradeLadder:
             elif s == 6:
                 if m.main_device.type == 'cpu': return False
                 if not self.allow_cpu_fallback:
-                    raise CohortAbort("GPU memory exhausted. This cohort cannot switch to CPU during a round.")
+                    raise CohortMemoryAbort("GPU memory exhausted. This cohort cannot switch to CPU during a round.")
                 emit('log', "🔻 VRAM rung 6: hard fallback — CPU-only"); m.to_cpu_only(); self.loss_chunk = 16
             else: return False
             break
@@ -4658,21 +5392,30 @@ def _failover_url(url, urls):
             return urls[(i + 1) % len(urls)] + rest
     return url
 
-def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_total_wait_s=7200, srv=None):
-    last_err = None; real_attempts = 0; total_waited = 0.0
+def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_total_wait_s=7200, srv=None, quiet=(), budget_s=None):
+    # With budget_s set (e.g. /fl/submit/init), transient server/proxy statuses and network errors
+    # are waited out until the budget is spent. With budget_s=None (default, and _finalize_chunked_upload's
+    # single-shot probe), only 429/503 wait inline so 5xx/409 still surface to the caller's own logic.
+    last_err = None; real_attempts = 0; total_waited = 0.0; transient_waits = 0
+    limit_s = budget_s if budget_s is not None else max_total_wait_s
+    transient_codes = (409, 429, 500, 502, 503, 504, 524) if budget_s is not None else (429, 503)
     urls = orchestrator_urls(srv)
     current = url
     while True:
         if se.is_set(): raise KeyboardInterrupt("Stop requested")
         try:
             r = requests.post(current, json=payload, headers=h, timeout=timeout)
-            if r.status_code in (429, 503):
-                try: retry_after = max(1, int(r.headers.get("Retry-After", "60")))
-                except ValueError: retry_after = 60
-                if total_waited + retry_after > max_total_wait_s: return r
-                emit("log", f"⏳ {r.status_code} {current}; waiting {retry_after}s")
-                if se.wait(min(retry_after, 3600)): raise KeyboardInterrupt("Stop requested")
-                total_waited += retry_after; continue
+            if r.status_code in transient_codes:
+                wait_s = None
+                _ra = r.headers.get("Retry-After") if getattr(r, "headers", None) else None
+                if _ra is not None:
+                    try: wait_s = max(1, int(_ra))
+                    except (TypeError, ValueError): wait_s = None
+                if wait_s is None: wait_s = min(60, 5 * 2 ** transient_waits)
+                if total_waited + wait_s > limit_s: return r
+                emit("log", f"⏳ {r.status_code} {current}; waiting {wait_s}s")
+                if se.wait(min(wait_s, 3600)): raise KeyboardInterrupt("Stop requested")
+                total_waited += wait_s; transient_waits += 1; continue
             if 400 <= r.status_code < 500:
                 # A refused submit explains itself in the body, and raise_for_status() throws
                 # that away: the operator then sees only "400 Client Error: Bad Request" and
@@ -4683,22 +5426,26 @@ def _post_json_with_retry(url, payload, h, emit, se, timeout=60, retries=4, max_
                     detail = r.json().get("detail")
                 except Exception:
                     detail = None
-                emit("log", f"❌ {r.status_code} refused by {current}: "
-                            f"{detail if detail is not None else r.text[:300]}")
+                if r.status_code not in quiet:   # statuses the caller explains itself
+                    emit("log", f"❌ {r.status_code} refused by {current}: "
+                                f"{detail if detail is not None else r.text[:300]}")
                 if r.status_code not in (408, 425):
                     return r  # The caller needs the coordinator's rejection and its response body.
             r.raise_for_status(); return r
         except KeyboardInterrupt: raise
         except Exception as e:
             last_err = e; real_attempts += 1
-            if real_attempts >= retries: break
+            if budget_s is None and real_attempts >= retries: break
+            if budget_s is not None and total_waited >= budget_s: break
+            wait_s = min(60, 2 ** real_attempts) if budget_s is not None else min(20, 2 ** real_attempts)
             nxt = _failover_url(current, urls)
             if nxt != current:
                 emit("log", f"POST retry {real_attempts}/{retries} on {nxt}: {e}"); current = nxt
             else:
                 emit("log", f"POST retry {real_attempts}/{retries}: {e}")
-            if se.wait(min(20, 2 ** real_attempts)):
+            if se.wait(min(wait_s, 3600)):
                 raise KeyboardInterrupt("Stop requested")
+            total_waited += wait_s
     raise RuntimeError(f"POST {url} failed: {last_err}")
 
 def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=None,
@@ -4733,11 +5480,38 @@ def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=Non
             time.sleep(min(2, 2 ** attempt))
     raise RuntimeError(f"GET {path} failed on every orchestrator: {last}")
 
+def _await_async_finalize(srv, h, upload_id, task_id, emit, se):
+    """Poll /fl/submit/status on the node that took the chunks until the async finalize lands.
+
+    Only that node knows the upload, so polling deliberately does not fail over.
+    Returns the terminal response (200 result, or the stored refusal)."""
+    deadline = time.monotonic() + SUBMIT_TRANSIENT_BUDGET_S
+    told = False
+    while True:
+        if se.is_set(): raise KeyboardInterrupt("Stop requested")
+        try:
+            r = requests.get(f"{srv}/fl/submit/status", headers=h,
+                             params={"uploadId": upload_id, "taskId": task_id}, timeout=30)
+        except Exception as e:
+            if time.monotonic() >= deadline: raise
+            emit("log", f"Finalize poll retry: {e}")
+            if se.wait(5): raise KeyboardInterrupt("Stop requested")
+            continue
+        if r.status_code == 202:
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"Async finalize still running after {SUBMIT_TRANSIENT_BUDGET_S}s")
+            if not told:
+                emit("log", "⏳ Server is finishing the upload in the background; waiting for its result...")
+                told = True
+            if se.wait(5): raise KeyboardInterrupt("Stop requested")
+            continue
+        return r
+
 def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
     total = os.path.getsize(delta_path); chunks = max(1, math.ceil(total / chunk_size)); checksum = _sha256_file(delta_path)
     init_payload = {**meta, "totalBytes": total, "chunkSize": chunk_size, "chunks": chunks, "checksum": checksum}
     emit("log", f"Initializing chunked upload: {chunks} chunks, {total / (1024 * 1024):.1f} MB total")
-    r = _post_json_with_retry(f"{srv}/fl/submit/init", init_payload, h, emit, se, timeout=60, retries=4, srv=srv)
+    r = _post_json_with_retry(f"{srv}/fl/submit/init", init_payload, h, emit, se, timeout=60, retries=4, srv=srv, budget_s=SUBMIT_TRANSIENT_BUDGET_S)
     if r.status_code == 413: raise RuntimeError("CHUNK_TOO_LARGE")
     if not 200 <= r.status_code < 300: return r
     j = r.json(); upload_id = j.get("uploadId")
@@ -4746,7 +5520,7 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
         if se.is_set(): raise KeyboardInterrupt("Stop requested")
         start = idx * chunk_size; end = min(total, start + chunk_size)
         with open(delta_path, 'rb') as f: f.seek(start); part = f.read(end - start)
-        part_sha = _sha256_hex(part); attempt = 0
+        part_sha = _sha256_hex(part); attempt = 0; chunk_deadline = time.monotonic() + SUBMIT_TRANSIENT_BUDGET_S
         while True:
             try:
                 rr = requests.post(f"{srv}/fl/submit/chunk?uploadId={upload_id}&index={idx}", data=part, headers={**h, "Content-Type": "application/octet-stream", "X-Chunk-Sha256": part_sha}, timeout=300)
@@ -4756,19 +5530,61 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
             except Exception as e:
                 if "CHUNK_TOO_LARGE" in str(e): raise
                 if getattr(e, "response", None) is not None and e.response.status_code == 429:
-                    retry_after = int(e.response.headers.get("Retry-After", "60"))
+                    try: retry_after = max(1, int(e.response.headers.get("Retry-After", "60")))
+                    except (TypeError, ValueError): retry_after = 60
                     emit("log", f"⏳ Server rate-limited chunk {idx+1}/{chunks}; waiting {retry_after}s"); time.sleep(min(retry_after, 3600)); continue
                 attempt += 1
-                if se.is_set() or attempt >= MAX_CHUNK_RETRY: raise
-                emit("log", f"Chunk {idx + 1}/{chunks} retry {attempt}: {e}"); time.sleep(min(20, 2 ** attempt))
+                if se.is_set() or time.monotonic() >= chunk_deadline: raise
+                emit("log", f"Chunk {idx + 1}/{chunks} retry {attempt}: {e}"); time.sleep(min(30, 2 ** attempt))
         emit("overlay_progress", {"done": end, "total": total}); emit("log", f"  ✓ chunk {idx + 1}/{chunks} ({end / (1024 * 1024):.1f}/{total / (1024 * 1024):.1f} MB)")
     emit("log", "Finalizing chunked upload...")
-    return _post_json_with_retry(f"{srv}/fl/submit/finalize", {"uploadId": upload_id}, h, emit, se, timeout=900, retries=2, srv=srv)
+    return _finalize_chunked_upload(srv, h, upload_id, emit, se, task_id=meta.get("taskId"))
+
+def _finalize_chunked_upload(srv, h, upload_id, emit, se, clock=time.monotonic, task_id=None):
+    """POST /fl/submit/finalize. Asks for async finalize (202 + poll /fl/submit/status) when
+    supported; older synchronous coordinators ignore the flag and answer directly. Once an
+    attempt has gone unanswered (5xx, timeout, dropped connection), the coordinator may still
+    be working on it: a 409 then means "wait", and a 404 means it no longer knows the upload,
+    so neither is reported as a lost round."""
+    url = f"{srv}/fl/submit/finalize"
+    payload = {"uploadId": upload_id, "async": True}
+    if task_id is not None:
+        payload["taskId"] = task_id
+    unanswered = 0; deadline = None; told = False
+    while True:
+        try:
+            r = _post_json_with_retry(url, payload, h, emit, se, timeout=900, retries=1, srv=srv,
+                                      quiet=(404, 409) if unanswered else ())
+        except KeyboardInterrupt: raise
+        except Exception as e:
+            unanswered += 1
+            if deadline is None: deadline = clock() + FINALIZE_PENDING_WAIT_S
+            if clock() >= deadline:
+                raise UploadUnconfirmed(f"no answer to finalize for {FINALIZE_PENDING_WAIT_S // 60} min (last: {e})")
+            emit("log", f"Finalize retry {unanswered}: {e}")
+            if se.wait(min(FINALIZE_PENDING_POLL_S, 2 ** unanswered)): raise KeyboardInterrupt("Stop requested")
+            continue
+        if r.status_code == 202:
+            return _await_async_finalize(srv, h, upload_id, task_id, emit, se)
+        if unanswered and r.status_code == 409:
+            if clock() >= deadline:
+                raise UploadUnconfirmed(f"the server was still finalizing it after {FINALIZE_PENDING_WAIT_S // 60} min")
+            if not told:
+                emit("log", f"⏳ The server is still finalizing this upload from the attempt that timed out; "
+                            f"checking every {FINALIZE_PENDING_POLL_S}s for up to {FINALIZE_PENDING_WAIT_S // 60} min")
+                told = True
+            if se.wait(FINALIZE_PENDING_POLL_S): raise KeyboardInterrupt("Stop requested")
+            continue
+        if unanswered and r.status_code == 404:
+            raise UploadUnconfirmed("the coordinator no longer knows this upload: the attempt that timed out "
+                                    "most likely finished it, unless the server restarted in between")
+        return r
 
 def chunked_submit_delta(srv, h, delta_path, meta, emit, se):
     chunk_size = UPLOAD_CHUNK_BYTES
     while True:
         try: return _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size)
+        except UploadUnconfirmed: raise
         except Exception as e:
             msg = str(e)
             if ("CHUNK_TOO_LARGE" in msg or "413" in msg) and chunk_size > 8 * 1024 * 1024:
@@ -4822,7 +5638,10 @@ def _add_mtp(model, loss, x, y, loss_scale=1.0):
 
 
 def _build_model(bn, device, iw, ie, emit, bs=1, sl=MAX_SEQ_LEN,
-                 u8_override=None, act_bytes_override=None, force_head_cpu=False, optim_offload=False):
+                 u8_override=None, act_bytes_override=None, force_head_cpu=False, optim_offload=False,
+                 autocast=None):
+    # autocast: what the round trains with (None = this backend's native choice). The compile
+    # warm-up must use it: a cohort that forces fp32 would otherwise warm up a bf16 graph.
     # Before the weights land on the device, so the check has memory to spare. Cached per device.
     _select_attention(device, sl, _pick_autocast(bn), emit)
     model = SotaGPT(bn, device, gpu_layers=None, bs=bs, sl=sl,
@@ -4834,7 +5653,7 @@ def _build_model(bn, device, iw, ie, emit, bs=1, sl=MAX_SEQ_LEN,
     _attach_paradigm(model, emit)
     _attach_mtp(model, emit)
     model.train()
-    _apply_block_compile(model, bs, sl, _pick_autocast(bn), emit)
+    _apply_block_compile(model, bs, sl, _pick_autocast(bn) if autocast is None else autocast, emit)
     return model
 
 def _paradigm_name():
@@ -4984,22 +5803,27 @@ class _MultiGpuMicrobatchRunner:
             if bn in ("CUDA", "ROCM") and not _check_arch_and_warn(emit, idx):
                 emit('log', f"[MULTI-GPU] skipping GPU {idx} (incompatible arch)")
                 continue
-            if ENGRAM_ACTIVE:
-                try:
-                    if _available_training_ram() < 3.0 * 1024 ** 3:
-                        emit('log', f"[MULTI-GPU] low host RAM — stopping replica setup before GPU {idx}")
+            try:
+                if _host_ram_guard_enabled():
+                    # Conservative: upper-bounds a replica by the primary's footprint
+                    # minus the shared flat weights (replicas have no optimizer of their own).
+                    _flats = EXPECTED_MODEL_BYTES + (EXPECTED_ENGRAM_BYTES if ENGRAM_ACTIVE else 0)
+                    _need = _model_host_ram_bytes(primary) - _flats + _host_ram_reserve_bytes()
+                    if _available_training_ram() < _need:
+                        emit('log', f"[MULTI-GPU] low host RAM — stopping replica setup before GPU {idx} (needs ~{_need / 1024**3:.1f} GiB available)")
                         break
-                except Exception:
-                    pass
+            except Exception:
+                pass
             dev = torch.device(f"{dev_type}:{idx}")
             try:
                 install_hard_vram_cap(dev, SAFETY_MARGIN_GB)
                 _clear_accel_cache(dev)
-                rep = SotaGPT(
-                    bn, dev, gpu_layers=None, bs=bs, sl=sl,
-                    u8_override=u8_override, act_bytes_override=act_bytes_override,
-                    force_head_cpu=force_head_cpu, optim_offload=False,
-                )
+                with _card_budget(dev):
+                    rep = SotaGPT(
+                        bn, dev, gpu_layers=None, bs=bs, sl=sl,
+                        u8_override=u8_override, act_bytes_override=act_bytes_override,
+                        force_head_cpu=force_head_cpu, optim_offload=False,
+                    )
                 rep.engram.table.to(rep.engram_device)
                 _sync_replica_weights(primary, [rep])
                 rep.train()
@@ -5574,7 +6398,13 @@ def _weights_finite(model, chunk=1 << 24):
     return True
 
 def _rss_gb():
-    """Resident set of this process in GB, or 0.0 where /proc is unavailable."""
+    """Resident set of this process in GB, or 0.0 where it cannot be measured.
+    psutil first so Windows/macOS report too; the /proc fallback is Linux-only."""
+    try:
+        import psutil
+        return psutil.Process().memory_info().rss / (1024 ** 3)
+    except Exception:
+        pass
     try:
         with open(f"/proc/{os.getpid()}/status", "r", encoding="ascii") as f:
             for line in f:
@@ -5871,7 +6701,67 @@ def _engram_select_rows(row_mass, max_frac=0.10, mass_frac=0.995):
     if not idx: return torch.empty(0, dtype=torch.long), 0.0, 0.0
     return torch.tensor(idx, dtype=torch.long, device=row_mass.device), covered, omitted
 
-def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
+def _engram_q4_row_bytes(dim):
+    """Wire size in bytes of one row-major q4 engram row of width ``dim``."""
+    dim = int(dim)
+    if dim <= 0:
+        raise ValueError(f"Invalid engram dim: {dim}")
+    n_blocks = (dim + ENGRAM_Q4_BLOCK - 1) // ENGRAM_Q4_BLOCK
+    packed_bytes = (dim + 1) // 2
+    return n_blocks * 2 + packed_bytes
+
+
+def _engram_q4_encode_rows(rows_f32, chunk=4096):
+    """Encode ``(n_rows, dim)`` float32 engram deltas into row-major q4 uint8 matrix.
+
+    Wire contract shared with coordinator `_decode_engram_q4_rows`:
+    Each row stores ``n_blocks`` little-endian float16 block scales (`<f2`, group size 128)
+    followed by ``(dim + 1) // 2`` packed uint8 nibble bytes (low nibble = even col,
+    high nibble = odd col, ``nibble = q + 8`` for ``q in [-7, +7]``).
+    """
+    t = rows_f32 if isinstance(rows_f32, torch.Tensor) else torch.as_tensor(rows_f32)
+    if t.ndim != 2:
+        raise ValueError(f"Expected 2D tensor, got shape {tuple(t.shape)}")
+    n_rows, dim = int(t.shape[0]), int(t.shape[1])
+    row_bytes = _engram_q4_row_bytes(dim)
+    if n_rows == 0:
+        return np.empty((0, row_bytes), dtype=np.uint8)
+    n_blocks = (dim + ENGRAM_Q4_BLOCK - 1) // ENGRAM_Q4_BLOCK
+    pad_dim = n_blocks * ENGRAM_Q4_BLOCK
+    scale_len = n_blocks * 2
+    out = np.empty((n_rows, row_bytes), dtype=np.uint8)
+    for start in range(0, n_rows, chunk):
+        end = min(n_rows, start + chunk)
+        blk = t[start:end].detach().to(device="cpu", dtype=torch.float32)
+        m = end - start
+        if pad_dim > dim:
+            padded = torch.zeros((m, pad_dim), dtype=torch.float32)
+            padded[:, :dim] = blk
+        else:
+            padded = blk
+        grouped = padded.view(m, n_blocks, ENGRAM_Q4_BLOCK)
+        max_abs = grouped.abs().amax(dim=2)
+        scales_f16 = (max_abs / float(ENGRAM_Q4_LEVELS)).clamp(max=65504.0).to(torch.float16)
+        scales_eff = scales_f16.float()
+        inv = torch.where(scales_eff > 0.0, 1.0 / scales_eff.clamp_min(1e-30), torch.zeros_like(scales_eff))
+        if dim == pad_dim:
+            q = torch.round(grouped * inv.unsqueeze(2)).clamp(-ENGRAM_Q4_LEVELS, ENGRAM_Q4_LEVELS).view(m, dim)
+        else:
+            inv_col = inv.repeat_interleave(ENGRAM_Q4_BLOCK, dim=1)[:, :dim]
+            q = torch.round(blk * inv_col).clamp(-ENGRAM_Q4_LEVELS, ENGRAM_Q4_LEVELS)
+        u = (q.to(torch.int16) + 8).to(torch.uint8)
+        if dim % 2 == 1:
+            u_pad = torch.full((m, dim + 1), 8, dtype=torch.uint8)
+            u_pad[:, :dim] = u
+            u = u_pad
+        packed = (u[:, 0::2] | (u[:, 1::2] << 4)).numpy()
+        scale_bytes = scales_f16.numpy().astype("<f2", copy=False).view(np.uint8).reshape(m, scale_len)
+        out[start:end, :scale_len] = scale_bytes
+        out[start:end, scale_len:] = packed
+    return out
+
+
+def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768, codec="bf16"):
     """Upload the rows that actually moved, not a fixed slice of the table.
 
     Two separate things, and confusing them is what makes the tuning arbitrary:
@@ -5888,11 +6778,13 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
       still reporting success.
 
     So the honest lever is not fewer rows but cheaper ones: a row is 1536 bf16 values =
-    3072 B, and the server applies it as `avg * lr * trust * pw_total` with `pw_total` ~
-    0.005, so the tail tolerates coarse values the same way the base delta does. Quantising
-    the row payload is where the bytes are; dropping rows is where the learning is lost.
+    3072 B, and with ``codec="q4"`` (per-128-block symmetric 4-bit + fp16 scales) the same
+    row shrinks to 792 B (3.88x smaller raw, ~2.2-3.8x smaller gzipped, cos ~0.994).
     """
-    n = table.shape[0]; rn = torch.empty(n, device=table.device)
+    codec = str(codec or "bf16").strip().lower()
+    if codec not in ("bf16", "q4"):
+        codec = "bf16"
+    n = table.shape[0]; dim = int(table.shape[1]); rn = torch.empty(n, device=table.device)
     ref = iew_bf16.to(table.device) if iew_bf16.device != table.device else iew_bf16
     for i in range(0, n, chunk): rn[i:i + chunk] = (table[i:i + chunk] - ref[i:i + chunk].float()).abs().sum(dim=1)
     max_frac = frac
@@ -5902,33 +6794,32 @@ def _engram_sparse_delta(table, iew_bf16, frac=None, chunk=32768):
     try: mass_frac = float(os.environ.get("CROWDGPT_ENGRAM_DELTA_MASS", "0.995"))
     except (TypeError, ValueError): mass_frac = 0.995
     ai, covered, omitted = _engram_select_rows(rn, max_frac=max_frac, mass_frac=mass_frac)
-    if len(ai) == 0: return np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
-    # Report the shape of the trade on every submission, and above all whether the update mass
-    # is CONCENTRATED or nearly UNIFORM, because the two imply opposite fixes:
-    #
-    #   concentrated -> the cap keeps the learning and drops noise; raise it a little at a time
-    #   uniform      -> nearly every row moved by about the same amount, which is the signature
-    #                   of weight decay rather than of learning. The tail is then mostly a
-    #                   constant shrinkage: dropping rows costs little, and the right fix is to
-    #                   stop transmitting the uniform part -- not to send more rows, and not to
-    #                   quantise it.
-    #
-    # `near` is the share of rows whose update is within 2x the median row: ~0 for a genuine
-    # concentration, 0.5+ for uniform decay. Production reported a 10% cap covering 29% of the
-    # mass, which is neither, so this line is what decides which of the two fixes applies.
+    if len(ai) == 0:
+        empty_vals = np.empty((0, _engram_q4_row_bytes(dim)), dtype=np.uint8) if codec == "q4" else np.array([], dtype=np.uint16)
+        return np.array([], dtype=np.uint32), empty_vals
     try:
         _med = float(rn.median()); _mean = float(rn.mean())
         _near = float((rn <= 2.0 * _med).float().mean()) if _med > 0 else 0.0
     except Exception:
         _med = _mean = _near = 0.0
-    _mb = len(ai) * int(table.shape[1]) * 2 / (1024 * 1024)
-    log.info(f"[ENGRAM] {len(ai):,} rows ({len(ai) / max(1, n):.2%} of table, {_mb:.1f} MB) "
+    _row_b = _engram_q4_row_bytes(dim) if codec == "q4" else dim * 2
+    _mb = len(ai) * _row_b / (1024 * 1024)
+    log.info(f"[ENGRAM] {len(ai):,} rows ({len(ai) / max(1, n):.2%} of table, {_mb:.1f} MB {codec}) "
              f"cover {covered:.2%} of update mass"
              + (f" [cap {max_frac:.0%} cut {omitted:.2%}]" if omitted > 1e-4 else "")
              + f" | row mass median {_med:.3g}, mean/median "
                f"{(_mean / _med if _med else 0.0):.2f}, {_near:.0%} of rows within 2x median")
+    idx_np = ai.detach().cpu().numpy().astype(np.uint32)
+    if codec == "q4":
+        row_bytes = _engram_q4_row_bytes(dim)
+        sv = np.empty((len(ai), row_bytes), dtype=np.uint8)
+        for s in range(0, len(ai), 4096):
+            e = min(len(ai), s + 4096)
+            sub = ai[s:e]
+            sv[s:e] = _engram_q4_encode_rows(table[sub] - ref[sub].float(), chunk=4096)
+        return idx_np, sv
     sv = (table[ai] - ref[ai].float()).to(torch.bfloat16).view(torch.int16).detach().cpu().numpy().view(np.uint16)
-    return ai.detach().cpu().numpy().astype(np.uint32), sv
+    return idx_np, sv
 
 def _ngd1_frame(n, scales_f16, packed_bits):
     """One NGD1 frame: magic, (count, block) header, fp16 block scales, sign bits, zlib.
@@ -6085,12 +6976,17 @@ def _parse_task_meta(md, emit):
     # applies even in a solo/power pool. It is what makes 100 volunteers go sparse without a
     # per-machine env var; `_effective_codec()` still lets a local CROWDGPT_DELTA_CODEC win.
     _srv_codec = str(cc_cfg.get("targetDeltaCodec") or "").strip().lower() or None
-    if _srv_codec != _SERVER_CODEC.get("codec") or cc_cfg.get("targetSparseFrac") != _SERVER_CODEC.get("frac"):
+    _srv_engram_codec = str(cc_cfg.get("targetEngramCodec") or "").strip().lower() or None
+    if (_srv_codec != _SERVER_CODEC.get("codec")
+            or cc_cfg.get("targetSparseFrac") != _SERVER_CODEC.get("frac")
+            or _srv_engram_codec != _SERVER_CODEC.get("engram_codec")):
         _SERVER_CODEC["codec"] = _srv_codec
         _SERVER_CODEC["frac"] = cc_cfg.get("targetSparseFrac")
-        if _srv_codec:
-            emit('log', f"[CODEC] server asks for {_srv_codec}"
-                        + (f" at {cc_cfg.get('targetSparseFrac'):.1%}" if cc_cfg.get("targetSparseFrac") else ""))
+        _SERVER_CODEC["engram_codec"] = _srv_engram_codec
+        if _srv_codec or _srv_engram_codec:
+            emit('log', f"[CODEC] server asks for {_srv_codec or 'default'}"
+                        + (f" at {cc_cfg.get('targetSparseFrac'):.1%}" if cc_cfg.get("targetSparseFrac") else "")
+                        + (f", engram {_srv_engram_codec}" if _srv_engram_codec else ""))
     cohort_mode = bool(cc_cfg.get("enabled", False))
     cc_seed = cc_cfg.get("targetSeed") if cohort_mode else None
     cc_steps = cc_cfg.get("targetLocalSteps") if cohort_mode else None
@@ -6210,9 +7106,10 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
                     if meta.get("deltaCodec", "off") != "ngd1":
                         _hdr["Content-Encoding"] = "gzip"
                     r = requests.post(f"{srv}/fl/submit", headers=_hdr, data=body, timeout=600); body = None
-                    if r.status_code in (413, 429, 500, 502, 503, 504):
+                    if r.status_code in (413, 429, 500, 502, 503, 504, 524):
                         r = chunked_submit_delta(srv, h, delta_path, meta, emit, se)
                     break
+                except UploadUnconfirmed: raise   # it may be in: sending it again would count it twice
                 except Exception as e:
                     body = None
                     if attempt == 2:
@@ -6224,7 +7121,12 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
         if r is not None and r.status_code == 200:
             try: j = r.json()
             except Exception: j = {}
-            if j.get("duplicate"): emit("log", f"⏭️ Not counted by server ({j.get('reason','duplicate')})")
+            if j.get("duplicate") and j.get("reason") == "already_submitted":
+                # An earlier attempt landed and was counted; this response is a
+                # replay of that outcome after the first response was lost.
+                emit("log", "✅ Submitted successfully! (server already had this delta; an earlier attempt landed)")
+                accepted = True
+            elif j.get("duplicate"): emit("log", f"⏭️ Not counted by server ({j.get('reason','duplicate')})")
             else:
                 emit("log", "✅ Submitted successfully!")
                 accepted = True
@@ -6241,7 +7143,18 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
                 emit("log", f"❌ Round lost — client update required (HTTP 426): {detail or 'update the client'}")
             else:
                 emit("log", f"❌ Round lost — submit failed (HTTP {code}): {detail}")
-    except Exception as e: emit("log", f"Upload failed: {e}")
+        if r is not None and r.status_code == 200:
+            emit("task_end", {"taskId": meta.get("taskId"), "result": "submitted" if accepted else "not_counted",
+                              "detail": "" if accepted else j.get("reason", "duplicate")})
+        else:
+            emit("task_end", {"taskId": meta.get("taskId"), "result": "lost",
+                              "detail": f"HTTP {r.status_code}: {_http_detail(r)}" if r is not None else "no response"})
+    except UploadUnconfirmed as e:
+        emit("log", f"⚠️ Upload not confirmed: {e}. It may still have counted.")
+        emit("task_end", {"taskId": (meta or {}).get("taskId"), "result": "not_counted", "detail": str(e)[:160]})
+    except Exception as e:
+        emit("log", f"Upload failed: {e}")
+        emit("task_end", {"taskId": (meta or {}).get("taskId"), "result": "lost", "detail": str(e)[:160]})
     finally:
         try: os.unlink(delta_path)
         except OSError: pass
@@ -6296,7 +7209,7 @@ class UserActivityMonitor:
         self.emit = emit
         self.interval_s = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_INTERVAL", 6.0, 2.0)
         self.cpu_busy_pct = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_CPU", 98.0, 50.0)
-        self.ram_floor_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_RAM", 0.5, 0.25)
+        self.ram_floor_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_RAM", HOST_RAM_RESERVE_GB, 0.25)
         self.vram_other_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_VRAM", 8.0, 0.25)
         # consecutive busy samples before pausing (default 20 x 6 s = ~2 min), so a short CPU spike does not stop training
         self.samples_needed = int(_activity_env_float("CROWDGPT_ACTIVITY_PAUSE_SAMPLES", 20, 1))
@@ -6343,7 +7256,9 @@ class UserActivityMonitor:
         reasons = []
         try:
             avail = _available_training_ram() / 1024**3
-            if avail < self.ram_floor_gb:
+            # The low-VRAM mode keeps the vocabulary and optimizer state in RAM on purpose and plans each
+            # update against free RAM itself, so the floor would stop every round on a small laptop.
+            if _MX250_ATTN_DEVICE is None and avail < self.ram_floor_gb:
                 return [f"RAM low: {avail:.1f} GiB available"], True
         except Exception:
             pass
@@ -6372,7 +7287,7 @@ class UserActivityMonitor:
             pass
         return reasons, False
 
-def run_single_round_wrapper(srv, at, se, emit):
+def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     global train_device, train_backend
     timing = TimingRecorder.from_env()
     round_started = time.monotonic()
@@ -6380,7 +7295,8 @@ def run_single_round_wrapper(srv, at, se, emit):
     h = {"Authorization": f"Bearer {at}"} if at else {}
     if DEVICE_ID: h["X-Client-Device"] = DEVICE_ID
     h["X-Client-Version"] = CLIENT_VERSION   # the server version-gates /fl/submit too
-    emit('status', 'waiting'); rs = wait_for_round(srv, h, se, emit)
+    h["X-Client-Engram-Codec"] = ENGRAM_CODEC_CAPABILITY
+    emit('status', 'waiting'); rs = wait_for_round(srv, h, se, emit, stop_after=stop_after)
     if not rs:
         timing.finish(ok=False, error="no_round")
         return
@@ -6398,7 +7314,7 @@ def run_single_round_wrapper(srv, at, se, emit):
     last_step_loss = None
     exc_type = None; exc_text = ""
     try:
-        emit('log', "Fetching task metadata..."); md = fetch_task_metadata(srv, h, se, emit, hb=hb)
+        emit('log', "Fetching task metadata..."); md = fetch_task_metadata(srv, h, se, emit, hb=hb, stop_after=stop_after)
         if md is None: return
         tid, gs, sl, cohort_mode, cc_seed, cc_steps, cc_bs, cc_accum, cc_autocast, cc_optim = _parse_task_meta(md, emit)
         cc_lr, cc_lr_from_srv = _parse_target_lr(md, emit=emit)
@@ -6464,6 +7380,7 @@ def run_single_round_wrapper(srv, at, se, emit):
         _u8_override = True if optim_mode == "adamw8bit" else (False if optim_mode == "adamw32" else None)
         _act_bytes_override = 2 if ua else 4
 
+        emit('task', _task_event(md, tid, cc_steps, cr))
         emit('status', 'preparing'); emit('log', "Preparing model...")
         _beta_step = _emb_shared_beta(md.get("createdAt"))
         dc = md.get("datasetConfig", {}); sc = md.get("shardConfig", {}); slot = sc.get("slot", 0)
@@ -6500,7 +7417,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                 model = _build_model(
                     train_backend, train_device, iw, ie, emit, bs=bs, sl=sl,
                     u8_override=_u8_override, act_bytes_override=_act_bytes_override,
-                    force_head_cpu=predegrade, optim_offload=offload,
+                    force_head_cpu=predegrade, optim_offload=offload, autocast=(ua, ad),
                 )
                 break
             except RuntimeError as e:
@@ -6515,10 +7432,10 @@ def run_single_round_wrapper(srv, at, se, emit):
                 bs = max(1, bs // 2); emit('log', f"Model build OOM → bs={bs}")
         if model is None:
             if cohort_mode:
-                raise CohortAbort(f"Insufficient memory to build the model at cohort batch size {bs}.")
+                raise CohortMemoryAbort(f"Insufficient memory to build the model at cohort batch size {bs}.")
             return
         if cohort_mode and cc_bs and bs < int(cc_bs):
-            raise CohortAbort(f"Insufficient memory for the required cohort batch size {cc_bs}.")
+            raise CohortMemoryAbort(f"Insufficient memory for the required cohort batch size {cc_bs}.")
 
         iew = ie.view(model.engram.table.weight.shape) if (ENGRAM_ACTIVE and ie is not None) else None; ie = None; _trim_heap()
         mbt = bs * sl; as_ = int(cc_accum) if (cohort_mode and cc_accum) else max(1, round(131072 / mbt))
@@ -6725,9 +7642,10 @@ def run_single_round_wrapper(srv, at, se, emit):
         for _p in model.parameters(): _p.grad = None
         _clear_accel_cache(train_device); _trim_heap()
 
+        _engram_codec = _effective_engram_codec()
         if ENGRAM_ACTIVE and iew is not None:
-            si, sv = _engram_sparse_delta(model.engram.table.weight.data, iew)
-            if len(si) > 0: emit('log', f"[ENGRAM] uploading {len(si):,} sparse row updates")
+            si, sv = _engram_sparse_delta(model.engram.table.weight.data, iew, codec=_engram_codec)
+            if len(si) > 0: emit('log', f"[ENGRAM] uploading {len(si):,} sparse row updates ({_engram_codec})")
         else: si, sv = np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
         iew = None; has_engram = bool(len(si) > 0); engram_sparse_count = int(len(si))
 
@@ -6766,7 +7684,7 @@ def run_single_round_wrapper(srv, at, se, emit):
                                                            _SPARSE["feedback"])
             _base_meta = {"baseCodec": "sparse", "baseBytes": len(_block),
                           "baseCount": _sparse_stats["emitted"]}
-        pl = json.dumps({"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "deltaCodec": _codec, **_base_meta, **submit_extra}).encode()
+        pl = json.dumps({"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "engramCodec": _engram_codec, "deltaCodec": _codec, **_base_meta, **submit_extra}).encode()
         delta_fd, delta_path = tempfile.mkstemp(prefix="delta-", suffix=".gz", dir=str(_state_dir())); os.close(delta_fd)
         try:
             if _codec == "sparse":
@@ -6790,7 +7708,7 @@ def run_single_round_wrapper(srv, at, se, emit):
             raise
         finally: iw = None; model = None; del si, sv, pl, _block; _clear_accel_cache(train_device)
         
-        upload_size_mb = delta_size / (1024 * 1024); meta = {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "deltaCodec": _codec, **_base_meta, **submit_extra}
+        upload_size_mb = delta_size / (1024 * 1024); meta = {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "engramCodec": _engram_codec, "deltaCodec": _codec, **_base_meta, **submit_extra}
         timing_handoff = _submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused
         uck.clear()
         threading.Thread(target=prefetch_latest_hf_weights, args=(se, emit), daemon=True).start()
@@ -6834,13 +7752,19 @@ def _gpu_preflight(vram_gb, se, emit):
     """Run before taking a task. Re-measures free VRAM; while the GPU is occupied by another process, wait instead of
     taking a task, downloading ~2 GB of weights and failing (a full GPU cannot even create a cuBLAS handle).
     Also refreshes the auto placement budget, which was measured once at Start and stayed tiny after the other
-    process exited. CROWDGPT_MIN_FREE_VRAM_GB sets the floor (default 1.0, 0 disables). Returns False only if stopped."""
+    process exited. The floor is the smallest placement a round can use (_min_round_vram_gb) plus SAFETY_MARGIN_GB,
+    the margin the auto budget keeps below free memory: with less free, the round would join a pool and abort at
+    its first step, and the pool's other member would lose its round too. Cards whose total memory can't hold that
+    floor keep 1.0 GB, and the MX250 path keeps 1.0 GB.
+    CROWDGPT_MIN_FREE_VRAM_GB sets the floor (0 disables). Returns False only if stopped."""
     if train_backend not in ("CUDA", "ROCM"): return True
     try:
         if not torch.cuda.is_available(): return True
-        need = float(os.environ.get("CROWDGPT_MIN_FREE_VRAM_GB", "1.0") or 1.0)
+        raw = os.environ.get("CROWDGPT_MIN_FREE_VRAM_GB")
+        need = float(raw) if raw else 1.0
     except Exception: return True
     if need <= 0: return True
+    model_floor = None if (raw or _MX250_ATTN_DEVICE is not None) else _min_round_vram_gb() + SAFETY_MARGIN_GB
     waited = False; last_log = 0.0
     while not se.is_set():
         try:
@@ -6849,6 +7773,8 @@ def _gpu_preflight(vram_gb, se, emit):
             free, total = torch.cuda.mem_get_info(idx)
         except Exception: return True
         free_gb = free / 1024**3
+        if model_floor is not None and model_floor <= total / 1024**3:
+            need = max(need, model_floor)
         if free_gb >= need:
             if waited: emit('log', f"✅ GPU memory is free again ({free_gb:.1f} GB) — resuming.")
             if "auto_gb" in memory_config:
@@ -6862,7 +7788,7 @@ def _gpu_preflight(vram_gb, se, emit):
         waited = True
         if time.monotonic() - last_log > 120 or last_log == 0.0:
             last_log = time.monotonic()
-            emit('log', f"⏸️ Only {free_gb:.1f} GB of GPU memory is free ({(total - free) / 1024**3:.1f} of {total / 1024**3:.1f} GB in use "
+            emit('log', f"⏸️ Only {free_gb:.1f} GB of GPU memory is free, a round needs {need:.1f} GB ({(total - free) / 1024**3:.1f} of {total / 1024**3:.1f} GB in use "
                         f"by other programs — a game, another AI app, or an old CrowdGPT window still running). "
                         f"Waiting for it to free up; check `nvidia-smi`. Set CROWDGPT_MIN_FREE_VRAM_GB=0 to try anyway.")
             emit('status', 'waiting')
@@ -6875,14 +7801,20 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
     global train_device, train_backend
     train_device, train_backend = detect_training_backend(selected_backend)
     emit('meta', {'backend': train_backend}); emit('log', f"Backend: {train_backend} ({train_device})")
+    _use_ticked_gpus()
     auto_detect_vram_budget(); memory_config["auto_gb"] = memory_config["ram_gb"]; apply_vram_override(vram_gb)
+    global _MX250_ATTN_DEVICE, _LOW_VRAM_INDEX
+    _MX250_ATTN_DEVICE = None; _LOW_VRAM_INDEX = None
+    low_vram = None
+    if train_backend == "CUDA":
+        low_vram = _low_vram_reason(vram_gb, torch.cuda.get_device_name(train_device))
+        if low_vram:
+            _LOW_VRAM_INDEX = train_device.index if train_device.index is not None else torch.cuda.current_device()
     emit('log', f"Placement budget: {memory_config['ram_gb']:.2f} GB"); install_hard_vram_cap(train_device, SAFETY_MARGIN_GB)
-    global _MX250_ATTN_DEVICE
-    _MX250_ATTN_DEVICE = None
     _reset_attention_choice()      # a new backend gets a fresh kernel pick at model build
-    if (os.environ.get("CROWDGPT_MX250_ATTN64") == "1" and train_backend == "CUDA"
-            and "MX250" in torch.cuda.get_device_name(train_device).upper()):
-        _ensure_extra_modules()      # the four mx250_*.py modules, pinned by the signed release
+    if low_vram:
+        emit('log', f"Low-VRAM mode on ({low_vram}); set CROWDGPT_LOW_VRAM=0 to turn it off.")
+        _ensure_extra_modules(_MX250_MODULES)      # the four mx250_*.py modules, pinned by the signed release
         from mx250_tiled import verify
         device = torch.device("cuda", train_device.index if train_device.index is not None else torch.cuda.current_device())
         phase = "attention-64"
@@ -6911,15 +7843,37 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
         emit('log', "ROCm profile: gfx=%s arch_supported=%s bf16=%s bnb8=%s budget=%.2f GB" % (
             prof.get("gfx") or "?", prof.get("arch_supported"), prof.get("bf16"), prof.get("bnb8"), memory_config["ram_gb"]))
 
-def _check_updates_between_rounds(emit):
+def _check_updates_between_rounds(emit, stop=None):
+    """Install a newer release and restart. The task that just ended is usually still uploading, and a restart
+    would kill that upload: the training loops pass `stop` (true once the user wants to stop), and a release that
+    is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later."""
     try:
-        if _upload_active(): return   # restarting would kill the in-flight upload; check again next round
         mode = _update_mode()
         if mode in ("off", "pending"): return
         if mode == "ask" and not _UPDATE_APPROVED.is_set():
             _offer_update(emit); return
+        if _upload_active():
+            version = _newer_release()[0] if stop is not None else None
+            if not version: return
+            emit('log', f"🔄 Version {version} is ready: restarting as soon as the upload finishes."); emit('status', 'waiting')
+            while _upload_active() and not stop(): time.sleep(0.5)
+            if stop(): return
         if check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); _restart_self(resume_training=True)
     except Exception: pass
+
+def _idle_update_start(api, every=1800.0, first=60.0):
+    """While the window is open and nothing trains, look for a newer release now and then and show the update notice.
+    It never restarts by itself: the user may have stopped training to do something else, and the window would pop up
+    over it. During training the check between tasks does the update."""
+    def run():
+        time.sleep(first)
+        while True:
+            try:
+                busy = _upload_active() or (api.thread is not None and api.thread.is_alive())
+                if not busy and _update_mode() in ("ask", "auto"): _offer_update(api.emit)
+            except Exception: pass
+            time.sleep(every)
+    threading.Thread(target=run, daemon=True, name="crowdgpt-idle-update").start()
 
 class PywebviewSink:
     """Delivers Api events to the desktop window: a bounded queue drained by one thread once the page has loaded."""
@@ -6960,9 +7914,104 @@ class PywebviewSink:
             self._eval(script)
 
 
+
+def _task_event(md, tid, steps, rnd):
+    """What the overview shows about a task, from its metadata. peerGpus comes only from
+    coordinators that send it (the GPU names of the other pool members)."""
+    sc = md.get("shardConfig") or {}
+    dc = md.get("datasetConfig") or {}
+    peers = sc.get("peerGpus")
+    return {"taskId": tid, "pool": sc.get("shardId"), "chunk": dc.get("chunkIdx"), "steps": steps, "round": rnd,
+            "epoch": dc.get("epoch"), "poolSize": sc.get("total"),
+            "peers": [str(p)[:64] for p in peers][:8] if isinstance(peers, list) else None}
+
+DASH_FETCH_RETRY_S = 30    # first wait after a failed crowd_dash.py download; doubles up to 15 min
+
+def _dash_start(api):
+    """Start the overview dashboard (crowd_dash.py) for the desktop window: a local journal of this
+    client's tasks plus public coordinator data, pushed to the page as one 'dash' event.
+    Optional: CROWDGPT_DASH=0 turns it off, and any failure leaves the client as it was."""
+    if os.environ.get("CROWDGPT_DASH", "1").strip().lower() in {"0", "false", "no", "off"}: return
+    def go():
+        try:
+            import crowd_dash
+            api._dash = crowd_dash.Dash(CHECKPOINT_DIR, push=api.emit, server_fn=lambda: api.server_url,
+                                        user_fn=lambda: api.username)
+            api._dash.start()
+        except Exception as e:
+            api._dash = None; log.warning(f"[dash] overview data disabled: {e}")
+    def fetch():           # an update brings client.py/client.html, not this
+        wait = DASH_FETCH_RETRY_S
+        while True:
+            try: _ensure_extra_modules(["crowd_dash.py"]); break
+            except Exception as e:
+                log.warning(f"[dash] no overview data yet, trying again in {wait} s: {e}")
+                time.sleep(wait); wait = min(wait * 2, 900)
+        go()
+    def refresh():         # a copy from an older release: the page that came with the update expects the new one
+        try:
+            if not _extra_module_outdated("crowd_dash.py"): return
+            _ensure_extra_modules(["crowd_dash.py"], refresh=True)
+        except Exception as e:
+            log.warning(f"[dash] could not update crowd_dash.py: {e}"); return
+        old = api._dash
+        if old is not None: old.stop(); old._thread.join(30)      # it still journals events until it is replaced
+        sys.modules.pop("crowd_dash", None); go()
+    try:
+        import crowd_dash  # noqa: F401
+    except ImportError:    # fetch it from the signed release without holding up the window
+        threading.Thread(target=fetch, daemon=True, name="dash-fetch").start()
+    else:
+        go()
+        if not (api.no_update or _update_mode() == "off"):
+            threading.Thread(target=refresh, daemon=True, name="dash-refresh").start()
+    try: _gpu_live_start(api)
+    except Exception as e: log.warning(f"[dash] GPU box readings disabled: {e}")
+
+_LAST_AUTOCAST = None   # "bf16"/"fp32" as last reported to the coordinator, once a backend is set up
+
+def _gpu_live_reading(backend, idx, several=()):
+    """For the overview's GPU box: precision, plus memory in use and temperature of the GPU we train on.
+    With `several` GPUs, "gpus" has those two for each of them. NVIDIA only, through nvidia-smi, which needs no
+    CUDA context; None if nothing is known."""
+    out = {"precision": _LAST_AUTOCAST} if _LAST_AUTOCAST else {}
+    if str(backend or "").lower() == "cuda" and shutil.which("nvidia-smi"):
+        def uuid_of(i):
+            try: return str(torch.cuda.get_device_properties(int(i)).uuid) if torch.cuda.is_available() else None
+            except Exception: return None
+        try:
+            r = subprocess.run(["nvidia-smi", "--query-gpu=uuid,memory.used,memory.total,temperature.gpu",
+                                "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5,
+                               creationflags=_NO_WINDOW)
+            if r.returncode == 0:
+                import crowd_dash
+                read = lambda i: crowd_dash.parse_gpu_query(r.stdout, uuid=uuid_of(i), index=int(i)) or {}
+                out.update(read(idx))
+                if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
+        except Exception: pass
+    return out or None
+
+def _gpu_live_start(api, every=5.0):
+    """Send the GPU box its reading every few seconds while the window is open."""
+    def run():
+        while True:
+            try:
+                now = _gpus_event(_BACKEND_CACHE.get("gpus") or [])
+                r = _gpu_live_reading(api.selected_backend, now["current"], now["selected"])
+                if r: api.emit('gpu_live', r)
+            except Exception: pass
+            time.sleep(every)
+    threading.Thread(target=run, daemon=True, name="crowdgpt-gpu-live").start()
+
+def _dash_observe(api, ev, data):
+    d = getattr(api, "_dash", None)
+    if d is None or ev == "dash": return
+    d.observe(ev, data)
+
 class Api:
     def __init__(self):
         self.window = None; self.stop_event = threading.Event(); self.thread = None; self._activity_monitor = None
+        self.stop_after_current_event = threading.Event()
         self._hw_changed = False   # GPU/backend picked mid-run; _rs applies it before the next round
         self.auth_token = None; self.username = None; self.server_url = DEFAULT_SERVER
         self._lp = 0.0
@@ -7015,6 +8064,7 @@ class Api:
             self._last_stats_emit = n
         try: data = sanitize_for_json(data)
         except Exception: return
+        _dash_observe(self, ev, data)
         for sink in self._sinks:
             try: sink.send(ev, data)
             except Exception as e: log.warning(f"Emit to {type(sink).__name__} failed: {e}")
@@ -7058,30 +8108,28 @@ class Api:
         self.emit('backends', {'available': cached or {"cpu": True},
                                'current': self.selected_backend, 'probing': probing})
         self.emit('vram', {'current': self.vram_gb})
-        gpus = _BACKEND_CACHE.get("gpus") or []
-        saved = _load_saved_gpu_idx()
-        if not gpus:
-            current = 0
-        elif saved is None or not any(g["idx"] == saved for g in gpus):
-            current = gpus[0]["idx"]
-        else:
-            current = saved
-        self.emit('gpus', {'list': gpus, 'current': current})
+        self.emit('gpus', _gpus_event(_BACKEND_CACHE.get("gpus") or []))
         if probing:
             probe_backends_async(self)
 
     def set_gpu(self, idx):
+        """One GPU index, or a list of them to train on together."""
         try:
-            idx = int(idx)
+            picked = sorted({int(i) for i in (idx if isinstance(idx, (list, tuple)) else [idx])})
         except (TypeError, ValueError):
-            return
-        if _GPU_PIN is not None:   # a --web --gpu worker: its GPU is its identity, and the saved choice is the window's
-            self.emit('log', f"This worker is pinned to GPU {_GPU_PIN} by --gpu; start another worker for GPU {idx}.")
+            picked = []
+        if not picked:
             self.get_backends(); return
-        _save_saved_gpu_idx(idx)
+        names = ", ".join(map(str, picked))
+        if _GPU_PIN is not None:   # a --web --gpu worker: its GPU is its identity, and the saved choice is the window's
+            if _MULTI_GPU_INDICES: self.emit('log', f"The GPUs were set by --gpus ({', '.join(map(str, _MULTI_GPU_INDICES))}); restart without it to pick them here.")
+            else: self.emit('log', f"This worker is pinned to GPU {_GPU_PIN} by --gpu; start another worker for GPU {names}.")
+            self.get_backends(); return
+        if len(picked) > 1: _save_saved_gpu_idx(picked[0], picked)
+        else: _save_saved_gpu_idx(picked[0])
         busy = self.thread is not None and self.thread.is_alive()
         if busy: self._hw_changed = True   # _rs sets the device up again before the next round
-        self.emit('log', f"GPU → {idx}" + (" (applies from the next round)" if busy else ""))
+        self.emit('log', f"GPU{'s' if len(picked) > 1 else ''} → {names}" + (" (applies from the next round)" if busy else ""))
         self.get_backends()
 
     def set_vram(self, gb):
@@ -7148,6 +8196,9 @@ class Api:
             return
         self._stop_activity_monitor()
         self.stop_event.clear()
+        _sac = getattr(self, "stop_after_current_event", None)
+        if _sac is None: _sac = self.stop_after_current_event = threading.Event()
+        _sac.clear()
         if _activity_pause_enabled():
             self._activity_monitor = UserActivityMonitor(self.stop_event, self.emit)
             self._activity_monitor.start()
@@ -7157,8 +8208,28 @@ class Api:
 
     def stop(self):
         self.stop_event.set()
+        _sac = getattr(self, "stop_after_current_event", None)
+        if _sac is not None: _sac.clear()
         self._stop_activity_monitor()
         self.emit('stopped', {})
+    def stop_after_current(self):
+        """Toggle 'stop after the current task': set/clear the deferred flag the
+        round loop checks between tasks. Never touches stop_event, so the
+        current round trains and uploads normally."""
+        ev = getattr(self, "stop_after_current_event", None)
+        if ev is None:
+            self.stop_after_current_event = ev = threading.Event()
+        if not (getattr(self, "thread", None) is not None and self.thread.is_alive()):
+            self.emit('log', "Stop after current task: nothing is running.")
+            return
+        if ev.is_set():
+            ev.clear()
+            self.emit('log', "▶ Stop-after-current cancelled; training continues.")
+            self.emit('stop_after_current', {'pending': False})
+        else:
+            ev.set()
+            self.emit('log', "⏹ Stop after current task armed: training stops when the current task finishes. Click again to cancel.")
+            self.emit('stop_after_current', {'pending': True})
     def set_ui_pref(self, key, value):
         """Called by the desktop page when the theme, custom CSS or tab icon changes."""
         _save_ui_pref(key, value)
@@ -7206,6 +8277,8 @@ class Api:
 
     def logout(self):
         self.stop_event.set()                                      # stops training after the current step; a new login can't start until it has ended
+        _sac = getattr(self, "stop_after_current_event", None)
+        if _sac is not None: _sac.clear()
         self._stop_activity_monitor()
         self.auth_token = None; self.username = None
         try: AUTH_TOKEN_FILE.unlink(missing_ok=True)
@@ -7213,13 +8286,18 @@ class Api:
         self.emit('log', "Logged out.")
         self.emit('logged_out', {})
     def _check_updates_between_rounds(self):
-        if not self.no_update: _check_updates_between_rounds(self.emit)
+        if self.no_update: return
+        training = getattr(self, "thread", None) is threading.current_thread()
+        _check_updates_between_rounds(self.emit, (lambda: self.stop_event.is_set() or self.stop_after_current_event.is_set()) if training else None)
 
     def _round_cap_reached(self, round_count):
         if not self.max_rounds or round_count < self.max_rounds: return False
         self.emit('log', f"Reached {self.max_rounds} rounds."); return True
 
     def _rs(self):
+        sac = getattr(self, "stop_after_current_event", None)
+        if sac is None: sac = self.stop_after_current_event = threading.Event()
+        pending = lambda: sac.is_set()
         start_tokenizer_loader()
         if _GUI_MODE and _HW_PROBE.get("data") is None:
             hw_probe(warm=True)
@@ -7229,15 +8307,17 @@ class Api:
             self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return
         round_count = 0; fails = 0
         while not self.stop_event.is_set():
+            if pending(): self.emit('log', "⏹ Stopping as requested (stop after current task)."); break
             if self._hw_changed:   # GPU or backend picked during the last round: switch between rounds
                 self._hw_changed = False
                 try: _do_backend_setup(self.selected_backend, self.vram_gb, self.emit)
                 except Exception as e:
                     self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return
             if not _gpu_preflight(self.vram_gb, self.stop_event, self.emit): break
+            if pending(): self.emit('log', "⏹ Stopping as requested (stop after current task)."); break
             round_count += 1; apply_vram_override(self.vram_gb)
             self.emit('log', f"{'='*40}\nStarting Round Cycle #{round_count}\n{'='*40}")
-            try: run_single_round_wrapper(self.server_url, self.auth_token, self.stop_event, self.emit)
+            try: run_single_round_wrapper(self.server_url, self.auth_token, self.stop_event, self.emit, stop_after=sac)
             except AuthRejected:
                 self.auth_token = None; self.emit('status', 'idle'); self.emit('log', "🔒 Session expired — please log in again.")
                 try: AUTH_TOKEN_FILE.unlink(missing_ok=True)
@@ -7250,6 +8330,14 @@ class Api:
                 else:                                          # 403: the reason may be temporary (e.g. a timed subnet block)
                     self.emit('log', f"⛔ The coordinator refused to hand out work ({e}). Training stopped — press Start again once this is resolved.")
                 self.emit('status', 'idle'); return            # idle last: Start must not be re-enabled while the check runs
+            except CohortMemoryAbort as e:
+                if not _low_vram_fallback_ok():
+                    self.emit('log', f"Training stopped: {e} Choose another backend or retry when compatible work is available.")
+                    self.emit('status', 'idle')
+                    return
+                self.emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {LOW_VRAM_GB:g} GB) from the next round.")
+                self.set_vram(LOW_VRAM_GB); self.emit('vram', {'current': self.vram_gb})
+                self._hw_changed = True; fails += 1
             except CohortAbort as e:
                 self.emit('log', f"Training stopped: {e} Choose another backend or retry when compatible work is available.")
                 self.emit('status', 'idle')
@@ -7264,13 +8352,14 @@ class Api:
                 fails += 1
             else: fails = 0
             if self.stop_event.is_set(): break
+            if pending(): self.emit('log', "⏹ Stopping after the current task (as requested)."); break
             if self._round_cap_reached(round_count): break
             wait_s = 10 if not fails else min(10 * 2 ** (fails - 1), 300)     # back off on repeated failures: each retry re-downloads the weights
             self._check_updates_between_rounds(); self.emit('status', 'waiting')
             self.emit('log', f"✅ Round complete. Auto-relaunching next round in {wait_s}s..." if not fails
                       else f"⚠️ Round failed ({fails} in a row). Retrying in {wait_s}s...")
             for _ in range(wait_s):
-                if self.stop_event.is_set(): break
+                if self.stop_event.is_set() or pending(): break
                 time.sleep(1)
         self.emit('status', 'idle'); self.emit('log', "👋 Training stopped by user.")
 
@@ -7427,11 +8516,14 @@ class HeadlessRunControl:
         self.quit_event = threading.Event()
         self.pause_event = threading.Event()
         self.halt_event = threading.Event()
+        self.stop_after_current_event = threading.Event()
 
     def request_quit(self, announce=True):
         if self.quit_event.is_set():
             return
         self.quit_event.set()
+        _sac = getattr(self, "stop_after_current_event", None)
+        if _sac is not None: _sac.clear()
         self.halt_event.set()
         if announce:  # never log from a signal handler; logging can deadlock
             log.info("Stopping at the next safe step…")
@@ -7451,6 +8543,18 @@ class HeadlessRunControl:
             if self.dashboard:
                 self.dashboard.set_paused(True)
             log.info("Training stopped at the next safe step. Press s to start again.")
+    def toggle_stop_after_current(self):
+        if self.quit_event.is_set():
+            return
+        ev = getattr(self, "stop_after_current_event", None)
+        if ev is None:
+            self.stop_after_current_event = ev = threading.Event()
+        if ev.is_set():
+            ev.clear()
+            log.info("Stop-after-current cancelled; training continues.")
+        else:
+            ev.set()
+            log.info("Stop after current task armed: will stop when the current task finishes. Press x again to cancel.")
 
     def wait_while_paused(self):
         while not self.quit_event.is_set() and self.pause_event.is_set():
@@ -7470,6 +8574,7 @@ class TerminalDashboard:
         self._key_stop = threading.Event()
         self._on_toggle = None
         self._on_quit = None
+        self._on_stop_after_current = None
         self.paused = False
         self._logs = deque(maxlen=300)
         self._losses = deque(maxlen=240)
@@ -7733,7 +8838,7 @@ class TerminalDashboard:
             activity = self._activity_panel(snap, wide, column_width)
             idle = snap["status"] in ("idle", "stopped", "error")
             action = "start" if snap["paused"] or idle else "stop"
-            footer = Text(f"[s] {action} training   [q] quit   ·   Ctrl+C quit   ·   --no-tui for plain logs", style="dim")
+            footer = Text(f"[s] {action} training   [x] stop after current task   [q] quit   ·   Ctrl+C quit   ·   --no-tui for plain logs", style="dim")
 
             layout = Layout()
             layout.split_column(
@@ -7765,10 +8870,11 @@ class TerminalDashboard:
         except Exception as exc:
             return Panel(Text(f"Dashboard render error: {exc}", style="red"), title="CrowdGPT")
 
-    def bind_controls(self, on_toggle, on_quit):
+    def bind_controls(self, on_toggle, on_quit, on_stop_after_current=None):
         """Read single keys from the terminal without blocking Rich's refresh."""
         self._on_toggle = on_toggle
         self._on_quit = on_quit
+        self._on_stop_after_current = on_stop_after_current
         try:
             if not sys.stdin or not sys.stdin.isatty():
                 return False
@@ -7792,6 +8898,8 @@ class TerminalDashboard:
         if key in ("s", " "):
             if self._on_toggle:
                 self._on_toggle()
+        elif key == "x":
+            if getattr(self, "_on_stop_after_current", None): self._on_stop_after_current()
         elif key in ("q", "\x03"):
             self._key_stop.set()
             if self._on_quit:
@@ -7950,7 +9058,8 @@ def parse_args():
     p.add_argument("--token", default=None, help="auth token (or env CROWDGPT_TOKEN)")
     p.add_argument("--anon", action="store_true", help="train without an account")
     p.add_argument("--backend", default=None, choices=["auto", "cpu", "cuda", "rocm", "mps", "xpu", "directml"])
-    p.add_argument("--vram-gb", type=float, default=0.0)
+    p.add_argument("--vram-gb", type=float, default=0.0,
+                   help="max VRAM to use in GB (0 = auto); 2 or less turns on the low-VRAM mode on CUDA")
     p.add_argument("--gpu", type=int, metavar="N", default=os.environ.get("CROWDGPT_GPU", "").strip() or None,
                    help="train on GPU N only (CUDA/ROCm/XPU index) as a device of its own, so one install can run "
                         "one process per GPU (or env CROWDGPT_GPU)")
@@ -7959,7 +9068,7 @@ def parse_args():
                         "(e.g. '0,1' or 'all', or env CROWDGPT_GPUS)")
     p.add_argument("--rounds", type=int, default=0)
     p.add_argument("--no-tokenizer", action="store_true")
-    p.add_argument("--no-update", action="store_true")
+    p.add_argument("--no-update", action="store_true", help="skip update checks (or env CROWDGPT_NO_UPDATE=1)")
     p.add_argument("--no-engram", action="store_true")
     p.add_argument("--paradigm", default=os.environ.get("CROWDGPT_PARADIGM", ""),
                    choices=("", "backprop", "solo", "relora", "dust", "mosaic"),
@@ -7983,6 +9092,8 @@ def parse_args():
     p.add_argument("--web-token", default=None, help="fixed web UI token, 16+ characters (or env CROWDGPT_WEB_TOKEN)")
     p.add_argument("--version", action="version", version=f"crowdgpt-client {CLIENT_VERSION}")
     args = p.parse_args()
+    # The Docker entrypoint turns CROWDGPT_NO_UPDATE=1 into --no-update; read it here too for installs outside Docker.
+    if _no_update_env(): args.no_update = True
     if getattr(args, "paradigm", ""): os.environ["CROWDGPT_PARADIGM"] = str(args.paradigm)
     os.environ["CROWDGPT_DILOCO_INNER"] = str(int(getattr(args, "diloco_inner", 0) or 0))
     if args.json and not args.doctor:
@@ -8086,7 +9197,7 @@ def run_headless(args):
     control = HeadlessRunControl(dashboard)
     rc = 1
     try:
-        if not dashboard.bind_controls(control.toggle, control.request_quit):
+        if not dashboard.bind_controls(control.toggle, control.request_quit, control.toggle_stop_after_current):
             log.info("Keyboard controls unavailable; use Ctrl+C to quit.")
         rc = _run_headless(args, dashboard.emit, dashboard, control)
         return rc
@@ -8137,6 +9248,8 @@ def _run_headless(args, emit, dashboard=None, control=None):
 
     if not args.no_tokenizer: _load_tokenizer_worker()
     stop_event = control.halt_event
+    sac = getattr(control, "stop_after_current_event", None)
+    if sac is None: sac = control.stop_after_current_event = threading.Event()
     _install_stop_signal_handlers(stop_event, lambda: control.request_quit(announce=False))
 
     if args.dry_run:
@@ -8152,14 +9265,23 @@ def _run_headless(args, emit, dashboard=None, control=None):
             control.wait_while_paused()
             if control.quit_event.is_set(): break
             continue
+        if sac.is_set(): log.info("⏹ Stopping as requested (stop after current task)."); break
         if not _gpu_preflight(args.vram_gb, stop_event, emit): break
         round_count += 1; apply_vram_override(args.vram_gb)
         log.info(f"Round {round_count}" + (f"/{max_rounds}" if max_rounds else ""))
-        try: run_single_round_wrapper(args.server, auth_token, stop_event, emit)
+        try: run_single_round_wrapper(args.server, auth_token, stop_event, emit, stop_after=sac)
         except AuthRejected: return 2
         except CoordinatorRejected:
             _join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None)); return 7   # let an earlier round's upload finish; if the user quit, wait at most 15s (a second Ctrl+C force-quits)
         except CohortAbort as e:
+            if isinstance(e, CohortMemoryAbort) and _low_vram_fallback_ok():
+                emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {LOW_VRAM_GB:g} GB) for the next round.")
+                args.vram_gb = LOW_VRAM_GB
+                try: _do_backend_setup(selected, args.vram_gb, emit)
+                except Exception: return 3
+                round_count -= 1
+                stop_event.wait(timeout=10.0)
+                continue
             emit('log', f"Training stopped: {e}")
             _join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None))
             return 6
@@ -8178,14 +9300,17 @@ def _run_headless(args, emit, dashboard=None, control=None):
             import traceback; log.error(f"Round failed: {e}"); log.error(traceback.format_exc()[-2000:])
 
         if control.quit_event.is_set(): break
+        if sac.is_set(): log.info("⏹ Stopping after the current task (as requested)."); break
         if control.pause_event.is_set():
             control.wait_while_paused()
             if control.quit_event.is_set(): break
             continue
         if max_rounds and round_count >= max_rounds: break
-        if not args.no_update: _check_updates_between_rounds(emit)
+        if not args.no_update: _check_updates_between_rounds(emit, lambda: stop_event.is_set() or sac.is_set())
         if control.quit_event.is_set(): break
-        stop_event.wait(timeout=10.0)
+        for _ in range(100):
+            if stop_event.is_set() or sac.is_set(): break
+            stop_event.wait(0.1)
     # normal end of the run: the last round's upload must finish however long it takes; on quit wait at most 15s
     _join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None))
     return 0
@@ -8308,6 +9433,7 @@ def run_web(args, stop_event=None):
     _start_stall_watchdog()
     server, open_url = cw.start_web(api, cfg, token, render_client_html(html_template, args.server, updates_managed=args.no_update),
                                     (cw.cli_credentials(args, os.environ), api._saved, do_login))
+    _dash_start(api)                                             # the overview's data, as in the window
     _start_hw_warmup(api, not (args.no_update or args.headless))  # headless: main() already checked
     _open_web_browser(args, open_url)
 
@@ -8509,6 +9635,8 @@ def run_gui(args):
     html_out = render_client_html(html_template, args.server, updates_managed=args.no_update)
     window = _create_window_safe("CrowdGPT", render_gui_html(html_out), kwargs); api.window = window
     api._add_sink(PywebviewSink(window, api._ui_ready))
+    _dash_start(api)
+    if not args.no_update: _idle_update_start(api)
     _start_ui_health_watchdog(window, lambda: render_gui_html(html_out), api)
 
     def _on_loaded():

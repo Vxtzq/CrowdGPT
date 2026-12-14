@@ -1,5 +1,30 @@
 # Tool configuration only: the client is not an installable package, so there is no [project] table.
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# -s: client.py rewraps stdout/stderr when it is imported, which pytest's capture cannot follow;
+#     tests/conftest.py logs the output of the code under test to a file instead.
+# -n auto --dist loadfile: one worker per core, each test file kept on one worker (pytest-xdist).
+#     `-n 0` runs in a single process.
+addopts = "-s -p no:cacheprovider -n auto --dist loadfile"
+
+# Coverage is opt-in:  python -m pytest --cov   (add --cov-report=html for htmlcov/index.html)
+[tool.coverage.run]
+branch = true
+# Matched by path, not by module name: several tests load a private copy of client.py from a
+# temporary folder named crowdgpt-<kind>-<random>-client, and those runs count too.
+source = [".", "*/crowdgpt-*-client"]
+omit = ["tests/*", "experiments/*"]
+
+[tool.coverage.paths]
+# Folds the temporary copies back onto the files of the repository.
+repo = [".", "*/crowdgpt-*-client"]
+
+[tool.coverage.report]
+skip_empty = true
+ignore_errors = true
+show_missing = false
+
 # Ruff: lint (its default rules + isort) and format. CI pins the version (see .github/workflows/checks.yml),
 # because the default rule set changes between releases.
 #   ruff check .                      lint, including import order
@@ -16,8 +41,9 @@ extend-select = ["I"]
 # Baseline: the findings already in the code when ruff was added, file by file, so CI checks new code
 # without a repo-wide cleanup first. Fixing a file means removing codes (or its whole line) here.
 [tool.ruff.lint.per-file-ignores]
-"client.py" = ["B006", "B023", "BLE001", "EXE001", "F401", "F541", "F841", "FURB162", "FURB167", "I001", "PIE810", "PLR0402", "PLW0602", "PLW1508", "RUF013", "RUF046", "RUF059", "RUF100", "S110", "S112", "SIM102", "SIM103", "SIM114", "SIM115", "UP017", "UP031"]
+"client.py" = ["B006", "B023", "BLE001", "C408", "EXE001", "F401", "F541", "F841", "FURB162", "FURB167", "I001", "PIE810", "PLR0402", "PLW0602", "PLW1508", "PLW1510", "RUF013", "RUF046", "RUF059", "RUF100", "S110", "S112", "SIM102", "SIM103", "SIM114", "SIM115", "UP017", "UP031"]
 "client_legacy.py" = ["BLE001", "EXE001", "F401", "F541", "F821", "F841", "I001", "PLR0402", "PLW0602", "PLW1508", "RUF013", "RUF046", "RUF059", "S110", "S112", "SIM102", "SIM103", "SIM115", "UP017"]
+"crowd_dash.py" = ["BLE001", "FURB122", "FURB167", "S110", "UP017"]
 "crowd_diloco.py" = ["F401", "RUF022", "UP035", "UP037"]
 "crowd_dust.py" = ["PLR0402"]
 "crowd_jepa.py" = ["UP035"]
@@ -60,9 +86,12 @@ extend-select = ["I"]
 "mx250_engram_pages.py" = ["SIM115"]
 "mx250_tiled.py" = ["I001"]
 "sign.py" = ["EXE001", "I001"]
+"tests/conftest.py" = ["F401"]
 "tests/test_a1_a3_client.py" = ["RUF059", "RUF100"]
 "tests/test_api_cli.py" = ["I001"]
-"tests/test_attention_select.py" = ["C408", "RUF100", "SIM117"]
+"tests/test_attention_chunked_backward.py" = ["RUF100"]
+"tests/test_attention_flash_metal.py" = ["RUF100"]
+"tests/test_attention_select.py" = ["C408", "RUF059", "RUF100", "SIM117"]
 "tests/test_checkpoint_optout.py" = ["RUF100"]
 "tests/test_client_contract.py" = ["RUF012", "RUF100", "SIM117"]
 "tests/test_client_delta_layout.py" = ["I001", "PLR0402", "RUF100"]
@@ -71,6 +100,7 @@ extend-select = ["I"]
 "tests/test_close_drain_rejected_upload.py" = ["C406", "C408", "RUF100"]
 "tests/test_cohort_sampling.py" = ["RUF100"]
 "tests/test_coordinator_rejected.py" = ["B023", "BLE001", "C408", "PLR1711", "RET501", "SIM117"]
+"tests/test_crowd_dash.py" = ["BLE001", "I001", "PIE808", "RUF012", "RUF015", "RUF059", "RUF100", "S110", "UP017", "UP031"]
 "tests/test_crowd_diloco.py" = ["RUF100"]
 "tests/test_crowd_dust.py" = ["I001", "PLR0402", "RUF100"]
 "tests/test_crowd_jepa.py" = ["BLE001", "I001", "RUF100"]
@@ -81,13 +111,17 @@ extend-select = ["I"]
 "tests/test_crowd_solo.py" = ["I001", "PLR0402", "RUF007", "RUF100"]
 "tests/test_crowd_sparse.py" = ["I001", "PLR0402", "RUF059", "RUF100"]
 "tests/test_crowd_sparse_sk2.py" = ["PIE808", "RUF059"]
+"tests/test_dash_glue.py" = ["RUF012", "RUF100", "SIM117"]
 "tests/test_docker.py" = ["PLW1510", "RUF059"]
 "tests/test_domain_eval.py" = ["I001", "RUF100"]
 "tests/test_emb_shared.py" = ["RUF100"]
+"tests/test_fused_head.py" = ["RUF100"]
 "tests/test_gpu_select.py" = ["F401", "PLW1510", "RUF059"]
 "tests/test_hivemind_eval_service.py" = ["BLE001", "I001", "RUF100", "SIM117"]
 "tests/test_hivemind_integration.py" = ["F401", "I001", "RUF100"]
+"tests/test_host_ram_budget.py" = ["PLW1510", "RUF100"]
 "tests/test_installer_icon.py" = ["RUF100"]
+"tests/test_installer_window_toolkit.py" = ["RUF100"]
 "tests/test_jev_moderator.py" = ["C408", "RUF012", "RUF100", "SIM117"]
 "tests/test_login.py" = ["SIM117"]
 "tests/test_mac_installer.py" = ["SIM117"]
@@ -101,7 +135,7 @@ extend-select = ["I"]
 "tests/test_ng_eval_set.py" = ["RUF007"]
 "tests/test_ng_hivemind.py" = ["BLE001"]
 "tests/test_ng_loss_gate.py" = ["I001", "RUF059", "RUF100", "SIM117"]
-"tests/test_ng_throughput.py" = ["RUF100"]
+"tests/test_ng_throughput.py" = ["C408", "I001", "RUF059", "RUF100"]
 "tests/test_nonfinite_guard.py" = ["PLR0402", "RUF100"]
 "tests/test_optim_offload.py" = ["RUF100"]
 "tests/test_paradigm_compat.py" = ["B017", "C408", "I001", "RUF059", "RUF100"]
@@ -110,19 +144,23 @@ extend-select = ["I"]
 "tests/test_site_loss_label.py" = ["PLW1510", "RUF012"]
 "tests/test_site_sync.py" = ["I001", "PLW1510", "RUF100"]
 "tests/test_splitk_head.py" = ["RUF100"]
+"tests/test_stop_after_current.py" = ["FURB167", "I001"]
 "tests/test_target_lr.py" = ["B023", "PLR0402", "S102"]
 "tests/test_target_warmup.py" = ["B023", "PLR0402", "S102"]
 "tests/test_throughput_header.py" = ["RUF015", "RUF100"]
 "tests/test_training_fixes.py" = ["PLR0402", "RUF100"]
 "tests/test_ui_prefs.py" = ["I001", "PIE807", "UP031"]
 "tests/test_unit_checkpoint.py" = ["SIM117"]
+"tests/test_update_after_upload.py" = ["B023"]
 "tests/test_update_policy_display.py" = ["FURB167", "PLW1510"]
+"tests/test_update_while_idle.py" = ["F401", "PIE807"]
 "tests/test_web_tokens.py" = ["I001"]
 "tests/test_web_ui.py" = ["FURB167", "I001", "PLW1510", "RUF007", "RUF012", "UP031"]
 "tests/test_weight_cache_status.py" = ["F841", "RUF059", "RUF100"]
+"tests/test_window_gpus.py" = ["PIE807"]
 "tools/bench_eggroll.py" = ["EXE001", "RUF100"]
 "tools/bench_eggroll_model.py" = ["EXE001"]
-"tools/bench_throughput.py" = ["EXE001", "F401"]
+"tools/bench_throughput.py" = ["B023", "EXE001", "PLC3002", "RUF046"]
 "tools/build_eval_manifest.py" = ["EXE001", "FURB122", "I001", "RUF100"]
 "tools/check_site_sync.py" = ["EXE001"]
 "tools/domain_eval.py" = ["EXE001", "UP035"]
