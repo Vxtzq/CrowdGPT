@@ -107,8 +107,12 @@ def run(inner):
     curve, seen, nxt = [evaluate(globe)], 0, EVAL_EVERY
     t0 = time.perf_counter()
     for r in range(rounds):
+        # theta: the model every worker starts this round from.  It must be kept: snap[wi]
+        # is overwritten with the worker's own result below, so snap[0] is NOT the base
+        # once worker 0 has trained.
+        base = {k: v.detach().cpu().clone() for k, v in globe.state_dict().items()}
         for wi in range(K):
-            globe.load_state_dict(snap[wi])
+            globe.load_state_dict(base)
             opt = opts[wi]; opt.zero_grad(set_to_none=True)
             for j in range(inner):
                 x, y = batch(r * inner + j, wi)
@@ -117,7 +121,7 @@ def run(inner):
                 torch.nn.utils.clip_grad_norm_(globe.parameters(), 1.0)
                 opt.step()
             snap[wi] = {k: v.detach().cpu().clone() for k, v in globe.state_dict().items()}
-        globe.load_state_dict(snap[0])              # restore base weights
+        globe.load_state_dict(base)                 # restore theta (not worker 0's result)
         with torch.no_grad():
             for name, p in globe.named_parameters():
                 acc = torch.zeros_like(p, dtype=torch.float32)
@@ -125,6 +129,9 @@ def run(inner):
                     acc += snap[wi][name].to(DEV, torch.float32)
                 p.grad = p.float() - acc / K       # DiLoCo: theta - mean(theta_k)
             opt_o.step()
+        # redistribute: the aggregated model is the next round's starting point for all K workers.
+        for wi in range(K):
+            snap[wi] = {k: v.detach().cpu().clone() for k, v in globe.state_dict().items()}
         seen += inner * K * B * T
         if seen >= nxt:
             curve.append(evaluate(globe)); nxt += EVAL_EVERY
