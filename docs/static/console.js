@@ -37,12 +37,6 @@ addEventListener('DOMContentLoaded', () => {
     return { all, mine: mine.sort((a, b) => a.me.ts - b.me.ts), from: ev[0]?.ts || 0 }
   }
 
-  // speeds far apart can mean different computers, but only if two tasks ran side by side for a good while
-  const groups = mine => {
-    const s = mine.map(p => p.me.speed).sort((a, b) => a - b), out = [], both = mine.some((p, i) => mine.some((q, k) => k > i && Math.min(p.me.ts, q.me.ts) - Math.max(p.start, q.start) > .6 * Math.min(p.me.ts - p.start, q.me.ts - q.start))); if (!both) return [median(s)]
-    for (const v of s) { const g = out.at(-1); g && v / g.at(-1) < 1.3 ? g.push(v) : out.push([v]) }
-    const solid = out.filter(g => g.length >= Math.max(3, s.length * .12)); return solid.length > 1 && solid.length < 5 ? solid.map(median) : [median(s)]
-  }
   // what all your computers delivered together in their last two hours of work
   const together = mine => { const last = mine.at(-1), recent = mine.filter(p => last.me.ts - p.me.ts < 7200), from = Math.min(...recent.map(p => p.start)); return { rate: recent.reduce((a, p) => a + p.tokens, 0) / Math.max(1, last.me.ts - from), time: last.me.ts - from } }
 
@@ -90,22 +84,22 @@ addEventListener('DOMContentLoaded', () => {
     $('#c-way').replaceChildren(...list); $('#c-way-title').textContent = last ? 'Your latest result' : `Your result from ${at(p.me.ts)}`
   }
 
-  // ---- every result of the last hours by speed, yours in blue
+  // ---- how fast the results were: one bar per group of speeds, the groups with yours in green
   const swarm = (log, now) => {
-    const box = $('#c-swarm'), W = box.clientWidth, r = W > 700 ? 4.4 : 3.2, dx = r * 1.5, hh = r * Math.sqrt(3), all = log.all.flatMap(p => p.subs.map(s => ({ ...s, me: s === p.me }))), mine = all.filter(s => s.me), say = $('#c-swarm-say'); if (all.length < 10) { say.textContent = 'There aren’t enough results yet to compare.'; return box.replaceChildren() }
-    const lo = Math.log(Math.min(...all.map(s => s.speed)) * .85), hi = Math.log(Math.max(...all.map(s => s.speed)) * 1.15), x = v => (Math.log(v) - lo) / (hi - lo) * (W - 2 * r) + r, cols = new Map()
-    for (const s of all) { const c = Math.floor(x(s.speed) / dx); cols.has(c) ? cols.get(c).push(s) : cols.set(c, [s]) }
-    const high = Math.max(...[...cols.values()].map(c => c.length)) + .5, top = 30, base = top + high * hh, H = base + 24, pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img' }), cells = []; let off = '', on = ''
-    for (const [c, stack] of cols) stack.sort((a, b) => b.me - a.me).forEach((s, k) => { const X = (c + .5) * dx, Y = base - 2 - (k + .5 + (c % 2) / 2) * hh; s.me ? on += hex(X, Y, r - .5) : off += hex(X, Y, r - .7); cells.push([X, Y, s]) })
-    pic.append(svg('path', { class: 'off', d: off }), svg('path', { class: 'g', d: on }), svg('line', { class: 'base', x1: 0, x2: W, y1: base, y2: base }))
-    for (const v of [30, 100, 300, 1000, 3000, 10000, 30000]) { const X = x(v); if (X > 14 && X < W - 20) pic.append(svg('text', { x: X, y: H - 4, 'text-anchor': 'middle' }, num(v))) }
-    if (mine.length) {
-      const mids = groups(log.mine), m = mids.at(-1), slower = all.filter(s => !s.me && s.speed < m).length / Math.max(1, all.length - mine.length)
-      mids.forEach((v, i) => { const X = x(v), side = X > W - 90 || (i === 0 && mids.length > 1 && X > 90); pic.append(svg('line', { class: 'mid', x1: X, x2: X, y1: 6, y2: base }), svg('text', { class: 'you', x: X + (side ? -8 : 8), y: 18 + (i > 1 ? 16 * (i - 1) : 0), 'text-anchor': side ? 'end' : 'start' }, `You, ${speed(v)}`)) })
-      say.textContent = `Tokens a second in each result of the last ${span(now - log.from)}, from start to delivery. ${mids.length > 1 ? `Yours are in ${mids.length} groups, which can mean computers of different speeds. The fastest` : 'Yours'} is ahead of ${num(slower * 100)}% of the other results.`
-    } else say.textContent = `Tokens a second in each result of the last ${span(now - log.from)}, from start to delivery.`
+    const box = $('#c-swarm'), W = box.clientWidth, all = log.all.flatMap(p => p.subs.map(s => ({ ...s, me: s === p.me }))), mine = all.filter(s => s.me), say = $('#c-swarm-say'); if (all.length < 10) { say.textContent = 'There aren’t enough results yet to compare.'; return box.replaceChildren() }
+    const sp = all.map(s => s.speed).filter(v => v > 0); if (!sp.length) return box.replaceChildren()
+    const lo = Math.log10(Math.min(...sp) * .85), hi = Math.log10(Math.max(...sp) * 1.15), N = W < 520 ? 8 : 14, H = 220, T = 22, Bt = 30, bins = Array.from({ length: N }, () => ({ n: 0, me: 0 }))
+    const binOf = v => Math.min(N - 1, Math.max(0, Math.floor((Math.log10(v) - lo) / (hi - lo) * N)))
+    for (const s of all) if (s.speed > 0) { const b = bins[binOf(s.speed)]; b.n++; if (s.me) b.me++ }
+    const high = Math.max(1, ...bins.map(b => b.n)), Y = v => T + (1 - v / high) * (H - T - Bt), bw = W / N, pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img' })
+    for (let v = 0; v <= high; v += Math.max(1, Math.ceil(high / 4))) pic.append(svg('line', { class: 'grid', x1: 0, x2: W, y1: Y(v), y2: Y(v) }), svg('text', { x: 0, y: Y(v) - 4 }, String(v)))
+    bins.forEach((b, i) => { if (b.n) pic.append(svg('rect', { class: b.me ? 'g' : 'off', x: i * bw + 1, y: Y(b.n), width: Math.max(1, bw - 2), height: Math.max(1, Y(0) - Y(b.n)), rx: 3 })) })
+    const X = v => (Math.log10(v) - lo) / (hi - lo) * W
+    for (const v of [30, 100, 300, 1000, 3000, 10000, 30000]) if (v > 10 ** lo && v < 10 ** hi) pic.append(svg('text', { x: X(v), y: H - 8, 'text-anchor': 'middle' }, num(v)))
+    const fastest = mine.length ? Math.max(...mine.map(s => s.speed)) : 0, slower = fastest ? all.filter(s => !s.me && s.speed < fastest).length / Math.max(1, all.length - mine.length) : 0
+    say.textContent = `Tokens a second in each result of the last ${span(now - log.from)}, from start to delivery. One bar is a group of results; the green ones include yours.` + (fastest ? ` Your fastest is ahead of ${num(slower * 100)}% of the other results.` : '')
     pic.setAttribute('aria-label', say.textContent)
-    pic.onpointermove = e => { const b = pic.getBoundingClientRect(), px = (e.clientX - b.left) * W / b.width, py = (e.clientY - b.top) * H / b.height; let best = null, d = 9; for (const c of cells) { const q = Math.hypot(c[0] - px, c[1] - py); if (q < d) { d = q; best = c[2] } } best ? showTip(e.clientX, e.clientY, `${speed(best.speed)} tokens a second`, best.me ? `Yours, at ${at(best.ts)}` : `Another computer, at ${at(best.ts)}`) : hideTip() }
+    pic.onpointermove = e => { const b = pic.getBoundingClientRect(), i = Math.min(N - 1, Math.max(0, Math.floor((e.clientX - b.left) / b.width * N))), r = bins[i]; if (!r.n) return hideTip(); showTip(e.clientX, e.clientY, `${num(Math.round(10 ** (lo + (hi - lo) * i / N)))} to ${num(Math.round(10 ** (lo + (hi - lo) * (i + 1) / N)))} tokens a second`, `${num(r.n)} ${r.n === 1 ? 'result' : 'results'}${r.me ? `, ${num(r.me)} of them yours` : ''}`) }
     pic.onpointerleave = hideTip; box.replaceChildren(pic)
   }
 

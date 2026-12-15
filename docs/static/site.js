@@ -196,11 +196,17 @@ const M = $('#map'); if (M && window.LAND) {
   const R = 5, hh = R * Math.sqrt(3), W = (LAND.cols - 1) * R * 1.5 + 2 * R, H = (LAND.rows + .5) * hh, pic = M.appendChild(svg('svg', { viewBox: `0 0 ${W} ${H.toFixed(1)}`, role: 'img' })), names = new Intl.DisplayNames([LANG], { type: 'region' }), cell = new Map(); let seen = new Set(), now = {}
   const xy = (c, k) => [R + c * R * 1.5, (k + .5 + (c % 2) / 2) * hh], draw = a => { let s = ''; for (let i = 0; i < a.length; i += 2) s += hexAt(...xy(a[i], a[i + 1]), R - .5); return s }
   for (const [iso, a] of Object.entries(LAND.at)) for (let i = 0; i < a.length; i += 2) cell.set(a[i] + ',' + a[i + 1], iso)
-  const paint = d => { now = d ? d.geo.by_alpha2 : {}; seen = new Set(d?.ever); const p = { off: '', ever: '', g: '' }; for (const [iso, a] of Object.entries(LAND.at)) p[now[iso] ? 'g' : seen.has(iso) ? 'ever' : 'off'] += draw(a); pic.replaceChildren(...Object.entries(p).map(([c, d]) => svg('path', { class: c, d }))); pic.setAttribute('aria-label', d ? tr('Map of the world. Computers are training in {n} countries now.', { n: placed(d).length }) : '') }
+  let held = null
+  const paint = d => { now = d ? d.geo.by_alpha2 : {}; seen = new Set(d?.ever); const p = { off: '', ever: '', g: '' }; for (const [iso, a] of Object.entries(LAND.at)) p[now[iso] ? 'g' : seen.has(iso) ? 'ever' : 'off'] += draw(a); pic.replaceChildren(...Object.entries(p).map(([c, d]) => svg('path', { class: c, d }))); if (held) pic.append(svg('path', { class: 'on', d: draw(LAND.at[held]) })); pic.setAttribute('aria-label', d ? tr('Map of the world. Computers are training in {n} countries now.', { n: placed(d).length }) : '') }
   paint(); views.push(paint)
-  pic.onpointermove = e => { const b = pic.getBoundingClientRect(), x = (e.clientX - b.left) * W / b.width, y = (e.clientY - b.top) * H / b.height; let iso, near = 9; for (let c = Math.round((x - R) / R / 1.5) - 1, n = c + 2; c <= n; c++) { const k = Math.round(y / hh - .5 - (c % 2) / 2), [X, Y] = xy(c, k), q = Math.hypot(x - X, y - Y); if (q < near && cell.has(c + ',' + k)) { near = q; iso = cell.get(c + ',' + k) } }
-    $('.on', pic)?.remove(); if (!iso) return hideTip(); pic.append(svg('path', { class: 'on', d: draw(LAND.at[iso]) })); showTip(e.clientX, e.clientY, names.of(iso), ...(D ? [now[iso] ? tr('{n} training now', { n: num(now[iso]) }) : seen.has(iso) ? tr('Nobody now, but somebody has been here before') : tr('Nobody yet')] : [])) }
-  pic.onpointerleave = () => { $('.on', pic)?.remove(); hideTip() }
+  // a press (a tap on a phone) picks a country and keeps it in focus; a second press on it lets go
+  const pickAt = e => { const b = pic.getBoundingClientRect(), x = (e.clientX - b.left) * W / b.width, y = (e.clientY - b.top) * H / b.height; let iso, near = 9; for (let c = Math.round((x - R) / R / 1.5) - 1, n = c + 2; c <= n; c++) { const k = Math.round(y / hh - .5 - (c % 2) / 2), [X, Y] = xy(c, k), q = Math.hypot(x - X, y - Y); if (q < near && cell.has(c + ',' + k)) { near = q; iso = cell.get(c + ',' + k) } } return iso }
+  const mark = (iso, cx, cy) => { $('.on', pic)?.remove(); if (!iso) return hideTip(); pic.append(svg('path', { class: 'on', d: draw(LAND.at[iso]) })); showTip(cx, cy, names.of(iso), ...(D ? [now[iso] ? tr('{n} training now', { n: num(now[iso]) }) : seen.has(iso) ? tr('Nobody now, but somebody has been here before') : tr('Nobody yet')] : [])) }
+  const letGo = () => { held = null; $('.on', pic)?.remove(); hideTip() }
+  pic.onpointerdown = e => { const iso = pickAt(e); if (iso && iso === held) return letGo(); held = iso || null; if (iso) mark(iso, e.clientX, e.clientY); else { $('.on', pic)?.remove(); hideTip() } }
+  pic.onpointermove = e => { if (e.pointerType === 'mouse') { if (!held) mark(pickAt(e), e.clientX, e.clientY) } else if (held) { const iso = pickAt(e); if (iso && iso !== held) { held = iso; mark(iso, e.clientX, e.clientY) } } }
+  pic.onpointerleave = e => { if (e.pointerType === 'mouse' && !held) mark(null) }
+  addEventListener('pointerdown', e => { if (held && !pic.contains(e.target)) letGo() }, true)
 }
 const chart = $('#loss'); if (chart) {
   const pic = chart.appendChild(svg('svg', { role: 'img', tabindex: 0 })); let pts = [], k = -1, box = {}
