@@ -200,7 +200,7 @@ body{font-size:16.500px}.top{gap:4px 10px;padding-block:8px}.search-open span,.s
 .doc-grid,.hub .doc-grid{grid-template-columns:minmax(0,1fr);gap:0}.side{position:static;max-height:none;padding:14px 16px 0}.side summary{display:flex;align-items:center;min-height:48px;padding:0 14px;background:var(--wash);cursor:pointer}.side details[open]{padding-bottom:8px}.side details[open] summary{margin-bottom:16px}.side a{padding:10px}
 article{padding-top:22px}footer .in{grid-template-columns:repeat(2,minmax(0,1fr))}.foot-a{grid-column:1/-1}.sentence{min-height:3.7em}.slide p{min-height:5.4em}}
 @media(max-width:460px){.size text{font-size:25px}.bars li{grid-template-columns:minmax(0,8.5em) minmax(0,1fr)}.next{grid-template-columns:1fr}.next i{display:none}}
-@media(max-width:360px){.logo span{display:none}}
+@media(max-width:375px){.logo span{display:none}}
 @media(forced-colors:active){.press{border:2px solid}}
 @media print{.top,.side,.toc,footer,.next,.copy{display:none}.doc-grid{display:block}}
 
@@ -256,5 +256,4 @@ figure.arch{container-type:inline-size}
 @media(min-width:961px) and (max-width:1120px){#menu{gap:0;margin-inline-start:0}#menu a{padding-inline:6px;font-size:15px}:root:lang(ja) #menu a{padding-inline:4px;font-size:14px}.top{column-gap:14px}}
 @media(max-width:430px){.top .menu-open{padding-inline:6px}}
 @media(max-width:430px){.top{column-gap:6px}.top .logo{font-size:20px;gap:6px}.top .logo svg{width:29px;height:21px}.top .talk{padding:0 12px;font-size:15px}.top .search-open{width:44px;padding:0;justify-content:center}}
-@media(max-width:375px){.top .logo svg{display:none}}
 :root:lang(ja) .need>div{grid-template-columns:10em minmax(0,1fr)}
