@@ -60,13 +60,12 @@ addEventListener('DOMContentLoaded', () => {
     const every = hours > 4 ? 3600 : 1800, zone = new Date().getTimezoneOffset() * 60
     for (let t = Math.ceil((from - zone) / every) * every + zone; x(t) < W - 56; t += every) pic.append(svg('line', { class: 'grid', x1: x(t), x2: x(t), y1: 0, y2: base }), svg('text', { x: x(t), y: H - 5, 'text-anchor': x(t) < 20 ? 'start' : 'middle' }, at(t)))
     pic.append(svg('text', { x: W, y: H - 5, 'text-anchor': 'end' }, 'Now'))
-    for (const [c, stack] of cols) stack.sort((a, b) => !!b.me - !!a.me).forEach((p, k) => { const X = (c + .5) * dx, Y = base - 2 - (k + .5 + (c % 2) / 2) * hh; if (p.me) { p.spot = [X, Y]; on += hex(X, Y, r - .6) } else off += hex(X, Y, r - .9) })
+    for (const [c, stack] of cols) stack.sort((a, b) => !!b.me - !!a.me).forEach((p, k) => { const X = (c + .5) * dx, Y = base - 2 - (k + .5 + (c % 2) / 2) * hh; if (p.me) on += hex(X, Y, r - .6); else off += hex(X, Y, r - .9) })
     pic.append(svg('path', { class: 'off', d: off }))
     const marks = list.map((p, i) => {
       const a = Math.max(0, x(p.start)), b = x(p.me.ts), e = x(end(p)), y = top + p.lane * laneH, thick = laneH > 30 ? 11 : 8, thin = laneH > 30 ? 5 : 4, two = y + thick + 2, cy = y + (thick + thin + 2) / 2, R = laneH > 30 ? 10 : 8, g = svg('g', { class: 'task', role: 'button', tabindex: -1, 'aria-pressed': 'false', 'aria-label': `Result at ${at(p.me.ts)}, ${speed(p.me.speed)} tokens a second. ${p.join ? 'It joined the model as step ' + num(p.join.step) : p.dropped ? 'It wasn’t used' : 'Waiting for the other computer'}.` })
       g.style.setProperty('--d', Math.round(i / list.length * 500) + 'ms')
       g.append(svg('rect', { class: 'back', x: a - 3, y: y - 5, width: Math.max(6, e - a) + 15, height: thick + thin + 12 }))
-      if (p.spot) g.append(svg('path', { class: 'drop', d: `M${e.toFixed(1)} ${cy}V${mid - 6}L${p.spot[0].toFixed(1)} ${mid + 4}V${p.spot[1].toFixed(1)}` }))
       g.append(svg('rect', { class: 'you', x: a, y, width: Math.max(2, b - a), height: thick })); if (p.other) g.append(svg('rect', { class: 'other', x: a, y: two, width: Math.max(2, x(p.other.ts) - a), height: thin })); else if (!p.dropped) g.append(svg('rect', { class: 'wait', x: a + 1, y: two + 1, width: Math.max(4, e - a - 2), height: thin - 2 }))
       if (p.passed) g.append(svg('path', { fill: 'var(--blue)', d: hex(e - 3, cy, R) }), svg('path', { fill: 'var(--yellow)', d: hex(e + 3, cy, R) }), svg('path', { class: 'g', d: hex(e, cy, R - 2) })); else if (p.dropped) g.append(svg('path', { class: 'none', d: hex(e, cy, R - 1) }))
       tells(g, () => [`${speed(p.me.speed)} tokens a second`, `${at(p.start)} to ${at(p.me.ts)}`, p.join ? 'Joined the model as step ' + num(p.join.step) : p.dropped ? 'Wasn’t used: ' + (p.subs.length < 2 ? 'the other computer didn’t finish' : 'the two results disagreed') : 'Waiting for the other computer'])
@@ -98,7 +97,7 @@ addEventListener('DOMContentLoaded', () => {
     for (const s of all) { const c = Math.floor(x(s.speed) / dx); cols.has(c) ? cols.get(c).push(s) : cols.set(c, [s]) }
     const high = Math.max(...[...cols.values()].map(c => c.length)) + .5, top = 30, base = top + high * hh, H = base + 24, pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img' }), cells = []; let off = '', on = ''
     for (const [c, stack] of cols) stack.sort((a, b) => b.me - a.me).forEach((s, k) => { const X = (c + .5) * dx, Y = base - 2 - (k + .5 + (c % 2) / 2) * hh; s.me ? on += hex(X, Y, r - .5) : off += hex(X, Y, r - .7); cells.push([X, Y, s]) })
-    pic.append(svg('path', { class: 'off', d: off }), svg('path', { class: 'you', d: on }), svg('line', { class: 'base', x1: 0, x2: W, y1: base, y2: base }))
+    pic.append(svg('path', { class: 'off', d: off }), svg('path', { class: 'g', d: on }), svg('line', { class: 'base', x1: 0, x2: W, y1: base, y2: base }))
     for (const v of [30, 100, 300, 1000, 3000, 10000, 30000]) { const X = x(v); if (X > 14 && X < W - 20) pic.append(svg('text', { x: X, y: H - 4, 'text-anchor': 'middle' }, num(v))) }
     if (mine.length) {
       const mids = groups(log.mine), m = mids.at(-1), slower = all.filter(s => !s.me && s.speed < m).length / Math.max(1, all.length - mine.length)
