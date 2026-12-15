@@ -49,9 +49,9 @@ kbd{border:1px solid var(--rule);background:var(--paper);padding:0 7px;line-heig
 .news{display:flex;align-items:center;justify-content:center;gap:6px 18px;padding:4px var(--side);background:light-dark(#14201b,#24302b);color:light-dark(#fff,#edf3f0);font-size:15px}.news[hidden]{display:none}.news p{margin:0}.news button{border:0;background:none;min-height:40px;text-decoration:underline;text-underline-offset:3px}
 .in,.band{padding-inline:var(--side)}
 /* a rail of hexagons beside the lists, with a bar that runs blue -> green -> yellow */
-.runs,.log,.bars,.files,.names,.plain-list,.way,.find{position:relative}
+.runs,.way{position:relative}
 @media(min-width:821px){
-.runs::before,.log::before,.bars::before,.files::before,.names::before,.plain-list::before,.way::before,.find::before{content:"";position:absolute;left:-36px;top:0;bottom:0;width:22px;pointer-events:none;background-image:var(--rail),linear-gradient(180deg,var(--blue),var(--both) 50%,var(--yellow));background-repeat:repeat-y,no-repeat;background-position:center 12px,center top;background-size:20px 64px,4px 100%}
+.runs::before,.way::before{content:"";position:absolute;left:-36px;top:0;bottom:0;width:22px;pointer-events:none;background-image:var(--rail),linear-gradient(180deg,var(--blue),var(--both) 50%,var(--yellow));background-repeat:repeat-y,no-repeat;background-position:center 12px,center top;background-size:20px 64px,4px 100%}
 .runs::before{left:max(10px,calc(var(--side) - 36px))}
 }
 .band{padding-block:clamp(52px,7vw,104px)}
