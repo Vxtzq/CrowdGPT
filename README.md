@@ -99,13 +99,13 @@ The installer detects the hardware and installs the matching PyTorch build. Smal
 For Linux/MacOS
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/install.sh | bash
 ```
 
 For Windows
 
 ```
-cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.bat && install.bat"
+cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/install.bat && install.bat"
 ```
 
 ## 🐳 Docker (Linux - NVIDIA, AMD ROCm, Intel Arc, CPU)
@@ -268,6 +268,73 @@ crowdgpt --login --user NAME
 `--login` also accepts `CROWDGPT_PASSWORD` or `--password`, with the same caveat as above. It saves the session in `checkpoints/auth_token.json` and exits without training.
 
 
+## Run locally through UV
+
+[uv](https://docs.astral.sh/uv/) sets up the environment from `pyproject.toml` and `uv.lock`, and
+runs the client from a checkout. This is meant for working on the code; to simply contribute
+compute, the one-command installer above is easier.
+
+**1. Install uv** (once)
+
+| Platform | Command |
+|---|---|
+| Linux, macOS | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
+| Windows (PowerShell) | `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 \| iex"` |
+
+**2. Install the project and its dependencies** (from the repository root; creates `.venv/`)
+
+| Platform | Command |
+|---|---|
+| Linux, NVIDIA | `uv sync --extra cuda` |
+| Linux, AMD (ROCm) | `uv sync --extra rocm` |
+| Linux, Intel Arc | `uv sync --extra xpu` |
+| Linux, no GPU | `uv sync --extra cpu` |
+| macOS (Apple Silicon uses its GPU through this build) | `uv sync --extra cpu` |
+| Windows, NVIDIA | `uv sync --extra cuda` |
+| Windows, Intel Arc | `uv sync --extra xpu` |
+| Windows, no GPU | `uv sync --extra cpu` |
+
+Pick exactly one of `cpu`, `cuda`, `rocm`, `xpu`. The web UI and the desktop window need no
+extra: their packages, including the window's Qt backend (about 200 MB), are installed with the
+project. Run the same command again after a `git pull` to update the
+environment. Windows with an AMD GPU (DirectML) is not covered: use `install.bat` there.
+
+**3. Run the client** (same on every platform; the arguments are those of `python client.py`)
+
+| Purpose | Command |
+|---|---|
+| Terminal, without an account | `uv run crowdgpt --headless --anon` |
+| Terminal, with your account | `uv run crowdgpt --headless --user YOUR_USERNAME` (password from `--password` or the `CROWDGPT_PASSWORD` variable) |
+| Web UI | `uv run crowdgpt --headless --web` |
+| Desktop window | `uv run crowdgpt` |
+| Diagnostics | `uv run crowdgpt --doctor` |
+| Tests | `uv run pytest` |
+| One complete round offline, small model on the CPU | `uv run crowdgpt-offline-round` |
+| The same with the real model, from the weights the client has cached | `uv run crowdgpt-offline-round --profile full` |
+
+`uv run` uses the extras chosen in the last `uv sync`.
+
+`crowdgpt-offline-round` starts a fake coordinator on localhost and runs the unmodified client
+against it for one round: task, weights, data, training, delta, upload. It needs no account and
+no network, and nothing leaves the machine. `--scenario` replays a misbehaving coordinator (a lost
+chunk, a 503, a refusal); `--help` lists the options. Run `uv sync` once after a `git pull` that
+adds the command.
+
+**4. Docker** does not use uv: the image installs its own dependencies. On a Linux host, from the
+repository root (`auto` detects the GPU; or name it: `cuda`, `rocm`, `xpu`, `cpu`):
+
+| Purpose | Command |
+|---|---|
+| Build the image | `./docker/run.sh auto build` |
+| Start | `./docker/run.sh auto up -d` |
+| Follow the logs | `./docker/run.sh auto logs -f` |
+| Rebuild after `git pull` and restart | `./docker/run.sh auto build && ./docker/run.sh auto up -d --force-recreate` |
+| Apply changed `.env` settings | `./docker/run.sh auto up -d --force-recreate` |
+| Stop | `./docker/run.sh auto down` |
+
+A running container also updates its own client between rounds, without a rebuild. See
+[DOCKER.md](DOCKER.md) for prebuilt images, accounts and the web UI.
+
 ## Files, logs and settings
 
 The CrowdGPT Windows installation is located at `C:\Users\<User>\AppData\Local\CrowdGPT`
@@ -355,9 +422,11 @@ While the dashboard is running:
 
 The client checks for updates on start and between rounds. An update is only installed if its manifest is signed with the maintainer's key, so a compromised repository or account can't push code to clients. `--no-update` (or `CROWDGPT_NO_UPDATE=1`) skips the check. Headless and web runs install signed updates automatically, the desktop app asks first. Set `CROWDGPT_UPDATE_POLICY=off` to stay on the version you have. Details in [SECURITY.md](./SECURITY.md).
 
+**Branches.** `main` is the development branch: every pull request targets it, and a checkout of it is normally a development build (some file differs from the signed release). `release` holds signed releases only; the installers, the client's updates and the release images all use it, and a checkout of it is a release. A release is prepared on `main` (`python3 scripts/sign.py`, commit) and published with one atomic push, `git push --atomic origin main main:release`, so `release` never lags behind `main`'s release commit. Clients up to 4.30 still read `main`: they fetch its manifest, `client.py` and `client.html`, so they update as long as those three are the release's, i.e. right after a release commit and until a change to one of them lands on `main` (other files do not close the window; hold off changes to those files for a while after a release). One that misses that window stays on its version until a later release, or until you reinstall (the installers clone `release`). Reinstalling over an install whose `client.py` or `client.html` the client has updated in place stops with "Local changes detected" (those updates count as local changes): if you edited nothing, run `git -C <dir> stash` (or `git -C <dir> checkout -- .`) and rerun the installer, or delete the folder and install again. A checkout the installer is run from that sits on `main` is a development build: the installer warns, stays on `main`, and tells you to `git checkout release` to follow the releases. The exception is an old install: a clean checkout on `main` whose commit `release` contains (unreleased commits are not in it, so a checkout with work not yet released stays on `main`) counts as the installer's own, so rerunning the installer from inside it switches it to `release`; `git checkout main` takes it back.
+
 **AMD (ROCm) installs update like the others.** Up to version 4.23, a client on a ROCm build of PyTorch skipped the update check unless `CROWDGPT_ROCM_AUTOUPDATE=1` was set, which only the Docker images did, so an install made with `install.sh` stayed on its version without saying so. If you are on 4.23 or older with an AMD GPU outside Docker, update once by hand (run the installer again from outside the install folder, or start the client once with `CROWDGPT_ROCM_AUTOUPDATE=1`); later releases arrive on their own. `CROWDGPT_ROCM_AUTOUPDATE` is now deprecated and the client warns when it is set; to turn updates off, set `CROWDGPT_NO_UPDATE=1` (any backend, in or out of Docker). On ROCm, `CROWDGPT_ROCM_AUTOUPDATE=0` is read as `CROWDGPT_NO_UPDATE=1` for now; other values, and any value on other backends, do nothing.
 
-When releasing a client change, bump `CLIENT_VERSION` in `client.py` to a strictly newer value and re-sign `docs/version.txt` (the client fetches `docs/version.txt.sig`). Clients ignore a version they already run, so re-signing the same version will not reach anyone.
+When releasing a client change, bump `CLIENT_VERSION` in `client.py` (the client's only version number) to a strictly newer value and re-sign `docs/version.txt` (the client fetches `docs/version.txt.sig`). Clients ignore a version they already run, so re-signing the same version will not reach anyone.
 
 
 ## 🔧 Troubleshooting
@@ -365,6 +434,7 @@ When releasing a client change, bump `CLIENT_VERSION` in `client.py` to a strict
 - **Stuck on "Pool matchmaking (waiting for peers)"**: each round is trained by a pool of clients with compatible hardware and precision. When few people are online, waiting is normal.
 - **GPU not used**: check the `Backend:` line in the log. GTX 10xx and older need the cu126 PyTorch build (see `requirements_cuda.txt`). `--backend` forces a specific one.
 - **Out of memory**: `--vram-gb` limits how much VRAM the client plans to use. Layers that don't fit are streamed from RAM.
+- **"dev mode" although you changed nothing** (a line in the log, a notice at the top of the dashboard, a warning in `--doctor`): some file of the client differs from the signed release. An antivirus, a sync or backup tool, a damaged disk or a `git pull` in the install folder can do that. Put the released files back with `python client.py --repair` (in the installed app, the **Repair** button of the notice does the same, then restarts). It downloads only the files that differ, checks each against the signed release before writing anything, and keeps what it replaces next to it as `<name>.bak`. It works even when the client no longer starts. Nothing is ever repaired without you asking: if you edit the code yourself, ignore the notice.
 - **Files**: login, settings and downloaded weights are in `checkpoints/` next to `client.py` (`~/.local/share/crowdgpt` on Linux, `~/Library/Application Support/CrowdGPT` on macOS, `%LOCALAPPDATA%\CrowdGPT` on Windows).
 
 
@@ -482,7 +552,7 @@ the wire. Backprop path only — a MOSAIC or SOLO slice has no readout of its ow
   
 ### Pre-flight a coordinator before a real round
 
-`tools/rocm_client_push.py --url <coordinator> --token <token>` syncs the current
+`scripts/rocm_client_push.py --url <coordinator> --token <token>` syncs the current
 client to the ROCm test box, runs `--doctor`, then `--dry-run` — which exercises
 auth and `GET /fl/task?skip_weights=true` and returns before any training or
 upload, so exit 0 means a real round will get that far. (Bulk file transfer goes
