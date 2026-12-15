@@ -139,6 +139,7 @@ views.push(d => {
   const put = (k, v) => { for (const e of $$(`[data-n="${k}"]`)) e.textContent = v }, r = d.rounds, done = r.at(-1), mm = d.stats.matchmaking
   put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', num(done.loss, 2, 2)); put('loss-first', num(startOf(r), 2, 2)); put('choices', num(perplexity(done.loss))); put('choices-first', num(perplexity(startOf(r))))
   put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : tr('Saved copy of the server’s numbers, {t}', { t: clock(d.at) }))
+  for (const e of $$('[data-n="map-total"]')) e.textContent = tr('{n} computers in {countries} countries, training now', { n: num(d.stats.activeGpus), countries: num(placed(d).length) })
 })
 
 // ---- what the model would write next
@@ -219,8 +220,8 @@ const M = $('#map'); if (M && window.LAND) {
   pic.onpointerleave = e => { if (e.pointerType === 'mouse' && !held) mark(null) }
   addEventListener('pointerdown', e => { if (held && !(pic.contains(e.target) || real?.contains(e.target))) letGo() }, true)
   if (real) {
-    const link = M.appendChild(el('a', { className: 'map-alt', href: '#', role: 'button', textContent: tr('Allergic to hexagons? See the real map.') }))
-    link.onclick = e => { e.preventDefault(); realOn = !realOn; real.style.display = realOn ? '' : 'none'; pic.style.display = realOn ? 'none' : ''; link.textContent = realOn ? tr('Back to the hexagons') : tr('Allergic to hexagons? See the real map.'); hideTip(); held = null; light(null); $('.on', pic)?.remove() }
+    const wrap = M.appendChild(el('span', { className: 'map-alt' })), ask = wrap.appendChild(el('span', { textContent: tr('Allergic to hexagons?') + ' ' })), link = wrap.appendChild(el('a', { href: '#', role: 'button', textContent: tr('See the real map') }))
+    link.onclick = e => { e.preventDefault(); realOn = !realOn; real.style.display = realOn ? '' : 'none'; pic.style.display = realOn ? 'none' : ''; ask.style.display = realOn ? 'none' : ''; link.textContent = realOn ? tr('Back to the hexagons') : tr('See the real map'); hideTip(); held = null; light(null); $('.on', pic)?.remove() }
   }
 }
 const chart = $('#loss'); if (chart) {
