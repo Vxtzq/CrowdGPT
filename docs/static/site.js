@@ -198,17 +198,30 @@ const M = $('#map'); if (M && window.LAND) {
   const R = 5, hh = R * Math.sqrt(3), W = (LAND.cols - 1) * R * 1.5 + 2 * R, H = (LAND.rows + .5) * hh, pic = M.appendChild(svg('svg', { viewBox: `0 0 ${W} ${H.toFixed(1)}`, role: 'img' })), names = new Intl.DisplayNames([LANG], { type: 'region' }), cell = new Map(); let seen = new Set(), now = {}
   const xy = (c, k) => [R + c * R * 1.5, (k + .5 + (c % 2) / 2) * hh], draw = a => { let s = ''; for (let i = 0; i < a.length; i += 2) s += hexAt(...xy(a[i], a[i + 1]), R - .5); return s }
   for (const [iso, a] of Object.entries(LAND.at)) for (let i = 0; i < a.length; i += 2) cell.set(a[i] + ',' + a[i + 1], iso)
-  let held = null
-  const paint = d => { now = d ? d.geo.by_alpha2 : {}; seen = new Set(d?.ever); const p = { off: '', ever: '', g: '' }; for (const [iso, a] of Object.entries(LAND.at)) p[now[iso] ? 'g' : seen.has(iso) ? 'ever' : 'off'] += draw(a); pic.replaceChildren(...Object.entries(p).map(([c, d]) => svg('path', { class: c, d }))); if (held) pic.append(svg('path', { class: 'on', d: draw(LAND.at[held]) })); pic.setAttribute('aria-label', d ? tr('Map of the world. Computers are training in {n} countries now.', { n: placed(d).length }) : '') }
+  const real = window.WORLD ? M.appendChild(svg('svg', { viewBox: '0 10 1000 400', role: 'img' })) : null, realP = {}
+  if (real) real.style.display = 'none'
+  let held = null, lit = null, realOn = false
+  const tint = iso => now[iso] ? 'g' : seen.has(iso) ? 'ever' : 'off'
+  const light = iso => { if (lit && lit !== iso && realP[lit]) realP[lit].setAttribute('class', tint(lit)); lit = iso; if (iso && realP[iso]) realP[iso].setAttribute('class', 'on') }
+  if (real) for (const [iso, d] of Object.entries(window.WORLD)) { const q = svg('path', { d, class: 'off' }); real.appendChild(q); realP[iso] = q
+    q.onpointermove = e => { if (e.pointerType === 'mouse' && !held) mark(iso, e.clientX, e.clientY) }
+    q.onpointerdown = e => { if (iso === held) return letGo(); held = iso; mark(iso, e.clientX, e.clientY) }
+    q.onpointerleave = e => { if (e.pointerType === 'mouse' && !held) mark(null) } }
+  const paint = d => { now = d ? d.geo.by_alpha2 : {}; seen = new Set(d?.ever); const p = { off: '', ever: '', g: '' }; for (const [iso, a] of Object.entries(LAND.at)) p[now[iso] ? 'g' : seen.has(iso) ? 'ever' : 'off'] += draw(a); pic.replaceChildren(...Object.entries(p).map(([c, d]) => svg('path', { class: c, d }))); if (held) pic.append(svg('path', { class: 'on', d: draw(LAND.at[held]) })); pic.setAttribute('aria-label', d ? tr('Map of the world. Computers are training in {n} countries now.', { n: placed(d).length }) : '')
+    if (real) for (const [iso, q] of Object.entries(realP)) q.setAttribute('class', iso === lit ? 'on' : tint(iso)) }
   paint(); views.push(paint)
   // a press (a tap on a phone) picks a country and keeps it in focus; a second press on it lets go
   const pickAt = e => { const b = pic.getBoundingClientRect(), x = (e.clientX - b.left) * W / b.width, y = (e.clientY - b.top) * H / b.height; let iso, near = 9; for (let c = Math.round((x - R) / R / 1.5) - 1, n = c + 2; c <= n; c++) { const k = Math.round(y / hh - .5 - (c % 2) / 2), [X, Y] = xy(c, k), q = Math.hypot(x - X, y - Y); if (q < near && cell.has(c + ',' + k)) { near = q; iso = cell.get(c + ',' + k) } } return iso }
-  const mark = (iso, cx, cy) => { $('.on', pic)?.remove(); if (!iso) return hideTip(); pic.append(svg('path', { class: 'on', d: draw(LAND.at[iso]) })); showTip(cx, cy, names.of(iso), ...(D ? [now[iso] ? tr('{n} training now', { n: num(now[iso]) }) : seen.has(iso) ? tr('Nobody now, but somebody has been here before') : tr('Nobody yet')] : [])) }
-  const letGo = () => { held = null; $('.on', pic)?.remove(); hideTip() }
+  const mark = (iso, cx, cy) => { $('.on', pic)?.remove(); light(iso); if (!iso) return hideTip(); pic.append(svg('path', { class: 'on', d: draw(LAND.at[iso]) })); showTip(cx, cy, names.of(iso), ...(D ? [now[iso] ? tr('{n} training now', { n: num(now[iso]) }) : seen.has(iso) ? tr('Nobody now, but somebody has been here before') : tr('Nobody yet')] : [])) }
+  const letGo = () => { held = null; light(null); $('.on', pic)?.remove(); hideTip() }
   pic.onpointerdown = e => { const iso = pickAt(e); if (iso && iso === held) return letGo(); held = iso || null; if (iso) mark(iso, e.clientX, e.clientY); else { $('.on', pic)?.remove(); hideTip() } }
   pic.onpointermove = e => { if (e.pointerType === 'mouse') { if (!held) mark(pickAt(e), e.clientX, e.clientY) } else if (held) { const iso = pickAt(e); if (iso && iso !== held) { held = iso; mark(iso, e.clientX, e.clientY) } } }
   pic.onpointerleave = e => { if (e.pointerType === 'mouse' && !held) mark(null) }
-  addEventListener('pointerdown', e => { if (held && !pic.contains(e.target)) letGo() }, true)
+  addEventListener('pointerdown', e => { if (held && !(pic.contains(e.target) || real?.contains(e.target))) letGo() }, true)
+  if (real) {
+    const link = M.appendChild(el('a', { className: 'map-alt', href: '#', role: 'button', textContent: tr('Allergic to hexagons? See the real map.') }))
+    link.onclick = e => { e.preventDefault(); realOn = !realOn; real.style.display = realOn ? '' : 'none'; pic.style.display = realOn ? 'none' : ''; link.textContent = realOn ? tr('Back to the hexagons') : tr('Allergic to hexagons? See the real map.'); hideTip(); held = null; light(null); $('.on', pic)?.remove() }
+  }
 }
 const chart = $('#loss'); if (chart) {
   const pic = chart.appendChild(svg('svg', { role: 'img', tabindex: 0 })); let pts = [], k = -1, box = {}
