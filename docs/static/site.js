@@ -220,7 +220,8 @@ const M = $('#map'); if (M && window.LAND) {
   pic.onpointerleave = e => { if (e.pointerType === 'mouse' && !held) mark(null) }
   addEventListener('pointerdown', e => { if (held && !(pic.contains(e.target) || real?.contains(e.target))) letGo() }, true)
   if (real) {
-    const wrap = M.appendChild(el('span', { className: 'map-alt' })), ask = wrap.appendChild(el('span', { textContent: tr('Allergic to hexagons?') + ' ' })), link = wrap.appendChild(el('a', { href: '#', role: 'button', textContent: tr('See the real map') }))
+    const cap = M.nextElementSibling?.classList.contains('tiles-when') ? M.nextElementSibling : M
+    const wrap = cap.appendChild(el('span', { className: 'map-alt' })), ask = wrap.appendChild(el('span', { textContent: tr('Allergic to hexagons?') + ' ' })), link = wrap.appendChild(el('a', { href: '#', role: 'button', textContent: tr('See the real map') }))
     link.onclick = e => { e.preventDefault(); realOn = !realOn; real.style.display = realOn ? '' : 'none'; pic.style.display = realOn ? 'none' : ''; ask.style.display = realOn ? 'none' : ''; link.textContent = realOn ? tr('Back to the hexagons') : tr('See the real map'); hideTip(); held = null; light(null); $('.on', pic)?.remove() }
   }
 }
