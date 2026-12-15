@@ -247,8 +247,8 @@ const give = $('#give'); if (give) {
   }
 }
 
-// ---- a line of news from the maintainer, if there is one
-const news = $('.news'); if (!$('.draft')) fetch('https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/announcement.txt', { signal: AbortSignal.timeout(8000) }).then(r => r.ok ? r.text() : '').then(t => { t = t.trim().slice(0, 200); if (!t || store.get('news') === t) return; $('p', news).textContent = t; $('p', news).lang = 'en'; news.hidden = false; $('button', news).onclick = () => { store.set('news', t); news.hidden = true } }).catch(() => {})
+// ---- a line of news from the maintainer: already in the HTML, so it is there with the page
+const news = $('.news'); if (news) { const t = $('p', news).textContent.trim(); if (!t || $('.draft') || store.get('news') === t) news.hidden = true; else $('button', news).onclick = () => { store.set('news', t); news.hidden = true } }
 
 { const on = $('.side [aria-current]'), box = on?.closest('.side'); if (box && box.scrollHeight > box.clientHeight) box.scrollTop += on.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3 }
 
@@ -258,8 +258,6 @@ if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/'
 const pick = $('.lang-open'); if (pick) {
   const box = $('#langs'); box.addEventListener('beforetoggle', e => { if (e.newState !== 'open') return; const b = pick.getBoundingClientRect(); box.style.top = b.bottom + 6 + 'px'; box.style.right = root.clientWidth - b.right + 'px' })
   for (const a of $$('[data-lang]')) a.addEventListener('click', () => { store.set('lang', a.dataset.lang); if (location.hash && a.dataset.offer !== undefined) a.hash = location.hash })
-  const want = EN && !store.get('lang') && (navigator.languages || []).map(l => l.slice(0, 2).toLowerCase()), first = want && want.find(l => l === 'en' || $(`#langs [data-lang="${l}"]`)), a = first && first !== 'en' && $(`#langs [data-lang="${first}"][data-offer]`)
-  if (a) { const [say, go, no] = a.dataset.offer.split('|'), bar = el('div', { className: 'news offer', lang: a.lang }, el('p', { textContent: say }), el('a', { href: a.href, textContent: go, onclick: () => store.set('lang', first) }), el('button', { type: 'button', textContent: no, onclick: () => { store.set('lang', 'en'); bar.remove() } })); $('.top').before(bar) }
 }
 $('#menu').addEventListener('click', e => { if (e.target.closest('a') && e.currentTarget.matches(':popover-open')) e.currentTarget.hidePopover() })
 $('#menu').addEventListener('beforetoggle', e => { if (e.newState === 'open') e.currentTarget.style.top = $('.top').getBoundingClientRect().bottom + 'px' })
