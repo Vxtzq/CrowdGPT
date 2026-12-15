@@ -260,7 +260,7 @@ const pick = $('.lang-open'); if (pick) {
   for (const a of $$('[data-lang]')) a.addEventListener('click', () => { store.set('lang', a.dataset.lang); if (location.hash && a.dataset.offer !== undefined) a.hash = location.hash })
 }
 $('#menu').addEventListener('click', e => { if (e.target.closest('a') && e.currentTarget.matches(':popover-open')) e.currentTarget.hidePopover() })
-$('#menu').addEventListener('beforetoggle', e => { if (e.newState === 'open') e.currentTarget.style.top = $('.top').getBoundingClientRect().bottom + 'px' })
+$('#menu').addEventListener('beforetoggle', e => { if (e.newState === 'open') { const t = $('.top').getBoundingClientRect().bottom; e.currentTarget.style.top = t + 'px'; e.currentTarget.style.maxHeight = 'calc(100dvh - ' + t + 'px)' } })
 { const m = $('#menu'), small = matchMedia('(max-width:960px)'), set = () => { small.matches ? m.setAttribute('popover', '') : m.removeAttribute('popover') }; set(); small.addEventListener('change', set) }
 if ($('[data-n],[data-goal],[data-bar],#map,#hours,#loss')) { refresh(); setInterval(() => { if (!document.hidden) refresh() }, 300000) }
 }
