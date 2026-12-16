@@ -1,7 +1,9 @@
 // The console: log in, create an account, and see what happened to your own work.
 // Everything shown comes from your account (/auth/me) and from the server's public log.
 addEventListener('DOMContentLoaded', () => {
-  const { API, $, $$, el, svg, num, short, store, showTip, hideTip, tr, LANG, EN } = window.kit, con = $('#c-out'), inside = $('#c-in'), title = $('#c-title'), leave = $('#c-leave')
+  const K = window.kit || {}, { API, $, $$, el, svg, num, short, store, showTip, hideTip } = K, con = $('#c-out'), inside = $('#c-in'), title = $('#c-title'), leave = $('#c-leave')
+  // a cached site.js from before the console was translated has no tr/LANG/EN in window.kit
+  const tr = K.tr || ((s, v = {}) => (window.L10N?.[s] ?? s).replace(/\{(\w+)\}/g, (_, k) => v[k])), LANG = K.LANG || document.documentElement.lang || 'en', EN = K.EN ?? LANG === 'en'
   // passwords are only asked for on the official address, or on a copy running on your own computer
   const real = location.protocol === 'https:' && /^(www\.)?crowdgpt\.net$/.test(location.hostname) || /^(localhost|127\.0\.0\.1)$/.test(location.hostname)
   const kept = { get: () => { try { return sessionStorage.getItem('session') } catch { return null } }, set: v => { try { v ? sessionStorage.setItem('session', v) : sessionStorage.removeItem('session') } catch {} } }
