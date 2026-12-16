@@ -730,6 +730,47 @@ def parse_gpu_query(text, uuid=None, index=0):
     return out or None
 
 
+def parse_rocm_temp(text, index=0):
+    """Edge temperature of one GPU from `rocm-smi --showtemp`, whose lines look like
+    `GPU[0]          : Management temperature (Sensor edge): 42.0°C` (junction and mem follow),
+    or the older `GPU[0] : Temperature (Sensor edge) (C): 42.0 c` (unit in the label, number after
+    the last colon). The edge sensor is the headline figure, the counterpart of nvidia-smi's
+    temperature.gpu; with no edge line, the first reading for that GPU. None when nothing usable
+    is there."""
+    edge, first = None, None
+    prefix = re.compile(rf"\s*GPU\[{int(index)}\]\s*:")
+    for line in (text or "").splitlines():
+        if not prefix.match(line):
+            continue
+        tail = line.rsplit(":", 1)[-1]
+        m = re.search(r"-?\d+(?:\.\d+)?", tail)
+        if not m:
+            continue
+        val = round(float(m.group()))
+        if first is None:
+            first = val
+        if "edge" in line.lower():
+            edge = val
+            break
+    temp = edge if edge is not None else first
+    return {"temp_c": temp} if temp is not None else None
+
+
+def parse_hwmon_temp(pairs):
+    """Temperature from hwmon sensors as (label, millidegrees) pairs, the shape the Linux
+    i915/xe driver exposes for Intel GPUs under /sys/class/drm/cardN/device/hwmon. An edge/core/
+    gpu/package sensor is the headline figure; with none of those labels, the first reading.
+    None when there is no usable reading."""
+    vals = []
+    for label, milli in pairs or []:
+        try: vals.append((str(label), float(milli) / 1000))
+        except (TypeError, ValueError): pass
+    for want in ("edge", "core", "gpu", "package"):
+        for label, v in vals:
+            if want in label.lower(): return {"temp_c": round(v)}
+    return {"temp_c": round(vals[0][1])} if vals else None
+
+
 def build_preds(items, today):
     by_day = {}
     for e in items:

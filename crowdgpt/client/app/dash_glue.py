@@ -1,5 +1,6 @@
 """Hands the client's events to the overview dashboard (dash.py) and feeds the page's GPU box."""
 import logging, os, shutil, subprocess, threading, time
+from pathlib import Path
 import torch
 
 from crowdgpt.client.core import storage
@@ -24,10 +25,53 @@ def _dash_start(api):
     try: _gpu_live_start(api)
     except Exception as e: log.warning(f"[dash] GPU box readings disabled: {e}")
 
+def _xpu_temp_c(idx, drm_root=Path("/sys/class/drm")):
+    """Temperature of Intel GPU `idx` from the hwmon its i915/xe driver exposes at
+    /sys/class/drm/cardN/device/hwmon (tempN_input in millidegrees; the companion tempN_label is
+    optional -- i915 exposes none, only xe does), or None. Linux only in practice -- Windows/macOS
+    have no such tree, so the glob finds nothing. Cards are the Intel-vendor (0x8086) DRM cards
+    in numeric card order; None when `idx` is not among them."""
+    try:
+        cards = []
+        for card in drm_root.glob("card[0-9]*"):
+            if not card.name[4:].isdigit(): continue       # skip connectors like card0-DP-1
+            try:
+                if (card / "device/vendor").read_text().strip().lower() == "0x8086": cards.append(card)
+            except Exception: pass
+        cards.sort(key=lambda card: int(card.name[4:]))
+        if not 0 <= int(idx) < len(cards): return None
+        for hwmon in sorted((cards[int(idx)] / "device/hwmon").glob("hwmon*")):
+            pairs = []
+            for input_file in sorted(hwmon.glob("temp*_input")):
+                try:
+                    label_file = input_file.with_name(input_file.name.replace("_input", "_label"))
+                    label = label_file.read_text().strip() if label_file.exists() else ""
+                    pairs.append((label, int(input_file.read_text().strip())))
+                except Exception: pass
+            r = dash.parse_hwmon_temp(pairs)
+            if r: return r["temp_c"]
+    except Exception: pass
+    return None
+
+def _torch_context_ready(backend_mod):
+    """True when torch already holds a context on that backend, so reading its memory adds none.
+    torch.cuda/xpu.mem_get_info initializes the backend on its first call and keeps that context, and the
+    VRAM it takes, for the life of the process; the GPU box is polled every 5 s even while nothing trains.
+    False when the check is missing or raises: dashes beat an idle window holding a card."""
+    try: return bool(backend_mod.is_initialized())
+    except Exception: return False
+
 def _gpu_live_reading(backend, idx, several=()):
     """For the overview's GPU box: precision, plus memory in use and temperature of the GPU we train on.
-    With `several` GPUs, "gpus" has those two for each of them. NVIDIA only, through nvidia-smi, which needs no
-    CUDA context; None if nothing is known."""
+    With `several` GPUs, "gpus" has those two for each of them. NVIDIA: nvidia-smi, which needs no CUDA
+    context. ROCm: memory from torch.cuda.mem_get_info only once torch already holds a context on that
+    backend (i.e. after the first task's _do_backend_setup), so an idle window never creates one;
+    temperature from rocm-smi where that tool exists (Linux/Docker) is always read; the Windows ROCm
+    install ships no rocm-smi, so temperature stays unknown there. XPU: torch.xpu.mem_get_info only once
+    torch already holds a context on that backend (i.e. after the first task's _do_backend_setup), so an
+    idle window never creates one; temperature from the driver hwmon on Linux is always read. MPS:
+    unified memory -- torch.mps.driver_allocated_memory over physical RAM; no temperature (macOS exposes
+    none without root). None if nothing is known."""
     out = {"precision": client_headers._LAST_AUTOCAST} if client_headers._LAST_AUTOCAST else {}
     if str(backend or "").lower() == "cuda" and shutil.which("nvidia-smi"):
         def uuid_of(i):
@@ -41,6 +85,53 @@ def _gpu_live_reading(backend, idx, several=()):
                 read = lambda i: dash.parse_gpu_query(r.stdout, uuid=uuid_of(i), index=int(i)) or {}
                 out.update(read(idx))
                 if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
+        except Exception: pass
+    elif str(backend or "").lower() == "rocm":
+        def read(i):
+            try:
+                if not _torch_context_ready(torch.cuda): return {}
+                free, total = torch.cuda.mem_get_info(int(i))
+                if total: return {"used_gb": round((total - free) / 1024**3, 1), "total_gb": round(total / 1024**3, 1)}
+            except Exception: pass
+            return {}
+        # rocm-smi lists physical GPUs in its own order; HIP_VISIBLE_DEVICES remaps torch's indices
+        # without remapping that list, so on remapped multi-card hosts the temp can name another card
+        # (memory still comes from torch at the requested index). Mapping by unique ID would need
+        # `rocm-smi --showuniqueid`, not available on the Windows ROCm install either way.
+        temps = {}
+        if shutil.which("rocm-smi"):
+            try:
+                r = subprocess.run(["rocm-smi", "--showtemp"], capture_output=True, text=True, timeout=5,
+                                   creationflags=hwprobe._NO_WINDOW)
+                if r.returncode == 0:
+                    temps = {i: dash.parse_rocm_temp(r.stdout, index=int(i)) or {} for i in {idx, *several}}
+            except Exception: pass
+        out.update({**read(idx), **temps.get(idx, {})})
+        if len(several) > 1: out["gpus"] = [{"idx": i, **read(i), **temps.get(i, {})} for i in several]
+    elif str(backend or "").lower() == "xpu":
+        def read(i):
+            out_i = {}
+            try:
+                if _torch_context_ready(torch.xpu):
+                    free, total = torch.xpu.mem_get_info(int(i))
+                    if isinstance(free, (int, float)) and isinstance(total, (int, float)) and total:
+                        out_i = {"used_gb": round((total - free) / 1024**3, 1), "total_gb": round(total / 1024**3, 1)}
+            except Exception: pass
+            temp = _xpu_temp_c(i)
+            if temp is not None: out_i["temp_c"] = temp
+            return out_i
+        out.update(read(idx))
+        if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
+    elif str(backend or "").lower() == "mps":
+        # Unified memory: this process's Metal-driver allocations (cached pools included) over physical
+        # RAM, the hw.memsize total auto_detect_vram_budget already trusts.
+        try:
+            used = torch.mps.driver_allocated_memory()
+            r = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5,
+                               creationflags=hwprobe._NO_WINDOW)
+            total = int(r.stdout.strip()) if r.returncode == 0 else None
+            if isinstance(used, (int, float)) and total:
+                out.update({"used_gb": round(used / 1024**3, 1), "total_gb": round(total / 1024**3, 1)})
         except Exception: pass
     return out or None
 
