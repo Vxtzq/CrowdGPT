@@ -1319,7 +1319,7 @@ _GUI_MODE = False
 _WARMUP = {"active": False}
 _BACKEND_CACHE = {"available": None, "gpus": None, "preferred": None, "busy": False}
 _BACKEND_LOCK = threading.Lock()
-_HW_PROBE = {"data": None, "stamp": 0.0}
+_HW_PROBE = {"data": None, "stamp": 0.0, "exit": None}   # exit: return code of the last probe child, or "timeout"
 _ICON_HANDLES = {}
 _ICON_STATE = {"applied": False}
 _HW_ORDER = ("cuda", "rocm", "mps", "xpu", "directml", "cpu")
@@ -1336,6 +1336,7 @@ def _hw_cache_key():
         str(getattr(ver, "hip", "") or ""),
         str(getattr(ver, "cuda", "") or ""),
         sys.platform, platform.machine(), str(sys.executable), CLIENT_VERSION,
+        os.environ.get("HSA_OVERRIDE_GFX_VERSION", ""),
     ))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
@@ -1373,6 +1374,7 @@ for k, v in (cfg.get("env") or {}).items():
 out = {"available": {"cpu": True}, "gpus": [], "preferred": "cpu",
        "bnb": False, "bnb8": False, "bf16": False, "cc": "", "warmed": False,
        "torch": "", "hip": "", "error": None}
+usable = []
 try:
     import torch
     out["torch"] = str(getattr(torch, "__version__", ""))
@@ -1415,7 +1417,13 @@ try:
             try:
                 p = torch.cuda.get_device_properties(i)
                 need, ok = "rocm", True
-                if not hip:
+                if hip:
+                    # Same rule as _rocm_arch_supported(): ROCm can segfault on a chip the build lacks.
+                    gfx = str(getattr(p, "gcnArchName", "") or "").split(":")[0].strip().lower()
+                    have = [a.split(":")[0].strip().lower() for a in arch if a.strip()]
+                    need = gfx or "rocm"
+                    ok = (not gfx) or (not have) or any(a.endswith("-generic") for a in have) or (gfx in have)
+                else:
                     mj, mn = torch.cuda.get_device_capability(i)
                     need = "sm_%d%d" % (mj, mn)
                     ok = ((not arch) or (need in arch) or (need + "a" in arch)
@@ -1426,6 +1434,9 @@ try:
                                     "arch_ok": bool(ok), "arch_needed": need})
             except Exception:
                 pass
+        usable = [g["idx"] for g in out["gpus"] if g["arch_ok"]]
+        if hip and not usable and out["preferred"] == "rocm":
+            out["preferred"] = next(b for b in ("mps", "xpu", "directml", "cpu") if out["available"].get(b))
         try:
             out["bf16"] = bool(torch.cuda.is_bf16_supported())
         except Exception:
@@ -1436,12 +1447,12 @@ try:
                 out["cc"] = "sm_%d%d" % (mj, mn)
             except Exception:
                 pass
-    if cfg.get("bnb") and (out["available"]["cuda"] or out["available"]["rocm"]):
+    if cfg.get("bnb") and (out["available"]["cuda"] or (out["available"]["rocm"] and usable)):
         try:
             import bitsandbytes as bnb
             out["bnb"] = True
             if hasattr(bnb, "optim") and hasattr(bnb.optim, "AdamW8bit") and cuda_ok:
-                p = torch.nn.Parameter(torch.ones(8, device="cuda"))
+                p = torch.nn.Parameter(torch.ones(8, device="cuda:%d" % usable[0] if hip else "cuda"))
                 before = p.detach().clone()
                 o = bnb.optim.AdamW8bit([p], lr=0.1)
                 p.grad = torch.ones_like(p)
@@ -1454,6 +1465,10 @@ try:
             idx = int(cfg.get("gpu") or 0)
             if idx >= max(1, len(out["gpus"])):
                 idx = 0
+            if hip and idx not in usable:
+                idx = usable[0] if usable else None
+            if idx is None:
+                raise RuntimeError("no GPU this build has code for")
             with torch.cuda.device(idx):
                 a = torch.zeros(64, 64, device="cuda")
                 for _ in range(3):
@@ -1484,9 +1499,10 @@ def _child_python():
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 
-def _hw_probe_subprocess(timeout_s=None, warm=False):
+def _hw_probe_subprocess(timeout_s=None, warm=False, gpu=None):
     """Run the probe in a CHILD process. communicate() releases the GIL, so the
-    window keeps painting for the whole cold-driver / PTX-JIT wait."""
+    window keeps painting for the whole cold-driver / PTX-JIT wait. A child that
+    gives no answer leaves its return code (or "timeout") in _HW_PROBE["exit"]."""
     if getattr(sys, "frozen", False):
         return None
     try:
@@ -1496,7 +1512,7 @@ def _hw_probe_subprocess(timeout_s=None, warm=False):
         timeout_s = 180.0
     cfg = {"warm": bool(warm),
            "bnb": os.environ.get("CROWDGPT_DISABLE_BNB") != "1",
-           "gpu": _load_saved_gpu_idx() or 0,
+           "gpu": gpu if gpu is not None else (_load_saved_gpu_idx() or 0),
            "env": {"PYTORCH_CUDA_ALLOC_CONF":
                        os.environ.get("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True"),
                    "CROWDGPT_DISABLE_BNB": os.environ.get("CROWDGPT_DISABLE_BNB", "0")}}
@@ -1520,11 +1536,13 @@ def _hw_probe_subprocess(timeout_s=None, warm=False):
             return None
         try:
             raw, _ = proc.communicate(timeout=timeout_s)
+            _HW_PROBE["exit"] = proc.returncode
         except subprocess.TimeoutExpired:
             try:
                 proc.kill(); proc.communicate(timeout=5)
             except Exception:
                 pass
+            _HW_PROBE["exit"] = "timeout"
             log.warning(f"[hw] probe timed out after {timeout_s:.0f}s")
             return None
         except Exception as e:
@@ -1550,8 +1568,10 @@ def _hw_probe_inline_fallback():
     """Only used when a child process cannot be spawned (frozen build, no
     interpreter). Correctness beats smoothness on that rare path."""
     avail = _get_available_backends_inline()
-    return {"available": avail, "gpus": _get_gpu_list_inline(),
-            "preferred": next((b for b in _HW_ORDER if avail.get(b)), "cpu"),
+    gpus = _get_gpu_list_inline()
+    no_rocm_gpu = bool(gpus) and not any(g["arch_ok"] for g in gpus)   # ROCm can segfault on those
+    return {"available": avail, "gpus": gpus,
+            "preferred": next((b for b in _HW_ORDER if avail.get(b) and not (b == "rocm" and no_rocm_gpu)), "cpu"),
             "bnb": None, "bnb8": None, "bf16": False, "cc": "",
             "error": "child probe unavailable; probed inline"}
 
@@ -1838,17 +1858,22 @@ def _xpu_available():
 def get_best_default_backend():
     avail = get_available_backends()
     for bk in ['cuda', 'rocm', 'mps', 'xpu', 'directml', 'cpu']:
+        if bk == 'rocm' and avail.get(bk) and _rocm_skip_note(): continue
         if avail.get(bk): return bk
     return 'cpu'
 
 def _pick_rocm_device(preferred_idx=None):
-    candidates = []
+    candidates, lacking = [], []
     for idx in range(torch.cuda.device_count()):
         try:
             props = torch.cuda.get_device_properties(idx)
+            if not _check_arch_compat(idx)[0]:
+                lacking.append(idx); continue   # ROCm can segfault on it: never select it
             candidates.append((idx, str(props.name), int(props.total_memory)))
         except Exception: pass
-    if not candidates: raise RuntimeError("ROCm reports no usable GPU")
+    if not candidates: raise RuntimeError(_rocm_skip_note() or "ROCm reports no usable GPU")
+    if preferred_idx in lacking:
+        log.warning(f"[ROCM-FIX] cuda:{preferred_idx} is not in this PyTorch build; using another GPU")
     if preferred_idx is not None:
         for idx, name, total in candidates:
             if idx == preferred_idx:
@@ -1861,11 +1886,42 @@ def _pick_rocm_device(preferred_idx=None):
     log.info(f"[ROCM-FIX] Selected cuda:{idx}: {name} ({total / 1024**3:.1f} GB VRAM)")
     return torch.device(f"cuda:{idx}")
 
-def _check_arch_compat(device_idx):
-    """Returns (compatible, arch_needed, arch_have). Only meaningful for CUDA.
-    ROCm uses gfx names; always report compatible.
+def _rocm_arch_supported(gfx, archs):
+    """Whether a ROCm build of PyTorch has code for the chip whose gcnArchName is `gfx`
+    (e.g. "gfx90c:xnack-"); `archs` is torch.cuda.get_arch_list(). Feature suffixes are
+    ignored. An unknown chip or list, or a list with generic targets (gfx9-generic and
+    the like, which cover several chips), does not block."""
+    want = str(gfx or "").split(":")[0].strip().lower()
+    have = [str(a).split(":")[0].strip().lower() for a in (archs or []) if str(a).strip()]
+    if not want or not have or any(a.endswith("-generic") for a in have):
+        return True
+    return want in have
 
-    Compatibility rules:
+
+def _rocm_skip_note():
+    """Why ROCm is left out, or None. Only when this is a ROCm build and it has code for none of the GPUs."""
+    if not getattr(getattr(torch, "version", None), "hip", None):
+        return None
+    gpus = get_gpu_list()
+    if not gpus or any(g.get("arch_ok", True) for g in gpus):
+        return None
+    try:
+        have = [str(a).split(":")[0] for a in torch.cuda.get_arch_list()]
+    except Exception:
+        have = []
+    names = ", ".join(f"{g['name']} ({g['arch_needed']})" for g in gpus)
+    return (f"ROCm left out: this PyTorch build has no code for {names}, only for {', '.join(have) or 'other chips'}. "
+            "ROCm can crash on such a chip, so CrowdGPT won't train on it. HSA_OVERRIDE_GFX_VERSION can map it "
+            "to a chip the build has, see docs/ROCM_TUNING.md.")
+
+
+def _check_arch_compat(device_idx):
+    """Returns (compatible, arch_needed, arch_have).
+
+    ROCm: the gfx target against the build's list (_rocm_arch_supported). A chip the build
+    lacks can segfault on its first tensor instead of raising, so it has to be caught here.
+
+    CUDA compatibility rules:
       1. Exact sm_XY match → runs natively.
       2. Any sm_X* with same major X in the wheel → runs natively (minor version fwd-compat
          within same major: sm_89 GPU runs sm_90 kernels? No — it runs sm_8X kernels.
@@ -1874,7 +1930,15 @@ def _check_arch_compat(device_idx):
       4. Otherwise: no path from this wheel → incompatible (this is the RTX 50-series case:
          sm_120 GPU, wheel has only sm_75..sm_90, no compute_12X PTX)."""
     if getattr(torch.version, "hip", None):
-        return True, "rocm", []
+        try:
+            gfx = str(getattr(torch.cuda.get_device_properties(device_idx), "gcnArchName", "") or "")
+        except Exception:
+            return True, "rocm", []
+        try:
+            arch_have = [str(a) for a in torch.cuda.get_arch_list()]
+        except Exception:
+            arch_have = []
+        return _rocm_arch_supported(gfx, arch_have), (gfx.split(":")[0] or "rocm"), arch_have
     try:
         major, minor = torch.cuda.get_device_capability(device_idx)
     except Exception:
@@ -2110,6 +2174,11 @@ def _check_arch_and_warn(emit, device_idx):
         except Exception:
             name = f"cuda:{device_idx}"
         have_s = ", ".join(have) if have else "(none)"
+        if getattr(torch.version, "hip", None):
+            emit('log', f"❌ GPU {device_idx} ({name}) is {needed}, which installed PyTorch has no code for. It has: {have_s}")
+            emit('log', "   ROCm can crash on such a chip. HSA_OVERRIDE_GFX_VERSION can map it to a chip the build has "
+                        "(docs/ROCM_TUNING.md); otherwise pick another GPU, or the CPU (slow).")
+            return False
         emit('log', f"❌ GPU {device_idx} ({name}) requires {needed} but installed PyTorch only has: {have_s}")
         emit('log', f"   This is the classic RTX 50-series / Blackwell issue — PyTorch wheel was built for older GPUs.")
         emit('log', f"   Windows fix (cmd): \"%LOCALAPPDATA%\\CrowdGPT\\.venv\\Scripts\\pip.exe\" install --upgrade --force-reinstall torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu130")
@@ -2155,7 +2224,10 @@ def detect_training_backend(force=None):
     if torch.cuda.is_available() and not (hasattr(torch.version, 'hip') and torch.version.hip):
         return _pick_cuda_device(saved_gpu), "CUDA"
     if hasattr(torch.version, 'hip') and torch.version.hip and torch.cuda.is_available():
-        return _pick_rocm_device(saved_gpu), "ROCM"
+        note = _rocm_skip_note()
+        if note is None:
+            return _pick_rocm_device(saved_gpu), "ROCM"
+        log.warning(note)
     if hasattr(torch.backends, 'mps') and torch.backends.mps.is_available(): return torch.device('mps'), "MPS"
     if _xpu_available():
         return _pick_xpu_device(), "XPU"
@@ -2340,6 +2412,11 @@ def _bnb_optimizer_works():
             _BNB_SELFTEST = False; return False
         if not torch.cuda.is_available():
             _BNB_SELFTEST = False; return False
+        if getattr(torch.version, "hip", None):
+            try: current = torch.cuda.current_device()
+            except Exception: current = 0
+            if not _check_arch_compat(current)[0]:
+                _BNB_SELFTEST = False; return False
         p = torch.nn.Parameter(torch.ones(8, device="cuda"))
         before = p.detach().clone()
         opt = bnb.optim.AdamW8bit([p], lr=0.1)
@@ -2369,8 +2446,7 @@ def _rocm_profile():
         info["gfx"] = str(getattr(props, "gcnArchName", "") or "")
         archs = [str(a) for a in torch.cuda.get_arch_list()]
         gfx_base = info["gfx"].split(":")[0]
-        info["arch_supported"] = (not archs) or (not gfx_base) or any(
-            a == gfx_base or a.startswith(gfx_base) for a in archs)
+        info["arch_supported"] = _rocm_arch_supported(gfx_base, archs)
     except Exception:
         pass
     try: info["bf16"] = bool(torch.cuda.is_bf16_supported())
@@ -2780,9 +2856,34 @@ def _doctor_http_probe(url, headers=None, timeout=3.0):
     except Exception as exc:
         return {"ok": False, "status": None, "ms": int((time.time() - started) * 1000), "error": f"{type(exc).__name__}: {exc}"}
 
+def _doctor_gpu_child_test(device):
+    """CUDA/ROCm: the matmul and the 8-bit optimizer test run in the hardware-probe child. A GPU the
+    driver can't run may segfault instead of raising (ROCm on a chip the build lacks), and the
+    report still has to be printed. "bnb8" is the child's 8-bit verdict, for the optimizer line."""
+    started = time.time()
+    data = _hw_probe_subprocess(warm=True, gpu=device.index or 0)
+    elapsed = int((time.time() - started) * 1000)
+    if data is None:
+        rc = _HW_PROBE.get("exit")
+        if isinstance(rc, int) and rc < 0:
+            try: how = f"crashed with {signal.Signals(-rc).name}"
+            except ValueError: how = f"was killed by signal {-rc}"
+        elif rc == "timeout":
+            how = "did not finish in time"
+        else:
+            how = f"ended without an answer (exit code {rc})"
+        return {"status": "fail", "detail": f"the GPU test {how}; it ran in a separate process", "ms": None, "bnb8": False}
+    bnb8 = bool(data.get("bnb8"))
+    if data.get("warmed"):
+        return {"status": "ok", "detail": f"matmul on {device} in a separate process ({elapsed} ms with its start)",
+                "ms": elapsed, "bnb8": bnb8}
+    return {"status": "fail", "detail": data.get("error") or f"the matmul on {device} did not run", "ms": None, "bnb8": bnb8}
+
 def _doctor_self_test(device, backend):
     if device is None or backend == "DIRECTML":
         return {"status": "info", "detail": "no supported torch device for this backend", "ms": None}
+    if device.type == "cuda" and not getattr(sys, "frozen", False):
+        return _doctor_gpu_child_test(device)
     started = time.time()
     try:
         with torch.no_grad():
@@ -2884,6 +2985,11 @@ def _doctor_collect_report(args):
     else:
         selected = get_best_default_backend()
         _doctor_add(checks, "Backend", "requested", "fail", f"{requested} requested but not available; best fallback is {selected}")
+    rocm_note = _rocm_skip_note() if available.get("rocm") else None
+    if rocm_note:
+        _doctor_add(checks, "Backend", "gpu-arch", "fail", rocm_note)
+        if selected == "rocm":
+            selected = next((b for b in ("mps", "xpu", "directml", "cpu") if available.get(b)), "cpu")
 
     device = None
     gpu_index = 0
@@ -2914,7 +3020,7 @@ def _doctor_collect_report(args):
     elif selected == "cpu":
         device = torch.device("cpu")
 
-    global train_backend, train_device
+    global train_backend, train_device, _BNB_SELFTEST
     old_backend, old_device = train_backend, train_device
     try:
         train_backend, train_device = selected.upper(), device
@@ -2934,6 +3040,9 @@ def _doctor_collect_report(args):
         _doctor_add(checks, "Backend", "batch-size", "ok" if batch_size else "warn", f"{batch_size} sequences of {MAX_SEQ_LEN} tokens")
     except Exception as exc:
         _doctor_add(checks, "Backend", "batch-size", "warn", f"could not estimate: {type(exc).__name__}: {exc}")
+    self_test = _doctor_self_test(device, selected.upper())
+    if self_test.get("bnb8") is not None:
+        _BNB_SELFTEST = bool(self_test["bnb8"])   # the child's verdict: no 8-bit test in this process
     _doctor_add(checks, "Backend", "optimizer", "ok", _predict_optim(selected.upper()))
 
     session, token = _doctor_session_probe()
@@ -2986,7 +3095,6 @@ def _doctor_collect_report(args):
     _doctor_add(checks, "Network", "coordinator",
                 "ok" if coordinator["ok"] else ("fail" if coordinator.get("tls") else "warn"), coordinator_detail)
 
-    self_test = _doctor_self_test(device, selected.upper())
     _doctor_add(checks, "Self-test", "matmul", self_test["status"], self_test["detail"])
 
     report = {
@@ -7828,6 +7936,8 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
     global train_device, train_backend
     train_device, train_backend = detect_training_backend(selected_backend)
     emit('meta', {'backend': train_backend}); emit('log', f"Backend: {train_backend} ({train_device})")
+    note = _rocm_skip_note() if train_backend != "ROCM" else None
+    if note: emit('log', f"⚠️ {note}")
     _use_ticked_gpus()
     auto_detect_vram_budget(); memory_config["auto_gb"] = memory_config["ram_gb"]; apply_vram_override(vram_gb)
     global _MX250_ATTN_DEVICE, _LOW_VRAM_INDEX
