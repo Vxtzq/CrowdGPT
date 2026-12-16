@@ -53,37 +53,38 @@ addEventListener('DOMContentLoaded', () => {
   const hex = (x, y, r) => { const h = r * .866, s = r / 2; return `M${(x - r).toFixed(1)} ${y.toFixed(1)}L${(x - s).toFixed(1)} ${(y - h).toFixed(1)}H${(x + s).toFixed(1)}L${(x + r).toFixed(1)} ${y.toFixed(1)}L${(x + s).toFixed(1)} ${(y + h).toFixed(1)}H${(x - s).toFixed(1)}Z` }
   const tells = (node, f) => { node.onpointermove = e => showTip(e.clientX, e.clientY, ...f()); node.onpointerleave = hideTip; return node }
   let chosen = null
-  // ---- your activity: one bar per stretch of time, split by what became of each result
+  // ---- your activity: one hexagon per stretch of time, left to right, and what became of each result
+  const hexP = (x, y, r) => { const w = r * .866, s = r / 2; return `M${x.toFixed(1)} ${(y - r).toFixed(1)}L${(x + w).toFixed(1)} ${(y - s).toFixed(1)}V${(y + s).toFixed(1)}L${x.toFixed(1)} ${(y + r).toFixed(1)}L${(x - w).toFixed(1)} ${(y + s).toFixed(1)}V${(y - s).toFixed(1)}Z` }
   const act = (log, now) => {
     // the page may still be a cached copy from before the activity was redrawn (id c-river, class river)
     const box = $('#c-act') || $('#c-river'), say = $('#c-act-say') || $('#c-river-say'); if (!box) return
     box.classList.add('act')
     const W = box.clientWidth, seen = now - log.from, hours = Math.min(seen / 3600, W > 900 ? 24 : W > 600 ? 5 : 3), from = now - hours * 3600, span = now - from
     const list = log.mine.filter(p => p.me.ts >= from), joined = list.filter(p => p.passed).length
-    const T = 10, B = 30, H = 200, L = 2, R = 2, base = H - B, want = Math.max(8, Math.round((W - L - R) / 22))
+    const want = Math.max(8, Math.round(W / 34))
     const step = [300, 600, 900, 1200, 1800, 3600, 7200, 14400, 28800, 43200, 86400].find(s => span / s <= want) || 86400
     const N = Math.max(1, Math.round(span / step)), bins = Array.from({ length: N }, () => ({ tokens: 0, model: 0, waiting: 0, dropped: 0, tasks: [] }))
     const bucketOf = p => Math.min(N - 1, Math.max(0, Math.floor((p.me.ts - from) / step)))
     for (const p of list) { const b = bins[bucketOf(p)]; b.tokens += p.tokens; b.tasks.push(p); b[p.dropped ? 'dropped' : p.passed ? 'model' : 'waiting'] += p.tokens }
-    const high = Math.max(1, ...bins.map(b => b.tokens)), bw = (W - L - R) / N, gap = Math.min(3, bw * .25)
-    const pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'group', 'aria-label': tr('Your activity over time: one bar per stretch of time. Use the left and right arrow keys to go through your results.') })
+    const high = Math.max(1, ...bins.map(b => b.tokens))
+    const r = Math.min(26, (W / N) / Math.sqrt(3) * .93), stepX = Math.sqrt(3) * r + 1.6, x0 = (W - stepX * N) / 2, padT = 4, H = Math.ceil(padT + 2 * r + 26), cy = padT + r, cx = i => x0 + stepX * (i + .5)
+    const pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'group', 'aria-label': tr('Your activity over time: one hexagon per stretch of time. Use the left and right arrow keys to go through your results.') })
     const tick = Math.max(1, Math.ceil(N / Math.max(2, Math.floor(W / 110))))
-    for (let i = 0; i < N; i += tick) { const x = L + i * bw; if (x < W - 95) pic.append(svg('text', { x, y: H - 8 }, at(from + i * step))) }
-    pic.append(svg('text', { x: W - R, y: H - 8, 'text-anchor': 'end' }, tr('Now')))
+    for (let i = 0; i < N; i += tick) { const x = cx(i); if (x < W - 55) pic.append(svg('text', { x: i === 0 ? 0 : x, y: H - 6, 'text-anchor': i === 0 ? 'start' : 'middle' }, at(from + i * step))) }
+    pic.append(svg('text', { x: W, y: H - 6, 'text-anchor': 'end' }, tr('Now')))
     const marks = new Map(), pick = (p, own) => { if (own) chosen = p.id; for (const [i, g] of marks) { const on = i === bucketOf(p); g.setAttribute('aria-pressed', on); g.setAttribute('tabindex', on ? 0 : -1) } way(p, p === list.at(-1), now) }
     bins.forEach((b, i) => {
-      if (!b.tokens) return
-      const x = L + i * bw + gap / 2, w = Math.max(1, bw - gap), g = svg('g', { class: 'task', role: 'button', tabindex: -1, 'aria-pressed': 'false', 'aria-label': glue(tr('{a} to {b}', { a: at(from + i * step), b: at(from + (i + 1) * step) }), tr('{x} tokens', { x: short(b.tokens) }), many(b.tasks.length, '{n} task', '{n} tasks')) })
-      g.style.setProperty('--d', Math.round(i / N * 400) + 'ms')
-      g.append(svg('rect', { class: 'back', x: L + i * bw, y: T - 8, width: bw, height: base - T + 8, rx: 4 }))
-      let y = base
-      for (const [cls, v] of [['g', b.model], ['you', b.waiting], ['off', b.dropped]]) if (v) { const h = v / high * (base - T); g.append(svg('rect', { class: 'col ' + cls, x, y: y - h, width: w, height: h, rx: Math.min(2, h / 2) })); y -= h }
+      const kinds = b.model ? 'g' : b.waiting ? 'you' : b.dropped ? 'off' : 'none', hx = svg('path', { class: 'hex ' + kinds, d: hexP(cx(i), cy, r) })
+      hx.style.setProperty('--d', Math.round(i / N * 450) + 'ms')
+      if (!b.tokens) { pic.append(hx); return }
+      hx.setAttribute('fill-opacity', (0.3 + 0.7 * b.tokens / high).toFixed(2))
+      const g = svg('g', { class: 'task', role: 'button', tabindex: -1, 'aria-pressed': 'false', 'aria-label': glue(tr('{a} to {b}', { a: at(from + i * step), b: at(from + (i + 1) * step) }), tr('{x} tokens', { x: short(b.tokens) }), many(b.tasks.length, '{n} task', '{n} tasks')) })
+      g.append(hx)
       tells(g, () => [tr('{a} to {b}', { a: at(from + i * step), b: at(from + (i + 1) * step) }), tr('{x} tokens', { x: short(b.tokens) }), many(b.tasks.length, '{n} task', '{n} tasks')])
       g.onclick = () => { const ts = b.tasks, k = ts.findIndex(q => q.id === chosen); pick(ts[k < 0 ? ts.length - 1 : (k + 1) % ts.length], true) }
       g.onkeydown = e => { const k = list.findIndex(q => q.id === chosen), to = { ArrowRight: k + 1, ArrowLeft: k - 1, Home: 0, End: list.length - 1 }[e.key]; if (to !== undefined && list[to]) { e.preventDefault(); pick(list[to], true); marks.get(bucketOf(list[to]))?.focus() } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); g.onclick() } }
       marks.set(i, g); pic.append(g)
     })
-    pic.append(svg('line', { class: 'base', x1: L, x2: W - R, y1: base, y2: base }))
     box.replaceChildren(pic); box.classList.toggle('first', !box.dataset.done); box.dataset.done = 1
     let busy = 0, until = from; for (const p of [...list].sort((a, b) => a.start - b.start)) { busy += Math.max(0, p.me.ts - Math.max(until, p.start)); until = Math.max(until, p.me.ts) }
     const shown = Math.max(1, Math.round(hours))
