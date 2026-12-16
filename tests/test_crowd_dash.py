@@ -1017,6 +1017,47 @@ class GpuQueryTests(unittest.TestCase):
         self.assertIsNone(cd.parse_gpu_query(""))
         self.assertIsNone(cd.parse_gpu_query("NVIDIA-SMI has failed because it couldn't communicate with the driver\n"))
 
+    ROCM = ("GPU[0]          : Management temperature (Sensor edge): 42.0°C\n"
+            "GPU[0]          : Management temperature (Sensor junction): 55.0°C\n"
+            "GPU[0]          : Management temperature (Sensor mem): 38.0°C\n"
+            "GPU[1]          : Management temperature (Sensor edge): 38.0°C\n")
+
+    def test_rocm_edge_temperature_of_one_gpu(self):
+        self.assertEqual(cd.parse_rocm_temp(self.ROCM), {"temp_c": 42})
+        self.assertEqual(cd.parse_rocm_temp(self.ROCM, index=1), {"temp_c": 38})
+        self.assertIsNone(cd.parse_rocm_temp(self.ROCM, index=2))
+        self.assertIsNone(cd.parse_rocm_temp(""))
+
+    def test_rocm_without_an_edge_line_takes_the_first_reading(self):
+        out = "GPU[0]          : Management temperature (Sensor junction): 55.0°C\n"
+        self.assertEqual(cd.parse_rocm_temp(out), {"temp_c": 55})
+
+    def test_rocm_gpu_index_is_not_a_substring_match(self):
+        out = ("GPU[1]          : Management temperature (Sensor edge): 50.0°C\n"
+               "GPU[10]         : Management temperature (Sensor edge): 70.0°C\n")
+        self.assertEqual(cd.parse_rocm_temp(out, index=1), {"temp_c": 50})
+        self.assertEqual(cd.parse_rocm_temp(out, index=10), {"temp_c": 70})
+        self.assertIsNone(cd.parse_rocm_temp("GPU[10]         : Management temperature (Sensor edge): 70.0°C\n", index=1))
+
+    def test_rocm_older_output_format_and_negative_reading(self):
+        old = "GPU[0] : Temperature (Sensor edge) (C): 42.0 c\n"
+        self.assertEqual(cd.parse_rocm_temp(old), {"temp_c": 42})
+        cold = "GPU[0] : Management temperature (Sensor edge): -5.0°C\n"
+        self.assertEqual(cd.parse_rocm_temp(cold), {"temp_c": -5})
+
+    def test_hwmon_edge_preferred_over_other_sensors(self):
+        pairs = [("junction", 71_000), ("edge", 62_000), ("mem", 48_000)]
+        self.assertEqual(cd.parse_hwmon_temp(pairs), {"temp_c": 62})
+
+    def test_hwmon_without_a_headline_label_takes_the_first_reading(self):
+        self.assertEqual(cd.parse_hwmon_temp([("sensor1", 55_500)]), {"temp_c": 56})
+        self.assertEqual(cd.parse_hwmon_temp([("Package", 60_000)]), {"temp_c": 60})
+
+    def test_hwmon_no_usable_reading(self):
+        self.assertIsNone(cd.parse_hwmon_temp([]))
+        self.assertIsNone(cd.parse_hwmon_temp(None))
+        self.assertIsNone(cd.parse_hwmon_temp([("edge", "hot"), ("mem", None)]))
+
     def test_non_numeric_total_tokens_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             dash = cd.Dash(tmp, push=lambda *a: None, server_fn=lambda: "http://coord.invalid", user_fn=lambda: "anonymous")
