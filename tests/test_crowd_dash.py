@@ -289,6 +289,30 @@ class BoardTests(unittest.TestCase):
         rows = [{"username": f"u{i}", "tokens": 1000 - i, "submissions": 1} for i in range(150)]
         self.assertEqual(len(cd.build_board(rows, "u0", "tokens", "submissions")["rows"]), 100)
 
+    def test_day_period_counts_from_utc_midnight_with_one_hour_at_least(self):
+        midnight = dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc).timestamp()
+        self.assertEqual(cd.period_seconds("today", midnight + 5 * H), 5 * H)
+        self.assertEqual(cd.period_seconds("today", midnight + 60), H)          # just after midnight
+        self.assertEqual(cd.period_seconds("week", midnight + 5 * H), 6 * 86400 + 5 * H)
+
+    def test_rows_get_their_average_and_the_board_a_total(self):
+        rows = [{"username": "a", "tokens": 7200, "steps": 2, "submissions": 1},
+                {"username": "me", "tokens": 3600, "steps": 1, "submissions": 1}]
+        b = cd.build_board(rows, "me", "tokens", "submissions", seconds=3600)
+        self.assertEqual([r["rate"] for r in b["rows"]], [2.0, 1.0])
+        self.assertEqual(b["total"], {"tokens": 10800, "steps": 3, "rate": 3.0, "stepsRate": 3 / 3600})
+
+    def test_total_counts_people_below_the_top_and_rows_without_steps(self):
+        rows = [{"username": f"u{i}", "tokens": 100, "submissions": 1} for i in range(5)]
+        b = cd.build_board(rows, "u4", "tokens", "submissions", top=2, seconds=100)
+        self.assertEqual((b["total"]["tokens"], b["total"]["steps"]), (500, 0))
+        self.assertEqual(b["me"]["rate"], 1.0)
+
+    def test_all_time_board_has_no_rates(self):
+        b = cd.build_board(self.ROWS, "u3", "tokens", "submissions", top=5)
+        self.assertNotIn("total", b)
+        self.assertNotIn("rate", b["rows"][0])
+
 
 class HardwareTests(unittest.TestCase):
     def test_pool_breakdown_reads_as_hardware(self):
@@ -747,7 +771,11 @@ class PollTests(unittest.TestCase):
         self.assertEqual([r["name"] for r in snap["board"]["today"]["rows"]], ["a", "me"])
         self.assertEqual(snap["board"]["all"]["rows"][0], {"r": 1, "name": "me", "tokens": 5000, "n": 93, "me": True})
         # the website's Weekly tab: the last 7 days from the same endpoint
-        self.assertEqual(snap["board"]["week"]["rows"][0], {"r": 1, "name": "me", "tokens": 3000, "n": 30, "me": True})
+        week = dict(snap["board"]["week"]["rows"][0])
+        rate = week.pop("rate")
+        self.assertEqual(week, {"r": 1, "name": "me", "tokens": 3000, "n": 30, "me": True})
+        self.assertAlmostEqual(rate, 3000 / cd.period_seconds("week", time.time()), places=6)
+        self.assertEqual(snap["board"]["week"]["total"]["tokens"], 5000)
         self.assertEqual([r["round"] for r in snap["rounds"]], [10, 11])
         self.assertEqual(snap["net"]["tokens"], 14_500_000_000)
         self.assertEqual(snap["net"]["hardware"][0]["label"], "CUDA, bf16, Ada")
