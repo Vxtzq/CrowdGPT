@@ -3,7 +3,7 @@ import os
 import torch
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import device_state, optim_capability
+from crowdgpt.client.device import device_state, optim_capability, accel
 
 
 def _rocm_profile():
@@ -16,8 +16,7 @@ def _rocm_profile():
         info["gfx"] = str(getattr(props, "gcnArchName", "") or "")
         archs = [str(a) for a in torch.cuda.get_arch_list()]
         gfx_base = info["gfx"].split(":")[0]
-        info["arch_supported"] = (not archs) or (not gfx_base) or any(
-            a == gfx_base or a.startswith(gfx_base) for a in archs)
+        info["arch_supported"] = accel._rocm_arch_supported(gfx_base, archs)
     except Exception:
         pass
     try: info["bf16"] = bool(torch.cuda.is_bf16_supported())

@@ -14,7 +14,8 @@ relying on the optional paths.
   does not advertise 8-bit AdamW to the coordinator. The self-test only catches
   Python errors: a GPU fault inside the step kills the process, so a broken
   bitsandbytes build shows up as a crash at startup rather than a fallback.
-  `CROWDGPT_DISABLE_BNB=1` skips it.
+  The window and `--doctor` run it in a child process. It never runs on a chip
+  the build has no code for (see below). `CROWDGPT_DISABLE_BNB=1` skips it.
 - The Docker image builds bitsandbytes from source for the detected GPU, since the
   PyPI package has no ROCm 10.x build (see [DOCKER.md](../DOCKER.md#3-amd-rocm)).
 - Startup logs one profile line: `gfx`, whether the target appears in
@@ -113,6 +114,20 @@ validated the bnb self-test with bitsandbytes present, `bnb8=True`, and a full t
 
 Still unvalidated on hardware: cards other than gfx1150 and gfx1201 (an RX 7700 XT,
 gfx1101, was reported working on the previous ROCm 6.4 Docker image), Windows ROCm, and multi-GPU
-placement. If the target is not in the wheel's arch list, the startup log says
-`arch_supported=False`; install a matching ROCm PyTorch wheel or set an
-appropriate `HSA_OVERRIDE_GFX_VERSION` rather than forcing the run.
+placement.
+
+## GPUs the build has no code for
+
+ROCm doesn't fail cleanly on a chip that the installed PyTorch has no code for. The first
+tensor placed on it can end the process with a segfault, which no `try` catches. So the
+client compares each GPU's gfx target with `torch.cuda.get_arch_list()` and never selects
+one that is missing. With no ROCm GPU left it trains on the next backend, usually the CPU,
+and the log says why. `--backend rocm` stops with the same message instead.
+`crowdgpt --doctor` runs its GPU test in a child process, so a crash there is reported as
+a failed check rather than ending the doctor.
+
+`HSA_OVERRIDE_GFX_VERSION` makes ROCm report another target, and the check follows it.
+That only helps when the build has code for the target you pick. Vega integrated graphics
+(gfx90c, in the Ryzen 4000 and 5000 G-series) are usually run as gfx900 with
+`HSA_OVERRIDE_GFX_VERSION=9.0.0`, but PyTorch's current ROCm wheels start at gfx908, so
+this needs an older build that still has gfx900. That combination is untested here.

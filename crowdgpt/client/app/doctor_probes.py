@@ -1,10 +1,11 @@
 """The individual checks of --doctor: package versions, saved session, signed release, network reachability, device self-test."""
-import hashlib, json, time
+import hashlib, json, signal, sys, time
 import importlib.metadata as importlib_metadata
 from pathlib import Path
 import requests
 import torch
 from crowdgpt.client.core import launcher, storage, package_state
+from crowdgpt.client.device import hwprobe
 
 
 def _doctor_package_version(name):
@@ -106,9 +107,34 @@ def _doctor_http_probe(url, headers=None, timeout=3.0):
     except Exception as exc:
         return {"ok": False, "status": None, "ms": int((time.time() - started) * 1000), "error": f"{type(exc).__name__}: {exc}"}
 
+def _doctor_gpu_child_test(device):
+    """CUDA/ROCm: the matmul and the 8-bit optimizer test run in the hardware-probe child. A GPU the
+    driver can't run may segfault instead of raising (ROCm on a chip the build lacks), and the
+    report still has to be printed. "bnb8" is the child's 8-bit verdict, for the optimizer line."""
+    started = time.time()
+    data = hwprobe._hw_probe_subprocess(warm=True, gpu=device.index or 0)
+    elapsed = int((time.time() - started) * 1000)
+    if data is None:
+        rc = hwprobe._HW_PROBE.get("exit")
+        if isinstance(rc, int) and rc < 0:
+            try: how = f"crashed with {signal.Signals(-rc).name}"
+            except ValueError: how = f"was killed by signal {-rc}"
+        elif rc == "timeout":
+            how = "did not finish in time"
+        else:
+            how = f"ended without an answer (exit code {rc})"
+        return {"status": "fail", "detail": f"the GPU test {how}; it ran in a separate process", "ms": None, "bnb8": False}
+    bnb8 = bool(data.get("bnb8"))
+    if data.get("warmed"):
+        return {"status": "ok", "detail": f"matmul on {device} in a separate process ({elapsed} ms with its start)",
+                "ms": elapsed, "bnb8": bnb8}
+    return {"status": "fail", "detail": data.get("error") or f"the matmul on {device} did not run", "ms": None, "bnb8": bnb8}
+
 def _doctor_self_test(device, backend):
     if device is None or backend == "DIRECTML":
         return {"status": "info", "detail": "no supported torch device for this backend", "ms": None}
+    if device.type == "cuda" and not getattr(sys, "frozen", False):
+        return _doctor_gpu_child_test(device)
     started = time.time()
     try:
         with torch.no_grad():

@@ -13,11 +13,25 @@ def _xpu_available():
     except Exception:
         return False
 
-def _check_arch_compat(device_idx):
-    """Returns (compatible, arch_needed, arch_have). Only meaningful for CUDA.
-    ROCm uses gfx names; always report compatible.
+def _rocm_arch_supported(gfx, archs):
+    """Whether a ROCm build of PyTorch has code for the chip whose gcnArchName is `gfx`
+    (e.g. "gfx90c:xnack-"); `archs` is torch.cuda.get_arch_list(). Feature suffixes are
+    ignored. An unknown chip or list, or a list with generic targets (gfx9-generic and
+    the like, which cover several chips), does not block."""
+    want = str(gfx or "").split(":")[0].strip().lower()
+    have = [str(a).split(":")[0].strip().lower() for a in (archs or []) if str(a).strip()]
+    if not want or not have or any(a.endswith("-generic") for a in have):
+        return True
+    return want in have
 
-    Compatibility rules:
+
+def _check_arch_compat(device_idx):
+    """Returns (compatible, arch_needed, arch_have).
+
+    ROCm: the gfx target against the build's list (_rocm_arch_supported). A chip the build
+    lacks can segfault on its first tensor instead of raising, so it has to be caught here.
+
+    CUDA compatibility rules:
       1. Exact sm_XY match → runs natively.
       2. Any sm_X* with same major X in the wheel → runs natively (minor version fwd-compat
          within same major: sm_89 GPU runs sm_90 kernels? No — it runs sm_8X kernels.
@@ -26,7 +40,15 @@ def _check_arch_compat(device_idx):
       4. Otherwise: no path from this wheel → incompatible (this is the RTX 50-series case:
          sm_120 GPU, wheel has only sm_75..sm_90, no compute_12X PTX)."""
     if getattr(torch.version, "hip", None):
-        return True, "rocm", []
+        try:
+            gfx = str(getattr(torch.cuda.get_device_properties(device_idx), "gcnArchName", "") or "")
+        except Exception:
+            return True, "rocm", []
+        try:
+            arch_have = [str(a) for a in torch.cuda.get_arch_list()]
+        except Exception:
+            arch_have = []
+        return _rocm_arch_supported(gfx, arch_have), (gfx.split(":")[0] or "rocm"), arch_have
     try:
         major, minor = torch.cuda.get_device_capability(device_idx)
     except Exception:

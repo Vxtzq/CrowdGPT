@@ -3,19 +3,23 @@ import logging
 import torch
 
 from crowdgpt.client.core import storage
-from crowdgpt.client.device import device_state, accel, gpu_pin
+from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe
 
 log = logging.getLogger("client")
 
 
 def _pick_rocm_device(preferred_idx=None):
-    candidates = []
+    candidates, lacking = [], []
     for idx in range(torch.cuda.device_count()):
         try:
             props = torch.cuda.get_device_properties(idx)
+            if not accel._check_arch_compat(idx)[0]:
+                lacking.append(idx); continue   # ROCm can segfault on it: never select it
             candidates.append((idx, str(props.name), int(props.total_memory)))
         except Exception: pass
-    if not candidates: raise RuntimeError("ROCm reports no usable GPU")
+    if not candidates: raise RuntimeError(hwprobe._rocm_skip_note() or "ROCm reports no usable GPU")
+    if preferred_idx in lacking:
+        log.warning(f"[ROCM-FIX] cuda:{preferred_idx} is not in this PyTorch build; using another GPU")
     if preferred_idx is not None:
         for idx, name, total in candidates:
             if idx == preferred_idx:
@@ -59,6 +63,11 @@ def _check_arch_and_warn(emit, device_idx):
         except Exception:
             name = f"cuda:{device_idx}"
         have_s = ", ".join(have) if have else "(none)"
+        if getattr(torch.version, "hip", None):
+            emit('log', f"❌ GPU {device_idx} ({name}) is {needed}, which installed PyTorch has no code for. It has: {have_s}")
+            emit('log', "   ROCm can crash on such a chip. HSA_OVERRIDE_GFX_VERSION can map it to a chip the build has "
+                        "(docs/ROCM_TUNING.md); otherwise pick another GPU, or the CPU (slow).")
+            return False
         emit('log', f"❌ GPU {device_idx} ({name}) requires {needed} but installed PyTorch only has: {have_s}")
         emit('log', f"   This is the classic RTX 50-series / Blackwell issue — PyTorch wheel was built for older GPUs.")
         emit('log', f"   Windows fix (cmd): \"%LOCALAPPDATA%\\CrowdGPT\\.venv\\Scripts\\pip.exe\" install --upgrade --force-reinstall torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu130")
@@ -103,7 +112,10 @@ def detect_training_backend(force=None):
     if torch.cuda.is_available() and not (hasattr(torch.version, 'hip') and torch.version.hip):
         return _pick_cuda_device(saved_gpu), "CUDA"
     if hasattr(torch.version, 'hip') and torch.version.hip and torch.cuda.is_available():
-        return _pick_rocm_device(saved_gpu), "ROCM"
+        note = hwprobe._rocm_skip_note()
+        if note is None:
+            return _pick_rocm_device(saved_gpu), "ROCM"
+        log.warning(note)
     if hasattr(torch.backends, 'mps') and torch.backends.mps.is_available(): return torch.device('mps'), "MPS"
     if accel._xpu_available():
         return _pick_xpu_device(), "XPU"
