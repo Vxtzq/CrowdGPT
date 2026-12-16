@@ -133,10 +133,13 @@ const hours = $('#hours'); if (hours) {
 
 // ---- plain numbers in the text
 const perplexity = l => Math.round(Math.exp(l)), placed = d => Object.entries(d.geo.by_alpha2).filter(([k, n]) => n && /^[A-Z]{2}$/.test(k) && !/^(XX|T1)$/.test(k))
+// the first round published (step 83) had a mean of 5.89 but a pool measured 9.13, so the chart starts at 9.13
+const startOf = r => Math.max(r[0].loss || 0, r[0].lossMax || 0)
 views.push(d => {
   const put = (k, v) => { for (const e of $$(`[data-n="${k}"]`)) e.textContent = v }, r = d.rounds, done = r.at(-1), mm = d.stats.matchmaking
-  put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', num(done.loss, 2, 2)); put('loss-first', num(r[0].loss, 2, 2)); put('choices', num(perplexity(done.loss))); put('choices-first', num(perplexity(r[0].loss)))
+  put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', num(done.loss, 2, 2)); put('loss-first', num(startOf(r), 2, 2)); put('choices', num(perplexity(done.loss))); put('choices-first', num(perplexity(startOf(r))))
   put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : tr('Saved copy of the server’s numbers, {t}', { t: clock(d.at) }))
+  for (const e of $$('[data-n="map-total"]')) e.textContent = tr('{n} computers in {countries} countries, training now', { n: num(d.stats.activeGpus), countries: num(placed(d).length) })
 })
 
 // ---- what the model would write next
@@ -196,22 +199,44 @@ const M = $('#map'); if (M && window.LAND) {
   const R = 5, hh = R * Math.sqrt(3), W = (LAND.cols - 1) * R * 1.5 + 2 * R, H = (LAND.rows + .5) * hh, pic = M.appendChild(svg('svg', { viewBox: `0 0 ${W} ${H.toFixed(1)}`, role: 'img' })), names = new Intl.DisplayNames([LANG], { type: 'region' }), cell = new Map(); let seen = new Set(), now = {}
   const xy = (c, k) => [R + c * R * 1.5, (k + .5 + (c % 2) / 2) * hh], draw = a => { let s = ''; for (let i = 0; i < a.length; i += 2) s += hexAt(...xy(a[i], a[i + 1]), R - .5); return s }
   for (const [iso, a] of Object.entries(LAND.at)) for (let i = 0; i < a.length; i += 2) cell.set(a[i] + ',' + a[i + 1], iso)
-  const paint = d => { now = d ? d.geo.by_alpha2 : {}; seen = new Set(d?.ever); const p = { off: '', ever: '', g: '' }; for (const [iso, a] of Object.entries(LAND.at)) p[now[iso] ? 'g' : seen.has(iso) ? 'ever' : 'off'] += draw(a); pic.replaceChildren(...Object.entries(p).map(([c, d]) => svg('path', { class: c, d }))); pic.setAttribute('aria-label', d ? tr('Map of the world. Computers are training in {n} countries now.', { n: placed(d).length }) : '') }
+  const real = window.WORLD ? M.appendChild(svg('svg', { viewBox: '0 10 1000 400', role: 'img' })) : null, realP = {}
+  if (real) real.style.display = 'none'
+  let held = null, lit = null, realOn = false
+  const tint = iso => now[iso] ? 'g' : seen.has(iso) ? 'ever' : 'off'
+  const light = iso => { if (lit && lit !== iso && realP[lit]) realP[lit].setAttribute('class', tint(lit)); lit = iso; if (iso && realP[iso]) realP[iso].setAttribute('class', tint(iso) + ' lit') }
+  if (real) for (const [iso, d] of Object.entries(window.WORLD)) { const q = svg('path', { d, class: 'off' }); real.appendChild(q); realP[iso] = q
+    q.onpointermove = e => { if (e.pointerType === 'mouse' && !held) mark(iso, e.clientX, e.clientY) }
+    q.onpointerdown = e => { if (iso === held) return letGo(); held = iso; mark(iso, e.clientX, e.clientY) }
+    q.onpointerleave = e => { if (e.pointerType === 'mouse' && !held) mark(null) } }
+  const paint = d => { now = d ? d.geo.by_alpha2 : {}; seen = new Set(d?.ever); const p = { off: '', ever: '', g: '' }; for (const [iso, a] of Object.entries(LAND.at)) p[now[iso] ? 'g' : seen.has(iso) ? 'ever' : 'off'] += draw(a); pic.replaceChildren(...Object.entries(p).map(([c, d]) => svg('path', { class: c, d }))); if (held) pic.append(svg('path', { class: 'on', d: draw(LAND.at[held]) })); pic.setAttribute('aria-label', d ? tr('Map of the world. Computers are training in {n} countries now.', { n: placed(d).length }) : '')
+    if (real) for (const [iso, q] of Object.entries(realP)) q.setAttribute('class', iso === lit ? tint(iso) + ' lit' : tint(iso)) }
   paint(); views.push(paint)
-  pic.onpointermove = e => { const b = pic.getBoundingClientRect(), x = (e.clientX - b.left) * W / b.width, y = (e.clientY - b.top) * H / b.height; let iso, near = 9; for (let c = Math.round((x - R) / R / 1.5) - 1, n = c + 2; c <= n; c++) { const k = Math.round(y / hh - .5 - (c % 2) / 2), [X, Y] = xy(c, k), q = Math.hypot(x - X, y - Y); if (q < near && cell.has(c + ',' + k)) { near = q; iso = cell.get(c + ',' + k) } }
-    $('.on', pic)?.remove(); if (!iso) return hideTip(); pic.append(svg('path', { class: 'on', d: draw(LAND.at[iso]) })); showTip(e.clientX, e.clientY, names.of(iso), ...(D ? [now[iso] ? tr('{n} training now', { n: num(now[iso]) }) : seen.has(iso) ? tr('Nobody now, but somebody has been here before') : tr('Nobody yet')] : [])) }
-  pic.onpointerleave = () => { $('.on', pic)?.remove(); hideTip() }
+  // a press (a tap on a phone) picks a country and keeps it in focus; a second press on it lets go
+  const pickAt = e => { const b = pic.getBoundingClientRect(), x = (e.clientX - b.left) * W / b.width, y = (e.clientY - b.top) * H / b.height; let iso, near = 9; for (let c = Math.round((x - R) / R / 1.5) - 1, n = c + 2; c <= n; c++) { const k = Math.round(y / hh - .5 - (c % 2) / 2), [X, Y] = xy(c, k), q = Math.hypot(x - X, y - Y); if (q < near && cell.has(c + ',' + k)) { near = q; iso = cell.get(c + ',' + k) } } return iso }
+  const mark = (iso, cx, cy) => { $('.on', pic)?.remove(); light(iso); if (!iso) return hideTip(); pic.append(svg('path', { class: 'on ' + tint(iso), d: draw(LAND.at[iso]) })); showTip(cx, cy, names.of(iso), ...(D ? [now[iso] ? tr('{n} training now', { n: num(now[iso]) }) : seen.has(iso) ? tr('Nobody now, but somebody has been here before') : tr('Nobody yet')] : [])) }
+  const letGo = () => { held = null; light(null); $('.on', pic)?.remove(); hideTip() }
+  pic.onpointerdown = e => { const iso = pickAt(e); if (iso && iso === held) return letGo(); held = iso || null; if (iso) mark(iso, e.clientX, e.clientY); else { $('.on', pic)?.remove(); hideTip() } }
+  pic.onpointermove = e => { if (e.pointerType === 'mouse') { if (!held) mark(pickAt(e), e.clientX, e.clientY) } else if (held) { const iso = pickAt(e); if (iso && iso !== held) { held = iso; mark(iso, e.clientX, e.clientY) } } }
+  pic.onpointerleave = e => { if (e.pointerType === 'mouse' && !held) mark(null) }
+  addEventListener('pointerdown', e => { if (held && !(pic.contains(e.target) || real?.contains(e.target))) letGo() }, true)
+  if (real) {
+    const cap = M.nextElementSibling?.classList.contains('tiles-when') ? M.nextElementSibling : M, net = cap.querySelector('a')
+    const wrap = el('span', { className: 'map-alt' }), ask = wrap.appendChild(el('span', { textContent: tr('Allergic to hexagons?') + ' ' })), link = wrap.appendChild(el('a', { href: '#', role: 'button', textContent: tr('See the real map') }))
+    if (net) { wrap.insertBefore(el('span', { textContent: ' · ' }), ask); wrap.insertBefore(net, wrap.firstChild) }
+    cap.appendChild(wrap)
+    link.onclick = e => { e.preventDefault(); realOn = !realOn; real.style.display = realOn ? '' : 'none'; pic.style.display = realOn ? 'none' : ''; ask.style.display = realOn ? 'none' : ''; link.textContent = realOn ? tr('Back to the hexagons') : tr('See the real map'); hideTip(); held = null; light(null); $('.on', pic)?.remove() }
+  }
 }
 const chart = $('#loss'); if (chart) {
   const pic = chart.appendChild(svg('svg', { role: 'img', tabindex: 0 })); let pts = [], k = -1, box = {}
   const render = () => {
-    const W = chart.clientWidth, H = 330, L = 34, R = 70, T = 12, B = 34, r = D?.rounds; if (!W || !r) return; const t0 = r[0].ts, t1 = r.at(-1).ts, lo = Math.floor(Math.min(...r.map(q => q.loss)) - .1), hi = Math.ceil(Math.max(...r.map(q => q.loss))), X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B)
-    pts = r.map(q => ({ x: X(q.ts), y: Y(q.loss), q })); box = { L, R, T, B, H, W }; pic.setAttribute('viewBox', `0 0 ${W} ${H}`); pic.setAttribute('aria-label', tr('Average loss per round, from {a} on {t} to {b} on {u}. Lower is better. Use the arrow keys to read each round.', { a: num(r[0].loss, 2, 2), t: clock(t0), b: num(r.at(-1).loss, 2, 2), u: clock(t1) })); pic.replaceChildren()
+    const W = chart.clientWidth, H = 330, L = 34, R = 70, T = 12, B = 34, r = D?.rounds; if (!W || !r) return; const t0 = r[0].ts, t1 = r.at(-1).ts, lo = Math.floor(Math.min(...r.map(q => q.loss)) - .1), hi = Math.ceil(Math.max(...r.map(q => q.loss), startOf(r))), X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B)
+    pts = r.map((q, i) => { const v = i === 0 ? startOf(r) : q.loss; return { x: X(q.ts), y: Y(v), v, q } }); box = { L, R, T, B, H, W }; pic.setAttribute('viewBox', `0 0 ${W} ${H}`); pic.setAttribute('aria-label', tr('Average loss per round, from {a} on {t} to {b} on {u}. Lower is better. Use the arrow keys to read each round.', { a: num(startOf(r), 2, 2), t: clock(t0), b: num(r.at(-1).loss, 2, 2), u: clock(t1) })); pic.replaceChildren()
     for (let v = lo; v <= hi; v++) pic.append(svg('line', { class: 'grid', x1: L, x2: W - R, y1: Y(v), y2: Y(v) }), svg('text', { x: 0, y: Y(v) + 5 }, v))
     const day = new Date(t0 * 1000); day.setHours(24, 0, 0, 0); const step = W < 600 ? 2 : 1; for (let i = 0, t = day / 1000; t < t1; t += 86400, i++) if (i % step === 0) pic.append(svg('text', { x: X(t), y: H - 8, 'text-anchor': 'middle' }, new Date(t * 1000).toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short' })))
-    const e = pts.at(-1); pic.append(svg('path', { class: 'line', d: pts.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join('') }), svg('circle', { class: 'dot', cx: e.x, cy: e.y, r: 5 }), svg('text', { class: 'last', x: e.x + 12, y: e.y + 6 }, num(e.q.loss, 2, 2)))
+    const e = pts.at(-1); pic.append(svg('path', { class: 'line', d: pts.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join('') }), svg('circle', { class: 'dot', cx: e.x, cy: e.y, r: 5 }), svg('text', { class: 'last', x: e.x + 12, y: e.y + 6 }, num(e.v, 2, 2)))
   }
-  const at = (i, cx, cy) => { for (const n of $$('.cross,.here', pic)) n.remove(); if (i < 0) return hideTip(); const p = pts[i], b = pic.getBoundingClientRect(); pic.append(svg('line', { class: 'cross', x1: p.x, x2: p.x, y1: box.T, y2: box.H - box.B }), svg('circle', { class: 'dot here', cx: p.x, cy: p.y, r: 6 })); showTip(cx ?? b.left + p.x, cy ?? b.top + p.y, tr('Loss {n}', { n: num(p.q.loss, 2, 2) }), tr('Like choosing between {n} words', { n: num(perplexity(p.q.loss)) }), tr('{t}, {n} results', { t: clock(p.q.ts), n: num(p.q.deltas) })) }
+  const at = (i, cx, cy) => { for (const n of $$('.cross,.here', pic)) n.remove(); if (i < 0) return hideTip(); const p = pts[i], b = pic.getBoundingClientRect(); pic.append(svg('line', { class: 'cross', x1: p.x, x2: p.x, y1: box.T, y2: box.H - box.B }), svg('circle', { class: 'dot here', cx: p.x, cy: p.y, r: 6 })); showTip(cx ?? b.left + p.x, cy ?? b.top + p.y, tr('Loss {n}', { n: num(p.v, 2, 2) }), tr('Like choosing between {n} words', { n: num(perplexity(p.v)) }), tr('{t}, {n} results', { t: clock(p.q.ts), n: num(p.q.deltas) })) }
   pic.onpointermove = e => { const x = e.clientX - pic.getBoundingClientRect().left; k = pts.reduce((b, p, i) => Math.abs(p.x - x) < Math.abs(pts[b].x - x) ? i : b, 0); at(k, e.clientX, e.clientY) }
   pic.onpointerleave = pic.onblur = () => { k = -1; at(-1) }; pic.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); k = k < 0 ? pts.length - 1 : Math.max(0, Math.min(pts.length - 1, k + d)); at(k) } }
   const ro = new ResizeObserver(render); ro.observe(chart); views.push(render)
@@ -247,8 +272,8 @@ const give = $('#give'); if (give) {
   }
 }
 
-// ---- a line of news from the maintainer, if there is one
-const news = $('.news'); if (!$('.draft')) fetch('https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/announcement.txt', { signal: AbortSignal.timeout(8000) }).then(r => r.ok ? r.text() : '').then(t => { t = t.trim().slice(0, 200); if (!t || store.get('news') === t) return; $('p', news).textContent = t; $('p', news).lang = 'en'; news.hidden = false; $('button', news).onclick = () => { store.set('news', t); news.hidden = true } }).catch(() => {})
+// ---- a line of news from the maintainer: already in the HTML, so it is there with the page
+const news = $('.news'); if (news) { const t = $('p', news).textContent.trim(); if (!t || $('.draft') || store.get('news') === t) news.hidden = true; else $('button', news).onclick = () => { store.set('news', t); news.hidden = true } }
 
 { const on = $('.side [aria-current]'), box = on?.closest('.side'); if (box && box.scrollHeight > box.clientHeight) box.scrollTop += on.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3 }
 
@@ -258,11 +283,9 @@ if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/'
 const pick = $('.lang-open'); if (pick) {
   const box = $('#langs'); box.addEventListener('beforetoggle', e => { if (e.newState !== 'open') return; const b = pick.getBoundingClientRect(); box.style.top = b.bottom + 6 + 'px'; box.style.right = root.clientWidth - b.right + 'px' })
   for (const a of $$('[data-lang]')) a.addEventListener('click', () => { store.set('lang', a.dataset.lang); if (location.hash && a.dataset.offer !== undefined) a.hash = location.hash })
-  const want = EN && !store.get('lang') && (navigator.languages || []).map(l => l.slice(0, 2).toLowerCase()), first = want && want.find(l => l === 'en' || $(`#langs [data-lang="${l}"]`)), a = first && first !== 'en' && $(`#langs [data-lang="${first}"][data-offer]`)
-  if (a) { const [say, go, no] = a.dataset.offer.split('|'), bar = el('div', { className: 'news offer', lang: a.lang }, el('p', { textContent: say }), el('a', { href: a.href, textContent: go, onclick: () => store.set('lang', first) }), el('button', { type: 'button', textContent: no, onclick: () => { store.set('lang', 'en'); bar.remove() } })); $('.top').before(bar) }
 }
 $('#menu').addEventListener('click', e => { if (e.target.closest('a') && e.currentTarget.matches(':popover-open')) e.currentTarget.hidePopover() })
-$('#menu').addEventListener('beforetoggle', e => { if (e.newState === 'open') e.currentTarget.style.top = $('.top').getBoundingClientRect().bottom + 'px' })
+$('#menu').addEventListener('beforetoggle', e => { if (e.newState === 'open') { const t = $('.top').getBoundingClientRect().bottom; e.currentTarget.style.top = t + 'px'; e.currentTarget.style.maxHeight = 'calc(100dvh - ' + t + 'px)' } })
 { const m = $('#menu'), small = matchMedia('(max-width:960px)'), set = () => { small.matches ? m.setAttribute('popover', '') : m.removeAttribute('popover') }; set(); small.addEventListener('change', set) }
 if ($('[data-n],[data-goal],[data-bar],#map,#hours,#loss')) { refresh(); setInterval(() => { if (!document.hidden) refresh() }, 300000) }
 }

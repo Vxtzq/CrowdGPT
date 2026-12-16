@@ -32,6 +32,8 @@ PAST_DAYS_EVERY_S = 6 * 3600
 PAST_DAYS_PAUSE_S = 0.3         # between the per-day history requests, to stay gentle with the server
 STREAK_DAYS = 42
 EPOCH_CELLS = 91
+GOAL_TOKENS = 100_000_000_000   # the planned training run of Crowd-v1.6, as on crowdgpt.net/roadmap
+GOAL_HORIZON_S = 10 * 365 * 86400   # a date further away than this is not worth printing
 
 # Log lines worth keeping in the activity list: (prefix, kind). Upload results come from
 # 'task_end' instead, so their log lines are not repeated here.
@@ -510,9 +512,21 @@ def build_rank(rows, me):
     return {"rank": idx + 1, "of": len(rows), "rows": view, "next": nxt}
 
 
-def build_board(rows, me, tok_key, n_key, top=100):
+def period_seconds(mode, now):
+    """Length of a leaderboard period up to now: "today" runs from 00:00 UTC, "week" is the six
+    UTC days before it plus today, as the server's days=7 sums them. Today counts as one hour at
+    least: results are credited when they arrive, so work done before midnight would make the
+    first minutes look far too fast."""
+    midnight = dt.datetime.fromtimestamp(now, dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    today = now - midnight.timestamp()
+    return max(3600.0, today) if mode == "today" else 6 * 86400 + today
+
+
+def build_board(rows, me, tok_key, n_key, top=100, seconds=None):
     """Leaderboard page: the top rows by tokens (the server's own order), with you marked, and your
-    own row apart when you are below the top. Rows with no tokens at all are left out."""
+    own row apart when you are below the top. Rows with no tokens at all are left out.
+    With `seconds`, the length of the period, each row also gets its average tokens per second
+    and the board a total for everyone, so steady work over the whole period shows."""
     if not isinstance(rows, list):
         return None
     rows = sorted([r for r in rows if isinstance(r, dict) and (r.get(tok_key) or 0) > 0],
@@ -520,11 +534,38 @@ def build_board(rows, me, tok_key, n_key, top=100):
 
     def row(i):
         r = rows[i]
-        return {"r": i + 1, "name": r.get("username"), "tokens": r.get(tok_key) or 0,
-                "n": r.get(n_key) or 0, "me": bool(me) and same_user(r.get("username"), me)}
+        out = {"r": i + 1, "name": r.get("username"), "tokens": r.get(tok_key) or 0,
+               "n": r.get(n_key) or 0, "me": bool(me) and same_user(r.get("username"), me)}
+        if seconds:
+            out["rate"] = out["tokens"] / seconds
+        return out
     out = [row(i) for i in range(min(top, len(rows)))]
     idx = next((i for i, r in enumerate(rows) if me and same_user(r.get("username"), me)), None)
-    return {"rows": out, "of": len(rows), "me": row(idx) if idx is not None and idx >= top else None}
+    board = {"rows": out, "of": len(rows), "me": row(idx) if idx is not None and idx >= top else None}
+    if seconds:
+        tokens = sum(r.get(tok_key) or 0 for r in rows)
+        steps = sum(s for s in (r.get("steps") for r in rows) if isinstance(s, (int, float)))
+        board["total"] = {"tokens": tokens, "steps": steps, "rate": tokens / seconds, "stepsRate": steps / seconds}
+    return board
+
+
+def build_goal(total_tokens, week_tokens, now, goal=GOAL_TOKENS):
+    """When the planned tokens would be done at the pace of the last seven days (the server's days=7
+    total over the same period as the Weekly board); `now` is when that total was fetched.
+    None without a total, or without a pace while the goal is still ahead. A goal more than
+    GOAL_HORIZON_S away gets no date, only "far"."""
+    def num(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+    if not num(total_tokens):
+        return None
+    pace = week_tokens / period_seconds("week", now) if num(week_tokens) and week_tokens > 0 else None
+    reached = total_tokens >= goal
+    if pace is None and not reached:
+        return None
+    left = None if reached else (goal - total_tokens) / pace
+    far = left is not None and left > GOAL_HORIZON_S
+    return {"goal": goal, "done": total_tokens, "perDay": pace * 86400 if pace else None,
+            "at": None if reached or far else now + left, "reached": reached, "far": far}
 
 
 ARCH_NAMES = {"pascal": "Pascal", "turing": "Turing", "ampere": "Ampere", "ada": "Ada", "hopper": "Hopper",
@@ -721,6 +762,9 @@ class Dash:
         self.daily_rows = None
         self.alltime_rows = None
         self.week_rows = None
+        self.week_total = None
+        self.daily_at = self.week_at = None     # when those rows were fetched: their periods end then
+        self.week_limit = None                  # rows asked for last time: 1 without an account
         self.rounds = []
         self.loss_body = None           # /api/loss_history as last fetched, for the next-update grid
         self._stop = threading.Event()
@@ -733,7 +777,7 @@ class Dash:
         self._dl = None                 # the current or last weight download: {from, bytes} then {s, bytes, at}
         self._last_waitnote = None
         self._last_push = 0.0
-        self._t = {"daily": 0.0, "alltime": 0.0, "past": 0.0, "rounds": 0.0}
+        self._t = {"daily": 0.0, "alltime": 0.0, "past": 0.0, "rounds": 0.0, "week": 0.0}
 
     def _load_cache(self):
         try:
@@ -891,7 +935,25 @@ class Dash:
                 self.loss_body = {"rounds": body.get("rounds"), "pools": body.get("pools")}
             self._t["rounds"] = now
         me = self.user_fn()
-        if not me or me == "anonymous":
+        personal = bool(me and me != "anonymous")
+        limit = 1000 if personal else 1
+        if now - self._t["week"] >= ALLTIME_EVERY_S or (personal and self.week_limit != limit):
+            # the website's Weekly tab, and the pace for the goal date, which needs no account: then
+            # one row is enough for the total, and the whole week comes as soon as someone signs in.
+            # A failure here must not hold back the signed-in numbers below.
+            try:
+                week = self._get("/api/leaderboard/daily", days=7, limit=limit)
+            except Exception:
+                week = None
+            if isinstance(week, dict):
+                if personal and isinstance(week.get("leaderboard"), list):
+                    self.week_rows = week["leaderboard"]
+                tot = week.get("totalTokens")
+                self.week_total = tot if isinstance(tot, (int, float)) and not isinstance(tot, bool) else None
+                self.week_at = now
+                self.week_limit = limit
+            self._t["week"] = now
+        if not personal:
             return
         self._cache_for(me)
         if now - self._t["daily"] >= DAILY_EVERY_S:
@@ -900,6 +962,7 @@ class Dash:
                 rows = rows.get("leaderboard")
             if isinstance(rows, list):
                 self.daily_rows = rows
+                self.daily_at = now
                 mine = next((r for r in rows if same_user(r.get("username"), me)), None)
                 with self._cache_lock:
                     per = self.cache.setdefault("perDay", {})
@@ -907,9 +970,6 @@ class Dash:
                     self._save_cache()
             self._t["daily"] = now
         if now - self._t["alltime"] >= ALLTIME_EVERY_S:
-            week = self._get("/api/leaderboard/daily", days=7, limit=1000)   # the website's Weekly tab
-            if isinstance(week, dict) and isinstance(week.get("leaderboard"), list):
-                self.week_rows = week["leaderboard"]
             rows = self._get("/api/leaderboard")
             if isinstance(rows, list):
                 self.alltime_rows = rows
@@ -1041,12 +1101,16 @@ class Dash:
             best = dict(self.cache.get("bestGpus") or {})
         streak = build_streak(per_day, today_utc) if personal and per_day else None
         cur = dict(self.cur) if self.cur else None
-        if cur is not None and self.status == "idle":
-            cur = None
         if cur is not None:
-            cur["paired"] = paired_with(cur.get("peers"), cur.get("poolSize"))
             entry = next((e for e in reversed(recent) if e.get("kind") == "task" and e.get("taskId") == cur.get("taskId")), None)
-            cur["result"] = task_result(entry, recent, now) if entry is not None else "abort"
+            result = task_result(entry, recent, now) if entry is not None else "abort"
+            if self.status == "idle":
+                # stopped: the cross-check bar still follows this task's pool outcome, which usually
+                # lands after the stop (the client polls it while idle), so keep just its id and result
+                cur = {"taskId": cur.get("taskId"), "result": result}
+            else:
+                cur["paired"] = paired_with(cur.get("peers"), cur.get("poolSize"))
+                cur["result"] = result
         return {
             "v": 1, "now": now, "user": me, "since": items[0]["ts"] if items else None,
             "status": self.status,
@@ -1060,12 +1124,16 @@ class Dash:
             "rank": build_rank(self.daily_rows, me) if personal else None,
             "streak": streak,
             "preds": build_preds(items, dt.date.today()),
-            "board": ({"today": build_board(self.daily_rows, me, "tokens", "submissions"),
-                       "week": build_board(self.week_rows, me, "tokens", "submissions"),
+            # each period ends when its rows were fetched: just after midnight they still hold yesterday
+            "board": ({"today": build_board(self.daily_rows, me, "tokens", "submissions",
+                                            seconds=period_seconds("today", self.daily_at or now)),
+                       "week": build_board(self.week_rows, me, "tokens", "submissions",
+                                           seconds=period_seconds("week", self.week_at or now)),
                        "all": build_board(self.alltime_rows, me, "totalTokens", "contributions")}
                       if personal else None),
             "rounds": list(self.rounds),
             "pending": build_pending(self.loss_body, items),
             "tasks": build_tasks(items, now),
             "total": contributions if personal else None,
+            "goal": build_goal((self.net or {}).get("tokens"), self.week_total, self.week_at or now),
         }

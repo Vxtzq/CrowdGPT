@@ -1235,7 +1235,7 @@ function updTrain(){
 // S.cur's upload: its own result first (from 'task_end'), then the pool's outcome (from the coordinator)
 function curRes(){
   const c=S.cur,dc=S.dash&&S.dash.cur;let res=c&&c.end?c.end:null;
-  if(c&&dc&&dc.taskId===c.taskId&&(!res||res==='submitted')){if(['ok','part','bad'].includes(dc.result))res=dc.result;else if(dc.result==='pend')res='submitted'}
+  if(c&&dc&&dc.taskId===c.taskId&&(!res||res==='submitted')){if(['ok','part','bad','unk'].includes(dc.result))res=dc.result;else if(dc.result==='pend')res='submitted'}
   return res;
 }
 // The upload before the running task. Its pool usually settles while the next task trains, so the
@@ -1496,12 +1496,14 @@ function renderContrib(){
     tasks.map(x=>'<tr><td>'+esc(dayLabel(x.ts).replace(/^(Today|Yesterday), .*/,'$1'))+', '+hm(x.ts)+'</td><td>'+(Number.isInteger(x.chunk)?fmt(x.chunk):'—')+'</td><td class="n">'+(x.steps?fmt(x.steps):'—')+'</td><td class="n">'+dur(x.dur)+(x.k==='run'?' so far':'')+'</td><td><span class="dz-res"><i class="'+x.k+'"></i>'+esc(RES[x.k]||x.k)+'</span></td></tr>').join('')+'</tbody></table>';
 }
 
-function boardTable(b,nCol){
+// tokens per second, averaged over a whole period: whole numbers from 10 up
+const rate=v=>v==null||!isFinite(v)?'—':v>=10?fmt(Math.round(v)):v.toFixed(1);
+function boardTable(b,nCol,avg){
   if(!b)return personalEmpty('the leaderboard');
   if(!b.rows.length)return '<div class="dz-empty">Nobody yet.</div>';
-  const row=x=>'<tr class="'+(x.me?'me':'')+'"><td>#'+x.r+'</td><td class="name">'+(x.me?'You':esc(x.name))+'</td><td class="n">'+compact(x.tokens)+'</td><td class="n">'+fmt(x.n)+'</td></tr>';
-  return '<table class="dz-tbl"><thead><tr><th></th><th>Name</th><th class="n">Tokens</th><th class="n">'+nCol+'</th></tr></thead><tbody>'+
-    b.rows.map(row).join('')+(b.me?'<tr class="gap"><td colspan="4">⋯</td></tr>'+row(b.me):'')+'</tbody></table>';
+  const row=x=>'<tr class="'+(x.me?'me':'')+'"><td>#'+x.r+'</td><td class="name">'+(x.me?'You':esc(x.name))+'</td><td class="n">'+compact(x.tokens)+'</td>'+(avg?'<td class="n">'+rate(x.rate)+'</td>':'')+'<td class="n">'+fmt(x.n)+'</td></tr>';
+  return '<table class="dz-tbl"><thead><tr><th></th><th>Name</th><th class="n">Tokens</th>'+(avg?'<th class="n">Avg tok/s</th>':'')+'<th class="n">'+nCol+'</th></tr></thead><tbody>'+
+    b.rows.map(row).join('')+(b.me?'<tr class="gap"><td colspan="'+(avg?5:4)+'">⋯</td></tr>'+row(b.me):'')+'</tbody></table>';
 }
 // one table and a period selector, like the website's leaderboard
 let boardMode='all';
@@ -1510,13 +1512,26 @@ function renderBoard(){
   const d=S.dash||{},b=d.board||{},cur=b[{all:'all',week:'week',day:'today'}[boardMode]];
   const nx=new Date();nx.setUTCHours(24,0,0,0);
   $('dz-b-lead').textContent=d.user==='anonymous'?'Sign in with an account to see where you stand.':
-    'Ranked by tokens trained'+(boardMode==='day'?', resets at '+hm(nx.getTime()/1000):boardMode==='week'?', over the last 7 days':'')+'.';
+    'Ranked by tokens trained'+(boardMode==='day'?', resets at '+hm(nx.getTime()/1000):boardMode==='week'?', over the last 7 days':'')+'.'+
+    (boardMode==='all'?'':' Avg tok/s divides the tokens by the time '+(boardMode==='day'?'since 00:00 UTC (an hour at least)':'since the start of those 7 days')+', so hours of steady training count.');
   document.querySelectorAll('#dz-b-tabs button').forEach(x=>{const on=x.dataset.m===boardMode;x.classList.toggle('on',on);x.setAttribute('aria-selected',on)});
-  $('dz-b-table').innerHTML=boardTable(cur,'Tasks');
-  $('dz-b-s').textContent=cur?plural(cur.of,'contributor')+(boardMode==='day'?' today':boardMode==='week'?' this week':''):'';
+  $('dz-b-table').innerHTML=boardTable(cur,'Tasks',boardMode!=='all');
+  const tot=cur&&cur.total;
+  $('dz-b-s').textContent=cur?plural(cur.of,'contributor')+(boardMode==='day'?' today':boardMode==='week'?' this week':'')+
+    (tot?' · everyone: '+rate(tot.rate)+' tok/s'+(tot.steps>0?', '+tot.stepsRate.toFixed(1)+' steps/s':'')+' on average':''):'';
 }
 $('dz-b-tabs').addEventListener('click',e=>{const x=e.target.closest('button[data-m]');if(!x)return;boardMode=x.dataset.m;try{localStorage.setItem('crowdgpt-dz-board',boardMode)}catch(e){}renderBoard()});
 
+// the planned run, at the pace of the last 7 days (crowd_dash.build_goal), in the style of the
+// numbers around it ("64.8B tokens")
+function goalText(g){
+  if(!g)return '';
+  const b=v=>v>=1e9?(v/1e9).toFixed(v>=1e10?0:1)+'B':compact(Math.round(v));
+  if(g.reached)return ' The '+b(g.goal)+' tokens planned for this model are done.';
+  if(g.far||!g.at)return ' At the pace of the last 7 days, '+b(g.goal)+' tokens are more than ten years away.';
+  return ' At the pace of the last 7 days, about '+b(g.perDay)+' a day, '+b(g.goal)+' tokens would be reached around '+
+    new Date(g.at*1000).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'})+'.';
+}
 // The overview's Network card (where the epoch map was): the coordinator's public numbers, with a
 // selector for the model loss per merged round, the hardware in pools, and this task's own loss.
 function renderNetwork(){
@@ -1531,7 +1546,7 @@ function renderNetwork(){
       e&&e.mine?fmt(e.mine)+' of them by you'+(since?' since '+since:''):''),
     cell('Tokens trained',n&&n.tokens!=null?compact(n.tokens):'—',n&&n.users!=null?'by '+plural(n.users,'account'):'',n&&n.repo?n.repo:'')].join('');
   $('dz-n-lead').textContent=n&&n.gpus!=null?(n.gpus===1?'1 GPU is':fmt(n.gpus)+' GPUs are')+' training right now'+(n.pools!=null?', in '+plural(n.pools,'pool')+(n.forming?' and '+fmt(n.forming)+' more forming':''):'')+'.'
-    +(n.users!=null&&n.tokens!=null?' '+plural(n.users,'account')+' have trained '+compact(n.tokens)+' tokens so far.':''):'';
+    +(n.users!=null&&n.tokens!=null?' '+plural(n.users,'account')+' have trained '+compact(n.tokens)+' tokens so far.':'')+goalText((S.dash&&S.dash.goal)||null):'';
   $('dz-n-network').textContent=n&&n.gpus!=null?plural(n.gpus,'GPU'):'';
   const rs=(S.dash&&S.dash.rounds)||[];
   const l1=rs.length>1?rs[rs.length-1].loss:null,l0=rs.length>1?rs[0].loss:null;

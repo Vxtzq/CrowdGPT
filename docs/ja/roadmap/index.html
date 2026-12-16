@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja" data-root="../../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ロードマップ · CrowdGPT</title>
+<meta name="description" content="最初の 2 つのモデルがどうなったか、3 つ目がどう進んでいるか。">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="ロードマップ"><meta property="og:description" content="最初の 2 つのモデルがどうなったか、3 つ目がどう進んでいるか。"><meta property="og:type" content="website"><meta property="og:url" content="https://www.crowdgpt.net/ja/roadmap/"><meta property="og:image" content="https://www.crowdgpt.net/static/card.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://www.crowdgpt.net/ja/roadmap/">
+<link rel="alternate" hreflang="en" href="https://www.crowdgpt.net/roadmap/"><link rel="alternate" hreflang="pt-PT" href="https://www.crowdgpt.net/pt/roadmap/"><link rel="alternate" hreflang="es" href="https://www.crowdgpt.net/es/roadmap/"><link rel="alternate" hreflang="fr" href="https://www.crowdgpt.net/fr/roadmap/"><link rel="alternate" hreflang="de" href="https://www.crowdgpt.net/de/roadmap/"><link rel="alternate" hreflang="zh-Hans" href="https://www.crowdgpt.net/zh/roadmap/"><link rel="alternate" hreflang="ja" href="https://www.crowdgpt.net/ja/roadmap/"><link rel="alternate" hreflang="x-default" href="https://www.crowdgpt.net/roadmap/">
+<link rel="icon" type="image/svg+xml" href="../../static/icon.svg">
+<script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
+<link rel="stylesheet" href="../../static/site.css">
+</head>
+<body class="roadmap">
+<a class="skip" href="#main">本文へ移動</a>
+<div class="news"><p lang="en">Crowd-v1.6 is getting better at language! More infos on Discord.</p><button type="button" onclick="var n=this.parentElement;n.hidden=true;try{localStorage.setItem('news',n.querySelector('p').textContent.trim())}catch(e){}">隠す</button></div>
+<header class="top"><a class="logo" href="../index.html" aria-label="CrowdGPT トップページ"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
+<button type="button" class="menu-open" popovertarget="menu">メニュー</button><nav id="menu" aria-label="メインメニュー"><a href="../install/index.html">インストール</a><a hreflang="en" href="../../docs/index.html">ドキュメント</a><a href="../network/index.html">ネットワーク</a><a href="../roadmap/index.html" aria-current="page">ロードマップ</a><a href="../people/index.html">参加者</a><a class="narrow" href="../give-text/index.html">文章を提供</a><a class="narrow" href="../contact/index.html">連絡先</a><a class="narrow" href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face</a><a href="https://github.com/Vxtzq/CrowdGPT">GitHub</a><div class="lang-row narrow"><a lang="en" data-lang="en" href="index.html">English</a><a hreflang="pt-PT" lang="pt-PT" data-lang="pt" data-offer="Também podes ler esta página em português.|Ler em português|Não, obrigado" href="../../pt/roadmap/index.html">Português</a><a hreflang="es" lang="es" data-lang="es" data-offer="También puedes leer esta página en español.|Leer en español|No, gracias" href="../../es/roadmap/index.html">Español</a><a hreflang="fr" lang="fr" data-lang="fr" data-offer="Cette page existe aussi en français.|Lire en français|Non merci" href="../../fr/roadmap/index.html">Français</a><a hreflang="de" lang="de" data-lang="de" data-offer="Du kannst diese Seite auch auf Deutsch lesen.|Auf Deutsch lesen|Nein, danke" href="../../de/roadmap/index.html">Deutsch</a><a hreflang="zh-Hans" lang="zh-Hans" data-lang="zh" data-offer="本页也有中文版。|阅读中文版|不用了" href="../../zh/roadmap/index.html">中文</a><a hreflang="ja" lang="ja" data-lang="ja" aria-current="true" data-offer="このページは日本語でも読めます。|日本語で読む|閉じる" href="../../ja/roadmap/index.html">日本語</a></div></nav>
+<button type="button" class="lang-open" popovertarget="langs" aria-label="言語: 日本語"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.700" d="M10 1.800a8.200 8.200 0 1 0 0 16.400 8.200 8.200 0 0 0 0-16.400zM1.800 10h16.400M10 1.800c-5 5-5 11.400 0 16.400 5-5 5-11.400 0-16.400"/></svg><span>日本語</span></button>
+<button type="button" class="search-open" aria-haspopup="dialog"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M8.500 2.500a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM13 13l5 5"/></svg><span>検索</span><kbd>/</kbd></button><div popover id="langs" class="langs"><a lang="en" data-lang="en" href="index.html">English</a><a hreflang="pt-PT" lang="pt-PT" data-lang="pt" data-offer="Também podes ler esta página em português.|Ler em português|Não, obrigado" href="../../pt/roadmap/index.html">Português</a><a hreflang="es" lang="es" data-lang="es" data-offer="También puedes leer esta página en español.|Leer en español|No, gracias" href="../../es/roadmap/index.html">Español</a><a hreflang="fr" lang="fr" data-lang="fr" data-offer="Cette page existe aussi en français.|Lire en français|Non merci" href="../../fr/roadmap/index.html">Français</a><a hreflang="de" lang="de" data-lang="de" data-offer="Du kannst diese Seite auch auf Deutsch lesen.|Auf Deutsch lesen|Nein, danke" href="../../de/roadmap/index.html">Deutsch</a><a hreflang="zh-Hans" lang="zh-Hans" data-lang="zh" data-offer="本页也有中文版。|阅读中文版|不用了" href="../../zh/roadmap/index.html">中文</a><a hreflang="ja" lang="ja" data-lang="ja" aria-current="true" data-offer="このページは日本語でも読めます。|日本語で読む|閉じる" href="../../ja/roadmap/index.html">日本語</a></div>
+<a class="talk" hreflang="en" href="../../console/index.html">コンソール</a></header>
+<main id="main"><div class="page" style="padding-bottom:0"><h1>ロードマップ</h1>
+<p class="lead">3 つ目のモデルを学習しています。最初の 2 つはうまくいかず、今度こそうまくいってほしいと思っています。</p>
+<p class="live">六角形 1 つが、学習した 10 億トークンを表します。</p></div>
+<ol class="runs">
+<li class="run"><div class="run-name"><h2>Crowd-v1</h2><p>2026 年 11 月に終了</p></div>
+<div><div data-run="42" role="img" aria-label="425 億トークン"></div><p><b>425 億トークン。</b>ボランティアのコンピューターだけで、最初から最後まで学習した最初のモデルです。重みは壊れてしまい、言葉を少しは覚えましたが、質問に筋の通った答えは返せません。</p><p><a href="https://huggingface.co/Vxtzq/Crowd-v1">Hugging Face の Crowd-v1</a></p></div></li>
+<li class="run"><div class="run-name"><h2>Crowd-v1.5</h2><p>2026 年 12 月に終了</p></div>
+<div><div data-run="30" role="img" aria-label="300 億トークン"></div><p><b>300 億トークン。</b>こちらも失敗しました。ほとんどのテストで、当てずっぽうとほとんど変わりませんでした。もっと新しい版の結果はまだ公開していません。</p><p><a href="../../docs/the-model/index.html#how-the-previous-version-did">テストの結果</a></p></div></li>
+<li class="run now"><div class="run-name"><h2>Crowd-v1.6</h2><p>2026 年 12 月 6 日から学習中</p></div>
+<div><div data-goal></div><p><b>1000 億トークンのうち <span data-n="goal">–</span> 十億トークン。</b>前と同じ大きさで、何もないところからやり直し、結果を比べてまとめるルールは前より厳しくしました。</p><p id="eta">12 月 7 日から 13 日まで、1 日あたりおよそ 39 億トークン進みました。この調子だと、年が変わるころに 1000 億トークンに届きます。</p><p><a href="../network/index.html">ネットワークのページで見る</a></p></div></li>
+<li class="run planned"><div class="run-name"><h2>Crowd-v2</h2><p>予定、日付は未定</p></div>
+<div><div class="size"><svg viewBox="0 0 560 226" role="img" aria-label="Crowd-v2 は Crowd-v1.6 のおよそ 3 倍の数を持つことになります"><path d="M2 113 66 2.200H194L258 113 194 223.800H66Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M55.900 113 93 48.800H167L204.100 113 167 177.200H93Z" fill="var(--both)"/><path d="M204 113H300M213 34H300" stroke="currentColor" fill="none"/><text x="310" y="40">Crowd-v2: 30 億</text><text x="310" y="119">Crowd-v1.6: 10 億</text></svg></div>
+<p><b>大きさは 3 倍。</b>重みが 20 億、<a href="../../docs/glossary/index.html#engram">ルックアップテーブル</a>が 10 億です。もっと速く、メモリをあまり使わないものにして、どんな端末でも学習できるようにしたいと考えています。</p><p>単語をトークンに分ける方法も、これ専用のものを使います。軽い学習の方法はいくつか、実験としてプログラムに入っていて、いまは切ってあります。</p><p><a href="https://github.com/Vxtzq/CrowdGPT/blob/main/research/V2_PARADIGMS.md">小さなモデルでの最初の比較</a></p></div></li>
+</ol>
+<div class="page" style="padding-top:0">
+<section class="sec"><h2>作業中のもの</h2><p>2026 年 12 月 13 日の時点で書かれ、Vxtzq の確認待ちになっていたものです。</p>
+<div class="split work"><div><h3>学習する人向け</h3><ul class="plain-list">
+<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/168">ダブルクリックで動く Windows 用のインストーラー</a><small>先に署名が必要です。そうしないと Windows が警告を出します。</small></li>
+<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/70">相手のコンピューターが消えても、あなたの結果は残ります</a><small>いまは、比べる相手がいないという理由で捨てられてしまいます。</small></li>
+<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/80">サーバーが再起動してもタスクが残ります</a><small><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/79">受け入れられて、まとめられるのを待っている結果</a>も同様です。</small></li>
+<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/259">あなたのグラフィックボードには重すぎるタスクは、早めに終了します</a><small>時間いっぱい動いて無駄になるかわりに。</small></li>
+<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/185">パスワードを忘れたときのリンク</a><small>サーバーがメールを送れることが前提です。</small></li></ul></div>
+<div><h3>コードを書く人向け</h3><ul class="plain-list">
+<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/256">プログラムを小さなファイルに分割</a><small>いまはほとんどすべてが 9,800 行の 1 つのファイルに入っています。</small></li>
+<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/304">Windows での自動テスト</a><small>いまは Linux でしか動いていません。</small></li>
+<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/300">既知の弱点があるライブラリのチェック</a><small>変更が受け入れられる前に。</small></li>
+<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/16">学習の損失のとなりに、まだ見ていない文章でのスコア</a><small>サーバーがそれを測り始めたときのためのものです。</small></li></ul></div></div></section>
+<section class="sec"><h2>もっと先のこと</h2><p>これは<a href="https://github.com/Vxtzq/CrowdGPT/blob/main/docs/technical_paper.md#11-roadmap-intended-not-promised">技術文書</a>に書いています。2026 年 12 月 13 日の時点で、それぞれどこまで進んだかをまとめました。</p>
+<div class="table" tabindex="0" role="region" aria-label="計画と、それぞれの進み具合"><table><thead><tr><th scope="col">計画</th><th scope="col">いまの状況</th></tr></thead><tbody>
+<tr><td>まだ見たことのない文章でモデルを試し、結果をここに載せる</td><td>コードはあります。まだ動かしていません。</td></tr>
+<tr><td>すべてのラウンドの記録を公開し、確認を必須にする</td><td>署名付きの記録は<a href="https://huggingface.co/Vxtzq/Crowd-v1.6/blob/main/rounds.jsonl">公開されています</a>。まだ見ていない文章でのテストの欄は空のままです。</td></tr>
+<tr><td>2 つの結果の間の上限を、手ではなく計測から決める</td><td>いまは<a href="../../docs/comparing-results/index.html">決まった上限</a>のままです。</td></tr>
+<tr><td>本物の AMD のカードで自動テストする</td><td>自動テストはグラフィックボードなしで動いています。</td></tr></tbody></table></div></section>
+<section class="sec"><h2>アイデアはありますか？</h2><p><a href="https://github.com/Vxtzq/CrowdGPT/issues">GitHub の issue</a> を開くか、<a href="https://discord.gg/2Shwqj3Xpx">Discord</a> で話してください。自分で書ける場合は、<a href="../../docs/contribute-code/index.html">提案のしかた</a>がこちらです。</p></section></div>
+</main>
+<footer><div class="in"><div class="foot-a"><a class="logo" href="../index.html" aria-label="CrowdGPT トップページ"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>GPL&#8209;3.0 ライセンスの自由ソフトウェアです。このサイトは Cookie を使いません。</p>
+<fieldset class="theme"><legend>配色</legend><label><input type="radio" name="theme" value="" checked><span>システム</span></label><label><input type="radio" name="theme" value="light"><span>ライト</span></label><label><input type="radio" name="theme" value="dark"><span>ダーク</span></label></fieldset></div>
+<nav aria-label="参加する"><h2>参加する</h2><a href="../install/index.html">インストール</a><a href="../docs/first-task/index.html">はじめてのタスク</a><a href="../docs/is-it-safe/index.html">安全ですか？</a><a hreflang="en" href="../../docs/uninstall/index.html">停止・アンインストール</a><a href="../give-text/index.html">学習用の文章を提供する</a></nav>
+<nav aria-label="知る"><h2>知る</h2><a hreflang="en" href="../../docs/what-is-crowdgpt/index.html">CrowdGPT とは</a><a hreflang="en" href="../../docs/tasks/index.html">タスクのしくみ</a><a hreflang="en" href="../../docs/limits/index.html">既知の課題</a><a href="../network/index.html">ネットワークの現在</a><a href="../docs/questions/index.html">よくある質問</a></nav>
+<nav aria-label="プロジェクト"><h2>プロジェクト</h2><a href="../roadmap/index.html">ロードマップ</a><a href="../people/index.html">参加者</a><a href="../contact/index.html">連絡先</a><a href="https://github.com/Vxtzq/CrowdGPT">プログラムのコード</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">サーバーのコード</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face のモデル</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Hugging Face の学習用文章</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
+<dialog class="search" aria-label="検索"><form method="dialog"><input id="q" type="search" placeholder="ドキュメントを検索" autocomplete="off" spellcheck="false" aria-label="ドキュメントを検索" aria-controls="hits"><button class="close" value="close">閉じる</button></form><div id="hits" role="listbox" aria-label="検索結果"></div><p class="hint" aria-live="polite"></p></dialog>
+
+<script src="../../static/lang/ja.js"></script>
+<script src="../../static/site.js"></script>
+</body>
+</html>
