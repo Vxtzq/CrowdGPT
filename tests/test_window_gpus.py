@@ -203,6 +203,32 @@ class SidebarReadings(unittest.TestCase):
             got, _ = self._reading(*args)
             self.assertEqual(got, {"precision": "bf16", "used_gb": 19.5, "total_gb": 24.0, "temp_c": 71})
 
+    def test_rocm_every_gpu_gets_memory_and_temperature(self):
+        out = ("GPU[0]          : Management temperature (Sensor edge): 64.0°C\n"
+               "GPU[1]          : Management temperature (Sensor edge): 71.0°C\n")
+        sizes = {0: (3 * GB, 12 * GB), 1: (5 * GB, 24 * GB)}   # (free, total) per card
+        with mock.patch.object(client, "_LAST_AUTOCAST", "bf16"), \
+             mock.patch.object(client.shutil, "which", return_value="/usr/bin/rocm-smi"), \
+             _torch(mem_get_info=lambda i: sizes[i]), \
+             mock.patch.object(client.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=out)) as run:
+            got = client._gpu_live_reading("rocm", 0, [0, 1])
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual([(g["idx"], g["used_gb"], g["total_gb"], g["temp_c"]) for g in got["gpus"]],
+                         [(0, 9.0, 12.0, 64), (1, 19.0, 24.0, 71)])
+        self.assertEqual((got["precision"], got["used_gb"], got["total_gb"], got["temp_c"]), ("bf16", 9.0, 12.0, 64))
+
+    def test_xpu_every_gpu_gets_memory_and_temperature(self):
+        sizes = {0: (3 * GB, 12 * GB), 1: (5 * GB, 24 * GB)}   # (free, total) per card
+        temps = {0: 64, 1: 71}
+        fake = types.SimpleNamespace(xpu=types.SimpleNamespace(mem_get_info=lambda i: sizes[i]))
+        with mock.patch.object(client, "_LAST_AUTOCAST", "bf16"), \
+             mock.patch.object(client, "torch", fake), \
+             mock.patch.object(client, "_xpu_temp_c", side_effect=lambda i: temps[i]):
+            got = client._gpu_live_reading("xpu", 0, [0, 1])
+        self.assertEqual([(g["idx"], g["used_gb"], g["total_gb"], g["temp_c"]) for g in got["gpus"]],
+                         [(0, 9.0, 12.0, 64), (1, 19.0, 24.0, 71)])
+        self.assertEqual((got["precision"], got["used_gb"], got["total_gb"], got["temp_c"]), ("bf16", 9.0, 12.0, 64))
+
     def test_the_window_asks_for_the_ticked_gpus(self):
         sent = []
 

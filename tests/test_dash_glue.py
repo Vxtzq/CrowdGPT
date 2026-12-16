@@ -232,6 +232,85 @@ class GpuLiveTests(unittest.TestCase):
             self.assertEqual(client._gpu_live_reading("cuda", 0), {"used_gb": 9.8, "total_gb": 11.0, "temp_c": 71})
         self.assertIn("--query-gpu=uuid,memory.used,memory.total,temperature.gpu", run.call_args[0][0])
 
+    def _rocm_torch(self, free_gb=18.0, total_gb=20.0):
+        GB = 1024**3
+        fake = mock.MagicMock()
+        fake.cuda.mem_get_info.return_value = (int(free_gb * GB), int(total_gb * GB))
+        return mock.patch.object(client, "torch", fake)
+
+    def test_rocm_memory_from_torch_and_temperature_from_rocm_smi(self):
+        out = "GPU[0]          : Management temperature (Sensor edge): 42.0°C\n"
+        with mock.patch.object(client, "_LAST_AUTOCAST", "bf16"), self._rocm_torch(), \
+             mock.patch.object(client.shutil, "which", return_value="/usr/bin/rocm-smi"), \
+             mock.patch.object(client.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=out)) as run:
+            self.assertEqual(client._gpu_live_reading("rocm", 0),
+                             {"precision": "bf16", "used_gb": 2.0, "total_gb": 20.0, "temp_c": 42})
+        self.assertIn("--showtemp", run.call_args[0][0])
+
+    def test_rocm_without_rocm_smi_still_reports_memory(self):
+        # The Windows ROCm install ships no rocm-smi: memory yes, temperature unknown.
+        with mock.patch.object(client, "_LAST_AUTOCAST", None), self._rocm_torch(), \
+             mock.patch.object(client.shutil, "which", return_value=None):
+            self.assertEqual(client._gpu_live_reading("rocm", 0), {"used_gb": 2.0, "total_gb": 20.0})
+
+    def test_xpu_memory_from_torch_and_temperature_from_hwmon(self):
+        GB = 1024**3
+        fake = mock.MagicMock()
+        fake.xpu.mem_get_info.return_value = (int(3 * GB), int(16 * GB))
+        with mock.patch.object(client, "_LAST_AUTOCAST", "bf16"), \
+             mock.patch.object(client, "torch", fake), \
+             mock.patch.object(client, "_xpu_temp_c", return_value=71):
+            self.assertEqual(client._gpu_live_reading("xpu", 0),
+                             {"precision": "bf16", "used_gb": 13.0, "total_gb": 16.0, "temp_c": 71})
+        with mock.patch.object(client, "_LAST_AUTOCAST", "bf16"), \
+             mock.patch.object(client, "torch", fake), \
+             mock.patch.object(client, "_xpu_temp_c", return_value=None):
+            self.assertEqual(client._gpu_live_reading("xpu", 0),
+                             {"precision": "bf16", "used_gb": 13.0, "total_gb": 16.0})
+
+    def test_xpu_without_a_working_mem_get_info_gives_nothing(self):
+        fake = mock.MagicMock()
+        fake.xpu.mem_get_info.side_effect = RuntimeError("no xpu")
+        with mock.patch.object(client, "_LAST_AUTOCAST", None), \
+             mock.patch.object(client, "torch", fake), \
+             mock.patch.object(client, "_xpu_temp_c", return_value=None):
+            self.assertIsNone(client._gpu_live_reading("xpu", 0))
+
+    def test_mps_memory_is_driver_allocated_over_physical_ram(self):
+        GB = 1024**3
+        fake = mock.MagicMock()
+        fake.mps.driver_allocated_memory.return_value = int(6.25 * GB)
+        with mock.patch.object(client, "_LAST_AUTOCAST", "fp32"), \
+             mock.patch.object(client, "torch", fake), \
+             mock.patch.object(client.subprocess, "run",
+                               return_value=mock.Mock(returncode=0, stdout=f"{int(16 * GB)}\n")) as run:
+            self.assertEqual(client._gpu_live_reading("mps", 0),
+                             {"precision": "fp32", "used_gb": 6.2, "total_gb": 16.0})
+        self.assertEqual(run.call_args[0][0][:3], ["sysctl", "-n", "hw.memsize"])
+
+    def test_mps_without_sysctl_gives_nothing(self):
+        fake = mock.MagicMock()
+        fake.mps.driver_allocated_memory.return_value = 1 << 30
+        with mock.patch.object(client, "_LAST_AUTOCAST", None), \
+             mock.patch.object(client, "torch", fake), \
+             mock.patch.object(client.subprocess, "run",
+                               return_value=mock.Mock(returncode=1, stdout="")):
+            self.assertIsNone(client._gpu_live_reading("mps", 0))
+
+    def test_xpu_temperature_walks_the_intel_cards_hwmon(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            amd = root / "card0" / "device"; amd.mkdir(parents=True)
+            (amd / "vendor").write_text("0x1002\n")   # not Intel: skipped, idx 0 is the next card
+            intel = root / "card1" / "device"; intel.mkdir(parents=True)
+            (intel / "vendor").write_text("0x8086\n")
+            hwmon = intel / "hwmon" / "hwmon3"; hwmon.mkdir(parents=True)
+            (hwmon / "temp1_label").write_text("edge\n"); (hwmon / "temp1_input").write_text("62000\n")
+            (hwmon / "temp2_label").write_text("junction\n"); (hwmon / "temp2_input").write_text("71000\n")
+            self.assertEqual(client._xpu_temp_c(0, root), 62)
+            self.assertIsNone(client._xpu_temp_c(1, root))
+            self.assertIsNone(client._xpu_temp_c(0, root / "missing"))
+
     def test_other_backends_and_a_failing_query_give_nothing(self):
         with mock.patch.object(client, "_LAST_AUTOCAST", None), \
              mock.patch.object(client.shutil, "which", return_value="/usr/bin/nvidia-smi"), \

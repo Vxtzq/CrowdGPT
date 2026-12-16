@@ -7978,10 +7978,39 @@ def _dash_start(api):
 
 _LAST_AUTOCAST = None   # "bf16"/"fp32" as last reported to the coordinator, once a backend is set up
 
+def _xpu_temp_c(idx, drm_root=Path("/sys/class/drm")):
+    """Temperature of Intel GPU `idx` from the hwmon its i915/xe driver exposes at
+    /sys/class/drm/cardN/device/hwmon (tempN_label / tempN_input in millidegrees), or None.
+    Linux only in practice -- Windows/macOS have no such tree, so the glob finds nothing.
+    Cards are the Intel-vendor (0x8086) DRM cards in order; None when `idx` is not among them."""
+    try:
+        cards = []
+        for card in sorted(drm_root.glob("card[0-9]*")):
+            try:
+                if (card / "device/vendor").read_text().strip().lower() == "0x8086": cards.append(card)
+            except Exception: pass
+        if not 0 <= int(idx) < len(cards): return None
+        import crowd_dash
+        for hwmon in sorted((cards[int(idx)] / "device/hwmon").glob("hwmon*")):
+            pairs = []
+            for label_file in sorted(hwmon.glob("temp*_label")):
+                try:
+                    pairs.append((label_file.read_text().strip(),
+                                  int(label_file.with_name(label_file.name.replace("_label", "_input")).read_text().strip())))
+                except Exception: pass
+            r = crowd_dash.parse_hwmon_temp(pairs)
+            if r: return r["temp_c"]
+    except Exception: pass
+    return None
+
 def _gpu_live_reading(backend, idx, several=()):
     """For the overview's GPU box: precision, plus memory in use and temperature of the GPU we train on.
-    With `several` GPUs, "gpus" has those two for each of them. NVIDIA only, through nvidia-smi, which needs no
-    CUDA context; None if nothing is known."""
+    With `several` GPUs, "gpus" has those two for each of them. NVIDIA: nvidia-smi, which needs no CUDA
+    context. ROCm: memory from torch.cuda.mem_get_info (the call the VRAM budget already trusts), plus the
+    temperature from rocm-smi where that tool exists (Linux/Docker); the Windows ROCm install ships no
+    rocm-smi, so temperature stays unknown there. XPU: torch.xpu.mem_get_info, plus the driver hwmon
+    temperature on Linux. MPS: unified memory -- torch.mps.driver_allocated_memory over physical RAM;
+    no temperature (macOS exposes none without root). None if nothing is known."""
     out = {"precision": _LAST_AUTOCAST} if _LAST_AUTOCAST else {}
     if str(backend or "").lower() == "cuda" and shutil.which("nvidia-smi"):
         def uuid_of(i):
@@ -7996,6 +8025,48 @@ def _gpu_live_reading(backend, idx, several=()):
                 read = lambda i: crowd_dash.parse_gpu_query(r.stdout, uuid=uuid_of(i), index=int(i)) or {}
                 out.update(read(idx))
                 if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
+        except Exception: pass
+    elif str(backend or "").lower() == "rocm":
+        def read(i):
+            try:
+                free, total = torch.cuda.mem_get_info(int(i))
+                if total: return {"used_gb": round((total - free) / 1024**3, 1), "total_gb": round(total / 1024**3, 1)}
+            except Exception: pass
+            return {}
+        temps = {}
+        if shutil.which("rocm-smi"):
+            try:
+                r = subprocess.run(["rocm-smi", "--showtemp"], capture_output=True, text=True, timeout=5,
+                                   creationflags=_NO_WINDOW)
+                if r.returncode == 0:
+                    import crowd_dash
+                    temps = {i: crowd_dash.parse_rocm_temp(r.stdout, index=int(i)) or {} for i in {idx, *several}}
+            except Exception: pass
+        out.update({**read(idx), **temps.get(idx, {})})
+        if len(several) > 1: out["gpus"] = [{"idx": i, **read(i), **temps.get(i, {})} for i in several]
+    elif str(backend or "").lower() == "xpu":
+        def read(i):
+            out_i = {}
+            try:
+                free, total = torch.xpu.mem_get_info(int(i))
+                if isinstance(free, (int, float)) and isinstance(total, (int, float)) and total:
+                    out_i = {"used_gb": round((total - free) / 1024**3, 1), "total_gb": round(total / 1024**3, 1)}
+            except Exception: pass
+            temp = _xpu_temp_c(i)
+            if temp is not None: out_i["temp_c"] = temp
+            return out_i
+        out.update(read(idx))
+        if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
+    elif str(backend or "").lower() == "mps":
+        # Unified memory: this process's Metal-driver allocations (cached pools included) over physical
+        # RAM, the hw.memsize total auto_detect_vram_budget already trusts.
+        try:
+            used = torch.mps.driver_allocated_memory()
+            r = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=5,
+                               creationflags=_NO_WINDOW)
+            total = int(r.stdout.strip()) if r.returncode == 0 else None
+            if isinstance(used, (int, float)) and total:
+                out.update({"used_gb": round(used / 1024**3, 1), "total_gb": round(total / 1024**3, 1)})
         except Exception: pass
     return out or None
 
