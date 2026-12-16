@@ -5327,6 +5327,8 @@ class DegradeLadder:
                 if m.main_device.type == 'cpu': return False
                 if not self.allow_cpu_fallback:
                     raise CohortMemoryAbort("GPU memory exhausted. This cohort cannot switch to CPU during a round.")
+                if not _ladder_host_ram_ok(m, False, 0, emit, engram_on_gpu=False):
+                    emit('log', "   host-RAM guard: rung 6 (CPU-only) would exceed the RAM reserve; skipping"); continue
                 emit('log', "🔻 VRAM rung 6: hard fallback — CPU-only"); m.to_cpu_only(); self.loss_chunk = 16
             else: return False
             break
@@ -7443,6 +7445,24 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             return
         if cohort_mode and cc_bs and bs < int(cc_bs):
             raise CohortMemoryAbort(f"Insufficient memory for the required cohort batch size {cc_bs}.")
+        # Release the model-build transient (CPU-side construction copies freed by the
+        # device moves) before measuring, or the guard reads the spike, not steady state.
+        _trim_heap()
+        _host_total = _model_host_ram_bytes(model)
+        _host_now = _host_ram_allocated_now_bytes(
+            model.head_on_gpu, model.gpu_layers,
+            engram_on_gpu=bool(getattr(model, "engram_on_gpu", False)),
+            unified=_model_on_unified_memory(model))
+        try: _host_avail = _available_training_ram()
+        except Exception: _host_avail = None
+        if _host_avail is not None and not _host_ram_fits(_host_total, allocated_now=_host_now, avail=_host_avail):
+            emit('log', f"⛔ Host RAM guard: this placement needs ~{(_host_total - _host_now) / 1024**3:.1f} GiB more RAM "
+                        f"(~{_host_total / 1024**3:.1f} GiB total) but only {_host_avail / 1024**3:.1f} GiB is available; "
+                        f"keeping {_host_ram_reserve_bytes() / 1024**3:.1f} GiB in reserve. Free RAM, use a larger --vram-gb "
+                        f"(keeps more on the accelerator), set CROWDGPT_ENGRAM=0, or override with CROWDGPT_HOST_RAM_GUARD=0.")
+            if cohort_mode:
+                raise CohortAbort("Host RAM guard: insufficient system RAM for this placement (see log).")
+            return
 
         iew = ie.view(model.engram.table.weight.shape) if (ENGRAM_ACTIVE and ie is not None) else None; ie = None; _trim_heap()
         mbt = bs * sl; as_ = int(cc_accum) if (cohort_mode and cc_accum) else max(1, round(131072 / mbt))

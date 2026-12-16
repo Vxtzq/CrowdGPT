@@ -135,6 +135,59 @@ class LadderGuardTest(unittest.TestCase):
         self.assertEqual(model.calls, [("force_head_cpu",)])
         self.assertFalse(model.head_on_gpu)
 
+    def _rung6_ladder(self):
+        model = _StubModel(head_on_gpu=False, gpu_layers=0)
+        ladder = client.DegradeLadder(model)
+        ladder.stage = 5
+        return model, ladder
+
+    def test_rung6_cpu_only_skipped_when_ram_is_short(self):
+        model, ladder = self._rung6_ladder()
+        emit = _Emit()
+        with mock.patch.object(client, "_available_training_ram", return_value=1 * GIB), \
+             mock.patch.object(client, "_clear_accel_cache"):
+            self.assertFalse(ladder.step_down(emit))
+        self.assertNotIn(("to_cpu_only",), model.calls)
+        self.assertEqual(model.main_device.type, "cuda")
+        self.assertIn("rung 6 (CPU-only) would exceed the RAM reserve", emit.text())
+
+    def test_rung6_cpu_only_applies_when_ram_is_plentiful(self):
+        model, ladder = self._rung6_ladder()
+        with mock.patch.object(client, "_available_training_ram", return_value=256 * GIB), \
+             mock.patch.object(client, "_clear_accel_cache"):
+            self.assertTrue(ladder.step_down(_Emit()))
+        self.assertIn(("to_cpu_only",), model.calls)
+
+
+class PostBuildGuardTest(unittest.TestCase):
+    """run_single_round_wrapper needs a full round, so check the call site in the source."""
+
+    @classmethod
+    def setUpClass(cls):
+        import inspect
+        cls.src = inspect.getsource(client.run_single_round_wrapper)
+
+    def test_guard_sits_between_model_build_and_first_use(self):
+        src = self.src
+        build = src.index("model = _build_model(")
+        cohort_bs = src.index("Insufficient memory for the required cohort batch size")
+        guard = src.index("_host_ram_fits(")
+        first_use = src.index("iew = ie.view(")
+        self.assertLess(build, cohort_bs)
+        self.assertLess(cohort_bs, guard)
+        self.assertLess(guard, first_use)
+        block = src[cohort_bs:first_use]
+        for name in ("_trim_heap()", "_model_host_ram_bytes(", "_host_ram_allocated_now_bytes(",
+                     "_available_training_ram()", "Host RAM guard"):
+            self.assertIn(name, block)
+
+    def test_guard_aborts_the_cohort_and_skips_the_round_otherwise(self):
+        src = self.src
+        block = src[src.index("_host_ram_fits("):src.index("iew = ie.view(")]
+        self.assertIn("if cohort_mode:", block)
+        self.assertIn("raise CohortAbort(", block)
+        self.assertTrue(block.rstrip().endswith("return"))
+
 
 class OffloadGateTest(unittest.TestCase):
     def _ok(self, avail_gib):
