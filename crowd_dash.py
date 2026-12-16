@@ -1101,12 +1101,16 @@ class Dash:
             best = dict(self.cache.get("bestGpus") or {})
         streak = build_streak(per_day, today_utc) if personal and per_day else None
         cur = dict(self.cur) if self.cur else None
-        if cur is not None and self.status == "idle":
-            cur = None
         if cur is not None:
-            cur["paired"] = paired_with(cur.get("peers"), cur.get("poolSize"))
             entry = next((e for e in reversed(recent) if e.get("kind") == "task" and e.get("taskId") == cur.get("taskId")), None)
-            cur["result"] = task_result(entry, recent, now) if entry is not None else "abort"
+            result = task_result(entry, recent, now) if entry is not None else "abort"
+            if self.status == "idle":
+                # stopped: the cross-check bar still follows this task's pool outcome, which usually
+                # lands after the stop (the client polls it while idle), so keep just its id and result
+                cur = {"taskId": cur.get("taskId"), "result": result}
+            else:
+                cur["paired"] = paired_with(cur.get("peers"), cur.get("poolSize"))
+                cur["result"] = result
         return {
             "v": 1, "now": now, "user": me, "since": items[0]["ts"] if items else None,
             "status": self.status,

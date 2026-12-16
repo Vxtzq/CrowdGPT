@@ -576,6 +576,20 @@ class ObserveTests(unittest.TestCase):
             snap = dash.snapshot()
             self.assertEqual((snap["cur"]["taskId"], snap["prev"]), ("t2", {"taskId": "t1", "chunk": 7, "k": "pend"}))
 
+    def test_snapshot_keeps_the_last_tasks_result_when_idle(self):
+        # stopping sends 'idle' before the pool outcome lands; the page can only leave
+        # "waiting for your pool" if the snapshot still carries that task's result while idle
+        with tempfile.TemporaryDirectory() as d:
+            dash = self.make(d)
+            dash.observe("task", {"taskId": "t1", "pool": "p1", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2})
+            dash.observe("status", "uploading")
+            dash.observe("task_end", {"taskId": "t1", "result": "submitted"})
+            dash.observe("status", "idle")
+            self.assertEqual(dash.snapshot()["cur"], {"taskId": "t1", "result": "pend"})
+            dash.journal.add("outcome", pool="p1", chunk=7, epoch=1, round=3, passed=True,
+                             clients=2, submitted=2, survivors=2, partners=[])
+            self.assertEqual(dash.snapshot()["cur"], {"taskId": "t1", "result": "ok"})
+
     def test_snapshot_without_network_data(self):
         with tempfile.TemporaryDirectory() as d:
             snap = self.make(d).snapshot()

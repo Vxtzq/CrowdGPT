@@ -1184,7 +1184,7 @@ function updTrain(){
 // S.cur's upload: its own result first (from 'task_end'), then the pool's outcome (from the coordinator)
 function curRes(){
   const c=S.cur,dc=S.dash&&S.dash.cur;let res=c&&c.end?c.end:null;
-  if(c&&dc&&dc.taskId===c.taskId&&(!res||res==='submitted')){if(['ok','part','bad'].includes(dc.result))res=dc.result;else if(dc.result==='pend')res='submitted'}
+  if(c&&dc&&dc.taskId===c.taskId&&(!res||res==='submitted')){if(['ok','part','bad','unk'].includes(dc.result))res=dc.result;else if(dc.result==='pend')res='submitted'}
   return res;
 }
 // The upload before the running task. Its pool usually settles while the next task trains, so the
