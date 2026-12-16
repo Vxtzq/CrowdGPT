@@ -24,9 +24,9 @@
 <h2 id="start-it">Start it<a class="anchor" href="#start-it" aria-label="Link to this section">#</a></h2>
 <div class="code"><div class="code-top"><span>Terminal</span><button type="button" class="copy">Copy</button></div><pre tabindex="0"><code>git clone https://github.com/Vxtzq/CrowdGPT-Server
 cd CrowdGPT-Server
-cp .env.example .env  # compose asks for CROWDGPT_ADMIN_SECRET and CROWDGPT_PUBLIC_URL
+cp .env.example .env             # set CROWDGPT_ADMIN_SECRET and CROWDGPT_PUBLIC_URL
 docker compose up -d --build</code></pre></div>
-<p>For now the server doesn’t read the secret from <code>.env</code>. Before the last line, write it into <code>ADMIN_SECRET</code> near the top of <code>server.py</code>, or the admin addresses will refuse everything. A Hugging Face token goes in <code>HF_TOKEN</code> beside it, and without one the server publishes nothing.</p>
+<p>Put a Hugging Face write token in <code>HF_TOKEN</code> in the same file, or the server publishes nothing.</p>
 <p>It listens on port 5006. It gives out no tasks with less than 10 GB of free disk.</p>
 <h2 id="point-a-client-at-it">Point a client at it<a class="anchor" href="#point-a-client-at-it" aria-label="Link to this section">#</a></h2>
 <div class="code"><div class="code-top"><span>Terminal</span><button type="button" class="copy">Copy</button></div><pre tabindex="0" class="wrap"><code>crowdgpt --headless --server http://your-server:5006</code></pre></div>
