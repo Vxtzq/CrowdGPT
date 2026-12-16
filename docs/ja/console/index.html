@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja" data-root="../../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>コンソール · CrowdGPT</title>
+<meta name="description" content="ログインすると、あなたのパソコンがモデルのために何をしたかが見られます。">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="コンソール"><meta property="og:description" content="ログインすると、あなたのパソコンがモデルのために何をしたかが見られます。"><meta property="og:type" content="website"><meta property="og:url" content="https://www.crowdgpt.net/ja/console/"><meta property="og:image" content="https://www.crowdgpt.net/static/card.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://www.crowdgpt.net/ja/console/">
+<link rel="alternate" hreflang="en" href="https://www.crowdgpt.net/console/"><link rel="alternate" hreflang="pt-PT" href="https://www.crowdgpt.net/pt/console/"><link rel="alternate" hreflang="es" href="https://www.crowdgpt.net/es/console/"><link rel="alternate" hreflang="fr" href="https://www.crowdgpt.net/fr/console/"><link rel="alternate" hreflang="de" href="https://www.crowdgpt.net/de/console/"><link rel="alternate" hreflang="zh-Hans" href="https://www.crowdgpt.net/zh/console/"><link rel="alternate" hreflang="ja" href="https://www.crowdgpt.net/ja/console/"><link rel="alternate" hreflang="x-default" href="https://www.crowdgpt.net/console/">
+<link rel="icon" type="image/svg+xml" href="../../static/icon.svg">
+<script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
+<script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
+<link rel="stylesheet" href="../../static/site.css">
+</head>
+<body class="console">
+<a class="skip" href="#main">本文へ移動</a>
+<div class="news"><p lang="en">Crowd-v1.6 is getting better at language! More infos on Discord.</p><button type="button" onclick="var n=this.parentElement;n.hidden=true;try{localStorage.setItem('news',n.querySelector('p').textContent.trim())}catch(e){}">隠す</button></div>
+<header class="top"><a class="logo" href="../../ja/index.html" aria-label="CrowdGPT トップページ"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
+<button type="button" class="menu-open" popovertarget="menu">メニュー</button><nav id="menu" aria-label="メインメニュー"><a href="../../ja/install/index.html">インストール</a><a href="../../ja/docs/index.html">ドキュメント</a><a href="../../ja/network/index.html">ネットワーク</a><a href="../../ja/roadmap/index.html">ロードマップ</a><a href="../../ja/people/index.html">参加者</a><a class="narrow" href="../../ja/give-text/index.html">文章を提供</a><a class="narrow" href="../../ja/contact/index.html">連絡先</a><a class="narrow" href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face</a><a href="https://github.com/Vxtzq/CrowdGPT">GitHub</a><div class="lang-row narrow"><a hreflang="en" lang="en" data-lang="en" href="../../console/index.html">English</a><a hreflang="pt-PT" lang="pt-PT" data-lang="pt" data-offer="Também podes ler esta página em português.|Ler em português|Não, obrigado" href="../../pt/console/index.html">Português</a><a hreflang="es" lang="es" data-lang="es" data-offer="También puedes leer esta página en español.|Leer en español|No, gracias" href="../../es/console/index.html">Español</a><a hreflang="fr" lang="fr" data-lang="fr" data-offer="Cette page existe aussi en français.|Lire en français|Non merci" href="../../fr/console/index.html">Français</a><a hreflang="de" lang="de" data-lang="de" data-offer="Du kannst diese Seite auch auf Deutsch lesen.|Auf Deutsch lesen|Nein, danke" href="../../de/console/index.html">Deutsch</a><a hreflang="zh-Hans" lang="zh-Hans" data-lang="zh" data-offer="本页也有中文版。|阅读中文版|不用了" href="../../zh/console/index.html">中文</a><a hreflang="ja" lang="ja" data-lang="ja" aria-current="true" data-offer="このページは日本語でも読めます。|日本語で読む|閉じる" href="../../ja/console/index.html">日本語</a></div></nav>
+<button type="button" class="lang-open" popovertarget="langs" aria-label="言語: 日本語"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.700" d="M10 1.800a8.200 8.200 0 1 0 0 16.400 8.200 8.200 0 0 0 0-16.400zM1.800 10h16.400M10 1.800c-5 5-5 11.400 0 16.400 5-5 5-11.400 0-16.400"/></svg><span>日本語</span></button>
+<button type="button" class="search-open" aria-haspopup="dialog"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M8.500 2.500a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM13 13l5 5"/></svg><span>検索</span><kbd>/</kbd></button><div popover id="langs" class="langs"><a hreflang="en" lang="en" data-lang="en" href="../../console/index.html">English</a><a hreflang="pt-PT" lang="pt-PT" data-lang="pt" data-offer="Também podes ler esta página em português.|Ler em português|Não, obrigado" href="../../pt/console/index.html">Português</a><a hreflang="es" lang="es" data-lang="es" data-offer="También puedes leer esta página en español.|Leer en español|No, gracias" href="../../es/console/index.html">Español</a><a hreflang="fr" lang="fr" data-lang="fr" data-offer="Cette page existe aussi en français.|Lire en français|Non merci" href="../../fr/console/index.html">Français</a><a hreflang="de" lang="de" data-lang="de" data-offer="Du kannst diese Seite auch auf Deutsch lesen.|Auf Deutsch lesen|Nein, danke" href="../../de/console/index.html">Deutsch</a><a hreflang="zh-Hans" lang="zh-Hans" data-lang="zh" data-offer="本页也有中文版。|阅读中文版|不用了" href="../../zh/console/index.html">中文</a><a hreflang="ja" lang="ja" data-lang="ja" aria-current="true" data-offer="このページは日本語でも読めます。|日本語で読む|閉じる" href="../../ja/console/index.html">日本語</a></div>
+<a class="talk" href="../../ja/console/index.html" aria-current="page">コンソール</a></header>
+<main id="main"><div class="page"><div class="c-head"><h1 id="c-title">コンソール</h1><button type="button" class="talk" id="c-leave" hidden>ログアウト</button></div>
+<div id="c-out"><p class="lead">ログインすると、あなたのパソコンがモデルのために何をしたかが見られます。</p>
+<div class="c-draft" id="c-draft" hidden><p>これはサイトの下書きなので、ここではログインできません。ログインは crowdgpt.net でのみ使えます。</p><button type="button" class="press" id="c-try">例を見る</button></div>
+<div class="install"><div>
+<form id="c-login" method="post"><fieldset disabled><h2>ログイン</h2>
+<label class="field" for="c-name">アカウント名<input id="c-name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" required></label>
+<label class="field" for="c-pass">パスワード<input id="c-pass" type="password" autocomplete="current-password" required></label>
+<button class="press">ログイン</button><p class="c-say" role="status"></p>
+<p>まだアカウントがありませんか？ <button type="button" class="plain-button" data-to="c-new">作成する</button></p><p><button type="button" class="plain-button" data-to="c-lost">パスワードを忘れましたか？</button></p></fieldset></form>
+<form id="c-new" method="post" hidden><fieldset disabled><h2>アカウントを作成</h2>
+<label class="field" for="c-name2">アカウント名<input id="c-name2" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="20" pattern="[\p{L}\p{N}_\-]+" required><small>3〜20 文字の英数字、- または _。「参加者」ページで誰でも見られます。</small></label>
+<label class="field" for="c-mail">メール<input id="c-mail" type="email" autocomplete="email" required><small>サイトには表示されません。</small></label>
+<label class="field" for="c-pass2">パスワード<input id="c-pass2" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>6 文字以上。ほかでは使っていないものを選んでください。</small></label>
+<button class="press">アカウントを作成</button><p class="c-say" role="status"></p>
+<p>アカウントをお持ちですか？ <button type="button" class="plain-button" data-to="c-login">ログイン</button></p></fieldset></form>
+<form id="c-lost" method="post" hidden><fieldset disabled><h2>パスワードを忘れましたか？</h2>
+<div id="c-lost-on"><p class="c-help">アカウントのメールアドレスを入力してください。新しいパスワードを決めるためのリンクが届きます。有効期間は 30 分です。</p>
+<label class="field" for="c-mail2">メール<input id="c-mail2" type="email" autocomplete="email" required></label>
+<button class="press">リンクを送る</button></div>
+<p id="c-lost-off" class="c-help" hidden>サーバーはまだメールを送れないため、今はここでパスワードを再設定できません。<a href="https://discord.gg/2Shwqj3Xpx">Discord</a> で助けを求めてください。</p>
+<p class="c-say" role="status"></p><p><button type="button" class="plain-button" data-to="c-login">ログインに戻る</button></p></fieldset></form>
+</div><aside><h2>アカウントは必要ですか？</h2><ul><li>いいえ、なくても参加できます</li><li>アカウントがあると、あなたの作業があなたの名前で数えられます</li><li>同じアカウントがここでもプログラムでも使えます</li></ul><p><a href="../../ja/docs/accounts/index.html">アカウントについて詳しく</a></p></aside></div></div>
+<div id="c-in" hidden><p class="c-draft" id="c-example" hidden>これは例です。人物もすべての数字も架空のものです。</p>
+<div class="c-tabs" role="tablist" aria-label="コンソール"><button type="button" role="tab" id="c-tab-over" aria-controls="c-over" aria-selected="true">概要</button><button type="button" role="tab" id="c-tab-set" aria-controls="c-set" aria-selected="false" tabindex="-1">設定</button></div>
+<div id="c-over" role="tabpanel" aria-labelledby="c-tab-over"><p class="c-now" id="c-now"></p><p class="c-since" id="c-since" hidden></p>
+<dl class="nums" id="c-nums"></dl>
+<section class="sec" data-live><h2>あなたのパソコンからモデルまで</h2><p class="live" id="c-act-say"></p>
+<div class="act" id="c-act"></div>
+<ul class="key c-key"><li><i class="k-mine"></i>モデルに入った</li><li><i class="k-you"></i>もう 1 台のパソコンを待っています</li><li><i class="k-all"></i>使われなかった</li></ul>
+<h3 id="c-way-title"></h3><ol class="way" id="c-way"></ol></section>
+<section class="sec" data-live><h2>みんなの中でのあなたの速さ</h2><p class="live" id="c-swarm-say"></p><div class="swarm" id="c-swarm"></div></section>
+<section class="sec" data-live id="c-race-sec"><h2>次の順位</h2><p class="live" id="c-race-say"></p><div class="race" id="c-race"></div></section>
+<section class="sec"><h2 id="c-days-title">日ごと</h2><p class="live" id="c-sum"></p><div class="days" id="c-days"></div>
+<details class="days-table"><summary>数字を表で見る</summary><div class="table"><table><thead><tr><th scope="col">日</th><th scope="col">トークン</th><th scope="col">タスク</th></tr></thead><tbody id="c-rows"></tbody></table></div></details></section>
+<section class="sec split"><div><h2>パソコンを追加する</h2><p>そのパソコンに CrowdGPT をインストールし、同じアカウントでログインしてください。すべてのパソコンの作業がここで合計されます。</p><p><a href="../../ja/install/index.html">CrowdGPT をインストールする</a></p></div>
+<div><h2>信頼度</h2><p id="c-trust"></p><p><a href="../../ja/docs/accounts/index.html">信頼度の計算方法</a></p></div></section></div>
+<div id="c-set" role="tabpanel" aria-labelledby="c-tab-set" hidden><p class="c-draft" id="c-set-off" hidden>これらの設定には新しいバージョンのサーバーが必要です。それまでは見ることはできますが、変更はできません。</p>
+<div class="c-rows">
+<section data-set="username"><h2>名前</h2><p class="c-value" id="c-v-username"></p><button type="button" class="talk">変更</button>
+<form hidden method="post"><label class="field" for="c-s-name">新しい名前<input id="c-s-name" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="3" maxlength="20" pattern="[\p{L}\p{N}_\-]+" required><small>3〜20 文字の英数字、- または _。「参加者」ページに表示され、ログインにも使う名前です。古い名前は 30 日間ほかの人が使えません。</small></label>
+<label class="field" for="c-s-p1">あなたのパスワード<input id="c-s-p1" name="password" type="password" autocomplete="current-password" required></label></form></section>
+<section data-set="email"><h2>メール</h2><p class="c-value" id="c-v-email"></p><button type="button" class="talk">変更</button>
+<form hidden method="post"><label class="field" for="c-s-mail">新しいメールアドレス<input id="c-s-mail" name="email" type="email" autocomplete="email" required><small>サイトには表示されません。パスワードを忘れたときに、ここへリンクが届きます。</small></label>
+<label class="field" for="c-s-p2">あなたのパスワード<input id="c-s-p2" name="password" type="password" autocomplete="current-password" required></label></form></section>
+<section data-set="newPassword"><h2>パスワード</h2><p class="c-value">表示しません</p><button type="button" class="talk">変更</button>
+<form hidden method="post"><label class="field" for="c-s-p3">今のパスワード<input id="c-s-p3" name="password" type="password" autocomplete="current-password" required></label>
+<label class="field" for="c-s-new">新しいパスワード<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>6 文字以上。ほかでは使っていないものを選んでください。</small></label>
+<label class="check" for="c-s-out"><input id="c-s-out" name="logoutOthers" type="checkbox"><span>ほかのパソコンからもログアウトする。もう一度ログインするまで、それらは学習を止めます。</span></label></form></section>
+<section data-set="others"><h2>ほかのパソコン</h2><p class="c-value">ここ以外のすべてからログアウト</p><button type="button" class="talk">ログアウト</button>
+<form hidden method="post"><p class="c-help">パソコンをなくしたときや、自分のものでないパソコンでログインしたときに使ってください。このアカウントを使っているほかのすべてのパソコンは、もう一度ログインするまで学習を止めます。</p></form></section>
+</div></div></div></div>
+</main>
+<footer><div class="in"><div class="foot-a"><a class="logo" href="../../ja/index.html" aria-label="CrowdGPT トップページ"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>GPL&#8209;3.0 ライセンスの自由ソフトウェアです。このサイトは Cookie を使いません。</p>
+<fieldset class="theme"><legend>配色</legend><label><input type="radio" name="theme" value="" checked><span>システム</span></label><label><input type="radio" name="theme" value="light"><span>ライト</span></label><label><input type="radio" name="theme" value="dark"><span>ダーク</span></label></fieldset></div>
+<nav aria-label="参加する"><h2>参加する</h2><a href="../../ja/install/index.html">インストール</a><a href="../../ja/docs/first-task/index.html">はじめてのタスク</a><a href="../../ja/docs/is-it-safe/index.html">安全ですか？</a><a href="../../ja/docs/uninstall/index.html">停止・アンインストール</a><a href="../../ja/give-text/index.html">学習用の文章を提供する</a></nav>
+<nav aria-label="知る"><h2>知る</h2><a href="../../ja/docs/what-is-crowdgpt/index.html">CrowdGPT とは</a><a href="../../ja/docs/tasks/index.html">タスクのしくみ</a><a href="../../ja/docs/limits/index.html">既知の課題</a><a href="../../ja/network/index.html">ネットワークの現在</a><a href="../../ja/docs/questions/index.html">よくある質問</a></nav>
+<nav aria-label="プロジェクト"><h2>プロジェクト</h2><a href="../../ja/roadmap/index.html">ロードマップ</a><a href="../../ja/people/index.html">参加者</a><a href="../../ja/contact/index.html">連絡先</a><a href="https://github.com/Vxtzq/CrowdGPT">プログラムのコード</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">サーバーのコード</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face のモデル</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Hugging Face の学習用文章</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
+<dialog class="search" aria-label="検索"><form method="dialog"><input id="q" type="search" placeholder="ドキュメントを検索" autocomplete="off" spellcheck="false" aria-label="ドキュメントを検索" aria-controls="hits"><button class="close" value="close">閉じる</button></form><div id="hits" role="listbox" aria-label="検索結果"></div><p class="hint" aria-live="polite"></p></dialog>
+<script src="../../static/lang/ja.js"></script>
+<script src="../../static/console.js"></script>
+<script src="../../static/site.js"></script>
+</body>
+</html>

@@ -64,6 +64,22 @@ jobs:
           bash -n docker/docker-entrypoint.sh
           bash -n docker/run.sh
 
+      - name: Shellcheck shell scripts
+        if: runner.os == 'Linux'
+        # --severity=error matches the hadolint failure-threshold below; style/warning
+        # findings (SC2034, SC2337) are pre-existing and must not redden every PR.
+        run: shellcheck --severity=error install.sh docker/install-deps.sh docker/docker-entrypoint.sh docker/run.sh
+
+      - name: Lint Dockerfiles
+        if: runner.os == 'Linux'
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with: {dockerfile: docker/Dockerfile, failure-threshold: error}
+
+      - name: Lint ROCm base Dockerfile
+        if: runner.os == 'Linux'
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with: {dockerfile: docker/rocm-base.Dockerfile, failure-threshold: error}
+
       - name: Docker Compose overlays validate
         run: |
           for overlay in cuda cuda-noruntime rocm xpu cpu; do

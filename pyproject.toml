@@ -133,3 +133,4 @@ include = ["crowdgpt/*", "client.py"]
 skip_empty = true
 ignore_errors = true
 show_missing = false
+fail_under = 31

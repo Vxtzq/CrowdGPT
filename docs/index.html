@@ -11,6 +11,7 @@
 <link rel="alternate" hreflang="en" href="https://www.crowdgpt.net/"><link rel="alternate" hreflang="pt-PT" href="https://www.crowdgpt.net/pt/"><link rel="alternate" hreflang="es" href="https://www.crowdgpt.net/es/"><link rel="alternate" hreflang="fr" href="https://www.crowdgpt.net/fr/"><link rel="alternate" hreflang="de" href="https://www.crowdgpt.net/de/"><link rel="alternate" hreflang="zh-Hans" href="https://www.crowdgpt.net/zh/"><link rel="alternate" hreflang="ja" href="https://www.crowdgpt.net/ja/"><link rel="alternate" hreflang="x-default" href="https://www.crowdgpt.net/">
 <link rel="icon" type="image/svg+xml" href="./static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
+<script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="./static/site.css">
 </head>
 <body class="home">
@@ -29,7 +30,7 @@
 </section>
 
 <section class="in"><dl class="tiles">
-<div><dt>Epoch</dt><dd data-n="step">–</dd></div>
+<div><dt>Speed</dt><dd><span data-n="tps">–</span><small> tok/s</small></dd></div>
 <div><dt>GPUs currently active</dt><dd data-n="computers">–</dd></div>
 <div><dt>Tokens processed</dt><dd data-n="tokens-short">–</dd></div>
 <div><dt>Training loss</dt><dd data-n="loss">–</dd></div>
@@ -37,6 +38,7 @@
 
 <section class="part wash" id="where">
 <h2>Where the computers are</h2>
+
 <p class="map-total" data-n="map-total"></p>
 <p>Somebody is training right now in the green countries. In the paler ones, somebody has before.</p>
 <div id="map" class="map"></div>

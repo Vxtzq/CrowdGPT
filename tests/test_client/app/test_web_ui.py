@@ -323,7 +323,7 @@ class ClientHtmlScriptParses(unittest.TestCase):
     data-i18n label stayed empty and window.handleEvent never existed."""
 
     def test_inline_scripts_parse(self):
-        blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", _TEMPLATE, re.S)
+        blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script\b[^>]*>", _TEMPLATE, re.S | re.I)
         self.assertTrue(blocks)
         for index, block in enumerate(blocks):
             with self.subTest(block=index):
