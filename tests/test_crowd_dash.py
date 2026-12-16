@@ -329,6 +329,17 @@ class GoalTests(unittest.TestCase):
         self.assertTrue(g["reached"])
         self.assertIsNone(g["at"])
 
+    def test_goal_passed_is_said_even_without_a_pace(self):
+        for week in (0, None):
+            g = cd.build_goal(101_000_000_000, week, self.NOW)
+            self.assertEqual((g["reached"], g["at"]), (True, None))
+
+    def test_a_pace_too_slow_gives_no_date(self):
+        g = cd.build_goal(50_000_000_000, 5000, self.NOW)
+        self.assertIsNone(g["at"])
+        self.assertTrue(g["far"])
+        self.assertFalse(cd.build_goal(60e9, 40e9, self.NOW)["far"])
+
     def test_no_pace_or_no_total_gives_nothing(self):
         self.assertIsNone(cd.build_goal(60e9, 0, self.NOW))
         self.assertIsNone(cd.build_goal(60e9, None, self.NOW))
@@ -760,6 +771,16 @@ class PollTests(unittest.TestCase):
         self.assertEqual([r["name"] for r in snap["board"]["today"]["rows"]], ["a", "me"])
         self.assertIsNone(snap["goal"])
 
+    def test_signing_in_fetches_the_whole_week_at_once(self):
+        user = ["anonymous"]
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: user[0])
+        dash.poll()                                      # signed out: one row is enough for the total
+        user[0] = "me"
+        dash.poll()                                      # right after signing in, not 10 minutes later
+        week = [q.get("limit") for p, q in self.calls if p == "/api/leaderboard/daily" and q.get("days") == "7"]
+        self.assertEqual(week, ["1", "1000"])
+        self.assertEqual([r["name"] for r in dash.snapshot()["board"]["week"]["rows"]], ["me", "a"])
+
     def _uploaded(self, dash):
         dash.observe("task", {"taskId": "t1", "pool": "p_mine", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2})
         dash.observe("status", "uploading")
@@ -844,7 +865,7 @@ class PollTests(unittest.TestCase):
         dash.poll()
         self.assertEqual(sorted({p for p, _ in self.calls}), ["/api/leaderboard/daily", "/api/loss_history", "/api/stats"])
         # only the 7-day total, for the goal date; nothing about today or one's own place
-        self.assertEqual([q.get("days") for p, q in self.calls if p == "/api/leaderboard/daily"], ["7"])
+        self.assertEqual([(q.get("days"), q.get("limit")) for p, q in self.calls if p == "/api/leaderboard/daily"], [("7", "1")])
         self.assertIsNone(dash.snapshot()["rank"])
 
     def test_server_down_leaves_the_last_numbers(self):

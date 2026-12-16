@@ -33,6 +33,7 @@ PAST_DAYS_PAUSE_S = 0.3         # between the per-day history requests, to stay 
 STREAK_DAYS = 42
 EPOCH_CELLS = 91
 GOAL_TOKENS = 100_000_000_000   # the planned training run of Crowd-v1.6, as on crowdgpt.net/roadmap
+GOAL_HORIZON_S = 10 * 365 * 86400   # a date further away than this is not worth printing
 
 # Log lines worth keeping in the activity list: (prefix, kind). Upload results come from
 # 'task_end' instead, so their log lines are not repeated here.
@@ -550,15 +551,21 @@ def build_board(rows, me, tok_key, n_key, top=100, seconds=None):
 
 def build_goal(total_tokens, week_tokens, now, goal=GOAL_TOKENS):
     """When the planned tokens would be done at the pace of the last seven days (the server's days=7
-    total over the same period as the Weekly board). None without a total or without a pace."""
-    if isinstance(total_tokens, bool) or not isinstance(total_tokens, (int, float)):
+    total over the same period as the Weekly board); `now` is when that total was fetched.
+    None without a total, or without a pace while the goal is still ahead. A goal more than
+    GOAL_HORIZON_S away gets no date, only "far"."""
+    def num(v):
+        return isinstance(v, (int, float)) and not isinstance(v, bool)
+    if not num(total_tokens):
         return None
-    if isinstance(week_tokens, bool) or not isinstance(week_tokens, (int, float)) or week_tokens <= 0:
-        return None
-    pace = week_tokens / period_seconds("week", now)
+    pace = week_tokens / period_seconds("week", now) if num(week_tokens) and week_tokens > 0 else None
     reached = total_tokens >= goal
-    return {"goal": goal, "done": total_tokens, "perDay": pace * 86400,
-            "at": None if reached else now + (goal - total_tokens) / pace, "reached": reached}
+    if pace is None and not reached:
+        return None
+    left = None if reached else (goal - total_tokens) / pace
+    far = left is not None and left > GOAL_HORIZON_S
+    return {"goal": goal, "done": total_tokens, "perDay": pace * 86400 if pace else None,
+            "at": None if reached or far else now + left, "reached": reached, "far": far}
 
 
 ARCH_NAMES = {"pascal": "Pascal", "turing": "Turing", "ampere": "Ampere", "ada": "Ada", "hopper": "Hopper",
@@ -757,6 +764,7 @@ class Dash:
         self.week_rows = None
         self.week_total = None
         self.daily_at = self.week_at = None     # when those rows were fetched: their periods end then
+        self.week_limit = None                  # rows asked for last time: 1 without an account
         self.rounds = []
         self.loss_body = None           # /api/loss_history as last fetched, for the next-update grid
         self._stop = threading.Event()
@@ -926,22 +934,26 @@ class Dash:
             if isinstance(body, dict):
                 self.loss_body = {"rounds": body.get("rounds"), "pools": body.get("pools")}
             self._t["rounds"] = now
-        if now - self._t["week"] >= ALLTIME_EVERY_S:
-            # the website's Weekly tab, and the pace for the goal date, which needs no account.
+        me = self.user_fn()
+        personal = bool(me and me != "anonymous")
+        limit = 1000 if personal else 1
+        if now - self._t["week"] >= ALLTIME_EVERY_S or (personal and self.week_limit != limit):
+            # the website's Weekly tab, and the pace for the goal date, which needs no account: then
+            # one row is enough for the total, and the whole week comes as soon as someone signs in.
             # A failure here must not hold back the signed-in numbers below.
             try:
-                week = self._get("/api/leaderboard/daily", days=7, limit=1000)
+                week = self._get("/api/leaderboard/daily", days=7, limit=limit)
             except Exception:
                 week = None
             if isinstance(week, dict):
-                if isinstance(week.get("leaderboard"), list):
+                if personal and isinstance(week.get("leaderboard"), list):
                     self.week_rows = week["leaderboard"]
                 tot = week.get("totalTokens")
                 self.week_total = tot if isinstance(tot, (int, float)) and not isinstance(tot, bool) else None
                 self.week_at = now
+                self.week_limit = limit
             self._t["week"] = now
-        me = self.user_fn()
-        if not me or me == "anonymous":
+        if not personal:
             return
         self._cache_for(me)
         if now - self._t["daily"] >= DAILY_EVERY_S:

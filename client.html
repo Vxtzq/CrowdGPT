@@ -1462,25 +1462,27 @@ function renderBoard(){
   const nx=new Date();nx.setUTCHours(24,0,0,0);
   $('dz-b-lead').textContent=d.user==='anonymous'?'Sign in with an account to see where you stand.':
     'Ranked by tokens trained'+(boardMode==='day'?', resets at '+hm(nx.getTime()/1000):boardMode==='week'?', over the last 7 days':'')+'.'+
-    (boardMode==='all'?'':' Avg tok/s divides the tokens by the time '+(boardMode==='day'?'since 00:00 UTC':'since the start of those 7 days')+', so hours of steady training count.');
+    (boardMode==='all'?'':' Avg tok/s divides the tokens by the time '+(boardMode==='day'?'since 00:00 UTC (an hour at least)':'since the start of those 7 days')+', so hours of steady training count.');
   document.querySelectorAll('#dz-b-tabs button').forEach(x=>{const on=x.dataset.m===boardMode;x.classList.toggle('on',on);x.setAttribute('aria-selected',on)});
   $('dz-b-table').innerHTML=boardTable(cur,'Tasks',boardMode!=='all');
   const tot=cur&&cur.total;
   $('dz-b-s').textContent=cur?plural(cur.of,'contributor')+(boardMode==='day'?' today':boardMode==='week'?' this week':'')+
-    (tot?' · everyone: '+rate(tot.rate)+' tok/s, '+(tot.stepsRate||0).toFixed(1)+' steps/s on average':''):'';
+    (tot?' · everyone: '+rate(tot.rate)+' tok/s'+(tot.steps>0?', '+tot.stepsRate.toFixed(1)+' steps/s':'')+' on average':''):'';
 }
 $('dz-b-tabs').addEventListener('click',e=>{const x=e.target.closest('button[data-m]');if(!x)return;boardMode=x.dataset.m;try{localStorage.setItem('crowdgpt-dz-board',boardMode)}catch(e){}renderBoard()});
 
-// The overview's Network card (where the epoch map was): the coordinator's public numbers, with a
-// selector for the model loss per merged round, the hardware in pools, and this task's own loss.
-// the planned run, at the pace of the last 7 days (crowd_dash.build_goal)
+// the planned run, at the pace of the last 7 days (crowd_dash.build_goal), in the style of the
+// numbers around it ("64.8B tokens")
 function goalText(g){
   if(!g)return '';
-  const bn=v=>v>=1e9?fmt(Math.round(v/1e8)/10)+' billion':fmt(Math.round(v/1e5)/10)+' million';
-  if(g.reached)return ' The '+bn(g.goal)+' tokens planned for this model are done.';
-  return ' At the pace of the last 7 days, about '+bn(g.perDay)+' a day, '+bn(g.goal)+' tokens would be reached around '+
+  const b=v=>v>=1e9?(v/1e9).toFixed(v>=1e10?0:1)+'B':compact(Math.round(v));
+  if(g.reached)return ' The '+b(g.goal)+' tokens planned for this model are done.';
+  if(g.far||!g.at)return ' At the pace of the last 7 days, '+b(g.goal)+' tokens are more than ten years away.';
+  return ' At the pace of the last 7 days, about '+b(g.perDay)+' a day, '+b(g.goal)+' tokens would be reached around '+
     new Date(g.at*1000).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'})+'.';
 }
+// The overview's Network card (where the epoch map was): the coordinator's public numbers, with a
+// selector for the model loss per merged round, the hardware in pools, and this task's own loss.
 function renderNetwork(){
   const n=(S.dash&&S.dash.net)||null,e=S.dash&&S.dash.epoch;
   const cell=(l,v,sub,t)=>'<div class="dz-tile"'+(t?' title="'+esc(t)+'"':'')+'><small>'+l+'</small><b>'+v+'</b><span>'+(sub||'&nbsp;')+'</span></div>';
