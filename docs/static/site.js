@@ -139,6 +139,10 @@ views.push(d => {
   const put = (k, v) => { for (const e of $$(`[data-n="${k}"]`)) e.textContent = v }, r = d.rounds, done = r.at(-1), mm = d.stats.matchmaking
   put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', num(done.loss, 2, 2)); put('loss-first', num(startOf(r), 2, 2)); put('choices', num(perplexity(done.loss))); put('choices-first', num(perplexity(startOf(r))))
   put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : tr('Saved copy of the server’s numbers, {t}', { t: clock(d.at) }))
+  put('contributions', d.stats.totalContributions != null ? num(d.stats.totalContributions) : '–')
+  // tokens a second across the network: the tokens of the pools merged in the last hour, over that time
+  const hr = d.pools.filter(p => d.at - p.ts <= 3600), tps = hr.length > 1 ? Math.round(hr.reduce((a, p) => a + (p.tokens || 0), 0) / Math.max(60, d.at - hr[0].ts)) : 0
+  put('tps', tps ? num(tps) : '–')
   for (const e of $$('[data-n="map-total"]')) e.textContent = tr('{n} computers in {countries} countries, training now', { n: num(d.stats.activeGpus), countries: num(placed(d).length) })
 })
 
