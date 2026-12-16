@@ -730,6 +730,36 @@ class PollTests(unittest.TestCase):
         self.assertEqual((snap["goal"]["done"], snap["goal"]["reached"]), (14_500_000_000, False))
         self.assertIsNone(snap["board"])
 
+    def test_averages_use_the_time_the_rows_were_fetched(self):
+        # rows fetched at 23:59 hold a whole day; shown at 00:00:30 they must not be divided by one hour
+        midnight = dt.datetime(2026, 12, 17, tzinfo=dt.timezone.utc).timestamp()
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
+        dash.daily_rows = [{"username": "me", "tokens": 86_340_000, "steps": 21_079, "submissions": 9}]
+        dash.daily_at = midnight - 60
+        dash.week_rows = [{"username": "me", "tokens": 604_740_000, "steps": 147_642, "submissions": 60}]
+        dash.week_at = midnight - 60
+        dash.week_total = 604_740_000
+        dash.net = {"tokens": 50_000_000_000}
+        with mock.patch.object(cd.time, "time", return_value=midnight + 30):
+            snap = dash.snapshot()
+        self.assertAlmostEqual(snap["board"]["today"]["rows"][0]["rate"], 1000.0)
+        self.assertAlmostEqual(snap["board"]["week"]["rows"][0]["rate"], 1000.0)
+        self.assertAlmostEqual(snap["goal"]["perDay"], 86_400_000)
+
+    def test_a_failed_week_request_does_not_stop_the_daily_board(self):
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
+        real = dash._get
+
+        def get(path, **params):
+            if params.get("days") == 7:
+                raise TimeoutError("slow")
+            return real(path, **params)
+        with mock.patch.object(dash, "_get", side_effect=get):
+            dash.poll()
+        snap = dash.snapshot()
+        self.assertEqual([r["name"] for r in snap["board"]["today"]["rows"]], ["a", "me"])
+        self.assertIsNone(snap["goal"])
+
     def _uploaded(self, dash):
         dash.observe("task", {"taskId": "t1", "pool": "p_mine", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2})
         dash.observe("status", "uploading")
@@ -803,7 +833,7 @@ class PollTests(unittest.TestCase):
         week = dict(snap["board"]["week"]["rows"][0])
         rate = week.pop("rate")
         self.assertEqual(week, {"r": 1, "name": "me", "tokens": 3000, "n": 30, "me": True})
-        self.assertAlmostEqual(rate, 3000 / cd.period_seconds("week", time.time()), places=6)
+        self.assertAlmostEqual(rate, 3000 / cd.period_seconds("week", dash.week_at), places=6)
         self.assertEqual(snap["board"]["week"]["total"]["tokens"], 5000)
         self.assertEqual([r["round"] for r in snap["rounds"]], [10, 11])
         self.assertEqual(snap["net"]["tokens"], 14_500_000_000)

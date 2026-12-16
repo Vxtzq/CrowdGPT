@@ -756,6 +756,7 @@ class Dash:
         self.alltime_rows = None
         self.week_rows = None
         self.week_total = None
+        self.daily_at = self.week_at = None     # when those rows were fetched: their periods end then
         self.rounds = []
         self.loss_body = None           # /api/loss_history as last fetched, for the next-update grid
         self._stop = threading.Event()
@@ -926,13 +927,18 @@ class Dash:
                 self.loss_body = {"rounds": body.get("rounds"), "pools": body.get("pools")}
             self._t["rounds"] = now
         if now - self._t["week"] >= ALLTIME_EVERY_S:
-            # the website's Weekly tab, and the pace for the goal date, which needs no account
-            week = self._get("/api/leaderboard/daily", days=7, limit=1000)
+            # the website's Weekly tab, and the pace for the goal date, which needs no account.
+            # A failure here must not hold back the signed-in numbers below.
+            try:
+                week = self._get("/api/leaderboard/daily", days=7, limit=1000)
+            except Exception:
+                week = None
             if isinstance(week, dict):
                 if isinstance(week.get("leaderboard"), list):
                     self.week_rows = week["leaderboard"]
                 tot = week.get("totalTokens")
                 self.week_total = tot if isinstance(tot, (int, float)) and not isinstance(tot, bool) else None
+                self.week_at = now
             self._t["week"] = now
         me = self.user_fn()
         if not me or me == "anonymous":
@@ -944,6 +950,7 @@ class Dash:
                 rows = rows.get("leaderboard")
             if isinstance(rows, list):
                 self.daily_rows = rows
+                self.daily_at = now
                 mine = next((r for r in rows if same_user(r.get("username"), me)), None)
                 with self._cache_lock:
                     per = self.cache.setdefault("perDay", {})
@@ -1101,13 +1108,16 @@ class Dash:
             "rank": build_rank(self.daily_rows, me) if personal else None,
             "streak": streak,
             "preds": build_preds(items, dt.date.today()),
-            "board": ({"today": build_board(self.daily_rows, me, "tokens", "submissions", seconds=period_seconds("today", now)),
-                       "week": build_board(self.week_rows, me, "tokens", "submissions", seconds=period_seconds("week", now)),
+            # each period ends when its rows were fetched: just after midnight they still hold yesterday
+            "board": ({"today": build_board(self.daily_rows, me, "tokens", "submissions",
+                                            seconds=period_seconds("today", self.daily_at or now)),
+                       "week": build_board(self.week_rows, me, "tokens", "submissions",
+                                           seconds=period_seconds("week", self.week_at or now)),
                        "all": build_board(self.alltime_rows, me, "totalTokens", "contributions")}
                       if personal else None),
             "rounds": list(self.rounds),
             "pending": build_pending(self.loss_body, items),
             "tasks": build_tasks(items, now),
             "total": contributions if personal else None,
-            "goal": build_goal((self.net or {}).get("tokens"), self.week_total, now),
+            "goal": build_goal((self.net or {}).get("tokens"), self.week_total, self.week_at or now),
         }
