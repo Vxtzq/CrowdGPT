@@ -493,3 +493,36 @@ First real round stays conservative: `--rounds 1 --paradigm backprop
 --no-tokenizer --no-update` with **dense** deltas, because a coordinator built
 before this branch has no `SPK1` sparse decoder. Then repeat the same round count
 with `--paradigm mosaic` to compare.
+
+## Local checks (before committing)
+
+The same checks CI runs (`.github/workflows/checks.yml`) can run locally via the
+stdlib-only runner `scripts/check.py`. Missing tools **SKIP** locally (named in
+the output) while CI stays authoritative; `PASS`/`FAIL`/`SKIP`/`WARN` are the
+per-check results (`WARN` = Windows-only downgrade of `sign_verify` — a CRLF
+checkout can false-fail it, and CI on Linux is authoritative).
+
+macOS/Linux:
+
+```sh
+make check        # full tier
+make check-fast   # pre-commit tier
+make fix          # safe ruff autofixes if configured, then checks
+make hooks        # install tiered git hooks (.githooks/)
+```
+
+Windows:
+
+```bat
+.\check.cmd
+.\check.cmd --fast
+python scripts\check.py --install-hooks
+```
+
+Cross-platform direct form: `python scripts/check.py [--fast|--fix|--list]`
+(`--list` prints every check and exits without running them).
+
+Fast tier: `py_compile` (git-tracked `.py` files), `yaml_parse` (workflows +
+`renovate.json`), `shell_syntax` (`bash -n`), `shellcheck`.
+Full tier adds: `pytest`, `pip_audit` (all `requirements*.txt` present),
+`docker_compose_config`, `hadolint`, `trivy_fs`, `sign_verify`.

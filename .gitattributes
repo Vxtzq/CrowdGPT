@@ -1,0 +1,4 @@
+*.sh text eol=lf
+.githooks/* text eol=lf
+scripts/check.py text eol=lf
+Makefile text eol=lf
