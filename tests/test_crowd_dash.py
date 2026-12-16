@@ -908,6 +908,19 @@ class GpuQueryTests(unittest.TestCase):
         out = "GPU[0]          : Management temperature (Sensor junction): 55.0°C\n"
         self.assertEqual(cd.parse_rocm_temp(out), {"temp_c": 55})
 
+    def test_rocm_gpu_index_is_not_a_substring_match(self):
+        out = ("GPU[1]          : Management temperature (Sensor edge): 50.0°C\n"
+               "GPU[10]         : Management temperature (Sensor edge): 70.0°C\n")
+        self.assertEqual(cd.parse_rocm_temp(out, index=1), {"temp_c": 50})
+        self.assertEqual(cd.parse_rocm_temp(out, index=10), {"temp_c": 70})
+        self.assertIsNone(cd.parse_rocm_temp("GPU[10]         : Management temperature (Sensor edge): 70.0°C\n", index=1))
+
+    def test_rocm_older_output_format_and_negative_reading(self):
+        old = "GPU[0] : Temperature (Sensor edge) (C): 42.0 c\n"
+        self.assertEqual(cd.parse_rocm_temp(old), {"temp_c": 42})
+        cold = "GPU[0] : Management temperature (Sensor edge): -5.0°C\n"
+        self.assertEqual(cd.parse_rocm_temp(cold), {"temp_c": -5})
+
     def test_hwmon_edge_preferred_over_other_sensors(self):
         pairs = [("junction", 71_000), ("edge", 62_000), ("mem", 48_000)]
         self.assertEqual(cd.parse_hwmon_temp(pairs), {"temp_c": 62})

@@ -7980,23 +7980,27 @@ _LAST_AUTOCAST = None   # "bf16"/"fp32" as last reported to the coordinator, onc
 
 def _xpu_temp_c(idx, drm_root=Path("/sys/class/drm")):
     """Temperature of Intel GPU `idx` from the hwmon its i915/xe driver exposes at
-    /sys/class/drm/cardN/device/hwmon (tempN_label / tempN_input in millidegrees), or None.
-    Linux only in practice -- Windows/macOS have no such tree, so the glob finds nothing.
-    Cards are the Intel-vendor (0x8086) DRM cards in order; None when `idx` is not among them."""
+    /sys/class/drm/cardN/device/hwmon (tempN_input in millidegrees; the companion tempN_label is
+    optional -- i915 exposes none, only xe does), or None. Linux only in practice -- Windows/macOS
+    have no such tree, so the glob finds nothing. Cards are the Intel-vendor (0x8086) DRM cards
+    in numeric card order; None when `idx` is not among them."""
     try:
         cards = []
-        for card in sorted(drm_root.glob("card[0-9]*")):
+        for card in drm_root.glob("card[0-9]*"):
+            if not card.name[4:].isdigit(): continue       # skip connectors like card0-DP-1
             try:
                 if (card / "device/vendor").read_text().strip().lower() == "0x8086": cards.append(card)
             except Exception: pass
+        cards.sort(key=lambda card: int(card.name[4:]))
         if not 0 <= int(idx) < len(cards): return None
         import crowd_dash
         for hwmon in sorted((cards[int(idx)] / "device/hwmon").glob("hwmon*")):
             pairs = []
-            for label_file in sorted(hwmon.glob("temp*_label")):
+            for input_file in sorted(hwmon.glob("temp*_input")):
                 try:
-                    pairs.append((label_file.read_text().strip(),
-                                  int(label_file.with_name(label_file.name.replace("_label", "_input")).read_text().strip())))
+                    label_file = input_file.with_name(input_file.name.replace("_input", "_label"))
+                    label = label_file.read_text().strip() if label_file.exists() else ""
+                    pairs.append((label, int(input_file.read_text().strip())))
                 except Exception: pass
             r = crowd_dash.parse_hwmon_temp(pairs)
             if r: return r["temp_c"]
@@ -8033,6 +8037,10 @@ def _gpu_live_reading(backend, idx, several=()):
                 if total: return {"used_gb": round((total - free) / 1024**3, 1), "total_gb": round(total / 1024**3, 1)}
             except Exception: pass
             return {}
+        # rocm-smi lists physical GPUs in its own order; HIP_VISIBLE_DEVICES remaps torch's indices
+        # without remapping that list, so on remapped multi-card hosts the temp can name another card
+        # (memory still comes from torch at the requested index). Mapping by unique ID would need
+        # `rocm-smi --showuniqueid`, not available on the Windows ROCm install either way.
         temps = {}
         if shutil.which("rocm-smi"):
             try:

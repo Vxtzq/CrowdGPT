@@ -311,6 +311,18 @@ class GpuLiveTests(unittest.TestCase):
             self.assertIsNone(client._xpu_temp_c(1, root))
             self.assertIsNone(client._xpu_temp_c(0, root / "missing"))
 
+    def test_xpu_temperature_without_labels_and_in_numeric_card_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name, temp in (("card2", "40000\n"), ("card10", "70000\n")):
+                card = root / name / "device"; card.mkdir(parents=True)
+                (card / "vendor").write_text("0x8086\n")
+                hwmon = card / "hwmon" / "hwmon0"; hwmon.mkdir(parents=True)
+                (hwmon / "temp1_input").write_text(temp)   # i915 exposes no tempN_label
+            self.assertEqual(client._xpu_temp_c(0, root), 40)     # card2, not card10
+            self.assertEqual(client._xpu_temp_c(1, root), 70)
+            self.assertIsNone(client._xpu_temp_c(2, root))
+
     def test_other_backends_and_a_failing_query_give_nothing(self):
         with mock.patch.object(client, "_LAST_AUTOCAST", None), \
              mock.patch.object(client.shutil, "which", return_value="/usr/bin/nvidia-smi"), \

@@ -691,20 +691,25 @@ def parse_gpu_query(text, uuid=None, index=0):
 
 def parse_rocm_temp(text, index=0):
     """Edge temperature of one GPU from `rocm-smi --showtemp`, whose lines look like
-    `GPU[0]          : Management temperature (Sensor edge): 42.0°C` (junction and mem follow).
-    The edge sensor is the headline figure, the counterpart of nvidia-smi's temperature.gpu; with
-    no edge line, the first reading for that GPU. None when nothing usable is there."""
+    `GPU[0]          : Management temperature (Sensor edge): 42.0°C` (junction and mem follow),
+    or the older `GPU[0] : Temperature (Sensor edge) (C): 42.0 c` (unit in the label, number after
+    the last colon). The edge sensor is the headline figure, the counterpart of nvidia-smi's
+    temperature.gpu; with no edge line, the first reading for that GPU. None when nothing usable
+    is there."""
     edge, first = None, None
+    prefix = re.compile(rf"\s*GPU\[{int(index)}\]\s*:")
     for line in (text or "").splitlines():
-        if f"GPU[{index}]" not in line:
+        if not prefix.match(line):
             continue
-        m = re.search(r"(\d+(?:\.\d+)?)\s*°C", line)
+        tail = line.rsplit(":", 1)[-1]
+        m = re.search(r"-?\d+(?:\.\d+)?", tail)
         if not m:
             continue
+        val = round(float(m.group()))
         if first is None:
-            first = round(float(m.group(1)))
+            first = val
         if "edge" in line.lower():
-            edge = round(float(m.group(1)))
+            edge = val
             break
     temp = edge if edge is not None else first
     return {"temp_c": temp} if temp is not None else None
