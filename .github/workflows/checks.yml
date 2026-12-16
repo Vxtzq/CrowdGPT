@@ -55,7 +55,7 @@ jobs:
             echo "no base commit to compare against; nothing to check"
             exit 0
           fi
-          python tools/check_site_sync.py --base "$BASE_SHA"
+          python scripts/check_site_sync.py --base "$BASE_SHA"
 
       - name: Shell scripts parse
         run: |
@@ -73,7 +73,7 @@ jobs:
       - name: Lint Dockerfiles
         if: runner.os == 'Linux'
         uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
-        with: {dockerfile: Dockerfile, failure-threshold: error}
+        with: {dockerfile: docker/Dockerfile, failure-threshold: error}
 
       - name: Lint ROCm base Dockerfile
         if: runner.os == 'Linux'
@@ -83,17 +83,23 @@ jobs:
       - name: Docker Compose overlays validate
         run: |
           for overlay in cuda cuda-noruntime rocm xpu cpu; do
-            docker compose -f docker-compose.yml -f "docker-compose.${overlay}.yml" config -q
+            docker compose -f docker/docker-compose.yml -f "docker/docker-compose.${overlay}.yml" config -q
           done
-          docker compose -f docker-compose.rocm-prebuilt.yml config -q
+          docker compose -f docker/docker-compose.rocm-prebuilt.yml config -q
 
       # Fails when client.py / client.html changed after the release was signed,
       # i.e. when clients that are behind would fail the update hash check.
-      # Contributors cannot sign releases in pull requests, nor on their forks, where every
-      # pushed branch that touches the client would fail here.
+      # `release` holds signed releases only, so it is checked on pushes to release (and, through
+      # workflow_call or workflow_dispatch, when run on it) and on pull requests that target it.
+      # `main` is the development branch: its files differ from the last manifest until the next
+      # release is signed, so a mismatch there is expected and nothing is checked.
+      # Forks cannot sign releases, and every pushed branch of one that touches the client would fail.
       - name: Release signature matches client files
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !github.event.repository.fork
-        run: python tools/sign_release.py verify
+        if: >-
+          ((github.ref == 'refs/heads/release' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))
+          || (github.event_name == 'pull_request' && github.base_ref == 'release'))
+          && !github.event.repository.fork
+        run: python scripts/sign_release.py verify
 
   # The job above stubs torch/numpy/requests, so every test that needs them is skipped there:
   # the training path, including the tests of #205-#210. This job installs the client's own

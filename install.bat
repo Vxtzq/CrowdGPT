@@ -14,6 +14,7 @@ REM ============================================================
 set "REPO_URL=https://github.com/Vxtzq/CrowdGPT.git"
 if not defined REPO_DIR set "REPO_DIR=%USERPROFILE%\CrowdGPT"
 set "PASS_ARGS="
+set "OWNED="
 set "LOGO_LIGHT="
 set "LOGO_DARK="
 
@@ -53,7 +54,7 @@ REM synchronizes the application repository and would otherwise overwrite it.
 set "LOCAL_INSTALLER=%~dp0installer.py"
 set "INSTALLER_BACKUP="
 if exist "!LOCAL_INSTALLER!" (
-    set "INSTALLER_BACKUP=%TEMP%\CrowdGPT-installer-%RANDOM%-%RANDOM%.py"
+    set "INSTALLER_BACKUP=!TEMP!\CrowdGPT-installer-%RANDOM%-%RANDOM%.py"
     copy /y "!LOCAL_INSTALLER!" "!INSTALLER_BACKUP!" >nul
     if errorlevel 1 ( echo ERROR: could not preserve installer.py & pause & exit /b 1 )
 )
@@ -82,31 +83,62 @@ for /f "tokens=3" %%v in ('git --version') do echo git: %%v
 
 REM ---- 2. clone/sync ----
 if exist "client.py" if exist ".git" ( set "REPO_DIR=." & goto have_repo )
-if exist "%REPO_DIR%\.git" goto have_repo
-if exist "%REPO_DIR%" ( echo ERROR: %REPO_DIR% is not a git repo & pause & exit /b 1 )
+if exist "%REPO_DIR%\.git" ( set "OWNED=1" & goto have_repo )
+if exist "%REPO_DIR%" ( echo ERROR: !REPO_DIR! is not a git repo & pause & exit /b 1 )
 echo Cloning %REPO_URL% into %REPO_DIR% ...
-git clone "%REPO_URL%" "%REPO_DIR%"
+git clone -b release "%REPO_URL%" "%REPO_DIR%"
 if errorlevel 1 ( echo ERROR: git clone failed & pause & exit /b 1 )
 :have_repo
 cd /d "%REPO_DIR%"
-if not exist ".git" ( echo ERROR: %CD% is not a git repo & pause & exit /b 1 )
+if not exist ".git" ( echo ERROR: !CD! is not a git repo & pause & exit /b 1 )
 for /f "tokens=*" %%b in ('git symbolic-ref --quiet --short HEAD 2^>nul') do set "BRANCH=%%b"
-if not defined BRANCH set "BRANCH=main"
-echo Syncing to origin/!BRANCH! ...
+if not defined BRANCH set "BRANCH=release"
+REM release holds the signed releases; main is the development branch. An install the installer made
+REM (an earlier one cloned main) follows release; a checkout the script was run from is left alone.
+REM Rerunning the installer from inside an old install (double-clicking install.bat there) must not turn
+REM it into a development build: a checkout on main whose HEAD is an ancestor of origin/release is an old
+REM install (it sits on an old release commit; unreleased work is not in release), so it counts
+REM as the installer's own. Inside parenthesised blocks paths are read as !VAR!, never %VAR%: a ")" in
+REM a folder name would end the block early.
 git fetch --all --prune --tags
 if errorlevel 1 ( echo ERROR: git fetch failed & pause & exit /b 1 )
+if not defined OWNED if "!BRANCH!"=="main" (
+    git merge-base --is-ancestor HEAD origin/release >nul 2>&1
+    if not errorlevel 1 set "OWNED=1"
+)
+set "SWITCH="
+if defined OWNED if "!BRANCH!"=="main" ( set "BRANCH=release" & set "SWITCH=1" )
+if not defined OWNED if "!BRANCH!"=="main" (
+    echo WARNING: !CD! is on 'main', the development branch: it is a development build and never updates itself.
+    echo WARNING: Installs follow 'release', the branch of signed releases. To switch: git -C "!CD!" checkout release, then rerun.
+    echo WARNING: Continuing on 'main'.
+)
+echo Syncing to origin/!BRANCH! ...
 set "DIRTY="
 for /f "tokens=*" %%s in ('git status --porcelain --untracked-files=no') do set "DIRTY=1"
 if defined DIRTY (
-    echo ERROR: local changes detected in %CD%. Commit or stash them before installing.
+    if defined OWNED (
+        echo ERROR: local changes detected in !CD!.
+        echo Files the client updated itself ^(client.py, client.html^) count as local changes.
+        echo If you did not edit anything, run:  git -C "!CD!" stash   ^(or: git -C "!CD!" checkout -- .^)
+        echo and rerun this installer, or delete "!CD!" and install again.
+        echo If you did edit files, commit or stash your changes first.
+    ) else (
+        echo ERROR: local changes detected in !CD!. Commit or stash them before installing.
+    )
     pause & exit /b 1
+)
+if defined SWITCH (
+    echo Switching "!CD!" from main to release, the branch of signed releases ^(git -C "!CD!" checkout main goes back^).
+    git checkout -q -B !BRANCH! origin/!BRANCH!
+    if errorlevel 1 ( echo ERROR: git checkout of !BRANCH! failed ^(is the release branch published?^) & pause & exit /b 1 )
 )
 git reset --hard origin/!BRANCH!
 if errorlevel 1 ( echo ERROR: git reset failed & pause & exit /b 1 )
 if defined INSTALLER_BACKUP (
     if not exist "installer.py" (
         echo Restoring bundled installer.py ...
-        copy /y "!INSTALLER_BACKUP!" "%CD%\installer.py" >nul
+        copy /y "!INSTALLER_BACKUP!" "!CD!\installer.py" >nul
         if errorlevel 1 ( echo ERROR: could not restore installer.py & pause & exit /b 1 )
     )
     del /q "!INSTALLER_BACKUP!" >nul 2>&1
@@ -129,7 +161,8 @@ if not defined LOGO_LIGHT if exist "docs\logo-black.svg" set LOGO_LIGHT=%CD%\doc
 if exist "docs\logo-app.svg"   set LOGO_DARK=%CD%\docs\logo-app.svg
 if not defined LOGO_DARK if exist "docs\logo-app.png"    set LOGO_DARK=%CD%\docs\logo-app.png
 if not defined LOGO_DARK if exist "docs\logo-white.svg"  set LOGO_DARK=%CD%\docs\logo-white.svg
-if defined LOGO_LIGHT ( echo Logo: !LOGO_LIGHT:%CD%\=! ) else ( echo WARNING: no logo under docs\ )
+if defined LOGO_LIGHT echo Logo: !LOGO_LIGHT:%CD%\=!
+if not defined LOGO_LIGHT echo WARNING: no logo under docs\
 
 REM ---- 5. uv ----
 where uv >nul 2>&1

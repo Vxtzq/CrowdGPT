@@ -73,13 +73,13 @@ More on [Requirements](https://crowdgpt.net/docs/requirements/).
 Linux and macOS:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/install.sh | bash
 ```
 
 Windows:
 
 ```
-cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.bat && install.bat"
+cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/install.bat && install.bat"
 ```
 
 The installer detects the GPU, installs the matching PyTorch build in its own environment, and adds a `crowdgpt` command and a desktop or Start menu shortcut. On a machine without a display, pass `--headless` to `install.sh`; `--backend` forces a backend.
@@ -109,23 +109,25 @@ The commands for the other backends, the AMD tags, building the image locally (`
 
 ### From source
 
+[uv](https://docs.astral.sh/uv/) sets up the environment from `pyproject.toml` and `uv.lock`:
+
 ```bash
 git clone https://github.com/Vxtzq/CrowdGPT.git
 cd CrowdGPT
-python3.11 -m venv .venv
-. .venv/bin/activate
-pip install -r requirements_cuda.txt      # pick the file for your hardware below
-python client.py --no-update
+uv sync --extra cuda                  # one of cuda, rocm, xpu, cpu (see below)
+uv run crowdgpt --no-update           # same options as python client.py
 ```
 
-| Hardware | Requirements file |
+| Hardware | Extra |
 |---|---|
-| NVIDIA | `requirements_cuda.txt` |
-| AMD on Linux | `requirements_rocm.txt` |
-| AMD or Intel on Windows (DirectML) | `requirements_directml.txt` |
-| CPU, Apple Silicon | `requirements.txt` |
+| NVIDIA | `cuda` |
+| AMD on Linux | `rocm` |
+| Intel Arc | `xpu` |
+| CPU, Apple Silicon | `cpu` |
 
-`--no-update` keeps a newer release from replacing the files you are working on.
+The app window and the web dashboard need no extra. AMD on Windows (DirectML) is not covered by uv; use `install.bat` there. Run `uv sync` again after a `git pull`. `--no-update` keeps a newer release from replacing the files you are working on.
+
+`uv run crowdgpt-offline-round` plays one complete round (task, weights, data, training, delta, upload) against a fake coordinator on localhost, with no account and no network; `--profile full` uses the real model from the cached weights, and `--help` lists the scenarios.
 
 ## Run
 
@@ -155,37 +157,38 @@ crowdgpt --web --no-browser           # dashboard on http://127.0.0.1:8765
 
 The client checks for a release at start and between tasks. It installs one only when `docs/version.txt` carries a valid signature from the maintainer's key and every file matches its hash, so a compromised repository or account cannot push code to clients. The app asks first; headless and web runs update on their own unless `CROWDGPT_UPDATE_POLICY=off` is set. See [Updates](https://crowdgpt.net/docs/updates/) and [SECURITY.md](./SECURITY.md).
 
+Pull requests go to `main`, so a checkout of `main` is usually a development build. The `release` branch holds signed releases only; the installers, the updates and the release images use it. Clients up to 4.30 still update from `main`.
+
 ### Troubleshooting
 
-Run `crowdgpt --doctor` first. Common cases (waiting for a pool, GPU not used, out of memory) are on [Troubleshooting](https://crowdgpt.net/docs/troubleshooting/).
+Run `crowdgpt --doctor` first. If the log, the dashboard or `--doctor` says "dev mode" although you changed nothing, some file differs from the signed release (an antivirus, a sync tool or a `git pull` in the install folder can do that): `crowdgpt --repair`, or the Repair button of the notice, downloads the files that differ and checks each against the signed release before writing it. Common cases (waiting for a pool, GPU not used, out of memory) are on [Troubleshooting](https://crowdgpt.net/docs/troubleshooting/).
 
 ## Project structure
 
 | Path | Contents |
 |---|---|
-| `client.py` | The client: training loop, coordinator protocol, updates, command line |
+| `client.py` | Entry point: the version, updates and repair, and the start of the `crowdgpt/client/` package |
+| `crowdgpt/client/` | The client: `app/` (command line, app, web dashboard, doctor), `core/`, `device/` (GPU detection and memory), `model/`, `training/` (training loop, low-VRAM mode, opt-in training rules) and `transfer/` (coordinator protocol, downloads, uploads, delta codecs) |
 | `client.html` | The app and web dashboard |
-| `crowd_*.py` | Modules next to the client: overview dashboard, web server, opt-in training rules and delta codecs |
-| `mx250_*.py` | Low-VRAM mode for NVIDIA cards with about 2 GB |
+| `pyproject.toml`, `uv.lock` | Dependencies and the `crowdgpt` commands |
 | `install.sh`, `install.bat`, `installer.py`, `uninstall.py` | Installers and uninstaller |
-| `Dockerfile`, `docker/`, `docker-compose*.yml` | Container images |
+| `docker/` | Container images and compose files |
 | `tests/` | Test suite |
-| `tools/` | Release signing (`sign_release.py`), benchmarks and evaluation scripts |
+| `scripts/` | Release signing (`sign.py`), the offline round, benchmarks and evaluation scripts |
 | `docs/` | The [crowdgpt.net](https://crowdgpt.net) website (GitHub Pages) and design notes |
-| `research/`, `experiments/`, `crowdgpt_ng/`, `eval/` | Measurements and prototypes for later models; the client does not import them |
+| `research/`, `experiments/`, `eval/`, `crowdgpt/ng/`, `crowdgpt/research/`, `crowdgpt/hivemind/` | Measurements and prototypes for later models; the client does not import them |
 
 The opt-in training rules (`--paradigm`), sparse deltas and multi-token prediction are off by default. Their switches and measurements are in [research/V2_PARADIGMS.md](./research/V2_PARADIGMS.md) and [research/V2_TRANSFER.md](./research/V2_TRANSFER.md).
 
 ## Testing
 
 ```bash
-pip install -r requirements.txt pytest pytest-xdist httpx pyyaml cryptography
-python -m pytest
+uv run pytest
 ```
 
-`pyproject.toml` runs the suite on one worker per core. CI runs two jobs on every push and pull request: `checks` (compiles the code, runs the tests with torch stubbed, parses the shell scripts and checks that website changes reach `docs/`) and `unit-tests-torch` (the suite with CPU PyTorch, with coverage).
+`pyproject.toml` runs the suite on one worker per core. CI runs two jobs on every push and pull request: `checks` (compiles the code, runs the tests with torch stubbed, parses the shell scripts, validates the compose files, checks that website changes reach `docs/` and that the release signature matches the client files) and `unit-tests-torch` (the suite with CPU PyTorch, with coverage).
 
-A release bumps `CLIENT_VERSION` in `client.py` and re-signs `docs/version.txt` with `tools/sign_release.py`. Only the maintainer holds the key.
+A release bumps `CLIENT_VERSION` in `client.py`, re-signs `docs/version.txt` with `python3 scripts/sign.py` and goes out with one push, `git push --atomic origin main main:release`, so `release` never lags behind. Only the maintainer holds the key.
 
 ## Contributing
 

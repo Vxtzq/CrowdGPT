@@ -31,15 +31,15 @@ def emit(kind, msg=None):
 
 
 torch.manual_seed(0)
-model = C.SotaGPT(C.N_LAYERS, DEV, bs=B, sl=T)
+model = C.transformer.SotaGPT(C.config.N_LAYERS, DEV, bs=B, sl=T)
 n = sum(p.numel() for _, p in model.named_parameters())
-par = C._attach_paradigm(model, emit)
+par = C.paradigm_hook._attach_paradigm(model, emit)
 print(f"paradigm={name or '(stock)'} params={n/1e6:.1f}M dev={DEV} attached={par is not None}")
 
-x = torch.randint(0, C.VOCAB_SIZE, (B, T), device=DEV)
-y = torch.randint(0, C.VOCAB_SIZE, (B, T), device=DEV)
+x = torch.randint(0, C.config.VOCAB_SIZE, (B, T), device=DEV)
+y = torch.randint(0, C.config.VOCAB_SIZE, (B, T), device=DEV)
 t0 = time.perf_counter()
-loss, cards = C._train_step(model, x, y, T, False, None, 1.0, False, Ladder(), emit)
+loss, cards = C.trainstep._train_step(model, x, y, T, False, None, 1.0, False, Ladder(), emit)
 torch.cuda.synchronize() if DEV.type == "cuda" else None
 dt = time.perf_counter() - t0
 

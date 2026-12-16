@@ -1,0 +1,117 @@
+{
+ "backend": "ROCM",
+ "captured_at": "2026-12-09T19:23:33Z",
+ "client_version": "4.23",
+ "dataset": {
+  "chunk": 5275,
+  "cohort_mode": true,
+  "offset": 14680064,
+  "repo": "Vxtzq/CrowdGPT",
+  "slice_bytes": 14680064,
+  "slot": 243603991,
+  "tokens_per_sample": 2049,
+  "windows": 1791
+ },
+ "delta": {
+  "bytes": 92728078,
+  "sha256": "59e6ba0450911c898b7b9d288f13de2470d22ba6bfd254e9fb241953ea8eca73"
+ },
+ "delta_meta": {
+  "accum": 8,
+  "actualBatchSize": 2,
+  "actualSeed": 243603991,
+  "actualSteps": 861,
+  "baseBytes": 47535444,
+  "baseCodec": "sparse",
+  "baseCount": 20555856,
+  "crossCheckUsed": true,
+  "declaredBatchSize": 2,
+  "deltaCodec": "sparse",
+  "deltaSchema": "embproj1",
+  "dilocoInner": 0,
+  "engramSparseCount": 22786,
+  "hasEngram": true,
+  "isDelta": true,
+  "lastLoss": 1.3573075532913208,
+  "localSteps": 861,
+  "loraRank": 0,
+  "loss": 2.5844262592606984,
+  "lossSamples": 861,
+  "lossStd": 0.6172032448534488,
+  "oomDownscales": 0,
+  "optimizerSteps": 108,
+  "paradigm": "backprop",
+  "taskId": "round_2568_p1796842136674_f2f68e",
+  "tokensProcessed": 3526656,
+  "weightFormat": "bf16"
+ },
+ "first_losses": [
+  3.0860157012939453,
+  2.42912220954895,
+  4.10423469543457,
+  3.1760411262512207,
+  3.361917495727539,
+  2.838033676147461,
+  3.14394211769104,
+  4.091946125030518,
+  3.489406108856201,
+  4.3578667640686035,
+  2.172729969024658,
+  3.009860038757324,
+  2.146772623062134,
+  2.6077964305877686,
+  2.6935181617736816,
+  3.7091362476348877
+ ],
+ "fixture": {
+  "micro_steps": 16,
+  "removed": [
+   "task.ticket"
+  ],
+  "tokens_per_window": 128
+ },
+ "micro_steps": 861,
+ "optimizer_steps": 108,
+ "torch": "2.14.1+rocm7.2",
+ "weights": {
+  "base": {
+   "dtype": "torch.bfloat16",
+   "sha256": "5e3c786dd6da6fabc0aa074767e79b688cea59de306b32422c02de7bcba99d47",
+   "values": 657787392
+  },
+  "config": {
+   "files": {
+    "engram": {
+     "dtype": "bf16",
+     "layout": "flat",
+     "path": "engram_bf16.safetensors",
+     "sha256": "1f20ea9c09b70b123de6ff193dc4f8bd8b3c1c38c079f28b2d8bbdcff56171ad",
+     "size": 700001368,
+     "tensorKey": "weights",
+     "url": "https://huggingface.co/Vxtzq/Crowd-v1.6/resolve/1465a43ab0c1559b1d22d58f21544931c8694270/engram_bf16.safetensors"
+    },
+    "model": {
+     "dtype": "bf16",
+     "layout": "flat",
+     "path": "model_bf16.safetensors",
+     "sha256": "656991101f2371b08425b7fd6746a587a0a90f41a68b18e53045fb33f0eb63ca",
+     "size": 1315574872,
+     "tensorKey": "weights",
+     "url": "https://huggingface.co/Vxtzq/Crowd-v1.6/resolve/1465a43ab0c1559b1d22d58f21544931c8694270/model_bf16.safetensors"
+    }
+   },
+   "format": "bf16",
+   "repo": "Vxtzq/Crowd-v1.6",
+   "revision": "1465a43ab0c1559b1d22d58f21544931c8694270",
+   "source": "huggingface",
+   "step": 1603
+  },
+  "engram": {
+   "dtype": "torch.bfloat16",
+   "sha256": "c070b76a5783fec72d26b993a1b00448f84c1966cbcf979100d60156b21a1f4e",
+   "values": 350000640
+  },
+  "source": "huggingface"
+ },
+ "what": "One real task, recorded by scripts/capture_training_run.py. batches.npz holds its first micro-batches, each window cut to the first tokens; the full run is summarised here."
+}

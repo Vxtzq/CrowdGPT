@@ -178,9 +178,9 @@ None of these are a substitute for the open problems in §9.
 
 The client updates itself from the public repo. To prevent a compromised repo or CDN from pushing arbitrary code:
 
-- `docs/version.txt` is a manifest: version, `sha256_clientpy`, `sha256_clienthtml`, `expires`.
+- `docs/version.txt` is a manifest: version, `sha256_clientpy`, `sha256_clienthtml`, and a `file <path>: <sha256>` line for every other file of the client (older releases also carried an `expires:` date, which clients no longer read).
 - `docs/version.txt.sig` is a base64 **Ed25519** signature over the manifest bytes.
-- The client carries the public key(s) (`UPDATE_PUBKEYS`). It downloads the manifest and signature, verifies the signature, checks expiry, downloads `client.py` / `client.html`, and checks their SHA-256 against the manifest. **Any mismatch silently rejects the update.**
+- The client carries the public key(s) (`UPDATE_PUBKEYS`). It downloads the manifest and signature, verifies the signature, checks that the version is newer, downloads `client.py` / `client.html`, and checks their SHA-256 against the manifest. **Any mismatch silently rejects the update.**
 - The private key is held offline by the maintainer. A leaked key would allow malicious updates; rotation requires shipping a client with a new public key.
 
 Operational note: any edit to `client.py` after signing invalidates the manifest, so the release must be re-signed after the final commit. Hashes are computed over LF-normalised text.
