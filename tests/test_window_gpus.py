@@ -22,10 +22,10 @@ CARDS = [{"idx": 0, "name": "RTX 4090", "vram_gb": 24.0, "arch_ok": True, "arch_
          {"idx": 2, "name": "GT 710", "vram_gb": 2.0, "arch_ok": False, "arch_needed": "sm_35"}]
 
 
-def _torch(**cuda):
+def _torch(initialized=True, **cuda):
     """A torch of our own for the client: the stub in client.torch is shared with the other test files."""
     return mock.patch.object(client, "torch", types.SimpleNamespace(
-        cuda=types.SimpleNamespace(is_available=lambda: True, **cuda),
+        cuda=types.SimpleNamespace(is_available=lambda: True, is_initialized=lambda: initialized, **cuda),
         device=lambda name: types.SimpleNamespace(type="cuda", index=int(name.split(":")[1]))))
 
 
@@ -217,10 +217,26 @@ class SidebarReadings(unittest.TestCase):
                          [(0, 9.0, 12.0, 64), (1, 19.0, 24.0, 71)])
         self.assertEqual((got["precision"], got["used_gb"], got["total_gb"], got["temp_c"]), ("bf16", 9.0, 12.0, 64))
 
+    def test_rocm_idle_window_gives_every_gpu_its_temperature_only(self):
+        out = ("GPU[0]          : Management temperature (Sensor edge): 64.0°C\n"
+               "GPU[1]          : Management temperature (Sensor edge): 71.0°C\n")
+        sizes = {0: (3 * GB, 12 * GB), 1: (5 * GB, 24 * GB)}   # (free, total) per card
+        calls = []
+        with mock.patch.object(client, "_LAST_AUTOCAST", "bf16"), \
+             mock.patch.object(client.shutil, "which", return_value="/usr/bin/rocm-smi"), \
+             _torch(initialized=False, mem_get_info=lambda i: calls.append(i) or sizes[i]), \
+             mock.patch.object(client.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=out)) as run:
+            got = client._gpu_live_reading("rocm", 0, [0, 1])
+        self.assertEqual(calls, [])
+        self.assertEqual([(g["idx"], g.get("temp_c")) for g in got["gpus"]], [(0, 64), (1, 71)])
+        self.assertNotIn("used_gb", got); self.assertNotIn("total_gb", got)
+        self.assertEqual(got["precision"], "bf16")
+        self.assertEqual(run.call_count, 1)
+
     def test_xpu_every_gpu_gets_memory_and_temperature(self):
         sizes = {0: (3 * GB, 12 * GB), 1: (5 * GB, 24 * GB)}   # (free, total) per card
         temps = {0: 64, 1: 71}
-        fake = types.SimpleNamespace(xpu=types.SimpleNamespace(mem_get_info=lambda i: sizes[i]))
+        fake = types.SimpleNamespace(xpu=types.SimpleNamespace(is_initialized=lambda: True, mem_get_info=lambda i: sizes[i]))
         with mock.patch.object(client, "_LAST_AUTOCAST", "bf16"), \
              mock.patch.object(client, "torch", fake), \
              mock.patch.object(client, "_xpu_temp_c", side_effect=lambda i: temps[i]):
@@ -228,6 +244,21 @@ class SidebarReadings(unittest.TestCase):
         self.assertEqual([(g["idx"], g["used_gb"], g["total_gb"], g["temp_c"]) for g in got["gpus"]],
                          [(0, 9.0, 12.0, 64), (1, 19.0, 24.0, 71)])
         self.assertEqual((got["precision"], got["used_gb"], got["total_gb"], got["temp_c"]), ("bf16", 9.0, 12.0, 64))
+
+    def test_xpu_idle_window_gives_every_gpu_its_temperature_only(self):
+        sizes = {0: (3 * GB, 12 * GB), 1: (5 * GB, 24 * GB)}   # (free, total) per card
+        temps = {0: 64, 1: 71}
+        calls = []
+        fake = types.SimpleNamespace(xpu=types.SimpleNamespace(is_initialized=lambda: False,
+                                                               mem_get_info=lambda i: calls.append(i) or sizes[i]))
+        with mock.patch.object(client, "_LAST_AUTOCAST", "bf16"), \
+             mock.patch.object(client, "torch", fake), \
+             mock.patch.object(client, "_xpu_temp_c", side_effect=lambda i: temps[i]):
+            got = client._gpu_live_reading("xpu", 0, [0, 1])
+        self.assertEqual(calls, [])
+        self.assertEqual([(g["idx"], g.get("temp_c")) for g in got["gpus"]], [(0, 64), (1, 71)])
+        self.assertNotIn("used_gb", got); self.assertNotIn("total_gb", got)
+        self.assertEqual(got["precision"], "bf16")
 
     def test_the_window_asks_for_the_ticked_gpus(self):
         sent = []

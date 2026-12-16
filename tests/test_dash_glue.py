@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -232,10 +233,12 @@ class GpuLiveTests(unittest.TestCase):
             self.assertEqual(client._gpu_live_reading("cuda", 0), {"used_gb": 9.8, "total_gb": 11.0, "temp_c": 71})
         self.assertIn("--query-gpu=uuid,memory.used,memory.total,temperature.gpu", run.call_args[0][0])
 
-    def _rocm_torch(self, free_gb=18.0, total_gb=20.0):
+    def _rocm_torch(self, free_gb=18.0, total_gb=20.0, initialized=True):
         GB = 1024**3
         fake = mock.MagicMock()
+        fake.cuda.is_initialized.return_value = bool(initialized)
         fake.cuda.mem_get_info.return_value = (int(free_gb * GB), int(total_gb * GB))
+        self._rocm_fake = fake
         return mock.patch.object(client, "torch", fake)
 
     def test_rocm_memory_from_torch_and_temperature_from_rocm_smi(self):
@@ -253,9 +256,26 @@ class GpuLiveTests(unittest.TestCase):
              mock.patch.object(client.shutil, "which", return_value=None):
             self.assertEqual(client._gpu_live_reading("rocm", 0), {"used_gb": 2.0, "total_gb": 20.0})
 
+    def test_rocm_idle_window_reads_the_temperature_and_leaves_the_card_alone(self):
+        out = "GPU[0]          : Management temperature (Sensor edge): 42.0°C\n"
+        with mock.patch.object(client, "_LAST_AUTOCAST", None), self._rocm_torch(initialized=False), \
+             mock.patch.object(client.shutil, "which", return_value="/usr/bin/rocm-smi"), \
+             mock.patch.object(client.subprocess, "run", return_value=mock.Mock(returncode=0, stdout=out)):
+            fake = self._rocm_fake
+            self.assertEqual(client._gpu_live_reading("rocm", 0), {"temp_c": 42})
+        fake.cuda.mem_get_info.assert_not_called()
+
+    def test_rocm_idle_window_without_rocm_smi_gives_nothing(self):
+        with mock.patch.object(client, "_LAST_AUTOCAST", None), self._rocm_torch(initialized=False), \
+             mock.patch.object(client.shutil, "which", return_value=None):
+            fake = self._rocm_fake
+            self.assertIsNone(client._gpu_live_reading("rocm", 0))
+        fake.cuda.mem_get_info.assert_not_called()
+
     def test_xpu_memory_from_torch_and_temperature_from_hwmon(self):
         GB = 1024**3
         fake = mock.MagicMock()
+        fake.xpu.is_initialized.return_value = True
         fake.xpu.mem_get_info.return_value = (int(3 * GB), int(16 * GB))
         with mock.patch.object(client, "_LAST_AUTOCAST", "bf16"), \
              mock.patch.object(client, "torch", fake), \
@@ -270,11 +290,37 @@ class GpuLiveTests(unittest.TestCase):
 
     def test_xpu_without_a_working_mem_get_info_gives_nothing(self):
         fake = mock.MagicMock()
+        fake.xpu.is_initialized.return_value = True
         fake.xpu.mem_get_info.side_effect = RuntimeError("no xpu")
         with mock.patch.object(client, "_LAST_AUTOCAST", None), \
              mock.patch.object(client, "torch", fake), \
              mock.patch.object(client, "_xpu_temp_c", return_value=None):
             self.assertIsNone(client._gpu_live_reading("xpu", 0))
+
+    def test_xpu_idle_window_reads_the_temperature_only(self):
+        fake = mock.MagicMock()
+        fake.xpu.is_initialized.return_value = False
+        fake.xpu.mem_get_info = mock.Mock()
+        with mock.patch.object(client, "_LAST_AUTOCAST", None), \
+             mock.patch.object(client, "torch", fake), \
+             mock.patch.object(client, "_xpu_temp_c", return_value=71):
+            self.assertEqual(client._gpu_live_reading("xpu", 0), {"temp_c": 71})
+        fake.xpu.mem_get_info.assert_not_called()
+        with mock.patch.object(client, "_LAST_AUTOCAST", None), \
+             mock.patch.object(client, "torch", fake), \
+             mock.patch.object(client, "_xpu_temp_c", return_value=None):
+            self.assertIsNone(client._gpu_live_reading("xpu", 0))
+        fake.xpu.mem_get_info.assert_not_called()
+
+    def test_a_backend_without_the_check_is_treated_as_not_ready(self):
+        GB = 1024**3
+        torch = types.SimpleNamespace(xpu=types.SimpleNamespace(
+            mem_get_info=mock.Mock(return_value=(3 * GB, 16 * GB))))
+        with mock.patch.object(client, "_LAST_AUTOCAST", None), \
+             mock.patch.object(client, "torch", torch), \
+             mock.patch.object(client, "_xpu_temp_c", return_value=None):
+            self.assertIsNone(client._gpu_live_reading("xpu", 0))
+        torch.xpu.mem_get_info.assert_not_called()
 
     def test_mps_memory_is_driver_allocated_over_physical_ram(self):
         GB = 1024**3

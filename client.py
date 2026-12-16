@@ -8007,14 +8007,25 @@ def _xpu_temp_c(idx, drm_root=Path("/sys/class/drm")):
     except Exception: pass
     return None
 
+def _torch_context_ready(backend_mod):
+    """True when torch already holds a context on that backend, so reading its memory adds none.
+    torch.cuda/xpu.mem_get_info initializes the backend on its first call and keeps that context, and the
+    VRAM it takes, for the life of the process; the GPU box is polled every 5 s even while nothing trains.
+    False when the check is missing or raises: dashes beat an idle window holding a card."""
+    try: return bool(backend_mod.is_initialized())
+    except Exception: return False
+
 def _gpu_live_reading(backend, idx, several=()):
     """For the overview's GPU box: precision, plus memory in use and temperature of the GPU we train on.
     With `several` GPUs, "gpus" has those two for each of them. NVIDIA: nvidia-smi, which needs no CUDA
-    context. ROCm: memory from torch.cuda.mem_get_info (the call the VRAM budget already trusts), plus the
-    temperature from rocm-smi where that tool exists (Linux/Docker); the Windows ROCm install ships no
-    rocm-smi, so temperature stays unknown there. XPU: torch.xpu.mem_get_info, plus the driver hwmon
-    temperature on Linux. MPS: unified memory -- torch.mps.driver_allocated_memory over physical RAM;
-    no temperature (macOS exposes none without root). None if nothing is known."""
+    context. ROCm: memory from torch.cuda.mem_get_info only once torch already holds a context on that
+    backend (i.e. after the first task's _do_backend_setup), so an idle window never creates one;
+    temperature from rocm-smi where that tool exists (Linux/Docker) is always read; the Windows ROCm
+    install ships no rocm-smi, so temperature stays unknown there. XPU: torch.xpu.mem_get_info only once
+    torch already holds a context on that backend (i.e. after the first task's _do_backend_setup), so an
+    idle window never creates one; temperature from the driver hwmon on Linux is always read. MPS:
+    unified memory -- torch.mps.driver_allocated_memory over physical RAM; no temperature (macOS exposes
+    none without root). None if nothing is known."""
     out = {"precision": _LAST_AUTOCAST} if _LAST_AUTOCAST else {}
     if str(backend or "").lower() == "cuda" and shutil.which("nvidia-smi"):
         def uuid_of(i):
@@ -8033,6 +8044,7 @@ def _gpu_live_reading(backend, idx, several=()):
     elif str(backend or "").lower() == "rocm":
         def read(i):
             try:
+                if not _torch_context_ready(torch.cuda): return {}
                 free, total = torch.cuda.mem_get_info(int(i))
                 if total: return {"used_gb": round((total - free) / 1024**3, 1), "total_gb": round(total / 1024**3, 1)}
             except Exception: pass
@@ -8056,9 +8068,10 @@ def _gpu_live_reading(backend, idx, several=()):
         def read(i):
             out_i = {}
             try:
-                free, total = torch.xpu.mem_get_info(int(i))
-                if isinstance(free, (int, float)) and isinstance(total, (int, float)) and total:
-                    out_i = {"used_gb": round((total - free) / 1024**3, 1), "total_gb": round(total / 1024**3, 1)}
+                if _torch_context_ready(torch.xpu):
+                    free, total = torch.xpu.mem_get_info(int(i))
+                    if isinstance(free, (int, float)) and isinstance(total, (int, float)) and total:
+                        out_i = {"used_gb": round((total - free) / 1024**3, 1), "total_gb": round(total / 1024**3, 1)}
             except Exception: pass
             temp = _xpu_temp_c(i)
             if temp is not None: out_i["temp_c"] = temp
