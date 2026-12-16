@@ -139,8 +139,7 @@ views.push(d => {
   const put = (k, v) => { for (const e of $$(`[data-n="${k}"]`)) e.textContent = v }, r = d.rounds, done = r.at(-1), mm = d.stats.matchmaking
   put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', num(done.loss, 2, 2)); put('loss-first', num(startOf(r), 2, 2)); put('choices', num(perplexity(done.loss))); put('choices-first', num(perplexity(startOf(r))))
   put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : tr('Saved copy of the server’s numbers, {t}', { t: clock(d.at) }))
-  put('contributions', d.stats.totalContributions != null ? num(d.stats.totalContributions) : '–')
-  // tokens a second across the network: the tokens of the pools merged in the last hour, over that time
+  // speed across the network: the tokens of the pools merged in the last hour, over that time
   const hr = d.pools.filter(p => d.at - p.ts <= 3600), tps = hr.length > 1 ? Math.round(hr.reduce((a, p) => a + (p.tokens || 0), 0) / Math.max(60, d.at - hr[0].ts)) : 0
   put('tps', tps ? num(tps) : '–')
   for (const e of $$('[data-n="map-total"]')) e.textContent = tr('{n} computers in {countries} countries, training now', { n: num(d.stats.activeGpus), countries: num(placed(d).length) })
@@ -251,22 +250,26 @@ const lb = $('#lb'); if (lb && window.PEOPLE) {
   const P = window.PEOPLE, who = $('#who'), more = $('#lb-more'), say = $('#lb-say'); let period = ($('#period input:checked') || {}).value || 'week', size = 15, ready = false, speeds = {}
   const shield = () => { const s = svg('svg', { class: 'shield', viewBox: '0 0 24 24', role: 'img', 'aria-label': tr('Power user') }); s.append(svg('path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' })); s.onpointerenter = e => showTip(e.clientX, e.clientY, tr('Power user')); s.onpointerleave = hideTip; return s }
   const list = () => { if (!ready) return; const q = who.value.trim().toLowerCase(), all = P[period].map((u, i) => [i + 1, ...u]), found = q ? all.filter(u => u[1].toLowerCase().includes(q)) : all, total = P[period].reduce((s, u) => s + u[1], 0)
-    lb.replaceChildren(...found.slice(0, size).map(([i, name, tokens, tasks, power]) => { const n = el('td', { textContent: name }), v = speeds[name]; if (power) n.append(shield()); return el('tr', {}, el('td', { textContent: num(i) }), n, el('td', { textContent: !EN ? short(tokens) : tokens >= 1e9 ? num(tokens / 1e9, 2) + ' billion' : tokens >= 1e6 ? num(Math.round(tokens / 1e6)) + ' million' : short(tokens) }), v ? el('td', {}, num(v), el('span', { className: 'u', textContent: ' tok/s' })) : el('td', { textContent: '—' }), el('td', { textContent: num(tasks) })) }))
+    lb.replaceChildren(...found.slice(0, size).map(([i, name, tokens, tasks, power]) => { const n = el('td', { textContent: name }); if (power) n.append(shield()); return el('tr', {}, el('td', { textContent: num(i) }), n, el('td', { textContent: !EN ? short(tokens) : tokens >= 1e9 ? num(tokens / 1e9, 2) + ' billion' : tokens >= 1e6 ? num(Math.round(tokens / 1e6)) + ' million' : short(tokens) }), el('td', { textContent: num(tasks) })) }))
     say.textContent = q ? (found.length === 1 ? tr('1 name with “{q}”.', { q: who.value.trim() }) : found.length ? tr('{n} names with “{q}”.', { n: num(found.length), q: who.value.trim() }) : tr('Nobody with “{q}” in this period.', { q: who.value.trim() })) : tr('{n} people, {t} tokens.', { n: num(all.length), t: short(total) }); more.hidden = found.length <= size }
   for (const i of $$('#period input')) i.onchange = () => { period = i.value; size = 15; list() }
   who.oninput = () => { size = 15; list() }; more.onclick = () => { size += 50; list() }; more.hidden = true; say.textContent = tr('Loading the list')
   $('#coders').replaceChildren(...P.code.map(n => el('li', {}, el('a', { href: 'https://github.com/' + encodeURIComponent(n), textContent: n }))))
   const row = u => [u.username, u.tokens ?? u.totalTokens, u.submissions ?? u.contributions, u.power ? 1 : 0], get = async p => { const r = await fetch(API + p, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw Error(r.status); return r.json() }
   Promise.all([get('/api/leaderboard/daily?days=1&limit=1000'), get('/api/leaderboard/daily?days=7&limit=1000'), get('/api/leaderboard')]).then(([a, b, c]) => { P.day = a.leaderboard.map(row); P.week = b.leaderboard.map(row); P.all = c.map(row).sort((x, y) => y[1] - x[1]) }).catch(e => console.info('Showing the saved list:', e.message)).finally(() => { ready = true; list() })
-  // tokens a second of each result, from its pool's start to its delivery (the same figure the console shows), middle value per person
+  // the speed leaderboard, shown when asked: tokens a second of each result, from its pool's start to its
+  // delivery (the same figure the console shows), the mean per person over the results the log still holds
+  const speedBox = $('#speed'), lbSpeed = $('#lb-speed'), speedOpen = $('#speed-open')
+  const fillSpeed = () => { if (lbSpeed) lbSpeed.replaceChildren(...Object.entries(speeds).sort((a, b) => b[1][0] - a[1][0]).map(([name, [v, n]], i) => el('tr', {}, el('td', { textContent: num(i + 1) }), el('td', { textContent: name }), el('td', {}, num(v), el('span', { textContent: ' tok/s' })), el('td', { textContent: num(n) })))) }
+  if (speedOpen && speedBox) speedOpen.onclick = () => { const on = speedBox.hidden; speedBox.hidden = !on; speedOpen.setAttribute('aria-expanded', on); if (on) fillSpeed() }
   get('/api/public_log?limit=2000').then(d => {
     const pools = new Map(), got = new Map()
     for (const e of d.events || []) {
       if (e.type === 'pool_start') pools.set(e.pool, e)
       else if (e.type === 'submission') { const p = pools.get(e.pool); if (!p || !p.steps) continue; const dt = e.ts - p.ts; if (dt > 0) { if (!got.has(e.user)) got.set(e.user, []); got.get(e.user).push(p.steps * 4096 / dt) } }
     }
-    for (const [u, a] of got) { a.sort((x, y) => x - y); const m = a.length >> 1; speeds[u] = Math.round(a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2) }
-    if (ready) list()
+    for (const [u, a] of got) speeds[u] = [Math.round(a.reduce((s, x) => s + x, 0) / a.length), a.length]
+    if (speedBox && !speedBox.hidden) fillSpeed()
   }).catch(() => {})
 }
 

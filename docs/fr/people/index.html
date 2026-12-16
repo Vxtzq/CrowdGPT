@@ -28,10 +28,14 @@
 <div class="lb-top"><fieldset class="theme" id="period"><legend>Période</legend><label><input type="radio" name="period" value="day"><span>Aujourd’hui</span></label><label><input type="radio" name="period" value="week" checked><span>7 jours</span></label><label><input type="radio" name="period" value="all"><span>Depuis le début</span></label></fieldset>
 <label class="field" for="who">Trouver un nom<input id="who" type="search" autocomplete="off" spellcheck="false"></label></div>
 <p class="live" id="lb-say" aria-live="polite"></p>
-<div class="table"><table class="lb"><thead><tr><th scope="col">Place</th><th scope="col">Nom</th><th scope="col">Tokens</th><th scope="col">Vitesse</th><th scope="col">Tâches</th></tr></thead><tbody id="lb"></tbody></table></div>
+<div class="table"><table class="lb"><thead><tr><th scope="col">Place</th><th scope="col">Nom</th><th scope="col">Tokens</th><th scope="col">Tâches</th></tr></thead><tbody id="lb"></tbody></table></div>
 <button type="button" class="plain-button" id="lb-more">Afficher plus</button>
 <p class="live"><svg class="shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Power user, un compte choisi par Vxtzq.</p>
-<p class="live">Les jours sont comptés en UTC. Seules les personnes qui ont un compte sont listées. La vitesse est le débit en tokens par seconde de vos résultats des dernières heures.</p></section>
+<p class="live">Les jours sont comptés en UTC. Seules les personnes qui ont un compte sont listées.</p>
+<p class="live"><button type="button" class="plain-button" id="speed-open" aria-expanded="false">Voir la vitesse par personne</button></p>
+<div id="speed" hidden><h3>Vitesse par personne</h3>
+<p class="live">La vitesse est la moyenne des tokens par seconde de chaque résultat des dernières heures.</p>
+<div class="table"><table class="lb"><thead><tr><th scope="col">Place</th><th scope="col">Nom</th><th scope="col">Vitesse</th><th scope="col">Résultats</th></tr></thead><tbody id="lb-speed"></tbody></table></div></div></section>
 <section class="sec"><h2>Qui écrit le code</h2><p>Les personnes dont les changements figurent dans le programme ou dans le serveur, celles qui en ont fait le plus en tête. Les comptes automatiques ne sont pas listés. N’importe qui peut proposer un changement.</p><ul class="names" id="coders"></ul><p><a href="https://github.com/Vxtzq/CrowdGPT">Le code sur GitHub</a></p></section>
 <section class="sec split"><div><h2>Qui héberge le serveur</h2><p>Le serveur qui coordonne est hébergé par <a href="https://xevex.dev">Xevex</a>. Le modèle et le texte d’entraînement sont stockés sur Hugging Face.</p></div>
 <div><h2>D’autres façons d’aider</h2><ul class="plain-list"><li><a href="../../fr/give-text/index.html">Donner du texte pour l’apprentissage</a></li><li><a href="https://github.com/Vxtzq/CrowdGPT/issues">Signaler quelque chose qui ne marche pas</a></li><li><a href="https://discord.gg/2Shwqj3Xpx">Aider les nouveaux sur Discord</a></li></ul></div></section></div>
