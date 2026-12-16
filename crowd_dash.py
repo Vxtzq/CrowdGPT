@@ -32,6 +32,7 @@ PAST_DAYS_EVERY_S = 6 * 3600
 PAST_DAYS_PAUSE_S = 0.3         # between the per-day history requests, to stay gentle with the server
 STREAK_DAYS = 42
 EPOCH_CELLS = 91
+GOAL_TOKENS = 100_000_000_000   # the planned training run of Crowd-v1.6, as on crowdgpt.net/roadmap
 
 # Log lines worth keeping in the activity list: (prefix, kind). Upload results come from
 # 'task_end' instead, so their log lines are not repeated here.
@@ -547,6 +548,19 @@ def build_board(rows, me, tok_key, n_key, top=100, seconds=None):
     return board
 
 
+def build_goal(total_tokens, week_tokens, now, goal=GOAL_TOKENS):
+    """When the planned tokens would be done at the pace of the last seven days (the server's days=7
+    total over the same period as the Weekly board). None without a total or without a pace."""
+    if isinstance(total_tokens, bool) or not isinstance(total_tokens, (int, float)):
+        return None
+    if isinstance(week_tokens, bool) or not isinstance(week_tokens, (int, float)) or week_tokens <= 0:
+        return None
+    pace = week_tokens / period_seconds("week", now)
+    reached = total_tokens >= goal
+    return {"goal": goal, "done": total_tokens, "perDay": pace * 86400,
+            "at": None if reached else now + (goal - total_tokens) / pace, "reached": reached}
+
+
 ARCH_NAMES = {"pascal": "Pascal", "turing": "Turing", "ampere": "Ampere", "ada": "Ada", "hopper": "Hopper",
               "blackwell_rtx": "Blackwell RTX", "blackwell_dc": "Blackwell DC", "volta": "Volta"}
 BACKEND_NAMES = {"CUDA": "CUDA", "ROCM": "ROCm", "MPS": "Apple MPS", "CPU": "CPU", "XPU": "Intel XPU"}
@@ -741,6 +755,7 @@ class Dash:
         self.daily_rows = None
         self.alltime_rows = None
         self.week_rows = None
+        self.week_total = None
         self.rounds = []
         self.loss_body = None           # /api/loss_history as last fetched, for the next-update grid
         self._stop = threading.Event()
@@ -753,7 +768,7 @@ class Dash:
         self._dl = None                 # the current or last weight download: {from, bytes} then {s, bytes, at}
         self._last_waitnote = None
         self._last_push = 0.0
-        self._t = {"daily": 0.0, "alltime": 0.0, "past": 0.0, "rounds": 0.0}
+        self._t = {"daily": 0.0, "alltime": 0.0, "past": 0.0, "rounds": 0.0, "week": 0.0}
 
     def _load_cache(self):
         try:
@@ -910,6 +925,15 @@ class Dash:
             if isinstance(body, dict):
                 self.loss_body = {"rounds": body.get("rounds"), "pools": body.get("pools")}
             self._t["rounds"] = now
+        if now - self._t["week"] >= ALLTIME_EVERY_S:
+            # the website's Weekly tab, and the pace for the goal date, which needs no account
+            week = self._get("/api/leaderboard/daily", days=7, limit=1000)
+            if isinstance(week, dict):
+                if isinstance(week.get("leaderboard"), list):
+                    self.week_rows = week["leaderboard"]
+                tot = week.get("totalTokens")
+                self.week_total = tot if isinstance(tot, (int, float)) and not isinstance(tot, bool) else None
+            self._t["week"] = now
         me = self.user_fn()
         if not me or me == "anonymous":
             return
@@ -927,9 +951,6 @@ class Dash:
                     self._save_cache()
             self._t["daily"] = now
         if now - self._t["alltime"] >= ALLTIME_EVERY_S:
-            week = self._get("/api/leaderboard/daily", days=7, limit=1000)   # the website's Weekly tab
-            if isinstance(week, dict) and isinstance(week.get("leaderboard"), list):
-                self.week_rows = week["leaderboard"]
             rows = self._get("/api/leaderboard")
             if isinstance(rows, list):
                 self.alltime_rows = rows
@@ -1088,4 +1109,5 @@ class Dash:
             "pending": build_pending(self.loss_body, items),
             "tasks": build_tasks(items, now),
             "total": contributions if personal else None,
+            "goal": build_goal((self.net or {}).get("tokens"), self.week_total, now),
         }

@@ -314,6 +314,27 @@ class BoardTests(unittest.TestCase):
         self.assertNotIn("rate", b["rows"][0])
 
 
+class GoalTests(unittest.TestCase):
+    NOW = dt.datetime(2026, 12, 16, 12, tzinfo=dt.timezone.utc).timestamp()
+
+    def test_date_at_the_week_pace(self):
+        secs = cd.period_seconds("week", self.NOW)
+        g = cd.build_goal(60_000_000_000, 40_000_000_000, self.NOW)
+        self.assertAlmostEqual(g["at"], self.NOW + 40e9 / (40e9 / secs))
+        self.assertAlmostEqual(g["perDay"], 40e9 / secs * 86400)
+        self.assertFalse(g["reached"])
+
+    def test_goal_passed_says_done_and_gives_no_date(self):
+        g = cd.build_goal(101_000_000_000, 30_000_000_000, self.NOW)
+        self.assertTrue(g["reached"])
+        self.assertIsNone(g["at"])
+
+    def test_no_pace_or_no_total_gives_nothing(self):
+        self.assertIsNone(cd.build_goal(60e9, 0, self.NOW))
+        self.assertIsNone(cd.build_goal(60e9, None, self.NOW))
+        self.assertIsNone(cd.build_goal(None, 40e9, self.NOW))
+
+
 class HardwareTests(unittest.TestCase):
     def test_pool_breakdown_reads_as_hardware(self):
         hw = cd.build_hardware({"CUDA-bf16-ada": {"training": 6, "forming": 1, "clients": 13},
@@ -670,7 +691,8 @@ class PollTests(unittest.TestCase):
         if path == "/api/public_log":
             return {"events": self.events.get(q.get("type"), [])}
         if path == "/api/leaderboard/daily" and str(q.get("days")) == "7":
-            return {"participants": 2, "leaderboard": [{"username": "me", "tokens": 3000, "submissions": 30}, {"username": "a", "tokens": 2000, "submissions": 20}]}
+            return {"participants": 2, "totalTokens": 5000,
+                    "leaderboard": [{"username": "me", "tokens": 3000, "submissions": 30}, {"username": "a", "tokens": 2000, "submissions": 20}]}
         if path == "/api/leaderboard/daily":
             d = q.get("date")
             if d and d < self.history_from:            # before the endpoint existed: an empty day
@@ -700,6 +722,13 @@ class PollTests(unittest.TestCase):
         self.assertEqual([o["pool"] for o in outcomes], ["p_mine"])        # the other pool is not ours
         dash.poll()                                                          # already settled: no second outcome
         self.assertEqual(len([e for e in dash.journal.snapshot() if e["kind"] == "outcome"]), 1)
+
+    def test_signed_out_still_gets_the_goal(self):
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "anonymous")
+        dash.poll()
+        snap = dash.snapshot()
+        self.assertEqual((snap["goal"]["done"], snap["goal"]["reached"]), (14_500_000_000, False))
+        self.assertIsNone(snap["board"])
 
     def _uploaded(self, dash):
         dash.observe("task", {"taskId": "t1", "pool": "p_mine", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2})
@@ -783,7 +812,9 @@ class PollTests(unittest.TestCase):
     def test_anonymous_session_asks_only_public_numbers(self):
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "anonymous")
         dash.poll()
-        self.assertEqual(sorted({p for p, _ in self.calls}), ["/api/loss_history", "/api/stats"])
+        self.assertEqual(sorted({p for p, _ in self.calls}), ["/api/leaderboard/daily", "/api/loss_history", "/api/stats"])
+        # only the 7-day total, for the goal date; nothing about today or one's own place
+        self.assertEqual([q.get("days") for p, q in self.calls if p == "/api/leaderboard/daily"], ["7"])
         self.assertIsNone(dash.snapshot()["rank"])
 
     def test_server_down_leaves_the_last_numbers(self):
