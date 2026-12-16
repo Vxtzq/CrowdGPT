@@ -53,7 +53,7 @@ addEventListener('DOMContentLoaded', () => {
   const hex = (x, y, r) => { const h = r * .866, s = r / 2; return `M${(x - r).toFixed(1)} ${y.toFixed(1)}L${(x - s).toFixed(1)} ${(y - h).toFixed(1)}H${(x + s).toFixed(1)}L${(x + r).toFixed(1)} ${y.toFixed(1)}L${(x + s).toFixed(1)} ${(y + h).toFixed(1)}H${(x - s).toFixed(1)}Z` }
   const tells = (node, f) => { node.onpointermove = e => showTip(e.clientX, e.clientY, ...f()); node.onpointerleave = hideTip; return node }
   let chosen = null
-  // ---- your activity: one hexagon per stretch of time, left to right, and what became of each result
+  // ---- your activity: a honeycomb wall of small hexagons, one per stretch of time (first row, then second)
   const hexP = (x, y, r) => { const w = r * .866, s = r / 2; return `M${x.toFixed(1)} ${(y - r).toFixed(1)}L${(x + w).toFixed(1)} ${(y - s).toFixed(1)}V${(y + s).toFixed(1)}L${x.toFixed(1)} ${(y + r).toFixed(1)}L${(x - w).toFixed(1)} ${(y + s).toFixed(1)}V${(y - s).toFixed(1)}Z` }
   const act = (log, now) => {
     // the page may still be a cached copy from before the activity was redrawn (id c-river, class river)
@@ -61,20 +61,22 @@ addEventListener('DOMContentLoaded', () => {
     box.classList.add('act')
     const W = box.clientWidth, seen = now - log.from, hours = Math.min(seen / 3600, W > 900 ? 24 : W > 600 ? 5 : 3), from = now - hours * 3600, span = now - from
     const list = log.mine.filter(p => p.me.ts >= from), joined = list.filter(p => p.passed).length
-    const want = Math.max(8, Math.round(W / 34))
-    const step = [300, 600, 900, 1200, 1800, 3600, 7200, 14400, 28800, 43200, 86400].find(s => span / s <= want) || 86400
-    const N = Math.max(1, Math.round(span / step)), bins = Array.from({ length: N }, () => ({ tokens: 0, model: 0, waiting: 0, dropped: 0, tasks: [] }))
+    const hw = W < 480 ? 14 : W < 820 ? 16 : 18, gap = 2, rows = 2
+    const r = hw / Math.sqrt(3), dx = hw + gap, dy = 1.5 * r + gap * .866
+    const cols = Math.max(4, Math.floor((W - hw / 2) / dx)), N = cols * rows, step = span / N
+    const total = (cols - 1) * dx + dx / 2 + hw, x0 = (W - total) / 2 + hw / 2, padT = 2, H = Math.ceil(padT + 2 * r + (rows - 1) * dy + 28)
+    const cx = i => x0 + (i % cols) * dx + (Math.floor(i / cols) % 2 ? dx / 2 : 0), cy = i => padT + r + Math.floor(i / cols) * dy
+    const bins = Array.from({ length: N }, () => ({ tokens: 0, model: 0, waiting: 0, dropped: 0, tasks: [] }))
     const bucketOf = p => Math.min(N - 1, Math.max(0, Math.floor((p.me.ts - from) / step)))
     for (const p of list) { const b = bins[bucketOf(p)]; b.tokens += p.tokens; b.tasks.push(p); b[p.dropped ? 'dropped' : p.passed ? 'model' : 'waiting'] += p.tokens }
     const high = Math.max(1, ...bins.map(b => b.tokens))
-    const r = Math.min(26, (W / N) / Math.sqrt(3) * .93), stepX = Math.sqrt(3) * r + 1.6, x0 = (W - stepX * N) / 2, padT = 4, H = Math.ceil(padT + 2 * r + 26), cy = padT + r, cx = i => x0 + stepX * (i + .5)
     const pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'group', 'aria-label': tr('Your activity over time: one hexagon per stretch of time. Use the left and right arrow keys to go through your results.') })
-    const tick = Math.max(1, Math.ceil(N / Math.max(2, Math.floor(W / 110))))
-    for (let i = 0; i < N; i += tick) { const x = cx(i); if (x < W - 55) pic.append(svg('text', { x: i === 0 ? 0 : x, y: H - 6, 'text-anchor': i === 0 ? 'start' : 'middle' }, at(from + i * step))) }
+    const tick = Math.max(1, Math.ceil(cols / Math.max(2, Math.floor(W / 110))))
+    for (let j = 0; j < cols; j += tick) { const i = (rows - 1) * cols + j, x = cx(i); if (x < W - 55) pic.append(svg('text', { x: x < 30 ? 0 : x, y: H - 6, 'text-anchor': x < 30 ? 'start' : 'middle' }, at(from + i * step))) }
     pic.append(svg('text', { x: W, y: H - 6, 'text-anchor': 'end' }, tr('Now')))
     const marks = new Map(), pick = (p, own) => { if (own) chosen = p.id; for (const [i, g] of marks) { const on = i === bucketOf(p); g.setAttribute('aria-pressed', on); g.setAttribute('tabindex', on ? 0 : -1) } way(p, p === list.at(-1), now) }
     bins.forEach((b, i) => {
-      const kinds = b.model ? 'g' : b.waiting ? 'you' : b.dropped ? 'off' : 'none', hx = svg('path', { class: 'hex ' + kinds, d: hexP(cx(i), cy, r) })
+      const kinds = b.model ? 'g' : b.waiting ? 'you' : b.dropped ? 'off' : 'none', hx = svg('path', { class: 'hex ' + kinds, d: hexP(cx(i), cy(i), r) })
       hx.style.setProperty('--d', Math.round(i / N * 450) + 'ms')
       if (!b.tokens) { pic.append(hx); return }
       hx.setAttribute('fill-opacity', (0.3 + 0.7 * b.tokens / high).toFixed(2))
