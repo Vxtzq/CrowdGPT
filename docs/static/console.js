@@ -55,7 +55,10 @@ addEventListener('DOMContentLoaded', () => {
   let chosen = null
   // ---- your activity: one bar per stretch of time, split by what became of each result
   const act = (log, now) => {
-    const box = $('#c-act'), W = box.clientWidth, seen = now - log.from, hours = Math.min(seen / 3600, W > 900 ? 24 : W > 600 ? 5 : 3), from = now - hours * 3600, span = now - from
+    // the page may still be a cached copy from before the activity was redrawn (id c-river, class river)
+    const box = $('#c-act') || $('#c-river'), say = $('#c-act-say') || $('#c-river-say'); if (!box) return
+    box.classList.add('act')
+    const W = box.clientWidth, seen = now - log.from, hours = Math.min(seen / 3600, W > 900 ? 24 : W > 600 ? 5 : 3), from = now - hours * 3600, span = now - from
     const list = log.mine.filter(p => p.me.ts >= from), joined = list.filter(p => p.passed).length
     const T = 10, B = 30, H = 200, L = 2, R = 2, base = H - B, want = Math.max(8, Math.round((W - L - R) / 22))
     const step = [300, 600, 900, 1200, 1800, 3600, 7200, 14400, 28800, 43200, 86400].find(s => span / s <= want) || 86400
@@ -84,7 +87,7 @@ addEventListener('DOMContentLoaded', () => {
     box.replaceChildren(pic); box.classList.toggle('first', !box.dataset.done); box.dataset.done = 1
     let busy = 0, until = from; for (const p of [...list].sort((a, b) => a.start - b.start)) { busy += Math.max(0, p.me.ts - Math.max(until, p.start)); until = Math.max(until, p.me.ts) }
     const shown = Math.max(1, Math.round(hours))
-    $('#c-act-say').textContent = list.length ? glue(many(shown, 'The last hour.', 'The last {n} hours.'), many(joined, '{n} result of yours joined the model, out of {all} from everybody.', '{n} results of yours joined the model, out of {all} from everybody.', { all: num(log.all.filter(p => p.passed > from).length) }), tr('You were training {p} of that time.', { p: pct(Math.min(1, busy / Math.max(1, (list.at(-1)?.me.ts || now) - from))) }), tr('Choose a result to follow it.')) : many(shown, 'None of your results arrived in the last hour.', 'None of your results arrived in the last {n} hours.')
+    say.textContent = list.length ? glue(many(shown, 'The last hour.', 'The last {n} hours.'), many(joined, '{n} result of yours joined the model, out of {all} from everybody.', '{n} results of yours joined the model, out of {all} from everybody.', { all: num(log.all.filter(p => p.passed > from).length) }), tr('You were training {p} of that time.', { p: pct(Math.min(1, busy / Math.max(1, (list.at(-1)?.me.ts || now) - from))) }), tr('Choose a result to follow it.')) : many(shown, 'None of your results arrived in the last hour.', 'None of your results arrived in the last {n} hours.')
     const p = list.find(q => q.id === chosen) || list.at(-1); $('#c-way').hidden = $('#c-way-title').hidden = !p; if (p) pick(p, false)
   }
 
@@ -172,14 +175,14 @@ addEventListener('DOMContentLoaded', () => {
     live = { ...(old || { tables: Date.now(), board, week: week.leaderboard, weekAll: week.totalTokens, published: stats.huggingface?.revisionStep || 0 }), log: follow(events, names(me)) }
   }
   const open = async (who, made) => {
-    stop(); me = who; title.textContent = me.username; con.hidden = true; inside.hidden = false; $('#c-example').hidden = !made; leave.hidden = false; tab(location.hash === '#settings'); values(); leave.textContent = made ? tr('Close the example') : tr('Log out'); delete $('#c-act').dataset.done; scrollTo(0, 0)
+    stop(); me = who; title.textContent = me.username; con.hidden = true; inside.hidden = false; $('#c-example').hidden = !made; leave.hidden = false; tab(location.hash === '#settings'); values(); leave.textContent = made ? tr('Close the example') : tr('Log out'); const actBox = $('#c-act') || $('#c-river'); if (actBox) delete actBox.dataset.done; scrollTo(0, 0)
     if (made) { live = { ...made, log: follow(made.events, names(me)) }; return paint() }
     $('#c-now').textContent = tr('One moment…'); days(me); await load().catch(() => {}); if (me === who) paint()
     const fresh = async () => { if (document.hidden || !me) return; try { const token = kept.get(), was = me, n = await ask('/auth/me', null, token); if (me !== was) return; me = n; await load(); if (me === n) paint() } catch (e) { if (e.status === 401) { kept.set(null); show('c-login', tr('Please log in again.')) } } }
     timer = setInterval(fresh, 60000)
   }
   let width = innerWidth; addEventListener('resize', () => { if (innerWidth !== width && me) { width = innerWidth; paint() } })
-  const enter = async () => { try { await open(await ask('/auth/me', null, kept.get())) } catch (e) { if (e.status === 401) kept.set(null); show('c-login', e.status === 401 ? tr('Please log in again.') : LATER) } }
+  const enter = async () => { try { await open(await ask('/auth/me', null, kept.get())) } catch (e) { if (e.status === undefined) console.error(e); if (e.status === 401) kept.set(null); show('c-login', e.status === 401 ? tr('Please log in again.') : LATER) } }
 
   // ---- forms
   for (const b of $$('[data-to]', con)) b.onclick = () => { show(b.dataset.to); $$(`#${b.dataset.to} input`).find(i => i.offsetParent)?.focus() }
@@ -218,7 +221,7 @@ addEventListener('DOMContentLoaded', () => {
       catch (x) { if (x.status === 401) { kept.set(null); show('c-login', tr('Please log in again.')) } else say.textContent = SET[x.message] || WORDS[x.message] || LATER } finally { go.disabled = false }
     }
   }
-  leave.onclick = () => { const was = kept.get(); if (was && Array.isArray(me?.formerUsernames)) ask('/auth/logout', {}, was).catch(() => {}); close(); mark(0); kept.set(null); show('c-login', was ? tr('You are logged out.') : ''); for (const i of ['now', 'since', 'nums', 'act', 'act-say', 'way', 'way-title', 'swarm', 'swarm-say', 'race', 'race-say', 'sum', 'days', 'rows', 'trust', 'v-username', 'v-email']) $('#c-' + i).replaceChildren(); scrollTo(0, 0) }
+  leave.onclick = () => { const was = kept.get(); if (was && Array.isArray(me?.formerUsernames)) ask('/auth/logout', {}, was).catch(() => {}); close(); mark(0); kept.set(null); show('c-login', was ? tr('You are logged out.') : ''); for (const i of ['now', 'since', 'nums', 'act', 'act-say', 'way', 'way-title', 'swarm', 'swarm-say', 'race', 'race-say', 'sum', 'days', 'rows', 'trust', 'v-username', 'v-email']) $('#c-' + i)?.replaceChildren(); scrollTo(0, 0) }
   // the server may not be able to send emails, and then nobody should be told to wait for one
   if (real) fetch(API + '/auth/reset-password', { credentials: 'omit', signal: AbortSignal.timeout(8000) }).then(r => r.ok ? r.text() : '').then(t => { if (t) mailOn(t.includes('data-enabled="true"')) }).catch(() => {})
   if (real) { for (const f of $$('fieldset', con)) f.disabled = false; if (kept.get()) enter() } else $('#c-draft').hidden = false
