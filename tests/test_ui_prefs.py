@@ -91,7 +91,8 @@ ready.forEach(f=>f());
 L.setItem('crowdgpt-user-theme','x');L.removeItem('crowdgpt-user-theme');L.setItem('motd','today');
 setTimeout(()=>console.log(JSON.stringify({first,none,now:L.getItem('crowdgpt-theme'),motd:L.getItem('motd'),calls})),20);
 """ % shim
-        got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout)
+        got = json.loads(subprocess.run(["node", "-"], input=js, capture_output=True, text=True,
+                                        encoding="utf-8", check=True).stdout)
         self.assertEqual(got, {"first": "dark", "none": None, "now": "light", "motd": "today",
                                "calls": [[THEME, "light"], [CSS, "x"], [CSS, None]]})
 
