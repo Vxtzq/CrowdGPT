@@ -569,13 +569,19 @@ def build_goal(total_tokens, week_tokens, now, goal=GOAL_TOKENS):
 
 
 ARCH_NAMES = {"pascal": "Pascal", "turing": "Turing", "ampere": "Ampere", "ada": "Ada", "hopper": "Hopper",
-              "blackwell_rtx": "Blackwell RTX", "blackwell_dc": "Blackwell DC", "volta": "Volta"}
-BACKEND_NAMES = {"CUDA": "CUDA", "ROCM": "ROCm", "MPS": "Apple MPS", "CPU": "CPU", "XPU": "Intel XPU"}
+              "blackwell_rtx": "Blackwell RTX", "blackwell_dc": "Blackwell DC", "volta": "Volta",
+              "rdna4": "RDNA 4 (RX 9000)", "rdna3": "RDNA 3 (RX 7000)", "rdna2": "RDNA 2 (RX 6000)",
+              "rdna1": "RDNA 1 (RX 5000)", "polaris": "Polaris (RX 400/500)", "vega": "Vega",
+              "cdna3": "CDNA 3 (MI300)", "cdna2": "CDNA 2 (MI200)", "cdna1": "CDNA 1 (MI100)",
+              "amd_igpu": "Integrated graphics"}
+BACKEND_NAMES = {"CUDA": "CUDA", "ROCM": "ROCm", "MPS": "Apple MPS", "CPU": "CPU", "XPU": "Intel XPU",
+                 "DIRECTML": "DirectML"}
 
 
 def build_hardware(breakdown):
     """matchmaking.poolBreakdown ('CUDA-bf16-ada': {training, clients, ...}) as readable rows,
-    the most GPUs first. Pools only form between alike hardware, so this is also who you can pair with."""
+    the most GPUs first. Clients are counted under their own card family; a mixed pool's
+    status is counted once, under its first member's family."""
     out = []
     for key, v in (breakdown or {}).items():
         if not isinstance(v, dict):
@@ -584,7 +590,7 @@ def build_hardware(breakdown):
         backend = BACKEND_NAMES.get(parts[0].upper(), parts[0]) if parts else str(key)
         label = [backend] + parts[1:2]
         arch = parts[2] if len(parts) > 2 else ""
-        if arch and arch not in ("unknown", parts[0].lower()):
+        if arch and arch not in ("unknown", "rocm", parts[0].lower()):
             label.append(ARCH_NAMES.get(arch, arch.replace("_", " ").title()))
         out.append({"key": key, "label": ", ".join(label), "pools": v.get("training") or 0,
                     "forming": v.get("forming") or 0, "gpus": v.get("clients") or 0})

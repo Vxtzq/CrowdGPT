@@ -350,9 +350,17 @@ class HardwareTests(unittest.TestCase):
     def test_pool_breakdown_reads_as_hardware(self):
         hw = cd.build_hardware({"CUDA-bf16-ada": {"training": 6, "forming": 1, "clients": 13},
                                 "CUDA-fp32-pascal": {"training": 1, "forming": 0, "clients": 2},
-                                "CPU-fp32-unknown": {"training": 1, "forming": 1, "clients": 3}})
+                                "CPU-fp32-unknown": {"training": 1, "forming": 1, "clients": 3},
+                                "ROCM-bf16-rdna3": {"training": 3, "forming": 0, "clients": 7},
+                                "DIRECTML-fp32-rdna4": {"training": 2, "forming": 0, "clients": 5},
+                                "ROCM-fp32-amd_igpu": {"training": 2, "forming": 0, "clients": 6},
+                                "DIRECTML-fp32-rocm": {"training": 1, "forming": 0, "clients": 4},
+                                "ROCM-bf16-rocm": {"training": 1, "forming": 0, "clients": 1}})
         self.assertEqual([(h["label"], h["pools"], h["gpus"]) for h in hw],
-                         [("CUDA, bf16, Ada", 6, 13), ("CPU, fp32", 1, 3), ("CUDA, fp32, Pascal", 1, 2)])
+                         [("CUDA, bf16, Ada", 6, 13), ("ROCm, bf16, RDNA 3 (RX 7000)", 3, 7),
+                          ("ROCm, fp32, Integrated graphics", 2, 6),
+                          ("DirectML, fp32, RDNA 4 (RX 9000)", 2, 5), ("DirectML, fp32", 1, 4),
+                          ("CPU, fp32", 1, 3), ("CUDA, fp32, Pascal", 1, 2), ("ROCm, bf16", 1, 1)])
         self.assertEqual(cd.build_hardware(None), [])
 
 
