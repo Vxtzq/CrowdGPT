@@ -38,7 +38,7 @@ class _Clean(unittest.TestCase):
         client._reset_attention_choice()
         self._env = mock.patch.dict(os.environ, {}, clear=False)
         self._env.start()
-        for k in ("CROWDGPT_ATTN", "CROWDGPT_COMPILE_BACKEND", "CROWDGPT_ROCM_SDPA"):
+        for k in ("CROWDGPT_ATTN", "CROWDGPT_COMPILE_BACKEND", "CROWDGPT_ROCM_SDPA", "CROWDGPT_ATTN_CHUNK"):
             os.environ.pop(k, None)
 
     def tearDown(self):
@@ -78,12 +78,39 @@ class DefaultOrderTest(_Clean):
 
     def test_rocm_follows_the_sdpa_switch(self):
         with mock.patch.object(torch.version, "hip", "7.2", create=True), \
-                mock.patch.object(client, "_ROCM_SDPA_DEFAULT", "1"):
+                mock.patch.object(client, "_ROCM_SDPA_DEFAULT", "1"), \
+                mock.patch.object(client, "_rocm_gfx", return_value="gfx1102"):
             dev = torch.device("cuda", 0)
             os.environ["CROWDGPT_ROCM_SDPA"] = "0"
             self.assertEqual(client._attn_default_order(dev), ["chunked"])
             os.environ["CROWDGPT_ROCM_SDPA"] = "1"
             self.assertEqual(client._attn_default_order(dev), ["sdpa", "chunked"])
+
+    def test_rdna2_prefers_chunked_with_sdpa_fallback(self):
+        # gfx103x gets chunked first but keeps SDPA as a fallback (the win is only
+        # measured on gfx1030); an explicit CROWDGPT_ROCM_SDPA=1 still forces SDPA.
+        with mock.patch.object(torch.version, "hip", "7.2", create=True), \
+                mock.patch.object(client, "_ROCM_SDPA_DEFAULT", None), \
+                mock.patch.object(client, "_rocm_gfx", return_value="gfx1030"):
+            dev = torch.device("cuda", 0)
+            os.environ.pop("CROWDGPT_ROCM_SDPA", None)
+            self.assertEqual(client._attn_default_order(dev), ["chunked", "sdpa"])
+            os.environ["CROWDGPT_ROCM_SDPA"] = "1"
+            self.assertEqual(client._attn_default_order(dev), ["sdpa", "chunked"])
+
+    def test_chunk_cs_tracks_rdna2_infinity_cache(self):
+        want = {"gfx1030": 256, "gfx1031": 256, "gfx1032": 128, "gfx1033": 128,
+                "gfx1034": 128, "gfx1102": 64, "gfx906": 64, "": 64}
+        for gfx, expect in want.items():
+            with mock.patch.object(client, "_rocm_gfx", return_value=gfx), \
+                    mock.patch.object(client, "_ROCM_CHUNK_CS", None):
+                self.assertEqual(client._rocm_chunk_cs(), expect, gfx)
+
+    def test_chunk_cs_env_override_beats_the_arch(self):
+        with mock.patch.object(client, "_rocm_gfx", return_value="gfx1030"), \
+                mock.patch.object(client, "_ROCM_CHUNK_CS", None), \
+                mock.patch.dict(os.environ, {"CROWDGPT_ATTN_CHUNK": "512"}):
+            self.assertEqual(client._rocm_chunk_cs(), 512)
 
     def test_mx250_device_uses_its_kernel(self):
         dev = torch.device("cuda", 0)

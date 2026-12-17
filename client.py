@@ -3806,8 +3806,17 @@ def _attn_flash_metal(q, k, v):
         return o.transpose(1, 2)
     return _attn_sdpa_chunkbwd(q, k, v) if _SDPA_GQA else _attn_sdpa(q, k, v)
 
-def _attn_chunked(q, k, v, cs=64):
-    """Causal attention in 64-row query chunks with an fp32 softmax."""
+def _attn_chunked(q, k, v, cs=None):
+    """Causal attention in query chunks with an fp32 softmax.
+
+    ``cs`` is the query-chunk size in rows; it defaults to ``_rocm_chunk_cs()``.
+    64 everywhere except RDNA2 (gfx103x), where a larger chunk wins: it amortizes
+    a backward that is launch-bound [dominated by launching many small GPU
+    kernels rather than doing math], and the chunk's score block must fit RDNA2's
+    Infinity Cache [its large on-die L3]. cs=64 was tuned on Apple MPS and a
+    2 GB MX250. Exact for any cs.
+    """
+    if cs is None: cs = _rocm_chunk_cs()
     nh = q.size(1); k = _expand_kv_heads(k, nh); v = _expand_kv_heads(v, nh)
     T = q.size(2); chunks = []
     for i in range(0, T, cs):
@@ -3875,6 +3884,10 @@ def _attn_default_order(device):
     if _is_directml_device(device): return ["sdpa_host"]
     if device.type == 'cuda' and getattr(torch.version, 'hip', None):
         if os.environ.get('CROWDGPT_ROCM_SDPA', _rocm_sdpa_default()) != '0': return ["sdpa", "chunked"]
+        # Chunked-preferred. RDNA2 (gfx103x) keeps SDPA as a fallback: the win is
+        # measured on gfx1030, so an unmeasured part that fails the setup check
+        # still has SDPA to drop to instead of erroring. gfx115x is chunked-only.
+        if _rocm_gfx().startswith("gfx103"): return ["chunked", "sdpa"]
         return ["chunked"]
     # MPS: SDPA's own backward is 77 ms of 84 per block; same forward, chunked backward.
     # flash_metal goes first where its shader compiles: +3.7% over sdpa_chunkbwd end to end
@@ -4020,27 +4033,69 @@ class GroupedQueryAttention(nn.Module):
                 o = _ATTN_KERNELS[nxt](q, k, v)
         return self.wo(o.transpose(1, 2).contiguous().view(B, T, C))
 
-    def _chunked_attn(self, q, k, v, T, cs=64):
+    def _chunked_attn(self, q, k, v, T, cs=None):
         return _attn_chunked(q, k, v, cs)
 
 _ROCM_SDPA_DEFAULT = None
+_ROCM_GFX = None
+_ROCM_CHUNK_CS = None
+
+def _rocm_gfx():
+    """Device 0's ROCm target, bare and lower-cased ("gfx1030"), or "" if there
+    is no ROCm GPU. gcnArchName carries a feature suffix ("gfx1030:sramecc+:
+    xnack-"); the suffix is stripped so callers can match the target exactly."""
+    global _ROCM_GFX
+    if _ROCM_GFX is None:
+        try: _ROCM_GFX = str(torch.cuda.get_device_properties(0).gcnArchName or "").split(":")[0].strip().lower()
+        except Exception: _ROCM_GFX = ""
+    return _ROCM_GFX
+
+def _rocm_chunk_cs():
+    """Chunk size for `_attn_chunked` on this ROCm part (64 off ROCm).
+
+    The kernel is exact for any cs; cs only trades kernel-launch count against
+    wasted causal-diagonal work and the per-chunk score block [B, H, cs, S] fp32
+    (64 MiB at cs=256, bs=2, sl=2048). RDNA2's Infinity Cache [its large on-die
+    L3] is the binding constraint: cs=256's block fits the 128 MB (gfx1030) but
+    spills the 32 MB (gfx1032, RX 6600 XT) and 16 MB (gfx1034, RX 6500 XT), where
+    cs=128's 32 MiB block fits. Measured on gfx1030 (PRO V620, bs=2, sl=2048,
+    fp32): chunked cs=256 is +15% end to end over the SDPA `math` backend [the
+    naive fallback that materializes the full S×S score matrix] (1685 -> 1940
+    tok/s); cs=64 - the historical default, tuned on Apple MPS and a 2 GB MX250 -
+    is launch-bound and a regression there. Only gfx1030 is measured; the other
+    dies are cache-size heuristics. `CROWDGPT_ATTN_CHUNK` overrides.
+    """
+    global _ROCM_CHUNK_CS
+    if _ROCM_CHUNK_CS is not None: return _ROCM_CHUNK_CS
+    cs = 0
+    try: cs = int(os.environ.get("CROWDGPT_ATTN_CHUNK", "0") or 0)
+    except ValueError: cs = 0
+    if cs <= 0:
+        gfx = _rocm_gfx()
+        if gfx.startswith(("gfx1030", "gfx1031")): cs = 256    # Navi 21: 128 MB Infinity Cache (gfx1030 measured)
+        elif gfx.startswith("gfx103"): cs = 128                # smaller-cache RDNA2 (32 MB gfx1032 down to 16 MB gfx1034)
+        else: cs = 64
+    _ROCM_CHUNK_CS = cs
+    return cs
 
 def _rocm_sdpa_default():
     """Whether to try SDPA before the manual chunked attention on ROCm.
 
-    gfx115x (Strix Halo / RDNA3.5 APUs) has no enabled AOTriton flash or
-    memory-efficient backend, so SDPA falls back to the math kernel. Measured on
-    a Radeon 890M (gfx1150), bs4 sl512: 4.79 s/step with SDPA vs 4.09 s/step with
-    the chunked kernel, and 16.8 ms vs 6.3 ms for the attention op alone. Other
+    gfx115x (Strix Halo / RDNA3.5 APUs) has no enabled AOTriton [Triton-compiled
+    fused-attention kernels] flash or memory-efficient backend, so SDPA falls
+    back to the `math` kernel [the naive, unfused path]. Measured on a Radeon
+    890M (gfx1150), bs4 sl512: 4.79 s/step with SDPA vs 4.09 s/step with the
+    chunked kernel, and 16.8 ms vs 6.3 ms for the attention op alone. RDNA2
+    (gfx103x) also prefers the chunked kernel - it beats the SDPA `math` backend
+    there too - but keeps SDPA as a fallback (see `_attn_default_order`). Other
     ROCm parts keep SDPA. `CROWDGPT_ROCM_SDPA` overrides either way.
     """
     global _ROCM_SDPA_DEFAULT
     if _ROCM_SDPA_DEFAULT is not None: return _ROCM_SDPA_DEFAULT
     val = "1"
-    try:
-        gfx = str(torch.cuda.get_device_properties(0).gcnArchName or "")
-        if gfx.startswith("gfx115"): val = "0"
-    except Exception: pass
+    gfx = _rocm_gfx()
+    if gfx.startswith("gfx115"): val = "0"
+    elif gfx.startswith("gfx103"): val = "0"   # RDNA2: chunked first, SDPA kept as fallback
     _ROCM_SDPA_DEFAULT = val
     return val
 
