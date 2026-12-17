@@ -178,3 +178,20 @@ class OrderTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MlxGemmTiles(unittest.TestCase):
+    """The backward's dQ/dK/dV GEMMs are head-dim wide; at 96 MLX's 64-wide tile wastes half of its second tile."""
+
+    def test_head_dim_96_outputs_take_tiles_that_divide_it(self):
+        bm, bn, bk, wm, wn = client._mx_gemm_tiles(96)
+        self.assertEqual(96 % bn, 0)
+        self.assertEqual(client._mx_gemm_tiles(96), client._MX_G_NARROW)
+
+    def test_outputs_that_fill_mlx_tiles_keep_them(self):
+        for n in (64, 128, 512, 2048):
+            self.assertEqual(client._mx_gemm_tiles(n), client._MX_G)
+
+    def test_widths_that_neither_tile_divides_keep_mlx_tiles(self):
+        for n in (72, 80):
+            self.assertEqual(client._mx_gemm_tiles(n), client._MX_G)
