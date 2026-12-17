@@ -101,7 +101,8 @@ jobs:
       # Contributors cannot sign releases in pull requests, nor on their forks, where every
       # pushed branch that touches the client would fail here.
       - name: Release signature matches client files
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !github.event.repository.fork
+        # Linux only, the signature covers the exact bytes of version.txt and a Windows checkout has CRLF.
+        if: runner.os == 'Linux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !github.event.repository.fork
         run: python tools/sign_release.py verify
 
   # The job above stubs torch/numpy/requests, so every test that needs them is skipped there:
