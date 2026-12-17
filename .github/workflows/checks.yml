@@ -15,9 +15,14 @@ on:
 
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     # A normal run takes under 2 min; a hung test otherwise holds the runner for hours.
     timeout-minutes: 5
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12"]
+      fail-fast: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,9 +33,10 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
 
       - name: Python files compile
+        if: runner.os == 'Linux'
         run: git ls-files '*.py' | xargs python -m py_compile
 
       # Web UI route tests use FastAPI's TestClient and skip without it;
@@ -45,6 +51,7 @@ jobs:
         run: python -m pytest
 
       - name: Website changes also land in docs/
+        if: runner.os == 'Linux'
         # GitHub Pages publishes docs/ only (source main:/docs), so a change
         # made only under website/ merges and then never appears on the site.
         # That happened with the status page; the guard refuses the next one.
@@ -58,6 +65,7 @@ jobs:
           python tools/check_site_sync.py --base "$BASE_SHA"
 
       - name: Shell scripts parse
+        if: runner.os == 'Linux'
         run: |
           bash -n install.sh
           bash -n docker/install-deps.sh
@@ -81,6 +89,7 @@ jobs:
         with: {dockerfile: docker/rocm-base.Dockerfile, failure-threshold: error}
 
       - name: Docker Compose overlays validate
+        if: runner.os == 'Linux'
         run: |
           for overlay in cuda cuda-noruntime rocm xpu cpu; do
             docker compose -f docker-compose.yml -f "docker-compose.${overlay}.yml" config -q
@@ -92,7 +101,8 @@ jobs:
       # Contributors cannot sign releases in pull requests, nor on their forks, where every
       # pushed branch that touches the client would fail here.
       - name: Release signature matches client files
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !github.event.repository.fork
+        # Linux only, the signature covers the exact bytes of version.txt and a Windows checkout has CRLF.
+        if: runner.os == 'Linux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !github.event.repository.fork
         run: python tools/sign_release.py verify
 
   # The job above stubs torch/numpy/requests, so every test that needs them is skipped there:
