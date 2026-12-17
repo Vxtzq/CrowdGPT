@@ -14,7 +14,7 @@ for (const i of $$('input[name=theme]')) { i.checked = i.value === (store.get('t
 
 // ---- one small box for details, shared by every picture
 const tip = document.body.appendChild(el('div', { className: 'tip', hidden: true }))
-const showTip = (x, y, head, ...rows) => { tip.replaceChildren(el('b', { textContent: head }), ...rows.flatMap((r, i) => i ? [el('br'), r] : [r])); tip.hidden = false; const b = tip.getBoundingClientRect(), v = window.visualViewport, vx = v ? v.offsetLeft : 0, vy = v ? v.offsetTop : 0, vw = v ? v.width : innerWidth, vh = v ? v.height : innerHeight; tip.style.left = Math.max(vx + 8, Math.min(vx + vw - b.width - 8, x + 16)) + 'px'; tip.style.top = Math.max(vy + 4, Math.min(vy + vh - b.height - 8, y - b.height - 14 < vy + 4 ? y + 20 : y - b.height - 14)) + 'px' }
+const showTip = (x, y, head, ...rows) => { tip.replaceChildren(el('b', { textContent: head }), ...rows.flatMap((r, i) => i ? [el('br'), r] : [r])); tip.hidden = false; const v = window.visualViewport, sc = v ? v.scale : 1, vx = v ? v.offsetLeft : 0, vy = v ? v.offsetTop : 0, vw = v ? v.width : innerWidth, vh = v ? v.height : innerHeight; tip.style.transform = sc > 1 ? `scale(${1 / sc})` : ''; const b = tip.getBoundingClientRect(); tip.style.left = Math.max(vx + 6, Math.min(vx + vw - b.width - 6, x + 12)) + 'px'; tip.style.top = Math.max(vy + 4, Math.min(vy + vh - b.height - 4, y - b.height - 8 < vy + 4 ? y + 14 : y - b.height - 8)) + 'px' }
 const hideTip = () => { tip.hidden = true }
 addEventListener('scroll', hideTip, { passive: true }); window.visualViewport?.addEventListener('scroll', hideTip, { passive: true }); window.visualViewport?.addEventListener('resize', hideTip, { passive: true })
 
