@@ -3884,9 +3884,10 @@ def _attn_default_order(device):
     if _is_directml_device(device): return ["sdpa_host"]
     if device.type == 'cuda' and getattr(torch.version, 'hip', None):
         if os.environ.get('CROWDGPT_ROCM_SDPA', _rocm_sdpa_default()) != '0': return ["sdpa", "chunked"]
-        # Chunked-preferred. RDNA2 (gfx103x) keeps SDPA as a fallback: the win is
-        # measured on gfx1030, so an unmeasured part that fails the setup check
-        # still has SDPA to drop to instead of erroring. gfx115x is chunked-only.
+        # Chunked-preferred, SDPA kept as a fallback: the win is measured on gfx1030,
+        # so a part that fails the setup check drops to SDPA instead of erroring.
+        # Default on gfx1030 only (the measured part); the other RDNA2 dies reach
+        # this line through CROWDGPT_ROCM_SDPA=0. gfx115x is chunked-only.
         if _rocm_gfx().startswith("gfx103"): return ["chunked", "sdpa"]
         return ["chunked"]
     # MPS: SDPA's own backward is 77 ms of 84 per block; same forward, chunked backward.
@@ -4072,7 +4073,7 @@ def _rocm_chunk_cs():
     except ValueError: cs = 0
     if cs <= 0:
         gfx = _rocm_gfx()
-        if gfx.startswith(("gfx1030", "gfx1031")): cs = 256    # Navi 21: 128 MB Infinity Cache (gfx1030 measured)
+        if gfx.startswith(("gfx1030", "gfx1031")): cs = 256    # Navi 21 (gfx1030): 128 MB, measured; Navi 22 (gfx1031): 96 MB
         elif gfx.startswith("gfx103"): cs = 128                # smaller-cache RDNA2 (32 MB gfx1032 down to 16 MB gfx1034)
         else: cs = 64
     _ROCM_CHUNK_CS = cs
@@ -4086,16 +4087,17 @@ def _rocm_sdpa_default():
     back to the `math` kernel [the naive, unfused path]. Measured on a Radeon
     890M (gfx1150), bs4 sl512: 4.79 s/step with SDPA vs 4.09 s/step with the
     chunked kernel, and 16.8 ms vs 6.3 ms for the attention op alone. RDNA2
-    (gfx103x) also prefers the chunked kernel - it beats the SDPA `math` backend
-    there too - but keeps SDPA as a fallback (see `_attn_default_order`). Other
-    ROCm parts keep SDPA. `CROWDGPT_ROCM_SDPA` overrides either way.
+    gfx1030 - the one measured part - also prefers the chunked kernel, keeping
+    SDPA as a fallback (see `_attn_default_order`); the other RDNA2 dies opt in
+    through `CROWDGPT_ROCM_SDPA=0` until someone measures them. Other ROCm parts
+    keep SDPA. `CROWDGPT_ROCM_SDPA` overrides either way.
     """
     global _ROCM_SDPA_DEFAULT
     if _ROCM_SDPA_DEFAULT is not None: return _ROCM_SDPA_DEFAULT
     val = "1"
     gfx = _rocm_gfx()
     if gfx.startswith("gfx115"): val = "0"
-    elif gfx.startswith("gfx103"): val = "0"   # RDNA2: chunked first, SDPA kept as fallback
+    elif gfx == "gfx1030": val = "0"   # the measured RDNA2 part: chunked first, SDPA as fallback
     _ROCM_SDPA_DEFAULT = val
     return val
 

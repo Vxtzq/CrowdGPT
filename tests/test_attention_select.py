@@ -87,8 +87,8 @@ class DefaultOrderTest(_Clean):
             self.assertEqual(client._attn_default_order(dev), ["sdpa", "chunked"])
 
     def test_rdna2_prefers_chunked_with_sdpa_fallback(self):
-        # gfx103x gets chunked first but keeps SDPA as a fallback (the win is only
-        # measured on gfx1030); an explicit CROWDGPT_ROCM_SDPA=1 still forces SDPA.
+        # gfx1030 - the measured part - gets chunked first but keeps SDPA as a
+        # fallback; an explicit CROWDGPT_ROCM_SDPA=1 still forces SDPA.
         with mock.patch.object(torch.version, "hip", "7.2", create=True), \
                 mock.patch.object(client, "_ROCM_SDPA_DEFAULT", None), \
                 mock.patch.object(client, "_rocm_gfx", return_value="gfx1030"):
@@ -97,6 +97,18 @@ class DefaultOrderTest(_Clean):
             self.assertEqual(client._attn_default_order(dev), ["chunked", "sdpa"])
             os.environ["CROWDGPT_ROCM_SDPA"] = "1"
             self.assertEqual(client._attn_default_order(dev), ["sdpa", "chunked"])
+
+    def test_other_rdna2_dies_keep_sdpa_until_measured(self):
+        # Only gfx1030 defaults to chunked; gfx1031 and the smaller-cache dies opt in
+        # through CROWDGPT_ROCM_SDPA=0, which lands on the same chunked-first order.
+        with mock.patch.object(torch.version, "hip", "7.2", create=True), \
+                mock.patch.object(client, "_ROCM_SDPA_DEFAULT", None), \
+                mock.patch.object(client, "_rocm_gfx", return_value="gfx1031"):
+            dev = torch.device("cuda", 0)
+            os.environ.pop("CROWDGPT_ROCM_SDPA", None)
+            self.assertEqual(client._attn_default_order(dev), ["sdpa", "chunked"])
+            os.environ["CROWDGPT_ROCM_SDPA"] = "0"
+            self.assertEqual(client._attn_default_order(dev), ["chunked", "sdpa"])
 
     def test_chunk_cs_tracks_rdna2_infinity_cache(self):
         want = {"gfx1030": 256, "gfx1031": 256, "gfx1032": 128, "gfx1033": 128,

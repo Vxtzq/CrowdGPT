@@ -141,16 +141,20 @@ class UnifiedBudgetTests(unittest.TestCase):
 
 
 class RocmSdpaDefaultTests(unittest.TestCase):
-    """gfx115x has no enabled flash/mem-efficient backend, and chunked attention is faster."""
+    """gfx115x has no enabled flash/mem-efficient backend, and chunked attention is faster.
+    gfx1030 - the one measured RDNA2 part - prefers chunked too; the other RDNA2 dies opt in."""
 
     def setUp(self):
-        self._saved = (client._ROCM_SDPA_DEFAULT, getattr(client.torch, "cuda", None))
+        # _rocm_gfx() caches the first arch it saw, so every card switch in these tests
+        # has to reset it along with the SDPA default.
+        self._saved = (client._ROCM_SDPA_DEFAULT, client._ROCM_GFX, getattr(client.torch, "cuda", None))
 
     def tearDown(self):
-        client._ROCM_SDPA_DEFAULT, client.torch.cuda = self._saved
+        client._ROCM_SDPA_DEFAULT, client._ROCM_GFX, client.torch.cuda = self._saved
 
     def _default(self, arch):
         client._ROCM_SDPA_DEFAULT = None
+        client._ROCM_GFX = None
         client.torch.cuda = _cuda(32.0, 31.0, arch=arch)
         return client._rocm_sdpa_default()
 
@@ -164,8 +168,16 @@ class RocmSdpaDefaultTests(unittest.TestCase):
 
     def test_unsupported_arch_string_falls_back_to_sdpa(self):
         client._ROCM_SDPA_DEFAULT = None
+        client._ROCM_GFX = None
         client.torch.cuda = SimpleNamespace(get_device_properties=lambda idx=0: (_ for _ in ()).throw(RuntimeError("no device")))
         self.assertEqual(client._rocm_sdpa_default(), "1")
+
+    def test_only_gfx1030_defaults_to_chunked_among_rdna2(self):
+        # The win is measured on gfx1030 only; gfx1031 and the smaller-cache dies keep
+        # SDPA until someone measures them (they can opt in via CROWDGPT_ROCM_SDPA=0).
+        self.assertEqual(self._default("gfx1030"), "0")
+        for arch in ("gfx1031", "gfx1032", "gfx1034"):
+            self.assertEqual(self._default(arch), "1", arch)
 
     def test_value_is_cached_after_the_first_probe(self):
         self.assertEqual(self._default("gfx1150"), "0")
