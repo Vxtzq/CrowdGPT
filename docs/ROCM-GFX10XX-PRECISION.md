@@ -106,11 +106,20 @@ Scope of the gfx10xx rule: **measured on gfx1030**; applied family-wide (gfx1010
 because no RDNA1/RDNA2 part has native bf16 math in the ISA. RDNA3 (gfx11xx) and CDNA2+
 (gfx90a, gfx94x) have native bf16 and are unaffected. Unknown archs keep the old behavior.
 
+`_reported_tokens_per_sec()` (the `X-Client-Tokens-Per-Sec` header) now skips the bf16
+estimates for a device that trains in fp32. Before, it always reported the *slower* of the
+bf16/fp32 rates, so a card that switched to fp32 stayed pinned to the bf16 number measured
+before the switch: during the A/B above the coordinator was told 325 tok/s while the client
+actually trained at 1,687, and kept its pools at the bf16-sized 208-step count. Devices that
+still train in bf16 keep the slower-of-the-two cap, which exists to stop a fast rate from
+sizing a task too long for the pool deadline.
+
 ## Validation
 
-- Unit: `_pick_autocast` extracted from the patched file and exercised against stubbed
-  hardware — 12/12 cases (gfx1010/1030/1031 -> fp32; gfx1100/gfx90a/gfx942/CUDA -> bf16;
+- Unit: `tests/test_rocm_fp32_autocast.py` exercises `_pick_autocast` against stubbed
+  hardware — 12 cases (gfx1010/1030/1031 -> fp32; gfx1100/gfx90a/gfx942/CUDA -> bf16;
   both env overrides; `gfx1030:special` suffix; unknown-arch fallback; bf16-unsupported path).
+  The throughput fix above is covered by `tests/test_throughput_header.py`.
 - Integration: patched client run on a real gfx1030 with no other changes — profile line
   `bf16=True (emulated - preferring fp32)`, server assigned an fp32 cohort natively
   (`[COHORT] ... autocast=fp32`), training ran in fp32 at ~1,600+ tok/s.
@@ -120,9 +129,7 @@ because no RDNA1/RDNA2 part has native bf16 math in the ISA. RDNA3 (gfx11xx) and
 - **fp16 autocast + GradScaler**: measured 1,851 tok/s on gfx1030 (~16% over fp32 end-to-end;
   the raw GEMM advantage is larger but non-GEMM ops dominate). Needs a loss-scaling path and
   convergence validation across rounds before it is safe as a default.
-- **Throughput reporting**: the client reported a stale EMA (325 tok/s) to the coordinator
-  while actually running at 1,687 tok/s — the coordinator cannot see real per-client
-  throughput. Worth a separate fix.
+
 - **Attention on gfx10xx**: a chunked/Triton attention path that avoids MATH-backend score
   materialization would cut both memory and time on RDNA2 (the client already ships one for
   other backends; wiring/validating it here is a candidate).

@@ -59,11 +59,24 @@ class HeaderTest(_Base):
         self.record("fp32", 450.0)
         self.assertEqual(client._hardware_headers().get(HEADER), "450")
 
-    def test_slower_precision_is_reported(self):
-        self.record("bf16", 4267.0)
-        self.assertEqual(client._hardware_headers().get(HEADER), "4267")
-        self.record("fp32", 2001.0)
-        self.assertEqual(client._hardware_headers().get(HEADER), "2001")
+    def test_bf16_device_still_reports_the_slower_estimate(self):
+        # A device training in bf16 keeps the old min() cap: the fp32 estimate (about half the
+        # rate on normal hardware) must not size a bf16 pool's task too long.
+        with mock.patch.object(client, "_pick_autocast", return_value=(True, None)):
+            self.record("bf16", 4267.0)
+            self.assertEqual(client._hardware_headers().get(HEADER), "4267")
+            self.record("fp32", 2001.0)
+            self.assertEqual(client._hardware_headers().get(HEADER), "2001")
+
+    def test_fp32_device_ignores_a_stale_bf16_estimate(self):
+        # #338: a gfx10xx card trains in fp32 (bf16 there is emulated and ~5x slower). The bf16
+        # rate measured before the switch must not pin the report at the slow value forever --
+        # the coordinator kept its pools at 208 steps because of it.
+        with mock.patch.object(client, "_pick_autocast", return_value=(False, None)):
+            self.record("bf16", 325.0)
+            self.assertNotIn(HEADER, client._hardware_headers())  # nothing measured in fp32 yet
+            self.record("fp32", 1685.0)
+            self.assertEqual(client._hardware_headers().get(HEADER), "1685")
 
     def test_estimate_follows_recent_tasks(self):
         self.record("fp32", 400.0)
