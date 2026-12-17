@@ -82,7 +82,7 @@ Windows:
 cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.bat && install.bat"
 ```
 
-The installer detects the GPU, installs the matching PyTorch build in its own environment, and adds a `crowdgpt` command and a desktop or Start menu shortcut. On a machine without a display, pass `--headless` to `install.sh`; `--backend` forces a backend.
+The installer detects the GPU, installs the matching PyTorch build in its own environment, and adds a `crowdgpt` command and a desktop or Start menu shortcut. On Linux and macOS the command is in `~/.local/bin`; on Windows `crowdgpt.cmd` and `crowdgpt-uninstall.cmd` are in `%LOCALAPPDATA%\CrowdGPT\bin`, which the installer adds to your user PATH (open a new terminal to use it). On a machine without a display, pass `--headless` to `install.sh`; `--backend` forces a backend.
 
 | OS | Install folder |
 |---|---|
@@ -90,7 +90,7 @@ The installer detects the GPU, installs the matching PyTorch build in its own en
 | macOS | `~/Library/Application Support/CrowdGPT` |
 | Windows | `%LOCALAPPDATA%\CrowdGPT` |
 
-The login, settings and downloaded weights are in `checkpoints/` inside that folder, and the log is `logs/client.log`. `crowdgpt-uninstall` removes the install (on Windows: Settings > Apps > CrowdGPT); `--keep-data` keeps `checkpoints/`. Installs from before 6 December 2026 have an older uninstaller that always deletes `checkpoints/`: run the installer once to replace it. See [Files](https://crowdgpt.net/docs/files/) and [Uninstall](https://crowdgpt.net/docs/uninstall/).
+The login, settings and downloaded weights are in `checkpoints/` inside that folder, and the log is `logs/client.log`. `crowdgpt-uninstall` removes the install (on Windows, so does Settings > Apps > CrowdGPT); `--keep-data` keeps `checkpoints/`. Installs from before 6 December 2026 have an older uninstaller that always deletes `checkpoints/`: run the installer once to replace it. See [Files](https://crowdgpt.net/docs/files/) and [Uninstall](https://crowdgpt.net/docs/uninstall/).
 
 ### Docker
 
