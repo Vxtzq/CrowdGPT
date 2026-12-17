@@ -90,7 +90,7 @@ The installer detects the GPU, installs the matching PyTorch build in its own en
 | macOS | `~/Library/Application Support/CrowdGPT` |
 | Windows | `%LOCALAPPDATA%\CrowdGPT` |
 
-The login, settings and downloaded weights are in `checkpoints/` inside that folder, and the log is `logs/client.log`. `crowdgpt-uninstall` removes the install (on Windows, so does Settings > Apps > CrowdGPT); `--keep-data` keeps `checkpoints/`. Installs from before 6 December 2026 have an older uninstaller that always deletes `checkpoints/`: run the installer once to replace it. See [Files](https://crowdgpt.net/docs/files/) and [Uninstall](https://crowdgpt.net/docs/uninstall/).
+The login, settings and downloaded weights are in `checkpoints/` inside that folder, and the log is `logs/client.log`. `crowdgpt-uninstall` removes the install (on Windows, so does Settings > Apps > CrowdGPT); `--keep-data` keeps `checkpoints/`. Older Windows installs have no `crowdgpt` command yet — auto-update does not add it; run the installer once to add the command and its PATH entry. Installs from before 6 December 2026 have an older uninstaller that always deletes `checkpoints/`: run the installer once to replace it. See [Files](https://crowdgpt.net/docs/files/) and [Uninstall](https://crowdgpt.net/docs/uninstall/).
 
 ### Docker
 
