@@ -8705,6 +8705,21 @@ def _attn_key(device):
     index = device.index if device.index is not None or device.type == "cpu" else 0
     return (device.type, index)
 
+_APPLE_CHIP = None
+
+def _apple_chip_name():
+    """The Mac's chip, e.g. "Apple M1 Max"; "" when unknown. Asked once."""
+    global _APPLE_CHIP
+    if _APPLE_CHIP is not None: return _APPLE_CHIP
+    _APPLE_CHIP = ""
+    if sys.platform != "darwin": return _APPLE_CHIP
+    try:
+        _APPLE_CHIP = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True,
+                                     timeout=5).stdout.strip()
+    except Exception:
+        pass
+    return _APPLE_CHIP
+
 def _attn_default_order(device):
     """The kernels the old inline dispatch tried on ``device``, in its order."""
     if _MX250_ATTN_DEVICE is not None and device == _MX250_ATTN_DEVICE: return ["mx250"]
@@ -8718,8 +8733,11 @@ def _attn_default_order(device):
     if device.type == 'mps':
         order = ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"] if _SDPA_GQA else ["sdpa", "sdpa_expanded"]
         if _FLASH_METAL_OK and HEAD_DIM == 96: order = ["flash_metal"] + order
-        # mlx_metal ahead of it: +10.8% over flash_metal end to end (M1 Max, production shape, 4 rounds).
-        if _MLX_METAL_OK and HEAD_DIM in _MX_TILE: order = ["mlx_metal"] + order
+        # mlx_metal ahead of it on Max/Ultra GPUs: +11.5% over flash_metal end to end (M1 Max, production shape,
+        # 4 rounds). Its GEMM tiles are MLX's pick for that class; other chips can opt in (CROWDGPT_ATTN=mlx_metal
+        # or fastest) until they're measured.
+        if _MLX_METAL_OK and HEAD_DIM in _MX_TILE and _apple_chip_name().endswith(("Max", "Ultra")):
+            order = ["mlx_metal"] + order
         return order
     return ["sdpa", "sdpa_expanded"]
 
@@ -8766,6 +8784,19 @@ def _attn_probe(name, device, sl, dtype, timed=False, reps=3):
     err = (out - ref).abs().max().item()
     if not math.isfinite(err) or err > tol:
         raise ValueError(f"max |diff| {err:.3g} vs the fp32 reference (tolerance {tol:g})")
+    # Gradients too, at a length past one 512-row backward block (blocked backwards fail across blocks).
+    tg = min(int(sl), 640)
+    qkv0 = [torch.randn(1, h, tg, HEAD_DIM, generator=g) for h in (N_HEADS, N_KV_HEADS, N_KV_HEADS)]
+    go = torch.randn(1, N_HEADS, tg, HEAD_DIM, generator=g)
+    ref_in = [t.clone().requires_grad_(True) for t in qkv0]
+    ref_g = torch.autograd.grad(_attn_sdpa_expanded(*ref_in), ref_in, go)
+    dev_in = [t.to(device, dtype=dtype).requires_grad_(True) for t in qkv0]
+    dev_g = torch.autograd.grad(fn(*dev_in), dev_in, go.to(device, dtype=dtype))
+    gtol = 1e-3 if dtype == torch.float32 else 3e-2
+    for gname, a, b in zip(("dq", "dk", "dv"), dev_g, ref_g):
+        rel = ((a.float().cpu() - b).norm() / b.norm()).item()
+        if not math.isfinite(rel) or rel > gtol:
+            raise ValueError(f"{gname} gradient off by {rel:.3g} (relative) vs the fp32 reference at {tg} tokens (tolerance {gtol:g})")
     # Then the training length, forward and backward, which is where kernels fail.
     # Inputs come from a private CPU generator: the global RNG (cohort seeds) is untouched.
     full = [torch.randn(1, h, sl, HEAD_DIM, generator=g).to(device, dtype=dtype) for h in (N_HEADS, N_KV_HEADS, N_KV_HEADS)]

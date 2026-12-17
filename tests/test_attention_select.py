@@ -162,6 +162,30 @@ class SelectTest(_Clean):
             with self.assertRaises(ValueError):
                 client._attn_probe("sdpa", CPU, 32, torch.float32)
 
+    def test_probe_rejects_a_wrong_gradient_past_one_backward_block(self):
+        class BadGradPastBlock(torch.autograd.Function):
+            """Right forward everywhere; gradients 10% off once the sequence is past 512 tokens."""
+            @staticmethod
+            def forward(ctx, x, long):
+                ctx.long = long
+                return x.view_as(x)
+
+            @staticmethod
+            def backward(ctx, g):
+                return (g * 1.1 if ctx.long else g), None
+
+        def kernel(q, k, v):
+            long = q.size(2) > 512
+            return client._attn_sdpa(*(BadGradPastBlock.apply(t, long) for t in (q, k, v)))
+
+        with mock.patch.dict(client._ATTN_KERNELS, {"sdpa": kernel}):
+            client._attn_probe("sdpa", CPU, 512, torch.float32)      # a 512-token check can't see it
+            with self.assertRaisesRegex(ValueError, "gradient"):
+                client._attn_probe("sdpa", CPU, 1024, torch.float32)
+
+    def test_probe_accepts_correct_gradients_at_length(self):
+        client._attn_probe("sdpa", CPU, 1024, torch.float32)
+
 
 class ForwardTest(_Clean):
     def _attn(self):

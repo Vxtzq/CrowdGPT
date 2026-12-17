@@ -60,6 +60,9 @@ class MlxMetalTest(unittest.TestCase):
         for name, g, w in zip(("out", "dq", "dk", "dv"), got, want):
             self.assertLess(_rel(g, w), tol, name)
 
+    def test_passes_the_setup_check_with_gradients_past_one_block(self):
+        client._attn_probe("mlx_metal", MPS, 2048, torch.float32)      # raises if dq/dk/dv are off
+
     def test_matches_float64_within_one_block(self):
         q, k, v = _qkv(T=256)
         self.check(q, k, v, torch.randn(q.shape))
@@ -145,12 +148,24 @@ class OrderTest(unittest.TestCase):
         self.assertIs(client._ATTN_KERNELS["mlx_metal"], client._attn_mlx_metal)
         self.assertIn("mlx_metal", client._ATTN_FORCEABLE)
 
-    def test_default_on_mps_ahead_of_flash_metal(self):
-        # +10.8% end to end over flash_metal on an M1 Max (production shape, 4 rounds).
+    def _order_on(self, chip):
         with mock.patch.object(client, "_SDPA_GQA", True), mock.patch.object(client, "_FLASH_METAL_OK", True), \
-                mock.patch.object(client, "_MLX_METAL_OK", True), mock.patch.object(client, "HEAD_DIM", 96):
-            self.assertEqual(client._attn_default_order(MPS),
-                             ["mlx_metal", "flash_metal", "sdpa_chunkbwd", "sdpa", "sdpa_expanded"])
+                mock.patch.object(client, "_MLX_METAL_OK", True), mock.patch.object(client, "HEAD_DIM", 96), \
+                mock.patch.object(client, "_apple_chip_name", return_value=chip):
+            return client._attn_default_order(MPS)
+
+    def test_default_on_max_and_ultra_ahead_of_flash_metal(self):
+        # +11.5% end to end over flash_metal on an M1 Max (production shape, 4 rounds); its GEMM tiles are
+        # MLX's pick for Max-class GPUs.
+        for chip in ("Apple M1 Max", "Apple M2 Ultra"):
+            self.assertEqual(self._order_on(chip), ["mlx_metal", "flash_metal", "sdpa_chunkbwd", "sdpa", "sdpa_expanded"], chip)
+
+    def test_other_chips_keep_flash_metal_until_measured(self):
+        for chip in ("Apple M1", "Apple M2 Pro", ""):
+            self.assertEqual(self._order_on(chip), ["flash_metal", "sdpa_chunkbwd", "sdpa", "sdpa_expanded"], chip)
+
+    def test_chip_name_is_a_string(self):
+        self.assertIsInstance(client._apple_chip_name(), str)
 
     def test_not_the_default_when_its_shaders_are_unavailable(self):
         with mock.patch.object(client, "_SDPA_GQA", True), mock.patch.object(client, "_FLASH_METAL_OK", True), \
