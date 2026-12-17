@@ -219,8 +219,11 @@ const M = $('#map'); if (M && window.LAND) {
   paint(); views.push(paint)
   // a press (a tap on a phone) picks a country and keeps it in focus; a second press on it lets go
   const pickAt = e => { const b = pic.getBoundingClientRect(), x = (e.clientX - b.left) * W / b.width, y = (e.clientY - b.top) * H / b.height; let iso, near = 9; for (let c = Math.round((x - R) / R / 1.5) - 1, n = c + 2; c <= n; c++) { const k = Math.round(y / hh - .5 - (c % 2) / 2), [X, Y] = xy(c, k), q = Math.hypot(x - X, y - Y); if (q < near && cell.has(c + ',' + k)) { near = q; iso = cell.get(c + ',' + k) } } return iso }
-  const mark = (iso, cx, cy) => { $('.on', pic)?.remove(); light(iso); if (!iso) return hideTip(); pic.append(svg('path', { class: 'on ' + tint(iso), d: draw(LAND.at[iso]) })); showTip(cx, cy, names.of(iso), ...(D ? [now[iso] ? tr('{n} training now', { n: num(now[iso]) }) : seen.has(iso) ? tr('Nobody now, but somebody has been here before') : tr('Nobody yet')] : [])) }
-  const letGo = () => { held = null; light(null); $('.on', pic)?.remove(); hideTip() }
+  const info = el('p', { className: 'map-info' }); M.parentNode.appendChild(info)
+  const setInfo = iso => { if (!iso) { info.textContent = tr('Touch or hover a country'); return } info.replaceChildren(el('b', { textContent: names.of(iso) }), ' — ' + (D ? (now[iso] ? tr('{n} training now', { n: num(now[iso]) }) : seen.has(iso) ? tr('Nobody now, but somebody has been here before') : tr('Nobody yet')) : '')) }
+  setInfo(null)
+  const mark = (iso, cx, cy) => { $('.on', pic)?.remove(); light(iso); if (!iso) { setInfo(null); return hideTip() } pic.append(svg('path', { class: 'on ' + tint(iso), d: draw(LAND.at[iso]) })); setInfo(iso); hideTip() }
+  const letGo = () => { held = null; light(null); $('.on', pic)?.remove(); setInfo(null); hideTip() }
   pic.onpointerdown = e => { const iso = pickAt(e); if (iso && iso === held) return letGo(); held = iso || null; if (iso) mark(iso, e.clientX, e.clientY); else { $('.on', pic)?.remove(); hideTip() } }
   pic.onpointermove = e => { if (e.pointerType === 'mouse') { if (!held) mark(pickAt(e), e.clientX, e.clientY) } else if (held) { const iso = pickAt(e); if (iso && iso !== held) { held = iso; mark(iso, e.clientX, e.clientY) } } }
   pic.onpointerleave = e => { if (e.pointerType === 'mouse' && !held) mark(null) }
