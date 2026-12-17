@@ -53,45 +53,30 @@ addEventListener('DOMContentLoaded', () => {
   const hex = (x, y, r) => { const h = r * .866, s = r / 2; return `M${(x - r).toFixed(1)} ${y.toFixed(1)}L${(x - s).toFixed(1)} ${(y - h).toFixed(1)}H${(x + s).toFixed(1)}L${(x + r).toFixed(1)} ${y.toFixed(1)}L${(x + s).toFixed(1)} ${(y + h).toFixed(1)}H${(x - s).toFixed(1)}Z` }
   const tells = (node, f) => { node.onpointermove = e => showTip(e.clientX, e.clientY, ...f()); node.onpointerleave = hideTip; return node }
   let chosen = null
-  // ---- your activity: a honeycomb wall of small hexagons, one per stretch of time (first row, then second)
-  const hexP = (x, y, r) => { const w = r * .866, s = r / 2; return `M${x.toFixed(1)} ${(y - r).toFixed(1)}L${(x + w).toFixed(1)} ${(y - s).toFixed(1)}V${(y + s).toFixed(1)}L${x.toFixed(1)} ${(y + r).toFixed(1)}L${(x - w).toFixed(1)} ${(y + s).toFixed(1)}V${(y - s).toFixed(1)}Z` }
+  // ---- your latest results: a plain table; a row selects the result the way list below follows
   const act = (log, now) => {
-    // the page may still be a cached copy from before the activity was redrawn (id c-river, class river)
+    // the page may still be a cached copy from before the activity was redrawn (id c-river)
     const box = $('#c-act') || $('#c-river'), say = $('#c-act-say') || $('#c-river-say'); if (!box) return
     box.classList.add('act')
-    const W = box.clientWidth, seen = now - log.from, hours = Math.min(seen / 3600, W > 900 ? 24 : W > 600 ? 5 : 3), from = now - hours * 3600, span = now - from
-    const list = log.mine.filter(p => p.me.ts >= from), joined = list.filter(p => p.passed).length
-    const hw = W < 480 ? 14 : W < 820 ? 16 : 18, gap = 2, rows = 2
-    const r = hw / Math.sqrt(3), dx = hw + gap, dy = 1.5 * r + gap * .866
-    const cols = Math.max(4, Math.floor((W - hw / 2) / dx)), N = cols * rows, step = span / N
-    const total = (cols - 1) * dx + dx / 2 + hw, x0 = (W - total) / 2 + hw / 2, padT = 2, H = Math.ceil(padT + 2 * r + (rows - 1) * dy + 28)
-    const cx = i => x0 + (i % cols) * dx + (Math.floor(i / cols) % 2 ? dx / 2 : 0), cy = i => padT + r + Math.floor(i / cols) * dy
-    const bins = Array.from({ length: N }, () => ({ tokens: 0, model: 0, waiting: 0, dropped: 0, tasks: [] }))
-    const bucketOf = p => Math.min(N - 1, Math.max(0, Math.floor((p.me.ts - from) / step)))
-    for (const p of list) { const b = bins[bucketOf(p)]; b.tokens += p.tokens; b.tasks.push(p); b[p.dropped ? 'dropped' : p.passed ? 'model' : 'waiting'] += p.tokens }
-    const high = Math.max(1, ...bins.map(b => b.tokens))
-    const pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'group', 'aria-label': tr('Your activity over time: one hexagon per stretch of time. Use the left and right arrow keys to go through your results.') })
-    const tick = Math.max(1, Math.ceil(cols / Math.max(2, Math.floor(W / 110))))
-    for (let j = 0; j < cols; j += tick) { const i = (rows - 1) * cols + j, x = cx(i); if (x < W - 55) pic.append(svg('text', { x: x < 30 ? 0 : x, y: H - 6, 'text-anchor': x < 30 ? 'start' : 'middle' }, at(from + i * step))) }
-    pic.append(svg('text', { x: W, y: H - 6, 'text-anchor': 'end' }, tr('Now')))
-    const marks = new Map(), pick = (p, own) => { if (own) chosen = p.id; for (const [i, g] of marks) { const on = i === bucketOf(p); g.setAttribute('aria-pressed', on); g.setAttribute('tabindex', on ? 0 : -1) } way(p, p === list.at(-1), now) }
-    bins.forEach((b, i) => {
-      const kinds = b.model ? 'g' : b.waiting ? 'you' : b.dropped ? 'off' : 'none', hx = svg('path', { class: 'hex ' + kinds, d: hexP(cx(i), cy(i), r) })
-      hx.style.setProperty('--d', Math.round(i / N * 450) + 'ms')
-      if (!b.tokens) { pic.append(hx); return }
-      hx.setAttribute('fill-opacity', (0.3 + 0.7 * b.tokens / high).toFixed(2))
-      const g = svg('g', { class: 'task', role: 'button', tabindex: -1, 'aria-pressed': 'false', 'aria-label': glue(tr('{a} to {b}', { a: at(from + i * step), b: at(from + (i + 1) * step) }), tr('{x} tokens', { x: short(b.tokens) }), many(b.tasks.length, '{n} task', '{n} tasks')) })
-      g.append(hx)
-      tells(g, () => [tr('{a} to {b}', { a: at(from + i * step), b: at(from + (i + 1) * step) }), tr('{x} tokens', { x: short(b.tokens) }), many(b.tasks.length, '{n} task', '{n} tasks')])
-      g.onclick = () => { const ts = b.tasks, k = ts.findIndex(q => q.id === chosen); pick(ts[k < 0 ? ts.length - 1 : (k + 1) % ts.length], true) }
-      g.onkeydown = e => { const k = list.findIndex(q => q.id === chosen), to = { ArrowRight: k + 1, ArrowLeft: k - 1, Home: 0, End: list.length - 1 }[e.key]; if (to !== undefined && list[to]) { e.preventDefault(); pick(list[to], true); marks.get(bucketOf(list[to]))?.focus() } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); g.onclick() } }
-      marks.set(i, g); pic.append(g)
+    const W = box.clientWidth, seen = now - log.from, hours = Math.min(seen / 3600, W > 900 ? 24 : W > 600 ? 5 : 3), from = now - hours * 3600
+    const list = log.mine.filter(p => p.me.ts >= from), joined = list.filter(p => p.passed).length, shown = Math.max(1, Math.round(hours))
+    say.textContent = list.length ? glue(many(shown, 'The last hour.', 'The last {n} hours.'), many(joined, '{n} result of yours joined the model, out of {all} from everybody.', '{n} results of yours joined the model, out of {all} from everybody.', { all: num(log.all.filter(p => p.passed > from).length) }), tr('Choose a result to follow it.')) : many(shown, 'None of your results arrived in the last hour.', 'None of your results arrived in the last {n} hours.')
+    const pick = p => way(p, p === list.at(-1), now)
+    const recent = [...list].sort((a, b) => b.me.ts - a.me.ts).slice(0, 12)
+    const rows = recent.map(p => {
+      const r = el('tr', { className: 'act-row', tabIndex: 0 },
+        el('td', { textContent: at(p.me.ts) }),
+        el('td', { textContent: short(p.tokens) }),
+        el('td', { className: p.dropped ? 'off' : p.passed ? 'g' : 'you', textContent: p.dropped ? tr('Not used') : p.passed ? tr('In the model') : tr('Waiting for the other computer') }))
+      r.setAttribute('aria-pressed', p.id === chosen ? 'true' : 'false')
+      r.onclick = () => { chosen = p.id; act(log, now) }
+      r.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); r.onclick() } }
+      return r
     })
-    box.replaceChildren(pic); box.classList.toggle('first', !box.dataset.done); box.dataset.done = 1
-    let busy = 0, until = from; for (const p of [...list].sort((a, b) => a.start - b.start)) { busy += Math.max(0, p.me.ts - Math.max(until, p.start)); until = Math.max(until, p.me.ts) }
-    const shown = Math.max(1, Math.round(hours))
-    say.textContent = list.length ? glue(many(shown, 'The last hour.', 'The last {n} hours.'), many(joined, '{n} result of yours joined the model, out of {all} from everybody.', '{n} results of yours joined the model, out of {all} from everybody.', { all: num(log.all.filter(p => p.passed > from).length) }), tr('You were training {p} of that time.', { p: pct(Math.min(1, busy / Math.max(1, (list.at(-1)?.me.ts || now) - from))) }), tr('Choose a result to follow it.')) : many(shown, 'None of your results arrived in the last hour.', 'None of your results arrived in the last {n} hours.')
-    const p = list.find(q => q.id === chosen) || list.at(-1); $('#c-way').hidden = $('#c-way-title').hidden = !p; if (p) pick(p, false)
+    box.replaceChildren(el('table', { className: 'act-lb' },
+      el('thead', {}, el('tr', {}, el('th', { textContent: tr('Time') }), el('th', { textContent: tr('Tokens') }), el('th', { textContent: tr('State') }))),
+      el('tbody', {}, ...rows)))
+    const p = list.find(q => q.id === chosen) || list.at(-1); $('#c-way').hidden = $('#c-way-title').hidden = !p; if (p) pick(p)
   }
 
   // ---- one result, from start to publication
