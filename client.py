@@ -962,6 +962,9 @@ DATASET_REPO_ID = "Vxtzq/CrowdGPT"
 TOKENIZER_REPO = "Qwen/Qwen3-0.6B"
 HF_MODEL_REPO_ID = "Vxtzq/Crowd-v1.6"
 USE_HF_WEIGHTS = True
+# Upload bodies go to requests as file objects, not bytes. A bytes body is sent in one write and the
+# timeout then covers all of it, so a 64 MiB chunk with timeout=300 needed ~1.8 Mbit/s up or failed on
+# every retry. A file object goes out in small blocks and the timeout only fires when nothing moves.
 UPLOAD_CHUNK_BYTES = 64 * 1024 * 1024
 MAX_DIRECT_UPLOAD_BYTES = 80 * 1024 * 1024
 # How long a submit (init / chunk / finalize) waits out a transient server or
@@ -5635,7 +5638,7 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
         part_sha = _sha256_hex(part); attempt = 0; chunk_deadline = time.monotonic() + SUBMIT_TRANSIENT_BUDGET_S
         while True:
             try:
-                rr = requests.post(f"{srv}/fl/submit/chunk?uploadId={upload_id}&index={idx}", data=part, headers={**h, "Content-Type": "application/octet-stream", "X-Chunk-Sha256": part_sha}, timeout=300)
+                rr = requests.post(f"{srv}/fl/submit/chunk?uploadId={upload_id}&index={idx}", data=io.BytesIO(part), headers={**h, "Content-Type": "application/octet-stream", "X-Chunk-Sha256": part_sha}, timeout=300)
                 if rr.status_code == 413: raise RuntimeError("CHUNK_TOO_LARGE")
                 rr.raise_for_status(); break
             except KeyboardInterrupt: raise
@@ -7219,7 +7222,7 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
                     _hdr = {"Content-Type": "application/octet-stream", **h}
                     if meta.get("deltaCodec", "off") != "ngd1":
                         _hdr["Content-Encoding"] = "gzip"
-                    r = requests.post(f"{srv}/fl/submit", headers=_hdr, data=body, timeout=600); body = None
+                    r = requests.post(f"{srv}/fl/submit", headers=_hdr, data=io.BytesIO(body), timeout=600); body = None
                     if r.status_code in (413, 429, 500, 502, 503, 504, 524):
                         r = chunked_submit_delta(srv, h, delta_path, meta, emit, se)
                     break
