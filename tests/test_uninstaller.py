@@ -153,7 +153,10 @@ class RemoveTest(_Base):
         target.mkdir()
         (target / "client.py").write_text("x")
         link = self.root / "link"
-        link.symlink_to(target)
+        try:
+            link.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("creating a symlink is not permitted here (on Windows it needs Developer Mode or admin)")
         with mock.patch.object(uninstall, "app_dir", return_value=link):
             rc, _ = self.lines()
         self.assertEqual(rc, 0)

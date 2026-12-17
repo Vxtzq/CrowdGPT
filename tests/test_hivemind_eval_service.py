@@ -258,6 +258,11 @@ class TestLocalArtifacts(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     hes.resolve_local_path(bad)
 
+    def test_resolve_local_path_round_trips_a_platform_file_uri(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "a b.safetensors"
+            self.assertEqual(hes.resolve_local_path(path.as_uri()), path)
+
     def test_read_json_tokens_and_reject_range(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             path = Path(td) / "tokens.json"
@@ -308,7 +313,7 @@ class TestLocalArtifacts(unittest.TestCase):
             loader = hes.FileJobLoader(weights_loader=lambda p: blobs[p.stem])
             job = lcs.LossCheckJob(
                 job_id="j1", base_url=str(base), base_sha256=lc.weights_sha256(BASE),
-                candidate_url=f"file://{candidate}", candidate_sha256=lc.weights_sha256(CANDIDATE),
+                candidate_url=candidate.as_uri(), candidate_sha256=lc.weights_sha256(CANDIDATE),
                 heldout_url=str(held), heldout_sha256=lc.tokens_sha256(TOKENS),
                 window=WINDOW, n=N_WINDOWS, seed=1, created_at=0.0, expires_at=1.0,
             )
