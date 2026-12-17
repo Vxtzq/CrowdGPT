@@ -14,9 +14,9 @@ for (const i of $$('input[name=theme]')) { i.checked = i.value === (store.get('t
 
 // ---- one small box for details, shared by every picture
 const tip = document.body.appendChild(el('div', { className: 'tip', hidden: true }))
-const showTip = (x, y, head, ...rows) => { tip.replaceChildren(el('b', { textContent: head }), ...rows.flatMap((r, i) => i ? [el('br'), r] : [r])); tip.hidden = false; const b = tip.getBoundingClientRect(); tip.style.left = Math.max(8, Math.min(innerWidth - b.width - 8, x + 16)) + 'px'; tip.style.top = (y - b.height - 14 < 4 ? y + 20 : y - b.height - 14) + 'px' }
+const showTip = (x, y, head, ...rows) => { tip.replaceChildren(el('b', { textContent: head }), ...rows.flatMap((r, i) => i ? [el('br'), r] : [r])); tip.hidden = false; const v = window.visualViewport, sc = v ? v.scale : 1, vx = v ? v.offsetLeft : 0, vy = v ? v.offsetTop : 0, vw = v ? v.width : innerWidth, vh = v ? v.height : innerHeight; tip.style.transform = sc > 1 ? `scale(${1 / sc})` : ''; const b = tip.getBoundingClientRect(); tip.style.left = Math.max(vx + 6, Math.min(vx + vw - b.width - 6, x + 12)) + 'px'; tip.style.top = Math.max(vy + 4, Math.min(vy + vh - b.height - 4, y - b.height - 8 < vy + 4 ? y + 14 : y - b.height - 8)) + 'px' }
 const hideTip = () => { tip.hidden = true }
-addEventListener('scroll', hideTip, { passive: true })
+addEventListener('scroll', hideTip, { passive: true }); window.visualViewport?.addEventListener('scroll', hideTip, { passive: true }); window.visualViewport?.addEventListener('resize', hideTip, { passive: true })
 
 // ---- copy buttons
 for (const b of $$('.copy')) b.onclick = async () => {
@@ -139,6 +139,11 @@ views.push(d => {
   const put = (k, v) => { for (const e of $$(`[data-n="${k}"]`)) e.textContent = v }, r = d.rounds, done = r.at(-1), mm = d.stats.matchmaking
   put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', num(done.loss, 2, 2)); put('loss-first', num(startOf(r), 2, 2)); put('choices', num(perplexity(done.loss))); put('choices-first', num(perplexity(startOf(r))))
   put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : tr('Saved copy of the server’s numbers, {t}', { t: clock(d.at) }))
+  // speed across the network: the tokens of the pools merged in the last hour, over that time, to 3 figures, in K or M
+  const hr = d.pools.filter(p => d.at - p.ts <= 3600), tps = hr.length > 1 ? Math.round(hr.reduce((a, p) => a + (p.tokens || 0), 0) / Math.max(60, d.at - hr[0].ts)) : 0
+  const sig3 = n => { const p = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 2); return Math.round(n / p) * p }
+  const rate = n => { const s = sig3(n); return s >= 1e6 ? num(s / 1e6, s >= 1e8 ? 0 : s >= 1e7 ? 1 : 2) + 'M' : s >= 1e3 ? num(s / 1e3, s >= 1e5 ? 0 : s >= 1e4 ? 1 : 2) + 'K' : num(s) }
+  put('tps', tps ? rate(tps) : '–')
   for (const e of $$('[data-n="map-total"]')) e.textContent = tr('{n} computers in {countries} countries, training now', { n: num(d.stats.activeGpus), countries: num(placed(d).length) })
 })
 
@@ -214,8 +219,11 @@ const M = $('#map'); if (M && window.LAND) {
   paint(); views.push(paint)
   // a press (a tap on a phone) picks a country and keeps it in focus; a second press on it lets go
   const pickAt = e => { const b = pic.getBoundingClientRect(), x = (e.clientX - b.left) * W / b.width, y = (e.clientY - b.top) * H / b.height; let iso, near = 9; for (let c = Math.round((x - R) / R / 1.5) - 1, n = c + 2; c <= n; c++) { const k = Math.round(y / hh - .5 - (c % 2) / 2), [X, Y] = xy(c, k), q = Math.hypot(x - X, y - Y); if (q < near && cell.has(c + ',' + k)) { near = q; iso = cell.get(c + ',' + k) } } return iso }
-  const mark = (iso, cx, cy) => { $('.on', pic)?.remove(); light(iso); if (!iso) return hideTip(); pic.append(svg('path', { class: 'on ' + tint(iso), d: draw(LAND.at[iso]) })); showTip(cx, cy, names.of(iso), ...(D ? [now[iso] ? tr('{n} training now', { n: num(now[iso]) }) : seen.has(iso) ? tr('Nobody now, but somebody has been here before') : tr('Nobody yet')] : [])) }
-  const letGo = () => { held = null; light(null); $('.on', pic)?.remove(); hideTip() }
+  const info = el('p', { className: 'map-info' }); M.parentNode.appendChild(info)
+  const setInfo = iso => { if (!iso) { info.textContent = tr('Touch or hover a country'); return } info.replaceChildren(el('b', { textContent: names.of(iso) }), ' — ' + (D ? (now[iso] ? tr('{n} training now', { n: num(now[iso]) }) : seen.has(iso) ? tr('Nobody now, but somebody has been here before') : tr('Nobody yet')) : '')) }
+  setInfo(null)
+  const mark = (iso, cx, cy) => { $('.on', pic)?.remove(); light(iso); if (!iso) { setInfo(null); return hideTip() } pic.append(svg('path', { class: 'on ' + tint(iso), d: draw(LAND.at[iso]) })); setInfo(iso); hideTip() }
+  const letGo = () => { held = null; light(null); $('.on', pic)?.remove(); setInfo(null); hideTip() }
   pic.onpointerdown = e => { const iso = pickAt(e); if (iso && iso === held) return letGo(); held = iso || null; if (iso) mark(iso, e.clientX, e.clientY); else { $('.on', pic)?.remove(); hideTip() } }
   pic.onpointermove = e => { if (e.pointerType === 'mouse') { if (!held) mark(pickAt(e), e.clientX, e.clientY) } else if (held) { const iso = pickAt(e); if (iso && iso !== held) { held = iso; mark(iso, e.clientX, e.clientY) } } }
   pic.onpointerleave = e => { if (e.pointerType === 'mouse' && !held) mark(null) }
@@ -244,7 +252,7 @@ const chart = $('#loss'); if (chart) {
 }
 // ---- people
 const lb = $('#lb'); if (lb && window.PEOPLE) {
-  const P = window.PEOPLE, who = $('#who'), more = $('#lb-more'), say = $('#lb-say'); let period = ($('#period input:checked') || {}).value || 'week', size = 15, ready = false
+  const P = window.PEOPLE, who = $('#who'), more = $('#lb-more'), say = $('#lb-say'); let period = ($('#period input:checked') || {}).value || 'week', size = 15, ready = false, speeds = {}
   const shield = () => { const s = svg('svg', { class: 'shield', viewBox: '0 0 24 24', role: 'img', 'aria-label': tr('Power user') }); s.append(svg('path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' })); s.onpointerenter = e => showTip(e.clientX, e.clientY, tr('Power user')); s.onpointerleave = hideTip; return s }
   const list = () => { if (!ready) return; const q = who.value.trim().toLowerCase(), all = P[period].map((u, i) => [i + 1, ...u]), found = q ? all.filter(u => u[1].toLowerCase().includes(q)) : all, total = P[period].reduce((s, u) => s + u[1], 0)
     lb.replaceChildren(...found.slice(0, size).map(([i, name, tokens, tasks, power]) => { const n = el('td', { textContent: name }); if (power) n.append(shield()); return el('tr', {}, el('td', { textContent: num(i) }), n, el('td', { textContent: !EN ? short(tokens) : tokens >= 1e9 ? num(tokens / 1e9, 2) + ' billion' : tokens >= 1e6 ? num(Math.round(tokens / 1e6)) + ' million' : short(tokens) }), el('td', { textContent: num(tasks) })) }))
@@ -254,6 +262,20 @@ const lb = $('#lb'); if (lb && window.PEOPLE) {
   $('#coders').replaceChildren(...P.code.map(n => el('li', {}, el('a', { href: 'https://github.com/' + encodeURIComponent(n), textContent: n }))))
   const row = u => [u.username, u.tokens ?? u.totalTokens, u.submissions ?? u.contributions, u.power ? 1 : 0], get = async p => { const r = await fetch(API + p, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw Error(r.status); return r.json() }
   Promise.all([get('/api/leaderboard/daily?days=1&limit=1000'), get('/api/leaderboard/daily?days=7&limit=1000'), get('/api/leaderboard')]).then(([a, b, c]) => { P.day = a.leaderboard.map(row); P.week = b.leaderboard.map(row); P.all = c.map(row).sort((x, y) => y[1] - x[1]) }).catch(e => console.info('Showing the saved list:', e.message)).finally(() => { ready = true; list() })
+  // the speed leaderboard, shown when asked: tokens a second of each result, from its pool's start to its
+  // delivery (the same figure the console shows), the mean per person over the results the log still holds
+  const speedBox = $('#speed'), lbSpeed = $('#lb-speed'), speedOpen = $('#speed-open')
+  const fillSpeed = () => { if (lbSpeed) lbSpeed.replaceChildren(...Object.entries(speeds).sort((a, b) => b[1][0] - a[1][0]).map(([name, [v, n]], i) => el('tr', {}, el('td', { textContent: num(i + 1) }), el('td', { textContent: name }), el('td', {}, num(v), el('span', { textContent: ' tok/s' })), el('td', { textContent: num(n) })))) }
+  if (speedOpen && speedBox) speedOpen.onclick = () => { const on = speedBox.hidden; speedBox.hidden = !on; speedOpen.setAttribute('aria-expanded', on); if (on) fillSpeed() }
+  get('/api/public_log?limit=2000').then(d => {
+    const pools = new Map(), got = new Map()
+    for (const e of d.events || []) {
+      if (e.type === 'pool_start') pools.set(e.pool, e)
+      else if (e.type === 'submission') { const p = pools.get(e.pool); if (!p || !p.steps) continue; const dt = e.ts - p.ts; if (dt > 0) { if (!got.has(e.user)) got.set(e.user, []); got.get(e.user).push(p.steps * 4096 / dt) } }
+    }
+    for (const [u, a] of got) speeds[u] = [Math.round(a.reduce((s, x) => s + x, 0) / a.length), a.length]
+    if (speedBox && !speedBox.hidden) fillSpeed()
+  }).catch(() => {})
 }
 
 // ---- giving text: sent only from the real address, never from a draft

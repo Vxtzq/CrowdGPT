@@ -153,7 +153,10 @@ class RemoveTest(_Base):
         target.mkdir()
         (target / "client.py").write_text("x")
         link = self.root / "link"
-        link.symlink_to(target)
+        try:
+            link.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("creating a symlink is not permitted here (on Windows it needs Developer Mode or admin)")
         with mock.patch.object(uninstall, "app_dir", return_value=link):
             rc, _ = self.lines()
         self.assertEqual(rc, 0)
@@ -203,11 +206,14 @@ class LayoutTest(unittest.TestCase):
         self.assertTrue(any(p.endswith("CrowdGPT.app") for p in paths))
         self.assertTrue(any(p.endswith("crowdgpt-uninstall") for p in paths))
 
-    def test_windows_paths_are_shortcuts(self):
+    def test_windows_paths_cover_shortcuts_and_commands(self):
         with mock.patch.object(uninstall, "IS_WIN", True):
             paths = uninstall.integration_paths()
-        self.assertEqual(len(paths), 2)
-        self.assertTrue(all(p.suffix == ".lnk" for p in paths))
+        self.assertEqual([p.name for p in paths].count("CrowdGPT.lnk"), 2)
+        self.assertIn("crowdgpt.cmd", [p.name for p in paths])
+        self.assertIn("crowdgpt-uninstall.cmd", [p.name for p in paths])
+        self.assertEqual(len(paths), 4)
+        self.assertTrue(all(p.suffix in (".lnk", ".cmd") for p in paths))
 
     def test_hf_cache_follows_hf_home(self):
         with mock.patch.dict("os.environ", {"HF_HOME": "/tmp/hf"}):

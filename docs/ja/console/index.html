@@ -34,7 +34,7 @@
 <form id="c-new" method="post" hidden><fieldset disabled><h2>アカウントを作成</h2>
 <label class="field" for="c-name2">アカウント名<input id="c-name2" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="20" pattern="[\p{L}\p{N}_\-]+" required><small>3〜20 文字の英数字、- または _。「参加者」ページで誰でも見られます。</small></label>
 <label class="field" for="c-mail">メール<input id="c-mail" type="email" autocomplete="email" required><small>サイトには表示されません。</small></label>
-<label class="field" for="c-pass2">パスワード<input id="c-pass2" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>6 文字以上。ほかでは使っていないものを選んでください。</small></label>
+<label class="field" for="c-pass2">パスワード<input id="c-pass2" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>8 文字以上。ほかでは使っていないものを選んでください。</small></label>
 <button class="press">アカウントを作成</button><p class="c-say" role="status"></p>
 <p>アカウントをお持ちですか？ <button type="button" class="plain-button" data-to="c-login">ログイン</button></p></fieldset></form>
 <form id="c-lost" method="post" hidden><fieldset disabled><h2>パスワードを忘れましたか？</h2>
@@ -48,9 +48,8 @@
 <div class="c-tabs" role="tablist" aria-label="コンソール"><button type="button" role="tab" id="c-tab-over" aria-controls="c-over" aria-selected="true">概要</button><button type="button" role="tab" id="c-tab-set" aria-controls="c-set" aria-selected="false" tabindex="-1">設定</button></div>
 <div id="c-over" role="tabpanel" aria-labelledby="c-tab-over"><p class="c-now" id="c-now"></p><p class="c-since" id="c-since" hidden></p>
 <dl class="nums" id="c-nums"></dl>
-<section class="sec" data-live><h2>あなたのパソコンからモデルまで</h2><p class="live" id="c-river-say"></p>
-<div class="river" id="c-river"></div>
-<ul class="key c-key"><li><i class="k-you"></i>あなたのパソコン</li><li><i class="k-other"></i>同じタスクをしたパソコン</li><li><i class="k-mine"></i>モデルに入ったあなたの結果</li><li><i class="k-all"></i>ほかのみんなの結果</li></ul>
+<section class="sec" data-live><h2>あなたのパソコンからモデルまで</h2><p class="live" id="c-act-say"></p>
+<div class="act" id="c-act"></div>
 <h3 id="c-way-title"></h3><ol class="way" id="c-way"></ol></section>
 <section class="sec" data-live><h2>みんなの中でのあなたの速さ</h2><p class="live" id="c-swarm-say"></p><div class="swarm" id="c-swarm"></div></section>
 <section class="sec" data-live id="c-race-sec"><h2>次の順位</h2><p class="live" id="c-race-say"></p><div class="race" id="c-race"></div></section>
@@ -68,7 +67,7 @@
 <label class="field" for="c-s-p2">あなたのパスワード<input id="c-s-p2" name="password" type="password" autocomplete="current-password" required></label></form></section>
 <section data-set="newPassword"><h2>パスワード</h2><p class="c-value">表示しません</p><button type="button" class="talk">変更</button>
 <form hidden method="post"><label class="field" for="c-s-p3">今のパスワード<input id="c-s-p3" name="password" type="password" autocomplete="current-password" required></label>
-<label class="field" for="c-s-new">新しいパスワード<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>6 文字以上。ほかでは使っていないものを選んでください。</small></label>
+<label class="field" for="c-s-new">新しいパスワード<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>8 文字以上。ほかでは使っていないものを選んでください。</small></label>
 <label class="check" for="c-s-out"><input id="c-s-out" name="logoutOthers" type="checkbox"><span>ほかのパソコンからもログアウトする。もう一度ログインするまで、それらは学習を止めます。</span></label></form></section>
 <section data-set="others"><h2>ほかのパソコン</h2><p class="c-value">ここ以外のすべてからログアウト</p><button type="button" class="talk">ログアウト</button>
 <form hidden method="post"><p class="c-help">パソコンをなくしたときや、自分のものでないパソコンでログインしたときに使ってください。このアカウントを使っているほかのすべてのパソコンは、もう一度ログインするまで学習を止めます。</p></form></section>

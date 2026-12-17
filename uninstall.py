@@ -8,6 +8,8 @@ Shipped inside the install, so it always matches the layout the installer create
   macOS    app  ~/Library/Application Support/CrowdGPT
                                               cmd ~/.local/bin/crowdgpt   bundle ~/Applications/CrowdGPT.app
   Windows  app  %LOCALAPPDATA%\\CrowdGPT     Start Menu + Desktop shortcuts, HKCU Uninstall key
+                                              cmd %LOCALAPPDATA%\\CrowdGPT\\bin\\crowdgpt.cmd
+                                                  + crowdgpt-uninstall.cmd in the user PATH
 
 Usage
   crowdgpt-uninstall                  GUI (falls back to a console prompt)
@@ -22,7 +24,9 @@ Exit codes: 0 removed or nothing to do, 1 user cancelled, 2 refused (unrecognise
 from __future__ import annotations
 
 import argparse
+import ntpath
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -67,6 +71,74 @@ def _bin_dir() -> Path:
     return home() / ".local" / "bin"
 
 
+# ───────────────────────── Windows user PATH ─────────────────────────
+_WINDOWS_USER_ENV_KEY = r"Environment"
+
+
+def _windows_path_key(entry) -> str:
+    """Normalise one PATH entry for comparison: case, slashes, quotes, %VARS%, trailing slash."""
+    text = re.sub(r"%([^%]+)%", lambda m: os.environ.get(m.group(1), m.group(0)), entry.strip().strip('"'))
+    return ntpath.normcase(ntpath.normpath(text))
+
+
+def _windows_path_without_entry(value, entry) -> tuple[str, bool]:
+    """Return (new_value, changed): drop entries equivalent to entry from value."""
+    raw = value or ""
+    parts = raw.split(";")
+    key = _windows_path_key(entry)
+    kept = [p for p in parts if not (p.strip() and _windows_path_key(p) == key)]
+    if len(kept) == len(parts):
+        return raw, False
+    return ";".join(kept).strip(";"), True
+
+
+def _read_windows_user_path():
+    """(value, regtype) of HKCU\\Environment Path; ("", None) when the value does not exist."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _WINDOWS_USER_ENV_KEY, 0, winreg.KEY_READ) as k:
+            return winreg.QueryValueEx(k, "Path")
+    except FileNotFoundError:
+        return "", None
+
+
+def _broadcast_environment_change() -> None:
+    try:
+        import ctypes
+        ctypes.windll.user32.SendMessageTimeoutW(
+            0xFFFF, 0x001A, 0, ctypes.c_wchar_p("Environment"), 0x0002, 5000, None)
+    except Exception:
+        pass
+
+
+def _write_windows_user_path(value, regtype) -> None:
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _WINDOWS_USER_ENV_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, "Path", 0, regtype or winreg.REG_EXPAND_SZ, value)
+    _broadcast_environment_change()
+
+
+def _remove_windows_path_entry(bin_dir: Path, log, dry_run: bool = False) -> bool:
+    try:
+        value, regtype = _read_windows_user_path()
+    except Exception as exc:
+        log(f"  could not read the user PATH ({exc})")
+        return False
+    new, changed = _windows_path_without_entry(str(value or ""), str(bin_dir))
+    if not changed:
+        return False
+    if dry_run:
+        log(f"  would remove {bin_dir} from the user PATH")
+        return True
+    try:
+        _write_windows_user_path(new, regtype)
+    except Exception as exc:
+        log(f"  failed  to update the user PATH ({exc})")
+        return False
+    log(f"  removed {bin_dir} from the user PATH")
+    return True
+
+
 def integration_paths() -> list[Path]:
     """Launchers, desktop entries, icons, bundles: everything outside the app directory.
 
@@ -78,7 +150,9 @@ def integration_paths() -> list[Path]:
         start = Path(os.environ.get("APPDATA") or home()) / "Microsoft" / "Windows" / \
             "Start Menu" / "Programs"
         desktop = Path(os.environ.get("USERPROFILE") or home()) / "Desktop"
-        return [start / f"{APP_NAME}.lnk", desktop / f"{APP_NAME}.lnk"]
+        bin_dir = app_dir() / "bin"
+        return [start / f"{APP_NAME}.lnk", desktop / f"{APP_NAME}.lnk",
+                bin_dir / "crowdgpt.cmd", bin_dir / "crowdgpt-uninstall.cmd"]
     if IS_MAC:
         return [
             _bin_dir() / "crowdgpt",
@@ -214,6 +288,8 @@ def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
                     _rm(p, set(), log)
         # A directory that exists but is not an install is a bad CROWDGPT_HOME, not a
         # no-op: say so instead of pretending the removal worked.
+        if IS_WIN:
+            _remove_windows_path_entry(app / "bin", log, dry_run)
         return 2 if exists else 0
 
     keep: set[str] = set(KEEP_ON_DATA) | set(KEEP_TO_FINISH) if keep_data else set()
@@ -231,6 +307,11 @@ def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
                 log(f"  would remove {p}")
             else:
                 _rm(p, set(), log)
+
+    if IS_WIN:
+        # Windows self-delete removes the whole app directory, so the PATH entry is
+        # never kept behind to dangle.
+        _remove_windows_path_entry(app / "bin", log, dry_run)
 
     if dry_run:
         for child in sorted(app.iterdir()):

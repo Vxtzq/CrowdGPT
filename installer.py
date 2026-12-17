@@ -33,6 +33,7 @@ import argparse
 import base64
 import importlib.util
 import json
+import ntpath
 import os
 import platform
 import re
@@ -600,6 +601,63 @@ def _webview_backend_ok() -> bool:
         return True
     except Exception:
         return False
+
+
+# ---------- Windows user PATH ----------
+_WINDOWS_USER_ENV_KEY = r"Environment"
+
+
+def _windows_path_key(entry):
+    """Normalise one PATH entry for comparison: case, slashes, quotes, %VARS%, trailing slash."""
+    text = re.sub(r"%([^%]+)%", lambda m: os.environ.get(m.group(1), m.group(0)), entry.strip().strip('"'))
+    return ntpath.normcase(ntpath.normpath(text))
+
+
+def _windows_path_with_entry(value, entry):
+    """Return (new_value, changed): append entry unless an equivalent one is already in value."""
+    raw = value or ""
+    parts = raw.split(";")
+    key = _windows_path_key(entry)
+    if any(p.strip() and _windows_path_key(p) == key for p in parts):
+        return raw, False
+    body = raw.rstrip(";")
+    return (body + ";" if body else "") + entry, True
+
+
+def _read_windows_user_path():
+    """(value, regtype) of HKCU\\Environment Path; ("", None) when the value does not exist."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _WINDOWS_USER_ENV_KEY, 0, winreg.KEY_READ) as k:
+            return winreg.QueryValueEx(k, "Path")
+    except FileNotFoundError:
+        return "", None
+
+
+def _broadcast_environment_change():
+    try:
+        import ctypes
+        ctypes.windll.user32.SendMessageTimeoutW(
+            0xFFFF, 0x001A, 0, ctypes.c_wchar_p("Environment"), 0x0002, 5000, None)
+    except Exception:
+        pass
+
+
+def _write_windows_user_path(value, regtype):
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _WINDOWS_USER_ENV_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, "Path", 0, regtype or winreg.REG_EXPAND_SZ, value)
+    _broadcast_environment_change()
+
+
+def _add_windows_user_path(entry):
+    """Add entry to HKCU\\Environment Path; return True if written, False if already present."""
+    value, regtype = _read_windows_user_path()
+    new, changed = _windows_path_with_entry(str(value or ""), entry)
+    if not changed:
+        return False
+    _write_windows_user_path(new, regtype)
+    return True
 
 
 # ============================================================
@@ -1765,9 +1823,7 @@ StartupNotify=true
             self.log(f"⚠ {bin_dir} not on PATH — add: export PATH=\"$HOME/.local/bin:$PATH\"", "warn")
 
     def _install_windows_integration(self):
-        """Windows: .pyw launcher + Start Menu + Desktop shortcut + Add/Remove Programs."""
-        import winreg
-
+        """Windows: .pyw launcher + commands on PATH + Start Menu + Desktop shortcut + Add/Remove Programs."""
         app_dir = self.installed_app_dir
         venv_py = self.installed_venv_py
         venv_pyw = venv_py.parent / "pythonw.exe"
@@ -1784,6 +1840,22 @@ StartupNotify=true
             f"runpy.run_path(r'{client_py}', run_name='__main__')\n",
             encoding="utf-8",
         )
+
+        # crowdgpt / crowdgpt-uninstall commands: a bin directory added to the user PATH, so
+        # the README's `crowdgpt --headless` etc. work in a new terminal. %~dp0 is the bin
+        # directory; the .cmd files stay ASCII whatever the user's profile path contains.
+        bin_dir = app_dir / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        (bin_dir / "crowdgpt.cmd").write_bytes(
+            b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\client.py" %*\r\n')
+        (bin_dir / "crowdgpt-uninstall.cmd").write_bytes(
+            b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\uninstall.py" %*\r\n')
+        try:
+            _add_windows_user_path(str(bin_dir))
+            self.log(f"Command: crowdgpt  ({bin_dir}; open a new terminal to use it)", "ok")
+        except Exception as e:
+            self.log(f"Could not add {bin_dir} to the user PATH: {e}. "
+                     "Add it manually to use the crowdgpt command.", "warn")
 
         # Icon for the shortcut. A .lnk can only point at .ico/.exe/.dll (a .png
         # silently falls back to the pythonw.exe icon), and the repo ships no .ico,
@@ -1836,6 +1908,7 @@ StartupNotify=true
             pass
 
         try:
+            import winreg
             uninstall_key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CrowdGPT"
             uninstaller = app_dir / "uninstall.py"
             quiet = app_dir / "uninstall-quiet.bat"

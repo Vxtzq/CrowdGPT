@@ -34,7 +34,7 @@
 <form id="c-new" method="post" hidden><fieldset disabled><h2>创建账号</h2>
 <label class="field" for="c-name2">账号名<input id="c-name2" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="20" pattern="[\p{L}\p{N}_\-]+" required><small>3 到 20 个字母、数字、- 或 _。所有人都能在“人员”页面上看到它。</small></label>
 <label class="field" for="c-mail">邮箱<input id="c-mail" type="email" autocomplete="email" required><small>它不会显示在网站上。</small></label>
-<label class="field" for="c-pass2">密码<input id="c-pass2" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>至少 6 个字符。选一个你在别处没用过的密码。</small></label>
+<label class="field" for="c-pass2">密码<input id="c-pass2" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>至少 8 个字符。选一个你在别处没用过的密码。</small></label>
 <button class="press">创建账号</button><p class="c-say" role="status"></p>
 <p>已经有账号了？ <button type="button" class="plain-button" data-to="c-login">登录</button></p></fieldset></form>
 <form id="c-lost" method="post" hidden><fieldset disabled><h2>忘记密码了？</h2>
@@ -48,9 +48,8 @@
 <div class="c-tabs" role="tablist" aria-label="控制台"><button type="button" role="tab" id="c-tab-over" aria-controls="c-over" aria-selected="true">概览</button><button type="button" role="tab" id="c-tab-set" aria-controls="c-set" aria-selected="false" tabindex="-1">设置</button></div>
 <div id="c-over" role="tabpanel" aria-labelledby="c-tab-over"><p class="c-now" id="c-now"></p><p class="c-since" id="c-since" hidden></p>
 <dl class="nums" id="c-nums"></dl>
-<section class="sec" data-live><h2>从你的电脑到模型</h2><p class="live" id="c-river-say"></p>
-<div class="river" id="c-river"></div>
-<ul class="key c-key"><li><i class="k-you"></i>你的电脑</li><li><i class="k-other"></i>做同一个任务的另一台电脑</li><li><i class="k-mine"></i>你的结果，已在模型中</li><li><i class="k-all"></i>其他所有人的</li></ul>
+<section class="sec" data-live><h2>从你的电脑到模型</h2><p class="live" id="c-act-say"></p>
+<div class="act" id="c-act"></div>
 <h3 id="c-way-title"></h3><ol class="way" id="c-way"></ol></section>
 <section class="sec" data-live><h2>你的速度在所有人中的位置</h2><p class="live" id="c-swarm-say"></p><div class="swarm" id="c-swarm"></div></section>
 <section class="sec" data-live id="c-race-sec"><h2>下一个名次</h2><p class="live" id="c-race-say"></p><div class="race" id="c-race"></div></section>
@@ -68,7 +67,7 @@
 <label class="field" for="c-s-p2">你的密码<input id="c-s-p2" name="password" type="password" autocomplete="current-password" required></label></form></section>
 <section data-set="newPassword"><h2>密码</h2><p class="c-value">不显示</p><button type="button" class="talk">修改</button>
 <form hidden method="post"><label class="field" for="c-s-p3">你现在的密码<input id="c-s-p3" name="password" type="password" autocomplete="current-password" required></label>
-<label class="field" for="c-s-new">新密码<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>至少 6 个字符。选一个你在别处没用过的密码。</small></label>
+<label class="field" for="c-s-new">新密码<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>至少 8 个字符。选一个你在别处没用过的密码。</small></label>
 <label class="check" for="c-s-out"><input id="c-s-out" name="logoutOthers" type="checkbox"><span>同时退出我其他电脑上的登录。在你重新登录之前，它们会停止训练。</span></label></form></section>
 <section data-set="others"><h2>其他电脑</h2><p class="c-value">退出除这里以外所有地方的登录</p><button type="button" class="talk">退出登录</button>
 <form hidden method="post"><p class="c-help">如果你丢了一台电脑，或者在不属于你的电脑上登录过，就用这个。用这个账号的其他所有电脑都会停止训练，直到你在上面重新登录。</p></form></section>

@@ -34,7 +34,7 @@
 <form id="c-new" method="post" hidden><fieldset disabled><h2>Konto erstellen</h2>
 <label class="field" for="c-name2">Kontoname<input id="c-name2" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="20" pattern="[\p{L}\p{N}_\-]+" required><small>3 bis 20 Buchstaben, Zahlen, - oder _. Alle können ihn auf der Seite Mitwirkende sehen.</small></label>
 <label class="field" for="c-mail">E-Mail<input id="c-mail" type="email" autocomplete="email" required><small>Sie wird auf der Website nicht angezeigt.</small></label>
-<label class="field" for="c-pass2">Passwort<input id="c-pass2" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>Mindestens 6 Zeichen. Nimm eins, das du nirgendwo sonst verwendest.</small></label>
+<label class="field" for="c-pass2">Passwort<input id="c-pass2" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>Mindestens 8 Zeichen. Nimm eins, das du nirgendwo sonst verwendest.</small></label>
 <button class="press">Konto erstellen</button><p class="c-say" role="status"></p>
 <p>Du hast schon eins? <button type="button" class="plain-button" data-to="c-login">Anmelden</button></p></fieldset></form>
 <form id="c-lost" method="post" hidden><fieldset disabled><h2>Passwort vergessen?</h2>
@@ -48,9 +48,8 @@
 <div class="c-tabs" role="tablist" aria-label="Konsole"><button type="button" role="tab" id="c-tab-over" aria-controls="c-over" aria-selected="true">Übersicht</button><button type="button" role="tab" id="c-tab-set" aria-controls="c-set" aria-selected="false" tabindex="-1">Einstellungen</button></div>
 <div id="c-over" role="tabpanel" aria-labelledby="c-tab-over"><p class="c-now" id="c-now"></p><p class="c-since" id="c-since" hidden></p>
 <dl class="nums" id="c-nums"></dl>
-<section class="sec" data-live><h2>Von deinem Computer ins Modell</h2><p class="live" id="c-river-say"></p>
-<div class="river" id="c-river"></div>
-<ul class="key c-key"><li><i class="k-you"></i>Dein Computer</li><li><i class="k-other"></i>Der Computer, der dieselbe Aufgabe hatte</li><li><i class="k-mine"></i>Deine Ergebnisse im Modell</li><li><i class="k-all"></i>Die aller anderen</li></ul>
+<section class="sec" data-live><h2>Von deinem Computer ins Modell</h2><p class="live" id="c-act-say"></p>
+<div class="act" id="c-act"></div>
 <h3 id="c-way-title"></h3><ol class="way" id="c-way"></ol></section>
 <section class="sec" data-live><h2>Deine Geschwindigkeit unter allen</h2><p class="live" id="c-swarm-say"></p><div class="swarm" id="c-swarm"></div></section>
 <section class="sec" data-live id="c-race-sec"><h2>Der nächste Platz</h2><p class="live" id="c-race-say"></p><div class="race" id="c-race"></div></section>
@@ -68,7 +67,7 @@
 <label class="field" for="c-s-p2">Dein Passwort<input id="c-s-p2" name="password" type="password" autocomplete="current-password" required></label></form></section>
 <section data-set="newPassword"><h2>Passwort</h2><p class="c-value">Wird nicht angezeigt</p><button type="button" class="talk">Ändern</button>
 <form hidden method="post"><label class="field" for="c-s-p3">Dein jetziges Passwort<input id="c-s-p3" name="password" type="password" autocomplete="current-password" required></label>
-<label class="field" for="c-s-new">Neues Passwort<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>Mindestens 6 Zeichen. Nimm eins, das du nirgendwo sonst verwendest.</small></label>
+<label class="field" for="c-s-new">Neues Passwort<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>Mindestens 8 Zeichen. Nimm eins, das du nirgendwo sonst verwendest.</small></label>
 <label class="check" for="c-s-out"><input id="c-s-out" name="logoutOthers" type="checkbox"><span>Auch meine anderen Computer abmelden. Sie trainieren nicht weiter, bis du dich dort wieder anmeldest.</span></label></form></section>
 <section data-set="others"><h2>Andere Computer</h2><p class="c-value">Überall abmelden außer hier</p><button type="button" class="talk">Abmelden</button>
 <form hidden method="post"><p class="c-help">Nutze das, wenn du einen Computer verloren hast oder dich auf einem angemeldet hast, der nicht dir gehört. Alle anderen Computer mit diesem Konto hören auf zu trainieren, bis du dich dort wieder anmeldest.</p></form></section>

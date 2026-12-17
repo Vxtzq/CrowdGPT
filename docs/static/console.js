@@ -13,7 +13,7 @@ addEventListener('DOMContentLoaded', () => {
   }
 
   // ---- words
-  const LATER = tr('The server can’t be reached right now. Try again in a moment.'), WORDS = { 'Username taken': tr('That name is already taken.'), 'Email registered': tr('There is already an account with this email.'), 'Username 3-20 chars': tr('The name needs 3 to 20 characters.'), 'Invalid chars': tr('The name can only have letters, numbers, - and _.'), 'Prohibited words': tr('Please choose another name.'), 'Invalid email': tr('Check the email address.'), 'Password too short': tr('The password needs at least 6 characters.') }
+  const LATER = tr('The server can’t be reached right now. Try again in a moment.'), WORDS = { 'Username taken': tr('That name is already taken.'), 'Email registered': tr('There is already an account with this email.'), 'Username 3-20 chars': tr('The name needs 3 to 20 characters.'), 'Invalid chars': tr('The name can only have letters, numbers, - and _.'), 'Prohibited words': tr('Please choose another name.'), 'Invalid email': tr('Check the email address.'), 'Password too short': tr('The password needs at least 8 characters.') }
   const why = (e, fresh) => e.status === 401 ? tr('That name and password don’t match.') : e.status === 403 ? (fresh ? tr('That name can’t be used.') : tr('This account is suspended.')) : e.status === 429 ? (fresh ? tr('Too many tries from your connection. Try again in an hour.') : tr('Too many tries. Wait ten minutes and try again.')) : WORDS[e.message] || LATER
   // a text that depends on a number: the build finds both forms of every many(...) call, and each language picks its own with PluralRules
   const rule = new Intl.PluralRules(LANG), many = (n, one, more, v = {}) => tr(rule.select(n) === 'one' ? one : more, { n: num(n), ...v })
@@ -53,32 +53,29 @@ addEventListener('DOMContentLoaded', () => {
   const hex = (x, y, r) => { const h = r * .866, s = r / 2; return `M${(x - r).toFixed(1)} ${y.toFixed(1)}L${(x - s).toFixed(1)} ${(y - h).toFixed(1)}H${(x + s).toFixed(1)}L${(x + r).toFixed(1)} ${y.toFixed(1)}L${(x + s).toFixed(1)} ${(y + h).toFixed(1)}H${(x - s).toFixed(1)}Z` }
   const tells = (node, f) => { node.onpointermove = e => showTip(e.clientX, e.clientY, ...f()); node.onpointerleave = hideTip; return node }
   let chosen = null
-  const river = (log, now) => {
-    const box = $('#c-river'), W = box.clientWidth, seen = now - log.from, hours = Math.min(seen / 3600, W > 900 ? 24 : W > 600 ? 5 : 3), from = now - hours * 3600, x = t => (t - from) / (now - from) * (W - 12)
-    const list = log.mine.filter(p => (p.passed || p.dropped || now) > from), end = p => p.passed || p.dropped || now, lanes = []
-    for (const p of [...list].sort((a, b) => a.start - b.start)) { let k = lanes.findIndex(t => x(t) + 12 < x(p.start)); if (k < 0) k = lanes.push(0) - 1; lanes[k] = end(p); p.lane = k }
-    const laneH = lanes.length > 6 ? 24 : lanes.length > 3 ? 32 : 42, top = 8, mid = top + Math.max(1, lanes.length) * laneH + 12, r = 9, dx = r * 1.5, hh = r * Math.sqrt(3), cols = new Map()
-    for (const p of log.all) if (p.join && p.join.ts > from) { const c = Math.floor(x(p.join.ts) / dx); cols.has(c) ? cols.get(c).push(p) : cols.set(c, [p]) }
-    const high = Math.max(3, ...[...cols.values()].map(c => c.length + .5)), base = mid + high * hh + 10, H = base + 26, pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'group', 'aria-label': tr('Your tasks over time, and where each one joined the model. Use the left and right arrow keys to go through them.') }); let off = '', on = ''
-    const every = hours > 4 ? 3600 : 1800, zone = new Date().getTimezoneOffset() * 60
-    for (let t = Math.ceil((from - zone) / every) * every + zone; x(t) < W - 56; t += every) pic.append(svg('line', { class: 'grid', x1: x(t), x2: x(t), y1: 0, y2: base }), svg('text', { x: x(t), y: H - 5, 'text-anchor': x(t) < 20 ? 'start' : 'middle' }, at(t)))
-    pic.append(svg('text', { x: W, y: H - 5, 'text-anchor': 'end' }, tr('Now')))
-    for (const [c, stack] of cols) stack.sort((a, b) => !!b.me - !!a.me).forEach((p, k) => { const X = (c + .5) * dx, Y = base - 2 - (k + .5 + (c % 2) / 2) * hh; if (p.me) on += hex(X, Y, r - .6); else off += hex(X, Y, r - .9) })
-    pic.append(svg('path', { class: 'off', d: off }))
-    const marks = list.map((p, i) => {
-      const a = Math.max(0, x(p.start)), b = x(p.me.ts), e = x(end(p)), y = top + p.lane * laneH, thick = laneH > 30 ? 11 : 8, thin = laneH > 30 ? 5 : 4, two = y + thick + 2, g = svg('g', { class: 'task', role: 'button', tabindex: -1, 'aria-pressed': 'false', 'aria-label': glue(tr('Result at {t}, {v} tokens a second.', { t: at(p.me.ts), v: speed(p.me.speed) }), p.join ? tr('It joined the model as step {n}.', { n: num(p.join.step) }) : p.dropped ? tr('It wasn’t used.') : tr('Waiting for the other computer.')) })
-      g.style.setProperty('--d', Math.round(i / list.length * 500) + 'ms')
-      g.append(svg('rect', { class: 'back', x: a - 3, y: y - 5, width: Math.max(6, e - a) + 15, height: thick + thin + 12 }))
-      g.append(svg('rect', { class: 'you', x: a, y, width: Math.max(2, b - a), height: thick })); if (p.other) g.append(svg('rect', { class: 'other', x: a, y: two, width: Math.max(2, x(p.other.ts) - a), height: thin })); else if (!p.dropped) g.append(svg('rect', { class: 'wait', x: a + 1, y: two + 1, width: Math.max(4, e - a - 2), height: thin - 2 }))
-      tells(g, () => [tr('{v} tokens a second', { v: speed(p.me.speed) }), tr('{a} to {b}', { a: at(p.start), b: at(p.me.ts) }), p.join ? tr('Joined the model as step {n}', { n: num(p.join.step) }) : p.dropped ? (p.subs.length < 2 ? tr('Wasn’t used: the other computer didn’t finish') : tr('Wasn’t used: the two results disagreed')) : tr('Waiting for the other computer')])
-      g.onclick = () => pick(p, true); g.onkeydown = k => { const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: list.length - 1 }[k.key]; if (to !== undefined && list[to]) { k.preventDefault(); pick(list[to], true); marks[to].focus() } else if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); pick(p, true) } }
-      return g
+  // ---- your latest results: a plain table; a row selects the result the way list below follows
+  const act = (log, now) => {
+    // the page may still be a cached copy from before the activity was redrawn (id c-river)
+    const box = $('#c-act') || $('#c-river'), say = $('#c-act-say') || $('#c-river-say'); if (!box) return
+    box.classList.add('act')
+    const W = box.clientWidth, seen = now - log.from, hours = Math.min(seen / 3600, W > 900 ? 24 : W > 600 ? 5 : 3), from = now - hours * 3600
+    const list = log.mine.filter(p => p.me.ts >= from), joined = list.filter(p => p.passed).length, shown = Math.max(1, Math.round(hours))
+    say.textContent = list.length ? glue(many(shown, 'The last hour.', 'The last {n} hours.'), many(joined, '{n} result of yours joined the model, out of {all} from everybody.', '{n} results of yours joined the model, out of {all} from everybody.', { all: num(log.all.filter(p => p.passed > from).length) }), tr('Choose a result to follow it.')) : many(shown, 'None of your results arrived in the last hour.', 'None of your results arrived in the last {n} hours.')
+    const pick = p => way(p, p === list.at(-1), now)
+    const recent = [...list].sort((a, b) => b.me.ts - a.me.ts).slice(0, 12)
+    const rows = recent.map(p => {
+      const r = el('tr', { className: 'act-row', tabIndex: 0 },
+        el('td', { textContent: at(p.me.ts) }),
+        el('td', { textContent: short(p.tokens) }),
+        el('td', { className: p.dropped ? 'off' : p.passed ? 'g' : 'you', textContent: p.dropped ? tr('Not used') : p.passed ? tr('In the model') : tr('Waiting for the other computer') }))
+      r.setAttribute('aria-pressed', p.id === chosen ? 'true' : 'false')
+      r.onclick = () => { chosen = p.id; act(log, now) }
+      r.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); r.onclick() } }
+      return r
     })
-    pic.append(...marks, svg('path', { class: 'g', d: on, 'pointer-events': 'none' }), svg('line', { class: 'base', x1: 0, x2: W, y1: base, y2: base })); box.replaceChildren(pic); box.classList.toggle('first', !box.dataset.done); box.dataset.done = 1
-    const pick = (p, own) => { if (own) chosen = p.id; marks.forEach((m, i) => { const on = list[i] === p; m.setAttribute('aria-pressed', on); m.setAttribute('tabindex', on ? 0 : -1) }); way(p, p === list.at(-1), now) }
-    const joined = list.filter(p => p.passed).length; let busy = 0, until = from; for (const p of [...list].sort((a, b) => a.start - b.start)) { busy += Math.max(0, p.me.ts - Math.max(until, p.start)); until = Math.max(until, p.me.ts) }
-    const shown = Math.max(1, Math.round(hours))
-    $('#c-river-say').textContent = list.length ? glue(many(shown, 'The last hour.', 'The last {n} hours.'), many(joined, '{n} result of yours joined the model, out of {all} from everybody.', '{n} results of yours joined the model, out of {all} from everybody.', { all: num(log.all.filter(p => p.passed > from).length) }), tr('You were training {p} of that time.', { p: pct(Math.min(1, busy / Math.max(1, (list.at(-1)?.me.ts || now) - from))) }), tr('Choose a result to follow it.')) : many(shown, 'None of your results arrived in the last hour.', 'None of your results arrived in the last {n} hours.')
+    box.replaceChildren(el('table', { className: 'act-lb' },
+      el('thead', {}, el('tr', {}, el('th', { textContent: tr('Time') }), el('th', { textContent: tr('Tokens') }), el('th', { textContent: tr('State') }))),
+      el('tbody', {}, ...rows)))
     const p = list.find(q => q.id === chosen) || list.at(-1); $('#c-way').hidden = $('#c-way-title').hidden = !p; if (p) pick(p)
   }
 
@@ -159,21 +156,21 @@ addEventListener('DOMContentLoaded', () => {
   const names = who => [who.username, ...(who.formerUsernames || [])]   // the log keeps the name each result was sent with
   let timer = 0, me = null, live = null, events = []
   const stop = () => { clearInterval(timer); timer = 0; me = live = null; events = []; chosen = null; top.shown = false; hideTip() }
-  const paint = () => { const now = me.now || Date.now() / 1000; top(me, live, now); for (const e of $$('[data-live]', inside)) e.hidden = !live; values(); if ($('#c-over').hidden) return; if (live) { for (const p of live.log.mine) if (p.join && live.published >= p.join.step) p.public = true; river(live.log, now); swarm(live.log, now); race(me, live.board, live.week) } days(me) }
+  const paint = () => { const now = me.now || Date.now() / 1000; top(me, live, now); for (const e of $$('[data-live]', inside)) e.hidden = !live; values(); if ($('#c-over').hidden) return; if (live) { for (const p of live.log.mine) if (p.join && live.published >= p.join.step) p.public = true; act(live.log, now); swarm(live.log, now); race(me, live.board, live.week) } days(me) }
   const load = async () => {   // the log every minute, only what is new; the tables every ten minutes
     const who = me, last = events.at(-1)?.ts || 0, old = live && Date.now() - live.tables < 6e5 && live, [log, board, week, stats] = await Promise.all(['/api/public_log?limit=2000' + (last ? '&since=' + (last - 5) : ''), ...(old ? [] : ['/api/leaderboard', '/api/leaderboard/daily?days=7&limit=1000', '/api/stats'])].map(p => ask(p))); if (me !== who) return
     const had = new Set(events.map(e => JSON.stringify(e))); events = [...events, ...log.events.filter(e => !had.has(JSON.stringify(e)))].sort((a, b) => a.ts - b.ts).slice(-2500)
     live = { ...(old || { tables: Date.now(), board, week: week.leaderboard, weekAll: week.totalTokens, published: stats.huggingface?.revisionStep || 0 }), log: follow(events, names(me)) }
   }
   const open = async (who, made) => {
-    stop(); me = who; title.textContent = me.username; con.hidden = true; inside.hidden = false; $('#c-example').hidden = !made; leave.hidden = false; tab(location.hash === '#settings'); values(); leave.textContent = made ? tr('Close the example') : tr('Log out'); delete $('#c-river').dataset.done; scrollTo(0, 0)
+    stop(); me = who; title.textContent = me.username; con.hidden = true; inside.hidden = false; $('#c-example').hidden = !made; leave.hidden = false; tab(location.hash === '#settings'); values(); leave.textContent = made ? tr('Close the example') : tr('Log out'); const actBox = $('#c-act') || $('#c-river'); if (actBox) delete actBox.dataset.done; scrollTo(0, 0)
     if (made) { live = { ...made, log: follow(made.events, names(me)) }; return paint() }
     $('#c-now').textContent = tr('One moment…'); days(me); await load().catch(() => {}); if (me === who) paint()
     const fresh = async () => { if (document.hidden || !me) return; try { const token = kept.get(), was = me, n = await ask('/auth/me', null, token); if (me !== was) return; me = n; await load(); if (me === n) paint() } catch (e) { if (e.status === 401) { kept.set(null); show('c-login', tr('Please log in again.')) } } }
     timer = setInterval(fresh, 60000)
   }
   let width = innerWidth; addEventListener('resize', () => { if (innerWidth !== width && me) { width = innerWidth; paint() } })
-  const enter = async () => { try { await open(await ask('/auth/me', null, kept.get())) } catch (e) { if (e.status === 401) kept.set(null); show('c-login', e.status === 401 ? tr('Please log in again.') : LATER) } }
+  const enter = async () => { try { await open(await ask('/auth/me', null, kept.get())) } catch (e) { if (e.status === undefined) console.error(e); if (e.status === 401) kept.set(null); show('c-login', e.status === 401 ? tr('Please log in again.') : LATER) } }
 
   // ---- forms
   for (const b of $$('[data-to]', con)) b.onclick = () => { show(b.dataset.to); $$(`#${b.dataset.to} input`).find(i => i.offsetParent)?.focus() }
@@ -198,7 +195,7 @@ addEventListener('DOMContentLoaded', () => {
   const rows = $$('.c-rows section'), cover = mail => { const [a, b] = String(mail || '').split('@'); return b ? a.slice(0, 2) + '\u2026@' + b : tr('None') }
   const close = () => { for (const r of rows) { $('form', r).reset(); $('form', r).hidden = true; $('.talk', r).hidden = false; $('.c-done', r)?.remove() } }
   const values = () => { if (!me) return; const ready = !!me.example || Array.isArray(me.formerUsernames); $('#c-set-off').hidden = ready; $('#c-v-username').textContent = me.username; $('#c-v-email').textContent = cover(me.email); for (const r of rows) $('.talk', r).disabled = !ready }
-  const SET = { 'Wrong password': tr('That isn’t your password.'), 'Too many name changes; try again later': tr('You changed your name several times this month. Try again in a few weeks.'), 'Too many attempts; try again later': tr('Too many tries. Wait ten minutes and try again.'), 'Password must be 6-128 characters': tr('The password needs 6 to 128 characters.'), 'Invalid password': tr('Choose another password.') }
+  const SET = { 'Wrong password': tr('That isn’t your password.'), 'Too many name changes; try again later': tr('You changed your name several times this month. Try again in a few weeks.'), 'Too many attempts; try again later': tr('Too many tries. Wait ten minutes and try again.'), 'Password must be 8-128 characters': tr('The password needs 8 to 128 characters.'), 'Invalid password': tr('Choose another password.') }
   const DONE = { username: () => tr('Your new name is saved. The People page shows it in a few minutes.'), email: () => tr('Your new email is saved.'), newPassword: b => b.logoutOthers ? tr('Your new password is saved, and your other computers were logged out.') : tr('Your new password is saved. Your other computers keep training.'), others: (b, d) => d.ended ? many(d.ended, 'Done. {n} session was ended.', 'Done. {n} sessions were ended.') : tr('You weren’t logged in anywhere else.') }
   for (const r of rows) {
     const kind = r.dataset.set, form = $('form', r), start = $('.talk', r), say = el('p', { className: 'c-say', role: 'status' }), go = el('button', { className: 'press', textContent: kind === 'others' ? tr('Log out the others') : tr('Save') }), no = el('button', { type: 'button', className: 'plain-button', textContent: tr('Cancel') })
@@ -212,7 +209,7 @@ addEventListener('DOMContentLoaded', () => {
       catch (x) { if (x.status === 401) { kept.set(null); show('c-login', tr('Please log in again.')) } else say.textContent = SET[x.message] || WORDS[x.message] || LATER } finally { go.disabled = false }
     }
   }
-  leave.onclick = () => { const was = kept.get(); if (was && Array.isArray(me?.formerUsernames)) ask('/auth/logout', {}, was).catch(() => {}); close(); mark(0); kept.set(null); show('c-login', was ? tr('You are logged out.') : ''); for (const i of ['now', 'since', 'nums', 'river', 'river-say', 'way', 'way-title', 'swarm', 'swarm-say', 'race', 'race-say', 'sum', 'days', 'rows', 'trust', 'v-username', 'v-email']) $('#c-' + i).replaceChildren(); scrollTo(0, 0) }
+  leave.onclick = () => { const was = kept.get(); if (was && Array.isArray(me?.formerUsernames)) ask('/auth/logout', {}, was).catch(() => {}); close(); mark(0); kept.set(null); show('c-login', was ? tr('You are logged out.') : ''); for (const i of ['now', 'since', 'nums', 'act', 'act-say', 'way', 'way-title', 'swarm', 'swarm-say', 'race', 'race-say', 'sum', 'days', 'rows', 'trust', 'v-username', 'v-email']) $('#c-' + i)?.replaceChildren(); scrollTo(0, 0) }
   // the server may not be able to send emails, and then nobody should be told to wait for one
   if (real) fetch(API + '/auth/reset-password', { credentials: 'omit', signal: AbortSignal.timeout(8000) }).then(r => r.ok ? r.text() : '').then(t => { if (t) mailOn(t.includes('data-enabled="true"')) }).catch(() => {})
   if (real) { for (const f of $$('fieldset', con)) f.disabled = false; if (kept.get()) enter() } else $('#c-draft').hidden = false

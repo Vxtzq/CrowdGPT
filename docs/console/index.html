@@ -34,7 +34,7 @@
 <form id="c-new" method="post" hidden><fieldset disabled><h2>Create an account</h2>
 <label class="field" for="c-name2">Account name<input id="c-name2" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="20" pattern="[\p{L}\p{N}_\-]+" required><small>3 to 20 letters, numbers, - or _. Everybody can see it on the People page.</small></label>
 <label class="field" for="c-mail">Email<input id="c-mail" type="email" autocomplete="email" required><small>It isn’t shown on the site.</small></label>
-<label class="field" for="c-pass2">Password<input id="c-pass2" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>At least 6 characters. Choose one you don’t use anywhere else.</small></label>
+<label class="field" for="c-pass2">Password<input id="c-pass2" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>At least 8 characters. Choose one you don’t use anywhere else.</small></label>
 <button class="press">Create account</button><p class="c-say" role="status"></p>
 <p>Already have one? <button type="button" class="plain-button" data-to="c-login">Log in</button></p></fieldset></form>
 <form id="c-lost" method="post" hidden><fieldset disabled><h2>Forgot your password?</h2>
@@ -48,9 +48,8 @@
 <div class="c-tabs" role="tablist" aria-label="Console"><button type="button" role="tab" id="c-tab-over" aria-controls="c-over" aria-selected="true">Overview</button><button type="button" role="tab" id="c-tab-set" aria-controls="c-set" aria-selected="false" tabindex="-1">Settings</button></div>
 <div id="c-over" role="tabpanel" aria-labelledby="c-tab-over"><p class="c-now" id="c-now"></p><p class="c-since" id="c-since" hidden></p>
 <dl class="nums" id="c-nums"></dl>
-<section class="sec" data-live><h2>From your computer into the model</h2><p class="live" id="c-river-say"></p>
-<div class="river" id="c-river"></div>
-<ul class="key c-key"><li><i class="k-you"></i>Your computer</li><li><i class="k-other"></i>The computer that did the same task</li><li><i class="k-mine"></i>Your results, in the model</li><li><i class="k-all"></i>Everybody else’s</li></ul>
+<section class="sec" data-live><h2>From your computer into the model</h2><p class="live" id="c-act-say"></p>
+<div class="act" id="c-act"></div>
 <h3 id="c-way-title"></h3><ol class="way" id="c-way"></ol></section>
 <section class="sec" data-live><h2>Your speed among everybody’s</h2><p class="live" id="c-swarm-say"></p><div class="swarm" id="c-swarm"></div></section>
 <section class="sec" data-live id="c-race-sec"><h2>The next place</h2><p class="live" id="c-race-say"></p><div class="race" id="c-race"></div></section>
@@ -68,7 +67,7 @@
 <label class="field" for="c-s-p2">Your password<input id="c-s-p2" name="password" type="password" autocomplete="current-password" required></label></form></section>
 <section data-set="newPassword"><h2>Password</h2><p class="c-value">Not shown</p><button type="button" class="talk">Change</button>
 <form hidden method="post"><label class="field" for="c-s-p3">The password you have now<input id="c-s-p3" name="password" type="password" autocomplete="current-password" required></label>
-<label class="field" for="c-s-new">New password<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>At least 6 characters. Choose one you don’t use anywhere else.</small></label>
+<label class="field" for="c-s-new">New password<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>At least 8 characters. Choose one you don’t use anywhere else.</small></label>
 <label class="check" for="c-s-out"><input id="c-s-out" name="logoutOthers" type="checkbox"><span>Also log out my other computers. They stop training until you log in on them again.</span></label></form></section>
 <section data-set="others"><h2>Other computers</h2><p class="c-value">Log out everywhere except here</p><button type="button" class="talk">Log out</button>
 <form hidden method="post"><p class="c-help">Use this if you lost a computer or logged in on one that isn’t yours. Every other computer with this account stops training until you log in on it again.</p></form></section>
