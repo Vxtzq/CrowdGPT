@@ -189,7 +189,7 @@ A release bumps `CLIENT_VERSION` in `client.py` and re-signs `docs/version.txt` 
 
 ## Contributing
 
-Pull requests are welcome; [Contribute code](https://crowdgpt.net/docs/contribute-code/) describes the layout and the checks. Training data is added through pull requests as described in [docs/DATA.md](./docs/DATA.md). Report bugs with the issue template, including the client version and `logs/client.log`. Report security problems through GitHub's private vulnerability reporting, not in public issues. Questions go to [Discord](https://discord.gg/2Shwqj3Xpx).
+Pull requests are welcome; [Contribute code](https://crowdgpt.net/docs/contribute-code/) describes the layout and the checks. A change that people will notice brings a short note in `changes/next/` ([changes/README.md](./changes/README.md)), which goes into [CHANGELOG.md](./CHANGELOG.md) and the [changelog page](https://www.crowdgpt.net/changelog/) when the next version is signed. Training data is added through pull requests as described in [docs/DATA.md](./docs/DATA.md). Report bugs with the issue template, including the client version and `logs/client.log`. Report security problems through GitHub's private vulnerability reporting, not in public issues. Questions go to [Discord](https://discord.gg/2Shwqj3Xpx).
 
 ## License
 

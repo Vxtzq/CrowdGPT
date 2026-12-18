@@ -35,7 +35,7 @@ python -m pytest</code></pre></div>
 <p>需要真正 PyTorch 的测试在这里会被跳过。GitHub 会在第二个作业里用 PyTorch 的处理器版本运行它们。我们的检查使用 Python 3.11。</p>
 <h2 id="propose-the-change">提交修改<a class="anchor" href="#propose-the-change" aria-label="本节链接">#</a></h2>
 <ol><li>在你自己在 GitHub 上的副本里新建一个分支，然后发起 pull request。</li><li>说明哪里有问题、你改了什么，以及你是怎么测试的。如果涉及显卡，请写明型号。</li><li>一次只处理一个主题。小的修改会更快被审阅。</li></ol>
-<p>不要修改版本号或 <code>docs/version.txt</code>。只有 Vxtzq 能给版本签名，你的修改会随下一个版本到达用户手中。</p>
+<p>不要修改版本号或 <code>docs/version.txt</code>。只有 Vxtzq 能给版本签名，你的修改会随下一个版本到达用户手中。</p><p>如果用户会注意到这个修改，请在 <code>changes/next/</code> 里加一句简短的说明，写法见 <a href="https://github.com/Vxtzq/CrowdGPT/blob/main/changes/README.md">changes/README.md</a>。下一个版本签名时，它会进入<a href="../../../zh/changelog/index.html">更新记录</a>。</p>
 <h2 id="what-github-checks">GitHub 检查什么<a class="anchor" href="#what-github-checks" aria-label="本节链接">#</a></h2>
 <ul><li>Python 文件能够编译，安装脚本能够正常解析。</li><li>测试通过，无论是否使用真正的 PyTorch。</li><li>Docker 文件有效。</li></ul>
 <h2 id="places-to-start">从哪里开始<a class="anchor" href="#places-to-start" aria-label="本节链接">#</a></h2>

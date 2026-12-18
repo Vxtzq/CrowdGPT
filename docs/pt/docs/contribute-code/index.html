@@ -35,7 +35,7 @@ python -m pytest</code></pre></div>
 <p>Os testes que precisam do PyTorch verdadeiro são saltados aqui. O GitHub corre-os num segundo trabalho com a versão do PyTorch para processador. As nossas verificações usam Python 3.11.</p>
 <h2 id="propose-the-change">Propor a mudança<a class="anchor" href="#propose-the-change" aria-label="Ligação para esta secção">#</a></h2>
 <ol><li>Cria um ramo na tua cópia no GitHub e abre um pull request.</li><li>Diz o que estava mal, o que mudaste e como o experimentaste. Se mexer numa placa gráfica, diz qual.</li><li>Fica-te por um assunto. As mudanças pequenas são lidas mais cedo.</li></ol>
-<p>Não mudes o número da versão nem o <code>docs/version.txt</code>. Só o Vxtzq pode assinar uma versão, e a tua mudança chega às pessoas com a seguinte.</p>
+<p>Não mudes o número da versão nem o <code>docs/version.txt</code>. Só o Vxtzq pode assinar uma versão, e a tua mudança chega às pessoas com a seguinte.</p><p>Se as pessoas vão notar a mudança, junta uma frase curta em <code>changes/next/</code>, como explica o <a href="https://github.com/Vxtzq/CrowdGPT/blob/main/changes/README.md">changes/README.md</a>. Ela entra no <a href="../../../pt/changelog/index.html">registo de alterações</a> quando a próxima versão for assinada.</p>
 <h2 id="what-github-checks">O que o GitHub verifica<a class="anchor" href="#what-github-checks" aria-label="Ligação para esta secção">#</a></h2>
 <ul><li>Os ficheiros Python compilam e os scripts de instalação são lidos sem erros.</li><li>Os testes passam, com e sem o PyTorch verdadeiro.</li><li>Os ficheiros Docker são válidos.</li></ul>
 <h2 id="places-to-start">Por onde começar<a class="anchor" href="#places-to-start" aria-label="Ligação para esta secção">#</a></h2>
