@@ -4,6 +4,19 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.33 - 2026-12-18
+
+### New
+- On Windows, the installer adds the `crowdgpt` and `crowdgpt-uninstall` commands, so the program can be started from a new terminal, as on Linux and macOS (#340).
+
+### Fixed
+- When the graphics card runs out of memory and the program falls back to the processor, it first checks that the model fits in the computer's memory. A setup that would not fit is refused before training starts (#281).
+- Computers with an AMD graphics chip that the installed PyTorch has no code for, such as the Vega graphics in a Ryzen 7 5700G, no longer crash. The program moves on to the next option, usually the processor, and the log says why. `--doctor` shows such a chip as a failed check instead of crashing (#331).
+- Uploading a finished task over a slow connection no longer fails halfway. The upload only gives up when nothing has moved for several minutes, so slower home connections can deliver their results again (#332).
+- `crowdgpt-uninstall --keep-data` now keeps `logs/` as well as `checkpoints/` and the client state, and on Windows it no longer deletes the whole install folder. The kept `crowdgpt-uninstall` command and Settings entry stay available for a later second run, and uninstalling from the command prompt no longer ends with a batch file error (#351).
+- Starting the web interface with `--web-autostart` now shows live graphics card memory in the side bar instead of leaving the backend set to auto (#352).
+- On AMD Radeon RX 7900 / PRO W7800 (`gfx1100`) cards under ROCm, CrowdGPT now uses rocBLAS by default to avoid a severe fp32 slowdown in hipBLASLt. Set `CROWDGPT_ROCM_BLAS=default` to keep PyTorch's default (#353).
+
 ## 4.31 - 2026-12-16
 
 ### New
