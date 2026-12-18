@@ -36,7 +36,7 @@
 <url><loc>https://www.crowdgpt.net/docs/environment-variables/</loc></url>
 <url><loc>https://www.crowdgpt.net/docs/files/</loc></url>
 <url><loc>https://www.crowdgpt.net/docs/public-data/</loc></url>
-<url><loc>https://www.crowdgpt.net/docs/changes/</loc></url>
+<url><loc>https://www.crowdgpt.net/changelog/</loc></url>
 <url><loc>https://www.crowdgpt.net/docs/glossary/</loc></url>
 <url><loc>https://www.crowdgpt.net/docs/</loc></url>
 <url><loc>https://www.crowdgpt.net/pt/</loc></url>
@@ -75,7 +75,7 @@
 <url><loc>https://www.crowdgpt.net/pt/docs/environment-variables/</loc></url>
 <url><loc>https://www.crowdgpt.net/pt/docs/files/</loc></url>
 <url><loc>https://www.crowdgpt.net/pt/docs/public-data/</loc></url>
-<url><loc>https://www.crowdgpt.net/pt/docs/changes/</loc></url>
+<url><loc>https://www.crowdgpt.net/pt/changelog/</loc></url>
 <url><loc>https://www.crowdgpt.net/pt/docs/glossary/</loc></url>
 <url><loc>https://www.crowdgpt.net/pt/docs/</loc></url>
 <url><loc>https://www.crowdgpt.net/es/</loc></url>
@@ -114,7 +114,7 @@
 <url><loc>https://www.crowdgpt.net/es/docs/environment-variables/</loc></url>
 <url><loc>https://www.crowdgpt.net/es/docs/files/</loc></url>
 <url><loc>https://www.crowdgpt.net/es/docs/public-data/</loc></url>
-<url><loc>https://www.crowdgpt.net/es/docs/changes/</loc></url>
+<url><loc>https://www.crowdgpt.net/es/changelog/</loc></url>
 <url><loc>https://www.crowdgpt.net/es/docs/glossary/</loc></url>
 <url><loc>https://www.crowdgpt.net/es/docs/</loc></url>
 <url><loc>https://www.crowdgpt.net/fr/</loc></url>
@@ -153,7 +153,7 @@
 <url><loc>https://www.crowdgpt.net/fr/docs/environment-variables/</loc></url>
 <url><loc>https://www.crowdgpt.net/fr/docs/files/</loc></url>
 <url><loc>https://www.crowdgpt.net/fr/docs/public-data/</loc></url>
-<url><loc>https://www.crowdgpt.net/fr/docs/changes/</loc></url>
+<url><loc>https://www.crowdgpt.net/fr/changelog/</loc></url>
 <url><loc>https://www.crowdgpt.net/fr/docs/glossary/</loc></url>
 <url><loc>https://www.crowdgpt.net/fr/docs/</loc></url>
 <url><loc>https://www.crowdgpt.net/de/</loc></url>
@@ -192,7 +192,7 @@
 <url><loc>https://www.crowdgpt.net/de/docs/environment-variables/</loc></url>
 <url><loc>https://www.crowdgpt.net/de/docs/files/</loc></url>
 <url><loc>https://www.crowdgpt.net/de/docs/public-data/</loc></url>
-<url><loc>https://www.crowdgpt.net/de/docs/changes/</loc></url>
+<url><loc>https://www.crowdgpt.net/de/changelog/</loc></url>
 <url><loc>https://www.crowdgpt.net/de/docs/glossary/</loc></url>
 <url><loc>https://www.crowdgpt.net/de/docs/</loc></url>
 <url><loc>https://www.crowdgpt.net/zh/</loc></url>
@@ -231,7 +231,7 @@
 <url><loc>https://www.crowdgpt.net/zh/docs/environment-variables/</loc></url>
 <url><loc>https://www.crowdgpt.net/zh/docs/files/</loc></url>
 <url><loc>https://www.crowdgpt.net/zh/docs/public-data/</loc></url>
-<url><loc>https://www.crowdgpt.net/zh/docs/changes/</loc></url>
+<url><loc>https://www.crowdgpt.net/zh/changelog/</loc></url>
 <url><loc>https://www.crowdgpt.net/zh/docs/glossary/</loc></url>
 <url><loc>https://www.crowdgpt.net/zh/docs/</loc></url>
 <url><loc>https://www.crowdgpt.net/ja/</loc></url>
@@ -270,7 +270,7 @@
 <url><loc>https://www.crowdgpt.net/ja/docs/environment-variables/</loc></url>
 <url><loc>https://www.crowdgpt.net/ja/docs/files/</loc></url>
 <url><loc>https://www.crowdgpt.net/ja/docs/public-data/</loc></url>
-<url><loc>https://www.crowdgpt.net/ja/docs/changes/</loc></url>
+<url><loc>https://www.crowdgpt.net/ja/changelog/</loc></url>
 <url><loc>https://www.crowdgpt.net/ja/docs/glossary/</loc></url>
 <url><loc>https://www.crowdgpt.net/ja/docs/</loc></url>
 </urlset>
