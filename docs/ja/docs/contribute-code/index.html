@@ -35,7 +35,7 @@ python -m pytest</code></pre></div>
 <p>本物の PyTorch が必要なテストは、ここでは飛ばされます。GitHub が 2 つめのジョブで、プロセッサー版の PyTorch を使って実行します。私たちのチェックは Python 3.11 を使います。</p>
 <h2 id="propose-the-change">変更を提案する<a class="anchor" href="#propose-the-change" aria-label="この節へのリンク">#</a></h2>
 <ol><li>GitHub 上の自分のコピーでブランチを作り、pull request を開きます。</li><li>何がおかしかったか、何を変えたか、どう試したかを書いてください。グラフィックボードに関わるなら、その型番も書いてください。</li><li>1 つの話題にしぼってください。小さな変更ほど早く読まれます。</li></ol>
-<p>バージョン番号や <code>docs/version.txt</code> は変えないでください。バージョンに署名できるのは Vxtzq だけで、あなたの変更は次のバージョンでみんなに届きます。</p>
+<p>バージョン番号や <code>docs/version.txt</code> は変えないでください。バージョンに署名できるのは Vxtzq だけで、あなたの変更は次のバージョンでみんなに届きます。</p><p>利用者が気づく変更なら、<code>changes/next/</code> に短い一文を加えてください。書き方は <a href="https://github.com/Vxtzq/CrowdGPT/blob/main/changes/README.md">changes/README.md</a> にあります。次のバージョンに署名されたときに<a href="../../../ja/changelog/index.html">変更履歴</a>に載ります。</p>
 <h2 id="what-github-checks">GitHub が確認すること<a class="anchor" href="#what-github-checks" aria-label="この節へのリンク">#</a></h2>
 <ul><li>Python のファイルがコンパイルでき、インストール用のスクリプトがエラーなく読めること。</li><li>本物の PyTorch があってもなくても、テストが通ること。</li><li>Docker のファイルが正しいこと。</li></ul>
 <h2 id="places-to-start">どこから始めるか<a class="anchor" href="#places-to-start" aria-label="この節へのリンク">#</a></h2>
