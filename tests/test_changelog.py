@@ -257,7 +257,7 @@ class RenderTest(_Repo):
         allowed = ("CHANGELOG.md", "changes/next/", "docs/changelog/") + tuple(
             f"docs/{s['dir']}changelog/" for s in cl.LANGS.values())
         for path in written:
-            self.assertTrue(str(path.relative_to(self.root)).startswith(allowed), path)
+            self.assertTrue(path.relative_to(self.root).as_posix().startswith(allowed), path)
 
 
 @unittest.skipUnless(shutil.which("git"), "needs git")

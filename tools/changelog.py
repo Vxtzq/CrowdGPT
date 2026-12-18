@@ -423,12 +423,12 @@ def render(root: Path = ROOT) -> list:
     _, versions = parse_changelog((root / "CHANGELOG.md").read_text(encoding="utf-8"))
     upcoming = upcoming_version(versions, read_notes(root), root)
     pages = {lang: root / "docs" / L["dir"] / "changelog" / "index.html" for lang, L in LANGS.items()}
-    missing = [str(p.relative_to(root)) for p in pages.values() if not p.exists()]
+    missing = [p.relative_to(root).as_posix() for p in pages.values() if not p.exists()]
     if missing:
         raise ChangelogError("missing page: " + ", ".join(missing))
     changed = []
     for lang, path in pages.items():
-        rel = str(path.relative_to(root))
+        rel = path.relative_to(root).as_posix()
         if _write(path, fill(path.read_text(encoding="utf-8"), page_parts(versions, upcoming, lang), rel)):
             changed.append(path)
     feed_path = root / "docs" / "changelog" / "feed.xml"
@@ -494,7 +494,7 @@ def main(argv=None) -> int:
             print("CHANGELOG.md updated" if release(a.version, a.date, only=only) else "Nothing to add")
         elif a.cmd == "render":
             for path in render():
-                print("wrote", path.relative_to(ROOT))
+                print("wrote", path.relative_to(ROOT).as_posix())
         elif a.cmd == "notes":
             sys.stdout.write(notes_markdown(a.version))
     except ChangelogError as e:
