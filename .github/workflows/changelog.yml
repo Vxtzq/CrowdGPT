@@ -67,12 +67,13 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-      - name: Move the signed notes into CHANGELOG.md and render the page
+      - name: Move the signed notes into CHANGELOG.md, render the page and add the release
         id: changelog
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           pushed=""
+          release_done=""
           for try in 1 2 3; do
             git fetch -q origin main
             git reset -q --hard origin/main
@@ -109,6 +110,19 @@ jobs:
               pushed=dry
               break
             fi
+            # The release goes first, while the signed commit is still the tip of main. The
+            # workflow's token may not tag a commit without a branch or tag whose workflow files
+            # differ, which is also why versions signed before this workflow get no release.
+            if [ "$released" = yes ] && [ -z "$release_done" ]; then
+              python3 tools/changelog.py notes "$version" > "$RUNNER_TEMP/notes.md"
+              if gh release view "v$version" --json tagName > /dev/null 2>&1; then
+                gh release edit "v$version" --notes-file "$RUNNER_TEMP/notes.md"
+              else
+                gh release create "v$version" --target "$signed" --title "CrowdGPT $version" \
+                  --notes-file "$RUNNER_TEMP/notes.md" --latest=false
+              fi
+              release_done=yes
+            fi
             if git push -q origin HEAD:main; then
               pushed=yes
               break
@@ -132,17 +146,3 @@ jobs:
         run: |
           gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent \
             || echo "::warning::Pages did not take the build request, the page changes with the next push"
-      - name: GitHub release for the version
-        if: env.DRY_RUN != 'true'
-        env:
-          SIGNED: ${{ steps.changelog.outputs.signed }}
-          VERSION: ${{ steps.changelog.outputs.version }}
-          RELEASED: ${{ steps.changelog.outputs.released }}
-        run: |
-          python3 tools/changelog.py notes "$VERSION" > "$RUNNER_TEMP/notes.md"
-          if ! gh release view "v$VERSION" --json tagName > /dev/null 2>&1; then
-            gh release create "v$VERSION" --target "$SIGNED" --title "CrowdGPT $VERSION" \
-              --notes-file "$RUNNER_TEMP/notes.md" --latest=false
-          elif [ "$RELEASED" = yes ]; then
-            gh release edit "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
-          fi
