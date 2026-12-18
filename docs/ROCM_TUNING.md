@@ -25,6 +25,9 @@ relying on the optional paths.
   (`CROWDGPT_UMA_VRAM_SHARE`) instead of trusting that number.
 - Attention picks the kernel per architecture: `gfx115*` uses the manual chunked
   kernel, everything else tries SDPA first. `CROWDGPT_ROCM_SDPA` overrides it.
+- On `gfx1100` (RDNA 3), the client prefers rocBLAS over PyTorch's default hipBLASLt
+  (`preferred_blas_library("cublas")`) to avoid a severe fp32 GEMM regression measured
+  on ROCm 7.2.4. `CROWDGPT_ROCM_BLAS` or `TORCH_BLAS_PREFER_HIPBLASLT` overrides it.
 
 ## Environment variables
 
@@ -38,6 +41,7 @@ relying on the optional paths.
 | `CROWDGPT_UMA_VRAM_SHARE` | `0.75` | On an APU, cap the budget at this share of physical RAM; clamped to 0.4-1.0. Ignored on discrete cards. |
 | `CROWDGPT_ROCM_AUTOUPDATE` | unset | Deprecated, and the client warns when it is set. On ROCm, `0` is read as `CROWDGPT_NO_UPDATE=1`; use that instead. Other values do nothing. Up to 4.23 updates were skipped on ROCm unless this was `1`; see "Updates" in the README. |
 | `CROWDGPT_ROCM_SDPA` | per-arch | `0` forces the manual chunked attention kernel, `1` forces SDPA. Unset uses chunked attention on `gfx115*` (no enabled AOTriton backend) and SDPA elsewhere. |
+| `CROWDGPT_ROCM_BLAS` | per-arch | `rocblas` forces rocBLAS, `hipblaslt` forces hipBLASLt, `default` leaves PyTorch's default untouched. Unset prefers rocBLAS on `gfx1100` unless `TORCH_BLAS_PREFER_HIPBLASLT` is set. |
 
 ## Measured on gfx1201 (RX 9070 XT), Docker
 
@@ -87,6 +91,19 @@ Hardware: 24-core Strix Halo, 30.48 GB shared RAM, system ROCm 7.2, torch 2.14.1
 The one defect this found: on the APU the budget was 30.34 GB out of 30.48 GB RAM (the whole
 shared pool counted as VRAM) and the recommended batch was 16, leaving nothing for the
 desktop. The cap above yields 21.9 GB and a batch that fits alongside the OS.
+
+## Measured on gfx1100 (Radeon PRO W7800), WSL 2
+
+Hardware: Radeon PRO W7800 (RDNA 3, 48 GB), Windows 11 + WSL 2 (Ubuntu 24.04),
+ROCm 7.2.4, `torch 2.10.0+rocm7.2.4`, `gcnArchName gfx1100`.
+
+| Check | hipBLASLt (PyTorch default) | rocBLAS (`preferred_blas_library("cublas")`) |
+|---|---|---|
+| fp32 GEMM `4096x1536x2560` | 15.50 ms (2.08 TFLOPS) | 1.78 ms (18.08 TFLOPS, 8.7x) |
+| bf16 GEMM `4096x1536x2560` | 0.60 ms (53.97 TFLOPS) | 0.50 ms (64.93 TFLOPS, 1.2x) |
+| `Block` fwd+bwd, `torch.compile`, fp32 (`bs2, sl2048`) | 222.69 ms/block | 50.25 ms/block (4.4x) |
+| Live training throughput (fp32 cohort) | ~530 tok/s | ~2,232 tok/s (4.2x) |
+| Live training throughput (bf16 cohort) | ~4,925 tok/s | ~5,397 tok/s (+9.6%) |
 
 ## Wheel selection
 

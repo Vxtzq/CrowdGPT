@@ -173,6 +173,214 @@ class RocmSdpaDefaultTests(unittest.TestCase):
         self.assertEqual(client._rocm_sdpa_default(), "0")
 
 
+class RocmBlasDefaultTests(unittest.TestCase):
+    """gfx1100 regresses heavily under hipBLASLt (fp32 ~2 vs 18 TFLOPS); prefer rocBLAS."""
+
+    def setUp(self):
+        self._saved = (client.train_backend, client.train_device,
+                       getattr(client.torch, "cuda", None),
+                       getattr(client.torch, "backends", None), client._ROCM_BLAS_APPLIED)
+        client._ROCM_BLAS_APPLIED = False
+        self.calls = []
+        self._env = mock.patch.dict(os.environ, {}, clear=False)
+        self._env.start()
+        os.environ.pop("TORCH_BLAS_PREFER_HIPBLASLT", None)
+        os.environ.pop("CROWDGPT_ROCM_BLAS", None)
+
+    def tearDown(self):
+        self._env.stop()
+        (client.train_backend, client.train_device, client.torch.cuda,
+         client.torch.backends, client._ROCM_BLAS_APPLIED) = self._saved
+
+    def _run(self, *, backend="ROCM", arch="gfx1100", device=None, has_setter=True, setter_raises=False):
+        client.train_backend = backend
+        client.torch.cuda = _cuda(48.0, 44.0, arch=arch)
+        if has_setter:
+            def _setter(lib):
+                if setter_raises:
+                    raise RuntimeError("boom")
+                self.calls.append(lib)
+            client.torch.backends = SimpleNamespace(
+                cuda=SimpleNamespace(preferred_blas_library=_setter))
+        else:
+            client.torch.backends = SimpleNamespace(cuda=SimpleNamespace())
+        logs = []
+        res = client._configure_rocm_blas(device=device, emit=lambda ev, msg: logs.append((ev, msg)))
+        return res, logs
+
+    def test_gfx1100_selects_rocblas_and_logs(self):
+        for arch in ("gfx1100", "gfx1100:sramecc-:xnack-"):
+            with self.subTest(arch=arch):
+                self.calls.clear()
+                client._ROCM_BLAS_APPLIED = False
+                res, logs = self._run(arch=arch)
+                self.assertEqual(res, "cublas")
+                self.assertEqual(self.calls, ["cublas"])
+                self.assertEqual(len(logs), 1)
+                self.assertIn("rocBLAS", logs[0][1])
+                self.assertIn("TORCH_BLAS_PREFER_HIPBLASLT=1", logs[0][1])
+
+    def test_other_rocm_arches_and_cuda_are_untouched(self):
+        cases = (
+            ("ROCM", "gfx1030"), ("ROCM", "gfx1101"), ("ROCM", "gfx1102"),
+            ("ROCM", "gfx1103"), ("ROCM", "gfx1150"), ("ROCM", "gfx942"),
+            ("ROCM", ""), ("ROCM", None), ("CUDA", "gfx1100"),
+        )
+        for backend, arch in cases:
+            with self.subTest(backend=backend, arch=arch):
+                self.calls.clear()
+                res, logs = self._run(backend=backend, arch=arch)
+                self.assertIsNone(res)
+                self.assertEqual(self.calls, [])
+                self.assertEqual(logs, [])
+
+    def test_honours_torch_env_override(self):
+        for val in ("1", "0"):
+            with self.subTest(val=val):
+                self.calls.clear()
+                with mock.patch.dict(os.environ, {"TORCH_BLAS_PREFER_HIPBLASLT": val}):
+                    res, logs = self._run(arch="gfx1100")
+                self.assertIsNone(res)
+                self.assertEqual(self.calls, [])
+                self.assertEqual(logs, [])
+
+        # An empty string (common in compose templates) behaves as unset.
+        self.calls.clear()
+        with mock.patch.dict(os.environ, {"TORCH_BLAS_PREFER_HIPBLASLT": "  "}):
+            res, _ = self._run(arch="gfx1100")
+        self.assertEqual(res, "cublas")
+        self.assertEqual(self.calls, ["cublas"])
+
+    def test_honours_crowdgpt_env_overrides(self):
+        for off in ("default", "0", "off", "false", "no"):
+            with self.subTest(off=off):
+                self.calls.clear()
+                client._ROCM_BLAS_APPLIED = False
+                with mock.patch.dict(os.environ, {"CROWDGPT_ROCM_BLAS": off}):
+                    res, logs = self._run(arch="gfx1100")
+                self.assertIsNone(res)
+                self.assertEqual(self.calls, [])
+                self.assertEqual(logs, [])
+
+        # Explicit rocblas wins over TORCH_BLAS_PREFER_HIPBLASLT and works on any arch.
+        self.calls.clear()
+        with mock.patch.dict(os.environ, {"CROWDGPT_ROCM_BLAS": " RocBLAS ", "TORCH_BLAS_PREFER_HIPBLASLT": "1"}):
+            res, logs = self._run(arch="gfx1030")
+        self.assertEqual(res, "cublas")
+        self.assertEqual(self.calls, ["cublas"])
+        self.assertEqual(len(logs), 1)
+        self.assertIn("forced via CROWDGPT_ROCM_BLAS", logs[0][1])
+        self.assertNotIn("TORCH_BLAS_PREFER_HIPBLASLT", logs[0][1])
+
+        # Explicit hipblaslt actively sets cublaslt even if TORCH_BLAS_PREFER_HIPBLASLT=0.
+        self.calls.clear()
+        with mock.patch.dict(os.environ, {"CROWDGPT_ROCM_BLAS": "hipblaslt", "TORCH_BLAS_PREFER_HIPBLASLT": "0"}):
+            res, logs = self._run(arch="gfx1100")
+        self.assertEqual(res, "cublaslt")
+        self.assertEqual(self.calls, ["cublaslt"])
+        self.assertIn("hipBLASLt", logs[0][1])
+
+    def test_unknown_crowdgpt_env_warns_and_falls_back(self):
+        # Unknown value warns and still honours TORCH_BLAS_PREFER_HIPBLASLT.
+        with mock.patch.dict(os.environ, {"CROWDGPT_ROCM_BLAS": "bogus", "TORCH_BLAS_PREFER_HIPBLASLT": "1"}):
+            res, logs = self._run(arch="gfx1100")
+        self.assertIsNone(res)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(len(logs), 1)
+        self.assertIn("ignoring unknown CROWDGPT_ROCM_BLAS", logs[0][1])
+
+        # Without TORCH_BLAS_PREFER_HIPBLASLT, falls back to auto-detection.
+        self.calls.clear()
+        with mock.patch.dict(os.environ, {"CROWDGPT_ROCM_BLAS": "bogus"}):
+            res, logs = self._run(arch="gfx1100")
+        self.assertEqual(res, "cublas")
+        self.assertEqual(self.calls, ["cublas"])
+        self.assertEqual(len(logs), 2)
+
+    def test_resets_to_default_when_switching_away_from_gfx1100(self):
+        # First round on gfx1100 applies rocBLAS.
+        res, _ = self._run(arch="gfx1100")
+        self.assertEqual(res, "cublas")
+        self.assertTrue(client._ROCM_BLAS_APPLIED)
+        self.assertEqual(self.calls, ["cublas"])
+
+        # Switching to another ROCm arch resets PyTorch's process-global BLAS choice.
+        self.calls.clear()
+        res, _ = self._run(arch="gfx1201")
+        self.assertIsNone(res)
+        self.assertFalse(client._ROCM_BLAS_APPLIED)
+        self.assertEqual(self.calls, ["default"])
+
+        # Switching from gfx1100 to CUDA also resets it.
+        self.calls.clear()
+        self._run(arch="gfx1100")
+        self.calls.clear()
+        res, _ = self._run(backend="CUDA", arch="gfx1100")
+        self.assertIsNone(res)
+        self.assertFalse(client._ROCM_BLAS_APPLIED)
+        self.assertEqual(self.calls, ["default"])
+
+    def test_missing_or_failing_pytorch_api_fails_safely(self):
+        res, logs = self._run(arch="gfx1100", has_setter=False)
+        self.assertIsNone(res)
+        self.assertFalse(client._ROCM_BLAS_APPLIED)
+        self.assertEqual(logs, [])
+
+        res, logs = self._run(arch="gfx1100", setter_raises=True)
+        self.assertIsNone(res)
+        self.assertFalse(client._ROCM_BLAS_APPLIED)
+        self.assertEqual(logs, [])
+
+    def test_device_index_and_property_errors(self):
+        seen = []
+        client.train_backend = "ROCM"
+        client.torch.cuda = SimpleNamespace(
+            current_device=lambda: 1,
+            get_device_properties=lambda idx=0: seen.append(idx) or SimpleNamespace(gcnArchName="gfx1100"))
+        client.torch.backends = SimpleNamespace(
+            cuda=SimpleNamespace(preferred_blas_library=lambda lib: self.calls.append(lib)))
+        self.assertEqual(client._configure_rocm_blas(device=SimpleNamespace(index=2)), "cublas")
+        self.assertEqual(client._configure_rocm_blas(device=SimpleNamespace(index=None)), "cublas")
+        self.assertEqual(seen, [2, 1])
+
+        # get_device_properties failure: auto skips safely, explicit rocblas still applies.
+        self.calls.clear()
+        client._ROCM_BLAS_APPLIED = False
+        def _boom(idx=0):
+            raise RuntimeError("no device")
+        client.torch.cuda = SimpleNamespace(current_device=lambda: 0, get_device_properties=_boom)
+        self.assertIsNone(client._configure_rocm_blas())
+        self.assertEqual(self.calls, [])
+        with mock.patch.dict(os.environ, {"CROWDGPT_ROCM_BLAS": "rocblas"}):
+            self.assertEqual(client._configure_rocm_blas(), "cublas")
+        self.assertEqual(self.calls, ["cublas"])
+
+    def test_do_backend_setup_applies_and_resets_rocm_blas(self):
+        client.torch.cuda = _cuda(48.0, 44.0, arch="gfx1100")
+        client.torch.backends = SimpleNamespace(
+            cuda=SimpleNamespace(preferred_blas_library=lambda lib: self.calls.append(lib)))
+        with mock.patch.object(client, "detect_training_backend", return_value=(SimpleNamespace(index=0), "ROCM")), \
+             mock.patch.object(client, "_use_ticked_gpus"), \
+             mock.patch.object(client, "auto_detect_vram_budget"), \
+             mock.patch.object(client, "apply_vram_override"), \
+             mock.patch.object(client, "install_hard_vram_cap"), \
+             mock.patch.object(client, "_rocm_profile", return_value={"gfx": "gfx1100"}):
+            client._do_backend_setup("rocm", None, lambda *a: None)
+        self.assertEqual(self.calls, ["cublas"])
+        self.assertTrue(client._ROCM_BLAS_APPLIED)
+
+        self.calls.clear()
+        with mock.patch.object(client, "detect_training_backend", return_value=(SimpleNamespace(index=None), "CPU")), \
+             mock.patch.object(client, "_rocm_skip_note", return_value=None), \
+             mock.patch.object(client, "_use_ticked_gpus"), \
+             mock.patch.object(client, "auto_detect_vram_budget"), \
+             mock.patch.object(client, "apply_vram_override"), \
+             mock.patch.object(client, "install_hard_vram_cap"):
+            client._do_backend_setup("cpu", None, lambda *a: None)
+        self.assertEqual(self.calls, ["default"])
+        self.assertFalse(client._ROCM_BLAS_APPLIED)
+
+
 class InstallerRocmIndexTests(unittest.TestCase):
     """The installer must not pin a ROCm 7.2 box to the rocm7.0 wheel index."""
 
