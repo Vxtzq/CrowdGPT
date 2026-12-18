@@ -47,7 +47,7 @@ MARKERS = {"versions": ("<!-- changelog:versions -->", "<!-- /changelog:versions
 LANGS = {
     "en": {"dir": "", "kinds": ("New", "Changed", "Fixed", "Removed", "Security"),
            "latest": "Latest", "upcoming": "Not released yet", "next": "Next version",
-           "toc_next": "next", "sep": ", ", "link": "Link to version {v}",
+           "toc_next": "next", "toc_older": "Older", "sep": ", ", "link": "Link to version {v}",
            "older": "Older versions are in the {link}.", "older_link": "history on GitHub",
            "months": ("January", "February", "March", "April", "May", "June", "July", "August",
                       "September", "October", "November", "December"),
@@ -55,7 +55,7 @@ LANGS = {
            "long_fmt": "{d} {m} {y}", "short_fmt": "{d} {m}"},
     "pt": {"dir": "pt/", "kinds": ("Novo", "Alterado", "Corrigido", "Removido", "Segurança"),
            "latest": "Mais recente", "upcoming": "Ainda não publicada", "next": "Próxima versão",
-           "toc_next": "próxima", "sep": ", ", "link": "Ligação para a versão {v}",
+           "toc_next": "próxima", "toc_older": "Mais antigas", "sep": ", ", "link": "Ligação para a versão {v}",
            "older": "As versões mais antigas estão no {link}.", "older_link": "histórico do GitHub",
            "months": ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto",
                       "setembro", "outubro", "novembro", "dezembro"),
@@ -63,7 +63,7 @@ LANGS = {
            "long_fmt": "{d} de {m} de {y}", "short_fmt": "{d} {m}"},
     "es": {"dir": "es/", "kinds": ("Nuevo", "Cambiado", "Corregido", "Eliminado", "Seguridad"),
            "latest": "Última", "upcoming": "Aún no publicada", "next": "Próxima versión",
-           "toc_next": "próxima", "sep": ", ", "link": "Enlace a la versión {v}",
+           "toc_next": "próxima", "toc_older": "Anteriores", "sep": ", ", "link": "Enlace a la versión {v}",
            "older": "Las versiones anteriores están en el {link}.", "older_link": "historial de GitHub",
            "months": ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
                       "septiembre", "octubre", "noviembre", "diciembre"),
@@ -71,7 +71,7 @@ LANGS = {
            "long_fmt": "{d} de {m} de {y}", "short_fmt": "{d} {m}"},
     "fr": {"dir": "fr/", "kinds": ("Nouveau", "Modifié", "Corrigé", "Supprimé", "Sécurité"),
            "latest": "Dernière", "upcoming": "Pas encore publiée", "next": "Prochaine version",
-           "toc_next": "prochaine", "sep": ", ", "link": "Lien vers la version {v}",
+           "toc_next": "prochaine", "toc_older": "Plus anciennes", "sep": ", ", "link": "Lien vers la version {v}",
            "older": "Les versions plus anciennes sont dans l\u2019{link}.", "older_link": "historique sur GitHub",
            "months": ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
                       "septembre", "octobre", "novembre", "décembre"),
@@ -79,7 +79,7 @@ LANGS = {
            "long_fmt": "{d} {m} {y}", "short_fmt": "{d} {m}"},
     "de": {"dir": "de/", "kinds": ("Neu", "Geändert", "Behoben", "Entfernt", "Sicherheit"),
            "latest": "Aktuell", "upcoming": "Noch nicht veröffentlicht", "next": "Nächste Version",
-           "toc_next": "nächste", "sep": ", ", "link": "Link zu Version {v}",
+           "toc_next": "nächste", "toc_older": "Ältere", "sep": ", ", "link": "Link zu Version {v}",
            "older": "Ältere Versionen stehen im {link}.", "older_link": "Verlauf auf GitHub",
            "months": ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August",
                       "September", "Oktober", "November", "Dezember"),
@@ -87,13 +87,13 @@ LANGS = {
            "long_fmt": "{d}. {m} {y}", "short_fmt": "{d}. {m}"},
     "zh": {"dir": "zh/", "kinds": ("新增", "变更", "修复", "移除", "安全"),
            "latest": "最新", "upcoming": "尚未发布", "next": "下一版本",
-           "toc_next": "下一版", "sep": "，", "link": "链接到版本 {v}",
+           "toc_next": "下一版", "toc_older": "更早", "sep": "，", "link": "链接到版本 {v}",
            "older": "更早的版本见{link}。", "older_link": "GitHub 上的历史记录",
            "months": tuple(f"{i}月" for i in range(1, 13)), "short": tuple(f"{i}月" for i in range(1, 13)),
            "long_fmt": "{y}年{m}{d}日", "short_fmt": "{m}{d}日"},
     "ja": {"dir": "ja/", "kinds": ("新機能", "変更", "修正", "削除", "セキュリティ"),
            "latest": "最新", "upcoming": "未リリース", "next": "次のバージョン",
-           "toc_next": "次", "sep": "、", "link": "バージョン {v} へのリンク",
+           "toc_next": "次", "toc_older": "以前", "sep": "、", "link": "バージョン {v} へのリンク",
            "older": "それより前のバージョンは{link}にあります。", "older_link": "GitHub の履歴",
            "months": tuple(f"{i}月" for i in range(1, 13)), "short": tuple(f"{i}月" for i in range(1, 13)),
            "long_fmt": "{y}年{m}{d}日", "short_fmt": "{m}{d}日"},
@@ -374,6 +374,53 @@ def upcoming_version(versions: list, notes: list, root: Path = ROOT):
     return Version(nxt or "", "", items={k: items[k] for k in KINDS if k in items})
 
 
+RECENT_LINES = 8   # release lines listed one by one in the side list, the older ones are grouped
+
+
+def release_line(number: str) -> tuple:
+    """4.33, 4.33.0 and 4.33.1 are one release line, a version and its fixes."""
+    return version_key(number)[:2]
+
+
+def toc_items(versions: list, lang: str) -> list:
+    """The side list. One line per release line for the newest RECENT_LINES, each pointing at its
+    newest version, then the rest grouped by major number (a range for the current major)."""
+    L = LANGS[lang]
+    lines = []
+    for v in versions:
+        if lines and lines[-1][0] == release_line(v.number):
+            lines[-1][1].append(v)
+        else:
+            lines.append((release_line(v.number), [v]))
+    items = []
+    for key, vs in lines[:RECENT_LINES]:
+        label = ".".join(str(n) for n in key)
+        items.append(f'<li><a href="#{anchor(vs[0].number)}">{label}{L["sep"]}'
+                     f'{nice_date(vs[0].day, lang, short=True)}</a></li>')
+    rest = [v for _, vs in lines[RECENT_LINES:] for v in vs]
+    if not rest:
+        return items
+    items.append(f'<li class="rel-toc-head">{html.escape(L["toc_older"])}</li>')
+    listed = {key[0] for key, _ in lines[:RECENT_LINES]}
+    groups = []
+    for v in rest:
+        major = version_key(v.number)[0]
+        if groups and groups[-1][0] == major:
+            groups[-1][1].append(v)
+        else:
+            groups.append((major, [v]))
+    for major, vs in groups:
+        if major not in listed:
+            label = f"{major}.x"
+        elif len(vs) == 1:
+            label = vs[0].number
+        else:
+            label = f"{vs[-1].number} \u2013 {vs[0].number}"
+        items.append(f'<li><a href="#{anchor(vs[0].number)}">{label} '
+                     f'<span class="rel-toc-count">({len(vs)})</span></a></li>')
+    return items
+
+
 def page_parts(versions: list, upcoming, lang: str) -> dict:
     L = LANGS[lang]
     blocks, toc = [], []
@@ -383,7 +430,7 @@ def page_parts(versions: list, upcoming, lang: str) -> dict:
         toc.append(f'<li><a href="#{anchor(upcoming.number)}">{html.escape(name)}</a></li>')
     for i, v in enumerate(versions):
         blocks.append(_section(v, lang, latest=(i == 0), upcoming=False))
-        toc.append(f'<li><a href="#{anchor(v.number)}">{v.number}{L["sep"]}{nice_date(v.day, lang, short=True)}</a></li>')
+    toc += toc_items(versions, lang)
     if versions and versions[-1].number != FIRST_VERSION:
         link = f'<a href="{GITHUB}/commits/main/docs/version.txt">{L["older_link"]}</a>'
         blocks.append(f'<p class="rel-older">{L["older"].format(link=link)}</p>')

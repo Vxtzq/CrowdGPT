@@ -260,6 +260,38 @@ class RenderTest(_Repo):
             self.assertTrue(path.relative_to(self.root).as_posix().startswith(allowed), path)
 
 
+class SideListTest(unittest.TestCase):
+    """The list of versions beside the page: recent release lines one by one, the rest grouped."""
+
+    NUMBERS = ["4.13.1", "4.13.0", "4.12", "4.11", "4.10", "4.9", "4.8", "4.7", "4.6",
+               "4.5", "4.4", "3.1", "3.0", "2.0", "1", "0.5"]
+
+    def items(self, lang="en"):
+        text = "# Changelog\n\n" + "".join(
+            f"## {n} - 2026-12-{31 - i:02d}\n\nNo notes were kept for this version.\n\n"
+            for i, n in enumerate(self.NUMBERS))
+        return cl.toc_items(cl.parse_changelog(text)[1], lang)
+
+    def test_a_version_and_its_fixes_are_one_line(self):
+        self.assertEqual(cl.release_line("4.33"), cl.release_line("4.33.1"))
+        items = self.items()
+        self.assertEqual(items[0], '<li><a href="#v4-13-1">4.13, 31 Dec</a></li>')
+        self.assertFalse(any("#v4-13-0" in i for i in items))
+
+    def test_older_versions_are_grouped_by_major(self):
+        items = self.items()
+        self.assertEqual(len(items), 8 + 1 + 5)
+        self.assertEqual(items[8], '<li class="rel-toc-head">Older</li>')
+        self.assertEqual(items[9], '<li><a href="#v4-5">4.4 \u2013 4.5 <span class="rel-toc-count">(2)</span></a></li>')
+        self.assertIn('<a href="#v3-1">3.x <span class="rel-toc-count">(2)</span>', items[10])
+        self.assertIn('<a href="#v0-5">0.x <span class="rel-toc-count">(1)</span>', items[13])
+        self.assertIn("Mais antigas", self.items("pt")[8])
+
+    def test_a_short_history_is_not_grouped(self):
+        self.NUMBERS = ["4.31", "4.30", "4.29"]
+        self.assertFalse(any("rel-toc-head" in i for i in self.items()))
+
+
 @unittest.skipUnless(shutil.which("git"), "needs git")
 class NeedsNoteTest(_Repo):
     def git(self, *args):
