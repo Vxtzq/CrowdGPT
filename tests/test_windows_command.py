@@ -5,6 +5,7 @@ Runs on any OS: winreg is replaced by a fake module, so no real registry is touc
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import tempfile
 import types
@@ -21,8 +22,24 @@ import uninstall  # noqa: E402
 
 CROWDGPT_CMD = (b'@echo off\r\n'
                 b'"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\client.py" %*\r\n')
-UNINSTALL_CMD = (b'@echo off\r\n'
-                 b'"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\uninstall.py" %*\r\n')
+UNINSTALL_CMD = (
+    b'@echo off\r\n'
+    b'if not exist "%~dp0..\\.venv\\Scripts\\python.exe" goto no_venv\r\n'
+    b'"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\uninstall.py" %*\r\n'
+    b'exit /b %ERRORLEVEL%\r\n'
+    b':no_venv\r\n'
+    b'where py >nul 2>&1\r\n'
+    b'if not errorlevel 1 goto use_py\r\n'
+    b'where python >nul 2>&1\r\n'
+    b'if not errorlevel 1 goto use_python\r\n'
+    b'echo CrowdGPT uninstaller needs Python 3. 1>&2\r\n'
+    b'exit /b 1\r\n'
+    b':use_py\r\n'
+    b'py -3 "%~dp0..\\uninstall.py" %*\r\n'
+    b'exit /b %ERRORLEVEL%\r\n'
+    b':use_python\r\n'
+    b'python "%~dp0..\\uninstall.py" %*\r\n'
+    b'exit /b %ERRORLEVEL%\r\n')
 
 
 class _FakeKey:
@@ -177,6 +194,19 @@ class WindowsInstallIntegrationTests(unittest.TestCase):
                 expected.decode("ascii")
                 self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
 
+    @unittest.skipUnless(os.name == "nt", "runs the generated .cmd through cmd.exe")
+    def test_uninstall_command_works_after_venv_is_removed(self):
+        self._run()
+        (self.app / "uninstall.py").write_text(
+            "import sys\nprint('ARGS=' + '|'.join(sys.argv[1:]))\nsys.exit(3)\n",
+            encoding="utf-8")
+        wrapper = self.app / "bin" / "crowdgpt-uninstall.cmd"
+        result = subprocess.run(
+            ["cmd.exe", "/d", "/c", "call", str(wrapper), "hello world", "--keep-data"],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("ARGS=hello world|--keep-data", result.stdout)
+
     def test_adds_bin_dir_to_user_path_and_logs_the_command(self):
         fake = self._run()
         bin_dir = str(self.app / "bin")
@@ -300,12 +330,89 @@ class WindowsRemoveTests(unittest.TestCase):
         self.assertEqual(fake.value, r"C:\Keep")
         self_delete.assert_not_called()
 
-    def test_windows_path_entry_is_removed_even_with_keep_data(self):
-        # Windows self-delete removes the whole app directory, so a kept PATH entry would dangle.
+    def test_keep_data_keeps_uninstall_command_and_path_entry(self):
         fake = _FakeWinreg(f"{self.app / 'bin'};C:\\Keep", 2)
-        rc, _, _, _ = self._remove(fake, keep_data=True)
+        rc, out, broadcast, _ = self._remove(fake, keep_data=True)
+        self.assertEqual(rc, 0)
+        self.assertFalse((self.app / "bin" / "crowdgpt.cmd").exists())
+        self.assertTrue((self.app / "bin" / "crowdgpt-uninstall.cmd").exists())
+        self.assertEqual(fake.value, f"{self.app / 'bin'};C:\\Keep")
+        self.assertEqual(fake.path_writes, [])
+        broadcast.assert_not_called()
+        self.assertTrue(any("kept" in ln and "crowdgpt-uninstall.cmd" in ln for ln in out))
+
+    def _run_deferred_script(self, script: Path) -> None:
+        # A batch shim for `ping` would take over the batch file (no `call`), so use a
+        # real tiny executable; `reg` is at the end of the script and a batch shim is fine.
+        shim = self.root / "shim"
+        shim.mkdir(exist_ok=True)
+        hostname = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "hostname.exe"
+        (shim / "ping.exe").write_bytes(hostname.read_bytes())
+        marker = self.root / "reg-called.txt"
+        (shim / "reg.cmd").write_text(
+            f'@echo called> "{marker}"\r\n@exit /b 0\r\n', encoding="ascii")
+        env = os.environ.copy()
+        env["PATH"] = str(shim) + os.pathsep + env.get("PATH", "")
+        try:
+            subprocess.run(["cmd.exe", "/d", "/c", str(script)], cwd=str(shim), env=env,
+                           timeout=30, check=False,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        finally:
+            script.unlink(missing_ok=True)
+
+    @unittest.skipUnless(os.name == "nt", "executes the generated cmd script with cmd.exe")
+    def test_keep_data_remove_keeps_data_and_finishing_files(self):
+        (self.app / "checkpoints" / "keep.bin").write_bytes(b"data")
+        (self.app / ".venv" / "Lib").mkdir(parents=True)
+        (self.app / ".venv" / "Lib" / "pkg.py").write_text("x", encoding="utf-8")
+        for name in ("uninstall.py", ".installed-version", "uninstall-quiet.bat",
+                     "icon.ico", "device_id.json", "settings.json"):
+            (self.app / name).write_text("x", encoding="utf-8")
+        fake = _FakeWinreg(f"{self.app / 'bin'};C:\\Keep", 2)
+        out = []
+        with mock.patch.dict(sys.modules, {"winreg": fake}), \
+             mock.patch.object(uninstall, "_broadcast_environment_change") as broadcast, \
+             mock.patch.object(subprocess, "Popen") as popen:
+            rc = uninstall.remove(keep_data=True, log=out.append)
+        self.assertEqual(rc, 0)
+        broadcast.assert_not_called()
+        self.assertEqual(fake.value, f"{self.app / 'bin'};C:\\Keep")
+        self.assertEqual(fake.path_writes, [])
+        popen.assert_called_once()
+        script = Path(popen.call_args[0][0][2])
+        self.assertTrue(script.is_file())
+        self._run_deferred_script(script)
+        self.assertTrue(self.app.is_dir())
+        self.assertEqual({p.name for p in self.app.iterdir()}, {
+            "checkpoints", "bin", "uninstall.py", ".installed-version",
+            "uninstall-quiet.bat", "icon.ico", "device_id.json", "settings.json",
+        })
+        self.assertEqual((self.app / "checkpoints" / "keep.bin").read_bytes(), b"data")
+        self.assertTrue((self.app / "bin" / "crowdgpt-uninstall.cmd").is_file())
+        self.assertFalse((self.app / "bin" / "crowdgpt.cmd").exists())
+        for lnk in self.shortcuts:
+            self.assertFalse(lnk.exists())
+        self.assertFalse((self.root / "reg-called.txt").exists())
+
+    @unittest.skipUnless(os.name == "nt", "executes the generated cmd script with cmd.exe")
+    def test_full_remove_script_deletes_app_and_unregisters(self):
+        (self.app / ".venv" / "Lib").mkdir(parents=True)
+        (self.app / ".venv" / "Lib" / "pkg.py").write_text("x", encoding="utf-8")
+        (self.app / "uninstall.py").write_text("x", encoding="utf-8")
+        fake = _FakeWinreg(f"{self.app / 'bin'};C:\\Keep", 2)
+        with mock.patch.dict(sys.modules, {"winreg": fake}), \
+             mock.patch.object(uninstall, "_broadcast_environment_change"), \
+             mock.patch.object(subprocess, "Popen") as popen:
+            rc = uninstall.remove(log=lambda *_: None)
         self.assertEqual(rc, 0)
         self.assertEqual(fake.value, r"C:\Keep")
+        popen.assert_called_once()
+        script = Path(popen.call_args[0][0][2])
+        self._run_deferred_script(script)
+        self.assertFalse(self.app.exists())
+        for lnk in self.shortcuts:
+            self.assertFalse(lnk.exists())
+        self.assertTrue((self.root / "reg-called.txt").exists())
 
 
 if __name__ == "__main__":

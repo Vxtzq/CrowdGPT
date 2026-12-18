@@ -21,7 +21,7 @@ def _fake_install(root: Path) -> Path:
     for rel in ("client.py", "crowd_diloco.py", ".installed-version",
                 "device_id.json", "settings.json", "hw_probe.json", "token.json",
                 "session.json", "log.txt", "CrowdGPT.pyw", "uninstall.py",
-                ".venv/bin/python"):
+                "uninstall-quiet.bat", "icon.ico", ".venv/bin/python"):
         (app / rel).write_text("x")
     (app / ".venv" / "bin" / "python").chmod(0o755)
 

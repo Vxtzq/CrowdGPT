@@ -45,8 +45,10 @@ KEEP_ON_DATA = ("checkpoints", "device_id.json", "log.txt", "settings.json",
 
 # Needed to be able to come back and finish the job: with --keep-data the app directory
 # survives, so the marker must too, and so must the script plus its command, otherwise
-# the kept checkpoints can only be deleted by hand.
-KEEP_TO_FINISH = (".installed-version", "uninstall.py")
+# the kept checkpoints can only be deleted by hand. uninstall-quiet.bat and icon.ico are
+# Windows-only: the Add/Remove entry stays on --keep-data so Settings > Apps can finish too.
+KEEP_TO_FINISH = (".installed-version", "uninstall.py",
+                  "uninstall-quiet.bat", "icon.ico")
 UNINSTALL_CMD = "crowdgpt-uninstall"
 
 
@@ -246,32 +248,44 @@ def _refresh_caches(log) -> None:
             pass
 
 
-def _windows_self_delete(app: Path, extra: list[Path], log) -> None:
+def _windows_self_delete(app: Path, extra: list[Path], log, keep=None) -> None:
     """A running interpreter cannot delete its own venv on Windows.
 
     Hand the deletion to a detached cmd.exe that waits for this process to exit and then
     retries rmdir a few times (antivirus and the file indexer keep handles open for a
-    second or two).
+    second or two). With keep (top-level names to preserve), only the other children are
+    deleted and the app directory itself survives, like the POSIX `_rm(app, keep, ...)`.
     """
+    keep = set(keep or ())
     script = Path(tempfile.gettempdir()) / f"crowdgpt-uninstall-{os.getpid()}.cmd"
     lines = ["@echo off", "ping -n 3 127.0.0.1 >nul"]
-    for i in range(1, 6):
-        lines.append(f'rmdir /s /q "{app}" 2>nul')
-        lines.append(f"if not exist \"{app}\" goto shortcuts")
-        lines.append("ping -n 2 127.0.0.1 >nul")
-    lines.append(":shortcuts")
+    if keep:
+        targets = [child for child in sorted(app.iterdir()) if child.name not in keep]
+        for _ in range(5):
+            for target in targets:
+                if target.is_dir() and not target.is_symlink():
+                    lines.append(f'if exist "{target}" rmdir /s /q "{target}" 2>nul')
+                else:
+                    lines.append(f'if exist "{target}" del /f /q "{target}" 2>nul')
+            lines.append("ping -n 2 127.0.0.1 >nul")
+    else:
+        for _ in range(1, 6):
+            lines.append(f'rmdir /s /q "{app}" 2>nul')
+            lines.append(f"if not exist \"{app}\" goto shortcuts")
+            lines.append("ping -n 2 127.0.0.1 >nul")
+        lines.append(":shortcuts")
     for p in extra:
         if p.suffix.lower() == ".lnk":
             lines.append(f'del /q "{p}" 2>nul')
-    lines += [
-        'reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CrowdGPT" /f >nul 2>&1',
-        'del /q "%~f0"',
-    ]
+    if not keep:
+        lines.append('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CrowdGPT" /f >nul 2>&1')
+    lines.append('del /q "%~f0"')
     script.write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
     flags = 0x00000008 | 0x00000200          # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     subprocess.Popen(["cmd.exe", "/c", str(script)], creationflags=flags,
                      close_fds=True, cwd=tempfile.gettempdir())
-    log("  a background job finishes the deletion in a few seconds")
+    log("  a background job removes the remaining files in a few seconds" if keep else
+        "  a background job finishes the deletion in a few seconds")
 
 
 def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
@@ -293,6 +307,10 @@ def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
         return 2 if exists else 0
 
     keep: set[str] = set(KEEP_ON_DATA) | set(KEEP_TO_FINISH) if keep_data else set()
+    if IS_WIN and keep_data:
+        # The bin directory stays so the kept crowdgpt-uninstall.cmd keeps working; the
+        # integration loop below removes the crowdgpt.cmd wrapper from it.
+        keep.add("bin")
     log(f"CrowdGPT install: {app}")
     if keep:
         log(f"Keeping: {', '.join(sorted(keep))}")
@@ -300,8 +318,9 @@ def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
     for p in integration_paths():
         if p.exists() or p.is_symlink():
             # The uninstall command is how a keep-data run gets finished later, so it
-            # stays behind when the app directory stays behind.
-            if keep_data and p.name == UNINSTALL_CMD:
+            # stays behind when the app directory stays behind. On Windows the wrapper
+            # has a .cmd suffix, so compare the stem.
+            if keep_data and p.stem == UNINSTALL_CMD:
                 log(f"  kept   {p}")
             elif dry_run:
                 log(f"  would remove {p}")
@@ -309,9 +328,13 @@ def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
                 _rm(p, set(), log)
 
     if IS_WIN:
-        # Windows self-delete removes the whole app directory, so the PATH entry is
-        # never kept behind to dangle.
-        _remove_windows_path_entry(app / "bin", log, dry_run)
+        if keep_data:
+            if dry_run:
+                log(f"  would keep {app / 'bin'} on the user PATH")
+            else:
+                log(f"  kept   {app / 'bin'} on the user PATH")
+        else:
+            _remove_windows_path_entry(app / "bin", log, dry_run)
 
     if dry_run:
         for child in sorted(app.iterdir()):
@@ -320,7 +343,7 @@ def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
         return 0
 
     if IS_WIN:
-        _windows_self_delete(app, integration_paths(), log)
+        _windows_self_delete(app, integration_paths(), log, keep=keep)
     else:
         _rm(app, keep, log)
         _refresh_caches(log)

@@ -1848,8 +1848,26 @@ StartupNotify=true
         bin_dir.mkdir(parents=True, exist_ok=True)
         (bin_dir / "crowdgpt.cmd").write_bytes(
             b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\client.py" %*\r\n')
+        # --keep-data removes the app venv but keeps this command so a later run can
+        # finish the job, so fall back to a system Python when the venv is gone.
         (bin_dir / "crowdgpt-uninstall.cmd").write_bytes(
-            b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\uninstall.py" %*\r\n')
+            b'@echo off\r\n'
+            b'if not exist "%~dp0..\\.venv\\Scripts\\python.exe" goto no_venv\r\n'
+            b'"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\uninstall.py" %*\r\n'
+            b'exit /b %ERRORLEVEL%\r\n'
+            b':no_venv\r\n'
+            b'where py >nul 2>&1\r\n'
+            b'if not errorlevel 1 goto use_py\r\n'
+            b'where python >nul 2>&1\r\n'
+            b'if not errorlevel 1 goto use_python\r\n'
+            b'echo CrowdGPT uninstaller needs Python 3. 1>&2\r\n'
+            b'exit /b 1\r\n'
+            b':use_py\r\n'
+            b'py -3 "%~dp0..\\uninstall.py" %*\r\n'
+            b'exit /b %ERRORLEVEL%\r\n'
+            b':use_python\r\n'
+            b'python "%~dp0..\\uninstall.py" %*\r\n'
+            b'exit /b %ERRORLEVEL%\r\n')
         try:
             _add_windows_user_path(str(bin_dir))
             self.log(f"Command: crowdgpt  ({bin_dir}; open a new terminal to use it)", "ok")
