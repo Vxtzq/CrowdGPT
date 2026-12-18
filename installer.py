@@ -566,6 +566,35 @@ def which(binary):
     return shutil.which(binary)
 
 
+def _windows_base_python() -> str:
+    """The interpreter this Python was made from: for uv's installer venv, uv's Python."""
+    return getattr(sys, "_base_executable", "") or sys.executable
+
+
+def _windows_gui_python(base_python: str) -> str:
+    """The console-less pythonw next to base_python when present, else base_python."""
+    pyw = Path(base_python).with_name("pythonw.exe")
+    return str(pyw) if pyw.is_file() else base_python
+
+
+def _windows_cmd_path(path: str) -> str:
+    """Use %APPDATA% and the other known folders so a .cmd line stays ASCII for any user name."""
+    full = ntpath.abspath(path)
+    norm = ntpath.normcase(full)
+    for var in ("APPDATA", "LOCALAPPDATA", "USERPROFILE",
+                "PROGRAMFILES", "PROGRAMFILES(X86)"):
+        base = os.environ.get(var)
+        if not base:
+            continue
+        base_full = ntpath.abspath(base)
+        base_norm = ntpath.normcase(base_full)
+        if norm == base_norm:
+            return f"%{var}%"
+        if norm.startswith(base_norm + "\\"):
+            return f"%{var}%\\" + ntpath.relpath(full, base_full)
+    return full
+
+
 def _window_toolkit():
     """Toolkit to ask pywebview for, or None for its own order. On Linux that order tries GTK first and prints a
     traceback when PyGObject is missing, before opening the window with Qt."""
@@ -1848,8 +1877,17 @@ StartupNotify=true
         bin_dir.mkdir(parents=True, exist_ok=True)
         (bin_dir / "crowdgpt.cmd").write_bytes(
             b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\client.py" %*\r\n')
+        # --keep-data removes the app venv but keeps this command so a later run can
+        # finish the job. Fall back to the interpreter that made the venv (uv's Python
+        # outlives it), not py/python on PATH where WindowsApps aliases only open the Store.
         (bin_dir / "crowdgpt-uninstall.cmd").write_bytes(
-            b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\uninstall.py" %*\r\n')
+            b'@echo off\r\n'
+            b'if not exist "%~dp0..\\.venv\\Scripts\\python.exe" goto no_venv\r\n'
+            b'"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\uninstall.py" %*\r\n'
+            b'exit /b %ERRORLEVEL%\r\n'
+            b':no_venv\r\n' +
+            f'"{_windows_cmd_path(_windows_base_python())}" "%~dp0..\\uninstall.py" %*\r\n'.encode("ascii") +
+            b'exit /b %ERRORLEVEL%\r\n')
         try:
             _add_windows_user_path(str(bin_dir))
             self.log(f"Command: crowdgpt  ({bin_dir}; open a new terminal to use it)", "ok")
@@ -1913,28 +1951,17 @@ StartupNotify=true
             uninstaller = app_dir / "uninstall.py"
             quiet = app_dir / "uninstall-quiet.bat"
             # A running interpreter cannot delete its own venv, and the uninstaller
-            # deletes that venv, so nothing here may depend on it surviving the run:
-            # try the py launcher, then pythonw on PATH, then the venv as a last resort
-            # (which covers a --keep-data run whose venv is already gone).
-            quiet.write_text(
-                "@echo off\r\n"
-                "where pyw >nul 2>&1 && goto use_pyw\r\n"
-                "where pythonw >nul 2>&1 && goto use_pythonw\r\n"
-                "goto use_venv\r\n"
-                ":use_pyw\r\n"
-                f'start "" pyw -3 "{uninstaller}" --yes\r\n'
-                "exit /b\r\n"
-                ":use_pythonw\r\n"
-                f'start "" pythonw "{uninstaller}" --yes\r\n'
-                "exit /b\r\n"
-                ":use_venv\r\n"
-                f'"{venv_pyw}" "{uninstaller}" --yes\r\n',
-                encoding="ascii",
+            # deletes that venv, so nothing here may depend on it surviving the run.
+            # Use the interpreter that made the venv (pythonw next to it when there is
+            # one): uv's Python outlives the venv and works when py/python are not on PATH.
+            base_pythonw = _windows_gui_python(_windows_base_python())
+            quiet.write_bytes(
+                b'@echo off\r\n' +
+                f'start "" "{_windows_cmd_path(base_pythonw)}" "%~dp0uninstall.py" --yes\r\n'.encode("ascii") +
+                b'exit /b\r\n'
             )
-            # The Add/Remove entry opens the window: pyw keeps it console-free and, unlike
-            # the venv pythonw, still exists after a --keep-data run.
-            gui_cmd = (f'pyw -3 "{uninstaller}"' if which("py")
-                       else f'"{venv_pyw}" "{uninstaller}"')
+            # The Add/Remove entry opens the window without a console via pythonw.
+            gui_cmd = f'"{base_pythonw}" "{uninstaller}"'
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, uninstall_key) as k:
                 winreg.SetValueEx(k, "DisplayName",     0, winreg.REG_SZ,    "CrowdGPT")
                 winreg.SetValueEx(k, "DisplayVersion",  0, winreg.REG_SZ,    "1.0")
