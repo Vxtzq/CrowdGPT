@@ -248,6 +248,77 @@ def _refresh_caches(log) -> None:
             pass
 
 
+def _windows_base_python():
+    """The interpreter this Python was made from: for the app venv, uv's Python."""
+    base = getattr(sys, "_base_executable", "") or ""
+    return base if base and os.path.isfile(base) else None
+
+
+def _windows_gui_python(base_python: str) -> str:
+    """The console-less pythonw next to base_python when present, else base_python."""
+    pyw = Path(base_python).with_name("pythonw.exe")
+    return str(pyw) if pyw.is_file() else base_python
+
+
+def _windows_cmd_path(path: str) -> str:
+    """Use %APPDATA% and the other known folders so a .cmd line stays ASCII for any user name."""
+    full = ntpath.abspath(path)
+    norm = ntpath.normcase(full)
+    for var in ("APPDATA", "LOCALAPPDATA", "USERPROFILE",
+                "PROGRAMFILES", "PROGRAMFILES(X86)"):
+        base = os.environ.get(var)
+        if not base:
+            continue
+        base_full = ntpath.abspath(base)
+        base_norm = ntpath.normcase(base_full)
+        if norm == base_norm:
+            return f"%{var}%"
+        if norm.startswith(base_norm + "\\"):
+            return f"%{var}%\\" + ntpath.relpath(full, base_full)
+    return full
+
+
+def _rewrite_windows_keep_data_finish(app: Path, log) -> None:
+    """Point the kept uninstall command, quiet script and Settings entry at the base Python.
+
+    --keep-data deletes the app venv. On an install made by install.bat that venv was built
+    from uv's Python, which is not on PATH, and the WindowsApps py/python aliases only open
+    the Store. sys._base_executable is the interpreter that made the venv and outlives it.
+    """
+    base = _windows_base_python()
+    if not base:
+        return
+    gui = _windows_gui_python(base)
+    wrapper = app / "bin" / "crowdgpt-uninstall.cmd"
+    if wrapper.exists():
+        try:
+            wrapper.write_bytes(
+                b'@echo off\r\n' +
+                f'"{_windows_cmd_path(base)}" "%~dp0..\\uninstall.py" %*\r\n'.encode("ascii") +
+                b'exit /b %ERRORLEVEL%\r\n')
+        except (OSError, UnicodeError) as exc:
+            log(f"  could not update {wrapper} ({exc})")
+    quiet = app / "uninstall-quiet.bat"
+    if quiet.exists():
+        try:
+            quiet.write_bytes(
+                b'@echo off\r\n' +
+                f'start "" "{_windows_cmd_path(gui)}" "%~dp0uninstall.py" --yes\r\n'.encode("ascii") +
+                b'exit /b\r\n')
+        except (OSError, UnicodeError) as exc:
+            log(f"  could not update {quiet} ({exc})")
+    try:
+        import winreg
+        key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CrowdGPT"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ,
+                               f'"{gui}" "{app / "uninstall.py"}"')
+    except FileNotFoundError:
+        pass
+    except Exception as exc:
+        log(f"  could not update the Settings uninstall entry ({exc})")
+
+
 def _windows_self_delete(app: Path, extra: list[Path], log, keep=None) -> None:
     """A running interpreter cannot delete its own venv on Windows.
 
@@ -343,6 +414,8 @@ def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
         return 0
 
     if IS_WIN:
+        if keep_data:
+            _rewrite_windows_keep_data_finish(app, log)
         _windows_self_delete(app, integration_paths(), log, keep=keep)
     else:
         _rm(app, keep, log)
