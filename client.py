@@ -2460,6 +2460,7 @@ def _rocm_profile():
         pass
     try: info["bf16"] = bool(torch.cuda.is_bf16_supported())
     except Exception: pass
+    info["bf16_emulated"] = bool(info["bf16"] and _bf16_emulated_rocm())
     info["bnb8"] = bool(_bnb_optimizer_works())
     return info
 
@@ -2796,12 +2797,21 @@ def _record_throughput(key, mode, tokens, seconds):
         log.warning(f"[throughput] could not save {THROUGHPUT_FILE}: {e}")
     return rate
 
-def _reported_tokens_per_sec(key=None):
-    """The slower of this device's bf16/fp32 estimates, or None before the first measured task.
-    The slower one on purpose: the coordinator only ever uses the value to LOWER a pool's step
-    count, and a bf16 rate quoted for an fp32 pool (about half as fast) would size that task
-    about twice too long -- the timeout this header exists to prevent. A fast card is not
-    affected either way: its step count stays far below what even its fp32 rate allows."""
+def _reported_tokens_per_sec(key=None, mode=None):
+    """This device's estimate for the precision it trains in now, or None until that precision
+    has a measured task.
+
+    When the device trains in fp32 the bf16 estimates are skipped: a card that moved to fp32
+    because bf16 is emulated there (ROCm gfx10xx, ~5x slower -- docs/ROCM-GFX10XX-PRECISION.md)
+    would otherwise be pinned to the bf16 rate measured before the switch forever (#338: a PRO
+    V620 reported 325 tok/s to the coordinator while training at 1,685), and the coordinator
+    kept sizing its pools for the emulated rate.
+
+    Otherwise the slower of the estimates, as before: the coordinator only ever uses the value
+    to LOWER a pool's step count, and a faster rate quoted for a precision this device has not
+    measured would size that task too long -- the timeout this header exists to prevent. A fast
+    card is not affected either way: its step count stays far below what even its fp32 rate
+    allows."""
     devices = _load_throughput()["devices"]
     want = key or _throughput_key()
     dev = devices.get(want)
@@ -2812,7 +2822,8 @@ def _reported_tokens_per_sec(key=None):
                 dev = devices[k]
                 break
     if not isinstance(dev, dict): return None
-    rates = [v.get("tok_s") for v in dev.values() if isinstance(v, dict)]
+    modes = dev.keys() if mode != "fp32" else ("fp32",)
+    rates = [dev[m].get("tok_s") for m in modes if isinstance(dev.get(m), dict)]
     rates = [float(r) for r in rates if isinstance(r, (int, float)) and math.isfinite(r) and r > 0]
     return min(rates) if rates else None
 
@@ -2875,7 +2886,7 @@ def _hardware_headers(force_mode=None):
     }
     # Measured on this device's own finished tasks; absent until the first one, so a fresh
     # install keeps today's memory-based sizing.
-    tok_s = _reported_tokens_per_sec(_throughput_key(gpu=gpu))
+    tok_s = _reported_tokens_per_sec(_throughput_key(gpu=gpu), mode=autocast_str)
     if tok_s: headers["X-Client-Tokens-Per-Sec"] = f"{tok_s:.0f}"
     return headers
 
@@ -11990,10 +12001,32 @@ def _write_delta_file(path, header_bytes, model, iw_bf16, engram_arrays, level=6
             for i in range(0, len(mv), piece): gz.write(mv[i:i + piece])
     return os.path.getsize(path)
 
+def _bf16_emulated_rocm():
+    """True on ROCm GPUs where bf16 is software-emulated rather than native: RDNA1/RDNA2
+    (gfx10xx — gfx1010..gfx1036) has no bf16 arithmetic in the ISA, so rocBLAS emulates the
+    GEMMs and every bf16 elementwise op pays convert overhead. Measured on gfx1030 (PRO V620,
+    ROCm 6.4, bs=2 sl=2048 full-model fwd+bwd+adamw32): emulated-bf16 autocast runs 332 tok/s
+    vs 1596 tok/s for fp32 — 4.8x slower; raw GEMM 9.6-11.0 TFLOPS bf16 vs 15.8-19.3 fp32.
+    The family-wide claim is inferred from the ISA (no RDNA1/2 part has native bf16; RDNA3 is
+    gfx11xx and CDNA2+ is gfx90a/gfx94x, both native), not measured on every variant. fp32 is
+    the faster, equally-valid path on gfx10xx, so autocast-bf16 is skipped there by default.
+    CROWDGPT_AUTOCAST=bf16 forces bf16 anyway; CROWDGPT_AUTOCAST=fp32 forces fp32 everywhere."""
+    try:
+        gfx = str(getattr(torch.cuda.get_device_properties(0), "gcnArchName", "") or "").split(":")[0]
+    except Exception:
+        return False
+    return gfx.startswith("gfx10")
+
 def _pick_autocast(backend):
     if backend in ("DIRECTML", "CPU"): return False, None
+    force = (os.environ.get("CROWDGPT_AUTOCAST") or "auto").strip().lower()
+    if force == "fp32": return False, None
     try:
-        if backend in ("CUDA", "ROCM") and torch.cuda.is_available() and torch.cuda.is_bf16_supported(): return True, torch.bfloat16
+        if backend in ("CUDA", "ROCM") and torch.cuda.is_available():
+            # ROCm gfx10xx (RDNA1/2): bf16 "works" but is emulated and pathologically slow;
+            # prefer fp32 unless bf16 is explicitly forced via CROWDGPT_AUTOCAST.
+            skip = backend == "ROCM" and force != "bf16" and _bf16_emulated_rocm()
+            if not skip and torch.cuda.is_bf16_supported(): return True, torch.bfloat16
         if backend == "XPU" and hasattr(torch, "xpu") and torch.xpu.is_bf16_supported(): return True, torch.bfloat16
     except Exception: pass
     return False, None
@@ -12733,7 +12766,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         _tps = None if se.is_set() else _record_throughput(
             _throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)
         if _tps: emit('log', f"[THROUGHPUT] {(tt - _train_tt0) / _train_s:,.0f} tok/s this task ({'bf16' if ua else 'fp32'}); "
-                             f"reporting {(_reported_tokens_per_sec() or _tps):,.0f} tok/s to the coordinator")
+                             f"reporting {(_reported_tokens_per_sec(mode='bf16' if ua else 'fp32') or _tps):,.0f} tok/s to the coordinator")
 
         if se.is_set():
             emit('log', "Training interrupted. Partial progress was not submitted.")
@@ -12970,8 +13003,10 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
         emit('log', "MX250 vocabulary test OK: loss and tied-weight gradients checked.")
     if train_backend == "ROCM":
         prof = _rocm_profile()
-        emit('log', "ROCm profile: gfx=%s arch_supported=%s bf16=%s bnb8=%s budget=%.2f GB" % (
-            prof.get("gfx") or "?", prof.get("arch_supported"), prof.get("bf16"), prof.get("bnb8"), memory_config["ram_gb"]))
+        emit('log', "ROCm profile: gfx=%s arch_supported=%s bf16=%s%s bnb8=%s budget=%.2f GB" % (
+            prof.get("gfx") or "?", prof.get("arch_supported"), prof.get("bf16"),
+            " (emulated - preferring fp32)" if prof.get("bf16_emulated") else "",
+            prof.get("bnb8"), memory_config["ram_gb"]))
     _configure_rocm_blas(train_device, emit=emit)
 
 def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
