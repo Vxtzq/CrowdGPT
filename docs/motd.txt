@@ -1,4 +1,4 @@
-CrowdGPT Client v4.26 changelog:
+CrowdGPT Client v4.33 changelog:
 - Merged many PRs
 - New UI
 - Speed optimizations
