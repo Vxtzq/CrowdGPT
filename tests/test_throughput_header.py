@@ -120,6 +120,17 @@ class PersistenceTest(_Base):
         self.assertEqual(client._hardware_headers().get(HEADER), "300")
 
 
+class DirectMLKeyTest(_Base):
+    def test_directml_key_is_backend_only_and_adopts_legacy_entry(self):
+        with mock.patch.object(client, "train_backend", "DIRECTML"):
+            self.assertEqual(client._throughput_key(), "DIRECTML")
+            self.record("fp32", 450.0, key="DIRECTML|DIRECTML")
+            self.assertEqual(client._reported_tokens_per_sec(), 450.0)
+            self.record("fp32", 300.0)
+            devices = json.loads(self.path.read_text())["devices"]
+            self.assertIn("DIRECTML", devices)
+
+
 class TrainingLoopTest(unittest.TestCase):
     def test_training_loop_records_tokens_over_training_time(self):
         src = inspect.getsource(client.run_single_round_wrapper)

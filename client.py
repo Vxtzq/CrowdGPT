@@ -2192,12 +2192,17 @@ def _check_arch_and_warn(emit, device_idx):
 
 
 
+_DIRECTML_DEVICE_NAME = ""   # marketing name of the picked DirectML device, for _accel_name()
+
 def _pick_directml_device(dml):
+    global _DIRECTML_DEVICE_NAME
+    _DIRECTML_DEVICE_NAME = ""   # never keep a previous pick's name if this one fails
     try:
         devices = [(i, str(dml.device_name(i))) for i in range(dml.device_count())]
         if devices:
             preferred = [gpu for gpu in devices if "radeon rx" in gpu[1].lower()]
             idx, name = (preferred or devices)[0]
+            _DIRECTML_DEVICE_NAME = name
             log.info(f"[AMD-AUTO] DirectML device {idx}: {name}")
             return dml.device(idx)
     except Exception: pass
@@ -2634,6 +2639,10 @@ def _accel_name():
         elif train_backend == "XPU" and hasattr(torch, "xpu"):
             dev_idx = train_device.index if (train_device is not None and train_device.index is not None) else 0
             gpu = torch.xpu.get_device_name(dev_idx)
+        elif train_backend == "DIRECTML":
+            # The real card name, not "DIRECTML": the server buckets the public
+            # network page's hardware rows by the reported name's family.
+            gpu = _DIRECTML_DEVICE_NAME or "DIRECTML"
         elif train_backend: gpu = str(train_backend)
     except Exception: pass
     return gpu
@@ -2650,7 +2659,9 @@ _THROUGHPUT_LOCK = threading.Lock()
 
 def _throughput_key(backend=None, gpu=None):
     """One estimate per device: a GPU switch or a CPU run must not inherit another device's rate."""
-    base = f"{(backend or train_backend or 'UNKNOWN').upper()}|{gpu or _accel_name()}"
+    b = (backend or train_backend or 'UNKNOWN').upper()
+    if b == "DIRECTML": return "DIRECTML"   # backend only: the reported name is display text and used to be the literal "DIRECTML" (see _reported_tokens_per_sec)
+    base = f"{b}|{gpu or _accel_name()}"
     if len(_MULTI_GPU_INDICES) >= 2:
         return f"{base}|x{len(_MULTI_GPU_INDICES)}"
     return base
@@ -2693,7 +2704,15 @@ def _reported_tokens_per_sec(key=None):
     count, and a bf16 rate quoted for an fp32 pool (about half as fast) would size that task
     about twice too long -- the timeout this header exists to prevent. A fast card is not
     affected either way: its step count stays far below what even its fp32 rate allows."""
-    dev = _load_throughput()["devices"].get(key or _throughput_key())
+    devices = _load_throughput()["devices"]
+    want = key or _throughput_key()
+    dev = devices.get(want)
+    if dev is None and want.split("|")[0].upper() == "DIRECTML":
+        # installs from before the DirectML name was reported recorded under "DIRECTML|DIRECTML" (or the marketing name): adopt it instead of starting cold
+        for k in sorted(devices):
+            if k.startswith("DIRECTML|"):
+                dev = devices[k]
+                break
     if not isinstance(dev, dict): return None
     rates = [v.get("tok_s") for v in dev.values() if isinstance(v, dict)]
     rates = [float(r) for r in rates if isinstance(r, (int, float)) and math.isfinite(r) and r > 0]
