@@ -1628,10 +1628,11 @@ def _publish_backends(api, data):
     idle = api.thread is None or not api.thread.is_alive()
     sel = api.selected_backend
     pref = data.get("preferred") or "cpu"
-    if not honor and idle and sel == getattr(api, "_initial_backend", sel):
-        if sel in ("", None, "auto"):
-            api.selected_backend = pref
-        elif sel == "cpu" and pref != "cpu":
+    tb = train_backend
+    if sel in ("", None, "auto"):
+        api.selected_backend = (str(tb).strip().lower() if (not idle and tb) else pref)
+    elif not honor and idle and sel == getattr(api, "_initial_backend", sel):
+        if sel == "cpu" and pref != "cpu":
             api.selected_backend = pref
         elif sel == "directml" and pref in ("cuda", "rocm", "mps", "xpu"):
             api.selected_backend = pref
@@ -8148,6 +8149,16 @@ def _torch_context_ready(backend_mod):
     try: return bool(backend_mod.is_initialized())
     except Exception: return False
 
+def _effective_live_backend(selected):
+    """Resolve 'auto'/empty to the active training backend or the probed preferred backend."""
+    b = str(selected or "").strip().lower()
+    if b and b != "auto":
+        return b
+    tb = train_backend
+    if tb:
+        return str(tb).strip().lower()
+    return str(_BACKEND_CACHE.get("preferred") or "").strip().lower()
+
 def _gpu_live_reading(backend, idx, several=()):
     """For the overview's GPU box: precision, plus memory in use and temperature of the GPU we train on.
     With `several` GPUs, "gpus" has those two for each of them. NVIDIA: nvidia-smi, which needs no CUDA
@@ -8160,7 +8171,8 @@ def _gpu_live_reading(backend, idx, several=()):
     unified memory -- torch.mps.driver_allocated_memory over physical RAM; no temperature (macOS exposes
     none without root). None if nothing is known."""
     out = {"precision": _LAST_AUTOCAST} if _LAST_AUTOCAST else {}
-    if str(backend or "").lower() == "cuda" and shutil.which("nvidia-smi"):
+    backend = _effective_live_backend(backend)
+    if backend == "cuda" and shutil.which("nvidia-smi"):
         def uuid_of(i):
             try: return str(torch.cuda.get_device_properties(int(i)).uuid) if torch.cuda.is_available() else None
             except Exception: return None
@@ -8174,7 +8186,7 @@ def _gpu_live_reading(backend, idx, several=()):
                 out.update(read(idx))
                 if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
         except Exception: pass
-    elif str(backend or "").lower() == "rocm":
+    elif backend == "rocm":
         def read(i):
             try:
                 if not _torch_context_ready(torch.cuda): return {}
@@ -8197,7 +8209,7 @@ def _gpu_live_reading(backend, idx, several=()):
             except Exception: pass
         out.update({**read(idx), **temps.get(idx, {})})
         if len(several) > 1: out["gpus"] = [{"idx": i, **read(i), **temps.get(i, {})} for i in several]
-    elif str(backend or "").lower() == "xpu":
+    elif backend == "xpu":
         def read(i):
             out_i = {}
             try:
@@ -8211,7 +8223,7 @@ def _gpu_live_reading(backend, idx, several=()):
             return out_i
         out.update(read(idx))
         if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
-    elif str(backend or "").lower() == "mps":
+    elif backend == "mps":
         # Unified memory: this process's Metal-driver allocations (cached pools included) over physical
         # RAM, the hw.memsize total auto_detect_vram_budget already trusts.
         try:
