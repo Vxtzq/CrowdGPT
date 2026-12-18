@@ -135,7 +135,8 @@ class SelectTest(_Clean):
 
     def test_fastest_times_every_candidate(self):
         os.environ["CROWDGPT_ATTN"] = "fastest"
-        fake = {"sdpa": 0.03, "sdpa_expanded": 0.02, "chunked": 0.01, "sdpa_chunkbwd": 0.04, "flash_metal": 0.05}
+        fake = {"sdpa": 0.03, "sdpa_expanded": 0.02, "chunked": 0.01, "sdpa_chunkbwd": 0.04, "flash_metal": 0.05,
+                "mlx_metal": 0.06}
         with mock.patch.object(client, "_attn_probe", side_effect=lambda n, *a, **kw: fake[n]):
             self.assertEqual(client._select_attention(CPU, 64), "chunked")
         self.assertEqual(set(client._ATTN_REPORT[("cpu", None)]["tried"]), set(fake))
@@ -160,6 +161,30 @@ class SelectTest(_Clean):
         with mock.patch.dict(client._ATTN_KERNELS, {"sdpa": lambda q, k, v: client._attn_sdpa(q, k, v) * 1.1}):
             with self.assertRaises(ValueError):
                 client._attn_probe("sdpa", CPU, 32, torch.float32)
+
+    def test_probe_rejects_a_wrong_gradient_past_one_backward_block(self):
+        class BadGradPastBlock(torch.autograd.Function):
+            """Right forward everywhere; gradients 10% off once the sequence is past 512 tokens."""
+            @staticmethod
+            def forward(ctx, x, long):
+                ctx.long = long
+                return x.view_as(x)
+
+            @staticmethod
+            def backward(ctx, g):
+                return (g * 1.1 if ctx.long else g), None
+
+        def kernel(q, k, v):
+            long = q.size(2) > 512
+            return client._attn_sdpa(*(BadGradPastBlock.apply(t, long) for t in (q, k, v)))
+
+        with mock.patch.dict(client._ATTN_KERNELS, {"sdpa": kernel}):
+            client._attn_probe("sdpa", CPU, 512, torch.float32)      # a 512-token check can't see it
+            with self.assertRaisesRegex(ValueError, "gradient"):
+                client._attn_probe("sdpa", CPU, 1024, torch.float32)
+
+    def test_probe_accepts_correct_gradients_at_length(self):
+        client._attn_probe("sdpa", CPU, 1024, torch.float32)
 
 
 class ForwardTest(_Clean):
