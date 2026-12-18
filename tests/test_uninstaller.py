@@ -17,11 +17,13 @@ def _fake_install(root: Path) -> Path:
     app = root / "share" / "crowdgpt"
     (app / "checkpoints").mkdir(parents=True)
     (app / "checkpoints" / "models--CrowdGPT--Crowd-v1.5").mkdir()
+    (app / "logs").mkdir()
     (app / ".venv" / "bin").mkdir(parents=True)
     for rel in ("client.py", "crowd_diloco.py", ".installed-version",
-                "device_id.json", "settings.json", "hw_probe.json", "token.json",
-                "session.json", "log.txt", "CrowdGPT.pyw", "uninstall.py",
-                "uninstall-quiet.bat", "icon.ico", ".venv/bin/python"):
+                "checkpoints/auth_token.json", "checkpoints/device_id.json",
+                "logs/client.log", "logs/client.log.1", "CrowdGPT.pyw",
+                "uninstall.py", "uninstall-quiet.bat", "icon.ico",
+                ".venv/bin/python"):
         (app / rel).write_text("x")
     (app / ".venv" / "bin" / "python").chmod(0o755)
 
@@ -110,8 +112,8 @@ class RemoveTest(_Base):
         rc, _ = self.lines(keep_data=True)
         self.assertEqual(rc, 0)
         self.assertTrue((self.app / "checkpoints" / "models--CrowdGPT--Crowd-v1.5").is_dir())
-        for name in ("device_id.json", "settings.json", "token.json", "session.json",
-                     "hw_probe.json", "log.txt"):
+        for name in ("checkpoints/auth_token.json", "checkpoints/device_id.json",
+                     "logs/client.log", "logs/client.log.1"):
             self.assertTrue((self.app / name).is_file(), name)
         self.assertFalse((self.app / ".venv").exists())
         self.assertFalse((self.app / "client.py").exists())
@@ -147,6 +149,7 @@ class RemoveTest(_Base):
     def test_dry_run_reports_kept_entries_when_keep_data(self):
         _, out = self.lines(dry_run=True, keep_data=True)
         self.assertTrue(any("would keep" in ln and "checkpoints" in ln for ln in out))
+        self.assertTrue(any("would keep" in ln and "logs" in ln for ln in out))
 
     def test_symlinked_app_dir_unlinks_the_link_only(self):
         target = self.root / "real"

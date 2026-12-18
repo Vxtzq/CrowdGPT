@@ -14,8 +14,8 @@ Shipped inside the install, so it always matches the layout the installer create
 Usage
   crowdgpt-uninstall                  GUI (falls back to a console prompt)
   crowdgpt-uninstall --yes            no questions, remove everything
-  crowdgpt-uninstall --keep-data      keep checkpoints/ and the client state, and
-                                      keep the command so a later run can finish
+  crowdgpt-uninstall --keep-data      keep checkpoints/ and logs/, and keep the
+                                      command so a later run can finish
   crowdgpt-uninstall --dry-run        print what would be removed, touch nothing
   crowdgpt-uninstall --list           same as --dry-run without the header
 
@@ -38,10 +38,10 @@ IS_WIN = sys.platform.startswith("win")
 IS_MAC = sys.platform == "darwin"
 APP_NAME = "CrowdGPT"
 
-# Small per-user client state that is worth keeping on request. Everything else in the
-# app directory is code, the private venv, or a weight cache that can be re-downloaded.
-KEEP_ON_DATA = ("checkpoints", "device_id.json", "log.txt", "settings.json",
-                "hw_probe.json", "token.json", "session.json")
+# Per-user data worth keeping on request: checkpoints/ holds the login, settings, task
+# journal and downloaded model; logs/ holds the diagnostic log for bug reports. Everything
+# else in the app directory is code, the private venv, or a cache that can be re-downloaded.
+KEEP_ON_DATA = ("checkpoints", "logs")
 
 # Needed to be able to come back and finish the job: with --keep-data the app directory
 # survives, so the marker must too, and so must the script plus its command, otherwise
@@ -346,7 +346,8 @@ def _windows_self_delete(app: Path, extra: list[Path], log, keep=None) -> None:
             lines.append("ping -n 2 127.0.0.1 >nul")
         lines.append(":shortcuts")
     for p in extra:
-        if p.suffix.lower() == ".lnk":
+        suffix = p.suffix.lower()
+        if suffix == ".lnk" or (not keep and suffix == ".cmd"):
             lines.append(f'del /q "{p}" 2>nul')
     if not keep:
         lines.append('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CrowdGPT" /f >nul 2>&1')
@@ -395,6 +396,11 @@ def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
                 log(f"  kept   {p}")
             elif dry_run:
                 log(f"  would remove {p}")
+            elif IS_WIN and p.stem == UNINSTALL_CMD:
+                # Deleting the batch file that is running this leaves cmd printing "The
+                # batch file cannot be found." and exit code 1 even though it worked; the
+                # background job removes it after this process exits.
+                continue
             else:
                 _rm(p, set(), log)
 
@@ -513,7 +519,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Remove CrowdGPT, its venv, launchers and shortcuts.")
     ap.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
     ap.add_argument("--keep-data", action="store_true",
-                    help="keep checkpoints/ and the small client state")
+                    help="keep checkpoints/ and logs/")
     ap.add_argument("--dry-run", action="store_true", help="print the plan, remove nothing")
     ap.add_argument("--list", action="store_true", help="alias of --dry-run")
     ap.add_argument("--gui", action="store_true", help="force the window even on a tty")

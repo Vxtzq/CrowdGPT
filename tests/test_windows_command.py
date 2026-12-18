@@ -305,7 +305,8 @@ class WindowsRemoveTests(unittest.TestCase):
         rc, out, broadcast, self_delete = self._remove(fake)
         self.assertEqual(rc, 0)
         self.assertFalse((self.app / "bin" / "crowdgpt.cmd").exists())
-        self.assertFalse((self.app / "bin" / "crowdgpt-uninstall.cmd").exists())
+        # The uninstall wrapper may be running this batch file; the deferred job removes it.
+        self.assertTrue((self.app / "bin" / "crowdgpt-uninstall.cmd").exists())
         self.assertEqual(fake.value, r"C:\Keep")
         self.assertEqual(fake.path_writes, [(r"C:\Keep", 2)])
         broadcast.assert_called_once()
@@ -375,10 +376,12 @@ class WindowsRemoveTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "executes the generated cmd script with cmd.exe")
     def test_keep_data_remove_keeps_data_and_finishing_files(self):
         (self.app / "checkpoints" / "keep.bin").write_bytes(b"data")
+        (self.app / "logs").mkdir()
+        (self.app / "logs" / "client.log").write_text("log", encoding="utf-8")
         (self.app / ".venv" / "Lib").mkdir(parents=True)
         (self.app / ".venv" / "Lib" / "pkg.py").write_text("x", encoding="utf-8")
         for name in ("uninstall.py", ".installed-version", "uninstall-quiet.bat",
-                     "icon.ico", "device_id.json", "settings.json"):
+                     "icon.ico"):
             (self.app / name).write_text("x", encoding="utf-8")
         uv = self.root / "uv"
         uv.mkdir()
@@ -415,10 +418,11 @@ class WindowsRemoveTests(unittest.TestCase):
         self._run_deferred_script(script)
         self.assertTrue(self.app.is_dir())
         self.assertEqual({p.name for p in self.app.iterdir()}, {
-            "checkpoints", "bin", "uninstall.py", ".installed-version",
-            "uninstall-quiet.bat", "icon.ico", "device_id.json", "settings.json",
+            "checkpoints", "logs", "bin", "uninstall.py", ".installed-version",
+            "uninstall-quiet.bat", "icon.ico",
         })
         self.assertEqual((self.app / "checkpoints" / "keep.bin").read_bytes(), b"data")
+        self.assertEqual((self.app / "logs" / "client.log").read_text(encoding="utf-8"), "log")
         self.assertTrue((self.app / "bin" / "crowdgpt-uninstall.cmd").is_file())
         self.assertFalse((self.app / "bin" / "crowdgpt.cmd").exists())
         for lnk in self.shortcuts:
@@ -437,6 +441,7 @@ class WindowsRemoveTests(unittest.TestCase):
             rc = uninstall.remove(log=lambda *_: None)
         self.assertEqual(rc, 0)
         self.assertEqual(fake.value, r"C:\Keep")
+        self.assertTrue((self.app / "bin" / "crowdgpt-uninstall.cmd").exists())
         popen.assert_called_once()
         script = Path(popen.call_args[0][0][2])
         self._run_deferred_script(script)
