@@ -386,6 +386,7 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-munum span{font-size:13px;color:var(--text-dim)}
 .dz-munum small{flex-basis:100%;font-size:12px;color:var(--text-muted);margin-top:2px;line-height:1.45}
 .dz-mugrid{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,auto);grid-auto-columns:minmax(0,24px);justify-content:start;gap:3px;padding:12px 18px 10px}
+.dz-mugrid[hidden]{display:none}
 .dz-mugrid:empty{display:none}
 .dz-mugrid i,.dz-mugrid i:not([class])::after{clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
 .dz-mugrid i{aspect-ratio:1.155;position:relative;background:var(--dz-mu0)}
@@ -441,6 +442,8 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-page[data-page=board] .dz-tbl thead th{position:sticky;top:0;z-index:1;background:var(--bg-soft)}
 @media(min-width:1181px){.dz-page[data-page=board]>.dz-card{flex:1 1 0;min-height:300px;overflow-y:auto}}
 .dz-bbar .s{font-size:12.5px;color:var(--text-muted)}
+.dz-lossbar{padding:0 18px 8px}
+.dz-check{width:18px;height:18px;accent-color:var(--accent);cursor:pointer}
 /* the overview's Network card, where the epoch map was */
 .dz-note{font-size:12px;color:var(--text-muted);padding:0 18px 14px}
 .dz-set{max-width:760px}
@@ -606,6 +609,7 @@ body.dashboard-active #view-dashboard{height:100%}
           <h3 id="dz-gpu-name">Your GPU</h3><p id="dz-gpu-sub">—</p>
           <dl class="dz-dl">
             <dt>Speed</dt><dd id="dz-tps-one"><span id="stat-tps">—</span> tok/s</dd>
+            <dt id="dz-loss-dt">Loss</dt><dd id="dz-loss-dd"><span id="dz-loss-one">—</span></dd>
             <dt>Memory</dt><dd id="dz-mem">—</dd>
             <dd class="dz-membar"><i id="dz-membar"></i></dd>
             <dt>Temperature</dt><dd id="dz-temp">—</dd>
@@ -633,7 +637,7 @@ body.dashboard-active #view-dashboard{height:100%}
         <div class="error-box" id="action-error" role="alert"></div>
         <section class="dz-pipe" id="round-progress">
           <div><span class="bar" id="dz-p-dl"><i></i></span><label><b>Download</b><span id="dz-l-dl"></span></label></div>
-          <div><span class="bar" id="dz-p-tr"><i id="progress-bar"></i><span class="pct" id="dz-tr-pct"></span><span class="left" id="dz-tr-left"></span></span><label><b>Train</b><span id="dz-l-tr">step <span id="stat-step-cur">0</span> of <span id="stat-step-tot">0</span></span></label></div>
+          <div><span class="bar" id="dz-p-tr"><i id="progress-bar"></i><span class="pct" id="dz-tr-pct"></span><span class="left" id="dz-tr-left"></span></span><label><b>Train</b><span id="dz-l-tr">step <span id="stat-step-cur">0</span> of <span id="stat-step-tot">0</span><span id="dz-l-tr-loss"></span></span></label></div>
           <div><span class="bar" id="dz-p-up"><i></i></span><label><b>Upload</b><span id="dz-l-up"></span></label></div>
           <div><span class="bar" id="dz-p-cc"><i></i></span><label><b>Cross-check</b><span id="dz-l-cc"></span></label></div>
           <div><span class="bar" id="dz-p-mg"><i></i></span><label><b>Counted</b><span id="dz-l-mg"></span></label></div>
@@ -657,7 +661,7 @@ body.dashboard-active #view-dashboard{height:100%}
           <div class="dz-card dz-mucard">
             <div class="dz-ph"><h2>Next model update</h2><span class="s" id="dz-mu-s"></span></div>
             <div class="dz-munum" id="dz-mu-num"></div>
-            <div class="dz-mugrid" id="dz-mu-grid"></div>
+            <div class="dz-mugrid" id="dz-mu-grid" hidden></div>
             <div class="dz-mukey" id="dz-mu-key" hidden><span>Loss: lower <i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> higher</span><span><i class="me"></i> Yours</span></div>
             <div class="dz-muloss"><small>Model loss</small><div class="r"><b id="dz-mu-loss">—</b><span id="dz-mu-from"></span></div>
               <svg id="dz-mu-svg" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true"><polyline id="dz-mu-line" points=""/></svg>
@@ -687,9 +691,10 @@ body.dashboard-active #view-dashboard{height:100%}
         <div class="dz-tiles" id="dz-n-tiles"></div>
         <section class="dz-ngrid">
           <div class="dz-card dz-losscard">
-            <div class="dz-ph"><h2>Model loss after each merge</h2><span class="s" id="dz-n-loss-s"></span></div>
+            <div class="dz-ph"><h2 id="dz-n-loss-h">Model loss after each merge</h2><span class="s" id="dz-n-loss-s"></span></div>
+            <div class="dz-bbar dz-lossbar"><div class="dz-sel" id="dz-n-loss-tabs" role="tablist" aria-label="Loss chart"><button type="button" role="tab" data-m="all">All time</button><button type="button" role="tab" data-m="live">Current loss</button></div></div>
             <div class="dz-chartbox"><div class="dz-chart" id="dz-n-loss" data-h="220"></div></div>
-            <p class="dz-note">The line is the average loss the pools reported for each merged round, and the band runs from the lowest to the highest pool. Lower is better.</p>
+            <p class="dz-note" id="dz-n-loss-note">The line is the average loss the pools reported for each merged round, and the band runs from the lowest to the highest pool. Lower is better.</p>
           </div>
           <div class="dz-card dz-hwcard">
             <div class="dz-ph"><h2>Hardware training now</h2><span class="s" id="dz-n-hw-s"></span></div>
@@ -717,6 +722,11 @@ body.dashboard-active #view-dashboard{height:100%}
           <div class="dz-field"><div><b>Language</b><small>The overview pages are in English for now.</small></div><div class="ctl" id="dz-s-lang"></div></div>
           <div class="dz-field"><div><b>Theme</b><small>Light or dark.</small></div><div class="ctl" id="dz-s-theme"></div></div>
           <div class="dz-field"><div><b>Colours</b><small>Change the palette, or paste your own.</small></div><div class="ctl" id="dz-s-look"></div></div>
+        </div>
+        <div class="dz-card">
+          <div class="dz-ph"><h2>Overview</h2></div>
+          <div class="dz-field"><div><b>Show current loss</b><small>Show the live training loss in the sidebar and training bar.</small></div><div class="ctl"><input type="checkbox" id="pref-show-loss" class="dz-check"></div></div>
+          <div class="dz-field"><div><b>Show activity</b><small>Show the hexagon grid of recent results in Next model update.</small></div><div class="ctl"><input type="checkbox" id="pref-show-activity" class="dz-check"></div></div>
         </div>
         <div class="dz-card">
           <div class="dz-ph"><h2>Account</h2></div>
@@ -1121,6 +1131,19 @@ document.getElementById('motd-close').addEventListener('click',()=>document.getE
 (function(){
 const $=id=>document.getElementById(id);
 const S={status:'idle',cur:null,dash:null,loss:[],dl:null,stats:null,gpus:null,backend:null,gpuLive:null};
+const PREF_LOSS='crowdgpt-show-loss',PREF_ACTIVITY='crowdgpt-show-activity',PREF_LMODE='crowdgpt-dz-loss-mode';
+let showLoss=true,showActivity=false,lossMode='all',lossRaf=0;
+try{if(localStorage.getItem(PREF_LOSS)==='0')showLoss=false;
+  if(localStorage.getItem(PREF_ACTIVITY)==='1')showActivity=true;
+  const lm=localStorage.getItem(PREF_LMODE);if(lm==='all'||lm==='live')lossMode=lm}catch(e){}
+function applyDisplayPrefs(){
+  const dt=$('dz-loss-dt'),dd=$('dz-loss-dd'),tr=$('dz-l-tr-loss');
+  if(dt)dt.hidden=!showLoss; if(dd)dd.hidden=!showLoss;
+  if(tr&&!showLoss)tr.textContent='';
+  const grid=$('dz-mu-grid'),key=$('dz-mu-key');
+  if(grid&&!showActivity){grid.hidden=true;grid.innerHTML=''}
+  if(key&&!showActivity)key.hidden=true;
+}
 const NF=new Intl.NumberFormat('en');
 const fmt=n=>NF.format(n);
 const esc=s=>escapeHtml(s);
@@ -1175,6 +1198,9 @@ function renderPipe(){pipeBars();
 function updTrain(){
   const tr=S.status==='training'&&S.stats&&S.stats.target>0,pct=tr?Math.min(100,Math.floor(S.stats.step/S.stats.target*100)):null;
   const pe=$('dz-tr-pct'),le=$('dz-tr-left'),bar=$('dz-p-tr');
+  const lossEl=$('dz-l-tr-loss'),lv=S.stats&&S.stats.loss,showL=showLoss&&tr&&lv!=null&&isFinite(lv);
+  if(lossEl)lossEl.textContent=showL?' · loss '+lv.toFixed(4):'';
+  const one=$('dz-loss-one');if(one)one.textContent=showLoss&&lv!=null&&isFinite(lv)?lv.toFixed(4):'—';
   if(pct==null){pe.textContent='';le.textContent='';return}
   bar.firstElementChild.style.width=Math.min(100,S.stats.step/S.stats.target*100).toFixed(2)+'%';
   pe.textContent=pct+'%';pe.style.left=pct+'%';pe.classList.toggle('out',pct<8);
@@ -1470,6 +1496,10 @@ function renderBoard(){
     (tot?' · everyone: '+rate(tot.rate)+' tok/s'+(tot.steps>0?', '+tot.stepsRate.toFixed(1)+' steps/s':'')+' on average':''):'';
 }
 $('dz-b-tabs').addEventListener('click',e=>{const x=e.target.closest('button[data-m]');if(!x)return;boardMode=x.dataset.m;try{localStorage.setItem('crowdgpt-dz-board',boardMode)}catch(e){}renderBoard()});
+$('dz-n-loss-tabs').addEventListener('click',e=>{const x=e.target.closest('button[data-m]');if(!x)return;lossMode=x.dataset.m==='live'?'live':'all';try{localStorage.setItem(PREF_LMODE,lossMode)}catch(e){}renderLossChart()});
+const _chkLoss=$('pref-show-loss'),_chkAct=$('pref-show-activity');
+if(_chkLoss){_chkLoss.checked=showLoss;_chkLoss.addEventListener('change',e=>{showLoss=e.target.checked;try{localStorage.setItem(PREF_LOSS,showLoss?'1':'0')}catch(e){}applyDisplayPrefs();updTrain();renderModel();if(page==='network'&&lossMode==='live')renderLossChart()})}
+if(_chkAct){_chkAct.checked=showActivity;_chkAct.addEventListener('change',e=>{showActivity=e.target.checked;try{localStorage.setItem(PREF_ACTIVITY,showActivity?'1':'0')}catch(e){}applyDisplayPrefs();renderModel()})}
 
 // the planned run, at the pace of the last 7 days (crowd_dash.build_goal), in the style of the
 // numbers around it ("64.8B tokens")
@@ -1497,18 +1527,46 @@ function renderNetwork(){
   $('dz-n-lead').textContent=n&&n.gpus!=null?(n.gpus===1?'1 GPU is':fmt(n.gpus)+' GPUs are')+' training right now'+(n.pools!=null?', in '+plural(n.pools,'pool')+(n.forming?' and '+fmt(n.forming)+' more forming':''):'')+'.'
     +(n.users!=null&&n.tokens!=null?' '+plural(n.users,'account')+' have trained '+compact(n.tokens)+' tokens so far.':'')+goalText((S.dash&&S.dash.goal)||null):'';
   $('dz-n-network').textContent=n&&n.gpus!=null?plural(n.gpus,'GPU'):'';
-  const rs=(S.dash&&S.dash.rounds)||[];
-  const l1=rs.length>1?rs[rs.length-1].loss:null,l0=rs.length>1?rs[0].loss:null;
-  $('dz-n-loss-s').innerHTML=l1!=null?'<b>'+l1.toFixed(2)+'</b> now, '+(l1<=l0?'down':'up')+' from <b>'+l0.toFixed(2)+'</b> over the last '+plural(rs.length-1,'merge'):'';
   const hw=(n&&n.hardware)||[],he=$('dz-n-hw');
   $('dz-n-hw-s').textContent=hw.length?plural(hw.length,'kind')+' of hardware':'';
   if(!hw.length)he.innerHTML='<div class="dz-empty">Loading…</div>';
   else{const max=Math.max(...hw.map(h=>h.gpus),1);
     he.innerHTML=hw.map(h=>'<div title="'+esc(h.key)+'"><span>'+esc(h.label)+'</span><u><i style="width:'+(h.gpus/max*100).toFixed(1)+'%"></i></u><em>'+plural(h.gpus,'client')+', '+plural(h.pools,'pool')+'</em></div>').join('');}
-  if(page==='network')renderLossRounds();
+  if(page==='network')renderLossChart();
 }
 
 let roundsDrawn=null;
+function renderLossLive(){
+  const el=$('dz-n-loss');if(!el)return;
+  const data=(S.loss||[]).filter(p=>Array.isArray(p)&&isFinite(p[1]));
+  if(data.length<2){el.innerHTML='<div class="dz-empty">'+(S.status==='training'?'Waiting for the next step…':'Start training to see the live loss.')+'</div>';roundsDrawn=null;return}
+  const box=el.parentElement,W=Math.max(320,el.clientWidth-36),H=Math.max(Number(el.dataset.h)||170,(box?box.clientHeight:0)-14),L=34,R=8,T=8,B=22;
+  const xs=data.map(p=>p[0]),ys=data.map(p=>p[1]);
+  const lo=Math.min(...ys),hi=Math.max(...ys),span=(hi-lo)||1,x0=Math.min(...xs),x1=Math.max(...xs),xspan=(x1-x0)||1;
+  const X=v=>L+(W-L-R)*(v-x0)/xspan,Y=v=>T+(H-T-B)*(1-(v-lo)/span);
+  let g='';for(let i=0;i<=4;i++){const v=hi-(hi-lo)*i/4,y=Y(v);g+='<line class="grid" x1="'+L+'" x2="'+(W-R)+'" y1="'+y.toFixed(1)+'" y2="'+y.toFixed(1)+'"/><text class="ax" x="'+(L-6)+'" y="'+(y+4).toFixed(1)+'" text-anchor="end">'+v.toFixed(2)+'</text>'}
+  const line=data.map(([s,l])=>X(s).toFixed(1)+','+Y(l).toFixed(1)).join(' ');
+  const ticks=[0,Math.floor((data.length-1)/2),data.length-1].map(i=>'<text class="ax" x="'+X(xs[i]).toFixed(1)+'" y="'+(H-4)+'" text-anchor="'+(i===0?'start':i===data.length-1?'end':'middle')+'">step '+fmt(xs[i])+'</text>').join('');
+  el.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" style="height:'+H+'px" role="img" aria-label="Current training loss">'+g+'<polyline class="line" points="'+line+'"/>'+ticks+'</svg>';
+  roundsDrawn=null;
+}
+function renderLossChart(){
+  const tabs=$('dz-n-loss-tabs');if(tabs)tabs.querySelectorAll('button[data-m]').forEach(b=>{const on=b.dataset.m===lossMode;b.classList.toggle('on',on);b.setAttribute('aria-selected',on?'true':'false')});
+  const head=$('dz-n-loss-s'),note=$('dz-n-loss-note'),title=$('dz-n-loss-h');
+  if(lossMode==='live'){
+    if(title)title.textContent='Model loss during this task';
+    if(note)note.textContent='Live training loss of the current task, one point per step. Lower is better.';
+    const lv=S.stats&&S.stats.loss;
+    if(head)head.innerHTML=lv!=null&&isFinite(lv)?'<b>'+lv.toFixed(2)+'</b> now'+(S.stats.target?' at step '+fmt(S.stats.step)+' of '+fmt(S.stats.target):''):(S.status==='training'?'waiting for the first step':'not training');
+    renderLossLive();
+  }else{
+    if(title)title.textContent='Model loss after each merge';
+    if(note)note.textContent='The line is the average loss the pools reported for each merged round, and the band runs from the lowest to the highest pool. Lower is better.';
+    const rs=(S.dash&&S.dash.rounds)||[],l1=rs.length>1?rs[rs.length-1].loss:null,l0=rs.length>1?rs[0].loss:null;
+    if(head)head.innerHTML=l1!=null?'<b>'+l1.toFixed(2)+'</b> now, '+(l1<=l0?'down':'up')+' from <b>'+l0.toFixed(2)+'</b> over the last '+plural(rs.length-1,'merge'):'';
+    renderLossRounds();
+  }
+}
 function renderLossRounds(){
   const rs=(S.dash&&S.dash.rounds)||[],el=$('dz-n-loss');
   if(rs.length<2){el.innerHTML='<div class="dz-empty">Loading…</div>';roundsDrawn=null;return}
@@ -1543,19 +1601,23 @@ function renderPage(){
 function renderModel(){
   const P=S.dash&&S.dash.pending,R=(S.dash&&S.dash.rounds)||[];
   const num=$('dz-mu-num'),grid=$('dz-mu-grid');
-  if(!P){$('dz-mu-s').textContent='';num.innerHTML='<span>Waiting for the network…</span>';grid.innerHTML='';$('dz-mu-key').hidden=true}
+  if(!P){$('dz-mu-s').textContent='';num.innerHTML='<span>Waiting for the network…</span>';grid.innerHTML='';grid.hidden=true;$('dz-mu-key').hidden=true}
   else{
     $('dz-mu-s').textContent='collecting since '+hm(P.since);
     const res=P.results||[],n=P.n||0;
     num.innerHTML='<b>'+n.toLocaleString('en-US')+'</b><span>'+(n===1?'result':'results')+' in'+(P.mine?', '+P.mine+' of them yours':'')+'</span>'+
-      '<small>Each hexagon is a chunk that passed the cross-check.'+(P.usual?' An update usually takes about '+P.usual+'.':'')+
-      (n>res.length?' Showing the latest '+res.length+'.':'')+'</small>';
-    const ls=res.map(r=>r.loss).filter(x=>x!=null).sort((a,b)=>a-b),q=f=>ls[Math.floor(f*(ls.length-1))];
-    const lv=x=>x==null||!ls.length?'l3':x<=q(.25)?'l1':x<=q(.5)?'l2':x<=q(.75)?'l3':'l4';
-    const cells=Math.min(210,Math.max(res.length,Math.ceil(Math.max(res.length,P.usual||0)/7)*7));
-    let g='';for(let i=0;i<cells;i++){const r=res[i];
-      g+=r?'<i class="'+(r.mine?'me':lv(r.loss))+(i===res.length-1?' new':'')+'" title="'+hm(r.ts)+(r.loss!=null?', loss '+r.loss.toFixed(2):'')+(r.mine?', yours':'')+'"></i>':'<i></i>'}
-    grid.innerHTML=g;$('dz-mu-key').hidden=!res.length;
+      '<small>'+(showActivity?'Each hexagon is a chunk':'Each result is a chunk')+' that passed the cross-check.'+(P.usual?' An update usually takes about '+P.usual+'.':'')+
+      (showActivity&&n>res.length?' Showing the latest '+res.length+'.':'')+'</small>';
+    if(showActivity){
+      const ls=res.map(r=>r.loss).filter(x=>x!=null).sort((a,b)=>a-b),q=f=>ls[Math.floor(f*(ls.length-1))];
+      const lv=x=>x==null||!ls.length?'l3':x<=q(.25)?'l1':x<=q(.5)?'l2':x<=q(.75)?'l3':'l4';
+      const cells=Math.min(210,Math.max(res.length,Math.ceil(Math.max(res.length,P.usual||0)/7)*7));
+      let g='';for(let i=0;i<cells;i++){const r=res[i];
+        g+=r?'<i class="'+(r.mine?'me':lv(r.loss))+(i===res.length-1?' new':'')+'" title="'+hm(r.ts)+(r.loss!=null?', loss '+r.loss.toFixed(2):'')+(r.mine?', yours':'')+'"></i>':'<i></i>'}
+      grid.innerHTML=g;grid.hidden=false;$('dz-mu-key').hidden=!res.length;
+    }else{
+      grid.hidden=true;grid.innerHTML='';$('dz-mu-key').hidden=true;
+    }
   }
   const L=R.map(r=>r.loss).filter(x=>typeof x==='number');
   if(L.length){const a=L[0],z=L[L.length-1];$('dz-mu-loss').textContent=z.toFixed(2);
@@ -1583,13 +1645,15 @@ function onEvent(ev,data){
   if(ev==='status'){if(data==='downloading')S.dl=null;if(data==='uploading'&&S.cur)S.cur.uploading=true;S.status=data;renderTop();renderPipe();renderStrip();return}
   if(ev==='task'){const o=S.cur;
     if(o&&data&&o.taskId!==data.taskId&&o.end){const r=curRes();S.prev=o.end==='submitted'?{taskId:o.taskId,chunk:o.chunk,k:['ok','part','bad'].includes(r)?r:'pend'}:null}
-    S.cur=Object.assign({},data,{uploading:false,end:null});S.loss=[];S.stats=null;$('progress-bar').style.width='0%';renderTop();renderPipe();return}
+    S.cur=Object.assign({},data,{uploading:false,end:null});S.loss=[];S.stats=null;$('progress-bar').style.width='0%';renderTop();renderPipe();if(page==='network'&&lossMode==='live')renderLossChart();return}
   if(ev==='task_end'){if(S.cur&&data&&data.taskId===S.cur.taskId)S.cur.end=data.result;renderTop();renderPipe();return}
   if(ev==='stats'||ev==='cal_stats'){
-    S.stats={step:Number(data.step),target:Number(ev==='cal_stats'?data.total:data.target),time_left:Number(data.time_left)};
     const loss=Number(data.loss),step=Number(data.step);
+    S.stats={step:step,target:Number(ev==='cal_stats'?data.total:data.target),time_left:Number(data.time_left),loss:isFinite(loss)?loss:null};
     if(ev==='stats'&&S.status==='training'&&isFinite(loss)&&loss>0){if(!S.loss.length||step!==S.loss[S.loss.length-1][0])S.loss.push([step,loss]);else S.loss[S.loss.length-1][1]=loss;if(S.loss.length>6000)S.loss=S.loss.filter((p,i)=>i%2===0)}
-    renderTop();renderPipe();$('dz-l-tr').style.visibility=S.stats.target>0?'visible':'hidden';return}
+    renderTop();renderPipe();$('dz-l-tr').style.visibility=S.stats.target>0?'visible':'hidden';
+    if(lossMode==='live'&&page==='network'&&!lossRaf)lossRaf=requestAnimationFrame(()=>{lossRaf=0;if(page==='network'&&lossMode==='live')renderLossChart()});
+    return}
   if(ev==='overlay_progress'){if(data&&data.total>0)S.dl=Math.min(1,data.done/data.total);if(S.status==='downloading'){renderPipe();renderTop()}return}
   if(ev==='gpus'){S.gpus=data;renderSide();renderPage();return}
   if(ev==='backends'){S.backend=data&&data.current;renderSide();return}
@@ -1604,6 +1668,7 @@ if(window.ResizeObserver){
   new ResizeObserver(()=>{const w=nv.clientWidth,h=nv.clientHeight;if(page==='network'&&w&&(Math.abs(w-rw)>8||Math.abs(h-rh)>8)){rw=w;rh=h;renderLossRounds()}}).observe(nv)}
 placeBoxes();
 if(document.body.classList.contains('dashboard-active'))placeControls(true);
+applyDisplayPrefs();
 showPage(page);
 setInterval(()=>{try{renderStrip();renderWon()}catch(e){}},30000);
 renderAll();
