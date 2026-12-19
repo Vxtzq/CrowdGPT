@@ -96,7 +96,7 @@ The client pauses itself when the computer is needed for something else. If anot
 At the end of a task the client computes the delta $\Delta = w_{\text{end}} - w_k$ over the 657.8 million dense parameters and compresses it the way SparseLoCo does [3]. It keeps a residual $e$ in memory, adds the new delta to it, sends only the largest entries of each tensor, and keeps what it did not send for next time,
 
 ```math
-e \leftarrow e + \Delta, \qquad \hat\Delta = \operatorname{TopK}_{\rho}(e), \qquad e \leftarrow e - \hat\Delta ,
+e \leftarrow e + \Delta, \qquad \hat\Delta = \mathrm{TopK}_{\rho}(e), \qquad e \leftarrow e - \hat\Delta ,
 ```
 
 where $\rho$ is the share of coordinates sent, 6.25% by default and announced by the server in every task. Without the residual the scheme would be biased, because coordinates that are always small would never be sent. With it, an entry that was dropped twice is about twice as large the third time and gets through. Each entry costs 6 bytes on the wire, a 32-bit position in the flat parameter vector and a bf16 value, so a delta shrinks from 1.3 GB in dense bf16 to roughly 250 MB. Unlike SparseLoCo, the values are not quantized further. The engram rows the client touched follow the dense part as 4-bit blocks of 128 values with fp16 scales.
