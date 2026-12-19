@@ -67,7 +67,7 @@ download in transit. Pushing to the repo is no longer enough to deliver an in-ap
 
 Does **not** protect against: theft of the private key *and* its passphrase; a malicious change that the
 maintainer reviews carelessly and then signs; clients older than the first signed release (they still trust `main`
-until they update once); other code paths such as `install.sh` / `install.bat` or `trust_remote_code`.
+until they update once); other code paths such as `install.sh` / `install.bat`.
 
 ## For users
 
