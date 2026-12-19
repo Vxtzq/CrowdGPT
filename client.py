@@ -2797,21 +2797,8 @@ def _record_throughput(key, mode, tokens, seconds):
         log.warning(f"[throughput] could not save {THROUGHPUT_FILE}: {e}")
     return rate
 
-def _reported_tokens_per_sec(key=None, mode=None):
-    """This device's estimate for the precision it trains in now, or None until that precision
-    has a measured task.
-
-    When the device trains in fp32 the bf16 estimates are skipped: a card that moved to fp32
-    because bf16 is emulated there (ROCm gfx10xx, ~5x slower -- docs/ROCM-GFX10XX-PRECISION.md)
-    would otherwise be pinned to the bf16 rate measured before the switch forever (#338: a PRO
-    V620 reported 325 tok/s to the coordinator while training at 1,685), and the coordinator
-    kept sizing its pools for the emulated rate.
-
-    Otherwise the slower of the estimates, as before: the coordinator only ever uses the value
-    to LOWER a pool's step count, and a faster rate quoted for a precision this device has not
-    measured would size that task too long -- the timeout this header exists to prevent. A fast
-    card is not affected either way: its step count stays far below what even its fp32 rate
-    allows."""
+def _reported_tokens_per_sec_by_precision(key=None):
+    """Per-precision measured training throughput for this device (e.g. {'bf16': ..., 'fp32': ...})."""
     devices = _load_throughput()["devices"]
     want = key or _throughput_key()
     dev = devices.get(want)
@@ -2821,11 +2808,31 @@ def _reported_tokens_per_sec(key=None, mode=None):
             if k.startswith("DIRECTML|"):
                 dev = devices[k]
                 break
-    if not isinstance(dev, dict): return None
-    modes = dev.keys() if mode != "fp32" else ("fp32",)
-    rates = [dev[m].get("tok_s") for m in modes if isinstance(dev.get(m), dict)]
-    rates = [float(r) for r in rates if isinstance(r, (int, float)) and math.isfinite(r) and r > 0]
-    return min(rates) if rates else None
+    if not isinstance(dev, dict): return {}
+    out = {}
+    for m, entry in dev.items():
+        if not isinstance(entry, dict): continue
+        r = entry.get("tok_s")
+        if isinstance(r, (int, float)) and not isinstance(r, bool) and math.isfinite(r) and r > 0:
+            out[str(m)] = float(r)
+    return out
+
+def _reported_tokens_per_sec(key=None, mode=None):
+    """This device's legacy estimate for X-Client-Tokens-Per-Sec, or None until measured.
+
+    When the device trains in fp32 the bf16 estimates are skipped: a card that moved to fp32
+    because bf16 is emulated there (ROCm gfx10xx, ~5x slower -- docs/ROCM-GFX10XX-PRECISION.md)
+    would otherwise be pinned to the bf16 rate measured before the switch forever (#338: a PRO
+    V620 reported 325 tok/s to the coordinator while training at 1,685), and the coordinator
+    kept sizing its pools for the emulated rate.
+
+    Otherwise the slower of the estimates for legacy coordinators that only read
+    X-Client-Tokens-Per-Sec; coordinators that know a pool's precision before sizing can read
+    X-Client-Tokens-Per-Sec-Bf16 and X-Client-Tokens-Per-Sec-Fp32 instead."""
+    rates = _reported_tokens_per_sec_by_precision(key)
+    if mode == "fp32":
+        return rates.get("fp32")
+    return min(rates.values()) if rates else None
 
 def _hardware_headers(force_mode=None):
     try: bs = recommend_batch_size(MAX_SEQ_LEN, force_mode=force_mode)
@@ -2885,9 +2892,14 @@ def _hardware_headers(force_mode=None):
         "X-Client-Version":   CLIENT_VERSION,
     }
     # Measured on this device's own finished tasks; absent until the first one, so a fresh
-    # install keeps today's memory-based sizing.
-    tok_s = _reported_tokens_per_sec(_throughput_key(gpu=gpu), mode=autocast_str)
+    # install keeps today's memory-based sizing. Per-precision headers are sent alongside the
+    # legacy header so coordinators can size bf16 and fp32 pools independently.
+    by_prec = _reported_tokens_per_sec_by_precision(_throughput_key(gpu=gpu))
+    tok_s = (by_prec.get("fp32") if autocast_str == "fp32"
+             else (min(by_prec.values()) if by_prec else None))
     if tok_s: headers["X-Client-Tokens-Per-Sec"] = f"{tok_s:.0f}"
+    if "bf16" in by_prec: headers["X-Client-Tokens-Per-Sec-Bf16"] = f"{by_prec['bf16']:.0f}"
+    if "fp32" in by_prec: headers["X-Client-Tokens-Per-Sec-Fp32"] = f"{by_prec['fp32']:.0f}"
     return headers
 
 def _doctor_package_version(name):
@@ -12823,8 +12835,16 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         # been competing for the device) nor for runs under THROUGHPUT_MIN_TRAIN_S.
         _tps = None if se.is_set() else _record_throughput(
             _throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)
-        if _tps: emit('log', f"[THROUGHPUT] {(tt - _train_tt0) / _train_s:,.0f} tok/s this task ({'bf16' if ua else 'fp32'}); "
-                             f"reporting {(_reported_tokens_per_sec(mode='bf16' if ua else 'fp32') or _tps):,.0f} tok/s to the coordinator")
+        if _tps:
+            _mode = "bf16" if ua else "fp32"
+            _by_prec = _reported_tokens_per_sec_by_precision()
+            _legacy = (_by_prec.get("fp32") if _mode == "fp32"
+                       else (min(_by_prec.values()) if _by_prec else None))
+            _rep = f"{(_legacy or _tps):,.0f} tok/s"
+            _parts = [f"{p}={_by_prec[p]:,.0f}" for p in ("bf16", "fp32") if p in _by_prec]
+            if _parts: _rep += f" ({', '.join(_parts)})"
+            emit('log', f"[THROUGHPUT] {(tt - _train_tt0) / _train_s:,.0f} tok/s this task ({_mode}); "
+                        f"reporting {_rep} to the coordinator")
 
         if se.is_set():
             emit('log', "Training interrupted. Partial progress was not submitted.")
