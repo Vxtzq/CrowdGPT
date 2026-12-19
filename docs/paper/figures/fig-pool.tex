@@ -34,8 +34,8 @@
 \fill[black!55] (1.5,\yB) circle (1.1pt);
 
 % training at each client's own speed
-\node[work, minimum width=3.6cm] (trA) at (7.45,\yA) {500 AdamW steps};
-\node[work, minimum width=4.6cm] (trB) at (7.95,\yB) {500 AdamW steps};
+\node[work, minimum width=3.6cm] (trA) at (7.45,\yA) {local training};
+\node[work, minimum width=4.6cm] (trB) at (7.95,\yB) {local training};
 \node[box] (upA) at (10.45,\yA) {send $\Delta_A$};
 \node[box] (upB) at (11.85,\yB) {send $\Delta_B$};
 \draw[flow] (getA) -- (trA); \draw[flow] (trA) -- (upA);

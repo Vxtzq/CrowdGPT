@@ -31,7 +31,7 @@
   yticklabel style={/pgf/number format/.cd, fixed, fixed zerofill, precision=2},
 ]
 \fill[black!7] (axis cs:64,0) rectangle (axis cs:100,1.05);
-\node[font=\footnotesize, black!60, anchor=north, align=center] at (axis cs:82,0.98) {refused\\$\ell>64$};
+\node[font=\footnotesize, black!60, anchor=north, align=center] at (axis cs:82,0.98) {past the\\limit of 64};
 \addplot[ink, line width=1.1pt] table[x=lag, y=s] {../data/damp.dat};
 \addplot[only marks, mark=|, mark size=3.2pt, dots, line width=0.5pt] table[x=lag, y expr=0.045] {../data/lags.dat};
 \draw[accent, line width=0.6pt] (axis cs:29,0) -- (axis cs:29,0.5246);
