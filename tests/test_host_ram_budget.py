@@ -181,12 +181,12 @@ class PostBuildGuardTest(unittest.TestCase):
                      "_available_training_ram()", "Host RAM guard"):
             self.assertIn(name, block)
 
-    def test_guard_aborts_the_cohort_and_skips_the_round_otherwise(self):
+    def test_guard_warns_but_does_not_abort_after_model_build(self):
         src = self.src
         block = src[src.index("_host_ram_fits("):src.index("iew = ie.view(")]
-        self.assertIn("if cohort_mode:", block)
-        self.assertIn("raise CohortAbort(", block)
-        self.assertTrue(block.rstrip().endswith("return"))
+        self.assertNotIn("raise CohortAbort(", block)
+        self.assertIn("continuing because the model is already built", block)
+        self.assertNotIn("if cohort_mode:", block)
 
 
 class OffloadGateTest(unittest.TestCase):

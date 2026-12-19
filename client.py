@@ -605,9 +605,9 @@ def _restart_self(resume_training=False):
     python = sys.executable; script = str(Path(__file__).resolve()); args = [python, script] + sys.argv[1:]
     if os.name == "nt":
         subprocess.Popen(args, close_fds=True, creationflags=0x00000008)
-        # sys.exit in a thread (the training loop, "Update now") ends only that thread and leaves the old window open
-        if threading.current_thread() is not threading.main_thread(): os._exit(0)
-        sys.exit(0)
+        # Always terminate the old process tree immediately: sys.exit on the main thread can leave the
+        # old Qt/WebView window alive while the new process opens its own, doubling RAM on every update.
+        os._exit(0)
     else: os.execv(python, args)
 
 CHECKPOINT_DIR = Path(__file__).resolve().parent / "checkpoints"
@@ -12660,13 +12660,10 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         try: _host_avail = _available_training_ram()
         except Exception: _host_avail = None
         if _host_avail is not None and not _host_ram_fits(_host_total, allocated_now=_host_now, avail=_host_avail):
-            emit('log', f"⛔ Host RAM guard: this placement needs ~{(_host_total - _host_now) / 1024**3:.1f} GiB more RAM "
-                        f"(~{_host_total / 1024**3:.1f} GiB total) but only {_host_avail / 1024**3:.1f} GiB is available; "
-                        f"keeping {_host_ram_reserve_bytes() / 1024**3:.1f} GiB in reserve. Free RAM, use a larger --vram-gb "
-                        f"(keeps more on the accelerator), set CROWDGPT_ENGRAM=0, or override with CROWDGPT_HOST_RAM_GUARD=0.")
-            if cohort_mode:
-                raise CohortAbort("Host RAM guard: insufficient system RAM for this placement (see log).")
-            return
+            emit('log', f"⚠️ Host RAM guard: estimated need ~{(_host_total - _host_now) / 1024**3:.1f} GiB more "
+                        f"(~{_host_total / 1024**3:.1f} GiB total), available {_host_avail / 1024**3:.1f} GiB with a "
+                        f"{_host_ram_reserve_bytes() / 1024**3:.1f} GiB reserve; continuing because the model is already built.")
+            _trim_heap()
 
         iew = ie.view(model.engram.table.weight.shape) if (ENGRAM_ACTIVE and ie is not None) else None; ie = None; _trim_heap()
         mbt = bs * sl; as_ = int(cc_accum) if (cohort_mode and cc_accum) else max(1, round(131072 / mbt))
