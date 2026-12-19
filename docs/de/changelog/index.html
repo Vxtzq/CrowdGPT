@@ -27,6 +27,11 @@
 <!-- changelog:versions -->
 <div class="rel-tabs"><a class="rel-tab" href="#client">Client</a><a class="rel-tab" href="#server">Server</a></div>
 <div class="rel-panel" id="client">
+<section class="rel rel-next" aria-labelledby="next">
+<h2 id="next"><span class="rel-num">Nächste Version</span><span class="rel-badge upcoming">Noch nicht veröffentlicht</span><a class="anchor" href="#next" aria-label="Link zu Version Nächste Version">#</a></h2>
+<h3 class="rel-kind">Geändert</h3>
+<ul lang="en"><li>The client now reports measured bf16 and fp32 training speeds separately alongside the combined throughput figure (<a href="https://github.com/Vxtzq/CrowdGPT/pull/354">354</a>).</li></ul>
+</section>
 <section class="rel" aria-labelledby="v4-34">
 <h2 id="v4-34"><span class="rel-num">4.34</span><time datetime="2026-12-19">19. Dezember 2026</time><span class="rel-badge">Aktuell</span><a class="anchor" href="#v4-34" aria-label="Link zu Version 4.34">#</a></h2>
 <p class="rel-note" lang="en">Internal changes only.</p>
@@ -442,8 +447,13 @@
 </div>
 <div class="rel-panel" id="server">
 <p class="rel-intro">Versionen des CrowdGPT-Servers, des Koordinators, mit dem jeder Client spricht. Die Nummern führen zur Änderung auf GitHub.</p>
+<section class="rel" aria-labelledby="server-v3-2">
+<h2 id="server-v3-2"><span class="rel-num">3.2</span><time datetime="2026-12-19">19. Dezember 2026</time><span class="rel-badge">Aktuell</span><a class="anchor" href="#server-v3-2" aria-label="Link zu Version 3.2">#</a></h2>
+<h3 class="rel-kind">Geändert</h3>
+<ul lang="en"><li>Pool step sizing, round-boundary caps, and rescue-seat checks now use each member’s measured bf16 or fp32 speed matching the pool’s precision, falling back to the legacy throughput header for older clients (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/103">103</a>).</li></ul>
+</section>
 <section class="rel" aria-labelledby="server-v3-1">
-<h2 id="server-v3-1"><span class="rel-num">3.1</span><time datetime="2026-12-19">19. Dezember 2026</time><span class="rel-badge">Aktuell</span><a class="anchor" href="#server-v3-1" aria-label="Link zu Version 3.1">#</a></h2>
+<h2 id="server-v3-1"><span class="rel-num">3.1</span><time datetime="2026-12-19">19. Dezember 2026</time><a class="anchor" href="#server-v3-1" aria-label="Link zu Version 3.1">#</a></h2>
 <h3 class="rel-kind">Sicherheit</h3>
 <ul lang="en"><li>Fixes for two issues that were reported privately. Nothing changes for volunteers.</li></ul>
 </section>
@@ -458,7 +468,7 @@
 </div>
 <!-- /changelog:versions -->
 <nav class="next" aria-label="Nächste und vorige Seite"><a href="../../de/docs/public-data/index.html" rel="prev"><span>Zurück</span>Öffentliche Daten</a><a href="../../de/docs/glossary/index.html" rel="next"><span>Weiter</span>Glossar</a></nav><p class="edit">Stimmt etwas nicht? <a href="https://github.com/Vxtzq/CrowdGPT/issues">Auf GitHub melden</a>.</p></article><nav class="toc" aria-label="Versionen"><h2>Versionen</h2><ul><!-- changelog:toc -->
-<li><a href="#v4-34">4.34, 19. Dez.</a></li><li><a href="#v4-33">4.33, 18. Dez.</a></li><li><a href="#v4-31">4.31, 16. Dez.</a></li><li><a href="#v4-30">4.30, 14. Dez.</a></li><li><a href="#v4-29">4.29, 14. Dez.</a></li><li><a href="#v4-28">4.28, 13. Dez.</a></li><li><a href="#v4-27">4.27, 13. Dez.</a></li><li><a href="#v4-26">4.26, 13. Dez.</a></li><li class="rel-toc-head">Ältere</li><li><a href="#v4-25">4.0 – 4.25 <span class="rel-toc-count">(26)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head">Server</li><li class="rel-toc-server"><a href="#server-v3-1">3.1, 19. Dez.</a></li><li class="rel-toc-server"><a href="#server-v3-0">3.0, 19. Dez.</a></li>
+<li><a href="#next">Nächste Version</a></li><li><a href="#v4-34">4.34, 19. Dez.</a></li><li><a href="#v4-33">4.33, 18. Dez.</a></li><li><a href="#v4-31">4.31, 16. Dez.</a></li><li><a href="#v4-30">4.30, 14. Dez.</a></li><li><a href="#v4-29">4.29, 14. Dez.</a></li><li><a href="#v4-28">4.28, 13. Dez.</a></li><li><a href="#v4-27">4.27, 13. Dez.</a></li><li><a href="#v4-26">4.26, 13. Dez.</a></li><li class="rel-toc-head">Ältere</li><li><a href="#v4-25">4.0 – 4.25 <span class="rel-toc-count">(26)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head">Server</li><li class="rel-toc-server"><a href="#server-v3-2">3.2, 19. Dez.</a></li><li class="rel-toc-server"><a href="#server-v3-1">3.1, 19. Dez.</a></li><li class="rel-toc-server"><a href="#server-v3-0">3.0, 19. Dez.</a></li>
 <!-- /changelog:toc --></ul></nav></div></main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../../de/index.html" aria-label="CrowdGPT, Startseite"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>Freie Software unter der GPL&#8209;3.0. Diese Website verwendet keine Cookies.</p>
 <fieldset class="theme"><legend>Farben</legend><label><input type="radio" name="theme" value="" checked><span>System</span></label><label><input type="radio" name="theme" value="light"><span>Hell</span></label><label><input type="radio" name="theme" value="dark"><span>Dunkel</span></label></fieldset></div>

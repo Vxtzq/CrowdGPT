@@ -4,6 +4,11 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.2 - 2026-12-19
+
+### Changed
+- Pool step sizing, round-boundary caps, and rescue-seat checks now use each member's measured bf16 or fp32 speed matching the pool's precision, falling back to the legacy throughput header for older clients (#103).
+
 ## 3.1 - 2026-12-19
 
 ### Security
