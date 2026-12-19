@@ -1,5 +1,5 @@
-CrowdGPT Client v4.33 changelog:
+CrowdGPT Client v4.34 changelog:
 - Merged many PRs
-- New UI
+- Fixed RAM leakage in client
 - Speed optimizations
 Check GitHub or Discord for more infos
