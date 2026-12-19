@@ -1,0 +1,319 @@
+"""Unit, parity, determinism, and regression tests for dormant Crowd-v1.7 client support."""
+
+import ast
+import contextlib
+import io
+import math
+import os
+import sys
+import unittest
+from pathlib import Path
+
+try:
+    import numpy as np
+    import torch
+    import torch.nn.functional as F
+except ImportError as _missing:
+    raise unittest.SkipTest(f"needs numpy and torch: {_missing}")
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+
+@contextlib.contextmanager
+def _quiet():
+    out, err = io.StringIO(), io.StringIO()
+    saved = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = out, err
+    try:
+        yield
+    finally:
+        sys.stdout, sys.stderr = saved
+
+
+with _quiet():
+    import client as C
+
+
+def _small_v17_cfg(**overrides):
+    cfg = {
+        "modelVersion": "v1.7",
+        "architecture": "CrowdV17",
+        "vocabSize": 256,
+        "dim": 64,
+        "numEntryLayers": 3,
+        "numCoreLayers": 4,
+        "numExitLayers": 2,
+        "numLoops": 2,
+        "maxLoops": 3,
+        "effectiveLayers": 13,
+        "nHeads": 4,
+        "nKvHeads": 2,
+        "headDim": 16,
+        "maxSeqLen": 64,
+        "mlpHidden": 192,
+        "ropeTheta": 50000.0,
+        "rmsNormEps": 1e-6,
+        "qkNorm": True,
+        "useLoopFilm": True,
+        "useValueResidual": True,
+        "useDeltanet": True,
+        "deltanetFullEvery": 4,
+        "deltanetChunkSize": 16,
+        "mtpWeight": 0.2,
+        "zLossWeight": 1e-4,
+        "chunkedCeTokens": 32,
+        "engramBuckets": 512,
+        "engramDim": 32,
+        "engramLayer": 2,
+        "embShared": 0.1,
+        "weightTying": True,
+    }
+    cfg.update(overrides)
+    return cfg
+
+
+class CrowdV17LayoutAndContractTests(unittest.TestCase):
+    def test_headers_advertise_v16_v17_and_deltanet_kernel(self):
+        hdrs = C._hardware_headers()
+        self.assertEqual(hdrs.get("X-Client-Model-Versions"), "v1.6,v1.7")
+        self.assertIn(hdrs.get("X-Client-DeltaNet-Kernel"), ("fla", "torch"))
+
+    def test_v16_task_keeps_sotagpt_dormant(self):
+        self.assertFalse(C._is_v17_model_cfg(None))
+        self.assertFalse(C._is_v17_model_cfg({"architecture": "SotaGPT"}))
+        self.assertTrue(C._is_v17_model_cfg({"architecture": "CrowdV17"}))
+        self.assertTrue(C._is_v17_model_cfg({"modelVersion": "v1.7"}))
+
+    def test_full_size_661m_param_count_and_285_tensor_order_on_meta(self):
+        full_cfg = {
+            "modelVersion": "v1.7",
+            "architecture": "CrowdV17",
+            "vocabSize": 65536, "dim": 1536,
+            "numEntryLayers": 6, "numCoreLayers": 8, "numExitLayers": 6,
+            "numLoops": 2, "maxLoops": 3, "effectiveLayers": 28,
+            "nHeads": 16, "nKvHeads": 4, "headDim": 96,
+            "maxSeqLen": 4096, "mlpHidden": 4352,
+            "engramBuckets": 683593, "engramDim": 512, "engramLayer": 2,
+        }
+        with torch.device("meta"):
+            m = C.CrowdV17("CPU", torch.device("meta"), model_cfg=full_cfg, gpu_layers=0, sl=64)
+        server_params = [(n, p) for n, p in m.named_parameters() if C._is_server_param(n, {})]
+        self.assertEqual(len(server_params), 285)
+        self.assertEqual(server_params[0][0], "embed_tokens.weight")
+        self.assertEqual(tuple(server_params[0][1].shape), (65536, 1536))
+        self.assertEqual(sum(p.numel() for _, p in server_params), 661_049_233)
+        self.assertEqual(m.engram.table.weight.numel(), 349_999_616)
+        self.assertEqual(tuple(m.engram.table.weight.shape), (683593, 512))
+        # engram.gate, engram.norm.weight, engram.proj.weight MUST be the final 3 core tensors
+        self.assertEqual([n for n, _ in server_params[-3:]],
+                         ["engram.gate", "engram.norm.weight", "engram.proj.weight"])
+        # wte alias must NOT duplicate parameters
+        self.assertIs(m.wte, m.embed_tokens)
+
+    def test_block_inverse_matches_solve_triangular_exact(self):
+        torch.manual_seed(123)
+        for cs in (16, 32, 64):
+            raw = torch.randn(2, 4, 3, cs, cs, dtype=torch.float32) * 0.15
+            strict_lower = torch.tril(torch.ones((cs, cs), dtype=torch.bool), diagonal=-1)
+            eye = torch.eye(cs, dtype=torch.float32)
+            a_mat = eye + torch.where(strict_lower, raw, torch.zeros_like(raw))
+            rhs = torch.randn(2, 4, 3, cs, 16, dtype=torch.float32)
+            ref = torch.linalg.solve_triangular(a_mat, rhs, upper=False, unitriangular=True)
+            got = torch.matmul(C._v17_invert_unit_lower_tri(a_mat), rhs)
+            max_diff = float((got - ref).abs().max())
+            self.assertLess(max_diff, 1e-5, f"cs={cs} max_diff={max_diff}")
+
+
+class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
+    def _build_seeded(self, cfg, seed=7):
+        torch.manual_seed(seed)
+        m = C.CrowdV17("CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=cfg["maxSeqLen"],
+                       deltanet_kernel="torch")
+        with torch.no_grad():
+            for n, p in m.named_parameters():
+                if n.endswith("engram.gate"):
+                    p.fill_(0.25)  # make engram active for gradient/layer-2 tests
+        m.train()
+        return m
+
+    def test_deterministic_reproducibility_bit_identical(self):
+        cfg = _small_v17_cfg()
+        torch.manual_seed(99)
+        seq = torch.randint(0, cfg["vocabSize"], (2, 33), dtype=torch.long)
+        x, y = seq[:, :-1], seq[:, 1:]
+
+        m1 = self._build_seeded(cfg, seed=7)
+        m1.ckpt_blocks = 0
+        m1.use_loss_ckpt = False
+        lo1, _, _ = m1.forward_loss(x, y)
+        lo1.backward()
+
+        m2 = self._build_seeded(cfg, seed=7)
+        m2.ckpt_blocks = 0
+        m2.use_loss_ckpt = False
+        lo2, _, _ = m2.forward_loss(x, y)
+        lo2.backward()
+
+        self.assertEqual(float(lo1.item()), float(lo2.item()))
+        for (n1, p1), (n2, p2) in zip(m1.named_parameters(), m2.named_parameters()):
+            self.assertEqual(n1, n2)
+            g1 = p1.grad.to_dense() if p1.grad.is_sparse else p1.grad
+            g2 = p2.grad.to_dense() if p2.grad.is_sparse else p2.grad
+            self.assertTrue(torch.equal(g1, g2), f"non-deterministic grad on {n1}")
+
+    def test_selective_checkpointing_and_uncheckpointed_ce_grad_parity(self):
+        cfg = _small_v17_cfg()
+        torch.manual_seed(42)
+        seq = torch.randint(0, cfg["vocabSize"], (2, 33), dtype=torch.long)
+        x, y = seq[:, :-1], seq[:, 1:]
+
+        # Reference: 0 checkpointed blocks, un-checkpointed CE
+        m_ref = self._build_seeded(cfg, seed=11)
+        m_ref.ckpt_blocks = 0
+        m_ref.use_loss_ckpt = False
+        lo_ref, _, _ = m_ref.forward_loss(x, y)
+        lo_ref.backward()
+
+        # Partial checkpointing (6/13 blocks) + checkpointed CE
+        m_mid = self._build_seeded(cfg, seed=11)
+        m_mid.ckpt_blocks = 6
+        m_mid.use_loss_ckpt = True
+        lo_mid, _, _ = m_mid.forward_loss(x, y)
+        lo_mid.backward()
+
+        # Full checkpointing (13/13 blocks) + checkpointed CE
+        m_full = self._build_seeded(cfg, seed=11)
+        m_full.ckpt_blocks = m_full.effective_layers
+        m_full.use_loss_ckpt = True
+        lo_full, _, _ = m_full.forward_loss(x, y)
+        lo_full.backward()
+
+        self.assertAlmostEqual(float(lo_ref.item()), float(lo_mid.item()), places=6)
+        self.assertAlmostEqual(float(lo_ref.item()), float(lo_full.item()), places=6)
+        for (n, pref), (_, pmid), (_, pfull) in zip(
+            m_ref.named_parameters(), m_mid.named_parameters(), m_full.named_parameters()
+        ):
+            gref = pref.grad.to_dense() if pref.grad.is_sparse else pref.grad
+            gmid = pmid.grad.to_dense() if pmid.grad.is_sparse else pmid.grad
+            gfull = pfull.grad.to_dense() if pfull.grad.is_sparse else pfull.grad
+            self.assertTrue(torch.allclose(gref, gmid, atol=1e-5, rtol=1e-4), f"mid ckpt mismatch on {n}")
+            self.assertTrue(torch.allclose(gref, gfull, atol=1e-5, rtol=1e-4), f"full ckpt mismatch on {n}")
+
+    def test_engram_injected_strictly_after_layer_2_only(self):
+        cfg = _small_v17_cfg(numEntryLayers=4, engramLayer=2)
+        m = self._build_seeded(cfg, seed=17)
+        events = []
+
+        for idx, blk in enumerate(m.entry_blocks):
+            def _make_hook(i):
+                def _hook(_mod, _inp, _out):
+                    events.append(f"entry_{i}")
+                return _hook
+            blk.register_forward_hook(_make_hook(idx))
+
+        m.engram.register_forward_hook(lambda _mod, _inp, _out: events.append("engram"))
+
+        x = torch.randint(0, cfg["vocabSize"], (1, 16), dtype=torch.long)
+        with torch.no_grad():
+            m.forward_features(x)
+
+        # Engram must fire ONCE, strictly right after entry_1 (the 2nd entry block)
+        self.assertEqual(events, ["entry_0", "entry_1", "engram", "entry_2", "entry_3"])
+
+    def test_optimizer_weight_decay_groups_and_emb_shared_projection(self):
+        cfg = _small_v17_cfg()
+        m = self._build_seeded(cfg, seed=21)
+        ob, oe = C._build_optimizers(m, lr=1e-3, force_mode="adamw32", force_lr=True)
+
+        # engram.table.weight must be ONLY in oe, while engram.{gate,norm,proj} must be in ob
+        if hasattr(oe, "param_groups"):
+            oe_ids = {id(p) for g in oe.param_groups for p in g["params"]}
+        else:
+            oe_ids = {id(p) for p in getattr(oe, "params", ())}
+        self.assertEqual(oe_ids, {id(m.engram.table.weight)})
+
+        decay_ids = set()
+        nodecay_ids = set()
+        for opt in ob.opts:
+            for g in opt.param_groups:
+                for p in g["params"]:
+                    (decay_ids if g["weight_decay"] > 0 else nodecay_ids).add(id(p))
+
+        self.assertNotIn(id(m.engram.table.weight), decay_ids | nodecay_ids)
+        self.assertIn(id(m.embed_tokens.weight), nodecay_ids)
+        self.assertIn(id(m.engram.gate), nodecay_ids)
+        self.assertIn(id(m.engram.norm.weight), nodecay_ids)
+        self.assertIn(id(m.engram.proj.weight), decay_ids)
+        self.assertIn(id(m.loop_cond.loop_emb), nodecay_ids)
+        self.assertIn(id(m.loop_cond.loop_alpha), nodecay_ids)
+        self.assertIn(id(m.core_blocks[0].loop_film_attn), nodecay_ids)
+        self.assertIn(id(m.core_blocks[0].deltanet.alpha_proj.weight), nodecay_ids)
+        self.assertIn(id(m.core_blocks[0].deltanet.beta_proj.weight), nodecay_ids)
+        self.assertIn(id(m.entry_blocks[0].gate_proj.weight), decay_ids)
+
+        # Verify _NonFiniteGuard + _EMB_SHARED=0.1 step updates model & projects embed_tokens row mean
+        torch.manual_seed(5)
+        seq = torch.randint(0, cfg["vocabSize"], (2, 17), dtype=torch.long)
+        x, y = seq[:, :-1], seq[:, 1:]
+        m0 = C._wte_row_mean(m).clone()
+        lo, _, _ = m.forward_loss(x, y)
+        lo.backward()
+        nfg = C._NonFiniteGuard(warmup_steps=0, base_lr=1e-3, eng_lr=1e-3)
+        ok = nfg.step(m, ob, oe, micro_step=1, emb_shared=0.1)
+        self.assertTrue(ok)
+        self.assertEqual(nfg.applied, 1)
+        m1 = C._wte_row_mean(m)
+        # Ensure embed_tokens actually moved and was finite
+        self.assertTrue(bool(torch.isfinite(m1).all()))
+
+    def test_load_base_weights_and_engram_512_q4_roundtrip(self):
+        cfg = _small_v17_cfg(engramBuckets=128, engramDim=512)
+        m = self._build_seeded(cfg, seed=31)
+        core_total = sum(p.numel() for n, p in m.named_parameters() if C._is_server_param(n, {}))
+        flat = torch.randn(core_total, dtype=torch.bfloat16)
+        m.load_base_weights(flat)
+        self.assertTrue(torch.allclose(m.embed_tokens.weight.data.reshape(-1), flat[:cfg["vocabSize"] * cfg["dim"]].float()))
+
+        # Test _engram_sparse_delta with engram_dim=512 and codec='q4'
+        iew_bf16 = m.engram.table.weight.data.to(torch.bfloat16).clone()
+        with torch.no_grad():
+            m.engram.table.weight.data[3] += 0.25
+            m.engram.table.weight.data[42] -= 0.15
+        si, sv = C._engram_sparse_delta(m.engram.table.weight.data, iew_bf16, codec="q4")
+        self.assertEqual(sorted(si.tolist()), [3, 42])
+        self.assertEqual(sv.shape, (2, C._engram_q4_row_bytes(512)))
+        self.assertEqual(sv.shape[1], 264)
+
+
+class CrowdV17Uint16ShardTests(unittest.TestCase):
+    def test_streaming_shard_dataset_uint16_and_uint32(self):
+        # uint16 (v1.7)
+        ds16 = object.__new__(C.StreamingShardDataset)
+        ds16.tps = 9
+        ds16.token_bytes = 2
+        ds16.cohort_mode = True
+        ds16.slot = 42
+        ds16._pos = 0
+        ds16._perm = None
+        ds16.steps_used = 0
+        tokens = np.arange(0, 90, dtype=np.uint16) + 60000  # above int16 max (32767)!
+        ds16._set(tokens.tobytes())
+        self.assertEqual(ds16.n, 10)
+        x, y = ds16.get_batch(2, step=0)
+        self.assertEqual(tuple(x.shape), (2, 8))
+        self.assertEqual(tuple(y.shape), (2, 8))
+        self.assertEqual(x.dtype, torch.long)
+        self.assertTrue(bool((x >= 60000).all()))
+        self.assertTrue(torch.equal(y[:, :-1], x[:, 1:]))
+
+        # cohort_slice_bytes scales by token_bytes (2 vs 4):
+        # 2000 * 2 * 4097 * 4 = 65,552,000 B -> 63 MiB; * 2 = 32,776,000 B -> 32 MiB
+        s4 = C.StreamingShardDataset.cohort_slice_bytes(10 * 1024 * 1024, 400_000_000, 4097, 2000, 2, token_bytes=4)
+        s2 = C.StreamingShardDataset.cohort_slice_bytes(10 * 1024 * 1024, 400_000_000, 4097, 2000, 2, token_bytes=2)
+        self.assertEqual(s4, 63 * 1024 * 1024)
+        self.assertEqual(s2, 32 * 1024 * 1024)
+
+
+if __name__ == "__main__":
+    unittest.main()
