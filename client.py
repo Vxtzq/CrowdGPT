@@ -9147,7 +9147,9 @@ class EngramMemory(nn.Module):
         hi = (px * 1000003 + idx_dev) % ENG_NUM_BUCKETS
         uq, inv = torch.unique(hi.reshape(-1), return_inverse=True)
         cr = self.table(uq)
-        out = cr[inv].view(idx.shape[0], idx.shape[1], DIM)
+        # Same values as cr[inv], whose backward on the CPU adds from several threads in any order,
+        # so a row hit three or more times came out different from run to run.
+        out = F.embedding(inv, cr).view(idx.shape[0], idx.shape[1], DIM)
         return out.to(self.device)
 
 def _streamed_block_params(block, dev, dtype):
@@ -11091,6 +11093,26 @@ class _MultiGpuMicrobatchRunner:
             _clear_accel_cache(dev)
 
 
+def _match_grad_layout(opt, args, kwargs):
+    for group in opt.param_groups:
+        for p in group["params"]:
+            if p.grad is not None and not p.grad.is_sparse and p.grad.stride() != p.stride():
+                p.grad = torch.empty_like(p).copy_(p.grad)
+
+def _ram_adamw(params, **kw):
+    """torch.optim.AdamW for weights in RAM, with the same result on Intel and AMD processors.
+
+    The default one takes its square roots from MKL, which on AMD is off by one bit for about one
+    value in six. The fused one uses the processor's own instruction, and is faster. It reads the
+    gradient in memory order without checking the layout, hence the hook.
+    """
+    try:   # on a copy, because AdamW fills the groups in before it can refuse
+        opt = torch.optim.AdamW([dict(p) if isinstance(p, dict) else p for p in params], fused=True, **kw)
+    except (RuntimeError, TypeError):   # PyTorch before 2.4 has no fused AdamW for the CPU
+        return torch.optim.AdamW(params, **kw)
+    opt.register_step_pre_hook(_match_grad_layout)
+    return opt
+
 class _OffloadAdamW:
     """AdamW for GPU-resident parameters with the optimizer state in host RAM (rung 0).
 
@@ -11126,7 +11148,7 @@ class _OffloadAdamW:
                 self.params.append(p); self.host.append(h); self._gbuf.append(g)
             host_groups = self.host
         self.device = self.params[0].device if self.params else None
-        self.opt = torch.optim.AdamW(host_groups, lr=lr, betas=betas, weight_decay=weight_decay)
+        self.opt = _ram_adamw(host_groups, lr=lr, betas=betas, weight_decay=weight_decay)
         self.param_groups = self.opt.param_groups
 
     @torch.no_grad()
@@ -11255,6 +11277,13 @@ class _EngramAdam:
         v[:self.n] = self.v[:self.n]
         self.m, self.v = m, v
 
+    @staticmethod
+    def _sqrt_(t):
+        """In-place square root, right to the last bit on every processor (see _ram_adamw)."""
+        if t.device.type != "cpu": return t.sqrt_()
+        a = t.numpy(); np.sqrt(a, out=a)
+        return t
+
     @torch.no_grad()
     def step(self):
         if getattr(self, "_mx250_page_mode", False):
@@ -11306,7 +11335,7 @@ class _EngramAdam:
                 v.mul_(b2).addcmul_(batch_vals, batch_vals, value=1.0 - b2)
                 self.m[batch_slots] = m
                 self.v[batch_slots] = v
-                denom = (v / bc2).sqrt_().add_(self.eps)
+                denom = self._sqrt_(v / bc2).add_(self.eps)
                 p.data.index_copy_(0, batch_rows, (p.data[batch_rows] - (m / denom) * lr).to(p.dtype))
 
     def state_dict(self):
@@ -11370,7 +11399,9 @@ def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
                 import bitsandbytes as bnb
                 o = bnb.optim.AdamW8bit(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01)
             except Exception: o = None
-        if o is None: o = torch.optim.AdamW(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01, **({} if dev_type in ('cpu', 'cuda') else {"foreach": False}))
+        elif dev_type == 'cpu':
+            o = _ram_adamw(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01)
+        if o is None: o = torch.optim.AdamW(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01, **({} if dev_type == 'cuda' else {"foreach": False}))
         opts.append(o)
     ob = _MultiOpt(opts)
     try: oe = _EngramAdam(ep, lr=eng_lr)
