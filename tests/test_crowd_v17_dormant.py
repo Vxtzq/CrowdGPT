@@ -381,6 +381,42 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         finally:
             C.TOKENIZER, C.TOKENIZER_V17, C._ACTIVE_PREVIEW_VERSION = old_v16, old_v17, old_ver
 
+    def test_v17_preview_tokenizer_raw_json_fallback_when_autotokenizer_fails(self):
+        from unittest import mock
+
+        class _FakeRawTok:
+            def get_vocab_size(self):
+                return 65536
+            def decode(self, ids, skip_special_tokens=True):
+                return f"raw:{'-'.join(str(i) for i in ids)}:{skip_special_tokens}"
+
+        adapter = C._RawJsonTokenizerAdapter(_FakeRawTok())
+        self.assertEqual(len(adapter), 65536)
+        self.assertEqual(adapter.decode([7, 8], skip_special_tokens=True), "raw:7-8:True")
+
+        # Simulate transformers 4.x where AutoTokenizer.from_pretrained raises on v5 tokenizer_config.json
+        old_v17 = C.TOKENIZER_V17
+        try:
+            C.TOKENIZER_V17 = None
+            fake_transformers = type(sys)("transformers")
+            class _BoomAuto:
+                @staticmethod
+                def from_pretrained(*a, **kw):
+                    raise ValueError("transformers 4.x cannot parse transformers 5.x tokenizer_config.json")
+            fake_transformers.AutoTokenizer = _BoomAuto
+
+            fake_hf = type(sys)("huggingface_hub")
+            fake_hf.hf_hub_download = lambda repo_id, filename, repo_type="model": f"/tmp/{filename}"
+
+            with mock.patch.dict(sys.modules, {"transformers": fake_transformers, "huggingface_hub": fake_hf}), \
+                 mock.patch.object(C, "_load_raw_json_tokenizer_file", return_value=adapter) as mock_raw:
+                C._load_v17_tokenizer_worker()
+                mock_raw.assert_called_once_with("/tmp/tokenizer.json")
+                self.assertIs(C.TOKENIZER_V17, adapter)
+                self.assertEqual(C.decode_ids([10, 20], model_version="v1.7"), "raw:10-20:True")
+        finally:
+            C.TOKENIZER_V17 = old_v17
+
     def test_strict_fla_cohort_aborts_instead_of_silent_torch_fallback(self):
         cfg = _small_v17_cfg()
         m = C.CrowdV17("CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=32, deltanet_kernel="fla")

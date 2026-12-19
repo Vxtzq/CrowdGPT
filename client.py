@@ -1120,13 +1120,32 @@ def _load_tokenizer_worker():
     except ImportError: pass
     TOKENIZER = None
 
+class _RawJsonTokenizerAdapter:
+    """Minimal decode-only wrapper around ``tokenizers.Tokenizer`` so v1.7 live previews
+    work on ``transformers 4.x`` (which cannot parse ``transformers 5.x`` tokenizer_config.json)
+    as well as ``transformers 5.x`` or environments with only ``tokenizers`` installed."""
+    def __init__(self, raw_tok):
+        self._tok = raw_tok
+
+    def __len__(self):
+        return int(self._tok.get_vocab_size())
+
+    def decode(self, ids, skip_special_tokens=True):
+        return self._tok.decode([int(i) for i in ids], skip_special_tokens=skip_special_tokens)
+
+
+def _load_raw_json_tokenizer_file(path: str):
+    """Load a Hugging Face ``tokenizer.json`` directly via ``tokenizers.Tokenizer``."""
+    from tokenizers import Tokenizer as _RawTokenizer
+    return _RawJsonTokenizerAdapter(_RawTokenizer.from_file(str(path)))
+
+
 def _load_v17_tokenizer_worker():
     global TOKENIZER_V17
     try:
         from transformers import AutoTokenizer
         candidates = [
             (TOKENIZER_V17_REPO, None),
-            ("CrowdGPT/CrowdGPT-v2-600B", "tokenizer"),
         ]
         for repo, subfolder in candidates:
             try:
@@ -1136,6 +1155,27 @@ def _load_v17_tokenizer_worker():
                 if 60000 <= len(tok) <= 70000:
                     TOKENIZER_V17 = tok
                     log.info(f"Crowd-v1.7 tokenizer loaded: {repo}{('/' + subfolder) if subfolder else ''} ({len(tok)} tokens)")
+                    return
+            except Exception:
+                continue
+    except ImportError:
+        pass
+    # Fallback for transformers 4.x (e.g. 4.57.6 on older PyTorch/GPU stacks) where
+    # tokenizer_config.json saved by transformers 5.x fails AutoTokenizer parsing:
+    # load tokenizer.json directly with the Rust `tokenizers` library.
+    try:
+        from huggingface_hub import hf_hub_download
+        raw_candidates = [
+            (TOKENIZER_V17_REPO, "tokenizer.json", "model"),
+            ("CrowdGPT/CrowdGPT-v2-600B", "tokenizer/tokenizer.json", "dataset"),
+        ]
+        for repo, filename, repo_type in raw_candidates:
+            try:
+                local_path = hf_hub_download(repo_id=repo, filename=filename, repo_type=repo_type)
+                tok = _load_raw_json_tokenizer_file(local_path)
+                if 60000 <= len(tok) <= 70000:
+                    TOKENIZER_V17 = tok
+                    log.info(f"Crowd-v1.7 tokenizer loaded (raw tokenizer.json fallback): {repo}/{filename} ({len(tok)} tokens)")
                     return
             except Exception:
                 continue
