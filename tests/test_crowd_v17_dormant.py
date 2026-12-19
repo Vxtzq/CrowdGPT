@@ -360,6 +360,39 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         self.assertFalse(m.head_on_gpu)
         self.assertFalse(m.engram_on_gpu)
 
+    def test_v17_preview_tokenizer_isolated_from_v16_qwen_tokenizer(self):
+        class _FakeTok:
+            def __init__(self, tag):
+                self.tag = tag
+            def decode(self, ids, skip_special_tokens=True):
+                return f"{self.tag}:{','.join(str(i) for i in ids)}"
+
+        old_v16, old_v17, old_ver = C.TOKENIZER, C.TOKENIZER_V17, C._ACTIVE_PREVIEW_VERSION
+        try:
+            C.TOKENIZER = _FakeTok("qwen")
+            C.TOKENIZER_V17 = None
+            C._ACTIVE_PREVIEW_VERSION = "v1.6"
+            self.assertEqual(C.decode_ids([10, 20]), "qwen:10,20")
+            # On v1.7 before TOKENIZER_V17 finishes loading, must fall back to #id (NEVER Qwen!)
+            self.assertEqual(C.decode_ids([10, 20], model_version="v1.7"), "#10 #20")
+            C.TOKENIZER_V17 = _FakeTok("v17")
+            self.assertEqual(C.decode_ids([10, 20], model_version="v1.7"), "v17:10,20")
+            self.assertEqual(C.decode_one(42, model_version="v1.7"), "v17:42")
+        finally:
+            C.TOKENIZER, C.TOKENIZER_V17, C._ACTIVE_PREVIEW_VERSION = old_v16, old_v17, old_ver
+
+    def test_strict_fla_cohort_aborts_instead_of_silent_torch_fallback(self):
+        cfg = _small_v17_cfg()
+        m = C.CrowdV17("CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=32, deltanet_kernel="fla")
+        x = torch.randint(0, cfg["vocabSize"], (1, 16), dtype=torch.long)
+        # Explicit 'fla' cohort on a device without fla must raise CohortAbort, never silently fall back
+        with self.assertRaises(C.CohortAbort):
+            m.forward_features(x)
+        # Outside a cohort ('auto'), fallback to deterministic pure-PyTorch still succeeds
+        m.set_deltanet_kernel("auto")
+        out = m.forward_features(x)
+        self.assertEqual(tuple(out.shape), (1, 16, cfg["dim"]))
+
 
 if __name__ == "__main__":
     unittest.main()
