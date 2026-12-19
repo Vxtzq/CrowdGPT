@@ -39,9 +39,9 @@ The network is a decoder-only transformer that the code calls SotaGPT, with one 
 
 The engram row for position $t$ is
 
-$$
+```math
 h(x_{t-1}, x_t) \;=\; \bigl(1\,000\,003\cdot x_{t-1} + x_t\bigr) \bmod 227\,865 ,
-$$
+```
 
 with $x_0$ standing in as 0 before the first token. The row is added to the token embedding before the first block and nowhere else. The name echoes DeepSeek's Engram [4], a much richer design with several hash heads, n-gram orders and a learned gate. Here there is a single bigram hash and no gate. Only the rows a batch touches receive gradient, so the table is trained with a sparse optimizer and its updates travel separately from the dense ones (Section 5.3).
 
@@ -95,9 +95,9 @@ The client pauses itself when the computer is needed for something else. If anot
 
 At the end of a task the client computes the delta $\Delta = w_{\text{end}} - w_k$ over the 657.8 million dense parameters and compresses it the way SparseLoCo does [3]. It keeps a residual $e$ in memory, adds the new delta to it, sends only the largest entries of each tensor, and keeps what it did not send for next time,
 
-$$
+```math
 e \leftarrow e + \Delta, \qquad \hat\Delta = \operatorname{TopK}_{\rho}(e), \qquad e \leftarrow e - \hat\Delta ,
-$$
+```
 
 where $\rho$ is the share of coordinates sent, 6.25% by default and announced by the server in every task. Without the residual the scheme would be biased, because coordinates that are always small would never be sent. With it, an entry that was dropped twice is about twice as large the third time and gets through. Each entry costs 6 bytes on the wire, a 32-bit position in the flat parameter vector and a bf16 value, so a delta shrinks from 1.3 GB in dense bf16 to roughly 250 MB. Unlike SparseLoCo, the values are not quantized further. The engram rows the client touched follow the dense part as 4-bit blocks of 128 values with fp16 scales.
 
@@ -109,15 +109,15 @@ Nothing in CrowdGPT asks a volunteer to be honest. The server instead arranges f
 
 Comparing two vectors of this size is a memory problem in its own right. The server streams both deltas in blocks, never holding more than 1.5 GiB, and accumulates three numbers, the squared norms $\lVert\Delta_A\rVert^2$ and $\lVert\Delta_B\rVert^2$ and the squared distance $d^2 = \lVert\Delta_A - \Delta_B\rVert^2$. The angle between the deltas follows from the law of cosines,
 
-$$
+```math
 \cos\theta \;=\; \frac{\lVert\Delta_A\rVert^2 + \lVert\Delta_B\rVert^2 - d^2}{2\,\lVert\Delta_A\rVert\,\lVert\Delta_B\rVert}\,,
-$$
+```
 
 and the difference in size is measured per optimizer step, because a client that ran four times as many steps legitimately produces a delta about twice as long. With $s_A$ and $s_B$ the step counts each client reports,
 
-$$
+```math
 \rho_{AB} \;=\; \frac{\max(r_A, r_B)}{\min(r_A, r_B)}\,, \qquad r_i = \frac{\lVert\Delta_i\rVert}{\sqrt{s_i}}\,.
-$$
+```
 
 The pool passes when $\cos\theta \ge 0.5$ and $\rho_{AB} \le 4$. The two conditions catch different failures. A small cosine means the deltas point in different directions, which is what a client on other data or another model version looks like. A large ratio next to a good cosine usually means one side ran far fewer steps than it reports, or encoded its delta differently. Both thresholds are server settings (`CROWDGPT_N2_MIN_COS` and `CROWDGPT_N2_MAX_NORM_RATIO`). Neither comes from a model of hardware noise, and measuring honest pairs to replace them is listed as open work in Section 10.
 
@@ -133,31 +133,31 @@ Pools are merged as they pass, not at the end of a round, and each merge advance
 
 Pool $p$ gets a weight from the tokens it processed and from how old its starting checkpoint was,
 
-$$
+```math
 \alpha_p \;=\; \min\!\Bigl(1,\ \frac{T_p}{5\times10^{7}}\Bigr)\, s(\ell_p), \qquad s(\ell) = \frac{1}{1 + \ell/32}\,,
-$$
+```
 
 where $T_p$ is the number of tokens the pool trained on, counted once rather than per member and capped at what the task assigned, and $\ell_p$ is the number of updates between the pool's starting checkpoint and the current one. Fifty million tokens count as one full outer step in the DiLoCo sense, so even a full task of about two million tokens is only a twenty-fifth of a step. Inside the pool, member $i$ gets the token share $\omega_i$, a correction $c_i$ for the number of optimizer steps it ran (the target count divided by its own, clamped to the range 0.5 to 2), and a clip $r_i$ that only fires if the delta norm exceeds 12,000. The update combines
 
-$$
+```math
 S_k = \sum_{p}\sum_{i\in p} \alpha_p\,\omega_i\,c_i\,r_i\,\hat\Delta_i , \qquad \delta t = \min\Bigl(1,\ \sum_p \alpha_p\Bigr).
-$$
+```
 
 ### 7.2 The outer step
 
 The server applies $S_k$ with Nesterov momentum, as DiLoCo does, but in fractions of a step. With $\beta = 0.5$ and $b = \beta^{\delta t}$, so that a run of small updates decays the velocity as much as one full step would,
 
-$$
+```math
 v_k = b\,v_{k-1} - S_k , \qquad w_{k+1} = w_k + \eta(k)\,\bigl(S_k - \delta t\; b\; v_k\bigr).
-$$
+```
 
-At $\delta t = 1$ this is exactly PyTorch's SGD with Nesterov momentum applied to the pseudo-gradient $-S_k$. The server never builds $S_k$ in memory. It streams every delta into the weights with the right scale (`outer_step.py` derives the coefficients), which keeps a merge within a few gigabytes of RAM. The embedding matrix, the first $151\,669 \times 1536$ entries of the vector, is updated without momentum, because with a large multilingual vocabulary it was absorbing almost all of the update energy.
+At $\delta t = 1$ this is exactly PyTorch's SGD with Nesterov momentum applied to the pseudo-gradient $-S_k$. The server never builds $S_k$ in memory. It streams every delta into the weights with the right scale (`outer_step.py` derives the coefficients), which keeps a merge within a few gigabytes of RAM. The embedding matrix, the first $151{,}669 \times 1536$ entries of the vector, is updated without momentum, because with a large multilingual vocabulary it was absorbing almost all of the update energy.
 
 The server learning rate follows a cosine from $\eta_0 = 0.7$ down to a floor of 5% over the first 50,000 updates,
 
-$$
+```math
 \eta(k) = \eta_0 \Bigl(0.05 + 0.95\cdot\tfrac12\bigl(1 + \cos(\pi \min(k, 50\,000)/50\,000)\bigr)\Bigr),
-$$
+```
 
 which put it at 0.615 on 19 December (Figure 3a). The value 0.7 is DiLoCo's outer learning rate, chosen there with momentum 0.9, and it has not been tuned for this setting.
 
@@ -181,9 +181,9 @@ The server also keeps an exponential moving average of the weights on disk, with
 
 Each account has a trust score,
 
-$$
+```math
 \text{trust} = \min\bigl(1,\ 0.5 + n_{\text{accepted}}/200\bigr) - \min\bigl(0.5,\ 0.1\, n_{\text{flags}}\bigr),
-$$
+```
 
 which is shown on profiles and the leaderboard. No merge reads it. Flags come from the cross-check, and three flags from the same /24 subnet ban it for 24 hours.
 
