@@ -253,8 +253,8 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-won b{color:var(--text);font-weight:600}
 .dz-won .r{margin-left:auto;color:var(--text-muted);font-size:12px;white-space:nowrap}
 .dz-card{background:var(--bg-soft);border:1px solid var(--border);border-radius:10px;min-width:0;overflow:hidden}
-/* the 12 h card across the page, then Activity | Model predictions */
-.dz-row{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:14px;align-items:stretch}
+/* the 12 h card across the page, then Activity | Model predictions | Model loss */
+.dz-row{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:stretch}
 .dz-row>.dz-card{display:flex;flex-direction:column}
 .dz-tlcard{padding-bottom:14px}
 .dz-tlcard>.dz-ph{align-items:center}
@@ -409,7 +409,7 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-muloss polyline{fill:none;stroke:var(--accent);stroke-width:1.6;vector-effect:non-scaling-stroke}
 .dz-muloss .cap{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--text-muted)}
 /* Network page: numbers, the loss chart and who is training */
-.dz-ngrid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:14px;align-items:stretch}
+.dz-ngrid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:stretch}
 .dz-ngrid>.dz-card{display:flex;flex-direction:column}
 .dz-chartbox{height:300px;min-width:0}
 .dz-ngrid .dz-note{padding-top:2px}
@@ -443,6 +443,7 @@ body.dashboard-active #view-dashboard{height:100%}
 @media(min-width:1181px){.dz-page[data-page=board]>.dz-card{flex:1 1 0;min-height:300px;overflow-y:auto}}
 .dz-bbar .s{font-size:12.5px;color:var(--text-muted)}
 .dz-lossbar{padding:0 18px 8px}
+.dz-lossnow{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
 .dz-check{width:18px;height:18px;accent-color:var(--accent);cursor:pointer}
 /* the overview's Network card, where the epoch map was */
 .dz-note{font-size:12px;color:var(--text-muted);padding:0 18px 14px}
@@ -510,10 +511,12 @@ body.dashboard-active #view-dashboard{height:100%}
   .dz-tlcard .dz-tl{padding:18px 14px 2px}
   .dz-track{height:20px}
   .dz-key{padding:5px 14px 0}
-  .dz-main>.dz-row{flex:1 1 0;min-height:300px;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:10px}
+  .dz-main>.dz-row{flex:1 1 0;min-height:300px;grid-template-columns:minmax(0,1.06fr) minmax(0,1fr);grid-template-rows:minmax(90px,.35fr) minmax(150px,.65fr);gap:10px}
   .dz-row>.dz-card{min-height:0}
   .dz-row>.dz-actcard{grid-column:1;grid-row:1}
-  .dz-row>.dz-predcard{grid-column:2;grid-row:1}
+  .dz-row>.dz-predcard{grid-column:1;grid-row:2}
+  .dz-row>.dz-overviewloss{grid-column:2;grid-row:1/3;overflow-y:auto}
+  .dz-overviewloss .dz-chartbox{height:auto;min-height:120px;flex:1 1 0}
   .dz-row .dz-ph{padding:10px 14px 0}
   .dz-row .dz-ph h2{font-size:14px}
   .dz-logwrap{flex:1 1 0;min-height:0;margin-top:6px}
@@ -608,7 +611,6 @@ body.dashboard-active #view-dashboard{height:100%}
           <h3 id="dz-gpu-name">Your GPU</h3><p id="dz-gpu-sub">—</p>
           <dl class="dz-dl">
             <dt>Speed</dt><dd id="dz-tps-one"><span id="stat-tps">—</span> tok/s</dd>
-            <dt id="dz-loss-dt">Loss</dt><dd id="dz-loss-dd"><span id="dz-loss-one">—</span></dd>
             <dt>Memory</dt><dd id="dz-mem">—</dd>
             <dd class="dz-membar"><i id="dz-membar"></i></dd>
             <dt>Temperature</dt><dd id="dz-temp">—</dd>
@@ -657,6 +659,12 @@ body.dashboard-active #view-dashboard{height:100%}
             <div class="dz-ph"><h2>Model predictions</h2><span class="s"><span id="dz-pacc"></span><span id="preview-step"></span></span></div>
             <div id="model-preview" class="dz-preds"><div class="dz-empty" data-i18n="waiting_preview"></div></div>
           </div>
+          <div class="dz-card dz-losscard dz-overviewloss">
+            <div class="dz-ph"><h2 id="dz-n-loss-h">Model loss after each merge</h2><span class="s" id="dz-n-loss-s"></span></div>
+            <div class="dz-bbar dz-lossbar"><div class="dz-sel" id="dz-n-loss-tabs" role="tablist" aria-label="Loss chart"><button type="button" role="tab" data-m="all">All time</button><button type="button" role="tab" data-m="live">Current loss</button></div><span class="s dz-lossnow" id="dz-loss-one"></span></div>
+            <div class="dz-chartbox"><div class="dz-chart" id="dz-n-loss" data-h="220"></div></div>
+            <p class="dz-note" id="dz-n-loss-note">The line is the average loss the pools reported for each merged round, and the band runs from the lowest to the highest pool. Lower is better.</p>
+          </div>
         </section>
         <div class="dz-sideboxes" id="dz-sideboxes"></div>
       </div>
@@ -680,12 +688,6 @@ body.dashboard-active #view-dashboard{height:100%}
         <div class="dz-ptitle"><h1>Network</h1><p class="dz-lead" id="dz-n-lead"></p></div>
         <div class="dz-tiles" id="dz-n-tiles"></div>
         <section class="dz-ngrid">
-          <div class="dz-card dz-losscard">
-            <div class="dz-ph"><h2 id="dz-n-loss-h">Model loss after each merge</h2><span class="s" id="dz-n-loss-s"></span></div>
-            <div class="dz-bbar dz-lossbar"><div class="dz-sel" id="dz-n-loss-tabs" role="tablist" aria-label="Loss chart"><button type="button" role="tab" data-m="all">All time</button><button type="button" role="tab" data-m="live">Current loss</button></div></div>
-            <div class="dz-chartbox"><div class="dz-chart" id="dz-n-loss" data-h="220"></div></div>
-            <p class="dz-note" id="dz-n-loss-note">The line is the average loss the pools reported for each merged round, and the band runs from the lowest to the highest pool. Lower is better.</p>
-          </div>
           <div class="dz-card dz-hwcard">
             <div class="dz-ph"><h2>Hardware training now</h2><span class="s" id="dz-n-hw-s"></span></div>
             <div class="dz-hw" id="dz-n-hw"></div>
@@ -715,7 +717,7 @@ body.dashboard-active #view-dashboard{height:100%}
         </div>
         <div class="dz-card">
           <div class="dz-ph"><h2>Overview</h2></div>
-          <div class="dz-field"><div><b>Show current loss</b><small>Show the live training loss in the sidebar and training bar.</small></div><div class="ctl"><input type="checkbox" id="pref-show-loss" class="dz-check"></div></div>
+          <div class="dz-field"><div><b>Show current loss</b><small>Show the live training loss near the loss chart and in the training bar.</small></div><div class="ctl"><input type="checkbox" id="pref-show-loss" class="dz-check"></div></div>
         </div>
         <div class="dz-card">
           <div class="dz-ph"><h2>Account</h2></div>
@@ -1125,9 +1127,9 @@ let showLoss=true,lossMode='all',lossRaf=0;
 try{if(localStorage.getItem(PREF_LOSS)==='0')showLoss=false;
   const lm=localStorage.getItem(PREF_LMODE);if(lm==='all'||lm==='live')lossMode=lm}catch(e){}
 function applyDisplayPrefs(){
-  const dt=$('dz-loss-dt'),dd=$('dz-loss-dd'),tr=$('dz-l-tr-loss');
-  if(dt)dt.hidden=!showLoss; if(dd)dd.hidden=!showLoss;
+  const tr=$('dz-l-tr-loss'),one=$('dz-loss-one');
   if(tr&&!showLoss)tr.textContent='';
+  if(one&&!showLoss)one.textContent='';
 }
 const NF=new Intl.NumberFormat('en');
 const fmt=n=>NF.format(n);
@@ -1185,7 +1187,7 @@ function updTrain(){
   const pe=$('dz-tr-pct'),le=$('dz-tr-left'),bar=$('dz-p-tr');
   const lossEl=$('dz-l-tr-loss'),lv=S.stats&&S.stats.loss,showL=showLoss&&tr&&lv!=null&&isFinite(lv);
   if(lossEl)lossEl.textContent=showL?' · loss '+lv.toFixed(4):'';
-  const one=$('dz-loss-one');if(one)one.textContent=showLoss&&lv!=null&&isFinite(lv)?lv.toFixed(4):'—';
+  const one=$('dz-loss-one');if(one)one.textContent=showLoss&&lv!=null&&isFinite(lv)?'loss '+lv.toFixed(4):'';
   if(pct==null){pe.textContent='';le.textContent='';return}
   bar.firstElementChild.style.width=Math.min(100,S.stats.step/S.stats.target*100).toFixed(2)+'%';
   pe.textContent=pct+'%';pe.style.left=pct+'%';pe.classList.toggle('out',pct<8);
@@ -1483,7 +1485,7 @@ function renderBoard(){
 $('dz-b-tabs').addEventListener('click',e=>{const x=e.target.closest('button[data-m]');if(!x)return;boardMode=x.dataset.m;try{localStorage.setItem('crowdgpt-dz-board',boardMode)}catch(e){}renderBoard()});
 $('dz-n-loss-tabs').addEventListener('click',e=>{const x=e.target.closest('button[data-m]');if(!x)return;lossMode=x.dataset.m==='live'?'live':'all';try{localStorage.setItem(PREF_LMODE,lossMode)}catch(e){}renderLossChart()});
 const _chkLoss=$('pref-show-loss');
-if(_chkLoss){_chkLoss.checked=showLoss;_chkLoss.addEventListener('change',e=>{showLoss=e.target.checked;try{localStorage.setItem(PREF_LOSS,showLoss?'1':'0')}catch(e){}applyDisplayPrefs();updTrain();if(page==='network'&&lossMode==='live')renderLossChart()})}
+if(_chkLoss){_chkLoss.checked=showLoss;_chkLoss.addEventListener('change',e=>{showLoss=e.target.checked;try{localStorage.setItem(PREF_LOSS,showLoss?'1':'0')}catch(e){}applyDisplayPrefs();updTrain();if(page==='overview'&&lossMode==='live')renderLossChart()})}
 
 // the planned run, at the pace of the last 7 days (crowd_dash.build_goal), in the style of the
 // numbers around it ("64.8B tokens")
@@ -1516,7 +1518,6 @@ function renderNetwork(){
   if(!hw.length)he.innerHTML='<div class="dz-empty">Loading…</div>';
   else{const max=Math.max(...hw.map(h=>h.gpus),1);
     he.innerHTML=hw.map(h=>'<div title="'+esc(h.key)+'"><span>'+esc(h.label)+'</span><u><i style="width:'+(h.gpus/max*100).toFixed(1)+'%"></i></u><em>'+plural(h.gpus,'client')+', '+plural(h.pools,'pool')+'</em></div>').join('');}
-  if(page==='network')renderLossChart();
 }
 
 let roundsDrawn=null;
@@ -1577,7 +1578,7 @@ function renderLossRounds(){
 
 function renderPage(){
   renderNavCounts();
-  const f={contrib:renderContrib,network:renderNetwork,board:renderBoard}[page];
+  const f={overview:renderLossChart,contrib:renderContrib,network:renderNetwork,board:renderBoard}[page];
   if(f)try{f()}catch(e){console.warn('[dash]',page,e)}
 }
 
@@ -1600,14 +1601,14 @@ function onEvent(ev,data){
   if(ev==='status'){if(data==='downloading')S.dl=null;if(data==='uploading'&&S.cur)S.cur.uploading=true;S.status=data;renderTop();renderPipe();renderStrip();return}
   if(ev==='task'){const o=S.cur;
     if(o&&data&&o.taskId!==data.taskId&&o.end){const r=curRes();S.prev=o.end==='submitted'?{taskId:o.taskId,chunk:o.chunk,k:['ok','part','bad'].includes(r)?r:'pend'}:null}
-    S.cur=Object.assign({},data,{uploading:false,end:null});S.loss=[];S.stats=null;$('progress-bar').style.width='0%';renderTop();renderPipe();if(page==='network'&&lossMode==='live')renderLossChart();return}
+    S.cur=Object.assign({},data,{uploading:false,end:null});S.loss=[];S.stats=null;$('progress-bar').style.width='0%';renderTop();renderPipe();if(page==='overview'&&lossMode==='live')renderLossChart();return}
   if(ev==='task_end'){if(S.cur&&data&&data.taskId===S.cur.taskId)S.cur.end=data.result;renderTop();renderPipe();return}
   if(ev==='stats'||ev==='cal_stats'){
     const loss=Number(data.loss),step=Number(data.step);
     S.stats={step:step,target:Number(ev==='cal_stats'?data.total:data.target),time_left:Number(data.time_left),loss:isFinite(loss)?loss:null};
     if(ev==='stats'&&S.status==='training'&&isFinite(loss)&&loss>0){if(!S.loss.length||step!==S.loss[S.loss.length-1][0])S.loss.push([step,loss]);else S.loss[S.loss.length-1][1]=loss;if(S.loss.length>6000)S.loss=S.loss.filter((p,i)=>i%2===0)}
     renderTop();renderPipe();$('dz-l-tr').style.visibility=S.stats.target>0?'visible':'hidden';
-    if(lossMode==='live'&&page==='network'&&!lossRaf)lossRaf=requestAnimationFrame(()=>{lossRaf=0;if(page==='network'&&lossMode==='live')renderLossChart()});
+    if(lossMode==='live'&&page==='overview'&&!lossRaf)lossRaf=requestAnimationFrame(()=>{lossRaf=0;if(page==='overview'&&lossMode==='live')renderLossChart()});
     return}
   if(ev==='overlay_progress'){if(data&&data.total>0)S.dl=Math.min(1,data.done/data.total);if(S.status==='downloading'){renderPipe();renderTop()}return}
   if(ev==='gpus'){S.gpus=data;renderSide();renderPage();return}
@@ -1620,7 +1621,7 @@ const prev=window.handleEvent;
 window.handleEvent=function(ev,data){prev(ev,data);try{onEvent(ev,data)}catch(e){console.warn('[dash]',ev,e)}};
 if(window.ResizeObserver){
   let rw=0,rh=0;const nv=$('dz-n-loss').parentElement;
-  new ResizeObserver(()=>{const w=nv.clientWidth,h=nv.clientHeight;if(page==='network'&&w&&(Math.abs(w-rw)>8||Math.abs(h-rh)>8)){rw=w;rh=h;renderLossRounds()}}).observe(nv)}
+  new ResizeObserver(()=>{const w=nv.clientWidth,h=nv.clientHeight;if(page==='overview'&&w&&(Math.abs(w-rw)>8||Math.abs(h-rh)>8)){rw=w;rh=h;if(lossMode==='live')renderLossLive();else renderLossRounds()}}).observe(nv)}
 placeBoxes();
 if(document.body.classList.contains('dashboard-active'))placeControls(true);
 applyDisplayPrefs();
