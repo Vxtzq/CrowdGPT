@@ -119,19 +119,19 @@ const hours = $('#hours'); if (hours) {
   const collect = d => {
     if (range !== 'all') { const a = Array(24).fill(0); for (const p of d.pools) { const h = Math.floor((d.at - p.ts) / 3600); if (h >= 0 && h < 24) a[23 - h]++ } return { n: a, from: i => d.at - (24 - i) * 3600 } }
     const rs = (d.rounds || []).filter(r => r && r.ts).sort((a, b) => a.ts - b.ts); if (!rs.length) return { n: [], from: i => 0 }
-    const start = rs[0].ts - 3 * 3600, end = d.at, first = Math.floor(start / 3600) * 3600, last = Math.floor((end - 1) / 3600) * 3600, len = Math.max(1, Math.round((last - first) / 3600) + 1), a = Array(len).fill(0), base = first / 3600
+    const start = rs[0].ts - 3 * 3600, end = d.at, first = Math.floor(start / 86400) * 86400, last = Math.floor((end - 1) / 86400) * 86400, len = Math.max(1, Math.round((last - first) / 86400) + 1), a = Array(len).fill(0), base = first / 86400
     let prev = start
     for (const r of rs) { const a0 = Math.max(prev, start), a1 = Math.min(r.ts, end), tasks = Math.max(0, Number(r.deltas) || 0) / 2
-      if (a1 > a0 && tasks) for (let h = Math.floor(a0 / 3600); h <= Math.floor((a1 - 1) / 3600); h++) { const lo = Math.max(a0, h * 3600), hi = Math.min(a1, (h + 1) * 3600), i = h - base; if (i >= 0 && i < len) a[i] += tasks * (hi - lo) / (a1 - a0) }
+      if (a1 > a0 && tasks) for (let day = Math.floor(a0 / 86400); day <= Math.floor((a1 - 1) / 86400); day++) { const lo = Math.max(a0, day * 86400), hi = Math.min(a1, (day + 1) * 86400), i = day - base; if (i >= 0 && i < len) a[i] += tasks * (hi - lo) / (a1 - a0) }
       prev = Math.max(prev, r.ts) }
-    return { n: a.map(v => Math.round(v)), from: i => first + i * 3600 }
+    return { n: a.map(v => Math.round(v)), from: i => first + i * 86400 }
   }
   const render = () => {
     W = hours.clientWidth; if (!W || !D) return
     const got = collect(D); n = got.n; from = got.from; const N = n.length, most = Math.max(...n, 1), step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].find(s => most / s <= 4) || 1000, top = Math.ceil(most / step) * step; slot = N ? (W - L) / N : 0; Y = v => T + (1 - v / top) * (H - T - B)
     pic.setAttribute('viewBox', `0 0 ${W} ${H}`)
     pic.setAttribute('aria-label', range === 'all'
-      ? tr('Tasks finished in each hour since the beginning, between {a} and {b} an hour. Use the arrow keys to read each hour.', { a: num(N ? Math.min(...n) : 0), b: num(most) })
+      ? tr('Tasks finished each day since the beginning, between {a} and {b} a day. Use the arrow keys to read each day.', { a: num(N ? Math.min(...n) : 0), b: num(most) })
       : tr('Tasks finished in each of the last 24 hours, between {a} and {b} an hour. Use the arrow keys to read each hour.', { a: num(N ? Math.min(...n) : 0), b: num(most) }))
     pic.replaceChildren()
     for (let v = 0; v <= top; v += step) pic.append(svg('line', { class: 'grid', x1: L, x2: W, y1: Y(v), y2: Y(v) }), svg('text', { x: 0, y: Y(v) + 5 }, v))
@@ -145,7 +145,7 @@ const hours = $('#hours'); if (hours) {
       pic.append(svg('text', { x: W, y: H - 8, 'text-anchor': 'end' }, tr('Now')))
     }
   }
-  const at = (i, x, y) => { for (const c of $$('.col.on', pic)) c.classList.remove('on'); k = i; if (i < 0 || i >= n.length) return hideTip(); $(`[data-i="${i}"]`, pic)?.classList.add('on'); const b = pic.getBoundingClientRect(), t = from(i), label = range === 'all' ? clock : hour; showTip(x ?? b.left + L + (i + .5) * slot, y ?? b.top + Y(n[i]), n[i] === 1 ? tr('1 task') : tr('{n} tasks', { n: num(n[i]) }), tr('From {a} to {b}', { a: label(t), b: label(t + 3600) })) }
+  const at = (i, x, y) => { for (const c of $$('.col.on', pic)) c.classList.remove('on'); k = i; if (i < 0 || i >= n.length) return hideTip(); $(`[data-i="${i}"]`, pic)?.classList.add('on'); const b = pic.getBoundingClientRect(), t = from(i), label = range === 'all' ? dayLabel : hour, span = range === 'all' ? 86400 : 3600; showTip(x ?? b.left + L + (i + .5) * slot, y ?? b.top + Y(n[i]), n[i] === 1 ? tr('1 task') : tr('{n} tasks', { n: num(n[i]) }), tr('From {a} to {b}', { a: label(t), b: label(t + span) })) }
   pic.onpointermove = e => { if (!D || !slot) return; const i = Math.floor((e.clientX - pic.getBoundingClientRect().left - L) / slot); at(i >= 0 && i < n.length ? i : -1, e.clientX, e.clientY) }
   pic.onpointerleave = pic.onblur = () => at(-1); pic.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d && D && n.length) { e.preventDefault(); at(k < 0 ? n.length - 1 : Math.max(0, Math.min(n.length - 1, k + d))) } }
   for (const b of $$('#hours-range input')) b.onchange = () => { range = b.value; k = -1; hideTip(); render() }
