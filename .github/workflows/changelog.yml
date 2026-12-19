@@ -4,7 +4,8 @@ name: changelog
 # On a pull request this checks them, and asks for one when the change touches files that people
 # running the program get. On main it moves the notes that were there when the version was signed
 # into CHANGELOG.md, renders the changelog page and adds a GitHub release for the version, which
-# never replaces the installer as the latest release.
+# never replaces the installer as the latest release. Every hour it also copies the CHANGELOG.md of
+# CrowdGPT-Server to changes/server/, so the page shows the server's versions too.
 
 permissions:
   contents: read
@@ -19,6 +20,8 @@ on:
       - changes/**
       - CHANGELOG.md
       - tools/changelog.py
+  schedule:
+    - cron: "23 * * * *"   # the server's changelog
   workflow_dispatch:
     inputs:
       dry_run:
@@ -62,11 +65,21 @@ jobs:
     env:
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
       GH_TOKEN: ${{ github.token }}
+      SERVER_CHANGELOG: https://raw.githubusercontent.com/Vxtzq/CrowdGPT-Server/main/CHANGELOG.md
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           fetch-depth: 0
+      - name: Fetch the server's changelog
+        # A download that fails or is not in the right form keeps the copy that is already there.
+        run: |
+          if curl -fsSL --retry 3 -o "$RUNNER_TEMP/server.md" "$SERVER_CHANGELOG" \
+              && python3 tools/changelog.py server-check "$RUNNER_TEMP/server.md"; then
+            echo "server_copy=$RUNNER_TEMP/server.md" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Kept the old copy of the server changelog"
+          fi
       - name: Move the signed notes into CHANGELOG.md, render the page and add the release
         id: changelog
         run: |
@@ -77,6 +90,10 @@ jobs:
           for try in 1 2 3; do
             git fetch -q origin main
             git reset -q --hard origin/main
+            if [ -n "${server_copy:-}" ]; then
+              mkdir -p changes/server
+              cp "$server_copy" changes/server/CHANGELOG.md
+            fi
             released=no
             signed=$(git log -1 --format=%H -- docs/version.txt.sig)
             version=$(git show "$signed:docs/version.txt" | sed -n 1p | tr -d '[:space:]')
@@ -91,7 +108,7 @@ jobs:
             mapfile -t notes < <(git ls-tree --name-only "$signed" changes/next/)
             python3 tools/changelog.py release "$version" "$day" --only "${notes[@]}"
             python3 tools/changelog.py render
-            git add -A CHANGELOG.md changes/next docs/changelog docs/*/changelog
+            git add -A CHANGELOG.md changes/next changes/server docs/changelog docs/*/changelog
             if git diff --cached --quiet; then
               echo "Nothing to change"
               pushed=none

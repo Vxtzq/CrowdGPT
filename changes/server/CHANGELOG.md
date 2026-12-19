@@ -1,0 +1,15 @@
+# Changelog
+
+Every version of the CrowdGPT server, newest first. Each merge into main bumps `SERVER_VERSION` in
+server.py and adds its entry here, and the running server shows its version in `/health` and in
+`/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
+
+## 3.0 - 2026-12-19
+
+### New
+- The server has a version number of its own, shown in `/health` and `/api/stats`, and this changelog. Earlier changes are in the git history (#102).
+- `/api/stats` now says, under `poolTimes.missingDeltas`, how many pool members of the last 24 hours never sent their result and why. They stopped answering, gave the task back, the round ended, or they were still training when the pool closed. Pools where every member left before any result now count as `abandoned` in `poolTimes.outcomes` instead of not being counted at all (#101).
+- Admins can create a password reset link for an account and pass it on themselves, so password recovery works without a mail server.
+
+### Changed
+- The pool hardware breakdown in `/api/stats` groups AMD cards by family, such as RDNA3 or integrated graphics, instead of putting them all under ROCm (#99).

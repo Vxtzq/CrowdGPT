@@ -7,9 +7,13 @@ and the changelog page of the site, generated from both.
     python tools/changelog.py release 4.32 2026-12-18        # move the notes into CHANGELOG.md
     python tools/changelog.py render                         # rewrite the changelog pages and feed
     python tools/changelog.py notes 4.32                     # text of the GitHub release, markdown
+    python tools/changelog.py server-check FILE              # a download of the server's CHANGELOG.md is usable
 
 A note is a file changes/next/<pull request>.<kind>.md with one to three plain sentences about
 what someone running the program will notice. changes/README.md has the rules.
+
+changes/server/CHANGELOG.md is a copy of the CHANGELOG.md of CrowdGPT-Server, kept up to date by the
+changelog workflow. When it is there the page shows the server's versions next to the client's.
 
 Standard library only. It writes CHANGELOG.md, changes/next/ and the changelog pages under docs/,
 and nothing else: the signed release files are never touched.
@@ -28,6 +32,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GITHUB = "https://github.com/Vxtzq/CrowdGPT"
+SERVER_GITHUB = "https://github.com/Vxtzq/CrowdGPT-Server"
+SERVER_COPY = Path("changes") / "server" / "CHANGELOG.md"
 SITE = "https://www.crowdgpt.net"
 FIRST_VERSION = "0.5"          # the oldest version there is; below it the page needs no pointer
 KINDS = ("new", "changed", "fixed", "removed", "security")
@@ -52,7 +58,10 @@ LANGS = {
            "months": ("January", "February", "March", "April", "May", "June", "July", "August",
                       "September", "October", "November", "December"),
            "short": ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"),
-           "long_fmt": "{d} {m} {y}", "short_fmt": "{d} {m}"},
+           "long_fmt": "{d} {m} {y}", "short_fmt": "{d} {m}",
+           "client": "Client", "server": "Server",
+           "server_intro": "Versions of the CrowdGPT server, the coordinator every client talks to. The numbers lead to the change on GitHub.",
+           "server_older": "Earlier server changes are in the {link}."},
     "pt": {"dir": "pt/", "kinds": ("Novo", "Alterado", "Corrigido", "Removido", "Segurança"),
            "latest": "Mais recente", "upcoming": "Ainda não publicada", "next": "Próxima versão",
            "toc_next": "próxima", "toc_older": "Mais antigas", "sep": ", ", "link": "Ligação para a versão {v}",
@@ -60,7 +69,10 @@ LANGS = {
            "months": ("janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto",
                       "setembro", "outubro", "novembro", "dezembro"),
            "short": ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"),
-           "long_fmt": "{d} de {m} de {y}", "short_fmt": "{d} {m}"},
+           "long_fmt": "{d} de {m} de {y}", "short_fmt": "{d} {m}",
+           "client": "Cliente", "server": "Servidor",
+           "server_intro": "Versões do servidor do CrowdGPT, o coordenador com que todos os clientes falam. Os números levam à alteração no GitHub.",
+           "server_older": "As alterações anteriores do servidor estão no {link}."},
     "es": {"dir": "es/", "kinds": ("Nuevo", "Cambiado", "Corregido", "Eliminado", "Seguridad"),
            "latest": "Última", "upcoming": "Aún no publicada", "next": "Próxima versión",
            "toc_next": "próxima", "toc_older": "Anteriores", "sep": ", ", "link": "Enlace a la versión {v}",
@@ -68,7 +80,10 @@ LANGS = {
            "months": ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
                       "septiembre", "octubre", "noviembre", "diciembre"),
            "short": ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"),
-           "long_fmt": "{d} de {m} de {y}", "short_fmt": "{d} {m}"},
+           "long_fmt": "{d} de {m} de {y}", "short_fmt": "{d} {m}",
+           "client": "Cliente", "server": "Servidor",
+           "server_intro": "Versiones del servidor de CrowdGPT, el coordinador con el que hablan todos los clientes. Los números llevan al cambio en GitHub.",
+           "server_older": "Los cambios anteriores del servidor están en el {link}."},
     "fr": {"dir": "fr/", "kinds": ("Nouveau", "Modifié", "Corrigé", "Supprimé", "Sécurité"),
            "latest": "Dernière", "upcoming": "Pas encore publiée", "next": "Prochaine version",
            "toc_next": "prochaine", "toc_older": "Plus anciennes", "sep": ", ", "link": "Lien vers la version {v}",
@@ -76,7 +91,10 @@ LANGS = {
            "months": ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
                       "septembre", "octobre", "novembre", "décembre"),
            "short": ("janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."),
-           "long_fmt": "{d} {m} {y}", "short_fmt": "{d} {m}"},
+           "long_fmt": "{d} {m} {y}", "short_fmt": "{d} {m}",
+           "client": "Client", "server": "Serveur",
+           "server_intro": "Versions du serveur CrowdGPT, le coordinateur avec lequel tous les clients communiquent. Les numéros mènent à la modification sur GitHub.",
+           "server_older": "Les modifications plus anciennes du serveur sont dans l\u2019{link}."},
     "de": {"dir": "de/", "kinds": ("Neu", "Geändert", "Behoben", "Entfernt", "Sicherheit"),
            "latest": "Aktuell", "upcoming": "Noch nicht veröffentlicht", "next": "Nächste Version",
            "toc_next": "nächste", "toc_older": "Ältere", "sep": ", ", "link": "Link zu Version {v}",
@@ -84,19 +102,28 @@ LANGS = {
            "months": ("Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August",
                       "September", "Oktober", "November", "Dezember"),
            "short": ("Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."),
-           "long_fmt": "{d}. {m} {y}", "short_fmt": "{d}. {m}"},
+           "long_fmt": "{d}. {m} {y}", "short_fmt": "{d}. {m}",
+           "client": "Client", "server": "Server",
+           "server_intro": "Versionen des CrowdGPT-Servers, des Koordinators, mit dem jeder Client spricht. Die Nummern führen zur Änderung auf GitHub.",
+           "server_older": "Ältere Änderungen am Server stehen im {link}."},
     "zh": {"dir": "zh/", "kinds": ("新增", "变更", "修复", "移除", "安全"),
            "latest": "最新", "upcoming": "尚未发布", "next": "下一版本",
            "toc_next": "下一版", "toc_older": "更早", "sep": "，", "link": "链接到版本 {v}",
            "older": "更早的版本见{link}。", "older_link": "GitHub 上的历史记录",
            "months": tuple(f"{i}月" for i in range(1, 13)), "short": tuple(f"{i}月" for i in range(1, 13)),
-           "long_fmt": "{y}年{m}{d}日", "short_fmt": "{m}{d}日"},
+           "long_fmt": "{y}年{m}{d}日", "short_fmt": "{m}{d}日",
+           "client": "客户端", "server": "服务器",
+           "server_intro": "CrowdGPT 服务器的版本，所有客户端都与这个协调服务器通信。编号链接到 GitHub 上的对应更改。",
+           "server_older": "更早的服务器更改见{link}。"},
     "ja": {"dir": "ja/", "kinds": ("新機能", "変更", "修正", "削除", "セキュリティ"),
            "latest": "最新", "upcoming": "未リリース", "next": "次のバージョン",
            "toc_next": "次", "toc_older": "以前", "sep": "、", "link": "バージョン {v} へのリンク",
            "older": "それより前のバージョンは{link}にあります。", "older_link": "GitHub の履歴",
            "months": tuple(f"{i}月" for i in range(1, 13)), "short": tuple(f"{i}月" for i in range(1, 13)),
-           "long_fmt": "{y}年{m}{d}日", "short_fmt": "{m}{d}日"},
+           "long_fmt": "{y}年{m}{d}日", "short_fmt": "{m}{d}日",
+           "client": "クライアント", "server": "サーバー",
+           "server_intro": "CrowdGPT サーバーのバージョンです。すべてのクライアントはこの調整サーバーと通信します。番号は GitHub 上の変更にリンクしています。",
+           "server_older": "それより前のサーバーの変更は{link}にあります。"},
 }
 
 
@@ -151,8 +178,8 @@ def text_problems(text: str) -> list:
     return problems
 
 
-def parse_changelog(text: str) -> tuple:
-    """(preamble, [Version]) from CHANGELOG.md. Raises ChangelogError naming the line."""
+def parse_changelog(text: str, name: str = "CHANGELOG.md") -> tuple:
+    """(preamble, [Version]) from CHANGELOG.md. Raises ChangelogError naming the file and the line."""
     preamble, versions, cur, kind = [], [], None, None
     by_heading = {v: k for k, v in HEADINGS.items()}
     for no, line in enumerate(text.splitlines(), 1):
@@ -160,17 +187,17 @@ def parse_changelog(text: str) -> tuple:
         if m:
             number, day = m.groups()
             if not VERSION.match(number):
-                raise ChangelogError(f"CHANGELOG.md:{no}: {number!r} is not a version number")
+                raise ChangelogError(f"{name}:{no}: {number!r} is not a version number")
             try:
                 date.fromisoformat(day)
             except ValueError:
-                raise ChangelogError(f"CHANGELOG.md:{no}: {day!r} is not a date (AAAA-MM-DD)") from None
+                raise ChangelogError(f"{name}:{no}: {day!r} is not a date (AAAA-MM-DD)") from None
             cur, kind = Version(number, day), None
             versions.append(cur)
             continue
         if cur is None:
             if line.startswith("#") and not line.startswith("# "):
-                raise ChangelogError(f"CHANGELOG.md:{no}: expected '## <version> - <date>'")
+                raise ChangelogError(f"{name}:{no}: expected '## <version> - <date>'")
             preamble.append(line)
             continue
         if not line.strip():
@@ -178,33 +205,33 @@ def parse_changelog(text: str) -> tuple:
         m = re.match(r"^### (.+)$", line)
         if m:
             if m.group(1) not in by_heading:
-                raise ChangelogError(f"CHANGELOG.md:{no}: unknown kind {m.group(1)!r}, "
+                raise ChangelogError(f"{name}:{no}: unknown kind {m.group(1)!r}, "
                                      f"use {', '.join(HEADINGS.values())}")
             new = by_heading[m.group(1)]
             if new in cur.items:
-                raise ChangelogError(f"CHANGELOG.md:{no}: {m.group(1)} appears twice in {cur.number}")
+                raise ChangelogError(f"{name}:{no}: {m.group(1)} appears twice in {cur.number}")
             if cur.items and KINDS.index(new) < KINDS.index(list(cur.items)[-1]):
-                raise ChangelogError(f"CHANGELOG.md:{no}: kinds go in the order {', '.join(HEADINGS.values())}")
+                raise ChangelogError(f"{name}:{no}: kinds go in the order {', '.join(HEADINGS.values())}")
             kind = new
             cur.items[kind] = []
             continue
         if line.startswith("- ") and kind:
             entry = line[2:].strip()
             for p in text_problems(entry):
-                raise ChangelogError(f"CHANGELOG.md:{no}: {p}")
+                raise ChangelogError(f"{name}:{no}: {p}")
             cur.items[kind].append(entry)
             continue
         if kind is None and not line.startswith(("-", "#")):
             cur.note = f"{cur.note} {line.strip()}".strip()
             continue
-        raise ChangelogError(f"CHANGELOG.md:{no}: unexpected line {line[:60]!r}")
+        raise ChangelogError(f"{name}:{no}: unexpected line {line[:60]!r}")
     seen = set()
     for a, b in zip(versions, versions[1:]):
         if version_key(a.number) <= version_key(b.number):
-            raise ChangelogError(f"CHANGELOG.md: {a.number} must come after {b.number} (newest first)")
+            raise ChangelogError(f"{name}: {a.number} must come after {b.number} (newest first)")
     for v in versions:
         if v.number in seen:
-            raise ChangelogError(f"CHANGELOG.md: {v.number} appears twice")
+            raise ChangelogError(f"{name}: {v.number} appears twice")
         seen.add(v.number)
     while preamble and not preamble[-1].strip():
         preamble.pop()
@@ -254,6 +281,14 @@ def read_notes(root: Path = ROOT) -> list:
     if problems:
         raise ChangelogError("\n".join(problems))
     return notes
+
+
+def read_server(root: Path = ROOT):
+    """The server's versions from its copied CHANGELOG.md, or None when there is no copy."""
+    path = root / SERVER_COPY
+    if not path.exists():
+        return None
+    return parse_changelog(path.read_text(encoding="utf-8"), SERVER_COPY.as_posix())[1]
 
 
 def client_version(root: Path = ROOT):
@@ -315,19 +350,19 @@ def release(number: str, day: str, root: Path = ROOT, only=None) -> bool:
     return changed
 
 
-def anchor(number) -> str:
-    return "v" + number.replace(".", "-") if number else "next"
+def anchor(number, prefix: str = "") -> str:
+    return prefix + ("v" + number.replace(".", "-") if number else "next")
 
 
-def inline(text: str) -> str:
-    """An entry as HTML: `code`, typographic apostrophes, #123 linked to its pull request."""
+def inline(text: str, repo: str = GITHUB) -> str:
+    """An entry as HTML: `code`, typographic apostrophes, #123 linked to its pull request in repo."""
     out = []
     for i, part in enumerate(text.split("`")):
         if i % 2:
             out.append(f"<code>{html.escape(part)}</code>")
             continue
         t = html.escape(part, quote=False).replace("'", "\u2019")
-        out.append(re.sub(r"(?<![\w&;/])#(\d+)\b", lambda m: f'<a href="{GITHUB}/pull/{m.group(1)}">{m.group(1)}</a>', t))
+        out.append(re.sub(r"(?<![\w&;/])#(\d+)\b", lambda m: f'<a href="{repo}/pull/{m.group(1)}">{m.group(1)}</a>', t))
     return "".join(out)
 
 
@@ -337,8 +372,8 @@ def nice_date(day: str, lang: str, short: bool = False) -> str:
     return L["short_fmt" if short else "long_fmt"].format(d=d.day, m=months[d.month - 1], y=d.year)
 
 
-def _section(v: Version, lang: str, latest: bool, upcoming: bool) -> str:
-    L, vid = LANGS[lang], anchor(v.number)
+def _section(v: Version, lang: str, latest: bool, upcoming: bool, prefix: str = "", repo: str = GITHUB) -> str:
+    L, vid = LANGS[lang], anchor(v.number, prefix)
     en = "" if lang == "en" else ' lang="en"'
     num = html.escape(v.number or L["next"])
     head = f'<span class="rel-num">{num}</span>'
@@ -352,11 +387,11 @@ def _section(v: Version, lang: str, latest: bool, upcoming: bool) -> str:
     parts = [f'<section class="rel{" rel-next" if upcoming else ""}" aria-labelledby="{vid}">',
              f'<h2 id="{vid}">{head}<a class="anchor" href="#{vid}" aria-label="{label}">#</a></h2>']
     if v.note:
-        parts.append(f'<p class="rel-note"{en}>{inline(v.note)}</p>')
+        parts.append(f'<p class="rel-note"{en}>{inline(v.note, repo)}</p>')
     for i, kind in enumerate(KINDS):
         if v.items.get(kind):
             parts.append(f'<h3 class="rel-kind">{L["kinds"][i]}</h3>')
-            parts.append(f"<ul{en}>" + "".join(f"<li>{inline(e)}</li>" for e in v.items[kind]) + "</ul>")
+            parts.append(f"<ul{en}>" + "".join(f"<li>{inline(e, repo)}</li>" for e in v.items[kind]) + "</ul>")
     parts.append("</section>")
     return "\n".join(parts)
 
@@ -421,7 +456,22 @@ def toc_items(versions: list, lang: str) -> list:
     return items
 
 
-def page_parts(versions: list, upcoming, lang: str) -> dict:
+def server_parts(server: list, lang: str) -> tuple:
+    """The server panel and its lines in the side list. Ids start with server- so they never clash
+    with the client's."""
+    L = LANGS[lang]
+    blocks = [f'<p class="rel-intro">{html.escape(L["server_intro"])}</p>']
+    blocks += [_section(v, lang, latest=(i == 0), upcoming=False, prefix="server-", repo=SERVER_GITHUB)
+               for i, v in enumerate(server)]
+    link = f'<a href="{SERVER_GITHUB}/commits/main">{L["older_link"]}</a>'
+    blocks.append(f'<p class="rel-older">{L["server_older"].format(link=link)}</p>')
+    toc = [f'<li class="rel-toc-server rel-toc-head">{html.escape(L["server"])}</li>']
+    toc += [f'<li class="rel-toc-server"><a href="#{anchor(v.number, "server-")}">{v.number}{L["sep"]}'
+            f'{nice_date(v.day, lang, short=True)}</a></li>' for v in server]
+    return blocks, toc
+
+
+def page_parts(versions: list, upcoming, lang: str, server=None) -> dict:
     L = LANGS[lang]
     blocks, toc = [], []
     if upcoming:
@@ -434,6 +484,13 @@ def page_parts(versions: list, upcoming, lang: str) -> dict:
     if versions and versions[-1].number != FIRST_VERSION:
         link = f'<a href="{GITHUB}/commits/main/docs/version.txt">{L["older_link"]}</a>'
         blocks.append(f'<p class="rel-older">{L["older"].format(link=link)}</p>')
+    if server:
+        sblocks, stoc = server_parts(server, lang)
+        tabs = (f'<div class="rel-tabs"><a class="rel-tab" href="#client">{html.escape(L["client"])}</a>'
+                f'<a class="rel-tab" href="#server">{html.escape(L["server"])}</a></div>')
+        blocks = [tabs, '<div class="rel-panel" id="client">', *blocks, "</div>",
+                  '<div class="rel-panel" id="server">', *sblocks, "</div>"]
+        toc += stoc
     return {"versions": "\n".join(blocks), "toc": "".join(toc)}
 
 
@@ -446,17 +503,20 @@ def fill(page: str, parts: dict, where: str) -> str:
     return page
 
 
-def feed(versions: list) -> str:
+def feed(versions: list, server=None) -> str:
     entries = []
-    for v in versions:
-        body = (f"<p>{inline(v.note)}</p>" if v.note else "") + "".join(
-            f"<h3>{HEADINGS[k]}</h3><ul>" + "".join(f"<li>{inline(e)}</li>" for e in v.items[k]) + "</ul>"
+    rows = [(v, "CrowdGPT", "", GITHUB) for v in versions]
+    rows += [(v, "CrowdGPT server", "server-", SERVER_GITHUB) for v in server or ()]
+    rows.sort(key=lambda r: r[0].day, reverse=True)   # newest first, the order kept on the same day
+    for v, name, prefix, repo in rows:
+        body = (f"<p>{inline(v.note, repo)}</p>" if v.note else "") + "".join(
+            f"<h3>{HEADINGS[k]}</h3><ul>" + "".join(f"<li>{inline(e, repo)}</li>" for e in v.items[k]) + "</ul>"
             for k in KINDS if v.items.get(k))
-        url = f"{SITE}/changelog/#{anchor(v.number)}"
-        entries.append(f"<entry><title>CrowdGPT {v.number}</title><id>{url}</id>"
+        url = f"{SITE}/changelog/#{anchor(v.number, prefix)}"
+        entries.append(f"<entry><title>{name} {v.number}</title><id>{url}</id>"
                        f'<link href="{url}"/><updated>{v.day}T00:00:00Z</updated>'
                        f'<content type="html">{html.escape(body)}</content></entry>')
-    updated = versions[0].day if versions else "2026-01-01"
+    updated = rows[0][0].day if rows else "2026-01-01"
     return ('<?xml version="1.0" encoding="utf-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom">'
             f"<title>CrowdGPT versions</title><id>{SITE}/changelog/</id>"
             f'<link href="{SITE}/changelog/"/><link rel="self" href="{SITE}/changelog/feed.xml"/>'
@@ -469,6 +529,7 @@ def render(root: Path = ROOT) -> list:
     Returns the files that changed."""
     _, versions = parse_changelog((root / "CHANGELOG.md").read_text(encoding="utf-8"))
     upcoming = upcoming_version(versions, read_notes(root), root)
+    server = read_server(root)
     pages = {lang: root / "docs" / L["dir"] / "changelog" / "index.html" for lang, L in LANGS.items()}
     missing = [p.relative_to(root).as_posix() for p in pages.values() if not p.exists()]
     if missing:
@@ -476,10 +537,10 @@ def render(root: Path = ROOT) -> list:
     changed = []
     for lang, path in pages.items():
         rel = path.relative_to(root).as_posix()
-        if _write(path, fill(path.read_text(encoding="utf-8"), page_parts(versions, upcoming, lang), rel)):
+        if _write(path, fill(path.read_text(encoding="utf-8"), page_parts(versions, upcoming, lang, server), rel)):
             changed.append(path)
     feed_path = root / "docs" / "changelog" / "feed.xml"
-    if _write(feed_path, feed(versions)):
+    if _write(feed_path, feed(versions, server)):
         changed.append(feed_path)
     return changed
 
@@ -511,7 +572,9 @@ def needs_note(base: str, head: str, root: Path = ROOT) -> list:
 def check(root: Path = ROOT) -> str:
     _, versions = parse_changelog((root / "CHANGELOG.md").read_text(encoding="utf-8"))
     notes = read_notes(root)
-    return f"OK: {len(versions)} versions in CHANGELOG.md, {len(notes)} notes for the next one"
+    server = read_server(root)
+    extra = "" if server is None else f", {len(server)} server versions in {SERVER_COPY.as_posix()}"
+    return f"OK: {len(versions)} versions in CHANGELOG.md, {len(notes)} notes for the next one{extra}"
 
 
 def main(argv=None) -> int:
@@ -523,6 +586,7 @@ def main(argv=None) -> int:
     p.add_argument("--only", nargs="*", help="note file names to use (default: all)")
     sub.add_parser("render")
     p = sub.add_parser("notes"); p.add_argument("version")
+    p = sub.add_parser("server-check"); p.add_argument("file")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "check":
@@ -544,7 +608,10 @@ def main(argv=None) -> int:
                 print("wrote", path.relative_to(ROOT).as_posix())
         elif a.cmd == "notes":
             sys.stdout.write(notes_markdown(a.version))
-    except ChangelogError as e:
+        elif a.cmd == "server-check":
+            text = Path(a.file).read_text(encoding="utf-8")
+            print(f"OK: {len(parse_changelog(text, a.file)[1])} server versions")
+    except (ChangelogError, OSError) as e:
         print(f"FAIL: {e}", file=sys.stderr)
         return 1
     return 0

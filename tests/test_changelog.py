@@ -47,6 +47,21 @@ PAGE = """<!doctype html><html lang="{lang}"><body><article><h1>Hand-written tit
 <nav class="toc"><ul><!-- changelog:toc --><!-- /changelog:toc --></ul></nav></body></html>
 """
 
+SERVER = """# Changelog
+
+Server intro.
+
+## 3.1 - 2026-12-20
+
+### Security
+- Two fixes that were reported privately (#105).
+
+## 3.0 - 2026-12-19
+
+### New
+- The server has a version (#102).
+"""
+
 
 class _Repo(unittest.TestCase):
     """A throwaway copy of the parts of the repository the tool reads and writes."""
@@ -68,6 +83,15 @@ class _Repo(unittest.TestCase):
 
     def changelog(self):
         return (self.root / "CHANGELOG.md").read_text()
+
+    def server(self, text=SERVER):
+        path = self.root / "changes" / "server" / "CHANGELOG.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def page(self, lang="en"):
+        return (self.root / "docs" / cl.LANGS[lang]["dir"] / "changelog" / "index.html").read_text()
 
 
 class RepositoryFilesTest(unittest.TestCase):
@@ -258,6 +282,77 @@ class RenderTest(_Repo):
             f"docs/{s['dir']}changelog/" for s in cl.LANGS.values())
         for path in written:
             self.assertTrue(path.relative_to(self.root).as_posix().startswith(allowed), path)
+
+
+class ServerTest(_Repo):
+    """The server's versions, from the copy of its CHANGELOG.md, on the same page."""
+
+    def test_without_the_server_copy_the_page_has_no_tabs(self):
+        cl.render(self.root)
+        en = self.page()
+        self.assertNotIn("rel-tabs", en)
+        self.assertNotIn('id="server"', en)
+
+    def test_the_server_versions_get_their_own_panel(self):
+        self.server()
+        cl.render(self.root)
+        en = self.page()
+        self.assertIn('<a class="rel-tab" href="#client">Client</a><a class="rel-tab" href="#server">Server</a>', en)
+        self.assertIn('<div class="rel-panel" id="client">', en)
+        self.assertIn('<div class="rel-panel" id="server">', en)
+        self.assertLess(en.index('id="v4-31"'), en.index('id="server"'))
+        self.assertIn('<h2 id="server-v3-1">', en)
+        self.assertEqual(en.count('<span class="rel-badge">Latest</span>'), 2)
+        self.assertIn('<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/102">102</a>', en)
+        self.assertIn('<a href="https://github.com/Vxtzq/CrowdGPT/pull/323">323</a>', en)
+        self.assertIn('<li class="rel-toc-server"><a href="#server-v3-1">3.1, 20 Dec</a></li>', en)
+        self.assertIn('href="https://github.com/Vxtzq/CrowdGPT-Server/commits/main"', en)
+        pt = self.page("pt")
+        self.assertIn('href="#client">Cliente</a>', pt)
+        self.assertIn('href="#server">Servidor</a>', pt)
+        self.assertEqual(cl.render(self.root), [])          # nothing left to change
+
+    def test_server_anchors_never_clash_with_client_ones(self):
+        self.server(SERVER.replace("3.1", "4.31"))
+        cl.render(self.root)
+        en = self.page()
+        self.assertEqual(en.count('id="v4-31"'), 1)
+        self.assertEqual(en.count('id="server-v4-31"'), 1)
+
+    def test_every_language_names_both_parts(self):
+        for spec in cl.LANGS.values():
+            self.assertTrue(spec["client"] and spec["server"] and spec["server_intro"])
+            self.assertIn("{link}", spec["server_older"])
+
+    def test_the_feed_has_both(self):
+        self.server()
+        cl.render(self.root)
+        doc = xml.dom.minidom.parse(str(self.root / "docs" / "changelog" / "feed.xml"))
+        titles = [e.getElementsByTagName("title")[0].firstChild.data for e in doc.getElementsByTagName("entry")]
+        self.assertEqual(titles, ["CrowdGPT server 3.1", "CrowdGPT server 3.0", "CrowdGPT 4.31", "CrowdGPT 4.24"])
+
+    def test_a_broken_server_copy_names_its_file(self):
+        self.server(SERVER.replace("## 3.0 - 2026-12-19", "## 3.0"))
+        with self.assertRaises(cl.ChangelogError) as e:
+            cl.render(self.root)
+        self.assertIn("changes/server/CHANGELOG.md", str(e.exception))
+
+    def test_check_counts_the_server_versions(self):
+        self.server()
+        self.assertIn("2 server versions", cl.check(self.root))
+
+    def test_server_check_vets_a_download(self):
+        good = self.server()
+        bad = self.root / "bad.md"
+        bad.write_text(SERVER.replace("### Security", "### Hotfix"))
+        with open(os.devnull, "w") as quiet:
+            old_out, old_err = sys.stdout, sys.stderr
+            sys.stdout = sys.stderr = quiet
+            try:
+                self.assertEqual(cl.main(["server-check", str(good)]), 0)
+                self.assertEqual(cl.main(["server-check", str(bad)]), 1)
+            finally:
+                sys.stdout, sys.stderr = old_out, old_err
 
 
 class SideListTest(unittest.TestCase):

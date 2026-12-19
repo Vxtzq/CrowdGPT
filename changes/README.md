@@ -19,3 +19,7 @@ A security fix says what got safer, never how it could be attacked.
 
 Tests, CI, documentation and site changes need no note. `python tools/changelog.py check`
 tells you if a note is not in the right form.
+
+`changes/server/CHANGELOG.md` is a copy of the server's changelog, which the same workflow fetches
+from CrowdGPT-Server every hour. Edit the server's own `CHANGELOG.md` instead, the copy is
+overwritten.
