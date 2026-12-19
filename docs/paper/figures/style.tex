@@ -1,0 +1,31 @@
+% Shared look for every figure: Latin Modern, hairline axes, one ink colour plus grey.
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds,shapes.misc,decorations.pathreplacing}
+\usepgfplotslibrary{groupplots,fillbetween}
+\definecolor{ink}{HTML}{1B3A6B}     % main series
+\definecolor{inklight}{HTML}{C9D6EA} % band of the main series
+\definecolor{rule}{HTML}{9A9A9A}    % axes and hairlines
+\definecolor{dots}{HTML}{8C8C8C}    % raw observations
+\definecolor{accent}{HTML}{A23B2A}  % the one thing the eye should land on
+\definecolor{paper}{HTML}{FFFFFF}
+\AtBeginDocument{\pagecolor{paper}}
+\tikzset{
+  every picture/.append style={font=\small},
+  framed/.style={},
+}
+\pgfplotsset{
+  every axis/.append style={
+    axis line style={rule, line width=0.4pt},
+    tick style={rule, line width=0.4pt},
+    major tick length=3pt, minor tick length=1.5pt,
+    tick align=outside, axis lines*=left,
+    label style={font=\small}, tick label style={font=\footnotesize},
+    title style={font=\small, anchor=west, at={(0,1.02)}},
+    scaled ticks=false,
+  },
+}

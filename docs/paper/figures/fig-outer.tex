@@ -1,0 +1,43 @@
+\documentclass[border=8pt]{standalone}
+\input{style}
+\begin{document}
+\begin{tikzpicture}
+\begin{groupplot}[
+  group style={group size=2 by 1, horizontal sep=1.6cm},
+  height=4.9cm,
+]
+% (a) the server learning rate
+\nextgroupplot[
+  width=7.0cm, title={(a)\enspace server learning rate $\eta(k)$},
+  xlabel={global update $k$}, ylabel={$\eta$},
+  xmin=0, xmax=60000, ymin=0, ymax=0.8,
+  xtick={0,20000,40000,60000},
+  xticklabel style={/pgf/number format/1000 sep={\,}},
+  ytick={0,0.2,0.4,0.6,0.8},
+  yticklabel style={/pgf/number format/.cd, fixed, fixed zerofill, precision=1},
+]
+\addplot[ink, line width=1.1pt] table[x=step, y=mult] {../data/lr.dat};
+\addplot[only marks, mark=*, mark size=2.2pt, accent, mark options={draw=paper, line width=0.8pt}] coordinates {(11650,0.6148)};
+\node[font=\footnotesize, accent, anchor=west] at (axis cs:13500,0.66) {19 December 2026};
+\draw[rule, densely dotted, line width=0.5pt] (axis cs:50000,0) -- (axis cs:50000,0.8);
+\node[font=\footnotesize, black!60, anchor=south, align=center] at (axis cs:55000,0.07) {floor\\$0.05\,\eta_0$};
+% (b) staleness damping
+\nextgroupplot[
+  width=7.0cm, title={(b)\enspace damping by lag $s(\ell)=1/(1+\ell/32)$},
+  xlabel={lag $\ell$ (updates)}, ylabel={$s(\ell)$},
+  xmin=0, xmax=100, ymin=0, ymax=1.05,
+  xtick={0,16,32,48,64,80,96},
+  ytick={0,0.25,0.5,0.75,1},
+  yticklabel style={/pgf/number format/.cd, fixed, fixed zerofill, precision=2},
+]
+\fill[black!7] (axis cs:64,0) rectangle (axis cs:100,1.05);
+\node[font=\footnotesize, black!60, anchor=north, align=center] at (axis cs:82,0.98) {refused\\$\ell>64$};
+\addplot[ink, line width=1.1pt] table[x=lag, y=s] {../data/damp.dat};
+\addplot[only marks, mark=|, mark size=3.2pt, dots, line width=0.5pt] table[x=lag, y expr=0.045] {../data/lags.dat};
+\draw[accent, line width=0.6pt] (axis cs:29,0) -- (axis cs:29,0.5246);
+\draw[accent, line width=0.6pt, densely dashed] (axis cs:59,0) -- (axis cs:59,0.3516);
+\node[font=\footnotesize, accent, anchor=south west, inner sep=1pt] at (axis cs:29.5,0.53) {median};
+\node[font=\footnotesize, accent, anchor=south west, inner sep=1pt] at (axis cs:59.5,0.36) {90th pct.};
+\end{groupplot}
+\end{tikzpicture}
+\end{document}

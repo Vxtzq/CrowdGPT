@@ -1,0 +1,1 @@
+{"pools": 108, "maxAllowed": 64, "updates": {"p50": 29, "p90": 59, "max": 100}, "outerSteps": {"p50": 0.699, "p90": 1.219, "max": 1.438}, "ageMinutes": {"p50": 16.0, "p90": 46.0, "max": 59.0}}
