@@ -21,6 +21,7 @@ class DashboardLossChart(unittest.TestCase):
         self.assertIn('data-m="live">Current loss', overview)
         self.assertIn('id="dz-actwidget" hidden', overview)
         self.assertNotIn('<polygon class="band"', overview)
+        self.assertLess(overview.index('dz-overviewloss'), overview.index('dz-predcard'))
 
     def test_settings_swap_current_loss_toggle_for_activity_tab(self):
         settings = _section(HTML, '<div class="dz-page dz-set" data-page="settings"', '</main>')
@@ -48,6 +49,8 @@ class DashboardLossChart(unittest.TestCase):
         self.assertNotIn('<polygon class="band"', js)
         self.assertIn("const PREF_ACTIVITY='crowdgpt-show-activity'", HTML)
         self.assertIn('lossRoundValue', js)
+        self.assertNotIn("lossMode='all';try{localStorage.setItem(PREF_LMODE,'all')", js)
+        self.assertNotIn('Start training to see the live loss.', js)
 
 
 if __name__ == "__main__":
