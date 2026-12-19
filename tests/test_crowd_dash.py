@@ -866,6 +866,14 @@ class PollTests(unittest.TestCase):
         s = dash.snapshot()["streak"]
         self.assertEqual((s["cur"], s["best"]), (4, 4))
 
+    def test_pending_refreshes_from_a_short_history_request(self):
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
+        dash.poll()
+        loss_calls = [q for p, q in self.calls if p == "/api/loss_history"]
+        self.assertTrue(any(q.get("rounds") == "20000" for q in loss_calls))
+        self.assertTrue(any(q.get("rounds") == "6" and q.get("pools") == "600" for q in loss_calls))
+        self.assertEqual(dash.pending_body["rounds"][-1]["round"], 12)
+
     def test_poll_keeps_what_the_other_pages_show(self):
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
         dash.poll()

@@ -28,6 +28,7 @@ RECENT_S = 36 * 3600            # the strip and the activity list only look this
 POLL_S = 60
 DAILY_EVERY_S = 120
 ALLTIME_EVERY_S = 600
+PENDING_EVERY_S = 60
 PAST_DAYS_EVERY_S = 6 * 3600
 PAST_DAYS_PAUSE_S = 0.3         # between the per-day history requests, to stay gentle with the server
 STREAK_DAYS = 42
@@ -813,7 +814,8 @@ class Dash:
         self.daily_at = self.week_at = None     # when those rows were fetched: their periods end then
         self.week_limit = None                  # rows asked for last time: 1 without an account
         self.rounds = []
-        self.loss_body = None           # /api/loss_history as last fetched, for the next-update grid
+        self.loss_body = None           # full /api/loss_history as last fetched, for merged-token totals
+        self.pending_body = None        # short /api/loss_history refreshed every minute, for the activity grid
         self._stop = threading.Event()
         self._kick = threading.Event()
         self._poll_now = False
@@ -824,7 +826,7 @@ class Dash:
         self._dl = None                 # the current or last weight download: {from, bytes} then {s, bytes, at}
         self._last_waitnote = None
         self._last_push = 0.0
-        self._t = {"daily": 0.0, "alltime": 0.0, "past": 0.0, "rounds": 0.0, "week": 0.0}
+        self._t = {"daily": 0.0, "alltime": 0.0, "past": 0.0, "rounds": 0.0, "week": 0.0, "pending": 0.0}
 
     def _load_cache(self):
         try:
@@ -981,6 +983,11 @@ class Dash:
             if isinstance(body, dict):
                 self.loss_body = {"rounds": body.get("rounds"), "pools": body.get("pools")}
             self._t["rounds"] = now
+        if now - self._t["pending"] >= PENDING_EVERY_S:
+            pbody = self._get("/api/loss_history", rounds=6, pools=600)
+            if isinstance(pbody, dict):
+                self.pending_body = {"rounds": pbody.get("rounds"), "pools": pbody.get("pools")}
+            self._t["pending"] = now
         me = self.user_fn()
         personal = bool(me and me != "anonymous")
         limit = 1000 if personal else 1
@@ -1179,7 +1186,7 @@ class Dash:
                        "all": build_board(self.alltime_rows, me, "totalTokens", "contributions")}
                       if personal else None),
             "rounds": list(self.rounds),
-            "pending": build_pending(self.loss_body, items),
+            "pending": build_pending(self.pending_body or self.loss_body, items),
             "tasks": build_tasks(items, now),
             "total": contributions if personal else None,
             "goal": build_goal((self.net or {}).get("tokens"), self.week_total, self.week_at or now),
