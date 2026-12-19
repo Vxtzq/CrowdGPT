@@ -37,19 +37,8 @@
 <p><b>三倍大小。</b> 20 亿个权重，外加一张 10 亿的<a href="../../zh/docs/glossary/index.html#engram">查找表</a>。我们希望它更快、需要的显存更少，这样任何设备都能训练它。</p><p>它会有自己切分 token 的方式。程序里已经有几种更轻量的训练方式作为实验，目前是关闭的。</p><p><a href="https://github.com/Vxtzq/CrowdGPT/blob/main/research/V2_PARADIGMS.md">最初在小模型上的对比</a></p></div></li>
 </ol>
 <div class="page" style="padding-top:0">
-<section class="sec"><h2>正在进行中的工作</h2><p>这些是在 2026 年 12 月 13 日已经写好、等待 Vxtzq 审阅的改动。</p>
-<div class="split work"><div><h3>如果你参与训练</h3><ul class="plain-list">
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/168">双击就能运行的 Windows 安装程序</a><small>它需要先签名，这样 Windows 才不会弹出警告。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/70">搭档掉线时，你的结果会被保留</a><small>现在它会被直接丢掉，因为没有可以对照的结果。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/80">服务器重启后任务不会丢失</a><small>已通过、等待合并的<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/79">结果</a>也一样。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/259">对显卡来说太慢的任务会提前停止</a><small>而不是一直跑到时间用完，然后白做。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/185">忘记密码时用来重置的链接</a><small>这取决于服务器能不能发送邮件。</small></li></ul></div>
-<div><h3>如果你写代码</h3><ul class="plain-list">
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/256">把程序拆成更小的文件</a><small>几乎所有东西都在一个 9800 行的文件里。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/304">Windows 上的自动测试</a><small>目前它们只在 Linux 上运行。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/300">检查有已知漏洞的库</a><small>在改动被接受之前。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/16">在训练损失旁边显示未见文本上的得分</a><small>等服务器开始测量时使用。</small></li></ul></div></div></section>
-<section class="sec"><h2>更远的计划</h2><p>我们在<a href="https://github.com/Vxtzq/CrowdGPT/blob/main/docs/technical_paper.md#11-roadmap-intended-not-promised">技术论文</a>里写下了这些。这是截至 2026 年 12 月 13 日每一项的进展。</p>
+<section class="sec"><h2>正在进行中的工作</h2><p>正在进行的工作都在 GitHub 上尚未合并的修改里，包括<a href="https://github.com/Vxtzq/CrowdGPT/pulls">程序</a>和<a href="https://github.com/Vxtzq/CrowdGPT-Server/pulls">服务器</a>。已经完成的内容见<a href="../../zh/changelog/index.html">更新记录</a>。</p></section>
+<section class="sec"><h2>更远的计划</h2><p>我们在<a href="https://github.com/Vxtzq/CrowdGPT/blob/main/docs/technical_paper.md#11-roadmap-intended-not-promised">技术论文</a>里写下了这些。这是截至 2026 年 12 月 19 日每一项的进展。</p>
 <div class="table" tabindex="0" role="region" aria-label="计划及各项进展"><table><thead><tr><th scope="col">计划</th><th scope="col">目前</th></tr></thead><tbody>
 <tr><td>在模型从未见过的文本上测试它，并在这里公布结果</td><td>代码已经有了，但还没有开启。</td></tr>
 <tr><td>公布每一轮的记录，并强制要求校验它</td><td>签名记录已经<a href="https://huggingface.co/Vxtzq/Crowd-v1.6/blob/main/rounds.jsonl">公布</a>。未见文本测试那一栏还是空的。</td></tr>

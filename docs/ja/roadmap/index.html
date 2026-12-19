@@ -37,19 +37,8 @@
 <p><b>大きさは 3 倍。</b>重みが 20 億、<a href="../../ja/docs/glossary/index.html#engram">ルックアップテーブル</a>が 10 億です。もっと速く、メモリをあまり使わないものにして、どんな端末でも学習できるようにしたいと考えています。</p><p>単語をトークンに分ける方法も、これ専用のものを使います。軽い学習の方法はいくつか、実験としてプログラムに入っていて、いまは切ってあります。</p><p><a href="https://github.com/Vxtzq/CrowdGPT/blob/main/research/V2_PARADIGMS.md">小さなモデルでの最初の比較</a></p></div></li>
 </ol>
 <div class="page" style="padding-top:0">
-<section class="sec"><h2>作業中のもの</h2><p>2026 年 12 月 13 日の時点で書かれ、Vxtzq の確認待ちになっていたものです。</p>
-<div class="split work"><div><h3>学習する人向け</h3><ul class="plain-list">
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/168">ダブルクリックで動く Windows 用のインストーラー</a><small>先に署名が必要です。そうしないと Windows が警告を出します。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/70">相手のコンピューターが消えても、あなたの結果は残ります</a><small>いまは、比べる相手がいないという理由で捨てられてしまいます。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/80">サーバーが再起動してもタスクが残ります</a><small><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/79">受け入れられて、まとめられるのを待っている結果</a>も同様です。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/259">あなたのグラフィックボードには重すぎるタスクは、早めに終了します</a><small>時間いっぱい動いて無駄になるかわりに。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/185">パスワードを忘れたときのリンク</a><small>サーバーがメールを送れることが前提です。</small></li></ul></div>
-<div><h3>コードを書く人向け</h3><ul class="plain-list">
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/256">プログラムを小さなファイルに分割</a><small>いまはほとんどすべてが 9,800 行の 1 つのファイルに入っています。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/304">Windows での自動テスト</a><small>いまは Linux でしか動いていません。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/300">既知の弱点があるライブラリのチェック</a><small>変更が受け入れられる前に。</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/16">学習の損失のとなりに、まだ見ていない文章でのスコア</a><small>サーバーがそれを測り始めたときのためのものです。</small></li></ul></div></div></section>
-<section class="sec"><h2>もっと先のこと</h2><p>これは<a href="https://github.com/Vxtzq/CrowdGPT/blob/main/docs/technical_paper.md#11-roadmap-intended-not-promised">技術文書</a>に書いています。2026 年 12 月 13 日の時点で、それぞれどこまで進んだかをまとめました。</p>
+<section class="sec"><h2>作業中のもの</h2><p>いま進んでいる作業は、GitHub で開いている変更にあります。<a href="https://github.com/Vxtzq/CrowdGPT/pulls">プログラム</a>と<a href="https://github.com/Vxtzq/CrowdGPT-Server/pulls">サーバー</a>のものです。すでに届いたものは<a href="../../ja/changelog/index.html">変更履歴</a>にあります。</p></section>
+<section class="sec"><h2>もっと先のこと</h2><p>これは<a href="https://github.com/Vxtzq/CrowdGPT/blob/main/docs/technical_paper.md#11-roadmap-intended-not-promised">技術文書</a>に書いています。2026 年 12 月 19 日の時点で、それぞれどこまで進んだかをまとめました。</p>
 <div class="table" tabindex="0" role="region" aria-label="計画と、それぞれの進み具合"><table><thead><tr><th scope="col">計画</th><th scope="col">いまの状況</th></tr></thead><tbody>
 <tr><td>まだ見たことのない文章でモデルを試し、結果をここに載せる</td><td>コードはあります。まだ動かしていません。</td></tr>
 <tr><td>すべてのラウンドの記録を公開し、確認を必須にする</td><td>署名付きの記録は<a href="https://huggingface.co/Vxtzq/Crowd-v1.6/blob/main/rounds.jsonl">公開されています</a>。まだ見ていない文章でのテストの欄は空のままです。</td></tr>
