@@ -27,8 +27,12 @@
 <!-- changelog:versions -->
 <div class="rel-tabs"><a class="rel-tab" href="#client">クライアント</a><a class="rel-tab" href="#server">サーバー</a></div>
 <div class="rel-panel" id="client">
+<section class="rel" aria-labelledby="v4-34">
+<h2 id="v4-34"><span class="rel-num">4.34</span><time datetime="2026-12-19">2026年12月19日</time><span class="rel-badge">最新</span><a class="anchor" href="#v4-34" aria-label="バージョン 4.34 へのリンク">#</a></h2>
+<p class="rel-note" lang="en">Internal changes only.</p>
+</section>
 <section class="rel" aria-labelledby="v4-33">
-<h2 id="v4-33"><span class="rel-num">4.33</span><time datetime="2026-12-18">2026年12月18日</time><span class="rel-badge">最新</span><a class="anchor" href="#v4-33" aria-label="バージョン 4.33 へのリンク">#</a></h2>
+<h2 id="v4-33"><span class="rel-num">4.33</span><time datetime="2026-12-18">2026年12月18日</time><a class="anchor" href="#v4-33" aria-label="バージョン 4.33 へのリンク">#</a></h2>
 <h3 class="rel-kind">新機能</h3>
 <ul lang="en"><li>On Windows, the installer adds the <code>crowdgpt</code> and <code>crowdgpt-uninstall</code> commands, so the program can be started from a new terminal, as on Linux and macOS (<a href="https://github.com/Vxtzq/CrowdGPT/pull/340">340</a>).</li></ul>
 <h3 class="rel-kind">変更</h3>
@@ -438,8 +442,13 @@
 </div>
 <div class="rel-panel" id="server">
 <p class="rel-intro">CrowdGPT サーバーのバージョンです。すべてのクライアントはこの調整サーバーと通信します。番号は GitHub 上の変更にリンクしています。</p>
+<section class="rel" aria-labelledby="server-v3-1">
+<h2 id="server-v3-1"><span class="rel-num">3.1</span><time datetime="2026-12-19">2026年12月19日</time><span class="rel-badge">最新</span><a class="anchor" href="#server-v3-1" aria-label="バージョン 3.1 へのリンク">#</a></h2>
+<h3 class="rel-kind">セキュリティ</h3>
+<ul lang="en"><li>Fixes for two issues that were reported privately. Nothing changes for volunteers.</li></ul>
+</section>
 <section class="rel" aria-labelledby="server-v3-0">
-<h2 id="server-v3-0"><span class="rel-num">3.0</span><time datetime="2026-12-19">2026年12月19日</time><span class="rel-badge">最新</span><a class="anchor" href="#server-v3-0" aria-label="バージョン 3.0 へのリンク">#</a></h2>
+<h2 id="server-v3-0"><span class="rel-num">3.0</span><time datetime="2026-12-19">2026年12月19日</time><a class="anchor" href="#server-v3-0" aria-label="バージョン 3.0 へのリンク">#</a></h2>
 <h3 class="rel-kind">新機能</h3>
 <ul lang="en"><li>The server has a version number of its own, shown in <code>/health</code> and <code>/api/stats</code>, and this changelog. Earlier changes are in the git history (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/102">102</a>).</li><li><code>/api/stats</code> now says, under <code>poolTimes.missingDeltas</code>, how many pool members of the last 24 hours never sent their result and why. They stopped answering, gave the task back, the round ended, or they were still training when the pool closed. Pools where every member left before any result now count as <code>abandoned</code> in <code>poolTimes.outcomes</code> instead of not being counted at all (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/101">101</a>).</li><li>Admins can create a password reset link for an account and pass it on themselves, so password recovery works without a mail server.</li></ul>
 <h3 class="rel-kind">変更</h3>
@@ -449,7 +458,7 @@
 </div>
 <!-- /changelog:versions -->
 <nav class="next" aria-label="前後のページ"><a href="../../ja/docs/public-data/index.html" rel="prev"><span>前へ</span>公開データ</a><a href="../../ja/docs/glossary/index.html" rel="next"><span>次へ</span>用語集</a></nav><p class="edit">間違いを見つけましたか？ <a href="https://github.com/Vxtzq/CrowdGPT/issues">GitHub で知らせる</a>.</p></article><nav class="toc" aria-label="バージョン"><h2>バージョン</h2><ul><!-- changelog:toc -->
-<li><a href="#v4-33">4.33、12月18日</a></li><li><a href="#v4-31">4.31、12月16日</a></li><li><a href="#v4-30">4.30、12月14日</a></li><li><a href="#v4-29">4.29、12月14日</a></li><li><a href="#v4-28">4.28、12月13日</a></li><li><a href="#v4-27">4.27、12月13日</a></li><li><a href="#v4-26">4.26、12月13日</a></li><li><a href="#v4-25">4.25、12月13日</a></li><li class="rel-toc-head">以前</li><li><a href="#v4-24">4.0 – 4.24 <span class="rel-toc-count">(25)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head">サーバー</li><li class="rel-toc-server"><a href="#server-v3-0">3.0、12月19日</a></li>
+<li><a href="#v4-34">4.34、12月19日</a></li><li><a href="#v4-33">4.33、12月18日</a></li><li><a href="#v4-31">4.31、12月16日</a></li><li><a href="#v4-30">4.30、12月14日</a></li><li><a href="#v4-29">4.29、12月14日</a></li><li><a href="#v4-28">4.28、12月13日</a></li><li><a href="#v4-27">4.27、12月13日</a></li><li><a href="#v4-26">4.26、12月13日</a></li><li class="rel-toc-head">以前</li><li><a href="#v4-25">4.0 – 4.25 <span class="rel-toc-count">(26)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head">サーバー</li><li class="rel-toc-server"><a href="#server-v3-1">3.1、12月19日</a></li><li class="rel-toc-server"><a href="#server-v3-0">3.0、12月19日</a></li>
 <!-- /changelog:toc --></ul></nav></div></main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../../ja/index.html" aria-label="CrowdGPT トップページ"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>GPL&#8209;3.0 ライセンスの自由ソフトウェアです。このサイトは Cookie を使いません。</p>
 <fieldset class="theme"><legend>配色</legend><label><input type="radio" name="theme" value="" checked><span>システム</span></label><label><input type="radio" name="theme" value="light"><span>ライト</span></label><label><input type="radio" name="theme" value="dark"><span>ダーク</span></label></fieldset></div>
