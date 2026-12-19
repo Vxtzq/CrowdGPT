@@ -236,7 +236,7 @@ const M = $('#map'); if (M && window.LAND) {
     link.onclick = e => { e.preventDefault(); realOn = !realOn; real.style.display = realOn ? '' : 'none'; pic.style.display = realOn ? 'none' : ''; ask.style.display = realOn ? 'none' : ''; link.textContent = realOn ? tr('Back to the hexagons') : tr('See the real map'); hideTip(); held = null; light(null); $('.on', pic)?.remove() }
   }
 }
-const chart = $('#loss'); if (chart) {
+const chart = $('.chart#loss'); if (chart) {
   const pic = chart.appendChild(svg('svg', { role: 'img', tabindex: 0 })); let pts = [], k = -1, box = {}
   const render = () => {
     const W = chart.clientWidth, H = 330, L = 34, R = 70, T = 12, B = 34, r = D?.rounds; if (!W || !r) return; const t0 = r[0].ts, t1 = r.at(-1).ts, lo = Math.floor(Math.min(...r.map(q => q.loss)) - .1), hi = Math.ceil(Math.max(...r.map(q => q.loss), startOf(r))), X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B)
@@ -310,5 +310,5 @@ const pick = $('.lang-open'); if (pick) {
 $('#menu').addEventListener('click', e => { if (e.target.closest('a') && e.currentTarget.matches(':popover-open')) e.currentTarget.hidePopover() })
 $('#menu').addEventListener('beforetoggle', e => { if (e.newState === 'open') { const t = $('.top').getBoundingClientRect().bottom; e.currentTarget.style.top = t + 'px'; e.currentTarget.style.maxHeight = 'calc(100dvh - ' + t + 'px)' } })
 { const m = $('#menu'), small = matchMedia('(max-width:960px)'), set = () => { small.matches ? m.setAttribute('popover', '') : m.removeAttribute('popover') }; set(); small.addEventListener('change', set) }
-if ($('[data-n],[data-goal],[data-bar],#map,#hours,#loss')) { refresh(); setInterval(() => { if (!document.hidden) refresh() }, 300000) }
+if ($('[data-n],[data-goal],[data-bar],#map,#hours,.chart#loss')) { refresh(); setInterval(() => { if (!document.hidden) refresh() }, 300000) }
 }
