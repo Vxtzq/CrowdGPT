@@ -689,7 +689,7 @@ def _save_update_mode(mode):
 # ---- desktop appearance (theme, custom CSS, tab icon) ----
 UI_PREFS_FILE = CHECKPOINT_DIR / "ui_prefs.json"
 UI_PREF_KEYS = frozenset({"crowdgpt-theme", "crowdgpt-user-theme", "crowdgpt-favicon",
-                          "crowdgpt-show-loss", "crowdgpt-dz-loss-mode"})  # client.html's localStorage keys
+                          "crowdgpt-show-activity", "crowdgpt-dz-loss-mode"})  # client.html's localStorage keys
 UI_PREF_MAX_CHARS = 65536
 _UI_PREFS_LOCK = threading.Lock()  # pywebview runs every js_api call on its own thread
 
@@ -13621,6 +13621,14 @@ class Api:
         if u != GITHUB_URL and not u.startswith(GITHUB_URL + "/"): u = GITHUB_URL
         try: webbrowser.open(u)
         except Exception as e: log.warning(f"[ui] could not open browser: {e}")
+
+    def open_install_folder(self):
+        folder = str(Path(__file__).resolve().parent)
+        try:
+            if os.name == "nt": os.startfile(folder)
+            elif sys.platform == "darwin": subprocess.Popen(["open", folder])
+            else: subprocess.Popen(["xdg-open", folder])
+        except Exception as e: log.warning(f"[ui] could not open install folder: {e}")
 
     def logout(self):
         self.stop_event.set()                                      # stops training after the current step; a new login can't start until it has ended

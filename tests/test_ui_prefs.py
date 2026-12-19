@@ -63,6 +63,17 @@ class UiPrefsStorage(_PrefsCase):
         self.assertTrue(callable(client.Api.set_ui_pref))
         self.assertNotIn("set_ui_pref", cw.WEB_API_METHODS)
 
+    def test_activity_pref_replaces_current_loss_pref(self):
+        self.assertIn("crowdgpt-show-activity", client.UI_PREF_KEYS)
+        self.assertNotIn("crowdgpt-show-loss", client.UI_PREF_KEYS)
+
+    def test_open_install_folder_uses_the_client_directory(self):
+        with mock.patch.object(client.subprocess, "Popen") as popen:
+            self.api.open_install_folder()
+        popen.assert_called_once()
+        args = popen.call_args.args[0]
+        self.assertEqual(args[1], str(client.Path(client.__file__).resolve().parent))
+
 
 class RenderGuiHtml(_PrefsCase):
     def test_settings_come_before_the_page_script(self):

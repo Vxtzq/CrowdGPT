@@ -613,7 +613,7 @@ def build_tasks(items, now, limit=60):
     return out[:limit]
 
 
-def build_rounds(body, limit=60):
+def build_rounds(body, limit=None):
     """The network's loss per merged round (mean, and the spread between pools), oldest first."""
     rounds = body.get("rounds") if isinstance(body, dict) else body
     out = []
@@ -622,7 +622,7 @@ def build_rounds(body, limit=60):
             out.append({"round": r.get("round"), "ts": r.get("ts"), "loss": r["loss"],
                         "lo": r.get("lossMin"), "hi": r.get("lossMax"), "deltas": r.get("deltas")})
     out.sort(key=lambda r: r["ts"] or 0)
-    return out[-limit:]
+    return out if limit is None else out[-limit:]
 
 
 PENDING_SHOW = 210   # the overview's grid: 7 rows of 30 squares at most; the count above it is the full one
@@ -975,7 +975,7 @@ class Dash:
                     self._save_cache()
         self._poll_outcomes()
         if now - self._t["rounds"] >= ALLTIME_EVERY_S:
-            body = self._get("/api/loss_history", rounds=200)
+            body = self._get("/api/loss_history", rounds=20000)
             if isinstance(body, (dict, list)):
                 self.rounds = build_rounds(body)
             if isinstance(body, dict):

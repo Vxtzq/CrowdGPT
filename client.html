@@ -415,7 +415,6 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-ngrid .dz-note{padding-top:2px}
 @media(max-width:1180px){.dz-ngrid{grid-template-columns:minmax(0,1fr)}}
 .dz-chart svg{display:block;width:100%;height:220px;overflow:visible}
-.dz-chart .band{fill:var(--dz-g2);opacity:.35}
 .dz-chart .line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round}
 .dz-chart .grid{stroke:var(--grid);stroke-width:1}
 .dz-chart .ax{fill:var(--text-muted);font-size:11px}
@@ -444,6 +443,10 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-bbar .s{font-size:12.5px;color:var(--text-muted)}
 .dz-lossbar{padding:0 18px 8px}
 .dz-lossnow{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dz-actwidget{border-bottom:1px solid var(--border);padding-bottom:2px}
+.dz-actwidget[hidden]{display:none}
+.dz-btn{background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:7px;padding:7px 12px;font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}
+.dz-btn:hover{border-color:var(--border-strong);background:var(--bg-softer)}
 .dz-check{width:18px;height:18px;accent-color:var(--accent);cursor:pointer}
 /* the overview's Network card, where the epoch map was */
 .dz-note{font-size:12px;color:var(--text-muted);padding:0 18px 14px}
@@ -660,10 +663,16 @@ body.dashboard-active #view-dashboard{height:100%}
             <div id="model-preview" class="dz-preds"><div class="dz-empty" data-i18n="waiting_preview"></div></div>
           </div>
           <div class="dz-card dz-losscard dz-overviewloss">
+            <div class="dz-actwidget" id="dz-actwidget" hidden>
+              <div class="dz-ph"><h2>Next model update</h2><span class="s" id="dz-mu-s"></span></div>
+              <div class="dz-munum" id="dz-mu-num"></div>
+              <div class="dz-mugrid" id="dz-mu-grid" hidden></div>
+              <div class="dz-mukey" id="dz-mu-key" hidden><span>Loss: lower <i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> higher</span><span><i class="me"></i> Yours</span></div>
+            </div>
             <div class="dz-ph"><h2 id="dz-n-loss-h">Model loss after each merge</h2><span class="s" id="dz-n-loss-s"></span></div>
             <div class="dz-bbar dz-lossbar"><div class="dz-sel" id="dz-n-loss-tabs" role="tablist" aria-label="Loss chart"><button type="button" role="tab" data-m="all">All time</button><button type="button" role="tab" data-m="live">Current loss</button></div><span class="s dz-lossnow" id="dz-loss-one"></span></div>
             <div class="dz-chartbox"><div class="dz-chart" id="dz-n-loss" data-h="220"></div></div>
-            <p class="dz-note" id="dz-n-loss-note">The line is the average loss the pools reported for each merged round, and the band runs from the lowest to the highest pool. Lower is better.</p>
+            <p class="dz-note" id="dz-n-loss-note">The line is the average loss the pools reported for each merged round. Lower is better.</p>
           </div>
         </section>
         <div class="dz-sideboxes" id="dz-sideboxes"></div>
@@ -717,11 +726,15 @@ body.dashboard-active #view-dashboard{height:100%}
         </div>
         <div class="dz-card">
           <div class="dz-ph"><h2>Overview</h2></div>
-          <div class="dz-field"><div><b>Show current loss</b><small>Show the live training loss near the loss chart and in the training bar.</small></div><div class="ctl"><input type="checkbox" id="pref-show-loss" class="dz-check"></div></div>
+          <div class="dz-field"><div><b>Show activity tab</b><small>Show the old Next model update result grid above the loss chart.</small></div><div class="ctl"><input type="checkbox" id="pref-show-activity" class="dz-check"></div></div>
         </div>
         <div class="dz-card">
           <div class="dz-ph"><h2>Account</h2></div>
           <div class="dz-field"><div><b>Signed in as</b><small id="dz-s-foot"></small></div><div class="ctl" id="dz-s-user"></div></div>
+        </div>
+        <div class="dz-card">
+          <div class="dz-ph"><h2>Files</h2></div>
+          <div class="dz-field"><div><b>Install folder</b><small>Open the folder that holds the client files and checkpoints.</small></div><div class="ctl"><button type="button" class="dz-btn" id="btn-open-install">Open install folder</button></div></div>
         </div>
         <div class="dz-card">
           <div class="dz-ph"><h2>Overview data</h2></div>
@@ -862,7 +875,7 @@ function showActionError(name, error) {
 }
 function callApi(name, ...args) {
     if (!canCall(name)) {
-        if (name !== 'open_github') showActionError(name, new Error('Unavailable'));
+        if (name !== 'open_github' && name !== 'open_install_folder') showActionError(name, new Error('Unavailable'));
         return false;
     }
     document.getElementById('action-error').classList.remove('show');
@@ -1122,14 +1135,12 @@ document.getElementById('motd-close').addEventListener('click',()=>document.getE
 (function(){
 const $=id=>document.getElementById(id);
 const S={status:'idle',cur:null,dash:null,loss:[],dl:null,stats:null,gpus:null,backend:null,gpuLive:null};
-const PREF_LOSS='crowdgpt-show-loss',PREF_LMODE='crowdgpt-dz-loss-mode';
-let showLoss=true,lossMode='all',lossRaf=0;
-try{if(localStorage.getItem(PREF_LOSS)==='0')showLoss=false;
+const PREF_ACTIVITY='crowdgpt-show-activity',PREF_LMODE='crowdgpt-dz-loss-mode';
+let showActivity=false,lossMode='all',lossRaf=0;
+try{if(localStorage.getItem(PREF_ACTIVITY)==='1')showActivity=true;
   const lm=localStorage.getItem(PREF_LMODE);if(lm==='all'||lm==='live')lossMode=lm}catch(e){}
 function applyDisplayPrefs(){
-  const tr=$('dz-l-tr-loss'),one=$('dz-loss-one');
-  if(tr&&!showLoss)tr.textContent='';
-  if(one&&!showLoss)one.textContent='';
+  renderModel();
 }
 const NF=new Intl.NumberFormat('en');
 const fmt=n=>NF.format(n);
@@ -1185,9 +1196,9 @@ function renderPipe(){pipeBars();
 function updTrain(){
   const tr=S.status==='training'&&S.stats&&S.stats.target>0,pct=tr?Math.min(100,Math.floor(S.stats.step/S.stats.target*100)):null;
   const pe=$('dz-tr-pct'),le=$('dz-tr-left'),bar=$('dz-p-tr');
-  const lossEl=$('dz-l-tr-loss'),lv=S.stats&&S.stats.loss,showL=showLoss&&tr&&lv!=null&&isFinite(lv);
+  const lossEl=$('dz-l-tr-loss'),lv=S.stats&&S.stats.loss,showL=tr&&lv!=null&&isFinite(lv);
   if(lossEl)lossEl.textContent=showL?' · loss '+lv.toFixed(4):'';
-  const one=$('dz-loss-one');if(one)one.textContent=showLoss&&lv!=null&&isFinite(lv)?'loss '+lv.toFixed(4):'';
+  const one=$('dz-loss-one');if(one)one.textContent=lv!=null&&isFinite(lv)?'loss '+lv.toFixed(4):'';
   if(pct==null){pe.textContent='';le.textContent='';return}
   bar.firstElementChild.style.width=Math.min(100,S.stats.step/S.stats.target*100).toFixed(2)+'%';
   pe.textContent=pct+'%';pe.style.left=pct+'%';pe.classList.toggle('out',pct<8);
@@ -1484,8 +1495,9 @@ function renderBoard(){
 }
 $('dz-b-tabs').addEventListener('click',e=>{const x=e.target.closest('button[data-m]');if(!x)return;boardMode=x.dataset.m;try{localStorage.setItem('crowdgpt-dz-board',boardMode)}catch(e){}renderBoard()});
 $('dz-n-loss-tabs').addEventListener('click',e=>{const x=e.target.closest('button[data-m]');if(!x)return;lossMode=x.dataset.m==='live'?'live':'all';try{localStorage.setItem(PREF_LMODE,lossMode)}catch(e){}renderLossChart()});
-const _chkLoss=$('pref-show-loss');
-if(_chkLoss){_chkLoss.checked=showLoss;_chkLoss.addEventListener('change',e=>{showLoss=e.target.checked;try{localStorage.setItem(PREF_LOSS,showLoss?'1':'0')}catch(e){}applyDisplayPrefs();updTrain();if(page==='overview'&&lossMode==='live')renderLossChart()})}
+const _chkAct=$('pref-show-activity');
+if(_chkAct){_chkAct.checked=showActivity;_chkAct.addEventListener('change',e=>{showActivity=e.target.checked;try{localStorage.setItem(PREF_ACTIVITY,showActivity?'1':'0')}catch(e){}applyDisplayPrefs()})}
+$('btn-open-install').addEventListener('click',()=>callApi('open_install_folder'));
 
 // the planned run, at the pace of the last 7 days (crowd_dash.build_goal), in the style of the
 // numbers around it ("64.8B tokens")
@@ -1547,31 +1559,31 @@ function renderLossChart(){
     renderLossLive();
   }else{
     if(title)title.textContent='Model loss after each merge';
-    if(note)note.textContent='The line is the average loss the pools reported for each merged round, and the band runs from the lowest to the highest pool. Lower is better.';
-    const rs=(S.dash&&S.dash.rounds)||[],l1=rs.length>1?rs[rs.length-1].loss:null,l0=rs.length>1?rs[0].loss:null;
+    if(note)note.textContent='The line is the average loss the pools reported for each merged round. Lower is better.';
+    const rs=(S.dash&&S.dash.rounds)||[],l1=rs.length>1?rs[rs.length-1].loss:null,l0=rs.length>1?Math.max(rs[0].loss||0,rs[0].hi||0):null;
     if(head)head.innerHTML=l1!=null?'<b>'+l1.toFixed(2)+'</b> now, '+(l1<=l0?'down':'up')+' from <b>'+l0.toFixed(2)+'</b> over the last '+plural(rs.length-1,'merge'):'';
     renderLossRounds();
   }
 }
+function lossRoundValue(r,i){return i===0&&r?Math.max(r.loss||0,r.hi||0):r.loss}
 function renderLossRounds(){
   const rs=(S.dash&&S.dash.rounds)||[],el=$('dz-n-loss');
   if(rs.length<2){el.innerHTML='<div class="dz-empty">Loading…</div>';roundsDrawn=null;return}
   const box=el.parentElement,W=Math.max(320,el.clientWidth-36),H=Math.max(Number(el.dataset.h)||170,(box?box.clientHeight:0)-14),L=34,R=8,T=8,B=22;
-  const lo=Math.min(...rs.map(r=>r.lo!=null?r.lo:r.loss)),hi=Math.max(...rs.map(r=>r.hi!=null?r.hi:r.loss));
+  const vals=rs.map(lossRoundValue),lo=Math.min(...vals),hi=Math.max(...vals);
   const y0=Math.floor(lo*2)/2,y1=Math.ceil(hi*2)/2;
   const X=i=>L+(W-L-R)*i/(rs.length-1),Y=v=>T+(H-T-B)*(1-(v-y0)/Math.max(.001,y1-y0));
   let g='';for(let v=y0;v<=y1+1e-9;v+=y1-y0>4?1:.5)g+='<line class="grid" x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(v).toFixed(1)+'" y2="'+Y(v).toFixed(1)+'"/><text class="ax" x="'+(L-6)+'" y="'+(Y(v)+4).toFixed(1)+'" text-anchor="end">'+v.toFixed(1)+'</text>';
-  const band=rs.map((r,i)=>X(i).toFixed(1)+','+Y(r.hi!=null?r.hi:r.loss).toFixed(1)).join(' ')+' '+rs.map((r,i)=>[i,r]).reverse().map(([i,r])=>X(i).toFixed(1)+','+Y(r.lo!=null?r.lo:r.loss).toFixed(1)).join(' ');
-  const line=rs.map((r,i)=>X(i).toFixed(1)+','+Y(r.loss).toFixed(1)).join(' ');
-  const ticks=[0,Math.floor((rs.length-1)/2),rs.length-1].map(i=>'<text class="ax" x="'+X(i).toFixed(1)+'" y="'+(H-4)+'" text-anchor="'+(i===0?'start':i===rs.length-1?'end':'middle')+'">round '+fmt(rs[i].round)+'</text>').join('');
-  el.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" style="height:'+H+'px" role="img" aria-label="Loss per merged round">'+g+'<polygon class="band" points="'+band+'"/><polyline class="line" points="'+line+'"/>'+ticks+
+  const line=vals.map((v,i)=>X(i).toFixed(1)+','+Y(v).toFixed(1)).join(' ');
+  const ticks=[0,Math.floor((rs.length-1)/2),rs.length-1].map(i=>'<text class="ax" x="'+X(i).toFixed(1)+'" y="'+(H-4)+'" text-anchor="'+(i===0?'start':i===rs.length-1?'end':'middle')+'">'+esc(dmon(new Date(rs[i].ts*1000)))+'</text>').join('');
+  el.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" style="height:'+H+'px" role="img" aria-label="Loss per merged round">'+g+'<polyline class="line" points="'+line+'"/>'+ticks+
     '<line class="cross" id="dz-n-cross" y1="'+T+'" y2="'+(H-B)+'" visibility="hidden"/><circle class="dot" id="dz-n-dot" r="4" visibility="hidden"/></svg><div class="dz-tip" id="dz-n-tip" hidden></div>';
-  roundsDrawn={rs,X,Y,W,H,L,R};
+  roundsDrawn={rs,vals,X,Y,W,H,L,R};
   const svg=el.querySelector('svg');
   svg.addEventListener('mousemove',ev=>{const d=roundsDrawn;if(!d)return;const bb=svg.getBoundingClientRect(),x=(ev.clientX-bb.left)*d.W/bb.width;
-    const i=Math.max(0,Math.min(d.rs.length-1,Math.round((x-d.L)/(d.W-d.L-d.R)*(d.rs.length-1)))),r=d.rs[i],cx=d.X(i),cy=d.Y(r.loss);
+    const i=Math.max(0,Math.min(d.rs.length-1,Math.round((x-d.L)/(d.W-d.L-d.R)*(d.rs.length-1)))),r=d.rs[i],v=d.vals[i],cx=d.X(i),cy=d.Y(v);
     const cr=$('dz-n-cross'),dt=$('dz-n-dot'),tp=$('dz-n-tip');cr.setAttribute('x1',cx);cr.setAttribute('x2',cx);cr.setAttribute('visibility','visible');dt.setAttribute('cx',cx);dt.setAttribute('cy',cy);dt.setAttribute('visibility','visible');
-    tp.innerHTML='<b>Round '+fmt(r.round)+'</b>, '+esc(new Date(r.ts*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))+'<br>loss '+r.loss.toFixed(3)+(r.lo!=null?' (pools '+r.lo.toFixed(2)+' to '+r.hi.toFixed(2)+')':'')+(r.deltas?'<br>'+plural(r.deltas,'result')+' merged':'');
+    tp.innerHTML='<b>Round '+fmt(r.round)+'</b>, '+esc(new Date(r.ts*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))+'<br>loss '+v.toFixed(3)+(r.deltas?'<br>'+plural(r.deltas,'result')+' merged':'');
     tp.hidden=false;const px=cx*bb.width/d.W+18;tp.style.left=Math.min(px+12,el.clientWidth-tp.offsetWidth-4)+'px';tp.style.top=(cy*bb.height/d.H+10)+'px'});
   svg.addEventListener('mouseleave',()=>{['dz-n-cross','dz-n-dot'].forEach(id=>$(id).setAttribute('visibility','hidden'));$('dz-n-tip').hidden=true});
 }
@@ -1582,8 +1594,25 @@ function renderPage(){
   if(f)try{f()}catch(e){console.warn('[dash]',page,e)}
 }
 
-// the next model update: one hexagon per result the server took in since its last merge (oldest first, so
-// the grid fills column by column), coloured by loss, ours in ink, outlines for the ones still to come; the model's loss per merge below it
+// the old Next model update activity widget, shown only when "Show activity tab" is ticked
+function renderModel(){
+  const aw=$('dz-actwidget');if(!aw)return;
+  if(!showActivity){aw.hidden=true;return}
+  aw.hidden=false;
+  const P=S.dash&&S.dash.pending,num=$('dz-mu-num'),grid=$('dz-mu-grid'),key=$('dz-mu-key');
+  if(!P){$('dz-mu-s').textContent='';num.innerHTML='<span>Waiting for the network…</span>';grid.innerHTML='';grid.hidden=true;key.hidden=true;return}
+  $('dz-mu-s').textContent='collecting since '+hm(P.since);
+  const res=P.results||[],n=P.n||0;
+  num.innerHTML='<b>'+n.toLocaleString('en-US')+'</b><span>'+(n===1?'result':'results')+' in'+(P.mine?', '+P.mine+' of them yours':'')+'</span>'+
+    '<small>Each hexagon is a chunk that passed the cross-check.'+(P.usual?' An update usually takes about '+P.usual+'.':'')+
+    (n>res.length?' Showing the latest '+res.length+'.':'')+'</small>';
+  const ls=res.map(r=>r.loss).filter(x=>x!=null).sort((a,b)=>a-b),q=f=>ls[Math.floor(f*(ls.length-1))];
+  const lv=x=>x==null||!ls.length?'l3':x<=q(.25)?'l1':x<=q(.5)?'l2':x<=q(.75)?'l3':'l4';
+  const cells=Math.min(210,Math.max(res.length,Math.ceil(Math.max(res.length,P.usual||0)/7)*7));
+  let g='';for(let i=0;i<cells;i++){const r=res[i];
+    g+=r?'<i class="'+(r.mine?'me':lv(r.loss))+(i===res.length-1?' new':'')+'" title="'+hm(r.ts)+(r.loss!=null?', loss '+r.loss.toFixed(2):'')+(r.mine?', yours':'')+'"></i>':'<i></i>'}
+  grid.innerHTML=g;grid.hidden=false;key.hidden=!res.length;
+}
 function renderUser(){
   const el=$('dz-user');if(!el)return;
   const u=window._user||(S.dash&&S.dash.user)||'';
@@ -1593,7 +1622,7 @@ function renderUser(){
   el.innerHTML='<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.8"/><path d="M2.8 13.8c.7-2.4 2.7-3.8 5.2-3.8s4.5 1.4 5.2 3.8"/></svg><span>'+esc(u)+'</span>';
 }
 $('dz-user').addEventListener('click',()=>showPage('settings'));
-function renderAll(){renderPage();[renderUser,renderTop,renderPipe,renderSide,renderWon,renderStreak,renderStrip,renderLog,renderNetwork,renderPredAcc].forEach(f=>{try{f()}catch(e){console.warn('[dash]',f.name,e)}});requestAnimationFrame(drawGraph)}
+function renderAll(){renderPage();[renderUser,renderTop,renderPipe,renderSide,renderWon,renderStreak,renderStrip,renderLog,renderNetwork,renderPredAcc,renderModel].forEach(f=>{try{f()}catch(e){console.warn('[dash]',f.name,e)}});requestAnimationFrame(drawGraph)}
 
 function onEvent(ev,data){
   if(ev==='dash'){S.dash=data;renderAll();return}

@@ -933,6 +933,18 @@ class PollTests(unittest.TestCase):
         self.assertEqual(dash.snapshot()["total"], 7)
 
 
+class BuildRoundsHistoryTests(unittest.TestCase):
+    """All-time loss chart keeps the whole history, not just the last 60 rounds."""
+
+    def test_all_rounds_are_kept_and_sorted(self):
+        rounds = [{"round": i, "ts": 1000 + i, "loss": 9.0 - i * .05, "lossMin": 1, "lossMax": 9.2}
+                  for i in range(85)]
+        got = cd.build_rounds({"rounds": list(reversed(rounds))})
+        self.assertEqual(len(got), 85)
+        self.assertEqual(got[0]["round"], 0)
+        self.assertEqual(got[-1]["round"], 84)
+
+
 class PendingTests(unittest.TestCase):
     """The overview's next-update grid, from /api/loss_history."""
 

@@ -19,8 +19,17 @@ class DashboardLossChart(unittest.TestCase):
         self.assertIn('id="dz-n-loss-tabs"', overview)
         self.assertIn('data-m="all">All time', overview)
         self.assertIn('data-m="live">Current loss', overview)
-        self.assertNotIn('dz-mugrid', overview)
-        self.assertNotIn('dz-munum', overview)
+        self.assertIn('id="dz-actwidget" hidden', overview)
+        self.assertNotIn('<polygon class="band"', overview)
+
+    def test_settings_swap_current_loss_toggle_for_activity_tab(self):
+        settings = _section(HTML, '<div class="dz-page dz-set" data-page="settings"', '</main>')
+        self.assertIn('id="pref-show-activity"', settings)
+        self.assertIn('Show activity tab', settings)
+        self.assertNotIn('pref-show-loss', HTML)
+        self.assertNotIn('Show current loss', HTML)
+        self.assertIn('id="btn-open-install"', settings)
+        self.assertIn('Open install folder', settings)
 
     def test_gpu_box_has_no_loss_row(self):
         devbox = _section(HTML, 'id="dz-devbox"', 'id="dz-devs"')
@@ -36,6 +45,9 @@ class DashboardLossChart(unittest.TestCase):
         self.assertRegex(js, re.compile(r"if\(page==='overview'&&lossMode==='live'\)renderLossChart\(\)"))
         self.assertNotIn("page==='network'&&lossMode==='live'", js)
         self.assertNotIn("if(lossMode==='live'&&page==='network'", js)
+        self.assertNotIn('<polygon class="band"', js)
+        self.assertIn("const PREF_ACTIVITY='crowdgpt-show-activity'", HTML)
+        self.assertIn('lossRoundValue', js)
 
 
 if __name__ == "__main__":
