@@ -87,21 +87,25 @@ Each task starts a fresh AdamW optimizer with $\beta = (0.9, 0.95)$, weight deca
 
 ### 5.2 Fitting on small cards
 
-The same loop runs on CUDA, ROCm, Apple MPS, Intel XPU, DirectML and plain CPU. Smaller machines get there by a ladder of memory savings, which keeps the engram table in system memory, offloads the optimizer state, streams transformer blocks to the GPU one at a time and, on CUDA, can switch to 8-bit AdamW. None of these change the arithmetic, only where it happens. A machine with several GPUs splits the 8 micro-batches of each accumulation window across its cards and acts as a single pool member. Blocks are compiled with `torch.compile` where the device supports it.
+The same loop runs on CUDA, ROCm, Apple MPS, Intel XPU, DirectML and plain CPU. Smaller machines get there by a ladder of memory savings, which keeps the engram table in system memory, offloads the optimizer state, streams transformer blocks to the GPU one at a time and, on CUDA and ROCm, can switch to 8-bit AdamW. Only the last one changes the arithmetic, which is why both members of a pool are given the same optimizer (Section 4.2). A machine with several GPUs splits the 8 micro-batches of each accumulation window across its cards and acts as a single pool member. Blocks are compiled with `torch.compile` where the device supports it.
 
 The client pauses itself when the computer is needed for something else. If another process holds video memory, the CPU stays busy or free memory falls below a floor (2 GB, or 0.5 GB on a Mac) for twenty samples taken six seconds apart, training stops until the user presses Start again. Setting `CROWDGPT_ACTIVITY_PAUSE=0` turns this off.
 
 ### 5.3 What is sent back
 
-At the end of a task the client computes the delta $\Delta = w_{\text{end}} - w_k$ over the 657.8 million dense parameters and compresses it the way SparseLoCo does [3]. It keeps a residual $e$ in memory, adds the new delta to it, sends only the largest entries of each tensor, and keeps what it did not send for next time,
+At the end of a task the client computes the delta $\Delta = w_{\text{end}} - w_k$ over the 657.8 million dense parameters and compresses it with a codec that follows SparseLoCo [3]. The flat vector is cut into chunks of 4096 consecutive parameters. In each chunk the client keeps the entries with the largest magnitude and rounds each of them to one of four values,
 
 ```math
-e \leftarrow e + \Delta, \qquad \hat\Delta = \mathrm{TopK}_{\rho}(e), \qquad e \leftarrow e - \hat\Delta ,
+\hat\Delta_c = Q_2\bigl(\mathrm{TopK}_{\rho}(\Delta_c)\bigr) \qquad \text{for every chunk } c ,
 ```
 
-where $\rho$ is the share of coordinates sent, 6.25% by default and announced by the server in every task. Without the residual the scheme would be biased, because coordinates that are always small would never be sent. With it, an entry that was dropped twice is about twice as large the third time and gets through. Each entry costs 6 bytes on the wire, a 32-bit position in the flat parameter vector and a bf16 value, so a delta shrinks from 1.3 GB in dense bf16 to roughly 250 MB. Unlike SparseLoCo, the values are not quantized further. The engram rows the client touched follow the dense part as 4-bit blocks of 128 values with fp16 scales.
+where $\rho$ is the share of coordinates sent, 6.25% by default and announced by the server in every task, which makes 256 entries per chunk. The quantizer $Q_2$ gives two levels to the negative entries and two to the positive ones, and each level is the mean of the entries assigned to it. A chunk then takes 584 bytes, made of 256 positions of 16 bits, 256 codes of 2 bits and the four levels in fp16. The 1.3 GB of a dense bf16 delta become about 94 MB, fourteen times less.
 
-The upload goes in chunks of 64 MB on a background thread, so the next task can start training while the previous delta is still on its way, with at most one upload in flight. The residual lives only as long as the client process. A restart loses it, along with whatever mass it was carrying.
+SparseLoCo also carries an error-feedback residual from one round to the next, so that what was dropped once is added to the following delta. CrowdGPT does not. The client clears the residual at the start of every task, because the next task starts from another checkpoint and other data, and a leftover that belongs to one client made two honest members of a pool send deltas that no longer agreed. The price is that the other 93.75% of the coordinates of each delta are dropped for good, and the rounding error with them.
+
+The engram follows the dense part. The client sends the rows that changed most, enough to cover 99.5% of the total change and never more than a tenth of the table, as 4-bit blocks of 128 values with fp16 scales.
+
+The upload goes in chunks of 64 MB on a background thread, so the next task can start training while the previous delta is still on its way, with at most one upload in flight.
 
 ## 6. Checking a contribution
 
@@ -209,7 +213,7 @@ Figure 4 is the only public measure of progress, and it should be read with care
 
 The fast fall over the first thousand updates is what any language model does early on. Over the last two thousand updates the median sits close to 2.9 nats per token. Individual pools form bands around 2.1, 2.9 and 4.2 that have not yet been traced to shard content, and until the server evaluates a fixed held-out set we cannot say whether the plateau is real or an artefact of which shards were drawn.
 
-The other gaps follow from the sections above. The cross-check thresholds and the damping constant were set by hand. The outer learning rate and momentum come from DiLoCo and have not been ablated in this asynchronous, sparse regime. The check cannot see collusion between two machines that agree. The error-feedback residual is lost whenever a client restarts. The ROCm, Apple and small-card paths have been exercised on few machines, and the continuous integration runs on CPUs, so GPU numerics are not tested there. And a single coordinator remains a single point of failure and of trust.
+The other gaps follow from the sections above. The cross-check thresholds and the damping constant were set by hand. The outer learning rate and momentum come from DiLoCo and have not been ablated in this asynchronous, sparse regime. The check cannot see collusion between two machines that agree. The compression has no error feedback across tasks, so a coordinate that only ever makes small moves is never sent, and what that costs in loss has not been measured. The ROCm, Apple and small-card paths have been exercised on few machines, and the continuous integration runs on CPUs, so GPU numerics are not tested there. And a single coordinator remains a single point of failure and of trust.
 
 ## 11. Roadmap (intended, not promised)
 
@@ -223,7 +227,7 @@ Federated averaging [5] established the pattern of local training followed by a 
 
 CrowdGPT differs on all three counts. Its volunteers are anonymous and their hardware varies from data-centre cards to laptops, so it verifies work by replication instead of trusting it, and it merges each pool on arrival instead of waiting for a round. Asynchronous local SGD for language models [2] showed that server momentum is exactly what goes wrong when updates arrive stale, and proposed delaying the momentum update. CrowdGPT uses the older remedy of scaling a stale update down, in the spirit of the staleness functions of FedAsync [9], and keeps the momentum. Photon [10] reports that federated pretraining tolerates small client batches with high learning rates, which matches the regime here, where each task is a few dozen AdamW steps on small batches.
 
-On compression, SparseLoCo [3] sends top-k entries with error feedback and 2-bit values, and replaces the outer momentum with the error-feedback accumulator itself. CrowdGPT keeps the top-k selection and the residual but sends bf16 values and keeps server-side momentum. Earlier volunteer-computing work such as collaborative training in open groups [11] and SWARM parallelism [12] faced the same mix of unreliable peers and slow links, with different answers for splitting the model. Robust aggregation rules such as Krum [13], which an earlier version of the server used for pools of three, defend against a minority of bad deltas, but they need several deltas per task, which pools of two do not have.
+On compression, SparseLoCo [3] sends top-k entries with error feedback and 2-bit values, and replaces the outer momentum with the error-feedback accumulator itself. CrowdGPT uses the same chunked top-k and 2-bit values, but carries no residual between tasks and keeps server-side momentum. Earlier volunteer-computing work such as collaborative training in open groups [11] and SWARM parallelism [12] faced the same mix of unreliable peers and slow links, with different answers for splitting the model. Robust aggregation rules such as Krum [13], which an earlier version of the server used for pools of three, defend against a minority of bad deltas, but they need several deltas per task, which pools of two do not have.
 
 ## 13. Reproducing and inspecting
 
