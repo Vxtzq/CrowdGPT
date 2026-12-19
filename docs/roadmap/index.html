@@ -37,19 +37,8 @@
 <p><b>Three times the size.</b> 2 billion weights and a <a href="../docs/glossary/index.html#engram">lookup table</a> of 1 billion. We want it to be faster and to need less memory, so that any device can train it.</p><p>It will have its own way of cutting text into tokens. Several lighter ways of training are already in the program as experiments, switched off.</p><p><a href="https://github.com/Vxtzq/CrowdGPT/blob/main/research/V2_PARADIGMS.md">The first comparisons, on a tiny model</a></p></div></li>
 </ol>
 <div class="page" style="padding-top:0">
-<section class="sec"><h2>Being worked on</h2><p>These were written and waiting for Vxtzq to review them on 13 December 2026.</p>
-<div class="split work"><div><h3>If you train</h3><ul class="plain-list">
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/168">An installer for Windows that you double-click</a><small>It has to be signed first, so that Windows doesn’t warn about it.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/70">Your result is kept when your partner disappears</a><small>Today it is thrown away, because it has nothing to be compared with.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/80">Tasks survive a restart of the server</a><small>So do <a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/79">accepted results that are waiting to be merged</a>.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/259">A task that is too slow for your card stops early</a><small>Instead of running until the time is up and being lost.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/185">A link for a forgotten password</a><small>It depends on the server being able to send email.</small></li></ul></div>
-<div><h3>If you write code</h3><ul class="plain-list">
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/256">The program split into smaller files</a><small>Almost everything is in one file of 9,800 lines.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/304">Automatic tests on Windows</a><small>They only run on Linux now.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/300">A check for libraries with known vulnerabilities</a><small>Before a change is accepted.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/16">The score on unseen text, next to the training loss</a><small>For when the server starts measuring it.</small></li></ul></div></div></section>
-<section class="sec"><h2>Further ahead</h2><p>We set these out in our <a href="https://github.com/Vxtzq/CrowdGPT/blob/main/docs/technical_paper.md#11-roadmap-intended-not-promised">technical paper</a>. This is how far each one had got by 13 December 2026.</p>
+<section class="sec"><h2>Being worked on</h2><p>What people are working on right now is in the open changes on GitHub, for the <a href="https://github.com/Vxtzq/CrowdGPT/pulls">program</a> and for the <a href="https://github.com/Vxtzq/CrowdGPT-Server/pulls">server</a>. What has already arrived is in the <a href="../changelog/index.html">changelog</a>.</p></section>
+<section class="sec"><h2>Further ahead</h2><p>We set these out in our <a href="https://github.com/Vxtzq/CrowdGPT/blob/main/docs/technical_paper.md#11-roadmap-intended-not-promised">technical paper</a>. This is how far each one had got by 19 December 2026.</p>
 <div class="table" tabindex="0" role="region" aria-label="Plans and how far they have got"><table><thead><tr><th scope="col">Plan</th><th scope="col">So far</th></tr></thead><tbody>
 <tr><td>Test the model on text it has never seen, and show the results here</td><td>The code exists. It isn’t switched on.</td></tr>
 <tr><td>Publish a record of every round, and make checking it compulsory</td><td>Signed records are <a href="https://huggingface.co/Vxtzq/Crowd-v1.6/blob/main/rounds.jsonl">published</a>. The field for the test on unseen text is still empty.</td></tr>

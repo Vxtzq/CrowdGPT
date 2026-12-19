@@ -37,19 +37,8 @@
 <p><b>Trois fois plus grand.</b> 2 milliards de poids et une <a href="../../fr/docs/glossary/index.html#engram">table de recherche</a> de 1 milliard. Nous voulons qu’il soit plus rapide et qu’il demande moins de mémoire, pour que n’importe quel appareil puisse l’entraîner.</p><p>Il aura sa propre façon de découper le texte en tokens. Plusieurs méthodes d’entraînement plus légères sont déjà dans le programme comme expériences, désactivées.</p><p><a href="https://github.com/Vxtzq/CrowdGPT/blob/main/research/V2_PARADIGMS.md">Les premières comparaisons, sur un modèle minuscule</a></p></div></li>
 </ol>
 <div class="page" style="padding-top:0">
-<section class="sec"><h2>En cours de travail</h2><p>Elles étaient écrites et attendaient que Vxtzq les relise le 13 décembre 2026.</p>
-<div class="split work"><div><h3>Si vous entraînez</h3><ul class="plain-list">
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/168">Un installateur Windows qui se lance d’un double-clic</a><small>Il doit d’abord être signé, pour que Windows n’affiche pas d’avertissement.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/70">Votre résultat est gardé quand votre partenaire disparaît</a><small>Aujourd’hui, il est jeté, faute de pouvoir être comparé à quoi que ce soit.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/80">Les tâches survivent au redémarrage du serveur</a><small>Comme les <a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/79">résultats acceptés qui attendent d’être fusionnés</a>.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/259">Une tâche trop lente pour votre carte s’arrête avant la fin</a><small>Au lieu de tourner jusqu’au bout du temps imparti et d’être perdue.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/185">Un lien pour un mot de passe oublié</a><small>Cela suppose que le serveur puisse envoyer des courriels.</small></li></ul></div>
-<div><h3>Si vous écrivez du code</h3><ul class="plain-list">
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/256">Le programme découpé en fichiers plus petits</a><small>Presque tout tient dans un seul fichier de 9 800 lignes.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/304">Des tests automatiques sous Windows</a><small>Ils ne tournent que sous Linux pour l’instant.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT/pull/300">Une vérification des bibliothèques aux failles connues</a><small>Avant qu’un changement soit accepté.</small></li>
-<li><a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/16">Le score sur du texte inédit, à côté de la perte d’entraînement</a><small>Pour quand le serveur commencera à le mesurer.</small></li></ul></div></div></section>
-<section class="sec"><h2>Plus loin</h2><p>Nous avons exposé ces points dans notre <a href="https://github.com/Vxtzq/CrowdGPT/blob/main/docs/technical_paper.md#11-roadmap-intended-not-promised">document technique</a>. Voici où en était chacun le 13 décembre 2026.</p>
+<section class="sec"><h2>En cours de travail</h2><p>Ce sur quoi on travaille en ce moment se trouve dans les changements ouverts sur GitHub, pour le <a href="https://github.com/Vxtzq/CrowdGPT/pulls">programme</a> et pour le <a href="https://github.com/Vxtzq/CrowdGPT-Server/pulls">serveur</a>. Ce qui est déjà arrivé est dans le <a href="../../fr/changelog/index.html">journal des modifications</a>.</p></section>
+<section class="sec"><h2>Plus loin</h2><p>Nous avons exposé ces points dans notre <a href="https://github.com/Vxtzq/CrowdGPT/blob/main/docs/technical_paper.md#11-roadmap-intended-not-promised">document technique</a>. Voici où en était chacun le 19 décembre 2026.</p>
 <div class="table" tabindex="0" role="region" aria-label="Plans et où ils en sont"><table><thead><tr><th scope="col">Plan</th><th scope="col">Où on en est</th></tr></thead><tbody>
 <tr><td>Tester le modèle sur du texte qu’il n’a jamais vu, et publier les résultats ici</td><td>Le code existe. Il n’est pas activé.</td></tr>
 <tr><td>Publier un relevé de chaque tour, et rendre sa vérification obligatoire</td><td>Les relevés signés sont <a href="https://huggingface.co/Vxtzq/Crowd-v1.6/blob/main/rounds.jsonl">publiés</a>. Le champ du test sur du texte inédit est encore vide.</td></tr>
