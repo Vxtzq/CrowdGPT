@@ -1,0 +1,62 @@
+\documentclass[border=8pt]{standalone}
+\input{style}
+\begin{document}
+\begin{tikzpicture}[
+  x=1cm, y=1cm,
+  lane/.style={font=\scshape, anchor=east, black!70},
+  box/.style={draw=black!55, line width=0.45pt, rounded corners=2pt, fill=white,
+              minimum height=0.8cm, inner xsep=6pt, align=center, font=\small},
+  work/.style={box, fill=inklight!60, draw=ink!75},
+  gate/.style={box, draw=accent!85, line width=0.6pt, fill=accent!5},
+  flow/.style={-{Stealth[length=4.2pt, width=3.4pt]}, line width=0.5pt, black!75},
+  data/.style={flow, densely dashed, black!55},
+  note/.style={font=\footnotesize, black!60, align=center},
+]
+% lanes, top to bottom
+\def\yA{3.0} \def\yC{1.5} \def\yB{0} \def\yH{-1.5}
+\node[lane] at (-0.1,\yA) {client a};
+\node[lane] at (-0.1,\yC) {coordinator};
+\node[lane] at (-0.1,\yB) {client b};
+\node[lane] at (-0.1,\yH) {hugging face};
+\foreach \y in {2.25, 0.75, -0.75} \draw[rule!55, line width=0.3pt] (-2.7,\y) -- (18.5,\y);
+
+% one task, two clients
+\node[box, minimum width=3.5cm] (task) at (4.3,\yC) {match by hardware,\\issue task $(k,\ \text{shard},\ \text{seed})$};
+\node[box] (getA) at (4.3,\yA) {fetch $w_k$};
+\node[box] (getB) at (4.3,\yB) {fetch $w_k$};
+\draw[flow] (task) -- (getA);
+\draw[flow] (task) -- (getB);
+
+% the published weights, read through one bus
+\node[box] (hfin) at (1.5,\yH) {published $w_k$};
+\draw[data] (hfin.north) -- (1.5,\yA) -- (getA.west);
+\draw[data] (1.5,\yB) -- (getB.west);
+\fill[black!55] (1.5,\yB) circle (1.1pt);
+
+% training at each client's own speed
+\node[work, minimum width=3.6cm] (trA) at (7.45,\yA) {500 AdamW steps};
+\node[work, minimum width=4.6cm] (trB) at (7.95,\yB) {500 AdamW steps};
+\node[box] (upA) at (10.45,\yA) {send $\Delta_A$};
+\node[box] (upB) at (11.85,\yB) {send $\Delta_B$};
+\draw[flow] (getA) -- (trA); \draw[flow] (trA) -- (upA);
+\draw[flow] (getB) -- (trB); \draw[flow] (trB) -- (upB);
+
+% the gate and the merge
+\node[gate, minimum width=2.9cm] (check) at (12.55,\yC) {cross-check\\$\cos\theta \ge 0.5,\ \ \rho \le 4$};
+\draw[flow] (upA.east) -- (11.85,\yA) -- (check.north -| 11.85,0);
+\draw[flow] (upB.north) -- (check.south -| upB);
+\node[box] (merge) at (16.75,\yC) {merge into $w_{k+\ell}$,\\damped by the lag $\ell$};
+\draw[flow] (check) -- node[above, note] {passes} (merge);
+\node[box] (hfout) at (16.75,\yH) {publish $w$};
+\draw[data] (merge) -- (hfout);
+
+% the failure branch
+\node[note, text=accent!90] (drop) at (15.2,\yA) {fails: both deltas are\\dropped, nobody is flagged};
+\draw[flow, accent!80] (check.north -| 13.7,0) -- (drop.south -| 13.7,0);
+
+% how long a pool may take
+\draw[decorate, decoration={brace, amplitude=4pt}, black!50, line width=0.4pt]
+  (3.5,3.75) -- (12.6,3.75) node[midway, above=5pt, note] {at most 75 minutes from the task to the second delta};
+\draw[-{Stealth[length=4pt]}, rule, line width=0.4pt] (0.4,-2.35) -- (18.4,-2.35) node[right, note] {time};
+\end{tikzpicture}
+\end{document}
