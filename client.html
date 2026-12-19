@@ -659,18 +659,18 @@ body.dashboard-active #view-dashboard{height:100%}
             <div class="dz-logwrap"><div class="dz-log" id="dz-log"></div></div>
           </div>
           <div class="dz-card dz-losscard dz-overviewloss">
-            <div class="dz-actwidget" id="dz-actwidget" hidden>
-              <div class="dz-ph"><h2>Next model update</h2><span class="s" id="dz-mu-s"></span></div>
-              <div class="dz-munum" id="dz-mu-num"></div>
-              <div class="dz-mugrid" id="dz-mu-grid" hidden></div>
-              <div class="dz-mukey" id="dz-mu-key" hidden><span>Loss: lower <i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> higher</span><span><i class="me"></i> Yours</span></div>
-            </div>
             <div class="dz-ph"><h2 id="dz-n-loss-h">Model loss after each merge</h2><span class="s" id="dz-n-loss-s"></span></div>
             <div class="dz-bbar dz-lossbar"><div class="dz-sel" id="dz-n-loss-tabs" role="tablist" aria-label="Loss chart"><button type="button" role="tab" data-m="all">All time</button><button type="button" role="tab" data-m="live">Current loss</button></div><span class="s dz-lossnow" id="dz-loss-one"></span></div>
             <div class="dz-chartbox"><div class="dz-chart" id="dz-n-loss" data-h="220"></div></div>
             <p class="dz-note" id="dz-n-loss-note">The line is the average loss the pools reported for each merged round. Lower is better.</p>
           </div>
           <div class="dz-card dz-predcard">
+            <div class="dz-actwidget" id="dz-actwidget" hidden>
+              <div class="dz-ph"><h2>Next model update</h2><span class="s" id="dz-mu-s"></span></div>
+              <div class="dz-munum" id="dz-mu-num"></div>
+              <div class="dz-mugrid" id="dz-mu-grid" hidden></div>
+              <div class="dz-mukey" id="dz-mu-key" hidden><span>Loss: lower <i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> higher</span><span><i class="me"></i> Yours</span></div>
+            </div>
             <div class="dz-ph"><h2>Model predictions</h2><span class="s"><span id="dz-pacc"></span><span id="preview-step"></span></span></div>
             <div id="model-preview" class="dz-preds"><div class="dz-empty" data-i18n="waiting_preview"></div></div>
           </div>
@@ -726,7 +726,7 @@ body.dashboard-active #view-dashboard{height:100%}
         </div>
         <div class="dz-card">
           <div class="dz-ph"><h2>Overview</h2></div>
-          <div class="dz-field"><div><b>Show activity tab</b><small>Show the old Next model update result grid above the loss chart.</small></div><div class="ctl"><input type="checkbox" id="pref-show-activity" class="dz-check"></div></div>
+          <div class="dz-field"><div><b>Show activity tab</b><small>Show the old Next model update result grid above Model predictions.</small></div><div class="ctl"><input type="checkbox" id="pref-show-activity" class="dz-check"></div></div>
         </div>
         <div class="dz-card">
           <div class="dz-ph"><h2>Account</h2></div>

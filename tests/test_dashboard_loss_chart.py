@@ -22,6 +22,8 @@ class DashboardLossChart(unittest.TestCase):
         self.assertIn('id="dz-actwidget" hidden', overview)
         self.assertNotIn('<polygon class="band"', overview)
         self.assertLess(overview.index('dz-overviewloss'), overview.index('dz-predcard'))
+        predcard = _section(overview, 'class="dz-card dz-predcard"', '</section>')
+        self.assertLess(predcard.index('dz-actwidget'), predcard.index('<h2>Model predictions</h2>'))
 
     def test_settings_swap_current_loss_toggle_for_activity_tab(self):
         settings = _section(HTML, '<div class="dz-page dz-set" data-page="settings"', '</main>')
