@@ -49,7 +49,7 @@ The table is a lookup, not computation, and calling the model "one billion param
 
 ## 3. Data
 
-The training text is one pre-tokenized corpus of about 565 billion tokens, stored on Hugging Face as 5,659 chunk files of 32-bit token ids. Clients fetch a chunk in 10 MB pieces and cut it into samples of 2049 tokens. The coordinator walks through the chunks in a shuffled order and assigns a chunk, a starting window and a seed to each task. Both members of a pool read exactly the same windows in the same order, which is what makes their results comparable at all.
+The training text is one pre-tokenized corpus of about 565 billion tokens, stored on Hugging Face as 5,649 chunk files of 32-bit token ids. Clients fetch a chunk in 10 MB pieces and cut it into samples of 2049 tokens. The coordinator walks through the chunks in a shuffled order and assigns a chunk, a starting window and a seed to each task. Both members of a pool read exactly the same windows in the same order, which is what makes their results comparable at all.
 
 ## 4. Tasks and pools
 
@@ -59,7 +59,7 @@ Work is grouped into rounds of up to three hours. A client registers, asks for a
 
 ### 4.2 Matching
 
-Clients are grouped into pools of two. Two clients can share a pool only if their hardware signature matches, which covers the backend, the declared batch size rounded down to a power of two, the precision, the optimizer, the GPU family and card class, the compute capability, whether the engram is on and whether the blocks are compiled. The point of all this is numerical. Two honest clients should produce nearly the same delta, and that only holds when they run the same kernels at the same precision.
+Clients are grouped into pools of two. Two clients can share a pool only if they run the same backend and the same kind of optimizer, and agree on whether the engram is on and the blocks are compiled. A bf16 pool also needs the same GPU generation and compute capability, while an fp32 pool takes any card on that backend. The point of all this is numerical. Two honest clients should produce nearly the same delta, and that only holds when they run the same kernels at the same precision.
 
 Precision gets special treatment because bf16 matrix products are not identical across GPU generations, and over many steps the small differences grow until honest partners look like they disagree. By default a pool trains in bf16 only when both members have the same GPU generation and compute capability, and falls back to fp32 otherwise. A client that has waited 90 seconds without a partner may be paired with a cross-generation peer in forced fp32, or an 8-bit AdamW client with a full-precision one in forced full-precision AdamW.
 
@@ -73,17 +73,17 @@ A task fixes the starting checkpoint $w_k$, the chunk and windows, the seed, the
 
 **Figure 2.** The life of a pool. Both clients start from the same published checkpoint $w_k$ and train on the same windows with the same seed, each at its own speed. The coordinator compares the two deltas when the second one arrives. By then other pools have usually been merged, so the result lands on a newer checkpoint $w_{k+\ell}$ and is scaled down according to the lag $\ell$ (Section 7.3).
 
-A pool has 75 minutes from the task to its second delta. The number of micro-steps is capped at 500 and shortened when needed, so that the slowest member, at the speed it reported on its last task, spends at most 60% of that time training. The rest is for the weight download, the upload and waiting for the partner. A member that has never reported a speed is assumed to train at 450 tokens per second, or 150 on a CPU, until its first task replaces the guess.
+A pool has 75 minutes from the task to its second delta. The number of micro-steps starts from the smaller card's memory, 500 for 8 GB and in proportion for other sizes, between 125 and 2500. It is then shortened when needed, so that the slowest member, at the speed it reported on its last task, spends at most 60% of that time training. The rest is for the weight download, the upload and waiting for the partner. A member that has never reported a speed is assumed to train at 450 tokens per second, or 150 on a CPU, until its first task replaces the guess.
 
-If a member leaves, stops answering or turns out to be too slow, its seat is offered once, with the same task, to another client with a matching signature. This rescue only happens while the round has at least 15 minutes left and while the pool's starting checkpoint is no more than 32 updates old, and never twice for the same pool. If the second delta still does not arrive, the pool is dropped and the delta already delivered is thrown away, since a single delta is never merged.
+If a member leaves, stops answering or turns out to be too slow, its seat is offered once, with the same task, to another client with a matching signature. This rescue only happens while the round has at least 20 minutes left and while the pool's starting checkpoint is no more than 32 updates old, and never twice for the same pool. The new member gets up to 75 minutes from the moment the seat opens. If the second delta still does not arrive, the pool is dropped and the delta already delivered is thrown away, since a single delta is never merged.
 
-A delta is refused if its starting checkpoint is more than 64 updates behind the current one. Tickets themselves expire after four hours.
+A delta is normally refused when more than 64 updates have passed since its task was handed out. The lag in Section 7.3 runs from the checkpoint to the merge, so it can be larger, and the highest measured was 100. Tickets themselves expire after four hours.
 
 ## 5. Training on a volunteer's machine
 
 ### 5.1 The inner loop
 
-Each task starts a fresh AdamW optimizer with $\beta = (0.9, 0.95)$, weight decay 0.01 on the matrices and none on the embedding or the norms, and a learning rate of $10^{-4}$ with ten steps of linear warm-up. No optimizer state carries over from one task to the next or from one client to another. A micro-step is a batch of 2 sequences of 2048 tokens, and gradients are accumulated over 8 micro-steps before each AdamW step, so one step sees 16 sequences or 32,768 tokens. A full task of 500 micro-steps is therefore about 62 optimizer steps and 2.05 million tokens. Gradients are clipped to norm 1, and an optimizer step whose gradients contain NaN or infinite values is skipped. The engram table has its own sparse Adam with the same learning rate and no weight decay.
+Each task starts a fresh AdamW optimizer with $\beta = (0.9, 0.95)$, weight decay 0.01 on the matrices and none on the embedding or the norms, and a learning rate of $10^{-4}$ with ten steps of linear warm-up. No optimizer state carries over from one task to the next or from one client to another. A micro-step is a batch of 2 sequences of 2048 tokens, and gradients are accumulated over 8 micro-steps before each AdamW step, so one step sees 16 sequences or 32,768 tokens. A task of 500 micro-steps is therefore about 62 optimizer steps and 2.05 million tokens. Gradients are clipped to norm 1, and an optimizer step whose gradients contain NaN or infinite values is skipped. The engram table has its own sparse Adam with the same learning rate and no weight decay.
 
 ### 5.2 Fitting on small cards
 
@@ -141,7 +141,7 @@ Pool $p$ gets a weight from the tokens it processed and from how old its startin
 \alpha_p \;=\; \min\!\Bigl(1,\ \frac{T_p}{5\times10^{7}}\Bigr)\, s(\ell_p), \qquad s(\ell) = \frac{1}{1 + \ell/32}\,,
 ```
 
-where $T_p$ is the number of tokens the pool trained on, counted once rather than per member and capped at what the task assigned, and $\ell_p$ is the number of updates between the pool's starting checkpoint and the current one. Fifty million tokens count as one full outer step in the DiLoCo sense, so even a full task of about two million tokens is only a twenty-fifth of a step. Inside the pool, member $i$ gets the token share $\omega_i$, a correction $c_i$ for the number of optimizer steps it ran (the target count divided by its own, clamped to the range 0.5 to 2), and a clip $r_i$ that only fires if the delta norm exceeds 12,000. The update combines
+where $T_p$ is the number of tokens the pool trained on, counted once rather than per member and capped at what the task assigned, and $\ell_p$ is the number of updates between the pool's starting checkpoint and the current one. Fifty million tokens count as one full outer step in the DiLoCo sense, so even the largest task, about ten million tokens, is only a fifth of a step. Inside the pool, member $i$ gets the token share $\omega_i$, a correction $c_i$ for the number of optimizer steps it ran (the target count divided by its own, clamped to the range 0.5 to 2), and a clip $r_i$ that only fires if the delta norm exceeds 12,000. The update combines
 
 ```math
 S_k = \sum_{p}\sum_{i\in p} \alpha_p\,\omega_i\,c_i\,r_i\,\hat\Delta_i , \qquad \delta t = \min\Bigl(1,\ \sum_p \alpha_p\Bigr).
@@ -165,7 +165,7 @@ The server learning rate follows a cosine from $\eta_0 = 0.7$ down to a floor of
 
 which put it at 0.615 on 19 December (Figure 3a). The value 0.7 is DiLoCo's outer learning rate, chosen there with momentum 0.9, and it has not been tuned for this setting.
 
-After an update the server compares the norm of the weights with the norm before it. If the ratio falls outside 0.70 to 1.50, the update is reverted, the step does not advance and the momentum buffer is cleared. Engram rows are merged separately. Each member's rows are clipped to norm 8, every touched row is averaged over the members that touched it, and the result is applied with the server learning rate.
+After an update the server compares the norm of the weights with the norm before it. If the ratio falls outside 0.70 to 1.50, the update is reverted, the step does not advance and the momentum buffer is cleared. Engram rows are merged separately. Each member's rows are clipped to norm 8 and added with the same weights as the rest of its delta, without momentum.
 
 ### 7.3 Staleness
 
@@ -173,7 +173,7 @@ Clients do not train on the latest weights. The coordinator writes a checkpoint 
 
 <p align="center"><img src="paper/figures/fig-outer.svg" width="100%" alt="Server learning rate over global updates, and the staleness damping curve with the measured lags"></p>
 
-**Figure 3.** The two scales of the outer step. (a) The server learning rate $\eta(k)$, with the position on 19 December 2026 marked. (b) The damping $s(\ell)$ applied to a pool whose starting checkpoint is $\ell$ updates old. The ticks are the lags of the pools in the public event log at the time of writing ($n = 39$), and the median and 90th percentile are over the last 108 pools reported by `/api/stats`. Deltas more than 64 updates old are refused.
+**Figure 3.** The two scales of the outer step. (a) The server learning rate $\eta(k)$, with the position on 19 December 2026 marked. (b) The damping $s(\ell)$ applied to a pool whose starting checkpoint is $\ell$ updates old. The ticks are the lags of the pools in the public event log at the time of writing ($n = 39$), and the median and 90th percentile are over the last 108 pools reported by `/api/stats`. The shaded part is past the limit of 64 updates, which is checked when a delta is submitted and not when it is merged.
 
 The damping $s(\ell)$ keeps a fresh pool almost whole and halves one that is 32 updates old. Its purpose is to stop stale deltas from compounding into overshoot, and with momentum in the outer step that risk is real [2]. The price is that at today's lags about half of the submitted pool weight is damped away. The constant 32 was set by hand. Whether a different rule would train faster is open, and it cannot be settled without the held-out evaluation the server does not have yet.
 
@@ -191,7 +191,7 @@ Each account has a trust score,
 
 which is shown on profiles and the leaderboard. No merge reads it. Flags come from the cross-check, and three flags from the same /24 subnet ban it for 24 hours.
 
-The coordinator can let approved accounts train alone, in pools of one that skip the cross-check and keep the client's native precision. This is off by default. Uploads are limited to six processed at once and two direct uploads per sender, and the server stops handing out tasks when it has less than 10 GiB of free disk, or accepting uploads below 4 GiB.
+Uploads are limited to six processed at once and two direct uploads per sender, and the server stops handing out tasks when it has less than 10 GiB of free disk, or accepting uploads below 4 GiB.
 
 ### 8.2 Signed updates
 
@@ -199,7 +199,7 @@ The client updates itself from the public repository, and a compromised reposito
 
 ## 9. What is not guaranteed
 
-The coordinator is fully trusted. It chooses the tasks, decides which deltas pass, merges them and publishes the weights, and contributors have no way to check independently that a published checkpoint is the honest merge of what was submitted. The server does write signed per-round records with Merkle roots of the deltas it included, readable at `/audit`, which makes its behaviour auditable after the fact. It does not make it provably correct.
+The coordinator is fully trusted. It chooses the tasks, decides which deltas pass, merges them and publishes the weights, and contributors have no way to check independently that a published checkpoint is the honest merge of what was submitted. The server does write signed per-round records with Merkle roots of the tickets, submissions and deltas of that round, readable at `/audit`, which makes its behaviour auditable after the fact. It does not make it provably correct.
 
 Deltas are computed from public text, so the setup is not privacy-sensitive, and no secure aggregation or differential privacy is used. Contributors run Python code on their own machines. Updates are signed, but the code still has the access the user's account has, and people should read it before running it.
 
