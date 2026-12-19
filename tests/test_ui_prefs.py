@@ -6,10 +6,12 @@ Reuses the stubbed client import from test_coordinator_rejected: no torch, no GU
     python -m unittest discover -s tests -v
 """
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -68,11 +70,17 @@ class UiPrefsStorage(_PrefsCase):
         self.assertNotIn("crowdgpt-show-loss", client.UI_PREF_KEYS)
 
     def test_open_install_folder_uses_the_client_directory(self):
-        with mock.patch.object(client.subprocess, "Popen") as popen:
-            self.api.open_install_folder()
-        popen.assert_called_once()
-        args = popen.call_args.args[0]
-        self.assertEqual(args[1], str(client.Path(client.__file__).resolve().parent))
+        folder = str(client.Path(client.__file__).resolve().parent)
+        # Windows opens it through os.startfile, the others start a program. Every system is tried on every runner.
+        for name, platform, want in (("nt", "win32", ("startfile", folder)), ("posix", "darwin", ("open", folder)),
+                                     ("posix", "linux", ("xdg-open", folder))):
+            with self.subTest(platform=platform):
+                calls = []
+                fake_os = types.SimpleNamespace(**{**vars(os), "name": name, "startfile": lambda p: calls.append(("startfile", p))})
+                with mock.patch.multiple(client, os=fake_os, sys=types.SimpleNamespace(**{**vars(sys), "platform": platform}),
+                                         subprocess=types.SimpleNamespace(Popen=lambda args: calls.append(tuple(args)))):
+                    self.api.open_install_folder()
+                self.assertEqual(calls, [want])
 
 
 class RenderGuiHtml(_PrefsCase):
