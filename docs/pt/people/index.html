@@ -26,16 +26,14 @@
 <p class="lead">Obrigado a todas as pessoas que deixam um computador a funcionar para isto, incluindo quem treina sem conta e não está nesta lista. Obrigado também a quem escreve o código e a quem responde a perguntas no Discord.</p>
 <section class="sec" style="margin-top:0"><h2>Quem está a treinar</h2>
 <div class="lb-top"><fieldset class="theme" id="period"><legend>Período</legend><label><input type="radio" name="period" value="day"><span>Hoje</span></label><label><input type="radio" name="period" value="week" checked><span>7 dias</span></label><label><input type="radio" name="period" value="all"><span>Desde o início</span></label></fieldset>
+<fieldset class="theme" id="measure"><legend>Mostrar</legend><label><input type="radio" name="measure" value="tokens" checked><span>Tokens</span></label><label><input type="radio" name="measure" value="speed"><span>Velocidade</span></label></fieldset>
 <label class="field" for="who">Procurar um nome<input id="who" type="search" autocomplete="off" spellcheck="false"></label></div>
 <p class="live" id="lb-say" aria-live="polite"></p>
-<div class="table"><table class="lb"><thead><tr><th scope="col">Lugar</th><th scope="col">Nome</th><th scope="col">Tokens</th><th scope="col">Tarefas</th></tr></thead><tbody id="lb"></tbody></table></div>
+<div class="table"><table class="lb"><thead><tr class="lb-head-tokens"><th scope="col">Lugar</th><th scope="col">Nome</th><th scope="col">Tokens</th><th scope="col">Tarefas</th></tr><tr class="lb-head-speed" hidden><th scope="col">Lugar</th><th scope="col">Nome</th><th scope="col">Velocidade</th><th scope="col">Resultados</th></tr></thead><tbody id="lb"></tbody></table></div>
 <button type="button" class="plain-button" id="lb-more">Mostrar mais</button>
 <p class="live"><svg class="shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Power user, uma conta com um longo historial de trabalho aceite.</p>
 <p class="live">Os dias contam-se em UTC. Só aparecem pessoas com conta.</p>
-<p class="live"><button type="button" class="plain-button" id="speed-open" aria-expanded="false">Ver a velocidade por pessoa</button></p>
-<div id="speed" hidden><h3>Velocidade por pessoa</h3>
-<p class="live">A velocidade é a média dos tokens por segundo de cada resultado das últimas horas.</p>
-<div class="table"><table class="lb"><thead><tr><th scope="col">Lugar</th><th scope="col">Nome</th><th scope="col">Velocidade</th><th scope="col">Resultados</th></tr></thead><tbody id="lb-speed"></tbody></table></div></div></section>
+<p class="live" id="lb-speed-note" hidden>A velocidade é a média dos tokens por segundo de cada resultado das últimas horas.</p></section>
 <section class="sec"><h2>Quem escreve o código</h2><p>As pessoas cujas alterações estão no programa ou no servidor, começando por quem fez mais alterações. As contas automáticas não aparecem. Qualquer pessoa pode propor uma alteração.</p><ul class="names" id="coders"></ul><p><a href="https://github.com/Vxtzq/CrowdGPT">O código no GitHub</a></p></section>
 <section class="sec"><div><h2>Outras formas de ajudar</h2><ul class="plain-list"><li><a href="../../pt/give-text/index.html">Dar texto para aprender</a></li><li><a href="https://github.com/Vxtzq/CrowdGPT/issues">Comunicar algo que não funciona</a></li><li><a href="https://discord.gg/2Shwqj3Xpx">Ajudar os novatos no Discord</a></li></ul></div></section></div>
 </main>

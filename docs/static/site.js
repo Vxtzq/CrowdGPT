@@ -111,23 +111,44 @@ const refresh = async () => {
   }
 }
 
-// ---- tasks finished in each of the last 24 hours
+// ---- tasks finished in each hour: last 24 hours or all time
 const hours = $('#hours'); if (hours) {
-  const pic = hours.appendChild(svg('svg', { role: 'img', tabindex: 0 })), N = 24, H = 240, T = 14, B = 30, L = 34; let n = [], k = -1, slot = 0, W = 0, Y
+  const pic = hours.appendChild(svg('svg', { role: 'img', tabindex: 0 })), H = 240, T = 14, B = 30, L = 34; let n = [], k = -1, slot = 0, W = 0, Y, from = i => i, range = ($('#hours-range input:checked') || {}).value || 'day'
   const hour = t => new Date(t * 1000).toLocaleTimeString(EN ? 'en-GB' : LANG, { hour: '2-digit', minute: '2-digit' })
+  const dayLabel = t => new Date(t * 1000).toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short' })
+  const collect = d => {
+    if (range !== 'all') { const a = Array(24).fill(0); for (const p of d.pools) { const h = Math.floor((d.at - p.ts) / 3600); if (h >= 0 && h < 24) a[23 - h]++ } return { n: a, from: i => d.at - (24 - i) * 3600 } }
+    const rs = (d.rounds || []).filter(r => r && r.ts).sort((a, b) => a.ts - b.ts); if (!rs.length) return { n: [], from: i => 0 }
+    const start = rs[0].ts - 3 * 3600, end = d.at, first = Math.floor(start / 3600) * 3600, last = Math.floor((end - 1) / 3600) * 3600, len = Math.max(1, Math.round((last - first) / 3600) + 1), a = Array(len).fill(0), base = first / 3600
+    let prev = start
+    for (const r of rs) { const a0 = Math.max(prev, start), a1 = Math.min(r.ts, end), tasks = Math.max(0, Number(r.deltas) || 0) / 2
+      if (a1 > a0 && tasks) for (let h = Math.floor(a0 / 3600); h <= Math.floor((a1 - 1) / 3600); h++) { const lo = Math.max(a0, h * 3600), hi = Math.min(a1, (h + 1) * 3600), i = h - base; if (i >= 0 && i < len) a[i] += tasks * (hi - lo) / (a1 - a0) }
+      prev = Math.max(prev, r.ts) }
+    return { n: a.map(v => Math.round(v)), from: i => first + i * 3600 }
+  }
   const render = () => {
     W = hours.clientWidth; if (!W || !D) return
-    n = Array(N).fill(0); for (const p of D.pools) { const h = Math.floor((D.at - p.ts) / 3600); if (h >= 0 && h < N) n[N - 1 - h]++ }
-    const most = Math.max(...n, 1), step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].find(s => most / s <= 4) || 1000, top = Math.ceil(most / step) * step; slot = (W - L) / N; Y = v => T + (1 - v / top) * (H - T - B)
-    pic.setAttribute('viewBox', `0 0 ${W} ${H}`); pic.setAttribute('aria-label', tr('Tasks finished in each of the last 24 hours, between {a} and {b} an hour. Use the arrow keys to read each hour.', { a: num(Math.min(...n)), b: num(most) })); pic.replaceChildren()
+    const got = collect(D); n = got.n; from = got.from; const N = n.length, most = Math.max(...n, 1), step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].find(s => most / s <= 4) || 1000, top = Math.ceil(most / step) * step; slot = N ? (W - L) / N : 0; Y = v => T + (1 - v / top) * (H - T - B)
+    pic.setAttribute('viewBox', `0 0 ${W} ${H}`)
+    pic.setAttribute('aria-label', range === 'all'
+      ? tr('Tasks finished in each hour since the beginning, between {a} and {b} an hour. Use the arrow keys to read each hour.', { a: num(N ? Math.min(...n) : 0), b: num(most) })
+      : tr('Tasks finished in each of the last 24 hours, between {a} and {b} an hour. Use the arrow keys to read each hour.', { a: num(N ? Math.min(...n) : 0), b: num(most) }))
+    pic.replaceChildren()
     for (let v = 0; v <= top; v += step) pic.append(svg('line', { class: 'grid', x1: L, x2: W, y1: Y(v), y2: Y(v) }), svg('text', { x: 0, y: Y(v) + 5 }, v))
-    const w = Math.min(28, slot - Math.max(2, slot * .28)), r = Math.min(4, w / 2)
+    const w = Math.max(1, Math.min(28, slot - Math.max(2, slot * .28))), r = Math.min(4, w / 2)
     n.forEach((v, i) => { if (!v) return; const x = L + i * slot + (slot - w) / 2, y = Y(v), h = Math.min(r, Y(0) - y); pic.append(svg('path', { class: 'col', d: `M${x.toFixed(1)} ${Y(0)}V${(y + h).toFixed(1)}q0 ${-h} ${r} ${-h}h${(w - 2 * r).toFixed(1)}q${r} 0 ${r} ${h}V${Y(0)}Z`, 'data-i': i })) })
-    for (const h of W < 600 ? [24, 12] : [24, 18, 12, 6]) pic.append(svg('text', { x: L + (N - h) * slot, y: H - 8 }, tr('{n} hours ago', { n: h }))); pic.append(svg('text', { x: W, y: H - 8, 'text-anchor': 'end' }, tr('Now')))
+    if (range === 'all') {
+      const ticks = [...new Set([0, Math.floor((N - 1) / 3), Math.floor(2 * (N - 1) / 3), N - 1])].filter(i => i >= 0)
+      for (const i of ticks) pic.append(svg('text', { x: L + (i + .5) * slot, y: H - 8, 'text-anchor': i === 0 ? 'start' : i === N - 1 ? 'end' : 'middle' }, dayLabel(from(i))))
+    } else {
+      for (const h of W < 600 ? [24, 12] : [24, 18, 12, 6]) pic.append(svg('text', { x: L + (24 - h) * slot, y: H - 8 }, tr('{n} hours ago', { n: h })))
+      pic.append(svg('text', { x: W, y: H - 8, 'text-anchor': 'end' }, tr('Now')))
+    }
   }
-  const at = (i, x, y) => { for (const c of $$('.col.on', pic)) c.classList.remove('on'); k = i; if (i < 0) return hideTip(); $(`[data-i="${i}"]`, pic)?.classList.add('on'); const b = pic.getBoundingClientRect(), from = D.at - (N - i) * 3600; showTip(x ?? b.left + L + (i + .5) * slot, y ?? b.top + Y(n[i]), n[i] === 1 ? tr('1 task') : tr('{n} tasks', { n: num(n[i]) }), tr('From {a} to {b}', { a: hour(from), b: hour(from + 3600) })) }
-  pic.onpointermove = e => { if (!D) return; const i = Math.floor((e.clientX - pic.getBoundingClientRect().left - L) / slot); at(i >= 0 && i < N ? i : -1, e.clientX, e.clientY) }
-  pic.onpointerleave = pic.onblur = () => at(-1); pic.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d && D) { e.preventDefault(); at(k < 0 ? N - 1 : Math.max(0, Math.min(N - 1, k + d))) } }
+  const at = (i, x, y) => { for (const c of $$('.col.on', pic)) c.classList.remove('on'); k = i; if (i < 0 || i >= n.length) return hideTip(); $(`[data-i="${i}"]`, pic)?.classList.add('on'); const b = pic.getBoundingClientRect(), t = from(i), label = range === 'all' ? clock : hour; showTip(x ?? b.left + L + (i + .5) * slot, y ?? b.top + Y(n[i]), n[i] === 1 ? tr('1 task') : tr('{n} tasks', { n: num(n[i]) }), tr('From {a} to {b}', { a: label(t), b: label(t + 3600) })) }
+  pic.onpointermove = e => { if (!D || !slot) return; const i = Math.floor((e.clientX - pic.getBoundingClientRect().left - L) / slot); at(i >= 0 && i < n.length ? i : -1, e.clientX, e.clientY) }
+  pic.onpointerleave = pic.onblur = () => at(-1); pic.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d && D && n.length) { e.preventDefault(); at(k < 0 ? n.length - 1 : Math.max(0, Math.min(n.length - 1, k + d))) } }
+  for (const b of $$('#hours-range input')) b.onchange = () => { range = b.value; k = -1; hideTip(); render() }
   new ResizeObserver(render).observe(hours); views.push(render)
 }
 
@@ -252,21 +273,31 @@ const chart = $('.chart#loss'); if (chart) {
 }
 // ---- people
 const lb = $('#lb'); if (lb && window.PEOPLE) {
-  const P = window.PEOPLE, who = $('#who'), more = $('#lb-more'), say = $('#lb-say'); let period = ($('#period input:checked') || {}).value || 'week', size = 15, ready = false, speeds = {}
+  const P = window.PEOPLE, who = $('#who'), more = $('#lb-more'), say = $('#lb-say'); let period = ($('#period input:checked') || {}).value || 'week', measure = ($('#measure input:checked') || {}).value || 'tokens', size = 15, ready = false, speedReady = false, speeds = {}
   const shield = () => { const s = svg('svg', { class: 'shield', viewBox: '0 0 24 24', role: 'img', 'aria-label': tr('Power user') }); s.append(svg('path', { d: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z' })); s.onpointerenter = e => showTip(e.clientX, e.clientY, tr('Power user')); s.onpointerleave = hideTip; return s }
-  const list = () => { if (!ready) return; const q = who.value.trim().toLowerCase(), all = P[period].map((u, i) => [i + 1, ...u]), found = q ? all.filter(u => u[1].toLowerCase().includes(q)) : all, total = P[period].reduce((s, u) => s + u[1], 0)
+  const headTokens = $('.lb-head-tokens'), headSpeed = $('.lb-head-speed'), speedNote = $('#lb-speed-note')
+  const pickMeasure = () => { const speed = measure === 'speed'; if (headTokens) headTokens.hidden = speed; if (headSpeed) headSpeed.hidden = !speed; if (speedNote) speedNote.hidden = !speed }
+  const list = () => {
+    if (!ready) return
+    const q = who.value.trim().toLowerCase()
+    if (measure === 'speed') {
+      if (!speedReady) { lb.replaceChildren(); say.textContent = tr('Loading the list'); more.hidden = true; return }
+      const allowed = new Set(P[period].map(u => u[0])), all = Object.entries(speeds).filter(([name]) => allowed.has(name)).sort((a, b) => b[1][0] - a[1][0]), found = q ? all.filter(([name]) => name.toLowerCase().includes(q)) : all
+      lb.replaceChildren(...found.slice(0, size).map(([name, [v, n]], i) => el('tr', {}, el('td', { textContent: num(i + 1) }), el('td', { textContent: name }), el('td', {}, num(v), el('span', { textContent: ' tok/s' })), el('td', { textContent: num(n) }))))
+      say.textContent = q ? (found.length === 1 ? tr('1 name with “{q}”.', { q: who.value.trim() }) : found.length ? tr('{n} names with “{q}”.', { n: num(found.length), q: who.value.trim() }) : tr('Nobody with “{q}” in this period.', { q: who.value.trim() })) : tr('{n} people with a speed.', { n: num(all.length) }); more.hidden = found.length <= size; return
+    }
+    const all = P[period].map((u, i) => [i + 1, ...u]), found = q ? all.filter(u => u[1].toLowerCase().includes(q)) : all, total = P[period].reduce((s, u) => s + u[1], 0)
     lb.replaceChildren(...found.slice(0, size).map(([i, name, tokens, tasks, power]) => { const n = el('td', { textContent: name }); if (power) n.append(shield()); return el('tr', {}, el('td', { textContent: num(i) }), n, el('td', { textContent: !EN ? short(tokens) : tokens >= 1e9 ? num(tokens / 1e9, 2) + ' billion' : tokens >= 1e6 ? num(Math.round(tokens / 1e6)) + ' million' : short(tokens) }), el('td', { textContent: num(tasks) })) }))
-    say.textContent = q ? (found.length === 1 ? tr('1 name with “{q}”.', { q: who.value.trim() }) : found.length ? tr('{n} names with “{q}”.', { n: num(found.length), q: who.value.trim() }) : tr('Nobody with “{q}” in this period.', { q: who.value.trim() })) : tr('{n} people, {t} tokens.', { n: num(all.length), t: short(total) }); more.hidden = found.length <= size }
+    say.textContent = q ? (found.length === 1 ? tr('1 name with “{q}”.', { q: who.value.trim() }) : found.length ? tr('{n} names with “{q}”.', { n: num(found.length), q: who.value.trim() }) : tr('Nobody with “{q}” in this period.', { q: who.value.trim() })) : tr('{n} people, {t} tokens.', { n: num(all.length), t: short(total) }); more.hidden = found.length <= size
+  }
   for (const i of $$('#period input')) i.onchange = () => { period = i.value; size = 15; list() }
-  who.oninput = () => { size = 15; list() }; more.onclick = () => { size += 50; list() }; more.hidden = true; say.textContent = tr('Loading the list')
+  for (const i of $$('#measure input')) i.onchange = () => { measure = i.value; size = 15; pickMeasure(); list() }
+  who.oninput = () => { size = 15; list() }; more.onclick = () => { size += 50; list() }; more.hidden = true; say.textContent = tr('Loading the list'); pickMeasure()
   $('#coders').replaceChildren(...P.code.map(n => el('li', {}, el('a', { href: 'https://github.com/' + encodeURIComponent(n), textContent: n }))))
   const row = u => [u.username, u.tokens ?? u.totalTokens, u.submissions ?? u.contributions, u.power ? 1 : 0], get = async p => { const r = await fetch(API + p, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw Error(r.status); return r.json() }
   Promise.all([get('/api/leaderboard/daily?days=1&limit=1000'), get('/api/leaderboard/daily?days=7&limit=1000'), get('/api/leaderboard')]).then(([a, b, c]) => { P.day = a.leaderboard.map(row); P.week = b.leaderboard.map(row); P.all = c.map(row).sort((x, y) => y[1] - x[1]) }).catch(e => console.info('Showing the saved list:', e.message)).finally(() => { ready = true; list() })
-  // the speed leaderboard, shown when asked: tokens a second of each result, from its pool's start to its
-  // delivery (the same figure the console shows), the mean per person over the results the log still holds
-  const speedBox = $('#speed'), lbSpeed = $('#lb-speed'), speedOpen = $('#speed-open')
-  const fillSpeed = () => { if (lbSpeed) lbSpeed.replaceChildren(...Object.entries(speeds).sort((a, b) => b[1][0] - a[1][0]).map(([name, [v, n]], i) => el('tr', {}, el('td', { textContent: num(i + 1) }), el('td', { textContent: name }), el('td', {}, num(v), el('span', { textContent: ' tok/s' })), el('td', { textContent: num(n) })))) }
-  if (speedOpen && speedBox) speedOpen.onclick = () => { const on = speedBox.hidden; speedBox.hidden = !on; speedOpen.setAttribute('aria-expanded', on); if (on) fillSpeed() }
+  // speed per person from the public log: tokens a second of each result, from its pool's start to its
+  // delivery (the same figure the console shows), the mean over the results the log still holds
   get('/api/public_log?limit=2000').then(d => {
     const pools = new Map(), got = new Map()
     for (const e of d.events || []) {
@@ -274,8 +305,7 @@ const lb = $('#lb'); if (lb && window.PEOPLE) {
       else if (e.type === 'submission') { const p = pools.get(e.pool); if (!p || !p.steps) continue; const dt = e.ts - p.ts; if (dt > 0) { if (!got.has(e.user)) got.set(e.user, []); got.get(e.user).push(p.steps * 4096 / dt) } }
     }
     for (const [u, a] of got) speeds[u] = [Math.round(a.reduce((s, x) => s + x, 0) / a.length), a.length]
-    if (speedBox && !speedBox.hidden) fillSpeed()
-  }).catch(() => {})
+  }).catch(() => {}).finally(() => { speedReady = true; if (measure === 'speed') list() })
 }
 
 // ---- giving text: sent only from the real address, never from a draft

@@ -25,7 +25,7 @@
 <main id="main"><div class="page"><h1>网络现状</h1>
 <p class="live" style="margin:14px 0 26px" data-n="when">正在加载数据</p>
 <dl class="nums"><div><dt>正在训练的电脑</dt><dd data-n="computers">–</dd></div><div><dt>24 小时内完成的任务</dt><dd data-n="day">–</dd></div><div><dt>对模型的改动</dt><dd data-n="step">–</dd></div><div><dt>已处理的 token</dt><dd data-n="tokens">–</dd></div></dl>
-<section class="sec"><h2>每小时完成的任务</h2><p>最近 24 小时。每个任务由两台电脑各自完成，结果一致才会计入。现在有 <span data-n="working">–</span> 个任务正在进行中。</p><div class="chart" id="hours"></div></section>
+<section class="sec"><h2>每小时完成的任务</h2><p>每个任务由两台电脑各自完成，结果一致才会计入。现在有 <span data-n="working">–</span> 个任务正在进行中。</p><fieldset class="theme" id="hours-range"><legend>时间段</legend><label><input type="radio" name="hours-range" value="day" checked><span>24 小时</span></label><label><input type="radio" name="hours-range" value="all"><span>从一开始</span></label></fieldset><div class="chart" id="hours"></div></section>
 <section class="sec"><h2>模型越猜越准</h2><p>这条线是每一轮的平均<a href="../../zh/docs/glossary/index.html#loss">损失</a>：模型对真正出现的下一个词有多意外。越低越好。在这张图开始时，它就像要在 <span data-n="choices-first">363</span> 个词里挑一个那样拿不准。最近一个完整的轮次里，是 <span data-n="choices">–</span>。</p><div class="chart" id="loss"></div><p class="live">这是在训练用的文本上测得的。它说明不了模型面对从未见过的文本会表现如何。</p></section>
 <section class="sec"><h2>这个版本进展到哪里</h2><p>我们计划用 1000 亿个 token 训练 Crowd-v1.6，目前完成了 <span data-n="goal">–</span> 十亿。</p><div class="bar" data-bar><i></i></div><p>一对电脑的两边都会计入，所以模型实际读到的不同文本大约只有一半。<a href="../../zh/roadmap/index.html">我们的其他模型</a></p></section>
 <div class="split"><section class="sec"><h2>它们用什么训练</h2><p>正在等待搭档或正在做任务的电脑。只有硬件相近的电脑才会配成一对。</p><ul class="bars" id="hardware"></ul></section>

@@ -26,16 +26,14 @@
 <p class="lead">このためにコンピューターを動かし続けてくれるみなさんに感謝します。アカウントなしで学習していて、この一覧に載らない人も含みます。コードを書いている人、Discord で質問に答えてくれる人にも感謝です。</p>
 <section class="sec" style="margin-top:0"><h2>学習している人</h2>
 <div class="lb-top"><fieldset class="theme" id="period"><legend>期間</legend><label><input type="radio" name="period" value="day"><span>今日</span></label><label><input type="radio" name="period" value="week" checked><span>7 日間</span></label><label><input type="radio" name="period" value="all"><span>最初から</span></label></fieldset>
+<fieldset class="theme" id="measure"><legend>表示</legend><label><input type="radio" name="measure" value="tokens" checked><span>トークン</span></label><label><input type="radio" name="measure" value="speed"><span>速度</span></label></fieldset>
 <label class="field" for="who">名前を探す<input id="who" type="search" autocomplete="off" spellcheck="false"></label></div>
 <p class="live" id="lb-say" aria-live="polite"></p>
-<div class="table"><table class="lb"><thead><tr><th scope="col">順位</th><th scope="col">名前</th><th scope="col">トークン</th><th scope="col">タスク</th></tr></thead><tbody id="lb"></tbody></table></div>
+<div class="table"><table class="lb"><thead><tr class="lb-head-tokens"><th scope="col">順位</th><th scope="col">名前</th><th scope="col">トークン</th><th scope="col">タスク</th></tr><tr class="lb-head-speed" hidden><th scope="col">順位</th><th scope="col">名前</th><th scope="col">速度</th><th scope="col">結果</th></tr></thead><tbody id="lb"></tbody></table></div>
 <button type="button" class="plain-button" id="lb-more">もっと見る</button>
 <p class="live"><svg class="shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>パワーユーザー：受け入れられた作業の長い実績があるアカウントです。</p>
 <p class="live">日付は UTC で数えています。載るのはアカウントのある人だけです。</p>
-<p class="live"><button type="button" class="plain-button" id="speed-open" aria-expanded="false">人ごとの速度を見る</button></p>
-<div id="speed" hidden><h3>人ごとの速度</h3>
-<p class="live">速度は、直近数時間の各結果の 1 秒あたりのトークン数の平均です。</p>
-<div class="table"><table class="lb"><thead><tr><th scope="col">順位</th><th scope="col">名前</th><th scope="col">速度</th><th scope="col">結果</th></tr></thead><tbody id="lb-speed"></tbody></table></div></div></section>
+<p class="live" id="lb-speed-note" hidden>速度は、直近数時間の各結果の 1 秒あたりのトークン数の平均です。</p></section>
 <section class="sec"><h2>コードを書いている人</h2><p>プログラムやサーバーに変更が入っている人を、変更の多い順に並べています。自動のアカウントは載りません。変更は誰でも提案できます。</p><ul class="names" id="coders"></ul><p><a href="https://github.com/Vxtzq/CrowdGPT">GitHub のコード</a></p></section>
 <section class="sec"><div><h2>ほかの手伝い方</h2><ul class="plain-list"><li><a href="../../ja/give-text/index.html">学習用の文章を提供する</a></li><li><a href="https://github.com/Vxtzq/CrowdGPT/issues">動かないものを知らせる</a></li><li><a href="https://discord.gg/2Shwqj3Xpx">Discord で新しく来た人の手伝いをする</a></li></ul></div></section></div>
 </main>
