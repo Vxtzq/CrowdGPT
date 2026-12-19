@@ -315,5 +315,51 @@ class CrowdV17Uint16ShardTests(unittest.TestCase):
         self.assertEqual(s2, 32 * 1024 * 1024)
 
 
+class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
+    def test_streamed_ce_z_matches_chunked_ce_exact_fwd_and_bwd(self):
+        torch.manual_seed(2026)
+        B, T, D, V = 2, 19, 32, 137
+        h1 = (torch.randn(B, T, D) * 0.2).requires_grad_(True)
+        w1 = (torch.randn(V, D) * 0.1).requires_grad_(True)
+        h2 = h1.detach().clone().requires_grad_(True)
+        w2 = w1.detach().clone().requires_grad_(True)
+        targets = torch.randint(0, V, (B, T), dtype=torch.long)
+        targets[0, 3] = -100  # verify ignore_index handling
+
+        for z_w in (0.0, 1e-4):
+            h1.grad = w1.grad = h2.grad = w2.grad = None
+            lo_ref = C._v17_chunked_cross_entropy(h1, w1, targets, z_weight=z_w, chunk_tokens=8, use_checkpoint=False)
+            lo_ref.backward()
+            lo_str = C._v17_StreamedCrossEntropyZ.apply(h2, w2, targets, z_w, 32)
+            lo_str.backward()
+            self.assertAlmostEqual(float(lo_ref.item()), float(lo_str.item()), places=5)
+            self.assertTrue(torch.allclose(h1.grad, h2.grad, atol=1e-5, rtol=1e-4), f"h.grad mismatch z_w={z_w}")
+            self.assertTrue(torch.allclose(w1.grad, w2.grad, atol=1e-5, rtol=1e-4), f"w.grad mismatch z_w={z_w}")
+
+    def test_cpu_calibration_and_non_power_of_2_seq_and_degrade_ladder(self):
+        cfg = _small_v17_cfg(maxSeqLen=64)
+        torch.manual_seed(55)
+        m = C.CrowdV17("CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=64, deltanet_kernel="torch")
+        m.train()
+        ladder = C.DegradeLadder(m, allow_cpu_fallback=True)
+        emitted = []
+        emit = lambda k, v: emitted.append((k, v))
+
+        # Test CPU calibration slicing (32 tokens) AND non-power-of-2 sequence (20 tokens)
+        for seq_len in (32, 20):
+            seq = torch.randint(0, cfg["vocabSize"], (1, seq_len + 1), dtype=torch.long)
+            x, y = seq[:, :-1], seq[:, 1:]
+            lo, _ = C._train_step(m, x, y, seq_len, False, None, 1.0, False, ladder, emit)
+            self.assertTrue(math.isfinite(float(lo.item())))
+            for p in m.parameters():
+                p.grad = None
+
+        # Verify to_cpu_only keeps CPU execution functional
+        m.to_cpu_only()
+        self.assertEqual(m.gpu_layers, 0)
+        self.assertFalse(m.head_on_gpu)
+        self.assertFalse(m.engram_on_gpu)
+
+
 if __name__ == "__main__":
     unittest.main()

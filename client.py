@@ -9609,7 +9609,7 @@ class _v17_RMSNorm(nn.Module):
 
     def forward(self, x, scale_mod=None):
         w = self.weight if scale_mod is None else (self.weight * (1.0 + scale_mod.reshape(-1)))
-        if _V17_HAS_FUSED_RMS_NORM:
+        if _V17_HAS_FUSED_RMS_NORM and x.device.type != "privateuseone":
             return F.rms_norm(x, (x.shape[-1],), w.to(x.dtype), self.eps)
         norm = x.float().pow(2).mean(-1, keepdim=True).add(self.eps).rsqrt()
         return (x.float() * norm).to(x.dtype) * w.to(x.dtype)
@@ -9647,8 +9647,8 @@ def _v17_invert_unit_lower_tri(a_mat):
     a_flat = a_mat.reshape(-1, cs, cs)
     n_batch = a_flat.shape[0]
     n2 = cs // 2
-    idx = torch.arange(n2, device=a_mat.device)
-    blocks = a_flat.view(n_batch, n2, 2, n2, 2)[:, idx, :, idx, :].transpose(0, 1).contiguous()
+    # Zero-copy diagonal block extraction (no multi-axis integer indexing: DirectML/MPS/XPU-safe)
+    blocks = a_flat.view(n_batch, n2, 2, n2, 2).diagonal(dim1=1, dim2=3).permute(0, 3, 1, 2).contiguous()
     # 2x2 unit lower-triangular inverse: [[1, 0], [c, 1]]^{-1} = [[1, 0], [-c, 1]]
     inv_2 = blocks.clone()
     inv_2[..., 1, 0] = -blocks[..., 1, 0]
@@ -9659,8 +9659,7 @@ def _v17_invert_unit_lower_tri(a_mat):
         d0 = inv[:, 0::2]
         d1 = inv[:, 1::2]
         a_view = a_flat.view(n_batch, nb, 2, bsz, nb, 2, bsz)
-        b_idx = torch.arange(nb, device=a_mat.device)
-        l21 = a_view[:, b_idx, 1, :, b_idx, 0, :].transpose(0, 1).contiguous()
+        l21 = a_view[:, :, 1, :, :, 0, :].diagonal(dim1=1, dim2=3).permute(0, 3, 1, 2).contiguous()
         off = -torch.matmul(torch.matmul(d1, l21), d0)
         z = torch.zeros_like(d0)
         top = torch.cat((d0, z), dim=-1)
@@ -9668,6 +9667,76 @@ def _v17_invert_unit_lower_tri(a_mat):
         inv = torch.cat((top, bot), dim=-2)
         bsz *= 2
     return inv.squeeze(1).reshape(orig_shape)
+
+
+class _v17_StreamedCrossEntropyZ(torch.autograd.Function):
+    """Streamed CPU-weight FP32 Cross-Entropy + Z-loss for 2 GiB low-VRAM GPUs (MX250).
+
+    Streams ``rows`` vocab rows from CPU RAM to GPU per block (~3 MiB peak VRAM) while
+    computing exact CE + Z-loss and exact input/weight gradients.
+    """
+    @staticmethod
+    def forward(ctx, hidden, weight, targets, z_weight, rows):
+        x = hidden.reshape(-1, hidden.shape[-1])
+        y = targets.reshape(-1).to(x.device)
+        n = len(y)
+        valid = (y != -100)
+        valid_f = valid.to(torch.float32)
+        valid_count = int(valid.sum().item())
+        indices = torch.arange(n, device=x.device)
+        acc_dtype = torch.float32 if x.device.type in ("mps", "privateuseone") else torch.float64
+        log_z = torch.full((n,), -torch.inf, dtype=acc_dtype, device=x.device)
+        selected = torch.zeros(n, dtype=torch.float32, device=x.device)
+        for start in range(0, len(weight), rows):
+            block = weight[start:start + rows].to(device=x.device, dtype=x.dtype)
+            scores = F.linear(x, block).float()
+            local = y - start
+            in_block = valid & (local >= 0) & (local < len(block))
+            selected = torch.where(in_block, scores[indices, local.clamp(0, len(block) - 1)], selected)
+            log_z = torch.logaddexp(log_z, torch.logsumexp(scores, dim=1).to(acc_dtype))
+            del block, scores
+        log_z_f = log_z.float()
+        ctx.rows = int(rows)
+        ctx.z_weight = float(z_weight)
+        ctx.valid_count = valid_count
+        ctx.save_for_backward(hidden, weight, y, log_z_f)
+        if valid_count <= 0:
+            return torch.zeros((), dtype=torch.float32, device=x.device)
+        ce_sum = ((log_z_f - selected) * valid_f).sum()
+        if z_weight > 0.0:
+            ce_sum = ce_sum + float(z_weight) * (log_z_f.pow(2) * valid_f).sum()
+        return ce_sum / float(valid_count)
+
+    @staticmethod
+    def backward(ctx, grad_loss):
+        hidden, weight, y, log_z = ctx.saved_tensors
+        x = hidden.reshape(-1, hidden.shape[-1])
+        n = len(y)
+        valid = (y != -100)
+        valid_f = valid.to(torch.float32)
+        dx = torch.zeros_like(x) if ctx.needs_input_grad[0] else None
+        dw = torch.zeros_like(weight) if ctx.needs_input_grad[1] else None
+        if ctx.valid_count <= 0:
+            return (dx.reshape_as(hidden) if dx is not None else None), dw, None, None, None
+        indices = torch.arange(n, device=x.device)
+        scale = (grad_loss.float() / float(ctx.valid_count)) * valid_f
+        p_mult = 1.0 + 2.0 * ctx.z_weight * log_z if ctx.z_weight > 0.0 else None
+        for start in range(0, len(weight), ctx.rows):
+            block = weight[start:start + ctx.rows].to(device=x.device, dtype=x.dtype)
+            ds = F.linear(x, block).float().sub_(log_z[:, None]).exp_()
+            if p_mult is not None:
+                ds.mul_(p_mult[:, None])
+            local = y - start
+            in_block = valid & (local >= 0) & (local < len(block))
+            ds[indices, local.clamp(0, len(block) - 1)] -= in_block.to(torch.float32)
+            ds.mul_(scale[:, None])
+            ds_cast = ds.to(x.dtype)
+            if dx is not None:
+                dx.addmm_(ds_cast, block)
+            if dw is not None:
+                dw[start:start + len(block)].copy_((ds_cast.T @ x).to(weight.device, dtype=weight.dtype))
+            del block, ds, ds_cast
+        return (dx.reshape_as(hidden) if dx is not None else None), dw, None, None, None
 
 
 def _v17_ce_z_chunk(h_chunk, weight, t_chunk, z_weight):
@@ -9798,8 +9867,9 @@ class _v17_GatedDeltaNetAttention(nn.Module):
         cached = self._mask_cache.get(key)
         if cached is not None:
             return cached
-        strict_lower = torch.tril(torch.ones((cs, cs), dtype=torch.bool, device=device), diagonal=-1)
-        causal_mask = torch.tril(torch.ones((cs, cs), dtype=torch.bool, device=device), diagonal=0)
+        # Float 0/1 masks instead of bool torch.where: faster and universally safe on DirectML/MPS/XPU
+        strict_lower = torch.tril(torch.ones((cs, cs), dtype=torch.float32, device=device), diagonal=-1)
+        causal_mask = torch.tril(torch.ones((cs, cs), dtype=torch.float32, device=device), diagonal=0)
         eye = torch.eye(cs, device=device, dtype=torch.float32)
         res = (strict_lower, causal_mask, eye)
         if not _torch_is_compiling():
@@ -9811,14 +9881,17 @@ class _v17_GatedDeltaNetAttention(nn.Module):
         nh, hd = self.num_heads, self.head_dim
         orig_dtype = h.dtype
 
-        # Fused QKV+G projection (1 GEMM instead of 4; identical weights & gradients)
-        qkvg_w = torch.cat((self.q_proj.weight, self.k_proj.weight, self.v_proj.weight, self.g_proj.weight), dim=0)
-        q_raw, k_raw, v_raw, g_raw = F.linear(h, qkvg_w).split(self.inner_dim, dim=-1)
-
-        # Fused alpha+beta gate projection (1 GEMM instead of 2)
-        ab_w = torch.cat((self.alpha_proj.weight, self.beta_proj.weight), dim=0)
-        ab_b = torch.cat((self.alpha_proj.bias, self.beta_proj.bias), dim=0)
-        a_raw, b_raw = F.linear(h, ab_w, ab_b).split(nh, dim=-1)
+        # Fused QKV+G and alpha+beta GEMMs (skip temp weight concat on DirectML / 2 GiB low-VRAM)
+        low_mem = (h.device.type == "privateuseone") or (_MX250_ATTN_DEVICE is not None and h.device == _MX250_ATTN_DEVICE)
+        if low_mem:
+            q_raw, k_raw, v_raw, g_raw = self.q_proj(h), self.k_proj(h), self.v_proj(h), self.g_proj(h)
+            a_raw, b_raw = self.alpha_proj(h), self.beta_proj(h)
+        else:
+            qkvg_w = torch.cat((self.q_proj.weight, self.k_proj.weight, self.v_proj.weight, self.g_proj.weight), dim=0)
+            q_raw, k_raw, v_raw, g_raw = F.linear(h, qkvg_w).split(self.inner_dim, dim=-1)
+            ab_w = torch.cat((self.alpha_proj.weight, self.beta_proj.weight), dim=0)
+            ab_b = torch.cat((self.alpha_proj.bias, self.beta_proj.bias), dim=0)
+            a_raw, b_raw = F.linear(h, ab_w, ab_b).split(nh, dim=-1)
 
         # Optional fused fla-core Triton path (ONLY when cohort target allows 'fla')
         want_fla = (self.deltanet_kernel != "torch")
@@ -9868,8 +9941,8 @@ class _v17_GatedDeltaNetAttention(nn.Module):
         g_diff = (g_cum.unsqueeze(-1) - g_cum.unsqueeze(-2)).clamp(-20.0, 20.0)
         strict_lower, causal_mask, eye = self._get_masks(cs, h.device)
         g_diff_exp = g_diff.exp()
-        decay_strict = torch.where(strict_lower, g_diff_exp, torch.zeros_like(g_diff_exp))
-        decay_causal = torch.where(causal_mask, g_diff_exp, torch.zeros_like(g_diff_exp))
+        decay_strict = g_diff_exp * strict_lower
+        decay_causal = g_diff_exp * causal_mask
 
         kk = torch.matmul(k, k.transpose(-1, -2))
         a_mat = eye + bt.unsqueeze(-1) * decay_strict * kk
@@ -9960,9 +10033,12 @@ class _v17_Block(nn.Module):
             x = x + self.deltanet(h)
         else:
             b, t, _ = h.shape
-            # Fused QKV GEMM (1 matmul instead of 3)
-            qkv_w = torch.cat((self.q_proj.weight, self.k_proj.weight, self.v_proj.weight), dim=0)
-            q, k, v = F.linear(h, qkv_w).split((self.q_dim, self.kv_dim, self.kv_dim), dim=-1)
+            low_mem = (h.device.type == "privateuseone") or (_MX250_ATTN_DEVICE is not None and h.device == _MX250_ATTN_DEVICE)
+            if low_mem:
+                q, k, v = self.q_proj(h), self.k_proj(h), self.v_proj(h)
+            else:
+                qkv_w = torch.cat((self.q_proj.weight, self.k_proj.weight, self.v_proj.weight), dim=0)
+                q, k, v = F.linear(h, qkv_w).split((self.q_dim, self.kv_dim, self.kv_dim), dim=-1)
             q = q.view(b, t, self.num_heads, self.head_dim).transpose(1, 2)
             k = k.view(b, t, self.num_kv_heads, self.head_dim).transpose(1, 2)
             v = v.view(b, t, self.num_kv_heads, self.head_dim).transpose(1, 2)
@@ -9996,10 +10072,14 @@ class _v17_Block(nn.Module):
 
         s2 = self.loop_film_mlp[loop_idx] if (self.loop_film_mlp is not None and loop_idx >= 0) else None
         h2 = self.norm2(x, scale_mod=s2)
-        # Fused SwiGLU gate+up GEMM (1 matmul instead of 2)
-        gu_w = torch.cat((self.gate_proj.weight, self.up_proj.weight), dim=0)
-        gate, up = F.linear(h2, gu_w).split(self.mlp_hidden, dim=-1)
-        x = x + self.down_proj(F.silu(gate) * up)
+        low_mem = (h2.device.type == "privateuseone") or (_MX250_ATTN_DEVICE is not None and h2.device == _MX250_ATTN_DEVICE)
+        if low_mem:
+            x = x + self.down_proj(F.silu(self.gate_proj(h2)) * self.up_proj(h2))
+        else:
+            # Fused SwiGLU gate+up GEMM (1 matmul instead of 2)
+            gu_w = torch.cat((self.gate_proj.weight, self.up_proj.weight), dim=0)
+            gate, up = F.linear(h2, gu_w).split(self.mlp_hidden, dim=-1)
+            x = x + self.down_proj(F.silu(gate) * up)
         return x, v_raw
 
 
@@ -10364,7 +10444,9 @@ class CrowdV17(nn.Module):
             if x.dtype != torch.float32:
                 x = x.float()
             return x
-        x = F.embedding(idx.to(wdev), self.embed_tokens.weight)
+        sparse_input = (_MX250_ATTN_DEVICE is not None and dev == _MX250_ATTN_DEVICE
+                        and wdev.type == "cpu" and head_w is self.embed_tokens.weight)
+        x = F.embedding(idx.to(wdev), self.embed_tokens.weight, sparse=sparse_input)
         return x.to(dev) if x.device != dev else x
 
     def _run_block(self, phys_idx, eff_idx, blk, x, cos, sin, loop_idx, v0, return_v,
@@ -10465,6 +10547,32 @@ class CrowdV17(nn.Module):
 
     def forward_loss(self, x, y, sl=None, stream_dtype=None, loss_chunk=None):
         """Full Crowd-v1.7 training forward: main CE + Z-loss + native ExitMTPHead (t+2) loss."""
+        z_w = self.z_loss_weight if self.training else 0.0
+        # 2 GiB low-VRAM CUDA (MX250) path: keep tied vocab weight in CPU RAM and stream rows
+        host_weight = self.lm_head.weight if _MX250_ATTN_DEVICE is not None else None
+        if (host_weight is not None and self.main_device == _MX250_ATTN_DEVICE
+                and stream_dtype is None and host_weight.device.type == "cpu"
+                and host_weight.dtype == torch.float32
+                and self.embed_tokens.weight is host_weight):
+            if not getattr(self, "_mx250_stream_reported", False):
+                log.info("MX250 CrowdV17 vocabulary streaming active: up to 512 rows per block, %.0f MiB head weight in RAM",
+                         host_weight.numel() * host_weight.element_size() / 1024**2)
+                self._mx250_stream_reported = True
+            xe = self.forward_features(x, use_chunked=True, use_ckpt=True, stream_dtype=None, head_w=host_weight)
+            from mx250_budget import choose_rows, gpu_available, BudgetError
+            try:
+                rows = choose_rows(gpu_available(xe.device), 512, 16 * (xe.numel() // xe.size(-1) + xe.size(-1)))
+            except BudgetError as exc:
+                raise CohortAbort(str(exc)) from exc
+            lo = _v17_StreamedCrossEntropyZ.apply(xe, host_weight, y, z_w, rows)
+            if self.training and self.mtp_head is not None and self.mtp_weight > 0.0 and x.shape[1] > 1:
+                h_mtp = xe[:, :-1, :]
+                next_tok_emb = self.embed_only(x[:, 1:], head_w=host_weight).to(xe.dtype)
+                mtp_hidden = self.mtp_head(h_mtp, next_tok_emb)
+                mtp_lo = _v17_StreamedCrossEntropyZ.apply(mtp_hidden, host_weight, y[:, 1:].contiguous(), 0.0, rows)
+                lo = lo + self.mtp_weight * mtp_lo
+            return lo, xe, host_weight
+
         w = self.head_weight(stream_dtype)
         xe = self.forward_features(x, use_chunked=True, use_ckpt=None, stream_dtype=stream_dtype, head_w=w)
         y_dev = y.to(xe.device)
@@ -10472,7 +10580,6 @@ class CrowdV17(nn.Module):
         if ce_chunk < 128:
             ce_chunk = max(32, ce_chunk)
         loss_ckpt = bool(getattr(self, "use_loss_ckpt", True))
-        z_w = self.z_loss_weight if self.training else 0.0
         lo = _v17_chunked_cross_entropy(xe, w, y_dev, z_weight=z_w, chunk_tokens=ce_chunk, use_checkpoint=loss_ckpt)
         # Native training-only Multi-Token Prediction (t+2):
         # CrowdGPT passes (x=seq[:-1], y=seq[1:]) of length T; position i predicts y[:, i] (t+1),
