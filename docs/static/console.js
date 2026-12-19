@@ -94,18 +94,24 @@ addEventListener('DOMContentLoaded', () => {
   const swarm = (log, now) => {
     const box = $('#c-swarm'), W = box.clientWidth, all = log.all.flatMap(p => p.subs.map(s => ({ ...s, me: s === p.me }))), mine = all.filter(s => s.me), say = $('#c-swarm-say'); if (all.length < 10) { say.textContent = tr('There aren’t enough results yet to compare.'); return box.replaceChildren() }
     const sp = all.map(s => s.speed).filter(v => v > 0); if (!sp.length) return box.replaceChildren()
-    const lo = Math.log10(Math.min(...sp) * .85), hi = Math.log10(Math.max(...sp) * 1.15), N = W < 520 ? 8 : 14, H = 220, T = 22, Bt = 30, bins = Array.from({ length: N }, () => ({ n: 0, me: 0 }))
+    const lo = Math.log10(Math.min(...sp) * .85), hi = Math.log10(Math.max(...sp) * 1.15), N = W < 520 ? 8 : 14, H = 244, T = 30, Bt = 50, bins = Array.from({ length: N }, () => ({ n: 0, me: 0 }))
     const binOf = v => Math.min(N - 1, Math.max(0, Math.floor((Math.log10(v) - lo) / (hi - lo) * N)))
     for (const s of all) if (s.speed > 0) { const b = bins[binOf(s.speed)]; b.n++; if (s.me) b.me++ }
-    const high = Math.max(1, ...bins.map(b => b.n)), Y = v => T + (1 - v / high) * (H - T - Bt), bw = W / N, pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img' })
-    for (let v = 0; v <= high; v += Math.max(1, Math.ceil(high / 4))) pic.append(svg('line', { class: 'grid', x1: 0, x2: W, y1: Y(v), y2: Y(v) }), svg('text', { x: 0, y: Y(v) - 4 }, String(v)))
-    bins.forEach((b, i) => { if (b.n) pic.append(svg('rect', { class: b.me ? 'g' : 'off', x: i * bw + 1, y: Y(b.n), width: Math.max(1, bw - 2), height: Math.max(1, Y(0) - Y(b.n)), rx: 3 })) })
-    const X = v => (Math.log10(v) - lo) / (hi - lo) * W
-    for (const v of [30, 100, 300, 1000, 3000, 10000, 30000]) if (v > 10 ** lo && v < 10 ** hi) pic.append(svg('text', { x: X(v), y: H - 8, 'text-anchor': 'middle' }, num(v)))
+    // The count axis steps by 1, 2 or 5 times a power of ten and ends on a step above the tallest bar,
+    // its numbers sit in a gutter left of the bars, and both axes say what they count.
+    const nice = r => { const p = 10 ** Math.floor(Math.log10(r)), f = r / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p }
+    const high = Math.max(1, ...bins.map(b => b.n)), step = Math.max(1, nice(high / 4)), top = Math.ceil(high / step) * step, L = 14 + 8.5 * num(top).length
+    const Y = v => T + (1 - v / top) * (H - T - Bt), bw = (W - L) / N, pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img' })
+    for (let v = 0; v <= top; v += step) pic.append(svg('line', { class: 'grid', x1: L, x2: W, y1: Y(v), y2: Y(v) }), svg('text', { x: L - 8, y: Y(v) + 5, 'text-anchor': 'end' }, num(v)))
+    pic.append(svg('text', { class: 'ax', x: 0, y: 12 }, tr('Results')), svg('text', { class: 'ax', x: W, y: H - 4, 'text-anchor': 'end' }, tr('Tokens a second')))
+    bins.forEach((b, i) => { if (b.n) pic.append(svg('rect', { class: b.me ? 'g' : 'off', x: L + i * bw + 1, y: Y(b.n), width: Math.max(1, bw - 2), height: Math.max(1, Y(0) - Y(b.n)), rx: 3 })) })
+    const X = v => L + (Math.log10(v) - lo) / (hi - lo) * (W - L)
+    for (const v of [30, 100, 300, 1000, 3000, 10000, 30000]) if (v > 10 ** lo && v < 10 ** hi) pic.append(svg('text', { x: X(v), y: H - 28, 'text-anchor': 'middle' }, num(v)))
     const fastest = mine.length ? Math.max(...mine.map(s => s.speed)) : 0, slower = fastest ? all.filter(s => !s.me && s.speed < fastest).length / Math.max(1, all.length - mine.length) : 0
-    say.textContent = glue(tr('Tokens a second in each result of the last {t}, from start to delivery. One bar is a group of results; the green ones include yours.', { t: span(now - log.from) }), fastest && tr('Your fastest is ahead of {p} of the other results.', { p: pct(slower) }))
+    if (fastest) { const i = binOf(fastest), at = i === 0 ? ['start', L + 1] : i === N - 1 ? ['end', W - 1] : ['middle', L + (i + .5) * bw]; pic.append(svg('text', { class: 'you', x: at[1], y: Y(bins[i].n) - 8, 'text-anchor': at[0] }, tr('Your fastest'))) }
+    say.textContent = glue(tr('Tokens a second in each result of the last {t}, from start to delivery. Each bar counts the results of about the same speed, slower on the left and faster on the right. The green ones include yours.', { t: span(now - log.from) }), fastest && tr('Your fastest is ahead of {p} of the other results.', { p: pct(slower) }))
     pic.setAttribute('aria-label', say.textContent)
-    pic.onpointermove = e => { const b = pic.getBoundingClientRect(), i = Math.min(N - 1, Math.max(0, Math.floor((e.clientX - b.left) / b.width * N))), r = bins[i]; if (!r.n) return hideTip(); showTip(e.clientX, e.clientY, tr('{a} to {b} tokens a second', { a: num(Math.round(10 ** (lo + (hi - lo) * i / N))), b: num(Math.round(10 ** (lo + (hi - lo) * (i + 1) / N))) }), r.me ? many(r.n, '{n} result, {m} of them yours', '{n} results, {m} of them yours', { m: num(r.me) }) : many(r.n, '{n} result', '{n} results')) }
+    pic.onpointermove = e => { const b = pic.getBoundingClientRect(), x = (e.clientX - b.left) / b.width * W; if (x < L) return hideTip(); const i = Math.min(N - 1, Math.max(0, Math.floor((x - L) / bw))), r = bins[i]; if (!r.n) return hideTip(); showTip(e.clientX, e.clientY, tr('{a} to {b} tokens a second', { a: num(Math.round(10 ** (lo + (hi - lo) * i / N))), b: num(Math.round(10 ** (lo + (hi - lo) * (i + 1) / N))) }), r.me ? many(r.n, '{n} result, {m} of them yours', '{n} results, {m} of them yours', { m: num(r.me) }) : many(r.n, '{n} result', '{n} results')) }
     pic.onpointerleave = hideTip; box.replaceChildren(pic)
   }
 
@@ -134,7 +140,7 @@ addEventListener('DOMContentLoaded', () => {
     })
     pic.append(svg('line', { x1: 0, x2: W, y1: H - foot, y2: H - foot })); box.replaceChildren(pic)
     $('#c-rows').replaceChildren(...[...list].reverse().map(d => el('tr', {}, el('td', { textContent: name(d) }), el('td', { textContent: num(d.tokens) }), el('td', { textContent: num(d.tasks) }))))
-    $('#c-sum').textContent = s.totalTokens ? many(s.contributions || 0, '{x} tokens in {n} task since you started. Days are counted in UTC.', '{x} tokens in {n} tasks since you started. Days are counted in UTC.', { x: short(s.totalTokens) }) : tr('Numbers appear after your first task is accepted.')
+    $('#c-sum').textContent = s.totalTokens ? glue(many(s.contributions || 0, '{x} tokens in {n} task since you started. Days are counted in UTC.', '{x} tokens in {n} tasks since you started. Days are counted in UTC.', { x: short(s.totalTokens) }), tr('Each bar is one day, and its height is the number of tokens trained that day.')) : tr('Numbers appear after your first task is accepted.')
   }
 
   // ---- the sentence at the top, and four numbers
