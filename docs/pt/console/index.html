@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="pt-PT" data-root="../../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consola · CrowdGPT</title>
+<meta name="description" content="Entra para veres o que os teus computadores já fizeram pelo modelo.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Consola"><meta property="og:description" content="Entra para veres o que os teus computadores já fizeram pelo modelo."><meta property="og:type" content="website"><meta property="og:url" content="https://www.crowdgpt.net/pt/console/"><meta property="og:image" content="https://www.crowdgpt.net/static/card.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://www.crowdgpt.net/pt/console/">
+<link rel="alternate" hreflang="en" href="https://www.crowdgpt.net/console/"><link rel="alternate" hreflang="pt-PT" href="https://www.crowdgpt.net/pt/console/"><link rel="alternate" hreflang="es" href="https://www.crowdgpt.net/es/console/"><link rel="alternate" hreflang="fr" href="https://www.crowdgpt.net/fr/console/"><link rel="alternate" hreflang="de" href="https://www.crowdgpt.net/de/console/"><link rel="alternate" hreflang="zh-Hans" href="https://www.crowdgpt.net/zh/console/"><link rel="alternate" hreflang="ja" href="https://www.crowdgpt.net/ja/console/"><link rel="alternate" hreflang="x-default" href="https://www.crowdgpt.net/console/">
+<link rel="icon" type="image/svg+xml" href="../../static/icon.svg">
+<script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
+<script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
+<link rel="stylesheet" href="../../static/site.css">
+</head>
+<body class="console">
+<a class="skip" href="#main">Saltar para o texto</a>
+<div class="news"><p lang="en">Crowd-v1.6 is getting better at language! More infos on Discord.</p><button type="button" onclick="var n=this.parentElement;n.hidden=true;try{localStorage.setItem('news',n.querySelector('p').textContent.trim())}catch(e){}">Esconder</button></div>
+<header class="top"><a class="logo" href="../../pt/index.html" aria-label="CrowdGPT, página inicial"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
+<button type="button" class="menu-open" popovertarget="menu">Menu</button><nav id="menu" aria-label="Principal"><a href="../../pt/install/index.html">Instalar</a><a href="../../pt/docs/index.html">Docs</a><a href="../../pt/network/index.html">Rede</a><a href="../../pt/roadmap/index.html">Plano</a><a href="../../pt/people/index.html">Pessoas</a><a class="narrow" href="../../pt/give-text/index.html">Dar texto</a><a class="narrow" href="../../pt/contact/index.html">Contacto</a><a class="narrow" href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face</a><a href="https://github.com/Vxtzq/CrowdGPT">GitHub</a><div class="lang-row narrow"><a hreflang="en" lang="en" data-lang="en" href="../../console/index.html">English</a><a hreflang="pt-PT" lang="pt-PT" data-lang="pt" aria-current="true" data-offer="Também podes ler esta página em português.|Ler em português|Não, obrigado" href="../../pt/console/index.html">Português</a><a hreflang="es" lang="es" data-lang="es" data-offer="También puedes leer esta página en español.|Leer en español|No, gracias" href="../../es/console/index.html">Español</a><a hreflang="fr" lang="fr" data-lang="fr" data-offer="Cette page existe aussi en français.|Lire en français|Non merci" href="../../fr/console/index.html">Français</a><a hreflang="de" lang="de" data-lang="de" data-offer="Du kannst diese Seite auch auf Deutsch lesen.|Auf Deutsch lesen|Nein, danke" href="../../de/console/index.html">Deutsch</a><a hreflang="zh-Hans" lang="zh-Hans" data-lang="zh" data-offer="本页也有中文版。|阅读中文版|不用了" href="../../zh/console/index.html">中文</a><a hreflang="ja" lang="ja" data-lang="ja" data-offer="このページは日本語でも読めます。|日本語で読む|閉じる" href="../../ja/console/index.html">日本語</a></div></nav>
+<button type="button" class="lang-open" popovertarget="langs" aria-label="Língua: Português"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.700" d="M10 1.800a8.200 8.200 0 1 0 0 16.400 8.200 8.200 0 0 0 0-16.400zM1.800 10h16.400M10 1.800c-5 5-5 11.400 0 16.400 5-5 5-11.400 0-16.400"/></svg><span>Português</span></button>
+<button type="button" class="search-open" aria-haspopup="dialog"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M8.500 2.500a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM13 13l5 5"/></svg><span>Pesquisar</span><kbd>/</kbd></button><div popover id="langs" class="langs"><a hreflang="en" lang="en" data-lang="en" href="../../console/index.html">English</a><a hreflang="pt-PT" lang="pt-PT" data-lang="pt" aria-current="true" data-offer="Também podes ler esta página em português.|Ler em português|Não, obrigado" href="../../pt/console/index.html">Português</a><a hreflang="es" lang="es" data-lang="es" data-offer="También puedes leer esta página en español.|Leer en español|No, gracias" href="../../es/console/index.html">Español</a><a hreflang="fr" lang="fr" data-lang="fr" data-offer="Cette page existe aussi en français.|Lire en français|Non merci" href="../../fr/console/index.html">Français</a><a hreflang="de" lang="de" data-lang="de" data-offer="Du kannst diese Seite auch auf Deutsch lesen.|Auf Deutsch lesen|Nein, danke" href="../../de/console/index.html">Deutsch</a><a hreflang="zh-Hans" lang="zh-Hans" data-lang="zh" data-offer="本页也有中文版。|阅读中文版|不用了" href="../../zh/console/index.html">中文</a><a hreflang="ja" lang="ja" data-lang="ja" data-offer="このページは日本語でも読めます。|日本語で読む|閉じる" href="../../ja/console/index.html">日本語</a></div>
+<a class="talk" href="../../pt/console/index.html" aria-current="page">Consola</a></header>
+<main id="main"><div class="page"><div class="c-head"><h1 id="c-title">Consola</h1><button type="button" class="talk" id="c-leave" hidden>Terminar sessão</button></div>
+<div id="c-out"><p class="lead">Entra para veres o que os teus computadores já fizeram pelo modelo.</p>
+<div class="c-draft" id="c-draft" hidden><p>Isto é um rascunho do site, por isso aqui não dá para entrar. Só vai funcionar em crowdgpt.net.</p><button type="button" class="press" id="c-try">Ver um exemplo</button></div>
+<div class="install"><div>
+<form id="c-login" method="post"><fieldset disabled><h2>Entrar</h2>
+<label class="field" for="c-name">Nome da conta<input id="c-name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="20" required></label>
+<label class="field" for="c-pass">Palavra-passe<input id="c-pass" type="password" autocomplete="current-password" required></label>
+<button class="press">Entrar</button><p class="c-say" role="status"></p>
+<p>Ainda não tens conta? <button type="button" class="plain-button" data-to="c-new">Criar uma</button></p><p><button type="button" class="plain-button" data-to="c-lost">Esqueceste a palavra-passe?</button></p></fieldset></form>
+<form id="c-new" method="post" hidden><fieldset disabled><h2>Criar uma conta</h2>
+<label class="field" for="c-name2">Nome da conta<input id="c-name2" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="20" pattern="[\p{L}\p{N}_\-]+" required><small>De 3 a 20 letras, números, - ou _. Toda a gente o vê na página Pessoas.</small></label>
+<label class="field" for="c-mail">Email<input id="c-mail" type="email" autocomplete="email" required><small>Não aparece no site.</small></label>
+<label class="field" for="c-pass2">Palavra-passe<input id="c-pass2" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>Pelo menos 8 caracteres. Escolhe uma que não uses em mais lado nenhum.</small></label>
+<button class="press">Criar conta</button><p class="c-say" role="status"></p>
+<p>Já tens uma? <button type="button" class="plain-button" data-to="c-login">Entrar</button></p></fieldset></form>
+<form id="c-lost" method="post" hidden><fieldset disabled><h2>Esqueceste a palavra-passe?</h2>
+<div id="c-lost-on"><p class="c-help">Escreve o email da tua conta. Recebes um link para escolheres uma palavra-passe nova, que funciona durante 30 minutos.</p>
+<label class="field" for="c-mail2">Email<input id="c-mail2" type="email" autocomplete="email" required></label>
+<button class="press">Enviar o link</button></div>
+<p id="c-lost-off" class="c-help" hidden>O servidor ainda não consegue enviar emails, por isso, para já, não dá para recuperar a palavra-passe aqui. Pede ajuda no <a href="https://discord.gg/2Shwqj3Xpx">Discord</a>.</p>
+<p class="c-say" role="status"></p><p><button type="button" class="plain-button" data-to="c-login">Voltar ao início de sessão</button></p></fieldset></form>
+</div><aside><h2>Preciso de uma conta?</h2><ul><li>Não, podes participar sem conta</li><li>Com uma conta, o teu trabalho conta em teu nome</li><li>A mesma conta serve aqui e no programa</li></ul><p><a href="../../pt/docs/accounts/index.html">Mais sobre contas</a></p></aside></div></div>
+<div id="c-in" hidden><p class="c-draft" id="c-example" hidden>Isto é um exemplo. A pessoa e todos os números são inventados.</p>
+<div class="c-tabs" role="tablist" aria-label="Consola"><button type="button" role="tab" id="c-tab-over" aria-controls="c-over" aria-selected="true">Resumo</button><button type="button" role="tab" id="c-tab-set" aria-controls="c-set" aria-selected="false" tabindex="-1">Definições</button></div>
+<div id="c-over" role="tabpanel" aria-labelledby="c-tab-over"><p class="c-now" id="c-now"></p><p class="c-since" id="c-since" hidden></p>
+<dl class="nums" id="c-nums"></dl>
+<section class="sec" data-live><h2>Do teu computador para o modelo</h2><p class="live" id="c-act-say"></p>
+<div class="act" id="c-act"></div>
+<h3 id="c-way-title"></h3><ol class="way" id="c-way"></ol></section>
+<section class="sec" data-live><h2>A tua velocidade entre as de toda a gente</h2><p class="live" id="c-swarm-say"></p><div class="swarm" id="c-swarm"></div></section>
+<section class="sec" data-live id="c-race-sec"><h2>O lugar seguinte</h2><p class="live" id="c-race-say"></p><div class="race" id="c-race"></div></section>
+<section class="sec"><h2 id="c-days-title">Dia a dia</h2><p class="live" id="c-sum"></p><div class="days" id="c-days"></div>
+<details class="days-table"><summary>Ver os números numa tabela</summary><div class="table"><table><thead><tr><th scope="col">Dia</th><th scope="col">Tokens</th><th scope="col">Tarefas</th></tr></thead><tbody id="c-rows"></tbody></table></div></details></section>
+<section class="sec split"><div><h2>Juntar outro computador</h2><p>Instala lá o CrowdGPT e entra com a mesma conta. O trabalho de todos os teus computadores soma-se aqui.</p><p><a href="../../pt/install/index.html">Instalar o CrowdGPT</a></p></div>
+<div><h2>Confiança</h2><p id="c-trust"></p><p><a href="../../pt/docs/accounts/index.html">Como se calcula a confiança</a></p></div></section></div>
+<div id="c-set" role="tabpanel" aria-labelledby="c-tab-set" hidden><p class="c-draft" id="c-set-off" hidden>Estas definições precisam de uma versão mais recente do servidor. Até ela chegar, podes vê-las mas não mudá-las.</p>
+<div class="c-rows">
+<section data-set="username"><h2>Nome</h2><p class="c-value" id="c-v-username"></p><button type="button" class="talk">Mudar</button>
+<form hidden method="post"><label class="field" for="c-s-name">Nome novo<input id="c-s-name" name="username" autocomplete="off" autocapitalize="none" spellcheck="false" minlength="3" maxlength="20" pattern="[\p{L}\p{N}_\-]+" required><small>De 3 a 20 letras, números, - ou _. É o nome na página Pessoas e aquele com que entras. Mais ninguém pode ficar com o teu nome antigo durante 30 dias.</small></label>
+<label class="field" for="c-s-p1">A tua palavra-passe<input id="c-s-p1" name="password" type="password" autocomplete="current-password" required></label></form></section>
+<section data-set="email"><h2>Email</h2><p class="c-value" id="c-v-email"></p><button type="button" class="talk">Mudar</button>
+<form hidden method="post"><label class="field" for="c-s-mail">Email novo<input id="c-s-mail" name="email" type="email" autocomplete="email" required><small>Não aparece no site. É para lá que vai o link se te esqueceres da palavra-passe.</small></label>
+<label class="field" for="c-s-p2">A tua palavra-passe<input id="c-s-p2" name="password" type="password" autocomplete="current-password" required></label></form></section>
+<section data-set="newPassword"><h2>Palavra-passe</h2><p class="c-value">Não é mostrada</p><button type="button" class="talk">Mudar</button>
+<form hidden method="post"><label class="field" for="c-s-p3">A palavra-passe que tens agora<input id="c-s-p3" name="password" type="password" autocomplete="current-password" required></label>
+<label class="field" for="c-s-new">Palavra-passe nova<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>Pelo menos 8 caracteres. Escolhe uma que não uses em mais lado nenhum.</small></label>
+<label class="check" for="c-s-out"><input id="c-s-out" name="logoutOthers" type="checkbox"><span>Terminar também a sessão nos meus outros computadores. Deixam de treinar até voltares a entrar neles.</span></label></form></section>
+<section data-set="others"><h2>Outros computadores</h2><p class="c-value">Terminar a sessão em todo o lado menos aqui</p><button type="button" class="talk">Terminar sessão</button>
+<form hidden method="post"><p class="c-help">Usa isto se perdeste um computador ou entraste num que não é teu. Todos os outros computadores com esta conta deixam de treinar até voltares a entrar neles.</p></form></section>
+</div></div></div></div>
+</main>
+<footer><div class="in"><div class="foot-a"><a class="logo" href="../../pt/index.html" aria-label="CrowdGPT, página inicial"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>Software livre, com a licença GPL&#8209;3.0. Este site não usa cookies.</p>
+<fieldset class="theme"><legend>Cores</legend><label><input type="radio" name="theme" value="" checked><span>Sistema</span></label><label><input type="radio" name="theme" value="light"><span>Claro</span></label><label><input type="radio" name="theme" value="dark"><span>Escuro</span></label></fieldset></div>
+<nav aria-label="Participar"><h2>Participar</h2><a href="../../pt/install/index.html">Instalar</a><a href="../../pt/docs/first-task/index.html">A tua primeira tarefa</a><a href="../../pt/docs/is-it-safe/index.html">É seguro?</a><a href="../../pt/docs/uninstall/index.html">Parar ou desinstalar</a><a href="../../pt/give-text/index.html">Dar texto para aprender</a></nav>
+<nav aria-label="Compreender"><h2>Compreender</h2><a href="../../pt/docs/what-is-crowdgpt/index.html">O que é o CrowdGPT</a><a href="../../pt/docs/tasks/index.html">Como funciona uma tarefa</a><a href="../../pt/docs/limits/index.html">O que ainda falha</a><a href="../../pt/network/index.html">A rede agora</a><a href="../../pt/docs/questions/index.html">Perguntas comuns</a></nav>
+<nav aria-label="Projeto"><h2>Projeto</h2><a href="../../pt/roadmap/index.html">Plano</a><a href="../../pt/changelog/index.html">Registo de alterações</a><a href="../../pt/people/index.html">Pessoas</a><a href="../../pt/contact/index.html">Contacto</a><a href="https://github.com/Vxtzq/CrowdGPT">Código do programa</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">Código do servidor</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Modelo no Hugging Face</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Texto de treino no Hugging Face</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
+<dialog class="search" aria-label="Pesquisar"><form method="dialog"><input id="q" type="search" placeholder="Pesquisar na documentação" autocomplete="off" spellcheck="false" aria-label="Pesquisar na documentação" aria-controls="hits"><button class="close" value="close">Fechar</button></form><div id="hits" role="listbox" aria-label="Resultados"></div><p class="hint" aria-live="polite"></p></dialog>
+<script src="../../static/lang/pt.js"></script>
+<script src="../../static/console.js"></script>
+<script src="../../static/site.js"></script>
+</body>
+</html>

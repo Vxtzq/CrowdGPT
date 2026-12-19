@@ -26,6 +26,8 @@ sys.path.insert(0, str(REPO))
 import client  # noqa: E402
 
 HEADER = "X-Client-Tokens-Per-Sec"
+HEADER_BF16 = "X-Client-Tokens-Per-Sec-Bf16"
+HEADER_FP32 = "X-Client-Tokens-Per-Sec-Fp32"
 
 
 class _Base(unittest.TestCase):
@@ -53,26 +55,88 @@ class _Base(unittest.TestCase):
 class HeaderTest(_Base):
     def test_absent_before_any_measured_task(self):
         self.assertFalse(self.path.exists())
-        self.assertNotIn(HEADER, client._hardware_headers())
+        h = client._hardware_headers()
+        self.assertNotIn(HEADER, h)
+        self.assertNotIn(HEADER_BF16, h)
+        self.assertNotIn(HEADER_FP32, h)
 
     def test_present_after_one_task(self):
         self.record("fp32", 450.0)
-        self.assertEqual(client._hardware_headers().get(HEADER), "450")
+        h = client._hardware_headers()
+        self.assertEqual(h.get(HEADER), "450")
+        self.assertEqual(h.get(HEADER_FP32), "450")
+        self.assertNotIn(HEADER_BF16, h)
 
-    def test_slower_precision_is_reported(self):
-        self.record("bf16", 4267.0)
-        self.assertEqual(client._hardware_headers().get(HEADER), "4267")
-        self.record("fp32", 2001.0)
-        self.assertEqual(client._hardware_headers().get(HEADER), "2001")
+    def test_bf16_device_still_reports_the_slower_estimate(self):
+        # A device training in bf16 keeps the old min() cap on the legacy header while
+        # advertising each precision independently on the per-precision headers.
+        with mock.patch.object(client, "_pick_autocast", return_value=(True, None)):
+            self.record("bf16", 4267.0)
+            h = client._hardware_headers()
+            self.assertEqual(h.get(HEADER), "4267")
+            self.assertEqual(h.get(HEADER_BF16), "4267")
+            self.assertNotIn(HEADER_FP32, h)
+            self.record("fp32", 2001.0)
+            h = client._hardware_headers()
+            self.assertEqual(h.get(HEADER), "2001")
+            self.assertEqual(h.get(HEADER_BF16), "4267")
+            self.assertEqual(h.get(HEADER_FP32), "2001")
+
+    def test_fp32_device_ignores_a_stale_bf16_estimate(self):
+        # #338: a gfx10xx card trains in fp32 (bf16 there is emulated and ~5x slower). The bf16
+        # rate measured before the switch must not pin the legacy report at the slow value forever --
+        # the coordinator kept its pools at 208 steps because of it.
+        with mock.patch.object(client, "_pick_autocast", return_value=(False, None)):
+            self.record("bf16", 325.0)
+            h = client._hardware_headers()
+            self.assertNotIn(HEADER, h)  # nothing measured in fp32 yet
+            self.assertEqual(h.get(HEADER_BF16), "325")
+            self.assertNotIn(HEADER_FP32, h)
+            self.record("fp32", 1685.0)
+            h = client._hardware_headers()
+            self.assertEqual(h.get(HEADER), "1685")
+            self.assertEqual(h.get(HEADER_BF16), "325")
+            self.assertEqual(h.get(HEADER_FP32), "1685")
 
     def test_estimate_follows_recent_tasks(self):
         self.record("fp32", 400.0)
         self.record("fp32", 500.0)
-        self.assertEqual(client._hardware_headers().get(HEADER), "450")
+        h = client._hardware_headers()
+        self.assertEqual(h.get(HEADER), "450")
+        self.assertEqual(h.get(HEADER_FP32), "450")
+        self.assertNotIn(HEADER_BF16, h)
 
     def test_another_device_does_not_leak_in(self):
         self.record("fp32", 150.0, key="CPU|CPU")
-        self.assertNotIn(HEADER, client._hardware_headers())
+        h = client._hardware_headers()
+        self.assertNotIn(HEADER, h)
+        self.assertNotIn(HEADER_BF16, h)
+        self.assertNotIn(HEADER_FP32, h)
+
+    def test_malformed_precision_entries_are_ignored_and_read_once(self):
+        key = self.fn("_throughput_key")()
+        payload = {
+            "devices": {
+                key: {
+                    "bf16": {"tok_s": 1200.0, "at": 1},
+                    "fp32": {"tok_s": True, "at": 1},
+                    "bad_zero": {"tok_s": 0.0},
+                    "bad_neg": {"tok_s": -10.0},
+                    "bad_str": {"tok_s": "999"},
+                    "bad_shape": "not-a-dict",
+                    "fp16": {"tok_s": 500.0},
+                }
+            }
+        }
+        self.path.write_text(json.dumps(payload), encoding="utf-8")
+        with mock.patch.object(client, "_pick_autocast", return_value=(True, None)), \
+                mock.patch.object(client, "_load_throughput", wraps=client._load_throughput) as spy:
+            h = client._hardware_headers()
+        self.assertEqual(spy.call_count, 1)
+        self.assertEqual(h.get(HEADER), "500")
+        self.assertEqual(h.get(HEADER_BF16), "1200")
+        self.assertNotIn(HEADER_FP32, h)
+        self.assertNotIn("X-Client-Tokens-Per-Sec-Fp16", h)
 
 
 class ShortRunTest(_Base):
@@ -111,13 +175,28 @@ class PersistenceTest(_Base):
         env = dict(os.environ, PYTHONPATH=str(REPO))
         subprocess.run([sys.executable, "-c", code, str(self.path), str(out)], cwd=self.tmp.name,
                        env=env, check=True, timeout=300, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.assertEqual(json.loads(out.read_text(encoding="utf-8")).get(HEADER), "450")
+        hdrs = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(hdrs.get(HEADER), "450")
+        self.assertEqual(hdrs.get(HEADER_FP32), "450")
+        self.assertNotIn(HEADER_BF16, hdrs)
 
     def test_corrupt_file_is_ignored_and_replaced(self):
         self.path.write_text("{not json", encoding="utf-8")
         self.assertNotIn(HEADER, client._hardware_headers())
         self.record("fp32", 300.0)
         self.assertEqual(client._hardware_headers().get(HEADER), "300")
+
+
+class DirectMLKeyTest(_Base):
+    def test_directml_key_is_backend_only_and_adopts_legacy_entry(self):
+        with mock.patch.object(client, "train_backend", "DIRECTML"):
+            self.assertEqual(client._throughput_key(), "DIRECTML")
+            self.record("fp32", 450.0, key="DIRECTML|DIRECTML")
+            self.assertEqual(client._reported_tokens_per_sec(), 450.0)
+            self.assertEqual(client._reported_tokens_per_sec_by_precision(), {"fp32": 450.0})
+            self.record("fp32", 300.0)
+            devices = json.loads(self.path.read_text())["devices"]
+            self.assertIn("DIRECTML", devices)
 
 
 class TrainingLoopTest(unittest.TestCase):

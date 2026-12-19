@@ -3,6 +3,10 @@ name: checks
 permissions:
   contents: read
 
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
   pull_request:
@@ -11,33 +15,43 @@ on:
 
 jobs:
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     # A normal run takes under 2 min; a hung test otherwise holds the runner for hours.
     timeout-minutes: 5
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12"]
+      fail-fast: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The site-sync guard diffs against the base commit, which a
           # shallow clone does not have.
           fetch-depth: 0
+          persist-credentials: false
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
 
       - name: Python files compile
+        if: runner.os == 'Linux'
         run: git ls-files '*.py' | xargs python -m py_compile
 
       # Web UI route tests use FastAPI's TestClient and skip without it;
       # the compose test needs PyYAML. opentelemetry-api: see requirements.txt.
+      # pytest-xdist: pyproject.toml runs the suite on one worker per core.
       - name: Install web UI test dependencies
-        run: pip install fastapi uvicorn httpx pyyaml "opentelemetry-api<1.46"
+        run: pip install fastapi uvicorn httpx pyyaml "opentelemetry-api<1.46" pytest pytest-xdist
 
       # torch/numpy/requests are stubbed: no GPU, no network.
+      # Options (parallel run, output handling) come from [tool.pytest.ini_options] in pyproject.toml.
       - name: Unit tests
-        run: python -m unittest discover -s tests -v
+        run: python -m pytest
 
       - name: Website changes also land in docs/
+        if: runner.os == 'Linux'
         # GitHub Pages publishes docs/ only (source main:/docs), so a change
         # made only under website/ merges and then never appears on the site.
         # That happened with the status page; the guard refuses the next one.
@@ -51,13 +65,31 @@ jobs:
           python tools/check_site_sync.py --base "$BASE_SHA"
 
       - name: Shell scripts parse
+        if: runner.os == 'Linux'
         run: |
           bash -n install.sh
           bash -n docker/install-deps.sh
           bash -n docker/docker-entrypoint.sh
           bash -n docker/run.sh
 
+      - name: Shellcheck shell scripts
+        if: runner.os == 'Linux'
+        # --severity=error matches the hadolint failure-threshold below; style/warning
+        # findings (SC2034, SC2337) are pre-existing and must not redden every PR.
+        run: shellcheck --severity=error install.sh docker/install-deps.sh docker/docker-entrypoint.sh docker/run.sh
+
+      - name: Lint Dockerfiles
+        if: runner.os == 'Linux'
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with: {dockerfile: Dockerfile, failure-threshold: error}
+
+      - name: Lint ROCm base Dockerfile
+        if: runner.os == 'Linux'
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with: {dockerfile: docker/rocm-base.Dockerfile, failure-threshold: error}
+
       - name: Docker Compose overlays validate
+        if: runner.os == 'Linux'
         run: |
           for overlay in cuda cuda-noruntime rocm xpu cpu; do
             docker compose -f docker-compose.yml -f "docker-compose.${overlay}.yml" config -q
@@ -66,9 +98,11 @@ jobs:
 
       # Fails when client.py / client.html changed after the release was signed,
       # i.e. when clients that are behind would fail the update hash check.
-      # Contributors cannot sign releases in pull requests.
+      # Contributors cannot sign releases in pull requests, nor on their forks, where every
+      # pushed branch that touches the client would fail here.
       - name: Release signature matches client files
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        # Linux only, the signature covers the exact bytes of version.txt and a Windows checkout has CRLF.
+        if: runner.os == 'Linux' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !github.event.repository.fork
         run: python tools/sign_release.py verify
 
   # The job above stubs torch/numpy/requests, so every test that needs them is skipped there:
@@ -79,23 +113,30 @@ jobs:
     # A normal run takes under 2 min; a hung test otherwise holds the runner for hours.
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: requirements.txt
 
       # The same filter as docker/install-deps.sh: torch comes from the CPU index, no pywebview.
-      # pytest: 14 of the training tests import it and skip without it.
+      # pytest-xdist, pytest-cov: the parallel run and the coverage report configured in pyproject.toml.
       # cryptography: the round-certificate tests (test_ng_cert) skip without it.
       - name: Install the client's dependencies (CPU torch)
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           grep -Ev '^\s*(torch|torchvision|torchaudio|torch-directml|pywebview)(\s*[<>=!~].*)?$' \
               requirements.txt > "$RUNNER_TEMP/requirements.ci.txt"
-          pip install -r "$RUNNER_TEMP/requirements.ci.txt" httpx pyyaml pytest cryptography
+          pip install -r "$RUNNER_TEMP/requirements.ci.txt" httpx pyyaml pytest pytest-xdist pytest-cov cryptography
 
-      - name: Unit tests
-        run: python -m unittest discover -s tests -v
+      # Coverage is measured here only: the job above stubs torch, so most of the client does not run there.
+      - name: Unit tests with coverage
+        run: python -m pytest --cov --cov-report=term
+
+      - name: Coverage table in the job summary
+        if: always()
+        run: python -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY" || true

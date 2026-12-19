@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="fr" data-root="../../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Journal des modifications · CrowdGPT</title>
+<meta name="description" content="Toutes les versions du programme CrowdGPT, de la plus récente à la plus ancienne. Les numéros mènent à la modification sur GitHub. Les entrées sont en anglais.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Journal des modifications"><meta property="og:description" content="Toutes les versions du programme CrowdGPT, de la plus récente à la plus ancienne. Les numéros mènent à la modification sur GitHub. Les entrées sont en anglais."><meta property="og:type" content="website"><meta property="og:url" content="https://www.crowdgpt.net/fr/changelog/"><meta property="og:image" content="https://www.crowdgpt.net/static/card.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://www.crowdgpt.net/fr/changelog/">
+<link rel="alternate" hreflang="en" href="https://www.crowdgpt.net/changelog/"><link rel="alternate" hreflang="pt-PT" href="https://www.crowdgpt.net/pt/changelog/"><link rel="alternate" hreflang="es" href="https://www.crowdgpt.net/es/changelog/"><link rel="alternate" hreflang="fr" href="https://www.crowdgpt.net/fr/changelog/"><link rel="alternate" hreflang="de" href="https://www.crowdgpt.net/de/changelog/"><link rel="alternate" hreflang="zh-Hans" href="https://www.crowdgpt.net/zh/changelog/"><link rel="alternate" hreflang="ja" href="https://www.crowdgpt.net/ja/changelog/"><link rel="alternate" hreflang="x-default" href="https://www.crowdgpt.net/changelog/">
+<link rel="icon" type="image/svg+xml" href="../../static/icon.svg">
+<script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
+<script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
+<link rel="stylesheet" href="../../static/site.css">
+<link rel="alternate" type="application/atom+xml" title="CrowdGPT versions" href="../../changelog/feed.xml">
+</head>
+<body class="doc">
+<a class="skip" href="#main">Aller au texte</a>
+<div class="news"><p lang="en">Crowd-v1.6 is getting better at language! More infos on Discord.</p><button type="button" onclick="var n=this.parentElement;n.hidden=true;try{localStorage.setItem('news',n.querySelector('p').textContent.trim())}catch(e){}">Masquer</button></div>
+<header class="top"><a class="logo" href="../../fr/index.html" aria-label="CrowdGPT, accueil"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
+<button type="button" class="menu-open" popovertarget="menu">Menu</button><nav id="menu" aria-label="Principal"><a href="../../fr/install/index.html">Installer</a><a href="../../fr/docs/index.html" aria-current="page">Docs</a><a href="../../fr/network/index.html">Réseau</a><a href="../../fr/roadmap/index.html">Feuille de route</a><a href="../../fr/people/index.html">Personnes</a><a class="narrow" href="../../fr/give-text/index.html">Donner du texte</a><a class="narrow" href="../../fr/contact/index.html">Contact</a><a class="narrow" href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face</a><a href="https://github.com/Vxtzq/CrowdGPT">GitHub</a><div class="lang-row narrow"><a hreflang="en" lang="en" data-lang="en" href="../../changelog/index.html">English</a><a hreflang="pt-PT" lang="pt-PT" data-lang="pt" data-offer="Também podes ler esta página em português.|Ler em português|Não, obrigado" href="../../pt/changelog/index.html">Português</a><a hreflang="es" lang="es" data-lang="es" data-offer="También puedes leer esta página en español.|Leer en español|No, gracias" href="../../es/changelog/index.html">Español</a><a hreflang="fr" lang="fr" data-lang="fr" aria-current="true" data-offer="Cette page existe aussi en français.|Lire en français|Non merci" href="../../fr/changelog/index.html">Français</a><a hreflang="de" lang="de" data-lang="de" data-offer="Du kannst diese Seite auch auf Deutsch lesen.|Auf Deutsch lesen|Nein, danke" href="../../de/changelog/index.html">Deutsch</a><a hreflang="zh-Hans" lang="zh-Hans" data-lang="zh" data-offer="本页也有中文版。|阅读中文版|不用了" href="../../zh/changelog/index.html">中文</a><a hreflang="ja" lang="ja" data-lang="ja" data-offer="このページは日本語でも読めます。|日本語で読む|閉じる" href="../../ja/changelog/index.html">日本語</a></div></nav>
+<button type="button" class="lang-open" popovertarget="langs" aria-label="Langue: Français"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.700" d="M10 1.800a8.200 8.200 0 1 0 0 16.400 8.200 8.200 0 0 0 0-16.400zM1.800 10h16.400M10 1.800c-5 5-5 11.400 0 16.400 5-5 5-11.400 0-16.400"/></svg><span>Français</span></button>
+<button type="button" class="search-open" aria-haspopup="dialog"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M8.500 2.500a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM13 13l5 5"/></svg><span>Rechercher</span><kbd>/</kbd></button><div popover id="langs" class="langs"><a hreflang="en" lang="en" data-lang="en" href="../../changelog/index.html">English</a><a hreflang="pt-PT" lang="pt-PT" data-lang="pt" data-offer="Também podes ler esta página em português.|Ler em português|Não, obrigado" href="../../pt/changelog/index.html">Português</a><a hreflang="es" lang="es" data-lang="es" data-offer="También puedes leer esta página en español.|Leer en español|No, gracias" href="../../es/changelog/index.html">Español</a><a hreflang="fr" lang="fr" data-lang="fr" aria-current="true" data-offer="Cette page existe aussi en français.|Lire en français|Non merci" href="../../fr/changelog/index.html">Français</a><a hreflang="de" lang="de" data-lang="de" data-offer="Du kannst diese Seite auch auf Deutsch lesen.|Auf Deutsch lesen|Nein, danke" href="../../de/changelog/index.html">Deutsch</a><a hreflang="zh-Hans" lang="zh-Hans" data-lang="zh" data-offer="本页也有中文版。|阅读中文版|不用了" href="../../zh/changelog/index.html">中文</a><a hreflang="ja" lang="ja" data-lang="ja" data-offer="このページは日本語でも読めます。|日本語で読む|閉じる" href="../../ja/changelog/index.html">日本語</a></div>
+<a class="talk" href="../../fr/console/index.html">Console</a></header>
+<main id="main"><div class="doc-grid"><nav class="side" aria-label="Documentation"><details data-side><summary>Toutes les pages</summary><h2>Pour commencer</h2><ul><li><a href="../../fr/docs/what-is-crowdgpt/index.html">Ce qu’est CrowdGPT</a></li><li><a href="../../fr/docs/requirements/index.html">Vérifier votre ordinateur</a></li><li><a href="../../fr/docs/first-task/index.html">Votre première tâche</a></li><li><a href="../../fr/docs/is-it-safe/index.html">Est-ce sans danger ?</a></li><li><a href="../../fr/docs/uninstall/index.html">Arrêter ou désinstaller</a></li><li><a href="../../fr/docs/questions/index.html">Questions fréquentes</a></li></ul><h2>Utilisation</h2><ul><li><a href="../../fr/docs/settings/index.html">Réglages</a></li><li><a href="../../fr/docs/command-line/index.html">Ligne de commande</a></li><li><a href="../../fr/docs/several-gpus/index.html">Plusieurs cartes graphiques</a></li><li><a href="../../fr/docs/docker/index.html">Docker</a></li><li><a href="../../fr/docs/accounts/index.html">Comptes et confiance</a></li><li><a href="../../fr/docs/updates/index.html">Mises à jour</a></li><li><a href="../../fr/docs/troubleshooting/index.html">Dépannage</a></li></ul><h2>Fonctionnement</h2><ul><li><a href="../../fr/docs/tasks/index.html">Tâches et groupes</a></li><li><a href="../../fr/docs/comparing-results/index.html">Comparer les résultats</a></li><li><a href="../../fr/docs/merging/index.html">Fusionner les résultats</a></li><li><a href="../../fr/docs/the-model/index.html">Le modèle</a></li><li><a href="../../fr/docs/training-data/index.html">Texte d’entraînement</a></li><li><a href="../../fr/docs/limits/index.html">Limites connues</a></li></ul><h2>Architecture</h2><ul><li><a href="../../fr/docs/architecture/index.html">Le système complet</a></li><li><a href="../../fr/docs/inside-the-program/index.html">Dans le client</a></li><li><a href="../../fr/docs/inside-the-server/index.html">Dans le serveur</a></li></ul><h2>Construire dessus</h2><ul><li><a href="../../fr/docs/use-the-model/index.html">Utiliser le modèle</a></li><li><a href="../../fr/docs/contribute-code/index.html">Contribuer au code</a></li><li><a href="../../fr/docs/run-a-server/index.html">Avoir votre propre serveur</a></li></ul><h2>Référence</h2><ul><li><a href="../../fr/docs/environment-variables/index.html">Variables d’environnement</a></li><li><a href="../../fr/docs/files/index.html">Fichiers et dossiers</a></li><li><a href="../../fr/docs/public-data/index.html">Données publiques</a></li><li><a href="../../fr/changelog/index.html" aria-current="page">Journal des modifications</a></li><li><a href="../../fr/docs/glossary/index.html">Glossaire</a></li></ul></details></nav><article><p class="crumb"><a href="../../fr/docs/index.html">Docs</a> / Référence</p><h1>Journal des modifications</h1><p class="lead">Toutes les versions du programme CrowdGPT, de la plus récente à la plus ancienne. Les numéros mènent à la modification sur GitHub. Les entrées sont en anglais.</p><p class="rel-follow">Suivez les nouvelles versions avec le <a href="../../changelog/feed.xml">flux Atom</a> ou sur <a href="https://github.com/Vxtzq/CrowdGPT/releases">GitHub</a>.</p>
+<!-- changelog:versions -->
+<div class="rel-tabs"><a class="rel-tab" href="#client">Client</a><a class="rel-tab" href="#server">Serveur</a></div>
+<div class="rel-panel" id="client">
+<section class="rel" aria-labelledby="v4-35">
+<h2 id="v4-35"><span class="rel-num">4.35</span><time datetime="2026-12-19">19 décembre 2026</time><span class="rel-badge">Dernière</span><a class="anchor" href="#v4-35" aria-label="Lien vers la version 4.35">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The client now reports measured bf16 and fp32 training speeds separately alongside the combined throughput figure (<a href="https://github.com/Vxtzq/CrowdGPT/pull/354">354</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-34">
+<h2 id="v4-34"><span class="rel-num">4.34</span><time datetime="2026-12-19">19 décembre 2026</time><a class="anchor" href="#v4-34" aria-label="Lien vers la version 4.34">#</a></h2>
+<p class="rel-note" lang="en">Internal changes only.</p>
+</section>
+<section class="rel" aria-labelledby="v4-33">
+<h2 id="v4-33"><span class="rel-num">4.33</span><time datetime="2026-12-18">18 décembre 2026</time><a class="anchor" href="#v4-33" aria-label="Lien vers la version 4.33">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>On Windows, the installer adds the <code>crowdgpt</code> and <code>crowdgpt-uninstall</code> commands, so the program can be started from a new terminal, as on Linux and macOS (<a href="https://github.com/Vxtzq/CrowdGPT/pull/340">340</a>).</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>On Macs with an M-series Max or Ultra chip, training now uses attention kernels ported from Apple’s MLX, about 11% faster on an M1 Max. Other Macs keep the previous kernel and can try the new one with <code>CROWDGPT_ATTN=mlx_metal</code> (<a href="https://github.com/Vxtzq/CrowdGPT/pull/336">336</a>).</li><li>On AMD RDNA1 and RDNA2 cards (<code>gfx10xx</code>) under ROCm, training now runs in fp32, because these cards only emulate bf16. On a PRO V620 this made training about five times faster. <code>CROWDGPT_AUTOCAST=bf16</code> keeps the previous behaviour (<a href="https://github.com/Vxtzq/CrowdGPT/pull/338">338</a>).</li><li>On AMD cards with the <code>gfx1030</code> chip under ROCm, such as the RX 6800, RX 6900 XT and PRO V620, attention now uses CrowdGPT’s chunked kernel instead of PyTorch’s slow fallback, about 15% faster on a PRO V620. Other RDNA2 cards can opt in with <code>CROWDGPT_ROCM_SDPA=0</code> (<a href="https://github.com/Vxtzq/CrowdGPT/pull/339">339</a>).</li><li>On Windows with DirectML, the client now reports the name of the graphics card instead of <code>DIRECTML</code>, so the network page can group AMD cards by family (<a href="https://github.com/Vxtzq/CrowdGPT/pull/341">341</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>When the graphics card runs out of memory and the program falls back to the processor, it first checks that the model fits in the computer’s memory. A setup that would not fit is refused before training starts (<a href="https://github.com/Vxtzq/CrowdGPT/pull/281">281</a>).</li><li>Computers with an AMD graphics chip that the installed PyTorch has no code for, such as the Vega graphics in a Ryzen 7 5700G, no longer crash. The program moves on to the next option, usually the processor, and the log says why. <code>--doctor</code> shows such a chip as a failed check instead of crashing (<a href="https://github.com/Vxtzq/CrowdGPT/pull/331">331</a>).</li><li>Uploading a finished task over a slow connection no longer fails halfway. The upload only gives up when nothing has moved for several minutes, so slower home connections can deliver their results again (<a href="https://github.com/Vxtzq/CrowdGPT/pull/332">332</a>).</li><li><code>crowdgpt-uninstall --keep-data</code> now keeps <code>logs/</code> as well as <code>checkpoints/</code> and the client state, and on Windows it no longer deletes the whole install folder. The kept <code>crowdgpt-uninstall</code> command and Settings entry stay available for a later second run, and uninstalling from the command prompt no longer ends with a batch file error (<a href="https://github.com/Vxtzq/CrowdGPT/pull/351">351</a>).</li><li>Starting the web interface with <code>--web-autostart</code> now shows live graphics card memory in the side bar instead of leaving the backend set to auto (<a href="https://github.com/Vxtzq/CrowdGPT/pull/352">352</a>).</li><li>On AMD Radeon RX 7900 / PRO W7800 (<code>gfx1100</code>) cards under ROCm, CrowdGPT now uses rocBLAS by default to avoid a severe fp32 slowdown in hipBLASLt. Set <code>CROWDGPT_ROCM_BLAS=default</code> to keep PyTorch’s default (<a href="https://github.com/Vxtzq/CrowdGPT/pull/353">353</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-31">
+<h2 id="v4-31"><span class="rel-num">4.31</span><time datetime="2026-12-16">16 décembre 2026</time><a class="anchor" href="#v4-31" aria-label="Lien vers la version 4.31">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>On the Overview, the daily and weekly leaderboard shows each person’s average tokens a second and a line for everyone, and the network part gives the date the model would reach 100 billion tokens at the pace of the last 7 days (<a href="https://github.com/Vxtzq/CrowdGPT/pull/323">323</a>).</li><li>The graphics card box in the side bar shows memory on AMD, Intel and Apple too, and the temperature where the system gives it (<a href="https://github.com/Vxtzq/CrowdGPT/pull/321">321</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>After you press Stop, the Cross-check step finishes instead of waiting for your pool forever (<a href="https://github.com/Vxtzq/CrowdGPT/pull/319">319</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-30">
+<h2 id="v4-30"><span class="rel-num">4.30</span><time datetime="2026-12-14">14 décembre 2026</time><a class="anchor" href="#v4-30" aria-label="Lien vers la version 4.30">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The window has the new logo and colours (<a href="https://github.com/Vxtzq/CrowdGPT/pull/316">316</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-29">
+<h2 id="v4-29"><span class="rel-num">4.29</span><time datetime="2026-12-14">14 décembre 2026</time><a class="anchor" href="#v4-29" aria-label="Lien vers la version 4.29">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>If training pauses because free memory is low, the list on the Overview page says why (<a href="https://github.com/Vxtzq/CrowdGPT/pull/314">314</a>).</li><li>You can press Stop while the program waits for the server (<a href="https://github.com/Vxtzq/CrowdGPT/pull/308">308</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>On Windows, the window no longer freezes at some starts (<a href="https://github.com/Vxtzq/CrowdGPT/pull/313">313</a>).</li><li>Training doesn’t pause any more when free memory drops for a moment (<a href="https://github.com/Vxtzq/CrowdGPT/pull/315">315</a>).</li><li>Choosing Update automatically no longer starts training by itself (<a href="https://github.com/Vxtzq/CrowdGPT/pull/298">298</a>).</li><li><code>--no-tokenizer</code> also works when you start from the window (<a href="https://github.com/Vxtzq/CrowdGPT/pull/312">312</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-28">
+<h2 id="v4-28"><span class="rel-num">4.28</span><time datetime="2026-12-13">13 décembre 2026</time><a class="anchor" href="#v4-28" aria-label="Lien vers la version 4.28">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The notice about a new version also appears while the window is open and not training (<a href="https://github.com/Vxtzq/CrowdGPT/pull/297">297</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>Updates now arrive even when the program trains without a break. It waits for the upload in progress, then updates (<a href="https://github.com/Vxtzq/CrowdGPT/pull/293">293</a>).</li><li>On Windows, a hidden check no longer opens a console window every few seconds (<a href="https://github.com/Vxtzq/CrowdGPT/pull/291">291</a>).</li><li>The installer copes with a damaged download cache (<a href="https://github.com/Vxtzq/CrowdGPT/pull/296">296</a>) and no longer shows a needless error on Linux (<a href="https://github.com/Vxtzq/CrowdGPT/pull/294">294</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-27">
+<h2 id="v4-27"><span class="rel-num">4.27</span><time datetime="2026-12-13">13 décembre 2026</time><a class="anchor" href="#v4-27" aria-label="Lien vers la version 4.27">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>You can choose several graphics cards in the window (<a href="https://github.com/Vxtzq/CrowdGPT/pull/290">290</a>).</li><li>Your username is at the top of the side menu (<a href="https://github.com/Vxtzq/CrowdGPT/pull/285">285</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The Overview page repairs itself when one of its files is missing or old (<a href="https://github.com/Vxtzq/CrowdGPT/pull/288">288</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-26">
+<h2 id="v4-26"><span class="rel-num">4.26</span><time datetime="2026-12-13">13 décembre 2026</time><a class="anchor" href="#v4-26" aria-label="Lien vers la version 4.26">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The Overview page fits in smaller windows (<a href="https://github.com/Vxtzq/CrowdGPT/pull/279">279</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-25">
+<h2 id="v4-25"><span class="rel-num">4.25</span><time datetime="2026-12-13">13 décembre 2026</time><a class="anchor" href="#v4-25" aria-label="Lien vers la version 4.25">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>A new Overview page with the task in progress, your last 12 hours, the network and the leaderboard (<a href="https://github.com/Vxtzq/CrowdGPT/pull/268">268</a>).</li><li>Stop after current task (<a href="https://github.com/Vxtzq/CrowdGPT/pull/266">266</a>).</li><li>A mode for NVIDIA cards with 2 GB of memory (<a href="https://github.com/Vxtzq/CrowdGPT/pull/253">253</a>).</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Faster on Apple computers (<a href="https://github.com/Vxtzq/CrowdGPT/pull/245">245</a>) and when memory is tight (<a href="https://github.com/Vxtzq/CrowdGPT/pull/243">243</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>A finished task is no longer lost when the server is briefly away (<a href="https://github.com/Vxtzq/CrowdGPT/pull/270">270</a>, <a href="https://github.com/Vxtzq/CrowdGPT/pull/272">272</a>, <a href="https://github.com/Vxtzq/CrowdGPT/pull/273">273</a>).</li><li>AMD cards on Linux receive updates like the others (<a href="https://github.com/Vxtzq/CrowdGPT/pull/257">257</a>).</li></ul>
+<h3 class="rel-kind">Sécurité</h3>
+<ul lang="en"><li>The model is only accepted from Hugging Face’s own address (<a href="https://github.com/Vxtzq/CrowdGPT/pull/275">275</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-24">
+<h2 id="v4-24"><span class="rel-num">4.24</span><time datetime="2026-12-10">10 décembre 2026</time><a class="anchor" href="#v4-24" aria-label="Lien vers la version 4.24">#</a></h2>
+<p class="rel-note" lang="en">This is the oldest version the server still accepts.</p>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Smaller uploads for the lookup table (<a href="https://github.com/Vxtzq/CrowdGPT/pull/261">261</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-23">
+<h2 id="v4-23"><span class="rel-num">4.23</span><time datetime="2026-12-07">7 décembre 2026</time><a class="anchor" href="#v4-23" aria-label="Lien vers la version 4.23">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The model blocks that stay on the graphics card are compiled on every kind of device, with no setting needed, which makes training faster (<a href="https://github.com/Vxtzq/CrowdGPT/pull/240">240</a>).</li><li>When the server asks for it, the learning rate rises gradually over the first steps of a task, so a fresh pool starts more steadily (<a href="https://github.com/Vxtzq/CrowdGPT/pull/241">241</a>, <a href="https://github.com/Vxtzq/CrowdGPT/pull/242">242</a>).</li><li>Training uses a higher learning rate.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-22">
+<h2 id="v4-22"><span class="rel-num">4.22</span><time datetime="2026-12-07">7 décembre 2026</time><a class="anchor" href="#v4-22" aria-label="Lien vers la version 4.22">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>Laptops with a 2 GB GeForce MX250 can train, with a low-memory mode written for that card. Its extra files arrive with the signed update (<a href="https://github.com/Vxtzq/CrowdGPT/pull/237">237</a>, <a href="https://github.com/Vxtzq/CrowdGPT/pull/239">239</a>).</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The program follows the learning rate the server sets for each pool (<a href="https://github.com/Vxtzq/CrowdGPT/pull/238">238</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-21">
+<h2 id="v4-21"><span class="rel-num">4.21</span><time datetime="2026-12-06">6 décembre 2026</time><a class="anchor" href="#v4-21" aria-label="Lien vers la version 4.21">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The program downloads and trains the Crowd-v1.6 model.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-20">
+<h2 id="v4-20"><span class="rel-num">4.20</span><time datetime="2026-12-06">6 décembre 2026</time><a class="anchor" href="#v4-20" aria-label="Lien vers la version 4.20">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The loss head chooses its own memory setting instead of following the model blocks, so the speed-up from 4.18 applies on more computers (<a href="https://github.com/Vxtzq/CrowdGPT/pull/233">233</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The engram optimizer no longer reserves more memory than the table has rows, and a resumed task puts its state on the right device (<a href="https://github.com/Vxtzq/CrowdGPT/pull/234">234</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-19">
+<h2 id="v4-19"><span class="rel-num">4.19</span><time datetime="2026-12-06">6 décembre 2026</time><a class="anchor" href="#v4-19" aria-label="Lien vers la version 4.19">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>The installer adds an uninstaller on Windows, Linux and macOS. It can keep your data with <code>--keep-data</code> (<a href="https://github.com/Vxtzq/CrowdGPT/pull/231">231</a>, <a href="https://github.com/Vxtzq/CrowdGPT/pull/232">232</a>).</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Training needs much less memory. The engram optimizer keeps state only for the rows a task touches, about 2.4 GB less per task, and the 32 torch compile workers are gone.</li><li>Memory the program frees goes back to the system on Windows too, not only on Linux.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-18">
+<h2 id="v4-18"><span class="rel-num">4.18</span><time datetime="2026-12-06">6 décembre 2026</time><a class="anchor" href="#v4-18" aria-label="Lien vers la version 4.18">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>A Stop after current task button, or the x key in the terminal dashboard, stops training once the current task has finished and uploaded. Pressing it again cancels.</li><li>The Docker container keeps its own copy of the program up to date, and a Compose file runs the prebuilt ROCm images (<a href="https://github.com/Vxtzq/CrowdGPT/pull/223">223</a>).</li><li>Prebuilt ROCm images are published for the RDNA2, RDNA3 and RDNA3.5 families (<a href="https://github.com/Vxtzq/CrowdGPT/pull/228">228</a>).</li><li>With <code>--gpus</code>, one task can use several graphics cards by splitting its micro-batches between them (<a href="https://github.com/Vxtzq/CrowdGPT/pull/230">230</a>).</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Remember me is ticked by default, so a restart no longer shows the sign-in page.</li><li>When there is enough memory, the loss head is no longer recomputed during training, which is much faster on Macs (<a href="https://github.com/Vxtzq/CrowdGPT/pull/225">225</a>).</li><li>On Macs, the largest step of the loss head runs in slices, which is several times faster (<a href="https://github.com/Vxtzq/CrowdGPT/pull/226">226</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The program no longer signs you out by itself. When the server refuses the session it waits and tries again, and only Logout signs you out.</li><li>On Linux, a window that falls back to the sign-in page while you are signed in is noticed within about 12 seconds and the session is put back.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-17">
+<h2 id="v4-17"><span class="rel-num">4.17</span><time datetime="2026-12-05">5 décembre 2026</time><a class="anchor" href="#v4-17" aria-label="Lien vers la version 4.17">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The startup check, the report to the server and training agree on whether bitsandbytes works.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-16">
+<h2 id="v4-16"><span class="rel-num">4.16</span><time datetime="2026-12-05">5 décembre 2026</time><a class="anchor" href="#v4-16" aria-label="Lien vers la version 4.16">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>Several training bugs that held back model quality are fixed, in the optimizer, in offloading, in gradient accumulation and in the outer momentum (<a href="https://github.com/Vxtzq/CrowdGPT/pull/222">222</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-15">
+<h2 id="v4-15"><span class="rel-num">4.15</span><time datetime="2026-12-05">5 décembre 2026</time><a class="anchor" href="#v4-15" aria-label="Lien vers la version 4.15">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>Macs no longer crash on the embedding step, which used a number format their graphics chip does not have (<a href="https://github.com/Vxtzq/CrowdGPT/pull/221">221</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-14">
+<h2 id="v4-14"><span class="rel-num">4.14</span><time datetime="2026-12-05">5 décembre 2026</time><a class="anchor" href="#v4-14" aria-label="Lien vers la version 4.14">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The error feedback of compressed uploads starts again from zero with each task.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-13">
+<h2 id="v4-13"><span class="rel-num">4.13</span><time datetime="2026-12-05">5 décembre 2026</time><a class="anchor" href="#v4-13" aria-label="Lien vers la version 4.13">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Each training step keeps only a tenth of the shift that every row of the embedding table receives, which had been growing the table for little gain. It started about six hours after the release, so everyone could update first, and <code>CROWDGPT_EMB_SHARED=1</code> turns it off.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-12">
+<h2 id="v4-12"><span class="rel-num">4.12</span><time datetime="2026-12-05">5 décembre 2026</time><a class="anchor" href="#v4-12" aria-label="Lien vers la version 4.12">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>Docker images for the processor, CUDA and Intel XPU are published on GitHub, along with a signed ROCm image for each AMD family (<a href="https://github.com/Vxtzq/CrowdGPT/pull/212">212</a>, <a href="https://github.com/Vxtzq/CrowdGPT/pull/219">219</a>).</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The tab icon is the hexagon without a letter (<a href="https://github.com/Vxtzq/CrowdGPT/pull/214">214</a>).</li><li>A missing client.html is restored only from the signed release (<a href="https://github.com/Vxtzq/CrowdGPT/pull/216">216</a>).</li><li>A change of graphics card or backend applies from the next round instead of stopping the current one (<a href="https://github.com/Vxtzq/CrowdGPT/pull/217">217</a>).</li><li>The theme settings say which mode a custom theme applies to (<a href="https://github.com/Vxtzq/CrowdGPT/pull/218">218</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>After a failed sign-in, the Sign in, Create account and Continue anonymously buttons no longer stay disabled until a restart, and dashboard errors show text instead of a translation key (<a href="https://github.com/Vxtzq/CrowdGPT/pull/214">214</a>).</li><li>Changes from 4.10 that were lost in a merge are back, such as the cache cleanup that waits for the weights and the per-card cleanup with <code>--gpu</code> (<a href="https://github.com/Vxtzq/CrowdGPT/pull/214">214</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-11">
+<h2 id="v4-11"><span class="rel-num">4.11</span><time datetime="2026-12-04">4 décembre 2026</time><a class="anchor" href="#v4-11" aria-label="Lien vers la version 4.11">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The desktop window shows its text again. In 4.10 the page had a broken script block and every label was empty.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-10">
+<h2 id="v4-10"><span class="rel-num">4.10</span><time datetime="2026-12-04">4 décembre 2026</time><a class="anchor" href="#v4-10" aria-label="Lien vers la version 4.10">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>The sign-in screen shows which coordinator you are connecting to (<a href="https://github.com/Vxtzq/CrowdGPT/pull/194">194</a>).</li><li>Diagnostic logs are kept across runs, with a size limit (<a href="https://github.com/Vxtzq/CrowdGPT/pull/200">200</a>).</li><li>The program tells the server how fast it trains, in tokens a second (<a href="https://github.com/Vxtzq/CrowdGPT/pull/205">205</a>).</li><li><code>--gpu N</code> runs one headless worker per graphics card from a single install (<a href="https://github.com/Vxtzq/CrowdGPT/pull/210">210</a>).</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Training respects the memory limit of a container (<a href="https://github.com/Vxtzq/CrowdGPT/pull/193">193</a>).</li><li>The dashboard respects updates that a launcher manages (<a href="https://github.com/Vxtzq/CrowdGPT/pull/195">195</a>).</li><li>A new task no longer starts in the last minutes of a round, which are kept for uploads (<a href="https://github.com/Vxtzq/CrowdGPT/pull/198">198</a>).</li><li>The tab icon is the CrowdGPT hexagon (<a href="https://github.com/Vxtzq/CrowdGPT/pull/204">204</a>).</li><li>A cohort’s data slice is read once per pass, sized to the task (<a href="https://github.com/Vxtzq/CrowdGPT/pull/206">206</a>).</li><li>The memory planner can turn activation checkpointing off again when there is room, and says so in the log (<a href="https://github.com/Vxtzq/CrowdGPT/pull/207">207</a>).</li><li>The 2-bit uploads use all four codes for the largest values (<a href="https://github.com/Vxtzq/CrowdGPT/pull/208">208</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>A task’s checkpoint is saved again when several optimizers are in use, so a restart can resume it (<a href="https://github.com/Vxtzq/CrowdGPT/pull/181">181</a>).</li><li>"Downloading weights" is logged only when weights are actually downloaded (<a href="https://github.com/Vxtzq/CrowdGPT/pull/190">190</a>).</li><li><code>--doctor</code> looks at the saved session for the right coordinator and checks the install without writing to it (<a href="https://github.com/Vxtzq/CrowdGPT/pull/191">191</a>, <a href="https://github.com/Vxtzq/CrowdGPT/pull/196">196</a>).</li><li>Upload errors that will not go away are reported instead of retried (<a href="https://github.com/Vxtzq/CrowdGPT/pull/192">192</a>).</li><li>The cache is cleaned only when the weights are needed, never during an upload (<a href="https://github.com/Vxtzq/CrowdGPT/pull/197">197</a>).</li><li>Dashboard actions that fail say so (<a href="https://github.com/Vxtzq/CrowdGPT/pull/199">199</a>).</li><li>Closing the desktop window during an upload lets the upload finish first (<a href="https://github.com/Vxtzq/CrowdGPT/pull/201">201</a>).</li><li>The theme, custom CSS and tab icon are remembered between runs (<a href="https://github.com/Vxtzq/CrowdGPT/pull/202">202</a>).</li><li>The program never takes a training step with, or uploads, weights that contain NaN or infinite values (<a href="https://github.com/Vxtzq/CrowdGPT/pull/209">209</a>).</li><li>On Linux, triton loads before the desktop window opens (<a href="https://github.com/Vxtzq/CrowdGPT/pull/213">213</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-9">
+<h2 id="v4-9"><span class="rel-num">4.9</span><time datetime="2026-12-02">2 décembre 2026</time><a class="anchor" href="#v4-9" aria-label="Lien vers la version 4.9">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>A round is no longer lost to the upload compression, and the program says why the server refused an upload (<a href="https://github.com/Vxtzq/CrowdGPT/pull/189">189</a>).</li><li>A round that ends during a download no longer counts as if you had pressed Stop (<a href="https://github.com/Vxtzq/CrowdGPT/pull/189">189</a>).</li><li>The data slice moves on once it has been covered, instead of after a fixed 500 steps (<a href="https://github.com/Vxtzq/CrowdGPT/pull/189">189</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-8">
+<h2 id="v4-8"><span class="rel-num">4.8</span><time datetime="2026-12-01">1 décembre 2026</time><a class="anchor" href="#v4-8" aria-label="Lien vers la version 4.8">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The compression module for uploads comes with the signed update, so installs from before it existed no longer fail when the server asks for compressed uploads (<a href="https://github.com/Vxtzq/CrowdGPT/pull/182">182</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-7">
+<h2 id="v4-7"><span class="rel-num">4.7</span><time datetime="2026-12-01">1 décembre 2026</time><a class="anchor" href="#v4-7" aria-label="Lien vers la version 4.7">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>Uploads can use SparseLoCo, a 2-bit format that keeps the largest values of each block, which makes them much smaller (<a href="https://github.com/Vxtzq/CrowdGPT/pull/177">177</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-6">
+<h2 id="v4-6"><span class="rel-num">4.6</span><time datetime="2026-12-01">1 décembre 2026</time><a class="anchor" href="#v4-6" aria-label="Lien vers la version 4.6">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>The web page can be restyled with a pasted theme, and its tab icon can be an emoji or an image that shows training progress as a ring (<a href="https://github.com/Vxtzq/CrowdGPT/pull/165">165</a>).</li><li>The server can choose the upload format for each task, and a format you set yourself still wins (<a href="https://github.com/Vxtzq/CrowdGPT/pull/176">176</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>Windows shortcuts have a real icon and group with the program on the taskbar (<a href="https://github.com/Vxtzq/CrowdGPT/pull/163">163</a>).</li><li><code>CROWDGPT_SPARSE_FEEDBACK=0</code> turns error feedback off for compressed uploads, as it said it did (<a href="https://github.com/Vxtzq/CrowdGPT/pull/172">172</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-5">
+<h2 id="v4-5"><span class="rel-num">4.5</span><time datetime="2026-11-29">29 novembre 2026</time><a class="anchor" href="#v4-5" aria-label="Lien vers la version 4.5">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The program no longer signs you out for no reason.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-4">
+<h2 id="v4-4"><span class="rel-num">4.4</span><time datetime="2026-11-29">29 novembre 2026</time><a class="anchor" href="#v4-4" aria-label="Lien vers la version 4.4">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>On first launch the program asks once how to handle updates, never, ask first or automatic, and installs nothing before you answer. <code>CROWDGPT_UPDATE_POLICY</code> overrides the choice.</li><li>With <code>--web</code>, the program shows its page in a browser behind a token, also inside Docker (<a href="https://github.com/Vxtzq/CrowdGPT/pull/156">156</a>, <a href="https://github.com/Vxtzq/CrowdGPT/pull/162">162</a>).</li><li>Optimizer offload keeps the Adam state in system memory on CUDA, so small cards keep more of the model on the graphics card (<a href="https://github.com/Vxtzq/CrowdGPT/pull/161">161</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-3">
+<h2 id="v4-3"><span class="rel-num">4.3</span><time datetime="2026-11-27">27 novembre 2026</time><a class="anchor" href="#v4-3" aria-label="Lien vers la version 4.3">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The Windows app no longer shows as not responding.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-2">
+<h2 id="v4-2"><span class="rel-num">4.2</span><time datetime="2026-11-27">27 novembre 2026</time><a class="anchor" href="#v4-2" aria-label="Lien vers la version 4.2">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>Clients on 3.9 can update again, because client.py and client.html are served with the line endings their signed hashes expect (<a href="https://github.com/Vxtzq/CrowdGPT/pull/150">150</a>).</li><li>Cohort training moves through each data chunk instead of training on its first 10 MiB every time (<a href="https://github.com/Vxtzq/CrowdGPT/pull/152">152</a>).</li><li>The installer works on Chinese, Japanese and Korean Windows, where it failed to read requirements.txt (<a href="https://github.com/Vxtzq/CrowdGPT/pull/154">154</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-1">
+<h2 id="v4-1"><span class="rel-num">4.1</span><time datetime="2026-11-25">25 novembre 2026</time><a class="anchor" href="#v4-1" aria-label="Lien vers la version 4.1">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The Windows app no longer stops responding at startup.</li><li>The app icon shows correctly on Windows.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-0">
+<h2 id="v4-0"><span class="rel-num">4.0</span><time datetime="2026-11-25">25 novembre 2026</time><a class="anchor" href="#v4-0" aria-label="Lien vers la version 4.0">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The program tells the server the batch size you declared, and when running out of memory made it lower (<a href="https://github.com/Vxtzq/CrowdGPT/pull/140">140</a>).</li><li>The ROCm Docker image picks its base image for your graphics card and builds bitsandbytes from source (<a href="https://github.com/Vxtzq/CrowdGPT/pull/141">141</a>).</li><li>Uploads carry the program’s version, and a missing data chunk is explained in the log (<a href="https://github.com/Vxtzq/CrowdGPT/pull/145">145</a>).</li><li>The Docker image pins torch when it is built (<a href="https://github.com/Vxtzq/CrowdGPT/pull/148">148</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li><code>--paradigm dust</code> no longer crashes every round, and MOSAIC no longer takes two optimizer steps at once (<a href="https://github.com/Vxtzq/CrowdGPT/pull/143">143</a>).</li><li>Mac training stays inside the memory the machine really has, instead of making macOS swap or stop the program (<a href="https://github.com/Vxtzq/CrowdGPT/pull/144">144</a>).</li><li>Two downloads of the same file no longer race each other (<a href="https://github.com/Vxtzq/CrowdGPT/pull/145">145</a>).</li><li>The Mac installer no longer installs a processor-only setup by accident under Rosetta, and the first-run checks work (<a href="https://github.com/Vxtzq/CrowdGPT/pull/146">146</a>).</li><li>A computer whose loss head runs on the processor computes the same token embeddings as the rest of its pool (<a href="https://github.com/Vxtzq/CrowdGPT/pull/147">147</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v3-9">
+<h2 id="v3-9"><span class="rel-num">3.9</span><time datetime="2026-11-22">22 novembre 2026</time><a class="anchor" href="#v3-9" aria-label="Lien vers la version 3.9">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>Graphics chips that share memory with the processor no longer have their memory budget cut twice (<a href="https://github.com/Vxtzq/CrowdGPT/pull/139">139</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v3-8">
+<h2 id="v3-8"><span class="rel-num">3.8</span><time datetime="2026-11-22">22 novembre 2026</time><a class="anchor" href="#v3-8" aria-label="Lien vers la version 3.8">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>The program warms up the graphics card before training and watches for stalls.</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The ROCm Docker setup uses a base image tag that exists (<a href="https://github.com/Vxtzq/CrowdGPT/pull/138">138</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v3-7">
+<h2 id="v3-7"><span class="rel-num">3.7</span><time datetime="2026-11-21">21 novembre 2026</time><a class="anchor" href="#v3-7" aria-label="Lien vers la version 3.7">#</a></h2>
+<p class="rel-note" lang="en">No notes were kept for this version.</p>
+</section>
+<section class="rel" aria-labelledby="v3-6">
+<h2 id="v3-6"><span class="rel-num">3.6</span><time datetime="2026-11-21">21 novembre 2026</time><a class="anchor" href="#v3-6" aria-label="Lien vers la version 3.6">#</a></h2>
+<p class="rel-note" lang="en">The network moved to the Crowd-v1.5 model with this version.</p>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The program trains the Crowd-v1.5 model, faster and with less graphics memory.</li><li>The program uses the batch size the server sets for the pool, which needed a matching server (<a href="https://github.com/Vxtzq/CrowdGPT/pull/129">129</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v3-5">
+<h2 id="v3-5"><span class="rel-num">3.5</span><time datetime="2026-11-15">15 novembre 2026</time><a class="anchor" href="#v3-5" aria-label="Lien vers la version 3.5">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The engram part of an upload holds only the rows that moved most, instead of always a tenth of the table, so uploads are smaller (<a href="https://github.com/Vxtzq/CrowdGPT/pull/120">120</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>AMD processors with built-in graphics get a capped memory budget and the right attention for their chip, and the ROCm wheel index is fixed (<a href="https://github.com/Vxtzq/CrowdGPT/pull/116">116</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v3-4">
+<h2 id="v3-4"><span class="rel-num">3.4</span><time datetime="2026-11-15">15 novembre 2026</time><a class="anchor" href="#v3-4" aria-label="Lien vers la version 3.4">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>Auto-pause stops training when another app, such as a game or a render, starts using the graphics card, the processor or the memory. <code>CROWDGPT_ACTIVITY_PAUSE=0</code> turns it off.</li><li>The program can move between several coordinators listed in <code>CROWDGPT_ORCHESTRATORS</code> when one does not answer (<a href="https://github.com/Vxtzq/CrowdGPT/pull/108">108</a>).</li><li>An optional 1-bit upload format, set with <code>CROWDGPT_DELTA_CODEC</code> (<a href="https://github.com/Vxtzq/CrowdGPT/pull/112">112</a>).</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>ROCm tuning, with batch sizes that respect the memory, a real bitsandbytes self-test and a startup report of what the card can do (<a href="https://github.com/Vxtzq/CrowdGPT/pull/91">91</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>Stop releases all the graphics memory.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v3-3">
+<h2 id="v3-3"><span class="rel-num">3.3</span><time datetime="2026-11-14">14 novembre 2026</time><a class="anchor" href="#v3-3" aria-label="Lien vers la version 3.3">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li><code>--login</code> saves a session without the desktop app (<a href="https://github.com/Vxtzq/CrowdGPT/pull/89">89</a>).</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Stalled weight downloads give up after two minutes (<a href="https://github.com/Vxtzq/CrowdGPT/pull/77">77</a>).</li><li>Activation checkpointing is used only when memory is short, which saves about a third of the work on large cards (<a href="https://github.com/Vxtzq/CrowdGPT/pull/80">80</a>).</li><li>Cohort placement is checked against the memory available before training starts (<a href="https://github.com/Vxtzq/CrowdGPT/pull/85">85</a>).</li><li>The loss head stays on the graphics card instead of being offloaded when that is faster (<a href="https://github.com/Vxtzq/CrowdGPT/pull/86">86</a>).</li><li>The weight prefetch waits for an upload to finish instead of competing with it.</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>Background uploads survive Pause and Stop instead of throwing away a trained round (<a href="https://github.com/Vxtzq/CrowdGPT/pull/76">76</a>).</li><li>Running out of memory in the loss no longer resets the optimizer (<a href="https://github.com/Vxtzq/CrowdGPT/pull/78">78</a>).</li><li>The installers work better on every platform, and the headless installer no longer needs pywebview (<a href="https://github.com/Vxtzq/CrowdGPT/pull/83">83</a>, <a href="https://github.com/Vxtzq/CrowdGPT/pull/87">87</a>).</li><li>Registration no longer sends a corrupted e-mail field (<a href="https://github.com/Vxtzq/CrowdGPT/pull/104">104</a>).</li><li>The Hugging Face weight check no longer crashes after every download.</li><li>The program no longer retrains a task whose result is still uploading.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v3-2">
+<h2 id="v3-2"><span class="rel-num">3.2</span><time datetime="2026-11-08">8 novembre 2026</time><a class="anchor" href="#v3-2" aria-label="Lien vers la version 3.2">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The program stops when the coordinator refuses it, instead of retrying (<a href="https://github.com/Vxtzq/CrowdGPT/pull/74">74</a>).</li><li>Stopping the headless program with a signal works as before again, and loss checks run one at a time (<a href="https://github.com/Vxtzq/CrowdGPT/pull/75">75</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v3-1">
+<h2 id="v3-1"><span class="rel-num">3.1</span><time datetime="2026-11-08">8 novembre 2026</time><a class="anchor" href="#v3-1" aria-label="Lien vers la version 3.1">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>Training continues while the previous result uploads, with at most one upload at a time.</li><li>A Docker setup runs the program in a container (<a href="https://github.com/Vxtzq/CrowdGPT/pull/73">73</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li><code>--register</code> works again (<a href="https://github.com/Vxtzq/CrowdGPT/pull/72">72</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v3-0">
+<h2 id="v3-0"><span class="rel-num">3.0</span><time datetime="2026-11-07">7 novembre 2026</time><a class="anchor" href="#v3-0" aria-label="Lien vers la version 3.0">#</a></h2>
+<p class="rel-note" lang="en">On the server, weight decay was lowered and the learning rate raised with this version.</p>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>The headless program can create an account (<a href="https://github.com/Vxtzq/CrowdGPT/pull/63">63</a>).</li><li><code>--headless</code> shows a full-screen terminal dashboard (<a href="https://github.com/Vxtzq/CrowdGPT/pull/64">64</a>).</li><li><code>--doctor</code> checks the computer and the install and reports what is wrong (<a href="https://github.com/Vxtzq/CrowdGPT/pull/65">65</a>).</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Engram training is more stable.</li><li>Coordinator errors are shown instead of being retried in silence, and sign-in is safer (<a href="https://github.com/Vxtzq/CrowdGPT/pull/68">68</a>).</li><li>Training needs less memory, and long runs hold up better (<a href="https://github.com/Vxtzq/CrowdGPT/pull/69">69</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>On Windows, the window no longer fails with a recursion error, and the installer window starts (<a href="https://github.com/Vxtzq/CrowdGPT/pull/59">59</a>).</li><li>The graphics memory estimate counts the activations that are kept, and the program can start without a window (<a href="https://github.com/Vxtzq/CrowdGPT/pull/67">67</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v2-9">
+<h2 id="v2-9"><span class="rel-num">2.9</span><time datetime="2026-11-01">1 novembre 2026</time><a class="anchor" href="#v2-9" aria-label="Lien vers la version 2.9">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Weights are cached by their content, so a new upload of the same file is not downloaded again.</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The app icon is sharp at every size, on Windows and on Linux.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v2-8">
+<h2 id="v2-8"><span class="rel-num">2.8</span><time datetime="2026-10-31">31 octobre 2026</time><a class="anchor" href="#v2-8" aria-label="Lien vers la version 2.8">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>More fixes for the buttons in the window.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v2-7">
+<h2 id="v2-7"><span class="rel-num">2.7</span><time datetime="2026-10-31">31 octobre 2026</time><a class="anchor" href="#v2-7" aria-label="Lien vers la version 2.7">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The loss the program reports is smoothed.</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>Intel graphics cards work again through the XPU backend.</li><li>Random out-of-memory errors are fixed.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v2-6">
+<h2 id="v2-6"><span class="rel-num">2.6</span><time datetime="2026-10-30">30 octobre 2026</time><a class="anchor" href="#v2-6" aria-label="Lien vers la version 2.6">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>Honest clients are flagged much less often.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v2-5">
+<h2 id="v2-5"><span class="rel-num">2.5</span><time datetime="2026-10-30">30 octobre 2026</time><a class="anchor" href="#v2-5" aria-label="Lien vers la version 2.5">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>Sign-in and registration have a Remember me box.</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Signing in again after an update is clearer.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v2-4">
+<h2 id="v2-4"><span class="rel-num">2.4</span><time datetime="2026-10-29">29 octobre 2026</time><a class="anchor" href="#v2-4" aria-label="Lien vers la version 2.4">#</a></h2>
+<p class="rel-note" lang="en">No notes were kept for this version.</p>
+</section>
+<section class="rel" aria-labelledby="v2-3">
+<h2 id="v2-3"><span class="rel-num">2.3</span><time datetime="2026-10-29">29 octobre 2026</time><a class="anchor" href="#v2-3" aria-label="Lien vers la version 2.3">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>A missing import is added.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v2-2">
+<h2 id="v2-2"><span class="rel-num">2.2</span><time datetime="2026-10-29">29 octobre 2026</time><a class="anchor" href="#v2-2" aria-label="Lien vers la version 2.2">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>The same account can train on several devices.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v2-1">
+<h2 id="v2-1"><span class="rel-num">2.1</span><time datetime="2026-10-29">29 octobre 2026</time><a class="anchor" href="#v2-1" aria-label="Lien vers la version 2.1">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>Bugs in the window’s buttons are fixed.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v2-0">
+<h2 id="v2-0"><span class="rel-num">2.0</span><time datetime="2026-10-29">29 octobre 2026</time><a class="anchor" href="#v2-0" aria-label="Lien vers la version 2.0">#</a></h2>
+<p class="rel-note" lang="en">The server also got stricter checks and flags fewer honest clients.</p>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>You can choose which graphics card to train on.</li><li>The program can switch between the 8-bit and the full-precision optimizer when the pool asks for it.</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The fallback that downloads weights from the coordinator retries again (<a href="https://github.com/Vxtzq/CrowdGPT/pull/50">50</a>).</li><li>The program no longer retries building the model forever when it runs out of memory at batch size 1 (<a href="https://github.com/Vxtzq/CrowdGPT/pull/52">52</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v1-9">
+<h2 id="v1-9"><span class="rel-num">1.9</span><time datetime="2026-10-28">28 octobre 2026</time><a class="anchor" href="#v1-9" aria-label="Lien vers la version 1.9">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The program no longer freezes at startup on some computers.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v1-8">
+<h2 id="v1-8"><span class="rel-num">1.8</span><time datetime="2026-10-28">28 octobre 2026</time><a class="anchor" href="#v1-8" aria-label="Lien vers la version 1.8">#</a></h2>
+<p class="rel-note" lang="en">The server rolled back a broken model weight, seven steps, and its aggregation was fixed.</p>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Engram training is on by default and wired into the model. <code>CROWDGPT_ENGRAM=0</code> turns it off.</li><li>The program reports its precision and optimizer, so the server can match it with similar computers.</li><li>On the processor, the batch size is capped at 2.</li><li>checkpoints/ stays next to client.py instead of the folder the program was started from (<a href="https://github.com/Vxtzq/CrowdGPT/pull/34">34</a>).</li><li>The program trains at the pool’s batch size with offload instead of giving up the round (<a href="https://github.com/Vxtzq/CrowdGPT/pull/42">42</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The installers install bitsandbytes on NVIDIA, and install.sh installs QtPy with the Qt fallback (<a href="https://github.com/Vxtzq/CrowdGPT/pull/37">37</a>, <a href="https://github.com/Vxtzq/CrowdGPT/pull/39">39</a>).</li><li>Training stops when the server says the task is gone, instead of finding out at upload time (<a href="https://github.com/Vxtzq/CrowdGPT/pull/43">43</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v1-7">
+<h2 id="v1-7"><span class="rel-num">1.7</span><time datetime="2026-10-27">27 octobre 2026</time><a class="anchor" href="#v1-7" aria-label="Lien vers la version 1.7">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Training restarts by itself after an update.</li></ul>
+<h3 class="rel-kind">Sécurité</h3>
+<ul lang="en"><li>Updates are signed, and the program checks the signature against the keys it carries before it installs one.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v1-6">
+<h2 id="v1-6"><span class="rel-num">1.6</span><time datetime="2026-10-27">27 octobre 2026</time><a class="anchor" href="#v1-6" aria-label="Lien vers la version 1.6">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The program uses less memory, and the upload is streamed to disk instead of being built in memory (<a href="https://github.com/Vxtzq/CrowdGPT/pull/30">30</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v1-5">
+<h2 id="v1-5"><span class="rel-num">1.5</span><time datetime="2026-10-27">27 octobre 2026</time><a class="anchor" href="#v1-5" aria-label="Lien vers la version 1.5">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The training seed no longer overflows.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v1-4">
+<h2 id="v1-4"><span class="rel-num">1.4</span><time datetime="2026-10-27">27 octobre 2026</time><a class="anchor" href="#v1-4" aria-label="Lien vers la version 1.4">#</a></h2>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The coordinator fallback no longer crashes with a ValueError.</li><li>A cohort round stops cleanly on a graphics error, so it is not taken for an outlier.</li></ul>
+<h3 class="rel-kind">Sécurité</h3>
+<ul lang="en"><li>Updates are checked against the SHA-256 hashes in version.txt before they are installed.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v1-3">
+<h2 id="v1-3"><span class="rel-num">1.3</span><time datetime="2026-10-27">27 octobre 2026</time><a class="anchor" href="#v1-3" aria-label="Lien vers la version 1.3">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The program takes part in cohorts, where every member of a pool trains on the same data with the same seed, steps and batch size, so the server can compare them.</li><li>The program tells the server its backend, batch size, graphics memory and card when it asks for a task.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v1-2">
+<h2 id="v1-2"><span class="rel-num">1.2</span><time datetime="2026-10-27">27 octobre 2026</time><a class="anchor" href="#v1-2" aria-label="Lien vers la version 1.2">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The window lives in its own page, client.html, instead of inside client.py.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v1-1">
+<h2 id="v1-1"><span class="rel-num">1.1</span><time datetime="2026-10-26">26 octobre 2026</time><a class="anchor" href="#v1-1" aria-label="Lien vers la version 1.1">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Old cached files are removed to keep disk use down.</li><li>ROCm support and memory handling are better, and install.sh detects the distribution’s ROCm (<a href="https://github.com/Vxtzq/CrowdGPT/pull/8">8</a>, <a href="https://github.com/Vxtzq/CrowdGPT/pull/9">9</a>, <a href="https://github.com/Vxtzq/CrowdGPT/pull/11">11</a>, <a href="https://github.com/Vxtzq/CrowdGPT/pull/18">18</a>).</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>gfx906 cards work on Linux.</li><li>Bugs in the window are fixed.</li><li>The DirectML requirements install pywebview (<a href="https://github.com/Vxtzq/CrowdGPT/pull/19">19</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v1">
+<h2 id="v1"><span class="rel-num">1</span><time datetime="2026-10-12">12 octobre 2026</time><a class="anchor" href="#v1" aria-label="Lien vers la version 1">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Training needs less memory.</li><li>The installer is better.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v0-12">
+<h2 id="v0-12"><span class="rel-num">0.12</span><time datetime="2026-10-12">12 octobre 2026</time><a class="anchor" href="#v0-12" aria-label="Lien vers la version 0.12">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>A backend selector, and the chosen backend is remembered.</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The tokenizer comes from Qwen3-0.6B.</li><li>Errors are logged with more detail.</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>DirectML fixes.</li></ul>
+</section>
+<section class="rel" aria-labelledby="v0-5">
+<h2 id="v0-5"><span class="rel-num">0.5</span><time datetime="2026-10-04">4 octobre 2026</time><a class="anchor" href="#v0-5" aria-label="Lien vers la version 0.5">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>The window shows a message of the day and estimates the time left.</li><li>An improved desktop window.</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The program talks to the server over HTTPS.</li></ul>
+</section>
+</div>
+<div class="rel-panel" id="server">
+<p class="rel-intro">Versions du serveur CrowdGPT, le coordinateur avec lequel tous les clients communiquent. Les numéros mènent à la modification sur GitHub.</p>
+<section class="rel" aria-labelledby="server-v3-3">
+<h2 id="server-v3-3"><span class="rel-num">3.3</span><time datetime="2026-12-19">19 décembre 2026</time><span class="rel-badge">Dernière</span><a class="anchor" href="#server-v3-3" aria-label="Lien vers la version 3.3">#</a></h2>
+<h3 class="rel-kind">Sécurité</h3>
+<ul lang="en"><li>Fix for an issue that was reported privately. Nothing changes for volunteers.</li></ul>
+</section>
+<section class="rel" aria-labelledby="server-v3-2">
+<h2 id="server-v3-2"><span class="rel-num">3.2</span><time datetime="2026-12-19">19 décembre 2026</time><a class="anchor" href="#server-v3-2" aria-label="Lien vers la version 3.2">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>Pool step sizing, round-boundary caps, and rescue-seat checks now use each member’s measured bf16 or fp32 speed matching the pool’s precision, falling back to the legacy throughput header for older clients (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/103">103</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="server-v3-1">
+<h2 id="server-v3-1"><span class="rel-num">3.1</span><time datetime="2026-12-19">19 décembre 2026</time><a class="anchor" href="#server-v3-1" aria-label="Lien vers la version 3.1">#</a></h2>
+<h3 class="rel-kind">Sécurité</h3>
+<ul lang="en"><li>Fixes for two issues that were reported privately. Nothing changes for volunteers.</li></ul>
+</section>
+<section class="rel" aria-labelledby="server-v3-0">
+<h2 id="server-v3-0"><span class="rel-num">3.0</span><time datetime="2026-12-19">19 décembre 2026</time><a class="anchor" href="#server-v3-0" aria-label="Lien vers la version 3.0">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>The server has a version number of its own, shown in <code>/health</code> and <code>/api/stats</code>, and this changelog. Earlier changes are in the git history (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/102">102</a>).</li><li><code>/api/stats</code> now says, under <code>poolTimes.missingDeltas</code>, how many pool members of the last 24 hours never sent their result and why. They stopped answering, gave the task back, the round ended, or they were still training when the pool closed. Pools where every member left before any result now count as <code>abandoned</code> in <code>poolTimes.outcomes</code> instead of not being counted at all (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/101">101</a>).</li><li>Admins can create a password reset link for an account and pass it on themselves, so password recovery works without a mail server.</li></ul>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The pool hardware breakdown in <code>/api/stats</code> groups AMD cards by family, such as RDNA3 or integrated graphics, instead of putting them all under ROCm (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/99">99</a>).</li></ul>
+</section>
+<p class="rel-older">Les modifications plus anciennes du serveur sont dans l’<a href="https://github.com/Vxtzq/CrowdGPT-Server/commits/main">historique sur GitHub</a>.</p>
+</div>
+<!-- /changelog:versions -->
+<nav class="next" aria-label="Page suivante et précédente"><a href="../../fr/docs/public-data/index.html" rel="prev"><span>Précédent</span>Données publiques</a><a href="../../fr/docs/glossary/index.html" rel="next"><span>Suivant</span>Glossaire</a></nav><p class="edit">Une erreur ? <a href="https://github.com/Vxtzq/CrowdGPT/issues">Signalez-la sur GitHub</a>.</p></article><nav class="toc" aria-label="Versions"><h2>Versions</h2><ul><!-- changelog:toc -->
+<li><a href="#v4-35">4.35, 19 déc.</a></li><li><a href="#v4-34">4.34, 19 déc.</a></li><li><a href="#v4-33">4.33, 18 déc.</a></li><li><a href="#v4-31">4.31, 16 déc.</a></li><li><a href="#v4-30">4.30, 14 déc.</a></li><li><a href="#v4-29">4.29, 14 déc.</a></li><li><a href="#v4-28">4.28, 13 déc.</a></li><li><a href="#v4-27">4.27, 13 déc.</a></li><li class="rel-toc-head">Plus anciennes</li><li><a href="#v4-26">4.0 – 4.26 <span class="rel-toc-count">(27)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head">Serveur</li><li class="rel-toc-server"><a href="#server-v3-3">3.3, 19 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-2">3.2, 19 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-1">3.1, 19 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-0">3.0, 19 déc.</a></li>
+<!-- /changelog:toc --></ul></nav></div></main>
+<footer><div class="in"><div class="foot-a"><a class="logo" href="../../fr/index.html" aria-label="CrowdGPT, accueil"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>Logiciel libre sous licence GPL&#8209;3.0. Ce site n’utilise pas de cookies.</p>
+<fieldset class="theme"><legend>Couleurs</legend><label><input type="radio" name="theme" value="" checked><span>Système</span></label><label><input type="radio" name="theme" value="light"><span>Clair</span></label><label><input type="radio" name="theme" value="dark"><span>Sombre</span></label></fieldset></div>
+<nav aria-label="Participer"><h2>Participer</h2><a href="../../fr/install/index.html">Installer</a><a href="../../fr/docs/first-task/index.html">Votre première tâche</a><a href="../../fr/docs/is-it-safe/index.html">Est-ce sans danger ?</a><a href="../../fr/docs/uninstall/index.html">Arrêter ou désinstaller</a><a href="../../fr/give-text/index.html">Donner du texte pour l’apprentissage</a></nav>
+<nav aria-label="Comprendre"><h2>Comprendre</h2><a href="../../fr/docs/what-is-crowdgpt/index.html">Ce qu’est CrowdGPT</a><a href="../../fr/docs/tasks/index.html">Comment marche une tâche</a><a href="../../fr/docs/limits/index.html">Limites connues</a><a href="../../fr/network/index.html">Le réseau en ce moment</a><a href="../../fr/docs/questions/index.html">Questions fréquentes</a></nav>
+<nav aria-label="Projet"><h2>Projet</h2><a href="../../fr/roadmap/index.html">Feuille de route</a><a href="../../fr/changelog/index.html">Journal des modifications</a><a href="../../fr/people/index.html">Personnes</a><a href="../../fr/contact/index.html">Contact</a><a href="https://github.com/Vxtzq/CrowdGPT">Code du programme</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">Code du serveur</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Modèle sur Hugging Face</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Texte d’entraînement sur Hugging Face</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
+<dialog class="search" aria-label="Rechercher"><form method="dialog"><input id="q" type="search" placeholder="Rechercher dans la documentation" autocomplete="off" spellcheck="false" aria-label="Rechercher dans la documentation" aria-controls="hits"><button class="close" value="close">Fermer</button></form><div id="hits" role="listbox" aria-label="Résultats"></div><p class="hint" aria-live="polite"></p></dialog>
+<script src="../../static/lang/fr.js"></script>
+<script src="../../static/site.js"></script>
+</body>
+</html>

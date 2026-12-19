@@ -14,7 +14,8 @@ relying on the optional paths.
   does not advertise 8-bit AdamW to the coordinator. The self-test only catches
   Python errors: a GPU fault inside the step kills the process, so a broken
   bitsandbytes build shows up as a crash at startup rather than a fallback.
-  `CROWDGPT_DISABLE_BNB=1` skips it.
+  The window and `--doctor` run it in a child process. It never runs on a chip
+  the build has no code for (see below). `CROWDGPT_DISABLE_BNB=1` skips it.
 - The Docker image builds bitsandbytes from source for the detected GPU, since the
   PyPI package has no ROCm 10.x build (see [DOCKER.md](../DOCKER.md#3-amd-rocm)).
 - Startup logs one profile line: `gfx`, whether the target appears in
@@ -23,7 +24,14 @@ relying on the optional paths.
   machine as free VRAM. The budget is capped by a share of physical RAM
   (`CROWDGPT_UMA_VRAM_SHARE`) instead of trusting that number.
 - Attention picks the kernel per architecture: `gfx115*` uses the manual chunked
-  kernel, everything else tries SDPA first. `CROWDGPT_ROCM_SDPA` overrides it.
+  kernel; RDNA2 `gfx1030` (the measured part) prefers it too, with SDPA kept as a
+  fallback, at a chunk size that tracks the Infinity Cache (256 on gfx1030/31,
+  128 on gfx1032/33/34; `CROWDGPT_ATTN_CHUNK` overrides). The other RDNA2 dies and
+  everything else try SDPA first until measured; `CROWDGPT_ROCM_SDPA` overrides the
+  kernel choice.
+- On `gfx1100` (RDNA 3), the client prefers rocBLAS over PyTorch's default hipBLASLt
+  (`preferred_blas_library("cublas")`) to avoid a severe fp32 GEMM regression measured
+  on ROCm 7.2.4. `CROWDGPT_ROCM_BLAS` or `TORCH_BLAS_PREFER_HIPBLASLT` overrides it.
 
 ## Environment variables
 
@@ -35,7 +43,10 @@ relying on the optional paths.
 | `CROWDGPT_DISABLE_BNB` | unset | Set to `1` to force fp32 AdamW. |
 | `CROWDGPT_ENGRAM_GPU` | unset | Set to `1` to keep the engram table on the GPU when spare VRAM exceeds 2 GiB. Validated on gfx1150 (see below); still opt-in. |
 | `CROWDGPT_UMA_VRAM_SHARE` | `0.75` | On an APU, cap the budget at this share of physical RAM; clamped to 0.4-1.0. Ignored on discrete cards. |
-| `CROWDGPT_ROCM_SDPA` | per-arch | `0` forces the manual chunked attention kernel, `1` forces SDPA. Unset uses chunked attention on `gfx115*` (no enabled AOTriton backend) and SDPA elsewhere. |
+| `CROWDGPT_ROCM_AUTOUPDATE` | unset | Deprecated, and the client warns when it is set. On ROCm, `0` is read as `CROWDGPT_NO_UPDATE=1`; use that instead. Other values do nothing. Up to 4.23 updates were skipped on ROCm unless this was `1`; see "Updates" in the README. |
+| `CROWDGPT_ROCM_SDPA` | per-arch | `0` forces the manual chunked attention kernel, `1` forces SDPA. Unset uses chunked attention on `gfx115*` (no enabled AOTriton backend) and RDNA2 `gfx1030` (chunked preferred, SDPA as fallback), SDPA elsewhere. The other RDNA2 dies can opt in with `0` until someone measures them. |
+| `CROWDGPT_ATTN_CHUNK` | per-arch | Query-chunk size for the manual chunked attention kernel. Unset tracks the RDNA2 Infinity Cache: 256 on gfx1030 (Navi 21, 128 MB) and gfx1031 (Navi 22, 96 MB), 128 on the smaller-cache gfx1032/33/34 (32 MB down to 16 MB), 64 elsewhere. The per-chunk score block is `[B, H, cs, S]` fp32; set this if a different size fits your card's cache better. |
+| `CROWDGPT_ROCM_BLAS` | per-arch | `rocblas` forces rocBLAS, `hipblaslt` forces hipBLASLt, `default` leaves PyTorch's default untouched. Unset prefers rocBLAS on `gfx1100` unless `TORCH_BLAS_PREFER_HIPBLASLT` is set. |
 
 ## Measured on gfx1201 (RX 9070 XT), Docker
 
@@ -86,6 +97,42 @@ The one defect this found: on the APU the budget was 30.34 GB out of 30.48 GB RA
 shared pool counted as VRAM) and the recommended batch was 16, leaving nothing for the
 desktop. The cap above yields 21.9 GB and a batch that fits alongside the OS.
 
+## Measured on gfx1100 (Radeon PRO W7800), WSL 2
+
+Hardware: Radeon PRO W7800 (RDNA 3, 48 GB), Windows 11 + WSL 2 (Ubuntu 24.04),
+ROCm 7.2.4, `torch 2.10.0+rocm7.2.4`, `gcnArchName gfx1100`.
+
+| Check | hipBLASLt (PyTorch default) | rocBLAS (`preferred_blas_library("cublas")`) |
+|---|---|---|
+| fp32 GEMM `4096x1536x2560` | 15.50 ms (2.08 TFLOPS) | 1.78 ms (18.08 TFLOPS, 8.7x) |
+| bf16 GEMM `4096x1536x2560` | 0.60 ms (53.97 TFLOPS) | 0.50 ms (64.93 TFLOPS, 1.2x) |
+| `Block` fwd+bwd, `torch.compile`, fp32 (`bs2, sl2048`) | 222.69 ms/block | 50.25 ms/block (4.4x) |
+| Live training throughput (fp32 cohort) | ~530 tok/s | ~2,232 tok/s (4.2x) |
+| Live training throughput (bf16 cohort) | ~4,925 tok/s | ~5,397 tok/s (+9.6%) |
+
+## Measured on gfx1030 (Radeon PRO V620)
+
+Hardware: Radeon PRO V620 (RDNA2 / gfx1030, 128 MB Infinity Cache, 32 GB GDDR6),
+system ROCm 6.4, torch 2.9.1+rocm6.4, trained in fp32 (autocast off - bf16 is emulated
+and slow on gfx10xx). Production cohort: bs2, sl2048, SotaGPT-30B GQA shape (16 heads,
+head_dim 96).
+
+| Check | Result |
+|---|---|
+| Attention kernel (auto) | `chunked` at cs=256 - now the default for gfx1030 (the other RDNA2 dies opt in via `CROWDGPT_ROCM_SDPA=0`) |
+| End-to-end throughput | SDPA (math) 1,685 tok/s vs chunked cs=256 1,940 tok/s: **+15.1%** (steady-state median of 12 samples, same cohort and seed, only the kernel differed) |
+| Attention op alone (compiled) | SDPA math 22.98 ms vs chunked cs=256 13.39 ms (1.72x) |
+| Numerics | chunked matches sdpa-expanded to 1.4e-06 (fp32, production shape) |
+
+Why cs=256: the per-chunk score block is `[B, H, cs, S]` fp32 - 64 MiB at cs=256, bs2,
+sl2048 - which fits the 128 MB Infinity Cache, and the larger chunk amortizes the
+backward, which is launch-bound [dominated by launching many small GPU kernels rather
+than doing math]. cs=64 (the previous default, tuned on Apple MPS and a 2 GB MX250) is
+launch-bound here and a regression. RDNA2 parts with a smaller Infinity Cache get a
+conservative cs=128 instead: gfx1031 (Navi 22, 96 MB) keeps cs=256, while the
+smaller gfx1032 (32 MB, RX 6600 XT) and gfx1034 (16 MB, RX 6500 XT) use cs=128.
+`CROWDGPT_ATTN_CHUNK` overrides.
+
 ## Wheel selection
 
 `installer.py` maps the detected ROCm version to the matching PyTorch index. PyTorch
@@ -110,6 +157,20 @@ validated the bnb self-test with bitsandbytes present, `bnb8=True`, and a full t
 
 Still unvalidated on hardware: cards other than gfx1150 and gfx1201 (an RX 7700 XT,
 gfx1101, was reported working on the previous ROCm 6.4 Docker image), Windows ROCm, and multi-GPU
-placement. If the target is not in the wheel's arch list, the startup log says
-`arch_supported=False`; install a matching ROCm PyTorch wheel or set an
-appropriate `HSA_OVERRIDE_GFX_VERSION` rather than forcing the run.
+placement.
+
+## GPUs the build has no code for
+
+ROCm doesn't fail cleanly on a chip that the installed PyTorch has no code for. The first
+tensor placed on it can end the process with a segfault, which no `try` catches. So the
+client compares each GPU's gfx target with `torch.cuda.get_arch_list()` and never selects
+one that is missing. With no ROCm GPU left it trains on the next backend, usually the CPU,
+and the log says why. `--backend rocm` stops with the same message instead.
+`crowdgpt --doctor` runs its GPU test in a child process, so a crash there is reported as
+a failed check rather than ending the doctor.
+
+`HSA_OVERRIDE_GFX_VERSION` makes ROCm report another target, and the check follows it.
+That only helps when the build has code for the target you pick. Vega integrated graphics
+(gfx90c, in the Ryzen 4000 and 5000 G-series) are usually run as gfx900 with
+`HSA_OVERRIDE_GFX_VERSION=9.0.0`, but PyTorch's current ROCm wheels start at gfx908, so
+this needs an older build that still has gfx900. That combination is untested here.

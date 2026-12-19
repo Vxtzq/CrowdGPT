@@ -164,6 +164,7 @@ class ResolveWebToken(unittest.TestCase):
         self.assertGreaterEqual(len(token), 40)
         self.assertEqual(self.path.read_text().strip(), token)
 
+    @unittest.skipIf(os.name == "nt", "file modes are POSIX-only")
     def test_generated_file_mode_0600(self):
         cw.resolve_web_token(None, self.path)
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
@@ -297,6 +298,15 @@ _SHIM_MARK = "window.__CROWD_WEB__="
 _HTML = client.render_client_html(_TEMPLATE)
 
 
+def _node_eval(src):
+    """Run a node script from stdin as UTF-8.
+
+    `node -e` passes the script on the command line, which Windows caps at 32K characters, and
+    `text=True` alone decodes the output with the locale code page instead of UTF-8."""
+    return subprocess.run(["node", "-"], input=src, capture_output=True, text=True,
+                          encoding="utf-8", timeout=30)
+
+
 class RenderClientHtml(unittest.TestCase):
     def test_placeholders_replaced(self):
         out = client.render_client_html(_TEMPLATE)
@@ -320,7 +330,7 @@ class ClientHtmlScriptParses(unittest.TestCase):
     data-i18n label stayed empty and window.handleEvent never existed."""
 
     def test_inline_scripts_parse(self):
-        blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", _TEMPLATE, re.S)
+        blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script\b[^>]*>", _TEMPLATE, re.S | re.I)
         self.assertTrue(blocks)
         for index, block in enumerate(blocks):
             with self.subTest(block=index):
@@ -328,7 +338,8 @@ class ClientHtmlScriptParses(unittest.TestCase):
                     fh.write(block)
                     path = fh.name
                 try:
-                    result = subprocess.run(["node", "--check", path], capture_output=True, text=True, timeout=30)
+                    result = subprocess.run(["node", "--check", path], capture_output=True, text=True,
+                                            encoding="utf-8", timeout=30)
                 finally:
                     os.unlink(path)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -382,8 +393,11 @@ class RenderWebHtml(unittest.TestCase):
 
     def test_shim_wires_bridge(self):
         out = cw.render_web_html(_HTML, {})
-        for needle in (".methods.forEach", "'/api/'", "response.ok", "EventSource('/events')", "handleEvent", "pywebviewready"):
+        for needle in (".methods.forEach", "'/api/'", "response.ok", "EventSource('/events')", "handleEvent", "pywebviewready",
+                       'id="btn-stop-after-current"', "'stop_after_current',", "cancel_stop_after_current"):
             self.assertIn(needle, out)
+        self.assertGreaterEqual(out.count("stop_after_current:"), 5)   # one entry per locale dict
+        self.assertGreaterEqual(out.count("cancel_stop_after_current:"), 5)
 
     def test_rest_of_page_unchanged(self):
         out = cw.render_web_html(_HTML, {})
@@ -486,7 +500,7 @@ const window = {pywebview: {api: {
     assert.deepEqual(sent, ['login', 'register', 'login_anon']);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        result = subprocess.run(["node", "-e", src + "\n" + script], capture_output=True, text=True, timeout=30)
+        result = _node_eval(src + "\n" + script)
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
@@ -521,8 +535,7 @@ function drawGraph() {}
 function requestAnimationFrame() {}
 const controls = ['btn-login', 'btn-register', 'btn-anon', 'go-to-login', 'go-to-register'];
 """
-        result = subprocess.run(["node", "-e", stubs + "\n".join(parts) + "\n" + script],
-                                capture_output=True, text=True, timeout=30)
+        result = _node_eval(stubs + "\n".join(parts) + "\n" + script)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_rejected_sign_in_releases_the_form(self):
@@ -552,13 +565,44 @@ for (const status of [401, 403, 500, 503, 400, undefined]) {
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
+class ClientHtmlOverlayStop(unittest.TestCase):
+    """The waiting/download overlay covers the dashboard, Stop button included: its own Stop
+    button must be enabled exactly while a run is up, so the user can always leave the wait."""
+
+    def test_overlay_stop_enabled_only_while_running(self):
+        src = re.search(r"^function overlayShow\(d\) \{.*?^\}", _TEMPLATE, re.M | re.S).group()
+        script = r"""
+const assert = require('node:assert/strict');
+let _trainState = 'running';
+function t(k) { return k; }
+function placeRoundNote() {}
+function element(id) {
+    const classes = new Set();
+    return {id, disabled: false, textContent: '', style: {},
+            classList: {add: c => classes.add(c), remove: c => classes.delete(c),
+                        contains: c => classes.has(c), toggle: (c, f) => { f ? classes.add(c) : classes.delete(c); }}};
+}
+const elements = {};
+const document = {getElementById: id => (elements[id] ||= element(id))};
+overlayShow({title_key: 'wait_coord', subtitle_key: 'wait_coord_sub', indeterminate: true});
+assert(elements['overlay'].classList.contains('show'));
+assert.equal(elements['btn-overlay-stop'].disabled, false);   // running: the way out is live
+_trainState = 'idle';
+overlayShow({title_key: 'dl_weights', indeterminate: false});
+assert.equal(elements['btn-overlay-stop'].disabled, true);    // nothing running: no dead button
+"""
+        result = _node_eval(src + "\n" + script)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
 class ClientHtmlUserTheme(unittest.TestCase):
     """The pasted theme is reduced to known CSS tokens; the AI prompt describes them."""
 
     def _js(self, expr):
         src = "\n".join(_page_line(p) for p in _THEME_FUNCS)
-        out = subprocess.run(["node", "-e", f"{src}\nprocess.stdout.write(JSON.stringify({expr}))"],
-                             capture_output=True, text=True, timeout=30, check=True)
+        out = _node_eval(f"{src}\nprocess.stdout.write(JSON.stringify({expr}))")
+        self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
     def _sanitize(self, css):
@@ -593,7 +637,7 @@ class ClientHtmlUserTheme(unittest.TestCase):
     def test_read_tokens_from_page_style(self):
         style = _TEMPLATE[_TEMPLATE.index("<style>") + 7:_TEMPLATE.index("</style>")]
         got = self._js(f"readTokens({json.dumps(style)})")
-        self.assertEqual(got["--bg"], ["#fafaf9", "#1a1a1e"])
+        self.assertEqual(got["--bg"], ["#fff", "#1a1a1e"])
         self.assertEqual(got["--r"], ["6px", "6px"])
         self.assertEqual(set(got), set(self._js("Object.keys(THEME_TOKENS)")))
 
@@ -615,8 +659,8 @@ class ClientHtmlUserTheme(unittest.TestCase):
     def _i18n_js(self, expr):
         i18n = _TEMPLATE[_TEMPLATE.index("const I18N={"):_TEMPLATE.index("const THEME_TOKENS=")]
         src = i18n + "\n".join(_page_line(p) for p in _THEME_FUNCS)
-        out = subprocess.run(["node", "-e", f"{src}\nprocess.stdout.write(JSON.stringify({expr}))"],
-                             capture_output=True, text=True, timeout=30, check=True)
+        out = _node_eval(f"{src}\nprocess.stdout.write(JSON.stringify({expr}))")
+        self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
     def _apply_msg(self, css, is_dark, lang="en"):
@@ -677,8 +721,8 @@ class ClientHtmlFavicon(unittest.TestCase):
 
     def _js(self, expr):
         src = "\n".join(_page_line(p) for p in ("function faviconState(", "function drawFavicon("))
-        out = subprocess.run(["node", "-e", f"{src}\n{_FAKE_CTX}\nprocess.stdout.write(JSON.stringify({expr}))"],
-                             capture_output=True, text=True, timeout=30, check=True)
+        out = _node_eval(f"{src}\n{_FAKE_CTX}\nprocess.stdout.write(JSON.stringify({expr}))")
+        self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
     def test_state_per_status(self):
@@ -755,8 +799,8 @@ class ClientHtmlFaviconChoice(unittest.TestCase):
     def _js(self, expr):
         src = "\n".join(_page_line(p) for p in ("function faviconState(", "function drawFavicon(",
                                                  "function sanitizeGlyph(", "function parseFaviconPref("))
-        out = subprocess.run(["node", "-e", f"{src}\n{_FAKE_CTX}\nprocess.stdout.write(JSON.stringify({expr}))"],
-                             capture_output=True, text=True, timeout=30, check=True)
+        out = _node_eval(f"{src}\n{_FAKE_CTX}\nprocess.stdout.write(JSON.stringify({expr}))")
+        self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
     def test_glyph(self):
@@ -985,6 +1029,7 @@ class _RecordingApi(_FakeApi):
     def login_anon(self): self._rec("login_anon")
     def start(self): self._rec("start")
     def stop(self): self._rec("stop")
+    def stop_after_current(self): self._rec("stop_after_current")
     def logout(self): self._rec("logout")
     def emit(self, ev, data): self._rec("emit", ev, data)
     def _rs(self): self._rec("_rs")
@@ -1002,7 +1047,7 @@ class WebApiDispatch(unittest.TestCase):
         cases = [
             ("get_backends", []), ("set_gpu", [1]), ("set_vram", [6.5]), ("set_backend", ["cpu"]),
             ("login", ["https://s", "u", "pw", True]), ("register", ["https://s", "u", "e@x", "pw"]),
-            ("login_anon", []), ("start", []), ("stop", []), ("logout", []),
+            ("login_anon", []), ("start", []), ("stop", []), ("stop_after_current", []), ("logout", []),
         ]
         for name, args in cases:
             with self.subTest(name=name):
@@ -1390,6 +1435,16 @@ class WebSinkReplay(unittest.TestCase):
             sink.send(ev, data)
         self.assertEqual([p["ev"] for _, p in self._replay(sink)],
                          ["status", "cal_stats", "logged_out", "overlay_hide", "stopped"])
+
+    def test_overview_snapshot_replays_until_logged_out(self):
+        sink = self._sink()
+        sink.send("dash", {"v": 1, "n": 1})
+        sink.send("gpu_live", {"temp_c": 60})
+        sink.send("dash", {"v": 1, "n": 2})
+        self.assertEqual([(p["ev"], p["data"]) for _, p in self._replay(sink)],
+                         [("gpu_live", {"temp_c": 60}), ("dash", {"v": 1, "n": 2})])
+        sink.send("logged_out", {})
+        self.assertEqual([p["ev"] for _, p in self._replay(sink)], ["gpu_live", "logged_out"])
 
     def test_round_notice_replays_until_cleared_or_logged_out(self):
         sink = self._sink()

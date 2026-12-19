@@ -31,7 +31,9 @@ Windows AMD pipeline (patched):
 
 import argparse
 import base64
+import importlib.util
 import json
+import ntpath
 import os
 import platform
 import re
@@ -528,6 +530,28 @@ public static class CrowdLnk {
 "@
 '''
 
+def _torch_below_2_6(torch_ver):
+    # transformers 5.x needs torch >= 2.6; older torch (torch-directml pins
+    # 2.4.1, cu124 aarch64 tops out at 2.5.1) must stay on transformers 4.x.
+    m = re.match(r"(\d+)\.(\d+)", torch_ver or "")
+    if not m:
+        return False
+    major, minor = int(m.group(1)), int(m.group(2))
+    return major < 2 or (major == 2 and minor < 6)
+
+
+def _with_no_cache_dir(cmd):
+    """pip/uv-pip install commands get --no-cache-dir (see InstallerAPI.run)."""
+    cmd = [str(c) for c in cmd]
+    if "--no-cache-dir" in cmd:
+        return cmd
+    for i, part in enumerate(cmd[:-1]):
+        if part == "pip" and cmd[i + 1] == "install":
+            cmd.insert(i + 2, "--no-cache-dir")
+            break
+    return cmd
+
+
 def run_capture(cmd, **kw):
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=120, **kw)
@@ -540,6 +564,44 @@ def run_capture(cmd, **kw):
 
 def which(binary):
     return shutil.which(binary)
+
+
+def _windows_base_python() -> str:
+    """The interpreter this Python was made from: for uv's installer venv, uv's Python."""
+    return getattr(sys, "_base_executable", "") or sys.executable
+
+
+def _windows_gui_python(base_python: str) -> str:
+    """The console-less pythonw next to base_python when present, else base_python."""
+    pyw = Path(base_python).with_name("pythonw.exe")
+    return str(pyw) if pyw.is_file() else base_python
+
+
+def _windows_cmd_path(path: str) -> str:
+    """Use %APPDATA% and the other known folders so a .cmd line stays ASCII for any user name."""
+    full = ntpath.abspath(path)
+    norm = ntpath.normcase(full)
+    for var in ("APPDATA", "LOCALAPPDATA", "USERPROFILE",
+                "PROGRAMFILES", "PROGRAMFILES(X86)"):
+        base = os.environ.get(var)
+        if not base:
+            continue
+        base_full = ntpath.abspath(base)
+        base_norm = ntpath.normcase(base_full)
+        if norm == base_norm:
+            return f"%{var}%"
+        if norm.startswith(base_norm + "\\"):
+            return f"%{var}%\\" + ntpath.relpath(full, base_full)
+    return full
+
+
+def _window_toolkit():
+    """Toolkit to ask pywebview for, or None for its own order. On Linux that order tries GTK first and prints a
+    traceback when PyGObject is missing, before opening the window with Qt."""
+    if (platform.system() == "Linux" and not os.environ.get("PYWEBVIEW_GUI")
+            and importlib.util.find_spec("gi") is None):
+        return "qt"
+    return None
 
 
 def _webview_backend_ok() -> bool:
@@ -568,6 +630,63 @@ def _webview_backend_ok() -> bool:
         return True
     except Exception:
         return False
+
+
+# ---------- Windows user PATH ----------
+_WINDOWS_USER_ENV_KEY = r"Environment"
+
+
+def _windows_path_key(entry):
+    """Normalise one PATH entry for comparison: case, slashes, quotes, %VARS%, trailing slash."""
+    text = re.sub(r"%([^%]+)%", lambda m: os.environ.get(m.group(1), m.group(0)), entry.strip().strip('"'))
+    return ntpath.normcase(ntpath.normpath(text))
+
+
+def _windows_path_with_entry(value, entry):
+    """Return (new_value, changed): append entry unless an equivalent one is already in value."""
+    raw = value or ""
+    parts = raw.split(";")
+    key = _windows_path_key(entry)
+    if any(p.strip() and _windows_path_key(p) == key for p in parts):
+        return raw, False
+    body = raw.rstrip(";")
+    return (body + ";" if body else "") + entry, True
+
+
+def _read_windows_user_path():
+    """(value, regtype) of HKCU\\Environment Path; ("", None) when the value does not exist."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _WINDOWS_USER_ENV_KEY, 0, winreg.KEY_READ) as k:
+            return winreg.QueryValueEx(k, "Path")
+    except FileNotFoundError:
+        return "", None
+
+
+def _broadcast_environment_change():
+    try:
+        import ctypes
+        ctypes.windll.user32.SendMessageTimeoutW(
+            0xFFFF, 0x001A, 0, ctypes.c_wchar_p("Environment"), 0x0002, 5000, None)
+    except Exception:
+        pass
+
+
+def _write_windows_user_path(value, regtype):
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _WINDOWS_USER_ENV_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, "Path", 0, regtype or winreg.REG_EXPAND_SZ, value)
+    _broadcast_environment_change()
+
+
+def _add_windows_user_path(entry):
+    """Add entry to HKCU\\Environment Path; return True if written, False if already present."""
+    value, regtype = _read_windows_user_path()
+    new, changed = _windows_path_with_entry(str(value or ""), entry)
+    if not changed:
+        return False
+    _write_windows_user_path(new, regtype)
+    return True
 
 
 # ============================================================
@@ -678,7 +797,12 @@ class InstallerAPI:
 
     # ---------- Process runner ----------
     def run(self, cmd, cwd=None, env=None, check=True, kind=""):
-        self.log(f"$ {' '.join(str(c) for c in cmd)}", kind)
+        # Never reuse pip's wheel cache: one corrupt/inaccessible cached wheel
+        # (e.g. an ACL-denied proxy_tools wheel from pywebview's sdist) makes
+        # pip abort the whole install with OSError Errno 13. This is a
+        # one-shot fresh-venv install, so the cache buys nothing anyway.
+        cmd = _with_no_cache_dir(cmd)
+        self.log(f"$ {' '.join(cmd)}", kind)
         if self.cancelled:
             raise RuntimeError("Cancelled by user")
         try:
@@ -1505,6 +1629,21 @@ class InstallerAPI:
             l for l in lines
             if not re.match(r"^\s*(torch|torchvision|torchaudio|torch-directml)(\s*[<>=!~].*)?$", l)
         ]
+        if _torch_below_2_6(self.torch_ver):
+            # Pin here, not just in install_extras(): installing transformers
+            # 5.x first and downgrading afterwards leaves a broken env if
+            # the extras step is skipped/cancelled, and churns tokenizers.
+            self.log(f"torch {self.torch_ver} < 2.6 -> pinning transformers 4.x in requirements")
+            pinned, found = [], False
+            for l in filtered:
+                if re.match(r"^\s*transformers\s*(#.*)?$", l):
+                    pinned.append("transformers>=4.45,<5.0")
+                    found = True
+                else:
+                    pinned.append(l)
+            if not found:
+                pinned.append("transformers>=4.45,<5.0")
+            filtered = pinned
         tmp = self.repo_dir / ".requirements.stripped"
         tmp.write_text("\n".join(filtered) + "\n", encoding="utf-8")
         try:
@@ -1514,14 +1653,11 @@ class InstallerAPI:
 
     def install_extras(self):
         py = str(self.installed_venv_py)
-        m = re.match(r"(\d+)\.(\d+)", self.torch_ver)
-        if m:
-            major, minor = int(m.group(1)), int(m.group(2))
-            # transformers 5 requires torch >= 2.6. cu124 aarch64 tops out at
-            # torch 2.5.1, so the old <2.5 check left that install broken.
-            if major < 2 or (major == 2 and minor < 6):
-                self.log(f"torch {self.torch_ver} < 2.6 → pinning transformers 4.x")
-                self.run([py, "-m", "pip", "install", "transformers>=4.45,<5.0"])
+        # Safety net: install_requirements already pins for torch < 2.6, but
+        # keep the downgrade here in case requirements.txt changes under us.
+        if _torch_below_2_6(self.torch_ver):
+            self.log(f"torch {self.torch_ver} < 2.6 → pinning transformers 4.x")
+            self.run([py, "-m", "pip", "install", "transformers>=4.45,<5.0"])
         if self.backend in ("nvidia", "amd") and not (self.os_name == "Windows" and self.backend == "amd"):
             self.log("Installing bitsandbytes (8-bit optimizer)...")
             rc = self.run([py, "-m", "pip", "install", "bitsandbytes"], check=False)
@@ -1716,9 +1852,7 @@ StartupNotify=true
             self.log(f"⚠ {bin_dir} not on PATH — add: export PATH=\"$HOME/.local/bin:$PATH\"", "warn")
 
     def _install_windows_integration(self):
-        """Windows: .pyw launcher + Start Menu + Desktop shortcut + Add/Remove Programs."""
-        import winreg
-
+        """Windows: .pyw launcher + commands on PATH + Start Menu + Desktop shortcut + Add/Remove Programs."""
         app_dir = self.installed_app_dir
         venv_py = self.installed_venv_py
         venv_pyw = venv_py.parent / "pythonw.exe"
@@ -1735,6 +1869,31 @@ StartupNotify=true
             f"runpy.run_path(r'{client_py}', run_name='__main__')\n",
             encoding="utf-8",
         )
+
+        # crowdgpt / crowdgpt-uninstall commands: a bin directory added to the user PATH, so
+        # the README's `crowdgpt --headless` etc. work in a new terminal. %~dp0 is the bin
+        # directory; the .cmd files stay ASCII whatever the user's profile path contains.
+        bin_dir = app_dir / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        (bin_dir / "crowdgpt.cmd").write_bytes(
+            b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\client.py" %*\r\n')
+        # --keep-data removes the app venv but keeps this command so a later run can
+        # finish the job. Fall back to the interpreter that made the venv (uv's Python
+        # outlives it), not py/python on PATH where WindowsApps aliases only open the Store.
+        (bin_dir / "crowdgpt-uninstall.cmd").write_bytes(
+            b'@echo off\r\n'
+            b'if not exist "%~dp0..\\.venv\\Scripts\\python.exe" goto no_venv\r\n'
+            b'"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\uninstall.py" %*\r\n'
+            b'exit /b %ERRORLEVEL%\r\n'
+            b':no_venv\r\n' +
+            f'"{_windows_cmd_path(_windows_base_python())}" "%~dp0..\\uninstall.py" %*\r\n'.encode("ascii") +
+            b'exit /b %ERRORLEVEL%\r\n')
+        try:
+            _add_windows_user_path(str(bin_dir))
+            self.log(f"Command: crowdgpt  ({bin_dir}; open a new terminal to use it)", "ok")
+        except Exception as e:
+            self.log(f"Could not add {bin_dir} to the user PATH: {e}. "
+                     "Add it manually to use the crowdgpt command.", "warn")
 
         # Icon for the shortcut. A .lnk can only point at .ico/.exe/.dll (a .png
         # silently falls back to the pythonw.exe icon), and the repo ships no .ico,
@@ -1787,32 +1946,22 @@ StartupNotify=true
             pass
 
         try:
+            import winreg
             uninstall_key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CrowdGPT"
             uninstaller = app_dir / "uninstall.py"
             quiet = app_dir / "uninstall-quiet.bat"
             # A running interpreter cannot delete its own venv, and the uninstaller
-            # deletes that venv, so nothing here may depend on it surviving the run:
-            # try the py launcher, then pythonw on PATH, then the venv as a last resort
-            # (which covers a --keep-data run whose venv is already gone).
-            quiet.write_text(
-                "@echo off\r\n"
-                "where pyw >nul 2>&1 && goto use_pyw\r\n"
-                "where pythonw >nul 2>&1 && goto use_pythonw\r\n"
-                "goto use_venv\r\n"
-                ":use_pyw\r\n"
-                f'start "" pyw -3 "{uninstaller}" --yes\r\n'
-                "exit /b\r\n"
-                ":use_pythonw\r\n"
-                f'start "" pythonw "{uninstaller}" --yes\r\n'
-                "exit /b\r\n"
-                ":use_venv\r\n"
-                f'"{venv_pyw}" "{uninstaller}" --yes\r\n',
-                encoding="ascii",
+            # deletes that venv, so nothing here may depend on it surviving the run.
+            # Use the interpreter that made the venv (pythonw next to it when there is
+            # one): uv's Python outlives the venv and works when py/python are not on PATH.
+            base_pythonw = _windows_gui_python(_windows_base_python())
+            quiet.write_bytes(
+                b'@echo off\r\n' +
+                f'start "" "{_windows_cmd_path(base_pythonw)}" "%~dp0uninstall.py" --yes\r\n'.encode("ascii") +
+                b'exit /b\r\n'
             )
-            # The Add/Remove entry opens the window: pyw keeps it console-free and, unlike
-            # the venv pythonw, still exists after a --keep-data run.
-            gui_cmd = (f'pyw -3 "{uninstaller}"' if which("py")
-                       else f'"{venv_pyw}" "{uninstaller}"')
+            # The Add/Remove entry opens the window without a console via pythonw.
+            gui_cmd = f'"{base_pythonw}" "{uninstaller}"'
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, uninstall_key) as k:
                 winreg.SetValueEx(k, "DisplayName",     0, winreg.REG_SZ,    "CrowdGPT")
                 winreg.SetValueEx(k, "DisplayVersion",  0, winreg.REG_SZ,    "1.0")
@@ -2146,7 +2295,7 @@ def main():
     # process alive and restore the same console when the user closes the GUI.
     console_hidden = _set_windows_console_visible(False)
     try:
-        webview.start(debug=False)
+        webview.start(debug=False, gui=_window_toolkit())
     except Exception as e:
         if console_hidden:
             _set_windows_console_visible(True)

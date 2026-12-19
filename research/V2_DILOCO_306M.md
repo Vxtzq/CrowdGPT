@@ -1,5 +1,14 @@
 # DiLoCo at 306 M — confirmation of the tiny-model result
 
+> **Invalidated 2026-12-15 (issue reported on Reddit).** The harness `diloco_306m.py`
+> had two bugs in its aggregation loop: (1) after the K workers trained, it restored
+> `globe` from `snap[0]` — worker 0's *result*, not the round's base weights θ — so
+> the outer gradient was `θ₀ − mean(θ_k)` instead of `θ − mean(θ_k)`; and (2) after
+> `opt_o.step()` the aggregated model was never copied back into `snap[]`, so the
+> next round reloaded worker 0's old weights and the outer step never reached the
+> workers. The numbers below were produced by the buggy harness: **do not cite them
+> until the run is repeated with the fixed script.**
+
 Harness: `experiments/v2/diloco_306m.py`. Model 306.5 M params (V=4096, d=1024,
 24 layers, 16 heads, tied readout). K=4 simulated workers, B=4 × T=512 = 8,192
 tokens per round, inner AdamW (lr 3e-4, betas 0.9/0.95, wd 0.01, clip 1.0),
