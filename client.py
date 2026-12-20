@@ -12020,43 +12020,47 @@ def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=Non
     raise RuntimeError(f"GET {path} failed on every orchestrator: {last}")
 
 def _release_task_on_coordinator(srv, h, tid, emit=None, se=None):
-    """Best-effort POST /fl/task/release?taskId=<tid> so the coordinator removes this
-    client from an incompatible cohort pool immediately (without evicting its peer)
-    before the next round re-enters matchmaking."""
+    """Return an incompatible assignment. Only a confirmed release counts as success."""
     if not srv or not tid:
         return False
     urls = orchestrator_urls(srv)
-    current = urls[0]
-    for _ in range(2):
+    for attempt in range(3):
+        if attempt:
+            delay = 2 ** (attempt - 1)
+            if se is None:
+                time.sleep(delay)
+            elif se.wait(delay):
+                return False
+        if se is not None and se.is_set():
+            return False
+        current = urls[attempt % len(urls)]
         try:
             r = requests.post(
                 f"{current}/fl/task/release",
                 params={"taskId": tid},
                 headers=h,
-                timeout=15,
+                timeout=5,
             )
             if r.status_code == 200:
-                released = False
-                try:
-                    released = bool(r.json().get("released"))
-                except Exception:
-                    released = True
-                if emit is not None:
-                    emit('log', f"↩️ Released task {tid} on coordinator ({'released' if released else 'already gone'}) so next round can re-match cleanly.")
-                return released
-            if r.status_code == 409:
+                body = r.json()
+                if isinstance(body, dict) and isinstance(body.get("released"), bool):
+                    if emit is not None:
+                        emit('log', f"↩️ Task {tid}: " + ("released." if body["released"] else "no longer assigned."))
+                    return body["released"]
+                reason = "invalid release response"
+            elif r.status_code == 409:
+                # The coordinator already has our delta.
                 return False
-            if emit is not None:
-                emit('log', f"⚠️ /fl/task/release HTTP {r.status_code} for task {tid}")
-            return False
+            else:
+                reason = f"HTTP {r.status_code}"
+                if r.status_code not in (408, 429) and r.status_code < 500:
+                    break
         except Exception as exc:
-            nxt = _failover_url(current, urls)
-            if nxt != current:
-                current = nxt
-                continue
-            if emit is not None:
-                emit('log', f"⚠️ Could not release task {tid} on coordinator: {exc}")
-            return False
+            # A timeout or non-JSON proxy response can follow a successful POST.
+            # Repeating the same task ID cannot release a newer assignment.
+            reason = type(exc).__name__
+    if emit is not None:
+        emit('log', f"⚠️ Could not confirm release of task {tid} ({reason}).")
     return False
 
 def _await_async_finalize(srv, h, upload_id, task_id, emit, se):

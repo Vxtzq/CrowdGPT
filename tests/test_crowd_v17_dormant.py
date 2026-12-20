@@ -545,11 +545,46 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         self.assertEqual(calls[0][1], {"taskId": "round_1_p42"})
         self.assertEqual(calls[0][2]["X-Client-Device"], "dev1")
 
-        # Network errors and 409 must never raise and mask CohortKernelAbort
-        with mock.patch.object(C.requests, "post", side_effect=RuntimeError("boom")):
-            self.assertFalse(C._release_task_on_coordinator("https://coord.example", {}, "round_1_p42"))
-        with mock.patch.object(C.requests, "post", return_value=_Resp(409)):
-            self.assertFalse(C._release_task_on_coordinator("https://coord.example", {}, "round_1_p42"))
+        for reply in (_Resp(409), _Resp(403), _Resp(200, {"released": False})):
+            with mock.patch.object(C.requests, "post", return_value=reply) as post:
+                self.assertFalse(C._release_task_on_coordinator("https://coord.example", {}, "round_1_p42"))
+                post.assert_called_once()
+
+    def test_release_retries_transient_failures_with_the_same_task_and_identity(self):
+        from unittest import mock
+
+        headers = {"X-Client-Device": "dev1"}
+        stop = mock.Mock()
+        stop.is_set.return_value = stop.wait.return_value = False
+        ok = mock.Mock(status_code=200)
+        ok.json.return_value = {"released": True}
+        replies = [mock.Mock(status_code=503), TimeoutError(), ok]
+        with mock.patch.dict(os.environ, {"CROWDGPT_ORCHESTRATORS": "https://backup.example"}), \
+             mock.patch.object(C.requests, "post", side_effect=replies) as post:
+            self.assertTrue(C._release_task_on_coordinator("https://coord.example", headers, "t", se=stop))
+        self.assertEqual(stop.wait.call_args_list, [mock.call(1), mock.call(2)])
+        self.assertEqual(post.call_count, 3)
+        for call, host in zip(post.call_args_list, ["coord", "backup", "coord"]):
+            self.assertEqual(call.args[0], f"https://{host}.example/fl/task/release")
+            self.assertEqual(call.kwargs["params"], {"taskId": "t"})
+            self.assertEqual(call.kwargs["headers"], headers)
+
+    def test_release_never_confirms_invalid_responses_and_can_stop_during_backoff(self):
+        from unittest import mock
+
+        bad = mock.Mock(status_code=200)
+        bad.json.side_effect = [ValueError("not JSON"), {}, {"released": "false"}]
+        with mock.patch.object(C.requests, "post", return_value=bad) as post, \
+             mock.patch.object(C.time, "sleep"):
+            self.assertFalse(C._release_task_on_coordinator("https://coord.example", {}, "t"))
+            self.assertEqual(post.call_count, 3)
+        stop = mock.Mock()
+        stop.is_set.return_value = False
+        stop.wait.return_value = True
+        with mock.patch.object(C.requests, "post", side_effect=TimeoutError()) as post:
+            self.assertFalse(C._release_task_on_coordinator("https://coord.example", {}, "t", se=stop))
+            post.assert_called_once()
+            stop.wait.assert_called_once_with(1)
 
     def test_cohort_kernel_abort_releases_task_and_switches_to_torch(self):
         import threading
