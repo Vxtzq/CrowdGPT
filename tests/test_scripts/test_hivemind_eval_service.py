@@ -44,6 +44,8 @@ except Exception:  # pragma: no cover - FastAPI/httpx are optional in CI
     HAVE_FASTAPI = False
 
 try:
+    import numpy as _np  # noqa: F401 - availability probe
+
     HAVE_NUMPY = True
 except Exception:  # pragma: no cover - numpy is optional in CI
     HAVE_NUMPY = False

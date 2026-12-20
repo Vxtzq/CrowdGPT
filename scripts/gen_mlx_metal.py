@@ -160,8 +160,9 @@ block = [BEGIN, f"# Vendored from https://github.com/ml-explore/mlx at {rev}, un
 block += [f"#   {l}".rstrip() + "\n" for l in lic.splitlines()]
 for name, src in parts.items():
     s = strip(src)
-    assert "'''" not in s and not s.rstrip().endswith(chr(92)), name
-    block.append(f"{name} = r'''\n{s}'''\n")
+    # Double quotes, as ruff format writes them, so a regenerated file is already formatted.
+    assert '"""' not in s and not s.rstrip().endswith((chr(92), '"')), name
+    block.append(f'{name} = r"""\n{s}"""\n')
 block.append(END)
 with open(CLIENT) as fh:
     text = fh.read()
