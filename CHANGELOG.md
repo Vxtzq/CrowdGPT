@@ -6,20 +6,22 @@ release is signed. The format follows Keep a Changelog 1.1.0, with New in place 
 
 ## 4.37 - 2026-12-20
 
-Internal changes only.
-
-## 4.36 - 2026-12-20
-
 ### New
 - `python client.py --repair` restores any file that differs from the signed release, keeping your copy as a `.bak`. When files on disk differ, the dashboard lists them and offers a Repair button, which stays off while a round trains (#256).
-- On Linux there is now an installer in a single file. It downloads the program and sets up everything it needs, without Python or Git.
 
 ### Changed
 - The client is now a small `client.py` plus a folder of modules, which it downloads and checks against the signed release the first time it updates. While it does, a screen shows each step. Updates and installs now come from the `release` branch (#256).
 
 ### Fixed
-- The part of the model trained in the computer's memory now comes out the same on Intel and AMD processors, and updating it is faster (#367).
 - The logo no longer shows a light line between the blue and the green (#375).
+
+## 4.36 - 2026-12-20
+
+### New
+- On Linux there is now an installer in a single file. It downloads the program and sets up everything it needs, without Python or Git.
+
+### Fixed
+- The part of the model trained in the computer's memory now comes out the same on Intel and AMD processors, and updating it is faster (#367).
 
 ### Security
 - Loading the tokenizer can no longer run code from an online repository (#368).
