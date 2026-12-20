@@ -53,6 +53,7 @@ def find_burn_bin(explicit: str = "") -> str:
         str(ROOT / "crowdgpt_burn" / "target" / "release" / "crowdgpt-burn"),
         str(ROOT / "crowdgpt_burn" / "target" / "debug" / "crowdgpt-burn"),
         str(ROOT / "crowdgpt-burn"),
+        str(ROOT / "crowdgpt-burn.exe"),
     ]
     for name in candidates:
         if name and Path(name).is_file():
