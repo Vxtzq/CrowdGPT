@@ -159,4 +159,5 @@ _HEADLESS_EXIT_MESSAGES = {
     3: "Backend setup failed.",
     5: "Could not fetch task metadata from the coordinator.",
     6: "The coordinator rejected this client's architecture.",
+    7: "The coordinator refused this client (HTTP 403, or 426: this client version is no longer accepted). Update the client, or read the log above for the reason.",
 }

@@ -394,6 +394,27 @@ class BackupTest(RepairCase):
         self.assertEqual(self.backups(), [TRAIN + ".bak"])
         self.assertEqual((self.home / (TRAIN + ".bak")).read_bytes(), self.released[TRAIN] + b"\nSECOND = 2\n")
 
+    def test_a_file_set_aside_survives_the_24_h_clean_up(self):
+        """A user file the release does not list is renamed to <name>.bak; the rename keeps its old date, so the
+        clean-up of stale copies would delete it at the next round. The set-aside copy is dated when it is made."""
+        import time
+        mine = "crowdgpt/client/mine.py"; dev = "crowdgpt/ng/dev_notes.py.bak"
+        for name, data in ((mine, b"MY WORK\n"), (dev, b"DEVELOPER BAK\n")):
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True); (self.home / name).write_bytes(data)
+            old = time.time() - 5 * 86400; os.utime(self.home / name, (old, old))
+        self.edit(TRAIN)
+        client._repair()
+        self.assertEqual((self.home / (mine + ".bak")).read_bytes(), b"MY WORK\n")
+        self.assertLess(time.time() - (self.home / (mine + ".bak")).stat().st_mtime, 60)
+        hf_cache = client.hf_cache
+        with mock.patch.object(client, "CLIENT_FILE", self.home / "client.py"), \
+             mock.patch.object(hf_cache.storage, "CHECKPOINT_DIR", self.home / "ck"), \
+             mock.patch.object(hf_cache.upload, "_upload_active", lambda: False):
+            (self.home / "ck").mkdir(exist_ok=True)
+            hf_cache.prune_hf_cache()
+        self.assertTrue((self.home / (mine + ".bak")).exists(), "the set-aside copy of the user's file was deleted")
+        self.assertTrue((self.home / dev).exists(), "a .bak outside crowdgpt/client/ is not the release's to delete")
+
     def test_the_copies_confuse_nothing(self):
         for name in ("client.py", "client.html", INIT, TRAIN): self.edit(name)
         client._repair()
@@ -553,7 +574,7 @@ class RealCommandTest(unittest.TestCase):
         self.assertNotIn("Traceback", done.stderr)
         for n in self.names:
             self.assertEqual((self.home / n).read_bytes(), self.released[n], n)
-        self.assertEqual(sorted(p.name for p in self.home.rglob("*.bak")), ["__init__.py.bak", "__init__.py.bak", "client.html.bak", "client.py.bak"])
+        self.assertEqual(sorted(p.name for p in self.home.rglob("*.bak")), ["__init__.py.bak", "__init__.py.bak", "client.html.bak"])   # client.py was not damaged: it is not copied over its own .bak
         again = self.run_client("--repair")
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertIn("[repair] Nothing to repair", again.stderr)

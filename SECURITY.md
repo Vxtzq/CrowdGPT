@@ -131,14 +131,22 @@ nothing changed. What it does not trust: the files on disk, the download server,
 than the client, repairing means installing that release, and it says so. If the release cannot be read, or is older than the
 client (a development build), it changes nothing and says why.
 
-What it replaces is kept next to the new file as `<name>.bak` (one copy, overwritten by the next repair or update), so running
-it by mistake on edited code loses nothing. A `.bak` file is never loaded, compared or uploaded. The button is refused while a
+What it replaces is kept next to the new file as `<name>.bak` (one copy, overwritten by the next repair or update; an update
+does not copy a file that already is the new one), so running it by mistake on edited code loses nothing. The training
+rounds delete the `.bak` and `.new` files older than 24 hours, next to `client.py` and in `crowdgpt/client/` (recursively; a
+`.bak` elsewhere under `crowdgpt/` is yours and is left alone), so a copy lives about a day after it was made (a file `--repair` sets
+aside is dated when it is set aside). A `.bak` file is never loaded, compared or uploaded. The button is refused while a
 round is training, waits for an upload in flight, and in the web UI needs the access token like every other action. Limit: a
 repair is run by the `client.py` on disk. If that file was replaced by something hostile, do not expect it to repair itself:
 reinstall.
 
-Nothing to do. If an update is refused you'll see `Update refused: ...` in the log and the client keeps running
-the version you have. Setting `UPDATE_PUBKEYS = []` makes a client refuse all updates.
+Nothing to do. If an update is refused you'll see `Update refused: <reason>` in the log (a warning) and the client keeps
+running the version you have. The reasons are: the manifest signature does not verify, the manifest gives no valid SHA-256 for
+`client.py` and `client.html`, a downloaded file does not match its hash, `client.py` does not compile or does not say it is
+the announced version, `client.html` is not a page or lacks its placeholders, or the files could not be installed. "Update
+now" in the dashboard shows the same reason, and says "No newer release" when there was nothing to refuse. A network error is
+not a refusal: it is logged at info level as `Update check: ...` and the next check tries again. Setting `UPDATE_PUBKEYS = []`
+makes a client refuse all updates ("this client holds no update key").
 
 # Prebuilt Docker images
 

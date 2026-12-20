@@ -33,14 +33,18 @@ class UpdateActions:
         if training:
             update_policy._UPDATE_APPROVED.set()
             self.emit('log', "Update approved: it installs when the current round ends."); return
+        if update_policy._REPAIR_RUNNING.locked():
+            self.emit('log', "Update refused: a repair is running."); return
         def _run():
             try:
                 for _ in range(600):                      # never restart over an in-flight upload
                     if not upload._upload_active(): break
                     time.sleep(1)
                 if launcher.check_for_update():
-                    self.emit('log', "🔄 Updated to a new version, restarting..."); time.sleep(1.5); launcher._restart_self(resume_training=False)
-                else: self.emit('log', "No update was installed (none available, or it failed signature verification).")
+                    self.emit('log', "🔄 Updated to a new version, restarting..."); time.sleep(1.5)
+                    if update_policy._repair_blocks_restart() or upload._upload_active(): return    # began meanwhile: the next start finishes the update
+                    launcher._restart_self(resume_training=False)
+                else: self.emit('log', update_policy._no_update_text())
             except Exception as e: self.emit('log', f"Update failed: {e}")
         threading.Thread(target=_run, daemon=True, name="update-now").start()
 

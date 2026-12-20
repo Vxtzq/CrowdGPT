@@ -267,8 +267,8 @@ next to them as `crowdgpt/release-pending.txt` with its signature: the handoff t
 `client.py`. Details: steps 2 to 7 of [autoupdate.md](autoupdate.md).
 
 Code: `_fetch_remote_version` in [client.py](../../client.py#L298),
-`_download_new_client` at [L331](../../client.py#L331),
-`_apply_update` at [L349](../../client.py#L349).
+`_download_new_client` at [L382](../../client.py#L382),
+`_apply_update` at [L410](../../client.py#L410).
 
 ## 6. Every start: release, update to finish, or development build
 

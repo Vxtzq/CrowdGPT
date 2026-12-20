@@ -1,6 +1,6 @@
 """The terminal dashboard's event handling: client events become dashboard state."""
 import time
-from crowdgpt.client.app import tui_text
+from crowdgpt.client.app import tui_text, update_policy
 
 
 class DashboardEvents:
@@ -62,6 +62,8 @@ class DashboardEvents:
                 self._logs.append((time.time(), "ERROR", f"Authentication failed: {payload.get('code', 'unknown')}"))
             elif event == "started":
                 self.started_at = time.time()
+            elif event == "update_available":
+                self._logs.append((time.time(), "WARNING", update_policy._available_text(payload.get("version"))))
             elif event == "stopped":
                 self.status = "stopped"
             elif event == "backends":

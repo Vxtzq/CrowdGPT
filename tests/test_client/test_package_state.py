@@ -313,15 +313,30 @@ class InstalledFromTheReleaseTest(StateCase):
 
     def test_a_manifest_that_was_not_the_one_installed_from_is_not_saved(self):
         # An install whose pins came from somewhere else than the manifest read last keeps no record.
+        # (A release without its own manifest, as a plain tuple, falls back on the shared ones.)
         real = client._fetch_remote_version
         def fetch():
-            result = real()
+            result = tuple(real())
             client._REMOTE_MANIFEST[:] = [self.other_manifest, sign(SEED, self.other_manifest)]
             return result
         with mock.patch.object(client, "_fetch_remote_version", fetch):
             self.start()
         self.assertFalse((self.home / SAVED).exists())
         self.assertEqual(client.package_state.STATE, "unknown")
+
+    def test_a_release_is_saved_with_the_manifest_it_was_read_from(self):
+        # Another read (the notice of 'ask', a check between rounds) replaces the shared manifest and file list while
+        # this install runs: the release carries its own copy, so the record is still the one the files came from.
+        real = client._fetch_remote_version
+        def fetch():
+            result = real()
+            client._REMOTE_MANIFEST[:] = [self.other_manifest, sign(SEED, self.other_manifest)]
+            client._REMOTE_EXTRA.clear(); client._REMOTE_ROOTS[:] = []
+            return result
+        with mock.patch.object(client, "_fetch_remote_version", fetch):
+            self.start()
+        self.assertEqual((self.home / SAVED).read_bytes(), self.manifest)
+        self.assertEqual((client.package_state.STATE, client.package_state.DIFFERS), ("release", ()))
 
     def test_a_failed_read_of_the_release_forgets_the_previous_manifest(self):
         self.assertEqual(client._fetch_remote_version()[0], client.CLIENT_VERSION)
