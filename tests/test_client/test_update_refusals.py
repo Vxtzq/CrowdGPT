@@ -31,6 +31,7 @@ def serve(code=CODE, html=HTML):
 class _Case(unittest.TestCase):
     def setUp(self):
         p = mock.patch.object(client, "UPDATE_PUBKEYS", [release_signing.PUBLIC_KEY]); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(client, "_LAST_REFUSAL", ""); p.start(); self.addCleanup(p.stop)     # whatever an earlier test left
 
     def assertRefused(self, call, reason):
         with self.assertLogs("client", level="WARNING") as logs:

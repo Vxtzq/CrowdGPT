@@ -34,7 +34,7 @@ class _Home(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="lock-")).resolve(); self.addCleanup(shutil.rmtree, self.home, True)
         (self.home / "client.py").write_text("OLD client.py\n"); (self.home / "client.html").write_text("OLD client.html\n")
-        for p in (mock.patch.object(client, "__file__", str(self.home / "client.py")),
+        for p in (mock.patch.object(client, "__file__", str(self.home / "client.py")), mock.patch.object(client, "_LAST_REFUSAL", ""),
                   mock.patch.object(client, "UPDATE_PUBKEYS", [release_signing.PUBLIC_KEY])):
             p.start(); self.addCleanup(p.stop)
 
