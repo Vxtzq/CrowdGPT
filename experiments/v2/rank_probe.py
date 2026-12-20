@@ -22,7 +22,7 @@ S.DEV = DEV
 model = S.build().to(DEV)
 print("params %.1fM" % (sum(p.numel() for p in model.parameters()) / 1e6))
 
-import crowd_mosaic as M
+from crowdgpt.client.training.paradigms import mosaic as M
 cfg = M.MosaicConfig(slices=2, local_steps=5, outer_lr=0.15, outer_momentum=0.9)
 desc = M.attach(model, cfg)
 splits = desc["slices"]

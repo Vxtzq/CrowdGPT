@@ -20,11 +20,23 @@ The client trains for 1 hour, then sends back the trained model to the server as
 
 **The client is therefore 100% auditable, opensource, and safe to use** (no arbitrary code coming from server is ever executed)
 
+## The project end to end
+The parts of the project, what flows between them and where each step is implemented are in
+[project-architecture.md](project-architecture.md).
+
+## Repository layout
+Where the code, the tests, the scripts and the container files are, and where new code goes, is
+described in [repo-architecture.md](repo-architecture.md).
+
 ## Website
 The public site is `docs/`: GitHub Pages publishes this repository's `main`
-branch from `/docs`. It is the only copy of the site. `docs/index.html` is the
-landing page and `docs/status.html` is the network status page the navigation
-links to.
+branch from `/docs`. The pages there are built from
+[jpmlima/CrowdGPT-website](https://github.com/jpmlima/CrowdGPT-website), so
+change the text or the code there and copy the result with
+`node build.mjs --into <this repository>/docs`. That command only writes the
+files of the site. `version.txt`, `version.txt.sig`, `announcement.txt`,
+`motd.txt` and the other files in `docs/` are not part of it and are still
+edited here.
 
 There used to be a second copy under `website/`. Pages never served it, so a
 change made only there passed CI and merged without ever appearing on the site —
