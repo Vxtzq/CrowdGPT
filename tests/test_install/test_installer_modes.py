@@ -29,6 +29,9 @@ class RenderHtmlTest(unittest.TestCase):
         self.assertIn('id="footer-result"', html)
         self.assertIn('id="flash-unavailable"', html)
         self.assertIn('id="full-unavailable"', html)
+        self.assertIn('id="btn-everything"', html)
+        self.assertIn("STEPS_EVERYTHING", html)
+        self.assertIn("launch_burn", html)
         self.assertIn("flashAvailable", html)
         self.assertIn("fullAvailable", html)
         self.assertIn('id="choose-flash"', html)
@@ -50,7 +53,8 @@ class TranslationsTest(unittest.TestCase):
     def test_every_language_has_required_keys_and_no_em_dash(self):
         required = {
             "heading", "welcome", "flash_title", "flash_desc", "full_title", "full_desc",
-            "unavailable_device",
+            "unavailable_device", "install_everything", "not_recommended",
+            "mode_everything", "everything_short", "launch_burn",
             "copy_error", "copied", "existing_title", "existing_body",
             "repair", "repair_mode", "repair_hint", "reinstall", "reinstall_hint", "back",
             "uninstall", "step_uninstall", "sub_uninstall",
@@ -111,6 +115,7 @@ class BurnModeTest(unittest.TestCase):
             self.assertTrue(os.access(dst, os.X_OK))
             self.assertEqual(api.burn_bin, dst)
             self.assertEqual(len(calls), 1)
+            self.assertIn("requests", calls[0])
             self.assertIn("tokenizers", calls[0])
             self.assertIn("huggingface_hub", calls[0])
             self.assertNotIn("torch", calls[0])
@@ -152,6 +157,9 @@ class BurnModeTest(unittest.TestCase):
             api.start_install("flash", "fr")
         self.assertEqual(api.mode, "flash")
         self.assertEqual(api.lang, "fr")
+        with mock.patch.object(installer.threading, "Thread") as thread_cls:
+            api.start_install("everything", "fr")
+        self.assertEqual(api.mode, "everything")
         self.assertFalse(api.cancelled)
         thread_cls.return_value.start.assert_called_once()
 
@@ -292,6 +300,84 @@ class FlashAvailabilityTest(unittest.TestCase):
         with mock.patch.object(api, "_find_nvidia_smi", return_value=None), \
              mock.patch.object(api, "_wmi_gpu_names", return_value=["Intel(R) Arc(TM) A770 Graphics"]):
             self.assertFalse(api._flash_supported())
+
+
+class VenvStagingTest(unittest.TestCase):
+    def test_promote_and_rollback_restore_previous_venv(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            final = root / ".venv"
+            staging = root / ".venv.new"
+            (final / "bin").mkdir(parents=True)
+            (final / "bin" / "python").write_text("old")
+            (staging / "bin").mkdir(parents=True)
+            (staging / "bin" / "python").write_text("new")
+            api = object.__new__(installer.InstallerAPI)
+            api.os_name = "Linux"
+            api.arch = "x86_64"
+            api._venv_dir = final
+            api._venv_staging = staging
+            api._venv_backup = None
+            api._venv_promoted = False
+            api.installed_venv_py = staging / "bin" / "python"
+            api.log = lambda *a, **k: None
+            api._promote_venv()
+            self.assertEqual((final / "bin" / "python").read_text(), "new")
+            self.assertTrue((root / ".venv.old").is_dir())
+            self.assertTrue(api._venv_promoted)
+            api._rollback_venv()
+            self.assertEqual((final / "bin" / "python").read_text(), "old")
+            self.assertFalse((root / ".venv.old").exists())
+
+
+class EverythingModeTest(unittest.TestCase):
+    def test_install_everything_runs_torch_and_burn(self):
+        from pathlib import Path as P
+        events = []
+        finished = []
+        api = object.__new__(installer.InstallerAPI)
+        api.mode = "everything"
+        api.lang = "en"
+        api.os_name = "Linux"
+        api.arch = "x86_64"
+        api.headless = False
+        api.integrate = True
+        api.launch = True
+        api.backend = "cpu"
+        api.torch_index = "https://download.pytorch.org/whl/cpu"
+        api.wheel_note = "CPU"
+        api.torch_ver = "2.9.1"
+        api.rocm_gfx = None
+        api.burn_bin = P("/app/crowdgpt-burn")
+        api.installed_app_dir = P("/app")
+        api.installed_venv_py = P("/app/.venv/bin/python")
+        api.log = lambda *a, **k: None
+        api.subtitle = lambda *a, **k: None
+        api.progress = lambda *a, **k: None
+        api.step = lambda *a, **k: None
+        api.check_system = lambda: events.append("check")
+        api.sync_repo = lambda: events.append("sync")
+        api.detect_backend = lambda: events.append("detect")
+        api.create_venv = lambda: events.append("venv")
+        api.install_torch = lambda: events.append("torch")
+        api.install_requirements = lambda: events.append("reqs")
+        api.install_extras = lambda: events.append("extras")
+        api.install_burn = lambda: events.append("burn")
+        api.install_webview_for_client = lambda: events.append("webview")
+        api._promote_venv = lambda: events.append("promote")
+        api.install_integration = lambda: events.append("integrate")
+        api.finalize = lambda: events.append("finalize")
+        api._commit_venv = lambda: events.append("commit")
+        api.finish = lambda ok, title, body="", can_relaunch=False, can_relaunch_burn=False: finished.append(
+            (ok, can_relaunch, can_relaunch_burn)
+        )
+        api._do_install()
+        self.assertLess(events.index("torch"), events.index("burn"))
+        self.assertLess(events.index("burn"), events.index("webview"))
+        self.assertEqual(events[-4:], ["promote", "integrate", "finalize", "commit"])
+        self.assertEqual(finished[0], (True, True, True))
+        self.assertTrue(api._entry_script().name == "client.py")
 
 
 if __name__ == "__main__":
