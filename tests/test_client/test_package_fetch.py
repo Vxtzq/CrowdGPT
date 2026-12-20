@@ -17,6 +17,7 @@ import hashlib
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -36,6 +37,13 @@ class Killed(BaseException):
     """Stands for the process dying: nothing in client.py catches it."""
 
 
+def in_this_thread(sleep):
+    """`sleep` for the calling thread, the real one for the others. client.time is the time module of the whole
+    process, so a thread left by another test (the window's icon retry on Windows) would be counted too."""
+    mine, real = threading.get_ident(), client.time.sleep
+    return lambda s: (sleep if threading.get_ident() == mine else real)(s)
+
+
 class FetchCase(unittest.TestCase):
     """A fake install folder and a fake release served through `requests.get`."""
 
@@ -48,7 +56,7 @@ class FetchCase(unittest.TestCase):
         self.remote_version = client.CLIENT_VERSION
         self.manifest_up = True
         self.requests = []          # every URL asked for, in order
-        self.fail = {}              # file name -> list of failures, one consumed per request
+        self.broken = {}              # file name -> list of failures, one consumed per request
         self.sleeps = []
         saved = (dict(client._REMOTE_EXTRA), list(client._REMOTE_MANIFEST))
         def restore():
@@ -65,7 +73,7 @@ class FetchCase(unittest.TestCase):
         def get(url, timeout=None):
             name = url[len(client.PACKAGE_URL):]
             self.requests.append(name)
-            failure = self.fail[name].pop(0) if self.fail.get(name) else None
+            failure = self.broken[name].pop(0) if self.broken.get(name) else None
             if isinstance(failure, BaseException): raise failure              # reset, DNS, timeout
             if isinstance(failure, int):                                      # HTTP status
                 return mock.Mock(content=b"error", raise_for_status=mock.Mock(side_effect=OSError(f"HTTP {failure}")))
@@ -77,7 +85,7 @@ class FetchCase(unittest.TestCase):
                                   (client, "_PACKAGE_RETRY_DELAYS", DELAYS),
                                   (client, "_fetch_remote_version", fetch),
                                   (client.requests, "get", get),
-                                  (client.time, "sleep", self.sleeps.append)):
+                                  (client.time, "sleep", in_this_thread(self.sleeps.append))):
             p = mock.patch.object(target, attr, new)
             p.start(); self.addCleanup(p.stop)
         # These starts follow an update: the previous client handed this version over.
@@ -124,7 +132,7 @@ class ManifestUnreachableTest(FetchCase):
         def sleep(s):
             self.sleeps.append(s)
             if len(self.sleeps) == 2: self.manifest_up = True
-        with mock.patch.object(client.time, "sleep", sleep):
+        with mock.patch.object(client.time, "sleep", in_this_thread(sleep)):
             client._ensure_package()
         self.assertEqual(self.sleeps, list(DELAYS[:2]))
         self.assert_installed()
@@ -154,7 +162,7 @@ class DownloadFailureTest(FetchCase):
             with self.subTest(failure=label):
                 shutil.rmtree(self.home / "crowdgpt", ignore_errors=True)
                 del self.requests[:], self.sleeps[:]
-                self.fail = {victim: [failure, failure]}
+                self.broken = {victim: [failure, failure]}
                 client._ensure_package()
                 self.assertEqual(self.sleeps, list(DELAYS[:2]))
                 self.assertEqual(len(self.downloads(victim)), 3)
@@ -164,7 +172,7 @@ class DownloadFailureTest(FetchCase):
 
     def test_a_failure_that_lasts_writes_nothing_and_the_next_start_recovers(self):
         victim = self.names[69]
-        self.fail = {victim: [503] * (len(DELAYS) + 1)}
+        self.broken = {victim: [503] * (len(DELAYS) + 1)}
         e = self.assert_gives_up("could not download " + victim)
         self.assertIn("HTTP 503", str(e))
         self.assertEqual(self.on_disk(), self.pending)                                  # all or nothing: no file, no *.new
@@ -175,7 +183,7 @@ class DownloadFailureTest(FetchCase):
 
     def test_a_truncated_body_is_never_written(self):
         victim = self.names[69]
-        self.fail = {victim: [lambda b: b[:-1]] * (len(DELAYS) + 1)}
+        self.broken = {victim: [lambda b: b[:-1]] * (len(DELAYS) + 1)}
         self.assert_gives_up(victim + " does not match the hash in the signed release")
         self.assertEqual(self.on_disk(), self.pending)
 
@@ -262,7 +270,7 @@ class ReleaseOutOfStepTest(FetchCase):
         self.served[victim] = b"# the previous push, still cached\n"
         def sleep(s):
             self.sleeps.append(s); self.served[victim] = signed
-        with mock.patch.object(client.time, "sleep", sleep):
+        with mock.patch.object(client.time, "sleep", in_this_thread(sleep)):
             client._ensure_package()
         self.assertEqual(self.sleeps, [DELAYS[0]])
         self.assertEqual(len(self.downloads()), len(self.names) + 1)          # only the refused file twice
@@ -271,11 +279,11 @@ class ReleaseOutOfStepTest(FetchCase):
     def test_a_pin_that_changes_between_attempts_drops_the_kept_download(self):
         first, victim = self.names[0], self.names[69]
         new_first = self.served[first] + b"# re-released\n"
-        self.fail = {victim: [500]}
+        self.broken = {victim: [500]}
         def sleep(s):
             self.sleeps.append(s)
             self.served[first] = new_first; self.pins[first] = hashlib.sha256(new_first).hexdigest()
-        with mock.patch.object(client.time, "sleep", sleep):
+        with mock.patch.object(client.time, "sleep", in_this_thread(sleep)):
             client._ensure_package()
         self.assertEqual(len(self.downloads(first)), 2)
         self.assert_installed()
