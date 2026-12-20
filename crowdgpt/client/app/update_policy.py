@@ -63,13 +63,19 @@ def _no_update_env():
     rocm_off = rocm == "0" and bool(getattr(torch.version, "hip", None))
     return os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1" or rocm_off
 
-def _offer_update(emit):
+def _offer_update(emit=None):
     """'Ask' mode: announce a newer signed release once per version; nothing is downloaded or installed."""
-    remote, _hp, _hh = launcher._fetch_remote_version()
-    if not remote or launcher._parse_version(remote) <= launcher._parse_version(launcher.CLIENT_VERSION): return None
+    with launcher._UPDATE_LOCK:
+        remote, _hp, _hh = launcher._fetch_remote_version()
+        if not remote:
+            if launcher._update_last_error()[0] != "none": launcher._report_update_problem()
+            return None
+    if launcher._parse_version(remote) <= launcher._parse_version(launcher.CLIENT_VERSION): return None
     if remote not in _UPDATE_PROMPTED:
         _UPDATE_PROMPTED.add(remote)
-        emit('update_available', {"version": remote, "current": launcher.CLIENT_VERSION, "url": GITHUB_URL + "/commits/release"})
+        log.info("Update %s is available (you have %s). Run 'crowdgpt --update' to install.", remote, launcher.CLIENT_VERSION)
+        if emit is not None:
+            emit('update_available', {"version": remote, "current": launcher.CLIENT_VERSION, "url": GITHUB_URL + "/commits/release"})
     return remote
 
 def _check_at_start():
@@ -81,28 +87,43 @@ def _check_at_start():
     elif mode == "ask":
         remote = _offer_update(lambda *_: None)
         if remote:
-            how = ("python client.py --repair installs it, keeping your changed files as <name>.bak" if _dev_mode()
-                   else "start once with CROWDGPT_UPDATE_POLICY=auto to install it")
+            how = ("python client.py --repair installs it, keeping your changed files as <name>.bak, or run crowdgpt --update" if _dev_mode()
+                   else "start once with CROWDGPT_UPDATE_POLICY=auto to install it, or run crowdgpt --update")
             log.warning(f"[update] version {remote} is available; this client is {launcher.CLIENT_VERSION}. "
                         f"The update policy is 'ask', so nothing was installed: {how}.")
 
-def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
+def _check_updates_between_rounds(emit, stop=None, resume=lambda: True, can_restart=None):
     """Install a newer release and restart. The task that just ended is usually still uploading, and a restart
     would kill that upload: the training loops pass `stop` (true once the user wants to stop), and a release that
     is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later.
-    `resume` says, right before the restart, whether the new client starts training by itself."""
+    `resume` says, right before the restart, whether the new client starts training by itself; `can_restart`,
+    when given, is asked right before the restart too."""
     try:
         mode = _update_mode()
-        if mode in ("off", "pending"): return
-        if mode == "ask" and not _UPDATE_APPROVED.is_set():
+        approved = _UPDATE_APPROVED.is_set()
+        if mode in ("off", "pending") and not approved: return
+        if mode == "ask" and not approved:
             _offer_update(emit); return
         if upload._upload_active():
-            version = launcher._newer_release()[0] if stop is not None else None
+            if stop is None: return
+            with launcher._UPDATE_LOCK:
+                version, files, _kind, _reason = launcher._newer_release_full()
             if not version: return
             emit('log', f"🔄 Version {version} is ready: restarting as soon as the upload finishes."); emit('status', 'waiting')
             while upload._upload_active() and not stop(): time.sleep(0.5)
             if stop(): return
-        if launcher.check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=resume())
+            with launcher._UPDATE_LOCK:
+                ok = launcher._apply_update(files)
+            if not ok:
+                launcher._set_update_error("refused", "could not write update files")
+                launcher._report_update_problem()
+                return
+            if can_restart is not None and not can_restart(): return
+            emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=resume())
+            return
+        if launcher.check_for_update():
+            if can_restart is not None and not can_restart(): return
+            emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=resume())
     except Exception: pass
 
 def _idle_update_start(api, every=1800.0, first=60.0):

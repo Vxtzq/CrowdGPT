@@ -116,6 +116,19 @@ class WhileAnUploadRuns(_Case):
         self.release.set(); t.join(5)
         self.assertEqual(self.order, ["uploaded", "install", ("restart", True)])
 
+    def test_the_release_is_downloaded_once_while_waiting_for_the_upload(self):
+        self.upload()
+        with mock.patch.object(client, "_download_new_client", return_value=("client", "html")) as downloads:
+            t = self.check(); self.wait_for(lambda: self.emit.logs())
+            self.release.set(); t.join(5)
+        self.assertEqual(downloads.call_count, 1)
+        self.assertEqual(self.order, ["uploaded", "install", ("restart", True)])
+
+    def test_update_now_approval_installs_even_when_policy_is_off(self):
+        self.mode = "off"; client.update_policy._UPDATE_APPROVED.set()
+        self.check().join(5)
+        self.assertEqual(self.order, ["install", ("restart", True)])
+
     def test_outside_training_it_is_left_for_later_as_before(self):
         self.upload()
         client.update_policy._check_updates_between_rounds(self.emit)
