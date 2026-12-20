@@ -456,10 +456,12 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         old_backend = C.device_state.train_backend
         try:
             C.device_state.train_backend = "CUDA"
-            C.device_state.memory_config["ram_gb"] = 12.0
+            # 13 GB (was 12): the estimates now count the tied head's gradient copies and allocator
+            # fragmentation (#274), so 12 GB no longer fits v1.7 at bs 2. v1.7 is unmeasured: a follow-up.
+            C.device_state.memory_config["ram_gb"] = 13.0
             bs16 = C.batch_sizing.recommend_batch_size(2048, force_mode="adamw8bit")
             bs17 = C.batch_sizing.recommend_batch_size_v17(4096, force_mode="adamw8bit")
-            # At 12 GB, 4096-ctx v1.7 must recommend strictly smaller bs than 2048-ctx v1.6
+            # At 13 GB, 4096-ctx v1.7 must recommend strictly smaller bs than 2048-ctx v1.6
             self.assertLessEqual(bs17, bs16)
             self.assertGreaterEqual(bs17, 1)
             self.assertEqual(bs17, 2)

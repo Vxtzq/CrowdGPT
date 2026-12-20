@@ -132,8 +132,9 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                                    token_bytes=int(dc.get("tokenBytes", 2 if is_v17 else 4) or (2 if is_v17 else 4)))   # the pool's targets, not a local bs: every member must size the slice alike
         if cohort_mode: emit('log', f"[COHORT] chunk {ds.ci}: reading bytes {ds.off:,}-{min(ds.off + ds.sub_size, ds.chunk_size) - 1:,} of {ds.chunk_size:,} ({ds.n:,} windows for {cc_steps} steps x bs {cc_bs}, none repeated until all are read; same slice and order for all members)")
 
-        _bs_est = (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg)
-                   if is_v17 else batch_sizing.recommend_batch_size(sl, force_mode=optim_mode))
+        _bs_est = (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg,
+                                                          act_bytes=_act_bytes_override)
+                   if is_v17 else batch_sizing.recommend_batch_size(sl, force_mode=optim_mode, act_bytes=_act_bytes_override))
         batch_sizing._BS_STATE["declared"] = int(_bs_est)
         if is_v17:
             batch_sizing._BS_STATE["declared_v17"] = int(_bs_est)

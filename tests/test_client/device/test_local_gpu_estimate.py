@@ -5,10 +5,11 @@ missing. It builds the real model with random weights and runs two optimizer ste
 MAX_SEQ_LEN, accum 2, adamw32; the peak only shows in the second, once Adam's moments exist) for fp32 and for bf16, each in a fresh subprocess so the allocator starts
 clean, then asserts estimate >= measured max reserved (so also >= max allocated).
 
-    CROWDGPT_GPU_TESTS=1 python -m unittest tests.test_local_gpu_estimate -v
+    CROWDGPT_GPU_TESTS=1 python -m pytest -n 0 -s tests/test_client/device/test_local_gpu_estimate.py
+    CROWDGPT_GPU_TESTS=1 python -m unittest discover -s tests/test_client/device -p test_local_gpu_estimate.py -v
 
 Takes about a minute. This is how 24 GB cards and Macs get measured: the test prints a ready-to-paste
-MEASUREMENTS row for tests/test_head_grad_estimate.py. MPS (Mac) is not supported yet: torch.cuda is
+MEASUREMENTS row for tests/test_client/device/test_head_grad_estimate.py. MPS (Mac) is not supported yet: torch.cuda is
 unavailable there, so the test skips with a reason.
 
 The estimate models the full-GPU placement (head and all layers on the GPU). If the built model
@@ -25,7 +26,7 @@ import unittest
 from pathlib import Path
 
 GiB = 1024 ** 3
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[3]
 ENABLED = os.environ.get("CROWDGPT_GPU_TESTS") == "1"
 BS, ACCUM, STEPS = 2, 2, 2   # Adam allocates its moments in the first step; the peak is in the second
 _MARK = "RESULT_JSON:"
@@ -39,8 +40,12 @@ def _arch_name(torch):
 
 def _measure(prec):
     """Runs inside the fresh subprocess. Prints one JSON line."""
-    import client as c
+    import client as c   # the bootstrap: it binds the crowdgpt.client package modules used below
     import torch
+    from crowdgpt.client.core import config
+    from crowdgpt.client.device import accel, device_state, hardware, vram_budget
+    from crowdgpt.client.model import transformer
+    from crowdgpt.client.training import adamw, degrade_ladder, model_build, trainstep
 
     def out(d):
         print(_MARK + json.dumps(d), flush=True)
@@ -52,33 +57,33 @@ def _measure(prec):
     if free < 0.9 * total:
         return out(dict(base, skip="only %.1f of %.1f GB free: another process holds the GPU "
                                    "(e.g. the crowdgpt container)" % (free / GiB, total / GiB)))
-    dev, bn = c.detect_training_backend(None)
-    c.train_device, c.train_backend = dev, bn
-    c.auto_detect_vram_budget()
-    c.install_hard_vram_cap(dev, c.SAFETY_MARGIN_GB)
-    ua, ad = c._pick_autocast(bn)
+    dev, bn = hardware.detect_training_backend(None)
+    device_state.train_device, device_state.train_backend = dev, bn
+    vram_budget.auto_detect_vram_budget()
+    vram_budget.install_hard_vram_cap(dev, config.SAFETY_MARGIN_GB)
+    ua, ad = accel._pick_autocast(bn)
     if prec == "fp32":
         ua, ad = False, None
     elif not ua:
         return out(dict(base, skip="bf16 autocast is not available on this device"))
-    sl = c.MAX_SEQ_LEN
+    sl = config.MAX_SEQ_LEN
     emit = lambda k, v: None
-    c.SotaGPT.load_base_weights = lambda self, fw: None   # random weights: only memory is measured
+    transformer.SotaGPT.load_base_weights = lambda self, fw: None   # random weights: only memory is measured
     torch.cuda.reset_peak_memory_stats()
     try:
-        model = c._build_model(bn, dev, None, None, emit, bs=BS, sl=sl, u8_override=False,
+        model = model_build._build_model(bn, dev, None, None, emit, bs=BS, sl=sl, u8_override=False,
                                act_bytes_override=2 if ua else 4)
-        if not (model.head_on_gpu and model.gpu_layers == c.N_LAYERS):
+        if not (model.head_on_gpu and model.gpu_layers == config.N_LAYERS):
             return out(dict(base, skip="model not fully on the GPU (head_on_gpu=%s, gpu_layers=%s/%s)"
-                            % (model.head_on_gpu, model.gpu_layers, c.N_LAYERS)))
-        ob, oe = c._build_optimizers(model, lr=1e-4, force_mode="adamw32")
-        ladder = c.DegradeLadder(model, allow_cpu_fallback=False)
+                            % (model.head_on_gpu, model.gpu_layers, config.N_LAYERS)))
+        ob, oe = adamw._build_optimizers(model, lr=1e-4, force_mode="adamw32")
+        ladder = degrade_ladder.DegradeLadder(model, allow_cpu_fallback=False)
         g = torch.Generator().manual_seed(0)
         for _ in range(STEPS):
             for _ in range(ACCUM):
-                x = torch.randint(0, c.VOCAB_SIZE, (BS, sl), generator=g).to(dev)
-                y = torch.randint(0, c.VOCAB_SIZE, (BS, sl), generator=g).to(dev)
-                c._train_step_safe(model, x, y, sl, ua, ad, 1.0 / ACCUM, False, ladder, emit)
+                x = torch.randint(0, config.VOCAB_SIZE, (BS, sl), generator=g).to(dev)
+                y = torch.randint(0, config.VOCAB_SIZE, (BS, sl), generator=g).to(dev)
+                trainstep._train_step_safe(model, x, y, sl, ua, ad, 1.0 / ACCUM, False, ladder, emit)
             for o in (ob, oe):
                 o.step()
                 o.zero_grad(set_to_none=True)
@@ -87,7 +92,7 @@ def _measure(prec):
         return out(dict(base, skip="out of memory: %s" % str(e)[:120]))
     res = dict(base, alloc=torch.cuda.max_memory_allocated(), reserved=torch.cuda.max_memory_reserved(),
                head_on_gpu=bool(model.head_on_gpu), gpu_layers=model.gpu_layers, stage=ladder.stage, sl=sl)
-    if ladder.stage or not res["head_on_gpu"] or res["gpu_layers"] != c.N_LAYERS:
+    if ladder.stage or not res["head_on_gpu"] or res["gpu_layers"] != config.N_LAYERS:
         res["skip"] = "the degrade ladder moved (stage %d, head_on_gpu=%s, gpu_layers=%s)" % (
             ladder.stage, res["head_on_gpu"], res["gpu_layers"])
     out(res)
@@ -124,7 +129,8 @@ class LocalGpuEstimateTests(unittest.TestCase):
         return json.loads(lines[-1][len(_MARK):])
 
     def test_estimate_covers_the_local_peak(self):
-        import client
+        import client  # noqa: F401  (the bootstrap binds the package's launcher state)
+        from crowdgpt.client.device import memory_estimate
         results = {}
         for prec, act_bytes in (("fp32", 4), ("bf16", 2)):
             with self.subTest(precision=prec):
@@ -132,7 +138,7 @@ class LocalGpuEstimateTests(unittest.TestCase):
                 if r.get("skip"):
                     self.skipTest("%s: %s" % (prec, r["skip"]))
                 results[act_bytes] = r
-                est = client.estimate_vram_bytes(BS, r["sl"], False, act_bytes)
+                est = memory_estimate.estimate_vram_bytes(BS, r["sl"], False, act_bytes)
                 print("%s on %s: measured allocated %.2f GB, reserved %.2f GB, estimate %.2f GB"
                       % (prec, r["arch"], r["alloc"] / GiB, r["reserved"] / GiB, est / GiB), file=sys.stderr)
                 self.assertGreaterEqual(
@@ -143,7 +149,7 @@ class LocalGpuEstimateTests(unittest.TestCase):
             any_r = next(iter(results.values()))
             parts = ", ".join("%d: (%.2f, %.2f)" % (a, r["alloc"] / GiB, r["reserved"] / GiB)
                               for a, r in sorted(results.items(), reverse=True))
-            print('Ready to paste into MEASUREMENTS in tests/test_head_grad_estimate.py:\n'
+            print('Ready to paste into MEASUREMENTS in tests/test_client/device/test_head_grad_estimate.py:\n'
                   '    "%s": {"card": "%.0f GB %s, torch %s", %s},'
                   % (any_r["arch"], round(any_r["total_gb"]), any_r["name"], any_r["torch"], parts),
                   file=sys.stderr)

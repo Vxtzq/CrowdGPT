@@ -815,7 +815,7 @@ class CrowdV17(nn.Module):
         self.optim_offload = bool(optim_offload) and not is_cpu
         self.cache_streamed_params = False
         _eng_u8 = u8_override if u8_override is not None else optim_capability._optimizer_8bit_available(bn)
-        self.engram_on_gpu = memory_estimate._engram_gpu_enabled(bn, device, bs, sl, _eng_u8) if config.ENGRAM_ACTIVE else False
+        self.engram_on_gpu = memory_estimate._engram_gpu_enabled(bn, device, bs, sl, _eng_u8, act_bytes_override) if config.ENGRAM_ACTIVE else False
         self.engram_device = device if self.engram_on_gpu else self.cpu_device
 
         self.ckpt_blocks, self.use_loss_ckpt = _v17_initial_ckpt_plan(

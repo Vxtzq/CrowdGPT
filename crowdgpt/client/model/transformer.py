@@ -38,15 +38,15 @@ class SotaGPT(nn.Module):
         self.cache_streamed_params = False
         if not is_cpu and self.gpu_layers < config.N_LAYERS:
             try:
-                spare = device_state.memory_config["ram_gb"] * 1024 ** 3 - memory_estimate.estimate_vram_bytes(bs, sl, _u8)
+                spare = device_state.memory_config["ram_gb"] * 1024 ** 3 - memory_estimate.estimate_vram_bytes(bs, sl, _u8, act_bytes_override)
                 self.cache_streamed_params = spare > 2.5 * 1024 ** 3
             except Exception:
                 self.cache_streamed_params = False
         _eng_u8 = u8_override if u8_override is not None else optim_capability._optimizer_8bit_available(bn)
-        self.engram_on_gpu = memory_estimate._engram_gpu_enabled(bn, device, bs, sl, _eng_u8) if config.ENGRAM_ACTIVE else False
+        self.engram_on_gpu = memory_estimate._engram_gpu_enabled(bn, device, bs, sl, _eng_u8, act_bytes_override) if config.ENGRAM_ACTIVE else False
         self.engram_device = device if self.engram_on_gpu else self.cpu_device
-        self.use_ckpt = memory_estimate._initial_use_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8)
-        self.use_loss_ckpt = False if not self.use_ckpt else memory_estimate._initial_use_loss_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8)
+        self.use_ckpt = memory_estimate._initial_use_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8, act_bytes_override)
+        self.use_loss_ckpt = False if not self.use_ckpt else memory_estimate._initial_use_loss_ckpt(is_cpu, self.gpu_layers, self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8, act_bytes_override)
         if not self.use_ckpt:
             log.info(f"[VRAM] activation checkpointing off: the {device_state.memory_config['ram_gb']:.1f} GB budget leaves room "
                      f"for every layer's activations at bs {bs}, seq {sl}")

@@ -5,11 +5,13 @@ from crowdgpt.client.core import config
 from crowdgpt.client.device import device_state, optim_capability, memory_estimate
 
 
-def recommend_batch_size(sl=config.MAX_SEQ_LEN, force_mode=None):
+def recommend_batch_size(sl=config.MAX_SEQ_LEN, force_mode=None, act_bytes=None):
     """force_mode: None = native (8bit if available, else 32); "adamw8bit" = force 8bit (2 bytes/param);
     "adamw32" = force fp32 (8 bytes/param). Forcing matters because 8bit<->fp32 changes the VRAM
     estimate by ~6 bytes per param on the optimizer state, which can be the difference between
-    fitting and OOMing at model build."""
+    fitting and OOMing at model build.
+    act_bytes: the task's precision (4 = fp32, 2 = bf16 autocast); None before a task has one,
+    which sizes for the most demanding precision the client can be handed."""
     if force_mode == "adamw8bit":
         u8 = True
     elif force_mode == "adamw32":
@@ -20,10 +22,12 @@ def recommend_batch_size(sl=config.MAX_SEQ_LEN, force_mode=None):
     rocm_cap = 0
     if device_state.train_backend == "ROCM":
         try:
-            frac = float(os.environ.get("CROWDGPT_ROCM_VRAM_FRACTION", "0.85"))
+            # Default 1.0 (no margin): the estimate counts the head-gradient copies and allocator
+            # fragmentation itself. The env var stays as an override for a smaller fraction.
+            frac = float(os.environ.get("CROWDGPT_ROCM_VRAM_FRACTION", "1.0"))
             # On unified memory the budget already came from the UMA ceiling
-            # (total RAM x CROWDGPT_UMA_VRAM_SHARE, 0.75 by default), so applying the
-            # ROCm fraction on top charges the share twice: 0.75 x 0.85 = 0.64 of RAM.
+            # (total RAM x CROWDGPT_UMA_VRAM_SHARE, 0.75 by default), so a fraction below 1.0
+            # on top charges the share twice (e.g. 0.75 x 0.85 = 0.64 of RAM).
             # Measured on a 30.5 GB Strix Halo: 21.9 GB budget became 18.6 GB, which
             # rejected batch 32 by 0.19 GB while the run peaked at 13.2 GB.
             if 0.5 <= frac <= 1.0 and not device_state.memory_config.get("unified"):
@@ -35,14 +39,23 @@ def recommend_batch_size(sl=config.MAX_SEQ_LEN, force_mode=None):
             except ValueError: rocm_cap = 0
     budget = int(budget_gb * 1024**3); best = 1
     for bs in config.ALLOWED_BATCH_SIZES:
-        if memory_estimate.estimate_vram_bytes(bs, sl, u8) <= budget: best = bs
+        if memory_estimate.estimate_vram_bytes(bs, sl, u8, act_bytes) <= budget: best = bs
         else: break
     if rocm_cap: best = min(best, rocm_cap)
     if device_state.train_backend == "CPU": best = min(best, 2)
     return best
 
-def estimate_vram_bytes_v17(bs, sl=4096, u8=True, model_cfg=None):
-    """Conservative VRAM estimate for Crowd-v1.7 (6+8x2+6, 661M core, 65k vocab, 4096 ctx)."""
+def estimate_vram_bytes_v17(bs, sl=4096, u8=True, model_cfg=None, act_bytes=None):
+    """Conservative VRAM estimate for Crowd-v1.7 (6+8x2+6, 661M core, 65k vocab, 4096 ctx).
+
+    act_bytes: the task's precision (4 = fp32, 2 = bf16 autocast); None = the most demanding one.
+    The head-gradient copies and the allocator fragmentation are EXTRAPOLATED from the v1.6
+    measurement (16 GB gfx1201, bs 2, seq 2048): v1.7 also ties lm_head to the embedding and runs a
+    checkpointed chunked cross-entropy, so it should hit the same mechanism, with the copy count
+    scaled to its vocab x dim. v1.7 itself has not been measured.
+    """
+    if act_bytes is None:
+        return max(estimate_vram_bytes_v17(bs, sl, u8, model_cfg, 4), estimate_vram_bytes_v17(bs, sl, u8, model_cfg, 2))
     cfg = model_cfg if isinstance(model_cfg, dict) else {}
     dim = int(cfg.get("dim", 1536))
     vocab = int(cfg.get("vocabSize", 65536))
@@ -64,9 +77,10 @@ def estimate_vram_bytes_v17(bs, sl=4096, u8=True, model_cfg=None):
     # Chunked CE logits buffer is bounded by min(bs * sl, ce_chunk) tokens
     loss = min(bs * sl, ce_chunk) * vocab * 4
     workspace = int(config.ALLOCATOR_RESERVE_GB * 1024**3)
-    return int(param_bytes + act + loss + workspace)
+    return int(param_bytes + act + loss + workspace + memory_estimate._head_grad_copies(vocab, dim, act_bytes)
+               + memory_estimate._allocator_fragmentation_bytes(act_bytes))
 
-def recommend_batch_size_v17(sl=4096, force_mode=None, model_cfg=None):
+def recommend_batch_size_v17(sl=4096, force_mode=None, model_cfg=None, act_bytes=None):
     """Batch size recommendation sized for Crowd-v1.7 (default 4096 context)."""
     if force_mode == "adamw8bit":
         u8 = True
@@ -78,7 +92,7 @@ def recommend_batch_size_v17(sl=4096, force_mode=None, model_cfg=None):
     rocm_cap = 0
     if device_state.train_backend == "ROCM":
         try:
-            frac = float(os.environ.get("CROWDGPT_ROCM_VRAM_FRACTION", "0.85"))
+            frac = float(os.environ.get("CROWDGPT_ROCM_VRAM_FRACTION", "1.0"))   # no margin: the estimate counts the head-gradient copies itself
             if 0.5 <= frac <= 1.0 and not device_state.memory_config.get("unified"):
                 budget_gb *= frac
         except (TypeError, ValueError): pass
@@ -88,7 +102,7 @@ def recommend_batch_size_v17(sl=4096, force_mode=None, model_cfg=None):
             except ValueError: rocm_cap = 0
     budget = int(budget_gb * 1024**3); best = 1
     for bs in config.ALLOWED_BATCH_SIZES:
-        if estimate_vram_bytes_v17(bs, sl, u8, model_cfg=model_cfg) <= budget: best = bs
+        if estimate_vram_bytes_v17(bs, sl, u8, model_cfg=model_cfg, act_bytes=act_bytes) <= budget: best = bs
         else: break
     if rocm_cap: best = min(best, rocm_cap)
     if device_state.train_backend == "CPU": best = min(best, 2)
