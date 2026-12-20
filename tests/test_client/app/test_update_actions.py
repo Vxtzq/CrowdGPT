@@ -111,6 +111,16 @@ class UpdateActionsTest(unittest.TestCase):
         restart.assert_called_once_with(resume_training=False)
         self.assertTrue(any("restarting" in line for line in self.events.logs()), self.events.logs())
 
+    def test_double_click_fetches_applies_and_starts_only_one_restart(self):
+        result, started = self._install_idle()
+        second = self.api.install_update_now()
+        self.assertEqual(result, {"status": "installing", "current": client.CLIENT_VERSION, "version": "9.9"})
+        self.assertEqual(second, result)
+        client._newer_release_full.assert_called_once_with()
+        client._apply_update.assert_called_once_with(("CODE", "HTML"))
+        self.assertEqual(len(started), 1)
+        self.assertEqual(started[0].name, "update-now-restart")
+
     def test_install_waits_for_an_upload_in_flight_before_restarting(self):
         result, started = self._install_idle()
         self.assertEqual(result["status"], "installing")
@@ -123,7 +133,7 @@ class UpdateActionsTest(unittest.TestCase):
 
         restart = self._run_restart_thread(started[0], upload=active, sleep=sleeps.append)
         restart.assert_called_once_with(resume_training=False)
-        self.assertEqual(len(polls), 3)
+        self.assertEqual(len(polls), 5)              # 3 in the wait loop, then 1 guard check before and after the pause
         self.assertEqual(sleeps, [1, 1, 1.5])
 
     def test_restart_thread_reports_an_exception(self):
@@ -181,6 +191,72 @@ class UpdateActionsTest(unittest.TestCase):
         logs = self.events.logs()
         self.assertIn("Update 9.9 approved: it installs when the current round ends.", logs)
         self.assertFalse(any("restarting" in line for line in logs), logs)
+
+    def test_restart_stops_when_an_upload_starts_during_the_grace_wait(self):
+        approved = threading.Event()
+        result, started = self._install_idle()
+        self.assertEqual(result["status"], "installing")
+        state = {"busy": False}
+
+        def sleep(seconds):
+            if seconds == 1.5: state["busy"] = True
+
+        with mock.patch.object(client.update_policy, "_UPDATE_APPROVED", approved):
+            restart = self._run_restart_thread(started[0], upload=lambda: state["busy"], sleep=sleep)
+        restart.assert_not_called()
+        logs = self.events.logs()
+        self.assertIn("Update installed; it will apply once the current work finishes.", logs)
+        self.assertFalse(any("restarting" in line for line in logs), logs)
+        self.assertFalse(getattr(self.api, "_update_restart_scheduled", False))
+
+    def test_restart_stops_when_a_repair_starts_during_the_grace_wait(self):
+        lock = client.update_policy._REPAIR_RUNNING
+        result, started = self._install_idle()
+        self.assertEqual(result["status"], "installing")
+        acquired = []
+
+        def sleep(seconds):
+            if seconds == 1.5: acquired.append(lock.acquire(blocking=False))
+
+        try:
+            restart = self._run_restart_thread(started[0], sleep=sleep)
+        finally:
+            if lock.locked(): lock.release()
+        self.assertEqual(acquired, [True])
+        restart.assert_not_called()
+        logs = self.events.logs()
+        self.assertIn("Update installed; it will apply once the current work finishes.", logs)
+        self.assertFalse(any("restarting" in line for line in logs), logs)
+        self.assertFalse(getattr(self.api, "_update_restart_scheduled", False))
+
+    def test_restart_stops_when_a_repair_is_busy_right_after_the_upload_wait(self):
+        lock = client.update_policy._REPAIR_RUNNING
+        result, started = self._install_idle()
+        self.assertEqual(result["status"], "installing")
+        sleeps = []
+        self.assertTrue(lock.acquire(blocking=False))
+        try:
+            restart = self._run_restart_thread(started[0], sleep=sleeps.append)
+        finally:
+            if lock.locked(): lock.release()
+        restart.assert_not_called()
+        self.assertEqual(sleeps, [])                      # noticed before the 1.5 s pause
+        self.assertIn("Update installed; it will apply once the current work finishes.", self.events.logs())
+        self.assertFalse(getattr(self.api, "_update_restart_scheduled", False))
+
+    def test_a_deferred_restart_clears_the_guard_so_a_later_click_can_retry(self):
+        approved = threading.Event()
+        result, started = self._install_idle()
+        self.api.thread = SimpleNamespace(is_alive=lambda: True)
+        with mock.patch.object(client.update_policy, "_UPDATE_APPROVED", approved):
+            restart = self._run_restart_thread(started[0])
+        restart.assert_not_called()
+        self.api.thread = None
+        again = self.api.install_update_now()
+        self.assertEqual(again["status"], "installing")
+        self.assertEqual(len(started), 2)
+        self.assertEqual(client._newer_release_full.call_count, 2)
+        self.assertEqual(client._apply_update.call_count, 2)
 
     # ---- error and up_to_date outcomes ----
     def test_install_error_and_up_to_date(self):

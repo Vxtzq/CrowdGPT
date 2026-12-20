@@ -20,9 +20,11 @@ def thread(alive):
 
 class IdleLook(unittest.TestCase):
     def _run(self, looks=1, mode="auto", training=None, uploading=False, remote="9.9", fetch=None, install=False,
-             on_check=None, during_pause=None):
+             on_check=None, during_pause=None, approved=False):
         """Run the loop for some looks; returns the events, sleeps and mocks."""
         events, sleeps, state = [], [], {"uploading": uploading}
+        approved_flag = threading.Event()
+        if approved: approved_flag.set()
         api = SimpleNamespace(thread=training,
                               emit=lambda ev, data=None: events.append(
                                   (ev, data.get("version") if isinstance(data, dict) else data)))
@@ -44,7 +46,7 @@ class IdleLook(unittest.TestCase):
              mock.patch.object(client.upload, "_upload_active", lambda: state["uploading"]), \
              mock.patch.object(client, "_fetch_remote_version", fetched), \
              mock.patch.object(client.update_policy, "_UPDATE_PROMPTED", set()), \
-             mock.patch.object(client.update_policy, "_UPDATE_APPROVED", threading.Event()), \
+             mock.patch.object(client.update_policy, "_UPDATE_APPROVED", approved_flag), \
              mock.patch.object(client.update_policy, "time", SimpleNamespace(sleep=sleep)), \
              mock.patch.object(client.update_policy, "threading", SimpleNamespace(Thread=fake_thread)), \
              mock.patch.object(client, "check_for_update", side_effect=check) as install_mock, \
@@ -112,6 +114,16 @@ class IdleLook(unittest.TestCase):
                 r = self._run(mode=mode)
                 self.assertEqual(r.fetched.call_count, 0)
                 r.check.assert_not_called(); r.restart.assert_not_called()
+
+    def test_approved_update_installs_while_idle_whatever_the_saved_policy(self):
+        for mode in ("off", "pending", "ask"):
+            with self.subTest(mode=mode):
+                r = self._run(mode=mode, install=True, approved=True)
+                r.check.assert_called_once_with()
+                r.restart.assert_called_once_with(resume_training=False)
+                logs = [d for ev, d in r.events if ev == "log"]
+                self.assertTrue(any("Updated to a new version — restarting..." in line for line in logs), r.events)
+                self.assertFalse(any(ev == "update_available" for ev, _ in r.events), r.events)
 
     def test_a_failed_look_does_not_end_the_loop(self):
         answers = iter([OSError("no network"), ("9.9", "h", "h")])

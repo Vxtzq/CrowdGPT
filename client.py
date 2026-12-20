@@ -775,11 +775,12 @@ def _cli_option(name, least):
 
 def _update_screen_mode():
     """Where the client will show its interface: "desktop" (the window), "web" (--web), or None for
-    the terminal-only runs (--headless without --web, --doctor, --repair, --version, --register,
-    --login, --help), a client loaded as a module, and a Linux session without a display."""
+    the terminal-only runs (--headless without --web, --doctor, --repair, --update, --version,
+    --register, --login, --help), a client loaded as a module, and a Linux session without a display."""
     if __name__ != "__main__" or os.environ.get("CROWDGPT_UPDATE_SCREEN", "1") == "0": return None
     if "-h" in sys.argv[1:] or any(_cli_option(n, k) is not None for n, k in
-                                   (("--help", 5), ("--version", 4), ("--doctor", 4), ("--repair", 5), ("--register", 5), ("--login", 3))): return None
+                                   (("--help", 5), ("--version", 4), ("--doctor", 4), ("--repair", 5), ("--update", 8),
+                                    ("--register", 5), ("--login", 3))): return None
     if _cli_option("--web", 5) is not None: return "web"
     if _cli_option("--headless", 5) is not None: return None
     if sys.platform.startswith("linux") and not any(os.environ.get(k) for k in ("DISPLAY", "WAYLAND_DISPLAY", "QT_QPA_PLATFORM")): return None

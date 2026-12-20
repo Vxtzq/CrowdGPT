@@ -57,10 +57,14 @@ class UpdateActions:
         return {"status": "up_to_date", "current": launcher.CLIENT_VERSION}
 
     def install_update_now(self):
-        """Manual 'Install update' action: installs when idle, or defers to the round end while training."""
+        """Manual 'Install update' action: installs when idle, or defers to the round end while training.
+        A second click while the restart thread is already scheduled does not download or start another one."""
         if self.no_update:
             return {"status": "managed", "current": launcher.CLIENT_VERSION}
         with launcher._UPDATE_LOCK:
+            if getattr(self, "_update_restart_scheduled", False):
+                return {"status": "installing", "current": launcher.CLIENT_VERSION,
+                        "version": getattr(self, "_update_restart_version", None)}
             version, files, kind, reason = launcher._newer_release_full()
             if not version:
                 if kind:
@@ -76,7 +80,12 @@ class UpdateActions:
                 if _kind in ("", "none"): _kind = "refused"
                 return {"status": "error", "current": launcher.CLIENT_VERSION, "kind": _kind,
                         "reason": _reason or "could not write update files"}
-        def _defer_if_training():
+            self._update_restart_scheduled = True
+            self._update_restart_version = version
+        def _clear_scheduled():
+            with launcher._UPDATE_LOCK:
+                self._update_restart_scheduled = False
+        def _defer_before_restart():
             # Training may have been started while the update was being written: then apply the update at
             # the end of the round (the running loop checks _UPDATE_APPROVED) instead of restarting over it.
             thread = getattr(self, "thread", None)
@@ -84,18 +93,25 @@ class UpdateActions:
                 update_policy._UPDATE_APPROVED.set()
                 self.emit('log', f"Update {version} approved: it installs when the current round ends.")
                 return True
+            # An upload or a repair started meanwhile: the files are written, but restarting now would
+            # interrupt it. Leave it for the next manual click (or the next client start).
+            if update_policy._training_or_busy(self):
+                self.emit('log', "Update installed; it will apply once the current work finishes.")
+                return True
             return False
         def _run():
             try:
                 for _ in range(600):                      # never restart over an in-flight upload
                     if not upload._upload_active(): break
                     time.sleep(1)
-                if _defer_if_training(): return
+                if _defer_before_restart(): _clear_scheduled(); return
                 time.sleep(1.5)
-                if _defer_if_training(): return
+                if _defer_before_restart(): _clear_scheduled(); return
                 self.emit('log', "🔄 Updated to a new version, restarting...")
                 launcher._restart_self(resume_training=False)
-            except Exception as e: self.emit('log', f"Update failed: {e}")
+            except Exception as e:
+                _clear_scheduled()
+                self.emit('log', f"Update failed: {e}")
         threading.Thread(target=_run, daemon=True, name="update-now-restart").start()
         return {"status": "installing", "current": launcher.CLIENT_VERSION, "version": version}
 

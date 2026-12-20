@@ -151,11 +151,10 @@ def _check_updates_between_rounds(emit, stop=None, resume=lambda: True, can_rest
             while upload._upload_active() and not stop(): time.sleep(0.5)
             if stop(): return
             with launcher._UPDATE_LOCK:
-                ok = launcher._apply_update(files)
-            if not ok:
-                launcher._set_update_error("refused", "could not write update files")
-                launcher._report_update_problem()
-                return
+                if not launcher._apply_update(files):
+                    launcher._set_update_error("refused", "could not write update files")
+                    launcher._report_update_problem()
+                    return
             restart()
             return
         if launcher.check_for_update():
@@ -167,7 +166,9 @@ def _idle_update_start(api, every=1800.0, first=60.0):
     the update notice and never restarts by itself: the user may have stopped training to do something else, and
     the window would pop up over it. In 'auto' mode it installs the release and restarts without resuming training
     once the window is idle; the restart guard checks again right before the restart in case a round, an upload or
-    a repair started meanwhile. During training the check between tasks does the update. It also waits while Repair
+    a repair started meanwhile. An update the user approved while training ("Update now") is installed on the next
+    idle look whatever the saved policy is (including after the user stopped training instead of waiting for the
+    round to end). During training the check between tasks does the update. It also waits while Repair
     runs: a repair reads the release's file list from the shared manifest, and a newer release read in the middle
     would mix two releases."""
     def run():
@@ -175,11 +176,15 @@ def _idle_update_start(api, every=1800.0, first=60.0):
         while True:
             try:
                 if not _training_or_busy(api):
-                    mode = _update_mode()
-                    if mode == "ask": _offer_update(api.emit)
-                    elif mode == "auto":
+                    if _UPDATE_APPROVED.is_set():
                         _check_updates_between_rounds(api.emit, resume=lambda: False,
                                                       can_restart=lambda: not _training_or_busy(api))
+                    else:
+                        mode = _update_mode()
+                        if mode == "ask": _offer_update(api.emit)
+                        elif mode == "auto":
+                            _check_updates_between_rounds(api.emit, resume=lambda: False,
+                                                          can_restart=lambda: not _training_or_busy(api))
             except Exception: pass
             time.sleep(every)
     threading.Thread(target=run, daemon=True, name="crowdgpt-idle-update").start()

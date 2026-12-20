@@ -212,6 +212,19 @@ class HookEventsTest(ScreenCase):
 
 
 class TerminalTest(ScreenCase):
+    def test_update_flag_never_opens_the_screen_while_fetching_on_desktop_platforms(self):
+        # --update is a one-shot CLI: a package fetch before cli.main() must stay on the terminal.
+        for platform in ("win32", "darwin"):
+            with self.subTest(platform=platform):
+                with mock.patch.object(client, "__name__", "__main__"), \
+                     mock.patch.object(sys, "argv", ["client.py", "--update"]), \
+                     mock.patch.object(sys, "platform", platform), \
+                     mock.patch.object(client, "_update_screen_open", side_effect=AssertionError("screen for --update")):
+                    client._ensure_package()
+                self.assertEqual(kept_version(client, self.home), client.CLIENT_VERSION)
+                self.assertNotIn("mode", client._UPDATE_SCREEN)
+                self.assertIn("[update] Update finished. CrowdGPT is starting.", self.lines())
+
     def test_a_fetch_prints_plain_lines_before_logging_is_configured(self):
         client._ensure_package()
         n = len(self.names)
@@ -630,6 +643,7 @@ class CommandLineTest(unittest.TestCase):
                                (("--web",), "web"), (("--headless", "--web"), "web"), (("--web", "--web-port=9000"), "web"),
                                (("--headless",), None), (("--hea",), None), (("--headless", "--tui"), None),
                                (("--doctor",), None), (("--doctor", "--json"), None), (("--do",), None), (("--version",), None),
+                               (("--update",), None), (("--web", "--update"), None), (("--headless", "--update"), None),
                                (("--repair",), None), (("--rep",), None), (("--web", "--repair"), None), (("--headless", "--repair"), None),
                                (("--register", "--user", "a"), None), (("--reg",), None), (("--login",), None), (("--l",), None), (("-h",), None),
                                (("--help",), None), (("--web", "--doctor"), None), (("--web", "--version"), None),
@@ -648,6 +662,11 @@ class CommandLineTest(unittest.TestCase):
         self.assertEqual(self.mode("--web", env={}), "web")               # a browser elsewhere shows it
         self.assertEqual(self.mode(env={}, platform="win32"), "desktop")
         self.assertEqual(self.mode(env={}, platform="darwin"), "desktop")
+        for platform in ("linux", "win32", "darwin"):
+            for env in ({"DISPLAY": ":0"}, {}, {"WAYLAND_DISPLAY": "wayland-0"}):
+                with self.subTest(platform=platform, env=env):
+                    self.assertIsNone(self.mode("--update", env=env, platform=platform))
+                    self.assertIsNone(self.mode("--web", "--update", env=env, platform=platform))
 
     def test_the_address_is_the_one_the_web_ui_will_use(self):
         loop = {"localhost", "127.0.0.1", "::1"}

@@ -20,6 +20,17 @@ from support.stub_client import _Events, client
 NEW = ("9.9", "a" * 64, "b" * 64)          # version, client.py hash, client.html hash
 
 
+class _SpyLock:
+    def __init__(self):
+        self._lock = threading.RLock(); self.depth = 0
+
+    def __enter__(self):
+        self._lock.acquire(); self.depth += 1; return self
+
+    def __exit__(self, *exc):
+        self.depth -= 1; self._lock.release()
+
+
 class _Case(unittest.TestCase):
     def setUp(self):
         self.emit = _Events(); self.order = []
@@ -115,6 +126,25 @@ class WhileAnUploadRuns(_Case):
         self.upload(); t = self.check(); self.wait_for(lambda: self.emit.logs())
         self.release.set(); t.join(5)
         self.assertEqual(self.order, ["uploaded", "install", ("restart", True)])
+
+    def test_apply_failure_is_recorded_and_reported_inside_the_update_lock(self):
+        self.upload()
+        lock = _SpyLock(); seen = []
+        def set_error(kind, reason):
+            seen.append(("set_error", lock.depth, kind, reason))
+        def report(*_a, **_k):
+            seen.append(("report", lock.depth))
+        with mock.patch.object(client, "_UPDATE_LOCK", lock), \
+             mock.patch.object(client, "_apply_update", return_value=False), \
+             mock.patch.object(client, "_set_update_error", side_effect=set_error), \
+             mock.patch.object(client, "_report_update_problem", side_effect=report):
+            t = self.check()
+            self.wait_for(lambda: any("9.9" in line for line in self.emit.logs()))
+            self.release.set(); t.join(5)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(seen, [("set_error", 1, "refused", "could not write update files"), ("report", 1)])
+        self.assertEqual(self.order, ["uploaded"])
+        self.assertEqual(lock.depth, 0)
 
     def test_the_release_is_downloaded_once_while_waiting_for_the_upload(self):
         self.upload()
