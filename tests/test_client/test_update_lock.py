@@ -33,7 +33,7 @@ class Resp:
 class _Home(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp(prefix="lock-")).resolve(); self.addCleanup(shutil.rmtree, self.home, True)
-        (self.home / "client.py").write_text("OLD client.py\n"); (self.home / "client.html").write_text("OLD client.html\n")
+        (self.home / "client.py").write_bytes(b"OLD client.py\n"); (self.home / "client.html").write_bytes(b"OLD client.html\n")
         for p in (mock.patch.object(client, "__file__", str(self.home / "client.py")), mock.patch.object(client, "_LAST_REFUSAL", ""),
                   mock.patch.object(client, "UPDATE_PUBKEYS", [release_signing.PUBLIC_KEY])):
             p.start(); self.addCleanup(p.stop)
@@ -123,7 +123,7 @@ class TheHandoffIsOnlyUndoneByTheCallThatWroteIt(_Home):
         def failing(src, dst, *a, **k):
             if str(src).endswith(".new") and not str(dst).endswith(("release-pending.txt", "release-pending.txt.sig")): raise OSError("disk full")
             return replace(src, dst, *a, **k)
-        (self.home / "client.py").write_text("changed again\n")     # so that this call has something to write
+        (self.home / "client.py").write_bytes(b"changed again\n")     # so that this call has something to write
         with mock.patch.object(client.os, "replace", failing), self.assertLogs("client", level="ERROR"):
             self.assertFalse(client._apply_update(self.NEW))
         after = self.files()
@@ -136,7 +136,7 @@ class TheHandoffIsOnlyUndoneByTheCallThatWroteIt(_Home):
              self.assertLogs("client", level="ERROR"):
             self.assertFalse(client._apply_update(self.NEW))
         self.assertEqual((self.home / HANDOFF).read_bytes(), b"old manifest")
-        self.assertEqual((self.home / "client.py").read_text(), "OLD client.py\n")
+        self.assertEqual((self.home / "client.py").read_bytes(), b"OLD client.py\n")
 
     def test_a_failure_with_no_earlier_handoff_leaves_none(self):
         with mock.patch.object(client, "_keep_manifest", lambda *a, **k: (self.home / HANDOFF).write_bytes(b"half") and False), \
