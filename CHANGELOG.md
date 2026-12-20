@@ -4,6 +4,10 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.37 - 2026-12-20
+
+Internal changes only.
+
 ## 4.36 - 2026-12-20
 
 ### New
