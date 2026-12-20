@@ -9468,6 +9468,20 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
         _COMPILE_RUNTIME_OK = False
         model._compile_status = "no resident blocks"; say("⚙️ torch.compile skipped: every block is streamed from RAM"); return False
     backend = _compile_backend()
+    if (
+        getattr(model, "_is_crowd_v17", False)
+        and backend == "inductor"
+        and getattr(dev, "type", None) == "cuda"
+        and getattr(torch.version, "hip", None)
+        and os.environ.get("CROWDGPT_V17_ROCM_COMPILE", "0").strip().lower() not in ("1", "true", "yes")
+    ):
+        # On ROCm (verified on gfx1201 / torch 2.9.1+rocm7.2), inductor codegen for fused
+        # CrowdV17 blocks stalls for >10 min in LLVM/Triton compilation while eager + fla-core
+        # already runs at full speed (~45 ms/block). Leave _COMPILE_RUNTIME_OK untouched so all
+        # ROCm peers stay aligned in matchmaking; v1.6 SotaGPT is unaffected.
+        model._compile_status = "off (CrowdV17 ROCm eager)"
+        say("⚙️ torch.compile skipped for CrowdV17 on ROCm (running eager; set CROWDGPT_V17_ROCM_COMPILE=1 to force)")
+        return False
     if backend == "inductor" and dev.type == "cuda":
         # Inductor on CUDA/ROCm generates Triton kernels; without Triton the warm-up
         # below runs codegen subprocesses and allocates heavily before failing. Probe
@@ -10327,13 +10341,16 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
         spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes
         if spare <= 0:
             return n_eff, True
-        # First check un-checkpointed CE (main + MTP logits live during backward, 1 chunk buffer overhead)
-        ce_extra = int(1.25 * bs * sl * vocab * 4)
+        # First check un-checkpointed CE (both main CE + training-only MTP CE hold logits and
+        # backward buffers live simultaneously when loss_ckpt=False).
+        ce_mult = 2.5 if float(cfg.get("mtpWeight", 0.2) or 0.0) > 0.0 else 1.5
+        ce_extra = int(ce_mult * bs * sl * vocab * 4)
         use_loss_ckpt = spare <= ce_extra
         if not use_loss_ckpt:
             spare -= ce_extra
-        # Then budget how many effective blocks can skip recomputation (~10*d + 2*d_ff activations)
-        per_eff_block = int(1.25 * bs * sl * (10 * d + 2 * h_mlp) * cd)
+        # Then budget how many effective blocks can skip recomputation. CrowdV17's 4096-ctx
+        # fused QKV/SwiGLU + FP32 Gated DeltaNet intermediates use ~2.5x the base estimate.
+        per_eff_block = int(2.5 * bs * sl * (10 * d + 2 * h_mlp) * cd)
         unckpt = max(0, min(n_eff, int(spare // max(1, per_eff_block))))
         ckpt_blocks = max(0, n_eff - unckpt)
         return ckpt_blocks, use_loss_ckpt

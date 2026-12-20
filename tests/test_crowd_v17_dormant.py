@@ -472,6 +472,49 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             C.memory_config.update(old_mem)
             C.train_backend = old_backend
 
+    def test_v17_rocm_skips_inductor_without_affecting_compile_runtime_flag(self):
+        cfg = _small_v17_cfg()
+        m = C.CrowdV17("CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=32, deltanet_kernel="torch")
+        m.main_device = type("_FakeCudaDev", (), {"type": "cuda"})()
+        m.gpu_layer_set = {0}
+        old_hip = getattr(torch.version, "hip", None)
+        old_ok = C._COMPILE_RUNTIME_OK
+        old_env = os.environ.pop("CROWDGPT_V17_ROCM_COMPILE", None)
+        old_backend = os.environ.pop("CROWDGPT_COMPILE_BACKEND", None)
+        try:
+            torch.version.hip = "7.2.3"
+            C._COMPILE_RUNTIME_OK = None
+            compiled = C._apply_block_compile(m, bs=1, sl=32, autocast=(True, torch.bfloat16))
+            self.assertFalse(compiled)
+            self.assertIn("ROCm eager", m._compile_status)
+            self.assertIsNone(C._COMPILE_RUNTIME_OK)
+        finally:
+            torch.version.hip = old_hip
+            C._COMPILE_RUNTIME_OK = old_ok
+            if old_env is not None:
+                os.environ["CROWDGPT_V17_ROCM_COMPILE"] = old_env
+            if old_backend is not None:
+                os.environ["CROWDGPT_COMPILE_BACKEND"] = old_backend
+
+    def test_v17_initial_ckpt_plan_stays_conservative_on_30gb_at_4096(self):
+        full_cfg = {
+            "dim": 1536, "mlpHidden": 4352, "vocabSize": 65536, "mtpWeight": 0.2,
+        }
+        ckpt_30, _ = C._v17_initial_ckpt_plan(
+            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+            u8=True, act_bytes=2, offload=False, budget_gb=30.0,
+        )
+        ckpt_80, loss_ckpt_80 = C._v17_initial_ckpt_plan(
+            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+            u8=True, act_bytes=2, offload=False, budget_gb=80.0,
+        )
+        # 30 GB must keep selective checkpointing active at bs=2, sl=4096 to avoid step-1 OOM
+        self.assertGreater(ckpt_30, 0)
+        self.assertLess(ckpt_30, 28)
+        # 80 GB still runs fully uncheckpointed
+        self.assertEqual(ckpt_80, 0)
+        self.assertFalse(loss_ckpt_80)
+
 
 if __name__ == "__main__":
     unittest.main()
