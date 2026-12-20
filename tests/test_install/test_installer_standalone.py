@@ -37,6 +37,11 @@ class DownloadGithubSourceTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "client.py"):
                 installer.download_github_source(root / "dest", url=archive.as_uri())
 
+    def test_source_comes_from_the_release_branch(self):
+        # `release` holds the signed releases; `main` is development, so an install from it would be
+        # a development build that never updates.
+        self.assertTrue(installer.GITHUB_SOURCE_URL.endswith("/archive/refs/heads/release.zip"))
+
     def test_standalone_sync_repo_fetches_source(self):
         api = object.__new__(installer.InstallerAPI)
         api.repo_dir = Path(tempfile.mkdtemp())

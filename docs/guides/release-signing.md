@@ -238,7 +238,16 @@ is reinstalled (the installers clone `release`).
 Clients up to 4.36 also download `crowd_dash.py` and the four `mx250_*.py` modules from the root of
 `main` the first time they need them, and this layout moves them into the package. Between the merge
 and the release those downloads fail: no overview data, and low-VRAM mode (NVIDIA cards with about 2 GB)
-cannot start, so those cards cannot train. Merge, sign and push the release in one sitting.
+cannot start, so those cards cannot train. Merge, sign and push the release in one sitting. Two more
+things wait on that push:
+
+- The changelog workflow verifies the last signed commit with `scripts/sign_release.py`. Until the
+  release is pushed, that commit is the old layout's (which has `tools/sign_release.py`), so the
+  workflow fails.
+- Rebuild the standalone installer binaries from the merged `installer.py`
+  (`python3 scripts/build_installer.py`) and replace the assets on the GitHub release. The binaries
+  published before this change download `main.zip`, which becomes a development build that never
+  updates as soon as `main` moves past the release. The new ones download `release.zip`.
 
 Reinstalling over an install whose `client.py` or `client.html` the client has updated in place stops with "Local changes detected" (those updates count as local changes): if you edited nothing, run `git -C <dir> stash` (or `git -C <dir> checkout -- .`) and rerun the installer, or delete the folder and install again. A checkout the installer is run from that sits on `main` is a development build: the installer warns, stays on `main`, and tells you to `git checkout release` to follow the releases. The exception is an old install: a clean checkout on `main` whose commit `release` contains (`git merge-base --is-ancestor HEAD origin/release`; unreleased commits are not in `release`, so a checkout with work not yet released stays on `main`; a clean checkout at or behind the latest release commit, a developer's included, is switched too, and `git checkout main` takes it back) counts as the installer's own, so rerunning the installer from inside it switches it to `release`.
 

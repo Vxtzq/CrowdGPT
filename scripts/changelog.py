@@ -43,7 +43,7 @@ VERSION = re.compile(r"^\d+(?:\.\d+)*$")
 MAX_NOTE = 400
 INTERNAL_ONLY = "Internal changes only."   # a version with nothing people would notice
 # Files that people running the program get. A pull request that changes one brings a note.
-USER_FACING = ("client.py", "client.html", "crowdgpt/client/*",
+USER_FACING = ("client.py", "client.html", "crowdgpt/client/*", "crowdgpt/__init__.py", "crowdgpt/__main__.py",
                "installer.py", "uninstall.py", "install.sh", "install*.bat", "*.ps1",
                "Dockerfile", "docker-compose*.yml", "docker/*", "requirements*.txt")
 MARKERS = {"versions": ("<!-- changelog:versions -->", "<!-- /changelog:versions -->"),

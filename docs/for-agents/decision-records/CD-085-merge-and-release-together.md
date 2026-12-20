@@ -47,4 +47,9 @@ Only clients that have never downloaded the file are affected; a copy already on
 
 - The maintainer merges #256 when a release can follow right away. A release made later leaves
   low-VRAM machines on 4.36 unable to train for that time, if they had not downloaded the modules yet.
+- The changelog workflow fails until the release is pushed, because the last signed commit has the
+  old layout (`tools/sign_release.py`, not `scripts/`).
+- The standalone installer binaries on the GitHub release are rebuilt in the same sitting: the ones
+  built from 4.36 download `main.zip`, which becomes a development build that never updates once
+  `main` moves on.
 - `docs/guides/release-signing.md` says so under step 4.
