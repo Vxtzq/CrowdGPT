@@ -9,7 +9,7 @@ that crosses the network is that average, once per round. So the currency is
 import os, sys, time
 import numpy as np
 import torch
-import torch.nn as nn
+from torch import nn
 
 V, D, L, H, T, B = 4096, 128, 4, 4, 256, 8
 DEV = torch.device(os.environ.get("SOLO_DEV", "cuda"))

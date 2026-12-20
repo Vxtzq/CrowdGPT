@@ -20,8 +20,8 @@ if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 try:
-    import numpy  # noqa: F401
-    import torch  # noqa: F401
+    import numpy
+    import torch
 except ImportError:  # pragma: no cover - the stdlib-only CI job has neither
     numpy = torch = None
 

@@ -45,7 +45,7 @@ Design notes for this codebase
 from __future__ import annotations
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 DEFAULT_MODULES = 4
 """Modules to split the trunk into. The founder's target shape is a 1B model

@@ -18,13 +18,13 @@ from pathlib import Path
 from unittest import mock
 
 try:  # pragma: no cover - depends on the environment, not on the code
-    import torch  # noqa: F401  (client imports it)
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
-import client  # noqa: E402
+import client
 
 HEADER = "X-Client-Tokens-Per-Sec"
 HEADER_BF16 = "X-Client-Tokens-Per-Sec-Bf16"

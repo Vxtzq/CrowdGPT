@@ -27,11 +27,11 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-import client  # noqa: E402,F401  (checks the package and sets up logging, as at start-up)
-from crowdgpt.client.core import config  # noqa: E402
-from crowdgpt.client.device import hardware, vram_budget  # noqa: E402
-from crowdgpt.client.model import compiling, transformer  # noqa: E402
-from crowdgpt.client.training import cross_entropy, projection  # noqa: E402
+import client
+from crowdgpt.client.core import config
+from crowdgpt.client.device import hardware, vram_budget
+from crowdgpt.client.model import compiling, transformer
+from crowdgpt.client.training import cross_entropy, projection
 
 LOSS_RTOL = 1e-5
 GRAD_RTOL = 1e-4

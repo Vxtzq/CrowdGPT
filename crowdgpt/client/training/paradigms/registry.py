@@ -17,7 +17,7 @@ large round is exactly the population that could make it work; it is never a def
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable
+from collections.abc import Callable
 
 PARADIGMS = ("backprop", "solo", "relora", "dust", "mosaic")
 PENDING = ()
@@ -78,7 +78,7 @@ class ParadigmConfig:
             raise ParadigmError("relora rank must be positive")
 
 
-def select(name: str = "backprop", **kwargs) -> "Paradigm":
+def select(name: str = "backprop", **kwargs) -> Paradigm:
     """Return the paradigm object for ``name``."""
     return Paradigm(type=ParadigmConfig(name=name, **kwargs))
 

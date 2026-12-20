@@ -49,7 +49,8 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any
+from collections.abc import Callable, Mapping
 
 REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
@@ -96,8 +97,7 @@ def _require_env(env: Mapping[str, str], name: str) -> str:
 
 def _parse_hex(value: str, *, field_name: str) -> bytes:
     text = value.strip()
-    if text.startswith("hex:"):
-        text = text[4:]
+    text = text.removeprefix("hex:")
     try:
         key = bytes.fromhex(text)
     except ValueError as exc:
@@ -234,7 +234,7 @@ class ServiceConfig:
         object.__setattr__(self, "state_path", Path(self.state_path))
 
     @classmethod
-    def from_env(cls, environ: Mapping[str, str] | None = None) -> "ServiceConfig":
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> ServiceConfig:
         env = os.environ if environ is None else environ
         keys = parse_evaluator_keys(_require_env(env, "CROWDGPT_HIVEMIND_EVALUATOR_KEYS"))
         secret = parse_server_secret(_require_env(env, "CROWDGPT_HIVEMIND_SERVER_SECRET"))
@@ -409,7 +409,7 @@ class GateConfig:
     device: str = ""
 
     @classmethod
-    def from_env(cls, environ: Mapping[str, str] | None = None) -> "GateConfig":
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> GateConfig:
         env = os.environ if environ is None else environ
         manifest = Path(env.get("CROWDGPT_EVAL_MANIFEST", "").strip() or DEFAULT_GATE_MANIFEST)
         data_root = Path(env.get("CROWDGPT_EVAL_DATA_ROOT", "").strip() or REPO)

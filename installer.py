@@ -677,7 +677,7 @@ def embedded_ico_bytes(client_py: Path):
             src = source.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        m = re.search(r'^_EMBEDDED_ICO_B64\s*=\s*"([A-Za-z0-9+/=]+)"', src, re.M)
+        m = re.search(r'^_EMBEDDED_ICO_B64\s*=\s*"([A-Za-z0-9+/=]+)"', src, re.MULTILINE)
         if m:
             data = base64.b64decode(m.group(1))
             return data if data[:4] == b"\x00\x00\x01\x00" else None  # ICONDIR header
@@ -846,27 +846,27 @@ def _webview_backend_ok() -> bool:
     _os = platform.system()
     if _os == "Windows":
         try:
-            from webview.platforms import edgechromium  # noqa: F401
+            from webview.platforms import edgechromium
 
             return True
         except Exception:
             pass
     if _os == "Darwin":
         try:
-            import webview.platforms.cocoa  # noqa: F401
+            import webview.platforms.cocoa
 
             return True
         except Exception:
             pass
     try:
-        from qtpy import QtCore  # noqa: F401
-        from PyQt6 import QtWebEngineWidgets  # noqa: F401
+        from qtpy import QtCore
+        from PyQt6 import QtWebEngineWidgets
 
         return True
     except Exception:
         pass
     try:
-        import gi  # noqa: F401
+        import gi
 
         return True
     except Exception:
@@ -1365,7 +1365,7 @@ class InstallerAPI:
                 re.search(
                     r"RTX\s*50\d\d|B100|B200|GB200|GB10(\D|$)|DGX.?Spark|Blackwell",
                     names,
-                    re.I,
+                    re.IGNORECASE,
                 )
             )
 
@@ -1510,11 +1510,11 @@ class InstallerAPI:
             return True
         if which("dpkg"):
             rc, out = run_capture(["dpkg", "-l"])
-            if rc == 0 and re.search(r"^ii\s+nvidia-l4t-core", out, re.M):
+            if rc == 0 and re.search(r"^ii\s+nvidia-l4t-core", out, re.MULTILINE):
                 return True
         if which("nvidia-smi"):
             rc, out = run_capture(["nvidia-smi", "-q"])
-            if rc == 0 and re.search(r"Jetson|Orin|Xavier|Tegra", out, re.I):
+            if rc == 0 and re.search(r"Jetson|Orin|Xavier|Tegra", out, re.IGNORECASE):
                 return True
         return False
 
@@ -1535,7 +1535,7 @@ class InstallerAPI:
             return False
         rc, out = run_capture(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"])
         if rc == 0 and out:
-            if re.search(r"RTX\s*50\d\d|B100|B200|GB200|GB10(\D|$)|DGX.?Spark|Blackwell", out, re.I):
+            if re.search(r"RTX\s*50\d\d|B100|B200|GB200|GB10(\D|$)|DGX.?Spark|Blackwell", out, re.IGNORECASE):
                 return True
         return False
 

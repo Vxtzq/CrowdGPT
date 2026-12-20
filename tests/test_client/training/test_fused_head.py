@@ -21,7 +21,7 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 V, D = 50, 16
 

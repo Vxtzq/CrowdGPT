@@ -25,7 +25,7 @@ except ImportError as _missing:  # pragma: no cover
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support import training_replay  # noqa: E402
+from support import training_replay
 
 FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "recorded_run"
 

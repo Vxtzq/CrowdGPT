@@ -14,7 +14,7 @@ import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from crowdgpt.client.core import profiler  # noqa: E402
+from crowdgpt.client.core import profiler
 
 GB = 1024**3
 
@@ -51,9 +51,8 @@ class Sections(unittest.TestCase):
     def test_sections_are_counted_and_timed(self):
         p = profiler.begin(path=self.path)
         for _ in range(3):
-            with profiler.section("step"):
-                with profiler.section("step.forward"):
-                    time.sleep(0.01)
+            with profiler.section("step"), profiler.section("step.forward"):
+                time.sleep(0.01)
         report = profiler.end(p)
         self.assertEqual(report["sections"]["step"]["calls"], 3)
         self.assertGreaterEqual(report["sections"]["step.forward"]["seconds"], 0.03)
@@ -80,9 +79,8 @@ class Sections(unittest.TestCase):
 
     def test_an_exception_inside_a_section_still_closes_it(self):
         p = profiler.begin(path=self.path)
-        with self.assertRaises(ValueError):
-            with profiler.section("step"):
-                raise ValueError
+        with self.assertRaises(ValueError), profiler.section("step"):
+            raise ValueError
         self.assertEqual(profiler.end(p)["sections"]["step"]["calls"], 1)
 
     def test_memory_is_sampled_and_peaks_are_kept(self):
@@ -176,9 +174,8 @@ class NeverBreaksTheRound(unittest.TestCase):
     def test_a_round_that_failed_before_its_first_step_is_still_reported(self):
         # A model build that runs out of memory, a calibration, a multi-GPU round: no `step` section.
         p = profiler.begin(path=Path(self.tmp.name) / "p.jsonl", memory=lambda: {"allocated": GB}, interval=0.01)
-        with self.assertRaises(RuntimeError):
-            with profiler.section("build"):
-                raise RuntimeError("CUDA out of memory")
+        with self.assertRaises(RuntimeError), profiler.section("build"):
+            raise RuntimeError("CUDA out of memory")
         self.assertIsNotNone(profiler.end(p, self.emit))
         self.assertTrue(any(" build " in l for l in self.lines), self.lines)
 

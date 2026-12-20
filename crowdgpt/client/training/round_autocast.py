@@ -12,6 +12,6 @@ def resolve(backend, cohort_mode, cc_autocast, emit):
             emit("log", f"[COHORT] cannot reach bf16 on {backend} — aborting round")
             return False, None, False
         elif not wants_bf16 and _ua:
-            emit("log", f"[COHORT] server requires fp32 — disabling autocast")
+            emit("log", "[COHORT] server requires fp32 — disabling autocast")
             _ua, _ad = False, None
     return _ua, _ad, True

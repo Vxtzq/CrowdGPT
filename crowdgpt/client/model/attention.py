@@ -1,6 +1,6 @@
 """Grouped-query attention: 16 query heads over 4 key/value heads, rotary positions, causal."""
 
-import torch.nn as nn
+from torch import nn
 
 from crowdgpt.client.core import config
 from crowdgpt.client.device import accel

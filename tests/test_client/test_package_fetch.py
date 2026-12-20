@@ -24,9 +24,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from support import stub_client as tcr  # noqa: E402
-from support.client_files import REPO  # noqa: E402
-from support.release_signing import PUBLIC_KEY, keep_release, kept_version, release_files, signed_release  # noqa: E402
+from support import stub_client as tcr
+from support.client_files import REPO
+from support.release_signing import PUBLIC_KEY, keep_release, kept_version, release_files, signed_release
 
 client = tcr.client  # the loader's temporary folder is removed by the loader's own atexit hook
 
@@ -221,9 +221,8 @@ class InterruptedWriteTest(FetchCase):
             done.append(str(dst))
             real(src, dst)
 
-        with mock.patch.object(client.os, "replace", replace):
-            with self.assertRaises(Killed):
-                client._ensure_package()
+        with mock.patch.object(client.os, "replace", replace), self.assertRaises(Killed):
+            client._ensure_package()
         return done
 
     def test_a_kill_while_writing_is_finished_by_the_next_start(self):
@@ -358,9 +357,9 @@ class ReleaseOutOfStepTest(FetchCase):
             mock.patch.object(client, "_download_new_client", return_value=("py", "html")) as download,
             mock.patch.object(client, "_apply_update", return_value=True) as apply,
             mock.patch.object(client, "_restart_self", side_effect=Killed) as restart,
+            self.assertRaises(Killed),
         ):
-            with self.assertRaises(Killed):
-                client._ensure_package()
+            client._ensure_package()
         download.assert_called_once_with("999.0", "a" * 64, "b" * 64)  # the hashes of the signed manifest
         apply.assert_called_once_with(("py", "html"), mock.ANY)  # and the manifest it was read from, for the handoff
         restart.assert_called_once()

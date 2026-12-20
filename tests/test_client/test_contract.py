@@ -13,12 +13,12 @@ from unittest import mock
 
 try:  # pragma: no cover - depends on the environment, not on the code
     import requests
-    import torch  # noqa: F401  (client imports it)
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs requests and torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-import client  # noqa: E402
+import client
 
 
 class _Resp:
@@ -41,9 +41,8 @@ class ChunkDiscoveryTest(unittest.TestCase):
             return ds._discover(7)
 
     def test_error_names_http_status(self):
-        with self.assertLogs(client.log, level="WARNING"):
-            with self.assertRaises(RuntimeError) as cm:
-                self._discover(lambda *a, **k: _Resp(403))
+        with self.assertLogs(client.log, level="WARNING"), self.assertRaises(RuntimeError) as cm:
+            self._discover(lambda *a, **k: _Resp(403))
         self.assertIn("No chunk 7", str(cm.exception))
         self.assertIn("HTTP 403", str(cm.exception))
 
@@ -51,9 +50,8 @@ class ChunkDiscoveryTest(unittest.TestCase):
         def boom(*a, **k):
             raise requests.exceptions.SSLError("certificate verify failed")
 
-        with self.assertLogs(client.log, level="WARNING"):
-            with self.assertRaises(RuntimeError) as cm:
-                self._discover(boom)
+        with self.assertLogs(client.log, level="WARNING"), self.assertRaises(RuntimeError) as cm:
+            self._discover(boom)
         self.assertIn("certificate verify failed", str(cm.exception))
 
     def test_found_chunk_returns_size(self):

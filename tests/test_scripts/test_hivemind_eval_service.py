@@ -22,9 +22,9 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from crowdgpt.hivemind import loss_check as lc  # noqa: E402
-from crowdgpt.hivemind import loss_check_service as lcs  # noqa: E402
-from scripts import hivemind_eval_service as hes  # noqa: E402
+from crowdgpt.hivemind import loss_check as lc
+from crowdgpt.hivemind import loss_check_service as lcs
+from scripts import hivemind_eval_service as hes
 
 KEY_A = bytes.fromhex("11" * 32)
 KEY_B = bytes.fromhex("22" * 32)
@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - FastAPI/httpx are optional in CI
     HAVE_FASTAPI = False
 
 try:
-    import numpy as _np  # noqa: F401
+    import numpy as _np
 
     HAVE_NUMPY = True
 except Exception:  # pragma: no cover - numpy is optional in CI
@@ -148,9 +148,8 @@ class TestConfigParsing(unittest.TestCase):
 
     def test_evaluator_key_errors(self) -> None:
         for raw in ("", "{not json", "[]", "eval-a", "eval-a:zz", f"eval-a:{KEY_A.hex()},eval-a:{KEY_B.hex()}"):
-            with self.subTest(raw=raw):
-                with self.assertRaises(ValueError):
-                    hes.parse_evaluator_keys(raw)
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                hes.parse_evaluator_keys(raw)
 
     def test_server_secret_forms(self) -> None:
         self.assertEqual(hes.parse_server_secret("hex:" + KEY_A.hex()), KEY_A)
@@ -186,9 +185,8 @@ class TestConfigParsing(unittest.TestCase):
 
     def test_from_env_rejects_bad_factory(self) -> None:
         for spec in ("missing-colon", "no_such_module_xyz:factory", f"{__name__}:not_callable"):
-            with self.subTest(spec=spec):
-                with self.assertRaises(ValueError):
-                    hes.ServiceConfig.from_env(env(CROWDGPT_HIVEMIND_MODEL_FACTORY=spec))
+            with self.subTest(spec=spec), self.assertRaises(ValueError):
+                hes.ServiceConfig.from_env(env(CROWDGPT_HIVEMIND_MODEL_FACTORY=spec))
 
     def test_from_env_parses_the_eval_function(self) -> None:
         config = hes.ServiceConfig.from_env(env(CROWDGPT_HIVEMIND_EVAL_FN=f"{__name__}:fake_eval"))
@@ -197,9 +195,8 @@ class TestConfigParsing(unittest.TestCase):
 
     def test_from_env_rejects_bad_eval_function(self) -> None:
         for spec in ("missing-colon", "no_such_module_xyz:evaluator", f"{__name__}:not_callable"):
-            with self.subTest(spec=spec):
-                with self.assertRaises(ValueError):
-                    hes.ServiceConfig.from_env(env(CROWDGPT_HIVEMIND_EVAL_FN=spec))
+            with self.subTest(spec=spec), self.assertRaises(ValueError):
+                hes.ServiceConfig.from_env(env(CROWDGPT_HIVEMIND_EVAL_FN=spec))
 
     def test_eval_fn_must_be_callable(self) -> None:
         with self.assertRaises(ValueError):
@@ -216,9 +213,8 @@ class TestConfigParsing(unittest.TestCase):
     def test_create_router_requires_fastapi(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             config = config_for(Path(td) / "state.json")
-            with mock.patch.object(hes, "APIRouter", None):
-                with self.assertRaises(RuntimeError):
-                    hes.create_router(config, RecordingLoader())
+            with mock.patch.object(hes, "APIRouter", None), self.assertRaises(RuntimeError):
+                hes.create_router(config, RecordingLoader())
 
     def test_safe_summary_masks_secrets(self) -> None:
         config = config_for(Path("/tmp/state.json"))
@@ -236,9 +232,8 @@ class TestConfigParsing(unittest.TestCase):
 
     def test_main_print_config(self) -> None:
         buffer = io.StringIO()
-        with mock.patch.dict(os.environ, env(), clear=True):
-            with contextlib.redirect_stdout(buffer):
-                self.assertEqual(hes.main(["--print-config"]), 0)
+        with mock.patch.dict(os.environ, env(), clear=True), contextlib.redirect_stdout(buffer):
+            self.assertEqual(hes.main(["--print-config"]), 0)
         output = buffer.getvalue()
         self.assertNotIn(SECRET, output)
         self.assertNotIn(KEY_A.hex(), output)
@@ -248,9 +243,8 @@ class TestConfigParsing(unittest.TestCase):
         self.assertEqual(parsed["eval_endpoint"], "/fl/loss_check/eval")
 
     def test_main_without_action_does_not_require_env(self) -> None:
-        with mock.patch.dict(os.environ, {}, clear=True):
-            with contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(hes.main([]), 2)
+        with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(hes.main([]), 2)
 
 
 class TestLocalArtifacts(unittest.TestCase):
@@ -259,9 +253,8 @@ class TestLocalArtifacts(unittest.TestCase):
         self.assertEqual(hes.resolve_local_path("file:///tmp/a%20b"), Path("/tmp/a b"))
         self.assertEqual(hes.resolve_local_path("file://localhost/tmp/x"), Path("/tmp/x"))
         for bad in ("", "https://example.test/x", "ftp://example.test/x", "file://otherhost/tmp/x"):
-            with self.subTest(bad=bad):
-                with self.assertRaises(ValueError):
-                    hes.resolve_local_path(bad)
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                hes.resolve_local_path(bad)
 
     def test_resolve_local_path_round_trips_a_platform_file_uri(self) -> None:
         with tempfile.TemporaryDirectory() as td:

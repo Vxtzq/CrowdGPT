@@ -1,7 +1,7 @@
 """One pre-norm transformer block, and running a block whose weights are streamed from RAM."""
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 from crowdgpt.client.core import config
 from crowdgpt.client.model import attention, swiglu

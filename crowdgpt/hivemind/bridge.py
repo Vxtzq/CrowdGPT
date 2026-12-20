@@ -24,7 +24,8 @@ import math
 import statistics
 import struct
 import sys
-from typing import Any, Mapping, Sequence
+from typing import Any
+from collections.abc import Mapping, Sequence
 
 try:
     import numpy as np
@@ -371,7 +372,7 @@ def pack_crowdgpt_delta_stream(
     meta_dict.setdefault("isDelta", True)
     meta_dict.setdefault("weightFormat", "bf16")
     meta_dict["hasEngram"] = bool(len(si) > 0)
-    meta_dict["engramSparseCount"] = int(len(si))
+    meta_dict["engramSparseCount"] = len(si)
 
     pl_bytes = json.dumps(meta_dict, separators=(",", ":")).encode("utf-8")
     header = struct.pack("<I", len(pl_bytes)) + pl_bytes

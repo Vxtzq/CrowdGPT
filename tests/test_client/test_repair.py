@@ -35,9 +35,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from support import stub_client as tcr  # noqa: E402
-from support.client_files import REPO, copy_client  # noqa: E402
-from support.release_signing import OTHER_SEED, PUBLIC_KEY, ROOTS, SEED, release_files, sign  # noqa: E402
+from support import stub_client as tcr
+from support.client_files import REPO, copy_client
+from support.release_signing import OTHER_SEED, PUBLIC_KEY, ROOTS, SEED, release_files, sign
 
 client = tcr.client  # the loader's temporary folder is removed by the loader's own atexit hook
 
@@ -574,7 +574,7 @@ class NeverUnaskedTest(RepairCase):
     def test_only_the_flag_and_the_dashboard_action_call_the_repair(self):
         from support.client_files import client_source
 
-        calls = re.findall(r"^.*\b_repair(?:_cli)?\(.*$", client_source(), re.M)
+        calls = re.findall(r"^.*\b_repair(?:_cli)?\(.*$", client_source(), re.MULTILINE)
         calls = [c.strip() for c in calls if not c.lstrip().startswith(("def ", "#", '"""'))]
         self.assertEqual(len(calls), 4, calls)
         self.assertTrue(any(c.startswith("restored, newer = _repair()") for c in calls))  # inside _repair_cli
@@ -593,9 +593,9 @@ class NeverUnaskedTest(RepairCase):
         with (
             mock.patch.object(sys, "argv", ["client.py", "--repair"]),
             mock.patch.object(client, "_repair_cli", return_value=3) as repair,
+            self.assertRaises(SystemExit) as stop,
         ):
-            with self.assertRaises(SystemExit) as stop:
-                client.cli.main()
+            client.cli.main()
         self.assertEqual(stop.exception.code, 3)
         repair.assert_called_once_with()
 
@@ -627,7 +627,9 @@ class RealCommandTest(unittest.TestCase):
         shutil.copy(REPO / "client.html", self.home)
         # The client of this test trusts the throwaway key; the release is made of exactly its files.
         src = (self.home / "client.py").read_text(encoding="utf-8")
-        src, n = re.subn(r"UPDATE_PUBKEYS = \[.*?\]", f'UPDATE_PUBKEYS = ["{PUBLIC_KEY}"]', src, count=1, flags=re.S)
+        src, n = re.subn(
+            r"UPDATE_PUBKEYS = \[.*?\]", f'UPDATE_PUBKEYS = ["{PUBLIC_KEY}"]', src, count=1, flags=re.DOTALL
+        )
         self.assertEqual(n, 1)
         (self.home / "client.py").write_bytes(
             src.encode("utf-8")

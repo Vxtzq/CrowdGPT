@@ -373,7 +373,7 @@ class ClientHtmlScriptParses(unittest.TestCase):
     data-i18n label stayed empty and window.handleEvent never existed."""
 
     def test_inline_scripts_parse(self):
-        blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script\b[^>]*>", _TEMPLATE, re.S | re.I)
+        blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script\b[^>]*>", _TEMPLATE, re.DOTALL | re.IGNORECASE)
         self.assertTrue(blocks)
         for index, block in enumerate(blocks):
             with self.subTest(block=index):
@@ -412,7 +412,7 @@ class ClientHtmlWebIndicators(unittest.TestCase):
 
     def test_indicator_text_in_every_language(self):
         for lang in self.LANGS:
-            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.M).group(0)
+            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.MULTILINE).group(0)
             for key in self.INDICATORS.values():
                 with self.subTest(lang=lang, key=key):
                     self.assertIn(f"{key}:", table)
@@ -610,7 +610,9 @@ def _page_line(prefix):
 class ClientHtmlAuthRequests(unittest.TestCase):
     def test_auth_requests_wait_for_result_and_recover_from_transport_failure(self):
         functions = ("async function invokeApi", "function setPendingAuth", "async function submitAuth")
-        src = "\n".join(re.search(rf"^{prefix}\(.*?^}}", _TEMPLATE, re.M | re.S).group() for prefix in functions)
+        src = "\n".join(
+            re.search(rf"^{prefix}\(.*?^}}", _TEMPLATE, re.MULTILINE | re.DOTALL).group() for prefix in functions
+        )
         script = r"""
 let pendingAuthRequest = null;
 const assert = require('node:assert/strict');
@@ -658,10 +660,12 @@ class ClientHtmlAuthEvents(unittest.TestCase):
     def _run(self, script):
         i18n = _TEMPLATE[_TEMPLATE.index("const I18N={") : _TEMPLATE.index("\nlet lang=")]
         parts = [i18n] + [
-            re.search(rf"^{prefix}\(.*?^}}", _TEMPLATE, re.M | re.S).group()
+            re.search(rf"^{prefix}\(.*?^}}", _TEMPLATE, re.MULTILINE | re.DOTALL).group()
             for prefix in ("function setPendingAuth", "function actionErrorKey")
         ]
-        parts.append(re.search(r"^window\.handleEvent=function\(ev,data\)\{.*?^\};", _TEMPLATE, re.M | re.S).group())
+        parts.append(
+            re.search(r"^window\.handleEvent=function\(ev,data\)\{.*?^\};", _TEMPLATE, re.MULTILINE | re.DOTALL).group()
+        )
         stubs = r"""
 const assert = require('node:assert/strict');
 let pendingAuthRequest = null, _trainState = 'idle';
@@ -717,7 +721,7 @@ class ClientHtmlOverlayStop(unittest.TestCase):
     button must be enabled exactly while a run is up, so the user can always leave the wait."""
 
     def test_overlay_stop_enabled_only_while_running(self):
-        src = re.search(r"^function overlayShow\(d\) \{.*?^\}", _TEMPLATE, re.M | re.S).group()
+        src = re.search(r"^function overlayShow\(d\) \{.*?^\}", _TEMPLATE, re.MULTILINE | re.DOTALL).group()
         script = r"""
 const assert = require('node:assert/strict');
 let _trainState = 'running';
@@ -1048,7 +1052,7 @@ class ClientHtmlFaviconWiring(unittest.TestCase):
 
     def test_strings_in_every_language(self):
         for lang in ("en", "fr", "es", "de", "tr"):
-            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.M).group(0)
+            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.MULTILINE).group(0)
             for key in ("fav_label", "fav_choose", "fav_clear", "fav_bad_file"):
                 with self.subTest(lang=lang, key=key):
                     self.assertIn(f"{key}:", table)
@@ -1090,14 +1094,14 @@ class ClientHtmlLookPanel(unittest.TestCase):
 
     def test_strings_in_every_language(self):
         for lang in self.LANGS:
-            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.M).group(0)
+            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.MULTILINE).group(0)
             for key in self.KEYS:
                 with self.subTest(lang=lang, key=key):
                     self.assertIn(f"{key}:", table)
 
     def test_help_names_both_selectors_in_every_language(self):
         for lang in self.LANGS:
-            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.M).group(0)
+            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.MULTILINE).group(0)
             help_text = re.search(r'look_sub:"([^"]*)"', table)
             with self.subTest(lang=lang):
                 self.assertIsNotNone(help_text)

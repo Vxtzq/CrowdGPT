@@ -11,18 +11,18 @@ import unittest
 # and runs `python -m unittest discover`. Skip this module there instead of
 # erroring on import; the tests run under pytest locally and in any env with deps.
 try:  # pragma: no cover - depends on the environment, not on the code
-    import pytest  # noqa: F401
-    import torch  # noqa: F401
+    import pytest
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
 import pytest
 import torch
-import torch.nn as nn
+from torch import nn
 import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from crowdgpt.client.training.paradigms.dust import DustConfig, DustError, derive_seed, dust_step, linear_layers  # noqa: E402
+from crowdgpt.client.training.paradigms.dust import DustConfig, DustError, derive_seed, dust_step, linear_layers
 
 V, D = 64, 32
 

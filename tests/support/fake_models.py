@@ -1,7 +1,7 @@
 """A small trunk with the attributes the paradigm code reads from SotaGPT. Needs torch."""
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 from crowdgpt.client.training.paradigms.solo import build_solo_heads, split_layers
 
@@ -39,7 +39,7 @@ class _FakeModel(nn.Module):
                 with torch.no_grad():
                     p.mul_(0.3)
 
-    def embed(self, idx, head_w=None):  # noqa: D401 - mirrors SotaGPT.embed
+    def embed(self, idx, head_w=None):
         return self.wte(idx)
 
     def run_blocks(self, x, start=0, stop=None, use_chunked=True, use_ckpt=True, stream_dtype=None):

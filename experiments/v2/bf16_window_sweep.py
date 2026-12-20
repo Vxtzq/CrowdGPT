@@ -119,4 +119,4 @@ for label, train_ws, steps in (
         mnew = paired_margin(bl, pbf, bf16_band=band)[0]
         old = judge_paired(bl, pbf, sigmas=0.0, floor=1e-4)[0]
         new = judge_paired(bl, pbf, bf16_band=band)[0]
-        print(f"{label:>26} {k:>8} {g32:>+10.6f} {gbf:>+10.6f} {band:>9.6f} {mnew:>9.6f} {str(old):>6} {str(new):>6}")
+        print(f"{label:>26} {k:>8} {g32:>+10.6f} {gbf:>+10.6f} {band:>9.6f} {mnew:>9.6f} {old!s:>6} {new!s:>6}")

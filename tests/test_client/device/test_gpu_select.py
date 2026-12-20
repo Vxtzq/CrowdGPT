@@ -33,7 +33,7 @@ except ImportError as _missing:  # pragma: no cover
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support.client_files import copy_client, private_package  # noqa: E402
+from support.client_files import copy_client, private_package
 
 BASE_ID = "0123456789abcdef"
 UUID_A = "6a7c1b3e-5f21-4c8e-9d0a-1b2c3d4e5f60"

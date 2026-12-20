@@ -23,14 +23,14 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from crowdgpt.ng.eval import (  # noqa: E402
+from crowdgpt.ng.eval import (
     EvalError,
     evaluate,
     load_manifest,
     uniform_logits,
     verify_shards,
 )
-from crowdgpt.ng.loss_gate import client_logits_from_safetensors, load_client_module  # noqa: E402
+from crowdgpt.ng.loss_gate import client_logits_from_safetensors, load_client_module
 
 DEFAULT_MANIFEST = "eval/ng-eval-v1/manifest.json"
 

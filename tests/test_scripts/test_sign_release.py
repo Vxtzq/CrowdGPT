@@ -32,7 +32,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from support.client_files import PACKAGE, REPO  # noqa: E402
+from support.client_files import PACKAGE, REPO
 
 try:
     from cryptography.hazmat.primitives import serialization
@@ -81,7 +81,7 @@ class ScratchRepo:
             self.git("config", k, v)
         shutil.copy(REPO / "client.html", self.root)
         src = (REPO / "client.py").read_text(encoding="utf-8")
-        src, n = re.subn(r"UPDATE_PUBKEYS = \[.*?\]", f'UPDATE_PUBKEYS = ["{pub}"]', src, count=1, flags=re.S)
+        src, n = re.subn(r"UPDATE_PUBKEYS = \[.*?\]", f'UPDATE_PUBKEYS = ["{pub}"]', src, count=1, flags=re.DOTALL)
         assert n == 1
         (self.root / "client.py").write_text(src, encoding="utf-8", newline="\n")
         shutil.copytree(

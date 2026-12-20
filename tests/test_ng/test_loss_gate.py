@@ -21,8 +21,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 try:  # the evaluator modules need numpy; the stdlib-only CI job does not have it
-    from crowdgpt.ng import loss_gate as lg  # noqa: E402
-    from crowdgpt.ng.eval import EvalError, EvalReport, uniform_logits  # noqa: E402
+    from crowdgpt.ng import loss_gate as lg
+    from crowdgpt.ng.eval import EvalError, EvalReport, uniform_logits
 except ImportError:  # pragma: no cover - CI path
     lg = None  # type: ignore[assignment]
     EvalError = EvalReport = uniform_logits = None  # type: ignore[assignment]
@@ -189,9 +189,8 @@ class FetchTests(unittest.TestCase):
                 lg.fetch_candidate(candidate, Path(tmp), opener=self._opener(b"\x00\x01"))
 
     def test_empty_artifact_is_fatal(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(EvalError):
-                lg.fetch_candidate(lg.Candidate(model_url="https://x/model"), Path(tmp), opener=self._opener(b""))
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(EvalError):
+            lg.fetch_candidate(lg.Candidate(model_url="https://x/model"), Path(tmp), opener=self._opener(b""))
 
 
 @_NEEDS_NUMPY
@@ -246,8 +245,8 @@ class ScorerTests(unittest.TestCase):
 
 def _fastapi_available() -> bool:
     try:
-        import fastapi  # noqa: F401
-        import httpx  # noqa: F401
+        import fastapi
+        import httpx
     except ImportError:
         return False
     return True
@@ -266,7 +265,7 @@ class GateRouteTests(unittest.TestCase):
             evaluator_keys={"eval-1": b"k" * 32},
             server_secret=b"s" * 32,
         )
-        scorer = lambda request: {"loss": 2.75, "windows": 8}  # noqa: E731
+        scorer = lambda request: {"loss": 2.75, "windows": 8}
         client = TestClient(hes.create_app(config, gate_scorer=scorer))
         ok = client.post(f"{config.route_prefix}/gate", json=_candidate(candidate={"modelUrl": "https://x/m"}))
         self.assertEqual(ok.status_code, 200)

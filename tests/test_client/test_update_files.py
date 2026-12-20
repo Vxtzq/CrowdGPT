@@ -12,8 +12,8 @@ import sys
 from pathlib import Path
 
 try:  # pragma: no cover - environment, not code
-    import pytest  # noqa: F401
-    import torch  # noqa: F401
+    import pytest
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise __import__("unittest").SkipTest(f"needs pytest and torch: {_missing}")
 

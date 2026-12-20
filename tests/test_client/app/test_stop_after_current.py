@@ -279,8 +279,8 @@ class StopAfterCurrentUiAndReplay(unittest.TestCase):
 
         html = (Path(__file__).resolve().parents[3] / "client.html").read_text(encoding="utf-8")
         body = html.split("<script", 1)[0]
-        opens = len(re.findall(r"<div\b", body, re.I))
-        closes = len(re.findall(r"</div\s*>", body, re.I))
+        opens = len(re.findall(r"<div\b", body, re.IGNORECASE))
+        closes = len(re.findall(r"</div\s*>", body, re.IGNORECASE))
         self.assertEqual(opens, closes, f"Unbalanced <div> tags in client.html: {opens} opens vs {closes} closes")
         dups = {k: v for k, v in collections.Counter(re.findall(r'\bid="([^"]+)"', body)).items() if v > 1}
         self.assertEqual(dups, {}, f"Duplicate DOM IDs in client.html: {dups}")

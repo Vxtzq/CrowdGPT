@@ -30,7 +30,8 @@ function of (seed, step), never of a local RNG (`jepa_step`).
 from __future__ import annotations
 
 import hashlib
-from typing import Any, Sequence
+from typing import Any
+from collections.abc import Sequence
 
 IGNORE = -100
 

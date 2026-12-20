@@ -9,7 +9,7 @@ If mup works, the best lr is the same at both depths; under std it moves.
 import os, sys, math, time
 import numpy as np
 import torch
-import torch.nn as nn
+from torch import nn
 
 V, H, T, B = 4096, 4, 256, 8
 D = 128

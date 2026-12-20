@@ -83,9 +83,9 @@ def driver(args) -> str:
         f"rm -rf {REMOTE_DIR} && mkdir -p {REMOTE_DIR}",
         f"tar xzf /tmp/client.tgz -C {REMOTE_DIR}",
         f"cd {REMOTE_DIR}",
-        f"echo files=$(ls | wc -l) client=$(wc -c < client.py) bytes",
+        "echo files=$(ls | wc -l) client=$(wc -c < client.py) bytes",
     ]
-    common = "--server {} --no-update --headless".format(args.url) if args.url else ""
+    common = f"--server {args.url} --no-update --headless" if args.url else ""
     if args.url and args.register:
         lines.append(
             f"{PY} client.py {common} --register --user {shlex.quote(args.register)}"

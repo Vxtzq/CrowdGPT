@@ -23,8 +23,8 @@ def _http_detail(response, limit=180):
             detail = response.text or ""
         except Exception:
             detail = ""
-        if re.match(r"\s*<(?:!doctype|html)", detail, re.I):  # proxy error page: keep only its title
-            title = re.search(r"<title[^>]*>(.*?)</title>", detail, re.I | re.S)
+        if re.match(r"\s*<(?:!doctype|html)", detail, re.IGNORECASE):  # proxy error page: keep only its title
+            title = re.search(r"<title[^>]*>(.*?)</title>", detail, re.IGNORECASE | re.DOTALL)
             detail = _html_unescape(title.group(1)) if title else ""
     detail = re.sub(r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}", "<id>", detail)
     detail = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<ip>", detail)

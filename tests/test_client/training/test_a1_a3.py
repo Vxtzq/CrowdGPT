@@ -15,12 +15,12 @@ from pathlib import Path
 # `unittest discover`; importing this module pulls torch in through `client`.
 # Skip there instead of erroring on import.
 try:  # pragma: no cover - depends on the environment, not on the code
-    import torch  # noqa: F401
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 # These tests were written against the A1/A3 inner-optimizer helpers
 # (`_resolve_inner_lr`, `_resolve_inner_optim`), which the later client rewrite

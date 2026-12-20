@@ -13,7 +13,7 @@ class WebConfig(NamedTuple):
     host: str
     port: int
     auth: str
-    token: Optional[str]
+    token: str | None
     allowed_hosts: tuple
     any_host: bool
     autostart: bool = False

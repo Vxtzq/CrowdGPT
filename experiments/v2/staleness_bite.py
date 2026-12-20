@@ -11,7 +11,7 @@ per block. Two data regimes: IID (all workers see the whole corpus) and non-IID
 import os, sys, time, math
 import numpy as np
 import torch
-import torch.nn as nn
+from torch import nn
 
 V, D, L, H, T, B = 4096, 128, 4, 4, 256, 8
 DEV = torch.device("cuda")

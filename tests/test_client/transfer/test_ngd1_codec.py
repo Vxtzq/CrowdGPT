@@ -26,7 +26,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support.real_client import _REAL  # noqa: E402
+from support.real_client import _REAL
 
 try:
     import numpy as _np

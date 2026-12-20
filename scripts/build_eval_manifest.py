@@ -29,7 +29,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from crowdgpt.ng.eval import (  # noqa: E402
+from crowdgpt.ng.eval import (
     EvalError,
     build_manifest,
     sha256_file,
@@ -135,8 +135,7 @@ def build(
             continue
         path = out_dir / f"shard-{index:03d}.bin"
         with open(path, "wb") as handle:
-            for chunk in chunks:
-                handle.write(chunk.tobytes())
+            handle.writelines(chunk.tobytes() for chunk in chunks)
         shard_paths.append(path)
 
     repo_root = Path(__file__).resolve().parents[1]

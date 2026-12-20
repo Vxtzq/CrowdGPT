@@ -23,7 +23,7 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 MPS = torch.device("mps")
 _GQA = unittest.skipUnless(client.kernels._SDPA_GQA, "needs SDPA with enable_gqa (torch >= 2.5)")

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Iterable, Sequence
+from collections.abc import Iterable, Sequence
 
 import numpy as np
 
@@ -81,7 +81,7 @@ class SparsePayload:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "SparsePayload":
+    def from_dict(cls, data: dict) -> SparsePayload:
         return cls(
             shape=tuple(int(x) for x in data["shape"]),
             indices=np.asarray(data["indices"], dtype=np.uint32),
@@ -197,7 +197,7 @@ class OuterOptimizer:
         }
 
     @classmethod
-    def from_state_dict(cls, data: dict) -> "OuterOptimizer":
+    def from_state_dict(cls, data: dict) -> OuterOptimizer:
         opt = cls(lr=float(data["lr"]), momentum=float(data["momentum"]), nesterov=bool(data["nesterov"]))
         if data.get("prev") is not None:
             opt._prev = np.asarray(data["prev"], dtype=np.float32)

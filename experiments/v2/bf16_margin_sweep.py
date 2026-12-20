@@ -139,5 +139,5 @@ for n, lr in ((1, 1e-5), (1, 1e-4), (2, 1e-4), (5, 1e-4), (20, 1e-3)):
     ok_newbf = judge_paired(base_losses, bf, bf16_band=abs((sum(bf) - sum(fp32)) / len(bf)))[0]
     print(
         f"{n:2d} steps @ {lr:g}".rjust(16) + f" {g32:>+11.6f} {gbf:>+11.6f} "
-        f"{abs(gbf - g32):>9.6f} {mbf:>9.6f} {str(ok_old32):>10} {str(ok_oldbf):>10} {str(ok_newbf):>10}"
+        f"{abs(gbf - g32):>9.6f} {mbf:>9.6f} {ok_old32!s:>10} {ok_oldbf!s:>10} {ok_newbf!s:>10}"
     )

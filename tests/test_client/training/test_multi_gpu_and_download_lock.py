@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 try:
     import torch
-    import torch.nn as nn
+    from torch import nn
 
     _HAS_TORCH = True
 except ImportError:
@@ -27,7 +27,7 @@ except ImportError:
     msvcrt = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support.client_files import REPO, client_source  # noqa: E402
+from support.client_files import REPO, client_source
 
 CLIENT = REPO / "client.py"
 SOURCE = client_source()  # client.py and the crowdgpt.client modules as one text

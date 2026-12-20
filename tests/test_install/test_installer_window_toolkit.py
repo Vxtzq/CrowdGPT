@@ -10,7 +10,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-import installer  # noqa: E402
+import installer
 
 
 class WindowToolkit(unittest.TestCase):

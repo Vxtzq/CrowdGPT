@@ -1,6 +1,6 @@
 """Which parameters occupy a slot in the server's flat vector (and which are local only)."""
 
-import torch.nn as nn
+from torch import nn
 
 
 try:

@@ -1,7 +1,7 @@
 """Engram memory: a hashed bigram embedding table added to the token embedding."""
 
 import torch
-import torch.nn as nn
+from torch import nn
 import torch.nn.functional as F
 
 from crowdgpt.client.core import config

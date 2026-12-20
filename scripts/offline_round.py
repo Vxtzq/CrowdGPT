@@ -89,7 +89,7 @@ def child_weights(copy_dir, overrides, out_dir):
     config = _enter_copy(copy_dir, overrides)
     sys.argv = ["client.py", "--headless", "--no-update"]
     import torch
-    import client  # noqa: F401  (checks the package and sets up logging, as at start-up)
+    import client
     from safetensors.torch import save_file
     from crowdgpt.client.device import device_state
     from crowdgpt.client.model import param_layout, transformer

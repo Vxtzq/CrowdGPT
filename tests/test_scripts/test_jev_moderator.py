@@ -10,7 +10,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
 
-import jev_moderator as jm  # noqa: E402
+import jev_moderator as jm
 
 CATS = list(jm.CATEGORIES)
 
@@ -216,9 +216,8 @@ class Robustness(unittest.TestCase):
             self.assertEqual([r["verdict"] for r in rows], ["error", "accept"])
 
     def test_cache_refuses_paths_outside_it(self):
-        with tempfile.TemporaryDirectory() as d:
-            with self.assertRaises(ValueError):
-                jm.hf_read("x/y", "0" * 40, "../../escape.txt", Path(d))
+        with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError):
+            jm.hf_read("x/y", "0" * 40, "../../escape.txt", Path(d))
 
 
 class FakeTarget:
@@ -463,7 +462,7 @@ class PushClean(unittest.TestCase):
         try:
             self.assertEqual(jm._get(jm.HF + "/x").read(), b"ok")
             calls.clear()
-            urlopen_404 = lambda req, timeout: (_ for _ in ()).throw(  # noqa: E731
+            urlopen_404 = lambda req, timeout: (_ for _ in ()).throw(
                 urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
             )
             jm.urllib.request.urlopen = urlopen_404

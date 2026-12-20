@@ -271,7 +271,7 @@ class Window(unittest.TestCase):
                 render_client_html=mock.DEFAULT,
                 render_gui_html=mock.DEFAULT,
             ),
-            mock.patch.multiple(client.gui, _create_window_safe=mock.DEFAULT, _start_icon_kwargs=lambda: {}),
+            mock.patch.multiple(client.gui, _create_window_safe=mock.DEFAULT, _start_icon_kwargs=dict),
             mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT),
             mock.patch.multiple(client.dash_glue, _dash_start=mock.DEFAULT),
             mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT),

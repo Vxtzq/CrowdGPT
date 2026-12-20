@@ -114,8 +114,7 @@ class Journal:
         try:
             tmp = self.path.with_suffix(".tmp")
             with open(tmp, "w", encoding="utf-8") as f:
-                for e in self.items:
-                    f.write(json.dumps(e, ensure_ascii=False) + "\n")
+                f.writelines(json.dumps(e, ensure_ascii=False) + "\n" for e in self.items)
             tmp.replace(self.path)
         except OSError:
             pass
@@ -502,9 +501,9 @@ def round_cut(items, s, e):
 def short_gpu(name):
     """'NVIDIA GeForce RTX 3060' -> 'RTX 3060', 'Intel(R) Arc(TM) A770 Graphics' -> 'Arc A770'."""
     n = re.sub(r"\((R|TM)\)", "", str(name or ""))
-    n = re.sub(r"^\s*(NVIDIA\s+)?(GeForce\s+)?", "", n, flags=re.I)
-    n = re.sub(r"^(AMD|Intel)\s+", "", n, flags=re.I)
-    n = re.sub(r"\s+Graphics$", "", n, flags=re.I)
+    n = re.sub(r"^\s*(NVIDIA\s+)?(GeForce\s+)?", "", n, flags=re.IGNORECASE)
+    n = re.sub(r"^(AMD|Intel)\s+", "", n, flags=re.IGNORECASE)
+    n = re.sub(r"\s+Graphics$", "", n, flags=re.IGNORECASE)
     return re.sub(r"\s+", " ", n).strip()
 
 

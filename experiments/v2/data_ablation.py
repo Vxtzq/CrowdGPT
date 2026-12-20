@@ -8,7 +8,7 @@ raw stream versus the deduplicated stream at fixed compute.
 import hashlib, os, sys, time
 import numpy as np
 import torch
-import torch.nn as nn
+from torch import nn
 
 V, D, Lh, H, T, B = 4096, 128, 4, 4, 256, 8
 DEV = torch.device(os.environ.get("SOLO_DEV", "cuda"))

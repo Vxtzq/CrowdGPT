@@ -13,7 +13,7 @@ from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from crowdgpt.client.app import dash as cd  # noqa: E402
+from crowdgpt.client.app import dash as cd
 
 H = 3600.0
 
@@ -810,7 +810,7 @@ class StreakTests(unittest.TestCase):
         return {(self.TODAY - dt.timedelta(days=i)).isoformat(): 3 for i in active}
 
     def test_current_streak_counts_back_from_today(self):
-        s = cd.build_streak(self.per(range(0, 9)), self.TODAY)
+        s = cd.build_streak(self.per(range(9)), self.TODAY)
         self.assertEqual((s["cur"], s["best"]), (9, 9))
         self.assertEqual(len(s["days"]), cd.STREAK_DAYS)
 
@@ -819,7 +819,7 @@ class StreakTests(unittest.TestCase):
         self.assertEqual(s["cur"], 4)
 
     def test_gap_breaks_it_and_best_is_kept(self):
-        s = cd.build_streak(self.per(list(range(0, 3)) + list(range(12, 26))), self.TODAY)
+        s = cd.build_streak(self.per(list(range(3)) + list(range(12, 26))), self.TODAY)
         self.assertEqual((s["cur"], s["best"]), (3, 14))
         self.assertEqual(s["bestMonth"], "November")
 

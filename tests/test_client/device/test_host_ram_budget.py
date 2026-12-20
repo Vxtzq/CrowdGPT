@@ -14,7 +14,7 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 GIB = 1024**3
 HEAD = client.config.VOCAB_SIZE * client.config.DIM
@@ -222,7 +222,7 @@ class OffloadGateTest(unittest.TestCase):
 class RssTest(unittest.TestCase):
     def test_rss_reports_on_any_platform_with_psutil(self):
         try:
-            import psutil  # noqa: F401
+            import psutil
         except ImportError:
             self.skipTest("needs psutil")
         self.assertGreater(client.heap._rss_gb(), 0.0)

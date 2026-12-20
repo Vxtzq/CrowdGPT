@@ -38,9 +38,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from support import stub_client as tcr  # noqa: E402
-from support.client_files import REPO  # noqa: E402
-from support.release_signing import PUBLIC_KEY, kept_version, release_files, signed_release  # noqa: E402
+from support import stub_client as tcr
+from support.client_files import REPO
+from support.release_signing import PUBLIC_KEY, kept_version, release_files, signed_release
 
 client = tcr.client
 
@@ -233,9 +233,9 @@ class HookEventsTest(ScreenCase):
             mock.patch.object(
                 client, "_restart_self", lambda resume=False: order.append(self.kinds()[-1]) or sys.exit(0)
             ),
+            self.assertRaises(SystemExit),
         ):
-            with self.assertRaises(SystemExit):
-                client._ensure_package()
+            client._ensure_package()
         self.assertEqual(order, ["restarting"])
         self.assertEqual(self.events[-1], ("restarting", {"version": "99.0"}))
         self.assertEqual(client._update_status()["text"], "A newer version is available. CrowdGPT is restarting.")
@@ -439,7 +439,7 @@ class LanguageTest(ScreenCase):
     def test_the_languages_are_those_of_the_dashboard_and_every_key_is_in_all_of_them(self):
         _, langs, words = run_page()
         dashboard = (REPO / "client.html").read_text(encoding="utf-8")
-        select = re.search(r'<select[^>]*id="lang-select">(.*?)</select>', dashboard, re.S).group(1)
+        select = re.search(r'<select[^>]*id="lang-select">(.*?)</select>', dashboard, re.DOTALL).group(1)
         self.assertEqual(langs, re.findall(r'<option value="([a-z]{2})"', select))
         self.assertEqual(langs, ["en", "fr", "es", "de", "tr"])
         same_everywhere = {"version", "clock_s", "clock_min"}  # "Version 4.26", "5 s": the same words in some languages
@@ -816,9 +816,8 @@ class StatusServerTest(ScreenCase):
                 return False
             return real_wait(event, timeout)
 
-        with mock.patch.object(threading.Event, "wait", wait):
-            with self.assertRaises(RuntimeError):
-                client._ensure_package()
+        with mock.patch.object(threading.Event, "wait", wait), self.assertRaises(RuntimeError):
+            client._ensure_package()
         self.assertEqual([s["state"] for s in waited], ["failed"])
         self.assertIn("nothing needs to be repaired", waited[0]["text"])
         with socket.socket() as s:

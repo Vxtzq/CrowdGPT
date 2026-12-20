@@ -63,7 +63,7 @@ def _client_manifest_code(src: str):
     mod = types.ModuleType("client_verify")
     mod.__dict__.update(base64=base64, hashlib=hashlib, datetime=datetime, re=re, UPDATE_PUBKEYS=[])
     # Found by the assignment, not its spacing: a formatter writes `2 ** 255` as `2**255`.
-    start, end = re.search(r"^_ED_P\s*=", src, re.M).start(), src.index("def _fetch_remote_version")
+    start, end = re.search(r"^_ED_P\s*=", src, re.MULTILINE).start(), src.index("def _fetch_remote_version")
     exec(src[start:end], mod.__dict__)
     return mod
 
@@ -126,7 +126,7 @@ def _crlf_in_release(paths):
 
 
 def _client_version(code: bytes):
-    m = re.search(rb'^CLIENT_VERSION\s*=\s*["\']([^"\']+)["\']', code, re.M)
+    m = re.search(rb'^CLIENT_VERSION\s*=\s*["\']([^"\']+)["\']', code, re.MULTILINE)
     if not m:
         sys.exit("CLIENT_VERSION not found in client.py")
     return m.group(1).decode()

@@ -2,7 +2,7 @@
 
 import logging, os, time
 import torch
-import torch.nn as nn
+from torch import nn
 
 from crowdgpt.client.core import config
 from crowdgpt.client.device import device_state, accel
@@ -146,7 +146,7 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
         # below runs codegen subprocesses and allocates heavily before failing. Probe
         # cheaply and stay eager instead (CPU/MPS inductor does not need Triton).
         try:
-            import triton  # noqa: F401
+            import triton
         except ImportError:
             _COMPILE_RUNTIME_OK = False
             model._compile_status = "off (no triton)"

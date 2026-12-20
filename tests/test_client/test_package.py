@@ -29,9 +29,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from support import stub_client as tcr  # noqa: E402
-from support.client_files import CLIENT_PACKAGE, REPO, module_source  # noqa: E402
-from support.release_signing import PUBLIC_KEY, keep_release, kept_version, release_files, signed_release  # noqa: E402
+from support import stub_client as tcr
+from support.client_files import CLIENT_PACKAGE, REPO, module_source
+from support.release_signing import PUBLIC_KEY, keep_release, kept_version, release_files, signed_release
 
 client = tcr.client  # no tearDownModule here: test_coordinator_rejected owns the loader's temporary folder
 

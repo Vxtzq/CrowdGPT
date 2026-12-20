@@ -23,7 +23,8 @@ import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any
+from collections.abc import Callable, Mapping
 
 try:  # copied next to it in the CrowdGPT repository
     from crowdgpt.hivemind import loss_check as lc  # type: ignore[no-redef]
@@ -55,7 +56,7 @@ class LossCheckJob:
         return asdict(self)
 
     @classmethod
-    def from_wire(cls, d: Mapping[str, Any]) -> "LossCheckJob":
+    def from_wire(cls, d: Mapping[str, Any]) -> LossCheckJob:
         if d.get("schema") != JOB_SCHEMA:
             raise ValueError(f"unknown job schema {d.get('schema')!r}")
         return cls(**{k: d[k] for k in cls.__dataclass_fields__ if k in d})

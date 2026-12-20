@@ -21,7 +21,7 @@ def encode(model, iw, iew, task_fields, submit_extra, emit):
     else:
         si, sv = np.array([], dtype=np.uint32), np.array([], dtype=np.uint16)
     has_engram = bool(len(si) > 0)
-    engram_sparse_count = int(len(si))
+    engram_sparse_count = len(si)
 
     _codec_want = delta_codec._effective_codec()
     # A local CROWDGPT_DELTA_CODEC decides everything, including the fraction; otherwise the

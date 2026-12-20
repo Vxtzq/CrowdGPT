@@ -61,11 +61,13 @@ USER_FACING = (
     "requirements*.txt",
 )
 # Commit titles that tell a reader nothing: a file name, an upload, a version number.
-DULL_TITLE = re.compile(r"^((update|delete|create|rename) \S+|add files via upload|(client )?v?\d+(\.\d+)+\b.*)$", re.I)
+DULL_TITLE = re.compile(
+    r"^((update|delete|create|rename) \S+|add files via upload|(client )?v?\d+(\.\d+)+\b.*)$", re.IGNORECASE
+)
 TITLE_KINDS = (
-    ("fixed", re.compile(r"^(fix|stop|avoid|prevent|correct)", re.I)),
-    ("new", re.compile(r"^(add|support|allow)", re.I)),
-    ("removed", re.compile(r"^(remove|drop|delete)", re.I)),
+    ("fixed", re.compile(r"^(fix|stop|avoid|prevent|correct)", re.IGNORECASE)),
+    ("new", re.compile(r"^(add|support|allow)", re.IGNORECASE)),
+    ("removed", re.compile(r"^(remove|drop|delete)", re.IGNORECASE)),
 )
 MARKERS = {
     "versions": ("<!-- changelog:versions -->", "<!-- /changelog:versions -->"),
@@ -455,7 +457,7 @@ def read_server(root: Path = ROOT):
 
 def client_version(root: Path = ROOT):
     try:
-        m = re.search(r'^CLIENT_VERSION = "([^"]+)"', (root / "client.py").read_text(encoding="utf-8"), re.M)
+        m = re.search(r'^CLIENT_VERSION = "([^"]+)"', (root / "client.py").read_text(encoding="utf-8"), re.MULTILINE)
     except OSError:
         return None
     return m.group(1) if m and VERSION.match(m.group(1)) else None
@@ -717,7 +719,7 @@ def page_parts(versions: list, upcoming, lang: str, server=None) -> dict:
 
 def fill(page: str, parts: dict, where: str) -> str:
     for key, (start, end) in MARKERS.items():
-        pattern = re.compile(re.escape(start) + r".*?" + re.escape(end), re.S)
+        pattern = re.compile(re.escape(start) + r".*?" + re.escape(end), re.DOTALL)
         if len(pattern.findall(page)) != 1:
             raise ChangelogError(f"{where}: needs exactly one {start} ... {end}")
         page = pattern.sub(lambda _: f"{start}\n{parts[key]}\n{end}", page)

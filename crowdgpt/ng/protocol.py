@@ -28,7 +28,8 @@ import secrets
 from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any, Mapping, Sequence
+from typing import Any
+from collections.abc import Mapping, Sequence
 
 SCHEMA_VERSION = "ng-1"
 
@@ -55,7 +56,7 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def decimal_str(value: str | int | float | Decimal) -> str:
+def decimal_str(value: str | float | Decimal) -> str:
     """Format a finite number as a fixed six-place decimal string."""
 
     try:
@@ -407,7 +408,7 @@ class Ticket:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "Ticket":
+    def from_dict(cls, data: Mapping[str, Any]) -> Ticket:
         data = _mapping(data)
         _strict(data, set(FIELDS[cls]), "ticket")
         return cls(
@@ -503,7 +504,7 @@ class StepReceipt:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "StepReceipt":
+    def from_dict(cls, data: Mapping[str, Any]) -> StepReceipt:
         data = _mapping(data)
         _strict(data, set(FIELDS[cls]), "receipt")
         return cls(
@@ -595,7 +596,7 @@ class EvalResult:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "EvalResult":
+    def from_dict(cls, data: Mapping[str, Any]) -> EvalResult:
         data = _mapping(data)
         _strict(data, set(FIELDS[cls]), "eval")
         return cls(
@@ -665,7 +666,7 @@ class CheckpointRef:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "CheckpointRef":
+    def from_dict(cls, data: Mapping[str, Any]) -> CheckpointRef:
         data = _mapping(data)
         _strict(data, set(FIELDS[cls]), "checkpoint")
         return cls(
@@ -727,7 +728,7 @@ class NodeRecord:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "NodeRecord":
+    def from_dict(cls, data: Mapping[str, Any]) -> NodeRecord:
         data = _mapping(data)
         _strict(data, set(FIELDS[cls]), "node")
         return cls(
@@ -817,7 +818,7 @@ class RoundRecord:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "RoundRecord":
+    def from_dict(cls, data: Mapping[str, Any]) -> RoundRecord:
         data = dict(_mapping(data))
         # The certificate is appended after signing, so an unsigned record is
         # a valid protocol object.
@@ -902,7 +903,7 @@ class RoundRecord:
 
         return digest_of(self.signing_payload())
 
-    def with_certificate(self, signatures: Sequence[tuple[str, str, str]]) -> "RoundRecord":
+    def with_certificate(self, signatures: Sequence[tuple[str, str, str]]) -> RoundRecord:
         """Return a copy carrying ``(node, pubkey, sig)`` certificate entries."""
 
         return RoundRecord(

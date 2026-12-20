@@ -8,7 +8,7 @@ factor the transmitted pseudo-gradient per weight matrix and send the factors.
 import os, sys, time
 import numpy as np
 import torch
-import torch.nn as nn
+from torch import nn
 
 V, D, L, H, T, B = 4096, 128, 4, 4, 256, 8
 DEV = torch.device(os.environ.get("SOLO_DEV", "cuda"))

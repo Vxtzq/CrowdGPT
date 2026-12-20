@@ -11,7 +11,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support.client_files import client_source  # noqa: E402
+from support.client_files import client_source
 
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -20,7 +20,7 @@ from crowdgpt.hivemind import bridge as hb
 
 try:
     import torch
-    import torch.nn as nn
+    from torch import nn
 except ImportError:  # stdlib-only CI runner
     torch = None
     nn = None

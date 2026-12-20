@@ -81,16 +81,16 @@ def _check_arch_and_warn(emit, device_idx):
             )
             return False
         emit("log", f"❌ GPU {device_idx} ({name}) requires {needed} but installed PyTorch only has: {have_s}")
-        emit("log", f"   This is the classic RTX 50-series / Blackwell issue — PyTorch wheel was built for older GPUs.")
+        emit("log", "   This is the classic RTX 50-series / Blackwell issue — PyTorch wheel was built for older GPUs.")
         emit(
             "log",
-            f'   Windows fix (cmd): "%LOCALAPPDATA%\\CrowdGPT\\.venv\\Scripts\\pip.exe" install --upgrade --force-reinstall torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu130',
+            '   Windows fix (cmd): "%LOCALAPPDATA%\\CrowdGPT\\.venv\\Scripts\\pip.exe" install --upgrade --force-reinstall torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu130',
         )
         emit(
             "log",
-            f"   Linux fix: pip install --upgrade --force-reinstall torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu130",
+            "   Linux fix: pip install --upgrade --force-reinstall torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu130",
         )
-        emit("log", f"   Or: pick a different GPU from the selector, or switch backend to CPU (slow).")
+        emit("log", "   Or: pick a different GPU from the selector, or switch backend to CPU (slow).")
     return False
 
 

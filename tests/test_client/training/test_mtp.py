@@ -4,7 +4,7 @@ import unittest
 # and runs `python -m unittest discover`. Skip this module there instead of
 # erroring on import; the tests run under pytest locally and with deps installed.
 try:  # pragma: no cover - depends on the environment, not on the code
-    import pytest  # noqa: F401
+    import pytest
     import torch
 
     import torch.nn.functional as F

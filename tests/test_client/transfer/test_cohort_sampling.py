@@ -15,12 +15,12 @@ from unittest import mock
 
 try:  # pragma: no cover - depends on the environment, not on the code
     import numpy as np
-    import torch  # noqa: F401  (client imports it)
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs numpy and torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 MIB = 1024 * 1024
 TPS = 2049  # tokensPerSample: 2048 + 1 target, uint32 each

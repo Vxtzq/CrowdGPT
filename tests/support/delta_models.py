@@ -5,7 +5,7 @@ import io
 import sys
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 DIM, VOCAB, LAYERS = 16, 32, 4
 

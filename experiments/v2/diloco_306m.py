@@ -11,7 +11,7 @@ turned on, and that is preserved exactly.
 import os, sys, time
 import numpy as np
 import torch
-import torch.nn as nn
+from torch import nn
 
 V, D, L, H, T, B = 4096, 1024, 24, 16, 512, 4
 DEV = torch.device(os.environ.get("SOLO_DEV", "cuda"))

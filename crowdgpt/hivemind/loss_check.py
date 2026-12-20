@@ -19,7 +19,8 @@ import json
 import math
 from pathlib import Path
 import random
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
+from collections.abc import Callable, Mapping, Sequence
 
 try:
     import numpy as np
@@ -28,7 +29,7 @@ except ImportError:  # pragma: no cover - stdlib-only backend / CI mode
 
 try:
     import torch
-    import torch.nn as nn
+    from torch import nn
     import torch.nn.functional as F
 except ImportError:  # pragma: no cover - stdlib-only backend / CI mode
     torch = None  # type: ignore[assignment]
@@ -359,7 +360,7 @@ class LossCheckReceipt:
     def commitment(self) -> str:
         return hashlib.sha256(self.payload()).hexdigest()
 
-    def signed(self, key: bytes) -> "LossCheckReceipt":
+    def signed(self, key: bytes) -> LossCheckReceipt:
         return _replace(self, signature_hex=hmac.new(key, self.payload(), hashlib.sha256).hexdigest())
 
     def verify_signature(self, key: bytes) -> bool:
@@ -379,7 +380,7 @@ class LossCheckReceipt:
         return json.dumps(asdict(self), sort_keys=True)
 
     @classmethod
-    def from_json(cls, text: str) -> "LossCheckReceipt":
+    def from_json(cls, text: str) -> LossCheckReceipt:
         d = json.loads(text)
         if d.get("schema") != RECEIPT_SCHEMA:
             raise ValueError(f"unknown receipt schema {d.get('schema')!r}")

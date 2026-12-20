@@ -18,8 +18,8 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-import installer  # noqa: E402
-import uninstall  # noqa: E402
+import installer
+import uninstall
 
 CROWDGPT_CMD = b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\client.py" %*\r\n'
 BASE_PYTHON = r"C:\Users\demo\AppData\Roaming\uv\python\cpython-3.11-windows-x86_64-none\python.exe"

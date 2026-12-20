@@ -6,7 +6,7 @@ Activated only when the coordinator serves a v1.7 ``modelConfig``; v1.6 clients 
 import logging, os
 
 import torch
-import torch.nn as nn
+from torch import nn
 import torch.nn.functional as F
 from torch.utils.checkpoint import checkpoint
 

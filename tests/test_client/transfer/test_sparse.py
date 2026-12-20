@@ -11,8 +11,8 @@ import unittest
 # and runs `python -m unittest discover -s tests`. Skip this module there instead
 # of erroring on import; the tests run under pytest locally and in any env with deps.
 try:  # pragma: no cover - depends on the environment, not on the code
-    import pytest  # noqa: F401
-    import torch  # noqa: F401
+    import pytest
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
 
@@ -260,7 +260,7 @@ class ClientIntegrationTest(unittest.TestCase):
     """`_sparse_base_block` is what actually walks the model, so wire it to a fake."""
 
     def _model(self):
-        import torch.nn as nn
+        from torch import nn
 
         class Tiny(nn.Module):
             def __init__(self):

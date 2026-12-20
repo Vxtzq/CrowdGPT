@@ -11,7 +11,7 @@ import io
 import sys
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT")
 

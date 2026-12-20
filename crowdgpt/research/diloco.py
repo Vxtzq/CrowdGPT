@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from typing import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 import numpy as np
 
@@ -32,8 +32,8 @@ from crowdgpt.ng.diloco import (
 
 __all__ = [
     "DilocoConfig",
-    "DilocoRoundError",
     "DilocoCoordinator",
+    "DilocoRoundError",
     "RoundCheckpoint",
 ]
 
@@ -89,7 +89,7 @@ class RoundCheckpoint:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping) -> "RoundCheckpoint":
+    def from_dict(cls, data: Mapping) -> RoundCheckpoint:
         return cls(
             round_index=int(data.get("round_index", 0)),
             tokens_seen=int(data.get("tokens_seen", 0)),

@@ -9,8 +9,8 @@ enough" is worse than no codec, because nothing downstream can tell.
 import unittest
 
 try:  # pragma: no cover - depends on the environment, not on the code
-    import pytest  # noqa: F401
-    import torch  # noqa: F401
+    import pytest
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
 
@@ -21,7 +21,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support.client_files import client_source  # noqa: E402
+from support.client_files import client_source
 
 from crowdgpt.client.transfer import sparse as S
 from crowdgpt.client.transfer import spk2 as S2
@@ -64,7 +64,7 @@ def _expected(delta, frac):
 class PackTest(unittest.TestCase):
     def test_two_bit_packing_round_trips_at_every_length(self):
         rng = np.random.default_rng(0)
-        for n in range(0, 10):
+        for n in range(10):
             codes = rng.integers(0, 4, size=n).astype(np.uint8)
             self.assertEqual(S2.unpack_2bit(S2.pack_2bit(codes), n).tolist(), codes.tolist(), n)
 

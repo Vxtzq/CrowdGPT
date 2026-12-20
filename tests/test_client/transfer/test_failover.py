@@ -146,18 +146,17 @@ class GetFailover(unittest.TestCase):
             _env(B),
             mock.patch.object(client.time, "sleep"),
             mock.patch.object(client.requests, "get", side_effect=fake_get),
+            self.assertRaises(RuntimeError) as cm,
         ):
-            with self.assertRaises(RuntimeError) as cm:
-                client.transport._get_with_failover(A, "/fl/round_status", retries=2)
+            client.transport._get_with_failover(A, "/fl/round_status", retries=2)
         self.assertIn("/fl/round_status", str(cm.exception))
         self.assertEqual(calls, [f"{A}/fl/round_status", f"{B}/fl/round_status"])
 
     def test_stop_already_set_never_requests(self):
         stop = threading.Event()
         stop.set()
-        with mock.patch.object(client.requests, "get") as get:
-            with self.assertRaises(KeyboardInterrupt):
-                client.transport._get_with_failover(A, "/fl/round_status", se=stop)
+        with mock.patch.object(client.requests, "get") as get, self.assertRaises(KeyboardInterrupt):
+            client.transport._get_with_failover(A, "/fl/round_status", se=stop)
         get.assert_not_called()
 
     def test_stop_during_a_retry_aborts_at_once(self):
@@ -171,9 +170,9 @@ class GetFailover(unittest.TestCase):
             _env(B),
             mock.patch.object(client.time, "sleep"),
             mock.patch.object(client.requests, "get", side_effect=fake_get) as get,
+            self.assertRaises(KeyboardInterrupt),
         ):
-            with self.assertRaises(KeyboardInterrupt):
-                client.transport._get_with_failover(A, "/fl/round_status", se=stop, retries=4)
+            client.transport._get_with_failover(A, "/fl/round_status", se=stop, retries=4)
         self.assertEqual(get.call_count, 1)
 
 

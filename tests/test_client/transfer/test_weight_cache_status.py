@@ -33,7 +33,7 @@ DOWNLOAD_BYTE = b"W"
 TESTS = Path(__file__).resolve().parents[2]
 if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
-from support import stub_client as tcr  # noqa: E402  stubbed client.py, nothing live is imported
+from support import stub_client as tcr
 
 CLIENT = tcr.client
 
@@ -421,11 +421,13 @@ class HfEndpointTest(unittest.TestCase):
         self.assertEqual(self._import_config(HF_ENDPOINT="https://hf-mirror.com")[:2], (self.DEFAULT, None))
 
     def test_start_up_logs_the_warning_once_and_only_when_there_is_one(self):
-        with mock.patch.object(
-            CLIENT.config, "MODELDATA_ENDPOINT_WARNING", "CROWDGPT_MODELDATA_ENDPOINT='x' is not an origin"
+        with (
+            mock.patch.object(
+                CLIENT.config, "MODELDATA_ENDPOINT_WARNING", "CROWDGPT_MODELDATA_ENDPOINT='x' is not an origin"
+            ),
+            self.assertLogs("client", "WARNING") as logs,
         ):
-            with self.assertLogs("client", "WARNING") as logs:
-                CLIENT.cli._warn_about_config()
+            CLIENT.cli._warn_about_config()
         self.assertEqual([r.getMessage() for r in logs.records], ["CROWDGPT_MODELDATA_ENDPOINT='x' is not an origin"])
         with mock.patch.object(CLIENT.config, "MODELDATA_ENDPOINT_WARNING", None):
             with self.assertNoLogs("client", "WARNING"):

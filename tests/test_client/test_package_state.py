@@ -30,9 +30,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from support import stub_client as tcr  # noqa: E402
-from support.client_files import REPO, copy_client  # noqa: E402
-from support.release_signing import OTHER_SEED, PUBLIC_KEY, ROOTS, SEED, release_files, sign  # noqa: E402
+from support import stub_client as tcr
+from support.client_files import REPO, copy_client
+from support.release_signing import OTHER_SEED, PUBLIC_KEY, ROOTS, SEED, release_files, sign
 
 client = tcr.client  # the loader's temporary folder is removed by the loader's own atexit hook
 # As loaded by the test suite: a private copy of this checkout, with its signed docs/version.txt.
@@ -405,7 +405,7 @@ class StartUpLogTest(unittest.TestCase):
             make_home(dest)
             src = (dest / "client.py").read_text(encoding="utf-8")
             src, n = re.subn(
-                r"UPDATE_PUBKEYS = \[.*?\]", f'UPDATE_PUBKEYS = ["{PUBLIC_KEY}"]', src, count=1, flags=re.S
+                r"UPDATE_PUBKEYS = \[.*?\]", f'UPDATE_PUBKEYS = ["{PUBLIC_KEY}"]', src, count=1, flags=re.DOTALL
             )
             self.assertEqual(n, 1)
             (dest / "client.py").write_text(src, encoding="utf-8")

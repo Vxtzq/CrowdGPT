@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts import changelog as cl  # noqa: E402
+from scripts import changelog as cl
 
 REPO = Path(__file__).resolve().parents[2]
 

@@ -110,7 +110,7 @@ def check_delta(raw_gz, task, model_size, engram_rows, dim):
                 idx, values, total = sparse.decode_block(block)
                 if total != model_size:
                     problems.append(f"sparse block covers {total} values, the model has {model_size}")
-            report["base"] = {"container": block[:4].decode("ascii", "replace"), "entries": int(len(idx))}
+            report["base"] = {"container": block[:4].decode("ascii", "replace"), "entries": len(idx)}
             idx = np.asarray(idx)
             if len(idx) != int(meta.get("baseCount") or -1):
                 problems.append(f"sparse block holds {len(idx)} entries, the header says {meta.get('baseCount')}")
@@ -127,7 +127,7 @@ def check_delta(raw_gz, task, model_size, engram_rows, dim):
         if len(block) != model_size * 2:
             problems.append(f"dense block is {len(block)} bytes, expected {model_size * 2}")
         values = _bf16_to_float(block[: len(block) // 2 * 2])
-        report["base"] = {"container": "dense bf16", "entries": int(len(values))}
+        report["base"] = {"container": "dense bf16", "entries": len(values)}
     else:
         return report, problems + [f"codec {codec!r} is not checked by the fake coordinator"]
     values = np.asarray(values, dtype=np.float32)

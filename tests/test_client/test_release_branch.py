@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from support import stub_client as tcr  # noqa: E402
-from support.client_files import REPO  # noqa: E402
+from support import stub_client as tcr
+from support.client_files import REPO
 
 client = tcr.client
 RAW = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/"
@@ -45,7 +45,7 @@ class InstallerTest(unittest.TestCase):
         self.assertIn('if defined OWNED if "!BRANCH!"=="main"', bat)
         # only the folder the installer manages is "owned" (two ways to name it), or a clean old install on main
         # that the script was run from (the ancestor rule): not any checkout the script was run from
-        self.assertEqual(len(re.findall(r"^\s*OWNED=1\s*$", sh, re.M)), 3)
+        self.assertEqual(len(re.findall(r"^\s*OWNED=1\s*$", sh, re.MULTILINE)), 3)
         self.assertIn('if exist "%REPO_DIR%\\.git" ( set "OWNED=1" & goto have_repo )', bat)
 
     def test_an_old_install_run_from_inside_counts_as_the_installers_own(self):

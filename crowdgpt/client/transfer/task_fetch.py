@@ -224,7 +224,7 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
                 continue
             ml = struct.unpack("<I", buf[:4])[0]
             if 4 + ml > len(buf):
-                emit("log", f"Truncated header; retrying")
+                emit("log", "Truncated header; retrying")
                 time.sleep(5)
                 continue
             md = json.loads(bytes(buf[4 : 4 + ml]).decode())

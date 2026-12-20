@@ -2,7 +2,7 @@
 
 import logging
 import torch
-import torch.nn as nn
+from torch import nn
 import torch.nn.functional as F
 
 from crowdgpt.client.model import rotary, transformer_block, engram, embedding, block_runner, base_weights, residency

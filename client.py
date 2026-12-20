@@ -369,7 +369,6 @@ def _refuse(reason):
     global _LAST_REFUSAL
     _LAST_REFUSAL = reason
     log.warning(f"Update refused: {reason}")
-    return None
 
 
 # Held while client files are written: an update (`_apply_update`, and so `check_for_update`), a package install

@@ -44,7 +44,7 @@ def _line(prefix):
 
 def _block(prefix, end):
     """From the line starting with `prefix` to the first following line that is exactly `end`."""
-    m = re.search(rf"^{re.escape(prefix)}.*?^{re.escape(end)}$", _TEMPLATE, re.M | re.S)
+    m = re.search(rf"^{re.escape(prefix)}.*?^{re.escape(end)}$", _TEMPLATE, re.MULTILINE | re.DOTALL)
     assert m, prefix
     return m.group()
 

@@ -26,7 +26,7 @@ from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support.stub_client import (  # noqa: E402
+from support.stub_client import (
     SERVER,
     _Events,
     _FastEvent,
@@ -354,9 +354,8 @@ class RoundEndDuringWeightDownload(unittest.TestCase):
     def test_user_stop_mid_download_still_raises(self):
         se = threading.Event()
         r = self._fake_stream(se.set)  # the user presses Stop right after the first chunk arrives
-        with mock.patch.object(client.requests, "get", return_value=r):
-            with self.assertRaises(KeyboardInterrupt):
-                client.task_fetch.fetch_task(SERVER, {}, "bf16", se, _Events(), hb=_NoHeartbeat())
+        with mock.patch.object(client.requests, "get", return_value=r), self.assertRaises(KeyboardInterrupt):
+            client.task_fetch.fetch_task(SERVER, {}, "bf16", se, _Events(), hb=_NoHeartbeat())
         self.assertTrue(r.close.called, "the streamed response must be closed")
 
 
@@ -386,11 +385,13 @@ class WaitForRound(unittest.TestCase):
     def test_403_after_waiting_hides_overlay(self):
         cooldown = _response(200, {**ROUND_OK, "in_cooldown": True})
         emit = _Events()
-        with mock.patch.object(
-            client.requests, "get", side_effect=[cooldown, _resp_403("subnet temporarily blacklisted")]
+        with (
+            mock.patch.object(
+                client.requests, "get", side_effect=[cooldown, _resp_403("subnet temporarily blacklisted")]
+            ),
+            self.assertRaises(client.errors.CoordinatorRejected),
         ):
-            with self.assertRaises(client.errors.CoordinatorRejected):
-                client.round_wait.wait_for_round(SERVER, {}, self.se, emit)
+            client.round_wait.wait_for_round(SERVER, {}, self.se, emit)
         names = emit.names()
         self.assertIn("overlay_show", names)
         self.assertGreater(names.index("overlay_hide"), names.index("overlay_show"))
@@ -1203,7 +1204,6 @@ class Cli(unittest.TestCase):
             self.assertTrue(threading.Event.wait(hb_entered, 5), "heartbeat check never started")
             delta.write_bytes(b"delta")
             client.upload._submit_delta_background(srv, h, str(delta), 5, {}, emit, se, hb=hb)
-            return None
 
         real_join = client.upload._join_upload
 

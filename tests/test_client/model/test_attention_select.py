@@ -20,7 +20,7 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 CPU = torch.device("cpu")
 SMALL = dict(DIM=128, N_HEADS=4, N_KV_HEADS=2, HEAD_DIM=32, MLP_HIDDEN=256)
@@ -234,11 +234,13 @@ class SelectTest(_Clean):
         self.assertTrue(torch.equal(want, got))
 
     def test_probe_rejects_a_wrong_kernel(self):
-        with mock.patch.dict(
-            client.kernels._ATTN_KERNELS, {"sdpa": lambda q, k, v: client.kernels._attn_sdpa(q, k, v) * 1.1}
+        with (
+            mock.patch.dict(
+                client.kernels._ATTN_KERNELS, {"sdpa": lambda q, k, v: client.kernels._attn_sdpa(q, k, v) * 1.1}
+            ),
+            self.assertRaises(ValueError),
         ):
-            with self.assertRaises(ValueError):
-                client.kernel_select._attn_probe("sdpa", CPU, 32, torch.float32)
+            client.kernel_select._attn_probe("sdpa", CPU, 32, torch.float32)
 
     def test_probe_rejects_a_wrong_gradient_past_one_backward_block(self):
         class BadGradPastBlock(torch.autograd.Function):

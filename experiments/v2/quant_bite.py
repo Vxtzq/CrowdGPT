@@ -8,7 +8,7 @@ how many bytes buy how much of the update.
 import sys, time
 import numpy as np
 import torch
-import torch.nn as nn
+from torch import nn
 
 sys.path.insert(0, "/tmp/crowd-v15")
 from crowd_v15.codec import CODECS, compression_ratio, compress_frame, decode_dense, decompress_frame, encode_dense

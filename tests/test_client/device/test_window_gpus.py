@@ -136,7 +136,7 @@ class FromTheNextRound(_Choice):
             ),
             mock.patch.multiple(client.kernel_select, _reset_attention_choice=mock.DEFAULT),
             mock.patch.multiple(client.low_vram, _low_vram_reason=lambda *_a: None),
-            mock.patch.multiple(client.memory_estimate, _rocm_profile=lambda: {}),
+            mock.patch.multiple(client.memory_estimate, _rocm_profile=dict),
             mock.patch.multiple(client.accel, _check_arch_compat=lambda i: (ok.get(i, False), "", "")),
             mock.patch.dict(client.device_state.memory_config, {"ram_gb": 1.0}),
             _torch(device_count=lambda: count, get_device_name=lambda _i: "RTX 4090"),

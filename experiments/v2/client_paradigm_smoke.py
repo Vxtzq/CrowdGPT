@@ -11,9 +11,9 @@ import sys
 import time
 
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT")
-import torch  # noqa: E402
+import torch
 
-import client as C  # noqa: E402
+import client as C
 
 DEV = torch.device(os.environ.get("SMOKE_DEV", "cuda" if torch.cuda.is_available() else "cpu"))
 B, T = 2, 64

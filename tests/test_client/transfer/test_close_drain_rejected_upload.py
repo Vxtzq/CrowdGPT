@@ -43,7 +43,7 @@ from unittest import mock
 TESTS = Path(__file__).resolve().parents[2]
 if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
-from support import stub_client as tcr  # noqa: E402  the existing test stub: nothing live is imported
+from support import stub_client as tcr
 
 client = tcr.client  # client.py under the stub (torch / numpy / requests / webview replaced)
 

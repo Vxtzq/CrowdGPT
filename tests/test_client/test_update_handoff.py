@@ -132,9 +132,9 @@ class Handoff(unittest.TestCase):
         with (
             mock.patch.object(client, "_keep_manifest", return_value=False),
             mock.patch.object(client, "_PACKAGE_RETRY_DELAYS", ()),
+            self.assertRaisesRegex(RuntimeError, "handoff"),
         ):
-            with self.assertRaisesRegex(RuntimeError, "handoff"):
-                client._repair(lambda *_a: None)
+            client._repair(lambda *_a: None)
 
 
 if __name__ == "__main__":

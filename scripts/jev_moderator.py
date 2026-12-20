@@ -664,8 +664,8 @@ def push_step(a) -> int:
         print(f"[jev] push to {a.push_clean} failed: {type(ex).__name__}: {ex}", file=sys.stderr)
         if not isinstance(ex, ValueError):  # unsafe path / invalid id: the message says it all
             print(
-                f"[jev] check that HF_TOKEN (or `hf auth login`) is a write token for that namespace; "
-                f"files already committed stay, and a re-run skips them",
+                "[jev] check that HF_TOKEN (or `hf auth login`) is a write token for that namespace; "
+                "files already committed stay, and a re-run skips them",
                 file=sys.stderr,
             )
         return 2
@@ -681,10 +681,10 @@ def moderate(a) -> int:
             if p.is_file()
         ]
         sha = "local"
-        read = lambda path: (a.local / path).read_bytes()  # noqa: E731
+        read = lambda path: (a.local / path).read_bytes()
     else:
         sha, entries = hf_files(a.repo, a.revision)
-        read = lambda path: hf_read(a.repo, sha, path, a.cache)  # noqa: E731
+        read = lambda path: hf_read(a.repo, sha, path, a.cache)
     entries = [e for e in entries if Path(e["path"]).suffix.lower() in TEXT_EXT and fnmatch.fnmatch(e["path"], a.files)]
 
     done: set[str] = set()

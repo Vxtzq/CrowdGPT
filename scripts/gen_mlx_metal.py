@@ -40,7 +40,7 @@ def flatten(rels, seen):
 
 
 def strip(src):
-    src = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+    src = re.sub(r"/\*.*?\*/", "", src, flags=re.DOTALL)
     src = re.sub(r"(?m)^\s*//.*\n", "", src)
     src = re.sub(r"(?m)(\S)\s+//[^\"\n]*$", r"\1", src)
     return "\n".join(l.rstrip() for l in src.splitlines() if l.strip()) + "\n"
@@ -79,7 +79,7 @@ def attention():
     sig = re.search(
         r"    const constant AttnParams\* params \[\[buffer\(4\)\]\],.*?device float\* lse \[\[buffer\(8\), function_constant\(save_lse\)\]\],\n",
         src,
-        re.S,
+        re.DOTALL,
     )
     src = src.replace(sig.group(0), "    device float* lse [[buffer(4)]],\n")
     src = sub1(

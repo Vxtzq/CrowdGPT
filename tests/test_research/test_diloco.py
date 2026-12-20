@@ -10,16 +10,16 @@ from pathlib import Path
 # and runs `python -m unittest discover`. Skip this module there instead of
 # erroring on import; the tests run under pytest locally and in any env with deps.
 try:  # pragma: no cover - depends on the environment, not on the code
-    import numpy as np  # noqa: F401
-    import pytest  # noqa: F401
-    import torch  # noqa: F401
+    import numpy as np
+    import pytest
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest, torch and numpy: {_missing}")
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from crowdgpt.research.diloco import DilocoConfig, DilocoCoordinator, DilocoRoundError  # noqa: E402
+from crowdgpt.research.diloco import DilocoConfig, DilocoCoordinator, DilocoRoundError
 
 N = 16
 

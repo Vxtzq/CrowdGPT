@@ -352,9 +352,7 @@ def _publish_backends(api, data):
     if sel in ("", None, "auto"):
         api.selected_backend = str(tb).strip().lower() if (not idle and tb) else pref
     elif not honor and idle and sel == getattr(api, "_initial_backend", sel):
-        if sel == "cpu" and pref != "cpu":
-            api.selected_backend = pref
-        elif sel == "directml" and pref in ("cuda", "rocm", "mps", "xpu"):
+        if sel == "cpu" and pref != "cpu" or sel == "directml" and pref in ("cuda", "rocm", "mps", "xpu"):
             api.selected_backend = pref
     api.emit(
         "backends",

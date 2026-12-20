@@ -21,8 +21,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from support import stub_client as tcr  # noqa: E402
-from support.release_signing import PUBLIC_KEY, keep_release, signed_release  # noqa: E402
+from support import stub_client as tcr
+from support.release_signing import PUBLIC_KEY, keep_release, signed_release
 
 client = tcr.client
 NEW_CODE = 'CLIENT_VERSION = "999.0"\nprint("hi")\n'
@@ -343,7 +343,9 @@ class AtImport(unittest.TestCase):
         shutil.copy(REPO / "client.html", tmp / "client.html")
         (tmp / "crowdgpt/client/core/config.py").write_text(broken, encoding="utf-8")
         text = (tmp / "client.py").read_text(encoding="utf-8")
-        text = re.sub(r"UPDATE_PUBKEYS = \[.*?\]", f'UPDATE_PUBKEYS = ["{rs.PUBLIC_KEY}"]', text, count=1, flags=re.S)
+        text = re.sub(
+            r"UPDATE_PUBKEYS = \[.*?\]", f'UPDATE_PUBKEYS = ["{rs.PUBLIC_KEY}"]', text, count=1, flags=re.DOTALL
+        )
         (tmp / "client.py").write_text(text, encoding="utf-8")
         version = re.search(r'CLIENT_VERSION = "([^"]+)"', text).group(1)
         if release:

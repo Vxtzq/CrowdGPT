@@ -250,7 +250,6 @@ class DoctorTests(_RocmMachine):
 
         def crashed(**kw):
             client.hwprobe._HW_PROBE["exit"] = -int(signal.SIGSEGV)
-            return None
 
         with mock.patch.object(client.hwprobe, "_hw_probe_subprocess", side_effect=crashed):
             result = client.doctor_probes._doctor_self_test(self.CUDA0, "ROCM")

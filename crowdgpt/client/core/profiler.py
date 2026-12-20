@@ -54,7 +54,7 @@ def active():
 
 
 class _Section:
-    __slots__ = ("p", "name", "t0")
+    __slots__ = ("name", "p", "t0")
 
     def __init__(self, p, name):
         self.p = p
@@ -111,8 +111,7 @@ class Profiler:
                 s = self.sections[name] = [0, 0.0, 0.0]
             s[0] += 1
             s[1] += seconds
-            if seconds > s[2]:
-                s[2] = seconds
+            s[2] = max(s[2], seconds)
             if name == self.STEP and len(self.steps) < self.MAX_STEPS:
                 self.steps.append(seconds)
 

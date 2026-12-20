@@ -17,7 +17,7 @@ from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")))
 
-from scripts.check_site_sync import (  # noqa: E402
+from scripts.check_site_sync import (
     ZERO_SHA,
     changed_paths,
     main,
