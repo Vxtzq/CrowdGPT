@@ -1,6 +1,6 @@
 # CrowdGPT, a technical description
 
-*Client 4.35 and server 3.2, 19 December 2026. Every number in this document can be traced to `client.py`, `crowd_sparse.py`, `server.py` or `outer_step.py` at those versions. The figures are rebuilt from public data by the scripts in [`docs/paper/`](paper/).*
+*Client 4.35 and server 3.2, 19 December 2026. Every number in this document can be traced to `client.py` and the `crowdgpt/client/` package (the single-file client of those versions, split into modules), `server.py` or `outer_step.py` at those versions. The figures are rebuilt from public data by the scripts in [`docs/paper/`](paper/).*
 
 CrowdGPT pretrains one language model on graphics cards lent by volunteers. A coordinator splits the work into short tasks, gives each task to two machines with matching hardware, keeps the result only when the two agree, and folds it into a single shared checkpoint without waiting for the rest of the network. The model has about 0.66 billion dense parameters plus a lookup table of 0.35 billion, and by 19 December 2026 it had taken some 11,600 updates. This document describes how the system works in the code as it stands, including the parts that are weak, so that anyone can check it against the source.
 
@@ -195,7 +195,7 @@ Uploads are limited to six processed at once and two direct uploads per sender, 
 
 ### 8.2 Signed updates
 
-The client updates itself from the public repository, and a compromised repository or CDN must not be able to push code through that path. The file `docs/version.txt` is a manifest with the version, the SHA-256 of `client.py`, `client.html`, `crowd_sparse.py`, `crowd_dash.py` and the helper modules for very small cards, and an expiry date. The file `docs/version.txt.sig` is an Ed25519 signature over the manifest bytes. The client carries the public keys, checks the signature and the expiry, downloads the files and compares each hash against the manifest. Any mismatch rejects the update, and the client keeps running the version it has. The private key is held offline. A leaked key would allow a malicious update, and replacing the key means shipping a client that carries the new public key.
+The client updates itself from the public repository, and a compromised repository or CDN must not be able to push code through that path. The file `docs/version.txt` is a manifest with the version and the SHA-256 of `client.py`, `client.html` and every file the client runs from the `crowdgpt/` package (all of `crowdgpt/client/`, with the dashboard, the sparse codec and the helper modules for very small cards among them, plus `crowdgpt/__init__.py` and `crowdgpt/__main__.py`). The file `docs/version.txt.sig` is an Ed25519 signature over the manifest bytes. The client carries the public keys, checks the signature, downloads the files and compares each hash against the manifest. Any mismatch rejects the update, and the client keeps running the version it has. The private key is held offline. A leaked key would allow a malicious update, and replacing the key means shipping a client that carries the new public key.
 
 ## 9. What is not guaranteed
 
@@ -231,7 +231,7 @@ On compression, SparseLoCo [3] sends top-k entries with error feedback and 2-bit
 
 ## 13. Reproducing and inspecting
 
-Everything above is in the two repositories. The useful starting points in `server.py` are `MODEL_CONFIG`, `CROSS_CHECK`, `MATCHMAKING`, `FL_CONFIG` and `HARDEN`, the functions `_server_lr`, `_stale_pool_scale`, `_legacy_cross_check_cohort` and `apply_round_aggregation`, and the module `outer_step.py`. On the client side they are the training loop in `client.py` and the codec in `crowd_sparse.py`. The release manifest is `docs/version.txt`.
+Everything above is in the two repositories. The useful starting points in `server.py` are `MODEL_CONFIG`, `CROSS_CHECK`, `MATCHMAKING`, `FL_CONFIG` and `HARDEN`, the functions `_server_lr`, `_stale_pool_scale`, `_legacy_cross_check_cohort` and `apply_round_aggregation`, and the module `outer_step.py`. On the client side they are the training loop in `crowdgpt/client/training/` and the codec in `crowdgpt/client/transfer/` (`sparse_delta.py`, `delta_codec.py`). The release manifest is `docs/version.txt`.
 
 The figures are LaTeX sources in `docs/paper/figures/`, drawn with TikZ and pgfplots, and `docs/paper/build.sh` turns them into the SVG files used here. `docs/paper/make_data.py` fetches a fresh snapshot. The data behind them is a snapshot taken on 19 December 2026 from the public endpoints `/api/loss_history`, `/api/public_log` and `/api/stats`, kept in `docs/paper/data/` so that the figures can be rebuilt exactly. Corrections are welcome as issues or pull requests.
 

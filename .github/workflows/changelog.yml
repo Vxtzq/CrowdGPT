@@ -4,7 +4,8 @@ name: changelog
 # On a pull request this checks them, and asks for one when the change touches files that people
 # running the program get. On main it moves the notes that were there when the version was signed
 # into CHANGELOG.md, renders the changelog page and adds a GitHub release for the version, which
-# never replaces the installer as the latest release. Every hour it also copies the CHANGELOG.md of
+# never replaces the installer as the latest release. Commits pushed straight to main without a note
+# are listed by their titles. A section of CHANGELOG.md changed later also changes its release. Every hour it also copies the CHANGELOG.md of
 # CrowdGPT-Server to changes/server/, so the page shows the server's versions too.
 
 permissions:
@@ -19,7 +20,7 @@ on:
       - docs/version.txt.sig
       - changes/**
       - CHANGELOG.md
-      - tools/changelog.py
+      - scripts/changelog.py
   schedule:
     - cron: "23 * * * *"   # the server's changelog
   workflow_dispatch:
@@ -43,14 +44,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Notes and CHANGELOG.md are well formed
-        run: python3 tools/changelog.py check
+        run: python3 scripts/changelog.py check
       - name: A note for changes people will notice
         # A maintainer adds the 'no changelog' label when nobody running the program will notice.
         if: "!contains(github.event.pull_request.labels.*.name, 'no changelog')"
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 tools/changelog.py needs-note --base "$BASE_SHA" --head "$HEAD_SHA"
+        run: python3 scripts/changelog.py needs-note --base "$BASE_SHA" --head "$HEAD_SHA"
 
   publish:
     if: github.event_name != 'pull_request' && github.repository == 'Vxtzq/CrowdGPT'
@@ -75,7 +76,7 @@ jobs:
         # A download that fails or is not in the right form keeps the copy that is already there.
         run: |
           if curl -fsSL --retry 3 -o "$RUNNER_TEMP/server.md" "$SERVER_CHANGELOG" \
-              && python3 tools/changelog.py server-check "$RUNNER_TEMP/server.md"; then
+              && python3 scripts/changelog.py server-check "$RUNNER_TEMP/server.md"; then
             echo "server_copy=$RUNNER_TEMP/server.md" >> "$GITHUB_ENV"
           else
             echo "::warning::Kept the old copy of the server changelog"
@@ -102,12 +103,12 @@ jobs:
             # Publish only what Vxtzq signed, with the same check the checks workflow runs.
             rm -rf "$RUNNER_TEMP/signed"
             git worktree add -q --detach "$RUNNER_TEMP/signed" "$signed"
-            (cd "$RUNNER_TEMP/signed" && python3 tools/sign_release.py verify)
+            (cd "$RUNNER_TEMP/signed" && python3 scripts/sign_release.py verify)
             git worktree remove --force "$RUNNER_TEMP/signed"
             # A note merged after the signature waits for the next version.
             mapfile -t notes < <(git ls-tree --name-only "$signed" changes/next/)
-            python3 tools/changelog.py release "$version" "$day" --only "${notes[@]}"
-            python3 tools/changelog.py render
+            python3 scripts/changelog.py release "$version" "$day" --signed "$signed" --only "${notes[@]}"
+            python3 scripts/changelog.py render
             git add -A CHANGELOG.md changes/next changes/server docs/changelog docs/*/changelog
             if git diff --cached --quiet; then
               echo "Nothing to change"
@@ -131,7 +132,7 @@ jobs:
             # workflow's token may not tag a commit without a branch or tag whose workflow files
             # differ, which is also why versions signed before this workflow get no release.
             if [ "$released" = yes ] && [ -z "$release_done" ]; then
-              python3 tools/changelog.py notes "$version" > "$RUNNER_TEMP/notes.md"
+              python3 scripts/changelog.py notes "$version" > "$RUNNER_TEMP/notes.md"
               if gh release view "v$version" --json tagName > /dev/null 2>&1; then
                 gh release edit "v$version" --notes-file "$RUNNER_TEMP/notes.md"
               else
@@ -157,6 +158,16 @@ jobs:
             echo "pushed=$pushed"
             echo "released=$released"
           } >> "$GITHUB_OUTPUT"
+      - name: Bring the texts of older releases up to date with CHANGELOG.md
+        if: github.event_name != 'schedule' && (steps.changelog.outputs.pushed == 'yes' || steps.changelog.outputs.pushed == 'none')
+        run: |
+          gh release list --limit 20 --json tagName --jq '.[].tagName | select(test("^v[0-9.]+$"))' |
+          while read -r tag; do
+            python3 scripts/changelog.py notes "${tag#v}" > "$RUNNER_TEMP/notes.md" || continue
+            if [ "$(gh release view "$tag" --json body --jq .body | tr -d '\r')" != "$(cat "$RUNNER_TEMP/notes.md")" ]; then
+              gh release edit "$tag" --notes-file "$RUNNER_TEMP/notes.md"
+            fi
+          done
       - name: Ask GitHub Pages for a build
         # A push made with the workflow's token may not start one by itself.
         if: steps.changelog.outputs.pushed == 'yes'

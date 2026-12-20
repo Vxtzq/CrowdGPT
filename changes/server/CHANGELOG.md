@@ -7,7 +7,7 @@ server.py and adds its entry here, and the running server shows its version in `
 ## 3.3 - 2026-12-19
 
 ### Security
-- Fix for an issue that was reported privately. Nothing changes for volunteers.
+- Results from the members of a pool are now always compared with each other before they are merged, and are discarded if that can't be done.
 
 ## 3.2 - 2026-12-19
 
@@ -17,7 +17,8 @@ server.py and adds its entry here, and the running server shows its version in `
 ## 3.1 - 2026-12-19
 
 ### Security
-- Fixes for two issues that were reported privately. Nothing changes for volunteers.
+- The public round status no longer shows details that identify other members.
+- Direct uploads are limited in size and number before the server stores anything.
 
 ## 3.0 - 2026-12-19
 

@@ -17,7 +17,11 @@ A security fix says what got safer, never how it could be attacked.
 
     Uploading a finished task over a slow connection no longer fails halfway.
 
-Tests, CI, documentation and site changes need no note. `python tools/changelog.py check`
+A change pushed straight to `main` without a note is listed by the title of its commit, so give
+it a title that tells people what changed. Titles such as `Update client.py` are left out. The
+text can be improved later in `CHANGELOG.md`, and the page and the GitHub release follow.
+
+Tests, CI, documentation and site changes need no note. `python scripts/changelog.py check`
 tells you if a note is not in the right form.
 
 `changes/server/CHANGELOG.md` is a copy of the server's changelog, which the same workflow fetches

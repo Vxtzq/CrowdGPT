@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import torch
 
-import crowd_sparse as S
+from crowdgpt.client.transfer import sparse as S
 
 PARAMS = 16_000_000          # measured size; the table also reports the real budget
 REAL_PARAMS = 657_787_392    # the server's flat vector at the 1.01 B client model

@@ -4,14 +4,43 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.37 - 2026-12-20
+
+Internal changes only.
+
+## 4.36 - 2026-12-20
+
+### New
+- `python client.py --repair` restores any file that differs from the signed release, keeping your copy as a `.bak`. When files on disk differ, the dashboard lists them and offers a Repair button, which stays off while a round trains (#256).
+- On Linux there is now an installer in a single file. It downloads the program and sets up everything it needs, without Python or Git.
+
+### Changed
+- The client is now a small `client.py` plus a folder of modules, which it downloads and checks against the signed release the first time it updates. While it does, a screen shows each step. Updates and installs now come from the `release` branch (#256).
+
+### Fixed
+- The part of the model trained in the computer's memory now comes out the same on Intel and AMD processors, and updating it is faster (#367).
+- The logo no longer shows a light line between the blue and the green (#375).
+
+### Security
+- Loading the tokenizer can no longer run code from an online repository (#368).
+
 ## 4.35 - 2026-12-19
+
+### New
+- The Overview page shows the model's loss in a chart, for all time or for the task you are training now.
+- Settings has a button that opens the install folder, and an option that brings back the Next model update grid, which no longer shows by default.
 
 ### Changed
 - The client now reports measured bf16 and fp32 training speeds separately alongside the combined throughput figure (#354).
+- When the computer looks short of memory for a task, the program warns and carries on instead of dropping the task.
+
+### Fixed
+- The program's window no longer uses more and more memory while it stays open.
+- On Windows, the old window closes when the program restarts after an update, instead of staying open next to the new one.
 
 ## 4.34 - 2026-12-19
 
-Internal changes only.
+The same program as 4.33 with a new version number. The memory fix announced with it arrived in 4.35.
 
 ## 4.33 - 2026-12-18
 
