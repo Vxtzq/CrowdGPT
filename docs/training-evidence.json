@@ -1,0 +1,257 @@
+{
+  "scope": "One Windows RTX 4090. Archived offline measurements. No network results.",
+  "setup": {
+    "client": "4.31",
+    "torch": "2.6.0+cu124",
+    "gpu": "NVIDIA GeForce RTX 4090",
+    "optimizer": "AdamW8bit",
+    "batch": 2,
+    "sequence": 2048,
+    "accum": 8,
+    "peak_lr": 0.0001,
+    "warmup": 10
+  },
+  "attention_and_recovery": [
+    {
+      "precision": "bf16",
+      "steps": 12,
+      "tokens": 393216,
+      "train_s": 91.64878370001679,
+      "validation_tokens": 65536,
+      "attention": "sdpa",
+      "oom_events": 1,
+      "final_validation_loss": 4.372606098651886,
+      "peak_allocated_gib": 21.304698944091797,
+      "checkpoint_flags_after_first_update": [
+        true,
+        true
+      ]
+    },
+    {
+      "precision": "bf16",
+      "steps": 12,
+      "tokens": 393216,
+      "train_s": 33.624717200000305,
+      "validation_tokens": 65536,
+      "attention": "sdpa_expanded",
+      "oom_events": 0,
+      "final_validation_loss": 4.372890919446945,
+      "peak_allocated_gib": 16.181952953338623,
+      "checkpoint_flags_after_first_update": [
+        false,
+        false
+      ]
+    },
+    {
+      "precision": "fp32",
+      "steps": 4,
+      "tokens": 131072,
+      "train_s": 37.455421400001796,
+      "validation_tokens": 65536,
+      "attention": "sdpa",
+      "oom_events": 1,
+      "final_validation_loss": 4.3730164766311646,
+      "peak_allocated_gib": 20.931039810180664,
+      "checkpoint_flags_after_first_update": [
+        true,
+        true
+      ]
+    },
+    {
+      "precision": "fp32",
+      "steps": 4,
+      "tokens": 131072,
+      "train_s": 21.8631078999897,
+      "validation_tokens": 65536,
+      "attention": "sdpa_expanded",
+      "oom_events": 0,
+      "final_validation_loss": 4.3729279935359955,
+      "peak_allocated_gib": 18.92786169052124,
+      "checkpoint_flags_after_first_update": [
+        false,
+        false
+      ]
+    }
+  ],
+  "delta_comparisons": {
+    "bf16": {
+      "dense": {
+        "cosine": 0.9993291963301817,
+        "norm_ratio": 1.000086309086325,
+        "relative_l2": 0.03662964075720905
+      },
+      "spk2": {
+        "cosine": 0.9681545771991754,
+        "norm_ratio": 1.0001052121191387,
+        "relative_l2": 0.2523837509034102
+      }
+    },
+    "fp32": {
+      "dense": {
+        "cosine": 0.9999999333374239,
+        "norm_ratio": 1.0000000255236898,
+        "relative_l2": 0.00036513722959303704
+      },
+      "spk2": {
+        "cosine": 0.9999531315291232,
+        "norm_ratio": 1.000000033725161,
+        "relative_l2": 0.009681784180410827
+      }
+    }
+  },
+  "partial_checkpoint_pairs": [
+    {
+      "tokens": 163840,
+      "validation_tokens": 65536,
+      "retained_blocks": 21,
+      "old_tps": 7786.301236693644,
+      "new_tps": 8816.538552056349,
+      "old_val": 4.480090707540512,
+      "new_val": 4.480279237031937,
+      "max_train_loss_diff": 0.00030934810638427734,
+      "peak_alloc": 15.452110290527344,
+      "peak_reserved": 17.9609375
+    },
+    {
+      "tokens": 163840,
+      "validation_tokens": 65536,
+      "retained_blocks": 21,
+      "old_tps": 7855.3675706466565,
+      "new_tps": 8762.849991597279,
+      "old_val": 4.46667754650116,
+      "new_val": 4.466162025928497,
+      "max_train_loss_diff": 0.0005563497543334961,
+      "peak_alloc": 15.452110290527344,
+      "peak_reserved": 17.9609375
+    }
+  ],
+  "capped_examples": [
+    {
+      "precision": "fp32",
+      "steps": 4,
+      "tokens": 131072,
+      "train_s": 34.05032709999068,
+      "validation_tokens": 65536,
+      "attention": "sdpa_expanded",
+      "oom_events": 0,
+      "final_validation_loss": 4.3731440007686615,
+      "peak_allocated_gib": 11.226577758789062,
+      "checkpoint_flags_after_first_update": [
+        true,
+        false
+      ],
+      "verified_allocator_limit_gib": 18.5,
+      "peak_reserved_gib": 11.6484375,
+      "retained_blocks": 0,
+      "previews": true
+    },
+    {
+      "precision": "bf16",
+      "steps": 4,
+      "tokens": 131072,
+      "train_s": 14.971727300006023,
+      "validation_tokens": 65536,
+      "attention": "sdpa_expanded",
+      "oom_events": 0,
+      "final_validation_loss": 4.516516149044037,
+      "peak_allocated_gib": 15.452110290527344,
+      "checkpoint_flags_after_first_update": [
+        true,
+        false
+      ],
+      "verified_allocator_limit_gib": 18.5,
+      "peak_reserved_gib": 17.9609375,
+      "retained_blocks": 21,
+      "previews": true
+    }
+  ],
+  "injected_failure": {
+    "control1": {
+      "faults_at_zero_based": [],
+      "completed_backward_calls": 8,
+      "reported_batches": 8,
+      "relative_l2": 0.0035227334682379884,
+      "cosine": 0.9999937976306125
+    },
+    "control2": {
+      "faults_at_zero_based": [],
+      "completed_backward_calls": 8,
+      "reported_batches": 8,
+      "relative_l2": 0.003527734337996741,
+      "cosine": 0.9999937815582864
+    },
+    "retry": {
+      "faults_at_zero_based": [
+        4
+      ],
+      "completed_backward_calls": 8,
+      "reported_batches": 8,
+      "relative_l2": 0.5483602064537694,
+      "cosine": 0.8852746167181148
+    },
+    "replay": {
+      "faults_at_zero_based": [
+        4
+      ],
+      "completed_backward_calls": 13,
+      "reported_batches": 8,
+      "relative_l2": 0.0035263551184832073,
+      "cosine": 0.9999937828218379
+    }
+  },
+  "single_pass_spk2": {
+    "params": 657787392,
+    "fraction": 0.0625,
+    "numpy": "2.4.6",
+    "runs": [
+      {
+        "pair": 1,
+        "mode": "stock",
+        "seconds": 24.0152276000008,
+        "buffer_bytes": 1315574784,
+        "bytes": 93786120,
+        "sha256": "c26352172c55fd1a6d34b9fe4658a042f5d3a78927d19932bb86ba25bddddd8b"
+      },
+      {
+        "pair": 1,
+        "mode": "no_buffer",
+        "seconds": 17.985798699999577,
+        "buffer_bytes": 0,
+        "bytes": 93786120,
+        "sha256": "c26352172c55fd1a6d34b9fe4658a042f5d3a78927d19932bb86ba25bddddd8b"
+      },
+      {
+        "pair": 2,
+        "mode": "no_buffer",
+        "seconds": 17.992621400000644,
+        "buffer_bytes": 0,
+        "bytes": 93786120,
+        "sha256": "c26352172c55fd1a6d34b9fe4658a042f5d3a78927d19932bb86ba25bddddd8b"
+      },
+      {
+        "pair": 2,
+        "mode": "stock",
+        "seconds": 24.01577610000095,
+        "buffer_bytes": 1315574784,
+        "bytes": 93786120,
+        "sha256": "c26352172c55fd1a6d34b9fe4658a042f5d3a78927d19932bb86ba25bddddd8b"
+      },
+      {
+        "pair": 3,
+        "mode": "stock",
+        "seconds": 24.060420599998906,
+        "buffer_bytes": 1315574784,
+        "bytes": 93786120,
+        "sha256": "c26352172c55fd1a6d34b9fe4658a042f5d3a78927d19932bb86ba25bddddd8b"
+      },
+      {
+        "pair": 3,
+        "mode": "no_buffer",
+        "seconds": 17.97521869999764,
+        "buffer_bytes": 0,
+        "bytes": 93786120,
+        "sha256": "c26352172c55fd1a6d34b9fe4658a042f5d3a78927d19932bb86ba25bddddd8b"
+      }
+    ]
+  }
+}
