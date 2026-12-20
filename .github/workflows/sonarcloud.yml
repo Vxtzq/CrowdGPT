@@ -1,0 +1,56 @@
+name: sonarcloud
+
+# SonarCloud (free OSS plan) static analysis + quality gate on PRs and main.
+# Maintainer setup required before this job does anything (it skips cleanly
+# until then): create the org/project at sonarcloud.io, then set repo
+# variables SONAR_ORGANIZATION / SONAR_PROJECT_KEY and the SONAR_TOKEN secret.
+# Analysis scope is declared in sonar-project.properties (repo root);
+# org/projectKey may alternatively be set there instead of via variables.
+# Coverage import is not wired yet: no job currently emits a coverage XML
+# artifact for Sonar to consume (sonar.python.coverage.reportPaths).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sonar:
+    name: SonarCloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+    steps:
+      - name: Check SonarCloud configuration
+        id: config
+        env:
+          SONAR_ORGANIZATION: ${{ vars.SONAR_ORGANIZATION }}
+          SONAR_PROJECT_KEY: ${{ vars.SONAR_PROJECT_KEY }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ] && [ -n "$SONAR_ORGANIZATION" ] && [ -n "$SONAR_PROJECT_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::SonarCloud not configured (set SONAR_TOKEN secret + SONAR_ORGANIZATION/SONAR_PROJECT_KEY vars); skipping"
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.config.outputs.configured == 'true'
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # Sonar needs full history for blame/new-code detection
+
+      - name: SonarQube Cloud scan
+        if: steps.config.outputs.configured == 'true'
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        with:
+          args: >
+            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

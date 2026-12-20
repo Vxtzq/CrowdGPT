@@ -73,10 +73,12 @@ def prune_hf_cache(keep_revision: str = None, log_fn=None):
         except Exception: pass
         try:
             here = launcher.CLIENT_FILE.resolve().parent
-            for pat in ("*.bak", "*.new"):
-                for f in here.glob(pat):
-                    try:
-                        if now - f.stat().st_mtime > STALE_BAK_AGE_SEC: f.unlink(); _log(f"[cache] removed stale {f.name}")
-                    except Exception: pass
+            # next to client.py (an update's copies), and in the release's own folder, recursively (those of `--repair`);
+            # a developer's *.bak elsewhere under crowdgpt/ (hivemind/, ng/, research/) is theirs
+            copies = [f for pat in ("*.bak", "*.new") for f in (*here.glob(pat), *(here / "crowdgpt" / "client").rglob(pat))]
+            for f in copies:
+                try:
+                    if now - f.stat().st_mtime > STALE_BAK_AGE_SEC: f.unlink(); _log(f"[cache] removed stale {f.relative_to(here).as_posix()}")
+                except Exception: pass
         except Exception: pass
     except Exception as e: log.warning(f"[cache] prune failed: {e}")

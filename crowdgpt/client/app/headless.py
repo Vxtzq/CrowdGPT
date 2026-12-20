@@ -21,6 +21,7 @@ def _headless_emit(verbose=False):
             if now - _last["last_stats"] < 10.0: return
             _last["last_stats"] = now
             log.info(f"[train] step {data.get('step')}/{data.get('target')} loss={data.get('loss', 0):.4f} tps={data.get('tps', 0):.0f} left={data.get('time_left', 0):.0f}m")
+        elif ev == 'update_available': log.warning(update_policy._available_text(data.get('version')))
         elif ev == 'cal_stats': log.info(f"[cal] step {data.get('step')}/{data.get('total')} loss={data.get('loss', 0):.4f}")
         elif ev == 'model_preview':
             for c in data.get('cards', []): log.info(f"[preview] {str(c.get('context', ''))[-40:]!r} → pred={c.get('pred')!r} target={c.get('target')!r} {'✓' if c.get('match') else '✗'}")
@@ -164,7 +165,10 @@ def _run_headless(args, emit, dashboard=None, control=None):
         log.info(f"Round {round_count}" + (f"/{max_rounds}" if max_rounds else ""))
         try: rounds.run_single_round_wrapper(args.server, auth_token, stop_event, emit, stop_after=sac)
         except errors.AuthRejected: return 2
-        except errors.CoordinatorRejected:
+        except errors.CoordinatorRejected as e:
+            if getattr(e, "status", None) == 426 and not args.no_update:
+                log.warning("This client version is no longer accepted by the coordinator; looking for an update.")
+                update_policy._on_update_required(emit, lambda: stop_event.is_set() or sac.is_set())     # installs and restarts, or says how
             upload._join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None)); return 7   # let an earlier round's upload finish; if the user quit, wait at most 15s (a second Ctrl+C force-quits)
         except errors.CohortAbort as e:
             if isinstance(e, errors.CohortKernelAbort):

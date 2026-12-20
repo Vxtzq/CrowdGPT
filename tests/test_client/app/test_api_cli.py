@@ -158,7 +158,7 @@ class NoUpdate(unittest.TestCase):
         api.emit = _Events()
         for k, v in attrs.items(): setattr(api, k, v)
         # A released install: in dev mode (the suite's own copy on an unsigned branch) updates are only offered.
-        with mock.patch.object(client, "check_for_update", return_value=False) as check, \
+        with mock.patch.object(client, "_newer_release", return_value=(None, None)) as check, \
              mock.patch.object(client.package_state, "STATE", "release"), \
              mock.patch.object(client.upload, "_upload_active", return_value=False):
             api._check_updates_between_rounds()
