@@ -4,6 +4,23 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.39 - 2026-12-20
+
+### New
+- Added an experimental Rust Burn training backend with CUDA, ROCm, Vulkan and Metal support, exposed in the experimental GUI and left out of the default installation (#380).
+- The installer now offers a Flash install backed by the Rust Burn trainer and a Full PyTorch install, and shows a separate screen to repair, reinstall or uninstall an existing installation. The interface is available in seven languages, error details can be copied, and DirectML is no longer offered (#381).
+- The installer also has an install everything link that installs both the PyTorch and Rust Burn trainers for debugging all backends (#383).
+
+### Changed
+- With the update policy set to automatic, the client now installs a new version and restarts when it starts and while it sits idle, instead of only offering it. It still waits while a round trains, a result uploads or a repair runs (#372).
+- The finish screen now has one Launch CrowdGPT button that opens both the PyTorch and Burn windows when everything is installed (#384).
+- The normal client now lists the available Burn backends in its existing backend selector and runs the Rust trainer inside the same window, so Everything installs no longer open a second Burn window (#385).
+
+### Fixed
+- A refused update now says why, and Update now tells apart no newer version, a refusal and a failed download. Two updates, or an update and a repair, can no longer run at once and break an install. Without a window, a new version is shown when it appears, and a client too old for the coordinator updates or says how to (#372).
+- The install commands now open the latest installer instead of the old one, and a failed Flash or Full install no longer breaks an existing installation's virtual environment (#383).
+- Burn (Vulkan) stays selectable in the client backend selector even when CUDA or ROCm is available (#386).
+
 ## 4.38 - 2026-12-20
 
 Internal changes only.
