@@ -1,5 +1,5 @@
 CrowdGPT Client v4.37 changelog:
 - Refactor of the client in modules
-- Fixed RAM leakage in client
+- Prepared Crowd-v1.7
 - Small security fixes
 Check GitHub or Discord for more infos
