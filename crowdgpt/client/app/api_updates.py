@@ -44,6 +44,61 @@ class UpdateActions:
             except Exception as e: self.emit('log', f"Update failed: {e}")
         threading.Thread(target=_run, daemon=True, name="update-now").start()
 
+    def check_update_now(self):
+        """Manual 'Check for updates' action; returns a result dict for the Update settings dialog."""
+        if self.no_update:
+            return {"status": "managed", "current": launcher.CLIENT_VERSION}
+        with launcher._UPDATE_LOCK:
+            version, _files, kind, reason = launcher._newer_release_full()
+        if version:
+            return {"status": "available", "current": launcher.CLIENT_VERSION, "version": version}
+        if kind:
+            return {"status": "error", "current": launcher.CLIENT_VERSION, "kind": kind, "reason": reason}
+        return {"status": "up_to_date", "current": launcher.CLIENT_VERSION}
+
+    def install_update_now(self):
+        """Manual 'Install update' action: installs when idle, or defers to the round end while training."""
+        if self.no_update:
+            return {"status": "managed", "current": launcher.CLIENT_VERSION}
+        with launcher._UPDATE_LOCK:
+            version, files, kind, reason = launcher._newer_release_full()
+            if not version:
+                if kind:
+                    return {"status": "error", "current": launcher.CLIENT_VERSION, "kind": kind, "reason": reason}
+                return {"status": "up_to_date", "current": launcher.CLIENT_VERSION}
+            training = getattr(self, "thread", None) is not None and getattr(self, "thread").is_alive()
+            if training:
+                update_policy._UPDATE_APPROVED.set()
+                self.emit('log', f"Update {version} approved: it installs when the current round ends.")
+                return {"status": "deferred", "current": launcher.CLIENT_VERSION, "version": version}
+            if not launcher._apply_update(files):
+                _kind, _reason = launcher._update_last_error()
+                if _kind in ("", "none"): _kind = "refused"
+                return {"status": "error", "current": launcher.CLIENT_VERSION, "kind": _kind,
+                        "reason": _reason or "could not write update files"}
+        def _defer_if_training():
+            # Training may have been started while the update was being written: then apply the update at
+            # the end of the round (the running loop checks _UPDATE_APPROVED) instead of restarting over it.
+            thread = getattr(self, "thread", None)
+            if thread is not None and thread.is_alive():
+                update_policy._UPDATE_APPROVED.set()
+                self.emit('log', f"Update {version} approved: it installs when the current round ends.")
+                return True
+            return False
+        def _run():
+            try:
+                for _ in range(600):                      # never restart over an in-flight upload
+                    if not upload._upload_active(): break
+                    time.sleep(1)
+                if _defer_if_training(): return
+                time.sleep(1.5)
+                if _defer_if_training(): return
+                self.emit('log', "🔄 Updated to a new version, restarting...")
+                launcher._restart_self(resume_training=False)
+            except Exception as e: self.emit('log', f"Update failed: {e}")
+        threading.Thread(target=_run, daemon=True, name="update-now-restart").start()
+        return {"status": "installing", "current": launcher.CLIENT_VERSION, "version": version}
+
     def repair(self):
         """'Repair' from the dev-mode notice, after the page asked for confirmation: put back every file that
         differs from the signed release (client.py's `_repair`, the same as `--repair`), then restart.
