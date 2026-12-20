@@ -224,7 +224,8 @@ class ChoosingAutomatic(unittest.TestCase):
              mock.patch.object(client.upload, "_upload_active", lambda: False), \
              mock.patch.object(client.api_updates, "threading", SimpleNamespace(Thread=now)), \
              mock.patch.object(client.api_training, "threading", SimpleNamespace(current_thread=threading.current_thread)), \
-             mock.patch.object(client, "check_for_update", lambda: True), \
+             mock.patch.object(client, "_newer_release", lambda: ("9.9", FILES)), \
+             mock.patch.object(client, "_apply_update", lambda files: True), \
              mock.patch.object(client, "_restart_self") as restart:
             api.set_update_policy("auto")
         return restart, ran

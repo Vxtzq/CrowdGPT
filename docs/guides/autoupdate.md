@@ -91,7 +91,7 @@ The client checks in three places:
 - **Between two rounds**, never during one: `_check_updates_between_rounds` in
   [app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L89). The task that just ended is
   usually still uploading and a restart would kill the upload, so a release that is ready waits for it,
-  then installs and restarts. Stop, or stop after the current task, ends the wait and installs nothing.
+  then installs and restarts, with the files it had already downloaded and checked (a release is fetched once, not again after the wait). Stop, or stop after the current task, ends the wait and installs nothing.
   Without a `stop` (called outside the training loops) a running upload leaves the update for later.
 - **While the desktop window is open and nothing trains**: `_idle_update_start` in the same module, started
   by the window. After 60 s and then every 30 minutes it looks for a newer release and shows the update

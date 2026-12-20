@@ -103,13 +103,14 @@ def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
         if mode in ("off", "pending"): return
         if mode == "ask" and not _UPDATE_APPROVED.is_set():
             _offer_update(emit); return
+        if upload._upload_active() and stop is None: return
+        version, files = launcher._newer_release()         # downloaded and checked once: this is what gets installed
+        if not version: return
         if upload._upload_active():
-            version = launcher._newer_release()[0] if stop is not None else None
-            if not version: return
             emit('log', f"🔄 Version {version} is ready: restarting as soon as the upload finishes."); emit('status', 'waiting')
             while upload._upload_active() and not stop(): time.sleep(0.5)
             if stop(): return
-        if launcher.check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=resume())
+        if launcher._apply_update(files): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=resume())
     except Exception: pass
 
 def _idle_busy(api):
