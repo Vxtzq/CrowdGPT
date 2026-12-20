@@ -340,7 +340,7 @@ def page_script():
 def run_page(*cases):
     """(results, languages, dictionary) of the page's own script, run in node on each case."""
     done = subprocess.run(["node", "-e", PAGE_HARNESS], input=json.dumps({"script": page_script(), "cases": list(cases)}),
-                          capture_output=True, text=True, timeout=60)
+                          capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert done.returncode == 0, done.stderr
     got = json.loads(done.stdout)
     return got["out"], got["langs"], got["dict"]

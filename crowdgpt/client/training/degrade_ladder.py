@@ -27,7 +27,8 @@ class DegradeLadder:
             elif s == 2:
                 if m.gpu_layers <= 0: continue
                 cur, nxt = m.gpu_layers, m.gpu_layers // 2
-                if not offload_plan._ladder_host_ram_ok(m, bool(m.head_on_gpu) and nxt >= config.N_LAYERS, nxt, emit):
+                n_total_blocks = len(getattr(m, "blocks", ())) or config.N_LAYERS
+                if not offload_plan._ladder_host_ram_ok(m, bool(m.head_on_gpu) and nxt >= n_total_blocks, nxt, emit):
                     emit('log', "   host-RAM guard: rung 2 would exceed the RAM reserve; skipping"); continue
                 emit('log', f"🔻 VRAM rung 2: resident blocks {cur} → {nxt}"); m.set_gpu_layers(nxt)
             elif s == 3:

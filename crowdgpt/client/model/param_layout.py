@@ -25,7 +25,7 @@ except Exception:
 # byte-identical to the stock model: local tensors are skipped, and a ReLoRA
 # adapter is folded into the weight position it actually updates, so the server
 # needs no new layout to merge another round.
-_LOCAL_ONLY_PREFIXES = ('engram.', 'solo_heads.', 'mtp_projs.')
+_LOCAL_ONLY_PREFIXES = ('engram.table.', 'solo_heads.', 'mtp_projs.')
 
 def _lora_layers(model):
     """Map dotted module path -> LoRALinear wrapper (empty when ReLoRA is off)."""
@@ -37,7 +37,7 @@ def _lora_layers(model):
 
 def _is_server_param(name, lora_paths):
     """True when ``name`` occupies a slot in the server's flat vector."""
-    if name.startswith(_LOCAL_ONLY_PREFIXES):
+    if name == 'engram.table' or name.startswith(_LOCAL_ONLY_PREFIXES):
         return False
     parent, _, leaf = name.rpartition('.')
     return not (parent in lora_paths and leaf in ('A', 'B'))

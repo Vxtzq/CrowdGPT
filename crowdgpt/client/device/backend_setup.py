@@ -3,7 +3,7 @@ import os, time
 import torch
 
 from crowdgpt.client.core import launcher, config
-from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, vram_budget, memory_estimate, placement, low_vram
+from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, hwprobe, vram_budget, memory_estimate, placement, low_vram, rocm_blas
 from crowdgpt.client.model import kernels, kernel_select
 from crowdgpt.client.training import engram_adam
 
@@ -60,6 +60,8 @@ def _gpu_preflight(vram_gb, se, emit):
 def _do_backend_setup(selected_backend, vram_gb, emit):
     device_state.train_device, device_state.train_backend = hardware.detect_training_backend(selected_backend)
     emit('meta', {'backend': device_state.train_backend}); emit('log', f"Backend: {device_state.train_backend} ({device_state.train_device})")
+    note = hwprobe._rocm_skip_note() if device_state.train_backend != "ROCM" else None
+    if note: emit('log', f"⚠️ {note}")
     gpu_pin._use_ticked_gpus()
     vram_budget.auto_detect_vram_budget(); device_state.memory_config["auto_gb"] = device_state.memory_config["ram_gb"]; vram_budget.apply_vram_override(vram_gb)
     kernels._MX250_ATTN_DEVICE = None; low_vram._LOW_VRAM_INDEX = None
@@ -97,5 +99,8 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
         emit('log', "MX250 vocabulary test OK: loss and tied-weight gradients checked.")
     if device_state.train_backend == "ROCM":
         prof = memory_estimate._rocm_profile()
-        emit('log', "ROCm profile: gfx=%s arch_supported=%s bf16=%s bnb8=%s budget=%.2f GB" % (
-            prof.get("gfx") or "?", prof.get("arch_supported"), prof.get("bf16"), prof.get("bnb8"), device_state.memory_config["ram_gb"]))
+        emit('log', "ROCm profile: gfx=%s arch_supported=%s bf16=%s%s bnb8=%s budget=%.2f GB" % (
+            prof.get("gfx") or "?", prof.get("arch_supported"), prof.get("bf16"),
+            " (emulated - preferring fp32)" if prof.get("bf16_emulated") else "",
+            prof.get("bnb8"), device_state.memory_config["ram_gb"]))
+    rocm_blas._configure_rocm_blas(device_state.train_device, emit=emit)

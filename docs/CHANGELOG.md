@@ -2,7 +2,7 @@
 
 ## Repository restructure (branch `refactor/repo-layout`)
 
-Base: upstream `main` at `ca04a21` (client 4.30, signed). Client version: 4.30, the same as `main`.
+Base: upstream `main` at `095093f` (client 4.36, signed). Client version: 4.36, the same as `main`.
 
 The goal was a repository where each file has one job and can be found by its path, without
 changing what the client computes. Everything a volunteer's machine trains, uploads or displays
@@ -49,16 +49,83 @@ in their "read it first" links) has to be made in the site's source, or the next
 `test_release_branch` fails. The site's "inside the program" page still lists `crowd_web.py`, `crowd_dash.py`,
 `crowd_sparse.py` and `mx250_*.py` as root files; after this change they live in `crowdgpt/client/`.
 
-The release that ships this branch must carry a version above 4.30: a 4.30 client reading `main` takes only a
+The release that ships this branch must carry a version above 4.36: a 4.36 client reading `main` takes only a
 strictly newer version for an update.
 It is released together with the merge ([CD-085](for-agents/decision-records/CD-085-merge-and-release-together.md)):
-until then, clients up to 4.30 that need `crowd_dash.py` or the `mx250_*.py` modules for the first time
+until then, clients up to 4.36 that need `crowd_dash.py` or the `mx250_*.py` modules for the first time
 cannot download them from the root of `main`, and low-VRAM mode cannot start.
 
 Not ported: the retry and the refresh of `crowd_dash.py` as an extra module (`DASH_FETCH_RETRY_S`,
 `_extra_module_outdated`, `_ensure_extra_modules(refresh=True)`, the `refresh()` thread of `_dash_start`, and
 their tests). `dash.py` ships inside the signed package and is verified with it, so there is no download at
 first use and no older copy to replace ([CD-016](for-agents/decision-records/CD-016-dashboard-module-moved-unchanged.md)).
+
+### Merged from upstream `main` (client 4.31–4.36)
+
+The branch follows upstream `main` up to 4.36. Upstream changed `client.py`, `crowd_dash.py` and
+`mx250_engram_pages.py` as single files; each change is made in the module its function lives in now. `client.py`
+itself only took the version (`CLIENT_VERSION = "4.36"`) and the restart below.
+
+4.31 and 4.32:
+`CROWDGPT_ATTN` can force `mlx_metal`, MLX's Metal attention kernels, which are the default on a Mac whose chip is a
+Max or Ultra: the forward and backward kernels and their set-up are in `model/kernels.py` (`_mx_forward`,
+`_mx_backward`, `_attn_mlx_metal`), the vendored Metal sources in the new `model/mlx_metal_source.py` (written by
+`scripts/gen_mlx_metal.py`), the chip check in `kernel_select._apple_chip_name` and the order in
+`kernel_select._attn_default_order`. The attention set-up check also compares the gradients at a length past one
+backward block (`kernel_select._attn_probe`). On ROCm gfx1030 chunked attention goes first with SDPA behind it, and
+the query chunk follows the RDNA2 Infinity Cache (`kernels._rocm_gfx`, `_rocm_chunk_cs`, `_rocm_sdpa_default`,
+`attention.GroupedQueryAttention._chunked_attn`). On ROCm gfx10xx bf16 is emulated, so autocast takes fp32
+(`accel._bf16_emulated_rocm`, `accel._pick_autocast`, `CROWDGPT_AUTOCAST`), the ROCm profile line says so
+(`memory_estimate._rocm_profile`, `backend_setup`), and the reported tokens a second skip the stale bf16 rate
+(`throughput._reported_tokens_per_sec(mode=)`). On gfx1100 rocBLAS replaces hipBLASLt (new
+`device/rocm_blas.py`, applied by `backend_setup`). The 4.32 change that leaves out GPUs the ROCm build has no
+code for was already in as #331. Uploads: a chunk or a direct upload goes to `requests` as a file object, so its
+timeout counts the time with nothing moving (`chunked_upload`, `upload`; `config.UPLOAD_CHUNK_BYTES` comment).
+The host-RAM guard is called at rung 6 (already in `degrade_ladder`) and after the model build, and after the
+build it only warns (`rounds.run_single_round_wrapper`; before, the branch refused the placement).
+
+4.33 and 4.34:
+Throughput is reported per precision as well, in `X-Client-Tokens-Per-Sec-Bf16` and `-Fp32`, and the legacy header
+takes the fp32 rate on a device that trains in fp32 (`throughput._reported_tokens_per_sec_by_precision`,
+`client_headers._hardware_headers`, the log line in `rounds`). A DirectML card is reported by its name and its
+estimate is keyed by the backend alone (`hardware._DIRECTML_DEVICE_NAME`, `throughput._throughput_key`). The web
+UI's `auto` backend resolves to the one training or probed, for the GPU box and the backend list
+(`dash_glue._effective_live_backend`, `hwprobe._publish_backends`). The weights kept in RAM give the same result
+on Intel and AMD processors: AdamW for them is the fused one (`offload_adamw._ram_adamw`, used by `adamw` and
+`_OffloadAdamW`), the engram square root is taken in numpy (`engram_adam._sqrt_`, also used by
+`mx250_engram_pages`), and the engram lookup uses `F.embedding` (`model/engram.py`). The fix for the UI renderer's
+memory growth is in `client.html` (merged as it was) and in the restart on Windows, which always ends the process
+(`client.py:_restart_self`, except for the update screen's worker, see "Not ported").
+
+4.35 and 4.36:
+The overview has the all-time loss chart, an optional activity grid, the display settings and the "Open install
+folder" button: `client.html` and `dash.py` (merged as they were), the two new preference keys
+(`ui_prefs.UI_PREF_KEYS`) and `api_updates.UpdateActions.open_install_folder`, which opens the folder `client.py` is
+in. The tokenizer loads without `trust_remote_code` (`model/tokenizer.py`). `docs/technical_paper.md` is rewritten
+upstream and taken as it is, with the three places that name `client.py`, `crowd_sparse.py` and the file list of
+the manifest pointing at the package.
+
+Other upstream changes, taken as they are: the changelog tooling (`changes/`, `CHANGELOG.md`, the changelog pages
+and `.github/workflows/changelog.yml`; `scripts/changelog.py` counts `crowdgpt/client/*` as what people get, where
+upstream listed `client.py`, `crowd_*.py` and `mx250_*.py`), `scripts/build_installer.py` and the installer's
+standalone source fetch, the Windows `crowdgpt` and `crowdgpt-uninstall` commands and `--keep-data` of
+`uninstall.py`, the Windows and Python 3.12 legs of CI, the site, `docs/paper/`, and the signed manifest
+`docs/version.txt` with its signature.
+
+The release that ships this branch must carry a version above 4.36, as above, and `release` is still at 4.26.
+The manifest is upstream's: it signs upstream's `client.py`, not this branch's, so `scripts/sign_release.py
+verify` fails here until the release is signed again with the new script.
+
+Changed while porting: the installer's standalone source fetch downloads the `release` branch, not `main`
+(`installer.GITHUB_SOURCE_URL`), like `install.sh` and `install.bat`.
+
+Not ported:
+- The Windows restart keeps `_SCREEN_WORKER_RESTARTS`. Upstream now ends the process in every case; here the update
+  screen's worker still ends only its thread, because the main thread holds that window, shows the last line and
+  leaves. Everything else ends the process at once, as upstream.
+- `client_legacy.py`: upstream's one change (`trust_remote_code=False`) is for a file this branch removed.
+- The MLX Metal sources are not kept in `client.py` or `kernels.py` but in their own module, written by
+  `scripts/gen_mlx_metal.py` as before (`tools/` is `scripts/` here).
 
 ### Functional changes
 
@@ -111,7 +178,7 @@ What someone running or operating the client can notice.
   (a checkout the script is run from, or on another branch, is left alone). A release is signed and committed on
   `main`, then `main` and `release` are pushed together (`git push --atomic origin main main:release`, so `release` never lags behind the release commit). CI checks
   the signature on pushes to `release` and on pull requests that target it, not on `main`, where a checkout is
-  normally a development build. Clients up to 4.30 read `main`: they fetch its manifest, `client.py` and `client.html`
+  normally a development build. Clients up to 4.36 read `main`: they fetch its manifest, `client.py` and `client.html`
   (the rest of the package comes from `release`), so they update as long as those three are the release's, i.e.
   right after a release commit and until a change to one of them lands on `main` (changes to them are held off for a
   while after a release); a client that misses that window stays on its version until a later release, or until it is

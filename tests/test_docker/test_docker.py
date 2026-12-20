@@ -77,7 +77,7 @@ class EntrypointRun:
         return lines[2:], cwd, rocm, app, data
 
 
-@unittest.skipIf(shutil.which("bash") is None, "needs bash")
+@unittest.skipIf(os.name == "nt" or shutil.which("bash") is None, "runs the Linux container's bash scripts")
 class EntrypointWebTest(EntrypointRun, unittest.TestCase):
     def test_web_flag_adds_web_and_no_tui(self):
         args = self.run_entrypoint({"CROWDGPT_WEB": "1"})[0]
@@ -91,7 +91,7 @@ class EntrypointWebTest(EntrypointRun, unittest.TestCase):
         self.assertNotIn("--no-tui", args)
 
 
-@unittest.skipIf(shutil.which("bash") is None, "needs bash")
+@unittest.skipIf(os.name == "nt" or shutil.which("bash") is None, "runs the Linux container's bash scripts")
 class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
     UPDATABLE = ("client.py", "client.html")
 
@@ -167,7 +167,7 @@ class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
         self.assertFalse((data / "client").exists())
 
 
-@unittest.skipIf(shutil.which("bash") is None, "needs bash")
+@unittest.skipIf(os.name == "nt" or shutil.which("bash") is None, "runs the Linux container's bash scripts")
 class RunShWebHintTest(unittest.TestCase):
     def run_sh(self, args, extra_env=None, compose_rc=0):
         """Run a copy of run.sh against a fake docker; return (returncode, stderr)."""
@@ -273,6 +273,8 @@ class ComposeWebTest(unittest.TestCase):
                                  text=True, timeout=10, check=True).stdout.split()
         return next((a for a in out if a.startswith("http")), None)
 
+    @unittest.skipIf(os.name == "nt" or shutil.which("sh") is None,
+                     "runs the container healthcheck in a POSIX shell")
     def test_healthcheck_probes_container_loopback(self):
         self.assertEqual(self.probe_url({}), "http://127.0.0.1:8765/healthz")
         self.assertEqual(self.probe_url({"CROWDGPT_WEB_PORT": "9000"}), "http://127.0.0.1:9000/healthz")
@@ -283,6 +285,8 @@ class ComposeWebTest(unittest.TestCase):
         self.assertEqual(self.service["ports"], [
             "${CROWDGPT_WEB_PUBLISH:-127.0.0.1}:${CROWDGPT_WEB_PORT:-8765}:${CROWDGPT_WEB_PORT:-8765}"])
 
+    @unittest.skipIf(os.name == "nt" or shutil.which("sh") is None,
+                     "runs the container healthcheck in a POSIX shell")
     def test_healthcheck_skips_probe_when_web_is_off(self):
         self.assertIsNone(self.probe_url({"CROWDGPT_WEB": "0"}))
 

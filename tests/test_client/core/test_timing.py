@@ -65,7 +65,8 @@ class TimingTests(unittest.TestCase):
         self.assertFalse(rows[3]["ok"])
         self.assertFalse(rows[4]["ok"])
         self.assertEqual(rows[4]["error"], "TimeoutError")
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":  # Windows has no POSIX file modes
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_rows_contain_no_identity_fields(self):
         path = self.tmp / "timing.jsonl"

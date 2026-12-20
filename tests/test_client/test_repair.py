@@ -67,7 +67,7 @@ class RepairCase(unittest.TestCase):
     """A fake install folder, and the signed release of its version served through `requests.get`."""
 
     def setUp(self):
-        self.home = Path(tempfile.mkdtemp(prefix="crowdgpt-repair-"))
+        self.home = Path(tempfile.mkdtemp(prefix="crowdgpt-repair-")).resolve()   # the code resolves __file__: RUNNER~1 is runneradmin
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
         copy_client(self.home)
         shutil.rmtree(self.home / "docs")                  # an install folder: no manifest until a test writes one
@@ -509,7 +509,7 @@ class RealCommandTest(unittest.TestCase):
     """`python client.py --repair` as a volunteer runs it, in a process of its own."""
 
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="crowdgpt-repair-cmd-"))
+        self.tmp = Path(tempfile.mkdtemp(prefix="crowdgpt-repair-cmd-")).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.home, self.release, self.stubs = self.tmp / "install", self.tmp / "release", self.tmp / "stubs"
         for folder in (self.home, self.release / "docs", self.stubs): folder.mkdir(parents=True)
@@ -519,7 +519,7 @@ class RealCommandTest(unittest.TestCase):
         src = (self.home / "client.py").read_text(encoding="utf-8")
         src, n = re.subn(r"UPDATE_PUBKEYS = \[.*?\]", f'UPDATE_PUBKEYS = ["{PUBLIC_KEY}"]', src, count=1, flags=re.S)
         self.assertEqual(n, 1)
-        (self.home / "client.py").write_text(src, encoding="utf-8")
+        (self.home / "client.py").write_bytes(src.encode("utf-8"))      # LF as signed: write_text would write CRLF on Windows, which no download hash matches
         self.names = ("client.py", "client.html") + release_files(client)
         self.released = {n: (self.home / n).read_bytes() for n in self.names}
         for name, data in self.released.items():

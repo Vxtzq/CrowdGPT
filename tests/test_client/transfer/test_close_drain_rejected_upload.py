@@ -265,7 +265,7 @@ class RejectedUploadDuringWindowClose(unittest.TestCase):
         self.assertEqual(len(chunk), 1)
         _, url, kw = chunk[0]
         self.assertIn("uploadId=" + UPLOAD_ID, url); self.assertIn("index=0", url)
-        self.assertEqual(kw["data"], DELTA_BYTES)                      # the synthetic chunk, byte for byte
+        self.assertEqual(kw["data"].getvalue(), DELTA_BYTES)           # the synthetic chunk, byte for byte (sent as a file object)
         self.assertEqual(kw["headers"].get("Content-Type"), "application/octet-stream")
         self.assertEqual(kw["headers"].get("X-Chunk-Sha256"), hashlib.sha256(DELTA_BYTES).hexdigest())
         self.assertEqual(self.posts[3][2]["json"], {"uploadId": UPLOAD_ID, "taskId": TASK_ID, "async": True})   # finalize names that upload

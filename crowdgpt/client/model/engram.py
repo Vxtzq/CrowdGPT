@@ -1,6 +1,7 @@
 """Engram memory: a hashed bigram embedding table added to the token embedding."""
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from crowdgpt.client.core import config
 
@@ -21,5 +22,7 @@ class EngramMemory(nn.Module):
         hi = (px * 1000003 + idx_dev) % config.ENG_NUM_BUCKETS
         uq, inv = torch.unique(hi.reshape(-1), return_inverse=True)
         cr = self.table(uq)
-        out = cr[inv].view(idx.shape[0], idx.shape[1], config.DIM)
+        # Same values as cr[inv], whose backward on the CPU adds from several threads in any order,
+        # so a row hit three or more times came out different from run to run.
+        out = F.embedding(inv, cr).view(idx.shape[0], idx.shape[1], config.DIM)
         return out.to(self.device)

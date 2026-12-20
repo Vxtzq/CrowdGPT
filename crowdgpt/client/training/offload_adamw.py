@@ -2,6 +2,26 @@
 import torch
 
 
+def _match_grad_layout(opt, args, kwargs):
+    for group in opt.param_groups:
+        for p in group["params"]:
+            if p.grad is not None and not p.grad.is_sparse and p.grad.stride() != p.stride():
+                p.grad = torch.empty_like(p).copy_(p.grad)
+
+def _ram_adamw(params, **kw):
+    """torch.optim.AdamW for weights in RAM, with the same result on Intel and AMD processors.
+
+    The default one takes its square roots from MKL, which on AMD is off by one bit for about one
+    value in six. The fused one uses the processor's own instruction, and is faster. It reads the
+    gradient in memory order without checking the layout, hence the hook.
+    """
+    try:   # on a copy, because AdamW fills the groups in before it can refuse
+        opt = torch.optim.AdamW([dict(p) if isinstance(p, dict) else p for p in params], fused=True, **kw)
+    except (RuntimeError, TypeError):   # PyTorch before 2.4 has no fused AdamW for the CPU
+        return torch.optim.AdamW(params, **kw)
+    opt.register_step_pre_hook(_match_grad_layout)
+    return opt
+
 class _OffloadAdamW:
     """AdamW for GPU-resident parameters with the optimizer state in host RAM (rung 0).
 
@@ -37,7 +57,7 @@ class _OffloadAdamW:
                 self.params.append(p); self.host.append(h); self._gbuf.append(g)
             host_groups = self.host
         self.device = self.params[0].device if self.params else None
-        self.opt = torch.optim.AdamW(host_groups, lr=lr, betas=betas, weight_decay=weight_decay)
+        self.opt = _ram_adamw(host_groups, lr=lr, betas=betas, weight_decay=weight_decay)
         self.param_groups = self.opt.param_groups
 
     @torch.no_grad()

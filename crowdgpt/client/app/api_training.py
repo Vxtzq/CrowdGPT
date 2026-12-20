@@ -115,6 +115,9 @@ class TrainingControl:
                 self.emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {low_vram.LOW_VRAM_GB:g} GB) from the next round.")
                 self.set_vram(low_vram.LOW_VRAM_GB); self.emit('vram', {'current': self.vram_gb})
                 self._hw_changed = True; fails += 1
+            except errors.CohortKernelAbort as e:
+                self.emit('log', f"⚠️ {e}")
+                self._hw_changed = True; fails += 1
             except errors.CohortAbort as e:
                 self.emit('log', f"Training stopped: {e} Choose another backend or retry when compatible work is available.")
                 self.emit('status', 'idle')

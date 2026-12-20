@@ -33,16 +33,34 @@ import argparse
 import base64
 import importlib.util
 import json
+import ntpath
 import os
 import platform
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
 import traceback
+import urllib.parse
+import urllib.request
+import zipfile
 from pathlib import Path
+
+GITHUB_REPO_URL = "https://github.com/Vxtzq/CrowdGPT"
+GITHUB_SOURCE_URL = GITHUB_REPO_URL + "/archive/refs/heads/release.zip"   # `release` holds the signed releases; `main` is development
+DEFAULT_LOGO_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144">'
+    '<rect width="144" height="144" rx="34" fill="#fff"/>'
+    '<g transform="translate(15 30) scale(1.5)">'
+    '<path fill="#00a0dc" d="M16 0h16v56H16L0 28z"/>'
+    '<path fill="#ffd600" d="M44 0h16l16 28-16 28H44z"/>'
+    '<path fill="#008600" d="M28 0h20l16 28-16 28H28L12 28z"/>'
+    '</g></svg>'
+)
 
 try:
     import webview
@@ -317,6 +335,196 @@ window.addEventListener('keydown', e => {
 # Logo + window icon
 # ============================================================
 
+def _source_cache_dir() -> Path:
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "CrowdGPT" / "installer-source"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "CrowdGPT" / "installer-source"
+    return Path.home() / ".cache" / "crowdgpt" / "installer-source"
+
+
+def _installer_cache_dir() -> Path:
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / "CrowdGPT" / "installer-cache"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "CrowdGPT"
+    return Path.home() / ".cache" / "crowdgpt"
+
+
+def _download_to_file(url: str, dest: Path, log=None, label="file", timeout=60) -> int:
+    req = urllib.request.Request(url, headers={"User-Agent": "CrowdGPT-Installer/1.0"})
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    done = 0
+    last_pct = -1
+    with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest, "wb") as out:
+        total = int(resp.headers.get("Content-Length") or 0)
+        while True:
+            chunk = resp.read(256 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
+            done += len(chunk)
+            if log and total:
+                pct = int(done * 100 / total)
+                if pct >= last_pct + 10:
+                    last_pct = pct
+                    log(f"{label}: {pct}% ({done / (1024 * 1024):.1f}/{total / (1024 * 1024):.1f} MB)")
+    return done
+
+
+def _safe_zip_member(rel: Path) -> bool:
+    return bool(rel.parts) and not rel.is_absolute() and ".." not in rel.parts
+
+
+def download_github_source(dest, log=None, url: str = GITHUB_SOURCE_URL):
+    """Download the CrowdGPT source archive and extract its tree into dest.
+
+    Standalone runs need no git checkout: the zip is the same release branch that
+    the shell and batch bootstraps clone.
+    """
+    dest = Path(dest)
+    log = log or (lambda _line: None)
+    cache = _installer_cache_dir()
+    cache.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(suffix=".zip", prefix="crowdgpt-source-", dir=str(cache))
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        log(f"Downloading CrowdGPT source from {url} …")
+        size = _download_to_file(url, tmp, log=log, label="Source")
+        if size <= 0:
+            raise RuntimeError("GitHub returned an empty source archive")
+        if dest.exists():
+            shutil.rmtree(dest)
+        dest.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(tmp) as zf:
+            infos = zf.infolist()
+            roots = {Path(i.filename).parts[0] for i in infos if Path(i.filename).parts}
+            root = next(iter(roots)) if len(roots) == 1 else ""
+            extracted = 0
+            for info in infos:
+                parts = Path(info.filename).parts
+                if root:
+                    if not parts or parts[0] != root:
+                        continue
+                    rel = Path(*parts[1:])
+                else:
+                    rel = Path(*parts)
+                if not _safe_zip_member(rel):
+                    continue
+                target = dest / rel
+                if info.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as src, open(target, "wb") as out:
+                    shutil.copyfileobj(src, out)
+                mode = (info.external_attr >> 16) & 0o777
+                if mode:
+                    try:
+                        target.chmod(mode)
+                    except OSError:
+                        pass
+                extracted += 1
+        if not (dest / "client.py").exists():
+            raise RuntimeError("Downloaded source archive did not contain client.py")
+        log(f"Source extracted: {extracted} files in {dest}", "ok")
+        return dest
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def ensure_uv(log=None):
+    """Return a usable uv executable, downloading the standalone build if needed."""
+    log = log or (lambda _line: None)
+    found = shutil.which("uv")
+    if found:
+        return found
+    machine = platform.machine().lower()
+    arch = {"amd64": "x86_64", "x64": "x86_64", "arm64": "aarch64"}.get(machine, machine)
+    system = platform.system()
+    if system == "Windows":
+        asset = f"uv-{arch}-pc-windows-msvc.zip"
+    elif system == "Darwin":
+        asset = f"uv-{arch}-apple-darwin.tar.gz"
+    else:
+        asset = f"uv-{arch}-unknown-linux-gnu.tar.gz"
+    cache = _installer_cache_dir() / "uv"
+    exe_name = "uv.exe" if system == "Windows" else "uv"
+    target = cache / exe_name
+    if target.is_file():
+        return str(target)
+    cache.mkdir(parents=True, exist_ok=True)
+    url = f"https://github.com/astral-sh/uv/releases/latest/download/{asset}"
+    fd, tmp_name = tempfile.mkstemp(suffix=Path(asset).suffix, prefix="uv-", dir=str(cache))
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        _download_to_file(url, tmp, log=log, label="uv")
+        if asset.endswith(".zip"):
+            with zipfile.ZipFile(tmp) as zf:
+                member = next((n for n in zf.namelist() if Path(n).name == exe_name), None)
+                if not member:
+                    raise RuntimeError("uv archive did not contain uv.exe")
+                with zf.open(member) as src, open(target, "wb") as out:
+                    shutil.copyfileobj(src, out)
+        else:
+            with tarfile.open(tmp, "r:gz") as tf:
+                member = next((m for m in tf.getmembers() if m.isfile() and Path(m.name).name == exe_name), None)
+                if not member:
+                    raise RuntimeError("uv archive did not contain uv")
+                with tf.extractfile(member) as src, open(target, "wb") as out:
+                    shutil.copyfileobj(src, out)
+        target.chmod(0o755)
+        log(f"Downloaded uv to {target}", "ok")
+        return str(target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _child_launch_env():
+    """Environment for the installed client, scrubbed of PyInstaller's runtime paths."""
+    env = os.environ.copy()
+    if not getattr(sys, "frozen", False):
+        return env
+    for key in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH"):
+        orig = env.pop(key + "_ORIG", None)
+        if orig:
+            env[key] = orig
+        else:
+            env.pop(key, None)
+    env.pop("PYTHONHOME", None)
+    env.pop("PYTHONPATH", None)
+    mei = getattr(sys, "_MEIPASS", "")
+    if os.name == "nt" and mei:
+        try:
+            root = os.path.abspath(mei).lower()
+            parts = [p for p in env.get("PATH", "").split(os.pathsep)
+                     if p and not os.path.abspath(p).lower().startswith(root)]
+            env["PATH"] = os.pathsep.join(parts)
+        except Exception:
+            pass
+    return env
+
+
+def _popen_detached(cmd, cwd=None):
+    env = _child_launch_env()
+    kwargs = dict(cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if os.name == "nt":
+        kwargs["creationflags"] = (getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+                                  | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200))
+    else:
+        kwargs["start_new_session"] = True
+    return subprocess.Popen([str(c) for c in cmd], **kwargs)
+
+
+def _svg_data_uri(svg: str) -> str:
+    return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii")
+
+
 def _logo_data_uri(path: str) -> str:
     if not path:
         return ""
@@ -570,6 +778,35 @@ def which(binary):
     return shutil.which(binary)
 
 
+def _windows_base_python() -> str:
+    """The interpreter this Python was made from: for uv's installer venv, uv's Python."""
+    return getattr(sys, "_base_executable", "") or sys.executable
+
+
+def _windows_gui_python(base_python: str) -> str:
+    """The console-less pythonw next to base_python when present, else base_python."""
+    pyw = Path(base_python).with_name("pythonw.exe")
+    return str(pyw) if pyw.is_file() else base_python
+
+
+def _windows_cmd_path(path: str) -> str:
+    """Use %APPDATA% and the other known folders so a .cmd line stays ASCII for any user name."""
+    full = ntpath.abspath(path)
+    norm = ntpath.normcase(full)
+    for var in ("APPDATA", "LOCALAPPDATA", "USERPROFILE",
+                "PROGRAMFILES", "PROGRAMFILES(X86)"):
+        base = os.environ.get(var)
+        if not base:
+            continue
+        base_full = ntpath.abspath(base)
+        base_norm = ntpath.normcase(base_full)
+        if norm == base_norm:
+            return f"%{var}%"
+        if norm.startswith(base_norm + "\\"):
+            return f"%{var}%\\" + ntpath.relpath(full, base_full)
+    return full
+
+
 def _window_toolkit():
     """Toolkit to ask pywebview for, or None for its own order. On Linux that order tries GTK first and prints a
     traceback when PyGObject is missing, before opening the window with Qt."""
@@ -607,6 +844,63 @@ def _webview_backend_ok() -> bool:
         return False
 
 
+# ---------- Windows user PATH ----------
+_WINDOWS_USER_ENV_KEY = r"Environment"
+
+
+def _windows_path_key(entry):
+    """Normalise one PATH entry for comparison: case, slashes, quotes, %VARS%, trailing slash."""
+    text = re.sub(r"%([^%]+)%", lambda m: os.environ.get(m.group(1), m.group(0)), entry.strip().strip('"'))
+    return ntpath.normcase(ntpath.normpath(text))
+
+
+def _windows_path_with_entry(value, entry):
+    """Return (new_value, changed): append entry unless an equivalent one is already in value."""
+    raw = value or ""
+    parts = raw.split(";")
+    key = _windows_path_key(entry)
+    if any(p.strip() and _windows_path_key(p) == key for p in parts):
+        return raw, False
+    body = raw.rstrip(";")
+    return (body + ";" if body else "") + entry, True
+
+
+def _read_windows_user_path():
+    """(value, regtype) of HKCU\\Environment Path; ("", None) when the value does not exist."""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _WINDOWS_USER_ENV_KEY, 0, winreg.KEY_READ) as k:
+            return winreg.QueryValueEx(k, "Path")
+    except FileNotFoundError:
+        return "", None
+
+
+def _broadcast_environment_change():
+    try:
+        import ctypes
+        ctypes.windll.user32.SendMessageTimeoutW(
+            0xFFFF, 0x001A, 0, ctypes.c_wchar_p("Environment"), 0x0002, 5000, None)
+    except Exception:
+        pass
+
+
+def _write_windows_user_path(value, regtype):
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _WINDOWS_USER_ENV_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, "Path", 0, regtype or winreg.REG_EXPAND_SZ, value)
+    _broadcast_environment_change()
+
+
+def _add_windows_user_path(entry):
+    """Add entry to HKCU\\Environment Path; return True if written, False if already present."""
+    value, regtype = _read_windows_user_path()
+    new, changed = _windows_path_with_entry(str(value or ""), entry)
+    if not changed:
+        return False
+    _write_windows_user_path(new, regtype)
+    return True
+
+
 # ============================================================
 # InstallerAPI
 # ============================================================
@@ -621,8 +915,9 @@ class InstallerAPI:
         "gfx1010",
     }
 
-    def __init__(self, repo_dir, backend_override, launch, integrate, headless):
+    def __init__(self, repo_dir, backend_override, launch, integrate, headless, standalone=False):
         self.repo_dir = Path(repo_dir).resolve()
+        self.standalone = standalone
         self.backend_override = (backend_override or "").strip().lower()
         self.launch = launch
         self.integrate = integrate
@@ -772,10 +1067,14 @@ class InstallerAPI:
                     pass
 
     def close_window(self):
+        self.cancelled = True
         if self._window:
-            self._window.destroy()
-        else:
-            sys.exit(0)
+            try:
+                self._window.destroy()
+            except Exception:
+                pass
+        # PyQtWebEngine can keep the event loop alive after destroy(); exit hard shortly after.
+        threading.Timer(0.2, lambda: os._exit(0)).start()
 
     def launch_client(self):
         if not (self.installed_venv_py and self.installed_app_dir):
@@ -786,16 +1085,17 @@ class InstallerAPI:
             if launcher.exists():
                 pyw = self.installed_venv_py.parent / "pythonw.exe"
                 exe = pyw if pyw.exists() else self.installed_venv_py
-                subprocess.Popen([str(exe), str(launcher)], cwd=str(self.installed_app_dir))
+                _popen_detached([exe, launcher], cwd=str(self.installed_app_dir))
             else:
                 client = self.installed_app_dir / "client.py"
                 if client.exists():
-                    subprocess.Popen([str(self.installed_venv_py), str(client)],
-                                     cwd=str(self.installed_app_dir))
+                    _popen_detached([self.installed_venv_py, client],
+                                    cwd=str(self.installed_app_dir))
         else:
             client = self.installed_app_dir / "client.py"
             if client.exists():
-                subprocess.Popen([str(self.installed_venv_py), str(client)])
+                _popen_detached([self.installed_venv_py, client],
+                                cwd=str(self.installed_app_dir))
         self.close_window()
 
     # ---------- Install flow ----------
@@ -913,8 +1213,20 @@ class InstallerAPI:
             self.log("ROCm: detected", "ok")
 
     def sync_repo(self):
-        if not (self.repo_dir / "client.py").exists():
-            raise RuntimeError(f"client.py not found in {self.repo_dir}")
+        if self.standalone or not (self.repo_dir / "client.py").exists():
+            if self.repo_dir.exists() and any(self.repo_dir.iterdir()) and not self.standalone:
+                raise RuntimeError(
+                    f"{self.repo_dir} is not empty and does not contain client.py"
+                )
+            self.log(f"Fetching CrowdGPT source from {GITHUB_SOURCE_URL} …")
+            download_github_source(self.repo_dir, log=self.log)
+            vf = self.repo_dir / "docs" / "version.txt"
+            if vf.is_file():
+                version = vf.read_text(encoding="utf-8", errors="replace").splitlines()
+                if version:
+                    self.log(f"Source version: {version[0].strip()}", "ok")
+            self.log(f"Source ready in {self.repo_dir}", "ok")
+            return
         rc, out = run_capture(["git", "-C", str(self.repo_dir), "log", "-1", "--format=%h %s"])
         if rc == 0:
             self.log(f"HEAD: {out.strip()}", "ok")
@@ -1407,14 +1719,22 @@ class InstallerAPI:
             shutil.rmtree(venv_dir, ignore_errors=True)
 
         self.log(f"Creating venv at {venv_dir}")
-        rc = subprocess.run(
-            [sys.executable, "-m", "venv", str(venv_dir)],
-            capture_output=True, text=True,
-        ).returncode
-        if rc != 0:
-            self.log("venv failed, falling back to uv...", "warn")
-            self.run(["uv", "venv", "--clear", "--seed",
+        frozen = bool(getattr(sys, "frozen", False))
+        if frozen:
+            self.log("Standalone installer: creating the client venv with uv (Python 3.11)…")
+            uv = ensure_uv(self.log)
+            self.run([uv, "venv", "--clear", "--seed",
                       "--python", "3.11", str(venv_dir)])
+        else:
+            rc = subprocess.run(
+                [sys.executable, "-m", "venv", str(venv_dir)],
+                capture_output=True, text=True,
+            ).returncode
+            if rc != 0:
+                self.log("venv failed, falling back to uv...", "warn")
+                uv = ensure_uv(self.log)
+                self.run([uv, "venv", "--clear", "--seed",
+                          "--python", "3.11", str(venv_dir)])
         sub = "Scripts/python.exe" if self.os_name == "Windows" else "bin/python"
         venv_py = venv_dir / sub
         if not venv_py.exists():
@@ -1713,12 +2033,22 @@ class InstallerAPI:
                 shutil.copy2(item, target)
 
         rc, out = run_capture(["git", "-C", str(src), "log", "-1", "--format=%H|%ci|%s"])
-        if rc == 0:
+        if rc == 0 and out.strip():
             parts = out.strip().split("|", 2)
             stamp = (f"commit: {parts[0]}\n"
                      f"date:   {parts[1] if len(parts) > 1 else '?'}\n"
                      f"subject:{parts[2] if len(parts) > 2 else '?'}\n")
-            (dst / ".installed-version").write_text(stamp)
+        else:
+            version = ""
+            vf = dst / "docs" / "version.txt"
+            if vf.is_file():
+                lines = vf.read_text(encoding="utf-8", errors="replace").splitlines()
+                if lines:
+                    version = lines[0].strip()
+            stamp = (f"version: {version or 'unknown'}\n"
+                     f"source:  {GITHUB_SOURCE_URL}\n"
+                     f"date:    {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+        (dst / ".installed-version").write_text(stamp)
 
     def _pick_icon_src(self):
         for cand in ("docs/logo-app.svg", "docs/logo-app.png",
@@ -1799,9 +2129,7 @@ StartupNotify=true
             self.log(f"⚠ {bin_dir} not on PATH — add: export PATH=\"$HOME/.local/bin:$PATH\"", "warn")
 
     def _install_windows_integration(self):
-        """Windows: .pyw launcher + Start Menu + Desktop shortcut + Add/Remove Programs."""
-        import winreg
-
+        """Windows: .pyw launcher + commands on PATH + Start Menu + Desktop shortcut + Add/Remove Programs."""
         app_dir = self.installed_app_dir
         venv_py = self.installed_venv_py
         venv_pyw = venv_py.parent / "pythonw.exe"
@@ -1818,6 +2146,31 @@ StartupNotify=true
             f"runpy.run_path(r'{client_py}', run_name='__main__')\n",
             encoding="utf-8",
         )
+
+        # crowdgpt / crowdgpt-uninstall commands: a bin directory added to the user PATH, so
+        # the README's `crowdgpt --headless` etc. work in a new terminal. %~dp0 is the bin
+        # directory; the .cmd files stay ASCII whatever the user's profile path contains.
+        bin_dir = app_dir / "bin"
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        (bin_dir / "crowdgpt.cmd").write_bytes(
+            b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\client.py" %*\r\n')
+        # --keep-data removes the app venv but keeps this command so a later run can
+        # finish the job. Fall back to the interpreter that made the venv (uv's Python
+        # outlives it), not py/python on PATH where WindowsApps aliases only open the Store.
+        (bin_dir / "crowdgpt-uninstall.cmd").write_bytes(
+            b'@echo off\r\n'
+            b'if not exist "%~dp0..\\.venv\\Scripts\\python.exe" goto no_venv\r\n'
+            b'"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\uninstall.py" %*\r\n'
+            b'exit /b %ERRORLEVEL%\r\n'
+            b':no_venv\r\n' +
+            f'"{_windows_cmd_path(_windows_base_python())}" "%~dp0..\\uninstall.py" %*\r\n'.encode("ascii") +
+            b'exit /b %ERRORLEVEL%\r\n')
+        try:
+            _add_windows_user_path(str(bin_dir))
+            self.log(f"Command: crowdgpt  ({bin_dir}; open a new terminal to use it)", "ok")
+        except Exception as e:
+            self.log(f"Could not add {bin_dir} to the user PATH: {e}. "
+                     "Add it manually to use the crowdgpt command.", "warn")
 
         # Icon for the shortcut. A .lnk can only point at .ico/.exe/.dll (a .png
         # silently falls back to the pythonw.exe icon), and the repo ships no .ico,
@@ -1870,32 +2223,22 @@ StartupNotify=true
             pass
 
         try:
+            import winreg
             uninstall_key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CrowdGPT"
             uninstaller = app_dir / "uninstall.py"
             quiet = app_dir / "uninstall-quiet.bat"
             # A running interpreter cannot delete its own venv, and the uninstaller
-            # deletes that venv, so nothing here may depend on it surviving the run:
-            # try the py launcher, then pythonw on PATH, then the venv as a last resort
-            # (which covers a --keep-data run whose venv is already gone).
-            quiet.write_text(
-                "@echo off\r\n"
-                "where pyw >nul 2>&1 && goto use_pyw\r\n"
-                "where pythonw >nul 2>&1 && goto use_pythonw\r\n"
-                "goto use_venv\r\n"
-                ":use_pyw\r\n"
-                f'start "" pyw -3 "{uninstaller}" --yes\r\n'
-                "exit /b\r\n"
-                ":use_pythonw\r\n"
-                f'start "" pythonw "{uninstaller}" --yes\r\n'
-                "exit /b\r\n"
-                ":use_venv\r\n"
-                f'"{venv_pyw}" "{uninstaller}" --yes\r\n',
-                encoding="ascii",
+            # deletes that venv, so nothing here may depend on it surviving the run.
+            # Use the interpreter that made the venv (pythonw next to it when there is
+            # one): uv's Python outlives the venv and works when py/python are not on PATH.
+            base_pythonw = _windows_gui_python(_windows_base_python())
+            quiet.write_bytes(
+                b'@echo off\r\n' +
+                f'start "" "{_windows_cmd_path(base_pythonw)}" "%~dp0uninstall.py" --yes\r\n'.encode("ascii") +
+                b'exit /b\r\n'
             )
-            # The Add/Remove entry opens the window: pyw keeps it console-free and, unlike
-            # the venv pythonw, still exists after a --keep-data run.
-            gui_cmd = (f'pyw -3 "{uninstaller}"' if which("py")
-                       else f'"{venv_pyw}" "{uninstaller}"')
+            # The Add/Remove entry opens the window without a console via pythonw.
+            gui_cmd = f'"{base_pythonw}" "{uninstaller}"'
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, uninstall_key) as k:
                 winreg.SetValueEx(k, "DisplayName",     0, winreg.REG_SZ,    "CrowdGPT")
                 winreg.SetValueEx(k, "DisplayVersion",  0, winreg.REG_SZ,    "1.0")
@@ -2143,7 +2486,8 @@ def _set_windows_console_visible(visible: bool) -> bool:
 
 def main():
     p = argparse.ArgumentParser(description="CrowdGPT GUI installer")
-    p.add_argument("--repo-dir", default=".")
+    p.add_argument("--repo-dir", default="",
+                   help="Local CrowdGPT checkout; omitted downloads the latest release archive")
     p.add_argument("--backend", default="",
                    choices=["", "nvidia", "amd", "rocm", "intel", "apple", "cpu"])
     p.add_argument("--no-launch", action="store_true")
@@ -2152,6 +2496,18 @@ def main():
     p.add_argument("--logo", default="", help="Path to full-colour logo (SVG or PNG)")
     p.add_argument("--logo-dark", default="", help="Path to dark-theme logo (optional)")
     args = p.parse_args()
+
+    repo_dir = args.repo_dir
+    standalone = False
+    if repo_dir:
+        standalone = not (Path(repo_dir) / "client.py").exists()
+    else:
+        local = Path(__file__).resolve().parent
+        if (local / "client.py").exists():
+            repo_dir = str(local)
+        else:
+            repo_dir = str(_source_cache_dir())
+            standalone = True
 
     headless = args.headless
     if not headless:
@@ -2171,30 +2527,30 @@ def main():
             headless = True
 
     api = InstallerAPI(
-        repo_dir=args.repo_dir,
+        repo_dir=repo_dir,
         backend_override=args.backend,
         launch=not args.no_launch,
         integrate=not args.no_integrate,
         headless=headless,
+        standalone=standalone,
     )
 
     if headless:
         run_headless(api)
         return 0
 
-    logo_light_uri = _logo_data_uri(args.logo)
+    logo_light_uri = _logo_data_uri(args.logo) or _svg_data_uri(DEFAULT_LOGO_SVG)
     logo_dark_uri  = _logo_data_uri(args.logo_dark)
-    if not logo_light_uri:
-        print("[installer] No --logo supplied — using 'C' fallback.", flush=True)
+    if not args.logo:
+        print("[installer] No --logo supplied — using the embedded CrowdGPT logo.", flush=True)
 
     # Linux/Qt: pre-create QApplication with a crisp icon before pywebview.start().
     # Windows: EdgeChromium ignores icon=, so it is set on the window once it
     # exists (below). macOS: the icon comes from Info.plist.
     win_ico = None
     if platform.system() == "Windows":
-        data = embedded_ico_bytes(Path(args.repo_dir) / "client.py")
+        data = embedded_ico_bytes(Path(repo_dir) / "client.py")
         if data:
-            import tempfile
             fd, win_ico = tempfile.mkstemp(suffix=".ico", prefix="crowdgpt-installer-")
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
@@ -2208,6 +2564,12 @@ def main():
             pass
     if platform.system() == "Linux":
         _icon_src = args.logo or args.logo_dark
+        if not _icon_src:
+            fd, _icon_src = tempfile.mkstemp(suffix=".svg", prefix="crowdgpt-installer-logo-")
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(DEFAULT_LOGO_SVG)
+            import atexit
+            atexit.register(lambda p=_icon_src: os.path.exists(p) and os.remove(p))
         if _icon_src and os.path.exists(_icon_src):
             _prepare_qt_icon_early(_icon_src)
 

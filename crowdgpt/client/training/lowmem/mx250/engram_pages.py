@@ -121,7 +121,7 @@ def step(optim, *, scratch_bytes=WORKSPACE):
             v.mul_(b2).addcmul_(vals, vals, value=1-b2)
             pair[0, local, span] = m
             pair[1, local, span] = v
-            denom = (v/corr2).sqrt_().add_(optim.eps)
+            denom = optim._sqrt_(v/corr2).add_(optim.eps)
             p[unique, span] = p[unique, span] - (m/denom)*rate
         store.write(page, pair)
 

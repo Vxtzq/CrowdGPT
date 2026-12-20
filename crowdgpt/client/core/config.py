@@ -32,6 +32,9 @@ def _parse_modeldata_endpoint(raw):
 # (importing this module logs nothing).
 MODELDATA_ENDPOINT, MODELDATA_ENDPOINT_WARNING = _parse_modeldata_endpoint(os.environ.get("CROWDGPT_MODELDATA_ENDPOINT"))
 USE_HF_WEIGHTS = True
+# Upload bodies go to requests as file objects, not bytes. A bytes body is sent in one write and the
+# timeout then covers all of it, so a 64 MiB chunk with timeout=300 needed ~1.8 Mbit/s up or failed on
+# every retry. A file object goes out in small blocks and the timeout only fires when nothing moves.
 UPLOAD_CHUNK_BYTES = 64 * 1024 * 1024
 MAX_DIRECT_UPLOAD_BYTES = 80 * 1024 * 1024
 # How long a submit (init / chunk / finalize) waits out a transient server or

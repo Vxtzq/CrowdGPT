@@ -11,6 +11,7 @@ import hashlib
 import importlib.util
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import types
@@ -286,8 +287,13 @@ class AtImport(unittest.TestCase):
             with mock.patch.object(tcr, "_install_stubs", install):
                 tcr._install_stubs()
                 os.chdir(tmp)   # not registered in sys.modules: a copy named __main__ must not replace the real one
+                # `_restart_self` replaces the process with os.execv, except on Windows: there it starts the new process
+                # (a Popen with creationflags 0x8) and ends the old one with os._exit. Both end in `restart`, which raises.
+                restart = mock.Mock(side_effect=Restarted); real_popen = subprocess.Popen
+                def popen(*a, **kw): return restart(*a, **kw) if kw.get("creationflags") == 0x00000008 else real_popen(*a, **kw)
                 with tcr.private_package(), mock.patch.dict(os.environ), mock.patch.object(sys, "argv", ["client.py"]), \
-                     mock.patch.object(os, "execv", side_effect=Restarted) as execv:
+                     mock.patch.object(os, "execv", restart) as execv, \
+                     mock.patch.object(subprocess, "Popen", popen if os.name == "nt" else real_popen):
                     os.environ.pop("CROWDGPT_NO_UPDATE", None); os.environ.pop("CROWDGPT_UPDATE_POLICY", None)
                     try: spec.loader.exec_module(mod)
                     except BaseException as e: error = e

@@ -186,8 +186,9 @@ def cmd_release(a):
     print(f"Signed release {version}\n{manifest.decode()}")
     print(f"signing key: {_pub_b64(priv)}")
     cmd_verify(a)      # prove a real client would accept it before you push
-    print("Now, on `main`: git add -A client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && git commit, "
-          "git push --atomic origin main main:release (one push: main and a fast-forward of release to that commit; nothing else is ever pushed to `release`).")
+    print("Now, on `main`: git add -A client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && "
+          f'git commit -m "Release {version}" && git push --atomic origin main main:release '
+          "(one push: main and a fast-forward of release to that commit; nothing else is ever pushed to `release`).")
 
 
 def cmd_verify(a):

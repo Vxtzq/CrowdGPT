@@ -90,6 +90,11 @@ def _doctor_collect_report(args):
     else:
         selected = hwprobe.get_best_default_backend()
         _doctor_add(checks, "Backend", "requested", "fail", f"{requested} requested but not available; best fallback is {selected}")
+    rocm_note = hwprobe._rocm_skip_note() if available.get("rocm") else None
+    if rocm_note:
+        _doctor_add(checks, "Backend", "gpu-arch", "fail", rocm_note)
+        if selected == "rocm":
+            selected = next((b for b in ("mps", "xpu", "directml", "cpu") if available.get(b)), "cpu")
 
     device = None
     gpu_index = 0
@@ -139,6 +144,9 @@ def _doctor_collect_report(args):
         _doctor_add(checks, "Backend", "batch-size", "ok" if batch_size else "warn", f"{batch_size} sequences of {config.MAX_SEQ_LEN} tokens")
     except Exception as exc:
         _doctor_add(checks, "Backend", "batch-size", "warn", f"could not estimate: {type(exc).__name__}: {exc}")
+    self_test = doctor_probes._doctor_self_test(device, selected.upper())
+    if self_test.get("bnb8") is not None:
+        optim_capability._BNB_SELFTEST = bool(self_test["bnb8"])   # the child's verdict: no 8-bit test in this process
     _doctor_add(checks, "Backend", "optimizer", "ok", optim_capability._predict_optim(selected.upper()))
 
     session, token = doctor_probes._doctor_session_probe()
@@ -184,7 +192,6 @@ def _doctor_collect_report(args):
     _doctor_add(checks, "Network", "coordinator",
                 "ok" if coordinator["ok"] else ("fail" if coordinator.get("tls") else "warn"), coordinator_detail)
 
-    self_test = doctor_probes._doctor_self_test(device, selected.upper())
     _doctor_add(checks, "Self-test", "matmul", self_test["status"], self_test["detail"])
 
     report = {

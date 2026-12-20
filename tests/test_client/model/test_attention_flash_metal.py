@@ -142,17 +142,17 @@ class OrderTest(unittest.TestCase):
     def test_default_on_mps_ahead_of_the_chunked_backward(self):
         # +3.7% end to end over sdpa_chunkbwd on an M1 Max (production shape, 3 rounds).
         with mock.patch.object(client.kernels, "_SDPA_GQA", True), mock.patch.object(client.kernels, "_FLASH_METAL_OK", True), \
-                mock.patch.object(client.config, "HEAD_DIM", 96):
+                mock.patch.object(client.kernels, "_MLX_METAL_OK", False), mock.patch.object(client.config, "HEAD_DIM", 96):
             self.assertEqual(client.kernel_select._attn_default_order(MPS), ["flash_metal", "sdpa_chunkbwd", "sdpa", "sdpa_expanded"])
 
     def test_not_the_default_when_the_shader_is_unavailable(self):
         with mock.patch.object(client.kernels, "_SDPA_GQA", True), mock.patch.object(client.kernels, "_FLASH_METAL_OK", False), \
-                mock.patch.object(client.config, "HEAD_DIM", 96):
+                mock.patch.object(client.kernels, "_MLX_METAL_OK", False), mock.patch.object(client.config, "HEAD_DIM", 96):
             self.assertEqual(client.kernel_select._attn_default_order(MPS), ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"])
 
     def test_not_the_default_for_other_head_dims(self):
         with mock.patch.object(client.kernels, "_SDPA_GQA", True), mock.patch.object(client.kernels, "_FLASH_METAL_OK", True), \
-                mock.patch.object(client.config, "HEAD_DIM", 64):
+                mock.patch.object(client.kernels, "_MLX_METAL_OK", False), mock.patch.object(client.config, "HEAD_DIM", 64):
             self.assertEqual(client.kernel_select._attn_default_order(MPS), ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"])
 
     def test_fastest_policy_times_it_on_mps(self):

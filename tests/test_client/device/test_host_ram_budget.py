@@ -135,7 +135,6 @@ class LadderGuardTest(unittest.TestCase):
         self.assertEqual(model.calls, [("force_head_cpu",)])
         self.assertFalse(model.head_on_gpu)
 
-
     def _last_rung(self, avail_gib):
         model = _StubModel(head_on_gpu=False, gpu_layers=0)
         ladder = client.degrade_ladder.DegradeLadder(model)
@@ -159,14 +158,32 @@ class LadderGuardTest(unittest.TestCase):
 
 
 class PostBuildGuardTest(unittest.TestCase):
-    def test_the_round_checks_host_ram_once_the_model_is_built(self):
-        # The guard sits between the build and the first use of the model: a placement that does
-        # not fit in host RAM is refused (CohortAbort in a cohort) before training starts.
-        src = (Path(client.rounds.__file__)).read_text(encoding="utf-8")
+    """run_single_round_wrapper needs a full round, so check the call site in the source."""
+
+    @classmethod
+    def setUpClass(cls):
+        import inspect
+        cls.src = inspect.getsource(client.rounds.run_single_round_wrapper)
+
+    def test_guard_sits_between_model_build_and_first_use(self):
+        src = self.src
         build = src.index("model_build.build_with_oom_retry(")
-        guard = src.index("offload_plan._host_ram_fits(", build)
-        self.assertLess(guard, src.index("iew = ie.view(", build))
-        self.assertIn('raise errors.CohortAbort("Host RAM guard', src[guard:guard + 2000])
+        guard = src.index("offload_plan._host_ram_fits(")
+        first_use = src.index("iew = ie.view(")
+        self.assertLess(build, guard)
+        self.assertLess(guard, first_use)
+        block = src[build:first_use]
+        for name in ("heap._trim_heap()", "offload_plan._model_host_ram_bytes(",
+                     "offload_plan._host_ram_allocated_now_bytes(", "offload_plan._available_training_ram()",
+                     "Host RAM guard"):
+            self.assertIn(name, block)
+
+    def test_guard_warns_but_does_not_abort_after_model_build(self):
+        src = self.src
+        block = src[src.index("offload_plan._host_ram_fits("):src.index("iew = ie.view(")]
+        self.assertNotIn("raise errors.CohortAbort(", block)
+        self.assertIn("continuing because the model is already built", block)
+        self.assertNotIn("if cohort_mode:", block)
 
 
 class OffloadGateTest(unittest.TestCase):

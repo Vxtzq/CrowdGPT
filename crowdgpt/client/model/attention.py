@@ -37,5 +37,5 @@ class GroupedQueryAttention(nn.Module):
                 o = kernels._ATTN_KERNELS[nxt](q, k, v)
         return self.wo(o.transpose(1, 2).contiguous().view(B, T, C))
 
-    def _chunked_attn(self, q, k, v, T, cs=64):
+    def _chunked_attn(self, q, k, v, T, cs=None):
         return kernels._attn_chunked(q, k, v, cs)

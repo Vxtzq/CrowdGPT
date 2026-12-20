@@ -4,7 +4,7 @@ import torch
 from crowdgpt.client.core import launcher, device_id, config, throughput
 from crowdgpt.client.transfer import delta_codec
 from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, optim_capability, batch_sizing
-from crowdgpt.client.model import compiling
+from crowdgpt.client.model import compiling, crowd_v17
 
 _LAST_AUTOCAST = None   # "bf16"/"fp32" as last reported to the coordinator, once a backend is set up
 
@@ -12,6 +12,8 @@ _LAST_AUTOCAST = None   # "bf16"/"fp32" as last reported to the coordinator, onc
 def _hardware_headers(force_mode=None):
     try: bs = batch_sizing.recommend_batch_size(config.MAX_SEQ_LEN, force_mode=force_mode)
     except Exception: bs = 1
+    try: bs_v17 = batch_sizing.recommend_batch_size_v17(4096, force_mode=force_mode)
+    except Exception: bs_v17 = 1
     gpu = hardware._accel_name()
     try:
         _ua, _ad = accel._pick_autocast(device_state.train_backend); autocast_str = "bf16" if _ua else "fp32"
@@ -62,12 +64,23 @@ def _hardware_headers(force_mode=None):
         # Tells the coordinator whether this client runs compiled blocks or eager fallback
         # (DirectML / unsupported torch / compile failure) so strict matchmaking groups like peers.
         "X-Client-Compiled": "1" if compiling._predict_compiled() else "0",
+        # Dormant Crowd-v1.7 readiness: ignored on v1.6 servers; lets v1.7 servers verify
+        # client support and pair fla-core vs pure-PyTorch DeltaNet cohorts cleanly.
+        "X-Client-Model-Versions": ",".join(crowd_v17.SUPPORTED_MODEL_VERSIONS),
+        "X-Client-DeltaNet-Kernel": crowd_v17._detect_deltanet_kernel(),
+        "X-Client-Batch-Size-V17": str(bs_v17),
+        "X-Client-Batch-Size-Declared-V17": str(int(batch_sizing._BS_STATE.get("declared_v17") or bs_v17)),
         "X-Client-Device":    device_id.DEVICE_ID,
         "X-Client-Compute-Cap": _cc,   # NEW
         "X-Client-Version":   launcher.CLIENT_VERSION,
     }
     # Measured on this device's own finished tasks; absent until the first one, so a fresh
-    # install keeps today's memory-based sizing.
-    tok_s = throughput._reported_tokens_per_sec(throughput._throughput_key(gpu=gpu))
+    # install keeps today's memory-based sizing. Per-precision headers are sent alongside the
+    # legacy header so coordinators can size bf16 and fp32 pools independently.
+    by_prec = throughput._reported_tokens_per_sec_by_precision(throughput._throughput_key(gpu=gpu))
+    tok_s = (by_prec.get("fp32") if autocast_str == "fp32"
+             else (min(by_prec.values()) if by_prec else None))
     if tok_s: headers["X-Client-Tokens-Per-Sec"] = f"{tok_s:.0f}"
+    if "bf16" in by_prec: headers["X-Client-Tokens-Per-Sec-Bf16"] = f"{by_prec['bf16']:.0f}"
+    if "fp32" in by_prec: headers["X-Client-Tokens-Per-Sec-Fp32"] = f"{by_prec['fp32']:.0f}"
     return headers

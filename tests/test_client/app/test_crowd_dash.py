@@ -289,14 +289,78 @@ class BoardTests(unittest.TestCase):
         rows = [{"username": f"u{i}", "tokens": 1000 - i, "submissions": 1} for i in range(150)]
         self.assertEqual(len(cd.build_board(rows, "u0", "tokens", "submissions")["rows"]), 100)
 
+    def test_day_period_counts_from_utc_midnight_with_one_hour_at_least(self):
+        midnight = dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc).timestamp()
+        self.assertEqual(cd.period_seconds("today", midnight + 5 * H), 5 * H)
+        self.assertEqual(cd.period_seconds("today", midnight + 60), H)          # just after midnight
+        self.assertEqual(cd.period_seconds("week", midnight + 5 * H), 6 * 86400 + 5 * H)
+
+    def test_rows_get_their_average_and_the_board_a_total(self):
+        rows = [{"username": "a", "tokens": 7200, "steps": 2, "submissions": 1},
+                {"username": "me", "tokens": 3600, "steps": 1, "submissions": 1}]
+        b = cd.build_board(rows, "me", "tokens", "submissions", seconds=3600)
+        self.assertEqual([r["rate"] for r in b["rows"]], [2.0, 1.0])
+        self.assertEqual(b["total"], {"tokens": 10800, "steps": 3, "rate": 3.0, "stepsRate": 3 / 3600})
+
+    def test_total_counts_people_below_the_top_and_rows_without_steps(self):
+        rows = [{"username": f"u{i}", "tokens": 100, "submissions": 1} for i in range(5)]
+        b = cd.build_board(rows, "u4", "tokens", "submissions", top=2, seconds=100)
+        self.assertEqual((b["total"]["tokens"], b["total"]["steps"]), (500, 0))
+        self.assertEqual(b["me"]["rate"], 1.0)
+
+    def test_all_time_board_has_no_rates(self):
+        b = cd.build_board(self.ROWS, "u3", "tokens", "submissions", top=5)
+        self.assertNotIn("total", b)
+        self.assertNotIn("rate", b["rows"][0])
+
+
+class GoalTests(unittest.TestCase):
+    NOW = dt.datetime(2026, 12, 16, 12, tzinfo=dt.timezone.utc).timestamp()
+
+    def test_date_at_the_week_pace(self):
+        secs = cd.period_seconds("week", self.NOW)
+        g = cd.build_goal(60_000_000_000, 40_000_000_000, self.NOW)
+        self.assertAlmostEqual(g["at"], self.NOW + 40e9 / (40e9 / secs))
+        self.assertAlmostEqual(g["perDay"], 40e9 / secs * 86400)
+        self.assertFalse(g["reached"])
+
+    def test_goal_passed_says_done_and_gives_no_date(self):
+        g = cd.build_goal(101_000_000_000, 30_000_000_000, self.NOW)
+        self.assertTrue(g["reached"])
+        self.assertIsNone(g["at"])
+
+    def test_goal_passed_is_said_even_without_a_pace(self):
+        for week in (0, None):
+            g = cd.build_goal(101_000_000_000, week, self.NOW)
+            self.assertEqual((g["reached"], g["at"]), (True, None))
+
+    def test_a_pace_too_slow_gives_no_date(self):
+        g = cd.build_goal(50_000_000_000, 5000, self.NOW)
+        self.assertIsNone(g["at"])
+        self.assertTrue(g["far"])
+        self.assertFalse(cd.build_goal(60e9, 40e9, self.NOW)["far"])
+
+    def test_no_pace_or_no_total_gives_nothing(self):
+        self.assertIsNone(cd.build_goal(60e9, 0, self.NOW))
+        self.assertIsNone(cd.build_goal(60e9, None, self.NOW))
+        self.assertIsNone(cd.build_goal(None, 40e9, self.NOW))
+
 
 class HardwareTests(unittest.TestCase):
     def test_pool_breakdown_reads_as_hardware(self):
         hw = cd.build_hardware({"CUDA-bf16-ada": {"training": 6, "forming": 1, "clients": 13},
                                 "CUDA-fp32-pascal": {"training": 1, "forming": 0, "clients": 2},
-                                "CPU-fp32-unknown": {"training": 1, "forming": 1, "clients": 3}})
+                                "CPU-fp32-unknown": {"training": 1, "forming": 1, "clients": 3},
+                                "ROCM-bf16-rdna3": {"training": 3, "forming": 0, "clients": 7},
+                                "DIRECTML-fp32-rdna4": {"training": 2, "forming": 0, "clients": 5},
+                                "ROCM-fp32-amd_igpu": {"training": 2, "forming": 0, "clients": 6},
+                                "DIRECTML-fp32-rocm": {"training": 1, "forming": 0, "clients": 4},
+                                "ROCM-bf16-rocm": {"training": 1, "forming": 0, "clients": 1}})
         self.assertEqual([(h["label"], h["pools"], h["gpus"]) for h in hw],
-                         [("CUDA, bf16, Ada", 6, 13), ("CPU, fp32", 1, 3), ("CUDA, fp32, Pascal", 1, 2)])
+                         [("CUDA, bf16, Ada", 6, 13), ("ROCm, bf16, RDNA 3 (RX 7000)", 3, 7),
+                          ("ROCm, fp32, Integrated graphics", 2, 6),
+                          ("DirectML, fp32, RDNA 4 (RX 9000)", 2, 5), ("DirectML, fp32", 1, 4),
+                          ("CPU, fp32", 1, 3), ("CUDA, fp32, Pascal", 1, 2), ("ROCm, bf16", 1, 1)])
         self.assertEqual(cd.build_hardware(None), [])
 
 
@@ -520,6 +584,20 @@ class ObserveTests(unittest.TestCase):
             snap = dash.snapshot()
             self.assertEqual((snap["cur"]["taskId"], snap["prev"]), ("t2", {"taskId": "t1", "chunk": 7, "k": "pend"}))
 
+    def test_snapshot_keeps_the_last_tasks_result_when_idle(self):
+        # stopping sends 'idle' before the pool outcome lands; the page can only leave
+        # "waiting for your pool" if the snapshot still carries that task's result while idle
+        with tempfile.TemporaryDirectory() as d:
+            dash = self.make(d)
+            dash.observe("task", {"taskId": "t1", "pool": "p1", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2})
+            dash.observe("status", "uploading")
+            dash.observe("task_end", {"taskId": "t1", "result": "submitted"})
+            dash.observe("status", "idle")
+            self.assertEqual(dash.snapshot()["cur"], {"taskId": "t1", "result": "pend"})
+            dash.journal.add("outcome", pool="p1", chunk=7, epoch=1, round=3, passed=True,
+                             clients=2, submitted=2, survivors=2, partners=[])
+            self.assertEqual(dash.snapshot()["cur"], {"taskId": "t1", "result": "ok"})
+
     def test_snapshot_without_network_data(self):
         with tempfile.TemporaryDirectory() as d:
             snap = self.make(d).snapshot()
@@ -646,7 +724,8 @@ class PollTests(unittest.TestCase):
         if path == "/api/public_log":
             return {"events": self.events.get(q.get("type"), [])}
         if path == "/api/leaderboard/daily" and str(q.get("days")) == "7":
-            return {"participants": 2, "leaderboard": [{"username": "me", "tokens": 3000, "submissions": 30}, {"username": "a", "tokens": 2000, "submissions": 20}]}
+            return {"participants": 2, "totalTokens": 5000,
+                    "leaderboard": [{"username": "me", "tokens": 3000, "submissions": 30}, {"username": "a", "tokens": 2000, "submissions": 20}]}
         if path == "/api/leaderboard/daily":
             d = q.get("date")
             if d and d < self.history_from:            # before the endpoint existed: an empty day
@@ -676,6 +755,53 @@ class PollTests(unittest.TestCase):
         self.assertEqual([o["pool"] for o in outcomes], ["p_mine"])        # the other pool is not ours
         dash.poll()                                                          # already settled: no second outcome
         self.assertEqual(len([e for e in dash.journal.snapshot() if e["kind"] == "outcome"]), 1)
+
+    def test_signed_out_still_gets_the_goal(self):
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "anonymous")
+        dash.poll()
+        snap = dash.snapshot()
+        self.assertEqual((snap["goal"]["done"], snap["goal"]["reached"]), (14_500_000_000, False))
+        self.assertIsNone(snap["board"])
+
+    def test_averages_use_the_time_the_rows_were_fetched(self):
+        # rows fetched at 23:59 hold a whole day; shown at 00:00:30 they must not be divided by one hour
+        midnight = dt.datetime(2026, 12, 17, tzinfo=dt.timezone.utc).timestamp()
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
+        dash.daily_rows = [{"username": "me", "tokens": 86_340_000, "steps": 21_079, "submissions": 9}]
+        dash.daily_at = midnight - 60
+        dash.week_rows = [{"username": "me", "tokens": 604_740_000, "steps": 147_642, "submissions": 60}]
+        dash.week_at = midnight - 60
+        dash.week_total = 604_740_000
+        dash.net = {"tokens": 50_000_000_000}
+        with mock.patch.object(cd.time, "time", return_value=midnight + 30):
+            snap = dash.snapshot()
+        self.assertAlmostEqual(snap["board"]["today"]["rows"][0]["rate"], 1000.0)
+        self.assertAlmostEqual(snap["board"]["week"]["rows"][0]["rate"], 1000.0)
+        self.assertAlmostEqual(snap["goal"]["perDay"], 86_400_000)
+
+    def test_a_failed_week_request_does_not_stop_the_daily_board(self):
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
+        real = dash._get
+
+        def get(path, **params):
+            if params.get("days") == 7:
+                raise TimeoutError("slow")
+            return real(path, **params)
+        with mock.patch.object(dash, "_get", side_effect=get):
+            dash.poll()
+        snap = dash.snapshot()
+        self.assertEqual([r["name"] for r in snap["board"]["today"]["rows"]], ["a", "me"])
+        self.assertIsNone(snap["goal"])
+
+    def test_signing_in_fetches_the_whole_week_at_once(self):
+        user = ["anonymous"]
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: user[0])
+        dash.poll()                                      # signed out: one row is enough for the total
+        user[0] = "me"
+        dash.poll()                                      # right after signing in, not 10 minutes later
+        week = [q.get("limit") for p, q in self.calls if p == "/api/leaderboard/daily" and q.get("days") == "7"]
+        self.assertEqual(week, ["1", "1000"])
+        self.assertEqual([r["name"] for r in dash.snapshot()["board"]["week"]["rows"]], ["me", "a"])
 
     def _uploaded(self, dash):
         dash.observe("task", {"taskId": "t1", "pool": "p_mine", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2})
@@ -740,6 +866,14 @@ class PollTests(unittest.TestCase):
         s = dash.snapshot()["streak"]
         self.assertEqual((s["cur"], s["best"]), (4, 4))
 
+    def test_pending_refreshes_from_a_short_history_request(self):
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
+        dash.poll()
+        loss_calls = [q for p, q in self.calls if p == "/api/loss_history"]
+        self.assertTrue(any(q.get("rounds") == "20000" for q in loss_calls))
+        self.assertTrue(any(q.get("rounds") == "6" and q.get("pools") == "600" for q in loss_calls))
+        self.assertEqual(dash.pending_body["rounds"][-1]["round"], 12)
+
     def test_poll_keeps_what_the_other_pages_show(self):
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
         dash.poll()
@@ -747,7 +881,11 @@ class PollTests(unittest.TestCase):
         self.assertEqual([r["name"] for r in snap["board"]["today"]["rows"]], ["a", "me"])
         self.assertEqual(snap["board"]["all"]["rows"][0], {"r": 1, "name": "me", "tokens": 5000, "n": 93, "me": True})
         # the website's Weekly tab: the last 7 days from the same endpoint
-        self.assertEqual(snap["board"]["week"]["rows"][0], {"r": 1, "name": "me", "tokens": 3000, "n": 30, "me": True})
+        week = dict(snap["board"]["week"]["rows"][0])
+        rate = week.pop("rate")
+        self.assertEqual(week, {"r": 1, "name": "me", "tokens": 3000, "n": 30, "me": True})
+        self.assertAlmostEqual(rate, 3000 / cd.period_seconds("week", dash.week_at), places=6)
+        self.assertEqual(snap["board"]["week"]["total"]["tokens"], 5000)
         self.assertEqual([r["round"] for r in snap["rounds"]], [10, 11])
         self.assertEqual(snap["net"]["tokens"], 14_500_000_000)
         self.assertEqual(snap["net"]["hardware"][0]["label"], "CUDA, bf16, Ada")
@@ -755,7 +893,9 @@ class PollTests(unittest.TestCase):
     def test_anonymous_session_asks_only_public_numbers(self):
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "anonymous")
         dash.poll()
-        self.assertEqual(sorted({p for p, _ in self.calls}), ["/api/loss_history", "/api/stats"])
+        self.assertEqual(sorted({p for p, _ in self.calls}), ["/api/leaderboard/daily", "/api/loss_history", "/api/stats"])
+        # only the 7-day total, for the goal date; nothing about today or one's own place
+        self.assertEqual([(q.get("days"), q.get("limit")) for p, q in self.calls if p == "/api/leaderboard/daily"], [("7", "1")])
         self.assertIsNone(dash.snapshot()["rank"])
 
     def test_server_down_leaves_the_last_numbers(self):
@@ -799,6 +939,18 @@ class PollTests(unittest.TestCase):
         who[0] = "a"; dash.poll()
         self.assertNotIn("2026-12-01", dash.cache["perDay"])
         self.assertEqual(dash.snapshot()["total"], 7)
+
+
+class BuildRoundsHistoryTests(unittest.TestCase):
+    """All-time loss chart keeps the whole history, not just the last 60 rounds."""
+
+    def test_all_rounds_are_kept_and_sorted(self):
+        rounds = [{"round": i, "ts": 1000 + i, "loss": 9.0 - i * .05, "lossMin": 1, "lossMax": 9.2}
+                  for i in range(85)]
+        got = cd.build_rounds({"rounds": list(reversed(rounds))})
+        self.assertEqual(len(got), 85)
+        self.assertEqual(got[0]["round"], 0)
+        self.assertEqual(got[-1]["round"], 84)
 
 
 class PendingTests(unittest.TestCase):
@@ -892,6 +1044,47 @@ class GpuQueryTests(unittest.TestCase):
     def test_no_output(self):
         self.assertIsNone(cd.parse_gpu_query(""))
         self.assertIsNone(cd.parse_gpu_query("NVIDIA-SMI has failed because it couldn't communicate with the driver\n"))
+
+    ROCM = ("GPU[0]          : Management temperature (Sensor edge): 42.0°C\n"
+            "GPU[0]          : Management temperature (Sensor junction): 55.0°C\n"
+            "GPU[0]          : Management temperature (Sensor mem): 38.0°C\n"
+            "GPU[1]          : Management temperature (Sensor edge): 38.0°C\n")
+
+    def test_rocm_edge_temperature_of_one_gpu(self):
+        self.assertEqual(cd.parse_rocm_temp(self.ROCM), {"temp_c": 42})
+        self.assertEqual(cd.parse_rocm_temp(self.ROCM, index=1), {"temp_c": 38})
+        self.assertIsNone(cd.parse_rocm_temp(self.ROCM, index=2))
+        self.assertIsNone(cd.parse_rocm_temp(""))
+
+    def test_rocm_without_an_edge_line_takes_the_first_reading(self):
+        out = "GPU[0]          : Management temperature (Sensor junction): 55.0°C\n"
+        self.assertEqual(cd.parse_rocm_temp(out), {"temp_c": 55})
+
+    def test_rocm_gpu_index_is_not_a_substring_match(self):
+        out = ("GPU[1]          : Management temperature (Sensor edge): 50.0°C\n"
+               "GPU[10]         : Management temperature (Sensor edge): 70.0°C\n")
+        self.assertEqual(cd.parse_rocm_temp(out, index=1), {"temp_c": 50})
+        self.assertEqual(cd.parse_rocm_temp(out, index=10), {"temp_c": 70})
+        self.assertIsNone(cd.parse_rocm_temp("GPU[10]         : Management temperature (Sensor edge): 70.0°C\n", index=1))
+
+    def test_rocm_older_output_format_and_negative_reading(self):
+        old = "GPU[0] : Temperature (Sensor edge) (C): 42.0 c\n"
+        self.assertEqual(cd.parse_rocm_temp(old), {"temp_c": 42})
+        cold = "GPU[0] : Management temperature (Sensor edge): -5.0°C\n"
+        self.assertEqual(cd.parse_rocm_temp(cold), {"temp_c": -5})
+
+    def test_hwmon_edge_preferred_over_other_sensors(self):
+        pairs = [("junction", 71_000), ("edge", 62_000), ("mem", 48_000)]
+        self.assertEqual(cd.parse_hwmon_temp(pairs), {"temp_c": 62})
+
+    def test_hwmon_without_a_headline_label_takes_the_first_reading(self):
+        self.assertEqual(cd.parse_hwmon_temp([("sensor1", 55_500)]), {"temp_c": 56})
+        self.assertEqual(cd.parse_hwmon_temp([("Package", 60_000)]), {"temp_c": 60})
+
+    def test_hwmon_no_usable_reading(self):
+        self.assertIsNone(cd.parse_hwmon_temp([]))
+        self.assertIsNone(cd.parse_hwmon_temp(None))
+        self.assertIsNone(cd.parse_hwmon_temp([("edge", "hot"), ("mem", None)]))
 
     def test_non_numeric_total_tokens_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

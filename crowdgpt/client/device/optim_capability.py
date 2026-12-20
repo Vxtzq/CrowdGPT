@@ -2,7 +2,7 @@
 import os
 import torch
 
-from crowdgpt.client.device import device_state, hwprobe
+from crowdgpt.client.device import device_state, hwprobe, accel
 
 
 def has_bitsandbytes():
@@ -46,6 +46,11 @@ def _bnb_optimizer_works():
             _BNB_SELFTEST = False; return False
         if not torch.cuda.is_available():
             _BNB_SELFTEST = False; return False
+        if getattr(torch.version, "hip", None):
+            try: current = torch.cuda.current_device()
+            except Exception: current = 0
+            if not accel._check_arch_compat(current)[0]:
+                _BNB_SELFTEST = False; return False
         p = torch.nn.Parameter(torch.ones(8, device="cuda"))
         before = p.detach().clone()
         opt = bnb.optim.AdamW8bit([p], lr=0.1)

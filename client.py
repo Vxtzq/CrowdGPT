@@ -142,7 +142,7 @@ log = logging.getLogger("client")
 # when the client was this one file.
 CLIENT_FILE = Path(__file__)
 
-CLIENT_VERSION = "4.30"
+CLIENT_VERSION = "4.38"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.py"
 HTML_URL    = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.html"
@@ -370,7 +370,7 @@ def _apply_update(new_files, manifest=None):
             if target.exists():
                 backup = target.with_name(target.name + ".bak"); shutil.copy2(str(target), str(backup)); backups[target] = backup
             tmp = target.with_name(target.name + ".new")
-            tmp.write_text(content, encoding="utf-8")
+            tmp.write_bytes(content.encode("utf-8"))     # as signed: write_text would turn each LF into CRLF on Windows
             if target.exists():
                 try: os.chmod(str(tmp), target.stat().st_mode)
                 except OSError: pass
@@ -426,10 +426,12 @@ def _restart_self(resume_training=False):
     python = sys.executable; script = str(Path(__file__).resolve()); args = [python, script] + sys.argv[1:]
     if os.name == "nt":
         subprocess.Popen(args, close_fds=True, creationflags=0x00000008)
-        # sys.exit in a thread (the training loop, "Update now") ends only that thread and leaves the old window open
-        import threading        # not at the top: the fast path of a start imports neither it nor the update screen's modules
-        if threading.current_thread() is not threading.main_thread() and not _SCREEN_WORKER_RESTARTS: os._exit(0)
-        sys.exit(0)
+        # Terminate the old process tree at once: sys.exit on the main thread can leave the old Qt/WebView window
+        # alive while the new process opens its own (double the RAM on every update), and in a thread (the
+        # training loop, "Update now") it ends only that thread. The one exception is the update screen's worker:
+        # it ends only its own thread and the main thread, which holds that window, shows the last message and leaves.
+        if _SCREEN_WORKER_RESTARTS: sys.exit(0)
+        os._exit(0)
     else: os.execv(python, args)
 
 # The signed manifest the package was installed from is kept next to it; a checkout has its own in
@@ -1138,8 +1140,8 @@ try:
     del _stream_name, _stream
     logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(message)s', datefmt='%H:%M:%S')
     from crowdgpt.client.core import phase_timing, errors, storage, ui_prefs, migration, device_id, filelog, config, jsonsafe, throughput, envvars, profiler, package_state
-    from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe, low_vram
-    from crowdgpt.client.model import param_layout, tokenizer, rotary, kernels, kernel_select, attention, swiglu, transformer_block, engram, compiling, base_weights, embedding, residency, block_runner, transformer
+    from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe, hardware, vram_budget, optim_capability, memory_estimate, batch_sizing, placement, offload_plan, autopause, backend_setup, memory_probe, low_vram, rocm_blas
+    from crowdgpt.client.model import param_layout, tokenizer, rotary, kernels, kernel_select, attention, swiglu, transformer_block, engram, compiling, base_weights, embedding, residency, block_runner, transformer, crowd_v17
     from crowdgpt.client.transfer import download, accounts, delta_codec, transport, client_headers, dataset, heartbeat, round_wait, task_fetch, chunked_upload, dense_delta, sparse_delta, engram_delta, ngd1, upload, hf_cache, weights, delta_encode
     from crowdgpt.client.training import head_projection, degrade_ladder, mtp_hook, paradigm_hook, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, loss_summary, round_autocast, cross_entropy, trainstep, model_build, multigpu, rounds
     from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, event_sink, tui_text, run_control, arguments, stall_watchdog, ui_watchdog, account_cli, api_account, api_devices, tui_events, tui_keys, tui_labels, tui_panels, tui, update_policy, webpage, hw_warmup, doctor_probes, doctor_report, doctor, api_updates, api_training, dash, dash_glue, jsapi, gui, headless, web_runner, cli

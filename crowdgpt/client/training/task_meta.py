@@ -27,7 +27,8 @@ def _cohort_optimizer(target, emit):
     return None
 
 def _parse_task_meta(md, emit):
-    tid = md.get("taskId"); gs = md.get("globalStep"); sl = config.MAX_SEQ_LEN; cc_cfg = md.get("crossCheck") or {}
+    mc = md.get("modelConfig") or {}
+    tid = md.get("taskId"); gs = md.get("globalStep"); sl = int(mc.get("maxSeqLen") or config.MAX_SEQ_LEN); cc_cfg = md.get("crossCheck") or {}
     # The coordinator's codec instruction, recorded before the cohort checks below so it
     # applies even in a solo/power pool. It is what makes 100 volunteers go sparse without a
     # per-machine env var; `_effective_codec()` still lets a local CROWDGPT_DELTA_CODEC win.

@@ -3,7 +3,7 @@ import torch
 
 from crowdgpt.client.core import config
 from crowdgpt.client.device import accel, hardware, vram_budget, offload_plan
-from crowdgpt.client.model import transformer
+from crowdgpt.client.model import transformer, crowd_v17
 from crowdgpt.client.training import degrade_ladder, trainstep
 
 
@@ -100,12 +100,22 @@ class _MultiGpuMicrobatchRunner:
                 vram_budget.install_hard_vram_cap(dev, config.SAFETY_MARGIN_GB)
                 accel._clear_accel_cache(dev)
                 with vram_budget._card_budget(dev):
-                    rep = transformer.SotaGPT(
-                        bn, dev, gpu_layers=None, bs=bs, sl=sl,
-                        u8_override=u8_override, act_bytes_override=act_bytes_override,
-                        force_head_cpu=force_head_cpu, optim_offload=False,
-                    )
-                rep.engram.table.to(rep.engram_device)
+                    if getattr(primary, "_is_crowd_v17", False):
+                        rep = crowd_v17.CrowdV17(
+                            bn, dev, model_cfg=getattr(primary, "model_cfg", None),
+                            gpu_layers=None, bs=bs, sl=sl,
+                            u8_override=u8_override, act_bytes_override=act_bytes_override,
+                            force_head_cpu=force_head_cpu, optim_offload=False,
+                            deltanet_kernel=getattr(primary, "deltanet_kernel", None),
+                        )
+                    else:
+                        rep = transformer.SotaGPT(
+                            bn, dev, gpu_layers=None, bs=bs, sl=sl,
+                            u8_override=u8_override, act_bytes_override=act_bytes_override,
+                            force_head_cpu=force_head_cpu, optim_offload=False,
+                        )
+                if getattr(rep, "engram", None) is not None:
+                    rep.engram.table.to(rep.engram_device)
                 _sync_replica_weights(primary, [rep])
                 rep.train()
                 self.replicas.append(rep)

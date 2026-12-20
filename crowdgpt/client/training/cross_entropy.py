@@ -90,6 +90,8 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=config.LOSS_CHUN
     ckpt = bool(getattr(m, 'use_ckpt', True))
     loss_ckpt = bool(getattr(m, 'use_loss_ckpt', ckpt))
     def compute():
+        if getattr(m, "_is_crowd_v17", False):
+            return m.forward_loss(x, y, sl=sl, stream_dtype=sd, loss_chunk=loss_chunk)
         # Only read lm_head when the MX250 path is enabled; other models need not have one.
         host_weight = m.lm_head.weight if kernels._MX250_ATTN_DEVICE is not None else None
         if (host_weight is not None and m.main_device == kernels._MX250_ATTN_DEVICE
@@ -139,11 +141,12 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=config.LOSS_CHUN
                     p = T - offset - 1
                     if p >= 9: items.append((0, p))
                 items = items[:6]
+                _pver = "v1.7" if getattr(m, "_is_crowd_v17", False) else "v1.6"
                 for b, p in items:
                     if p < 9 or p >= T: continue
                     start = max(0, p - 9); ctx_ids = x[b, start:p + 1].tolist(); target_id = int(y[b, p].item())
                     hidden = xe[b, p, :].unsqueeze(0).to(w.device, dtype=w.dtype); logits = F.linear(hidden, w).float()
                     probs = torch.softmax(logits[0], dim=-1); prob, pred = torch.max(probs, dim=0); pred_id = int(pred.item())
-                    cards.append({'context': tokenizer.decode_ids(ctx_ids), 'target': tokenizer.decode_one(target_id), 'pred': tokenizer.decode_one(pred_id), 'match': bool(pred_id == target_id), 'prob': jsonsafe.safe_float(prob.item()), 'target_id': int(target_id), 'pred_id': int(pred_id)})
+                    cards.append({'context': tokenizer.decode_ids(ctx_ids, model_version=_pver), 'target': tokenizer.decode_one(target_id, model_version=_pver), 'pred': tokenizer.decode_one(pred_id, model_version=_pver), 'match': bool(pred_id == target_id), 'prob': jsonsafe.safe_float(prob.item()), 'target_id': int(target_id), 'pred_id': int(pred_id)})
         except Exception: cards = []
     return lo * ls, cards
