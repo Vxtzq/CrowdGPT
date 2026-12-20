@@ -638,17 +638,21 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             with mock.patch.object(C, "wait_for_round", return_value={"current_round": 3}), \
                  mock.patch.object(C, "HeartbeatManager", _FakeHB), \
                  mock.patch.object(C, "fetch_task_metadata", return_value=md), \
-                 mock.patch.object(C, "fetch_weights_from_hf", return_value=(torch.zeros(100, dtype=torch.bfloat16), None)), \
+                 mock.patch.object(C, "fetch_weights_from_hf", return_value=(torch.zeros(100, dtype=torch.bfloat16), None)) as fetch_weights, \
                  mock.patch.object(C, "prune_hf_cache"), \
                  mock.patch.object(C, "start_v17_tokenizer_loader"), \
                  mock.patch.object(C, "_check_arch_and_warn", return_value=True), \
                  mock.patch.object(C, "_pick_autocast", return_value=(True, torch.bfloat16)), \
                  mock.patch.object(C, "_v17_fla_compatible_for_device", return_value=False), \
-                 mock.patch.object(C, "_release_task_on_coordinator", side_effect=lambda srv, h, tid, **kw: released.append((srv, tid, h.get("Authorization"))) or True):
+                 mock.patch.object(C, "_release_task_on_coordinator", side_effect=lambda srv, h, tid, **kw: released.append((srv, tid, h.get("Authorization"))) or False):
                 with self.assertRaises(C.CohortKernelAbort):
                     C.run_single_round_wrapper("https://coord.example", "tok123", threading.Event(), lambda *a: None)
+                # The failed release left the same FLA assignment live on the server.
+                with self.assertRaises(C.CohortKernelAbort):
+                    C.run_single_round_wrapper("https://coord.example", "tok123", threading.Event(), lambda *a: None)
+                fetch_weights.assert_called_once()
 
-            self.assertEqual(released, [("https://coord.example", "round_3_p99", "Bearer tok123")])
+            self.assertEqual(released, [("https://coord.example", "round_3_p99", "Bearer tok123")] * 2)
             self.assertTrue(C._FLA_DELTANET_FAILED)
             self.assertEqual(C._detect_deltanet_kernel(), "torch")
         finally:

@@ -13964,7 +13964,7 @@ class UserActivityMonitor:
         return reasons, False
 
 def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
-    global train_device, train_backend
+    global train_device, train_backend, _FLA_DELTANET_FAILED
     timing = TimingRecorder.from_env()
     round_started = time.monotonic()
     timing_handoff = False
@@ -14002,6 +14002,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             emit('log', f"⏳ Task {tid} is the one whose delta is still uploading; waiting for it to land before taking new work.")
             _wait_for_upload(se)
             return
+        # Older coordinators can reissue a task after a lost release. Reject it
+        # before fetching the same weights again, using the normal release path.
+        if (cohort_mode and _FLA_DELTANET_FAILED and _is_v17_model_cfg(md.get("modelConfig"))
+                and (md.get("crossCheck") or {}).get("targetDeltaNetKernel") == "fla"):
+            raise CohortKernelAbort(f"Task {tid} still requires FLA after a kernel failure. Requesting a Torch task.")
         hb.tid = tid; iw = ie = None
         _sparse_reset_feedback()
 
@@ -14071,7 +14076,6 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         cc_dn_kernel = ((md.get("crossCheck") or {}).get("targetDeltaNetKernel") if cohort_mode else "auto") if is_v17 else None
         if is_v17 and cohort_mode and cc_dn_kernel == "fla" and (not ua or not _v17_fla_compatible_for_device(train_device)):
             if ua:
-                global _FLA_DELTANET_FAILED
                 _FLA_DELTANET_FAILED = True
             raise CohortKernelAbort("server assigned 'fla' DeltaNet kernel, but fla is unavailable on this device/dtype; rejoining next round as 'torch'.")
         _beta_step = _emb_shared_beta(md.get("createdAt"), override=(model_cfg or {}).get("embShared"))
