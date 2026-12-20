@@ -1,7 +1,10 @@
 """How much device memory the client may use: detection, shared-memory ceiling, hard cap, user override, and the budget of each further card in a multi-GPU run"""
 
-import logging, os, subprocess
+import logging
+import os
+import subprocess
 from contextlib import contextmanager
+
 import torch
 
 from crowdgpt.client.core import config

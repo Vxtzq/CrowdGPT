@@ -3,7 +3,7 @@
 import os
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import device_state, optim_capability, memory_estimate
+from crowdgpt.client.device import device_state, memory_estimate, optim_capability
 
 
 def recommend_batch_size(sl=config.MAX_SEQ_LEN, force_mode=None):

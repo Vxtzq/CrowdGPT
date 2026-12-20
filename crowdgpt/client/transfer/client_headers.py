@@ -2,10 +2,10 @@
 
 import torch
 
-from crowdgpt.client.core import launcher, device_id, config, throughput
-from crowdgpt.client.transfer import delta_codec
-from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, optim_capability, batch_sizing
+from crowdgpt.client.core import config, device_id, launcher, throughput
+from crowdgpt.client.device import accel, batch_sizing, device_state, gpu_pin, hardware, optim_capability
 from crowdgpt.client.model import compiling, crowd_v17
+from crowdgpt.client.transfer import delta_codec
 
 _LAST_AUTOCAST = None  # "bf16"/"fp32" as last reported to the coordinator, once a backend is set up
 

@@ -20,10 +20,10 @@ import hashlib
 import math
 import tempfile
 import urllib.request
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from collections.abc import Callable, Mapping
 
 from crowdgpt.ng.eval import EvalError, EvalReport, evaluate, load_manifest, verify_shards
 

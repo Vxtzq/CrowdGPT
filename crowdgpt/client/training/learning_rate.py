@@ -2,7 +2,6 @@
 
 import math
 
-
 DEFAULT_CLIENT_LR = 1e-4
 MAX_TARGET_LR = 1e-2
 MAX_TARGET_WARMUP_STEPS = 32

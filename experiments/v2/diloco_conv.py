@@ -6,7 +6,10 @@ that crosses the network is that average, once per round. So the currency is
 "uploads per million tokens" and the question is what it costs in held-out loss.
 """
 
-import os, sys, time
+import os
+import sys
+import time
+
 import numpy as np
 import torch
 from torch import nn

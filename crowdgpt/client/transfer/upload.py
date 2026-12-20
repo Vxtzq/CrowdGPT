@@ -1,11 +1,15 @@
 """The single background uploader and the upload of one delta file."""
 
-import gc, io, os, threading, time
+import gc
+import io
+import os
+import threading
+import time
+
 import requests
 
 from crowdgpt.client.core import config, errors
-from crowdgpt.client.transfer import accounts, transport, chunked_upload
-
+from crowdgpt.client.transfer import accounts, chunked_upload, transport
 
 # ---- v3.1: background uploader (max 1 upload in flight; training continues meanwhile) ----
 _upload_lock = threading.Lock()

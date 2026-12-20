@@ -333,9 +333,12 @@ class AtImport(unittest.TestCase):
         the copy does not match, so it is a development build.
         remote: what the fake network serves as the signed release: a version, or None for no network.
         Returns (what the exec raised or None, the requests stub, the folder, the execv mock)."""
-        import io, logging, os
+        import io
+        import logging
+        import os
+
         from support import release_signing as rs
-        from support.client_files import copy_client, REPO
+        from support.client_files import REPO, copy_client
 
         tmp = Path(tempfile.mkdtemp(prefix="crowdgpt-broken-load-"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)

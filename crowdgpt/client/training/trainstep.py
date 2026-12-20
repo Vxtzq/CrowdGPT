@@ -1,9 +1,10 @@
 """One training step: backward with out-of-memory recovery, or the attached paradigm's step."""
 
 from pathlib import Path
+
 import torch
 
-from crowdgpt.client.core import errors, config, profiler
+from crowdgpt.client.core import config, errors, profiler
 from crowdgpt.client.device import accel
 from crowdgpt.client.model import kernels
 from crowdgpt.client.training import cross_entropy, mtp_hook

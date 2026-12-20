@@ -16,9 +16,8 @@ do not need the 564 M-parameter config or a GPU.
 from __future__ import annotations
 
 import sys
-from pathlib import Path
-
 import unittest
+from pathlib import Path
 
 # The repo's CI job is deliberately standard-library only (no pytest, no torch),
 # and runs `python -m unittest discover`. Skip this module there instead of
@@ -35,7 +34,8 @@ from torch import nn
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from support.fake_models import DIM, LAYERS, VOCAB, _Block, _FakeModel, _batch
+from support.fake_models import DIM, LAYERS, VOCAB, _batch, _Block, _FakeModel
+
 from crowdgpt.client.training.paradigms.solo import (
     DEFAULT_MODULES,
     SoloHead,

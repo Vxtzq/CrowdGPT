@@ -393,7 +393,8 @@ class HfEndpointTest(unittest.TestCase):
 
     def _import_config(self, **env):
         """crowdgpt.client.core.config in a fresh interpreter: (CROWDGPT_MODELDATA_ENDPOINT, MODELDATA_ENDPOINT_WARNING, what it printed)."""
-        import json, subprocess
+        import json
+        import subprocess
 
         base = {k: v for k, v in os.environ.items() if k != "CROWDGPT_MODELDATA_ENDPOINT"}
         code = "import json, crowdgpt.client.core.config as c; print(json.dumps([c.MODELDATA_ENDPOINT, c.MODELDATA_ENDPOINT_WARNING]))"

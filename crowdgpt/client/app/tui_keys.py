@@ -1,7 +1,9 @@
 """The terminal dashboard's keyboard controls, on POSIX and Windows."""
 
-import os, sys, threading, time
-
+import os
+import sys
+import threading
+import time
 
 try:
     import msvcrt
@@ -9,7 +11,9 @@ except Exception:
     msvcrt = None
 
 try:
-    import termios, tty, select
+    import select
+    import termios
+    import tty
 
     _POSIX_KEYS = True
 except Exception:

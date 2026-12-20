@@ -1,6 +1,8 @@
 """Dense weight delta: trained minus base in bf16, gzip container."""
 
-import gzip, os
+import gzip
+import os
+
 import numpy as np
 import torch
 

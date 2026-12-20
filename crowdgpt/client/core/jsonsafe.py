@@ -1,6 +1,7 @@
 """Make floats and nested values safe to serialise as JSON."""
 
 import math
+
 import numpy as np
 
 

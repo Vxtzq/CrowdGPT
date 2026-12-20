@@ -6,12 +6,14 @@ that crosses the network is that average, once per round. So the currency is
 "uploads per million tokens" and the question is what it costs in held-out loss.
 """
 
-import os, sys, time
+import os
+import sys
+import time
 
 sys.path.insert(0, "/tmp/crowd-v15")
-from crowd_v15.codec import compress_frame, decompress_frame, encode_dense, decode_dense
 import numpy as np
 import torch
+from crowd_v15.codec import compress_frame, decode_dense, decompress_frame, encode_dense
 from torch import nn
 
 V, D, L, H, T, B = 4096, 128, 4, 4, 256, 8

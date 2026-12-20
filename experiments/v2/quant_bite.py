@@ -5,13 +5,15 @@ the client does, decode it, apply it, and score held-out loss. The question is
 how many bytes buy how much of the update.
 """
 
-import sys, time
+import sys
+import time
+
 import numpy as np
 import torch
 from torch import nn
 
 sys.path.insert(0, "/tmp/crowd-v15")
-from crowd_v15.codec import CODECS, compression_ratio, compress_frame, decode_dense, decompress_frame, encode_dense
+from crowd_v15.codec import CODECS, compress_frame, compression_ratio, decode_dense, decompress_frame, encode_dense
 
 V, D, L, H, T, B = 4096, 128, 4, 4, 256, 8
 DEV = torch.device("cpu")

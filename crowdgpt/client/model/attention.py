@@ -4,7 +4,7 @@ from torch import nn
 
 from crowdgpt.client.core import config
 from crowdgpt.client.device import accel
-from crowdgpt.client.model import rotary, kernels, kernel_select
+from crowdgpt.client.model import kernel_select, kernels, rotary
 
 
 class GroupedQueryAttention(nn.Module):

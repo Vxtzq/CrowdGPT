@@ -1,22 +1,24 @@
 """Selects and prepares the training backend before a round (and the MX250 self-tests)."""
 
-import os, time
+import os
+import time
+
 import torch
 
-from crowdgpt.client.core import launcher, config
+from crowdgpt.client.core import config, launcher
 from crowdgpt.client.device import (
-    device_state,
     accel,
+    device_state,
     gpu_pin,
     hardware,
     hwprobe,
-    vram_budget,
+    low_vram,
     memory_estimate,
     placement,
-    low_vram,
     rocm_blas,
+    vram_budget,
 )
-from crowdgpt.client.model import kernels, kernel_select
+from crowdgpt.client.model import kernel_select, kernels
 from crowdgpt.client.training import engram_adam
 
 

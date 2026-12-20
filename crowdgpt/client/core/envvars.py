@@ -1,6 +1,7 @@
 """Small readers for environment settings."""
 
-import math, os
+import math
+import os
 
 
 def _paradigm_name():

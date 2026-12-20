@@ -120,7 +120,9 @@ class ServerDrivenCodecTest(unittest.TestCase):
     """
 
     def setUp(self):
-        import contextlib, io, os
+        import contextlib
+        import io
+        import os
 
         self.os = os
         if "client" in sys.modules:
@@ -281,7 +283,8 @@ class ClientIntegrationTest(unittest.TestCase):
 
     def _client(self):
         """Import `client` without letting it close pytest's stdio."""
-        import contextlib, io
+        import contextlib
+        import io
 
         if "client" in sys.modules:
             return sys.modules["client"]

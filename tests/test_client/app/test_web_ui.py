@@ -20,10 +20,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from crowdgpt.client.app import web as cw
-from crowdgpt.client.app import web_app, web_auth, web_config, web_hosts, web_sink
 from support.stub_client import _load_client, client
 from support.web import _drain, _LoopThread, _subscribe
+
+from crowdgpt.client.app import web as cw
+from crowdgpt.client.app import web_app, web_auth, web_config, web_hosts, web_sink
 
 
 def _args(**kw):

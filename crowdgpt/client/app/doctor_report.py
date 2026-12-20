@@ -1,11 +1,15 @@
 """Collects the --doctor checks into one report."""
 
-import datetime, os, platform, shutil
+import datetime
+import os
+import platform
+import shutil
+
 import torch
-from crowdgpt.client.core import launcher, storage, config
-from crowdgpt.client.device import device_state, gpu_pin, hwprobe, vram_budget, optim_capability, batch_sizing
 
 from crowdgpt.client.app import doctor_probes
+from crowdgpt.client.core import config, launcher, storage
+from crowdgpt.client.device import batch_sizing, device_state, gpu_pin, hwprobe, optim_capability, vram_budget
 
 
 def _doctor_add(checks, category, name, status, detail):

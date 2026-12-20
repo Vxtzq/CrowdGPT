@@ -13,7 +13,6 @@ the tensor path needs torch and is skipped without it.
 from __future__ import annotations
 
 import unittest
-
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]

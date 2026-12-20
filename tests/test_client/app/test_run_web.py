@@ -13,9 +13,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from support.stub_client import _TEMPLATE, REPO, _parse, client
+
 from crowdgpt.client.app import web as cw
 from crowdgpt.client.app import web_app, web_sink
-from support.stub_client import REPO, _TEMPLATE, _parse, client
 
 
 class PickRunner(unittest.TestCase):

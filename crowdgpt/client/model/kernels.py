@@ -1,12 +1,16 @@
 """The attention kernels: SDPA, expanded, chunked, host, tiled."""
 
-import logging, math, os, struct
+import logging
+import math
+import os
+import struct
+
 import torch
 import torch.nn.functional as F
 
 from crowdgpt.client.core import config
 from crowdgpt.client.device import accel
-from crowdgpt.client.model.mlx_metal_source import _MLX_COMMON, _MLX_ATTN, _MLX_GEMM, _MLX_VJP
+from crowdgpt.client.model.mlx_metal_source import _MLX_ATTN, _MLX_COMMON, _MLX_GEMM, _MLX_VJP
 
 log = logging.getLogger("client")
 

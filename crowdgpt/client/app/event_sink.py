@@ -1,6 +1,10 @@
 """Delivers client events to the pywebview page."""
 
-import json, logging, queue, threading, time
+import json
+import logging
+import queue
+import threading
+import time
 
 log = logging.getLogger("client")
 

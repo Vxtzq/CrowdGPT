@@ -1,10 +1,14 @@
 """Pinning a worker to one GPU (--gpu) or to several (--gpus), the saved GPU choice, and the GPUs ticked in the window (they switch the `--gpus` engine on from the next round)"""
 
-import hashlib, json, logging, re
+import hashlib
+import json
+import logging
+import re
+
 import torch
 
-from crowdgpt.client.core import storage, device_id
-from crowdgpt.client.device import device_state, accel
+from crowdgpt.client.core import device_id, storage
+from crowdgpt.client.device import accel, device_state
 
 log = logging.getLogger("client")
 

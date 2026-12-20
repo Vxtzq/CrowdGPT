@@ -1,11 +1,14 @@
 """torch.compile of the blocks that live on the device, with warm-up and fallback to eager."""
 
-import logging, os, time
+import logging
+import os
+import time
+
 import torch
 from torch import nn
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import device_state, accel
+from crowdgpt.client.device import accel, device_state
 from crowdgpt.client.model import kernel_select
 
 log = logging.getLogger("client")

@@ -1,6 +1,9 @@
 """Opt-in mid-task checkpoint of model, optimizers and counters."""
 
-import logging, os, re
+import logging
+import os
+import re
+
 import torch
 
 from crowdgpt.client.core import storage

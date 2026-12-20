@@ -7,8 +7,9 @@ import base64
 import re
 import unittest
 
-import installer
 from support.stub_client import client
+
+import installer
 
 
 class Logo(unittest.TestCase):

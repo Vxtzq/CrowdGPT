@@ -197,6 +197,7 @@ class FetchTests(unittest.TestCase):
 class ScorerTests(unittest.TestCase):
     def _manifest(self, root: Path, tokens: int = 2048, seq_len: int = 32, stride: int = 16) -> Path:
         import numpy as np
+
         from crowdgpt.ng.eval import build_manifest
 
         shard = root / "shard-000.bin"

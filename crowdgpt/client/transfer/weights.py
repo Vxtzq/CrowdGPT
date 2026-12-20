@@ -1,10 +1,14 @@
 """Base weights from Hugging Face: content-addressed cache, safetensors loading, prefetch."""
 
-import gc, logging, os, re
+import gc
+import logging
+import os
+import re
+
 import requests
 import torch
 
-from crowdgpt.client.core import storage, config
+from crowdgpt.client.core import config, storage
 from crowdgpt.client.transfer import download, transport, upload
 
 log = logging.getLogger("client")

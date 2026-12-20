@@ -1,6 +1,9 @@
 """Pause training while another application is using the machine."""
 
-import os, sys, threading
+import os
+import sys
+import threading
+
 import torch
 
 from crowdgpt.client.core import config

@@ -21,10 +21,10 @@ import secrets
 import tempfile
 import threading
 import time
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
-from collections.abc import Callable, Mapping
 
 try:  # copied next to it in the CrowdGPT repository
     from crowdgpt.hivemind import loss_check as lc  # type: ignore[no-redef]

@@ -1,19 +1,24 @@
 """The desktop window: pywebview start-up and shutdown."""
 
-import base64, logging, os, sys, threading, time
+import base64
+import logging
+import os
+import sys
+import threading
+import time
 
 from crowdgpt.client.app import (
-    webviewlib,
-    icons,
-    win_icon,
-    event_sink,
-    jsapi,
-    webpage,
-    stall_watchdog,
-    hw_warmup,
-    ui_watchdog,
     dash_glue,
+    event_sink,
+    hw_warmup,
+    icons,
+    jsapi,
+    stall_watchdog,
+    ui_watchdog,
     update_policy,
+    webpage,
+    webviewlib,
+    win_icon,
 )
 from crowdgpt.client.device import device_state
 from crowdgpt.client.transfer import upload
@@ -30,7 +35,7 @@ def _apply_gtk_icon_list():
 
         gi.require_version("Gtk", "3.0")
         gi.require_version("GdkPixbuf", "2.0")
-        from gi.repository import Gtk, GdkPixbuf, GLib
+        from gi.repository import GdkPixbuf, GLib, Gtk
 
         pix = []
         for _s, blob in sorted(icons._ico_pngs(base64.b64decode(icons._EMBEDDED_ICO_B64)).items()):

@@ -25,9 +25,9 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
+
 import numpy as np
 import torch
-
 
 # Wire contract with the server's decoder: magic, then (count, total) as uint32,
 # then `count` entries of (uint32 index into the flat vector, bf16 value).

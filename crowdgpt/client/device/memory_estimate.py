@@ -1,10 +1,11 @@
 """Byte estimates for a batch, and whether activation and loss-head checkpointing can be turned off."""
 
 import os
+
 import torch
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import device_state, optim_capability, accel
+from crowdgpt.client.device import accel, device_state, optim_capability
 
 
 def _rocm_profile():

@@ -105,10 +105,10 @@ class _EngramAdam:
             # Coalesced rows are unique. Tiles update disjoint rows with the same step count.
             if kernels._MX250_ATTN_DEVICE is not None:
                 from crowdgpt.client.training.lowmem.mx250.budget import (
-                    host_available,
-                    gpu_available,
-                    choose_rows,
                     BudgetError,
+                    choose_rows,
+                    gpu_available,
+                    host_available,
                 )
 
                 available = host_available() if dev.type == "cpu" else gpu_available(dev)

@@ -1,10 +1,13 @@
 """Picks the runner for the given arguments; main()."""
 
-import ctypes, logging, os, sys
+import ctypes
+import logging
+import os
+import sys
 
-from crowdgpt.client.core import launcher, filelog, config, profiler
+from crowdgpt.client.app import account_cli, arguments, doctor, gui, headless, update_policy, web_runner
+from crowdgpt.client.core import config, filelog, launcher, profiler
 from crowdgpt.client.device import gpu_pin
-from crowdgpt.client.app import doctor, update_policy, arguments, headless, web_runner, gui, account_cli
 
 log = logging.getLogger("client")
 

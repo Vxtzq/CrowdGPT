@@ -32,8 +32,8 @@ the main pass's hidden state would pay nothing extra.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 import torch
 import torch.nn.functional as F

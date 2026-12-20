@@ -3,7 +3,6 @@
 import ipaddress
 from typing import NamedTuple, Optional
 
-
 WEB_AUTH_MODES = ("auto", "token", "none")
 
 WEB_TOKEN_MIN_LEN = 16

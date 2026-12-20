@@ -1,13 +1,14 @@
 """SotaGPT: the model. Builds the layers and ties them together; each step it runs lives in its own module."""
 
 import logging
-import torch
-from torch import nn
-import torch.nn.functional as F
 
-from crowdgpt.client.model import rotary, transformer_block, engram, embedding, block_runner, base_weights, residency
+import torch
+import torch.nn.functional as F
+from torch import nn
+
 from crowdgpt.client.core import config, profiler
-from crowdgpt.client.device import device_state, optim_capability, memory_estimate, placement
+from crowdgpt.client.device import device_state, memory_estimate, optim_capability, placement
+from crowdgpt.client.model import base_weights, block_runner, embedding, engram, residency, rotary, transformer_block
 
 log = logging.getLogger("client")
 

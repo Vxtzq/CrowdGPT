@@ -1,6 +1,7 @@
 """Pause, resume and stop of a headless run."""
 
-import logging, threading
+import logging
+import threading
 
 log = logging.getLogger("client")
 

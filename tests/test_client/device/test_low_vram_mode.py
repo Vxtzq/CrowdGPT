@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support.stub_client import SERVER, _Events, _FastEvent, _fast_sleep, client
+from support.stub_client import SERVER, _Events, _fast_sleep, _FastEvent, client
 
 GIB = 1024**3
 

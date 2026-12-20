@@ -1,6 +1,10 @@
 """Setting the window and taskbar icon on Windows."""
 
-import ctypes, logging, os, sys, time
+import ctypes
+import logging
+import os
+import sys
+import time
 
 from crowdgpt.client.app import icons
 

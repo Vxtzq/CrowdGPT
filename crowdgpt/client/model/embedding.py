@@ -3,8 +3,8 @@
 import torch
 import torch.nn.functional as F
 
-from crowdgpt.client.model import kernels
 from crowdgpt.client.core import config
+from crowdgpt.client.model import kernels
 
 
 def embed(model, idx, head_w=None):

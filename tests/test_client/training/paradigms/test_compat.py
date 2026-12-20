@@ -22,9 +22,8 @@ After verifying these 3 are compatible of course."
 from __future__ import annotations
 
 import sys
-from pathlib import Path
-
 import unittest
+from pathlib import Path
 
 # The repo's CI job is deliberately standard-library only (no pytest, no torch),
 # and runs `python -m unittest discover`. Skip this module there instead of
@@ -43,16 +42,17 @@ from support.client_files import client_source
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
-from crowdgpt.client.training.paradigms import registry as CP
 from support.delta_models import (
     DIM,
     LAYERS,
     VOCAB,
-    _Fake,
     _decode,
+    _Fake,
     _server_vector,
     _write,
 )
+
+from crowdgpt.client.training.paradigms import registry as CP
 
 
 class _Model(_Fake):

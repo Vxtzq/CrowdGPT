@@ -1,9 +1,10 @@
 """Whether 8-bit AdamW (bitsandbytes) works here, and which optimizer the client will use."""
 
 import os
+
 import torch
 
-from crowdgpt.client.device import device_state, hwprobe, accel
+from crowdgpt.client.device import accel, device_state, hwprobe
 
 
 def has_bitsandbytes():

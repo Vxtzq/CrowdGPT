@@ -6,7 +6,6 @@ import unittest
 try:  # pragma: no cover - depends on the environment, not on the code
     import pytest
     import torch
-
     import torch.nn.functional as F
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")

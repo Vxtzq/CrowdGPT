@@ -1,11 +1,17 @@
 """The individual checks of --doctor: package versions, saved session, signed release, network reachability, device self-test."""
 
-import hashlib, json, signal, sys, time
+import hashlib
 import importlib.metadata as importlib_metadata
+import json
+import signal
+import sys
+import time
 from pathlib import Path
+
 import requests
 import torch
-from crowdgpt.client.core import launcher, storage, package_state
+
+from crowdgpt.client.core import launcher, package_state, storage
 from crowdgpt.client.device import hwprobe
 
 

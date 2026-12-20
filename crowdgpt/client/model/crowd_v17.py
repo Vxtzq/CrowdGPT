@@ -3,15 +3,16 @@
 Activated only when the coordinator serves a v1.7 ``modelConfig``; v1.6 clients stay on SotaGPT.
 """
 
-import logging, os
+import logging
+import os
 
 import torch
-from torch import nn
 import torch.nn.functional as F
+from torch import nn
 from torch.utils.checkpoint import checkpoint
 
 from crowdgpt.client.core import config, errors
-from crowdgpt.client.device import device_state, accel, memory_estimate, placement, optim_capability
+from crowdgpt.client.device import accel, device_state, memory_estimate, optim_capability, placement
 from crowdgpt.client.model import compiling, kernel_select, kernels, param_layout, transformer_block
 from crowdgpt.client.training import head_projection
 
@@ -1226,7 +1227,7 @@ class CrowdV17(nn.Module):
                 )
                 self._mx250_stream_reported = True
             xe = self.forward_features(x, use_chunked=True, use_ckpt=True, stream_dtype=None, head_w=host_weight)
-            from mx250_budget import choose_rows, gpu_available, BudgetError
+            from mx250_budget import BudgetError, choose_rows, gpu_available
 
             try:
                 rows = choose_rows(gpu_available(xe.device), 512, 16 * (xe.numel() // xe.size(-1) + xe.size(-1)))

@@ -1,6 +1,8 @@
 """One-time move of a checkpoints folder left in the working directory by old versions."""
 
-import logging, os, shutil
+import logging
+import os
+import shutil
 from pathlib import Path
 
 from crowdgpt.client.core import launcher, storage

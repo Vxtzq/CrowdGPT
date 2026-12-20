@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
-
 import unittest
+from pathlib import Path
 
 # The repo's CI job is deliberately standard-library only (no pytest, no torch),
 # and runs `python -m unittest discover`. Skip this module there instead of
@@ -21,6 +20,8 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
+from support.fake_models import _batch, _FakeModel
+
 from crowdgpt.client.training.paradigms.registry import (
     PARADIGMS,
     PENDING,
@@ -30,7 +31,6 @@ from crowdgpt.client.training.paradigms.registry import (
     merge_and_restart,
     select,
 )
-from support.fake_models import _FakeModel, _batch
 
 
 class _Forwarding(_FakeModel):

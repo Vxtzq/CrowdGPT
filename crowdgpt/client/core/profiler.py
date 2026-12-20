@@ -16,9 +16,12 @@ through its own totals. Standard library only: the device readings are passed in
 (device/memory_probe.py).
 """
 
-import json, os, statistics, threading, time
+import json
+import os
+import statistics
+import threading
+import time
 from pathlib import Path
-
 
 ENV_VAR = "CROWDGPT_PROFILE_LOG"
 GB = 1024**3

@@ -8,7 +8,10 @@ alongside the weights. Inner steps per round are what the tiny-model result
 turned on, and that is preserved exactly.
 """
 
-import os, sys, time
+import os
+import sys
+import time
+
 import numpy as np
 import torch
 from torch import nn

@@ -28,9 +28,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from support.stub_client import _TEMPLATE, SERVER, _parse, client
+
 from crowdgpt.client.app import web as cw
 from crowdgpt.client.app import web_app
-from support.stub_client import SERVER, _TEMPLATE, _parse, client
 
 
 class _BackendSetupReached(Exception):

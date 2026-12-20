@@ -9,7 +9,10 @@ the module. Each header is inlined once; comments and blank lines are dropped. F
 kernel parameters become compile-time values that kernels.py fills in per shape (placeholders MLXA_* for
 the attention forward, MLXG_* for the GEMM)."""
 
-import os, re, subprocess, sys
+import os
+import re
+import subprocess
+import sys
 
 ROOT = sys.argv[1]
 K = "mlx/backend/metal/kernels/"

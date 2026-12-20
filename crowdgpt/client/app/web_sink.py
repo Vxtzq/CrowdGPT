@@ -5,7 +5,6 @@ import contextlib
 import json
 from collections import deque
 
-
 # Event -> state group. backlog() replays the latest frame per group; events in one group overwrite
 # each other (a logout replaces the login). Events not listed, like login_error, aren't replayed.
 WEB_STATE_GROUPS = {

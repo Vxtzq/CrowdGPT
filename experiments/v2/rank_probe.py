@@ -10,12 +10,13 @@ Compares, at MATCHED BYTES, three ways to ship one 512x512 bf16 matrix:
 and reports the relative Frobenius error each recovery leaves behind.
 """
 
-import sys, json
+import json
+import sys
 
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT")
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT/experiments/v2")
-import torch
 import scale_306m as S
+import torch
 
 S.D, S.L, S.H = 512, 12, 8
 S.B = 4

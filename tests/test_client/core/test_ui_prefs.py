@@ -17,9 +17,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from support.stub_client import client
+
 from crowdgpt.client.app import web as cw
 from crowdgpt.client.app import web_app
-from support.stub_client import client
 
 THEME, CSS, ICON = "crowdgpt-theme", "crowdgpt-user-theme", "crowdgpt-favicon"
 _PAGE = "<html><head></head><body><script>page()</script></body></html>"

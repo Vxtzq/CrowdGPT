@@ -1,6 +1,7 @@
 """Causal FP32 attention in tiles of 64 query positions for the GeForce MX250 (2 GiB)."""
 
 import math
+
 import torch
 from torch.nn import functional as F
 from torch.utils.checkpoint import checkpoint

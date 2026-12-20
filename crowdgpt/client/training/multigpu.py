@@ -3,8 +3,8 @@
 import torch
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import accel, hardware, vram_budget, offload_plan
-from crowdgpt.client.model import transformer, crowd_v17
+from crowdgpt.client.device import accel, hardware, offload_plan, vram_budget
+from crowdgpt.client.model import crowd_v17, transformer
 from crowdgpt.client.training import degrade_ladder, trainstep
 
 

@@ -32,9 +32,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from crowdgpt.ng.eval import (
     EvalError,
     build_manifest,
+    load_manifest,
     sha256_file,
     verify_shards,
-    load_manifest,
 )
 
 DEFAULT_TOKENIZER = "Qwen/Qwen3-0.6B"

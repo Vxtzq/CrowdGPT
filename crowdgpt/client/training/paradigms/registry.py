@@ -16,8 +16,8 @@ large round is exactly the population that could make it work; it is never a def
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from collections.abc import Callable
+from dataclasses import dataclass, field
 
 PARADIGMS = ("backprop", "solo", "relora", "dust", "mosaic")
 PENDING = ()
@@ -128,7 +128,8 @@ class Paradigm:
             }
 
         if self.name == "mosaic":
-            from crowdgpt.client.training.paradigms.mosaic import MosaicConfig, attach as mosaic_attach
+            from crowdgpt.client.training.paradigms.mosaic import MosaicConfig
+            from crowdgpt.client.training.paradigms.mosaic import attach as mosaic_attach
 
             return mosaic_attach(
                 model,

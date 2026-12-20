@@ -1,12 +1,16 @@
 """Hardware warm-up at desktop start: cached probe, background refresh, update check."""
 
-import logging, os, threading, time
+import logging
+import os
+import threading
+import time
+
 import torch
 
-from crowdgpt.client.core import launcher
-from crowdgpt.client.device import device_state, hwprobe, hardware
-from crowdgpt.client.transfer import upload
 from crowdgpt.client.app import update_policy
+from crowdgpt.client.core import launcher
+from crowdgpt.client.device import device_state, hardware, hwprobe
+from crowdgpt.client.transfer import upload
 
 log = logging.getLogger("client")
 

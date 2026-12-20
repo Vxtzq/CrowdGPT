@@ -1,6 +1,10 @@
 """The persistent identifier of this machine."""
 
-import json, logging, os, time, uuid
+import json
+import logging
+import os
+import time
+import uuid
 
 from crowdgpt.client.core import launcher, storage
 

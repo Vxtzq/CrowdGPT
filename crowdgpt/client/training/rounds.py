@@ -1,61 +1,67 @@
 """Runs one training round: sequences the steps of a task, with the calibration and accumulation loops."""
 
-import gc, logging, math, os, threading, time
+import gc
+import logging
+import math
+import os
+import threading
+import time
+
 import torch
 
 from crowdgpt.client.core import (
+    config,
+    device_id,
+    envvars,
+    errors,
+    jsonsafe,
     launcher,
     phase_timing,
     profiler,
-    errors,
     storage,
-    device_id,
-    config,
-    jsonsafe,
     throughput,
-    envvars,
-)
-from crowdgpt.client.transfer import (
-    dataset,
-    heartbeat,
-    round_wait,
-    task_fetch,
-    delta_codec,
-    dense_delta,
-    sparse_delta,
-    delta_encode,
-    upload,
-    hf_cache,
-    weights,
-    transport,
 )
 from crowdgpt.client.device import (
-    device_state,
-    memory_probe,
     accel,
-    hardware,
-    optim_capability,
     batch_sizing,
-    placement,
+    device_state,
+    hardware,
+    memory_probe,
     offload_plan,
+    optim_capability,
+    placement,
 )
-from crowdgpt.client.model import tokenizer, crowd_v17
+from crowdgpt.client.model import crowd_v17, tokenizer
 from crowdgpt.client.training import (
-    degrade_ladder,
-    trainstep,
-    model_build,
-    multigpu,
-    offload_adamw,
     adamw,
-    unit_checkpoint,
+    degrade_ladder,
     gradients,
-    projection,
     guard,
     heap,
     learning_rate,
-    task_meta,
-    round_autocast,
     loss_summary,
+    model_build,
+    multigpu,
+    offload_adamw,
+    projection,
+    round_autocast,
+    task_meta,
+    trainstep,
+    unit_checkpoint,
+)
+from crowdgpt.client.transfer import (
+    dataset,
+    delta_codec,
+    delta_encode,
+    dense_delta,
+    heartbeat,
+    hf_cache,
+    round_wait,
+    sparse_delta,
+    task_fetch,
+    transport,
+    upload,
+    weights,
 )
 
 log = logging.getLogger("client")

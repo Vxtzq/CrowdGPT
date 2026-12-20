@@ -28,8 +28,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from crowdgpt.client.app import web_app, web_sink
 from support.stub_client import _Events, _real_sleep, client
+
+from crowdgpt.client.app import web_app, web_sink
 
 _TEMPLATE = (Path(__file__).resolve().parents[3] / "client.html").read_text(encoding="utf-8")
 LANGS = ("en", "fr", "es", "de", "tr")

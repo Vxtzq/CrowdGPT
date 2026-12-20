@@ -50,9 +50,10 @@ def capture(out_dir, client_args):
     sys.path.insert(0, str(REPO))
     import numpy as np
     import torch
+
     import client
     from crowdgpt.client.device import device_state
-    from crowdgpt.client.training import trainstep, guard
+    from crowdgpt.client.training import guard, trainstep
     from crowdgpt.client.transfer import dataset, task_fetch, upload, weights
 
     rec = {

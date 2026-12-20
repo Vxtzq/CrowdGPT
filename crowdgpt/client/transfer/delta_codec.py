@@ -2,7 +2,6 @@
 
 import os
 
-
 # Opt-in 1-bit delta container (see _ngd1_compress). "off" keeps the dense gzip path; a
 # coordinator only accepts "ngd1" once it ships the decoder, so this stays opt-in.
 DELTA_CODEC = (os.environ.get("CROWDGPT_DELTA_CODEC", "off") or "off").strip().lower()

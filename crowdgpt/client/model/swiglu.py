@@ -1,7 +1,7 @@
 """The SwiGLU feed-forward layer."""
 
-from torch import nn
 import torch.nn.functional as F
+from torch import nn
 
 from crowdgpt.client.core import config
 

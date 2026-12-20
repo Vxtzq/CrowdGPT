@@ -1,8 +1,11 @@
 """Opt-in per-round phase timing log."""
 
-import datetime, json, os, threading, time
+import datetime
+import json
+import os
+import threading
+import time
 from pathlib import Path
-
 
 TIMING_ENV_VAR = "CROWDGPT_TIMING_LOG"
 

@@ -1,6 +1,11 @@
 """The measured tokens-per-second estimate reported to the coordinator."""
 
-import json, logging, math, os, threading, time
+import json
+import logging
+import math
+import os
+import threading
+import time
 
 from crowdgpt.client.core import storage
 from crowdgpt.client.device import device_state, hardware

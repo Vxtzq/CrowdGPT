@@ -9,11 +9,15 @@ Sweep delta size: 1..20 AdamW steps at 1e-5..1e-3, replay the SAME delta as fp32
 and as bf16, and judge it with the old rule and the paired rule.
 """
 
-import sys, math
+import math
+import sys
 
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT-Server")
-import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
-from solo_check import paired_margin, judge_paired
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from solo_check import judge_paired, paired_margin
 
 DEV = torch.device("cpu")
 V, D, L, H, T, B, W = 4096, 128, 4, 4, 256, 8, 8

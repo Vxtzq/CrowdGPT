@@ -1,7 +1,7 @@
 """Addresses of the web UI: allowed Host headers, the URLs to show, and the gate that refuses other hosts."""
 
-import logging
 import ipaddress
+import logging
 import socket
 from urllib.parse import urlsplit
 

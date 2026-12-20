@@ -1,10 +1,12 @@
 """Heartbeat to the coordinator while a task runs, and the upload cutoff of a round."""
 
-import math, threading, time
+import math
+import threading
+import time
+
 import requests
 
 from crowdgpt.client.transfer import transport
-
 
 ROUND_UPLOAD_RESERVE_MIN = 3
 

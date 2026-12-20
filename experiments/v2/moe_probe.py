@@ -27,8 +27,8 @@ import time
 
 import numpy as np
 import torch
-from torch import nn
 import torch.nn.functional as F
+from torch import nn
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from crowdgpt.client.training.paradigms import mosaic as crowd_mosaic

@@ -1,10 +1,10 @@
 """Which BLAS library ROCm uses for GEMMs: rocBLAS where hipBLASLt regresses."""
 
 import os
+
 import torch
 
 from crowdgpt.client.device import device_state
-
 
 _ROCM_BLAS_APPLIED = False
 

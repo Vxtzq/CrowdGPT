@@ -1,6 +1,9 @@
 """Sparse engram delta: only the rows that carry the update mass."""
 
-import logging, math, os
+import logging
+import math
+import os
+
 import numpy as np
 import torch
 

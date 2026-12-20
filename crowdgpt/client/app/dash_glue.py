@@ -1,13 +1,19 @@
 """Hands the client's events to the overview dashboard (dash.py) and feeds the page's GPU box."""
 
-import logging, os, shutil, subprocess, threading, time
+import logging
+import os
+import shutil
+import subprocess
+import threading
+import time
 from pathlib import Path
+
 import torch
 
+from crowdgpt.client.app import dash
 from crowdgpt.client.core import storage
 from crowdgpt.client.device import device_state, gpu_pin, hwprobe
 from crowdgpt.client.transfer import client_headers
-from crowdgpt.client.app import dash
 
 log = logging.getLogger("client")
 

@@ -1,8 +1,9 @@
 """Shared-mode projection of the embedding step."""
 
-import datetime, os
-import torch
+import datetime
+import os
 
+import torch
 
 # --- shared-mode projection ---------------------------------------------------------------
 # Measured 2026-11-27 -> 2026-12-04: the wte delta is 90.8% rank-1 and ~80% a constant shift

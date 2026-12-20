@@ -1,6 +1,9 @@
 """Sparse weight delta containers (sk1 / sk2) with error feedback between rounds."""
 
-import gzip, logging, os
+import gzip
+import logging
+import os
+
 import numpy as np
 import torch
 

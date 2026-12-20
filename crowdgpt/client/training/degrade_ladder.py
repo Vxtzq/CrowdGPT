@@ -1,6 +1,6 @@
 """The out-of-memory ladder: the placements to fall back to, in order."""
 
-from crowdgpt.client.core import errors, config
+from crowdgpt.client.core import config, errors
 from crowdgpt.client.device import accel, offload_plan
 
 

@@ -2,10 +2,10 @@
 
 import os
 
-from crowdgpt.client.core import errors, config
-from crowdgpt.client.transfer import delta_codec
+from crowdgpt.client.core import config, errors
 from crowdgpt.client.device import device_state, optim_capability
 from crowdgpt.client.training import learning_rate
+from crowdgpt.client.transfer import delta_codec
 
 
 def _cpu_calibration_batch(x, y, full_sl):

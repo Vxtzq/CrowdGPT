@@ -1,6 +1,9 @@
 """--register and --login from the command line."""
 
-import getpass, logging, os, sys
+import getpass
+import logging
+import os
+import sys
 
 from crowdgpt.client.transfer import accounts
 

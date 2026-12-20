@@ -1,11 +1,13 @@
 """client.html template loading and rendering."""
 
-import json, logging, re
+import json
+import logging
+import re
 from html import escape as _html_escape
 from pathlib import Path
 
-from crowdgpt.client.core import launcher, ui_prefs, config, package_state
 from crowdgpt.client.app import logos, update_policy
+from crowdgpt.client.core import config, launcher, package_state, ui_prefs
 
 log = logging.getLogger("client")
 

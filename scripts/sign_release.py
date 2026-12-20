@@ -20,7 +20,16 @@ with CRLF line ends is refused: clients hash the bytes they download, which must
 Needs:  pip install cryptography      (not a client dependency)
 """
 
-import argparse, base64, datetime, getpass, hashlib, os, re, subprocess, sys, tempfile
+import argparse
+import base64
+import datetime
+import getpass
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent

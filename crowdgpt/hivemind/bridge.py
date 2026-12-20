@@ -15,7 +15,6 @@ Zero-extra-dependency integration module for `Vxtzq/CrowdGPT` (`server.crowdgpt.
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
 import gzip
 import hashlib
 import io
@@ -24,8 +23,9 @@ import math
 import statistics
 import struct
 import sys
-from typing import Any
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
+from typing import Any
 
 try:
     import numpy as np

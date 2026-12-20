@@ -6,7 +6,11 @@ Sweeps lr at L=4 and L=12 under two parametrisations:
 If mup works, the best lr is the same at both depths; under std it moves.
 """
 
-import os, sys, math, time
+import math
+import os
+import sys
+import time
+
 import numpy as np
 import torch
 from torch import nn

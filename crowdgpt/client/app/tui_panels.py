@@ -1,9 +1,8 @@
 """The terminal dashboard's rendering: its panels and layout."""
 
 import datetime
-from crowdgpt.client.app import richlib, tui_text
 
-from crowdgpt.client.app import tui_labels
+from crowdgpt.client.app import richlib, tui_labels, tui_text
 
 
 class DashboardPanels:

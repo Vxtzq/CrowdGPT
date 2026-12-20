@@ -11,11 +11,11 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import struct
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]

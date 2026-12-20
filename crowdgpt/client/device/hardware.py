@@ -1,10 +1,11 @@
 """Choosing the training device: per-backend picks and architecture warnings."""
 
 import logging
+
 import torch
 
 from crowdgpt.client.core import storage
-from crowdgpt.client.device import device_state, accel, gpu_pin, hwprobe
+from crowdgpt.client.device import accel, device_state, gpu_pin, hwprobe
 
 log = logging.getLogger("client")
 

@@ -1,9 +1,14 @@
 """Update consent (off / ask / auto), the between-rounds update check (it waits for the upload in flight before it installs), and the look for a newer release while the window is idle"""
 
-import json, logging, os, threading, time
+import json
+import logging
+import os
+import threading
+import time
+
 import torch
 
-from crowdgpt.client.core import launcher, storage, package_state
+from crowdgpt.client.core import launcher, package_state, storage
 from crowdgpt.client.device import device_state
 from crowdgpt.client.transfer import upload
 

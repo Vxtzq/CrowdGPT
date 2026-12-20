@@ -1,10 +1,11 @@
 """Whether to keep optimizer state in host RAM, and how much host RAM is available for it."""
 
-import os, sys
+import os
+import sys
 from pathlib import Path
 
 from crowdgpt.client.core import config, envvars
-from crowdgpt.client.device import optim_capability, memory_estimate, placement
+from crowdgpt.client.device import memory_estimate, optim_capability, placement
 
 
 def _optim_offload_mode():

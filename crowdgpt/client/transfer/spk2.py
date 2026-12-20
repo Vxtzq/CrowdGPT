@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import struct
+
 import numpy as np
 import torch
-
 
 # =====================================================================================
 # SPK2 — chunk-wise top-k + 2-bit values, the SparseLoCo configuration (arXiv 2508.15706)

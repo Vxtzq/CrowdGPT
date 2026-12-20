@@ -1,11 +1,13 @@
 """Forward pass and chunked cross-entropy over the tied output head."""
 
-import logging, math
+import logging
+import math
+
 import torch
 import torch.nn.functional as F
 
-from crowdgpt.client.core import errors, config, jsonsafe, profiler
-from crowdgpt.client.model import tokenizer, kernels
+from crowdgpt.client.core import config, errors, jsonsafe, profiler
+from crowdgpt.client.model import kernels, tokenizer
 from crowdgpt.client.training import head_projection
 
 log = logging.getLogger("client")
@@ -125,7 +127,7 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=config.LOSS_CHUN
                 )
                 m._mx250_stream_reported = True
             xe = m.forward_features(x, use_chunked=True, use_ckpt=ckpt, stream_dtype=None, head_w=host_weight)
-            from crowdgpt.client.training.lowmem.mx250.budget import choose_rows, gpu_available, BudgetError
+            from crowdgpt.client.training.lowmem.mx250.budget import BudgetError, choose_rows, gpu_available
 
             try:
                 rows = choose_rows(gpu_available(xe.device), 512, 16 * (xe.numel() // xe.size(-1) + xe.size(-1)))

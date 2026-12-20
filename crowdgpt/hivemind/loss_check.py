@@ -12,15 +12,15 @@ Receipt signing, HMAC commitment, `spot_check_picks`, `detection_probability`, `
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
 import hashlib
 import hmac
 import json
 import math
-from pathlib import Path
 import random
-from typing import Any
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
 
 try:
     import numpy as np
@@ -29,8 +29,8 @@ except ImportError:  # pragma: no cover - stdlib-only backend / CI mode
 
 try:
     import torch
-    from torch import nn
     import torch.nn.functional as F
+    from torch import nn
 except ImportError:  # pragma: no cover - stdlib-only backend / CI mode
     torch = None  # type: ignore[assignment]
     nn = None  # type: ignore[assignment]

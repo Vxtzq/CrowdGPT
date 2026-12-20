@@ -1,6 +1,9 @@
 """Resident-memory reading and heap trimming between tasks."""
 
-import ctypes, gc, os, sys
+import ctypes
+import gc
+import os
+import sys
 
 
 def _rss_gb():

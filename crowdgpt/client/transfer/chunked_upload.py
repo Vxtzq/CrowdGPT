@@ -1,6 +1,10 @@
 """Chunked submission of a delta file."""
 
-import io, math, os, time
+import io
+import math
+import os
+import time
+
 import requests
 
 from crowdgpt.client.core import config, errors

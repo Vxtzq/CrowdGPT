@@ -1,10 +1,20 @@
 """Hardware probe in a child process, its on-disk cache, and the list of usable backends and GPUs."""
 
-import hashlib, json, logging, os, platform, subprocess, sys, tempfile, threading, time
+import hashlib
+import json
+import logging
+import os
+import platform
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
 import torch
 
 from crowdgpt.client.core import launcher, storage
-from crowdgpt.client.device import device_state, accel, gpu_pin
+from crowdgpt.client.device import accel, device_state, gpu_pin
 
 log = logging.getLogger("client")
 

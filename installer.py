@@ -574,14 +574,14 @@ def _prepare_qt_icon_early(source_path):
     if not p.exists():
         return False
     try:
-        from PyQt6.QtWidgets import QApplication
-        from PyQt6.QtGui import QIcon, QPixmap, QPainter
         from PyQt6.QtCore import Qt
+        from PyQt6.QtGui import QIcon, QPainter, QPixmap
+        from PyQt6.QtWidgets import QApplication
     except ImportError:
         try:
-            from PySide6.QtWidgets import QApplication
-            from PySide6.QtGui import QIcon, QPixmap, QPainter
             from PySide6.QtCore import Qt
+            from PySide6.QtGui import QIcon, QPainter, QPixmap
+            from PySide6.QtWidgets import QApplication
         except ImportError:
             return False
     try:
@@ -859,8 +859,8 @@ def _webview_backend_ok() -> bool:
         except Exception:
             pass
     try:
-        from qtpy import QtCore
         from PyQt6 import QtWebEngineWidgets
+        from qtpy import QtCore
 
         return True
     except Exception:
@@ -2402,8 +2402,8 @@ StartupNotify=true
                 (1024, "icon_512x512@2x.png"),
             ]
             try:
-                from PyQt6.QtGui import QPixmap, QPainter
                 from PyQt6.QtCore import Qt
+                from PyQt6.QtGui import QPainter, QPixmap
 
                 if src.suffix.lower() == ".svg":
                     from PyQt6.QtSvg import QSvgRenderer

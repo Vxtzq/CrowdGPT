@@ -1,6 +1,8 @@
 """Dashboard preferences kept on disk (theme, favicon)."""
 
-import json, logging, threading
+import json
+import logging
+import threading
 
 from crowdgpt.client.core import storage
 

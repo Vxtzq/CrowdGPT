@@ -124,7 +124,15 @@ os.environ.setdefault("PYTORCH_HIP_ALLOC_CONF", "expandable_segments:False")
 # asked for. One worker still answers any lazy compile; the other 31 are pure overhead.
 os.environ.setdefault("TORCHINDUCTOR_COMPILE_THREADS", "1")
 
-import sys, io, re, base64, hashlib, logging, shutil, subprocess, time
+import base64
+import hashlib
+import io
+import logging
+import re
+import shutil
+import subprocess
+import sys
+import time
 
 _DOCTOR_ONLY = __name__ == "__main__" and "--doctor" in sys.argv[1:]
 if _DOCTOR_ONLY:
@@ -1014,7 +1022,10 @@ def _update_screen_serve(host, port, allowed=None):
     """Serve the update screen at the web UI's address until the returned stop(linger) is called,
     which frees the port for the web UI. GET only: the page, and its status as JSON. A busy port is
     tried again every few seconds and never stops the fetch. Standard library only."""
-    import http.server, json, socket, threading
+    import http.server
+    import json
+    import socket
+    import threading
     from urllib.parse import urlsplit
 
     stop, seen = threading.Event(), [-9.0]
@@ -1628,8 +1639,10 @@ try:
     from crowdgpt.client.core import launcher as _launcher
 
     _launcher.bind(globals())
+    # isort: off
     from crowdgpt.client.app import webviewlib  # before torch, as in the single-file client
     import torch
+    # isort: on
 
     if getattr(torch.version, "hip", None):
         os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:False")
@@ -1647,136 +1660,136 @@ try:
         setattr(sys, _stream_name, _stream)
     del _stream_name, _stream
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
-    from crowdgpt.client.core import (
-        phase_timing,
-        errors,
-        storage,
-        ui_prefs,
-        migration,
-        device_id,
-        filelog,
-        config,
-        jsonsafe,
-        throughput,
-        envvars,
-        profiler,
-        package_state,
-    )
-    from crowdgpt.client.device import (
-        device_state,
-        accel,
-        gpu_pin,
-        hwprobe,
-        hardware,
-        vram_budget,
-        optim_capability,
-        memory_estimate,
-        batch_sizing,
-        placement,
-        offload_plan,
-        autopause,
-        backend_setup,
-        memory_probe,
-        low_vram,
-        rocm_blas,
-    )
-    from crowdgpt.client.model import (
-        param_layout,
-        tokenizer,
-        rotary,
-        kernels,
-        kernel_select,
-        attention,
-        swiglu,
-        transformer_block,
-        engram,
-        compiling,
-        base_weights,
-        embedding,
-        residency,
-        block_runner,
-        transformer,
-        crowd_v17,
-    )
-    from crowdgpt.client.transfer import (
-        download,
-        accounts,
-        delta_codec,
-        transport,
-        client_headers,
-        dataset,
-        heartbeat,
-        round_wait,
-        task_fetch,
-        chunked_upload,
-        dense_delta,
-        sparse_delta,
-        engram_delta,
-        ngd1,
-        upload,
-        hf_cache,
-        weights,
-        delta_encode,
-    )
-    from crowdgpt.client.training import (
-        head_projection,
-        degrade_ladder,
-        mtp_hook,
-        paradigm_hook,
-        offload_adamw,
-        engram_adam,
-        adamw,
-        unit_checkpoint,
-        gradients,
-        projection,
-        warmup,
-        guard,
-        heap,
-        learning_rate,
-        task_meta,
-        loss_summary,
-        round_autocast,
-        cross_entropy,
-        trainstep,
-        model_build,
-        multigpu,
-        rounds,
-    )
     from crowdgpt.client.app import (
-        webviewlib,
-        richlib,
-        icons,
-        logos,
-        win_icon,
-        event_sink,
-        tui_text,
-        run_control,
-        arguments,
-        stall_watchdog,
-        ui_watchdog,
         account_cli,
         api_account,
         api_devices,
+        api_training,
+        api_updates,
+        arguments,
+        cli,
+        dash,
+        dash_glue,
+        doctor,
+        doctor_probes,
+        doctor_report,
+        event_sink,
+        gui,
+        headless,
+        hw_warmup,
+        icons,
+        jsapi,
+        logos,
+        richlib,
+        run_control,
+        stall_watchdog,
+        tui,
         tui_events,
         tui_keys,
         tui_labels,
         tui_panels,
-        tui,
+        tui_text,
+        ui_watchdog,
         update_policy,
-        webpage,
-        hw_warmup,
-        doctor_probes,
-        doctor_report,
-        doctor,
-        api_updates,
-        api_training,
-        dash,
-        dash_glue,
-        jsapi,
-        gui,
-        headless,
         web_runner,
-        cli,
+        webpage,
+        webviewlib,
+        win_icon,
+    )
+    from crowdgpt.client.core import (
+        config,
+        device_id,
+        envvars,
+        errors,
+        filelog,
+        jsonsafe,
+        migration,
+        package_state,
+        phase_timing,
+        profiler,
+        storage,
+        throughput,
+        ui_prefs,
+    )
+    from crowdgpt.client.device import (
+        accel,
+        autopause,
+        backend_setup,
+        batch_sizing,
+        device_state,
+        gpu_pin,
+        hardware,
+        hwprobe,
+        low_vram,
+        memory_estimate,
+        memory_probe,
+        offload_plan,
+        optim_capability,
+        placement,
+        rocm_blas,
+        vram_budget,
+    )
+    from crowdgpt.client.model import (
+        attention,
+        base_weights,
+        block_runner,
+        compiling,
+        crowd_v17,
+        embedding,
+        engram,
+        kernel_select,
+        kernels,
+        param_layout,
+        residency,
+        rotary,
+        swiglu,
+        tokenizer,
+        transformer,
+        transformer_block,
+    )
+    from crowdgpt.client.training import (
+        adamw,
+        cross_entropy,
+        degrade_ladder,
+        engram_adam,
+        gradients,
+        guard,
+        head_projection,
+        heap,
+        learning_rate,
+        loss_summary,
+        model_build,
+        mtp_hook,
+        multigpu,
+        offload_adamw,
+        paradigm_hook,
+        projection,
+        round_autocast,
+        rounds,
+        task_meta,
+        trainstep,
+        unit_checkpoint,
+        warmup,
+    )
+    from crowdgpt.client.transfer import (
+        accounts,
+        chunked_upload,
+        client_headers,
+        dataset,
+        delta_codec,
+        delta_encode,
+        dense_delta,
+        download,
+        engram_delta,
+        heartbeat,
+        hf_cache,
+        ngd1,
+        round_wait,
+        sparse_delta,
+        task_fetch,
+        transport,
+        upload,
+        weights,
     )
 
     package_state._note_package_state()  # dev mode: are these the files of the signed release?

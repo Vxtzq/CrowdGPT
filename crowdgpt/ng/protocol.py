@@ -25,11 +25,11 @@ import hashlib
 import json
 import re
 import secrets
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
-from collections.abc import Mapping, Sequence
 
 SCHEMA_VERSION = "ng-1"
 

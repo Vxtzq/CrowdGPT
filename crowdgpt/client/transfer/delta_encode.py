@@ -1,10 +1,14 @@
 """Encodes a trained model as the delta file to upload: engram rows, base codec, header."""
 
-import json, os, struct, tempfile
+import json
+import os
+import struct
+import tempfile
+
 import numpy as np
 
 from crowdgpt.client.core import config, storage
-from crowdgpt.client.transfer import delta_codec, dense_delta, sparse_delta, engram_delta, ngd1
+from crowdgpt.client.transfer import delta_codec, dense_delta, engram_delta, ngd1, sparse_delta
 
 
 def encode(model, iw, iew, task_fields, submit_extra, emit):

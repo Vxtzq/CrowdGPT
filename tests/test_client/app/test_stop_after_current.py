@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support.stub_client import SERVER, _Events, _FastEvent, _fast_sleep, _response, client
+from support.stub_client import SERVER, _Events, _fast_sleep, _FastEvent, _response, client
 
 ROUNDS_SAFETY = 3
 
@@ -275,7 +275,8 @@ class WaitEscapeOnStop(unittest.TestCase):
 
 class StopAfterCurrentUiAndReplay(unittest.TestCase):
     def test_client_html_has_balanced_divs_and_unique_ids(self):
-        import collections, re
+        import collections
+        import re
 
         html = (Path(__file__).resolve().parents[3] / "client.html").read_text(encoding="utf-8")
         body = html.split("<script", 1)[0]

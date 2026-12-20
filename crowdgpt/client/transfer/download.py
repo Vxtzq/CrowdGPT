@@ -1,8 +1,12 @@
 """Resumable file download with progress, deduplicated across processes by a lock file."""
 
-import os, sys, threading, time
+import os
+import sys
+import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
+
 import requests
 
 from crowdgpt.client.core import storage

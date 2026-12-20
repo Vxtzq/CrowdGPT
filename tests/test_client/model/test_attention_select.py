@@ -495,6 +495,7 @@ class InductorSupportTest(_Clean):
         # The build moved to model_build.build_with_oom_retry: the round hands it (ua, ad), and it hands
         # that on to _build_model unchanged.
         import ast
+
         from support.client_files import module_source
 
         def calls_in(module, function, callee):

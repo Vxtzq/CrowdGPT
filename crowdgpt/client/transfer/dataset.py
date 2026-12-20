@@ -1,12 +1,17 @@
 """Streaming token-shard dataset."""
 
-import json, logging, struct, threading, time
+import json
+import logging
+import struct
+import threading
+import time
+
 import numpy as np
 import requests
 import torch
 
 from crowdgpt.client.core import config
-from crowdgpt.client.transfer import transport, client_headers
+from crowdgpt.client.transfer import client_headers, transport
 
 log = logging.getLogger("client")
 

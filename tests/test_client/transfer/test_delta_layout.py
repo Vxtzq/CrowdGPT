@@ -16,9 +16,8 @@ from __future__ import annotations
 import contextlib
 import io
 import sys
-from pathlib import Path
-
 import unittest
+from pathlib import Path
 
 # The repo's CI job is deliberately standard-library only (no pytest, no torch),
 # and runs `python -m unittest discover`. Skip this module there instead of
@@ -36,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support.delta_models import DEV, DIM, LAYERS, VOCAB, _Block, _Fake, _decode, _quiet, _server_vector, _write
+from support.delta_models import DEV, DIM, LAYERS, VOCAB, _Block, _decode, _Fake, _quiet, _server_vector, _write
 
 with _quiet():
     import client as C

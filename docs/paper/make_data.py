@@ -4,7 +4,11 @@ Run it to refresh the snapshot, then ./build.sh to redraw. Only aggregate figure
 losses, steps and lags, never names.
 """
 
-import json, math, pathlib, statistics, urllib.request
+import json
+import math
+import pathlib
+import statistics
+import urllib.request
 
 API = "https://server.crowdgpt.net"
 OUT = pathlib.Path(__file__).parent / "data"

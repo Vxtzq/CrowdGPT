@@ -1,6 +1,9 @@
 """Rotating client log file with secrets redacted."""
 
-import logging, os, re, sys
+import logging
+import os
+import re
+import sys
 from logging.handlers import RotatingFileHandler
 
 from crowdgpt.client.core import launcher, storage

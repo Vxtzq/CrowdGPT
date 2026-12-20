@@ -1,10 +1,11 @@
 """Command-line arguments."""
 
-import argparse, os
+import argparse
+import os
 
-from crowdgpt.client.core import launcher, config
-from crowdgpt.client.device import gpu_pin
 from crowdgpt.client.app import update_policy
+from crowdgpt.client.core import config, launcher
+from crowdgpt.client.device import gpu_pin
 
 
 def parse_args():

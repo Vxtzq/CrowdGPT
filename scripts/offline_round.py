@@ -89,8 +89,9 @@ def child_weights(copy_dir, overrides, out_dir):
     config = _enter_copy(copy_dir, overrides)
     sys.argv = ["client.py", "--headless", "--no-update"]
     import torch
-    import client
     from safetensors.torch import save_file
+
+    import client
     from crowdgpt.client.device import device_state
     from crowdgpt.client.model import param_layout, transformer
 
@@ -243,11 +244,11 @@ def run(
     `environ` adds variables to the client's environment (the test of a proxy sets HTTPS_PROXY this way)."""
     sys.path.insert(0, str(REPO))
     sys.path.insert(0, str(REPO / "tests"))
-    from support import fake_coordinator
-    from support.client_files import copy_client
-
     # A private copy of the config module: the overrides must not reach the caller's own crowdgpt package.
     import importlib.util
+
+    from support import fake_coordinator
+    from support.client_files import copy_client
 
     spec = importlib.util.spec_from_file_location(
         "_offline_round_config", REPO / "crowdgpt" / "client" / "core" / "config.py"

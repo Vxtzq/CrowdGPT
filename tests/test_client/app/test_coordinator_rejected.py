@@ -27,21 +27,20 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from support.stub_client import (
+    _STUBBED,
+    _TMP,
     SERVER,
     _Events,
-    _FastEvent,
-    _NeverClosedBytesIO,
-    _STUBBED,
     _fast_sleep,
+    _FastEvent,
     _install_stubs,
     _load_client,
+    _NeverClosedBytesIO,
     _real_sleep,
     _response,
     _stub,
-    _TMP,
     client,
 )
-
 
 # ── fake HTTP ──────────────────────────────────────────────────────────────────────────────────────
 

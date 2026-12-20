@@ -1,11 +1,11 @@
 """Low-VRAM CUDA mode: when it turns on, its limits, and when a cohort OOM switches to it."""
 
 import os
+
 import torch
 
 from crowdgpt.client.device import device_state
 from crowdgpt.client.model import kernels
-
 
 # Low-VRAM CUDA mode (the path first tested on the GeForce MX250): 64-query attention tiles, the tied
 # vocabulary weight in RAM, chunked CPU AdamW and paged Engram moments (mx250_*.py modules).

@@ -1,7 +1,7 @@
 """Which parts of a model live on the device: moving blocks and the head between GPU and RAM."""
 
-from crowdgpt.client.model import compiling
 from crowdgpt.client.core import config
+from crowdgpt.client.model import compiling
 
 
 def _place_head(model):

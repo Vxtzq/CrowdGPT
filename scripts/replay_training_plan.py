@@ -9,8 +9,8 @@ import ast
 import json
 import math
 from pathlib import Path
-from statistics import median
 from runpy import run_path
+from statistics import median
 from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]

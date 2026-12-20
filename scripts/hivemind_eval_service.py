@@ -47,10 +47,10 @@ import os
 import sys
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from collections.abc import Callable, Mapping
 
 REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:

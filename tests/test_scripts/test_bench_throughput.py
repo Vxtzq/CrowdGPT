@@ -90,6 +90,7 @@ class VramBudgetTests(unittest.TestCase):
 
     def setUp(self):
         from unittest import mock
+
         import bench_throughput as bt
 
         self.bt = bt
@@ -164,6 +165,7 @@ class ProfileTests(unittest.TestCase):
 
     def _run(self, force_splitk=False):
         from unittest import mock
+
         import bench_throughput as bt
 
         client = bt.load_client_module(REPO_ROOT)
@@ -210,6 +212,7 @@ class ProfileTests(unittest.TestCase):
 
     def test_split_k_head_backward_is_split_and_exact(self):
         from unittest import mock
+
         import bench_throughput as bt
 
         client, _, prof = self._run(force_splitk=True)
@@ -236,6 +239,7 @@ class CompareTests(unittest.TestCase):
 
     def _toy(self):
         from unittest import mock
+
         import bench_throughput as bt
 
         client = bt.load_client_module(REPO_ROOT)
@@ -332,6 +336,7 @@ class CompareTests(unittest.TestCase):
 
     def test_cli_checks_the_kernels_before_the_slow_build(self):
         from unittest import mock
+
         import bench_throughput as bt
 
         with mock.patch.object(bt, "build", side_effect=AssertionError("built")), self.assertRaises(SystemExit):
@@ -339,6 +344,7 @@ class CompareTests(unittest.TestCase):
 
     def test_cli_compare_uses_short_runs_and_skips_the_main_run(self):
         from unittest import mock
+
         import bench_throughput as bt
 
         _, client, model = self._toy()
@@ -377,6 +383,7 @@ class AccumTests(unittest.TestCase):
 
     def _toy(self):
         from unittest import mock
+
         import bench_throughput as bt
 
         client = bt.load_client_module(REPO_ROOT)
@@ -444,6 +451,7 @@ class AccumTests(unittest.TestCase):
 
     def test_cli_defaults_to_the_clients_window(self):
         from unittest import mock
+
         import bench_throughput as bt
 
         _, client, model = self._toy()

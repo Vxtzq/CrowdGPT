@@ -1,9 +1,11 @@
 """Login, registration, the saved session token, and what to do when the coordinator rejects it."""
 
-import json, time
+import json
+import time
+
 import requests
 
-from crowdgpt.client.core import storage, config
+from crowdgpt.client.core import config, storage
 
 
 def _save_auth_token(server, username, token, remember=True):

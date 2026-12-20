@@ -1,6 +1,9 @@
 """1-bit delta container."""
 
-import os, struct, zlib
+import os
+import struct
+import zlib
+
 import numpy as np
 import torch
 

@@ -3,7 +3,7 @@
 import time
 
 from crowdgpt.client.core import errors
-from crowdgpt.client.transfer import transport, heartbeat
+from crowdgpt.client.transfer import heartbeat, transport
 
 
 def wait_for_round(srv, h, se, emit, stop_after=None):

@@ -1,11 +1,14 @@
 """The web UI runner (--web)."""
 
-import logging, os, threading, webbrowser
+import logging
+import os
+import threading
+import webbrowser
 
+from crowdgpt.client.app import dash_glue, headless, hw_warmup, jsapi, stall_watchdog, webpage
 from crowdgpt.client.core import storage
-from crowdgpt.client.transfer import accounts, upload
 from crowdgpt.client.model import tokenizer
-from crowdgpt.client.app import jsapi, webpage, headless, stall_watchdog, hw_warmup, dash_glue
+from crowdgpt.client.transfer import accounts, upload
 
 log = logging.getLogger("client")
 

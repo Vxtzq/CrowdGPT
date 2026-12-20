@@ -32,16 +32,16 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tests"))
 sys.path.insert(0, str(REPO / "scripts"))
-from support import fake_coordinator
 import offline_round
+from support import fake_coordinator
 
 try:
     import numpy as np
 except ImportError:  # pragma: no cover - the stub job has no wheels
     np = None
 try:
-    import torch
     import safetensors
+    import torch
 
     _TORCH = np is not None
 except Exception:  # pragma: no cover - not installed, or a build whose libraries are missing

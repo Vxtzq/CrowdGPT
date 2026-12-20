@@ -1,6 +1,7 @@
 """Guarded optimizer step: never let NaN or Inf reach the weights or the upload."""
 
 import logging
+
 import torch
 
 from crowdgpt.client.core import errors

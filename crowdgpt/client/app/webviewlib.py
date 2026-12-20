@@ -1,7 +1,8 @@
 """Optional pywebview import. Imported before torch, as in the single-file client, so the GUI toolkit loads first."""
 
-import logging, os, sys
-
+import logging
+import os
+import sys
 
 # Linux/WebKitGTK: a white, empty window usually means the web view lost its GPU context (NVIDIA drivers, or VRAM taken
 # by training). The dashboard is simple, so render it in software and keep the GPU for training.
