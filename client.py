@@ -415,6 +415,8 @@ class AuthRejected(Exception): pass
 class CohortAbort(Exception): pass
 class CohortMemoryAbort(CohortAbort):
     """A cohort round ran out of accelerator memory (the round cannot fall back to CPU)."""
+class CohortKernelAbort(CohortAbort):
+    """In-cohort DeltaNet kernel ('fla') failure that recovers by rejoining next round as 'torch'."""
 class ArchIncompatible(Exception): pass
 class CoordinatorRejected(Exception):
     def __init__(self, message, status=None): super().__init__(message); self.status = status   # HTTP 403 or 426
@@ -1149,7 +1151,7 @@ def _load_v17_tokenizer_worker():
         ]
         for repo, subfolder in candidates:
             try:
-                kw = {"trust_remote_code": True}
+                kw = {"trust_remote_code": False}
                 if subfolder: kw["subfolder"] = subfolder
                 tok = AutoTokenizer.from_pretrained(repo, **kw)
                 if 60000 <= len(tok) <= 70000:
@@ -2752,6 +2754,59 @@ def recommend_batch_size(sl=MAX_SEQ_LEN, force_mode=None):
     if train_backend == "CPU": best = min(best, 2)
     return best
 
+def estimate_vram_bytes_v17(bs, sl=4096, u8=True, model_cfg=None):
+    """Conservative VRAM estimate for Crowd-v1.7 (6+8x2+6, 661M core, 65k vocab, 4096 ctx)."""
+    cfg = model_cfg if isinstance(model_cfg, dict) else {}
+    dim = int(cfg.get("dim", 1536))
+    vocab = int(cfg.get("vocabSize", 65536))
+    d_ff = int(cfg.get("mlpHidden", 4352))
+    n_entry = int(cfg.get("numEntryLayers", 6))
+    n_core = int(cfg.get("numCoreLayers", 8))
+    n_exit = int(cfg.get("numExitLayers", 6))
+    n_loops = int(cfg.get("numLoops", 2))
+    n_phys = n_entry + n_core + n_exit
+    n_eff = int(cfg.get("effectiveLayers", n_entry + n_core * n_loops + n_exit))
+    ce_chunk = max(32, int(cfg.get("chunkedCeTokens", 1024)))
+    # Core weights + gradients + optimizer state (~661M params at default 6+8x2+6, d_ff=4352)
+    head_params = vocab * dim
+    per_block = dim * d_ff * 3 + dim * dim * 4
+    total_core = head_params + n_phys * per_block + (dim * d_ff * 3 + dim * dim * 2)  # +MTP/engram proj
+    param_bytes = total_core * (4 + 4 + (2 if u8 else 8))
+    # Activations with checkpointing at sl=4096 (28 effective boundaries + 1 recomputed layer)
+    act = n_eff * bs * sl * dim * 4 + bs * sl * (dim * 14 + d_ff * 3) * 4
+    # Chunked CE logits buffer is bounded by min(bs * sl, ce_chunk) tokens
+    loss = min(bs * sl, ce_chunk) * vocab * 4
+    workspace = int(ALLOCATOR_RESERVE_GB * 1024**3)
+    return int(param_bytes + act + loss + workspace)
+
+def recommend_batch_size_v17(sl=4096, force_mode=None, model_cfg=None):
+    """Batch size recommendation sized for Crowd-v1.7 (default 4096 context)."""
+    if force_mode == "adamw8bit":
+        u8 = True
+    elif force_mode == "adamw32":
+        u8 = False
+    else:
+        u8 = _optimizer_8bit_available(train_backend)
+    budget_gb = float(memory_config["ram_gb"])
+    rocm_cap = 0
+    if train_backend == "ROCM":
+        try:
+            frac = float(os.environ.get("CROWDGPT_ROCM_VRAM_FRACTION", "0.85"))
+            if 0.5 <= frac <= 1.0 and not memory_config.get("unified"):
+                budget_gb *= frac
+        except (TypeError, ValueError): pass
+        raw_cap = os.environ.get("CROWDGPT_ROCM_BATCH", "").strip()
+        if raw_cap:
+            try: rocm_cap = max(1, min(8, int(raw_cap)))
+            except ValueError: rocm_cap = 0
+    budget = int(budget_gb * 1024**3); best = 1
+    for bs in ALLOWED_BATCH_SIZES:
+        if estimate_vram_bytes_v17(bs, sl, u8, model_cfg=model_cfg) <= budget: best = bs
+        else: break
+    if rocm_cap: best = min(best, rocm_cap)
+    if train_backend == "CPU": best = min(best, 2)
+    return best
+
 def _predict_optim(backend, force_mode=None):
     """Returns the effective optimizer name. force_mode overrides native preference.
     - force_mode=None → native (8bit if available, else 32)
@@ -2979,6 +3034,8 @@ def _is_v17_model_cfg(cfg):
 def _hardware_headers(force_mode=None):
     try: bs = recommend_batch_size(MAX_SEQ_LEN, force_mode=force_mode)
     except Exception: bs = 1
+    try: bs_v17 = recommend_batch_size_v17(4096, force_mode=force_mode)
+    except Exception: bs_v17 = 1
     gpu = _accel_name()
     try:
         _ua, _ad = _pick_autocast(train_backend); autocast_str = "bf16" if _ua else "fp32"
@@ -3033,6 +3090,8 @@ def _hardware_headers(force_mode=None):
         # client support and pair fla-core vs pure-PyTorch DeltaNet cohorts cleanly.
         "X-Client-Model-Versions": ",".join(SUPPORTED_MODEL_VERSIONS),
         "X-Client-DeltaNet-Kernel": _detect_deltanet_kernel(),
+        "X-Client-Batch-Size-V17": str(bs_v17),
+        "X-Client-Batch-Size-Declared-V17": str(int(_BS_STATE.get("declared_v17") or bs_v17)),
         "X-Client-Device":    DEVICE_ID,
         "X-Client-Compute-Cap": _cc,   # NEW
         "X-Client-Version":   CLIENT_VERSION,
@@ -9906,7 +9965,10 @@ class _v17_CompactEngramTable(nn.Module):
         uq, inv = torch.unique(both, return_inverse=True)
         cr = self.table(uq)
         n = bsz * seqlen
-        e = 0.5 * (cr[inv[:n]] + cr[inv[n:]]).view(bsz, seqlen, self.engram_dim)
+        # Same values as cr[inv], whose CPU backward adds repeated rows across threads in
+        # arbitrary order; F.embedding accumulates in a fixed deterministic order (see #367).
+        gathered = F.embedding(inv, cr)
+        e = 0.5 * (gathered[:n] + gathered[n:]).view(bsz, seqlen, self.engram_dim)
         e = e.to(device=self.device, dtype=target_dtype)
         return torch.tanh(self.gate).to(target_dtype) * self.proj(self.norm(e))
 
@@ -9992,9 +10054,12 @@ class _v17_GatedDeltaNetAttention(nn.Module):
                 out_f = self.o_norm(o_fla.to(orig_dtype)) * g_out_f.to(orig_dtype)
                 return self.proj(out_f.reshape(b, t, self.inner_dim))
             if strict_fla:
-                raise CohortAbort("fla-core DeltaNet kernel failed inside a 'fla' cohort; aborting round to preserve cross-check parity (will rejoin as 'torch').")
+                raise CohortKernelAbort("fla-core DeltaNet kernel failed inside a 'fla' cohort; aborting round to preserve cross-check parity (rejoining next round as 'torch').")
         elif strict_fla:
-            raise CohortAbort(f"Cohort requires 'fla' DeltaNet kernel, but fla is unavailable/incompatible for dtype={fla_dtype} on {h.device}.")
+            if fla_dtype in (torch.bfloat16, torch.float16):
+                global _FLA_DELTANET_FAILED
+                _FLA_DELTANET_FAILED = True
+            raise CohortKernelAbort(f"Cohort requires 'fla' DeltaNet kernel, but fla is unavailable/incompatible for dtype={fla_dtype} on {h.device}; rejoining next round as 'torch'.")
 
         # Universal deterministic pure-PyTorch chunkwise WY recurrence (FP32 internal state)
         q = F.normalize(q_raw.view(b, t, nh, hd).transpose(1, 2).float(), p=2, dim=-1, eps=1e-6)
@@ -11704,7 +11769,7 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=LOSS_CHUNK):
 # halving used to look like a different machine and the delta got flagged as a
 # cross-check outlier. Declared is what we sized for; downscales count the
 # reductions, so the coordinator can tell "small card" from "claiming to be big".
-_BS_STATE = {"declared": 0, "downscales": 0}
+_BS_STATE = {"declared": 0, "declared_v17": 0, "downscales": 0}
 
 _OOM_MARKERS = ("out of memory", "cublas_status_alloc_failed", "cudnn_status_alloc_failed",
                 "cublas_status_not_initialized", "cusolver_status_alloc_failed")
@@ -13944,8 +14009,10 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             start_v17_tokenizer_loader()
         cc_dn_kernel = ((md.get("crossCheck") or {}).get("targetDeltaNetKernel") if cohort_mode else "auto") if is_v17 else None
         if is_v17 and cohort_mode and cc_dn_kernel == "fla" and (not ua or not _v17_fla_compatible_for_device(train_device)):
-            emit('log', "[COHORT] server requires 'fla' DeltaNet kernel, but fla is unavailable on this device/dtype — aborting round")
-            return
+            if ua:
+                global _FLA_DELTANET_FAILED
+                _FLA_DELTANET_FAILED = True
+            raise CohortKernelAbort("server assigned 'fla' DeltaNet kernel, but fla is unavailable on this device/dtype; rejoining next round as 'torch'.")
         _beta_step = _emb_shared_beta(md.get("createdAt"), override=(model_cfg or {}).get("embShared"))
         dc = md.get("datasetConfig", {}); sc = md.get("shardConfig", {}); slot = sc.get("slot", 0)
         if cohort_mode: slot = int(cc_seed or 0)   # same for every pool member (identical shard), different for every pool
@@ -13954,8 +14021,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                                    token_bytes=int(dc.get("tokenBytes", 2 if is_v17 else 4) or (2 if is_v17 else 4)))   # the pool's targets, not a local bs: every member must size the slice alike
         if cohort_mode: emit('log', f"[COHORT] chunk {ds.ci}: reading bytes {ds.off:,}-{min(ds.off + ds.sub_size, ds.chunk_size) - 1:,} of {ds.chunk_size:,} ({ds.n:,} windows for {cc_steps} steps x bs {cc_bs}, none repeated until all are read; same slice and order for all members)")
 
-        _bs_est = recommend_batch_size(sl, force_mode=optim_mode)
+        _bs_est = (recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg)
+                   if is_v17 else recommend_batch_size(sl, force_mode=optim_mode))
         _BS_STATE["declared"] = int(_bs_est)
+        if is_v17:
+            _BS_STATE["declared_v17"] = int(_bs_est)
         _BS_STATE["downscales"] = 0
         bs = _bs_est
         predegrade = False
@@ -15046,6 +15116,9 @@ class Api:
                 self.emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {LOW_VRAM_GB:g} GB) from the next round.")
                 self.set_vram(LOW_VRAM_GB); self.emit('vram', {'current': self.vram_gb})
                 self._hw_changed = True; fails += 1
+            except CohortKernelAbort as e:
+                self.emit('log', f"⚠️ {e}")
+                self._hw_changed = True; fails += 1
             except CohortAbort as e:
                 self.emit('log', f"Training stopped: {e} Choose another backend or retry when compatible work is available.")
                 self.emit('status', 'idle')
@@ -15985,6 +16058,11 @@ def _run_headless(args, emit, dashboard=None, control=None):
         except CoordinatorRejected:
             _join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None)); return 7   # let an earlier round's upload finish; if the user quit, wait at most 15s (a second Ctrl+C force-quits)
         except CohortAbort as e:
+            if isinstance(e, CohortKernelAbort):
+                emit('log', f"⚠️ {e}")
+                round_count -= 1
+                stop_event.wait(timeout=10.0)
+                continue
             if isinstance(e, CohortMemoryAbort) and _low_vram_fallback_ok():
                 emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {LOW_VRAM_GB:g} GB) for the next round.")
                 args.vram_gb = LOW_VRAM_GB

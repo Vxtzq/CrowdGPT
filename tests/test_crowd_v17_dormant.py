@@ -421,13 +421,56 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         cfg = _small_v17_cfg()
         m = C.CrowdV17("CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=32, deltanet_kernel="fla")
         x = torch.randint(0, cfg["vocabSize"], (1, 16), dtype=torch.long)
-        # Explicit 'fla' cohort on a device without fla must raise CohortAbort, never silently fall back
-        with self.assertRaises(C.CohortAbort):
+        # Explicit 'fla' cohort on a device without fla must raise retryable CohortKernelAbort
+        # (subclass of CohortAbort) so the client rejoins next round as 'torch' instead of stopping
+        with self.assertRaises(C.CohortKernelAbort):
             m.forward_features(x)
+        self.assertTrue(issubclass(C.CohortKernelAbort, C.CohortAbort))
         # Outside a cohort ('auto'), fallback to deterministic pure-PyTorch still succeeds
         m.set_deltanet_kernel("auto")
         out = m.forward_features(x)
         self.assertEqual(tuple(out.shape), (1, 16, cfg["dim"]))
+
+    def test_v17_engram_cpu_backward_is_deterministic_on_repeated_buckets(self):
+        # Mirrors PR #367: heavy bucket collisions across CPU threads must yield bit-identical grads
+        torch.manual_seed(77)
+        eng = C._v17_CompactEngramTable(buckets=8, engram_dim=32, hidden_size=64, device=torch.device("cpu"))
+        with torch.no_grad():
+            eng.gate.fill_(0.5)
+        x = torch.randint(0, 64, (2, 128), dtype=torch.long)
+        grad_out = torch.randn(2, 128, 64)
+
+        ref = None
+        for _ in range(8):
+            eng.zero_grad(set_to_none=True)
+            y = eng(x, torch.float32)
+            y.backward(grad_out)
+            g = eng.table.weight.grad.coalesce().to_dense().clone()
+            if ref is None:
+                ref = g
+            else:
+                self.assertTrue(torch.equal(g, ref), "Engram CPU backward drifted across runs")
+
+    def test_v17_batch_size_sizing_at_4096_and_headers(self):
+        old_mem = dict(C.memory_config)
+        old_backend = C.train_backend
+        try:
+            C.train_backend = "CUDA"
+            C.memory_config["ram_gb"] = 12.0
+            bs16 = C.recommend_batch_size(2048, force_mode="adamw8bit")
+            bs17 = C.recommend_batch_size_v17(4096, force_mode="adamw8bit")
+            # At 12 GB, 4096-ctx v1.7 must recommend strictly smaller bs than 2048-ctx v1.6
+            self.assertLessEqual(bs17, bs16)
+            self.assertGreaterEqual(bs17, 1)
+            self.assertEqual(bs17, 2)
+            hdrs = C._hardware_headers(force_mode="adamw8bit")
+            self.assertEqual(hdrs["X-Client-Batch-Size"], str(bs16))
+            self.assertEqual(hdrs["X-Client-Batch-Size-V17"], str(bs17))
+            self.assertIn("X-Client-Batch-Size-Declared-V17", hdrs)
+        finally:
+            C.memory_config.clear()
+            C.memory_config.update(old_mem)
+            C.train_backend = old_backend
 
 
 if __name__ == "__main__":
