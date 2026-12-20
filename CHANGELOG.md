@@ -31,7 +31,7 @@ release is signed. The format follows Keep a Changelog 1.1.0, with New in place 
 
 ## 4.34 - 2026-12-19
 
-Internal changes only.
+The same program as 4.33 with a new version number. The memory fix announced with it arrived in 4.35.
 
 ## 4.33 - 2026-12-18
 
