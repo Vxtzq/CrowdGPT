@@ -515,6 +515,115 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         self.assertEqual(ckpt_80, 0)
         self.assertFalse(loss_ckpt_80)
 
+    def test_release_task_on_coordinator_posts_task_id_and_handles_errors(self):
+        from unittest import mock
+
+        calls = []
+
+        class _Resp:
+            def __init__(self, status_code, body=None):
+                self.status_code = status_code
+                self._body = body or {}
+            def json(self):
+                return self._body
+
+        def _fake_post(url, params=None, headers=None, timeout=None):
+            calls.append((url, params, headers, timeout))
+            return _Resp(200, {"status": "ok", "released": True})
+
+        logs = []
+        with mock.patch.object(C.requests, "post", side_effect=_fake_post):
+            ok = C._release_task_on_coordinator(
+                "https://coord.example",
+                {"Authorization": "Bearer tok", "X-Client-Device": "dev1"},
+                "round_1_p42",
+                emit=lambda k, v: logs.append((k, v)),
+            )
+        self.assertTrue(ok)
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0][0].endswith("/fl/task/release"))
+        self.assertEqual(calls[0][1], {"taskId": "round_1_p42"})
+        self.assertEqual(calls[0][2]["X-Client-Device"], "dev1")
+
+        # Network errors and 409 must never raise and mask CohortKernelAbort
+        with mock.patch.object(C.requests, "post", side_effect=RuntimeError("boom")):
+            self.assertFalse(C._release_task_on_coordinator("https://coord.example", {}, "round_1_p42"))
+        with mock.patch.object(C.requests, "post", return_value=_Resp(409)):
+            self.assertFalse(C._release_task_on_coordinator("https://coord.example", {}, "round_1_p42"))
+
+    def test_cohort_kernel_abort_releases_task_and_switches_to_torch(self):
+        import threading
+        from unittest import mock
+
+        released = []
+
+        class _FakeHB:
+            def __init__(self, *a, **kw):
+                self.tid = None
+            def start(self):
+                pass
+            def should_stop(self):
+                return False
+            def close(self):
+                return None
+
+        md = {
+            "taskId": "round_3_p99",
+            "globalStep": 10,
+            "currentRound": 3,
+            "modelVersion": "v1.7",
+            "modelSize": 100,
+            "engramParams": 0,
+            "modelConfig": _small_v17_cfg(),
+            "weights": {"source": "huggingface"},
+            "crossCheck": {
+                "enabled": True,
+                "targetSeed": 7,
+                "targetLocalSteps": 4,
+                "targetBatchSize": 1,
+                "targetAccumSteps": 1,
+                "targetAutocast": "bf16",
+                "targetOptimizer": "adamw_fp32",
+                "targetDeltaNetKernel": "fla",
+            },
+        }
+        old_failed = C._FLA_DELTANET_FAILED
+        old_has = C._HAS_FLA_DELTANET
+        old_engram = C.ENGRAM_ACTIVE
+        old_use_hf = C.USE_HF_WEIGHTS
+        old_backend = C.train_backend
+        old_device = C.train_device
+        try:
+            C._FLA_DELTANET_FAILED = False
+            C._HAS_FLA_DELTANET = True
+            C.ENGRAM_ACTIVE = False
+            C.USE_HF_WEIGHTS = True
+            C.train_backend = "CUDA"
+            C.train_device = torch.device("cpu")
+            with mock.patch.object(C, "wait_for_round", return_value={"current_round": 3}), \
+                 mock.patch.object(C, "HeartbeatManager", _FakeHB), \
+                 mock.patch.object(C, "fetch_task_metadata", return_value=md), \
+                 mock.patch.object(C, "fetch_weights_from_hf", return_value=(torch.zeros(100, dtype=torch.bfloat16), None)), \
+                 mock.patch.object(C, "prune_hf_cache"), \
+                 mock.patch.object(C, "start_v17_tokenizer_loader"), \
+                 mock.patch.object(C, "_check_arch_and_warn", return_value=True), \
+                 mock.patch.object(C, "_pick_autocast", return_value=(True, torch.bfloat16)), \
+                 mock.patch.object(C, "_v17_fla_compatible_for_device", return_value=False), \
+                 mock.patch.object(C, "_release_task_on_coordinator", side_effect=lambda srv, h, tid, **kw: released.append((srv, tid, h.get("Authorization"))) or True):
+                with self.assertRaises(C.CohortKernelAbort):
+                    C.run_single_round_wrapper("https://coord.example", "tok123", threading.Event(), lambda *a: None)
+
+            self.assertEqual(released, [("https://coord.example", "round_3_p99", "Bearer tok123")])
+            self.assertTrue(C._FLA_DELTANET_FAILED)
+            self.assertEqual(C._detect_deltanet_kernel(), "torch")
+        finally:
+            C._FLA_DELTANET_FAILED = old_failed
+            C._HAS_FLA_DELTANET = old_has
+            C.ENGRAM_ACTIVE = old_engram
+            C.USE_HF_WEIGHTS = old_use_hf
+            C.train_backend = old_backend
+            C.train_device = old_device
+
 
 if __name__ == "__main__":
     unittest.main()

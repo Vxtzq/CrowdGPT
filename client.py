@@ -12019,6 +12019,46 @@ def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=Non
             time.sleep(min(2, 2 ** attempt))
     raise RuntimeError(f"GET {path} failed on every orchestrator: {last}")
 
+def _release_task_on_coordinator(srv, h, tid, emit=None, se=None):
+    """Best-effort POST /fl/task/release?taskId=<tid> so the coordinator removes this
+    client from an incompatible cohort pool immediately (without evicting its peer)
+    before the next round re-enters matchmaking."""
+    if not srv or not tid:
+        return False
+    urls = orchestrator_urls(srv)
+    current = urls[0]
+    for _ in range(2):
+        try:
+            r = requests.post(
+                f"{current}/fl/task/release",
+                params={"taskId": tid},
+                headers=h,
+                timeout=15,
+            )
+            if r.status_code == 200:
+                released = False
+                try:
+                    released = bool(r.json().get("released"))
+                except Exception:
+                    released = True
+                if emit is not None:
+                    emit('log', f"↩️ Released task {tid} on coordinator ({'released' if released else 'already gone'}) so next round can re-match cleanly.")
+                return released
+            if r.status_code == 409:
+                return False
+            if emit is not None:
+                emit('log', f"⚠️ /fl/task/release HTTP {r.status_code} for task {tid}")
+            return False
+        except Exception as exc:
+            nxt = _failover_url(current, urls)
+            if nxt != current:
+                current = nxt
+                continue
+            if emit is not None:
+                emit('log', f"⚠️ Could not release task {tid} on coordinator: {exc}")
+            return False
+    return False
+
 def _await_async_finalize(srv, h, upload_id, task_id, emit, se):
     """Poll /fl/submit/status on the node that took the chunks until the async finalize lands.
 
@@ -14394,6 +14434,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         exc_type = KeyboardInterrupt
         if not se.is_set() and hb.should_stop():
             return False   # A coordinator cutoff ends this attempt, not the training session.
+        raise
+    except CohortKernelAbort as e:
+        exc_type = type(e); exc_text = f"{type(e).__name__}: {e}"[:200]
+        if tid:
+            _release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
         raise
     except BaseException as e:
         exc_type = type(e); exc_text = f"{type(e).__name__}: {e}"[:200] if isinstance(e, Exception) else ""; raise
