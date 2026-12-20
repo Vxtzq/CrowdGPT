@@ -156,7 +156,7 @@ crowdgpt --web --no-browser           # dashboard on http://127.0.0.1:8765
 
 ### Updates
 
-The client checks for a release at start and between tasks. It installs one only when `docs/version.txt` carries a valid signature from the maintainer's key and every file matches its hash, so a compromised repository or account cannot push code to clients. The app asks first; headless and web runs update on their own unless `CROWDGPT_UPDATE_POLICY=off` is set. See [Updates](https://crowdgpt.net/docs/updates/) and [SECURITY.md](./SECURITY.md).
+The client checks for a release at start and between tasks. It installs one only when `docs/version.txt` carries a valid signature from the maintainer's key and every file matches its hash, so a compromised repository or account cannot push code to clients. The app asks first; headless and web runs update on their own unless `CROWDGPT_UPDATE_POLICY=off` is set. In the desktop app, the Update settings dialog has **Check for updates** and **Install update** buttons; `crowdgpt --update` checks for and installs a release from the command line. See [Updates](https://crowdgpt.net/docs/updates/) and [SECURITY.md](./SECURITY.md).
 
 Pull requests go to `main`, so a checkout of `main` is usually a development build. The `release` branch holds signed releases only; the installers, the updates and the release images use it. Clients up to 4.36 still update from `main`.
 
