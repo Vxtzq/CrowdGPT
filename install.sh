@@ -27,6 +27,7 @@ fi
 set -Eeuo pipefail
 
 REPO_URL="https://github.com/Vxtzq/CrowdGPT.git"
+INSTALLER_URL="https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/installer.py"
 REPO_DIR="CrowdGPT"
 BACKEND_OVERRIDE=""
 LAUNCH=1
@@ -57,6 +58,9 @@ warn() { printf '%s[WARN]%s %s\n' "$YELLOW" "$RESET" "$*" >&2; }
 die()  { printf '\n%s[FAIL]%s %s\n' "$RED" "$RESET" "$*" >&2; pause_if_interactive; exit 1; }
 
 trap 'rc=$?; printf "\n%s[FAIL]%s failed near line %s (exit %s)\n" "$RED" "$RESET" "$LINENO" "$rc" >&2; pause_if_interactive; exit $rc' ERR
+INSTALLER_TMP=""
+cleanup_installer_tmp() { if [[ -n "${INSTALLER_TMP:-}" ]]; then rm -f "$INSTALLER_TMP" || true; fi; }
+trap cleanup_installer_tmp EXIT
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -189,7 +193,25 @@ ok "Synced to $(git log -1 --format='%h %s')"
 if [[ -n "${CROWDGPT_INSTALL_SYNC_ONLY:-}" ]]; then exit 0; fi
 
 # ── 3. installer.py + logo discovery ──
-if [[ ! -f installer.py ]]; then
+INSTALLER_PY="$PWD/installer.py"
+if [[ "$BRANCH" == "release" ]]; then
+    log "Fetching the latest installer script from main ..."
+    INSTALLER_TMP="$(mktemp "${TMPDIR:-/tmp}/crowdgpt-installer.XXXXXX.py")"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$INSTALLER_URL" -o "$INSTALLER_TMP" || true
+    elif command -v wget >/dev/null 2>&1; then
+        wget -qO "$INSTALLER_TMP" "$INSTALLER_URL" || true
+    fi
+    if [[ -s "$INSTALLER_TMP" ]] && grep -q -- '--logo-dark' "$INSTALLER_TMP"; then
+        INSTALLER_PY="$INSTALLER_TMP"
+        ok "Using the latest installer.py from main"
+    else
+        warn "Could not fetch the latest installer.py from main; using the repository copy."
+        rm -f "$INSTALLER_TMP" || true
+        INSTALLER_TMP=""
+    fi
+fi
+if [[ ! -f "$INSTALLER_PY" ]]; then
     die "installer.py not found in $PWD
 
   The repo must contain installer.py. Fix with one of:
@@ -198,7 +220,7 @@ if [[ ! -f installer.py ]]; then
 fi
 ok "installer.py found"
 
-if ! grep -q '\-\-logo-dark' installer.py; then
+if ! grep -q -- '--logo-dark' "$INSTALLER_PY"; then
     die "installer.py is outdated (no --logo-dark flag).
 
   This bootstrap passes --logo / --logo-dark to installer.py.
@@ -320,10 +342,10 @@ fi
 
 # ── 9. Launch ──
 echo
-log "Launching: $INSTALLER_VENV/bin/python $PWD/installer.py ${ARGS[*]}"
+log "Launching: $INSTALLER_VENV/bin/python $INSTALLER_PY ${ARGS[*]}"
 echo
 
-"$INSTALLER_VENV/bin/python" "$PWD/installer.py" "${ARGS[@]}"
+"$INSTALLER_VENV/bin/python" "$INSTALLER_PY" "${ARGS[@]}"
 rc=$?
 
 if [[ $rc -ne 0 ]]; then

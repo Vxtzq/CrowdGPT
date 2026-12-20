@@ -1610,6 +1610,10 @@ class InstallerAPI:
         self.rocm_gfx = None          # Windows AMD ROCm target (e.g. "gfx1200")
         self.installed_venv_py = None
         self.installed_app_dir = None
+        self._venv_dir = None
+        self._venv_staging = None
+        self._venv_backup = None
+        self._venv_promoted = False
 
     # ---------- i18n ----------
     def _t(self, key, **kwargs):
@@ -1896,12 +1900,14 @@ class InstallerAPI:
         except RuntimeError as e:
             msg = str(e)
             self.log(msg, "err")
+            self._rollback_venv()
             self._mark_current_failed()
             title = self._t("cancelled_title") if msg == "Cancelled by user" else self._t("failed_title")
             self.finish(False, title, msg)
         except Exception as e:
             self.log(f"Unexpected error: {e}", "err")
             self.log(traceback.format_exc(), "err")
+            self._rollback_venv()
             self._mark_current_failed()
             self.finish(False, self._t("failed_title"), str(e))
 
@@ -2023,6 +2029,8 @@ class InstallerAPI:
         else:
             _begin("webview"); self.subtitle(self._t("sub_webview")); self.install_webview_for_client(); _end("webview")
 
+        self._promote_venv()
+
         if self.integrate:
             _begin("integrate")
             self.subtitle(self._t("sub_integrate"))
@@ -2034,6 +2042,7 @@ class InstallerAPI:
             self.progress(done / total_steps * 100)
 
         _begin("finalize"); self.subtitle(self._t("sub_finalize")); self.finalize(); _end("finalize")
+        self._commit_venv()
 
         self.subtitle(self._t("sub_complete"))
         self.log("", "ok")
@@ -2571,41 +2580,104 @@ class InstallerAPI:
         self.wheel_note = "No GPU detected — CPU wheel"
 
     # ---------- venv ----------
+    def _venv_python(self, venv_dir):
+        sub = "Scripts/python.exe" if self.os_name == "Windows" else "bin/python"
+        return venv_dir / sub
+
     def create_venv(self):
         app_dir = self._app_dir()
         venv_dir = app_dir / ".venv" if self.integrate else self.repo_dir / ".venv"
+        staging_dir = venv_dir.with_name(venv_dir.name + ".new")
         app_dir.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(staging_dir, ignore_errors=True)
 
-        if venv_dir.exists():
-            self.log(f"Removing existing venv at {venv_dir}")
-            shutil.rmtree(venv_dir, ignore_errors=True)
-
-        self.log(f"Creating venv at {venv_dir}")
+        self.log(f"Creating venv at {staging_dir}")
         frozen = bool(getattr(sys, "frozen", False))
         if frozen:
             self.log("Standalone installer: creating the client venv with uv (Python 3.11)…")
             uv = ensure_uv(self.log)
             self.run([uv, "venv", "--clear", "--seed",
-                      "--python", "3.11", str(venv_dir)])
+                      "--python", "3.11", str(staging_dir)])
         else:
-            creator = _venv_base_python(venv_dir)
+            creator = _venv_base_python(staging_dir)
             rc = subprocess.run(
-                [creator, "-m", "venv", str(venv_dir)],
+                [creator, "-m", "venv", str(staging_dir)],
                 capture_output=True, text=True,
             ).returncode
             if rc != 0:
                 self.log("venv failed, falling back to uv...", "warn")
                 uv = ensure_uv(self.log)
                 self.run([uv, "venv", "--clear", "--seed",
-                          "--python", "3.11", str(venv_dir)])
-        sub = "Scripts/python.exe" if self.os_name == "Windows" else "bin/python"
-        venv_py = venv_dir / sub
+                          "--python", "3.11", str(staging_dir)])
+        venv_py = self._venv_python(staging_dir)
         if not venv_py.exists():
             raise RuntimeError(f"venv Python not created: {venv_py}")
         self.run([str(venv_py), "-m", "pip", "install", "--upgrade", "pip"])
+        self._venv_dir = venv_dir
+        self._venv_staging = staging_dir
+        self._venv_backup = None
+        self._venv_promoted = False
         self.installed_venv_py = venv_py
         self.installed_app_dir = app_dir
-        self.log(f"venv Python: {venv_py}", "ok")
+        self.log(f"venv Python staged: {venv_py}", "ok")
+
+    def _promote_venv(self):
+        final = self._venv_dir
+        staging = self._venv_staging
+        if not final or not staging:
+            return
+        backup = final.with_name(final.name + ".old")
+        if backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+        if final.exists():
+            try:
+                final.rename(backup)
+                self._venv_backup = backup
+            except OSError:
+                shutil.rmtree(final, ignore_errors=True)
+        try:
+            staging.rename(final)
+        except Exception:
+            if self._venv_backup and self._venv_backup.exists() and not final.exists():
+                try:
+                    self._venv_backup.rename(final)
+                except OSError:
+                    pass
+            raise
+        self.installed_venv_py = self._venv_python(final)
+        self._venv_staging = None
+        self._venv_promoted = True
+        self.log(f"Activated new venv at {final}", "ok")
+
+    def _commit_venv(self):
+        backup = self._venv_backup
+        if backup and backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+        self._venv_backup = None
+        self._venv_promoted = False
+        self._venv_dir = None
+
+    def _rollback_venv(self):
+        staging = getattr(self, "_venv_staging", None)
+        if staging and staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        backup = getattr(self, "_venv_backup", None)
+        final = getattr(self, "_venv_dir", None)
+        if backup and backup.exists() and final:
+            if final.exists():
+                shutil.rmtree(final, ignore_errors=True)
+            try:
+                backup.rename(final)
+                if final.exists():
+                    self.installed_venv_py = self._venv_python(final)
+                self.log("Restored the previous installation venv", "warn")
+            except OSError as exc:
+                self.log(f"Could not restore previous venv: {exc}", "warn")
+        elif getattr(self, "_venv_promoted", False) and final and final.exists():
+            shutil.rmtree(final, ignore_errors=True)
+        self._venv_staging = None
+        self._venv_backup = None
+        self._venv_promoted = False
 
     # ---------- Torch ----------
     def _index_has_wheel_for(self) -> bool:
@@ -2864,9 +2936,9 @@ class InstallerAPI:
         self.log(f"Burn trainer ready: {dst}", "ok")
         self.burn_bin = dst
 
-        self.log("Installing minimal Flash dependencies (tokenizers, huggingface_hub)...")
+        self.log("Installing minimal Flash dependencies (requests, tokenizers, huggingface_hub)...")
         self.run([str(self.installed_venv_py), "-m", "pip", "install",
-                  "tokenizers", "huggingface_hub"])
+                  "requests", "tokenizers", "huggingface_hub"])
         self.log("Minimal Flash dependencies installed", "ok")
 
     def install_webview_for_client(self):

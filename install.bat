@@ -12,6 +12,7 @@ REM ASCII-only. CRLF line endings. Do not add emoji/em-dash.
 REM ============================================================
 
 set "REPO_URL=https://github.com/Vxtzq/CrowdGPT.git"
+set "INSTALLER_URL=https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/installer.py"
 if not defined REPO_DIR set "REPO_DIR=%USERPROFILE%\CrowdGPT"
 set "PASS_ARGS="
 set "OWNED="
@@ -136,20 +137,41 @@ if defined SWITCH (
 git reset --hard origin/!BRANCH!
 if errorlevel 1 ( echo ERROR: git reset failed & pause & exit /b 1 )
 if defined INSTALLER_BACKUP (
-    if not exist "installer.py" (
-        echo Restoring bundled installer.py ...
-        copy /y "!INSTALLER_BACKUP!" "!CD!\installer.py" >nul
-        if errorlevel 1 ( echo ERROR: could not restore installer.py & pause & exit /b 1 )
-    )
+    echo Restoring bundled installer.py ...
+    copy /y "!INSTALLER_BACKUP!" "!CD!\installer.py" >nul
+    if errorlevel 1 ( echo ERROR: could not restore installer.py & pause & exit /b 1 )
     del /q "!INSTALLER_BACKUP!" >nul 2>&1
 )
 for /f "tokens=*" %%c in ('git log -1 --format^="%%h %%s"') do echo Synced to %%c
 
 REM ---- 3. installer.py ----
-if not exist "installer.py" (
+set "INSTALLER_PY=installer.py"
+if "!BRANCH!"=="release" (
+    set "MAIN_INSTALLER=!TEMP!\CrowdGPT-installer-!RANDOM!-!RANDOM!.py"
+    echo Fetching the latest installer script from main ...
+    where curl.exe >nul 2>&1
+    if not errorlevel 1 (
+        curl.exe -fsSL -o "!MAIN_INSTALLER!" "!INSTALLER_URL!" >nul 2>&1
+    )
+    if not exist "!MAIN_INSTALLER!" (
+        powershell -NoProfile -ExecutionPolicy ByPass -Command "Invoke-WebRequest -UseBasicParsing -Uri '!INSTALLER_URL!' -OutFile '!MAIN_INSTALLER!'" >nul 2>&1
+    )
+    if exist "!MAIN_INSTALLER!" (
+        findstr /C:"--logo-dark" "!MAIN_INSTALLER!" >nul
+        if not errorlevel 1 (
+            set "INSTALLER_PY=!MAIN_INSTALLER!"
+        )
+    )
+    if not "!INSTALLER_PY!"=="installer.py" (
+        echo Using the latest installer.py from main
+    ) else (
+        echo WARNING: could not fetch the latest installer.py from main, using the repository copy
+    )
+)
+if not exist "!INSTALLER_PY!" (
     echo ERROR: installer.py not found in %CD% & pause & exit /b 1
 )
-findstr /C:"--logo-dark" installer.py >nul
+findstr /C:"--logo-dark" "!INSTALLER_PY!" >nul
 if errorlevel 1 (
     echo ERROR: installer.py is outdated ^(no --logo-dark^) & pause & exit /b 1
 )
@@ -245,8 +267,9 @@ set "LAUNCH_ARGS=--repo-dir "%CD%""
 if defined LOGO_LIGHT set LAUNCH_ARGS=!LAUNCH_ARGS! --logo "!LOGO_LIGHT!"
 if defined LOGO_DARK  set LAUNCH_ARGS=!LAUNCH_ARGS! --logo-dark "!LOGO_DARK!"
 
-"%INSTALLER_VENV%\Scripts\python.exe" "installer.py" !LAUNCH_ARGS! !PASS_ARGS!
+"%INSTALLER_VENV%\Scripts\python.exe" "!INSTALLER_PY!" !LAUNCH_ARGS! !PASS_ARGS!
 set "RC=%ERRORLEVEL%"
+if defined MAIN_INSTALLER del /q "!MAIN_INSTALLER!" >nul 2>&1
 
 if not "%RC%"=="0" (
     echo.

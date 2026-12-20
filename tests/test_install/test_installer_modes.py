@@ -111,6 +111,7 @@ class BurnModeTest(unittest.TestCase):
             self.assertTrue(os.access(dst, os.X_OK))
             self.assertEqual(api.burn_bin, dst)
             self.assertEqual(len(calls), 1)
+            self.assertIn("requests", calls[0])
             self.assertIn("tokenizers", calls[0])
             self.assertIn("huggingface_hub", calls[0])
             self.assertNotIn("torch", calls[0])
@@ -292,6 +293,35 @@ class FlashAvailabilityTest(unittest.TestCase):
         with mock.patch.object(api, "_find_nvidia_smi", return_value=None), \
              mock.patch.object(api, "_wmi_gpu_names", return_value=["Intel(R) Arc(TM) A770 Graphics"]):
             self.assertFalse(api._flash_supported())
+
+
+class VenvStagingTest(unittest.TestCase):
+    def test_promote_and_rollback_restore_previous_venv(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            final = root / ".venv"
+            staging = root / ".venv.new"
+            (final / "bin").mkdir(parents=True)
+            (final / "bin" / "python").write_text("old")
+            (staging / "bin").mkdir(parents=True)
+            (staging / "bin" / "python").write_text("new")
+            api = object.__new__(installer.InstallerAPI)
+            api.os_name = "Linux"
+            api.arch = "x86_64"
+            api._venv_dir = final
+            api._venv_staging = staging
+            api._venv_backup = None
+            api._venv_promoted = False
+            api.installed_venv_py = staging / "bin" / "python"
+            api.log = lambda *a, **k: None
+            api._promote_venv()
+            self.assertEqual((final / "bin" / "python").read_text(), "new")
+            self.assertTrue((root / ".venv.old").is_dir())
+            self.assertTrue(api._venv_promoted)
+            api._rollback_venv()
+            self.assertEqual((final / "bin" / "python").read_text(), "old")
+            self.assertFalse((root / ".venv.old").exists())
 
 
 if __name__ == "__main__":

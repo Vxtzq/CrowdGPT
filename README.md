@@ -73,13 +73,13 @@ More on [Requirements](https://crowdgpt.net/docs/requirements/).
 Linux and macOS:
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.sh | bash
 ```
 
 Windows:
 
 ```
-cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/install.bat && install.bat"
+cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.bat && install.bat"
 ```
 
 The installer detects the GPU, installs the matching PyTorch build in its own environment, and adds a `crowdgpt` command and a desktop or Start menu shortcut. On Linux and macOS the command is in `~/.local/bin`; on Windows `crowdgpt.cmd` and `crowdgpt-uninstall.cmd` are in `%LOCALAPPDATA%\CrowdGPT\bin`, which the installer adds to your user PATH (open a new terminal to use it). On a machine without a display, pass `--headless` to `install.sh`; `--backend` forces a backend.
