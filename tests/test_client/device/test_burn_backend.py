@@ -23,24 +23,24 @@ class BurnBackendTest(unittest.TestCase):
         self.assertTrue(out["burn-metal"])
         self.assertFalse(out["burn-cuda"])
 
-    def test_nvidia_exposes_cuda_without_vulkan(self):
+    def test_nvidia_exposes_cuda_and_vulkan(self):
         with mock.patch.object(burn_backend, "find_burn_bin", return_value="/bin/burn"), \
              mock.patch.object(burn_backend.sys, "platform", "linux"), \
              mock.patch.object(burn_backend, "_has_nvidia", return_value=True), \
              mock.patch.object(burn_backend, "_has_amd", return_value=False):
             out = burn_backend.available_backends({"available": {"cuda": True}})
         self.assertTrue(out["burn-cuda"])
-        self.assertFalse(out["burn-vulkan"])
+        self.assertTrue(out["burn-vulkan"])
         self.assertFalse(out["burn-metal"])
 
-    def test_amd_linux_exposes_rocm_without_vulkan(self):
+    def test_amd_linux_exposes_rocm_and_vulkan(self):
         with mock.patch.object(burn_backend, "find_burn_bin", return_value="/bin/burn"), \
              mock.patch.object(burn_backend.sys, "platform", "linux"), \
              mock.patch.object(burn_backend, "_has_nvidia", return_value=False), \
              mock.patch.object(burn_backend, "_has_amd", return_value=True):
             out = burn_backend.available_backends({"available": {"rocm": True}})
         self.assertTrue(out["burn-rocm"])
-        self.assertFalse(out["burn-vulkan"])
+        self.assertTrue(out["burn-vulkan"])
 
     def test_backend_setup_sets_burn_runtime_without_touching_torch(self):
         events = []

@@ -256,14 +256,9 @@ class BurnApi:
         else:
             has_nv = self._has_nvidia()
             has_amd = self._has_amd()
-            if has_nv:
-                avail["burn-cuda"] = True
-            elif has_amd:
-                avail["burn-rocm"] = True
-                if os.name == "nt":
-                    avail["burn-vulkan"] = True
-            else:
-                avail["burn-vulkan"] = True
+            avail["burn-vulkan"] = True
+            avail["burn-cuda"] = has_nv
+            avail["burn-rocm"] = has_amd
             avail["rocm"] = has_amd
         return avail
 
