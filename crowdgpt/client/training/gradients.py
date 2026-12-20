@@ -11,7 +11,7 @@ def _clip_base_grads(model, max_norm=None):
     """
     clip = envvars._env_float_client("CROWDGPT_CLIENT_GRAD_CLIP", 1.0) if max_norm is None else float(max_norm)
     return torch.nn.utils.clip_grad_norm_(
-        [p for n, p in model.named_parameters() if p.requires_grad and not n.startswith('engram.')],
+        [p for n, p in model.named_parameters() if p.requires_grad and not (n == 'engram.table' or n.startswith('engram.table.'))],
         clip,
     )
 
@@ -19,7 +19,7 @@ def _engram_grads_finite(model):
     """True when all present engram gradients (sparse or dense) are finite."""
     eng = getattr(model, "engram", None)
     if eng is None: return True
-    for p in eng.parameters():
+    for p in getattr(eng, "table", eng).parameters():
         g = p.grad
         if g is None: continue
         vals = g._values() if g.is_sparse else g

@@ -2,31 +2,42 @@
 
 from crowdgpt.client.core import config, errors
 from crowdgpt.client.device import device_state, accel, batch_sizing
-from crowdgpt.client.model import kernel_select, compiling, transformer
+from crowdgpt.client.model import kernel_select, compiling, transformer, crowd_v17
 from crowdgpt.client.training import mtp_hook, paradigm_hook
 
 
 def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
                  u8_override=None, act_bytes_override=None, force_head_cpu=False, optim_offload=False,
-                 autocast=None):
+                 autocast=None, model_cfg=None, deltanet_kernel=None):
     # autocast: what the round trains with (None = this backend's native choice). The compile
     # warm-up must use it: a cohort that forces fp32 would otherwise warm up a bf16 graph.
     # Before the weights land on the device, so the check has memory to spare. Cached per device.
     kernel_select._select_attention(device, sl, accel._pick_autocast(bn), emit)
-    model = transformer.SotaGPT(bn, device, gpu_layers=None, bs=bs, sl=sl,
-                    u8_override=u8_override, act_bytes_override=act_bytes_override,
-                    force_head_cpu=force_head_cpu, optim_offload=optim_offload)
-    model.engram.table.to(model.engram_device); model.load_base_weights(iw)
-    if config.ENGRAM_ACTIVE and ie is not None: model.engram.table.weight.data.copy_(ie.view(model.engram.table.weight.shape))
-    model.engram.table.to(model.engram_device)
-    paradigm_hook._attach_paradigm(model, emit)
-    mtp_hook._attach_mtp(model, emit)
+    if crowd_v17._is_v17_model_cfg(model_cfg):
+        model = crowd_v17.CrowdV17(bn, device, model_cfg=model_cfg, gpu_layers=None, bs=bs, sl=sl,
+                                   u8_override=u8_override, act_bytes_override=act_bytes_override,
+                                   force_head_cpu=force_head_cpu, optim_offload=optim_offload,
+                                   deltanet_kernel=deltanet_kernel)
+    else:
+        model = transformer.SotaGPT(bn, device, gpu_layers=None, bs=bs, sl=sl,
+                        u8_override=u8_override, act_bytes_override=act_bytes_override,
+                        force_head_cpu=force_head_cpu, optim_offload=optim_offload)
+    if getattr(model, "engram", None) is not None:
+        model.engram.table.to(model.engram_device)
+    model.load_base_weights(iw)
+    if config.ENGRAM_ACTIVE and ie is not None and getattr(model, "engram", None) is not None:
+        model.engram.table.weight.data.copy_(ie.view(model.engram.table.weight.shape))
+        model.engram.table.to(model.engram_device)
+    if not getattr(model, "_is_crowd_v17", False):
+        paradigm_hook._attach_paradigm(model, emit)
+        mtp_hook._attach_mtp(model, emit)
     model.train()
     compiling._apply_block_compile(model, bs, sl, accel._pick_autocast(bn) if autocast is None else autocast, emit)
     return model
 
 
-def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, predegrade, offload, cohort_mode, cc_bs, autocast=None):
+def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, predegrade, offload, cohort_mode, cc_bs, autocast=None,
+                         model_cfg=None, deltanet_kernel=None):
     """Build the model, halving the batch size on out-of-memory unless the pool fixes it.
 
     Returns (model, batch size). The model is None when the round has to be skipped.
@@ -39,6 +50,7 @@ def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, 
                 device_state.train_backend, device_state.train_device, iw, ie, emit, bs=bs, sl=sl,
                 u8_override=u8_override, act_bytes_override=act_bytes_override,
                 force_head_cpu=predegrade, optim_offload=offload, autocast=autocast,
+                model_cfg=model_cfg, deltanet_kernel=deltanet_kernel,
             )
             break
         except RuntimeError as e:

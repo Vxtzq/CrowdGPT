@@ -13,25 +13,27 @@ log = logging.getLogger("client")
 class StreamingShardDataset:
     STEPS_PER_SUBCHUNK = 500
     COHORT_MAX_SLICE = 64 * 1024 * 1024   # held in RAM as uint32 for the whole task; 4 094 steps at bs 2
-    def __init__(self, repo_id, ci, ss=10 * 1024 * 1024, tps=65, slot=0, at=None, cohort_mode=False, steps=0, bs=0):
+    def __init__(self, repo_id, ci, ss=10 * 1024 * 1024, tps=65, slot=0, at=None, cohort_mode=False, steps=0, bs=0, token_bytes=4):
         self.repo_id = repo_id; self.ci = ci; self.sub_size = ss; self.tps = tps; self.auth_token = at; self.slot = int(slot)
+        self.token_bytes = 2 if int(token_bytes or 4) == 2 else 4
         self.cohort_mode = cohort_mode; self._fmt = "chunk_{:04d}.bin"; self.chunk_size = self._discover(ci)
         # A cohort reads one slice for the whole task, so it is sized to the task (steps x bs windows) when that needs more than the server's slice
-        if cohort_mode: self.sub_size = ss = self.cohort_slice_bytes(ss, self.chunk_size, tps, steps, bs)
+        if cohort_mode: self.sub_size = ss = self.cohort_slice_bytes(ss, self.chunk_size, tps, steps, bs, token_bytes=self.token_bytes)
         self.off = (slot % max(1, self.chunk_size // ss)) * ss; self.data = None; self.n = 0; self.steps_used = 0   # whole sub-chunks only, never past the end of the file
         self._pos = 0; self._perm = None
         self._pft = None; self._pfr = None; self._lock = threading.Lock(); self._load(self.off); self._prefetch(self.off + ss)
 
     @classmethod
-    def cohort_slice_bytes(cls, ss, chunk, tps, steps, bs):
-        """Bytes for a cohort slice: steps x bs windows of tps uint32 tokens, rounded up to a whole MiB.
+    def cohort_slice_bytes(cls, ss, chunk, tps, steps, bs, token_bytes=4):
+        """Bytes for a cohort slice: steps x bs windows of tps tokens, rounded up to a whole MiB.
 
         Never below the server's slice (a 566-step bs-2 task keeps its 10 MiB, at the same offset),
         never above COHORT_MAX_SLICE (past that the reading order wraps into a fresh pass), never
         past the chunk. Every input comes from the task, so every member computes the same size.
         """
         mib = 1024 * 1024
-        try: need = max(0, int(steps)) * max(0, int(bs)) * int(tps) * 4
+        tb = 2 if int(token_bytes or 4) == 2 else 4
+        try: need = max(0, int(steps)) * max(0, int(bs)) * int(tps) * tb
         except (TypeError, ValueError): need = 0
         need = -(-need // mib) * mib
         return max(1, min(int(chunk), max(int(ss), min(need, cls.COHORT_MAX_SLICE))))
@@ -62,7 +64,10 @@ class StreamingShardDataset:
         return transport._fetch_with_retry(self._url(), headers={'Range': f'bytes={off}-{end}'}, timeout=120).content
 
     def _set(self, raw):
-        tk = np.frombuffer(raw, dtype=np.uint32); self.data = tk; self.n = len(tk) // self.tps; self.steps_used = 0; self._perm = None
+        tb = 2 if int(getattr(self, "token_bytes", 4) or 4) == 2 else 4
+        dt = np.uint16 if tb == 2 else np.uint32
+        usable = (len(raw) // tb) * tb
+        tk = np.frombuffer(raw[:usable], dtype=dt); self.data = tk; self.n = len(tk) // self.tps; self.steps_used = 0; self._perm = None
 
     def _load(self, off): self._set(self._slice(off)); self.off = off
 
@@ -154,4 +159,4 @@ class StreamingShardDataset:
             s = self._cohort_windows(p, bs) * self.tps
         else: rng = np.random.RandomState(seed); s = rng.randint(0, self.n, size=bs) * self.tps
         inp = np.stack([self.data[x:x + self.tps - 1] for x in s]); tgt = np.stack([self.data[x + 1:x + self.tps] for x in s])
-        return torch.tensor(inp, dtype=torch.long), torch.tensor(tgt, dtype=torch.long)
+        return torch.tensor(inp.astype(np.int64, copy=False), dtype=torch.long), torch.tensor(tgt.astype(np.int64, copy=False), dtype=torch.long)

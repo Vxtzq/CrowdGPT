@@ -104,6 +104,20 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
         _COMPILE_RUNTIME_OK = False
         model._compile_status = "no resident blocks"; say("⚙️ torch.compile skipped: every block is streamed from RAM"); return False
     backend = _compile_backend()
+    if (
+        getattr(model, "_is_crowd_v17", False)
+        and backend == "inductor"
+        and getattr(dev, "type", None) == "cuda"
+        and getattr(torch.version, "hip", None)
+        and os.environ.get("CROWDGPT_V17_ROCM_COMPILE", "0").strip().lower() not in ("1", "true", "yes")
+    ):
+        # On ROCm (verified on gfx1201 / torch 2.9.1+rocm7.2), inductor codegen for fused
+        # CrowdV17 blocks stalls for >10 min in LLVM/Triton compilation while eager + fla-core
+        # already runs at full speed (~45 ms/block). Leave _COMPILE_RUNTIME_OK untouched so all
+        # ROCm peers stay aligned in matchmaking; v1.6 SotaGPT is unaffected.
+        model._compile_status = "off (CrowdV17 ROCm eager)"
+        say("⚙️ torch.compile skipped for CrowdV17 on ROCm (running eager; set CROWDGPT_V17_ROCM_COMPILE=1 to force)")
+        return False
     if backend == "inductor" and dev.type == "cuda":
         # Inductor on CUDA/ROCm generates Triton kernels; without Triton the warm-up
         # below runs codegen subprocesses and allocates heavily before failing. Probe
@@ -118,7 +132,19 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
         for i in ids: _set_block_compiled(model.blocks[i], True, backend)
         model._compiled_blocks = set(ids)
         t0 = time.perf_counter()
-        _warm_compiled_block(model, ids[0], bs, sl, autocast)
+        if getattr(model, "_is_crowd_v17", False):
+            # Warm both a Full-GQA block and (if resident) a Gated DeltaNet block so
+            # any compile failure on either block type surfaces before step 0.
+            warm_ids = []
+            for want_dn in (False, True):
+                for bi in ids:
+                    if bool(getattr(model.blocks[bi], "use_deltanet", False)) == want_dn:
+                        warm_ids.append(bi)
+                        break
+            for bi in (warm_ids or [ids[0]]):
+                _warm_compiled_block(model, bi, bs, sl, autocast)
+        else:
+            _warm_compiled_block(model, ids[0], bs, sl, autocast)
         _COMPILE_RUNTIME_OK = True
         model._compile_status = f"on ({backend})"
         say(f"⚙️ torch.compile ({backend}): {len(ids)}/{len(model.blocks)} blocks compiled, "
@@ -143,10 +169,18 @@ def _warm_compiled_block(model, i, bs, sl, autocast):
     if dev.type == 'cpu': cos, sin = model.freqs_cos_cpu, model.freqs_sin_cpu
     else: cos, sin = model.freqs_cos_main, model.freqs_sin_main
     g = torch.Generator().manual_seed(1234)    # leave the global RNG (cohort seeds) untouched
-    x = torch.randn(int(bs), int(sl), config.DIM, generator=g).to(dev).requires_grad_(True)
+    dim = int(getattr(model, "hidden_size", config.DIM))
+    x = torch.randn(int(bs), int(sl), dim, generator=g).to(dev).requires_grad_(True)
     params = [p for p in block.parameters() if p.requires_grad]
     use_ac = bool(autocast and autocast[0] and autocast[1] is not None)
-    if use_ac:
+    if getattr(model, "_is_crowd_v17", False):
+        lp = 0 if getattr(block, "is_core", False) else -1
+        if use_ac:
+            with torch.autocast(device_type=dev.type, dtype=autocast[1]):
+                out, _ = block(x, cos, sin, lp, None, False)
+        else:
+            out, _ = block(x, cos, sin, lp, None, False)
+    elif use_ac:
         with torch.autocast(device_type=dev.type, dtype=autocast[1]): out = block(x, cos, sin, True)
     else: out = block(x, cos, sin, True)
     torch.autograd.grad(out.float().sum(), [x] + params)

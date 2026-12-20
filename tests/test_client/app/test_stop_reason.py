@@ -38,10 +38,17 @@ class StopReason(unittest.TestCase):
         return self.events.logs()
 
     def _pause_by_monitor(self):
+        # _rs retries exceptions and sleep is mocked. Bound the test even if setup fails.
+        self.api.max_rounds = 1
         monitor = self.api._activity_monitor = client.autopause.UserActivityMonitor(self.api.stop_event, self.events)
         monitor.interval_s = 0.01
+        monitor.ram_floor_gb = 2.0
+        # Trigger on the first sample (the VRAM baseline), with CPU pauses disabled.
+        monitor.samples_needed = 1
+        monitor.cpu_busy_pct = 100.0
         self.addCleanup(monitor.stop)
-        with mock.patch.object(client.offload_plan, "_available_training_ram", return_value=int(1.7 * 1024**3)):
+        with mock.patch.object(client.offload_plan, "_available_training_ram", return_value=int(1.7 * 1024**3)), \
+             mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", None):
             monitor.start()
             self.assertTrue(self.api.stop_event.wait(5))
             for _ in range(500):                         # it sets the event first and logs the reason right after

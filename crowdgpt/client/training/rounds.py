@@ -4,10 +4,10 @@ import torch
 
 from crowdgpt.client.core import launcher, phase_timing, profiler, errors, storage, device_id, config, jsonsafe, throughput, envvars
 from crowdgpt.client.transfer import (
-    dataset, heartbeat, round_wait, task_fetch, delta_codec, dense_delta, sparse_delta, delta_encode, upload, hf_cache, weights,
+    dataset, heartbeat, round_wait, task_fetch, delta_codec, dense_delta, sparse_delta, delta_encode, upload, hf_cache, weights, transport,
 )
 from crowdgpt.client.device import device_state, memory_probe, accel, hardware, optim_capability, batch_sizing, placement, offload_plan
-from crowdgpt.client.model import tokenizer
+from crowdgpt.client.model import tokenizer, crowd_v17
 from crowdgpt.client.training import (
     degrade_ladder, trainstep, model_build, multigpu, offload_adamw, adamw, unit_checkpoint, gradients,
     projection, guard, heap, learning_rate, task_meta, round_autocast, loss_summary,
@@ -25,6 +25,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     if device_id.DEVICE_ID: h["X-Client-Device"] = device_id.DEVICE_ID
     h["X-Client-Version"] = launcher.CLIENT_VERSION   # the server version-gates /fl/submit too
     h["X-Client-Engram-Codec"] = delta_codec.ENGRAM_CODEC_CAPABILITY
+    h["X-Client-Model-Versions"] = ",".join(crowd_v17.SUPPORTED_MODEL_VERSIONS)
+    h["X-Client-DeltaNet-Kernel"] = crowd_v17._detect_deltanet_kernel()
     emit('status', 'waiting'); rs = round_wait.wait_for_round(srv, h, se, emit, stop_after=stop_after)
     if not rs:
         timing.finish(ok=False, error="no_round")
@@ -53,6 +55,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             emit('log', f"⏳ Task {tid} is the one whose delta is still uploading; waiting for it to land before taking new work.")
             upload._wait_for_upload(se)
             return
+        # Older coordinators can reissue a task after a lost release. Reject it
+        # before fetching the same weights again, using the normal release path.
+        if (cohort_mode and crowd_v17._FLA_DELTANET_FAILED and crowd_v17._is_v17_model_cfg(md.get("modelConfig"))
+                and (md.get("crossCheck") or {}).get("targetDeltaNetKernel") == "fla"):
+            raise errors.CohortKernelAbort(f"Task {tid} still requires FLA after a kernel failure. Requesting a Torch task.")
         hb.tid = tid; iw = ie = None
         sparse_delta._sparse_reset_feedback()
 
@@ -83,7 +90,9 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             hb.tid = tid
             if not tid: emit('log', "Coordinator task metadata missing taskId."); return
             optim_mode = task_meta._cohort_optimizer(cc_optim, emit)
-            bbl = config.EXPECTED_MODEL_SIZE * 2; ebl = config.EXPECTED_ENGRAM_SIZE * 2
+            exp_model = int(md.get("modelSize") or config.EXPECTED_MODEL_SIZE)
+            exp_engram = int(md.get("engramParams") or config.EXPECTED_ENGRAM_SIZE)
+            bbl = exp_model * 2; ebl = exp_engram * 2
             needed = bbl + (ebl if config.ENGRAM_ACTIVE else 0)
             if len(wb) < needed: raise RuntimeError(f"Incomplete coordinator payload: got {len(wb)}, expected {needed}")
             iw = dense_delta._bf16_from_bytes(wb, 0, bbl); ie = dense_delta._bf16_from_bytes(wb, bbl, ebl) if config.ENGRAM_ACTIVE else None
@@ -105,15 +114,29 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
 
         emit('task', task_meta._task_event(md, tid, cc_steps, cr))
         emit('status', 'preparing'); emit('log', "Preparing model...")
-        _beta_step = projection._emb_shared_beta(md.get("createdAt"))
+        model_cfg = md.get("modelConfig") or None
+        is_v17 = crowd_v17._is_v17_model_cfg(model_cfg)
+        tokenizer._ACTIVE_PREVIEW_VERSION = "v1.7" if is_v17 else "v1.6"
+        if is_v17:
+            tokenizer.start_v17_tokenizer_loader()
+        cc_dn_kernel = ((md.get("crossCheck") or {}).get("targetDeltaNetKernel") if cohort_mode else "auto") if is_v17 else None
+        if is_v17 and cohort_mode and cc_dn_kernel == "fla" and (not ua or not crowd_v17._v17_fla_compatible_for_device(device_state.train_device)):
+            if ua:
+                crowd_v17._FLA_DELTANET_FAILED = True
+            raise errors.CohortKernelAbort("server assigned 'fla' DeltaNet kernel, but fla is unavailable on this device/dtype; rejoining next round as 'torch'.")
+        _beta_step = projection._emb_shared_beta(md.get("createdAt"), override=(model_cfg or {}).get("embShared"))
         dc = md.get("datasetConfig", {}); sc = md.get("shardConfig", {}); slot = sc.get("slot", 0)
         if cohort_mode: slot = int(cc_seed or 0)   # same for every pool member (identical shard), different for every pool
         ds = dataset.StreamingShardDataset(dc.get("repoId", config.DATASET_REPO_ID), dc.get("chunkIdx", 0), dc.get("subChunkSize", 10 * 1024 * 1024), dc.get("tokensPerSample", sl + 1), slot, at, cohort_mode=cohort_mode,
-                                   steps=cc_steps or 0, bs=cc_bs or 0)   # the pool's targets, not a local bs: every member must size the slice alike
+                                   steps=cc_steps or 0, bs=cc_bs or 0,
+                                   token_bytes=int(dc.get("tokenBytes", 2 if is_v17 else 4) or (2 if is_v17 else 4)))   # the pool's targets, not a local bs: every member must size the slice alike
         if cohort_mode: emit('log', f"[COHORT] chunk {ds.ci}: reading bytes {ds.off:,}-{min(ds.off + ds.sub_size, ds.chunk_size) - 1:,} of {ds.chunk_size:,} ({ds.n:,} windows for {cc_steps} steps x bs {cc_bs}, none repeated until all are read; same slice and order for all members)")
 
-        _bs_est = batch_sizing.recommend_batch_size(sl, force_mode=optim_mode)
+        _bs_est = (batch_sizing.recommend_batch_size_v17(sl, force_mode=optim_mode, model_cfg=model_cfg)
+                   if is_v17 else batch_sizing.recommend_batch_size(sl, force_mode=optim_mode))
         batch_sizing._BS_STATE["declared"] = int(_bs_est)
+        if is_v17:
+            batch_sizing._BS_STATE["declared_v17"] = int(_bs_est)
         batch_sizing._BS_STATE["downscales"] = 0
         bs = _bs_est
         predegrade = False
@@ -127,7 +150,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
 
         with profiler.section("build"):
             model, bs = model_build.build_with_oom_retry(iw, ie, emit, bs, sl, _u8_override, _act_bytes_override,
-                                                         predegrade, offload, cohort_mode, cc_bs, autocast=(ua, ad))
+                                                         predegrade, offload, cohort_mode, cc_bs, autocast=(ua, ad),
+                                                         model_cfg=model_cfg, deltanet_kernel=cc_dn_kernel)
         if model is None: return
         # Host-RAM guard (dde7e3f; its call sites were lost in upstream's merge c78fea1). Release the
         # model-build transient (CPU-side construction copies freed by the device moves) before
@@ -388,13 +412,18 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
 
         timing_handoff = upload._submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused
         uck.clear()
-        threading.Thread(target=weights.prefetch_latest_hf_weights, args=(se, emit), daemon=True).start()
+        threading.Thread(target=weights.prefetch_latest_hf_weights, args=(se, emit, (md.get("weights") or {}).get("repo")), daemon=True).start()
         if not timing_handoff:
             timing.finish(ok=False, error="upload_not_started")
     except KeyboardInterrupt:
         exc_type = KeyboardInterrupt
         if not se.is_set() and hb.should_stop():
             return False   # A coordinator cutoff ends this attempt, not the training session.
+        raise
+    except errors.CohortKernelAbort as e:
+        exc_type = type(e); exc_text = f"{type(e).__name__}: {e}"[:200]
+        if tid:
+            transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
         raise
     except BaseException as e:
         exc_type = type(e); exc_text = f"{type(e).__name__}: {e}"[:200] if isinstance(e, Exception) else ""; raise

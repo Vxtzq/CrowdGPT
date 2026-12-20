@@ -150,3 +150,48 @@ def _get_with_failover(srv, path, *, headers=None, timeout=30, emit=None, se=Non
                 raise KeyboardInterrupt("Stop requested")
             time.sleep(min(2, 2 ** attempt))
     raise RuntimeError(f"GET {path} failed on every orchestrator: {last}")
+
+
+def _release_task_on_coordinator(srv, h, tid, emit=None, se=None):
+    """Return an incompatible assignment. Only a confirmed release counts as success."""
+    if not srv or not tid:
+        return False
+    urls = orchestrator_urls(srv)
+    for attempt in range(3):
+        if attempt:
+            delay = 2 ** (attempt - 1)
+            if se is None:
+                time.sleep(delay)
+            elif se.wait(delay):
+                return False
+        if se is not None and se.is_set():
+            return False
+        current = urls[attempt % len(urls)]
+        try:
+            r = requests.post(
+                f"{current}/fl/task/release",
+                params={"taskId": tid},
+                headers=h,
+                timeout=5,
+            )
+            if r.status_code == 200:
+                body = r.json()
+                if isinstance(body, dict) and isinstance(body.get("released"), bool):
+                    if emit is not None:
+                        emit('log', f"↩️ Task {tid}: " + ("released." if body["released"] else "no longer assigned."))
+                    return body["released"]
+                reason = "invalid release response"
+            elif r.status_code == 409:
+                # The coordinator already has our delta.
+                return False
+            else:
+                reason = f"HTTP {r.status_code}"
+                if r.status_code not in (408, 429) and r.status_code < 500:
+                    break
+        except Exception as exc:
+            # A timeout or non-JSON proxy response can follow a successful POST.
+            # Repeating the same task ID cannot release a newer assignment.
+            reason = type(exc).__name__
+    if emit is not None:
+        emit('log', f"⚠️ Could not confirm release of task {tid} ({reason}).")
+    return False
