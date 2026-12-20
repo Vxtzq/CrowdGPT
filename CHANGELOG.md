@@ -6,12 +6,28 @@ release is signed. The format follows Keep a Changelog 1.1.0, with New in place 
 
 ## 4.36 - 2026-12-20
 
-Internal changes only.
+### New
+- On Linux there is now an installer in a single file. It downloads the program and sets up everything it needs, without Python or Git.
+
+### Fixed
+- The part of the model trained in the computer's memory now comes out the same on Intel and AMD processors, and updating it is faster (#367).
+
+### Security
+- Loading the tokenizer can no longer run code from an online repository (#368).
 
 ## 4.35 - 2026-12-19
 
+### New
+- The Overview page shows the model's loss in a chart, for all time or for the task you are training now.
+- Settings has a button that opens the install folder, and an option that brings back the Next model update grid, which no longer shows by default.
+
 ### Changed
 - The client now reports measured bf16 and fp32 training speeds separately alongside the combined throughput figure (#354).
+- When the computer looks short of memory for a task, the program warns and carries on instead of dropping the task.
+
+### Fixed
+- The program's window no longer uses more and more memory while it stays open.
+- On Windows, the old window closes when the program restarts after an update, instead of staying open next to the new one.
 
 ## 4.34 - 2026-12-19
 
