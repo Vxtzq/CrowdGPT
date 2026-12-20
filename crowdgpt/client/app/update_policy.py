@@ -19,13 +19,49 @@ _UPDATE_PROMPTED = set()             # versions already announced this session (
 _UPDATE_APPROVED = threading.Event() # user pressed "Update now" while a round was running: apply at the round boundary
 _REPAIR_RUNNING = threading.Lock()   # held while the dashboard's Repair runs: one at a time, and training does not start
 REPAIR_UPLOAD_WAIT = 600             # seconds a repair waits for the upload in flight before it gives up
+_RESTART_PENDING = threading.Event() # an update was installed by this process: the files on disk are newer than the running code
+_RESTARTING = threading.Lock()       # held around `_restart_self`: on Windows it starts a new client and ends this one, so two threads would start two
+_RESUME_AFTER_RESTART = threading.Event()  # Start pressed while a restart was pending: whichever thread restarts, the new client trains
 
 def _repair_blocks_restart():
     """True, with a log line, when a repair began after the update was installed: restarting would cut into it.
-    The handoff the update wrote makes the next start finish the update."""
+    The handoff the update wrote makes the next start finish the update.
+
+    Giving up here loses nothing: a repair always ends in one of two ways (`api_updates.repair`). It restarts the
+    client itself once `launcher._repair` is done, or it tells the user (refused while training or uploading, or
+    "The repair was not done") and releases the lock. `_RESTART_PENDING` stays set, so the next round boundary or
+    the next look of the idle loop restarts into the new version without downloading it again."""
     if not _REPAIR_RUNNING.locked(): return False
-    log.info("[update] a repair is running: the new version is installed, and takes over at the next start")
+    log.info("[update] a repair is running: the new version is installed, and takes over when the repair ends")
     return True
+
+def _restart_now(resume=False):
+    """Restart into the files on disk, once: the thread that finds `_RESTARTING` taken leaves, another one is
+    already restarting. Returns False in that case. (The real `_restart_self` does not return.)"""
+    if not _RESTARTING.acquire(blocking=False): return False
+    try: launcher._restart_self(resume_training=bool(resume) or _RESUME_AFTER_RESTART.is_set())
+    finally: _RESTARTING.release()
+    return True
+
+def _restart_when_free(emit, stop=None, resume=lambda: False):
+    """Restart after an update was installed, as soon as nothing would be cut: never over a repair, and an upload
+    in flight is waited for. `stop` (true once the user wants to stop) ends the wait without a restart: the new
+    version takes over at the next start. Without `stop` the wait ends after REPAIR_UPLOAD_WAIT seconds (an upload
+    that hangs must not hold the idle loop forever); the restart then stays pending for the next round boundary,
+    idle look or Start. `resume` says, right before the restart, whether the new client starts training by itself.
+    Sets `_RESTART_PENDING` first: from here on the files on disk are newer than the running code, no path
+    downloads that release again, and Start restarts into it instead of training on the old code."""
+    _RESTART_PENDING.set(); told = False; waited = 0.0
+    while True:
+        if stop is not None and stop():
+            log.info("[update] the new version is installed; it takes over at the next start"); return
+        if _repair_blocks_restart(): return
+        if not upload._upload_active(): _restart_now(resume()); return
+        if stop is None and waited >= REPAIR_UPLOAD_WAIT:
+            log.info("[update] the upload is still running: the new version is installed, and the restart waits for the next check"); return
+        if not told:
+            told = True; emit('log', "🔄 Version installed: restarting as soon as the upload finishes."); emit('status', 'waiting')
+        time.sleep(0.5); waited += 0.5
 
 def _update_mode():
     """off | ask | auto | pending. CROWDGPT_UPDATE_POLICY (a/b/c or off/ask/auto) wins, then the saved choice;
@@ -100,7 +136,7 @@ def _check_at_start():
     dashboard to offer it in, so say once, in the log, that one is available and how to install it."""
     mode = _update_mode()
     if mode == "auto":
-        if launcher.check_for_update(): launcher._restart_self()
+        if launcher.check_for_update(): _RESTART_PENDING.set(); _restart_now()
     elif mode == "ask":
         remote = _offer_update(lambda *_: None)
         if remote: log.warning(_available_text(remote))
@@ -122,6 +158,9 @@ def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
     is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later.
     `resume` says, right before the restart, whether the new client starts training by itself."""
     try:
+        if _RESTART_PENDING.is_set():                      # installed already (the warm-up, an earlier check): restart, whatever the mode
+            if _REPAIR_RUNNING.locked() or (stop is not None and stop()): return
+            _restart_when_free(emit, stop, resume); return
         mode = _update_mode()
         if mode in ("off", "pending") or _REPAIR_RUNNING.locked(): return    # a repair swaps files: no update meanwhile
         if stop is not None and stop(): return             # the user asked to stop: no install, no restart into training; the next start updates
@@ -135,8 +174,9 @@ def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
             while upload._upload_active() and not stop(): time.sleep(0.5)
             if stop(): return
         if launcher._apply_update(files):
+            _RESTART_PENDING.set()
             emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2)
-            if not _repair_blocks_restart() and not upload._upload_active(): launcher._restart_self(resume_training=resume())
+            _restart_when_free(emit, stop, resume)
     except Exception: pass
 
 def _idle_busy(api):
@@ -151,9 +191,12 @@ def _idle_install(api):
     if not version or _idle_busy(api) or _update_mode() != "auto": return
     if not launcher._apply_update(files): return
     api.emit('log', f"🔄 Updated to version {version} while idle — restarting...")
-    time.sleep(2)
-    if _repair_blocks_restart() or upload._upload_active(): return
-    launcher._restart_self(resume_training=bool(api.thread is not None and api.thread.is_alive()))
+    _RESTART_PENDING.set(); time.sleep(2)
+    _restart_when_free(api.emit, None, _api_training(api))
+
+def _api_training(api):
+    """What a restart started by an idle window resumes: training, if Start was pressed in the meantime."""
+    return lambda: bool(api.thread is not None and api.thread.is_alive())
 
 def _idle_update_start(api, every=1800.0, first=60.0):
     """While the window is open and nothing trains, look for a newer release now and then. 'Ask' shows the update
@@ -167,7 +210,8 @@ def _idle_update_start(api, every=1800.0, first=60.0):
             try:
                 if not _idle_busy(api):
                     mode = _update_mode()
-                    if mode == "ask": _offer_update(api.emit)
+                    if _RESTART_PENDING.is_set(): _restart_when_free(api.emit, None, _api_training(api))   # installed already: no second download
+                    elif mode == "ask": _offer_update(api.emit)
                     elif mode == "auto": _idle_install(api)
             except Exception: pass
             time.sleep(every)

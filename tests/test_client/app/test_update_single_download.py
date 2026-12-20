@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support.stub_client import _Events, client
+from support.stub_client import _Events, client, reset_restart_state
 
 NEWV = "9.9"
 CODE = f'CLIENT_VERSION = "{NEWV}"\n'
@@ -30,6 +30,7 @@ class Resp:
 
 class OneDownload(unittest.TestCase):
     def setUp(self):
+        reset_restart_state(self)
         self.home = Path(tempfile.mkdtemp(prefix="single-")).resolve(); self.addCleanup(shutil.rmtree, self.home, True)
         (self.home / "client.py").write_text("OLD\n"); (self.home / "client.html").write_text("OLD\n")
         self.calls = collections.Counter(); self.release = threading.Event(); self.addCleanup(self.release.set)

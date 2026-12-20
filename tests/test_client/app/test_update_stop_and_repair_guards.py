@@ -7,12 +7,15 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from support.stub_client import client
+from support.stub_client import client, reset_restart_state
 
 FILES = ("code", "html", (b"manifest", "sig"))
 
 
 class StopRequested(unittest.TestCase):
+    def setUp(self):
+        reset_restart_state(self)
+
     def _call(self, fn, stop, mode="auto"):
         with mock.patch.object(client.update_policy, "_update_mode", lambda: mode), \
              mock.patch.object(client.update_policy, "time", SimpleNamespace(sleep=lambda s: None)), \
@@ -34,6 +37,7 @@ class StopRequested(unittest.TestCase):
     def test_without_a_stop_request_it_still_installs(self):
         _, apply_, restart = self._call(client.update_policy._check_updates_between_rounds, lambda: False)
         apply_.assert_called_once(); restart.assert_called_once()
+        client.update_policy._RESTART_PENDING.clear()
         _, apply_, restart = self._call(client.update_policy._on_update_required, lambda: False)
         apply_.assert_called_once(); restart.assert_called_once()
 
@@ -41,6 +45,7 @@ class StopRequested(unittest.TestCase):
 class RepairBeginsBeforeTheRestart(unittest.TestCase):
     """The lock of the update is free again after `_apply_update`; a repair may take `_REPAIR_RUNNING` during the pause."""
     def setUp(self):
+        reset_restart_state(self)
         self.lock = client.update_policy._REPAIR_RUNNING
         self.addCleanup(lambda: self.lock.release() if self.lock.locked() else None)
 

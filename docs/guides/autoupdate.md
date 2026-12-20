@@ -86,20 +86,26 @@ The client checks in three places:
   says in the log that a newer release is available and how to install it; with `auto` it installs it and restarts.
   The desktop window and the web UI do the same from their warm-up thread,
   [app/hw_warmup.py](../../crowdgpt/client/app/hw_warmup.py#L58): `ask` shows the notice, `auto` installs and
-  restarts at once, unless a round is training or an upload is in flight (then the release takes over at the next
-  round boundary, which finds the files already in place).
+  restarts. Nothing is looked for while an upload or a repair runs. If one begins during the check, the release
+  is installed anyway: the warm-up waits for the upload, then restarts, and a repair ends by restarting the
+  client itself. If a round began, the release is marked as waiting for a restart, and the next round boundary
+  restarts without downloading it again. Pressing Start while a restart waits restarts into the new version,
+  which then trains.
 - **Between two rounds**, never during one: `_check_updates_between_rounds` in
-  [app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L119). The task that just ended is
+  [app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L155). The task that just ended is
   usually still uploading and a restart would kill the upload, so a release that is ready waits for it,
   then installs and restarts, with the files it had already downloaded and checked (a release is fetched once, not again after the wait). Stop, or stop after the current task, ends the wait and installs nothing.
   Without a `stop` (called outside the training loops) a running upload leaves the update for later.
+  A release installed earlier by this process (the warm-up above, or a restart that was put off) is not
+  downloaded again: the check restarts at once, whatever the policy says.
 - **When the coordinator refuses the version (HTTP 426)** in a headless or terminal-dashboard run:
   `_on_update_required` does the between-rounds check once more before the run ends with exit code 7 (`auto`
   installs and restarts; `ask` logs how to install it; `--no-update` and `off` do nothing). In `ask`, the
   `update_available` event of the between-rounds check is logged as well, with the same text as the start-up line.
 - **While the desktop window is open and nothing trains**: `_idle_update_start` in the same module, started
   by the window. After 60 s and then every 30 minutes it looks for a newer release and shows the update
-  notice (`ask`, once per version) or, with `auto`, installs it and restarts. Nothing is looked for or installed
+  notice (`ask`, once per version) or, with `auto`, installs it and restarts. A release already installed and
+  waiting for its restart is restarted into instead of being offered or downloaded again. Nothing is looked for or installed
   while a round trains, an upload runs or a repair runs, and those are checked again right before the install
   ([CD-087](../for-agents/decision-records/CD-087-auto-installs-while-idle.md)). Dev mode makes `auto` behave as `ask`.
 
@@ -135,7 +141,7 @@ never installed unasked. The client says so once at start:
 See [dev-mode.md](dev-mode.md).
 
 Code: `_update_mode`, `_no_update_env` and `_dev_mode` in
-[app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L30).
+[app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L66).
 
 ## 4. Read the manifest and verify its signature
 
@@ -190,7 +196,20 @@ Code: `_apply_update` in [client.py](../../client.py#L410).
 The client starts itself again with the same arguments. When the update landed between two
 rounds, the new process logs back in and resumes training by itself.
 
-Code: `_restart_self` in [client.py](../../client.py#L500).
+Once an update is installed, the client always restarts as soon as nothing would be cut. It never
+restarts over a round, and it waits for an upload in flight (an upload that begins after the
+install is waited for too) unless the user pressed Stop. Outside the training loop that wait gives
+up after 10 minutes, and the restart stays pending. A repair ends either by restarting the client
+itself or by telling the user it was not done. When an update was installed before and the repair was
+not done, it then restarts into that update once the upload ends; a repair refused because a round
+trains leaves it to the round boundary. Start, while a restart is pending, restarts into
+the new version, which then trains. The installed release is remembered
+for the life of the process (`_RESTART_PENDING` in `update_policy.py`), so no path downloads it
+a second time, and only one thread restarts (`_RESTARTING`): on Windows a second restart would
+start a second client.
+
+Code: `_restart_self` in [client.py](../../client.py#L500); `_restart_when_free` and `_restart_now` in
+[app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L46).
 
 ## 8. The new `client.py` checks its package
 

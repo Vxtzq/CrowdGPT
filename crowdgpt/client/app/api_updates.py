@@ -37,14 +37,14 @@ class UpdateActions:
             self.emit('log', "Update refused: a repair is running."); return
         def _run():
             try:
-                for _ in range(600):                      # never restart over an in-flight upload
-                    if not upload._upload_active(): break
-                    time.sleep(1)
-                if launcher.check_for_update():
+                if not update_policy._RESTART_PENDING.is_set():       # else installed already: restart, no second download
+                    for _ in range(600):                      # never install over an in-flight upload
+                        if not upload._upload_active(): break
+                        time.sleep(1)
+                    if not launcher.check_for_update(): self.emit('log', update_policy._no_update_text()); return
+                    update_policy._RESTART_PENDING.set()
                     self.emit('log', "🔄 Updated to a new version, restarting..."); time.sleep(1.5)
-                    if update_policy._repair_blocks_restart() or upload._upload_active(): return    # began meanwhile: the next start finishes the update
-                    launcher._restart_self(resume_training=False)
-                else: self.emit('log', update_policy._no_update_text())
+                update_policy._restart_when_free(self.emit, None, update_policy._api_training(self))   # waits for an upload that began meanwhile
             except Exception as e: self.emit('log', f"Update failed: {e}")
         threading.Thread(target=_run, daemon=True, name="update-now").start()
 
@@ -77,11 +77,14 @@ class UpdateActions:
                 self.emit('repair_result', {"ok": True, "restored": len(restored), "version": newer or launcher.CLIENT_VERSION})
                 self.emit('log', f"Repair: version {newer} installed, restarting..." if newer else
                           f"Repair: {len(restored)} file(s) restored from the signed release, restarting...")
-                time.sleep(1.5); launcher._restart_self(resume_training=False)
+                time.sleep(1.5); update_policy._restart_now(False)
             except Exception as e:
                 self.emit('overlay_hide', {}); self.emit('repair_result', {"ok": False, "code": "failed"})
                 self.emit('log', f"The repair was not done: {e}.")
-            finally: update_policy._REPAIR_RUNNING.release()
+            finally:
+                update_policy._REPAIR_RUNNING.release()
+                if update_policy._RESTART_PENDING.is_set():    # refused or failed after an update was installed: restart into it now
+                    update_policy._restart_when_free(self.emit, None, update_policy._api_training(self))
         threading.Thread(target=_run, daemon=True, name="repair").start()
 
     def open_github(self, url=None):

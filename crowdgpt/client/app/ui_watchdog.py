@@ -1,7 +1,7 @@
 """Detects a dashboard page that lost its session and restores it."""
 import logging, os, sys, threading, time
 
-from crowdgpt.client.core import launcher
+from crowdgpt.client.app import update_policy
 
 log = logging.getLogger("client")
 
@@ -59,7 +59,7 @@ def _start_ui_health_watchdog(window, html_getter, api):
                         try: api.stop_event.set()
                         except Exception: pass
                         time.sleep(2.0)
-                        launcher._restart_self(resume_training=True)
+                        update_policy._restart_now(True)                   # one restart at a time, as after an update
                 api.emit('login_success', {'username': api.username or 'anonymous', 'autologin': True})
             try: api.get_backends()
             except Exception: pass

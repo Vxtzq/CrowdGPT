@@ -15,13 +15,14 @@ import unittest
 from unittest import mock
 
 from support.release_signing import manifest_bytes
-from support.stub_client import _Events, client
+from support.stub_client import _Events, client, reset_restart_state
 
 NEW = ("9.9", "a" * 64, "b" * 64)          # version, client.py hash, client.html hash
 
 
 class _Case(unittest.TestCase):
     def setUp(self):
+        reset_restart_state(self)
         self.emit = _Events(); self.order = []
         self.release = threading.Event(); self.addCleanup(self.release.set)
         self.training = threading.Event()                      # Stop
@@ -185,7 +186,7 @@ class TheTrainingLoops(_Case):
     def test_headless_updates_after_the_task_and_stops_waiting_on_pause_or_stop_after(self):
         for how in ("update", "pause", "stop after"):
             with self.subTest(how=how):
-                self.order.clear(); self.release.clear(); self.emit.items.clear()
+                self.order.clear(); self.release.clear(); self.emit.items.clear(); client.update_policy._RESTART_PENDING.clear()
                 control = client.run_control.HeadlessRunControl(None); rounds = []
                 def one_round(*_a, **_k):
                     if rounds: control.request_quit(announce=False); return

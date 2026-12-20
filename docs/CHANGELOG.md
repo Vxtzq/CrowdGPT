@@ -1,6 +1,6 @@
 # Changelog
 
-## Update pipeline fixes (branch `fix/update-pipeline`, on top of #256)
+## Update pipeline fixes (branch `fix/update-pipeline`, #372)
 
 Seven problems of the self-update found in review of #256, fixed in `client.py` and `crowdgpt/client/app/`.
 Each has a test; the guide is [docs/guides/autoupdate.md](guides/autoupdate.md).

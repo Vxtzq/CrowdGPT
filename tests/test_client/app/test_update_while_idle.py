@@ -8,7 +8,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from support.stub_client import client
+from support.stub_client import client, reset_restart_state
 
 
 class Done(BaseException):
@@ -23,6 +23,9 @@ FILES = ("code", "html", (b"manifest", "sig"))
 
 
 class IdleLook(unittest.TestCase):
+    def setUp(self):
+        reset_restart_state(self)
+
     def _run(self, looks=1, mode="auto", training=None, uploading=False, remote="9.9", fetch=None, newer=None,
              installed=True, busy_after_download=None, dev=False, env_mode=None, start_during_pause=False):
         """Run the loop for some looks; returns a namespace of what happened."""
@@ -103,6 +106,25 @@ class IdleLook(unittest.TestCase):
     def test_nothing_newer_installs_nothing(self):
         r = self._run(remote=client.CLIENT_VERSION)
         r.apply.assert_not_called(); r.restart.assert_not_called(); self.assertEqual(r.events, [])
+
+    # ---- installed already (the warm-up, an earlier check): restart, no second download ----
+    def test_a_pending_restart_is_done_without_downloading_again(self):
+        for mode in ("auto", "ask", "off"):
+            with self.subTest(mode=mode):
+                client.update_policy._RESTART_PENDING.set()
+                r = self._run(mode=mode)
+                self.assertEqual((r.fetches, r.downloads), (0, 0)); r.apply.assert_not_called()
+                r.restart.assert_called_once_with(resume_training=False)
+
+    def test_a_pending_restart_waits_while_a_round_runs_or_a_repair_is_on(self):
+        client.update_policy._RESTART_PENDING.set()
+        r = self._run(training=thread(True)); r.restart.assert_not_called()
+        lock = client.update_policy._REPAIR_RUNNING
+        self.assertTrue(lock.acquire(blocking=False))
+        try: r = self._run(); r.restart.assert_not_called()
+        finally: lock.release()
+        r = self._run(); r.restart.assert_called_once_with(resume_training=False)     # the repair ended: the next look restarts
+        self.assertEqual(r.downloads, 0)
 
     # ---- the guards, before the download and again right before the install ----
     def test_training_is_left_to_the_check_between_tasks(self):
@@ -211,6 +233,9 @@ class Window(unittest.TestCase):
 class ChoosingAutomatic(unittest.TestCase):
     """Picking "Update automatically" looks for an update at once. With nothing running, the client that comes back
     must not start training: nobody pressed Start."""
+    def setUp(self):
+        reset_restart_state(self)
+
     def _choose(self, training=None, start_meanwhile=False):
         api = client.jsapi.Api.__new__(client.jsapi.Api)
         api.thread, api.emit = training, lambda ev, data=None: None

@@ -151,6 +151,15 @@ class _Events:
         return [str(d) for ev, d in self.items if ev == "log"]
 
 
+def reset_restart_state(testcase):
+    """Forget, now and when `testcase` ends, that this process installed an update and is restarting: both are
+    process-wide, so a test that installs would otherwise make the next one restart without downloading."""
+    def forget():
+        client.update_policy._RESTART_PENDING.clear(); client.update_policy._RESUME_AFTER_RESTART.clear()
+        if client.update_policy._RESTARTING.locked(): client.update_policy._RESTARTING.release()
+    forget(); testcase.addCleanup(forget)
+
+
 _TEMPLATE = "<html><img src='__LOGO__'><img src='__LOGO_DARK__'>v__VERSION__<script>page()</script></html>"
 
 

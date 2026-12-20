@@ -96,3 +96,21 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         return
     terminalreporter.write_line(f"output of the code under test: {log}   (pytest -n 0 --show-output prints it live)")
 
+
+
+@pytest.fixture(autouse=True)
+def _forget_installed_updates():
+    """The client's "update installed, restart pending" state is process-wide: a test that installs must not make
+    a later test in the same worker restart (for real, if it does not mock `_restart_self`)."""
+    yield
+    seen = set()
+    for name, mod in list(sys.modules.items()):
+        found = getattr(mod, "__dict__", None) or {}            # never getattr: modules such as torch import on a missing name
+        for policy in (mod if name.endswith("update_policy") else None, found.get("update_policy")):
+            if id(policy) in seen or not hasattr(policy, "_RESTART_PENDING") or not hasattr(policy, "_RESTARTING"): continue
+            seen.add(id(policy))
+            policy._RESTART_PENDING.clear()
+            if hasattr(policy, "_RESUME_AFTER_RESTART"): policy._RESUME_AFTER_RESTART.clear()
+            if policy._RESTARTING.locked():
+                try: policy._RESTARTING.release()
+                except RuntimeError: pass

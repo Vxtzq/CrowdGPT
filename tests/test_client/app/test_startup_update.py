@@ -7,10 +7,13 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
-from support.stub_client import client
+from support.stub_client import client, reset_restart_state
 
 
 class Warmup(unittest.TestCase):
+    def setUp(self):
+        reset_restart_state(self)
+
     def _warm(self, mode="auto", installed=True, training=False, uploading=False, check_updates=True, upload_during_check=False):
         api = SimpleNamespace(emit=mock.Mock(), thread=SimpleNamespace(is_alive=lambda: True) if training else None)
         state = {"uploading": uploading}
@@ -18,7 +21,13 @@ class Warmup(unittest.TestCase):
         def check_for_update():
             if upload_during_check: state["uploading"] = True      # Start finished a task and its upload began meanwhile
             return installed
+
+        def sleep(_s):                                              # the wait for the upload: it ends on the 2nd look
+            sleeps.append(_s)
+            if len(sleeps) >= 2: state["uploading"] = False
+        sleeps = self.sleeps = []
         with mock.patch.object(client.update_policy, "_update_mode", lambda: mode), \
+             mock.patch.object(client.update_policy, "time", SimpleNamespace(sleep=sleep)), \
              mock.patch.object(client.hw_warmup.hwprobe, "_probe_backends_now", lambda a: None), \
              mock.patch.object(client.hw_warmup.upload, "_upload_active", lambda: state["uploading"]), \
              mock.patch.object(client.update_policy, "_offer_update") as offer, \
@@ -34,10 +43,13 @@ class Warmup(unittest.TestCase):
     def test_nothing_newer_means_no_restart(self):
         self._warm(installed=False)[1].assert_not_called()
 
-    def test_never_restarts_over_a_round_or_an_upload(self):
-        for kw in ({"training": True}, {"upload_during_check": True}):
-            with self.subTest(**kw):
-                self._warm(**kw)[1].assert_not_called()
+    def test_a_round_begun_during_the_check_leaves_the_restart_to_the_round_boundary(self):
+        check, restart, _ = self._warm(training=True)
+        restart.assert_not_called(); self.assertTrue(client.update_policy._RESTART_PENDING.is_set())
+
+    def test_an_upload_begun_during_the_check_is_waited_for_then_the_client_restarts(self):
+        check, restart, _ = self._warm(upload_during_check=True)
+        self.assertEqual(len(self.sleeps), 2); restart.assert_called_once_with(resume_training=False)
 
     def test_a_repair_begun_during_the_check_restarts_nothing(self):
         lock = client.update_policy._REPAIR_RUNNING
