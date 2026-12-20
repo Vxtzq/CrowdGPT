@@ -95,9 +95,11 @@ The client checks in three places:
   Without a `stop` (called outside the training loops) a running upload leaves the update for later.
 - **While the desktop window is open and nothing trains**: `_idle_update_start` in the same module, started
   by the window. After 60 s and then every 30 minutes it looks for a newer release and shows the update
-  notice (once per version). It only offers: it never installs and never restarts by itself.
+  notice (`ask`, once per version) or, with `auto`, installs it and restarts. Nothing is looked for or installed
+  while a round trains, an upload runs or a repair runs, and those are checked again right before the install
+  ([CD-087](../for-agents/decision-records/CD-087-auto-installs-while-idle.md)). Dev mode makes `auto` behave as `ask`.
 
-The first two end in `check_for_update` in [client.py](../../client.py#L414), which takes a newer release from `_newer_release` and installs it with the manifest that read verified; the idle look only offers. `--no-update` turns all of
+The first two end in `check_for_update` in [client.py](../../client.py#L414), which takes a newer release from `_newer_release` and installs it with the manifest that read verified; the idle look does the same with `auto` and only offers with `ask`. `--no-update` turns all of
 this off (a launcher or a container then manages the files).
 
 ## 3. Is it allowed to update?
@@ -108,7 +110,7 @@ Three things can stop an update before anything is downloaded.
 
 | Policy | What happens when a release is found |
 |---|---|
-| `auto` | It is installed. The default in headless, web and Docker. |
+| `auto` | It is installed and the client restarts: at start, between rounds, and while the window is idle. The default in headless, web and Docker. |
 | `ask` | The dashboard announces it; nothing is installed until "Update now" is pressed. |
 | `off` | Nothing. |
 | not chosen yet (desktop) | Nothing until the question in the window is answered. |

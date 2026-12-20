@@ -112,18 +112,35 @@ def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
         if launcher.check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=resume())
     except Exception: pass
 
+def _idle_busy(api):
+    """Something that an update must not interrupt (or whose files it must not swap): an upload, a repair, a round."""
+    return upload._upload_active() or _REPAIR_RUNNING.locked() or (api.thread is not None and api.thread.is_alive())
+
+def _idle_install(api):
+    """'Auto' while the window is idle: download the newer release, look at the guards again (the download took
+    a while: someone may have pressed Start, an upload may have begun), then install it and restart. The
+    restart resumes training only if Start was pressed in the meantime."""
+    version, files = launcher._newer_release()
+    if not version or _idle_busy(api) or _update_mode() != "auto": return
+    if not launcher._apply_update(files): return
+    api.emit('log', f"🔄 Updated to version {version} while idle — restarting...")
+    time.sleep(2)
+    launcher._restart_self(resume_training=bool(api.thread is not None and api.thread.is_alive()))
+
 def _idle_update_start(api, every=1800.0, first=60.0):
-    """While the window is open and nothing trains, look for a newer release now and then and show the update notice.
-    It never restarts by itself: the user may have stopped training to do something else, and the window would pop up
-    over it. During training the check between tasks does the update. It also waits while Repair runs: a repair reads
-    the release's file list from the shared manifest, and a newer release read in the middle would mix two releases."""
+    """While the window is open and nothing trains, look for a newer release now and then. 'Ask' shows the update
+    notice (once per version). 'Auto' installs it and restarts (CD-087); dev mode makes 'auto' behave as 'ask', so
+    edited files are never replaced unasked. Nothing happens while a round trains, an upload runs or a repair
+    runs: a repair reads the release's file list from the shared manifest, and a newer release read in the
+    middle would mix two releases. During training the check between tasks does the update."""
     def run():
         time.sleep(first)
         while True:
             try:
-                busy = (upload._upload_active() or _REPAIR_RUNNING.locked()
-                        or (api.thread is not None and api.thread.is_alive()))
-                if not busy and _update_mode() in ("ask", "auto"): _offer_update(api.emit)
+                if not _idle_busy(api):
+                    mode = _update_mode()
+                    if mode == "ask": _offer_update(api.emit)
+                    elif mode == "auto": _idle_install(api)
             except Exception: pass
             time.sleep(every)
     threading.Thread(target=run, daemon=True, name="crowdgpt-idle-update").start()
