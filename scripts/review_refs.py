@@ -184,7 +184,7 @@ class Repo:
         self.root, self._files, self._have = root, {}, {}
 
     def _git(self, *args: str):
-        return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, text=True)
+        return subprocess.run(["git", "-C", str(self.root), *args], capture_output=True, encoding="utf-8", errors="replace")
 
     def has(self, rev: str) -> bool:
         if rev not in self._have:

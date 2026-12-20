@@ -114,7 +114,7 @@ class GeneratedFilesTest(unittest.TestCase):
             f.write("new Function(require('fs').readFileSync(0, 'utf8'));")
             checker = f.name
         try:
-            result = subprocess.run([node, checker], input=page[start:end], capture_output=True, text=True)
+            result = subprocess.run([node, checker], input=page[start:end], capture_output=True, encoding="utf-8")
         finally:
             os.unlink(checker)
         self.assertEqual(result.returncode, 0, result.stderr)
