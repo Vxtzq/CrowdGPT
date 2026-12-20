@@ -102,16 +102,11 @@ def available_backends(probe=None):
     has_amd = bool(avail.get("rocm")) or any(
         k in names for k in ("amd", "radeon", "ati ")
     ) or _has_amd()
+    out["burn-vulkan"] = True
     if has_nv:
         out["burn-cuda"] = True
-    elif has_amd:
+    if has_amd:
         out["burn-rocm"] = True
-        if os.name == "nt":
-            out["burn-vulkan"] = True
-    else:
-        gpus = probe.get("gpus") or []
-        if gpus:
-            out["burn-vulkan"] = True
     return out
 
 
