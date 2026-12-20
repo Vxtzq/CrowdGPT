@@ -370,7 +370,7 @@ def _apply_update(new_files, manifest=None):
             if target.exists():
                 backup = target.with_name(target.name + ".bak"); shutil.copy2(str(target), str(backup)); backups[target] = backup
             tmp = target.with_name(target.name + ".new")
-            tmp.write_text(content, encoding="utf-8")
+            tmp.write_bytes(content.encode("utf-8"))     # as signed: write_text would turn each LF into CRLF on Windows
             if target.exists():
                 try: os.chmod(str(tmp), target.stat().st_mode)
                 except OSError: pass

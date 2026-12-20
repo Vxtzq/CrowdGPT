@@ -115,7 +115,9 @@ class NeverBreaksTheRound(unittest.TestCase):
         self.lines = []; self.emit = lambda event, text: self.lines.append(text)
 
     def test_a_path_that_cannot_be_used_leaves_the_round_unprofiled(self):
-        p = profiler.begin(path="~no-such-user-crowdgpt/p.jsonl", emit=self.emit)   # expanduser() raises
+        # expanduser() raises when the home folder cannot be found (ntpath, unlike posixpath, never raises for an unknown user)
+        with unittest.mock.patch.object(Path, "expanduser", side_effect=RuntimeError("Could not determine home directory.")):
+            p = profiler.begin(path="~/p.jsonl", emit=self.emit)
         self.assertIsNone(p); self.assertIsNone(profiler._ACTIVE)
         self.assertTrue(self.lines and self.lines[0].startswith("[PROFILE] off for this round"), self.lines)
         with profiler.section("step"): pass                                          # sections still do nothing
