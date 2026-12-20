@@ -56,8 +56,8 @@ DEFAULT_LOGO_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144">'
     '<rect width="144" height="144" rx="34" fill="#fff"/>'
     '<g transform="translate(15 30) scale(1.5)">'
-    '<path fill="#00a0dc" d="M16 0h32l16 28-16 28H16L0 28z"/>'
-    '<path fill="#ffd600" d="M28 0h32l16 28-16 28H28L12 28z"/>'
+    '<path fill="#00a0dc" d="M16 0h16v56H16L0 28z"/>'
+    '<path fill="#ffd600" d="M44 0h16l16 28-16 28H44z"/>'
     '<path fill="#008600" d="M28 0h20l16 28-16 28H28L12 28z"/>'
     '</g></svg>'
 )

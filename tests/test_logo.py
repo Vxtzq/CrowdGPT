@@ -3,8 +3,10 @@
     python -m unittest discover -s tests -p test_logo.py -v
 """
 import base64
+import re
 import unittest
 
+import installer
 from test_coordinator_rejected import client
 
 
@@ -16,6 +18,15 @@ class Logo(unittest.TestCase):
             self.assertTrue(svg.startswith("<svg") and svg.endswith("</svg>"))
             for c in colours:
                 self.assertIn(c, svg)
+
+    def test_no_colour_shows_between_two_others(self):
+        """The yellow once had the same left edge as the green, and a light line showed next to the blue."""
+        svgs = [base64.b64decode(uri.split(",", 1)[1]).decode("utf-8")
+                for uri in (client.LOGO_URI_LIGHT, client.LOGO_URI_DARK)] + [installer.DEFAULT_LOGO_SVG]
+        for svg in svgs:
+            starts = re.findall(r' d="M(\d+) ', svg)
+            self.assertEqual(len(starts), 3)
+            self.assertEqual(len(set(starts)), 3, f"two shapes start at the same edge: {starts}")
 
     def test_the_icon_has_every_size(self):
         pngs = client._ico_pngs(base64.b64decode(client._EMBEDDED_ICO_B64))
