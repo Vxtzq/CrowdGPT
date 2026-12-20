@@ -1,0 +1,298 @@
+"""Installer Flash/Full chooser, translations, Burn install, and DirectML removal."""
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import installer
+
+
+class RenderHtmlTest(unittest.TestCase):
+    def test_chooser_and_translations_are_rendered(self):
+        html = installer._render_installer_html("data:image/svg+xml;base64,eA==", "", "fr")
+        self.assertIn("Bienvenue dans l'assistant d'installation CrowdGPT", html)
+        self.assertIn("C'est quoi ?", html)
+        self.assertIn("Copier l'erreur", html)
+        self.assertIn("copy_to_clipboard(payload)", html)
+        self.assertIn('id="existing-screen"', html)
+        self.assertIn('id="mode-screen"', html)
+        self.assertIn('id="btn-repair"', html)
+        self.assertIn('id="btn-reinstall"', html)
+        self.assertIn('id="btn-uninstall"', html)
+        self.assertIn("get_install_state", html)
+        self.assertIn("mode-screen').classList.add('hidden')", html)
+        self.assertIn('id="footer-mode"', html)
+        self.assertIn('id="footer-progress"', html)
+        self.assertIn('id="footer-result"', html)
+        self.assertIn('id="flash-unavailable"', html)
+        self.assertIn('id="full-unavailable"', html)
+        self.assertIn("flashAvailable", html)
+        self.assertIn("fullAvailable", html)
+        self.assertIn('id="choose-flash"', html)
+        self.assertIn('id="choose-full"', html)
+        self.assertIn("Flash", html)
+        self.assertIn("Full", html)
+        self.assertNotIn("DirectML", html)
+        self.assertNotIn("torch-directml", html)
+        self.assertNotIn("window.pywebview.api.start_install();", html)
+        self.assertIn("window.pywebview.api.start_install(state.mode, LANG);", html)
+
+    def test_language_names_are_injected(self):
+        html = installer._render_installer_html("", "", "ja")
+        self.assertIn("日本語", html)
+        self.assertIn("Deutsch", html)
+
+
+class TranslationsTest(unittest.TestCase):
+    def test_every_language_has_required_keys_and_no_em_dash(self):
+        required = {
+            "heading", "welcome", "flash_title", "flash_desc", "full_title", "full_desc",
+            "unavailable_device",
+            "copy_error", "copied", "existing_title", "existing_body",
+            "repair", "repair_mode", "repair_hint", "reinstall", "reinstall_hint", "back",
+            "uninstall", "step_uninstall", "sub_uninstall",
+            "uninstalled_title", "uninstalled_body", "uninstall_failed_title",
+            "what_button", "what_title", "what_body", "step_burn", "step_torch",
+            "ready_body", "failed_title", "mode_flash", "mode_full",
+        }
+        for code, table in installer.INSTALLER_I18N.items():
+            self.assertTrue(required.issubset(table), code)
+            for key, value in table.items():
+                self.assertNotIn("\u2014", value, f"{code}/{key}")
+            self.assertTrue("1 GB" in table["what_body"] or "1 Go" in table["what_body"], code)
+            self.assertTrue("6 GB" in table["what_body"] or "6 Go" in table["what_body"], code)
+
+    def test_language_detection_and_formatting(self):
+        with mock.patch.dict(os.environ, {"LANG": "fr_FR.UTF-8"}, clear=False):
+            self.assertEqual(installer._detect_installer_lang(), "fr")
+        with mock.patch.dict(os.environ, {"LANG": "xx_YY"}, clear=False):
+            self.assertEqual(installer._detect_installer_lang(), "en")
+        text = installer._tr("fr", "detail_torch", ver="2.9.1")
+        self.assertIn("2.9.1", text)
+
+
+class BurnModeTest(unittest.TestCase):
+    def test_burn_asset_names(self):
+        api = object.__new__(installer.InstallerAPI)
+        api.os_name, api.arch = "Linux", "x86_64"
+        self.assertEqual(api._burn_asset_name(), "crowdgpt-burn-linux-x86_64")
+        api.os_name, api.arch = "Darwin", "arm64"
+        self.assertEqual(api._burn_asset_name(), "crowdgpt-burn-macos-aarch64")
+        api.os_name, api.arch = "Windows", "amd64"
+        self.assertEqual(api._burn_asset_name(), "crowdgpt-burn-windows-x86_64.exe")
+
+    def test_install_burn_copies_local_binary_and_installs_minimal_deps(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            src = root / "local-burn"
+            src.write_bytes(b"x" * 1_100_000)
+            app = root / "app"
+            repo = root / "repo"
+            app.mkdir()
+            repo.mkdir()
+            api = object.__new__(installer.InstallerAPI)
+            api.os_name, api.arch = "Linux", "x86_64"
+            api.repo_dir = repo
+            api.installed_app_dir = app
+            api.installed_venv_py = Path("/venv/bin/python")
+            api.headless = True
+            api.burn_bin = None
+            api.log = lambda *a, **k: None
+            calls = []
+            api.run = lambda cmd, **kw: calls.append(cmd) or 0
+            with mock.patch.dict(os.environ, {"CROWDGPT_BURN_BIN": str(src)}, clear=False), \
+                 mock.patch.object(installer, "run_capture", return_value=(0, "help")):
+                api.install_burn()
+            dst = app / "crowdgpt-burn"
+            self.assertTrue(dst.is_file())
+            self.assertTrue(os.access(dst, os.X_OK))
+            self.assertEqual(api.burn_bin, dst)
+            self.assertEqual(len(calls), 1)
+            self.assertIn("tokenizers", calls[0])
+            self.assertIn("huggingface_hub", calls[0])
+            self.assertNotIn("torch", calls[0])
+
+    def test_finalize_flash_does_not_check_torch(self):
+        with tempfile.TemporaryDirectory() as d:
+            app = Path(d)
+            (app / "burn_gui.py").write_text("print('ok')\n")
+            burn = app / "crowdgpt-burn"
+            burn.write_bytes(b"x" * 1_100_000)
+            api = object.__new__(installer.InstallerAPI)
+            api.os_name = "Linux"
+            api.mode = "flash"
+            api.headless = True
+            api.installed_app_dir = app
+            api.installed_venv_py = Path("/venv/bin/python")
+            api.burn_bin = burn
+            api.log = lambda *a, **k: None
+            calls = []
+
+            def fake_run(cmd):
+                calls.append(cmd)
+                if cmd[0] == str(burn):
+                    return 0, "help"
+                return 0, "OK tokenizers=1 huggingface_hub=1"
+
+            with mock.patch.object(installer, "run_capture", side_effect=fake_run):
+                api.finalize()
+            self.assertTrue(any(c[0] == str(burn) and "--help" in c for c in calls))
+            self.assertTrue(any("import tokenizers" in " ".join(c) for c in calls if len(c) > 2))
+            self.assertFalse(any("import torch; import transformers" in " ".join(c) for c in calls if len(c) > 2))
+
+    def test_start_install_accepts_mode_and_language(self):
+        api = object.__new__(installer.InstallerAPI)
+        api.cancelled = True
+        api.finished = True
+        api._log_flusher_started = True
+        with mock.patch.object(installer.threading, "Thread") as thread_cls:
+            api.start_install("flash", "fr")
+        self.assertEqual(api.mode, "flash")
+        self.assertEqual(api.lang, "fr")
+        self.assertFalse(api.cancelled)
+        thread_cls.return_value.start.assert_called_once()
+
+
+class DirectMLRemovalTest(unittest.TestCase):
+    def test_forced_amd_on_windows_fails_without_directml_fallback(self):
+        api = object.__new__(installer.InstallerAPI)
+        api.os_name = "Windows"
+        api.arch = "amd64"
+        api.backend_override = "amd"
+        api.backend = None
+        api.torch_index = None
+        api.wheel_note = ""
+        api.rocm_gfx = None
+        api.log = lambda *a, **k: None
+        with mock.patch.object(api, "_detect_amd_windows", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "ROCm"):
+                api.detect_backend()
+
+    def test_requirements_filter_does_not_mention_directml(self):
+        api = object.__new__(installer.InstallerAPI)
+        api.headless = True
+        api.torch_ver = "2.9.1+cu128"
+        api.installed_venv_py = Path("python")
+        seen = {}
+
+        def fake_run(cmd, **_kw):
+            seen["text"] = Path(api.repo_dir, ".requirements.stripped").read_text(encoding="utf-8")
+            return 0
+
+        api.run = fake_run
+        with tempfile.TemporaryDirectory() as d:
+            api.repo_dir = Path(d)
+            (api.repo_dir / "requirements.txt").write_text("torch>=2.6\nnumpy\n", encoding="utf-8")
+            api.install_requirements()
+        self.assertNotIn("torch", seen["text"])
+        self.assertIn("numpy", seen["text"])
+
+
+class ExistingInstallTest(unittest.TestCase):
+    def test_detects_install_dir_and_mode(self):
+        from pathlib import Path as P
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            home = P(d)
+            app = home / ".local" / "share" / "crowdgpt"
+            app.mkdir(parents=True)
+            (app / "client.py").write_text("print('ok')\n")
+            (app / ".installed-version").write_text("version: 4.38\nmode:   flash\n")
+            api = object.__new__(installer.InstallerAPI)
+            api.os_name = "Linux"
+            api._flash_supported = lambda: True
+            api._amd_rocm_supported = lambda: True
+            with mock.patch.object(P, "home", return_value=home):
+                state = api.get_install_state()
+            self.assertTrue(state["installed"])
+            self.assertEqual(state["mode"], "flash")
+            self.assertEqual(state["dir"], str(app))
+
+    def test_uninstall_flow_runs_uninstaller_with_yes(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            app = root / "app"
+            app.mkdir()
+            (app / "uninstall.py").write_text("print('uninstall')\n")
+            repo = root / "repo"
+            repo.mkdir()
+            api = object.__new__(installer.InstallerAPI)
+            api.os_name = "Linux"
+            api.lang = "en"
+            api.repo_dir = repo
+            api.headless = True
+            api.finished = False
+            api.cancelled = False
+            api._app_dir = lambda: app
+            api.log = lambda *a, **k: None
+            api.subtitle = lambda *a, **k: None
+            api.progress = lambda *a, **k: None
+            api.step = lambda *a, **k: None
+            calls = []
+            finished = []
+            api.run = lambda cmd, **kw: calls.append(cmd) or 0
+            api.finish = lambda ok, title, body="", can_relaunch=False: finished.append((ok, title, body, can_relaunch))
+            with mock.patch.object(installer, "_venv_base_python", return_value="/base/python"):
+                api._do_uninstall()
+            self.assertEqual(calls[0][0], "/base/python")
+            self.assertEqual(calls[0][1], str(app / "uninstall.py"))
+            self.assertEqual(calls[0][2], "--yes")
+            self.assertTrue(finished[0][0])
+            self.assertFalse(finished[0][3])
+
+
+class FlashAvailabilityTest(unittest.TestCase):
+    def _api(self, os_name="Linux"):
+        api = object.__new__(installer.InstallerAPI)
+        api.os_name = os_name
+        api.arch = "x86_64"
+        api.repo_dir = Path("/tmp")
+        api.log = lambda *a, **k: None
+        api._rocminfo_out = ""
+        return api
+
+    def test_darwin_is_supported(self):
+        self.assertTrue(self._api("Darwin")._flash_supported())
+
+    def test_linux_nvidia_is_supported(self):
+        api = self._api("Linux")
+        with mock.patch.object(installer, "which", return_value="/usr/bin/nvidia-smi"):
+            self.assertTrue(api._flash_supported())
+
+    def test_linux_non_cuda_non_amd_is_unavailable(self):
+        api = self._api("Linux")
+        with mock.patch.object(installer, "which", return_value=None), \
+             mock.patch.object(api, "_linux_has_amd_gpu", return_value=False):
+            self.assertFalse(api._flash_supported())
+
+    def test_windows_amd_flash_is_available_even_old(self):
+        api = self._api("Windows")
+        with mock.patch.object(api, "_find_nvidia_smi", return_value=None), \
+             mock.patch.object(api, "_wmi_gpu_names", return_value=["AMD Radeon HD 7800"]):
+            self.assertTrue(api._flash_supported())
+
+    def test_windows_old_amd_full_is_unavailable(self):
+        api = self._api("Windows")
+        with mock.patch.object(api, "_wmi_gpu_names", return_value=["AMD Radeon HD 7800"]), \
+             mock.patch.object(api, "_detect_amd_rocm_target", return_value=None):
+            self.assertFalse(api._amd_rocm_supported())
+
+    def test_windows_supported_amd_full_is_available(self):
+        api = self._api("Windows")
+        with mock.patch.object(api, "_wmi_gpu_names", return_value=["AMD Radeon RX 7900 XT"]), \
+             mock.patch.object(api, "_detect_amd_rocm_target", return_value="gfx1100"):
+            self.assertTrue(api._amd_rocm_supported())
+
+    def test_windows_intel_is_unavailable(self):
+        api = self._api("Windows")
+        with mock.patch.object(api, "_find_nvidia_smi", return_value=None), \
+             mock.patch.object(api, "_wmi_gpu_names", return_value=["Intel(R) Arc(TM) A770 Graphics"]):
+            self.assertFalse(api._flash_supported())
+
+
+if __name__ == "__main__":
+    unittest.main()

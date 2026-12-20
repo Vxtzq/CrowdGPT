@@ -15,18 +15,17 @@ Platform backends for the INSTALLED CLIENT:
 All install logic mirrors the v12 bash installer / v13 batch installer.
 Every step streams to the GUI in real time (batched every 150 ms).
 
-Windows AMD pipeline (patched):
+Install modes:
+  - Flash: Rust Burn trainer (under 1 GB installed), minimal Python deps.
+  - Full: PyTorch with CUDA, ROCm, XPU, MPS or CPU.
+
+Windows AMD:
   - detect_amd_gpu.ps1 is located by ABSOLUTE path (repo dir first, installer
-    dir second) instead of a relative filename. This fixes the "cannot find
-    detect_amd_gpu.ps1 even though it's in the repo root" failure that made
-    AMD grey out in the client.
-  - If the .ps1 identifies a ROCm-capable gfx target, the installer uses the
-    AMD TheRock index (torch[device-gfxXXXX]==2.13.0+rocm10.1.0). If that
-    install or its runtime check fails, it falls back to DirectML. This mirrors
-    the v13 install.bat behaviour.
-  - --backend rocm is now accepted and forces the ROCm path.
-  - finalize() deep-verifies HIP or DirectML actually works on the installed
-    torch before the user opens the client.
+    dir second). When it identifies a ROCm-capable gfx target, the installer
+    uses the AMD TheRock index (torch[device-gfxXXXX]==2.13.0+rocm10.1.0).
+    Otherwise AMD falls back to CPU PyTorch.
+  - --backend rocm forces the ROCm path.
+  - finalize() deep-verifies HIP on the installed torch.
 """
 
 import argparse
@@ -52,6 +51,309 @@ from pathlib import Path
 
 GITHUB_REPO_URL = "https://github.com/Vxtzq/CrowdGPT"
 GITHUB_SOURCE_URL = GITHUB_REPO_URL + "/archive/refs/heads/release.zip"   # `release` holds the signed releases; `main` is development
+
+INSTALLER_LANG_NAMES = [
+    ("en", "English"), ("fr", "Français"), ("de", "Deutsch"),
+    ("es", "Español"), ("pt", "Português"), ("ja", "日本語"), ("zh", "中文"),
+]
+INSTALLER_I18N = {
+    "en": {
+        "title": "CrowdGPT Installer",
+        "heading": "Install CrowdGPT",
+        "welcome": "Welcome to the CrowdGPT installation wizard",
+        "choose_title": "Choose how to install CrowdGPT",
+        "choose_sub": "You can run the installer again later to change this.",
+        "flash_title": "Flash",
+        "flash_desc": "Rust trainer. Up to 1 GB installed. Training is slower than Full.",
+        "full_title": "Full",
+        "full_desc": "PyTorch trainer. About 6 GB installed. Training is faster with CUDA or ROCm.",
+        "unavailable_device": "Unavailable on your device",
+        "what_button": "What is this?",
+        "what_title": "Flash or Full",
+        "what_body": "Both options train CrowdGPT.\n\nFlash installs the Rust Burn trainer, a single program of about 210 MB before compression, plus the interface. The total install stays under 1 GB, but training is slower.\n\nFull installs PyTorch with the CUDA or ROCm libraries. It takes about 6 GB, and training is faster on a compatible GPU.\n\nModel weights (about 2 GB) are downloaded when training starts in both options.",
+        "close": "Close", "cancel": "Cancel", "cancel_confirm": "Cancel the installation?",
+        "existing_title": "CrowdGPT is already installed",
+        "existing_body": "Installed in {dir}\nCurrent mode: {mode}",
+        "repair": "Repair", "uninstall": "Uninstall",
+        "repair_mode": "Repair ({mode})",
+        "repair_hint": "Repair reinstalls the current mode and keeps your checkpoints. Reinstall lets you choose Flash or Full.",
+        "reinstall": "Reinstall", "back": "Back",
+        "reinstall_hint": "Choose the new mode. Checkpoints are kept; the app files and virtual environment will be replaced.",
+        "uninstall_confirm": "Uninstall CrowdGPT and remove its files?",
+        "step_uninstall": "Uninstalling CrowdGPT", "sub_uninstall": "Uninstalling CrowdGPT…",
+        "uninstalled_title": "CrowdGPT was uninstalled", "uninstalled_body": "Removed from {dir}",
+        "uninstall_failed_title": "Uninstall failed",
+        "copy_error": "Copy error", "copied": "Copied",
+        "show_log": "Show log ▾", "hide_log": "Hide log ▴", "launch": "Launch CrowdGPT", "retry": "Retry",
+        "preparing": "Choose an installation type.",
+        "step_check": "Checking system", "step_git": "Syncing repository", "step_detect": "Detecting hardware",
+        "step_venv": "Creating virtual environment", "step_burn": "Installing Burn trainer",
+        "step_torch": "Installing PyTorch", "step_reqs": "Installing dependencies",
+        "step_extras": "Installing extras (bitsandbytes, transformers)", "step_webview": "Installing GUI backend",
+        "step_integrate": "Installing desktop integration", "step_finalize": "Finalizing",
+        "sub_check": "Checking system…", "sub_git": "Syncing repository…", "sub_detect": "Detecting hardware…",
+        "sub_venv": "Creating virtual environment…", "sub_burn": "Installing Burn trainer…",
+        "sub_torch": "Installing PyTorch (a few minutes)…", "sub_reqs": "Installing project dependencies…",
+        "sub_extras": "Installing extras…", "sub_webview": "Installing GUI backend…",
+        "sub_integrate": "Installing desktop integration…", "sub_finalize": "Finalizing…", "sub_complete": "Installation complete",
+        "ready_title": "CrowdGPT is ready", "failed_title": "Installation failed", "cancelled_title": "Cancelled",
+        "ready_body": "Installed to {dir}\nMode: {mode}\nBackend: {backend}\n{detail}\nLaunch: {launch}",
+        "mode_flash": "Flash (Rust Burn)", "mode_full": "Full (PyTorch)",
+        "detail_burn": "Trainer: Rust Burn", "detail_torch": "Torch: {ver}",
+    },
+    "fr": {
+        "title": "Installateur CrowdGPT", "heading": "Installer CrowdGPT",
+        "welcome": "Bienvenue dans l'assistant d'installation CrowdGPT",
+        "choose_title": "Choisissez comment installer CrowdGPT",
+        "choose_sub": "Vous pourrez relancer l'installateur plus tard pour changer ce choix.",
+        "flash_title": "Flash", "flash_desc": "Entraîneur Rust. Jusqu'à 1 Go installé. L'entraînement est plus lent que Full.",
+        "full_title": "Full", "full_desc": "Entraîneur PyTorch. Environ 6 Go installés. L'entraînement est plus rapide avec CUDA ou ROCm.",
+        "unavailable_device": "Indisponible sur votre appareil",
+        "what_button": "C'est quoi ?", "what_title": "Flash ou Full",
+        "what_body": "Les deux options entraînent CrowdGPT.\n\nFlash installe l'entraîneur Rust Burn, un seul programme d'environ 210 Mo avant compression, avec l'interface. L'installation complète reste sous 1 Go, mais l'entraînement est plus lent.\n\nFull installe PyTorch avec les bibliothèques CUDA ou ROCm. Il faut environ 6 Go, et l'entraînement est plus rapide sur un GPU compatible.\n\nLes poids du modèle (environ 2 Go) sont téléchargés au début de l'entraînement dans les deux cas.",
+        "close": "Fermer", "cancel": "Annuler", "cancel_confirm": "Annuler l'installation ?",
+        "existing_title": "CrowdGPT est déjà installé",
+        "existing_body": "Installé dans {dir}\nMode actuel : {mode}",
+        "repair": "Réparer", "uninstall": "Désinstaller",
+        "repair_mode": "Réparer ({mode})",
+        "repair_hint": "Réparer réinstalle le mode actuel et conserve les checkpoints. Réinstaller permet de choisir Flash ou Full.",
+        "reinstall": "Réinstaller", "back": "Retour",
+        "reinstall_hint": "Choisissez le nouveau mode. Les checkpoints sont conservés ; les fichiers de l'application et l'environnement virtuel seront remplacés.",
+        "uninstall_confirm": "Désinstaller CrowdGPT et supprimer ses fichiers ?",
+        "step_uninstall": "Désinstallation de CrowdGPT", "sub_uninstall": "Désinstallation de CrowdGPT…",
+        "uninstalled_title": "CrowdGPT a été désinstallé", "uninstalled_body": "Supprimé de {dir}",
+        "uninstall_failed_title": "Échec de la désinstallation",
+        "copy_error": "Copier l'erreur", "copied": "Copié",
+        "show_log": "Afficher le journal ▾", "hide_log": "Masquer le journal ▴", "launch": "Lancer CrowdGPT", "retry": "Réessayer",
+        "preparing": "Choisissez un type d'installation.",
+        "step_check": "Vérification du système", "step_git": "Synchronisation du dépôt", "step_detect": "Détection du matériel",
+        "step_venv": "Création de l'environnement virtuel", "step_burn": "Installation de l'entraîneur Burn",
+        "step_torch": "Installation de PyTorch", "step_reqs": "Installation des dépendances",
+        "step_extras": "Installation des extras (bitsandbytes, transformers)", "step_webview": "Installation de l'interface graphique",
+        "step_integrate": "Intégration au bureau", "step_finalize": "Finalisation",
+        "sub_check": "Vérification du système…", "sub_git": "Synchronisation du dépôt…", "sub_detect": "Détection du matériel…",
+        "sub_venv": "Création de l'environnement virtuel…", "sub_burn": "Installation de l'entraîneur Burn…",
+        "sub_torch": "Installation de PyTorch (quelques minutes)…", "sub_reqs": "Installation des dépendances du projet…",
+        "sub_extras": "Installation des extras…", "sub_webview": "Installation de l'interface graphique…",
+        "sub_integrate": "Intégration au bureau…", "sub_finalize": "Finalisation…", "sub_complete": "Installation terminée",
+        "ready_title": "CrowdGPT est prêt", "failed_title": "Échec de l'installation", "cancelled_title": "Annulé",
+        "ready_body": "Installé dans {dir}\nMode : {mode}\nBackend : {backend}\n{detail}\nLancement : {launch}",
+        "mode_flash": "Flash (Rust Burn)", "mode_full": "Full (PyTorch)",
+        "detail_burn": "Entraîneur : Rust Burn", "detail_torch": "Torch : {ver}",
+    },
+    "de": {
+        "title": "CrowdGPT Installationsprogramm", "heading": "CrowdGPT installieren",
+        "welcome": "Willkommen beim CrowdGPT-Installationsassistenten",
+        "choose_title": "Installationsart für CrowdGPT wählen",
+        "choose_sub": "Du kannst das Installationsprogramm später erneut starten, um dies zu ändern.",
+        "flash_title": "Flash", "flash_desc": "Rust-Trainer. Bis zu 1 GB installiert. Das Training ist langsamer als bei Full.",
+        "full_title": "Full", "full_desc": "PyTorch-Trainer. Etwa 6 GB installiert. Das Training ist mit CUDA oder ROCm schneller.",
+        "unavailable_device": "Auf deinem Gerät nicht verfügbar",
+        "what_button": "Was ist das?", "what_title": "Flash oder Full",
+        "what_body": "Beide Optionen trainieren CrowdGPT.\n\nFlash installiert den Rust-Trainer Burn, ein einzelnes Programm von etwa 210 MB vor der Komprimierung, zusammen mit der Oberfläche. Die gesamte Installation bleibt unter 1 GB, aber das Training ist langsamer.\n\nFull installiert PyTorch mit den CUDA- oder ROCm-Bibliotheken. Es benötigt etwa 6 GB, und das Training ist auf einer kompatiblen GPU schneller.\n\nDie Modellgewichte (etwa 2 GB) werden bei beiden Optionen zu Beginn des Trainings heruntergeladen.",
+        "close": "Schließen", "cancel": "Abbrechen", "cancel_confirm": "Installation abbrechen?",
+        "existing_title": "CrowdGPT ist bereits installiert",
+        "existing_body": "Installiert in {dir}\nAktueller Modus: {mode}",
+        "repair": "Reparieren", "uninstall": "Deinstallieren",
+        "repair_mode": "Reparieren ({mode})",
+        "repair_hint": "Reparieren installiert den aktuellen Modus neu und behält die Checkpoints. Neu installieren lässt dich Flash oder Full wählen.",
+        "reinstall": "Neu installieren", "back": "Zurück",
+        "reinstall_hint": "Wähle den neuen Modus. Checkpoints bleiben erhalten; App-Dateien und virtuelle Umgebung werden ersetzt.",
+        "uninstall_confirm": "CrowdGPT deinstallieren und seine Dateien entfernen?",
+        "step_uninstall": "CrowdGPT deinstallieren", "sub_uninstall": "CrowdGPT wird deinstalliert…",
+        "uninstalled_title": "CrowdGPT wurde deinstalliert", "uninstalled_body": "Entfernt aus {dir}",
+        "uninstall_failed_title": "Deinstallation fehlgeschlagen",
+        "copy_error": "Fehler kopieren", "copied": "Kopiert",
+        "show_log": "Protokoll anzeigen ▾", "hide_log": "Protokoll ausblenden ▴", "launch": "CrowdGPT starten", "retry": "Erneut versuchen",
+        "preparing": "Installationsart wählen.",
+        "step_check": "System prüfen", "step_git": "Repository synchronisieren", "step_detect": "Hardware erkennen",
+        "step_venv": "Virtuelle Umgebung erstellen", "step_burn": "Burn-Trainer installieren",
+        "step_torch": "PyTorch installieren", "step_reqs": "Abhängigkeiten installieren",
+        "step_extras": "Extras installieren (bitsandbytes, transformers)", "step_webview": "GUI-Backend installieren",
+        "step_integrate": "Desktop-Integration installieren", "step_finalize": "Abschließen",
+        "sub_check": "System wird geprüft…", "sub_git": "Repository wird synchronisiert…", "sub_detect": "Hardware wird erkannt…",
+        "sub_venv": "Virtuelle Umgebung wird erstellt…", "sub_burn": "Burn-Trainer wird installiert…",
+        "sub_torch": "PyTorch wird installiert (einige Minuten)…", "sub_reqs": "Projektabhängigkeiten werden installiert…",
+        "sub_extras": "Extras werden installiert…", "sub_webview": "GUI-Backend wird installiert…",
+        "sub_integrate": "Desktop-Integration wird installiert…", "sub_finalize": "Abschluss…", "sub_complete": "Installation abgeschlossen",
+        "ready_title": "CrowdGPT ist bereit", "failed_title": "Installation fehlgeschlagen", "cancelled_title": "Abgebrochen",
+        "ready_body": "Installiert in {dir}\nModus: {mode}\nBackend: {backend}\n{detail}\nStart: {launch}",
+        "mode_flash": "Flash (Rust Burn)", "mode_full": "Full (PyTorch)",
+        "detail_burn": "Trainer: Rust Burn", "detail_torch": "Torch: {ver}",
+    },
+    "es": {
+        "title": "Instalador de CrowdGPT", "heading": "Instalar CrowdGPT",
+        "welcome": "Bienvenido al asistente de instalación de CrowdGPT",
+        "choose_title": "Elige cómo instalar CrowdGPT",
+        "choose_sub": "Puedes volver a ejecutar el instalador más tarde para cambiar esta opción.",
+        "flash_title": "Flash", "flash_desc": "Entrenador Rust. Hasta 1 GB instalado. El entrenamiento es más lento que en Full.",
+        "full_title": "Full", "full_desc": "Entrenador PyTorch. Unos 6 GB instalados. El entrenamiento es más rápido con CUDA o ROCm.",
+        "unavailable_device": "No disponible en tu dispositivo",
+        "what_button": "¿Qué es esto?", "what_title": "Flash o Full",
+        "what_body": "Ambas opciones entrenan CrowdGPT.\n\nFlash instala el entrenador Rust Burn, un solo programa de unos 210 MB sin comprimir, junto con la interfaz. La instalación completa queda por debajo de 1 GB, pero el entrenamiento es más lento.\n\nFull instala PyTorch con las bibliotecas CUDA o ROCm. Ocupa unos 6 GB y el entrenamiento es más rápido en una GPU compatible.\n\nLos pesos del modelo (unos 2 GB) se descargan al empezar el entrenamiento en ambas opciones.",
+        "close": "Cerrar", "cancel": "Cancelar", "cancel_confirm": "¿Cancelar la instalación?",
+        "existing_title": "CrowdGPT ya está instalado",
+        "existing_body": "Instalado en {dir}\nModo actual: {mode}",
+        "repair": "Reparar", "uninstall": "Desinstalar",
+        "repair_mode": "Reparar ({mode})",
+        "repair_hint": "Reparar reinstala el modo actual y conserva los checkpoints. Reinstalar permite elegir Flash o Full.",
+        "reinstall": "Reinstalar", "back": "Volver",
+        "reinstall_hint": "Elige el nuevo modo. Los checkpoints se conservan; los archivos de la app y el entorno virtual se reemplazarán.",
+        "uninstall_confirm": "¿Desinstalar CrowdGPT y eliminar sus archivos?",
+        "step_uninstall": "Desinstalando CrowdGPT", "sub_uninstall": "Desinstalando CrowdGPT…",
+        "uninstalled_title": "CrowdGPT se desinstaló", "uninstalled_body": "Eliminado de {dir}",
+        "uninstall_failed_title": "La desinstalación falló",
+        "copy_error": "Copiar error", "copied": "Copiado",
+        "show_log": "Mostrar registro ▾", "hide_log": "Ocultar registro ▴", "launch": "Iniciar CrowdGPT", "retry": "Reintentar",
+        "preparing": "Elige un tipo de instalación.",
+        "step_check": "Comprobando el sistema", "step_git": "Sincronizando el repositorio", "step_detect": "Detectando el hardware",
+        "step_venv": "Creando el entorno virtual", "step_burn": "Instalando el entrenador Burn",
+        "step_torch": "Instalando PyTorch", "step_reqs": "Instalando dependencias",
+        "step_extras": "Instalando extras (bitsandbytes, transformers)", "step_webview": "Instalando la interfaz gráfica",
+        "step_integrate": "Instalando la integración de escritorio", "step_finalize": "Finalizando",
+        "sub_check": "Comprobando el sistema…", "sub_git": "Sincronizando el repositorio…", "sub_detect": "Detectando el hardware…",
+        "sub_venv": "Creando el entorno virtual…", "sub_burn": "Instalando el entrenador Burn…",
+        "sub_torch": "Instalando PyTorch (unos minutos)…", "sub_reqs": "Instalando las dependencias del proyecto…",
+        "sub_extras": "Instalando extras…", "sub_webview": "Instalando la interfaz gráfica…",
+        "sub_integrate": "Instalando la integración de escritorio…", "sub_finalize": "Finalizando…", "sub_complete": "Instalación completada",
+        "ready_title": "CrowdGPT está listo", "failed_title": "La instalación falló", "cancelled_title": "Cancelado",
+        "ready_body": "Instalado en {dir}\nModo: {mode}\nBackend: {backend}\n{detail}\nInicio: {launch}",
+        "mode_flash": "Flash (Rust Burn)", "mode_full": "Full (PyTorch)",
+        "detail_burn": "Entrenador: Rust Burn", "detail_torch": "Torch: {ver}",
+    },
+    "pt": {
+        "title": "Instalador do CrowdGPT", "heading": "Instalar o CrowdGPT",
+        "welcome": "Bem-vindo ao assistente de instalação do CrowdGPT",
+        "choose_title": "Escolha como instalar o CrowdGPT",
+        "choose_sub": "Você pode executar o instalador novamente depois para mudar esta opção.",
+        "flash_title": "Flash", "flash_desc": "Treinador Rust. Até 1 GB instalado. O treinamento é mais lento que no Full.",
+        "full_title": "Full", "full_desc": "Treinador PyTorch. Cerca de 6 GB instalados. O treinamento é mais rápido com CUDA ou ROCm.",
+        "unavailable_device": "Indisponível no seu dispositivo",
+        "what_button": "O que é isso?", "what_title": "Flash ou Full",
+        "what_body": "As duas opções treinam o CrowdGPT.\n\nFlash instala o treinador Rust Burn, um único programa de cerca de 210 MB antes da compressão, junto com a interface. A instalação completa fica abaixo de 1 GB, mas o treinamento é mais lento.\n\nFull instala o PyTorch com as bibliotecas CUDA ou ROCm. Ocupa cerca de 6 GB, e o treinamento é mais rápido em uma GPU compatível.\n\nOs pesos do modelo (cerca de 2 GB) são baixados no início do treinamento nas duas opções.",
+        "close": "Fechar", "cancel": "Cancelar", "cancel_confirm": "Cancelar a instalação?",
+        "existing_title": "O CrowdGPT já está instalado",
+        "existing_body": "Instalado em {dir}\nModo atual: {mode}",
+        "repair": "Reparar", "uninstall": "Desinstalar",
+        "repair_mode": "Reparar ({mode})",
+        "repair_hint": "Reparar reinstala o modo atual e mantém os checkpoints. Reinstalar permite escolher Flash ou Full.",
+        "reinstall": "Reinstalar", "back": "Voltar",
+        "reinstall_hint": "Escolha o novo modo. Os checkpoints são mantidos; os arquivos do app e o ambiente virtual serão substituídos.",
+        "uninstall_confirm": "Desinstalar o CrowdGPT e remover seus arquivos?",
+        "step_uninstall": "Desinstalando o CrowdGPT", "sub_uninstall": "Desinstalando o CrowdGPT…",
+        "uninstalled_title": "O CrowdGPT foi desinstalado", "uninstalled_body": "Removido de {dir}",
+        "uninstall_failed_title": "Falha na desinstalação",
+        "copy_error": "Copiar erro", "copied": "Copiado",
+        "show_log": "Mostrar registro ▾", "hide_log": "Ocultar registro ▴", "launch": "Iniciar CrowdGPT", "retry": "Tentar novamente",
+        "preparing": "Escolha um tipo de instalação.",
+        "step_check": "Verificando o sistema", "step_git": "Sincronizando o repositório", "step_detect": "Detectando o hardware",
+        "step_venv": "Criando o ambiente virtual", "step_burn": "Instalando o treinador Burn",
+        "step_torch": "Instalando o PyTorch", "step_reqs": "Instalando dependências",
+        "step_extras": "Instalando extras (bitsandbytes, transformers)", "step_webview": "Instalando a interface gráfica",
+        "step_integrate": "Instalando a integração com a área de trabalho", "step_finalize": "Finalizando",
+        "sub_check": "Verificando o sistema…", "sub_git": "Sincronizando o repositório…", "sub_detect": "Detectando o hardware…",
+        "sub_venv": "Criando o ambiente virtual…", "sub_burn": "Instalando o treinador Burn…",
+        "sub_torch": "Instalando o PyTorch (alguns minutos)…", "sub_reqs": "Instalando as dependências do projeto…",
+        "sub_extras": "Instalando extras…", "sub_webview": "Instalando a interface gráfica…",
+        "sub_integrate": "Instalando a integração com a área de trabalho…", "sub_finalize": "Finalizando…", "sub_complete": "Instalação concluída",
+        "ready_title": "CrowdGPT está pronto", "failed_title": "Falha na instalação", "cancelled_title": "Cancelado",
+        "ready_body": "Instalado em {dir}\nModo: {mode}\nBackend: {backend}\n{detail}\nInício: {launch}",
+        "mode_flash": "Flash (Rust Burn)", "mode_full": "Full (PyTorch)",
+        "detail_burn": "Treinador: Rust Burn", "detail_torch": "Torch: {ver}",
+    },
+    "ja": {
+        "title": "CrowdGPT インストーラー", "heading": "CrowdGPT をインストール",
+        "welcome": "CrowdGPT インストールウィザードへようこそ",
+        "choose_title": "CrowdGPT のインストール方法を選択",
+        "choose_sub": "後でインストーラーを再実行して変更できます。",
+        "flash_title": "Flash", "flash_desc": "Rust トレーナー。インストールサイズは最大 1 GB。トレーニングは Full より遅いです。",
+        "full_title": "Full", "full_desc": "PyTorch トレーナー。インストールサイズは約 6 GB。CUDA または ROCm でトレーニングが速くなります。",
+        "unavailable_device": "お使いのデバイスでは利用できません",
+        "what_button": "これは何ですか？", "what_title": "Flash と Full",
+        "what_body": "どちらも CrowdGPT をトレーニングします。\n\nFlash は Rust 製の Burn トレーナーをインストールします。圧縮前で約 210 MB の単体プログラムにインターフェースを加えた構成です。インストール全体は 1 GB 未満ですが、トレーニングは遅くなります。\n\nFull は PyTorch と CUDA または ROCm のライブラリをインストールします。約 6 GB が必要ですが、対応 GPU ではトレーニングが速くなります。\n\nモデルの重み（約 2 GB）は、どちらの場合もトレーニング開始時にダウンロードされます。",
+        "close": "閉じる", "cancel": "キャンセル", "cancel_confirm": "インストールをキャンセルしますか？",
+        "existing_title": "CrowdGPT はすでにインストールされています",
+        "existing_body": "{dir} にインストール済み\n現在のモード: {mode}",
+        "repair": "修復", "uninstall": "アンインストール",
+        "repair_mode": "修復 ({mode})",
+        "repair_hint": "修復は現在のモードを再インストールし、チェックポイントを保持します。再インストールでは Flash または Full を選べます。",
+        "reinstall": "再インストール", "back": "戻る",
+        "reinstall_hint": "新しいモードを選択してください。チェックポイントは保持され、アプリのファイルと仮想環境は置き換えられます。",
+        "uninstall_confirm": "CrowdGPT をアンインストールしてファイルを削除しますか？",
+        "step_uninstall": "CrowdGPT をアンインストール中", "sub_uninstall": "CrowdGPT をアンインストールしています…",
+        "uninstalled_title": "CrowdGPT をアンインストールしました", "uninstalled_body": "{dir} から削除しました",
+        "uninstall_failed_title": "アンインストールに失敗しました",
+        "copy_error": "エラーをコピー", "copied": "コピーしました",
+        "show_log": "ログを表示 ▾", "hide_log": "ログを隠す ▴", "launch": "CrowdGPT を起動", "retry": "再試行",
+        "preparing": "インストールの種類を選択してください。",
+        "step_check": "システムを確認中", "step_git": "リポジトリを同期中", "step_detect": "ハードウェアを検出中",
+        "step_venv": "仮想環境を作成中", "step_burn": "Burn トレーナーをインストール中",
+        "step_torch": "PyTorch をインストール中", "step_reqs": "依存関係をインストール中",
+        "step_extras": "追加パッケージをインストール中 (bitsandbytes, transformers)", "step_webview": "GUI バックエンドをインストール中",
+        "step_integrate": "デスクトップ統合をインストール中", "step_finalize": "仕上げ中",
+        "sub_check": "システムを確認しています…", "sub_git": "リポジトリを同期しています…", "sub_detect": "ハードウェアを検出しています…",
+        "sub_venv": "仮想環境を作成しています…", "sub_burn": "Burn トレーナーをインストールしています…",
+        "sub_torch": "PyTorch をインストールしています（数分かかります）…", "sub_reqs": "プロジェクトの依存関係をインストールしています…",
+        "sub_extras": "追加パッケージをインストールしています…", "sub_webview": "GUI バックエンドをインストールしています…",
+        "sub_integrate": "デスクトップ統合をインストールしています…", "sub_finalize": "仕上げています…", "sub_complete": "インストール完了",
+        "ready_title": "CrowdGPT の準備ができました", "failed_title": "インストールに失敗しました", "cancelled_title": "キャンセルされました",
+        "ready_body": "{dir} にインストールしました\nモード: {mode}\nバックエンド: {backend}\n{detail}\n起動方法: {launch}",
+        "mode_flash": "Flash (Rust Burn)", "mode_full": "Full (PyTorch)",
+        "detail_burn": "トレーナー: Rust Burn", "detail_torch": "Torch: {ver}",
+    },
+    "zh": {
+        "title": "CrowdGPT 安装程序", "heading": "安装 CrowdGPT",
+        "welcome": "欢迎使用 CrowdGPT 安装向导",
+        "choose_title": "选择如何安装 CrowdGPT",
+        "choose_sub": "之后可以再次运行安装程序来更改此选项。",
+        "flash_title": "Flash", "flash_desc": "Rust 训练器。安装大小最多 1 GB。训练速度比 Full 慢。",
+        "full_title": "Full", "full_desc": "PyTorch 训练器。安装大小约 6 GB。使用 CUDA 或 ROCm 时训练更快。",
+        "unavailable_device": "你的设备上不可用",
+        "what_button": "这是什么？", "what_title": "Flash 还是 Full",
+        "what_body": "两种方式都会训练 CrowdGPT。\n\nFlash 安装 Rust 编写的 Burn 训练器，一个压缩前约 210 MB 的独立程序，加上界面。完整安装保持在 1 GB 以下，但训练速度较慢。\n\nFull 安装 PyTorch 以及 CUDA 或 ROCm 库。需要约 6 GB，在兼容的 GPU 上训练更快。\n\n两种方式都会在开始训练时下载模型权重（约 2 GB）。",
+        "close": "关闭", "cancel": "取消", "cancel_confirm": "取消安装吗？",
+        "existing_title": "CrowdGPT 已安装",
+        "existing_body": "已安装到 {dir}\n当前模式: {mode}",
+        "repair": "修复", "uninstall": "卸载",
+        "repair_mode": "修复 ({mode})",
+        "repair_hint": "修复会重新安装当前模式并保留检查点。重新安装可以选择 Flash 或 Full。",
+        "reinstall": "重新安装", "back": "返回",
+        "reinstall_hint": "选择新模式。检查点会保留；应用文件和虚拟环境将被替换。",
+        "uninstall_confirm": "卸载 CrowdGPT 并删除其文件吗？",
+        "step_uninstall": "正在卸载 CrowdGPT", "sub_uninstall": "正在卸载 CrowdGPT…",
+        "uninstalled_title": "CrowdGPT 已卸载", "uninstalled_body": "已从 {dir} 移除",
+        "uninstall_failed_title": "卸载失败",
+        "copy_error": "复制错误", "copied": "已复制",
+        "show_log": "显示日志 ▾", "hide_log": "隐藏日志 ▴", "launch": "启动 CrowdGPT", "retry": "重试",
+        "preparing": "请选择安装类型。",
+        "step_check": "检查系统", "step_git": "同步仓库", "step_detect": "检测硬件",
+        "step_venv": "创建虚拟环境", "step_burn": "安装 Burn 训练器",
+        "step_torch": "安装 PyTorch", "step_reqs": "安装依赖",
+        "step_extras": "安装额外组件 (bitsandbytes, transformers)", "step_webview": "安装图形界面后端",
+        "step_integrate": "安装桌面集成", "step_finalize": "完成",
+        "sub_check": "正在检查系统…", "sub_git": "正在同步仓库…", "sub_detect": "正在检测硬件…",
+        "sub_venv": "正在创建虚拟环境…", "sub_burn": "正在安装 Burn 训练器…",
+        "sub_torch": "正在安装 PyTorch（需要几分钟）…", "sub_reqs": "正在安装项目依赖…",
+        "sub_extras": "正在安装额外组件…", "sub_webview": "正在安装图形界面后端…",
+        "sub_integrate": "正在安装桌面集成…", "sub_finalize": "正在完成…", "sub_complete": "安装完成",
+        "ready_title": "CrowdGPT 已就绪", "failed_title": "安装失败", "cancelled_title": "已取消",
+        "ready_body": "已安装到 {dir}\n模式: {mode}\n后端: {backend}\n{detail}\n启动: {launch}",
+        "mode_flash": "Flash (Rust Burn)", "mode_full": "Full (PyTorch)",
+        "detail_burn": "训练器: Rust Burn", "detail_torch": "Torch: {ver}",
+    },
+}
+
+
+def _detect_installer_lang() -> str:
+    raw = (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES")
+           or os.environ.get("LANG") or "en").lower()
+    code = re.split(r"[_.-]", raw)[0]
+    return code if code in INSTALLER_I18N else "en"
+
+
+def _tr(lang: str, key: str, **kwargs) -> str:
+    text = INSTALLER_I18N.get(lang, {}).get(key) or INSTALLER_I18N["en"].get(key, key)
+    return text.format(**kwargs) if kwargs else text
 DEFAULT_LOGO_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144">'
     '<rect width="144" height="144" rx="34" fill="#fff"/>'
@@ -76,6 +378,7 @@ HTML = r"""<!DOCTYPE html>
 <html><head><meta charset="UTF-8">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
+
 :root{--bg:#fafaf9;--bg-soft:#fff;--bg-softer:#f0f0ee;--text:#111113;--text-dim:#3a3a40;--text-muted:#6b6b73;--border:#e4e4e1;--border-strong:#d0d0cb;--accent:#16a34a;--accent-dim:#15803d;--warn:#b45309;--err:#dc2626;--err-soft:rgba(220,38,38,.06);--err-border:rgba(220,38,38,.28);--sans:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;--mono:'JetBrains Mono',ui-monospace,Menlo,monospace;--r:6px}
 body.dark{color-scheme:dark;--bg:#1a1a1e;--bg-soft:#242428;--bg-softer:#2e2e33;--text:#e8e8ec;--text-dim:#b8b8be;--text-muted:#888890;--border:#3a3a40;--border-strong:#505058;--accent:#22c55e;--accent-dim:#4ade80;--warn:#fbbf24;--err:#f87171;--err-soft:rgba(248,113,113,.08);--err-border:rgba(248,113,113,.35)}
 *{margin:0;padding:0;box-sizing:border-box}
@@ -93,8 +396,9 @@ header{flex:0 0 auto;height:54px;border-bottom:1px solid var(--border);display:f
 body.dark .theme-toggle .icon-sun{display:inline}
 body.dark .theme-toggle .icon-moon{display:none}
 main{flex:1 1 auto;min-height:0;overflow-y:auto;padding:16px 20px;display:flex;flex-direction:column;align-items:center;gap:12px}
-.card{width:100%;max-width:640px;background:var(--bg-soft);border:1px solid var(--border);border-radius:8px;padding:22px 24px;display:flex;flex-direction:column;gap:14px}
+.card{width:100%;max-width:640px;background:var(--bg-soft);border:1px solid var(--border);border-radius:8px;padding:24px 28px;display:flex;flex-direction:column;gap:18px}
 h1{font-size:20px;font-weight:600}
+.welcome{font-size:13px;color:var(--text-dim);margin-top:4px}
 h1 .em{color:var(--accent);font-weight:700}
 .subtitle{font-size:13px;color:var(--text-dim);margin-top:-8px;min-height:18px}
 .bar-track{height:6px;background:var(--bg-softer);border:1px solid var(--border);border-radius:3px;overflow:hidden;position:relative}
@@ -141,6 +445,34 @@ body.dark .btn-primary{background:var(--bg-softer)!important;color:var(--text)!i
 .result-card.success .result-title{color:var(--accent-dim)}
 .result-card.failure .result-title{color:var(--err)}
 .result-body{font-family:var(--mono);font-size:11.5px;color:var(--text-dim);white-space:pre-wrap;word-break:break-word;max-height:180px;overflow-y:auto}
+.log-panel,.log-line,.result-title,.result-body{user-select:text;-webkit-user-select:text;cursor:text}
+
+.header-right{display:flex;align-items:center;gap:8px}
+.lang-select{background:var(--bg-soft);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:5px 7px;font-family:inherit;font-size:12px;cursor:pointer}
+.chooser{display:flex;flex-direction:column;gap:18px}
+.mode-screen{display:flex;flex-direction:column;gap:18px}
+.existing-hint,.reinstall-hint{font-size:12.5px;color:var(--text-dim);line-height:1.55}
+.existing{display:flex;flex-direction:column;gap:10px;padding:14px 16px;border:1px solid var(--border-strong);border-radius:6px;background:var(--bg)}
+.existing-title{font-size:14px;font-weight:600}
+.existing-body{font-family:var(--mono);font-size:11.5px;color:var(--text-dim);white-space:pre-wrap;word-break:break-word;user-select:text;-webkit-user-select:text}
+.choices{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:560px){.choices{grid-template-columns:1fr}}
+.choice{display:flex;flex-direction:column;align-items:flex-start;gap:10px;text-align:left;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:18px;min-height:132px}
+.choice:hover:not(:disabled){border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.choice:disabled{opacity:.65;cursor:not-allowed}
+.choice-unavailable{font-size:12px;font-weight:600;color:var(--err)}
+.choice-title{font-size:15px;font-weight:600}
+.choice-desc{font-size:12.5px;font-weight:400;color:var(--text-dim);line-height:1.55}
+.hidden{display:none!important}
+.modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.38);align-items:center;justify-content:center;padding:20px;z-index:10}
+.modal.show{display:flex}
+.modal-card{width:100%;max-width:520px;background:var(--bg-soft);border:1px solid var(--border);border-radius:8px;padding:20px 22px;display:flex;flex-direction:column;gap:12px}
+.modal-title{font-size:16px;font-weight:600}
+.modal-body{font-size:13px;color:var(--text-dim);white-space:pre-line;line-height:1.55}
+footer{flex:0 0 auto;border-top:1px solid var(--border);background:var(--bg-soft);padding:10px 20px;display:flex;justify-content:center}
+.footer-actions{width:100%;max-width:640px;display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
+.footer-actions.split{justify-content:space-between}
+#result-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;width:100%}
 </style></head>
 <body>
 <header>
@@ -149,69 +481,237 @@ body.dark .btn-primary{background:var(--bg-softer)!important;color:var(--text)!i
     <span class="logo-text">CrowdGPT</span>
     <span class="logo-ver" id="ver">installer</span>
   </div>
-  <button class="theme-toggle" id="theme-toggle">
-    <span class="icon-moon">🌙</span><span class="icon-sun">☀️</span>
-  </button>
+  <div class="header-right">
+    <select class="lang-select" id="lang-select" aria-label="Language"></select>
+    <button class="theme-toggle" id="theme-toggle">
+      <span class="icon-moon">🌙</span><span class="icon-sun">☀️</span>
+    </button>
+  </div>
 </header>
 <main>
   <div class="card">
     <div>
-      <h1>Installing <span class="em">CrowdGPT</span></h1>
-      <p class="subtitle" id="subtitle">Preparing installer…</p>
+      <h1 data-i18n="heading">Install CrowdGPT</h1>
+      <p class="welcome" data-i18n="welcome">Welcome to the CrowdGPT installation wizard</p>
     </div>
 
-    <div class="bar-track indet" id="bar-track"><div class="bar-fill" id="bar-fill"></div></div>
-
-    <div class="steps" id="steps"></div>
-
-    <button class="log-toggle" id="log-toggle">Show log ▾</button>
-    <div class="log-panel" id="log-panel"></div>
-
-    <div class="result-card" id="result">
-      <div class="result-title" id="result-title"></div>
-      <div class="result-body" id="result-body"></div>
-      <div class="actions" id="result-actions"></div>
+    <div class="chooser" id="choose">
+      <div class="existing hidden" id="existing-screen">
+        <div class="existing-title" data-i18n="existing_title"></div>
+        <div class="existing-body" id="existing-body"></div>
+        <div class="existing-hint" data-i18n="repair_hint"></div>
+      </div>
+      <div class="mode-screen" id="mode-screen">
+        <div class="reinstall-hint hidden" id="reinstall-hint" data-i18n="reinstall_hint"></div>
+        <div class="choices">
+          <button class="choice" id="choose-flash" onclick="chooseMode('flash')">
+            <span class="choice-title" data-i18n="flash_title"></span>
+            <span class="choice-desc" data-i18n="flash_desc"></span>
+            <span class="choice-unavailable hidden" id="flash-unavailable" data-i18n="unavailable_device"></span>
+          </button>
+          <button class="choice" id="choose-full" onclick="chooseMode('full')">
+            <span class="choice-title" data-i18n="full_title"></span>
+            <span class="choice-desc" data-i18n="full_desc"></span>
+            <span class="choice-unavailable hidden" id="full-unavailable" data-i18n="unavailable_device"></span>
+          </button>
+        </div>
+      </div>
     </div>
 
-    <div class="actions" id="main-actions">
-      <button class="btn-danger" id="btn-cancel" disabled>Cancel</button>
+    <div id="progress-area" class="hidden">
+      <p class="subtitle" id="subtitle"></p>
+      <div class="bar-track indet" id="bar-track"><div class="bar-fill" id="bar-fill"></div></div>
+      <div class="steps" id="steps"></div>
+      <button class="log-toggle" id="log-toggle"></button>
+      <div class="log-panel" id="log-panel"></div>
+      <div class="result-card" id="result">
+        <div class="result-title" id="result-title"></div>
+        <div class="result-body" id="result-body"></div>
+      </div>
     </div>
   </div>
 </main>
+<footer>
+  <div class="footer-actions hidden" id="footer-existing">
+    <button class="btn-primary" id="btn-repair"></button>
+    <button class="btn-secondary" id="btn-reinstall" data-i18n="reinstall"></button>
+    <button class="btn-danger" id="btn-uninstall" data-i18n="uninstall"></button>
+  </div>
+  <div class="footer-actions split" id="footer-mode">
+    <button class="btn-secondary hidden" id="btn-back" data-i18n="back"></button>
+    <button class="btn-secondary" id="what-btn" data-i18n="what_button"></button>
+  </div>
+  <div class="footer-actions hidden" id="footer-progress">
+    <button class="btn-danger" id="btn-cancel" disabled></button>
+  </div>
+  <div class="footer-actions hidden" id="footer-result">
+    <div id="result-actions"></div>
+  </div>
+</footer>
+<div class="modal" id="what-modal">
+  <div class="modal-card">
+    <div class="modal-title" data-i18n="what_title"></div>
+    <div class="modal-body" data-i18n="what_body"></div>
+    <div class="actions">
+      <button class="btn-primary" id="what-close" data-i18n="close"></button>
+    </div>
+  </div>
+</div>
 <script>
-const STEPS = [
-  ["check",     "Checking system"],
-  ["git",       "Syncing repository"],
-  ["detect",    "Detecting hardware"],
-  ["venv",      "Creating virtual environment"],
-  ["torch",     "Installing PyTorch"],
-  ["reqs",      "Installing dependencies"],
-  ["extras",    "Installing extras (bitsandbytes, transformers)"],
-  ["webview",   "Installing GUI backend"],
-  ["integrate", "Installing desktop integration"],
-  ["finalize",  "Finalizing"],
+const I18N = __I18N_JSON__;
+const LANG_NAMES = __LANG_NAMES_JSON__;
+let LANG = __LANG_JSON__;
+const STEPS_FULL = [
+  ["check", "step_check"], ["git", "step_git"], ["detect", "step_detect"], ["venv", "step_venv"],
+  ["torch", "step_torch"], ["reqs", "step_reqs"], ["extras", "step_extras"],
+  ["webview", "step_webview"], ["integrate", "step_integrate"], ["finalize", "step_finalize"],
 ];
-const state = { steps: {}, done: false, failed: false, canRelaunch: false };
+const STEPS_FLASH = [
+  ["check", "step_check"], ["git", "step_git"], ["detect", "step_detect"], ["venv", "step_venv"],
+  ["burn", "step_burn"], ["webview", "step_webview"], ["integrate", "step_integrate"], ["finalize", "step_finalize"],
+];
+const STEPS_UNINSTALL = [
+  ["check", "step_check"], ["uninstall", "step_uninstall"], ["finalize", "step_finalize"],
+];
+let STEPS = STEPS_FULL;
+let existingInfo = null;
+const state = { steps: {}, done: false, failed: false, canRelaunch: false, mode: "full", started: false };
+
+function t(key) {
+  return (I18N[LANG] && I18N[LANG][key]) || I18N.en[key] || key;
+}
 
 function renderSteps() {
   const box = document.getElementById('steps');
   box.innerHTML = '';
-  for (const [id, label] of STEPS) {
+  for (const [id, labelKey] of STEPS) {
     const s = state.steps[id] || { status: 'pending', detail: '' };
     const div = document.createElement('div');
     div.className = 'step ' + s.status;
     div.innerHTML = '<span class="icon"></span>'
-                  + '<span class="label">' + esc(label) + '</span>'
+                  + '<span class="label">' + esc(t(labelKey)) + '</span>'
                   + (s.detail ? '<span class="detail">' + esc(s.detail) + '</span>' : '');
     box.appendChild(div);
   }
 }
 
-function setSubtitle(t) { document.getElementById('subtitle').textContent = t; }
+function setSubtitle(text) { document.getElementById('subtitle').textContent = text; }
 function setIndeterminate(on) { document.getElementById('bar-track').classList.toggle('indet', !!on); }
 function setProgress(pct) {
   setIndeterminate(false);
   document.getElementById('bar-fill').style.width = Math.min(100, Math.max(0, pct)) + '%';
+}
+
+function applyI18n(lang) {
+  if (!I18N[lang]) lang = 'en';
+  LANG = lang;
+  document.documentElement.lang = lang;
+  document.title = t('title');
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+  const sel = document.getElementById('lang-select');
+  if (sel) sel.value = lang;
+  const logBtn = document.getElementById('log-toggle');
+  const panel = document.getElementById('log-panel');
+  if (logBtn) logBtn.textContent = panel.classList.contains('show') ? t('hide_log') : t('show_log');
+  const cancel = document.getElementById('btn-cancel');
+  if (cancel) cancel.textContent = t('cancel');
+  renderExisting();
+  renderSteps();
+}
+
+function setWindowSize(width, height) {
+  try { window.pywebview.api.resize_window(width, height); } catch (e) {}
+}
+
+function setFooter(name) {
+  for (const key of ['existing', 'mode', 'progress', 'result']) {
+    document.getElementById('footer-' + key).classList.toggle('hidden', key !== name);
+  }
+}
+
+function applyDeviceAvailability(info) {
+  if (!info) return;
+  const setMode = (mode, available) => {
+    if (available !== false) return;
+    const card = document.getElementById('choose-' + mode);
+    if (card) card.disabled = true;
+    const badge = document.getElementById(mode + '-unavailable');
+    if (badge) badge.classList.remove('hidden');
+  };
+  setMode('flash', info.flashAvailable);
+  setMode('full', info.fullAvailable);
+}
+
+function renderExisting() {
+  if (!existingInfo) return;
+  const modeLabel = t(existingInfo.mode === 'flash' ? 'mode_flash' : 'mode_full');
+  document.getElementById('existing-body').textContent =
+    t('existing_body').split('{dir}').join(existingInfo.dir).split('{mode}').join(modeLabel);
+  const repairBtn = document.getElementById('btn-repair');
+  if (repairBtn) {
+    const shortMode = existingInfo.mode === 'flash' ? 'Flash' : 'Full';
+    repairBtn.textContent = t('repair_mode').split('{mode}').join(shortMode);
+  }
+}
+
+function showExisting(info) {
+  existingInfo = info;
+  document.getElementById('existing-screen').classList.remove('hidden');
+  document.getElementById('mode-screen').classList.add('hidden');
+  renderExisting();
+  setFooter('existing');
+  setWindowSize(620, 520);
+}
+
+function showModeChooser() {
+  document.getElementById('existing-screen').classList.add('hidden');
+  document.getElementById('mode-screen').classList.remove('hidden');
+  const hasExisting = !!existingInfo;
+  document.getElementById('reinstall-hint').classList.toggle('hidden', !hasExisting);
+  document.getElementById('btn-back').classList.toggle('hidden', !hasExisting);
+  setFooter('mode');
+  setWindowSize(620, hasExisting ? 520 : 450);
+}
+
+function chooseUninstall() {
+  if (!confirm(t('uninstall_confirm'))) return;
+  state.mode = 'uninstall';
+  state.started = true;
+  STEPS = STEPS_UNINSTALL;
+  state.steps = {};
+  document.getElementById('choose').classList.add('hidden');
+  document.getElementById('progress-area').classList.remove('hidden');
+  document.getElementById('btn-cancel').disabled = false;
+  setFooter('progress');
+  setSubtitle(t('sub_uninstall'));
+  renderSteps();
+  window.pywebview.api.start_uninstall(LANG);
+}
+
+function populateLanguages() {
+  const sel = document.getElementById('lang-select');
+  sel.innerHTML = '';
+  for (const [code, name] of LANG_NAMES) {
+    const opt = document.createElement('option');
+    opt.value = code;
+    opt.textContent = name;
+    sel.appendChild(opt);
+  }
+  sel.value = LANG;
+}
+
+function chooseMode(mode) {
+  state.mode = mode === 'flash' ? 'flash' : 'full';
+  state.started = true;
+  STEPS = state.mode === 'flash' ? STEPS_FLASH : STEPS_FULL;
+  state.steps = {};
+  document.getElementById('choose').classList.add('hidden');
+  document.getElementById('progress-area').classList.remove('hidden');
+  document.getElementById('btn-cancel').disabled = false;
+  setFooter('progress');
+  setSubtitle(t(state.mode === 'flash' ? 'sub_burn' : 'sub_check'));
+  renderSteps();
+  window.pywebview.api.start_install(state.mode, LANG);
 }
 
 window.onStep = function(id, status, detail) {
@@ -236,7 +736,7 @@ window.onLogBatch = function(batch) {
   panel.scrollTop = panel.scrollHeight;
 };
 
-window.onSubtitle = function(t) { setSubtitle(t); };
+window.onSubtitle = function(text) { setSubtitle(text); };
 window.onProgress = function(pct) { setProgress(pct); };
 
 window.onFinish = function(ok, title, body, canRelaunch) {
@@ -246,6 +746,7 @@ window.onFinish = function(ok, title, body, canRelaunch) {
   document.getElementById('bar-track').classList.remove('indet');
   document.getElementById('bar-fill').style.width = ok ? '100%' : '0%';
   document.getElementById('btn-cancel').disabled = true;
+  setFooter('result');
   const rc = document.getElementById('result');
   rc.classList.remove('success', 'failure');
   rc.classList.add('show', ok ? 'success' : 'failure');
@@ -256,27 +757,46 @@ window.onFinish = function(ok, title, body, canRelaunch) {
   if (ok && canRelaunch) {
     const b = document.createElement('button');
     b.className = 'btn-primary';
-    b.textContent = 'Launch CrowdGPT';
+    b.textContent = t('launch');
     b.onclick = () => window.pywebview.api.launch_client();
     acts.appendChild(b);
   }
   if (!ok) {
+    const copyBtn = document.createElement('button');
+    copyBtn.className = 'btn-secondary';
+    copyBtn.textContent = t('copy_error');
+    copyBtn.onclick = async () => {
+      const logEl = document.getElementById('log-panel');
+      const logs = Array.from(logEl.children).map(el => el.textContent).join('\n');
+      const payload = [title, body || '', logs].filter(Boolean).join('\n\n');
+      let copied = false;
+      try { copied = await window.pywebview.api.copy_to_clipboard(payload); } catch (e) {}
+      if (!copied && navigator.clipboard) {
+        try { await navigator.clipboard.writeText(payload); copied = true; } catch (e) {}
+      }
+      if (copied) {
+        copyBtn.textContent = t('copied');
+        setTimeout(() => { copyBtn.textContent = t('copy_error'); }, 1500);
+      }
+    };
+    acts.appendChild(copyBtn);
     const retry = document.createElement('button');
     retry.className = 'btn-secondary';
-    retry.textContent = 'Retry';
+    retry.textContent = t('retry');
     retry.onclick = () => {
       rc.classList.remove('show');
       document.getElementById('btn-cancel').disabled = false;
+      setFooter('progress');
       for (const id of Object.keys(state.steps)) state.steps[id] = { status: 'pending', detail: '' };
       state.done = false; state.failed = false;
       renderSteps();
-      window.pywebview.api.start_install();
+      window.pywebview.api.start_install(state.mode || 'full', LANG);
     };
     acts.appendChild(retry);
   }
   const closeBtn = document.createElement('button');
   closeBtn.className = ok ? 'btn-secondary' : 'btn-primary';
-  closeBtn.textContent = 'Close';
+  closeBtn.textContent = t('close');
   closeBtn.onclick = () => window.pywebview.api.close_window();
   acts.appendChild(closeBtn);
 };
@@ -310,21 +830,66 @@ function updateLogo() {
 document.getElementById('log-toggle').addEventListener('click', () => {
   const panel = document.getElementById('log-panel');
   const shown = panel.classList.toggle('show');
-  document.getElementById('log-toggle').textContent = (shown ? 'Hide log ▴' : 'Show log ▾');
+  document.getElementById('log-toggle').textContent = shown ? t('hide_log') : t('show_log');
 });
 
 document.getElementById('btn-cancel').addEventListener('click', () => {
   if (state.done) return;
-  if (confirm('Cancel the installation?')) window.pywebview.api.cancel_install();
+  if (confirm(t('cancel_confirm'))) window.pywebview.api.cancel_install();
+});
+
+document.getElementById('btn-repair').addEventListener('click', () => {
+  if (existingInfo) chooseMode(existingInfo.mode || 'full');
+});
+
+document.getElementById('btn-reinstall').addEventListener('click', showModeChooser);
+
+document.getElementById('btn-back').addEventListener('click', () => {
+  if (existingInfo) showExisting(existingInfo);
+});
+
+document.getElementById('btn-uninstall').addEventListener('click', chooseUninstall);
+
+document.getElementById('what-btn').addEventListener('click', () => {
+  document.getElementById('what-modal').classList.add('show');
+});
+
+document.getElementById('what-close').addEventListener('click', () => {
+  document.getElementById('what-modal').classList.remove('show');
+});
+
+document.getElementById('what-modal').addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) e.currentTarget.classList.remove('show');
+});
+
+document.getElementById('lang-select').addEventListener('change', (e) => {
+  const lang = e.target.value;
+  applyI18n(lang);
+  try { window.pywebview.api.set_language(lang); } catch (err) {}
 });
 
 window.addEventListener('pywebviewready', () => {
+  populateLanguages();
+  applyI18n(LANG);
   renderSteps();
-  window.pywebview.api.start_install();
+  try {
+    window.pywebview.api.get_install_state().then(info => {
+      if (!info) return;
+      applyDeviceAvailability(info);
+      if (info.installed) showExisting(info);
+    }).catch(() => {});
+  } catch (e) {}
 });
 
 window.addEventListener('keydown', e => {
-  if (e.key === 'Escape') window.pywebview.api.close_window();
+  if (e.key === 'Escape') {
+    const modal = document.getElementById('what-modal');
+    if (modal.classList.contains('show')) {
+      modal.classList.remove('show');
+      return;
+    }
+    window.pywebview.api.close_window();
+  }
 });
 </script>
 </body></html>
@@ -484,6 +1049,100 @@ def ensure_uv(log=None):
         tmp.unlink(missing_ok=True)
 
 
+def _copy_text_to_clipboard(text: str) -> bool:
+    text = str(text)
+    for mod_name in ("PyQt6.QtWidgets", "PyQt5.QtWidgets", "PySide6.QtWidgets"):
+        try:
+            widgets = importlib.import_module(mod_name)
+            app = widgets.QApplication.instance()
+            if app is not None:
+                app.clipboard().setText(text)
+                return True
+        except Exception:
+            pass
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            kernel32 = ctypes.windll.kernel32
+            user32 = ctypes.windll.user32
+            user32.OpenClipboard.argtypes = [wintypes.HWND]
+            user32.OpenClipboard.restype = wintypes.BOOL
+            user32.EmptyClipboard.restype = wintypes.BOOL
+            user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+            user32.SetClipboardData.restype = wintypes.HANDLE
+            user32.CloseClipboard.restype = wintypes.BOOL
+            kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+            kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+            kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+            kernel32.GlobalLock.restype = wintypes.LPVOID
+            kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+            kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+            if not user32.OpenClipboard(None):
+                return False
+            try:
+                user32.EmptyClipboard()
+                size = (len(text) + 1) * ctypes.sizeof(ctypes.c_wchar)
+                handle = kernel32.GlobalAlloc(0x0002, size)
+                if not handle:
+                    return False
+                ptr = kernel32.GlobalLock(handle)
+                if not ptr:
+                    kernel32.GlobalFree(handle)
+                    return False
+                ctypes.memmove(ptr, ctypes.create_unicode_buffer(text), size)
+                kernel32.GlobalUnlock(handle)
+                if not user32.SetClipboardData(13, handle):
+                    kernel32.GlobalFree(handle)
+                    return False
+                return True
+            finally:
+                user32.CloseClipboard()
+        except Exception:
+            pass
+    if sys.platform == "darwin" and shutil.which("pbcopy"):
+        try:
+            return subprocess.run(["pbcopy"], input=text.encode("utf-8"), timeout=5).returncode == 0
+        except Exception:
+            pass
+    if not sys.platform == "darwin" and os.name != "nt":
+        for cmd in (["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"], ["wl-copy"]):
+            if shutil.which(cmd[0]):
+                try:
+                    return subprocess.run(cmd, input=text.encode("utf-8"), timeout=5).returncode == 0
+                except Exception:
+                    pass
+    try:
+        import tkinter as tk
+        root = tk.Tk()
+        root.withdraw()
+        root.clipboard_clear()
+        root.clipboard_append(text)
+        root.update()
+        root.destroy()
+        return True
+    except Exception:
+        return False
+
+
+def _venv_base_python(venv_dir: Path) -> str:
+    """Pick an interpreter outside venv_dir so removing venv_dir cannot break the creator."""
+    target = venv_dir.resolve()
+    exe = Path(sys.executable)
+    try:
+        inside = Path(sys.prefix).resolve() == target or target in exe.absolute().parents
+    except Exception:
+        inside = False
+    if inside:
+        base = getattr(sys, "_base_executable", "") or ""
+        if base and Path(base).is_file():
+            return base
+        resolved = exe.resolve()
+        if resolved.is_file():
+            return str(resolved)
+    return sys.executable
+
+
 def _child_launch_env():
     """Environment for the installed client, scrubbed of PyInstaller's runtime paths."""
     env = os.environ.copy()
@@ -540,22 +1199,28 @@ def _logo_data_uri(path: str) -> str:
     return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
 
 
-def _render_installer_html(logo_light_uri: str, logo_dark_uri: str) -> str:
+def _render_installer_html(logo_light_uri: str, logo_dark_uri: str, lang: str | None = None) -> str:
     if not logo_light_uri:
-        return HTML.replace(
-            "__LOGO_WRAP__",
-            '<div class="logo-fallback" style="display:grid">C</div>',
+        wrap = '<div class="logo-fallback" style="display:grid">C</div>'
+    else:
+        dark = logo_dark_uri or logo_light_uri
+        wrap = (
+            f'<img id="logo-img" src="{logo_light_uri}" '
+            f'data-light="{logo_light_uri}" '
+            f'data-dark="{dark}" '
+            'class="logo-img" alt="" '
+            "onerror=\"this.style.display='none';this.nextElementSibling.style.display='grid';\">"
+            '<div class="logo-fallback">C</div>'
         )
-    dark = logo_dark_uri or logo_light_uri
-    wrap = (
-        f'<img id="logo-img" src="{logo_light_uri}" '
-        f'data-light="{logo_light_uri}" '
-        f'data-dark="{dark}" '
-        'class="logo-img" alt="" '
-        "onerror=\"this.style.display='none';this.nextElementSibling.style.display='grid';\">"
-        '<div class="logo-fallback">C</div>'
-    )
-    return HTML.replace("__LOGO_WRAP__", wrap)
+    lang = lang if lang in INSTALLER_I18N else _detect_installer_lang()
+
+    def _js_json(value):
+        return json.dumps(value, ensure_ascii=False).replace("</", "<\\/")
+
+    return (HTML.replace("__LOGO_WRAP__", wrap)
+                .replace("__I18N_JSON__", _js_json(INSTALLER_I18N))
+                .replace("__LANG_NAMES_JSON__", _js_json(INSTALLER_LANG_NAMES))
+                .replace("__LANG_JSON__", _js_json(lang)))
 
 
 def _prepare_qt_icon_early(source_path):
@@ -743,8 +1408,8 @@ public static class CrowdLnk {
 '''
 
 def _torch_below_2_6(torch_ver):
-    # transformers 5.x needs torch >= 2.6; older torch (torch-directml pins
-    # 2.4.1, cu124 aarch64 tops out at 2.5.1) must stay on transformers 4.x.
+    # transformers 5.x needs torch >= 2.6; older torch builds (some older
+    # CUDA wheels and CPU builds) must stay on transformers 4.x.
     m = re.match(r"(\d+)\.(\d+)", torch_ver or "")
     if not m:
         return False
@@ -915,13 +1580,17 @@ class InstallerAPI:
         "gfx1010",
     }
 
-    def __init__(self, repo_dir, backend_override, launch, integrate, headless, standalone=False):
+    def __init__(self, repo_dir, backend_override, launch, integrate, headless,
+                 standalone=False, mode="full", lang=None):
         self.repo_dir = Path(repo_dir).resolve()
         self.standalone = standalone
         self.backend_override = (backend_override or "").strip().lower()
         self.launch = launch
         self.integrate = integrate
         self.headless = headless
+        self.mode = "flash" if str(mode or "").strip().lower() == "flash" else "full"
+        self.lang = lang if lang in INSTALLER_I18N else _detect_installer_lang()
+        self.burn_bin = None
         self._window = None
         self.cancelled = False
         self.finished = False
@@ -941,6 +1610,102 @@ class InstallerAPI:
         self.rocm_gfx = None          # Windows AMD ROCm target (e.g. "gfx1200")
         self.installed_venv_py = None
         self.installed_app_dir = None
+
+    # ---------- i18n ----------
+    def _t(self, key, **kwargs):
+        return _tr(self.lang, key, **kwargs)
+
+    def set_language(self, lang):
+        if lang in INSTALLER_I18N:
+            self.lang = lang
+
+    def _app_dir(self):
+        if self.os_name == "Darwin":
+            return Path.home() / "Library" / "Application Support" / "CrowdGPT"
+        if self.os_name == "Windows":
+            base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+            return Path(base) / "CrowdGPT"
+        return Path.home() / ".local" / "share" / "crowdgpt"
+
+    def _linux_has_amd_gpu(self):
+        try:
+            for vendor in Path("/sys/class/drm").glob("card*/device/vendor"):
+                if vendor.read_text(encoding="utf-8", errors="ignore").strip().lower() == "0x1002":
+                    return True
+        except Exception:
+            pass
+        return bool(which("rocminfo") or Path("/dev/kfd").exists())
+
+    def _flash_supported(self):
+        if self.os_name == "Darwin":
+            return True
+        if self.os_name == "Windows":
+            if self._find_nvidia_smi():
+                return True
+            names = self._wmi_gpu_names()
+            if any(any(k in n.lower() for k in ("nvidia", "geforce", "quadro", "tesla", "rtx"))
+                   for n in names):
+                return True
+            return any(any(k in n.lower() for k in ("amd", "radeon", "ati ")) for n in names)
+        if self.os_name == "Linux":
+            return bool(which("nvidia-smi") or self._linux_has_amd_gpu())
+        return False
+
+    def _amd_rocm_supported(self):
+        if self.os_name == "Windows":
+            names = self._wmi_gpu_names()
+            amd = [n for n in names if any(k in n.lower() for k in ("amd", "radeon", "ati "))]
+            if not amd:
+                return True
+            return bool(self._detect_amd_rocm_target())
+        if self.os_name == "Linux":
+            if not self._linux_has_amd_gpu():
+                return True
+            if not self._detect_amd():
+                return False
+            archs = sorted(set(re.findall(r"gfx[0-9a-f]+", self._rocminfo())))
+            if not archs:
+                return True
+            supported = {
+                "gfx906", "gfx908", "gfx90a", "gfx940", "gfx941", "gfx942", "gfx950",
+                "gfx1010", "gfx1030", "gfx1031", "gfx1032", "gfx1034",
+                "gfx1100", "gfx1101", "gfx1102", "gfx1200", "gfx1201",
+            }
+            return any(
+                arch in supported or arch.startswith(("gfx103", "gfx110", "gfx115", "gfx120"))
+                for arch in archs
+            )
+        return True
+
+    def get_install_state(self):
+        app = self._app_dir()
+        installed = app.is_dir() and any(
+            (app / name).exists()
+            for name in (".installed-version", "client.py", "burn_gui.py", ".venv", "venv")
+        )
+        mode = "full"
+        stamp = app / ".installed-version"
+        if stamp.is_file():
+            try:
+                for line in stamp.read_text(encoding="utf-8", errors="replace").splitlines():
+                    if line.strip().lower().startswith("mode:"):
+                        value = line.split(":", 1)[1].strip().lower()
+                        if value in ("flash", "full"):
+                            mode = value
+            except OSError:
+                pass
+        if mode != "flash" and any(
+            (app / name).is_file() for name in ("crowdgpt-burn", "crowdgpt-burn.exe")
+        ):
+            mode = "flash"
+        return {
+            "installed": bool(installed),
+            "dir": str(app),
+            "mode": mode,
+            "hasVenv": (app / ".venv").is_dir(),
+            "flashAvailable": bool(self._flash_supported()),
+            "fullAvailable": bool(self._amd_rocm_supported()),
+        }
 
     # ---------- GUI callbacks ----------
     def _js(self, code):
@@ -1049,13 +1814,35 @@ class InstallerAPI:
         return rc
 
     # ---------- Public API ----------
-    def start_install(self):
+    def start_install(self, mode=None, lang=None):
+        if mode:
+            self.mode = "flash" if str(mode).strip().lower() == "flash" else "full"
+        if lang:
+            self.set_language(lang)
         self.cancelled = False
         self.finished = False
         if not self._log_flusher_started:
             self._log_flusher_started = True
             threading.Thread(target=self._log_flusher_loop, daemon=True).start()
         threading.Thread(target=self._run_install, daemon=True).start()
+
+    def resize_window(self, width, height):
+        if self.headless or not self._window:
+            return
+        try:
+            self._window.resize(int(width), int(height))
+        except Exception:
+            pass
+
+    def start_uninstall(self, lang=None):
+        if lang:
+            self.set_language(lang)
+        self.cancelled = False
+        self.finished = False
+        if not self._log_flusher_started:
+            self._log_flusher_started = True
+            threading.Thread(target=self._log_flusher_loop, daemon=True).start()
+        threading.Thread(target=self._run_uninstall, daemon=True).start()
 
     def cancel_install(self):
         self.cancelled = True
@@ -1065,6 +1852,9 @@ class InstallerAPI:
                     self._proc.terminate()
                 except Exception:
                     pass
+
+    def copy_to_clipboard(self, text):
+        return _copy_text_to_clipboard(text)
 
     def close_window(self):
         self.cancelled = True
@@ -1076,25 +1866,26 @@ class InstallerAPI:
         # PyQtWebEngine can keep the event loop alive after destroy(); exit hard shortly after.
         threading.Timer(0.2, lambda: os._exit(0)).start()
 
+    def _entry_script(self):
+        return self.installed_app_dir / ("burn_gui.py" if self.mode == "flash" else "client.py")
+
     def launch_client(self):
         if not (self.installed_venv_py and self.installed_app_dir):
             self.close_window()
             return
+        entry = self._entry_script()
         if self.os_name == "Windows":
             launcher = self.installed_app_dir / "CrowdGPT.pyw"
             if launcher.exists():
                 pyw = self.installed_venv_py.parent / "pythonw.exe"
                 exe = pyw if pyw.exists() else self.installed_venv_py
                 _popen_detached([exe, launcher], cwd=str(self.installed_app_dir))
-            else:
-                client = self.installed_app_dir / "client.py"
-                if client.exists():
-                    _popen_detached([self.installed_venv_py, client],
-                                    cwd=str(self.installed_app_dir))
+            elif entry.exists():
+                _popen_detached([self.installed_venv_py, entry],
+                                cwd=str(self.installed_app_dir))
         else:
-            client = self.installed_app_dir / "client.py"
-            if client.exists():
-                _popen_detached([self.installed_venv_py, client],
+            if entry.exists():
+                _popen_detached([self.installed_venv_py, entry],
                                 cwd=str(self.installed_app_dir))
         self.close_window()
 
@@ -1106,12 +1897,13 @@ class InstallerAPI:
             msg = str(e)
             self.log(msg, "err")
             self._mark_current_failed()
-            self.finish(False, "Installation failed" if msg != "Cancelled by user" else "Cancelled", msg)
+            title = self._t("cancelled_title") if msg == "Cancelled by user" else self._t("failed_title")
+            self.finish(False, title, msg)
         except Exception as e:
             self.log(f"Unexpected error: {e}", "err")
             self.log(traceback.format_exc(), "err")
             self._mark_current_failed()
-            self.finish(False, "Installation failed", str(e))
+            self.finish(False, self._t("failed_title"), str(e))
 
     def _mark_current_failed(self):
         if self.headless:
@@ -1127,8 +1919,24 @@ class InstallerAPI:
         except Exception:
             pass
 
-    def _do_install(self):
-        total_steps = 10
+    def _run_uninstall(self):
+        try:
+            self._do_uninstall()
+        except RuntimeError as e:
+            msg = str(e)
+            self.log(msg, "err")
+            self._mark_current_failed()
+            title = self._t("cancelled_title") if msg == "Cancelled by user" else self._t("uninstall_failed_title")
+            self.finish(False, title, msg)
+        except Exception as e:
+            self.log(f"Unexpected error: {e}", "err")
+            self.log(traceback.format_exc(), "err")
+            self._mark_current_failed()
+            self.finish(False, self._t("uninstall_failed_title"), str(e))
+
+    def _do_uninstall(self):
+        app = self._app_dir()
+        total_steps = 3
         done = 0
 
         def _begin(sid):
@@ -1141,30 +1949,83 @@ class InstallerAPI:
             done += 1
             self.progress(done / total_steps * 100)
 
-        _begin("check");   self.subtitle("Checking system…");                  self.check_system();             _end("check", f"{self.os_name}/{self.arch}")
-        _begin("git");     self.subtitle("Syncing repository…");               self.sync_repo();                _end("git")
-        _begin("detect");  self.subtitle("Detecting hardware…");               self.detect_backend();           _end("detect", self.backend or "cpu")
-        self.log(f"Backend: {self.backend}", "ok")
-        if self.rocm_gfx:
-            self.log(f"ROCm target: {self.rocm_gfx}", "ok")
-        if self.torch_index:
-            self.log(f"Torch index: {self.torch_index}", "ok")
-        else:
-            self.log("Torch index: (torch-directml from PyPI)", "ok")
-        self.log(f"Note: {self.wheel_note}", "ok")
+        _begin("check")
+        self.subtitle(self._t("sub_check"))
+        self.log(f"Installed app: {app}")
+        _end("check", str(app))
 
-        _begin("venv");    self.subtitle("Creating virtual environment…");     self.create_venv();              _end("venv")
-        _begin("torch");   self.subtitle("Installing PyTorch (few minutes)…"); self.install_torch();            _end("torch", self.torch_ver)
-        _begin("reqs");    self.subtitle("Installing project dependencies…");  self.install_requirements();     _end("reqs")
-        _begin("extras");  self.subtitle("Installing extras…");                self.install_extras();           _end("extras")
+        _begin("uninstall")
+        self.subtitle(self._t("sub_uninstall"))
+        script = app / "uninstall.py"
+        if not script.is_file():
+            script = self.repo_dir / "uninstall.py"
+        if not script.is_file():
+            raise RuntimeError("uninstall.py not found")
+        creator = _venv_base_python(app / ".venv")
+        self.run([creator, str(script), "--yes"])
+        _end("uninstall")
+
+        _begin("finalize")
+        self.subtitle(self._t("sub_finalize"))
+        if app.exists():
+            self.log(f"App directory still present: {app}", "warn")
+        _end("finalize")
+
+        self.finish(
+            True,
+            self._t("uninstalled_title"),
+            self._t("uninstalled_body", dir=str(app)),
+            can_relaunch=False,
+        )
+
+    def _do_install(self):
+        flash = self.mode == "flash"
+        total_steps = 8 if flash else 10
+        done = 0
+
+        def _begin(sid):
+            self.step(sid, "running")
+            self.progress(done / total_steps * 100)
+
+        def _end(sid, detail=""):
+            nonlocal done
+            self.step(sid, "done", detail)
+            done += 1
+            self.progress(done / total_steps * 100)
+
+        _begin("check");   self.subtitle(self._t("sub_check"));   self.check_system();  _end("check", f"{self.os_name}/{self.arch}")
+        _begin("git");     self.subtitle(self._t("sub_git"));     self.sync_repo();     _end("git")
+        _begin("detect");  self.subtitle(self._t("sub_detect"))
+        if flash:
+            self.detect_burn_hardware()
+        else:
+            self.detect_backend()
+        _end("detect", self.backend or "cpu")
+        self.log(f"Install mode: {self.mode}", "ok")
+        self.log(f"Backend: {self.backend}", "ok")
+        if not flash:
+            if self.rocm_gfx:
+                self.log(f"ROCm target: {self.rocm_gfx}", "ok")
+            self.log(f"Torch index: {self.torch_index or 'PyPI'}", "ok")
+            self.log(f"Note: {self.wheel_note}", "ok")
+
+        _begin("venv");    self.subtitle(self._t("sub_venv"));    self.create_venv();   _end("venv")
+
+        if flash:
+            _begin("burn"); self.subtitle(self._t("sub_burn")); self.install_burn(); _end("burn", "Rust Burn")
+        else:
+            _begin("torch");  self.subtitle(self._t("sub_torch"));  self.install_torch();        _end("torch", self.torch_ver)
+            _begin("reqs");   self.subtitle(self._t("sub_reqs"));   self.install_requirements(); _end("reqs")
+            _begin("extras"); self.subtitle(self._t("sub_extras")); self.install_extras();       _end("extras")
+
         if self.headless:
             _begin("webview"); self.log("Headless install: skipping GUI backend.", "ok"); _end("webview", "skipped")
         else:
-            _begin("webview"); self.subtitle("Installing GUI backend…");       self.install_webview_for_client(); _end("webview")
+            _begin("webview"); self.subtitle(self._t("sub_webview")); self.install_webview_for_client(); _end("webview")
 
         if self.integrate:
             _begin("integrate")
-            self.subtitle("Installing desktop integration…")
+            self.subtitle(self._t("sub_integrate"))
             self.install_integration()
             _end("integrate")
         else:
@@ -1172,14 +2033,20 @@ class InstallerAPI:
             done += 1
             self.progress(done / total_steps * 100)
 
-        _begin("finalize"); self.subtitle("Finalizing…"); self.finalize(); _end("finalize")
+        _begin("finalize"); self.subtitle(self._t("sub_finalize")); self.finalize(); _end("finalize")
 
-        self.subtitle("Installation complete")
+        self.subtitle(self._t("sub_complete"))
         self.log("", "ok")
-        self.log(f"✅ CrowdGPT installed to {self.installed_app_dir}", "ok")
+        self.log(f"CrowdGPT installed to {self.installed_app_dir}", "ok")
         self.log(f"   Python: {self.installed_venv_py}", "ok")
+        self.log(f"   Mode: {self.mode}", "ok")
         self.log(f"   Backend: {self.backend}", "ok")
-        self.log(f"   Torch: {self.torch_ver}", "ok")
+        if flash:
+            self.log(f"   Trainer: {self.burn_bin}", "ok")
+            detail = self._t("detail_burn")
+        else:
+            self.log(f"   Torch: {self.torch_ver}", "ok")
+            detail = self._t("detail_torch", ver=self.torch_ver)
 
         if self.os_name == "Windows":
             launch_hint = "Start Menu > CrowdGPT"
@@ -1188,16 +2055,17 @@ class InstallerAPI:
         elif self.integrate:
             launch_hint = "crowdgpt"
         else:
-            launch_hint = f"{self.installed_venv_py} {self.installed_app_dir/'client.py'}"
+            launch_hint = f"{self.installed_venv_py} {self._entry_script()}"
 
-        self.finish(
-            True, "CrowdGPT is ready",
-            f"Installed to {self.installed_app_dir}\n"
-            f"Backend: {self.backend}\n"
-            f"Torch: {self.torch_ver}\n"
-            f"Launch: {launch_hint}",
-            can_relaunch=self.launch,
+        body = self._t(
+            "ready_body",
+            dir=str(self.installed_app_dir),
+            mode=self._t("mode_flash" if flash else "mode_full"),
+            backend=self.backend or "cpu",
+            detail=detail,
+            launch=launch_hint,
         )
+        self.finish(True, self._t("ready_title"), body, can_relaunch=self.launch)
 
     # ---------- System ----------
     def check_system(self):
@@ -1358,8 +2226,8 @@ class InstallerAPI:
         ps1 = self._find_detect_amd_ps1()
         if ps1 is None:
             self.log(
-                "detect_amd_gpu.ps1 not found in repo root or installer dir — "
-                "AMD will fall back to DirectML",
+                "detect_amd_gpu.ps1 not found in repo root or installer dir; "
+                "AMD ROCm detection skipped",
                 "warn",
             )
             return None
@@ -1379,17 +2247,14 @@ class InstallerAPI:
         if first_line:
             self.log(
                 f"detect_amd_gpu.ps1 returned unrecognized target {first_line!r}; "
-                f"not in {sorted(self.ROCM_WINDOWS_GFX_TARGETS)} — using DirectML",
+                f"not in {sorted(self.ROCM_WINDOWS_GFX_TARGETS)}",
                 "warn",
             )
         return None
 
     def _detect_amd_windows(self) -> bool:
-        """AMD on Windows:
-             - if detect_amd_gpu.ps1 identifies a ROCm-capable gfx target -> ROCm (TheRock, experimental)
-             - otherwise                                                  -> DirectML
-           Mirrors the v13 install.bat choose_rocm_gpu / detect_backend split.
-        """
+        """AMD on Windows uses ROCm via TheRock when a supported gfx target is found.
+        Otherwise detection returns False and the caller falls back to CPU PyTorch."""
         names = self._wmi_gpu_names()
         amd = [n for n in names if any(
             k in n.lower() for k in ("amd", "radeon", "ati ")
@@ -1405,10 +2270,11 @@ class InstallerAPI:
             self.wheel_note = f"AMD {amd[0]} ({gfx}) -> Windows ROCm via TheRock (experimental)"
             return True
 
-        self.backend = "amd"
-        self.torch_index = ""
-        self.wheel_note = f"AMD {amd[0]} -> DirectML (torch-directml)"
-        return True
+        self.log(
+            f"AMD {amd[0]} has no supported Windows ROCm target; using CPU PyTorch.",
+            "warn",
+        )
+        return False
 
     def _detect_intel_windows(self) -> bool:
         names = self._wmi_gpu_names()
@@ -1613,8 +2479,12 @@ class InstallerAPI:
                 self.wheel_note = "forced: cpu"
             elif forced == "amd":
                 if self.os_name == "Windows":
-                    self.torch_index = ""
-                    self.wheel_note = "forced: amd/directml"
+                    self.backend = ""
+                    if not self._detect_amd_windows():
+                        raise RuntimeError(
+                            "--backend amd on Windows needs a ROCm-capable AMD GPU "
+                            "(see --backend rocm)"
+                        )
                 elif self._is_gfx906():
                     self.torch_index = "https://download.pytorch.org/whl/rocm6.0"
                     self.wheel_note = "forced: amd/gfx906 -> rocm6.0"
@@ -1632,8 +2502,7 @@ class InstallerAPI:
                     )
                 if self.backend != "rocm":
                     raise RuntimeError(
-                        f"--backend rocm: {self.wheel_note}. "
-                        "Use --backend amd to force DirectML instead."
+                        f"--backend rocm: {self.wheel_note or 'no supported AMD GPU detected'}"
                     )
                 return
             elif forced == "nvidia":
@@ -1703,14 +2572,7 @@ class InstallerAPI:
 
     # ---------- venv ----------
     def create_venv(self):
-        if self.os_name == "Darwin":
-            app_dir = Path.home() / "Library" / "Application Support" / "CrowdGPT"
-        elif self.os_name == "Windows":
-            base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-            app_dir = Path(base) / "CrowdGPT"
-        else:
-            app_dir = Path.home() / ".local" / "share" / "crowdgpt"
-
+        app_dir = self._app_dir()
         venv_dir = app_dir / ".venv" if self.integrate else self.repo_dir / ".venv"
         app_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1726,8 +2588,9 @@ class InstallerAPI:
             self.run([uv, "venv", "--clear", "--seed",
                       "--python", "3.11", str(venv_dir)])
         else:
+            creator = _venv_base_python(venv_dir)
             rc = subprocess.run(
-                [sys.executable, "-m", "venv", str(venv_dir)],
+                [creator, "-m", "venv", str(venv_dir)],
                 capture_output=True, text=True,
             ).returncode
             if rc != 0:
@@ -1773,18 +2636,14 @@ class InstallerAPI:
         py = str(self.installed_venv_py)
         subprocess.run(
             [py, "-m", "pip", "uninstall", "-y",
-             "torch", "torchvision", "torchaudio", "torch-directml"],
+             "torch", "torchvision", "torchaudio"],
             capture_output=True, text=True,
         )
 
-        # ---- Windows AMD ROCm (TheRock) — try first; fall back to DirectML on failure ----
+        # ---- Windows AMD ROCm (TheRock) ----
         if self.os_name == "Windows" and self.backend == "rocm":
             gfx = self.rocm_gfx
-            if not gfx:
-                self.log("backend=rocm but no gfx target set — switching to DirectML", "warn")
-                self.backend = "amd"; self.torch_index = ""
-                self.wheel_note = "ROCm target unknown; DirectML fallback"
-            else:
+            if gfx:
                 self.log(f"Installing Windows ROCm torch via AMD TheRock ({gfx})...")
                 rc = self.run([
                     py, "-m", "pip", "install",
@@ -1818,39 +2677,21 @@ class InstallerAPI:
                     self.log(f"ROCm runtime test failed:\n{out2[:400]}", "warn")
                 else:
                     self.log(f"TheRock install failed (exit {rc})", "warn")
-
-                self.log(
-                    "Falling back from experimental ROCm to AMD DirectML. "
-                    "The client will show AMD as available via DirectML, not ROCm.",
-                    "warn",
-                )
-                self.backend = "amd"
-                self.torch_index = ""
-                self.wheel_note = "ROCm failed; DirectML fallback"
-
-        # ---- Windows AMD DirectML (also reached on ROCm fallback) ----
-        if self.os_name == "Windows" and self.backend == "amd":
-            self.log("Installing torch-directml (Windows AMD DirectML backend)...")
-            rc = self.run([py, "-m", "pip", "install", "torch-directml"], check=False)
-            if rc != 0:
-                self.log("torch-directml failed; falling back to CPU", "warn")
-                self.backend = "cpu"
-                self.torch_index = "https://download.pytorch.org/whl/cpu"
-                self.run([py, "-m", "pip", "install",
-                          "torch", "torchvision", "torchaudio",
-                          "--index-url", "https://download.pytorch.org/whl/cpu"])
             else:
-                rc2, out2 = run_capture([py, "-c",
-                    "import torch, torch_directml as d; "
-                    "print(f'torch={torch.__version__} directml_devices={d.device_count()}')"
-                ])
-                if rc2 == 0:
-                    self.log(out2.strip(), "ok")
-                else:
-                    self.log("torch-directml installed but import failed", "warn")
-            rc, out = run_capture([py, "-c", "import torch; print(torch.__version__)"])
-            self.torch_ver = out.strip() if rc == 0 else "unknown"
-            return
+                self.log("backend=rocm but no gfx target set", "warn")
+
+            self.log(
+                "ROCm is unavailable; falling back to CPU PyTorch.",
+                "warn",
+            )
+            self.backend = "cpu"
+            self.torch_index = "https://download.pytorch.org/whl/cpu"
+            self.wheel_note = "ROCm failed; CPU fallback"
+            subprocess.run(
+                [py, "-m", "pip", "uninstall", "-y",
+                 "torch", "torchvision", "torchaudio"],
+                capture_output=True, text=True,
+            )
 
         # ---- everything else: normal PyTorch pipeline ----
         if not self._index_has_wheel_for():
@@ -1894,7 +2735,7 @@ class InstallerAPI:
         lines = req.read_text(encoding="utf-8").splitlines()
         filtered = [
             l for l in lines
-            if not re.match(r"^\s*(torch|torchvision|torchaudio|torch-directml)(\s*[<>=!~].*)?$", l)
+            if not re.match(r"^\s*(torch|torchvision|torchaudio)(\s*[<>=!~].*)?$", l)
         ]
         if _torch_below_2_6(self.torch_ver):
             # Pin here, not just in install_extras(): installing transformers
@@ -1925,7 +2766,7 @@ class InstallerAPI:
         if _torch_below_2_6(self.torch_ver):
             self.log(f"torch {self.torch_ver} < 2.6 → pinning transformers 4.x")
             self.run([py, "-m", "pip", "install", "transformers>=4.45,<5.0"])
-        if self.backend in ("nvidia", "amd") and not (self.os_name == "Windows" and self.backend == "amd"):
+        if self.backend in ("nvidia", "amd"):
             self.log("Installing bitsandbytes (8-bit optimizer)...")
             rc = self.run([py, "-m", "pip", "install", "bitsandbytes"], check=False)
             if rc != 0:
@@ -1934,6 +2775,99 @@ class InstallerAPI:
                     "to adamw_fp32 — expect cross-check flags in mixed-optimizer pools.",
                     "warn",
                 )
+
+    # ---------- Burn (Flash) ----------
+    def _burn_exe_name(self):
+        return "crowdgpt-burn.exe" if self.os_name == "Windows" else "crowdgpt-burn"
+
+    def _burn_asset_name(self):
+        if self.os_name == "Windows":
+            return "crowdgpt-burn-windows-x86_64.exe"
+        if self.os_name == "Darwin":
+            return "crowdgpt-burn-macos-aarch64" if self.arch in ("arm64", "aarch64") else "crowdgpt-burn-macos-x86_64"
+        return "crowdgpt-burn-linux-x86_64"
+
+    def detect_burn_hardware(self):
+        self.backend = "burn"
+        if self.os_name == "Darwin":
+            self.backend = "burn-metal"
+            self.wheel_note = "Rust Burn (Metal)"
+            return
+        if which("nvidia-smi"):
+            self.backend = "burn-cuda"
+            self.wheel_note = "Rust Burn (CUDA)"
+            return
+        if self.os_name == "Windows" and self._wmi_gpu_names():
+            names = self._wmi_gpu_names()
+            if any("nvidia" in n.lower() for n in names):
+                self.backend = "burn-cuda"
+                self.wheel_note = "Rust Burn (CUDA)"
+                return
+        self.backend = "burn-vulkan"
+        self.wheel_note = "Rust Burn (Vulkan, or ROCm in the GUI)"
+
+    def _find_local_burn_bin(self):
+        name = self._burn_exe_name()
+        env_path = os.environ.get("CROWDGPT_BURN_BIN", "").strip()
+        candidates = []
+        if env_path:
+            candidates.append(Path(env_path))
+        candidates.extend([
+            self.repo_dir / "crowdgpt_burn" / "target" / "release" / name,
+            self.repo_dir / "crowdgpt_burn" / "target" / "debug" / name,
+            self.repo_dir / name,
+            Path(__file__).resolve().parent / name,
+        ])
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def install_burn(self):
+        name = self._burn_exe_name()
+        dst = self.installed_app_dir / name
+        self.installed_app_dir.mkdir(parents=True, exist_ok=True)
+        local = self._find_local_burn_bin()
+        if local is not None:
+            self.log(f"Copying local Burn trainer from {local}")
+            shutil.copy2(local, dst)
+        else:
+            urls = []
+            override = os.environ.get("CROWDGPT_BURN_URL", "").strip()
+            if override:
+                urls.append(override)
+            urls.append(f"{GITHUB_REPO_URL}/releases/latest/download/{self._burn_asset_name()}")
+            last_err = None
+            for url in urls:
+                try:
+                    self.log(f"Downloading Burn trainer from {url}")
+                    _download_to_file(url, dst, log=self.log, label="Burn trainer")
+                    last_err = None
+                    break
+                except Exception as exc:
+                    last_err = exc
+                    self.log(f"Burn download failed: {exc}", "warn")
+            if last_err is not None:
+                raise RuntimeError(
+                    "Could not download the Burn trainer. Expected the release asset "
+                    f"{self._burn_asset_name()} or a local binary via CROWDGPT_BURN_BIN. "
+                    f"Last error: {last_err}"
+                )
+
+        if not dst.is_file() or dst.stat().st_size < 1_000_000:
+            raise RuntimeError(f"Burn trainer is missing or too small: {dst}")
+        if self.os_name != "Windows":
+            dst.chmod(0o755)
+        rc, out = run_capture([str(dst), "--help"])
+        if rc != 0:
+            raise RuntimeError(f"Burn trainer does not run on this system:\n{out[:500]}")
+        self.log(f"Burn trainer ready: {dst}", "ok")
+        self.burn_bin = dst
+
+        self.log("Installing minimal Flash dependencies (tokenizers, huggingface_hub)...")
+        self.run([str(self.installed_venv_py), "-m", "pip", "install",
+                  "tokenizers", "huggingface_hub"])
+        self.log("Minimal Flash dependencies installed", "ok")
 
     def install_webview_for_client(self):
         if self.headless:
@@ -1997,6 +2931,9 @@ class InstallerAPI:
         self.log(f"Copying app files to {dst}")
         self._copy_tree(src, dst)
 
+        if self.mode == "flash" and not (dst / "burn_gui.py").exists():
+            raise RuntimeError("Installed app is missing burn_gui.py")
+
         src_client = src / "client.py"
         dst_client = dst / "client.py"
         if src_client.exists() and dst_client.exists():
@@ -2028,7 +2965,7 @@ class InstallerAPI:
                 if target.exists():
                     shutil.rmtree(target)
                 shutil.copytree(item, target,
-                                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+                                ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "target"))
             else:
                 shutil.copy2(item, target)
 
@@ -2048,6 +2985,7 @@ class InstallerAPI:
             stamp = (f"version: {version or 'unknown'}\n"
                      f"source:  {GITHUB_SOURCE_URL}\n"
                      f"date:    {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+        stamp += f"mode:   {getattr(self, 'mode', 'full')}\n"
         (dst / ".installed-version").write_text(stamp)
 
     def _pick_icon_src(self):
@@ -2067,9 +3005,10 @@ class InstallerAPI:
             d.mkdir(parents=True, exist_ok=True)
 
         launcher = bin_dir / "crowdgpt"
+        entry = self._entry_script()
         launcher.write_text(
             f'#!/usr/bin/env bash\nexec "{self.installed_venv_py}" '
-            f'"{self.installed_app_dir}/client.py" "$@"\n'
+            f'"{entry}" "$@"\n'
         )
         launcher.chmod(0o755)
 
@@ -2138,12 +3077,12 @@ StartupNotify=true
 
         # .pyw launcher: no console window, no cwd dependency
         launcher = app_dir / "CrowdGPT.pyw"
-        client_py = app_dir / "client.py"
+        entry = self._entry_script()
         launcher.write_text(
             "import runpy, sys, os\n"
             f"os.chdir(r'{app_dir}')\n"
-            f"sys.argv = [r'{client_py}'] + sys.argv[1:]\n"
-            f"runpy.run_path(r'{client_py}', run_name='__main__')\n",
+            f"sys.argv = [r'{entry}'] + sys.argv[1:]\n"
+            f"runpy.run_path(r'{entry}', run_name='__main__')\n",
             encoding="utf-8",
         )
 
@@ -2153,7 +3092,8 @@ StartupNotify=true
         bin_dir = app_dir / "bin"
         bin_dir.mkdir(parents=True, exist_ok=True)
         (bin_dir / "crowdgpt.cmd").write_bytes(
-            b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\client.py" %*\r\n')
+            b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\'
+            + entry.name.encode("ascii") + b'" %*\r\n')
         # --keep-data removes the app venv but keeps this command so a later run can
         # finish the job. Fall back to the interpreter that made the venv (uv's Python
         # outlives it), not py/python on PATH where WindowsApps aliases only open the Store.
@@ -2329,8 +3269,9 @@ StartupNotify=true
         except OSError:
             bin_dir = Path("/usr/local/bin")
         launcher = bin_dir / "crowdgpt"
+        entry = self._entry_script()
         script = (f'#!/usr/bin/env bash\nexec "{self.installed_venv_py}" '
-                  f'"{self.installed_app_dir}/client.py" "$@"\n')
+                  f'"{entry}" "$@"\n')
         try:
             launcher.write_text(script)
             launcher.chmod(0o755)
@@ -2359,7 +3300,7 @@ StartupNotify=true
 """)
         exe = app_bundle / "Contents" / "MacOS" / "launcher"
         exe.write_text(f'#!/usr/bin/env bash\nexec "{self.installed_venv_py}" '
-                       f'"{self.installed_app_dir}/client.py"\n')
+                       f'"{entry}"\n')
         exe.chmod(0o755)
 
         icon_src, note = self._pick_icon_src()
@@ -2394,6 +3335,25 @@ StartupNotify=true
 
     def finalize(self):
         py = str(self.installed_venv_py)
+        if self.mode == "flash":
+            burn = self.burn_bin or (self.installed_app_dir / self._burn_exe_name())
+            if not Path(burn).is_file():
+                raise RuntimeError(f"Burn trainer not found at {burn}")
+            rc, out = run_capture([str(burn), "--help"])
+            if rc != 0:
+                raise RuntimeError(f"Burn trainer check failed:\n{out[:500]}")
+            if not (self.installed_app_dir / "burn_gui.py").is_file():
+                raise RuntimeError("burn_gui.py not installed")
+            rc, out = run_capture([py, "-c",
+                "import tokenizers, huggingface_hub; "
+                "print(f'OK tokenizers={tokenizers.__version__} huggingface_hub={huggingface_hub.__version__}')"
+            ])
+            if rc != 0:
+                raise RuntimeError(f"Flash Python dependencies failed to import:\n{out}")
+            self.log(out.strip(), "ok")
+            self.log("Burn trainer and GUI dependencies OK", "ok")
+            return
+
         rc, out = run_capture([py, "-c",
             "import torch; import transformers; "
             "assert transformers.utils.is_torch_available(); "
@@ -2427,20 +3387,6 @@ StartupNotify=true
             if rc != 0:
                 raise RuntimeError(f"ROCm final check failed:\n{out}")
             self.log(out.strip(), "ok")
-
-        elif self.backend == "amd":
-            rc, out = run_capture([py, "-c",
-                "import torch, torch_directml as d\n"
-                "assert d.is_available(), 'no DirectML device'\n"
-                "dev = d.device(0)\n"
-                "x = torch.randn(64, 64).to(dev)\n"
-                "y = x @ x\n"
-                "print(f'DirectML OK: {d.device_name(0)}')"
-            ])
-            if rc != 0:
-                self.log(f"DirectML final check failed: {out[:300]}", "warn")
-            else:
-                self.log(out.strip(), "ok")
 
 
 # ============================================================
@@ -2495,7 +3441,12 @@ def main():
     p.add_argument("--headless", action="store_true")
     p.add_argument("--logo", default="", help="Path to full-colour logo (SVG or PNG)")
     p.add_argument("--logo-dark", default="", help="Path to dark-theme logo (optional)")
+    p.add_argument("--mode", default="full", choices=["flash", "full"],
+                   help="Install mode for headless use (the GUI asks first)")
+    p.add_argument("--lang", default="", choices=[""] + [c for c, _ in INSTALLER_LANG_NAMES],
+                   help="Installer language (default: from the system locale)")
     args = p.parse_args()
+    lang = args.lang if args.lang in INSTALLER_I18N else _detect_installer_lang()
 
     repo_dir = args.repo_dir
     standalone = False
@@ -2533,6 +3484,8 @@ def main():
         integrate=not args.no_integrate,
         headless=headless,
         standalone=standalone,
+        mode=args.mode,
+        lang=lang,
     )
 
     if headless:
@@ -2574,10 +3527,10 @@ def main():
             _prepare_qt_icon_early(_icon_src)
 
     window = webview.create_window(
-        title="CrowdGPT Installer",
-        html=_render_installer_html(logo_light_uri, logo_dark_uri),
-        width=720,
-        height=780,
+        title=_tr(lang, "title"),
+        html=_render_installer_html(logo_light_uri, logo_dark_uri, lang),
+        width=620,
+        height=450,
         resizable=True,
         js_api=api,
     )

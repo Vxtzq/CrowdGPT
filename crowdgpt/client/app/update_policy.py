@@ -20,6 +20,13 @@ _UPDATE_APPROVED = threading.Event() # user pressed "Update now" while a round w
 _REPAIR_RUNNING = threading.Lock()   # held while the dashboard's Repair runs: one at a time, and training does not start
 REPAIR_UPLOAD_WAIT = 600             # seconds a repair waits for the upload in flight before it gives up
 
+def _repair_blocks_restart():
+    """True, with a log line, when a repair began after the update was installed: restarting would cut into it.
+    The handoff the update wrote makes the next start finish the update."""
+    if not _REPAIR_RUNNING.locked(): return False
+    log.info("[update] a repair is running: the new version is installed, and takes over at the next start")
+    return True
+
 def _update_mode():
     """off | ask | auto | pending. CROWDGPT_UPDATE_POLICY (a/b/c or off/ask/auto) wins, then the saved choice;
     in dev mode 'auto' becomes 'ask', wherever it came from.
@@ -63,6 +70,15 @@ def _no_update_env():
     rocm_off = rocm == "0" and bool(getattr(torch.version, "hip", None))
     return os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1" or rocm_off
 
+def _no_update_text():
+    """What "Update now" says when `check_for_update()` installed nothing: a refused release (with the reason
+    client.py logged as `Update refused: ...`) or no newer release at all."""
+    reason = launcher._LAST_REFUSAL
+    if reason: return f"Update refused: {reason}."
+    failure = launcher._LAST_FAILURE
+    if failure: return f"Update not done: {failure}."
+    return "No newer release: this client is up to date (or the release server could not be reached)."
+
 def _offer_update(emit):
     """'Ask' mode: announce a newer signed release once per version; nothing is downloaded or installed."""
     remote, _hp, _hh = launcher._fetch_remote_version()
@@ -72,6 +88,13 @@ def _offer_update(emit):
         emit('update_available', {"version": remote, "current": launcher.CLIENT_VERSION, "url": GITHUB_URL + "/commits/release"})
     return remote
 
+def _available_text(remote):
+    """The line that says, with no dashboard to show a notice in, that release `remote` is available and how to install it."""
+    how = ("python client.py --repair installs it, keeping your changed files as <name>.bak" if _dev_mode()
+           else "start once with CROWDGPT_UPDATE_POLICY=auto to install it")
+    return (f"[update] version {remote} is available; this client is {launcher.CLIENT_VERSION}. "
+            f"The update policy is 'ask', so nothing was installed: {how}.")
+
 def _check_at_start():
     """A headless start. 'auto': install a newer signed release and restart. 'ask': there is no
     dashboard to offer it in, so say once, in the log, that one is available and how to install it."""
@@ -80,11 +103,18 @@ def _check_at_start():
         if launcher.check_for_update(): launcher._restart_self()
     elif mode == "ask":
         remote = _offer_update(lambda *_: None)
-        if remote:
-            how = ("python client.py --repair installs it, keeping your changed files as <name>.bak" if _dev_mode()
-                   else "start once with CROWDGPT_UPDATE_POLICY=auto to install it")
-            log.warning(f"[update] version {remote} is available; this client is {launcher.CLIENT_VERSION}. "
-                        f"The update policy is 'ask', so nothing was installed: {how}.")
+        if remote: log.warning(_available_text(remote))
+
+def _on_update_required(emit, stop=None):
+    """The coordinator refuses this client version (HTTP 426), and the run is about to end. 'Auto': install a newer
+    release and restart (the between-rounds path, which waits for the upload in flight). 'Ask': there is nothing
+    to click in a terminal, so say how to install it, even if the notice was already given once."""
+    if _update_mode() == "ask":
+        remote = _offer_update(lambda *_: None)
+        if remote: log.warning(_available_text(remote))
+        return
+    if stop is not None and stop(): return            # the user asked to stop: the update happens at the next start
+    _check_updates_between_rounds(emit, stop)
 
 def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
     """Install a newer release and restart. The task that just ended is usually still uploading, and a restart
@@ -93,30 +123,52 @@ def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
     `resume` says, right before the restart, whether the new client starts training by itself."""
     try:
         mode = _update_mode()
-        if mode in ("off", "pending"): return
+        if mode in ("off", "pending") or _REPAIR_RUNNING.locked(): return    # a repair swaps files: no update meanwhile
+        if stop is not None and stop(): return             # the user asked to stop: no install, no restart into training; the next start updates
         if mode == "ask" and not _UPDATE_APPROVED.is_set():
             _offer_update(emit); return
+        if upload._upload_active() and stop is None: return
+        version, files = launcher._newer_release()         # downloaded and checked once: this is what gets installed
+        if not version: return
         if upload._upload_active():
-            version = launcher._newer_release()[0] if stop is not None else None
-            if not version: return
             emit('log', f"🔄 Version {version} is ready: restarting as soon as the upload finishes."); emit('status', 'waiting')
             while upload._upload_active() and not stop(): time.sleep(0.5)
             if stop(): return
-        if launcher.check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=resume())
+        if launcher._apply_update(files):
+            emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2)
+            if not _repair_blocks_restart() and not upload._upload_active(): launcher._restart_self(resume_training=resume())
     except Exception: pass
 
+def _idle_busy(api):
+    """Something that an update must not interrupt (or whose files it must not swap): an upload, a repair, a round."""
+    return upload._upload_active() or _REPAIR_RUNNING.locked() or (api.thread is not None and api.thread.is_alive())
+
+def _idle_install(api):
+    """'Auto' while the window is idle: download the newer release, look at the guards again (the download took
+    a while: someone may have pressed Start, an upload may have begun), then install it and restart. The
+    restart resumes training only if Start was pressed in the meantime."""
+    version, files = launcher._newer_release()
+    if not version or _idle_busy(api) or _update_mode() != "auto": return
+    if not launcher._apply_update(files): return
+    api.emit('log', f"🔄 Updated to version {version} while idle — restarting...")
+    time.sleep(2)
+    if _repair_blocks_restart() or upload._upload_active(): return
+    launcher._restart_self(resume_training=bool(api.thread is not None and api.thread.is_alive()))
+
 def _idle_update_start(api, every=1800.0, first=60.0):
-    """While the window is open and nothing trains, look for a newer release now and then and show the update notice.
-    It never restarts by itself: the user may have stopped training to do something else, and the window would pop up
-    over it. During training the check between tasks does the update. It also waits while Repair runs: a repair reads
-    the release's file list from the shared manifest, and a newer release read in the middle would mix two releases."""
+    """While the window is open and nothing trains, look for a newer release now and then. 'Ask' shows the update
+    notice (once per version). 'Auto' installs it and restarts (CD-087); dev mode makes 'auto' behave as 'ask', so
+    edited files are never replaced unasked. Nothing happens while a round trains, an upload runs or a repair
+    runs: a repair reads the release's file list from the shared manifest, and a newer release read in the
+    middle would mix two releases. During training the check between tasks does the update."""
     def run():
         time.sleep(first)
         while True:
             try:
-                busy = (upload._upload_active() or _REPAIR_RUNNING.locked()
-                        or (api.thread is not None and api.thread.is_alive()))
-                if not busy and _update_mode() in ("ask", "auto"): _offer_update(api.emit)
+                if not _idle_busy(api):
+                    mode = _update_mode()
+                    if mode == "ask": _offer_update(api.emit)
+                    elif mode == "auto": _idle_install(api)
             except Exception: pass
             time.sleep(every)
     threading.Thread(target=run, daemon=True, name="crowdgpt-idle-update").start()

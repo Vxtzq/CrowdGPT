@@ -351,7 +351,7 @@ wrapper that picks the overlay for the host's GPU. Usage is in [DOCKER.md](../DO
 
 | File | Used by |
 |---|---|
-| `requirements.txt`, `requirements_cuda.txt`, `requirements_rocm.txt`, `requirements_directml.txt` | The installer and the Docker image: one PyTorch build each. |
+| `requirements.txt`, `requirements_cuda.txt`, `requirements_rocm.txt` | The installer and the Docker image: one PyTorch build each. |
 | `pyproject.toml` | uv, pytest and coverage. One extra per PyTorch build (`cpu`, `cuda`, `rocm`, `xpu`) plus `web` and `gui`; test dependencies in the `dev` group. |
 | `uv.lock` | The pinned resolution for those extras. |
 | `.github/workflows/checks.yml` | CI: compile every file, run the unit tests with and without torch, validate the compose files, verify the release signature on push. |
