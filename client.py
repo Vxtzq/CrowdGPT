@@ -295,53 +295,120 @@ def _manifest_of(release):
     except Exception: pass
     return None
 
+# Update bookkeeping shared by the helpers below: one process-wide lock so startup, idle, manual and
+# between-round update work never overlaps; the last failure (kind = refused | network | none) and its
+# reason; and the reasons already logged so a repeated idle check does not repeat the same message.
+def _new_update_lock():
+    import threading        # lazy, as elsewhere in this file: a normal start imports no screen module at the top
+    return threading.RLock()
+_UPDATE_LOCK = _new_update_lock()
+del _new_update_lock
+_UPDATE_LAST_ERROR = {"kind": "none", "reason": ""}
+_UPDATE_REPORTED = set()
+
+def _clear_update_error(): _UPDATE_LAST_ERROR.update(kind="none", reason="")
+def _set_update_error(kind, reason): _UPDATE_LAST_ERROR.update(kind=kind, reason=str(reason))
+def _update_last_error(): return _UPDATE_LAST_ERROR["kind"], _UPDATE_LAST_ERROR["reason"]
+
+def _report_update_problem(kind=None, reason=None):
+    """Log an update failure once per distinct reason: refusals as warnings, network problems as info."""
+    kind = kind if kind is not None else _UPDATE_LAST_ERROR["kind"]
+    reason = reason if reason is not None else _UPDATE_LAST_ERROR["reason"]
+    if kind == "none" or not reason: return
+    key = (kind, reason)
+    if key in _UPDATE_REPORTED: return
+    _UPDATE_REPORTED.add(key)
+    if kind == "refused": log.warning("Update refused: %s", reason)
+    else: log.info("Update check failed: %s", reason)
+
 def _fetch_remote_version():
     """The signed release as a `_Release`, or (None, None, None). The manifest that was read is also kept in
     `_REMOTE_MANIFEST` by one assignment at the end (a failed read empties it the same way); the list is never
-    emptied while the network is being read. Whoever installs something takes `release.manifest`, not the list."""
-    pair = []
-    try:
-        found = _read_release(pair)
-        return _Release(found, pair) if found[0] else found
-    finally: _REMOTE_MANIFEST[:] = pair
+    emptied while the network is being read. Whoever installs something takes `release.manifest`, not the list.
+    Held under `_UPDATE_LOCK` with the failure reason it records, so a concurrent read cannot replace it."""
+    with _UPDATE_LOCK:
+        _clear_update_error()
+        pair = []
+        try:
+            found = _read_release(pair)
+            return _Release(found, pair) if found[0] else found
+        finally: _REMOTE_MANIFEST[:] = pair
 
 def _read_release(pair):
-    if not UPDATE_PUBKEYS: return None, None, None
+    if not UPDATE_PUBKEYS:
+        _set_update_error("refused", "no update public keys are configured")
+        return None, None, None
     try:
         rv = requests.get(VERSION_URL, timeout=5); rv.raise_for_status()
+    except Exception as e:
+        _set_update_error("network", f"could not fetch update manifest: {e}")
+        return None, None, None
+    try:
         rs = requests.get(VERSION_SIG_URL, timeout=5); rs.raise_for_status()
-        manifest = rv.content
-        if not _verify_manifest(manifest, rs.text): return None, None, None
-        # m: the manifest as a dictionary, e.g.
-        #   {"version": "4.23", "sha256_clientpy": "9f2c...e41a", "sha256_clienthtml": "07b1...c9d0",
-        #    "files": {"crowdgpt/client/core/config.py": "5e3c...1b77", ...}}
-        # An `expires:` line, which older releases carry, is not read: an old release cannot be
-        # installed anyway (only a newer version is), and a date would stop updates, first installs and
-        # --repair whenever no release is signed for a while.
+    except Exception as e:
+        _set_update_error("network", f"could not fetch update signature: {e}")
+        return None, None, None
+    manifest = rv.content
+    if not _verify_manifest(manifest, rs.text):
+        _set_update_error("refused", "manifest signature did not verify")
+        return None, None, None
+    # m: the manifest as a dictionary, e.g.
+    #   {"version": "4.23", "sha256_clientpy": "9f2c...e41a", "sha256_clienthtml": "07b1...c9d0",
+    #    "files": {"crowdgpt/client/core/config.py": "5e3c...1b77", ...}}
+    # An `expires:` line, which older releases carry, is not read: an old release cannot be
+    # installed anyway (only a newer version is), and a date would stop updates, first installs and
+    # --repair whenever no release is signed for a while.
+    try:
         m = _parse_manifest(manifest)
-        hash_py, hash_html = m.get("sha256_clientpy", "").lower(), m.get("sha256_clienthtml", "").lower()
-        if not (_is_sha256(hash_py) and _is_sha256(hash_html)): return None, None, None
-        # The package files this release is made of, e.g. {"crowdgpt/client/training/rounds.py": "9f2c...e41a"};
-        # none in a release from before the package existed.
-        _REMOTE_EXTRA.clear(); _REMOTE_EXTRA.update(m["files"]); _REMOTE_ROOTS[:] = m["roots"]
-        pair[:] = [manifest, rs.text]
-        return m["version"], hash_py, hash_html
-    except Exception: return None, None, None
+    except Exception as e:
+        _set_update_error("refused", f"malformed manifest: {e}")
+        return None, None, None
+    hash_py, hash_html = m.get("sha256_clientpy", "").lower(), m.get("sha256_clienthtml", "").lower()
+    if not (_is_sha256(hash_py) and _is_sha256(hash_html)):
+        _set_update_error("refused", "manifest has malformed file hashes")
+        return None, None, None
+    # The package files this release is made of, e.g. {"crowdgpt/client/training/rounds.py": "9f2c...e41a"};
+    # none in a release from before the package existed.
+    _REMOTE_EXTRA.clear(); _REMOTE_EXTRA.update(m["files"]); _REMOTE_ROOTS[:] = m["roots"]
+    pair[:] = [manifest, rs.text]
+    return m["version"], hash_py, hash_html
 
 def _download_new_client(expected_version, expected_hash_py=None, expected_hash_html=None):
+    _clear_update_error()
     try:
         response = requests.get(CLIENT_URL, timeout=60); response.raise_for_status(); code = response.text
+    except Exception as e:
+        log.warning(f"Could not download client update: {e}")
+        _set_update_error("network", f"could not download client.py: {e}")
+        return None
+    try:
         response = requests.get(HTML_URL, timeout=60); response.raise_for_status(); html = response.text
     except Exception as e:
-        log.warning(f"Could not download client update: {e}"); return None
-    if not (_is_sha256(expected_hash_py) and _is_sha256(expected_hash_html)): return None
-    if hashlib.sha256(code.encode('utf-8')).hexdigest() != expected_hash_py: return None
-    if hashlib.sha256(html.encode('utf-8')).hexdigest() != expected_hash_html: return None
+        log.warning(f"Could not download client update: {e}")
+        _set_update_error("network", f"could not download client.html: {e}")
+        return None
+    if not (_is_sha256(expected_hash_py) and _is_sha256(expected_hash_html)):
+        _set_update_error("refused", "manifest has malformed file hashes")
+        return None
+    if hashlib.sha256(code.encode('utf-8')).hexdigest() != expected_hash_py:
+        _set_update_error("refused", "client.py does not match the hash in the signed manifest")
+        return None
+    if hashlib.sha256(html.encode('utf-8')).hexdigest() != expected_hash_html:
+        _set_update_error("refused", "client.html does not match the hash in the signed manifest")
+        return None
     try: compile(code, "client.py", "exec")
-    except Exception: return None
-    if not any(m in code for m in (f'CLIENT_VERSION = "{expected_version}"', f"CLIENT_VERSION = '{expected_version}'")): return None
-    if not html.lstrip().lower().startswith("<!doctype html") and "<html" not in html[:500].lower(): return None
-    if not all(ph in html for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__")): return None
+    except Exception as e:
+        _set_update_error("refused", f"downloaded client.py does not compile: {e}")
+        return None
+    if not any(m in code for m in (f'CLIENT_VERSION = "{expected_version}"', f"CLIENT_VERSION = '{expected_version}'")):
+        _set_update_error("refused", "downloaded client.py has the wrong version")
+        return None
+    if not html.lstrip().lower().startswith("<!doctype html") and "<html" not in html[:500].lower():
+        _set_update_error("refused", "downloaded client.html is not a CrowdGPT page")
+        return None
+    if not all(ph in html for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__")):
+        _set_update_error("refused", "downloaded client.html is not a CrowdGPT page")
+        return None
     return code, html
 
 _APPLY_ERROR = ""      # why the last `_apply_update` returned False
@@ -357,7 +424,9 @@ def _apply_update(new_files, manifest=None):
     if isinstance(new_files, tuple) and len(new_files) == 3 and isinstance(new_files[2], tuple):
         new_files, manifest = new_files[:2], new_files[2]
     if (not isinstance(new_files, tuple) or len(new_files) < 2
-            or not all(isinstance(x, str) for x in new_files)): return False
+            or not all(isinstance(x, str) for x in new_files)):
+        _set_update_error("refused", "could not write update files")
+        return False
     base = Path(__file__).resolve().parent
     targets = {base / n: c for n, c in zip(("client.py", "client.html"), new_files)}
     backups, temps, replaced = {}, {}, []
@@ -390,30 +459,60 @@ def _apply_update(new_files, manifest=None):
         for target in reversed(replaced):
             try:
                 b = backups.get(target)
-                if b is not None and b.exists(): os.replace(str(b), str(target))
+                if b is not None and b.exists(): shutil.copy2(str(b), str(target))
                 elif target.exists(): target.unlink()
             except Exception: pass
+        _set_update_error("refused", "could not write update files")
         return False
     finally:
         for tmp in temps.values():
             try: tmp.unlink(missing_ok=True)
             except Exception: pass
 
+def _newer_release_full():
+    """(version, files, kind, reason) for a newer signed release, downloaded and checked but not installed.
+    (None, None, "", "") when already up to date; otherwise kind/reason describe why nothing is offered.
+    `files` is (client.py, client.html, manifest): the manifest and signature this very read verified, for the
+    handoff. Without one that names the release's own version there is nothing to install."""
+    with _UPDATE_LOCK:
+        release = _fetch_remote_version()
+        remote, hash_py, hash_html = release
+        if not remote:
+            kind, reason = _update_last_error()
+            if kind != "none": _report_update_problem(kind, reason)
+            return None, None, kind, reason
+        if _parse_version(remote) <= _parse_version(CLIENT_VERSION):
+            return None, None, "", ""
+        manifest = _manifest_of(release)
+        if manifest is None:
+            kind, reason = "refused", "the signed release was read without its manifest"
+            _set_update_error(kind, reason)
+            _report_update_problem(kind, reason)
+            return None, None, kind, reason
+        downloaded = _download_new_client(remote, hash_py, hash_html)
+        if not downloaded:
+            kind, reason = _update_last_error()
+            if kind == "none": kind, reason = "refused", "downloaded update failed verification"
+            _set_update_error(kind, reason)
+            _report_update_problem(kind, reason)
+            return None, None, kind, reason
+        return remote, (*downloaded, manifest), "", ""
+
 def _newer_release():
     """(version, files) of a newer signed release, downloaded and checked but not installed, or (None, None).
     `files` is (client.py, client.html, manifest): the manifest and signature this very read verified, for the
     handoff. Without one that names the release's own version there is nothing to install."""
-    release = _fetch_remote_version()
-    remote, hash_py, hash_html = release
-    if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return None, None
-    manifest = _manifest_of(release)
-    if manifest is None: return None, None
-    downloaded = _download_new_client(remote, hash_py, hash_html)
-    return (remote, (*downloaded, manifest)) if downloaded else (None, None)
+    version, files, _kind, _reason = _newer_release_full()
+    return version, files
 
 def check_for_update():
-    _version, downloaded = _newer_release()
-    return bool(downloaded and _apply_update(downloaded))
+    with _UPDATE_LOCK:
+        _version, downloaded = _newer_release()
+        if not downloaded: return False
+        if _apply_update(downloaded): return True
+        _set_update_error("refused", "could not write update files")
+        _report_update_problem()
+        return False
 
 # True while the update screen's worker thread may restart: it ends only its own thread with sys.exit, and
 # the main thread, which holds the window, then shows the last message and leaves (see `finish` below).
@@ -972,48 +1071,49 @@ def _repair(say=None):
     failed download is tried again with the pauses of `_ensure_package`. `say` receives each line
     that is printed. The caller decides what happens next: this function never restarts anything.
     """
-    base = Path(__file__).resolve().parent
-    _UPDATE_SCREEN["repair"] = say
-    _UPDATE["attempt"] = 0
-    try:
-        had = {n: _file_hash(base / n) for n in ("client.py", "client.html")}
-        fetched = {}
-        for delay in _PACKAGE_RETRY_DELAYS + (None,):
-            _update_say("Reading the signed release.")
-            release = remote, hash_py, hash_html = _fetch_remote_version()
-            if not remote:
-                raise RuntimeError("the signed release could not be read (no network, or it is not published yet); nothing was changed")
-            newer = _parse_version(remote) > _parse_version(CLIENT_VERSION)
-            if not newer and remote != CLIENT_VERSION:
-                raise RuntimeError(f"the signed release is version {remote} and this client is {CLIENT_VERSION}, an unreleased or "
-                                   f"development build that no release describes; nothing was changed")
-            for n in (*_signed_files_on_disk(base, _REMOTE_ROOTS), *_REMOTE_EXTRA): had.setdefault(n, _file_hash(base / n))
-            if not newer and not _REMOTE_EXTRA:
-                raise RuntimeError(f"the signed release {remote} does not describe the {PACKAGE} folder (it was signed before "
-                                   f"that folder existed); nothing was changed")
-            if newer: _update_say(f"The signed release is version {remote}, newer than this client ({CLIENT_VERSION}): "
-                                  f"repairing means installing version {remote}.")
-            try:
-                pins = {"client.py": hash_py, "client.html": hash_html, **_REMOTE_EXTRA}
-                entry = None
-                if newer or had["client.py"] != hash_py or had["client.html"] != hash_html:
-                    entry = _download_new_client(remote, hash_py, hash_html)
-                    if entry is None: raise RuntimeError("could not download client.py and client.html as the signed release pins them")
-                if not newer: _install_package(base, fetched, release, backup=True)
-                if entry:
-                    manifest = _manifest_of(release)
-                    if newer and manifest is None: raise RuntimeError(f"the signed release {remote} was read without its manifest")
-                    if not _apply_update(entry, manifest):
-                        raise RuntimeError(f"could not install client.py and client.html ({_APPLY_ERROR or 'see the log'})")
-                if newer: return [n for n in ("client.py", "client.html") if had[n] != pins[n]], remote
-                # Restored, plus the files the release does not list (removed, or kept as <name>.bak).
-                return [n for n in pins if had.get(n) != pins[n]] + sorted(set(had) - set(pins)), None
-            except RuntimeError as e:
-                if delay is None: raise
-                _package_progress("waiting", seconds=delay, reason=str(e))
-                time.sleep(delay)
-    finally:
-        _UPDATE_SCREEN.pop("repair", None)
+    with _UPDATE_LOCK:
+        base = Path(__file__).resolve().parent
+        _UPDATE_SCREEN["repair"] = say
+        _UPDATE["attempt"] = 0
+        try:
+            had = {n: _file_hash(base / n) for n in ("client.py", "client.html")}
+            fetched = {}
+            for delay in _PACKAGE_RETRY_DELAYS + (None,):
+                _update_say("Reading the signed release.")
+                release = remote, hash_py, hash_html = _fetch_remote_version()
+                if not remote:
+                    raise RuntimeError("the signed release could not be read (no network, or it is not published yet); nothing was changed")
+                newer = _parse_version(remote) > _parse_version(CLIENT_VERSION)
+                if not newer and remote != CLIENT_VERSION:
+                    raise RuntimeError(f"the signed release is version {remote} and this client is {CLIENT_VERSION}, an unreleased or "
+                                       f"development build that no release describes; nothing was changed")
+                for n in (*_signed_files_on_disk(base, _REMOTE_ROOTS), *_REMOTE_EXTRA): had.setdefault(n, _file_hash(base / n))
+                if not newer and not _REMOTE_EXTRA:
+                    raise RuntimeError(f"the signed release {remote} does not describe the {PACKAGE} folder (it was signed before "
+                                       f"that folder existed); nothing was changed")
+                if newer: _update_say(f"The signed release is version {remote}, newer than this client ({CLIENT_VERSION}): "
+                                      f"repairing means installing version {remote}.")
+                try:
+                    pins = {"client.py": hash_py, "client.html": hash_html, **_REMOTE_EXTRA}
+                    entry = None
+                    if newer or had["client.py"] != hash_py or had["client.html"] != hash_html:
+                        entry = _download_new_client(remote, hash_py, hash_html)
+                        if entry is None: raise RuntimeError("could not download client.py and client.html as the signed release pins them")
+                    if not newer: _install_package(base, fetched, release, backup=True)
+                    if entry:
+                        manifest = _manifest_of(release)
+                        if newer and manifest is None: raise RuntimeError(f"the signed release {remote} was read without its manifest")
+                        if not _apply_update(entry, manifest):
+                            raise RuntimeError(f"could not install client.py and client.html ({_APPLY_ERROR or 'see the log'})")
+                    if newer: return [n for n in ("client.py", "client.html") if had[n] != pins[n]], remote
+                    # Restored, plus the files the release does not list (removed, or kept as <name>.bak).
+                    return [n for n in pins if had.get(n) != pins[n]] + sorted(set(had) - set(pins)), None
+                except RuntimeError as e:
+                    if delay is None: raise
+                    _package_progress("waiting", seconds=delay, reason=str(e))
+                    time.sleep(delay)
+        finally:
+            _UPDATE_SCREEN.pop("repair", None)
 
 def _repair_cli():
     """`--repair`: plain lines on the terminal and the exit status (0: the files are the released ones).
