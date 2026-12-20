@@ -171,6 +171,11 @@ def _run_headless(args, emit, dashboard=None, control=None):
                 update_policy._on_update_required(emit, lambda: stop_event.is_set() or sac.is_set())     # installs and restarts, or says how
             upload._join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None)); return 7   # let an earlier round's upload finish; if the user quit, wait at most 15s (a second Ctrl+C force-quits)
         except errors.CohortAbort as e:
+            if isinstance(e, errors.CohortKernelAbort):
+                emit('log', f"⚠️ {e}")
+                round_count -= 1
+                stop_event.wait(timeout=10.0)
+                continue
             if isinstance(e, errors.CohortMemoryAbort) and low_vram._low_vram_fallback_ok():
                 emit('log', f"⚠️ {e} Switching to the low-VRAM mode (VRAM ≤ {low_vram.LOW_VRAM_GB:g} GB) for the next round.")
                 args.vram_gb = low_vram.LOW_VRAM_GB

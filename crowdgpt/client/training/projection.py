@@ -23,9 +23,15 @@ except (TypeError, ValueError):
 _EMB_SHARED_AT = os.environ.get("CROWDGPT_EMB_SHARED_AT", "2026-12-05T18:00:00Z")
 
 
-def _emb_shared_beta(created_ms):
+def _emb_shared_beta(created_ms, override=None):
     """beta for this task, or 1.0 before the switch, when disabled, or when the task has no timestamp."""
-    if _EMB_SHARED >= 1.0:
+    beta = _EMB_SHARED
+    if override is not None and not os.environ.get("CROWDGPT_EMB_SHARED"):
+        try:
+            beta = min(1.0, max(0.0, float(override)))
+        except (TypeError, ValueError):
+            pass
+    if beta >= 1.0:
         return 1.0
     try:
         t0 = datetime.datetime.fromisoformat(
@@ -34,7 +40,7 @@ def _emb_shared_beta(created_ms):
             return 1.0
     except (TypeError, ValueError):
         return 1.0
-    return _EMB_SHARED
+    return beta
 
 
 def _wte_row_mean(model, rows=8192):

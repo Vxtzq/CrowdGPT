@@ -66,9 +66,10 @@ def fetch_weights_from_hf(md, se, emit):
     wcfg = md.get("weights") or {}
     if wcfg.get("source") != "huggingface": raise RuntimeError("Task metadata does not advertise Hugging Face weights.")
     revision = wcfg.get("revision") or "main"; files = wcfg.get("files") or {}
+    repo_id = wcfg.get("repo") or config.HF_MODEL_REPO_ID
     model_info = files.get("model") or {}; engram_info = files.get("engram") or {}
-    model_url = model_info.get("url") or f"{config.MODELDATA_ENDPOINT}/{config.HF_MODEL_REPO_ID}/resolve/{revision}/model_bf16.safetensors"
-    engram_url = engram_info.get("url") or f"{config.MODELDATA_ENDPOINT}/{config.HF_MODEL_REPO_ID}/resolve/{revision}/engram_bf16.safetensors"
+    model_url = model_info.get("url") or f"{config.MODELDATA_ENDPOINT}/{repo_id}/resolve/{revision}/model_bf16.safetensors"
+    engram_url = engram_info.get("url") or f"{config.MODELDATA_ENDPOINT}/{repo_id}/resolve/{revision}/engram_bf16.safetensors"
     _require_hf_url(model_url, "model_bf16.safetensors")
     if config.ENGRAM_ACTIVE: _require_hf_url(engram_url, "engram_bf16.safetensors")
     # SHA-256 published by the coordinator (from the HF LFS listing); None/absent -> not verified
@@ -108,8 +109,10 @@ def fetch_weights_from_hf(md, se, emit):
         except Exception: pass
     emit("overlay_hide", {}); emit("status", "preparing")
     paths = {j[0]: j[2] for j in jobs}
-    iw = _load_safetensors_flat(paths["model"], config.EXPECTED_MODEL_SIZE, "model weights")
-    ie = _load_safetensors_flat(paths["engram"], config.EXPECTED_ENGRAM_SIZE, "engram weights") if config.ENGRAM_ACTIVE else None
+    exp_model = int(md.get("modelSize") or config.EXPECTED_MODEL_SIZE)
+    exp_engram = int(md.get("engramParams") or config.EXPECTED_ENGRAM_SIZE)
+    iw = _load_safetensors_flat(paths["model"], exp_model, "model weights")
+    ie = _load_safetensors_flat(paths["engram"], exp_engram, "engram weights") if config.ENGRAM_ACTIVE else None
     try:
         for p in storage.CHECKPOINT_DIR.rglob("*" + storage._PART_SUFFIX):
             if storage._PART_SUFFIX == ".part" and re.search(r"\.gpu-[0-9a-f]{8}\.part$", p.name): continue   # a --gpu worker's
@@ -120,7 +123,7 @@ def fetch_weights_from_hf(md, se, emit):
     except Exception: pass
     return iw, ie
 
-def prefetch_latest_hf_weights(se=None, emit=None):
+def prefetch_latest_hf_weights(se=None, emit=None, repo_id=None):
     """Warm the content-addressed cache for the model repo's latest revision.
 
     Runs after an upload has been handed off. It never asks the coordinator for
@@ -129,14 +132,15 @@ def prefetch_latest_hf_weights(se=None, emit=None):
     try:
         if os.environ.get("CROWDGPT_PREFETCH", "1") == "0": return
         if se is not None and not upload._wait_for_upload(se): return     # let the delta upload finish first
-        r = requests.get(f"{config.MODELDATA_ENDPOINT}/api/models/{config.HF_MODEL_REPO_ID}", timeout=15)
+        repo = repo_id or config.HF_MODEL_REPO_ID
+        r = requests.get(f"{config.MODELDATA_ENDPOINT}/api/models/{repo}", timeout=15)
         if not r.ok: return
         revision = r.json().get("sha")
         if not revision: return
         for role, fn, active in (("model", "model_bf16.safetensors", True),
                                  ("engram", "engram_bf16.safetensors", bool(config.ENGRAM_ACTIVE))):
             if not active or (se is not None and se.is_set()): continue
-            url = f"{config.MODELDATA_ENDPOINT}/{config.HF_MODEL_REPO_ID}/resolve/{revision}/{fn}"
+            url = f"{config.MODELDATA_ENDPOINT}/{repo}/resolve/{revision}/{fn}"
             cid, size = _hf_head_identity(url)
             path = _weight_blob_path(role, cid, size, revision)
             if path.exists() and (size is None or path.stat().st_size == int(size)): continue

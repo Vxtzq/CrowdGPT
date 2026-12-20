@@ -13,7 +13,8 @@ def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
         try:
             with profiler.section("step.forward"):
                 lo, cards = cross_entropy._fwl(model, x, y, sl, ua, ad, ls, preview=preview, loss_chunk=ladder.loss_chunk)
-                lo = mtp_hook._add_mtp(model, lo, x, y, loss_scale=ls)
+                if not getattr(model, "_is_crowd_v17", False):
+                    lo = mtp_hook._add_mtp(model, lo, x, y, loss_scale=ls)
             with profiler.section("step.backward"): lo.backward()
             if getattr(model, "_mx250_stream_reported", False) and not getattr(model, "_mx250_micro_reported", False):
                 emit("log", "MX250 first micro-step OK: forward and backward completed.")
@@ -29,6 +30,15 @@ def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
                 raise errors.CohortAbort("MX250: CUDA memory exhausted; stopping this round before an incomplete update.") from e
             # Checkpointing is the cheapest rung: restore it before giving up GPU
             # residency or lowering the batch size.
+            if getattr(model, "_is_crowd_v17", False):
+                eff = int(getattr(model, "effective_layers", 28))
+                if int(getattr(model, "ckpt_blocks", eff)) < eff or not getattr(model, "use_loss_ckpt", True):
+                    model.ckpt_blocks = eff
+                    model.use_ckpt = True
+                    model.use_loss_ckpt = True
+                    for p in model.parameters(): p.grad = None
+                    emit('log', f"   re-enabled full CrowdV17 checkpointing ({eff}/{eff} blocks + loss); retrying same batch")
+                    continue
             if not getattr(model, 'use_ckpt', True) or not getattr(model, 'use_loss_ckpt', True):
                 model.use_ckpt = True
                 model.use_loss_ckpt = True

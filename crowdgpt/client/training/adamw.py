@@ -46,14 +46,24 @@ def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
     else:
         base_lr = envvars._env_float_client("CROWDGPT_CLIENT_LR", lr)
         eng_lr = envvars._env_float_client("CROWDGPT_CLIENT_ENGRAM_LR", lr)
-    ep = list(model.engram.parameters())
-    # Exclude 1D parameters (LayerNorm weights/biases) and token embeddings (wte/lm_head)
-    # from weight decay: decaying LayerNorm gains toward 0 and shrinking unseen vocab rows
-    # destabilizes representation scale and amplifies embedding drift.
+    eng = getattr(model, "engram", None)
+    ep = list(eng.table.parameters()) if (eng is not None and hasattr(eng, "table")) else (list(eng.parameters()) if eng is not None else [])
+    # Exclude 1D parameters (LayerNorm/RMSNorm weights/biases, gates), token embeddings
+    # (wte/embed_tokens/lm_head), and v1.7 Loop-FiLM/DeltaNet gate projections from weight decay:
+    # decaying norm gains toward 0 and shrinking unseen vocab rows destabilizes scale & drift.
     groups = {}
     for n, p in model.named_parameters():
-        if n.startswith('engram.'): continue
-        no_decay = (p.dim() < 2) or n.endswith('wte.weight') or n.endswith('lm_head.weight')
+        if n == 'engram.table' or n.startswith('engram.table.'): continue
+        no_decay = (
+            (p.dim() < 2)
+            or n.endswith('wte.weight')
+            or n.endswith('embed_tokens.weight')
+            or n.endswith('lm_head.weight')
+            or ('loop_film' in n)
+            or ('loop_emb' in n)
+            or ('alpha_proj' in n)
+            or ('beta_proj' in n)
+        )
         bucket = groups.setdefault(p.device.type, ([], []))
         bucket[1 if no_decay else 0].append(p)
     use_8bit = (optim_capability._predict_optim(device_state.train_backend, force_mode=force_mode) == "adamw8bit"); opts = []

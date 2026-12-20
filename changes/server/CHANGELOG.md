@@ -4,6 +4,11 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.4 - 2026-12-20
+
+### New
+- Dormant Crowd-v1.7 model support behind `CROWDGPT_MODEL_VERSION` (`v1.6` remains the default with no behavioral change): 1.01B looped Gated DeltaNet + Engram architecture, 65k tokenizer, uint16 dataset chunks with periodic Hugging Face chunk discovery, DeltaNet kernel cohorting (`fla` vs `torch`), and v1.7 batch-size header support (#104).
+
 ## 3.3 - 2026-12-19
 
 ### Security

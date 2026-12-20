@@ -148,6 +148,7 @@ class ReleaseTest(SigningTestCase):
         self.assertIn("OK: ", self.repo.verify())
         self.assertIn("verifies under the keys embedded in client.py", out)
         self.assertIn("on `main`", out)
+        self.assertIn('git commit -m "Release ', out)
         self.assertIn("git push --atomic origin main main:release", out)
 
     def test_the_manifest_names_no_commit_and_hashes_the_stored_bytes(self):
