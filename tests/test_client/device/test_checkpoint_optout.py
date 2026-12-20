@@ -164,15 +164,13 @@ class WiringTest(unittest.TestCase):
 
     def test_forward_reads_the_model_flag(self):
         src = inspect.getsource(client.cross_entropy._fwl)
-        self.assertIn("ckpt = bool(getattr(m, 'use_ckpt', True))", src)
+        self.assertIn('ckpt = bool(getattr(m, "use_ckpt", True))', src)
         self.assertIn("use_ckpt=ckpt", src)
 
     def test_oom_ladder_still_turns_checkpointing_back_on_first(self):
         src = inspect.getsource(client.trainstep._train_step_safe)
-        self.assertLess(src.index("model.use_ckpt = True"), src.index("for p in model.parameters(): p.grad = None"))
-        self.assertLess(
-            src.index("model.use_loss_ckpt = True"), src.index("for p in model.parameters(): p.grad = None")
-        )
+        self.assertLess(src.index("model.use_ckpt = True"), src.index("p.grad = None"))
+        self.assertLess(src.index("model.use_loss_ckpt = True"), src.index("p.grad = None"))
 
 
 if __name__ == "__main__":

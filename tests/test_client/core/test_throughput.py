@@ -221,14 +221,16 @@ class DirectMLKeyTest(_Base):
 class TrainingLoopTest(unittest.TestCase):
     def test_training_loop_records_tokens_over_training_time(self):
         src = inspect.getsource(client.rounds.run_single_round_wrapper)
+        # Compared without whitespace, so the formatter may wrap these calls as it likes.
+        flat = "".join(src.split())
         for needle in (
             "_train_tt0 = tt",
             "_train_s = time.monotonic() - _train_t0",
-            'throughput._record_throughput(\n            throughput._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)',
+            'throughput._record_throughput(throughput._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s',
             # skipped after a Stop/activity pause
-            "_tps = None if se.is_set() else throughput._record_throughput(",
+            "_tps = (None if se.is_set() else throughput._record_throughput(",
         ):
-            self.assertTrue(needle in src, f"run_single_round_wrapper lacks {needle!r}")
+            self.assertTrue("".join(needle.split()) in flat, f"run_single_round_wrapper lacks {needle!r}")
         # Recorded before the stop/round-ended exits, so a slow device cut off at the deadline counts.
         # (#198 reworded both exits' log lines.)
         for exit_log in (

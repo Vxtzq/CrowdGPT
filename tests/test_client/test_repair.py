@@ -577,13 +577,14 @@ class NeverUnaskedTest(RepairCase):
         calls = re.findall(r"^.*\b_repair(?:_cli)?\(.*$", client_source(), re.M)
         calls = [c.strip() for c in calls if not c.lstrip().startswith(("def ", "#", '"""'))]
         self.assertEqual(len(calls), 4, calls)
-        self.assertTrue(any(c.startswith("try: restored, newer = _repair()") for c in calls))  # inside _repair_cli
+        self.assertTrue(any(c.startswith("restored, newer = _repair()") for c in calls))  # inside _repair_cli
         self.assertTrue(any(c.startswith("sys.exit(_repair_cli())") for c in calls))  # client.py, on --repair
         self.assertTrue(any(c.startswith("sys.exit(launcher._repair_cli())") for c in calls))  # cli.py, on --repair
         self.assertTrue(any(c.startswith("restored, newer = launcher._repair(") for c in calls))  # Api.repair
         source = (REPO / "client.py").read_text(encoding="utf-8")
-        gate = 'if __name__ == "__main__" and _cli_option("--repair", 5) is not None'
+        gate = 'and _cli_option("--repair", 5) is not None'
         self.assertEqual(source.count(gate), 1)
+        self.assertIn('if (\n    __name__ == "__main__"\n    ' + gate, source)
         self.assertLess(source.index(gate), source.index("\n_ensure_package()\n"))  # before the package is imported
 
     def test_the_flag_is_declared_and_reaches_the_repair(self):
