@@ -49,8 +49,8 @@ def _head_grad_copies(vocab, dim, act_bytes=None):
     the tied head weight. Autograd adds them up out of place, so from the second micro-step
     on, the running sum, the newest chunk's gradient and their sum are live together. Under
     autocast those are in the autocast dtype, and the head's cast copy is live as well.
-    fp32: 3 copies at 4 bytes; bf16: 4 copies at 2 bytes. ``None`` = the precision is not known,
-    so the larger of the two is counted.
+    fp32: 3 copies at 4 bytes; bf16: 4 copies at 2 bytes. ``None`` = the larger of the two on its
+    own; the estimators resolve ``None`` on their totals instead, so don't add helpers up with ``None``.
     """
     if act_bytes is None: return max(_head_grad_copies(vocab, dim, 4), _head_grad_copies(vocab, dim, 2))
     h = 4 if int(act_bytes) >= 4 else int(act_bytes)
@@ -77,7 +77,10 @@ def _allocator_fragmentation_bytes(act_bytes=None):
     """Allocator fragmentation beyond the ALLOCATOR_RESERVE_GB workspace the estimate already counts.
     Measured reserved minus allocated (GiB) at bs 2, seq 2048, adamw32, steady state from the second
     optimizer step, on a 16 GB gfx1201 with the allocator the client sets on ROCm (expandable segments
-    off): fp32 13.95 - 12.70 = 1.25, bf16 14.39 - 12.19 = 2.21. ``None`` = the larger, bf16."""
+    off): fp32 13.95 - 12.70 = 1.25, bf16 14.39 - 12.19 = 2.21. ROCm only: other backends run with
+    expandable segments on (or another allocator) and were not measured, so they count none.
+    ``None`` = the larger, bf16; the estimators resolve ``None`` on their totals instead."""
+    if device_state.train_backend != "ROCM": return 0
     frag_gb = 2.21 if act_bytes is None or int(act_bytes) < 4 else 1.25
     return int(max(0.0, frag_gb - config.ALLOCATOR_RESERVE_GB) * 1024 ** 3)
 

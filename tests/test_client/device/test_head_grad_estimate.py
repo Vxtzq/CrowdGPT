@@ -24,31 +24,41 @@ from support import stub_client as base
 client = base.client
 GiB = 1024 ** 3
 SL = 2048
-# arch -> {"card": description, act_bytes: (peak allocated GB, peak reserved GB) at bs 2, seq 2048}
+# arch -> {"card": description, "backend": train_backend,
+#          act_bytes: (peak allocated GB, peak reserved GB) at bs 2, seq 2048}
 MEASUREMENTS = {
-    "gfx1201": {"card": "16 GB RX 9070-class, torch 2.14.1+rocm7.2", 4: (12.70, 13.95), 2: (12.19, 14.39)},
+    "gfx1201": {"card": "16 GB RX 9070-class, torch 2.14.1+rocm7.2", "backend": "ROCM", 4: (12.70, 13.95), 2: (12.19, 14.39)},
 }
 
 
 def _rows():
     for arch, row in MEASUREMENTS.items():
         for act_bytes, value in row.items():
-            if act_bytes != "card":
-                yield arch, act_bytes, value[0], value[1]
+            if isinstance(act_bytes, int):
+                yield arch, row["backend"], act_bytes, value[0], value[1]
+
+
+def _estimate_on(backend, *args):
+    saved = client.device_state.train_backend
+    try:
+        client.device_state.train_backend = backend
+        return client.memory_estimate.estimate_vram_bytes(*args)
+    finally:
+        client.device_state.train_backend = saved
 
 
 class HeadGradEstimateTests(unittest.TestCase):
     def test_estimate_covers_the_measured_peak_for_each_precision(self):
-        for arch, act_bytes, alloc, _ in _rows():
+        for arch, backend, act_bytes, alloc, _ in _rows():
             with self.subTest(arch=arch, act_bytes=act_bytes):
-                est = client.memory_estimate.estimate_vram_bytes(2, SL, False, act_bytes) / GiB
+                est = _estimate_on(backend, 2, SL, False, act_bytes) / GiB
                 self.assertGreaterEqual(est, alloc)
 
     def test_estimate_covers_the_measured_reserved_for_each_precision(self):
         # Reserved includes allocator fragmentation, which the allocated peak does not.
-        for arch, act_bytes, _, reserved in _rows():
+        for arch, backend, act_bytes, _, reserved in _rows():
             with self.subTest(arch=arch, act_bytes=act_bytes):
-                est = client.memory_estimate.estimate_vram_bytes(2, SL, False, act_bytes) / GiB
+                est = _estimate_on(backend, 2, SL, False, act_bytes) / GiB
                 self.assertGreaterEqual(est, reserved)
 
     def test_each_precision_is_sized_on_its_own(self):
@@ -56,8 +66,49 @@ class HeadGradEstimateTests(unittest.TestCase):
                             client.memory_estimate.estimate_vram_bytes(2, SL, False, 2))
 
     def test_unknown_precision_is_sized_for_the_most_demanding_one(self):
-        worst = max(client.memory_estimate.estimate_vram_bytes(2, SL, False, a) for a in (4, 2))
-        self.assertEqual(client.memory_estimate.estimate_vram_bytes(2, SL, False), worst)
+        for backend in ("ROCM", "CUDA"):
+            with self.subTest(backend=backend):
+                worst = max(_estimate_on(backend, 2, SL, False, a) for a in (4, 2))
+                self.assertEqual(_estimate_on(backend, 2, SL, False), worst)
+
+    def test_fragmentation_is_counted_on_rocm_only(self):
+        # Measured with the allocator the client sets on ROCm (expandable segments off); other
+        # backends were not measured, so they count the head-gradient copies only.
+        for a in (4, 2):
+            with self.subTest(act_bytes=a):
+                self.assertGreater(_estimate_on("ROCM", 2, SL, False, a), _estimate_on("CUDA", 2, SL, False, a))
+                self.assertEqual(_estimate_on("CUDA", 2, SL, False, a) - _estimate_on("MPS", 2, SL, False, a), 0)
+
+    def test_rocm_batch_sizing_uses_the_whole_budget_by_default(self):
+        # CROWDGPT_ROCM_VRAM_FRACTION unset = 1.0: the estimate counts what the old 0.85 margin covered.
+        saved_backend, saved_mem = client.device_state.train_backend, dict(client.device_state.memory_config)
+        try:
+            client.device_state.train_backend = "ROCM"
+            v16 = _estimate_on("ROCM", 2, SL, False, 2) / GiB + 0.01   # bs 2 just fits the whole budget
+            v17 = client.batch_sizing.estimate_vram_bytes_v17(2, 4096, False, act_bytes=2) / GiB + 0.01
+            with mock.patch.dict(os.environ, {"CROWDGPT_ROCM_BATCH": ""}, clear=False):
+                os.environ.pop("CROWDGPT_ROCM_VRAM_FRACTION", None)
+                for budget, recommend, sl in ((v16, client.batch_sizing.recommend_batch_size, SL),
+                                              (v17, client.batch_sizing.recommend_batch_size_v17, 4096)):
+                    with self.subTest(recommend=recommend.__name__):
+                        client.device_state.memory_config.clear()
+                        client.device_state.memory_config.update({"ram_gb": budget, "unified": False})
+                        self.assertEqual(recommend(sl, force_mode="adamw32", act_bytes=2), 2)
+        finally:
+            client.device_state.train_backend = saved_backend
+            client.device_state.memory_config.clear()
+            client.device_state.memory_config.update(saved_mem)
+
+    def test_checkpoint_decisions_pass_the_precision_to_the_estimate(self):
+        seen = []
+        real = client.memory_estimate.estimate_vram_bytes
+        def spy(bs, sl, u8, act_bytes=None):
+            seen.append(act_bytes); return real(bs, sl, u8, act_bytes)
+        with mock.patch.object(client.memory_estimate, "estimate_vram_bytes", spy), \
+             mock.patch.dict(client.device_state.memory_config, {"ram_gb": 30.0}):
+            client.memory_estimate._initial_use_ckpt(False, client.config.N_LAYERS, True, False, 2, SL, False, 2)
+            client.memory_estimate._initial_use_loss_ckpt(False, client.config.N_LAYERS, True, False, 2, SL, False, 4)
+        self.assertEqual(seen[:1] + seen[-1:], [2, 4])
 
 
 class RocmPoolSizingTests(unittest.TestCase):

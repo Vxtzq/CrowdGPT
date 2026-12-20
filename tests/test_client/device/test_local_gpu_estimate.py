@@ -43,7 +43,7 @@ def _measure(prec):
     import client as c   # the bootstrap: it binds the crowdgpt.client package modules used below
     import torch
     from crowdgpt.client.core import config
-    from crowdgpt.client.device import accel, device_state, hardware, vram_budget
+    from crowdgpt.client.device import accel, device_state, hardware, memory_estimate, vram_budget
     from crowdgpt.client.model import transformer
     from crowdgpt.client.training import adamw, degrade_ladder, model_build, trainstep
 
@@ -91,7 +91,9 @@ def _measure(prec):
     except torch.cuda.OutOfMemoryError as e:
         return out(dict(base, skip="out of memory: %s" % str(e)[:120]))
     res = dict(base, alloc=torch.cuda.max_memory_allocated(), reserved=torch.cuda.max_memory_reserved(),
-               head_on_gpu=bool(model.head_on_gpu), gpu_layers=model.gpu_layers, stage=ladder.stage, sl=sl)
+               head_on_gpu=bool(model.head_on_gpu), gpu_layers=model.gpu_layers, stage=ladder.stage, sl=sl,
+               backend=bn,   # the estimate depends on the backend (fragmentation is counted on ROCm only)
+               estimate=memory_estimate.estimate_vram_bytes(BS, sl, False, 2 if ua else 4))
     if ladder.stage or not res["head_on_gpu"] or res["gpu_layers"] != config.N_LAYERS:
         res["skip"] = "the degrade ladder moved (stage %d, head_on_gpu=%s, gpu_layers=%s)" % (
             ladder.stage, res["head_on_gpu"], res["gpu_layers"])
@@ -129,8 +131,6 @@ class LocalGpuEstimateTests(unittest.TestCase):
         return json.loads(lines[-1][len(_MARK):])
 
     def test_estimate_covers_the_local_peak(self):
-        import client  # noqa: F401  (the bootstrap binds the package's launcher state)
-        from crowdgpt.client.device import memory_estimate
         results = {}
         for prec, act_bytes in (("fp32", 4), ("bf16", 2)):
             with self.subTest(precision=prec):
@@ -138,7 +138,7 @@ class LocalGpuEstimateTests(unittest.TestCase):
                 if r.get("skip"):
                     self.skipTest("%s: %s" % (prec, r["skip"]))
                 results[act_bytes] = r
-                est = memory_estimate.estimate_vram_bytes(BS, r["sl"], False, act_bytes)
+                est = r["estimate"]   # computed in the subprocess, on the backend it measured
                 print("%s on %s: measured allocated %.2f GB, reserved %.2f GB, estimate %.2f GB"
                       % (prec, r["arch"], r["alloc"] / GiB, r["reserved"] / GiB, est / GiB), file=sys.stderr)
                 self.assertGreaterEqual(
@@ -150,8 +150,8 @@ class LocalGpuEstimateTests(unittest.TestCase):
             parts = ", ".join("%d: (%.2f, %.2f)" % (a, r["alloc"] / GiB, r["reserved"] / GiB)
                               for a, r in sorted(results.items(), reverse=True))
             print('Ready to paste into MEASUREMENTS in tests/test_client/device/test_head_grad_estimate.py:\n'
-                  '    "%s": {"card": "%.0f GB %s, torch %s", %s},'
-                  % (any_r["arch"], round(any_r["total_gb"]), any_r["name"], any_r["torch"], parts),
+                  '    "%s": {"card": "%.0f GB %s, torch %s", "backend": "%s", %s},'
+                  % (any_r["arch"], round(any_r["total_gb"]), any_r["name"], any_r["torch"], any_r["backend"], parts),
                   file=sys.stderr)
 
 

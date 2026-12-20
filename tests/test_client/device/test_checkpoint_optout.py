@@ -33,9 +33,10 @@ def decide_loss(budget_gb, *, is_cpu=False, gpu_layers=None, head_on_gpu=True, e
 
 class InitialCheckpointingTest(unittest.TestCase):
     def test_large_cards_train_without_recompute(self):
-        # Budgets moved because the estimate now counts the tied head's gradient copies and allocator
-        # fragmentation: block opt-out flips at ~22.6 GB (was 21.0). 24.0 is a budget above that; 29.9 is a
-        # 32 GB card. A real 24 GB card's ~22 GB budget now keeps checkpointing: an unmeasured follow-up.
+        # 24.0 (was 21.0): the estimate now counts the tied head's gradient copies, so block opt-out
+        # flips at ~21.9 GB off ROCm (~22.8 GB on ROCm, which also counts fragmentation; the old code
+        # flipped at ~19.3). 29.9 is a 32 GB card. A 24 GB card's ~21-22 GB budget sits at the flip
+        # point: an unmeasured follow-up.
         self.assertFalse(decide(24.0))
         self.assertFalse(decide(29.9))
 
@@ -109,11 +110,11 @@ class LossCheckpointingTest(unittest.TestCase):
 
     def test_decoupled_loss_head_skips_recompute_while_blocks_stay_checkpointed(self):
         # Blocks stay checkpointed (fp32 AdamW, u8=False) while the loss-head recompute is skipped.
-        # Budgets moved because the estimate now counts the tied head's gradient copies and allocator
-        # fragmentation: loss opt-out flips at ~17.7 GB (was 17.0); block opt-out stays off below ~26.3 GB.
-        # 19.0 is a budget above the loss flip point. A 24 GB Mac's 17.0 budget now stays loss-checkpointed
-        # for fp32/unknown precision (a bf16 task flips at ~16.2 GB, so it still skips): an unmeasured
-        # follow-up. 23.0 is still a 32 GB Mac.
+        # 19.0 (was 17.0): the estimate now counts the tied head's gradient copies, so off ROCm the loss
+        # opt-out flips at ~17.05 GB for fp32 or unknown precision and ~16.2 GB for bf16 (on ROCm ~17.9
+        # for both, with fragmentation; the old code flipped at ~14.5). Block opt-out stays off below
+        # ~25.6 GB. A 24 GB Mac's 17.0 budget now keeps the loss checkpointed for fp32 tasks and still
+        # skips it for bf16: an unmeasured follow-up. 23.0 is still a 32 GB Mac.
         self.assertTrue(decide(19.0, u8=False))
         self.assertFalse(decide_loss(19.0, u8=False))
         self.assertTrue(decide(23.0, u8=False))

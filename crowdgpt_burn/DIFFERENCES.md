@@ -65,6 +65,7 @@ Names in `code` are client.py's.
 
 ## Not ported yet
 
+- **The head-gradient copies in the VRAM estimate (#274).** client.py's `estimate_vram_bytes` now counts the tied head weight's gradient copies that autograd keeps live in a micro-step's backward (fp32 3 × vocab × dim × 4 bytes, bf16 4 × vocab × dim × 2), plus allocator fragmentation on ROCm. `placement.rs` keeps the previous formula, so its batch sizes can be larger: at a 12 GB budget with fp32 AdamW it picks 2 where client.py picks 1. Whether Burn on Vulkan keeps such copies has not been measured.
 - **Interface:**
   - client.html in a webview;
   - signing in and registering there;
