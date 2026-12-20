@@ -388,22 +388,24 @@ class SideListTest(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("git"), "needs git")
-class NeedsNoteTest(_Repo):
+class _GitRepo(_Repo):
     def git(self, *args):
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
                    GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
         return subprocess.run(["git", *args], cwd=self.root, env=env, check=True,
                               capture_output=True, text=True).stdout.strip()
 
-    def commit(self, files):
+    def commit(self, files, title="change"):
         for rel, text in files.items():
             path = self.root / rel
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
         self.git("add", "-A")
-        self.git("commit", "-q", "-m", "change")
+        self.git("commit", "-q", "-m", title)
         return self.git("rev-parse", "HEAD")
 
+
+class NeedsNoteTest(_GitRepo):
     def setUp(self):
         super().setUp()
         self.git("init", "-q", "-b", "main")
@@ -419,6 +421,69 @@ class NeedsNoteTest(_Repo):
         self.git("checkout", "-q", "-b", "docs", self.base)
         head = self.commit({"tests/test_x.py": "x = 2\n", "docs/index.html": "<p>hi</p>\n"})
         self.assertEqual(cl.needs_note(self.base, head, self.root), [])
+
+
+class UnnotedCommitsTest(_GitRepo):
+    """Commits pushed straight to main never meet the pull request check, so their titles fill in."""
+
+    def setUp(self):
+        super().setUp()
+        self.git("init", "-q", "-b", "main")
+        self.sign("4.31", "Client v4.31")
+
+    def sign(self, number, title):
+        return self.commit({"client.py": f'CLIENT_VERSION = "{number}"\n', "docs/version.txt": f"{number}\nsha256: x\n",
+                            "docs/version.txt.sig": f"signature of {number} {title}\n"}, title)
+
+    def release(self, number, signed):
+        cl.release(number, "2026-12-20", self.root, signed=signed)
+        return cl.parse_changelog(self.changelog())[1][0]
+
+    def test_titles_stand_in_for_missing_notes(self):
+        self.commit({"client.html": "a"}, "Add loss chart selector")
+        self.commit({"client.html": "b"}, "Fix UI renderer memory growth.")
+        self.commit({"client.py": "c"}, "swap predictions and loss cards")
+        self.commit({"installer.py": "d"}, "Remove the old welcome page")
+        top = self.release("4.32", self.sign("4.32", "Client v4.32"))
+        self.assertEqual(top.items, {"new": ["Add loss chart selector."], "changed": ["Swap predictions and loss cards."],
+                                     "fixed": ["Fix UI renderer memory growth."], "removed": ["Remove the old welcome page."]})
+        self.assertEqual(top.note, "")
+
+    def test_titles_that_say_nothing_or_touch_nothing_people_run_are_left_out(self):
+        self.commit({"client.py": "a"}, "Update client.py")
+        self.commit({"install.sh": "b"}, "Add files via upload")
+        self.commit({"client.html": "c"}, "Fix <b> in https://example.org")
+        self.commit({"docs/index.html": "d"}, "Site: new chart")
+        top = self.release("4.32", self.sign("4.32", "v4.32 client release"))
+        self.assertEqual((top.items, top.note), ({}, cl.INTERNAL_ONLY))
+
+    def test_pull_requests_and_commits_with_a_note_are_not_repeated(self):
+        self.git("checkout", "-q", "-b", "work")
+        self.commit({"client.py": "a"}, "Work inside a pull request")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge pull request #400 from someone/work", "work")
+        self.commit({"client.py": "b"}, "Squashed pull request (#401)")
+        self.commit({"client.py": "c", "changes/next/402.fixed.md": "Fixed a thing.\n"}, "Fix it and say so")
+        top = self.release("4.32", self.sign("4.32", "Client v4.32"))
+        self.assertEqual(top.items, {"fixed": ["Fixed a thing (#402)."]})
+
+    def test_only_commits_since_the_version_before_count(self):
+        self.commit({"client.py": "a"}, "Fix something in 4.32")
+        self.sign("4.32", "Client v4.32")
+        self.commit({"client.py": "b"}, "Fix something in 4.33")
+        self.sign("4.33", "Client v4.33")
+        signed = self.sign("4.33", "Sign 4.33 again")
+        self.assertEqual(self.release("4.33", signed).items, {"fixed": ["Fix something in 4.33."]})
+
+    def test_a_section_rewritten_by_hand_stays_that_way(self):
+        self.commit({"client.py": "a"}, "Fix UI renderer memory growth")
+        signed = self.sign("4.32", "Client v4.32")
+        self.release("4.32", signed)
+        path = self.root / "CHANGELOG.md"
+        path.write_text(self.changelog().replace("Fix UI renderer memory growth.", "The window stays small."))
+        self.assertFalse(cl.release("4.32", "2026-12-20", self.root, signed=signed))
+        self.assertIn("The window stays small.", self.changelog())
+        self.assertNotIn("renderer", self.changelog())
 
 
 if __name__ == "__main__":
