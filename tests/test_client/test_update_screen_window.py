@@ -98,6 +98,7 @@ def gui_python():
                     capture_output=True,
                     timeout=60,
                     env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+                    check=False,
                 ).returncode
                 == 0
             )
@@ -138,7 +139,13 @@ class WindowTest(unittest.TestCase):
         if display:
             env["QT_QPA_PLATFORM"] = "offscreen"  # a window that is drawn nowhere
         done = subprocess.run(
-            [PYTHON, str(home / "client.py"), *argv], cwd=home, env=env, capture_output=True, text=True, timeout=180
+            [PYTHON, str(home / "client.py"), *argv],
+            cwd=home,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
         )
         log = home / "seen.jsonl"
         seen = [json.loads(l) for l in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []

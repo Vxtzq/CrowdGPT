@@ -267,6 +267,7 @@ class AllocatorConfTest(unittest.TestCase):
             cwd=str(Path(client.__file__).resolve().parent),
             env=env,
             timeout=120,
+            check=False,
         )
         self.assertEqual(r.returncode, 0, r.stderr[-500:])
         cuda_conf, alloc_conf, flavor = r.stdout.strip().splitlines()[-3:]

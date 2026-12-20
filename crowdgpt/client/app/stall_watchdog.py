@@ -25,7 +25,7 @@ def _start_stall_watchdog(limit_s: float = 8.0):
         import faulthandler
 
         storage._state_dir().mkdir(parents=True, exist_ok=True)
-        _STALL_FH = open(storage._state_dir() / "stall_trace.log", "a", buffering=1)
+        _STALL_FH = open(storage._state_dir() / "stall_trace.log", "a", buffering=1)  # noqa: SIM115 - module-level handle for faulthandler
 
         def _beat():
             while True:

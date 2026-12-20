@@ -29,7 +29,9 @@ def flatten(rels, seen):
             return ""
         seen.add(rel)
         out = []
-        for line in open(os.path.join(ROOT, rel)):
+        with open(os.path.join(ROOT, rel)) as fh:
+            lines = fh.readlines()
+        for line in lines:
             m = re.match(r'\s*#include\s+"(mlx/[^"]+)"', line)
             if m:
                 out.append(inline(m.group(1)))
@@ -127,7 +129,8 @@ def gemm():
 
 
 def vjp():
-    src = open(os.path.join(ROOT, K + "scaled_dot_product_attention_vjp.metal")).read().split("// Instantiations")[0]
+    with open(os.path.join(ROOT, K + "scaled_dot_product_attention_vjp.metal")) as fh:
+        src = fh.read().split("// Instantiations")[0]
     src = sub1(src, '#include "mlx/backend/metal/kernels/utils.h"', "")
     return src + (
         'instantiate_kernel("sdpa_vjp_ds", sdpa_vjp_ds, float, float);\n'
@@ -147,8 +150,11 @@ def _common_seen():
     return set(_CS[0])
 
 
-rev = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-lic = open(os.path.join(ROOT, "LICENSE")).read().strip()
+rev = subprocess.run(
+    ["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True, check=False
+).stdout.strip()
+with open(os.path.join(ROOT, "LICENSE")) as fh:
+    lic = fh.read().strip()
 parts = {"_MLX_COMMON": common(), "_MLX_ATTN": attention(), "_MLX_GEMM": gemm(), "_MLX_VJP": vjp()}
 block = [BEGIN, f"# Vendored from https://github.com/ml-explore/mlx at {rev}, under this licence:\n#\n"]
 block += [f"#   {l}".rstrip() + "\n" for l in lic.splitlines()]
@@ -157,7 +163,9 @@ for name, src in parts.items():
     assert "'''" not in s and not s.rstrip().endswith(chr(92)), name
     block.append(f"{name} = r'''\n{s}'''\n")
 block.append(END)
-text = open(CLIENT).read()
+with open(CLIENT) as fh:
+    text = fh.read()
 a, b = text.index(BEGIN), text.index(END) + len(END)
-open(CLIENT, "w").write(text[:a] + "".join(block) + text[b:])
+with open(CLIENT, "w") as fh:
+    fh.write(text[:a] + "".join(block) + text[b:])
 print({n: len(strip(s)) for n, s in parts.items()}, "total", sum(len(strip(s)) for s in parts.values()))

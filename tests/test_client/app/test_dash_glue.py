@@ -13,6 +13,7 @@ import time
 import types
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 from support.stub_client import client
@@ -101,7 +102,7 @@ class DashGlue(unittest.TestCase):
 
 
 class TaskEventTests(unittest.TestCase):
-    MD = {
+    MD: ClassVar[dict] = {
         "taskId": "round_7_p1_ab12",
         "shardConfig": {"shardId": "p1_ab12", "slot": 0, "total": 2},
         "datasetConfig": {"chunkIdx": 1814, "epoch": 0},

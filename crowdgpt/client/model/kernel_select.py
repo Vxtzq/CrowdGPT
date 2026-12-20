@@ -39,7 +39,7 @@ def _apple_chip_name():
         return _APPLE_CHIP
     try:
         _APPLE_CHIP = subprocess.run(
-            ["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, timeout=5
+            ["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, timeout=5, check=False
         ).stdout.strip()
     except Exception:
         pass

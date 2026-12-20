@@ -23,7 +23,7 @@ def _render_svg_to_png(svg_path, size: int = 256):
     svg_path = Path(svg_path)
     if not svg_path.exists():
         return None
-    tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)  # noqa: SIM115 - closed below, file kept
     tmp.close()
     out = tmp.name
 
@@ -94,7 +94,7 @@ def _png_to_ico(png_path: str, sizes=(256, 128, 64, 48, 32, 16)):
         return None
     try:
         img = Image.open(png_path).convert("RGBA")
-        tmp = tempfile.NamedTemporaryFile(suffix=".ico", delete=False)
+        tmp = tempfile.NamedTemporaryFile(suffix=".ico", delete=False)  # noqa: SIM115 - closed below, file kept
         tmp.close()
         img.save(tmp.name, format="ICO", sizes=[(s, s) for s in sizes])
         return tmp.name
@@ -106,7 +106,7 @@ def _generate_fallback_ico():
     try:
         from PIL import Image, ImageDraw
 
-        tmp = tempfile.NamedTemporaryFile(suffix=".ico", delete=False)
+        tmp = tempfile.NamedTemporaryFile(suffix=".ico", delete=False)  # noqa: SIM115 - closed below, file kept
         tmp.close()
         img = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
@@ -120,7 +120,7 @@ def _generate_fallback_ico():
 
 def _embedded_ico():
     try:
-        tmp = tempfile.NamedTemporaryFile(suffix=".ico", delete=False)
+        tmp = tempfile.NamedTemporaryFile(suffix=".ico", delete=False)  # noqa: SIM115 - closed below, file kept
         tmp.write(base64.b64decode(_EMBEDDED_ICO_B64))
         tmp.close()
         return tmp.name
@@ -148,7 +148,7 @@ def _embedded_png(size: int = 256):
         blob = _ico_pngs(base64.b64decode(_EMBEDDED_ICO_B64)).get(size)
         if not blob:
             return None
-        tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+        tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)  # noqa: SIM115 - closed below, file kept
         tmp.write(blob)
         tmp.close()
         _cleanup_icon.append(tmp.name)

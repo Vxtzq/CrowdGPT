@@ -68,7 +68,7 @@ def new_moments(p, on_disk):
         return torch.zeros_like(p), torch.zeros_like(p)
     # A fresh extended file reads as zero. The OS owns eviction and removes the
     # temporary backing after the last mapping/file handle closes.
-    f = tempfile.TemporaryFile()
+    f = tempfile.TemporaryFile()  # noqa: SIM115 - backs the memmap, closed by finalizer
     try:
         f.truncate(8 * p.numel())
         mapping = np.memmap(f, mode="r+", dtype=np.float32, shape=(2, *p.shape))

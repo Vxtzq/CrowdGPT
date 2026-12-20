@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
@@ -41,7 +42,7 @@ class FakeClient:
 
 
 class Decide(unittest.TestCase):
-    MAP = {"A": "OK", "B": "SEXUAL", "C": "JUNK"}
+    MAP: ClassVar[dict] = {"A": "OK", "B": "SEXUAL", "C": "JUNK"}
 
     def test_restricted_softmax_ignores_non_label_tokens(self):
         top = lp(A=0.6, B=0.2) + [{"token": "The", "logprob": math.log(0.15)}]
@@ -115,7 +116,7 @@ class Extract(unittest.TestCase):
 
 
 class FileVerdict(unittest.TestCase):
-    KW = dict(
+    KW: ClassVar[dict] = dict(
         policy=jm.CATEGORIES,
         window_chars=1000,
         max_windows=4,

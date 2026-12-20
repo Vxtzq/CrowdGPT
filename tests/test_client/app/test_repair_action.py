@@ -114,7 +114,9 @@ class DevNoticeDisplay(unittest.TestCase):
             + "\n})().catch(error => { console.error(error); process.exitCode = 1; });\n"
         )
         # The script goes through stdin: a command line is capped at 32K characters on Windows.
-        result = subprocess.run(["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=30)
+        result = subprocess.run(
+            ["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=30, check=False
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_release_and_unknown_show_nothing(self):

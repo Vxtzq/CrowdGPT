@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
@@ -430,7 +431,7 @@ class PairedWithTests(unittest.TestCase):
 
 
 class BoardTests(unittest.TestCase):
-    ROWS = [{"username": f"u{i}", "tokens": 1000 - i, "submissions": 30 - i} for i in range(30)]
+    ROWS: ClassVar[list] = [{"username": f"u{i}", "tokens": 1000 - i, "submissions": 30 - i} for i in range(30)]
 
     def test_top_rows_ranked_by_tokens_with_you_marked(self):
         b = cd.build_board(list(reversed(self.ROWS)), "u3", "tokens", "submissions", top=5)
@@ -783,7 +784,7 @@ class EpochTests(unittest.TestCase):
 
 
 class RankTests(unittest.TestCase):
-    ROWS = [
+    ROWS: ClassVar[list] = [
         {"username": n, "tokens": t, "submissions": s}
         for n, t, s in [("a", 900, 9), ("b", 700, 7), ("nightowl", 500, 5), ("me", 400, 4), ("c", 100, 1)]
     ]
@@ -1408,7 +1409,7 @@ class PendingTests(unittest.TestCase):
 class MergedTokensTests(unittest.TestCase):
     """ "tokens merged" in the 12-hour numbers: our accepted results, matched to the server's by timestamp."""
 
-    body = {
+    body: ClassVar[dict] = {
         "rounds": [{"round": 1, "ts": 1000}, {"round": 2, "ts": 2000}],
         "pools": [
             {"ts": 900, "tokens": 100},

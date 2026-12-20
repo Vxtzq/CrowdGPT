@@ -422,6 +422,7 @@ def run_page(*cases):
         text=True,
         encoding="utf-8",
         timeout=60,
+        check=False,
     )
     assert done.returncode == 0, done.stderr
     got = json.loads(done.stdout)

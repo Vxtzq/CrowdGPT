@@ -12,6 +12,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import ClassVar
 
 try:
     import torch
@@ -189,7 +190,7 @@ os.close(fd)
 
         class _FakeResp:
             status_code = 200
-            headers = {"content-length": "8"}
+            headers: ClassVar[dict] = {"content-length": "8"}
 
             def iter_content(self, chunk_size=1024):
                 gate.wait(timeout=2.0)

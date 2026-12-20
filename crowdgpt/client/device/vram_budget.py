@@ -185,18 +185,14 @@ def apply_vram_override(user_gb=0.0):
     if "auto_gb" not in device_state.memory_config:
         return
     auto = float(device_state.memory_config["auto_gb"])
-    cap, src = 0.0, ""
+    cap = 0.0
     try:
         if user_gb and float(user_gb) > 0:
-            cap, src = float(user_gb), "UI"
+            cap = float(user_gb)
         else:
             v = os.environ.get("CROWDGPT_VRAM_GB", "").strip()
-            if v:
-                src = "CROWDGPT_VRAM_GB"
-            else:
+            if not v:
                 v = os.environ.get("CROWDBPT_VRAM_GB", "").strip()
-                if v:
-                    src = "CROWDBPT_VRAM_GB (deprecated)"
             if v and float(v) > 0:
                 cap = float(v)
     except ValueError:

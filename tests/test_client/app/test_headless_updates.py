@@ -57,7 +57,7 @@ class Notice(unittest.TestCase):
                 self.cap.records.clear()
                 start = self._start_text(dev)
                 self.cap.records.clear()
-                with mock.patch.object(client.update_policy, "_dev_mode", lambda: dev):
+                with mock.patch.object(client.update_policy, "_dev_mode", lambda dev=dev: dev):
                     client.headless._headless_emit(False)("update_available", EVENT)
                 (record,) = self.cap.records
                 self.assertEqual((record.levelno, record.getMessage()), (logging.WARNING, start))

@@ -125,7 +125,7 @@ def main() -> int:
     print("scp ok")
 
     script = driver(a)
-    proc = subprocess.run(["bash", str(RRUN), script], env=env, capture_output=True, text=True)
+    proc = subprocess.run(["bash", str(RRUN), script], env=env, capture_output=True, text=True, check=False)
     sys.stdout.write(proc.stdout)
     if proc.stderr.strip():
         sys.stderr.write(proc.stderr[-2000:])

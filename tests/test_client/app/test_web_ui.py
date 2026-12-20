@@ -19,6 +19,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 
 from support.stub_client import _load_client, client
 from support.web import _drain, _LoopThread, _subscribe
@@ -345,7 +346,9 @@ def _node_eval(src):
 
     `node -e` passes the script on the command line, which Windows caps at 32K characters, and
     `text=True` alone decodes the output with the locale code page instead of UTF-8."""
-    return subprocess.run(["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=30)
+    return subprocess.run(
+        ["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=30, check=False
+    )
 
 
 class RenderClientHtml(unittest.TestCase):
@@ -383,7 +386,12 @@ class ClientHtmlScriptParses(unittest.TestCase):
                     path = fh.name
                 try:
                     result = subprocess.run(
-                        ["node", "--check", path], capture_output=True, text=True, encoding="utf-8", timeout=30
+                        ["node", "--check", path],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        timeout=30,
+                        check=False,
                     )
                 finally:
                     os.unlink(path)
@@ -391,7 +399,7 @@ class ClientHtmlScriptParses(unittest.TestCase):
 
 
 class ClientHtmlWebIndicators(unittest.TestCase):
-    INDICATORS = {
+    INDICATORS: ClassVar[dict] = {
         "web-conn": "web_retrying",
         "web-closed": "web_closed",
         "web-noauth": "web_noauth",
@@ -508,7 +516,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 20));
             + script
             + "\n})().catch(e => { console.error(e); process.exitCode = 1; });"
         )
-        result = subprocess.run(["node", "-e", src], capture_output=True, text=True, timeout=30)
+        result = subprocess.run(["node", "-e", src], capture_output=True, text=True, timeout=30, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")

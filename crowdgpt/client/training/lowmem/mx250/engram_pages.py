@@ -31,7 +31,7 @@ def plan(optim, param, grad):
 class Pages:
     def __init__(self, dim):
         self.dim = dim
-        self.files = (tempfile.TemporaryFile(), tempfile.TemporaryFile())
+        self.files = (tempfile.TemporaryFile(), tempfile.TemporaryFile())  # noqa: SIM115 - kept on self
         self.pages = 0
 
     def read(self, page):

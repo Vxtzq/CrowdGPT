@@ -851,7 +851,7 @@ class WrapperPropagation(unittest.TestCase):
         ):
             with self.subTest(kind=type(original).__name__):
 
-                def boom(*a, **k):
+                def boom(*a, original=original, **k):
                     raise original
 
                 try:

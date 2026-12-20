@@ -144,7 +144,7 @@ from pathlib import Path
 for _n in ("stdout", "stderr"):
     if getattr(sys, _n, None) is None:
         try:
-            setattr(sys, _n, open(os.devnull, "w", encoding="utf-8", errors="replace"))
+            setattr(sys, _n, open(os.devnull, "w", encoding="utf-8", errors="replace"))  # noqa: SIM115 - installed as sys stream
         except Exception:
             pass
 import requests
@@ -1654,7 +1654,7 @@ try:
     for _stream_name in ("stdout", "stderr"):
         _stream = getattr(sys, _stream_name)
         if _stream is None:
-            _stream = open(os.devnull, "w", encoding="utf-8")
+            _stream = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 - installed as sys stream
         elif getattr(_stream, "buffer", None) is not None:
             _stream = io.TextIOWrapper(_stream.buffer, encoding="utf-8", errors="replace")
         setattr(sys, _stream_name, _stream)

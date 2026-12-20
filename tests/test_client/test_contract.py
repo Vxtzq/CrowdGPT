@@ -9,6 +9,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 try:  # pragma: no cover - depends on the environment, not on the code
@@ -66,7 +67,7 @@ class SharedDownloadTest(unittest.TestCase):
 
         class _Body:
             status_code = 200
-            headers = {"content-length": "4"}
+            headers: ClassVar[dict] = {"content-length": "4"}
 
             def raise_for_status(self):
                 return None

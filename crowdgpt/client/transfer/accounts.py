@@ -111,10 +111,15 @@ def _auth_really_rejected(srv, h, emit=None):
     return True
 
 
-def _wait_auth_rejected(se, emit, state=[0.0, 30.0]):
+_AUTH_REJECTED_STATE = [0.0, 30.0]  # [last time, backoff s], shared across calls
+
+
+def _wait_auth_rejected(se, emit, state=None):
     """The coordinator really refuses this session (three 401s from /auth/me). The user is never logged out for it:
     the saved session stays on disk and the dashboard stays up; the client keeps asking, backing off from 30 s to 5 min,
     so it resumes by itself once the server accepts the token again. Only the Logout button signs out."""
+    if state is None:
+        state = _AUTH_REJECTED_STATE
     now = time.time()
     if now - state[0] > 600:
         state[1] = 30.0  # a quiet spell resets the backoff

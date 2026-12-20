@@ -38,7 +38,7 @@ def main():
     pools = sorted((p["step"], p["loss"]) for p in hist["pools"] if p.get("loss") is not None)
     # one zero-length segment per pool, so the scatter is a single SVG path
     write("pools_dots.dat", "step loss", [x for s, l in pools for x in ((s, l), (s, l), ("nan", "nan"))])
-    w, h = 151, 75
+    h = 75
     med = []
     for i in range(h, len(pools) - h, 10):
         win = sorted(l for _, l in pools[i - h : i + h + 1])

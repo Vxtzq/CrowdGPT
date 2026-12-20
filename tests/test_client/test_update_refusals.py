@@ -129,7 +129,7 @@ class DownloadingTheRelease(_Case):
         }
         for reason, kw in cases.items():
             with self.subTest(reason):
-                self.assertRefused(lambda: self._download(**kw), reason)
+                self.assertRefused(lambda kw=kw: self._download(**kw), reason)
 
     def test_a_network_error_is_not_a_refusal(self):
         def down(*a, **k):

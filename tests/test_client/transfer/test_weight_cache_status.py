@@ -266,8 +266,8 @@ class WeightStatusVerification(unittest.TestCase):
 
     # -- scenario 5: the checking step is neutral before the cache decision -----------------
     def test_checking_step_is_neutral(self):
-        m = seed_blob(CLIENT, self.cache, "model", MODEL_CID, MODEL_SIZE, b"M" * MODEL_SIZE)
-        e = seed_blob(CLIENT, self.cache, "engram", ENGRAM_CID, ENGRAM_SIZE, b"E" * ENGRAM_SIZE)
+        seed_blob(CLIENT, self.cache, "model", MODEL_CID, MODEL_SIZE, b"M" * MODEL_SIZE)
+        seed_blob(CLIENT, self.cache, "engram", ENGRAM_CID, ENGRAM_SIZE, b"E" * ENGRAM_SIZE)
         seeded = sorted(str(p.relative_to(self.cache)) for p in self.cache.rglob("*") if p.is_file())
         _, _, rec, calls, _, snaps = _run_fetch(CLIENT, self.cache, make_md())
 
@@ -404,6 +404,7 @@ class HfEndpointTest(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=60,
+            check=False,
         )
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr, "", "importing config must log nothing")

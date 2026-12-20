@@ -658,6 +658,7 @@ class RealCommandTest(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
 
     def test_a_package_that_cannot_be_imported_is_repaired(self):

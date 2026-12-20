@@ -91,6 +91,7 @@ class InstallSyncTest(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
         )
 
     # ---- the cases

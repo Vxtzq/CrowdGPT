@@ -12,6 +12,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
@@ -205,6 +206,7 @@ class WindowsInstallIntegrationTests(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=30,
+            check=False,
         )
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         self.assertIn("ARGS=hello world|--keep-data", result.stdout)
@@ -474,7 +476,7 @@ class WindowsRemoveTests(unittest.TestCase):
 
 
 class WindowsCmdPathTests(unittest.TestCase):
-    ENV = {
+    ENV: ClassVar[dict] = {
         "APPDATA": r"C:\Users\demo\AppData\Roaming",
         "LOCALAPPDATA": r"C:\Users\demo\AppData\Local",
         "USERPROFILE": r"C:\Users\demo",

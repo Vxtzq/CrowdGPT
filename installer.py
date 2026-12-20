@@ -49,6 +49,7 @@ import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
+from typing import ClassVar
 
 GITHUB_REPO_URL = "https://github.com/Vxtzq/CrowdGPT"
 GITHUB_SOURCE_URL = (
@@ -793,7 +794,7 @@ def _with_no_cache_dir(cmd):
 
 def run_capture(cmd, **kw):
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120, **kw)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120, **kw, check=False)
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except FileNotFoundError:
         return 127, f"{cmd[0]}: not found"
@@ -940,7 +941,7 @@ def _add_windows_user_path(entry):
 class InstallerAPI:
     # Known ROCm-capable gfx targets on Windows via AMD TheRock.
     # Same list the v13 install.bat validates against.
-    ROCM_WINDOWS_GFX_TARGETS = {
+    ROCM_WINDOWS_GFX_TARGETS: ClassVar[set] = {
         "gfx1200",
         "gfx1201",
         "gfx1100",
@@ -1808,6 +1809,7 @@ class InstallerAPI:
                 [sys.executable, "-m", "venv", str(venv_dir)],
                 capture_output=True,
                 text=True,
+                check=False,
             ).returncode
             if rc != 0:
                 self.log("venv failed, falling back to uv...", "warn")
@@ -1853,6 +1855,7 @@ class InstallerAPI:
             [py, "-m", "pip", "uninstall", "-y", "torch", "torchvision", "torchaudio", "torch-directml"],
             capture_output=True,
             text=True,
+            check=False,
         )
 
         # ---- Windows AMD ROCm (TheRock) — try first; fall back to DirectML on failure ----

@@ -115,7 +115,7 @@ class GitBackedTest(unittest.TestCase):
         git("add", "-A")
         git("commit", "-q", "-m", "base")
         self.base = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=self.dir, capture_output=True, text=True
+            ["git", "rev-parse", "HEAD"], cwd=self.dir, capture_output=True, text=True, check=False
         ).stdout.strip()
 
     def write(self, path: str, body: str) -> None:

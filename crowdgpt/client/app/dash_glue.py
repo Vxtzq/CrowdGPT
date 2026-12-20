@@ -128,6 +128,7 @@ def _gpu_live_reading(backend, idx, several=()):
                 text=True,
                 timeout=5,
                 creationflags=hwprobe._NO_WINDOW,
+                check=False,
             )
             if r.returncode == 0:
                 read = lambda i: dash.parse_gpu_query(r.stdout, uuid=uuid_of(i), index=int(i)) or {}
@@ -162,6 +163,7 @@ def _gpu_live_reading(backend, idx, several=()):
                     text=True,
                     timeout=5,
                     creationflags=hwprobe._NO_WINDOW,
+                    check=False,
                 )
                 if r.returncode == 0:
                     temps = {i: dash.parse_rocm_temp(r.stdout, index=int(i)) or {} for i in {idx, *several}}
@@ -200,6 +202,7 @@ def _gpu_live_reading(backend, idx, several=()):
                 text=True,
                 timeout=5,
                 creationflags=hwprobe._NO_WINDOW,
+                check=False,
             )
             total = int(r.stdout.strip()) if r.returncode == 0 else None
             if isinstance(used, (int, float)) and total:

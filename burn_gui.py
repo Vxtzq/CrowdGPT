@@ -298,7 +298,7 @@ class BurnApi:
         return True
 
     def _burn_account(self, args, env):
-        res = subprocess.run([self._burn_bin] + args, capture_output=True, text=True, env=env)
+        res = subprocess.run([self._burn_bin] + args, capture_output=True, text=True, env=env, check=False)
         return res.returncode, (res.stdout + res.stderr).strip()
 
     def login(self, srv=None, user=None, password=None, remember=True):
@@ -368,7 +368,7 @@ class BurnApi:
         env.setdefault("CUBECL_WGPU_MAX_TASKS", "64")
         try:
             BURN_LOG.parent.mkdir(parents=True, exist_ok=True)
-            self._log_file = open(BURN_LOG, "w", encoding="utf-8", buffering=1)
+            self._log_file = open(BURN_LOG, "w", encoding="utf-8", buffering=1)  # noqa: SIM115 - kept open as the child log
             self._log_file.write("$ " + " ".join(cmd) + "\n")
         except Exception:
             self._log_file = None

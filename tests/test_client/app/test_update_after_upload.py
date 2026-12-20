@@ -277,7 +277,7 @@ class TheTrainingLoops(_Case):
                 control = client.run_control.HeadlessRunControl(None)
                 rounds = []
 
-                def one_round(*_a, **_k):
+                def one_round(*_a, rounds=rounds, control=control, **_k):
                     if rounds:
                         control.request_quit(announce=False)
                         return

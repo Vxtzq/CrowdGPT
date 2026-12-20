@@ -99,7 +99,6 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     lval = 10.0
     tt = 0
     tid = ""
-    tried_cpu_fallback = False
     cohort_mode = False
     cc_seed = cc_steps = cc_bs = cc_accum = cc_autocast = None
     cc_optim = "any"

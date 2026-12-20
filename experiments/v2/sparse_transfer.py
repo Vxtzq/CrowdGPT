@@ -89,7 +89,6 @@ def main():
     for frac in (0.01, 0.02, 0.05):
         cfg = S.SparseConfig(frac=frac)
         for rho in (0.9, 0.5, 0.0):
-            g = torch.Generator().manual_seed(7)
             d = heavy_tailed(n, 5)
             scale = float(d.norm())
             fb = S.ErrorFeedback()
@@ -104,7 +103,7 @@ def main():
                 kept[idx] = d[idx]
                 lost += d - kept
                 one_round(d, cfg, fb)
-            actual = fb.correct("w", d)
+            fb.correct("w", d)
             lag_noef = float(lost.norm()) / scale
             lag_ef = float(fb.residual["w"].float().norm()) / scale
             print(

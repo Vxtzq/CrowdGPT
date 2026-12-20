@@ -63,7 +63,7 @@ class ParseAndScaleWarmupTests(unittest.TestCase):
             logs = []
             steps, from_srv = parse_fn(
                 {"crossCheck": {"enabled": True, "targetWarmupSteps": bad}},
-                emit=lambda _k, m: logs.append(m),
+                emit=lambda _k, m, logs=logs: logs.append(m),
             )
             self.assertEqual(steps, 0)
             self.assertFalse(from_srv)

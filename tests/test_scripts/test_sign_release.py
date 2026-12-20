@@ -109,7 +109,7 @@ class ScratchRepo:
         self.pem.unlink(missing_ok=True)
 
     def git(self, *args):
-        done = subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True)
+        done = subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True, check=False)
         if done.returncode:
             raise AssertionError(f"git {' '.join(args)}: {done.stderr}")
         return done.stdout.strip()

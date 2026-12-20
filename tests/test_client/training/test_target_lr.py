@@ -63,7 +63,7 @@ class ParseTargetLrTests(unittest.TestCase):
             logs = []
             lr, from_srv = fn(
                 {"crossCheck": {"enabled": True, "targetLr": bad}},
-                emit=lambda _k, m: logs.append(m),
+                emit=lambda _k, m, logs=logs: logs.append(m),
             )
             self.assertAlmostEqual(lr, 1e-4)
             self.assertFalse(from_srv)
@@ -101,7 +101,7 @@ class BuildOptimizersTargetLrTests(unittest.TestCase):
                 "targetLr": 2e-4,
             },
         }
-        got = client.task_meta._parse_task_meta(md, lambda _k, m: logs.append(m))
+        got = client.task_meta._parse_task_meta(md, lambda _k, m, logs=logs: logs.append(m))
         self.assertEqual(len(got), 10)
         self.assertTrue(any("lr=0.0002" in m for m in logs), f"Expected lr in logs: {logs}")
 

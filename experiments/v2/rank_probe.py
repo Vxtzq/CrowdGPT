@@ -82,7 +82,7 @@ def analyse(tag, delta):
         if float(e) <= 0:
             continue
         frac = (s**2).cumsum(0) / e
-        get = lambda k: float(frac[min(k, len(frac)) - 1])
+        get = lambda k, frac=frac: float(frac[min(k, len(frac)) - 1])
         n_el = D.numel()
         dense_b = n_el * 2
         # sparse: top 2% of entries by magnitude, 6 bytes each (uint32 + bf16)
@@ -132,9 +132,6 @@ def analyse(tag, delta):
 out = {"rounds": ROUNDS}
 out["mosaic"] = analyse("MOSAIC round (merged deltas)", merged)
 out["backprop"] = analyse("backprop 5 AdamW steps", bpd)
-json.dump(
-    {"rounds": ROUNDS, "mosaic": out["mosaic"], "backprop": out["backprop"]},
-    open("/tmp/opencode/rank/rank.json", "w"),
-    indent=1,
-)
+with open("/tmp/opencode/rank/rank.json", "w") as f:
+    json.dump({"rounds": ROUNDS, "mosaic": out["mosaic"], "backprop": out["backprop"]}, f, indent=1)
 print("wrote /tmp/opencode/rank/rank.json")

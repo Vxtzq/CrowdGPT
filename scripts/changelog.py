@@ -722,7 +722,7 @@ def fill(page: str, parts: dict, where: str) -> str:
         pattern = re.compile(re.escape(start) + r".*?" + re.escape(end), re.DOTALL)
         if len(pattern.findall(page)) != 1:
             raise ChangelogError(f"{where}: needs exactly one {start} ... {end}")
-        page = pattern.sub(lambda _: f"{start}\n{parts[key]}\n{end}", page)
+        page = pattern.sub(lambda _, start=start, key=key, end=end: f"{start}\n{parts[key]}\n{end}", page)
     return page
 
 

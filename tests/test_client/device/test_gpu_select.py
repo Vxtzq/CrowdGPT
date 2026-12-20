@@ -173,6 +173,7 @@ class GpuFlag(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=300,
+            check=False,
         )
         self.assertEqual(r.returncode, 2, r.stderr[-2000:])
         self.assertIn("--gpu 64: there is no GPU 64. Available:", r.stderr)

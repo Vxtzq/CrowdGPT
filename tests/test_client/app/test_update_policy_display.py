@@ -125,7 +125,9 @@ class UpdatePolicyDisplay(unittest.TestCase):
             + "\n})().catch(error => { console.error(error); process.exitCode = 1; });\n"
         )
         # stdin, not `node -e`: Windows caps a command line at 32K characters and src exceeds it.
-        result = subprocess.run(["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=30)
+        result = subprocess.run(
+            ["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=30, check=False
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_managed_desktop_hides_every_update_control(self):

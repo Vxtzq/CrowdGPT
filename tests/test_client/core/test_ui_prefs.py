@@ -87,13 +87,13 @@ class UiPrefsStorage(_PrefsCase):
             with self.subTest(platform=platform):
                 calls = []
                 fake_os = types.SimpleNamespace(
-                    **{**vars(os), "name": name, "startfile": lambda p: calls.append(("startfile", p))}
+                    **{**vars(os), "name": name, "startfile": lambda p, calls=calls: calls.append(("startfile", p))}
                 )
                 with mock.patch.multiple(
                     client.api_updates,
                     os=fake_os,
                     sys=types.SimpleNamespace(**{**vars(sys), "platform": platform}),
-                    subprocess=types.SimpleNamespace(Popen=lambda args: calls.append(tuple(args))),
+                    subprocess=types.SimpleNamespace(Popen=lambda args, calls=calls: calls.append(tuple(args))),
                 ):
                     self.api.open_install_folder()
                 self.assertEqual(calls, [want])

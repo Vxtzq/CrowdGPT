@@ -156,7 +156,7 @@ class ManifestUnreachableTest(FetchCase):
                 del self.sleeps[:]
                 asked = []
 
-                def get(url, timeout=None):
+                def get(url, timeout=None, *, asked=asked, error=error):
                     asked.append(url)
                     raise error
 

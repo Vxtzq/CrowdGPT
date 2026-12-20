@@ -15,6 +15,7 @@ import tempfile
 import unittest
 import xml.dom.minidom
 from pathlib import Path
+from typing import ClassVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -367,7 +368,7 @@ class ServerTest(_Repo):
 class SideListTest(unittest.TestCase):
     """The list of versions beside the page: recent release lines one by one, the rest grouped."""
 
-    NUMBERS = [
+    NUMBERS: ClassVar[list] = [
         "4.13.1",
         "4.13.0",
         "4.12",

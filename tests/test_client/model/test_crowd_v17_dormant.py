@@ -269,7 +269,7 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
         torch.manual_seed(5)
         seq = torch.randint(0, cfg["vocabSize"], (2, 17), dtype=torch.long)
         x, y = seq[:, :-1], seq[:, 1:]
-        m0 = C.projection._wte_row_mean(m).clone()
+        C.projection._wte_row_mean(m).clone()
         lo, _, _ = m.forward_loss(x, y)
         lo.backward()
         nfg = C.guard._NonFiniteGuard(warmup_steps=0, base_lr=1e-3, eng_lr=1e-3)

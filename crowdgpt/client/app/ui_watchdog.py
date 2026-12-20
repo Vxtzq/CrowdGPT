@@ -117,7 +117,7 @@ def _start_ui_health_watchdog(window, html_getter, api):
                 # training (it reset itself). Two checks in a row (about 12 s) before acting.
                 box = {}
 
-                def _state():
+                def _state(box=box):
                     try:
                         box["r"] = window.evaluate_js(_UI_STATE_JS)
                     except Exception:

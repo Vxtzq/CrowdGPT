@@ -282,14 +282,20 @@ def compare_attention(
     runs = {k: [] for k in kernels}
     seen = {k: set() for k in kernels}
     real = dict(client.kernels._ATTN_KERNELS)
+
+    def tap(name, fn, calls):
+        def wrapped(*a, **k):
+            calls.add(name)
+            return fn(*a, **k)
+
+        return wrapped
+
     try:
         for _ in range(rounds):
             for kernel in kernels:
                 calls = set()
                 for name, fn in real.items():
-                    client.kernels._ATTN_KERNELS[name] = (
-                        lambda name, fn: lambda *a, **k: (calls.add(name), fn(*a, **k))[1]
-                    )(name, fn)
+                    client.kernels._ATTN_KERNELS[name] = tap(name, fn, calls)
                 use_attention(client, model, kernel)
                 res = run(model, client, dev, backend, sl, bs, steps, warmup, loss_chunk, accum=accum)
                 if calls != {kernel}:
