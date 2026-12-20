@@ -3,7 +3,7 @@ import hashlib, json, logging, os, platform, subprocess, sys, tempfile, threadin
 import torch
 
 from crowdgpt.client.core import launcher, storage
-from crowdgpt.client.device import device_state, accel, gpu_pin
+from crowdgpt.client.device import device_state, accel, gpu_pin, burn_backend
 
 log = logging.getLogger("client")
 
@@ -36,6 +36,8 @@ def _hw_cache_key():
         str(getattr(ver, "cuda", "") or ""),
         sys.platform, platform.machine(), str(sys.executable), launcher.CLIENT_VERSION,
         os.environ.get("HSA_OVERRIDE_GFX_VERSION", ""),
+        burn_backend.find_burn_bin() or "",
+        "burn-backend-1",
     ))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
@@ -48,7 +50,9 @@ def _hw_cache_load():
         if time.time() - float(j.get("at", 0)) > 7 * 24 * 3600:
             return None
         d = j.get("data")
-        return d if isinstance(d, dict) and d.get("available") else None
+        if isinstance(d, dict) and d.get("available"):
+            return burn_backend.decorate_probe(d)
+        return None
     except Exception:
         return None
 
@@ -303,6 +307,7 @@ def hw_probe(refresh=False, warm=False, publish=None):
                 data = _hw_probe_inline_fallback()
         if data is None:
             data = _hw_probe_inline_fallback()
+        data = burn_backend.decorate_probe(data)
         _HW_PROBE["data"] = data
         _HW_PROBE["stamp"] = time.time()
         _BACKEND_CACHE.update(available=dict(data.get("available") or {"cpu": True}),
@@ -332,7 +337,7 @@ def _publish_backends(api, data):
             api.selected_backend = pref
         elif sel == "directml" and pref in ("cuda", "rocm", "mps", "xpu"):
             api.selected_backend = pref
-    api.emit('backends', {'available': data.get("available") or {"cpu": True},
+    api.emit('backends', {'available': burn_backend.with_available(data.get("available"), data),
                           'current': api.selected_backend, 'probing': False})
     api.emit('gpus', gpu_pin._gpus_event(data.get("gpus") or []))
 
@@ -361,6 +366,7 @@ def _get_available_backends_inline():
     except ImportError:
         backends['directml'] = False
     backends['cpu'] = True
+    backends.update(burn_backend.available_backends({"available": dict(backends)}))
     return backends
 
 
@@ -391,8 +397,8 @@ def get_available_backends():
     if device_state._GUI_MODE:
         d = _HW_PROBE.get("data") or _hw_cache_load()
         if d and d.get("available"):
-            return dict(d["available"])
-        return {"cpu": True}
+            return burn_backend.with_available(d["available"], d)
+        return burn_backend.with_available({"cpu": True}, {})
     return _get_available_backends_inline()
 
 def get_best_default_backend():

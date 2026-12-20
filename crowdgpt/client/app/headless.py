@@ -139,6 +139,22 @@ def _run_headless(args, emit, dashboard=None, control=None):
     try: backend_setup._do_backend_setup(selected, args.vram_gb, emit)
     except Exception: return 3
     if dashboard: dashboard.update_context(backend=selected)
+    from crowdgpt.client.device import burn_backend
+    if burn_backend.is_burn_backend(selected):
+        if args.dry_run:
+            emit('log', f"Burn backend selected: {selected}")
+            return 0
+        stop_event = control.halt_event
+        sac = getattr(control, "stop_after_current_event", None)
+        if sac is None:
+            sac = control.stop_after_current_event = threading.Event()
+        _install_stop_signal_handlers(stop_event, lambda: control.request_quit(announce=False))
+        rc = burn_backend.run_session(
+            selected, server=args.server, token=auth_token,
+            anon=(args.anon or auth_token is None), max_rounds=args.rounds,
+            vram_gb=args.vram_gb, stop_event=stop_event, stop_after_event=sac, emit=emit,
+        )
+        return 2 if rc == 2 else (0 if rc == 0 else 6)
 
     if not args.no_tokenizer: tokenizer._load_tokenizer_worker()
     stop_event = control.halt_event

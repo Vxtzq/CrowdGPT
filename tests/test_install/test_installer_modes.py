@@ -378,7 +378,7 @@ class EverythingModeTest(unittest.TestCase):
         self.assertEqual(finished[0], (True, True))
         self.assertTrue(api._entry_script().name == "client.py")
 
-    def test_launch_client_launches_both_when_everything_installed(self):
+    def test_launch_client_launches_only_normal_client(self):
         from pathlib import Path as P
         api = object.__new__(installer.InstallerAPI)
         api.mode = "everything"
@@ -388,7 +388,7 @@ class EverythingModeTest(unittest.TestCase):
         api._launch_entry = lambda entry, windows_launcher=None: calls.append(entry.name)
         api.close_window = lambda: None
         api.launch_client()
-        self.assertEqual(calls, ["client.py", "burn_gui.py"])
+        self.assertEqual(calls, ["client.py"])
 
 
 if __name__ == "__main__":

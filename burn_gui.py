@@ -254,10 +254,17 @@ class BurnApi:
         if self._os == "darwin":
             avail["burn-metal"] = True
         else:
-            avail["burn-vulkan"] = True
-            avail["burn-cuda"] = self._has_nvidia()
-            avail["burn-rocm"] = self._has_amd()
-            avail["rocm"] = self._has_amd()
+            has_nv = self._has_nvidia()
+            has_amd = self._has_amd()
+            if has_nv:
+                avail["burn-cuda"] = True
+            elif has_amd:
+                avail["burn-rocm"] = True
+                if os.name == "nt":
+                    avail["burn-vulkan"] = True
+            else:
+                avail["burn-vulkan"] = True
+            avail["rocm"] = has_amd
         return avail
 
     # ---- pywebview API used by client.html ----

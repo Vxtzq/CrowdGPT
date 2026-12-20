@@ -1,7 +1,7 @@
 """The dashboard API's training control: start, stop, and the loop that runs the rounds."""
 import threading, time
 from crowdgpt.client.core import errors, storage
-from crowdgpt.client.device import device_state, hwprobe, vram_budget, autopause, backend_setup, low_vram
+from crowdgpt.client.device import device_state, hwprobe, vram_budget, autopause, backend_setup, low_vram, burn_backend
 from crowdgpt.client.model import tokenizer
 from crowdgpt.client.app import update_policy
 from crowdgpt.client.training import rounds
@@ -67,6 +67,33 @@ class TrainingControl:
         update_policy._check_updates_between_rounds(self.emit, (lambda: self.stop_event.is_set() or self.stop_after_current_event.is_set()) if training else None,
                                                 resume=lambda: self.thread is not None and self.thread.is_alive())
 
+    def _run_burn_session(self):
+        self.emit('status', 'waiting')
+        rc = burn_backend.run_session(
+            self.selected_backend,
+            server=self.server_url,
+            token=self.auth_token,
+            anon=(self.username == "anonymous" or not self.auth_token),
+            max_rounds=self.max_rounds,
+            vram_gb=self.vram_gb,
+            stop_event=self.stop_event,
+            stop_after_event=getattr(self, "stop_after_current_event", None),
+            emit=self.emit,
+        )
+        self.emit('status', 'idle')
+        if rc == 2:
+            self.auth_token = None
+            try: storage.AUTH_TOKEN_FILE.unlink(missing_ok=True)
+            except Exception: pass
+            self.emit('log', "🔒 Session expired — please log in again.")
+            self.emit('logged_out', {})
+        elif self.stop_event.is_set() or (
+                getattr(self, "stop_after_current_event", None) is not None
+                and self.stop_after_current_event.is_set()):
+            self.emit('log', "👋 Training stopped by user.")
+        else:
+            self.emit('log', "👋 Burn training stopped.")
+
     def _round_cap_reached(self, round_count):
         if not self.max_rounds or round_count < self.max_rounds: return False
         self.emit('log', f"Reached {self.max_rounds} rounds."); return True
@@ -82,6 +109,9 @@ class TrainingControl:
         try: backend_setup._do_backend_setup(self.selected_backend, self.vram_gb, self.emit)
         except Exception as e:
             self.emit('log', f"Error: {e}"); self.emit('status', 'idle'); return
+        if burn_backend.is_burn_backend(self.selected_backend):
+            self._run_burn_session()
+            return
         round_count = 0; fails = 0
         while not self.stop_event.is_set():
             if pending(): self.emit('log', "⏹ Stopping as requested (stop after current task)."); break

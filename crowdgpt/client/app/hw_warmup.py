@@ -3,7 +3,7 @@ import logging, os, threading, time
 import torch
 
 from crowdgpt.client.core import launcher
-from crowdgpt.client.device import device_state, hwprobe, hardware
+from crowdgpt.client.device import device_state, hwprobe, hardware, burn_backend
 from crowdgpt.client.transfer import upload
 from crowdgpt.client.app import update_policy
 
@@ -16,6 +16,8 @@ def _prewarm_gpu(api):
     pump. The child fills the shared on-disk kernel cache, so this process's
     later CUDA init is fast. CROWDGPT_PREWARM_GPU=0 disables it."""
     if os.environ.get("CROWDGPT_PREWARM_GPU", "1") == "0":
+        return
+    if burn_backend.is_burn_backend(getattr(api, "selected_backend", None)):
         return
     if device_state._GUI_MODE:
         hwprobe.hw_probe(warm=True)
