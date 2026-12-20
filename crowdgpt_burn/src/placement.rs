@@ -209,6 +209,7 @@ pub fn place(c: &ModelConfig, ram_gb: f64, cpu: bool, bs: usize, sl: usize) -> P
         head_on_device: head_gpu,
         blocks_on_device: plan.gpu_layers,
         offload: false,
+        offloaded_blocks: 0,
         recompute: recompute_blocks(c, Plan { head_gpu, ..plan }, cpu, bs, sl, ram_gb),
         cache_streamed: cache_streamed(c, plan.gpu_layers, cpu, bs, sl, ram_gb),
     };
@@ -326,13 +327,24 @@ impl Choice {
                     head_on_device: head_gpu,
                     blocks_on_device: plan.gpu_layers,
                     offload: false,
+                    offloaded_blocks: 0,
                     recompute: recompute_blocks(c, Plan { head_gpu, ..plan }, cpu, bs, sl, ram_gb),
                     cache_streamed: cache_streamed(c, plan.gpu_layers, cpu, bs, sl, ram_gb),
                 }
             }
             Self::Max => {
-                if !cpu && ram_gb >= 8.8 {
+                if cpu {
+                    return auto;
+                }
+                let whole_gb = estimate_vram_bytes(c, bs, sl) as f64 / GIB;
+                if ram_gb >= whole_gb {
                     Layout::DEVICE
+                } else if ram_gb >= 8.0 {
+                    // All blocks on the device; offload block optimizers to host RAM.
+                    Layout {
+                        offloaded_blocks: c.n_layers,
+                        ..Layout::DEVICE
+                    }
                 } else {
                     return auto;
                 }
@@ -409,6 +421,18 @@ mod tests {
 
     fn real() -> ModelConfig {
         ModelConfig::default()
+    }
+
+    #[test]
+    fn max_offloads_block_optimizers_when_the_whole_model_does_not_fit() {
+        let c = real();
+        let tight = Choice::Max.place(&c, 9.25, false, 2, 2048);
+        assert_eq!(tight.layout.blocks_on_device, usize::MAX);
+        assert!(tight.layout.head_on_device);
+        assert_eq!(tight.layout.offloaded_blocks, c.n_layers);
+        let roomy = Choice::Max.place(&c, 12.0, false, 2, 2048);
+        assert_eq!(roomy.layout.offloaded_blocks, 0);
+        assert_eq!(roomy.layout.blocks_on_device, usize::MAX);
     }
 
     /// From client.py: `memory_config["ram_gb"]`, batch, offload => `_plan_placement`
@@ -574,6 +598,7 @@ mod tests {
                     head_on_device: head,
                     blocks_on_device: blocks,
                     offload: false,
+                    offloaded_blocks: 0,
                     recompute,
                     cache_streamed: cache,
                 },

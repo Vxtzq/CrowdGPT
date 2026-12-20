@@ -457,6 +457,9 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-field[hidden]{display:none}
 .dz-field b{display:block;font-weight:500;font-size:13px}
 .dz-field small{display:block;font-size:12px;color:var(--text-muted)}
+.info-btn{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;margin-left:5px;padding:0;border:1px solid var(--border-strong);border-radius:50%;background:var(--bg);color:var(--text-dim);font:600 10px/1 var(--sans);cursor:pointer;vertical-align:middle}
+.info-btn:hover{color:var(--accent);border-color:var(--accent)}
+.info-pop{margin-top:7px;padding:9px 11px;border:1px solid var(--border);border-radius:6px;background:var(--bg-softer);color:var(--text-dim);font-size:12px;line-height:1.5}
 .dz-field .ctl{display:flex;gap:8px;align-items:center;justify-content:flex-end}
 .dz-field .ctl select{min-width:190px}
 .dz-gpus{grid-column:1/-1;display:grid;gap:6px;margin-top:8px}
@@ -552,7 +555,7 @@ body.dashboard-active #view-dashboard{height:100%}
     <span class="status-badge web-warn" id="web-noauth" data-i18n="web_noauth" hidden></span>
     <span id="user-info"></span>
     <select class="backend-select" id="backend-select" disabled></select>
-    <select class="backend-select" id="vram-select" title="Max VRAM to use. Lower = less VRAM, more streaming from RAM (slower). VRAM ≤ 2 GB turns on the low-VRAM mode on NVIDIA (CUDA) cards. Applies from the next round.">
+    <select class="backend-select" id="vram-select" title="Max VRAM to use. Auto lets the selected backend use the GPU memory it can; lower = less VRAM, more streaming from RAM (slower). Applies from the next round.">
       <option value="0">VRAM: Auto</option><option value="2">VRAM ≤ 2 GB</option><option value="3">VRAM ≤ 3 GB</option><option value="4">VRAM ≤ 4 GB</option><option value="5">VRAM ≤ 5 GB</option><option value="6">VRAM ≤ 6 GB</option><option value="8">VRAM ≤ 8 GB</option><option value="10">VRAM ≤ 10 GB</option><option value="12">VRAM ≤ 12 GB</option>
     </select>
     <!-- v2.1 GPU SELECTOR -->
@@ -715,7 +718,7 @@ body.dashboard-active #view-dashboard{height:100%}
         <div class="dz-ptitle"><h1>Settings</h1></div>
         <div class="dz-card">
           <div class="dz-ph"><h2>Training</h2></div>
-          <div class="dz-field"><div><b>Compute backend</b><small>What the client trains with on this computer.</small></div><div class="ctl" id="dz-s-backend"></div></div>
+          <div class="dz-field"><div><b>Compute backend <button type="button" class="info-btn" id="btn-backend-info" aria-label="Backend information">i</button></b><small>What the client trains with on this computer.</small><div class="info-pop" id="backend-info-pop" hidden></div></div><div class="ctl" id="dz-s-backend"></div></div>
           <div class="dz-field" id="dz-s-gpu-row" hidden><div><b>GPUs</b><small>Tick more than one to share each task between them. Applies from the next task.</small></div>
             <div class="dz-gpus" id="gpu-select" role="group" aria-label="GPUs to train on"></div><p class="dz-gpunote" id="gpu-note" hidden></p></div>
           <div class="dz-field"><div><b>VRAM limit</b><small>Lower uses less VRAM and streams more from RAM, which is slower. Applies from the next task.</small></div><div class="ctl" id="dz-s-vram"></div></div>
@@ -818,6 +821,11 @@ Object.assign(I18N.en, {
     err_service_unavailable: 'The service is unavailable. Try again shortly.'
 });
 I18N.en.updates_managed = 'Updates managed by the launcher';
+Object.assign(I18N.en, {backend_info_title: 'Training backends', backend_info_body: 'PyTorch backends (CUDA, ROCm, MPS, XPU) train fastest on supported GPUs. Burn backends use the lighter Rust trainer: CUDA and Metal run bf16 when the GPU supports it, and Vulkan works on more cards, but Burn is usually slower than PyTorch on the same GPU. CPU works everywhere and is much slower. Pools only pair clients that use the same backend.'});
+Object.assign(I18N.fr, {backend_info_title: "Backends d'entraînement", backend_info_body: "Les backends PyTorch (CUDA, ROCm, MPS, XPU) entraînent le plus vite sur les GPU compatibles. Les backends Burn utilisent l'entraîneur Rust plus léger : CUDA et Metal tournent en bf16 quand le GPU le permet, et Vulkan marche sur plus de cartes, mais Burn est généralement plus lent que PyTorch sur le même GPU. CPU marche partout et est beaucoup plus lent. Les pools n'associent que des clients qui utilisent le même backend."});
+Object.assign(I18N.es, {backend_info_title: 'Backends de entrenamiento', backend_info_body: 'Los backends de PyTorch (CUDA, ROCm, MPS, XPU) entrenan más rápido en GPU compatibles. Los backends de Burn usan el entrenador Rust más ligero: CUDA y Metal usan bf16 cuando la GPU lo admite, y Vulkan funciona en más tarjetas, pero Burn suele ser más lento que PyTorch en la misma GPU. CPU funciona en cualquier equipo y es mucho más lento. Las parejas solo se forman entre clientes con el mismo backend.'});
+Object.assign(I18N.de, {backend_info_title: 'Trainings-Backends', backend_info_body: 'PyTorch-Backends (CUDA, ROCm, MPS, XPU) trainieren am schnellsten auf unterstützten GPUs. Burn-Backends nutzen den leichteren Rust-Trainer: CUDA und Metal laufen in bf16, wenn die GPU es unterstützt, und Vulkan läuft auf mehr Karten, aber Burn ist auf derselben GPU meist langsamer als PyTorch. CPU läuft überall und ist viel langsamer. Pools paaren nur Clients mit demselben Backend.'});
+Object.assign(I18N.tr, {backend_info_title: 'Eğitim arka uçları', backend_info_body: "PyTorch arka uçları (CUDA, ROCm, MPS, XPU) desteklenen GPU'larda en hızlı eğitir. Burn arka uçları daha hafif Rust eğitmenini kullanır: CUDA ve Metal, GPU destekliyorsa bf16 çalışır ve Vulkan daha fazla kartta çalışır, ancak Burn aynı GPU'da genellikle PyTorch'tan daha yavaştır. CPU her yerde çalışır ve çok daha yavaştır. Havuzlar yalnızca aynı arka ucu kullanan istemcileri eşleştirir."});
 let lang='en',statusKey='idle';
 const lossHistory=[];const MAXP=80;
 function t(k){return (I18N[lang]&&I18N[lang][k])||I18N.en[k]||k}
@@ -831,8 +839,12 @@ function faviconState(status,step,target){const busy=['waiting','uploading','dow
 function drawFavicon(ctx,size,state,col,glyph){const c=size/2,w=size*.08,q=.9,m=w/2/(q/Math.hypot(.5,q)),r=c-m,ir=r-m;const hex=(R,frac)=>{const p=[[0,-q],[.5,-q],[1,0],[.5,q],[-.5,q],[-1,0],[-.5,-q],[0,-q]],len=i=>Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);let left=frac*(2+4*Math.hypot(.5,q));ctx.beginPath();ctx.moveTo(c,c-q*R);for(let i=1;i<p.length&&left>0;i++){const k=Math.min(1,left/len(i)),a=p[i-1],b=p[i];ctx.lineTo(c+R*(a[0]+(b[0]-a[0])*k),c+R*(a[1]+(b[1]-a[1])*k));left-=len(i)}if(frac>=1)ctx.closePath()};ctx.clearRect(0,0,size,size);ctx.lineWidth=w;ctx.lineCap='butt';ctx.lineJoin='miter';hex(r,1);ctx.strokeStyle=col.text;ctx.stroke();if(state.ring!=='none'&&state.frac>0){hex(r,state.frac);ctx.strokeStyle=state.ring==='accent'?col.accent:col.muted;ctx.stroke()}if(!glyph)return;if(typeof glyph==='object'){ctx.save();hex(ir,1);ctx.clip();ctx.drawImage(glyph,c-ir,c-ir,ir*2,ir*2);ctx.restore();return}ctx.fillStyle=col.text;ctx.font='600 '+Math.round(size*.5)+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(glyph,c,c+size*.03,ir*1.5)}
 function sanitizeGlyph(text){const s=String(text||'').replace(/[\u0000-\u001f\u007f]/g,'').trim();if(!s)return '';const g=(typeof Intl!=='undefined'&&Intl.Segmenter)?Array.from(new Intl.Segmenter().segment(s),x=>x.segment):Array.from(s);return /\p{Extended_Pictographic}/u.test(g[0])?g[0]:g.slice(0,2).join('').trim()}
 function parseFaviconPref(raw){let p;try{p=JSON.parse(raw)}catch(e){return null}if(!p||typeof p!=='object')return null;if(p.type==='emoji'){const v=sanitizeGlyph(p.value);return v?{type:'emoji',value:v}:null}if(p.type==='image'&&typeof p.value==='string'&&p.value.length<=20000&&/^data:image\/png;base64,[A-Za-z0-9+\/]+=*$/.test(p.value))return {type:'image',value:p.value};return null}
-function applyT(){document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.getAttribute('data-i18n')));document.getElementById('status-indicator').textContent=t(statusKey).replace(/\s*(\.\.\.|\u2026)$/,'');const lb=document.getElementById('btn-look');if(lb){lb.title=t('look_btn');lb.setAttribute('aria-label',t('look_btn'))}if(window.renderFoot)renderFoot();if(window.renderDevNotice)renderDevNotice()}
+function applyT(){document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.getAttribute('data-i18n')));document.getElementById('status-indicator').textContent=t(statusKey).replace(/\s*(\.\.\.|\u2026)$/,'');const lb=document.getElementById('btn-look');if(lb){lb.title=t('look_btn');lb.setAttribute('aria-label',t('look_btn'))}if(window.renderFoot)renderFoot();if(window.renderDevNotice)renderDevNotice();try{syncBackendInfo()}catch(_){}}
 document.getElementById('lang-select').addEventListener('change',e=>{lang=e.target.value;applyT();try{_updText();renderFoot()}catch(_){}});
+function syncBackendInfo(){const pop=document.getElementById('backend-info-pop'),btn=document.getElementById('btn-backend-info');if(!pop||!btn)return;pop.textContent=t('backend_info_body');btn.title=t('backend_info_title');btn.setAttribute('aria-label',t('backend_info_title'))}
+document.getElementById('btn-backend-info').addEventListener('click',e=>{e.stopPropagation();syncBackendInfo();const pop=document.getElementById('backend-info-pop');pop.hidden=!pop.hidden});
+document.addEventListener('click',e=>{const pop=document.getElementById('backend-info-pop'),btn=document.getElementById('btn-backend-info');if(pop&&!pop.hidden&&e.target!==btn&&!btn.contains(e.target))pop.hidden=true});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){const pop=document.getElementById('backend-info-pop');if(pop&&!pop.hidden)pop.hidden=true}});
 let pendingAuthRequest = null;
 function showAuthScreen(name){if(name==='register')document.getElementById('reg-server').value=document.getElementById('login-server').value;document.querySelectorAll('.auth-screen').forEach(s=>s.classList.remove('active'));document.getElementById('screen-'+name).classList.add('active');document.getElementById('login-error').classList.remove('show');document.getElementById('reg-error').classList.remove('show')}
 document.getElementById('go-to-register').addEventListener('click',e=>{e.preventDefault();if (!pendingAuthRequest) showAuthScreen('register')});

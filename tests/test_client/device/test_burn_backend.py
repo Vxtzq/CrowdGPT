@@ -33,6 +33,12 @@ class BurnBackendTest(unittest.TestCase):
         self.assertTrue(out["burn-vulkan"])
         self.assertFalse(out["burn-metal"])
 
+    def test_burn_layout_choices(self):
+        self.assertEqual(burn_backend.burn_layout("cuda", 0), "head")
+        self.assertEqual(burn_backend.burn_layout("vulkan", 0), "max")
+        self.assertEqual(burn_backend.burn_layout("vulkan", 2), "max")
+        self.assertEqual(burn_backend.burn_layout("metal", 0), "max")
+
     def test_amd_linux_exposes_rocm_and_vulkan(self):
         with mock.patch.object(burn_backend, "find_burn_bin", return_value="/bin/burn"), \
              mock.patch.object(burn_backend.sys, "platform", "linux"), \

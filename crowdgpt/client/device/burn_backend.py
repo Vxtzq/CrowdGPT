@@ -223,6 +223,11 @@ class _LineParser:
         self.emit('log', msg)
 
 
+def burn_layout(device, vram_gb=0.0):
+    """CUDA uses head (max OOMs on 12 GB cards); other devices use the safe max planner."""
+    return "head" if device == "cuda" else "max"
+
+
 def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
                 vram_gb=0.0, stop_event, stop_after_event=None, emit):
     """Run Burn until it exits or stopped. Returns the Burn process exit code."""
@@ -231,7 +236,7 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
         emit('log', "Burn binary not found; reinstall with Flash or Everything, or set CROWDGPT_BURN_BIN.")
         return 3
     device = _DEVICES.get(str(backend_name or "").strip().lower(), "vulkan")
-    layout = "head" if device == "cuda" else "max"
+    layout = burn_layout(device, vram_gb)
     cmd = [burn_bin, "run", "--server", str(server or "").rstrip("/"),
            "--no-tui", "--device", device, "--layout", layout]
     if max_rounds:

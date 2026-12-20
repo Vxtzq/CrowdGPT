@@ -84,8 +84,12 @@ def _gpu_live_reading(backend, idx, several=()):
     none without root). None if nothing is known."""
     out = {"precision": client_headers._LAST_AUTOCAST} if client_headers._LAST_AUTOCAST else {}
     backend = _effective_live_backend(backend)
-    if backend == "cuda" and shutil.which("nvidia-smi"):
+    if backend.startswith("burn-"):
+        out["precision"] = "bf16" if backend in ("burn-cuda", "burn-metal") else "fp32"
+    if backend in ("cuda", "burn-cuda", "burn-vulkan") and shutil.which("nvidia-smi"):
         def uuid_of(i):
+            if backend != "cuda":
+                return None
             try: return str(torch.cuda.get_device_properties(int(i)).uuid) if torch.cuda.is_available() else None
             except Exception: return None
         try:
@@ -97,7 +101,7 @@ def _gpu_live_reading(backend, idx, several=()):
                 out.update(read(idx))
                 if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
         except Exception: pass
-    elif backend == "rocm":
+    elif backend in ("rocm", "burn-rocm"):
         def read(i):
             try:
                 if not _torch_context_ready(torch.cuda): return {}

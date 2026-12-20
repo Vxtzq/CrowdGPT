@@ -1111,6 +1111,8 @@ pub struct Layout {
     pub blocks_on_device: usize,
     /// The blocks and final norm on the device keep their fp32 weights and AdamW in host RAM.
     pub offload: bool,
+    /// How many of the first on-device blocks keep their optimizer moments in host RAM.
+    pub offloaded_blocks: usize,
     /// The backward recomputes each block from its input rather than keeping its activations.
     pub recompute: bool,
     /// A streamed block's device copy from the forward serves its recompute.
@@ -1123,6 +1125,7 @@ impl Layout {
         head_on_device: true,
         blocks_on_device: usize::MAX,
         offload: false,
+        offloaded_blocks: 0,
         recompute: true,
         cache_streamed: false,
     };
@@ -1136,7 +1139,8 @@ impl Layout {
     };
 
     fn block_home(&self, index: usize) -> Home {
-        match (index < self.blocks_on_device, self.offload) {
+        let offload = self.offload || index < self.offloaded_blocks;
+        match (index < self.blocks_on_device, offload) {
             (true, false) => Home::Device,
             (true, true) => Home::Offloaded,
             (false, _) => Home::Host,
