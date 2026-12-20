@@ -46,6 +46,11 @@ INTERNAL_ONLY = "Internal changes only."   # a version with nothing people would
 USER_FACING = ("client.py", "client.html", "crowdgpt/client/*", "crowdgpt/__init__.py", "crowdgpt/__main__.py",
                "installer.py", "uninstall.py", "install.sh", "install*.bat", "*.ps1",
                "Dockerfile", "docker-compose*.yml", "docker/*", "requirements*.txt")
+# Commit titles that tell a reader nothing: a file name, an upload, a version number.
+DULL_TITLE = re.compile(r"^((update|delete|create|rename) \S+|add files via upload|(client )?v?\d+(\.\d+)+\b.*)$", re.I)
+TITLE_KINDS = (("fixed", re.compile(r"^(fix|stop|avoid|prevent|correct)", re.I)),
+               ("new", re.compile(r"^(add|support|allow)", re.I)),
+               ("removed", re.compile(r"^(remove|drop|delete)", re.I)))
 MARKERS = {"versions": ("<!-- changelog:versions -->", "<!-- /changelog:versions -->"),
            "toc": ("<!-- changelog:toc -->", "<!-- /changelog:toc -->")}
 
@@ -310,10 +315,45 @@ def _write(path: Path, text: str) -> bool:
 # ---------------------------------------------------------------------------------------------
 # Commands
 
-def release(number: str, day: str, root: Path = ROOT, only=None) -> bool:
+def _git(root: Path, *args) -> str:
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
+                          encoding="utf-8", check=True).stdout
+
+
+def unnoted(signed: str, root: Path = ROOT) -> list:
+    """(kind, entry) for every commit pushed straight to main since the version before `signed`
+    that changed files people get and brought no note. The entry is the title of the commit.
+
+    Pull requests are left out: the check asked them for a note or a maintainer said none is needed."""
+    def version(commit):
+        return _git(root, "show", f"{commit}:docs/version.txt").split("\n", 1)[0].strip()
+    number = version(signed)
+    older = _git(root, "log", "--format=%H", signed, "--", "docs/version.txt.sig").split()
+    before = next((c for c in older if version(c) != number), None)
+    if before is None:
+        return []
+    found = []
+    log = _git(root, "log", "--first-parent", "--reverse", "--format=%H%x1f%P%x1f%s", f"{before}..{signed}")
+    for line in log.splitlines():
+        commit, parents, title = line.split("\x1f")
+        title = " ".join(title.split()).rstrip(".")
+        if " " in parents or re.search(r"\(#\d+\)$", title) or DULL_TITLE.match(title):
+            continue
+        files = _git(root, "diff-tree", "--no-commit-id", "--name-only", "-r", commit).splitlines()
+        if any(f.startswith("changes/next/") for f in files):
+            continue
+        entry = f"{title[:1].upper()}{title[1:]}."
+        if any(fnmatch.fnmatch(f, pat) for f in files for pat in USER_FACING) and not text_problems(entry):
+            found.append((next((k for k, starts in TITLE_KINDS if starts.match(title)), "changed"), entry))
+    return found
+
+
+def release(number: str, day: str, root: Path = ROOT, only=None, signed=None) -> bool:
     """Move the notes into the section of `number` in CHANGELOG.md and delete them.
 
     `only` limits it to these note file names (the notes present in the signed commit).
+    `signed` is that commit. With it, a new version also lists the commits that came without a
+    note by their titles. Later runs leave the section alone, so it can be rewritten by hand.
     A version that is already there (a new signature of the same version) keeps its date and
     gets the new notes added. Returns True when CHANGELOG.md changed."""
     if not VERSION.match(number):
@@ -332,6 +372,10 @@ def release(number: str, day: str, root: Path = ROOT, only=None) -> bool:
         versions.append(target)
         versions.sort(key=lambda v: version_key(v.number), reverse=True)
         changed = True
+        for kind, entry in unnoted(signed, root) if signed else []:
+            rows = target.items.setdefault(kind, [])
+            if entry not in rows:
+                rows.append(entry)
     for n in notes:
         rows = target.items.setdefault(n.kind, [])
         if n.entry() not in rows:
@@ -584,6 +628,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("needs-note"); p.add_argument("--base", required=True); p.add_argument("--head", required=True)
     p = sub.add_parser("release"); p.add_argument("version"); p.add_argument("date")
     p.add_argument("--only", nargs="*", help="note file names to use (default: all)")
+    p.add_argument("--signed", help="the signed commit, to list the commits that came without a note")
     sub.add_parser("render")
     p = sub.add_parser("notes"); p.add_argument("version")
     p = sub.add_parser("server-check"); p.add_argument("file")
@@ -602,7 +647,7 @@ def main(argv=None) -> int:
             print("OK: no note needed, or the note is there")
         elif a.cmd == "release":
             only = None if a.only is None else {Path(n).name for n in a.only}
-            print("CHANGELOG.md updated" if release(a.version, a.date, only=only) else "Nothing to add")
+            print("CHANGELOG.md updated" if release(a.version, a.date, only=only, signed=a.signed) else "Nothing to add")
         elif a.cmd == "render":
             for path in render():
                 print("wrote", path.relative_to(ROOT).as_posix())
