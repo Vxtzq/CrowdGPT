@@ -9,8 +9,8 @@ enough" is worse than no codec, because nothing downstream can tell.
 import unittest
 
 try:  # pragma: no cover - depends on the environment, not on the code
-    import pytest
-    import torch
+    import pytest  # noqa: F401 - availability probe
+    import torch  # noqa: F401 - availability probe
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
 

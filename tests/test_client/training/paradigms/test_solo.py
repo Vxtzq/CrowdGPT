@@ -29,12 +29,11 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
 import pytest
 import torch
-from torch import nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from support.fake_models import DIM, LAYERS, VOCAB, _batch, _Block, _FakeModel
+from support.fake_models import DIM, LAYERS, VOCAB, _batch, _FakeModel
 
 from crowdgpt.client.training.paradigms.solo import (
     DEFAULT_MODULES,

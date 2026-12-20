@@ -8,7 +8,6 @@ per block. Two data regimes: IID (all workers see the whole corpus) and non-IID
 (worker k sees a disjoint slice) -- the regime HeLoCo says is worst.
 """
 
-import math
 import os
 import sys
 import time

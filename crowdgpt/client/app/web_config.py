@@ -1,7 +1,7 @@
 """Web UI settings: host, port, authentication mode and allowed hosts, from arguments and environment."""
 
 import ipaddress
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 
 WEB_AUTH_MODES = ("auto", "token", "none")
 

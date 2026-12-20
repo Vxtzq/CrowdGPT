@@ -16,7 +16,7 @@ inner run.
 from __future__ import annotations
 
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -27,7 +27,6 @@ from crowdgpt.ng.diloco import (
     SparsePayload,
     average,
     compress,
-    decompress,
 )
 
 __all__ = [

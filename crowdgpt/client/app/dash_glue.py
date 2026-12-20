@@ -5,7 +5,7 @@ import os
 import shutil
 import subprocess
 import threading
-import time
+import time  # noqa: F401 - tests reach time.sleep through this module
 from pathlib import Path
 
 import torch

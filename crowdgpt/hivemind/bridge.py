@@ -22,7 +22,6 @@ import json
 import math
 import statistics
 import struct
-import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any

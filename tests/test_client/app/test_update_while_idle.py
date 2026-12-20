@@ -3,7 +3,6 @@ update notice; with 'auto' it installs the release and restarts (CD-087), unless
 or a repair, checked again right before the install. Dev mode makes 'auto' behave as 'ask'."""
 
 import os
-import sys
 import threading
 import unittest
 from types import SimpleNamespace

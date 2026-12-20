@@ -91,7 +91,7 @@ def child_weights(copy_dir, overrides, out_dir):
     import torch
     from safetensors.torch import save_file
 
-    import client
+    import client  # noqa: F401 - imported for its side effects: the client sets itself up
     from crowdgpt.client.device import device_state
     from crowdgpt.client.model import param_layout, transformer
 

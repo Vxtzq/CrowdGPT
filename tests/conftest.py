@@ -24,7 +24,6 @@ import os
 import sys
 import tempfile
 
-import pytest
 
 LOG_ENV = "CROWDGPT_TEST_OUTPUT_LOG"  # set by the main process, read by its xdist workers
 

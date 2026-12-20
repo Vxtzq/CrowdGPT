@@ -12,9 +12,6 @@ skipped when it is not installed, exactly like tests/test_hivemind/test_smoke.py
 
 from __future__ import annotations
 
-import importlib.util
-import io
-import logging
 import os
 import shutil
 import struct

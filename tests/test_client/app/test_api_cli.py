@@ -13,7 +13,6 @@ from unittest import mock
 
 from support.stub_client import REPO, SERVER, _Events, _fast_sleep, client
 
-from crowdgpt.client.app import web as cw
 from crowdgpt.client.app import web_login
 
 

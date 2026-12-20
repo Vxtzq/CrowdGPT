@@ -20,7 +20,6 @@ Standard library only. client.py is loaded through the stubbed loader in `tests/
 
 import ast
 import hashlib
-import re
 import shutil
 import sys
 import tempfile

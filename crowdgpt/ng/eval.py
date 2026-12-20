@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import random
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
@@ -24,8 +23,6 @@ import numpy as np
 
 from crowdgpt.ng.protocol import (
     EvalResult,
-    ProtocolError,
-    canonical_bytes,
     decimal_str,
     digest_of,
 )

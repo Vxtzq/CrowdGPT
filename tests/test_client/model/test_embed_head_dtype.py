@@ -14,7 +14,7 @@ import types
 import unittest
 
 try:  # the repo CI job is standard-library only
-    import pytest
+    import pytest  # noqa: F401 - availability probe
     import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")

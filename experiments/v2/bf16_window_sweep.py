@@ -1,7 +1,6 @@
 """The case that actually hurt v1: an honest peer whose delta is neutral-to-slightly-worse
 on the server's held-out slice, judged with one/few windows and a fixed 1e-4 floor."""
 
-import math
 import sys
 
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT-Server")

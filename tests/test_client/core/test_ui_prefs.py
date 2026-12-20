@@ -19,7 +19,6 @@ from unittest import mock
 
 from support.stub_client import client
 
-from crowdgpt.client.app import web as cw
 from crowdgpt.client.app import web_app
 
 THEME, CSS, ICON = "crowdgpt-theme", "crowdgpt-user-theme", "crowdgpt-favicon"

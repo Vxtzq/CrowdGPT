@@ -161,7 +161,7 @@ def run_gui(args):
     # "free(): invalid pointer" the first time training imports triton. Loaded first, both coexist.
     if sys.platform.startswith("linux"):
         try:
-            import triton
+            import triton  # noqa: F401 - availability probe
         except Exception:
             pass
     hw_warmup._load_hw_cache()

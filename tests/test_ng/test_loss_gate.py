@@ -246,8 +246,8 @@ class ScorerTests(unittest.TestCase):
 
 def _fastapi_available() -> bool:
     try:
-        import fastapi
-        import httpx
+        import fastapi  # noqa: F401 - availability probe
+        import httpx  # noqa: F401 - availability probe
     except ImportError:
         return False
     return True

@@ -9,9 +9,6 @@ touches a real folder), and every HTTP call is mocked. No GPU, no training, no n
 
 import argparse
 import contextlib
-import importlib.util
-import io
-import json
 import logging
 import os
 import shutil
@@ -33,12 +30,9 @@ from support.stub_client import (
     _Events,
     _fast_sleep,
     _FastEvent,
-    _install_stubs,
     _load_client,
-    _NeverClosedBytesIO,
     _real_sleep,
     _response,
-    _stub,
     client,
 )
 

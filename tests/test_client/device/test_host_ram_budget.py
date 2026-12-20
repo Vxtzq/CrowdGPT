@@ -222,7 +222,7 @@ class OffloadGateTest(unittest.TestCase):
 class RssTest(unittest.TestCase):
     def test_rss_reports_on_any_platform_with_psutil(self):
         try:
-            import psutil
+            import psutil  # noqa: F401 - availability probe
         except ImportError:
             self.skipTest("needs psutil")
         self.assertGreater(client.heap._rss_gb(), 0.0)

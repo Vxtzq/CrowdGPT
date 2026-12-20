@@ -17,7 +17,6 @@ refuses it rather than pretending.
 
 import argparse
 import json
-import math
 import sys
 from pathlib import Path
 
@@ -27,7 +26,7 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-import client
+import client  # noqa: F401 - imported for its side effects: the client sets itself up
 from crowdgpt.client.core import config
 from crowdgpt.client.device import hardware, vram_budget
 from crowdgpt.client.model import compiling, transformer

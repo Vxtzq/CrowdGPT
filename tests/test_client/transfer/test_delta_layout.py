@@ -13,8 +13,6 @@ arrives at the weight position it actually changes.
 
 from __future__ import annotations
 
-import contextlib
-import io
 import sys
 import unittest
 from pathlib import Path
@@ -29,13 +27,12 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
 import pytest
 import torch
-from torch import nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support.delta_models import DEV, DIM, LAYERS, VOCAB, _Block, _decode, _Fake, _quiet, _server_vector, _write
+from support.delta_models import _decode, _Fake, _quiet, _server_vector, _write
 
 with _quiet():
     import client as C

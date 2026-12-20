@@ -1,6 +1,5 @@
 """Unit, parity, determinism, and regression tests for dormant Crowd-v1.7 client support."""
 
-import ast
 import contextlib
 import io
 import math
@@ -12,7 +11,6 @@ from pathlib import Path
 try:
     import numpy as np
     import torch
-    import torch.nn.functional as F
 except ImportError as _missing:
     raise unittest.SkipTest(f"needs numpy and torch: {_missing}")
 

@@ -15,7 +15,7 @@ from unittest import mock
 
 try:  # pragma: no cover - depends on the environment, not on the code
     import numpy as np
-    import torch
+    import torch  # noqa: F401 - availability probe
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs numpy and torch: {_missing}")
 

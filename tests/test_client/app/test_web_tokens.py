@@ -14,7 +14,6 @@ from unittest import mock
 from support.stub_client import client
 from support.web import _drain, _LoopThread, _subscribe
 
-from crowdgpt.client.app import web as cw
 from crowdgpt.client.app import web_sink
 
 AUTH_MARKER = "auth-tok-3f9a1c7e5b2d8046"

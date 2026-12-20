@@ -12,7 +12,6 @@ Anything it does not cover falls back to flash_metal (and from there to the chun
 Run:  python3 -m unittest tests.test_client.model.test_attention_mlx_metal -v
 """
 
-import os
 import sys
 import unittest
 from pathlib import Path

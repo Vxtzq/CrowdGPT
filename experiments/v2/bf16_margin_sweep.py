@@ -9,7 +9,6 @@ Sweep delta size: 1..20 AdamW steps at 1e-5..1e-3, replay the SAME delta as fp32
 and as bf16, and judge it with the old rule and the paired rule.
 """
 
-import math
 import sys
 
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT-Server")

@@ -4,7 +4,6 @@ import json
 import logging
 import re
 from html import escape as _html_escape
-from pathlib import Path
 
 from crowdgpt.client.app import logos, update_policy
 from crowdgpt.client.core import config, launcher, package_state, ui_prefs

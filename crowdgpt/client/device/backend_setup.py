@@ -5,7 +5,7 @@ import time
 
 import torch
 
-from crowdgpt.client.core import config, launcher
+from crowdgpt.client.core import config
 from crowdgpt.client.device import (
     accel,
     device_state,

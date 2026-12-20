@@ -9,7 +9,6 @@ turned on, and that is preserved exactly.
 """
 
 import os
-import sys
 import time
 
 import numpy as np

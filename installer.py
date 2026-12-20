@@ -846,27 +846,27 @@ def _webview_backend_ok() -> bool:
     _os = platform.system()
     if _os == "Windows":
         try:
-            from webview.platforms import edgechromium
+            from webview.platforms import edgechromium  # noqa: F401 - availability probe
 
             return True
         except Exception:
             pass
     if _os == "Darwin":
         try:
-            import webview.platforms.cocoa
+            import webview.platforms.cocoa  # noqa: F401 - availability probe
 
             return True
         except Exception:
             pass
     try:
-        from PyQt6 import QtWebEngineWidgets
-        from qtpy import QtCore
+        from PyQt6 import QtWebEngineWidgets  # noqa: F401 - availability probe
+        from qtpy import QtCore  # noqa: F401 - availability probe
 
         return True
     except Exception:
         pass
     try:
-        import gi
+        import gi  # noqa: F401 - availability probe
 
         return True
     except Exception:

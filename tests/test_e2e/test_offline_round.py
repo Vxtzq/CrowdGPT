@@ -40,9 +40,6 @@ try:
 except ImportError:  # pragma: no cover - the stub job has no wheels
     np = None
 try:
-    import safetensors
-    import torch
-
     _TORCH = np is not None
 except Exception:  # pragma: no cover - not installed, or a build whose libraries are missing
     _TORCH = False

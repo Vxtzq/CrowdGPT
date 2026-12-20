@@ -18,7 +18,7 @@ def has_bitsandbytes():
         # header cannot claim 8bit in one environment and the probe deny it in another.
         return False
     try:
-        import bitsandbytes
+        import bitsandbytes  # noqa: F401 - availability probe
 
         return True
     except Exception:
