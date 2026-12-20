@@ -295,10 +295,23 @@ def _manifest_of(release):
     except Exception: pass
     return None
 
+# Why the last read or download of a signed release was refused, in a plain phrase ("" when nothing was). A
+# refusal is logged as `Update refused: <reason>` at WARNING; a network error is not a refusal and is logged
+# at INFO. "Update now" reads this to tell "no newer release" from "refused".
+_LAST_REFUSAL = ""
+
+def _refuse(reason):
+    global _LAST_REFUSAL
+    _LAST_REFUSAL = reason
+    log.warning(f"Update refused: {reason}")
+    return None
+
 def _fetch_remote_version():
     """The signed release as a `_Release`, or (None, None, None). The manifest that was read is also kept in
     `_REMOTE_MANIFEST` by one assignment at the end (a failed read empties it the same way); the list is never
     emptied while the network is being read. Whoever installs something takes `release.manifest`, not the list."""
+    global _LAST_REFUSAL
+    _LAST_REFUSAL = ""
     pair = []
     try:
         found = _read_release(pair)
@@ -306,12 +319,16 @@ def _fetch_remote_version():
     finally: _REMOTE_MANIFEST[:] = pair
 
 def _read_release(pair):
-    if not UPDATE_PUBKEYS: return None, None, None
+    none = (None, None, None)
+    if not UPDATE_PUBKEYS: _refuse("this client holds no update key, so no release can be verified"); return none
     try:
         rv = requests.get(VERSION_URL, timeout=5); rv.raise_for_status()
         rs = requests.get(VERSION_SIG_URL, timeout=5); rs.raise_for_status()
+    except Exception as e:
+        log.info(f"Update check: the signed release could not be read ({e})"); return none
+    try:
         manifest = rv.content
-        if not _verify_manifest(manifest, rs.text): return None, None, None
+        if not _verify_manifest(manifest, rs.text): _refuse("the signature of the release manifest does not verify with the keys in client.py"); return none
         # m: the manifest as a dictionary, e.g.
         #   {"version": "4.23", "sha256_clientpy": "9f2c...e41a", "sha256_clienthtml": "07b1...c9d0",
         #    "files": {"crowdgpt/client/core/config.py": "5e3c...1b77", ...}}
@@ -320,28 +337,30 @@ def _read_release(pair):
         # --repair whenever no release is signed for a while.
         m = _parse_manifest(manifest)
         hash_py, hash_html = m.get("sha256_clientpy", "").lower(), m.get("sha256_clienthtml", "").lower()
-        if not (_is_sha256(hash_py) and _is_sha256(hash_html)): return None, None, None
+        if not (_is_sha256(hash_py) and _is_sha256(hash_html)):
+            _refuse("the release manifest does not give a sha256 for both client.py and client.html"); return none
         # The package files this release is made of, e.g. {"crowdgpt/client/training/rounds.py": "9f2c...e41a"};
         # none in a release from before the package existed.
         _REMOTE_EXTRA.clear(); _REMOTE_EXTRA.update(m["files"]); _REMOTE_ROOTS[:] = m["roots"]
         pair[:] = [manifest, rs.text]
         return m["version"], hash_py, hash_html
-    except Exception: return None, None, None
+    except Exception as e: _refuse(f"the release manifest could not be read ({e})"); return none
 
 def _download_new_client(expected_version, expected_hash_py=None, expected_hash_html=None):
     try:
         response = requests.get(CLIENT_URL, timeout=60); response.raise_for_status(); code = response.text
         response = requests.get(HTML_URL, timeout=60); response.raise_for_status(); html = response.text
     except Exception as e:
-        log.warning(f"Could not download client update: {e}"); return None
-    if not (_is_sha256(expected_hash_py) and _is_sha256(expected_hash_html)): return None
-    if hashlib.sha256(code.encode('utf-8')).hexdigest() != expected_hash_py: return None
-    if hashlib.sha256(html.encode('utf-8')).hexdigest() != expected_hash_html: return None
+        log.info(f"Update check: could not download client update ({e})"); return None
+    if not (_is_sha256(expected_hash_py) and _is_sha256(expected_hash_html)): return _refuse("the release pins no valid sha256 for client.py and client.html")
+    if hashlib.sha256(code.encode('utf-8')).hexdigest() != expected_hash_py: return _refuse("the downloaded client.py does not match the hash in the signed release")
+    if hashlib.sha256(html.encode('utf-8')).hexdigest() != expected_hash_html: return _refuse("the downloaded client.html does not match the hash in the signed release")
     try: compile(code, "client.py", "exec")
-    except Exception: return None
-    if not any(m in code for m in (f'CLIENT_VERSION = "{expected_version}"', f"CLIENT_VERSION = '{expected_version}'")): return None
-    if not html.lstrip().lower().startswith("<!doctype html") and "<html" not in html[:500].lower(): return None
-    if not all(ph in html for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__")): return None
+    except Exception as e: return _refuse(f"the downloaded client.py does not compile ({e})")
+    if not any(m in code for m in (f'CLIENT_VERSION = "{expected_version}"', f"CLIENT_VERSION = '{expected_version}'")):
+        return _refuse(f"the downloaded client.py does not say it is version {expected_version}")
+    if not html.lstrip().lower().startswith("<!doctype html") and "<html" not in html[:500].lower(): return _refuse("the downloaded client.html is not an HTML page")
+    if not all(ph in html for ph in ("__LOGO__", "__LOGO_DARK__", "__VERSION__")): return _refuse("the downloaded client.html lacks its __LOGO__, __LOGO_DARK__ or __VERSION__ placeholders")
     return code, html
 
 _APPLY_ERROR = ""      # why the last `_apply_update` returned False
@@ -352,7 +371,7 @@ def _apply_update(new_files, manifest=None):
     carry it, as `_newer_release` returns it. `manifest=None` is the caller's decision that there is no package
     handoff to write (nothing is read from `_REMOTE_MANIFEST`). An update whose handoff cannot be written is not
     installed, and the handoff that was there before stays."""
-    global _APPLY_ERROR
+    global _APPLY_ERROR, _LAST_REFUSAL
     _APPLY_ERROR = ""
     if isinstance(new_files, tuple) and len(new_files) == 3 and isinstance(new_files[2], tuple):
         new_files, manifest = new_files[:2], new_files[2]
@@ -381,6 +400,7 @@ def _apply_update(new_files, manifest=None):
         return True
     except Exception as e:
         _APPLY_ERROR = str(e)
+        _LAST_REFUSAL = f"it could not be installed ({e})"
         log.error(f"Could not apply update: {e}; attempting rollback")
         for name, data in handoff.items():
             try:
@@ -407,7 +427,7 @@ def _newer_release():
     remote, hash_py, hash_html = release
     if not remote or _parse_version(remote) <= _parse_version(CLIENT_VERSION): return None, None
     manifest = _manifest_of(release)
-    if manifest is None: return None, None
+    if manifest is None: _refuse(f"the manifest of release {remote} does not name its own version"); return None, None
     downloaded = _download_new_client(remote, hash_py, hash_html)
     return (remote, (*downloaded, manifest)) if downloaded else (None, None)
 

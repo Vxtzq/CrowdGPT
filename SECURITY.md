@@ -137,8 +137,13 @@ round is training, waits for an upload in flight, and in the web UI needs the ac
 repair is run by the `client.py` on disk. If that file was replaced by something hostile, do not expect it to repair itself:
 reinstall.
 
-Nothing to do. If an update is refused you'll see `Update refused: ...` in the log and the client keeps running
-the version you have. Setting `UPDATE_PUBKEYS = []` makes a client refuse all updates.
+Nothing to do. If an update is refused you'll see `Update refused: <reason>` in the log (a warning) and the client keeps
+running the version you have. The reasons are: the manifest signature does not verify, the manifest gives no valid SHA-256 for
+`client.py` and `client.html`, a downloaded file does not match its hash, `client.py` does not compile or does not say it is
+the announced version, `client.html` is not a page or lacks its placeholders, or the files could not be installed. "Update
+now" in the dashboard shows the same reason, and says "No newer release" when there was nothing to refuse. A network error is
+not a refusal: it is logged at info level as `Update check: ...` and the next check tries again. Setting `UPDATE_PUBKEYS = []`
+makes a client refuse all updates ("this client holds no update key").
 
 # Prebuilt Docker images
 

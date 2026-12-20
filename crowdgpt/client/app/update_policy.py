@@ -63,6 +63,13 @@ def _no_update_env():
     rocm_off = rocm == "0" and bool(getattr(torch.version, "hip", None))
     return os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1" or rocm_off
 
+def _no_update_text():
+    """What "Update now" says when `check_for_update()` installed nothing: a refused release (with the reason
+    client.py logged as `Update refused: ...`) or no newer release at all."""
+    reason = launcher._LAST_REFUSAL
+    if reason: return f"Update refused: {reason}."
+    return "No newer release: this client is up to date (or the release server could not be reached)."
+
 def _offer_update(emit):
     """'Ask' mode: announce a newer signed release once per version; nothing is downloaded or installed."""
     remote, _hp, _hh = launcher._fetch_remote_version()
