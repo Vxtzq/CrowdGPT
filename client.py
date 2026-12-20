@@ -295,17 +295,6 @@ def _manifest_of(release):
     except Exception: pass
     return None
 
-# Why the last read or download of a signed release was refused, in a plain phrase ("" when nothing was). A
-# refusal is logged as `Update refused: <reason>` at WARNING; a network error is not a refusal and is logged
-# at INFO. "Update now" reads this to tell "no newer release" from "refused".
-_LAST_REFUSAL = ""
-
-def _refuse(reason):
-    global _LAST_REFUSAL
-    _LAST_REFUSAL = reason
-    log.warning(f"Update refused: {reason}")
-    return None
-
 def _fetch_remote_version():
     """The signed release as a `_Release`, or (None, None, None). The manifest that was read is also kept in
     `_REMOTE_MANIFEST` by one assignment at the end (a failed read empties it the same way); the list is never
@@ -317,6 +306,46 @@ def _fetch_remote_version():
         found = _read_release(pair)
         return _Release(found, pair) if found[0] else found
     finally: _REMOTE_MANIFEST[:] = pair
+
+# Why the last read or download of a signed release was refused, in a plain phrase ("" when nothing was). A
+# refusal is logged as `Update refused: <reason>` at WARNING; a network error is not a refusal and is logged
+# at INFO. "Update now" reads this to tell "no newer release" from "refused".
+_LAST_REFUSAL = ""
+
+def _refuse(reason):
+    global _LAST_REFUSAL
+    _LAST_REFUSAL = reason
+    log.warning(f"Update refused: {reason}")
+    return None
+
+# Held while client files are written: an update (`_apply_update`, and so `check_for_update`), a package install
+# (`_install_package`) and a `--repair`. A second caller is refused at once ("an update is already in progress",
+# INFO) and does nothing; it never waits, so no path can deadlock on it. Re-entrant on purpose: `check_for_update`
+# and `_repair` hold it and call `_apply_update`, `_repair` calls `_install_package`.
+def _new_update_lock():
+    import threading                       # not at the top: a start that finds its package in place needs no threads of its own
+    return threading.RLock()
+_UPDATE_LOCK = _new_update_lock()
+
+def _take_update_lock():
+    """True when this caller now holds `_UPDATE_LOCK` (release it); False, with a log line, when another one does."""
+    global _LAST_REFUSAL
+    if _UPDATE_LOCK.acquire(blocking=False): return True
+    _LAST_REFUSAL = "an update or repair is already in progress"
+    log.info("an update is already in progress; nothing done")
+    return False
+
+def _release_files(release):
+    """(files, roots) of `release`: the package file list and root folders of the manifest it was read from. A
+    release without a manifest (a plain tuple) takes the globals of the last read, as before. Reading the
+    release's own manifest keeps a repair or an install on the release it fetched, whatever another read
+    (the notice of 'ask', a check between rounds) does to `_REMOTE_EXTRA` and `_REMOTE_ROOTS` meanwhile."""
+    manifest = _manifest_of(release) if release is not None else None
+    if manifest is not None:
+        try:
+            m = _parse_manifest(manifest[0]); return dict(m["files"]), list(m["roots"])
+        except Exception: pass
+    return dict(_REMOTE_EXTRA), list(_REMOTE_ROOTS)
 
 def _read_release(pair):
     none = (None, None, None)
@@ -373,6 +402,13 @@ def _backup(path, backup):
     except OSError: pass
 
 def _apply_update(new_files, manifest=None):
+    """Install client.py and client.html, one caller at a time: while another update or a repair is writing
+    files, this returns False and changes nothing (see `_UPDATE_LOCK`). The details are in `_apply_update_locked`."""
+    if not _take_update_lock(): return False
+    try: return _apply_update_locked(new_files, manifest)
+    finally: _UPDATE_LOCK.release()
+
+def _apply_update_locked(new_files, manifest=None):
     """Install client.py and client.html (the first two of `new_files`). `manifest` is (bytes, signature) of the
     release they were checked against, written as the handoff for the package; a third item of `new_files` can
     carry it, as `_newer_release` returns it. `manifest=None` is the caller's decision that there is no package
@@ -388,7 +424,8 @@ def _apply_update(new_files, manifest=None):
     targets = {base / n: c for n, c in zip(("client.py", "client.html"), new_files)
                if _file_hash(base / n) != hashlib.sha256(c.encode("utf-8")).hexdigest()}   # a file that already is the new one stays: its .bak would be overwritten by itself
     backups, temps, replaced = {}, {}, []
-    handoff = {}                    # the handoff files as they were, to put back if this update fails
+    handoff = {}                    # the handoff files as they were, to put back if this update fails after it touched them
+    reached_handoff = False         # only then: a call that failed earlier must not undo what another call wrote
     for name in (PENDING_FILE, PENDING_FILE + ".sig"):
         try: handoff[name] = (base / name).read_bytes()
         except OSError: handoff[name] = None
@@ -404,13 +441,15 @@ def _apply_update(new_files, manifest=None):
             temps[target] = tmp
         for target, tmp in temps.items():
             os.replace(str(tmp), str(target)); replaced.append(target)
-        if manifest and not _keep_manifest(base, PENDING_FILE, manifest): raise OSError(f"the handoff {PENDING_FILE} could not be written")
+        if manifest:
+            reached_handoff = True
+            if not _keep_manifest(base, PENDING_FILE, manifest): raise OSError(f"the handoff {PENDING_FILE} could not be written")
         return True
     except Exception as e:
         _APPLY_ERROR = str(e)
         _LAST_REFUSAL = f"it could not be installed ({e})"
         log.error(f"Could not apply update: {e}; attempting rollback")
-        for name, data in handoff.items():
+        for name, data in (handoff.items() if reached_handoff else ()):
             try:
                 if data is None: (base / name).unlink(missing_ok=True)
                 else: (base / name).write_bytes(data)
@@ -440,8 +479,13 @@ def _newer_release():
     return (remote, (*downloaded, manifest)) if downloaded else (None, None)
 
 def check_for_update():
-    _version, downloaded = _newer_release()
-    return bool(downloaded and _apply_update(downloaded))
+    """Install a newer signed release; True when one was installed (the caller restarts). Refused at once, doing
+    nothing, while another update or a repair holds `_UPDATE_LOCK`."""
+    if not _take_update_lock(): return False
+    try:
+        _version, downloaded = _newer_release()
+        return bool(downloaded and _apply_update(downloaded))
+    finally: _UPDATE_LOCK.release()
 
 # True while the update screen's worker thread may restart: it ends only its own thread with sys.exit, and
 # the main thread, which holds the window, then shows the last message and leaves (see `finish` below).
@@ -515,19 +559,20 @@ def _keep_manifest(base, name, manifest=None):
         return True
     except Exception: return False
 
-def _save_release(base):
+def _save_release(base, release=None):
     """Keep the signed manifest the package was just checked against, as RELEASE_FILE and its signature.
 
     Only the manifest whose pins the install used is kept. A failure to write it is ignored: the
     client still starts, and the next start, finding no manifest of this version, checks the files
     against the signed release again (downloading only those that differ).
     """
+    manifest = (_manifest_of(release) if release is not None else None) or tuple(_REMOTE_MANIFEST)
     try:
-        if len(_REMOTE_MANIFEST) != 2: return
-        m = _parse_manifest(_REMOTE_MANIFEST[0])
-        if m["version"] != CLIENT_VERSION or m["files"] != _REMOTE_EXTRA: return
+        if len(manifest) != 2: return
+        m = _parse_manifest(manifest[0])
+        if m["version"] != CLIENT_VERSION or m["files"] != _release_files(release)[0]: return
     except Exception: return
-    _keep_manifest(base, RELEASE_FILE)
+    _keep_manifest(base, RELEASE_FILE, manifest)
     if _signed_manifest(base, RELEASE_FILE) is not None:           # the handoff is done
         for name in (PENDING_FILE, PENDING_FILE + ".sig"):
             try: (base / name).unlink(missing_ok=True)
@@ -896,6 +941,11 @@ def _install_package(base, fetched, release=None, backup=False):
     """One attempt of `_ensure_package`. `fetched` keeps the verified downloads between attempts.
     `_repair` passes the `release` it has just read (version, client.py hash, client.html hash) and
     `backup=True`: a file that is replaced then stays next to the new one as `<name>.bak`."""
+    if not _take_update_lock(): raise RuntimeError("an update is already in progress; trying again")
+    try: return _install_package_locked(base, fetched, release, backup)
+    finally: _UPDATE_LOCK.release()
+
+def _install_package_locked(base, fetched, release, backup):
     if release is None: _package_progress("checking")
     release = release or _fetch_remote_version()
     remote, hash_py, hash_html = release
@@ -914,10 +964,11 @@ def _install_package(base, fetched, release=None, backup=False):
         raise RuntimeError(
             f"the {PACKAGE}/client folder next to client.py is missing or is not version {CLIENT_VERSION}, and the "
             f"signed release " + (f"describes version {remote}" if remote else "could not be read (no network, or not published yet)"))
-    if not _REMOTE_EXTRA:
+    extra, remote_roots = _release_files(release)       # this release's own list, not the globals another read may have rewritten
+    if not extra:
         raise RuntimeError(f"the signed release {remote} lists no {PACKAGE} files (it was signed before the package existed)")
-    for name in set(fetched) - set(_REMOTE_EXTRA): del fetched[name]       # no longer part of the release
-    for name, want in _REMOTE_EXTRA.items():
+    for name in set(fetched) - set(extra): del fetched[name]       # no longer part of the release
+    for name, want in extra.items():
         target = base / name
         try:
             if hashlib.sha256(target.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == want:
@@ -956,13 +1007,13 @@ def _install_package(base, fetched, release=None, backup=False):
         raise RuntimeError(f"could not write {name}: {e}") from e
     # A file of the previous release that this one no longer lists is removed, if it is still that
     # release's: anything else is someone's work and stays (a repair keeps it as <name>.bak).
-    kept, roots = {}, set(_REMOTE_ROOTS)
+    kept, roots = {}, set(remote_roots)
     for name in _LOCAL_MANIFESTS:
         m = _signed_manifest(base, name, version=None)
         if m is None: continue
         roots.update(m["roots"])
         for f, h in m["files"].items(): kept.setdefault(f, set()).add(h)
-    for name in sorted((_signed_files_on_disk(base, roots) | set(kept)) - set(_REMOTE_EXTRA)):
+    for name in sorted((_signed_files_on_disk(base, roots) | set(kept)) - set(extra)):
         try:
             if _file_hash(base / name) in kept.get(name, ()): (base / name).unlink()
             elif backup: os.replace(base / name, base / (name + ".bak"))
@@ -972,7 +1023,7 @@ def _install_package(base, fetched, release=None, backup=False):
         try: stale.unlink()
         except OSError: pass
     if fetched: log.info(f"installed {len(fetched)} {PACKAGE} file(s) from the signed release")
-    _save_release(base)
+    _save_release(base, release)
     _package_progress("done", count=len(fetched))
 
 # ---- repair ----
@@ -1000,6 +1051,11 @@ def _repair(say=None):
     failed download is tried again with the pauses of `_ensure_package`. `say` receives each line
     that is printed. The caller decides what happens next: this function never restarts anything.
     """
+    if not _take_update_lock(): raise RuntimeError("an update is already in progress; nothing was changed")
+    try: return _repair_locked(say)
+    finally: _UPDATE_LOCK.release()
+
+def _repair_locked(say):
     base = Path(__file__).resolve().parent
     _UPDATE_SCREEN["repair"] = say
     _UPDATE["attempt"] = 0
@@ -1015,14 +1071,15 @@ def _repair(say=None):
             if not newer and remote != CLIENT_VERSION:
                 raise RuntimeError(f"the signed release is version {remote} and this client is {CLIENT_VERSION}, an unreleased or "
                                    f"development build that no release describes; nothing was changed")
-            for n in (*_signed_files_on_disk(base, _REMOTE_ROOTS), *_REMOTE_EXTRA): had.setdefault(n, _file_hash(base / n))
-            if not newer and not _REMOTE_EXTRA:
+            extra, roots = _release_files(release)       # the file list of the release read just above
+            for n in (*_signed_files_on_disk(base, roots), *extra): had.setdefault(n, _file_hash(base / n))
+            if not newer and not extra:
                 raise RuntimeError(f"the signed release {remote} does not describe the {PACKAGE} folder (it was signed before "
                                    f"that folder existed); nothing was changed")
             if newer: _update_say(f"The signed release is version {remote}, newer than this client ({CLIENT_VERSION}): "
                                   f"repairing means installing version {remote}.")
             try:
-                pins = {"client.py": hash_py, "client.html": hash_html, **_REMOTE_EXTRA}
+                pins = {"client.py": hash_py, "client.html": hash_html, **extra}
                 entry = None
                 if newer or had["client.py"] != hash_py or had["client.html"] != hash_html:
                     entry = _download_new_client(remote, hash_py, hash_html)

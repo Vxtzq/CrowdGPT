@@ -164,6 +164,16 @@ never overwrites the copy of the real previous version; with both files in place
 The copies are one generation, and a start deletes those older than 24 hours (next to `client.py`, and in
 `crowdgpt/` for the ones `--repair` makes).
 
+One writer at a time: `_apply_update`, `check_for_update`, `_install_package` and `_repair` take `_UPDATE_LOCK` in
+`client.py` without waiting. A second caller logs "an update is already in progress; nothing done" and gets
+"nothing done" back (`False` for an update, a `RuntimeError` for a repair); "Update now" shows it as
+`Update refused: an update or repair is already in progress`. The lock is re-entrant (`check_for_update` and `_repair`
+install through `_apply_update`), and a repair also holds `_REPAIR_RUNNING`, which the dashboard, the warm-up and
+the between-rounds check look at before they start. The handoff is put back after a failure only by the call that
+had reached it, so a failing call cannot delete the one a successful call wrote. An install or a repair reads its
+file list from the manifest of the release it fetched (`_release_files`), not from the globals that the next read
+(the notice of `ask`, for one) overwrites.
+
 An update is these two files. `_apply_update` refuses fewer than two and ignores anything after
 them.
 

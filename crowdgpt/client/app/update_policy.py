@@ -113,7 +113,7 @@ def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
     `resume` says, right before the restart, whether the new client starts training by itself."""
     try:
         mode = _update_mode()
-        if mode in ("off", "pending"): return
+        if mode in ("off", "pending") or _REPAIR_RUNNING.locked(): return    # a repair swaps files: no update meanwhile
         if mode == "ask" and not _UPDATE_APPROVED.is_set():
             _offer_update(emit); return
         if upload._upload_active() and stop is None: return

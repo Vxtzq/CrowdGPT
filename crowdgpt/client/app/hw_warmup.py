@@ -52,7 +52,7 @@ def _hw_warmup(api, check_updates):
     except Exception as e:
         log.warning(f"[hw] startup probe skipped: {e}")
     try:
-        if check_updates and not upload._upload_active():
+        if check_updates and not upload._upload_active() and not update_policy._REPAIR_RUNNING.locked():
             _m = update_policy._update_mode()
             if _m == "ask": update_policy._offer_update(api.emit)
             elif _m == "auto" and launcher.check_for_update():

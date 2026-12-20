@@ -553,7 +553,7 @@ class RealCommandTest(unittest.TestCase):
         self.assertNotIn("Traceback", done.stderr)
         for n in self.names:
             self.assertEqual((self.home / n).read_bytes(), self.released[n], n)
-        self.assertEqual(sorted(p.name for p in self.home.rglob("*.bak")), ["__init__.py.bak", "__init__.py.bak", "client.html.bak", "client.py.bak"])
+        self.assertEqual(sorted(p.name for p in self.home.rglob("*.bak")), ["__init__.py.bak", "__init__.py.bak", "client.html.bak"])   # client.py was not damaged: it is not copied over its own .bak
         again = self.run_client("--repair")
         self.assertEqual(again.returncode, 0, again.stderr)
         self.assertIn("[repair] Nothing to repair", again.stderr)

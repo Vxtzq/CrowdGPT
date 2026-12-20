@@ -33,6 +33,8 @@ class UpdateActions:
         if training:
             update_policy._UPDATE_APPROVED.set()
             self.emit('log', "Update approved: it installs when the current round ends."); return
+        if update_policy._REPAIR_RUNNING.locked():
+            self.emit('log', "Update refused: a repair is running."); return
         def _run():
             try:
                 for _ in range(600):                      # never restart over an in-flight upload

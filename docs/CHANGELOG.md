@@ -1,5 +1,29 @@
 # Changelog
 
+## Update pipeline fixes (branch `fix/update-pipeline`, on top of #256)
+
+Seven problems of the self-update found in review of #256, fixed in `client.py` and `crowdgpt/client/app/`.
+Each has a test; the guide is [docs/guides/autoupdate.md](guides/autoupdate.md).
+
+- A refused update says why: `Update refused: <reason>` at WARNING for a bad signature, bad hash format, hash
+  mismatch, version mismatch, a client.py that does not compile or a page without its placeholders; a network error
+  is logged at INFO and is no refusal. "Update now" shows the reason or "No newer release" (`client._refuse`,
+  `_LAST_REFUSAL`, `update_policy._no_update_text`).
+- The window and `--web` install and restart at start with the policy `auto`, unless something runs
+  (`hw_warmup`). `_apply_update` no longer copies a file that already is the new one over its `.bak`, backups are
+  dated when made, and the 24 h clean-up covers the `.bak` and `.new` files of `--repair` under `crowdgpt/`
+  (`hf_cache`).
+- With `auto` the idle window installs and restarts, with the guards asked again right before the install; `ask`
+  only shows the notice ([CD-087](for-agents/decision-records/CD-087-auto-installs-while-idle.md)).
+- The check between rounds installs the release it downloaded while it waited for the upload, instead of
+  downloading it again (`update_policy._check_updates_between_rounds`).
+- Headless runs: `update_available` is logged (and shown by the terminal dashboard) with the start-up text, HTTP
+  426 in a round runs the update before exit 7, and exit 7 has a message (`update_policy._available_text`,
+  `_on_update_required`, `tui._HEADLESS_EXIT_MESSAGES`).
+- One update, repair or package install at a time (`client._UPDATE_LOCK`, non-blocking: the second caller does
+  nothing and says so); a failed install puts the handoff back only if it had reached it; installs and repairs
+  use the file list of the release they fetched.
+
 ## Repository restructure (branch `refactor/repo-layout`)
 
 Base: upstream `main` at `095093f` (client 4.36, signed). Client version: 4.36, the same as `main`.
