@@ -16,15 +16,14 @@ from crowdgpt.client.training import (
 log = logging.getLogger("client")
 
 
-def _wait_after_slow_task(srv, h, tid, hb, se, emit):
+def _hand_back_slow_task(srv, h, tid, se, emit, stop_after=None):
     """Hand a task this device is too slow for back to the coordinator, then pause before asking
     for work again: briefly when the coordinator took it back, longer when it did not (an older
-    coordinator hands the same task out again)."""
-    hb.tid = None
+    coordinator hands the same task out again). Called once the round has freed its memory."""
     released = transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
     wait = throughput.SLOW_RELEASED_WAIT_S if released else throughput.SLOW_DECLINE_WAIT_S
     emit('log', f"[SPEED] asking for work again in {throughput._fmt_minutes(wait) if wait >= 60 else f'{int(wait)} s'}.")
-    se.wait(wait)
+    heartbeat._sleep_unless_stopped(se, wait, stop_after=stop_after)
 
 
 def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
@@ -32,6 +31,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     prof = profiler.begin(memory=lambda: memory_probe.snapshot(device_state.train_device), sync=lambda: memory_probe.sync(device_state.train_device), emit=emit)
     round_started = time.monotonic()
     timing_handoff = False
+    _hand_back = False   # set when the task is too slow for this device; acted on after the clean-up
     h = {"Authorization": f"Bearer {at}"} if at else {}
     if device_id.DEVICE_ID: h["X-Client-Device"] = device_id.DEVICE_ID
     h["X-Client-Version"] = launcher.CLIENT_VERSION   # the server version-gates /fl/submit too
@@ -39,6 +39,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
     h["X-Client-Model-Versions"] = ",".join(crowd_v17.SUPPORTED_MODEL_VERSIONS)
     h["X-Client-DeltaNet-Kernel"] = crowd_v17._detect_deltanet_kernel()
     emit('status', 'waiting'); rs = round_wait.wait_for_round(srv, h, se, emit, stop_after=stop_after)
+    _status_t = time.monotonic()   # `rs` counts the round's hours up to here, not up to round_started
     if not rs:
         timing.finish(ok=False, error="no_round")
         return
@@ -72,7 +73,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 and (md.get("crossCheck") or {}).get("targetDeltaNetKernel") == "fla"):
             raise errors.CohortKernelAbort(f"Task {tid} still requires FLA after a kernel failure. Requesting a Torch task.")
         hb.tid = tid; iw = ie = None
-        _task_deadline_t = throughput._task_deadline(time.monotonic(), round_started, rs) if cohort_mode else None
+        _task_t0 = time.monotonic()
+        _task_deadline_t, _by_pool_limit = throughput._task_deadline(_task_t0, _status_t, rs) if cohort_mode else (None, False)
         if cohort_mode:
             _task_mode = round_autocast.task_precision(device_state.train_backend, cc_autocast)
             _declined = throughput._declined_as_too_slow(_task_mode, int(cc_steps) * int(cc_bs) * sl, _task_deadline_t)
@@ -80,7 +82,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 emit('log', f"[SPEED] declining task {tid}: {_task_mode} runs at {_declined[2]:,.0f} tok/s on this device, so its "
                             f"{int(cc_steps)} steps need about {throughput._fmt_minutes(_declined[0])} and "
                             f"{throughput._fmt_minutes(_declined[1])} are left. Nothing was downloaded.")
-                _wait_after_slow_task(srv, h, tid, hb, se, emit); return
+                hb.tid = None; _hand_back = True; return
         sparse_delta._sparse_reset_feedback()
 
         # Fail fast if selected GPU has no matching kernels in installed PyTorch
@@ -109,6 +111,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             cc_warmup, cc_warmup_from_srv = learning_rate._parse_target_warmup_steps(md, emit=emit)
             hb.tid = tid
             if not tid: emit('log', "Coordinator task metadata missing taskId."); return
+            _task_deadline_t, _by_pool_limit = throughput._task_deadline(_task_t0, _status_t, rs) if cohort_mode else (None, False)   # the task as the coordinator stream describes it
             optim_mode = task_meta._cohort_optimizer(cc_optim, emit)
             exp_model = int(md.get("modelSize") or config.EXPECTED_MODEL_SIZE)
             exp_engram = int(md.get("engramParams") or config.EXPECTED_ENGRAM_SIZE)
@@ -295,13 +298,16 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         emit('status', 'training'); last_stats_emit = 0.0
 
         cc_step_cap = int(cc_steps) if cohort_mode else 0
-        def _outer_continue(): return (not hb.should_stop()) and (not se.is_set()) and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
-        def _inner_continue(): return (not hb.should_stop()) and (not se.is_set()) and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
+        # Checked after every micro-step, not every optimizer step: on the slow device this is for, one optimizer step can take many minutes.
+        _slow = None; _speed = throughput._SpeedCheck(_task_deadline_t, _train_t0, _train_tt0)
+        def _outer_continue(): return (not _slow) and (not hb.should_stop()) and (not se.is_set()) and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
+        def _inner_continue(): return (not _slow) and (not hb.should_stop()) and (not se.is_set()) and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
 
         def _record_step(raw_lo, numel, cards):
-            nonlocal tt, accum_count, micro_step, als, round_loss_sum, round_loss_sq_sum, round_loss_count, last_step_loss, target_micro_steps, last_stats_emit
+            nonlocal tt, accum_count, micro_step, als, round_loss_sum, round_loss_sq_sum, round_loss_count, last_step_loss, target_micro_steps, last_stats_emit, _slow
             lval = float(raw_lo) * as_
             tt += numel; accum_count += 1; micro_step += 1
+            if not _slow: _slow = _speed.step(tt, (cc_step_cap - micro_step) * bs * sl)   # can the rest still be trained in time?
             if math.isfinite(lval):   # a NaN would poison the mean the coordinator is sent
                 als += lval; round_loss_sum += lval; round_loss_sq_sum += lval * lval; round_loss_count += 1
                 last_step_loss = lval
@@ -315,13 +321,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 last_stats_emit = time.time()
                 emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': jsonsafe.safe_float(als / max(1, accum_count), 10.0), 'tps': jsonsafe.safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': jsonsafe.safe_float(max(0, rem_time / 60))})
 
-        _slow = None; _slow_checked = _task_deadline_t is None
         while _outer_continue():
-            # Once per task, after the warm-up: can the rest still be trained in time at the speed measured so far?
-            if not _slow_checked and time.monotonic() - _train_t0 >= throughput.SLOW_CHECK_AFTER_S and tt > _train_tt0:
-                _slow_checked = True
-                _slow = throughput._too_slow((cc_step_cap - micro_step) * bs * sl, (tt - _train_tt0) / (time.monotonic() - _train_t0), _task_deadline_t)
-                if _slow: break
             ob.zero_grad(set_to_none=True); als = 0.0; accum_count = 0
             if multi_runner is not None and multi_runner.active:
                 window_batches = []
@@ -355,7 +355,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     with profiler.section("step"): lo, cards = trainstep._train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
                     _record_step(lo.item(), x.numel(), cards)
                     del lo, x, y
-            if hb.should_stop() or se.is_set() or accum_count == 0: break
+            if _slow or hb.should_stop() or se.is_set() or accum_count == 0: break
             gradients._rescale_partial_grads(model, as_, accum_count)
             with profiler.section("optimizer"):
                 if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
@@ -374,7 +374,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         # been competing for the device) nor for runs under THROUGHPUT_MIN_TRAIN_S.
         _tps = None if se.is_set() else throughput._record_throughput(
             throughput._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)
-        if _slow and not se.is_set(): throughput._mark_slow_precision(throughput._throughput_key(), "bf16" if ua else "fp32", _slow[0], _slow[1])
+        if _slow and _by_pool_limit and not se.is_set(): throughput._mark_slow_precision(throughput._throughput_key(), "bf16" if ua else "fp32", _slow[0], _slow[1])
         if _tps:
             _mode = "bf16" if ua else "fp32"
             _by_prec, _kept = throughput._reported_rates()
@@ -396,9 +396,9 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             _mode = "bf16" if ua else "fp32"
             emit('log', f"[SPEED] stopping task {tid} after {micro_step}/{int(cc_steps)} steps: at {(tt - _train_tt0) / _train_s:,.0f} tok/s ({_mode}) "
                         f"the rest needs about {throughput._fmt_minutes(_slow[0])} and {throughput._fmt_minutes(_slow[1])} are left, so it would be thrown away. "
-                        f"Nothing was submitted. {_mode} tasks this long are declined on this device for the next "
-                        f"{int(throughput.SLOW_PRECISION_RETRY_S // 86400)} days.")
-            uck.clear(); _wait_after_slow_task(srv, h, tid, hb, se, emit); return
+                        "Nothing was submitted. " + (f"{_mode} tasks this long are declined on this device for the next "
+                        f"{int(throughput.SLOW_PRECISION_RETRY_S // 86400)} days." if _by_pool_limit else "The round ends too soon for it."))
+            uck.clear(); hb.tid = None; _hand_back = True; return
         hb.tid = None
         if cohort_mode and int(micro_step) != int(cc_steps): emit('log', f"[COHORT] only completed {micro_step}/{cc_steps} steps; aborting upload"); return
         fl, fl_std = loss_summary.loss_summary(round_loss_sum, round_loss_sq_sum, round_loss_count, last_step_loss)
@@ -481,6 +481,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         except Exception: pass
         if not timing_handoff:
             timing.finish(ok=False, error=(exc_type.__name__ if exc_type else "aborted"))
+        if _hand_back and rejected is None and not se.is_set():
+            _hand_back_slow_task(srv, h, tid, se, emit, stop_after=stop_after)
         # The heartbeat thread can't raise into this thread: turn the refusal recorded before close() into the
         # exception the GUI/CLI loops handle (stop, keep the session, CLI exit 7). A user stop (se) and a login
         # error still win. A KeyboardInterrupt without se is fetch_task aborting its download for hb.should_stop().

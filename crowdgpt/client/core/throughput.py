@@ -117,8 +117,9 @@ def _reported_tokens_per_sec(key=None, mode=None):
 # one of them (seen on ROCm: 7,000 tok/s at bf16, 300 tok/s at fp32). A task at the slow one
 # then trains for the whole pool time limit and is thrown away. So the speed is measured per
 # precision on the task itself: after SLOW_CHECK_AFTER_S of training the rest of the task is
-# projected, and when it cannot end in time the task is stopped there and the precision is
-# marked too slow for this device. While the mark holds, a task at that precision is declined
+# projected, and when it cannot end in time the task is stopped there. When the pool time limit
+# is what it would have missed, the precision is marked too slow for this device (a task that
+# only ran into the end of the round says nothing about the precision). While the mark holds, a task at that precision is declined
 # before its weights are downloaded, unless the stored rate says this one fits.
 TASK_TIME_LIMIT_MIN = 75.0                  # the pool time limit; CROWDGPT_TASK_TIME_LIMIT_MIN overrides, 0 turns the check off
 SLOW_CHECK_AFTER_S = THROUGHPUT_MIN_TRAIN_S  # the same warm-up the throughput estimate skips
@@ -133,17 +134,42 @@ def _task_time_limit_s():
     return minutes * 60.0 if math.isfinite(minutes) and minutes > 0 else None
 
 def _task_deadline(task_t0, round_t0, rs):
-    """When training has to be over, on the time.monotonic() clock, or None when the check is off.
-    The earlier of: the pool time limit counted from the moment the task was handed out, and the
-    end of the round minus the time kept for the upload."""
+    """(when training has to be over, on the time.monotonic() clock; whether the pool time limit
+    is what sets it), or (None, False) when the check is off. The earlier of: the pool time limit
+    counted from `task_t0`, the moment the task was handed out, and the end of the round minus
+    the time kept for the upload. `round_t0` is the moment `rs` (the round status) was read."""
     limit = _task_time_limit_s()
-    if limit is None: return None
-    deadline = task_t0 + limit
+    if limit is None: return None, False
+    deadline = task_t0 + limit; by_pool = True
     try:
         left_h = float(rs.get("max_round_hours")) - float(rs.get("round_elapsed_hours", 0))
-        if math.isfinite(left_h): deadline = min(deadline, round_t0 + left_h * 3600.0 - config.UPLOAD_BUFFER_MIN * 60.0)
+        round_end = round_t0 + left_h * 3600.0 - config.UPLOAD_BUFFER_MIN * 60.0
+        if math.isfinite(round_end) and round_end < deadline: deadline = round_end; by_pool = False
     except (AttributeError, TypeError, ValueError): pass
-    return deadline
+    return deadline, by_pool
+
+class _SpeedCheck:
+    """The one check a task gets while it trains. The speed is taken over the second half of the
+    first SLOW_CHECK_AFTER_S seconds, so kernel compilation and the first allocations, which
+    all fall in the first half, do not make a device look slower than it is."""
+
+    def __init__(self, deadline, t0, tokens0):
+        self.deadline = deadline; self.t0 = t0; self.tokens0 = tokens0
+        self.mark = None; self.done = deadline is None
+
+    def step(self, tokens, tokens_left, now=None):
+        """Call before each optimizer step with the tokens trained so far and those still to
+        train. Returns (seconds still needed, seconds left) once, when the task cannot end in
+        time; None on every other call."""
+        if self.done: return None
+        now = time.monotonic() if now is None else now
+        elapsed = now - self.t0
+        if self.mark is None:
+            if elapsed >= SLOW_CHECK_AFTER_S / 2: self.mark = (now, tokens)
+            return None
+        if elapsed < SLOW_CHECK_AFTER_S or tokens <= self.mark[1] or now <= self.mark[0]: return None
+        self.done = True
+        return _too_slow(tokens_left, (tokens - self.mark[1]) / (now - self.mark[0]), self.deadline, now=now)
 
 def _too_slow(tokens_left, tok_s, deadline, now=None):
     """(seconds still needed, seconds left) when `tokens_left` cannot be trained by `deadline`

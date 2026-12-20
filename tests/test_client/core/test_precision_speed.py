@@ -57,19 +57,19 @@ class DeadlineTest(_Base):
     ROUND = {"max_round_hours": 6.0, "round_elapsed_hours": 1.0}
 
     def test_pool_limit_counts_from_the_task(self):
-        self.assertEqual(throughput._task_deadline(1000.0, 900.0, self.ROUND), 1000.0 + 75 * 60)
+        self.assertEqual(throughput._task_deadline(1000.0, 900.0, self.ROUND), (1000.0 + 75 * 60, True))
 
     def test_end_of_the_round_wins_when_it_is_earlier(self):
         rs = {"max_round_hours": 2.0, "round_elapsed_hours": 1.0}   # one hour left, 25 min of it kept for the upload
-        self.assertEqual(throughput._task_deadline(1000.0, 900.0, rs), 900.0 + 3600 - config.UPLOAD_BUFFER_MIN * 60)
+        self.assertEqual(throughput._task_deadline(1000.0, 900.0, rs), (900.0 + 3600 - config.UPLOAD_BUFFER_MIN * 60, False))
 
     def test_environment_overrides_the_limit(self):
         os.environ["CROWDGPT_TASK_TIME_LIMIT_MIN"] = "30"
-        self.assertEqual(throughput._task_deadline(0.0, 0.0, self.ROUND), 1800.0)
+        self.assertEqual(throughput._task_deadline(0.0, 0.0, self.ROUND), (1800.0, True))
 
     def test_zero_turns_the_check_off(self):
         os.environ["CROWDGPT_TASK_TIME_LIMIT_MIN"] = "0"
-        self.assertIsNone(throughput._task_deadline(0.0, 0.0, self.ROUND))
+        self.assertEqual(throughput._task_deadline(0.0, 0.0, self.ROUND), (None, False))
         self.assertIsNone(throughput._too_slow(TASK_TOKENS, 1.0, None))
 
     def test_unreadable_value_keeps_the_default(self):
@@ -77,8 +77,61 @@ class DeadlineTest(_Base):
         self.assertEqual(throughput._task_time_limit_s(), 75 * 60)
 
     def test_round_status_without_hours_keeps_the_pool_limit(self):
-        for rs in ({}, None, {"max_round_hours": "?"}):
-            self.assertEqual(throughput._task_deadline(0.0, 0.0, rs), 75 * 60)
+        for rs in ({}, None, {"max_round_hours": "?"}, {"max_round_hours": float("nan")}):
+            self.assertEqual(throughput._task_deadline(0.0, 0.0, rs), (75 * 60, True))
+
+
+class SpeedCheckTest(_Base):
+    """The check a task gets while it trains, driven step by step with a clock of its own."""
+    STEP = 8 * 1024                       # tokens of one micro-step
+    DEADLINE = 75 * 60.0
+
+    def run_task(self, tok_s, steps, warmup_s=0.0, deadline=DEADLINE):
+        """Train until the check answers or the task ends. Returns (answer, step it came at, seconds it came at)."""
+        check = throughput._SpeedCheck(deadline, 0.0, 0)
+        now = warmup_s; tokens = 0
+        for step in range(1, steps + 1):
+            now += self.STEP / tok_s; tokens += self.STEP
+            answer = check.step(tokens, (steps - step) * self.STEP, now=now)
+            if answer: return answer, step, now
+        return None, steps, now
+
+    def test_the_reported_task_is_stopped_after_two_minutes(self):
+        # fp32 at 300 tok/s: 2,048 steps need 15 h, the pool gives 75 min.
+        answer, step, at = self.run_task(300.0, 2048)
+        self.assertIsNotNone(answer)
+        self.assertLess(at, throughput.SLOW_CHECK_AFTER_S + 2 * self.STEP / 300.0)
+        need, left = answer
+        self.assertAlmostEqual(need, (2048 - step) * self.STEP / 300.0, delta=1.0)
+        self.assertAlmostEqual(left, self.DEADLINE - at, delta=1.0)
+
+    def test_the_same_task_in_bf16_runs_to_its_end(self):
+        self.assertEqual(self.run_task(7000.0, 2048)[:2], (None, 2048))
+
+    def test_a_slow_start_is_not_counted(self):
+        # 45 s of compilation before the first step, then 4,000 tok/s: 2,048 steps need 70 min.
+        # Measured from the start the rate would be 2,500 tok/s and the task would be stopped.
+        self.assertIsNone(self.run_task(4000.0, 2048, warmup_s=45.0)[0])
+
+    def test_asked_once_only(self):
+        check = throughput._SpeedCheck(self.DEADLINE, 0.0, 0)
+        self.assertIsNone(check.step(1000, 10 ** 9, now=60.0))            # half-way: the speed is taken from here
+        self.assertIsNotNone(check.step(2000, 10 ** 9, now=120.0))
+        self.assertIsNone(check.step(3000, 10 ** 9, now=180.0))
+
+    def test_no_answer_before_the_warm_up_is_over(self):
+        check = throughput._SpeedCheck(self.DEADLINE, 0.0, 0)
+        for now in (1.0, 30.0, 59.0, 61.0, 119.0):
+            self.assertIsNone(check.step(int(now), 10 ** 9, now=now), now)
+
+    def test_off_without_a_deadline(self):
+        check = throughput._SpeedCheck(None, 0.0, 0)
+        self.assertIsNone(check.step(1, 10 ** 9, now=60.0)); self.assertIsNone(check.step(2, 10 ** 9, now=500.0))
+
+    def test_a_task_outside_a_pool_has_nothing_left_to_project(self):
+        check = throughput._SpeedCheck(self.DEADLINE, 0.0, 0)
+        check.step(1000, -5000, now=60.0)
+        self.assertIsNone(check.step(2000, -6000, now=120.0))
 
 
 class ProjectionTest(_Base):
@@ -99,11 +152,15 @@ class ProjectionTest(_Base):
         for tokens, rate in ((0, 300.0), (TASK_TOKENS, 0.0), (TASK_TOKENS, None), (TASK_TOKENS, float("nan")), ("x", 300.0)):
             self.assertIsNone(throughput._too_slow(tokens, rate, 4500.0, now=0.0), (tokens, rate))
 
-    def test_task_precision(self):
+    def test_task_precision_is_the_pools(self):
         self.assertEqual(round_autocast.task_precision("CUDA", "fp32"), "fp32")
         self.assertEqual(round_autocast.task_precision("CPU", "bf16"), "bf16")
-        self.assertEqual(round_autocast.task_precision("CPU", "any"), "fp32")
-        self.assertEqual(round_autocast.task_precision("DIRECTML", None), "fp32")
+
+    def test_task_precision_is_the_devices_when_the_pool_leaves_it_open(self):
+        for can_bf16, expected in ((True, "bf16"), (False, "fp32")):
+            with mock.patch.object(round_autocast.accel, "_pick_autocast", return_value=(can_bf16, None)):
+                self.assertEqual(round_autocast.task_precision("CUDA", "any"), expected)
+                self.assertEqual(round_autocast.task_precision("CUDA", None), expected)
 
 
 class MarkTest(_Base):
@@ -201,24 +258,28 @@ class ReportedRateTest(_Base):
 class HandBackTest(unittest.TestCase):
     """A task this device is too slow for goes back to the coordinator before the pause."""
 
-    def _run(self, released):
-        hb = mock.Mock(tid="t1"); se = mock.Mock(); logs = []
-        with mock.patch.object(rounds.transport, "_release_task_on_coordinator", return_value=released) as release:
-            rounds._wait_after_slow_task("https://srv", {"A": "b"}, "t1", hb, se, lambda kind, text: logs.append(text))
+    def _run(self, released, stop_after=None):
+        se = mock.Mock(); se.is_set.return_value = False; logs = []
+        with mock.patch.object(rounds.transport, "_release_task_on_coordinator", return_value=released) as release, \
+                mock.patch.object(rounds.heartbeat, "_sleep_unless_stopped") as sleep:
+            rounds._hand_back_slow_task("https://srv", {"A": "b"}, "t1", se, lambda kind, text: logs.append(text), stop_after=stop_after)
         release.assert_called_once()
         self.assertEqual(release.call_args.args[:3], ("https://srv", {"A": "b"}, "t1"))
-        self.assertIsNone(hb.tid)
-        return se.wait.call_args.args[0], logs
+        return sleep.call_args, logs
 
     def test_short_pause_when_the_coordinator_took_it_back(self):
-        wait, logs = self._run(True)
-        self.assertEqual(wait, throughput.SLOW_RELEASED_WAIT_S)
+        call, logs = self._run(True)
+        self.assertEqual(call.args[1], throughput.SLOW_RELEASED_WAIT_S)
         self.assertIn("30 s", logs[-1])
 
     def test_long_pause_when_it_did_not(self):
-        wait, logs = self._run(False)
-        self.assertEqual(wait, throughput.SLOW_DECLINE_WAIT_S)
+        call, logs = self._run(False)
+        self.assertEqual(call.args[1], throughput.SLOW_DECLINE_WAIT_S)
         self.assertIn("5 min", logs[-1])
+
+    def test_stop_after_this_round_ends_the_pause(self):
+        stop_after = object()
+        self.assertIs(self._run(False, stop_after=stop_after)[0].kwargs["stop_after"], stop_after)
 
 
 class RoundWiringTest(unittest.TestCase):
@@ -238,8 +299,17 @@ class RoundWiringTest(unittest.TestCase):
         self.assertLess(marked, stopped)
         self.assertLess(stopped, self.src.index("delta_encode.encode("))
 
-    def test_only_cohort_tasks_are_checked(self):
-        self.assertIn("if cohort_mode else None", self.src[self.src.index("_task_deadline_t ="):][:120])
+    def test_only_a_missed_pool_limit_marks_the_precision(self):
+        line = next(l for l in self.src.splitlines() if "_mark_slow_precision(" in l)
+        self.assertIn("_by_pool_limit", line)
+
+    def test_round_hours_are_counted_from_the_status_not_from_the_wait_before_it(self):
+        self.assertLess(self.src.index("wait_for_round("), self.src.index("_status_t = time.monotonic()"))
+        self.assertIn("_task_deadline(_task_t0, _status_t, rs)", self.src)
+
+    def test_handed_back_only_after_the_round_freed_its_memory(self):
+        self.assertLess(self.src.index("accel._clear_accel_cache(device_state.train_device)\n        try: hf_cache"),
+                        self.src.index("_hand_back_slow_task("))
 
 
 if __name__ == "__main__":
