@@ -156,6 +156,7 @@ class WindowsInstallIntegrationTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.api = object.__new__(installer.InstallerAPI)
         self.api.installed_app_dir = self.app
+        self.api.mode = "full"                       # set by __init__, which this test skips (#381 added it)
         self.api.installed_venv_py = self.app / ".venv" / "Scripts" / "python.exe"
         self.logs = []
         self.api.log = lambda line, kind="": self.logs.append((line, kind))
