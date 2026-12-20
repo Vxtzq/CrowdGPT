@@ -29,16 +29,19 @@
 <div class="rel-panel" id="client">
 <section class="rel" aria-labelledby="v4-37">
 <h2 id="v4-37"><span class="rel-num">4.37</span><time datetime="2026-12-20">20 de diciembre de 2026</time><span class="rel-badge">Última</span><a class="anchor" href="#v4-37" aria-label="Enlace a la versión 4.37">#</a></h2>
-<p class="rel-note" lang="en">Internal changes only.</p>
+<h3 class="rel-kind">Nuevo</h3>
+<ul lang="en"><li><code>python client.py --repair</code> restores any file that differs from the signed release, keeping your copy as a <code>.bak</code>. When files on disk differ, the dashboard lists them and offers a Repair button, which stays off while a round trains (<a href="https://github.com/Vxtzq/CrowdGPT/pull/256">256</a>).</li></ul>
+<h3 class="rel-kind">Cambiado</h3>
+<ul lang="en"><li>The client is now a small <code>client.py</code> plus a folder of modules, which it downloads and checks against the signed release the first time it updates. While it does, a screen shows each step. Updates and installs now come from the <code>release</code> branch (<a href="https://github.com/Vxtzq/CrowdGPT/pull/256">256</a>).</li></ul>
+<h3 class="rel-kind">Corregido</h3>
+<ul lang="en"><li>The logo no longer shows a light line between the blue and the green (<a href="https://github.com/Vxtzq/CrowdGPT/pull/375">375</a>).</li></ul>
 </section>
 <section class="rel" aria-labelledby="v4-36">
 <h2 id="v4-36"><span class="rel-num">4.36</span><time datetime="2026-12-20">20 de diciembre de 2026</time><a class="anchor" href="#v4-36" aria-label="Enlace a la versión 4.36">#</a></h2>
 <h3 class="rel-kind">Nuevo</h3>
-<ul lang="en"><li><code>python client.py --repair</code> restores any file that differs from the signed release, keeping your copy as a <code>.bak</code>. When files on disk differ, the dashboard lists them and offers a Repair button, which stays off while a round trains (<a href="https://github.com/Vxtzq/CrowdGPT/pull/256">256</a>).</li><li>On Linux there is now an installer in a single file. It downloads the program and sets up everything it needs, without Python or Git.</li></ul>
-<h3 class="rel-kind">Cambiado</h3>
-<ul lang="en"><li>The client is now a small <code>client.py</code> plus a folder of modules, which it downloads and checks against the signed release the first time it updates. While it does, a screen shows each step. Updates and installs now come from the <code>release</code> branch (<a href="https://github.com/Vxtzq/CrowdGPT/pull/256">256</a>).</li></ul>
+<ul lang="en"><li>On Linux there is now an installer in a single file. It downloads the program and sets up everything it needs, without Python or Git.</li></ul>
 <h3 class="rel-kind">Corregido</h3>
-<ul lang="en"><li>The part of the model trained in the computer’s memory now comes out the same on Intel and AMD processors, and updating it is faster (<a href="https://github.com/Vxtzq/CrowdGPT/pull/367">367</a>).</li><li>The logo no longer shows a light line between the blue and the green (<a href="https://github.com/Vxtzq/CrowdGPT/pull/375">375</a>).</li></ul>
+<ul lang="en"><li>The part of the model trained in the computer’s memory now comes out the same on Intel and AMD processors, and updating it is faster (<a href="https://github.com/Vxtzq/CrowdGPT/pull/367">367</a>).</li></ul>
 <h3 class="rel-kind">Seguridad</h3>
 <ul lang="en"><li>Loading the tokenizer can no longer run code from an online repository (<a href="https://github.com/Vxtzq/CrowdGPT/pull/368">368</a>).</li></ul>
 </section>
@@ -466,8 +469,13 @@
 </div>
 <div class="rel-panel" id="server">
 <p class="rel-intro">Versiones del servidor de CrowdGPT, el coordinador con el que hablan todos los clientes. Los números llevan al cambio en GitHub.</p>
+<section class="rel" aria-labelledby="server-v3-4">
+<h2 id="server-v3-4"><span class="rel-num">3.4</span><time datetime="2026-12-20">20 de diciembre de 2026</time><span class="rel-badge">Última</span><a class="anchor" href="#server-v3-4" aria-label="Enlace a la versión 3.4">#</a></h2>
+<h3 class="rel-kind">Nuevo</h3>
+<ul lang="en"><li>Dormant Crowd-v1.7 model support behind <code>CROWDGPT_MODEL_VERSION</code> (<code>v1.6</code> remains the default with no behavioral change): 1.01B looped Gated DeltaNet + Engram architecture, 65k tokenizer, uint16 dataset chunks with periodic Hugging Face chunk discovery, DeltaNet kernel cohorting (<code>fla</code> vs <code>torch</code>), and v1.7 batch-size header support (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/104">104</a>).</li></ul>
+</section>
 <section class="rel" aria-labelledby="server-v3-3">
-<h2 id="server-v3-3"><span class="rel-num">3.3</span><time datetime="2026-12-19">19 de diciembre de 2026</time><span class="rel-badge">Última</span><a class="anchor" href="#server-v3-3" aria-label="Enlace a la versión 3.3">#</a></h2>
+<h2 id="server-v3-3"><span class="rel-num">3.3</span><time datetime="2026-12-19">19 de diciembre de 2026</time><a class="anchor" href="#server-v3-3" aria-label="Enlace a la versión 3.3">#</a></h2>
 <h3 class="rel-kind">Seguridad</h3>
 <ul lang="en"><li>Results from the members of a pool are now always compared with each other before they are merged, and are discarded if that can’t be done.</li></ul>
 </section>
@@ -492,7 +500,7 @@
 </div>
 <!-- /changelog:versions -->
 <nav class="next" aria-label="Página siguiente y anterior"><a href="../../es/docs/public-data/index.html" rel="prev"><span>Anterior</span>Datos públicos</a><a href="../../es/docs/glossary/index.html" rel="next"><span>Siguiente</span>Glosario</a></nav><p class="edit">¿Hay algún error? <a href="https://github.com/Vxtzq/CrowdGPT/issues">Avisa en GitHub</a>.</p></article><nav class="toc" aria-label="Versiones"><h2>Versiones</h2><ul><!-- changelog:toc -->
-<li><a href="#v4-37">4.37, 20 dic</a></li><li><a href="#v4-36">4.36, 20 dic</a></li><li><a href="#v4-35">4.35, 19 dic</a></li><li><a href="#v4-34">4.34, 19 dic</a></li><li><a href="#v4-33">4.33, 18 dic</a></li><li><a href="#v4-31">4.31, 16 dic</a></li><li><a href="#v4-30">4.30, 14 dic</a></li><li><a href="#v4-29">4.29, 14 dic</a></li><li class="rel-toc-head">Anteriores</li><li><a href="#v4-28">4.0 – 4.28 <span class="rel-toc-count">(29)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head">Servidor</li><li class="rel-toc-server"><a href="#server-v3-3">3.3, 19 dic</a></li><li class="rel-toc-server"><a href="#server-v3-2">3.2, 19 dic</a></li><li class="rel-toc-server"><a href="#server-v3-1">3.1, 19 dic</a></li><li class="rel-toc-server"><a href="#server-v3-0">3.0, 19 dic</a></li>
+<li><a href="#v4-37">4.37, 20 dic</a></li><li><a href="#v4-36">4.36, 20 dic</a></li><li><a href="#v4-35">4.35, 19 dic</a></li><li><a href="#v4-34">4.34, 19 dic</a></li><li><a href="#v4-33">4.33, 18 dic</a></li><li><a href="#v4-31">4.31, 16 dic</a></li><li><a href="#v4-30">4.30, 14 dic</a></li><li><a href="#v4-29">4.29, 14 dic</a></li><li class="rel-toc-head">Anteriores</li><li><a href="#v4-28">4.0 – 4.28 <span class="rel-toc-count">(29)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head">Servidor</li><li class="rel-toc-server"><a href="#server-v3-4">3.4, 20 dic</a></li><li class="rel-toc-server"><a href="#server-v3-3">3.3, 19 dic</a></li><li class="rel-toc-server"><a href="#server-v3-2">3.2, 19 dic</a></li><li class="rel-toc-server"><a href="#server-v3-1">3.1, 19 dic</a></li><li class="rel-toc-server"><a href="#server-v3-0">3.0, 19 dic</a></li>
 <!-- /changelog:toc --></ul></nav></div></main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../../es/index.html" aria-label="CrowdGPT, inicio"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>Software libre, con licencia GPL&#8209;3.0. Este sitio no usa cookies.</p>
 <fieldset class="theme"><legend>Colores</legend><label><input type="radio" name="theme" value="" checked><span>Sistema</span></label><label><input type="radio" name="theme" value="light"><span>Claro</span></label><label><input type="radio" name="theme" value="dark"><span>Oscuro</span></label></fieldset></div>
