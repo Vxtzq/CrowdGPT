@@ -2949,6 +2949,7 @@ class InstallerAPI:
         if env_path:
             candidates.append(Path(env_path))
         candidates.extend([
+            self.installed_app_dir / name,
             self.repo_dir / "crowdgpt_burn" / "target" / "release" / name,
             self.repo_dir / "crowdgpt_burn" / "target" / "debug" / name,
             self.repo_dir / name,
@@ -2973,8 +2974,11 @@ class InstallerAPI:
         self.installed_app_dir.mkdir(parents=True, exist_ok=True)
         local = self._find_local_burn_bin()
         if local is not None:
-            self.log(f"Copying local Burn trainer from {local}")
-            shutil.copy2(local, dst)
+            if local.resolve() == dst.resolve():
+                self.log(f"Reusing installed Burn trainer: {dst}")
+            else:
+                self.log(f"Copying local Burn trainer from {local}")
+                shutil.copy2(local, dst)
         else:
             urls = self._burn_download_urls()
             last_err = None

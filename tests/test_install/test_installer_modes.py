@@ -129,6 +129,36 @@ class BurnModeTest(unittest.TestCase):
             self.assertIn("huggingface_hub", calls[0])
             self.assertNotIn("torch", calls[0])
 
+    def test_install_burn_reuses_installed_binary(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            app = root / "app"
+            repo = root / "repo"
+            app.mkdir()
+            repo.mkdir()
+            dst = app / "crowdgpt-burn"
+            dst.write_bytes(b"x" * 1_100_000)
+            logs = []
+            api = object.__new__(installer.InstallerAPI)
+            api.os_name, api.arch = "Linux", "x86_64"
+            api.repo_dir = repo
+            api.installed_app_dir = app
+            api.installed_venv_py = Path("/venv/bin/python")
+            api.headless = True
+            api.burn_bin = None
+            api.log = lambda msg, *a, **k: logs.append(msg)
+            calls = []
+            api.run = lambda cmd, **kw: calls.append(cmd) or 0
+            with mock.patch.dict(os.environ, {"CROWDGPT_BURN_BIN": ""}, clear=False), \
+                 mock.patch.object(installer, "_download_to_file",
+                                   side_effect=AssertionError("must not download")), \
+                 mock.patch.object(installer, "run_capture", return_value=(0, "help")):
+                api.install_burn()
+            self.assertTrue(dst.is_file())
+            self.assertEqual(api.burn_bin, dst)
+            self.assertTrue(any("Reusing installed Burn trainer" in m for m in logs))
+            self.assertEqual(len(calls), 1)
+
     def test_finalize_flash_does_not_check_torch(self):
         with tempfile.TemporaryDirectory() as d:
             app = Path(d)
