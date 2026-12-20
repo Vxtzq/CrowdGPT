@@ -92,12 +92,24 @@ def _check_at_start():
             log.warning(f"[update] version {remote} is available; this client is {launcher.CLIENT_VERSION}. "
                         f"The update policy is 'ask', so nothing was installed: {how}.")
 
+def _training_or_busy(api):
+    """True while a round trains, an upload is in flight, or a repair runs: the client must not restart."""
+    thread = getattr(api, "thread", None)
+    return (upload._upload_active() or _REPAIR_RUNNING.locked()
+            or (thread is not None and thread.is_alive()))
+
 def _check_updates_between_rounds(emit, stop=None, resume=lambda: True, can_restart=None):
     """Install a newer release and restart. The task that just ended is usually still uploading, and a restart
     would kill that upload: the training loops pass `stop` (true once the user wants to stop), and a release that
     is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later.
     `resume` says, right before the restart, whether the new client starts training by itself; `can_restart`,
-    when given, is asked right before the restart too."""
+    when given, is asked right before the restart too — once before announcing the restart and again after the
+    2-second pause, in case a round, an upload or a repair started meanwhile."""
+    def restart():
+        if can_restart is not None and not can_restart(): return
+        emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2)
+        if can_restart is not None and not can_restart(): return
+        launcher._restart_self(resume_training=resume())
     try:
         mode = _update_mode()
         approved = _UPDATE_APPROVED.is_set()
@@ -118,26 +130,30 @@ def _check_updates_between_rounds(emit, stop=None, resume=lambda: True, can_rest
                 launcher._set_update_error("refused", "could not write update files")
                 launcher._report_update_problem()
                 return
-            if can_restart is not None and not can_restart(): return
-            emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=resume())
+            restart()
             return
         if launcher.check_for_update():
-            if can_restart is not None and not can_restart(): return
-            emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=resume())
+            restart()
     except Exception: pass
 
 def _idle_update_start(api, every=1800.0, first=60.0):
-    """While the window is open and nothing trains, look for a newer release now and then and show the update notice.
-    It never restarts by itself: the user may have stopped training to do something else, and the window would pop up
-    over it. During training the check between tasks does the update. It also waits while Repair runs: a repair reads
-    the release's file list from the shared manifest, and a newer release read in the middle would mix two releases."""
+    """While the window is open and nothing trains, look for a newer release now and then. In 'ask' mode it shows
+    the update notice and never restarts by itself: the user may have stopped training to do something else, and
+    the window would pop up over it. In 'auto' mode it installs the release and restarts without resuming training
+    once the window is idle; the restart guard checks again right before the restart in case a round, an upload or
+    a repair started meanwhile. During training the check between tasks does the update. It also waits while Repair
+    runs: a repair reads the release's file list from the shared manifest, and a newer release read in the middle
+    would mix two releases."""
     def run():
         time.sleep(first)
         while True:
             try:
-                busy = (upload._upload_active() or _REPAIR_RUNNING.locked()
-                        or (api.thread is not None and api.thread.is_alive()))
-                if not busy and _update_mode() in ("ask", "auto"): _offer_update(api.emit)
+                if not _training_or_busy(api):
+                    mode = _update_mode()
+                    if mode == "ask": _offer_update(api.emit)
+                    elif mode == "auto":
+                        _check_updates_between_rounds(api.emit, resume=lambda: False,
+                                                      can_restart=lambda: not _training_or_busy(api))
             except Exception: pass
             time.sleep(every)
     threading.Thread(target=run, daemon=True, name="crowdgpt-idle-update").start()

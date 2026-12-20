@@ -45,7 +45,9 @@ def _load_hw_cache():
 
 def _hw_warmup(api, check_updates):
     """Probe the hardware and check for an update. The heavy part is a CHILD
-    process, so this thread only waits on a pipe (GIL released) and the UI stays live."""
+    process, so this thread only waits on a pipe (GIL released) and the UI stays live.
+    In 'auto' mode a newer signed release is installed and the client restarts without resuming training,
+    unless an upload, a round or a repair is running or starts while the update is checked."""
     hwprobe._WARMUP["active"] = True
     try:
         hwprobe._probe_backends_now(api)
@@ -56,7 +58,13 @@ def _hw_warmup(api, check_updates):
             _m = update_policy._update_mode()
             if _m == "ask": update_policy._offer_update(api.emit)
             elif _m == "auto" and launcher.check_for_update():
-                log.info("[update] new version staged; it applies at the next round boundary")
+                if update_policy._training_or_busy(api):
+                    log.info("[update] update installed; restarting once the current work finishes")
+                else:
+                    log.info("[update] updated to a new version — restarting...")
+                    try: api.emit('log', "🔄 Updated to a new version — restarting...")
+                    except Exception: pass
+                    launcher._restart_self(resume_training=False)
     except Exception:
         pass
     hwprobe._WARMUP["active"] = False

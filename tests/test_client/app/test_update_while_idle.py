@@ -1,5 +1,6 @@
-"""An open window that trains nothing looks for a newer release now and then and shows the update notice. It never
-restarts by itself: somebody may have stopped training to use the computer, and the window would pop up over it."""
+"""An open window that trains nothing looks for a newer release now and then. In 'ask' mode it shows the update
+notice; in 'auto' mode it installs the release and restarts, without resuming training. It stays put while a
+round, an upload or a repair runs, and checks again right before the restart."""
 import sys
 import threading
 import unittest
@@ -18,63 +19,99 @@ def thread(alive):
 
 
 class IdleLook(unittest.TestCase):
-    def _run(self, looks=1, mode="auto", training=None, uploading=False, remote="9.9", fetch=None):
-        """Run the loop for some looks; returns (events, sleeps, fetches)."""
-        events, sleeps = [], []
-        api = SimpleNamespace(thread=training, emit=lambda ev, data: events.append((ev, data.get("version"))))
+    def _run(self, looks=1, mode="auto", training=None, uploading=False, remote="9.9", fetch=None, install=False,
+             on_check=None, during_pause=None):
+        """Run the loop for some looks; returns the events, sleeps and mocks."""
+        events, sleeps, state = [], [], {"uploading": uploading}
+        api = SimpleNamespace(thread=training,
+                              emit=lambda ev, data=None: events.append(
+                                  (ev, data.get("version") if isinstance(data, dict) else data)))
 
         def sleep(s):
-            sleeps.append(s)
-            if len(sleeps) > looks: raise Done
+            if s in (60.0, 1800.0):
+                sleeps.append(s)
+                if len(sleeps) > looks: raise Done
+            elif s == 2 and during_pause is not None:
+                during_pause(api, state)
         fetched = mock.Mock(side_effect=fetch or (lambda: (remote, "h", "h")))
+
+        def check():
+            if on_check is not None: on_check(api, state)
+            return install
         started = {}
         fake_thread = lambda target, **kw: SimpleNamespace(start=lambda: started.update(kw, target=target))
         with mock.patch.object(client.update_policy, "_update_mode", lambda: mode), \
-             mock.patch.object(client.upload, "_upload_active", lambda: uploading), \
+             mock.patch.object(client.upload, "_upload_active", lambda: state["uploading"]), \
              mock.patch.object(client, "_fetch_remote_version", fetched), \
              mock.patch.object(client.update_policy, "_UPDATE_PROMPTED", set()), \
+             mock.patch.object(client.update_policy, "_UPDATE_APPROVED", threading.Event()), \
              mock.patch.object(client.update_policy, "time", SimpleNamespace(sleep=sleep)), \
              mock.patch.object(client.update_policy, "threading", SimpleNamespace(Thread=fake_thread)), \
-             mock.patch.object(client, "check_for_update") as install, \
+             mock.patch.object(client, "check_for_update", side_effect=check) as install_mock, \
              mock.patch.object(client, "_restart_self") as restart:
             client.update_policy._idle_update_start(api)
             self.assertTrue(started["daemon"])
             with self.assertRaises(Done): started["target"]()
-        install.assert_not_called(); restart.assert_not_called()
-        return events, sleeps, fetched.call_count
+        return SimpleNamespace(events=events, sleeps=sleeps, fetched=fetched, check=install_mock, restart=restart)
 
-    def test_a_newer_release_shows_the_notice(self):
-        for mode in ("auto", "ask"):
-            with self.subTest(mode=mode):
-                self.assertEqual(self._run(mode=mode)[0], [("update_available", "9.9")])
-
-    def test_the_notice_shows_once_per_version(self):
-        events, _, fetches = self._run(looks=3)
-        self.assertEqual(events, [("update_available", "9.9")]); self.assertEqual(fetches, 3)
+    def test_ask_shows_the_notice_once_per_version(self):
+        r = self._run(mode="ask", looks=3)
+        self.assertEqual(r.events, [("update_available", "9.9")])
+        self.assertEqual(r.fetched.call_count, 3)
+        r.check.assert_not_called(); r.restart.assert_not_called()
 
     def test_nothing_newer_shows_nothing(self):
-        self.assertEqual(self._run(remote=client.CLIENT_VERSION)[0], [])
+        self.assertEqual(self._run(mode="ask", remote=client.CLIENT_VERSION).events, [])
+
+    def test_auto_installs_and_restarts_without_resuming(self):
+        r = self._run(mode="auto", install=True)
+        r.check.assert_called_once_with()
+        r.restart.assert_called_once_with(resume_training=False)
+        logs = [d for ev, d in r.events if ev == "log"]
+        self.assertTrue(any("Updated to a new version — restarting..." in line for line in logs), r.events)
+
+    def test_auto_with_nothing_to_install_stays_quiet(self):
+        r = self._run(mode="auto", install=False)
+        r.check.assert_called_once_with()
+        r.restart.assert_not_called()
+        self.assertEqual(r.events, [])
+        self.assertEqual(r.fetched.call_count, 0)
 
     def test_training_is_left_to_the_check_between_tasks(self):
-        events, _, fetches = self._run(training=thread(True))
-        self.assertEqual((events, fetches), ([], 0))
+        for mode in ("ask", "auto"):
+            with self.subTest(mode=mode):
+                r = self._run(mode=mode, training=thread(True))
+                self.assertEqual((r.events, r.fetched.call_count), ([], 0))
+                r.check.assert_not_called(); r.restart.assert_not_called()
 
     def test_a_finished_run_counts_as_idle(self):
-        self.assertEqual(self._run(training=thread(False))[0], [("update_available", "9.9")])
+        self.assertEqual(self._run(mode="ask", training=thread(False)).events, [("update_available", "9.9")])
 
     def test_waits_for_the_next_look_while_an_upload_runs(self):
-        self.assertEqual(self._run(uploading=True)[2], 0)
+        for mode in ("ask", "auto"):
+            with self.subTest(mode=mode):
+                r = self._run(mode=mode, uploading=True)
+                self.assertEqual((r.events, r.fetched.call_count), ([], 0))
+                r.check.assert_not_called(); r.restart.assert_not_called()
 
     def test_waits_for_the_next_look_while_a_repair_runs(self):
         # a repair reads the release's file list from the shared manifest: a look in the middle could swap the release
         lock = client.update_policy._REPAIR_RUNNING
         self.assertTrue(lock.acquire(blocking=False))
-        try: self.assertEqual(self._run()[2], 0)
+        try:
+            for mode in ("ask", "auto"):
+                with self.subTest(mode=mode):
+                    r = self._run(mode=mode)
+                    self.assertEqual((r.events, r.fetched.call_count), ([], 0))
+                    r.check.assert_not_called(); r.restart.assert_not_called()
         finally: lock.release()
 
     def test_off_and_unanswered_never_look(self):
         for mode in ("off", "pending"):
-            with self.subTest(mode=mode): self.assertEqual(self._run(mode=mode)[2], 0)
+            with self.subTest(mode=mode):
+                r = self._run(mode=mode)
+                self.assertEqual(r.fetched.call_count, 0)
+                r.check.assert_not_called(); r.restart.assert_not_called()
 
     def test_a_failed_look_does_not_end_the_loop(self):
         answers = iter([OSError("no network"), ("9.9", "h", "h")])
@@ -83,11 +120,42 @@ class IdleLook(unittest.TestCase):
             a = next(answers)
             if isinstance(a, Exception): raise a
             return a
-        self.assertEqual(self._run(looks=2, fetch=fetch)[0], [("update_available", "9.9")])
+        self.assertEqual(self._run(mode="ask", looks=2, fetch=fetch).events, [("update_available", "9.9")])
 
     def test_the_first_look_is_soon_and_the_rest_are_rare(self):
-        sleeps = self._run(looks=3)[1]
+        sleeps = self._run(mode="ask", looks=3).sleeps
         self.assertLessEqual(sleeps[0], 120); self.assertTrue(all(s >= 900 for s in sleeps[1:]), sleeps)
+
+    def test_training_starting_during_the_check_keeps_the_client_up(self):
+        r = self._run(mode="auto", install=True,
+                      on_check=lambda api, state: setattr(api, "thread", thread(True)))
+        r.check.assert_called_once_with()
+        r.restart.assert_not_called()
+
+    def test_upload_starting_during_the_check_keeps_the_client_up(self):
+        r = self._run(mode="auto", install=True,
+                      on_check=lambda api, state: state.__setitem__("uploading", True))
+        r.check.assert_called_once_with()
+        r.restart.assert_not_called()
+
+    def test_training_or_upload_starting_during_the_restart_pause_keeps_the_client_up(self):
+        def training(api, state): api.thread = thread(True)
+        def uploading(api, state): state["uploading"] = True
+        for name, during in (("training", training), ("upload", uploading)):
+            with self.subTest(name):
+                r = self._run(mode="auto", install=True, during_pause=during)
+                r.check.assert_called_once_with()
+                r.restart.assert_not_called()
+
+    def test_repair_starting_during_the_restart_pause_keeps_the_client_up(self):
+        lock = client.update_policy._REPAIR_RUNNING
+        try:
+            r = self._run(mode="auto", install=True,
+                          during_pause=lambda api, state: lock.acquire(blocking=False))
+            r.check.assert_called_once_with()
+            r.restart.assert_not_called()
+        finally:
+            if lock.locked(): lock.release()
 
 
 class Window(unittest.TestCase):
