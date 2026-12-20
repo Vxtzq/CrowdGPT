@@ -149,6 +149,7 @@ crowdgpt --web --no-browser           # dashboard on http://127.0.0.1:8765
 | `--vram-gb N` | `CROWDGPT_VRAM_GB` | VRAM the client plans to use |
 | `--no-engram` | `CROWDGPT_ENGRAM=0` | Does not train the engram table |
 | `--no-update` | `CROWDGPT_NO_UPDATE=1` | Skips the update check |
+| `--update` | | Check for and install a newer signed release, then exit |
 | `--doctor` | | Read-only check of the install, hardware and network; `--json` for a report |
 
 `crowdgpt --help` lists every option. The rest are described on [Command line](https://crowdgpt.net/docs/command-line/), [Environment variables](https://crowdgpt.net/docs/environment-variables/) and [Several GPUs](https://crowdgpt.net/docs/several-gpus/).

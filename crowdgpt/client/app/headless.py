@@ -164,7 +164,10 @@ def _run_headless(args, emit, dashboard=None, control=None):
         log.info(f"Round {round_count}" + (f"/{max_rounds}" if max_rounds else ""))
         try: rounds.run_single_round_wrapper(args.server, auth_token, stop_event, emit, stop_after=sac)
         except errors.AuthRejected: return 2
-        except errors.CoordinatorRejected:
+        except errors.CoordinatorRejected as e:
+            if getattr(e, "status", None) == 426 and not getattr(args, "no_update", False):
+                try: update_policy._check_updates_between_rounds(emit, lambda: stop_event.is_set() or sac.is_set())
+                except Exception: pass
             upload._join_upload(stop_event, timeout=(15.0 if stop_event.is_set() else None)); return 7   # let an earlier round's upload finish; if the user quit, wait at most 15s (a second Ctrl+C force-quits)
         except errors.CohortAbort as e:
             if isinstance(e, errors.CohortKernelAbort):

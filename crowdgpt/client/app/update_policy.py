@@ -1,5 +1,5 @@
 """Update consent (off / ask / auto), the between-rounds update check (it waits for the upload in flight before it installs), and the look for a newer release while the window is idle"""
-import json, logging, os, threading, time
+import json, logging, os, sys, threading, time
 import torch
 
 from crowdgpt.client.core import launcher, storage, package_state
@@ -62,6 +62,32 @@ def _no_update_env():
         log.warning(ROCM_AUTOUPDATE_DEPRECATED)
     rocm_off = rocm == "0" and bool(getattr(torch.version, "hip", None))
     return os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1" or rocm_off
+
+def run_update_cli(out=None, err=None):
+    """One-shot update for `crowdgpt --update`: check, install, print the outcome; ignores the saved policy."""
+    out = out if out is not None else sys.stdout
+    err = err if err is not None else sys.stderr
+    old_level = log.level
+    # Update helpers log their own timestamped warning/info lines for the GUI/idle paths; the CLI already
+    # prints the outcome once, so silence them here and restore the logger level afterwards. An explicit
+    # --debug run keeps the helper logs because the caller asked for them.
+    quiet = not log.isEnabledFor(logging.DEBUG)
+    if quiet: log.setLevel(logging.CRITICAL + 1)
+    try:
+        with launcher._UPDATE_LOCK:
+            version, files, kind, reason = launcher._newer_release_full()
+            if not version:
+                if kind:
+                    msg = f"Update refused: {reason}" if kind == "refused" else f"Update check failed: {reason}"
+                    print(msg, file=err); return 1
+                print(f"CrowdGPT {launcher.CLIENT_VERSION} is up to date.", file=out); return 0
+            if not launcher._apply_update(files):
+                _kind, _reason = launcher._update_last_error()
+                print(f"Update refused: {_reason or 'could not write update files'}", file=err); return 1
+        print(f"Updated CrowdGPT {launcher.CLIENT_VERSION} -> {version}. Restart any running CrowdGPT window to use it.", file=out)
+        return 0
+    finally:
+        log.setLevel(old_level)
 
 def _offer_update(emit=None):
     """'Ask' mode: announce a newer signed release once per version; nothing is downloaded or installed."""

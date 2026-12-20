@@ -29,6 +29,7 @@ def parse_args():
     p.add_argument("--rounds", type=int, default=0)
     p.add_argument("--no-tokenizer", action="store_true")
     p.add_argument("--no-update", action="store_true", help="skip update checks (or env CROWDGPT_NO_UPDATE=1)")
+    p.add_argument("--update", action="store_true", help="check for and install a newer signed release, then exit")
     p.add_argument("--no-engram", action="store_true")
     p.add_argument("--paradigm", default=os.environ.get("CROWDGPT_PARADIGM", ""),
                    choices=("", "backprop", "solo", "relora", "dust", "mosaic"),
