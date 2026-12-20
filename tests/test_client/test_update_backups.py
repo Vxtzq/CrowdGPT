@@ -70,10 +70,15 @@ class Prune(_Home):
 
     def test_old_copies_go_next_to_client_py_and_in_the_package_folder(self):
         old = 2 * DAY
-        for name in ("client.py.bak", "client.html.bak", "crowdgpt/client/app/gui.py.bak", "crowdgpt/__init__.py.bak", "crowdgpt/client/x.py.new"):
+        for name in ("client.py.bak", "client.html.bak", "crowdgpt/client/app/gui.py.bak", "crowdgpt/client/x.py.new"):
             self.put(name, "x", age=old)
         self._prune()
         self.assertEqual(sorted(p.relative_to(self.home).as_posix() for p in self.home.rglob("*") if p.is_file()), [])
+
+    def test_a_copy_outside_the_release_folder_stays(self):
+        self.put("crowdgpt/ng/notes.py.bak", "x", age=5 * DAY); self.put("crowdgpt/hivemind/a.py.bak", "x", age=5 * DAY)
+        self._prune()
+        self.assertEqual(self.baks(), ["crowdgpt/hivemind/a.py.bak", "crowdgpt/ng/notes.py.bak"])
 
     def test_a_copy_younger_than_24_h_stays(self):
         self.put("client.py.bak", "x", age=DAY - 600); self.put("crowdgpt/client/app/gui.py.bak", "x", age=60)

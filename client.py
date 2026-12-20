@@ -1016,7 +1016,10 @@ def _install_package_locked(base, fetched, release, backup):
     for name in sorted((_signed_files_on_disk(base, roots) | set(kept)) - set(extra)):
         try:
             if _file_hash(base / name) in kept.get(name, ()): (base / name).unlink()
-            elif backup: os.replace(base / name, base / (name + ".bak"))
+            elif backup:
+                bak = base / (name + ".bak"); os.replace(base / name, bak)
+                try: os.utime(str(bak), None)       # a rename keeps the old date: dated now, or the 24 h clean-up would take someone's file
+                except OSError: pass
         except OSError: pass
     # A run that was killed between writing a file and renaming it left its temporary copy behind.
     for stale in (base / PACKAGE).rglob("*.new"):
