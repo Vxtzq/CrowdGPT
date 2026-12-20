@@ -35,6 +35,7 @@ HEADLESS=0
 DEBUG=0
 KEEP_OPEN=0
 DIR_EXPLICIT=0
+OWNED=0   # 1: the checkout is the installer's own folder (not the one the script was run from)
 
 if [ -t 1 ]; then
     BOLD=$'\033[1m'; RED=$'\033[31m'; GREEN=$'\033[32m'
@@ -131,29 +132,61 @@ if [[ "$DIR_EXPLICIT" -eq 1 ]]; then
     if [[ ! -d "$REPO_DIR/.git" ]]; then
         [[ -e "$REPO_DIR" ]] && die "$REPO_DIR exists but is not a git repo."
         log "Cloning $REPO_URL into $REPO_DIR ..."
-        git clone "$REPO_URL" "$REPO_DIR" || die "git clone failed"
+        git clone -b release "$REPO_URL" "$REPO_DIR" || die "git clone failed"
+    else
+        OWNED=1
     fi
 elif [[ -f "$SCRIPT_DIR/client.py" && -d "$SCRIPT_DIR/.git" ]]; then
     REPO_DIR="$SCRIPT_DIR"
 elif [[ -f "client.py" && -d ".git" ]]; then
     REPO_DIR="$PWD"
 elif [[ -d "$REPO_DIR/.git" ]]; then
-    :
+    OWNED=1
 else
     [[ -e "$REPO_DIR" ]] && die "$REPO_DIR exists but is not a git repo."
     log "Cloning $REPO_URL into $REPO_DIR ..."
-    git clone "$REPO_URL" "$REPO_DIR" || die "git clone failed"
+    git clone -b release "$REPO_URL" "$REPO_DIR" || die "git clone failed"
 fi
 cd "$REPO_DIR"
 
-BRANCH="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo main)"
+# `release` holds the signed releases; `main` is the development branch. An install the installer made
+# (an earlier one cloned `main`) follows `release`; a checkout the script was run from, or any other
+# branch, is left on what it is. Rerunning the installer from inside an old install (cd ~/CrowdGPT && bash
+# install.sh) must not turn it into a development build: a checkout on `main` whose HEAD is an ancestor of
+# origin/release is an old install (it sits on an old release commit; unreleased work is not in
+# `release`), so it counts as the installer's own.
+git fetch --all --prune --tags || die "git fetch failed"
+BRANCH="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo release)"
+if [[ "$OWNED" -eq 0 && "$BRANCH" == "main" ]] \
+   && git merge-base --is-ancestor HEAD origin/release 2>/dev/null; then
+    OWNED=1
+fi
+SWITCH=0
+if [[ "$OWNED" -eq 1 && "$BRANCH" == "main" ]]; then BRANCH=release; SWITCH=1; fi
+if [[ "$OWNED" -eq 0 && "$BRANCH" == "main" ]]; then
+    warn "$REPO_DIR is on 'main', the development branch: it is a development build and never updates itself."
+    warn "Installs follow 'release', the branch of signed releases. To switch: git -C '$REPO_DIR' checkout release, then rerun."
+    warn "Continuing on 'main'."
+fi
 log "Syncing to origin/$BRANCH..."
 if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+    if [[ "$OWNED" -eq 1 ]]; then
+        die "Local changes detected in $REPO_DIR.
+  Files the client updated itself (client.py, client.html) count as local changes.
+  If you did not edit anything, run:  git -C '$REPO_DIR' stash   (or: git -C '$REPO_DIR' checkout -- .)
+  and rerun this installer, or delete '$REPO_DIR' and install again.
+  If you did edit files, commit or stash your changes first."
+    fi
     die "Local changes detected in $REPO_DIR. Commit or stash them before installing."
 fi
-git fetch --all --prune --tags || die "git fetch failed"
+if [[ "$SWITCH" -eq 1 ]]; then
+    log "Switching $REPO_DIR from main to release, the branch of signed releases (git -C '$REPO_DIR' checkout main goes back)."
+    git checkout -q -B "$BRANCH" "origin/$BRANCH" || die "git checkout of $BRANCH failed (is the release branch published?)"
+fi
 git reset --hard "origin/$BRANCH" || die "git reset failed"
 ok "Synced to $(git log -1 --format='%h %s')"
+# Set by tests/test_install/test_install_sync.py to run only the git part above; unset for users.
+if [[ -n "${CROWDGPT_INSTALL_SYNC_ONLY:-}" ]]; then exit 0; fi
 
 # ── 3. installer.py + logo discovery ──
 if [[ ! -f installer.py ]]; then

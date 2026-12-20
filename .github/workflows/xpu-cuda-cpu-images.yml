@@ -2,7 +2,7 @@ name: xpu-cuda-cpu-images
 
 on:
   push:
-    branches: [main]
+    branches: [release]
   workflow_dispatch:
     inputs:
       skip_checks:
@@ -41,7 +41,7 @@ jobs:
     needs: release
     if: >-
       ${{
-        !cancelled() && github.ref == 'refs/heads/main' &&
+        !cancelled() && github.ref == 'refs/heads/release' &&
         (github.event_name == 'workflow_dispatch' || needs.release.outputs.signed_release == 'true')
       }}
     uses: ./.github/workflows/checks.yml
@@ -50,7 +50,7 @@ jobs:
     needs: checks
     if: >-
       ${{
-        !cancelled() && github.ref == 'refs/heads/main' && (
+        !cancelled() && github.ref == 'refs/heads/release' && (
           (github.event_name == 'workflow_dispatch' && inputs.skip_checks) ||
           needs.checks.result == 'success'
         )
@@ -80,6 +80,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -129,7 +131,7 @@ jobs:
           }
 
           metadata="$RUNNER_TEMP/crowdgpt-build.json"
-          docker compose -f docker-compose.yml -f "docker-compose.$BACKEND.yml" -f - \
+          docker compose -f docker/docker-compose.yml -f "docker/docker-compose.$BACKEND.yml" -f - \
             build --print --push crowdgpt <<EOF \
             | docker buildx bake -f - --metadata-file "$metadata" crowdgpt
           services:

@@ -9,7 +9,7 @@ Setup:
 - 8 windows of 2,048 tokens per domain; documents packed with `<|endoftext|>`; same Qwen3 tokenizer for both models.
 - Reference: Qwen3-0.6B.
 - Raw data: xaviercallens/HiveMind `artifacts/experiments` (`p0_domains`). Tool to repeat it on any checkpoint:
-  `tools/domain_eval.py` (this PR).
+  `scripts/domain_eval.py` (this PR).
 
 | Domain (source) | Crowd-v1 | Qwen3-0.6B | Gap |
 |---|---|---|---|
@@ -43,7 +43,7 @@ Setup:
    The current chunks come from Ultra-FineWeb / FineWeb, so FineWeb-Edu overlaps them most. Code and math add the most
    new signal.
 2. **Keep the format.** Pre-tokenized `uint32` Qwen3 chunks with continuous packing; no client change is needed.
-3. **Track it per checkpoint** with `tools/domain_eval.py`, keeping the same windows (fixed seed) so numbers are
+3. **Track it per checkpoint** with `scripts/domain_eval.py`, keeping the same windows (fixed seed) so numbers are
    comparable. A mix change is working when the code / math / wiki gaps shrink without the own-data loss rising.
 4. **Mixing ratio** (a starting point, not measured): something like 10–20 % code and 5–10 % math, the rest web text,
    then adjust from the per-domain curves.
