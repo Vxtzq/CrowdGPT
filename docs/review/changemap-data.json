@@ -1,6 +1,6 @@
 {
  "before": "225d8c6958cb404de4fbcf804d26ac892257f8bb",
- "after": "9ec61f29dbd6bd7851d4a3bacec81584c417d9f1",
+ "after": "5869c2bdb5079be9ee4cd4d5a8b8856e5da421c8",
  "record_files": {
   "CD-001": "CD-001-package-signed-whole.md",
   "CD-002": "CD-002-apply-update-takes-two-files.md",
@@ -78,12 +78,12 @@
     },
     {
      "file": "crowdgpt/client/core/config.py",
-     "lines": "5-50",
+     "lines": "5-53",
      "symbol": "DEFAULT_SERVER"
     },
     {
      "file": "crowdgpt/client/core/throughput.py",
-     "lines": "15-40",
+     "lines": "15-42",
      "symbol": "THROUGHPUT_FILE"
     }
    ],
@@ -101,12 +101,12 @@
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "262-266",
+     "lines": "264-268",
      "symbol": "A name from another"
     }
    ],
    "coverage": "partial",
-   "question": "`core/throughput.py` (THROUGHPUT_FILE, THROUGHPUT_MIN_TRAIN_S = 120, THROUGHPUT_EMA = 0.5, one estimate per backend|GPU key) and `core/phase_timing.py` (`TimingRecorder`, `CROWDGPT_TIMING_LOG`) are one-line rows in the `core/` table. Why does the client report a measured tokens-per-second figure (`X-Client-Tokens-Per-Sec`) at all, why a 120 s minimum and a 0.5 moving average, and what is the timing log for next to `--profile-log`? Only code comments say so today.",
+   "question": "`core/throughput.py` (THROUGHPUT_FILE, THROUGHPUT_MIN_TRAIN_S = 120, THROUGHPUT_EMA = 0.5, one estimate per backend|GPU key and precision, the backend alone for DirectML) and `core/phase_timing.py` (`TimingRecorder`, `CROWDGPT_TIMING_LOG`) are one-line rows in the `core/` table. Why does the client report a measured tokens-per-second figure (`X-Client-Tokens-Per-Sec`, and since 4.33 `X-Client-Tokens-Per-Sec-Bf16` and `-Fp32`) at all, why a 120 s minimum and a 0.5 moving average, and what is the timing log for next to `--profile-log`? Only the fp32 rule of the legacy header is explained in docs (ROCM-GFX10XX-PRECISION.md, CHANGELOG); the rest only code comments say.",
    "records": [
     "CD-007"
    ]
@@ -142,7 +142,7 @@
    "after": [
     {
      "file": "crowdgpt/client/device/hardware.py",
-     "lines": "32-46",
+     "lines": "36-50",
      "symbol": "_pick_cuda_device"
     },
     {
@@ -152,7 +152,7 @@
     },
     {
      "file": "crowdgpt/client/device/vram_budget.py",
-     "lines": "11-34",
+     "lines": "12-35",
      "symbol": "install_hard_vram_cap"
     },
     {
@@ -165,7 +165,7 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "96-115",
+     "lines": "96-116",
      "symbol": "**`device/`** — The machine the client runs on"
     },
     {
@@ -226,7 +226,7 @@
     },
     {
      "file": "crowdgpt/client/model/engram.py",
-     "lines": "8-25",
+     "lines": "9-28",
      "symbol": "EngramMemory"
     },
     {
@@ -239,7 +239,7 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "116-134",
+     "lines": "117-136",
      "symbol": "**`model/`** — The model"
     },
     {
@@ -313,7 +313,7 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "136-159",
+     "lines": "138-161",
      "symbol": "**`transfer/`** — Everything that crosses the network"
     },
     {
@@ -357,12 +357,12 @@
    "after": [
     {
      "file": "crowdgpt/client/training/trainstep.py",
-     "lines": "11-44",
+     "lines": "11-54",
      "symbol": "_train_step_safe"
     },
     {
      "file": "crowdgpt/client/training/adamw.py",
-     "lines": "37-79",
+     "lines": "37-91",
      "symbol": "_build_optimizers"
     },
     {
@@ -372,7 +372,7 @@
     },
     {
      "file": "crowdgpt/client/training/rounds.py",
-     "lines": "19-98",
+     "lines": "19-107",
      "symbol": "run_single_round_wrapper"
     }
    ],
@@ -380,12 +380,12 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "161-187",
+     "lines": "163-189",
      "symbol": "**`training/`** — Training"
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "255-258",
+     "lines": "257-260",
      "symbol": "Two things are deliberately not cut further."
     }
    ],
@@ -428,7 +428,7 @@
     },
     {
      "file": "crowdgpt/client/app/jsapi.py",
-     "lines": "10-89",
+     "lines": "10-90",
      "symbol": "Api"
     },
     {
@@ -446,12 +446,12 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "208-210",
+     "lines": "210-212",
      "symbol": "**`app/`** — Front ends"
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "255-258",
+     "lines": "257-260",
      "symbol": "Two things are deliberately not cut further."
     }
    ],
@@ -490,17 +490,17 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "749-785",
+     "lines": "816-852",
      "symbol": "_ensure_package"
     },
     {
      "file": "client.py",
-     "lines": "990-995",
+     "lines": "1142-1147",
      "symbol": "phase_timing"
     },
     {
      "file": "client.py",
-     "lines": "1002-1003",
+     "lines": "1159-1160",
      "symbol": "cli.main()"
     },
     {
@@ -518,7 +518,7 @@
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "166-186",
+     "lines": "171-191",
      "symbol": "## 8. The new `client.py` checks its package"
     },
     {
@@ -582,7 +582,7 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "246-251",
+     "lines": "248-253",
      "symbol": "| `web_config` |"
     },
     {
@@ -620,17 +620,17 @@
    "after": [
     {
      "file": "crowdgpt/client/app/dash.py",
-     "lines": "1-1048",
+     "lines": "1-1193",
      "symbol": "Data"
     },
     {
      "file": "crowdgpt/client/app/dash_glue.py",
-     "lines": "13-25",
+     "lines": "14-26",
      "symbol": "_dash_start"
     },
     {
      "file": "crowdgpt/client/app/dash_glue.py",
-     "lines": "44-59",
+     "lines": "149-162",
      "symbol": "_gpu_live_start"
     }
    ],
@@ -638,7 +638,7 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "219-220",
+     "lines": "221-222",
      "symbol": "| `dash` |"
     }
    ],
@@ -705,12 +705,12 @@
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "275-284",
+     "lines": "277-286",
      "symbol": "## The rest of `crowdgpt/`"
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "368-368",
+     "lines": "370-370",
      "symbol": "| An idea that is not wired in yet |"
     }
    ],
@@ -764,12 +764,12 @@
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "267-271",
+     "lines": "269-273",
      "symbol": "- **The manifest is the list.**"
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "356-358",
+     "lines": "378-380",
      "symbol": "- A file added to `crowdgpt/client/` is signed and fetched"
     }
    ],
@@ -828,17 +828,17 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "189-205",
+     "lines": "191-207",
      "symbol": "**`training/paradigms/`** — Alternative training methods"
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "267-271",
+     "lines": "269-273",
      "symbol": "- **The manifest is the list.**"
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "365-366",
+     "lines": "367-368",
      "symbol": "| An alternative training method |"
     }
    ],
@@ -897,12 +897,12 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "267-271",
+     "lines": "269-273",
      "symbol": "- **The manifest is the list.**"
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "292-292",
+     "lines": "294-294",
      "symbol": "| `sign.py`, `sign_release.py` |"
     },
     {
@@ -963,7 +963,7 @@
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "342-346",
+     "lines": "344-348",
      "symbol": "## `docker/`"
     },
     {
@@ -1003,9 +1003,15 @@
    "problem": "client_legacy.py (the old v3.2 client, 4,457 lines) and the install_old scripts were not used by anything.",
    "after": [],
    "implementation": "Deleted. installer.py already picks the ROCm 6.0 index for old AMD cards, so install_old.* had no remaining job.",
-   "docs": [],
+   "docs": [
+    {
+     "file": "docs/ROCM_TUNING.md",
+     "lines": "139-143",
+     "symbol": "gfx906"
+    }
+   ],
    "coverage": "missing",
-   "question": "`client_legacy.py` (the v3.2 client, 4,457 lines) and `install_old.sh` / `install_old.bat` are deleted; only docs/CHANGELOG.md (the 'removed' lines) records it, and no explanatory doc mentions them. Please confirm for docs/repo-architecture.md: nothing imported `client_legacy.py`, and `installer.py` already selects the ROCm 6.0 index for gfx906 / MI50 (`wheel_note = \"gfx906 -> rocm6.0\"`), so `install_old.*` had no job left. Should anyone still on the v3.2 client be pointed anywhere?",
+   "question": "CD-022 records that nothing imported `client_legacy.py` and that `installer.py` already selects the rocm6.0 index for gfx906 / MI50, so `install_old.*` had no job left. Should anyone still on the v3.2 client be pointed anywhere, and has the gfx906 path of `installer.py` been run on a real card (CD-022 says it was only compared on paper)?",
    "records": [
     "CD-022"
    ]
@@ -1018,12 +1024,12 @@
    "after": [
     {
      "file": "tests/test_client/test_package.py",
-     "lines": "80-102",
+     "lines": "83-105",
      "symbol": "import cycle among"
     },
     {
      "file": "client.py",
-     "lines": "992-992",
+     "lines": "1144-1144",
      "symbol": "param_layout"
     }
    ],
@@ -1031,12 +1037,12 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "262-266",
+     "lines": "264-268",
      "symbol": "- **No import cycle.**"
     },
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "176-177",
+     "lines": "298-299",
      "symbol": "The client package has six areas."
     }
    ],
@@ -1075,7 +1081,7 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "370-375",
+     "lines": "393-398",
      "symbol": "Every file is downloaded from the tip of `release`"
     },
     {
@@ -1123,12 +1129,12 @@
     },
     {
      "file": "crowdgpt/client/app/dash_glue.py",
-     "lines": "13-25",
+     "lines": "14-26",
      "symbol": "dash.Dash"
     },
     {
      "file": "crowdgpt/client/device/backend_setup.py",
-     "lines": "72-76",
+     "lines": "75-79",
      "symbol": "lowmem.mx250.tiled"
     }
    ],
@@ -1136,22 +1142,22 @@
    "docs": [
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "69-70",
+     "lines": "191-192",
      "symbol": "The update no longer fetches separate helper files"
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "267-270",
+     "lines": "269-272",
      "symbol": "The manifest is the list"
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "356-358",
+     "lines": "378-380",
      "symbol": "A file added to `crowdgpt/client/` is signed and fetched"
     }
    ],
    "coverage": "partial",
-   "question": "Why were `crowd_sparse.py`, `crowd_dash.py` and the four `mx250_*.py` helpers fetched on first use, each under its own `sha256_*` manifest key, and what went wrong with that (a first use offline, code running before any check, one module downloaded at a time)? In the new code `_REMOTE_EXTRA` in `client.py` (L277-281) holds the hash of every package file, and `dash_glue.py` and `backend_setup.py` import `dash` and `lowmem.mx250.tiled` directly. The CHANGELOG only says they are \"part of the package\".",
+   "question": "Why were `crowd_sparse.py`, `crowd_dash.py` and the four `mx250_*.py` helpers fetched on first use, each under its own `sha256_*` manifest key, and what went wrong with that (a first use offline, code running before any check, one module downloaded at a time)? In the new code `_REMOTE_EXTRA` in `client.py` holds the hash of every package file, and `dash_glue.py` and `backend_setup.py` import `dash` and `lowmem.mx250.tiled` directly. The CHANGELOG says they are \"part of the package\" and that `dash.py` needs \"no download at first use and no older copy to replace\", but not what was wrong with fetching them one by one.",
    "records": [
     "CD-001"
    ]
@@ -1164,22 +1170,22 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "749-785",
+     "lines": "816-852",
      "symbol": "_ensure_package"
     },
     {
      "file": "client.py",
-     "lines": "787-790",
+     "lines": "854-857",
      "symbol": "_release_matches"
     },
     {
      "file": "client.py",
-     "lines": "792-798",
+     "lines": "859-865",
      "symbol": "_must_fetch"
     },
     {
      "file": "client.py",
-     "lines": "401-406",
+     "lines": "465-470",
      "symbol": "_local_release"
     }
    ],
@@ -1187,12 +1193,12 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "166-187",
+     "lines": "171-192",
      "symbol": "## 8. The new `client.py` checks its package"
     },
     {
      "file": "docs/guides/release-signing.md",
-     "lines": "258-272",
+     "lines": "273-287",
      "symbol": "## 6. Every start: release, update to finish, or development build"
     },
     {
@@ -1223,22 +1229,22 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "323-355",
-     "symbol": "_keep_manifest(base, PENDING_FILE)"
+     "lines": "346-381",
+     "symbol": "_keep_manifest(base, PENDING_FILE, manifest)"
     },
     {
      "file": "client.py",
-     "lines": "377-383",
+     "lines": "441-447",
      "symbol": "PENDING_FILE"
     },
     {
      "file": "client.py",
-     "lines": "408-423",
+     "lines": "472-487",
      "symbol": "_keep_manifest"
     },
     {
      "file": "client.py",
-     "lines": "425-441",
+     "lines": "490-506",
      "symbol": "_save_release"
     }
    ],
@@ -1246,17 +1252,17 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "150-157",
+     "lines": "155-162",
      "symbol": "It then leaves the signed manifest it installed from"
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "171-178",
+     "lines": "176-183",
      "symbol": "An update to finish"
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "287-291",
+     "lines": "309-313",
      "symbol": "Then the manifest that was just used is saved"
     }
    ],
@@ -1277,7 +1283,7 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "800-878",
+     "lines": "867-948",
      "symbol": "_install_package"
     }
    ],
@@ -1285,17 +1291,17 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "233-250",
+     "lines": "255-272",
      "symbol": "## 10. Download and check each package file"
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "280-293",
+     "lines": "302-315",
      "symbol": "## 12. Write the files"
     },
     {
      "file": "docs/guides/release-signing.md",
-     "lines": "274-289",
+     "lines": "289-304",
      "symbol": "## 7. Finish an update"
     }
    ],
@@ -1321,12 +1327,12 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "745-747",
+     "lines": "812-814",
      "symbol": "_PACKAGE_RETRY_DELAYS"
     },
     {
      "file": "client.py",
-     "lines": "749-785",
+     "lines": "816-852",
      "symbol": "_ensure_package"
     }
    ],
@@ -1334,12 +1340,12 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "252-278",
+     "lines": "274-300",
      "symbol": "## 11. A download fails: wait and try again"
     },
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "71-77",
+     "lines": "193-199",
      "symbol": "A failed fetch never needs a repair by hand"
     },
     {
@@ -1359,7 +1365,7 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "800-816",
+     "lines": "867-886",
      "symbol": "_download_new_client"
     }
    ],
@@ -1367,12 +1373,12 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "245-248",
+     "lines": "267-270",
      "symbol": "If the manifest describes a version **newer**"
     },
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "71-77",
+     "lines": "193-199",
      "symbol": "If a newer release was published before this one got its package"
     }
    ],
@@ -1395,30 +1401,30 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "323-327",
+     "lines": "347-351",
      "symbol": "_apply_update"
     }
    ],
-   "implementation": "It refuses a tuple of fewer than two strings and only pairs the first two with client.py and client.html. Anything after them is ignored, so an old-style third file can no longer be written.",
+   "implementation": "It refuses a tuple of fewer than two strings and only pairs the first two with client.py and client.html. A third item that is a tuple is read as the release's signed manifest (bytes, signature) and written as the handoff for the package, as `_newer_release` returns it; any other item after the first two is ignored, so an old-style third file can no longer be written.",
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "150-151",
+     "lines": "155-156",
      "symbol": "`_apply_update` refuses fewer than two"
     },
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "69-70",
+     "lines": "191-192",
      "symbol": "The update no longer fetches separate helper files"
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "402-403",
+     "lines": "425-426",
      "symbol": "changed only to drop its third file"
     }
    ],
    "coverage": "partial",
-   "question": "Why does `_apply_update` in `client.py` (L323-327) refuse a tuple of fewer than two strings but silently ignore anything after the first two, instead of refusing a third file? Is there still a caller, or an old-style updater, that can hand it `(client.py, client.html, crowd_sparse.py)`, and what is supposed to happen to that third file now that `crowd_sparse.py` is part of the package? The docs say what is refused but not who sends three files.",
+   "question": "Why does `_apply_update` in `client.py` refuse a tuple of fewer than two strings and ignore a third string, instead of refusing it, now that a third item that is a tuple is read as the signed manifest `(bytes, signature)` that `_newer_release` hands over for the handoff? Is there still a caller, or an old-style updater, that can hand it `(client.py, client.html, crowd_sparse.py)`, and what is supposed to happen to that third file now that `crowd_sparse.py` is part of the package? The docs say what is refused and that anything after the first two is ignored, but not who sends three items, nor that the third can be the manifest.",
    "records": [
     "CD-002"
    ]
@@ -1431,22 +1437,22 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "459-459",
+     "lines": "524-524",
      "symbol": "_UPDATE_HTML"
     },
     {
      "file": "client.py",
-     "lines": "527-532",
+     "lines": "592-597",
      "symbol": "_update_say"
     },
     {
      "file": "client.py",
-     "lines": "553-557",
+     "lines": "618-622",
      "symbol": "_update_status"
     },
     {
      "file": "client.py",
-     "lines": "559-599",
+     "lines": "624-664",
      "symbol": "_package_progress"
     }
    ],
@@ -1454,12 +1460,12 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "189-215",
+     "lines": "211-237",
      "symbol": "## 9. Show the update screen"
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "342-343",
+     "lines": "364-365",
      "symbol": "Nothing is executed before it is verified"
     },
     {
@@ -1481,22 +1487,22 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "612-622",
+     "lines": "677-687",
      "symbol": "_update_screen_mode"
     },
     {
      "file": "client.py",
-     "lines": "624-639",
+     "lines": "689-704",
      "symbol": "_update_screen_address"
     },
     {
      "file": "client.py",
-     "lines": "641-691",
+     "lines": "706-756",
      "symbol": "_update_screen_serve"
     },
     {
      "file": "client.py",
-     "lines": "693-700",
+     "lines": "758-765",
      "symbol": "_update_screen_open"
     }
    ],
@@ -1504,7 +1510,7 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "198-200",
+     "lines": "220-222",
      "symbol": "In the browser, when the client runs with `--web`"
     },
     {
@@ -1514,12 +1520,12 @@
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "301-305",
+     "lines": "323-327",
      "symbol": "and the page reloads itself"
     }
    ],
    "coverage": "partial",
-   "question": "Why does `_update_screen_serve` in `client.py` (L641-691) retry a busy port every 3 s (`stop.wait(3.0)`), say so once on the terminal, and carry on with the download, instead of choosing another port or stopping the update? What is the usual case: an earlier client still holding 8765, or another GPU's web UI? The docs describe the page and its GET-only status, but not what a volunteer sees when the port is taken.",
+   "question": "Why does `_update_screen_serve` in `client.py` retry a busy port every 3 s (`stop.wait(3.0)`), say so once on the terminal, and carry on with the download, instead of choosing another port or stopping the update? What is the usual case: an earlier client still holding 8765, or another GPU's web UI? The docs describe the page and its GET-only status, but not what a volunteer sees when the port is taken.",
    "records": [
     "CD-003"
    ]
@@ -1534,7 +1540,7 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "702-743",
+     "lines": "767-810",
      "symbol": "_update_screen_desktop"
     }
    ],
@@ -1542,22 +1548,22 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "194-196",
+     "lines": "216-218",
      "symbol": "In the desktop window:"
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "301-302",
+     "lines": "323-324",
      "symbol": "In the desktop window the client now restarts once more"
     },
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "98-100",
+     "lines": "220-222",
      "symbol": "Known limits"
     }
    ],
    "coverage": "partial",
-   "question": "Why does `_update_screen_desktop` in `client.py` (L702-743) run the fetch in a worker thread and restart the client afterwards, instead of opening the real window in the same process? Its docstring says \"pywebview starts once per process\": is that a pywebview/Qt limit on a second `webview.start()`? And why does closing the window exit with \"it continues at the next start\" rather than finishing the fetch in the background? The docs say the client restarts but not why it has to.",
+   "question": "Why does `_update_screen_desktop` in `client.py` run the fetch in a worker thread and restart the client afterwards, instead of opening the real window in the same process? Its docstring says \"pywebview starts once per process\": is that a pywebview/Qt limit on a second `webview.start()`? And why does closing the window exit with \"it continues at the next start\" rather than finishing the fetch in the background? The docs say the client restarts but not why it has to.",
    "records": [
     "CD-004"
    ]
@@ -1570,17 +1576,17 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "477-500",
+     "lines": "542-565",
      "symbol": "UPD_I18N"
     },
     {
      "file": "client.py",
-     "lines": "535-539",
+     "lines": "600-604",
      "symbol": "_UPDATE_REASONS"
     },
     {
      "file": "client.py",
-     "lines": "541-547",
+     "lines": "606-612",
      "symbol": "_update_reason_key"
     }
    ],
@@ -1588,12 +1594,12 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "217-226",
+     "lines": "239-248",
      "symbol": "**Language.**"
     },
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "92-97",
+     "lines": "214-219",
      "symbol": "The update screen is translated"
     }
    ],
@@ -1644,7 +1650,7 @@
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "301-305",
+     "lines": "323-327",
      "symbol": "and the page reloads itself"
     }
    ],
@@ -1686,7 +1692,7 @@
     },
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "44-46",
+     "lines": "166-168",
      "symbol": "A headless client with the update policy"
     },
     {
@@ -1724,19 +1730,19 @@
    "implementation": "The code moved to `update_policy.py` unchanged: any value logs the deprecation warning once, and only `0` on a ROCm build acts as CROWDGPT_NO_UPDATE=1. The Docker entrypoint still drops an empty value.",
    "docs": [
     {
-     "file": "README.md",
-     "lines": "418-418",
-     "symbol": "**AMD (ROCm) installs update like the others.**"
-    },
-    {
      "file": "DOCKER.md",
-     "lines": "415-415",
+     "lines": "415",
      "symbol": "CROWDGPT_ROCM_AUTOUPDATE"
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "108-111",
+     "lines": "113-116",
      "symbol": "ROCm builds of PyTorch update like the others"
+    },
+    {
+     "file": "docs/ROCM_TUNING.md",
+     "lines": "46",
+     "symbol": "CROWDGPT_ROCM_AUTOUPDATE"
     }
    ],
    "coverage": "explained",
@@ -1784,7 +1790,7 @@
     },
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "52-56",
+     "lines": "174-178",
      "symbol": "now clone it explicitly (`git clone -b release`)"
     }
    ],
@@ -1823,7 +1829,7 @@
    "docs": [
     {
      "file": "docs/guides/release-signing.md",
-     "lines": "237-237",
+     "lines": "252-252",
      "symbol": "counts as the installer's own, so rerunning the installer from inside it switches it to `release`"
     },
     {
@@ -1833,7 +1839,7 @@
     },
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "52-62",
+     "lines": "174-184",
      "symbol": "an existing install they made on `main` is switched to `release`"
     }
    ],
@@ -1877,7 +1883,7 @@
    "docs": [
     {
      "file": "docs/guides/release-signing.md",
-     "lines": "237-237",
+     "lines": "252-252",
      "symbol": "Local changes detected"
     },
     {
@@ -1918,7 +1924,7 @@
     }
    ],
    "coverage": "partial",
-   "question": "Why is the whole `crowdgpt` folder in `UPDATABLE` in `docker/docker-entrypoint.sh` (L74-76), copied as a real copy into `/data/client` and replaced only when the image's `CLIENT_VERSION` is newer, while the rest of `/app` is only symlinked? What breaks if `crowdgpt/` stays a link into the image (an update would write package files into the image layer and lose them with the container)? Also, `crowdgpt/ng` and `crowdgpt/hivemind` are not signed but are copied too: intended? DOCKER.md section 7 says the updater replaces `client.py` and `client.html` and that the updated `client.py` brings its code, but never says the package lives in the volume.",
+   "question": "Why is the whole `crowdgpt` folder in `UPDATABLE` in `docker/docker-entrypoint.sh`, copied as a real copy into `/data/client` and replaced only when the image's `CLIENT_VERSION` is newer, while the rest of `/app` is only symlinked? What breaks if `crowdgpt/` stays a link into the image (an update would write package files into the image layer and lose them with the container)? Also, `crowdgpt/ng` and `crowdgpt/hivemind` are not signed but are copied too: intended? DOCKER.md section 7 says the updater replaces `client.py` and `client.html` and that the updated `client.py` brings its code, but never says the package lives in the volume.",
    "records": [
     "CD-006"
    ]
@@ -2001,22 +2007,22 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "294-297",
+     "lines": "318-321",
      "symbol": "expires"
     },
     {
      "file": "client.py",
-     "lines": "283-297",
+     "lines": "298-321",
      "symbol": "_fetch_remote_version"
     },
     {
      "file": "crowdgpt/client/app/doctor_probes.py",
-     "lines": "55-63",
+     "lines": "56-64",
      "symbol": "_doctor_update_probe"
     },
     {
      "file": "crowdgpt/client/app/doctor_report.py",
-     "lines": "150-156",
+     "lines": "158-164",
      "symbol": "Updates"
     }
    ],
@@ -2029,7 +2035,7 @@
     },
     {
      "file": "docs/guides/release-signing.md",
-     "lines": "246-246",
+     "lines": "261-261",
      "symbol": "never a downgrade, so an old signed release cannot be replayed"
     }
    ],
@@ -2068,7 +2074,7 @@
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "128-131",
+     "lines": "133-136",
      "symbol": "carries a malformed hash or path"
     }
    ],
@@ -2112,12 +2118,12 @@
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "267-270",
+     "lines": "269-272",
      "symbol": "Nothing in `client.py` names a path of the release"
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "356-358",
+     "lines": "378-380",
      "symbol": "is signed and fetched with the next release"
     }
    ],
@@ -2132,7 +2138,7 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "787-790",
+     "lines": "854-857",
      "symbol": "_release_matches"
     },
     {
@@ -2172,12 +2178,12 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "385-399",
+     "lines": "449-463",
      "symbol": "_signed_manifest"
     },
     {
      "file": "client.py",
-     "lines": "401-406",
+     "lines": "465-470",
      "symbol": "_local_release"
     }
    ],
@@ -2185,7 +2191,7 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "309-323",
+     "lines": "331-345",
      "symbol": "The manifest on disk is only believed if its signature verifies"
     },
     {
@@ -2195,12 +2201,12 @@
     },
     {
      "file": "docs/guides/release-signing.md",
-     "lines": "268-268",
+     "lines": "283-283",
      "symbol": "A manifest on disk counts only if its signature verifies"
     }
    ],
    "coverage": "partial",
-   "question": "`_signed_manifest` in `client.py` (L385-399) retries the signature with CRLF turned into LF \"for a Windows checkout\". `.gitattributes` already pins `docs/version.txt` and `.sig` to LF (release-signing.md says so), so which checkouts still contain CRLF there (an install made before `.gitattributes`, `core.autocrlf` set by hand)? Is the retry only a safety net, and does the same rule apply to `crowdgpt/release.txt`? The guides explain the signature rule and the hash rule for CRLF, not this retry.",
+   "question": "`_signed_manifest` in `client.py` retries the signature with CRLF turned into LF (\"a git checkout that converts line ends hands over CRLF; what was signed has LF\"). `.gitattributes` already pins `docs/version.txt` and `.sig` to LF (release-signing.md says so), so which checkouts still contain CRLF there (an install made before `.gitattributes`, `core.autocrlf` set by hand)? Is the retry only a safety net, and does the same rule apply to `crowdgpt/release.txt`? The guides explain the signature rule and the hash rule for CRLF, not this retry.",
    "records": [
     "CD-058"
    ]
@@ -2350,7 +2356,7 @@
     },
     {
      "file": "scripts/sign_release.py",
-     "lines": "193-221",
+     "lines": "194-222",
      "symbol": "cmd_verify"
     }
    ],
@@ -2384,7 +2390,7 @@
    "after": [
     {
      "file": ".github/workflows/checks.yml",
-     "lines": "76-81",
+     "lines": "106-113",
      "symbol": "Release signature matches client files"
     }
    ],
@@ -2428,7 +2434,7 @@
     },
     {
      "file": ".github/workflows/rocm-images.yml",
-     "lines": "106-108",
+     "lines": "108-110",
      "symbol": "scripts/sign_release.py verify"
     },
     {
@@ -2476,12 +2482,12 @@
     },
     {
      "file": "client.py",
-     "lines": "401-406",
+     "lines": "465-470",
      "symbol": "_local_release"
     },
     {
      "file": "client.py",
-     "lines": "997-997",
+     "lines": "1149-1149",
      "symbol": "_note_package_state"
     }
    ],
@@ -2499,7 +2505,7 @@
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "309-328",
+     "lines": "331-350",
      "symbol": "## 13. Compare the files on disk with the release"
     }
    ],
@@ -2514,17 +2520,17 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "749-785",
+     "lines": "816-852",
      "symbol": "_ensure_package"
     },
     {
      "file": "client.py",
-     "lines": "787-798",
+     "lines": "854-865",
      "symbol": "_release_matches"
     },
     {
      "file": "client.py",
-     "lines": "792-798",
+     "lines": "859-865",
      "symbol": "_must_fetch"
     }
    ],
@@ -2532,7 +2538,7 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "166-187",
+     "lines": "171-192",
      "symbol": "## 8. The new `client.py` checks its package"
     },
     {
@@ -2601,7 +2607,7 @@
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "113-124",
+     "lines": "118-129",
      "symbol": "**Dev mode.**"
     }
    ],
@@ -2655,17 +2661,17 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "891-942",
+     "lines": "961-1016",
      "symbol": "_repair"
     },
     {
      "file": "client.py",
-     "lines": "800-806",
+     "lines": "867-874",
      "symbol": "_install_package"
     },
     {
      "file": "client.py",
-     "lines": "855-855",
+     "lines": "925-925",
      "symbol": "backup and"
     },
     {
@@ -2703,22 +2709,22 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "944-961",
+     "lines": "1018-1035",
      "symbol": "_repair_cli"
     },
     {
      "file": "client.py",
-     "lines": "963-965",
+     "lines": "1114-1116",
      "symbol": "_repair_cli"
     },
     {
      "file": "client.py",
-     "lines": "916-927",
+     "lines": "986-997",
      "symbol": "newer"
     },
     {
      "file": "client.py",
-     "lines": "864-871",
+     "lines": "934-941",
      "symbol": "elif backup"
     }
    ],
@@ -2756,12 +2762,12 @@
     },
     {
      "file": "client.html",
-     "lines": "527-527",
+     "lines": "571-571",
      "symbol": "dev-notice"
     },
     {
      "file": "client.html",
-     "lines": "1050-1068",
+     "lines": "1132-1150",
      "symbol": "renderDevNotice"
     }
    ],
@@ -2794,17 +2800,17 @@
    "after": [
     {
      "file": "client.html",
-     "lines": "722-726",
+     "lines": "778-782",
      "symbol": "repair-confirm"
     },
     {
      "file": "client.html",
-     "lines": "1069-1075",
+     "lines": "1151-1157",
      "symbol": "repairResult"
     },
     {
      "file": "client.html",
-     "lines": "1076-1091",
+     "lines": "1158-1173",
      "symbol": "dev-repair"
     }
    ],
@@ -2885,7 +2891,7 @@
     },
     {
      "file": "crowdgpt/client/app/doctor_probes.py",
-     "lines": "30-32",
+     "lines": "31-33",
      "symbol": "_doctor_package_probe"
     }
    ],
@@ -2933,7 +2939,7 @@
    "implementation": "Adding --repair makes --re ambiguous, so argparse refuses it; --reg and the full names still work. Nothing was written to keep the old abbreviation.",
    "docs": [],
    "coverage": "missing",
-   "question": "Only docs/CHANGELOG.md:117-118 records that `--re` stopped abbreviating `--register` once `--repair` was added in `crowdgpt/client/app/arguments.py`; no guide or README says so. Is that a deliberate, documented CLI break (and should README/`--help` tell users to write `--reg` or the full name), or an accepted side effect that needs no more than the changelog line?",
+   "question": "Only docs/CHANGELOG.md (line 240) and CD-071 record that `--re` stopped abbreviating `--register` once `--repair` was added in `crowdgpt/client/app/arguments.py`; neither the README, the command-line page nor `--help` says to write `--reg` or the full name. Is that a deliberate, documented CLI break, or an accepted side effect that needs no more than the changelog line?",
    "records": [
     "CD-071"
    ]
@@ -2954,20 +2960,20 @@
    "after": [
     {
      "file": "crowdgpt/client/training/degrade_ladder.py",
-     "lines": "46-52",
+     "lines": "47-53",
      "symbol": "_ladder_host_ram_ok"
     }
    ],
    "implementation": "Before to_cpu_only, rung 6 calls offload_plan._ladder_host_ram_ok(m, False, 0, emit, engram_on_gpu=False). If it fails the rung logs that it would exceed the RAM reserve and is skipped. The guard's own code is the one ported from main.",
    "docs": [
     {
-     "file": "README.md",
-     "lines": "377",
+     "file": "docs/docs/environment-variables/index.html",
+     "lines": "30",
      "symbol": "CROWDGPT_HOST_RAM_GUARD"
     }
    ],
    "coverage": "partial",
-   "question": "The README row for `CROWDGPT_HOST_RAM_GUARD` says the guard refuses placements and VRAM-degrade rungs that would leave less than the reserve free, to avoid a swap freeze. It does not say that rung 6 (hard CPU-only fallback in `crowdgpt/client/training/degrade_ladder.py`) is now guarded, nor what happens when it is skipped (the ladder moves on to `continue`, with the log \"rung 6 (CPU-only) would exceed the RAM reserve; skipping\"). No doc describes the ladder rungs at all. What happens to the round when the last rung is skipped, and why is rung 6 asked with `engram_on_gpu=False` and no GPU layers?",
+   "question": "The environment-variables page says `CROWDGPT_HOST_RAM_GUARD` refuses plans that would leave less than the reserve free. No doc says that rung 6 (the hard CPU-only fallback in `crowdgpt/client/training/degrade_ladder.py`) is guarded too, what happens when it is skipped (the ladder moves on to `continue`, with the log \"rung 6 (CPU-only) would exceed the RAM reserve; skipping\"), or what the ladder's rungs are. What happens to the round when the last rung is skipped, and why is rung 6 asked with `engram_on_gpu=False` and no GPU layers?",
    "records": [
     "CD-083"
    ]
@@ -2988,20 +2994,20 @@
    "after": [
     {
      "file": "crowdgpt/client/training/rounds.py",
-     "lines": "132-150",
+     "lines": "157-175",
      "symbol": "_host_ram_fits"
     }
    ],
    "implementation": "After the build, run_single_round_wrapper trims the heap, then measures the model's host-RAM footprint against what is available. On failure it logs the shortfall and the ways out (free RAM, a larger --vram-gb, CROWDGPT_ENGRAM=0, CROWDGPT_HOST_RAM_GUARD=0), then ends the round, or aborts the cohort.",
    "docs": [
     {
-     "file": "README.md",
-     "lines": "377-378",
+     "file": "docs/docs/environment-variables/index.html",
+     "lines": "30",
      "symbol": "CROWDGPT_HOST_RAM_GUARD"
     }
    ],
    "coverage": "partial",
-   "question": "README's `CROWDGPT_HOST_RAM_GUARD` and `CROWDGPT_HOST_RAM_RESERVE_GB` rows give the switch, the 2 GiB default and the reason, but not the check that `run_single_round_wrapper` in `crowdgpt/client/training/rounds.py` makes after the model is built: it trims the heap first (`heap._trim_heap()`, so the transient of the build is not read as steady state), measures the model's host footprint against `_available_training_ram`, logs the shortfall with the four ways out, then ends the round, or raises `CohortAbort` in a cohort. Why abort the whole cohort rather than let this member drop out, and where should this sequence be described (TUNING-MODEL-TRAINING.md row 7/12)?",
+   "question": "After the model is built, `run_single_round_wrapper` in `crowdgpt/client/training/rounds.py` trims the heap first (so the transient of the build is not read as steady state), measures the model's host footprint against `_available_training_ram` and only logs a warning when it does not fit; the round continues because the model is already built. No doc describes this check. Why only warn here when the placement ladder refuses such plans, and where should the sequence be described (`docs/TUNING-MODEL-TRAINING.md`, rows 7 and 12)?",
    "records": [
     "CD-082"
    ]
@@ -3032,7 +3038,7 @@
    "after": [
     {
      "file": "crowdgpt/client/app/dash_glue.py",
-     "lines": "12-25",
+     "lines": "13-26",
      "symbol": "_dash_start"
     }
    ],
@@ -3045,17 +3051,17 @@
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "356-358",
+     "lines": "378-380",
      "symbol": "A file added to `crowdgpt/client/` is signed and fetched"
     },
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "69-70",
+     "lines": "191-192",
      "symbol": "crowd_dash.py"
     }
    ],
    "coverage": "partial",
-   "question": "docs/guides/autoupdate.md explains the general rule (an installed client could only replace client.py and client.html, so everything else is a signed package file) and the CHANGELOG says the helper modules are now part of the package. No guide says that the overview dashboard (`dash.py`, started by `_dash_start` in `crowdgpt/client/app/dash_glue.py`) used to be a pinned extra module (`crowd_dash.py`, `sha256_crowddash`) downloaded in a background thread at first use, nor why that design is gone. Is `CROWDGPT_DASH=0` / the `[dash] overview data disabled` fallback meant to be documented as the way to turn the overview off?"
+   "question": "The settings and environment-variables pages now document `CROWDGPT_DASH=0`, and `docs/CHANGELOG.md` says `crowd_dash.py` stopped being an extra module because `dash.py` ships inside the signed package. No guide says why the extra-module design (a pinned `sha256_crowddash`, downloaded in a background thread at first use) was dropped; should `docs/guides/autoupdate.md` say so?"
   },
   {
    "id": "Q027",
@@ -3067,7 +3073,7 @@
    "after": [
     {
      "file": "client.py",
-     "lines": "459-462",
+     "lines": "524-527",
      "symbol": "--accent-dim"
     }
    ],
@@ -3075,7 +3081,7 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "189-215",
+     "lines": "211-237",
      "symbol": "## 9. Show the update screen"
     }
    ],
@@ -3116,17 +3122,17 @@
     },
     {
      "file": "crowdgpt/client/transfer/dataset.py",
-     "lines": "39-44",
+     "lines": "41-46",
      "symbol": "MODELDATA_ENDPOINT"
     },
     {
      "file": "crowdgpt/client/transfer/weights.py",
-     "lines": "70-71",
+     "lines": "71-72",
      "symbol": "MODELDATA_ENDPOINT"
     },
     {
      "file": "crowdgpt/client/transfer/weights.py",
-     "lines": "132-139",
+     "lines": "136-143",
      "symbol": "MODELDATA_ENDPOINT"
     }
    ],
@@ -3169,9 +3175,15 @@
     }
    ],
    "implementation": "Only http(s)://host[:port] is used (a path of / at most, no user name, query or fragment). Anything else falls back to the default and the client logs one warning at start-up; importing config logs nothing.",
-   "docs": [],
+   "docs": [
+    {
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "162-164",
+     "symbol": "CROWDGPT_MODELDATA_ENDPOINT"
+    }
+   ],
    "coverage": "missing",
-   "question": "What does a user see when `CROWDGPT_MODELDATA_ENDPOINT` is mistyped? `_parse_modeldata_endpoint` in `crowdgpt/client/core/config.py` accepts only `http(s)://host[:port]` (path `/` at most, no userinfo/query/fragment), falls back to https://huggingface.co and logs one warning from `_warn_about_config` in `crowdgpt/client/app/cli.py`; only docs/CHANGELOG.md:129-131 says this. Why is a bad value ignored with a warning instead of refusing to start, and why must config import log nothing (the warning is deferred to start-up)?",
+   "question": "What does a user see when `CROWDGPT_MODELDATA_ENDPOINT` is mistyped? `_parse_modeldata_endpoint` in `crowdgpt/client/core/config.py` accepts only `http(s)://host[:port]` (path `/` at most, no userinfo/query/fragment), falls back to https://huggingface.co and logs one warning from `_warn_about_config` in `crowdgpt/client/app/cli.py`; only docs/CHANGELOG.md says this. Why is a bad value ignored with a warning instead of refusing to start, and why must config import log nothing (the warning is deferred to start-up)?",
    "records": [
     "CD-080"
    ]
@@ -3197,9 +3209,15 @@
     }
    ],
    "implementation": "_require_hf_url accepts the same origin check for https://huggingface.co and, when set, the origin of CROWDGPT_MODELDATA_ENDPOINT (scheme, host and port, no user name). Any other host is still refused and the error names both allowed origins.",
-   "docs": [],
-   "coverage": "missing",
-   "question": "Why does `_require_hf_url` in `crowdgpt/client/transfer/weights.py` accept the user's `CROWDGPT_MODELDATA_ENDPOINT` origin in addition to https://huggingface.co for coordinator-named weight URLs? The docstring gives the threat (a hostile coordinator pointing the client at a LAN host); no guide records that threat model or the same-origin rule (scheme, host, port, no userinfo), and SECURITY.md does not mention the weight-URL check. Should SECURITY.md say what the coordinator can and cannot make the client fetch, and why a user-set endpoint widens that on purpose?",
+   "docs": [
+    {
+     "file": "docs/docs/inside-the-program/index.html",
+     "lines": "69-69",
+     "symbol": "the client refuses a model from any other address"
+    }
+   ],
+   "coverage": "partial",
+   "question": "CD-081 records the threat that `_require_hf_url` guards against (a hostile coordinator naming a LAN host) and why a user-set `CROWDGPT_MODELDATA_ENDPOINT` origin is accepted too. Should SECURITY.md (or the Is-it-safe page) now say what the coordinator can and cannot make the client fetch, and that a user-set endpoint widens it on purpose?",
    "records": [
     "CD-081"
    ]
@@ -3225,9 +3243,20 @@
     }
    ],
    "implementation": "Same error and exit status 4, plus one line: use --headless (terminal) or --headless --web (browser).",
-   "docs": [],
-   "coverage": "missing",
-   "question": "Where should the pywebview requirement be documented? `run_gui` in `crowdgpt/client/app/gui.py` still exits with status 4 when the desktop window cannot open, but now also logs the way out (`--headless`, or `--headless --web`); only docs/CHANGELOG.md:153 mentions it. Is the exit status 4 / missing-pywebview case (the Qt backend is a default under `uv run crowdgpt`) meant to be in README's install or troubleshooting section?"
+   "docs": [
+    {
+     "file": "docs/docs/inside-the-program/index.html",
+     "lines": "45",
+     "symbol": "shown by pywebview"
+    },
+    {
+     "file": "docs/docs/command-line/index.html",
+     "lines": "30",
+     "symbol": "uses the browser instead of a window"
+    }
+   ],
+   "coverage": "partial",
+   "question": "Where should the pywebview requirement be documented? `run_gui` in `crowdgpt/client/app/gui.py` still exits with status 4 when the desktop window cannot open, but now also logs the way out (`--headless`, or `--headless --web`); only docs/CHANGELOG.md mentions it. Is the exit status 4 / missing-pywebview case (the Qt backend is a default under `uv run crowdgpt`) meant to be in README's install or troubleshooting section?"
   },
   {
    "id": "Q032",
@@ -3250,22 +3279,22 @@
    "after": [
     {
      "file": "installer.py",
-     "lines": "1114-1127",
+     "lines": "1463-1476",
      "symbol": "_rocminfo"
     },
     {
      "file": "installer.py",
-     "lines": "1128-1148",
+     "lines": "1477-1497",
      "symbol": "_rocm_arch_hint"
     },
     {
      "file": "installer.py",
-     "lines": "1236-1236",
+     "lines": "1585-1585",
      "symbol": "_rocm_arch_hint"
     },
     {
      "file": "installer.py",
-     "lines": "443-458",
+     "lines": "652-667",
      "symbol": "embedded_ico_bytes"
     }
    ],
@@ -3273,17 +3302,17 @@
    "docs": [
     {
      "file": "docs/ROCM_TUNING.md",
-     "lines": "90-98",
+     "lines": "136-144",
      "symbol": "gfx906"
     },
     {
      "file": "docs/ROCM_TUNING.md",
-     "lines": "115-118",
+     "lines": "171-174",
      "symbol": "HSA_OVERRIDE_GFX_VERSION"
     }
    ],
    "coverage": "partial",
-   "question": "docs/ROCM_TUNING.md explains why gfx906 is pinned to the rocm6.0 index, and mentions `HSA_OVERRIDE_GFX_VERSION` only for `arch_supported=False`. Nothing says that `installer.py` reads `rocminfo` once (`_rocminfo`) and logs a hint per architecture (`_rocm_arch_hint`: HSA_OVERRIDE_GFX_VERSION=9.0.6 for gfx906, 10.3.0 for gfx103x, 11.0.0 for gfx110x, nothing for gfx120x, a generic line otherwise), nor why those values. Where did those overrides come from, are they validated on hardware, and why is gfx120x (RX 9000) silent? Also: why does `embedded_ico_bytes` read the icon from `crowdgpt/client/app/icons.py` first, with `client.py` as fallback?",
+   "question": "docs/ROCM_TUNING.md explains why gfx906 is pinned to the rocm6.0 index and, under 'GPUs the build has no code for', what `HSA_OVERRIDE_GFX_VERSION` does (ROCm reports another target and the arch check follows it; its one example is gfx90c run as 9.0.0). Nothing says that `installer.py` reads `rocminfo` once (`_rocminfo`) and logs a hint per architecture (`_rocm_arch_hint`: HSA_OVERRIDE_GFX_VERSION=9.0.6 for gfx906, 10.3.0 for gfx103x, 11.0.0 for gfx110x, nothing for gfx120x, a generic line otherwise), nor why those values. Where did those overrides come from, are they validated on hardware, and why is gfx120x (RX 9000) silent? Also: why does `embedded_ico_bytes` read the icon from `crowdgpt/client/app/icons.py` first, with `client.py` as fallback?",
    "records": [
     "CD-078"
    ]
@@ -3304,24 +3333,30 @@
    "after": [
     {
      "file": "crowdgpt/client/app/dash_glue.py",
-     "lines": "44-64",
+     "lines": "149-167",
      "symbol": "_gpu_live_stop"
     },
     {
      "file": "crowdgpt/client/app/gui.py",
-     "lines": "171-172",
+     "lines": "176-177",
      "symbol": "_gpu_live_stop"
     },
     {
      "file": "crowdgpt/client/app/web_runner.py",
-     "lines": "63-63",
+     "lines": "64-64",
      "symbol": "_gpu_live_stop"
     }
    ],
    "implementation": "_gpu_live_start keeps a stop Event on the api and waits on it, so setting it ends the thread at once and no reading is emitted afterwards. run_gui sets it in a finally after the window closes; run_web sets it before it stops the server.",
-   "docs": [],
+   "docs": [
+    {
+     "file": "docs/repo-architecture.md",
+     "lines": "222",
+     "symbol": "dash_glue"
+    }
+   ],
    "coverage": "missing",
-   "question": "Why was a stop Event needed for the GPU-box thread started by `_gpu_live_start` in `crowdgpt/client/app/dash_glue.py`? docs/repo-architecture.md:220 only lists `dash_glue` as feeding the GPU box, and docs/CHANGELOG.md:67-68 has one line. What was observable before (a thread running after the window closed or after `run_web` stopped the server), and should the dashboard lifecycle (`_dash_start`, `_gpu_live_stop` called from `run_gui` and `run_web`) be written down somewhere?",
+   "question": "Why was a stop Event needed for the GPU-box thread started by `_gpu_live_start` in `crowdgpt/client/app/dash_glue.py`? docs/repo-architecture.md only lists `dash_glue` as feeding the GPU box, and docs/CHANGELOG.md has one line. What was observable before (a thread running after the window closed or after `run_web` stopped the server), and should the dashboard lifecycle (`_dash_start`, `_gpu_live_stop` called from `run_gui` and `run_web`) be written down somewhere?",
    "records": [
     "CD-077"
    ]
@@ -3341,9 +3376,15 @@
    "problem": "The test only pinned the version of the commit that added it, so it failed at every release.",
    "after": [],
    "implementation": "Deleted. The q4 capability it came with stays covered through its header by test_headers_advertise_engram_q4_capability.",
-   "docs": [],
+   "docs": [
+    {
+     "file": "docs/guides/autoupdate.md",
+     "lines": "370-371",
+     "symbol": "Bump `CLIENT_VERSION`"
+    }
+   ],
    "coverage": "missing",
-   "question": "A test-only deletion with no documentation to point to. Is it right that no doc needs to say that no test pins CLIENT_VERSION (`test_client_version_is_4_24` in `tests/test_engram_q4_codec.py` failed on every release), or should the maintainer-checklist in docs/guides/autoupdate.md (\"What a maintainer must keep in mind\", the CLIENT_VERSION bump) say that releases need no test edits?",
+   "question": "CD-076 records that no test pins `CLIENT_VERSION` (`test_client_version_is_4_24` failed at every release) and that a release needs no test edit. Should the maintainer checklist in docs/guides/autoupdate.md (\"What a maintainer must keep in mind\") say so too?",
    "records": [
     "CD-076"
    ]
@@ -3421,17 +3462,17 @@
    "after": [
     {
      "file": "crowdgpt/client/training/rounds.py",
-     "lines": "305-307",
+     "lines": "327-329",
      "symbol": "profiler.section(\"step\")"
     },
     {
      "file": "crowdgpt/client/training/rounds.py",
-     "lines": "312-313",
+     "lines": "334-335",
      "symbol": "profiler.section(\"optimizer\")"
     },
     {
      "file": "crowdgpt/client/training/trainstep.py",
-     "lines": "14-17",
+     "lines": "14-18",
      "symbol": "step.backward"
     },
     {
@@ -3529,14 +3570,14 @@
    "implementation": "The script copies client.py and its package to a temporary folder, makes a seeded small model and token shard (or uses the cached real weights), starts the fake coordinator, runs the unmodified client for one round in a child process, then checks the uploaded delta. Also available as the command crowdgpt-offline-round.",
    "docs": [
     {
+     "file": "README.md",
+     "lines": "130",
+     "symbol": "`uv run crowdgpt-offline-round` plays one complete round"
+    },
+    {
      "file": "docs/TUNING-MODEL-TRAINING.md",
      "lines": "151-180",
      "symbol": "### A complete round, offline"
-    },
-    {
-     "file": "README.md",
-     "lines": "308-313",
-     "symbol": "`crowdgpt-offline-round` starts a fake coordinator on localhost"
     }
    ],
    "coverage": "explained",
@@ -3732,12 +3773,12 @@
    "docs": [
     {
      "file": "README.md",
-     "lines": "262-311",
-     "symbol": "## Run locally through UV"
+     "lines": "110-128",
+     "symbol": "### From source"
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "353-354",
+     "lines": "355-356",
      "symbol": "| `pyproject.toml` | uv, pytest and coverage."
     }
    ],
@@ -3855,22 +3896,22 @@
    "after": [
     {
      "file": "tests/test_client/core/test_throughput.py",
-     "lines": "1-139",
+     "lines": "1-218",
      "symbol": "X-Client-Tokens-Per-Sec"
     },
     {
      "file": "tests/test_client/core/test_ui_prefs.py",
-     "lines": "1-123",
+     "lines": "1-143",
      "symbol": "Desktop"
     },
     {
      "file": "tests/test_client/core/test_timing.py",
-     "lines": "1-95",
+     "lines": "1-96",
      "symbol": "Tests"
     },
     {
      "file": "tests/test_client/app/test_stop_after_current.py",
-     "lines": "1-200",
+     "lines": "1-261",
      "symbol": "Stop"
     }
    ],
@@ -3878,7 +3919,7 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "305-317",
+     "lines": "307-319",
      "symbol": "Tests sit in folders that mirror what they test:"
     }
    ],
@@ -3923,22 +3964,27 @@
      "symbol": "Tests"
     },
     {
-     "file": "tests/test_site/test_loss_label.py",
-     "lines": "1-159",
-     "symbol": "public"
-    },
-    {
      "file": "tests/test_install/test_installer_icon.py",
      "lines": "1-36",
      "symbol": "__future__"
+    },
+    {
+     "file": "tests/test_site/test_site_widget_hooks.py",
+     "lines": "1-3",
+     "symbol": "\"\"\""
     }
    ],
    "implementation": "One folder per domain: test_ng, test_hivemind, test_research, test_scripts, test_install, test_docker, test_site, test_e2e. They carry a test_ prefix because a tests/client/ package would shadow client.py once tests/ is on the import path.",
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "314-320",
+     "lines": "316-322",
      "symbol": "  test_hivemind/  test_ng/  test_research/"
+    },
+    {
+     "file": "docs/repo-architecture.md",
+     "lines": "321-322",
+     "symbol": "carry a `test_` prefix"
     }
    ],
    "coverage": "explained",
@@ -3998,7 +4044,7 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "321-323",
+     "lines": "323-325",
      "symbol": "**Tests never import other tests.**"
     }
    ],
@@ -4042,7 +4088,7 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "321-323",
+     "lines": "323-325",
      "symbol": "**Tests never import other tests.**"
     }
    ],
@@ -4081,7 +4127,7 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "324-325",
+     "lines": "326-327",
      "symbol": "- Many tests load a private copy of `client.py`"
     }
    ],
@@ -4115,7 +4161,7 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "321-323",
+     "lines": "323-325",
      "symbol": "**Tests never import other tests.**"
     }
    ],
@@ -4159,7 +4205,7 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "321-323",
+     "lines": "323-325",
      "symbol": "**Tests never import other tests.**"
     }
    ],
@@ -4203,12 +4249,12 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "335-335",
+     "lines": "337-337",
      "symbol": "| `uv run pytest --cov` |"
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "353-353",
+     "lines": "355-355",
      "symbol": "| `pyproject.toml` | uv, pytest and coverage."
     }
    ],
@@ -4228,24 +4274,24 @@
    "code": [
     {
      "file": "client.py",
-     "lines": "559-599",
+     "lines": "624-664",
      "symbol": "def _package_progress"
     },
     {
      "file": "client.py",
-     "lines": "641-691",
+     "lines": "706-756",
      "symbol": "def _update_screen_serve"
     }
    ],
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "189-233",
+     "lines": "211-255",
      "symbol": "## 9. Show the update screen"
     },
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "92-98",
+     "lines": "214-220",
      "symbol": "The update screen is translated into the dashboard's five languages"
     }
    ],
@@ -4273,18 +4319,18 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "394-400",
-     "symbol": "The headless client opens a full-screen terminal dashboard on a TTY."
+     "file": "docs/docs/command-line/index.html",
+     "lines": "35-39",
+     "symbol": "The terminal screen"
     },
     {
-     "file": "README.md",
-     "lines": "407-411",
-     "symbol": "- The dashboard needs a normal UTF-8 terminal."
+     "file": "docs/repo-architecture.md",
+     "lines": "236-241",
+     "symbol": "The terminal dashboard's rendering: its panels and layout"
     }
    ],
    "coverage": "partial",
-   "question": "`DashboardPanels` draws header, training, loss graph (`_area_chart`), predictions and activity panels, but no document shows the screen or explains its layout rules: what does each panel mean, how does the layout reflow on resize, and why was a hand-drawn area chart chosen over rich's built-ins?"
+   "question": "`DashboardPanels` draws header, training, loss graph (`_area_chart`), predictions and activity panels. The command-line page shows the screen and lists its keys, but what does each panel mean, how does the layout reflow on resize (the wide and narrow layouts in `render`), and why was a hand-drawn area chart chosen over rich's built-ins?"
   },
   {
    "id": "Q045",
@@ -4296,7 +4342,7 @@
    "code": [
     {
      "file": "crowdgpt/client/app/gui.py",
-     "lines": "95-173",
+     "lines": "95-178",
      "symbol": "def run_gui"
     },
     {
@@ -4307,14 +4353,19 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "213-215",
-     "symbol": "The installer adds a `crowdgpt` command and a desktop / Start Menu shortcut."
+     "file": "docs/docs/inside-the-program/index.html",
+     "lines": "45",
+     "symbol": "shown by pywebview"
     },
     {
      "file": "docs/project-architecture.md",
-     "lines": "106-106",
+     "lines": "106",
      "symbol": "| Front ends |"
+    },
+    {
+     "file": "docs/repo-architecture.md",
+     "lines": "254-255",
+     "symbol": "Optional pywebview import"
     }
    ],
    "coverage": "partial",
@@ -4359,29 +4410,34 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "529-556",
+     "lines": "573-600",
      "symbol": "id=\"view-login\""
     },
     {
      "file": "client.html",
-     "lines": "942-942",
+     "lines": "1023-1023",
      "symbol": "function showLoginError"
     }
    ],
    "docs": [
     {
-     "file": "DOCKER.md",
-     "lines": "281-281",
-     "symbol": "With no credentials and no saved session, the page shows its login screen"
+     "file": "docs/docs/accounts/index.html",
+     "lines": "27",
+     "symbol": "How the server tells you apart"
     },
     {
-     "file": "README.md",
-     "lines": "221-221",
-     "symbol": "crowdgpt --headless --anon               # train without an account"
+     "file": "docs/docs/files/index.html",
+     "lines": "28",
+     "symbol": "Your login, settings, and anything waiting to be uploaded"
+    },
+    {
+     "file": "DOCKER.md",
+     "lines": "281",
+     "symbol": "With no credentials and no saved session, the page shows its login screen"
     }
    ],
    "coverage": "partial",
-   "question": "The login form defaults the server to `https://server.crowdgpt.net`, ticks 'Remember me' by default and offers 'continue anonymously' (`btn-anon`): what does remembering store and where, what do users lose by staying anonymous (the README says anonymous clients are told apart by IP), and which error codes does `showLoginError` map?"
+   "question": "The login form defaults the server to `https://server.crowdgpt.net`, ticks 'Remember me' by default and offers 'continue anonymously' (`btn-anon`): what exactly does remembering store beyond the login kept in `checkpoints/`, and which error codes does `showLoginError` map?"
   },
   {
    "id": "Q048",
@@ -4393,20 +4449,25 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "543-559",
+     "lines": "587-603",
      "symbol": "id=\"screen-register\""
     },
     {
      "file": "client.html",
-     "lines": "943-943",
+     "lines": "1024-1024",
      "symbol": "function showRegError"
     }
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "238-248",
-     "symbol": "Create an account without opening the desktop app:"
+     "file": "docs/docs/command-line/index.html",
+     "lines": "32",
+     "symbol": "crowdgpt --register --user NAME --email you@example.com"
+    },
+    {
+     "file": "docs/docs/accounts/index.html",
+     "lines": "28",
+     "symbol": "Create one in the window, or with"
     }
    ],
    "coverage": "partial",
@@ -4422,24 +4483,34 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "582-603",
+     "lines": "630-651",
      "symbol": "dz-top"
     },
     {
      "file": "client.html",
-     "lines": "917-917",
+     "lines": "991-991",
      "symbol": "stop-confirm"
     }
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "402-403",
-     "symbol": "- `x` stops after the current task finishes and uploads"
+     "file": "docs/docs/first-task/index.html",
+     "lines": "29",
+     "symbol": "Waiting for coordinator"
+    },
+    {
+     "file": "docs/docs/first-task/index.html",
+     "lines": "35",
+     "symbol": "Stop after current task"
+    },
+    {
+     "file": "docs/docs/command-line/index.html",
+     "lines": "38",
+     "symbol": "Finishes and uploads the current task"
     }
    ],
    "coverage": "partial",
-   "question": "`btn-stop-after-current` mirrors the terminal's `x` key but only the terminal is documented: what does the headline (`dz-h1`, `status-indicator data-s`) show in each state (idle, waiting, downloading, training, uploading, paused), and why does Stop ask for confirmation while Stop-after-current does not?"
+   "question": "`btn-stop-after-current` mirrors the terminal's `x` key; the first-task page lists the Calibrating, Waiting, Downloading, Training and Uploading statuses and says stopping at once loses the task. What does the headline (`dz-h1`, `status-indicator data-s`) show when idle or paused, and is the lost task the reason Stop asks for confirmation while Stop-after-current does not?"
   },
   {
    "id": "Q050",
@@ -4451,23 +4522,33 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "596-603",
+     "lines": "644-651",
      "symbol": "dz-pipe"
     },
     {
      "file": "client.html",
-     "lines": "1191-1228",
+     "lines": "1283-1334",
      "symbol": "function pipeBars"
     }
    ],
    "docs": [
     {
-     "file": "docs/repo-architecture.md",
-     "lines": "219-219",
-     "symbol": "`dash`"
+     "file": "docs/docs/first-task/index.html",
+     "lines": "32",
+     "symbol": "Counted"
+    },
+    {
+     "file": "docs/docs/troubleshooting/index.html",
+     "lines": "40-41",
+     "symbol": "A result wasn’t counted"
+    },
+    {
+     "file": "docs/docs/first-task/index.html",
+     "lines": "29",
+     "symbol": "Downloading weights"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "What does each stage mean and which signal drives it (`dl_s`, training stats, upload events, `/fl/round_status` pool results for Cross-check, merge records for Counted), what does the bar show when a task is discarded, and why is 'Counted' separate from 'Cross-check'?"
   },
   {
@@ -4480,22 +4561,16 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "1263-1299",
+     "lines": "1369-1405",
      "symbol": "function renderStrip"
     },
     {
      "file": "crowdgpt/client/app/dash.py",
-     "lines": "246-287",
+     "lines": "254-295",
      "symbol": "def build_strip"
     }
    ],
-   "docs": [
-    {
-     "file": "docs/repo-architecture.md",
-     "lines": "219-219",
-     "symbol": "`dash`"
-    }
-   ],
+   "docs": [],
    "coverage": "missing",
    "question": "`build_strip` uses `WINDOW_S = 12 h`, `RECENT_S = 36 h` and `NO_RESULT_S = 3 h` (after which an upload without result is 'unknown'): what do ok, part, bad, pend, unk and abort mean to a volunteer, why 3 hours, and how does `paired_with` decide to name a partner's GPU?"
   },
@@ -4509,23 +4584,23 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "1300-1308",
+     "lines": "1406-1414",
      "symbol": "function renderLog"
     },
     {
      "file": "crowdgpt/client/app/dash.py",
-     "lines": "293-372",
+     "lines": "301-380",
      "symbol": "def build_activity"
     }
    ],
    "docs": [
     {
-     "file": "docs/repo-architecture.md",
-     "lines": "219-219",
-     "symbol": "`dash`"
+     "file": "docs/docs/troubleshooting/index.html",
+     "lines": "37-37",
+     "symbol": "the list on the Overview page says why"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "`classify_log` keeps lines by the prefixes in `LOG_KINDS` and drops `LOG_SKIP`, `classify_retry` names the cause of a network retry and `NET_GAP_S = 5 min` groups them: which messages are meant to reach a volunteer, which stay in the log, and why are uploads removed once their pool has a result?"
   },
   {
@@ -4538,12 +4613,12 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "1314-1350",
+     "lines": "1420-1456",
      "symbol": "function renderPreds"
     },
     {
      "file": "crowdgpt/client/model/tokenizer.py",
-     "lines": "31-41",
+     "lines": "103-113",
      "symbol": "def decode_ids"
     }
    ],
@@ -4567,20 +4642,25 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "619-631",
+     "lines": "538-550",
      "symbol": "dz-mucard"
     },
     {
      "file": "crowdgpt/client/app/dash.py",
-     "lines": "579-604",
+     "lines": "632-657",
      "symbol": "def build_pending"
     }
    ],
    "docs": [
     {
-     "file": "docs/repo-architecture.md",
-     "lines": "219-219",
-     "symbol": "`dash`"
+     "file": "docs/technical_paper.md",
+     "lines": "136-136",
+     "symbol": "Pools are merged as they pass"
+    },
+    {
+     "file": "docs/docs/public-data/index.html",
+     "lines": "26-26",
+     "symbol": "/api/loss_history"
     }
    ],
    "coverage": "missing",
@@ -4596,23 +4676,33 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "604-604",
+     "lines": "652-652",
      "symbol": "dz-won"
     },
     {
      "file": "crowdgpt/client/app/dash.py",
-     "lines": "452-471",
+     "lines": "460-479",
      "symbol": "def build_last"
     }
    ],
    "docs": [
     {
-     "file": "docs/repo-architecture.md",
-     "lines": "219-219",
-     "symbol": "`dash`"
+     "file": "docs/docs/troubleshooting/index.html",
+     "lines": "41-41",
+     "symbol": "the two results were too different and neither was used"
+    },
+    {
+     "file": "docs/technical_paper.md",
+     "lines": "128-128",
+     "symbol": "A failed check throws away both deltas"
+    },
+    {
+     "file": "docs/docs/first-task/index.html",
+     "lines": "32-32",
+     "symbol": "Counted"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "`build_last` shows a result for `LAST_SHOW_S = 10 min` and looks back `OUTCOME_LOOKBACK_S = 24 h`, and `discard_reason` and `short_reason` turn coordinator reasons into a few words: which reasons exist (outlier, timeout, round cut) and what should a volunteer do about each?"
   },
   {
@@ -4625,20 +4715,30 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "1394-1429",
+     "lines": "1499-1536",
      "symbol": "function renderContrib"
     },
     {
      "file": "crowdgpt/client/app/dash.py",
-     "lines": "549-561",
+     "lines": "602-614",
      "symbol": "def build_tasks"
     }
    ],
    "docs": [
     {
-     "file": "docs/repo-architecture.md",
-     "lines": "219-219",
-     "symbol": "`dash`"
+     "file": "docs/docs/questions/index.html",
+     "lines": "49-49",
+     "symbol": "Tasks count once they have been compared and accepted"
+    },
+    {
+     "file": "docs/docs/settings/index.html",
+     "lines": "38-38",
+     "symbol": "last 14 days"
+    },
+    {
+     "file": "docs/docs/files/index.html",
+     "lines": "28-28",
+     "symbol": "dash_journal.jsonl"
     }
    ],
    "coverage": "missing",
@@ -4654,20 +4754,30 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "1442-1467",
+     "lines": "1566-1587",
      "symbol": "function renderNetwork"
     },
     {
      "file": "crowdgpt/client/app/dash.py",
-     "lines": "564-573",
+     "lines": "617-626",
      "symbol": "def build_rounds"
     }
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "75-76",
-     "symbol": "1. The client asks the server for a task and is placed in a pool"
+     "file": "docs/docs/limits/index.html",
+     "lines": "28-28",
+     "symbol": "is measured on the same text the computers are learning from"
+    },
+    {
+     "file": "docs/technical_paper.md",
+     "lines": "208-208",
+     "symbol": "Each point is the training loss that clients report"
+    },
+    {
+     "file": "docs/docs/public-data/index.html",
+     "lines": "26-26",
+     "symbol": "/api/loss_history"
     }
    ],
    "coverage": "partial",
@@ -4683,18 +4793,34 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "1429-1441",
+     "lines": "1536-1565",
      "symbol": "function renderBoard"
     },
     {
      "file": "crowdgpt/client/app/dash.py",
-     "lines": "508-522",
+     "lines": "526-540",
      "symbol": "def build_board"
     }
    ],
-   "docs": [],
-   "coverage": "missing",
-   "question": "`build_board(top=100)` ranks by tokens and `build_rank` shows the two rows around you with the gap in tasks to the next place: what counts as tokens (accepted only?), can anonymous contributors appear, how are Weekly and Daily windows cut (UTC?), and how is the HiveMind flair shown?"
+   "docs": [
+    {
+     "file": "docs/docs/is-it-safe/index.html",
+     "lines": "33-33",
+     "symbol": "public leaderboard"
+    },
+    {
+     "file": "docs/docs/public-data/index.html",
+     "lines": "26-26",
+     "symbol": "/api/leaderboard/daily"
+    },
+    {
+     "file": "docs/docs/questions/index.html",
+     "lines": "49-49",
+     "symbol": "Tasks count once they have been compared and accepted"
+    }
+   ],
+   "coverage": "partial",
+   "question": "`build_board(top=100)` ranks by tokens and `build_rank` shows the two rows around you with the gap in tasks to the next place: how are the Weekly and Daily windows cut (UTC?), and does the board count accepted tokens only, as the questions page suggests?"
   },
   {
    "id": "Q059",
@@ -4702,16 +4828,16 @@
    "category": "screen",
    "area": "dashboard",
    "item": "client.html: Settings page",
-   "what": "Training (compute backend, GPU when several, VRAM limit), Appearance (language, light/dark, colours), Account (signed in as, sign out) and the note about the overview journal on this computer.",
+   "what": "Training (compute backend, GPUs with a checkbox each when there are several, VRAM limit), Appearance (language, light/dark, colours), Overview (show the activity tab), Account (signed in as, sign out), Files (open the install folder) and the note about the overview journal on this computer.",
    "code": [
     {
      "file": "client.html",
-     "lines": "668-689",
+     "lines": "714-744",
      "symbol": "data-page=\"settings\""
     },
     {
      "file": "crowdgpt/client/app/api_devices.py",
-     "lines": "7-59",
+     "lines": "7-57",
      "symbol": "class DeviceSettings"
     }
    ],
@@ -4723,12 +4849,12 @@
     },
     {
      "file": "docs/ROCM_TUNING.md",
-     "lines": "37-37",
+     "lines": "45-45",
      "symbol": "| `CROWDGPT_UMA_VRAM_SHARE` |"
     }
    ],
    "coverage": "partial",
-   "question": "The VRAM limit selector 'uses less VRAM and streams more from RAM' and applies 'from the next task': what values does it offer, how does it interact with `--vram-gb`, a pool's fixed batch size and the low-VRAM mode, and where are the theme and colour options (`ui_prefs`) and the 14-day journal described for users?"
+   "question": "The VRAM limit selector 'uses less VRAM and streams more from RAM' and applies 'from the next task': what values does it offer, how does it interact with `--vram-gb`, a pool's fixed batch size and the low-VRAM mode? (The English Settings page now only says it is the share of the card's memory CrowdGPT plans to use, that lower is slower, and that it applies from the next task.)"
   },
   {
    "id": "Q060",
@@ -4740,12 +4866,23 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "702-705",
+     "lines": "758-761",
      "symbol": "id=\"stop-confirm\""
     }
    ],
-   "docs": [],
-   "coverage": "missing",
+   "docs": [
+    {
+     "file": "docs/docs/first-task/index.html",
+     "lines": "35-35",
+     "symbol": "Stopping at once is fine too"
+    },
+    {
+     "file": "docs/docs/uninstall/index.html",
+     "lines": "26-26",
+     "symbol": "Closing the window ends the program"
+    }
+   ],
+   "coverage": "partial",
    "question": "What does stopping mid-task actually discard (the task is re-served to the pool? is the delta lost?), what does the body text say about 'Stop after current', and is the dialog skipped when no task is training?"
   },
   {
@@ -4758,23 +4895,33 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "696-701",
+     "lines": "751-757",
      "symbol": "id=\"overlay\""
     },
     {
      "file": "client.html",
-     "lines": "954-963",
+     "lines": "1035-1045",
      "symbol": "function overlayShow"
     }
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "425-427",
-     "symbol": "**Stuck on \"Pool matchmaking (waiting for peers)\"**"
+     "file": "docs/docs/first-task/index.html",
+     "lines": "29-29",
+     "symbol": "Waiting for coordinator"
+    },
+    {
+     "file": "docs/docs/troubleshooting/index.html",
+     "lines": "28-28",
+     "symbol": "Several minutes is normal"
+    },
+    {
+     "file": "docs/guides/repair-mode.md",
+     "lines": "283-283",
+     "symbol": "an overlay shows that it is running"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "`overlay_show` takes `title_key`, `subtitle_key` and `indeterminate` (for example `wait_coord`): which situations raise the overlay (waiting for a round, preflight wait for free GPU memory, weights download, update), and which message tells a volunteer how long to expect to wait?"
   },
   {
@@ -4787,19 +4934,19 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "706-715",
+     "lines": "762-771",
      "symbol": "id=\"upd-overlay\""
     },
     {
      "file": "client.html",
-     "lines": "1020-1020",
+     "lines": "1102-1102",
      "symbol": "function updShowPolicy"
     }
    ],
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "99-107",
+     "lines": "104-112",
      "symbol": "**The update policy**, chosen once in the desktop window"
     }
    ],
@@ -4812,23 +4959,23 @@
    "category": "screen",
    "area": "dashboard",
    "item": "client.html: Update-available dialog (Update now, View, Later)",
-   "what": "Announces a newer signed release under the 'ask' policy, with Update now (applied at a round boundary if a round is running), a link to the project page and Later.",
+   "what": "Announces a newer signed release under the 'ask' policy, and under 'auto' while the window is open and nothing trains (first look after 60 s, then every 30 minutes), with Update now (applied at a round boundary if a round is running), a link to the project page and Later.",
    "code": [
     {
      "file": "client.html",
-     "lines": "716-721",
+     "lines": "772-777",
      "symbol": "id=\"upd-avail\""
     },
     {
      "file": "client.html",
-     "lines": "1022-1022",
+     "lines": "1104-1104",
      "symbol": "function updShowAvail"
     }
    ],
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "104-104",
+     "lines": "109-109",
      "symbol": "| `ask` | The dashboard announces it"
     },
     {
@@ -4848,7 +4995,7 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "1052-1075",
+     "lines": "1134-1157",
      "symbol": "function renderDevNotice"
     }
    ],
@@ -4875,12 +5022,12 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "722-727",
+     "lines": "778-783",
      "symbol": "id=\"repair-confirm\""
     },
     {
      "file": "client.html",
-     "lines": "1069-1074",
+     "lines": "1151-1156",
      "symbol": "function repairResult"
     }
    ],
@@ -4909,12 +5056,12 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "505-507",
+     "lines": "550-552",
      "symbol": "id=\"web-conn\""
     },
     {
      "file": "client.html",
-     "lines": "526-526",
+     "lines": "570-570",
      "symbol": "id=\"web-http\""
     }
    ],
@@ -4938,12 +5085,12 @@
    "code": [
     {
      "file": "client.html",
-     "lines": "747-758",
+     "lines": "803-814",
      "symbol": "const I18N="
     },
     {
      "file": "client.html",
-     "lines": "767-767",
+     "lines": "823-823",
      "symbol": "function t(k)"
     }
    ],
@@ -4955,7 +5102,7 @@
     },
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "92-96",
+     "lines": "214-218",
      "symbol": "The update screen is translated into the dashboard's five languages"
     }
    ],
@@ -4970,29 +5117,29 @@
    "code": [
     {
      "file": "client.py",
-     "lines": "323-355",
+     "lines": "349-381",
      "symbol": "def _apply_update"
     },
     {
      "file": "client.py",
-     "lines": "357-362",
+     "lines": "414-419",
      "symbol": "def check_for_update"
     }
    ],
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "126-136",
+     "lines": "131-141",
      "symbol": "## 4. Read the manifest and verify its signature"
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "136-158",
+     "lines": "141-163",
      "symbol": "## 5. Download `client.py` and `client.html`"
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "368-380",
+     "lines": "391-403",
      "symbol": "## Decisions"
     }
    ],
@@ -5007,24 +5154,24 @@
    "code": [
     {
      "file": "client.py",
-     "lines": "749-785",
+     "lines": "816-852",
      "symbol": "def _ensure_package"
     },
     {
      "file": "client.py",
-     "lines": "800-878",
+     "lines": "867-948",
      "symbol": "def _install_package"
     }
    ],
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "166-188",
+     "lines": "171-210",
      "symbol": "## 8. The new `client.py` checks its package"
     },
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "252-268",
+     "lines": "274-290",
      "symbol": "## 11. A download fails: wait and try again"
     },
     {
@@ -5044,12 +5191,12 @@
    "code": [
     {
      "file": "client.py",
-     "lines": "891-942",
+     "lines": "961-1016",
      "symbol": "def _repair"
     },
     {
      "file": "client.py",
-     "lines": "944-961",
+     "lines": "1018-1035",
      "symbol": "def _repair_cli"
     }
    ],
@@ -5088,14 +5235,14 @@
     },
     {
      "file": "client.py",
-     "lines": "974-981",
+     "lines": "1126-1133",
      "symbol": "PYTORCH_CUDA_ALLOC_CONF"
     }
    ],
    "docs": [
     {
      "file": "docs/ROCM_TUNING.md",
-     "lines": "7-27",
+     "lines": "7-35",
      "symbol": "## Automatic behavior"
     }
    ],
@@ -5112,19 +5259,24 @@
    "code": [
     {
      "file": "crowdgpt/client/core/config.py",
-     "lines": "35-48",
+     "lines": "38-51",
      "symbol": "SUBMIT_TRANSIENT_BUDGET_S"
     }
    ],
    "docs": [
     {
      "file": "docs/technical_paper.md",
-     "lines": "94-102",
-     "symbol": "### 4.5 Delta upload"
+     "lines": "108-108",
+     "symbol": "The upload goes in chunks of 64 MB"
+    },
+    {
+     "file": "docs/technical_paper.md",
+     "lines": "194-194",
+     "symbol": "two direct uploads per sender"
     }
    ],
    "coverage": "partial",
-   "question": "`SUBMIT_TRANSIENT_BUDGET_S = 900` and `FINALIZE_PENDING_WAIT_S = 900` are commented as sized from 3-7 minute Cloudflare outages and the 100 s 524 timeout; why 64 MiB chunks, an 80 MiB direct limit and 4 chunk retries, and which server limits (the paper cites 3 GiB total) must stay in step with them?"
+   "question": "`SUBMIT_TRANSIENT_BUDGET_S = 900` and `FINALIZE_PENDING_WAIT_S = 900` are commented as sized from 3-7 minute Cloudflare outages and the 100 s 524 timeout; why 64 MiB chunks, an 80 MiB direct limit and 4 chunk retries, and which server limits (the paper's per-sender caps: six uploads processed at once, two direct uploads per sender) must stay in step with them?"
   },
   {
    "id": "Q068",
@@ -5142,9 +5294,19 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "236-236",
-     "symbol": "gives that process its own device id, derived from the install's id"
+     "file": "docs/docs/accounts/index.html",
+     "lines": "28-28",
+     "symbol": "never paired with each other"
+    },
+    {
+     "file": "docs/docs/several-gpus/index.html",
+     "lines": "34-34",
+     "symbol": "anonymous clients are told apart by their internet address"
+    },
+    {
+     "file": "DOCKER.md",
+     "lines": "8-8",
+     "symbol": "checkpoints/device_id.json"
     }
    ],
    "coverage": "partial",
@@ -5160,24 +5322,29 @@
    "code": [
     {
      "file": "crowdgpt/client/core/throughput.py",
-     "lines": "34-57",
+     "lines": "36-59",
      "symbol": "def _record_throughput"
     },
     {
      "file": "crowdgpt/client/core/throughput.py",
-     "lines": "59-69",
+     "lines": "61-71",
      "symbol": "def _reported_tokens_per_sec"
     }
    ],
    "docs": [
     {
-     "file": "docs/repo-architecture.md",
-     "lines": "93-93",
-     "symbol": "`throughput`"
+     "file": "docs/technical_paper.md",
+     "lines": "76-76",
+     "symbol": "It is then shortened when needed"
+    },
+    {
+     "file": "docs/ROCM-GFX10XX-PRECISION.md",
+     "lines": "110-116",
+     "symbol": "slower-of-the-two cap"
     }
    ],
-   "coverage": "missing",
-   "question": "Why are `THROUGHPUT_MIN_TRAIN_S = 120` and `THROUGHPUT_EMA = 0.5` the chosen values, why does `_reported_tokens_per_sec` return the slower of the bf16 and fp32 estimates, and how does the coordinator turn the X-Client-Tokens-Per-Sec header into a shorter step count?"
+   "coverage": "partial",
+   "question": "Why does `THROUGHPUT_EMA = 0.5` weigh the newest task at half in the running tokens/s estimate (CD-007 says only what it does, not why that value)? The 120 s minimum, the slower-of-two rule and how the coordinator shortens the step count are now documented."
   },
   {
    "id": "Q070",
@@ -5189,12 +5356,12 @@
    "code": [
     {
      "file": "crowdgpt/client/device/hwprobe.py",
-     "lines": "186-245",
+     "lines": "201-260",
      "symbol": "def _hw_probe_subprocess"
     },
     {
      "file": "crowdgpt/client/device/hwprobe.py",
-     "lines": "258-299",
+     "lines": "278-319",
      "symbol": "def hw_probe"
     }
    ],
@@ -5211,7 +5378,7 @@
     }
    ],
    "coverage": "partial",
-   "question": "`_hw_probe_subprocess` runs `_HW_PROBE_SRC` in a child with `CROWDGPT_FREEZE_FIX = 2`: which freeze (driver init holding the GIL on the GUI thread?) did this fix, what makes `_hw_cache_key` invalidate the cached verdict, and why is there an inline fallback only for frozen builds?"
+   "question": "`_hw_probe_subprocess` runs `_HW_PROBE_SRC` in a child with `CROWDGPT_FREEZE_FIX = 2`: which freeze (driver init holding the GIL on the GUI thread?) did this fix, what makes `_hw_cache_key` invalidate the cached verdict, and why is there an inline fallback only when a child process cannot be spawned (a frozen build, no interpreter)?"
   },
   {
    "id": "Q071",
@@ -5223,29 +5390,34 @@
    "code": [
     {
      "file": "crowdgpt/client/device/hardware.py",
-     "lines": "86-114",
+     "lines": "100-131",
      "symbol": "def detect_training_backend"
     },
     {
      "file": "crowdgpt/client/device/hardware.py",
-     "lines": "50-67",
+     "lines": "54-76",
      "symbol": "def _check_arch_and_warn"
     }
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "82-91",
-     "symbol": "## 💻 Supported hardware"
+     "file": "docs/docs/command-line/index.html",
+     "lines": "44-44",
+     "symbol": "--backend"
     },
     {
-     "file": "docs/repo-architecture.md",
-     "lines": "106-106",
-     "symbol": "`hardware`"
+     "file": "docs/docs/settings/index.html",
+     "lines": "27-27",
+     "symbol": "Compute backend"
+    },
+    {
+     "file": "docs/docs/troubleshooting/index.html",
+     "lines": "30-30",
+     "symbol": "Backend:"
     }
    ],
    "coverage": "partial",
-   "question": "`_HW_ORDER = (cuda, rocm, mps, xpu, directml, cpu)` and `detect_training_backend` decide which backend wins on a machine with several: why that order, why is CUDA before ROCm, and when does a user's saved GPU choice override it?"
+   "question": "`detect_training_backend` falls through CUDA, ROCm, MPS, XPU, DirectML and CPU when no backend is forced: why that order, and when does a user's saved GPU choice (or `--gpu`) override it?"
   },
   {
    "id": "Q072",
@@ -5257,23 +5429,33 @@
    "code": [
     {
      "file": "crowdgpt/client/device/accel.py",
-     "lines": "79-86",
+     "lines": "101-108",
      "symbol": "def _is_oom"
     },
     {
      "file": "crowdgpt/client/device/accel.py",
-     "lines": "16-64",
+     "lines": "28-86",
      "symbol": "def _check_arch_compat"
     }
    ],
    "docs": [
     {
-     "file": "docs/repo-architecture.md",
-     "lines": "100-100",
-     "symbol": "`accel`"
+     "file": "docs/ROCM-GFX10XX-PRECISION.md",
+     "lines": "86-87",
+     "symbol": "this client has no fp16"
+    },
+    {
+     "file": "docs/docs/environment-variables/index.html",
+     "lines": "35-35",
+     "symbol": "CROWDGPT_AUTOCAST"
+    },
+    {
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "63-63",
+     "symbol": "`DegradeLadder`"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "`_pick_autocast` returns bf16 only on CUDA, ROCm and XPU when the device reports support, and never on MPS, DirectML or CPU, and `_OOM_MARKERS` counts `cublas_status_alloc_failed` as OOM: why is fp16 never used on pre-Ampere cards, why is MPS always fp32, and which failures must the ladder not treat as OOM?"
   },
   {
@@ -5329,9 +5511,19 @@
    ],
    "docs": [
     {
+     "file": "docs/docs/several-gpus/index.html",
+     "lines": "31-31",
+     "symbol": "Each card works alone"
+    },
+    {
+     "file": "docs/docs/several-gpus/index.html",
+     "lines": "34-34",
+     "symbol": "anonymous clients are told apart by their internet address"
+    },
+    {
      "file": "README.md",
-     "lines": "227-237",
-     "symbol": "### Several GPUs in one machine"
+     "lines": "148-148",
+     "symbol": "`--gpu N`"
     }
    ],
    "coverage": "explained",
@@ -5352,19 +5544,29 @@
     },
     {
      "file": "crowdgpt/client/training/multigpu.py",
-     "lines": "128-173",
+     "lines": "139-184",
      "symbol": "def run_window"
     }
    ],
    "docs": [
     {
-     "file": "docs/repo-architecture.md",
-     "lines": "178-178",
-     "symbol": "`multigpu`"
+     "file": "docs/docs/several-gpus/index.html",
+     "lines": "26-26",
+     "symbol": "count as one computer"
+    },
+    {
+     "file": "docs/docs/several-gpus/index.html",
+     "lines": "28-28",
+     "symbol": "fp32"
+    },
+    {
+     "file": "docs/technical_paper.md",
+     "lines": "90-90",
+     "symbol": "splits the 8 micro-batches"
     }
    ],
-   "coverage": "missing",
-   "question": "`--gpus` is documented nowhere but the code: why does `_multi_gpu_heterogeneous` force fp32 across different compute capabilities, how are replica weights re-synced each window (`_sync_replica_weights`), and what is the speed-up measured against running one process per `--gpu`?"
+   "coverage": "partial",
+   "question": "`--gpus` is now described (several-gpus page, paper section 5.2); how are replica weights re-synced each window (`_sync_replica_weights`) and what is the measured speed-up against one process per `--gpu`?"
   },
   {
    "id": "Q075",
@@ -5376,19 +5578,19 @@
    "code": [
     {
      "file": "crowdgpt/client/device/vram_budget.py",
-     "lines": "65-106",
+     "lines": "96-127",
      "symbol": "def auto_detect_vram_budget"
     },
     {
      "file": "crowdgpt/client/device/vram_budget.py",
-     "lines": "11-34",
+     "lines": "12-35",
      "symbol": "def install_hard_vram_cap"
     }
    ],
    "docs": [
     {
      "file": "docs/ROCM_TUNING.md",
-     "lines": "22-25",
+     "lines": "23-26",
      "symbol": "- On an APU the VRAM pool is system RAM"
     },
     {
@@ -5432,7 +5634,7 @@
     }
    ],
    "coverage": "partial",
-   "question": "`_initial_use_ckpt` and `_initial_use_loss_ckpt` turn checkpointing off when the estimate says it fits: what safety factor does `_checkpoint_extra_bytes` apply, how much speed does it buy (NG_EFFICIENCY measured 10.9 % on a CPU only), and why is the fused head loss `_FusedHeadCE` chosen only on some devices?"
+   "question": "`_can_disable_checkpoint` and `_can_disable_loss_checkpoint` turn checkpointing off when the estimate says it fits: why `margin=1.25` over `_checkpoint_extra_bytes`/`_loss_head_extra_bytes`, how much speed does it buy (NG_EFFICIENCY measured 10.9 % on a CPU only), and why is the fused head loss `_FusedHeadCE` given up only on devices with enough spare memory?"
   },
   {
    "id": "Q077",
@@ -5487,14 +5689,14 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "375-375",
-     "symbol": "| `CROWDGPT_OPTIM_OFFLOAD` |"
+     "file": "docs/docs/environment-variables/index.html",
+     "lines": "30-30",
+     "symbol": "CROWDGPT_OPTIM_OFFLOAD"
     },
     {
-     "file": "README.md",
-     "lines": "377-378",
-     "symbol": "| `CROWDGPT_HOST_RAM_GUARD` |"
+     "file": "docs/technical_paper.md",
+     "lines": "90-90",
+     "symbol": "offloads the optimizer state"
     }
    ],
    "coverage": "explained",
@@ -5510,19 +5712,19 @@
    "code": [
     {
      "file": "crowdgpt/client/device/optim_capability.py",
-     "lines": "27-57",
+     "lines": "27-62",
      "symbol": "def _bnb_optimizer_works"
     },
     {
      "file": "crowdgpt/client/device/optim_capability.py",
-     "lines": "68-77",
+     "lines": "73-82",
      "symbol": "def _predict_optim"
     }
    ],
    "docs": [
     {
      "file": "docs/ROCM_TUNING.md",
-     "lines": "12-18",
+     "lines": "12-19",
      "symbol": "- `bitsandbytes` is self-tested with a tiny `AdamW8bit` step"
     },
     {
@@ -5582,13 +5784,20 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "374-374",
-     "symbol": "| `CROWDGPT_LOW_VRAM` |"
+     "file": "docs/docs/environment-variables/index.html",
+     "lines": "30-30",
+     "symbol": "CROWDGPT_LOW_VRAM"
+    },
+    {
+     "file": "docs/repo-architecture.md",
+     "lines": "108-108",
+     "symbol": "`low_vram`"
     }
    ],
-   "coverage": "explained",
-   "question": null
+   "coverage": "partial",
+   "question": "The environment-variables page and the `docs/repo-architecture.md` row say when low-VRAM mode turns on, not how it works or why: what is tiled, what is kept in RAM and what is reserved, and why `LOW_VRAM_GB = 2.0`, `LOW_VRAM_AUTO_MAX_GB = 4.5` and `LOW_VRAM_RESERVE_GB = 0.75`?",
+   "id": "Q151",
+   "status": "open"
   },
   {
    "id": "Q080",
@@ -5600,29 +5809,34 @@
    "code": [
     {
      "file": "crowdgpt/client/device/autopause.py",
-     "lines": "32-111",
+     "lines": "32-114",
      "symbol": "class UserActivityMonitor"
     },
     {
      "file": "crowdgpt/client/device/autopause.py",
-     "lines": "93-126",
+     "lines": "95-129",
      "symbol": "def _detect"
     }
    ],
    "docs": [
     {
      "file": "docs/technical_paper.md",
-     "lines": "88-88",
-     "symbol": "- `UserActivityMonitor` (3.4)"
+     "lines": "92-92",
+     "symbol": "The client pauses itself when the computer is needed"
     },
     {
-     "file": "docs/project-architecture.md",
-     "lines": "127-127",
-     "symbol": "| Pause while the machine is in use |"
+     "file": "docs/docs/first-task/index.html",
+     "lines": "34-34",
+     "symbol": "stops by itself"
+    },
+    {
+     "file": "docs/docs/troubleshooting/index.html",
+     "lines": "37-37",
+     "symbol": "the list on the Overview page says why"
     }
    ],
    "coverage": "partial",
-   "question": "Q005 covers which thresholds are right (technical_paper.md §4.3 against `cpu_busy_pct = 98`, `vram_other_gb = 8`, `samples_needed = 20`). What remains here: why were these values chosen (what use of the machine should pause training, and what is the cost of pausing too eagerly or too late), and does the dashboard tell the user that training paused because the machine is in use, and by which measure?"
+   "question": "Q005 covers which thresholds are right (technical_paper.md section 5.2 against `cpu_busy_pct = 98`, `vram_other_gb = 8`, `samples_needed = 20`). What remains here: why were these values chosen (what use of the machine should pause training, and what is the cost of pausing too eagerly or too late)? The dashboard does say why it paused (troubleshooting page)."
   },
   {
    "id": "Q081",
@@ -5634,20 +5848,20 @@
    "code": [
     {
      "file": "crowdgpt/client/training/offload_adamw.py",
-     "lines": "5-79",
+     "lines": "25-99",
      "symbol": "class _OffloadAdamW"
     }
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "375-375",
-     "symbol": "| `CROWDGPT_OPTIM_OFFLOAD` |"
-    },
-    {
      "file": "docs/TUNING-MODEL-TRAINING.md",
      "lines": "68-68",
      "symbol": "| 17 | Dense optimizer"
+    },
+    {
+     "file": "docs/TUNING-MODEL-ARCHITECTURE.md",
+     "lines": "112-112",
+     "symbol": "CROWDGPT_OPTIM_OFFLOAD"
     }
    ],
    "coverage": "partial",
@@ -5674,9 +5888,9 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "374-374",
-     "symbol": "| `CROWDGPT_LOW_VRAM` |"
+     "file": "docs/docs/environment-variables/index.html",
+     "lines": "30-30",
+     "symbol": "CROWDGPT_LOW_VRAM"
     }
    ],
    "coverage": "partial",
@@ -5704,12 +5918,12 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "204-204",
+     "lines": "206-206",
      "symbol": "`engram_pages`"
     }
    ],
-   "coverage": "missing",
-   "question": "`PAGE = 128` and `WORKSPACE = 12*MIB` bound the temporary RAM of the sparse engram update: why these sizes, how do they relate to the 2.8 GB moment tensors, and what is the step-time overhead compared with `_EngramAdam`?"
+   "coverage": "partial",
+   "question": "`PAGE = 128` and `WORKSPACE = 12*MIB` bound the temporary RAM of the sparse engram update: why these sizes, how do they relate to the 2.8 GB that torch's `SparseAdam` would hold (see Q007), and what is the step-time overhead compared with `_EngramAdam`?"
   },
   {
    "id": "Q084",
@@ -5732,14 +5946,9 @@
    ],
    "docs": [
     {
-     "file": "docs/TUNING-MODEL-JUDGING.md",
-     "lines": "63-65",
-     "symbol": "On 2 GiB cards the same loss is computed with the head kept on the CPU"
-    },
-    {
-     "file": "README.md",
-     "lines": "374-374",
-     "symbol": "| `CROWDGPT_LOW_VRAM` |"
+     "file": "docs/docs/environment-variables/index.html",
+     "lines": "30-30",
+     "symbol": "CROWDGPT_LOW_VRAM"
     }
    ],
    "coverage": "partial",
@@ -5766,14 +5975,19 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "248-251",
-     "symbol": "Registration saves the session"
+     "file": "docs/repo-architecture.md",
+     "lines": "142-142",
+     "symbol": "`accounts`"
     },
     {
-     "file": "docs/repo-architecture.md",
-     "lines": "140-140",
-     "symbol": "`accounts`"
+     "file": "docs/docs/command-line/index.html",
+     "lines": "33-33",
+     "symbol": "crowdgpt --login"
+    },
+    {
+     "file": "docs/docs/settings/index.html",
+     "lines": "33-33",
+     "symbol": "sign out"
     }
    ],
    "coverage": "partial",
@@ -5800,14 +6014,14 @@
    ],
    "docs": [
     {
-     "file": "docs/project-architecture.md",
-     "lines": "123-123",
-     "symbol": "| Requests with retry and failover between coordinator addresses |"
+     "file": "docs/docs/architecture/index.html",
+     "lines": "44-44",
+     "symbol": "The client is able to try several addresses"
     },
     {
-     "file": "docs/technical_paper.md",
-     "lines": "90-92",
-     "symbol": "### 4.4 Weights download"
+     "file": "docs/project-architecture.md",
+     "lines": "123-123",
+     "symbol": "Requests with retry and failover between coordinator addresses"
     }
    ],
    "coverage": "partial",
@@ -5823,24 +6037,29 @@
    "code": [
     {
      "file": "crowdgpt/client/transfer/client_headers.py",
-     "lines": "12-73",
+     "lines": "12-86",
      "symbol": "def _hardware_headers"
     }
    ],
    "docs": [
     {
-     "file": "docs/project-architecture.md",
-     "lines": "119-119",
-     "symbol": "| Describe this machine to the coordinator |"
+     "file": "docs/technical_paper.md",
+     "lines": "62-62",
+     "symbol": "Clients are grouped into pools of two"
     },
     {
-     "file": "docs/technical_paper.md",
-     "lines": "72-74",
-     "symbol": "2. **Matchmaking** groups clients into **pools**"
+     "file": "docs/docs/is-it-safe/index.html",
+     "lines": "33-33",
+     "symbol": "told your card"
+    },
+    {
+     "file": "docs/docs/inside-the-program/index.html",
+     "lines": "36-36",
+     "symbol": "measured speed"
     }
    ],
    "coverage": "partial",
-   "question": "`_hardware_headers` sends X-Client-Backend, -Gpu-Name, -Autocast, -Optim, -Compiled, -Delta-Codec, -Engram-Codec and -Tokens-Per-Sec: which headers does the coordinator actually match pools on, which are informational, and what is promised about not collecting more than that?"
+   "question": "`_hardware_headers` sends X-Client-Backend, -Gpu-Name, -Autocast, -Optim, -Compiled, -Delta-Codec, -Engram-Codec and -Tokens-Per-Sec (and more): the pool matching rules are now in technical_paper.md section 4.2, but which headers are only informational, and is it promised that nothing more is collected than the is-it-safe page lists?"
   },
   {
    "id": "Q088",
@@ -5858,14 +6077,19 @@
    ],
    "docs": [
     {
-     "file": "docs/project-architecture.md",
-     "lines": "117-117",
-     "symbol": "| Wait for a round |"
+     "file": "docs/technical_paper.md",
+     "lines": "58-58",
+     "symbol": "A task is only handed out when what is left of the round"
     },
     {
-     "file": "README.md",
-     "lines": "425-426",
-     "symbol": "**Stuck on \"Pool matchmaking (waiting for peers)\"**"
+     "file": "docs/docs/first-task/index.html",
+     "lines": "29-29",
+     "symbol": "Waiting for coordinator"
+    },
+    {
+     "file": "docs/docs/troubleshooting/index.html",
+     "lines": "28-28",
+     "symbol": "Several minutes is normal"
     }
    ],
    "coverage": "partial",
@@ -5898,7 +6122,7 @@
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "149-149",
+     "lines": "151-151",
      "symbol": "`heartbeat`"
     }
    ],
@@ -5947,12 +6171,12 @@
    "code": [
     {
      "file": "crowdgpt/client/transfer/weights.py",
-     "lines": "65-121",
+     "lines": "65-124",
      "symbol": "def fetch_weights_from_hf"
     },
     {
      "file": "crowdgpt/client/transfer/weights.py",
-     "lines": "123-146",
+     "lines": "126-149",
      "symbol": "def prefetch_latest_hf_weights"
     }
    ],
@@ -5969,7 +6193,7 @@
     },
     {
      "file": "docs/CHANGELOG.md",
-     "lines": "122-130",
+     "lines": "244-252",
      "symbol": "`CROWDGPT_MODELDATA_ENDPOINT`: the address weights"
     }
    ],
@@ -6049,7 +6273,7 @@
    "code": [
     {
      "file": "crowdgpt/client/transfer/upload.py",
-     "lines": "45-76",
+     "lines": "47-78",
      "symbol": "def _submit_delta_background"
     },
     {
@@ -6061,13 +6285,13 @@
    "docs": [
     {
      "file": "docs/technical_paper.md",
-     "lines": "98-100",
-     "symbol": "Since client v3.1 the upload runs in a **background thread**"
+     "lines": "108-108",
+     "symbol": "with at most one upload in flight"
     },
     {
-     "file": "docs/TUNING-MODEL-TRAINING.md",
-     "lines": "75-75",
-     "symbol": "| 24 | Upload"
+     "file": "docs/docs/inside-the-program/index.html",
+     "lines": "33-33",
+     "symbol": "in pieces of 64"
     }
    ],
    "coverage": "partial",
@@ -6094,14 +6318,19 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "367-367",
-     "symbol": "`crowdgpt --help` lists all options."
+     "file": "docs/docs/command-line/index.html",
+     "lines": "44-44",
+     "symbol": "--headless"
     },
     {
      "file": "README.md",
-     "lines": "211-223",
-     "symbol": "# ▶️ Running"
+     "lines": "154-154",
+     "symbol": "`crowdgpt --help` lists every option"
+    },
+    {
+     "file": "DOCKER.md",
+     "lines": "287-287",
+     "symbol": "adds `--web --no-tui`"
     }
    ],
    "coverage": "partial",
@@ -6126,9 +6355,14 @@
    ],
    "docs": [
     {
+     "file": "docs/docs/command-line/index.html",
+     "lines": "34-34",
+     "symbol": "save the session and exit"
+    },
+    {
      "file": "README.md",
-     "lines": "238-260",
-     "symbol": "Create an account without opening the desktop app:"
+     "lines": "146-146",
+     "symbol": "Creates an account and saves the session"
     }
    ],
    "coverage": "explained",
@@ -6144,7 +6378,7 @@
    "code": [
     {
      "file": "crowdgpt/client/app/headless.py",
-     "lines": "104-183",
+     "lines": "104-188",
      "symbol": "def _run_headless"
     },
     {
@@ -6155,13 +6389,18 @@
    ],
    "docs": [
     {
+     "file": "docs/docs/command-line/index.html",
+     "lines": "27-27",
+     "symbol": "crowdgpt --headless"
+    },
+    {
      "file": "README.md",
-     "lines": "218-224",
-     "symbol": "crowdgpt --headless                      # reuses the login saved by the app"
+     "lines": "138-138",
+     "symbol": "crowdgpt --headless"
     }
    ],
    "coverage": "partial",
-   "question": "`_run_headless` returns 2, 3, 5, 6 and 7 when the client itself fails, and 0 after a failed round, which is intended (a failed round is not a failure of the client; decided in the review of #256). No doc says which code means what: which of them should a supervisor such as systemd or Docker `restart: on-failure` restart on, and should that table be in DOCKER.md or the README?"
+   "question": "`_run_headless` returns 2, 3, 5, 6 and 7 when the client itself fails, and 0 after a failed round, which is intended (a failed round is not a failure of the client; decided in the review of #256). No doc says which code means what: which of them should a supervisor such as systemd or Docker `restart: on-failure` restart on, and should that table be in DOCKER.md or on the Command line page?"
   },
   {
    "category": "behaviour",
@@ -6182,9 +6421,14 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "399-411",
-     "symbol": "While the dashboard is running:"
+     "file": "docs/docs/command-line/index.html",
+     "lines": "38-38",
+     "symbol": "Stops at the next safe point"
+    },
+    {
+     "file": "docs/docs/command-line/index.html",
+     "lines": "39-39",
+     "symbol": "--no-tui"
     }
    ],
    "coverage": "explained",
@@ -6207,11 +6451,11 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "240-240",
+     "lines": "242-242",
      "symbol": "`ui_watchdog`"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "`_start_ui_health_watchdog` handles WebKitGTK's white window and QtWebEngine's lost bridge (restart at most twice): which versions and failure rates motivated it, what interval and failure count does it use, and what does the volunteer see during the restart?"
   },
   {
@@ -6231,11 +6475,11 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "233-233",
+     "lines": "235-235",
      "symbol": "`stall_watchdog`"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "`_start_stall_watchdog(limit_s=8.0)` is on by default and writes `checkpoints/stall_trace.log`: which freezes (CUDA initialisation holding the GIL) has it diagnosed, should volunteers be told to attach the file to a bug report, and is `CROWDGPT_STALL_TRACE=0` safe for the Docker image?"
   },
   {
@@ -6255,11 +6499,11 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "224-224",
+     "lines": "226-226",
      "symbol": "`event_sink`"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "`PywebviewSink` drops events when four `evaluate_js` calls are stuck and uses `maxsize=2048` and a 20 s deadline: which events may be dropped without harm, which must not (login, stop), and how does the page recover missing state afterwards?"
   },
   {
@@ -6289,7 +6533,7 @@
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "227-227",
+     "lines": "229-229",
      "symbol": "`hw_warmup`"
     }
    ],
@@ -6316,7 +6560,7 @@
    "docs": [
     {
      "file": "docs/guides/autoupdate.md",
-     "lines": "95-125",
+     "lines": "100-130",
      "symbol": "## 3. Is it allowed to update?"
     },
     {
@@ -6370,25 +6614,30 @@
    "code": [
     {
      "file": "crowdgpt/client/app/doctor_report.py",
-     "lines": "19-98",
+     "lines": "19-103",
      "symbol": "def _doctor_collect_report"
     },
     {
      "file": "crowdgpt/client/app/doctor_probes.py",
-     "lines": "55-84",
+     "lines": "56-85",
      "symbol": "def _doctor_update_probe"
     }
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "352-366",
-     "symbol": "Before reporting a launch or training problem, run the read-only environment check:"
+     "file": "docs/docs/requirements/index.html",
+     "lines": "36-38",
+     "symbol": "changes nothing"
     },
     {
      "file": "docs/guides/dev-mode.md",
-     "lines": "145-155",
+     "lines": "145-157",
      "symbol": "## 8. `--doctor` shows a warning"
+    },
+    {
+     "file": "docs/docs/command-line/index.html",
+     "lines": "44-44",
+     "symbol": "--doctor"
     }
    ],
    "coverage": "partial",
@@ -6433,18 +6682,28 @@
    "code": [
     {
      "file": "crowdgpt/client/app/api_devices.py",
-     "lines": "7-59",
+     "lines": "7-57",
      "symbol": "class DeviceSettings"
     }
    ],
    "docs": [
     {
+     "file": "docs/docs/settings/index.html",
+     "lines": "27-29",
+     "symbol": "Compute backend"
+    },
+    {
+     "file": "DOCKER.md",
+     "lines": "8-9",
+     "symbol": "checkpoints/selected_backend.json"
+    },
+    {
      "file": "docs/repo-architecture.md",
-     "lines": "214-214",
+     "lines": "216-216",
      "symbol": "`api_devices`"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "`DeviceSettings` saves the chosen backend, GPU and VRAM limit and says 'applies from the next task': which settings persist across restarts, how are they combined with `--backend`, `--gpu` and `--vram-gb` (CLI wins for that run?), and what does the page do while a task is training?"
   },
   {
@@ -6457,7 +6716,7 @@
    "code": [
     {
      "file": "crowdgpt/client/app/api_training.py",
-     "lines": "71-138",
+     "lines": "74-141",
      "symbol": "def _rs"
     }
    ],
@@ -6481,19 +6740,19 @@
    "code": [
     {
      "file": "crowdgpt/client/app/dash.py",
-     "lines": "1005-1048",
+     "lines": "1142-1193",
      "symbol": "def snapshot"
     },
     {
      "file": "crowdgpt/client/app/dash.py",
-     "lines": "76-121",
+     "lines": "79-124",
      "symbol": "class Journal"
     }
    ],
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "219-219",
+     "lines": "221-221",
      "symbol": "`dash`"
     }
    ],
@@ -6510,23 +6769,28 @@
    "code": [
     {
      "file": "crowdgpt/client/app/dash_glue.py",
-     "lines": "27-42",
+     "lines": "74-89",
      "symbol": "def _gpu_live_reading"
     },
     {
      "file": "crowdgpt/client/app/dash_glue.py",
-     "lines": "44-59",
+     "lines": "149-162",
      "symbol": "def _gpu_live_start"
     }
    ],
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "220-220",
+     "lines": "222-222",
      "symbol": "`dash_glue`"
+    },
+    {
+     "file": "docs/docs/is-it-safe/index.html",
+     "lines": "35-35",
+     "symbol": "temperature"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "`_gpu_live_reading` shells out for memory and temperature (`parse_gpu_query`): which tool per backend (nvidia-smi, rocm-smi, none on MPS?), what is the polling interval and what does the GPU box show when no reading exists?"
   },
   {
@@ -6622,11 +6886,11 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "250-250",
+     "lines": "252-252",
      "symbol": "`web_sink`"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "`WebSink` keeps `log_size = 500` frames and a per-subscriber `queue_size = 256`, and `WEB_STATE_GROUPS` lists which events are replayed (login_error is not): why these sizes, and what does a browser that was offline for an hour see after reconnecting?"
   },
   {
@@ -6703,12 +6967,12 @@
    "code": [
     {
      "file": "client.py",
-     "lines": "990-990",
+     "lines": "1142-1142",
      "symbol": "from crowdgpt.client.core import phase_timing"
     },
     {
      "file": "client.py",
-     "lines": "997-997",
+     "lines": "1149-1149",
      "symbol": "package_state._note_package_state()"
     }
    ],
@@ -6720,7 +6984,7 @@
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "260-273",
+     "lines": "262-275",
      "symbol": "Two rules hold this together"
     }
    ],
@@ -6786,8 +7050,13 @@
     },
     {
      "file": "README.md",
-     "lines": "92-92",
-     "symbol": "Small GPUs work too: layers that don't fit in VRAM are kept in RAM and streamed in."
+     "lines": "67-67",
+     "symbol": "Layers that do not fit in VRAM are kept in RAM and streamed to the GPU"
+    },
+    {
+     "file": "docs/docs/requirements/index.html",
+     "lines": "31-31",
+     "symbol": "stay in the computer’s main memory and are brought in when needed, which is slower"
     }
    ],
    "coverage": "partial",
@@ -6801,7 +7070,7 @@
    "code": [
     {
      "file": "crowdgpt/client/model/compiling.py",
-     "lines": "81-138",
+     "lines": "81-164",
      "symbol": "def _apply_block_compile"
     },
     {
@@ -6833,12 +7102,12 @@
    "code": [
     {
      "file": "crowdgpt/client/model/kernel_select.py",
-     "lines": "93-135",
+     "lines": "131-173",
      "symbol": "def _select_attention"
     },
     {
      "file": "crowdgpt/client/model/kernel_select.py",
-     "lines": "60-91",
+     "lines": "85-129",
      "symbol": "def _attn_probe"
     }
    ],
@@ -6850,7 +7119,7 @@
     },
     {
      "file": "docs/ROCM_TUNING.md",
-     "lines": "25-27",
+     "lines": "26-35",
      "symbol": "- Attention picks the kernel per architecture"
     }
    ],
@@ -6867,19 +7136,19 @@
    "code": [
     {
      "file": "crowdgpt/client/app/jsapi.py",
-     "lines": "10-89",
+     "lines": "10-90",
      "symbol": "class Api"
     },
     {
      "file": "crowdgpt/client/app/jsapi.py",
-     "lines": "71-101",
+     "lines": "72-102",
      "symbol": "def _mark_ui_ready"
     }
    ],
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "257-260",
+     "lines": "259-262",
      "symbol": "The classes `Api` (`app/jsapi.py`)"
     },
     {
@@ -6915,14 +7184,9 @@
      "symbol": "The client never executes code received from the coordinator"
     },
     {
-     "file": "docs/project-architecture.md",
-     "lines": "155-164",
-     "symbol": "## Trust boundaries"
-    },
-    {
-     "file": "README.md",
-     "lines": "80-80",
-     "symbol": "The client runs no code from the server"
+     "file": "docs/docs/is-it-safe/index.html",
+     "lines": "28-28",
+     "symbol": "text to learn from, and settings such as how many steps to do"
     }
    ],
    "coverage": "explained",
@@ -6936,7 +7200,7 @@
    "code": [
     {
      "file": "crowdgpt/client/app/jsapi.py",
-     "lines": "10-89",
+     "lines": "10-90",
      "symbol": "class Api"
     },
     {
@@ -6948,7 +7212,7 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "255-259",
+     "lines": "257-261",
      "symbol": "Two things are deliberately not cut further."
     }
    ],
@@ -6965,30 +7229,30 @@
    "code": [
     {
      "file": "crowdgpt/client/core/config.py",
-     "lines": "48-52",
+     "lines": "51-55",
      "symbol": "MODEL_CONFIG"
     },
     {
      "file": "crowdgpt/client/core/config.py",
-     "lines": "80-86",
+     "lines": "84-90",
      "symbol": "def _calc_model_size"
     }
    ],
    "docs": [
     {
      "file": "docs/TUNING-MODEL-ARCHITECTURE.md",
-     "lines": "57-59",
+     "lines": "57-57",
      "symbol": "| 1 | Layer sizes"
     },
     {
      "file": "docs/TUNING-MODEL-ARCHITECTURE.md",
-     "lines": "98-103",
+     "lines": "98-101",
      "symbol": "**Fixed for everyone.**"
     },
     {
      "file": "docs/technical_paper.md",
-     "lines": "33-57",
-     "symbol": "## 2. Model"
+     "lines": "28-38",
+     "symbol": "| Width $d$ | 1536 |"
     }
    ],
    "coverage": "partial",
@@ -7016,7 +7280,7 @@
    "docs": [
     {
      "file": "docs/TUNING-MODEL-ARCHITECTURE.md",
-     "lines": "59-62",
+     "lines": "59-59",
      "symbol": "| 3 | Model object"
     },
     {
@@ -7026,12 +7290,12 @@
     },
     {
      "file": "docs/technical_paper.md",
-     "lines": "33-39",
-     "symbol": "## 2. Model"
+     "lines": "22-26",
+     "symbol": "24 pre-norm blocks of grouped-query attention"
     }
    ],
    "coverage": "partial",
-   "question": "`SotaGPT.__init__` uses LayerNorm (with bias) rather than RMSNorm, ties `wte` to `lm_head`, initialises the engram table at std 0.02 and caches streamed block copies only when the spare budget exceeds 2.5 GiB (costing ~849 MB): why these choices, and where should the 'implements roughly all of Qwen 3.5's features' claim be reconciled with LayerNorm?"
+   "question": "`SotaGPT.__init__` uses LayerNorm (with bias) rather than RMSNorm, ties `wte` to `lm_head`, initialises the engram table at std 0.02 and caches streamed block copies only when the spare budget exceeds 2.5 GiB (costing ~849 MB): why these choices?"
   },
   {
    "id": "Q113",
@@ -7055,7 +7319,7 @@
     },
     {
      "file": "docs/technical_paper.md",
-     "lines": "44-44",
+     "lines": "33-33",
      "symbol": "| Attention |"
     }
    ],
@@ -7113,8 +7377,13 @@
     },
     {
      "file": "docs/technical_paper.md",
-     "lines": "45-45",
-     "symbol": "| MLP |"
+     "lines": "34-34",
+     "symbol": "| Feed-forward | SwiGLU with hidden size 2560 |"
+    },
+    {
+     "file": "docs/docs/the-model/index.html",
+     "lines": "27-27",
+     "symbol": "SwiGLU"
     }
    ],
    "coverage": "partial",
@@ -7159,7 +7428,7 @@
    "code": [
     {
      "file": "crowdgpt/client/model/engram.py",
-     "lines": "8-25",
+     "lines": "9-28",
      "symbol": "class EngramMemory"
     },
     {
@@ -7176,13 +7445,13 @@
     },
     {
      "file": "docs/technical_paper.md",
-     "lines": "51-54",
-     "symbol": "The engram is a hashed bigram lookup table"
+     "lines": "40-48",
+     "symbol": "The row is added to the token embedding before the first block and nowhere else"
     },
     {
      "file": "README.md",
-     "lines": "92-92",
-     "symbol": "Training the engram table adds about 1.4 GB of RAM"
+     "lines": "67-67",
+     "symbol": "The engram table adds about 1.4 GB of RAM"
     }
    ],
    "coverage": "partial",
@@ -7209,14 +7478,19 @@
    ],
    "docs": [
     {
-     "file": "docs/TUNING-MODEL-ARCHITECTURE.md",
-     "lines": "70-70",
-     "symbol": "| 14 | Base weights"
+     "file": "docs/docs/use-the-model/index.html",
+     "lines": "38-38",
+     "symbol": "cuts it up in this order"
     },
     {
-     "file": "README.md",
-     "lines": "503-505",
-     "symbol": "The upload is the server's flat whole-model layout under every paradigm"
+     "file": "docs/TUNING-MODEL-ARCHITECTURE.md",
+     "lines": "98-101",
+     "symbol": "**Fixed for everyone.**"
+    },
+    {
+     "file": "research/V2_TRANSFER.md",
+     "lines": "22-25",
+     "symbol": "_LOCAL_ONLY_PREFIXES"
     }
    ],
    "coverage": "partial",
@@ -7228,16 +7502,16 @@
    "category": "model design",
    "area": "model",
    "item": "crowdgpt/client/model/kernels.py (the attention kernels)",
-   "what": "Implements SDPA, expanded-KV SDPA, chunked-backward SDPA, a 64-row chunked kernel, a host kernel for DirectML, the MX250 tile and fused Metal kernels registered as custom ops.",
+   "what": "Implements SDPA, expanded-KV SDPA, chunked-backward SDPA, a chunked kernel (64 rows; 256 or 128 on RDNA2), a host kernel for DirectML, the MX250 tile kernel and the fused Metal kernels (flash_metal, mlx_metal) registered as custom ops.",
    "code": [
     {
      "file": "crowdgpt/client/model/kernels.py",
-     "lines": "57-93",
+     "lines": "58-94",
      "symbol": "class _SdpaChunkedBackward"
     },
     {
      "file": "crowdgpt/client/model/kernels.py",
-     "lines": "410-420",
+     "lines": "584-594",
      "symbol": "def _attn_chunked"
     }
    ],
@@ -7249,12 +7523,12 @@
     },
     {
      "file": "docs/ROCM_TUNING.md",
-     "lines": "39-39",
+     "lines": "47-47",
      "symbol": "| `CROWDGPT_ROCM_SDPA` |"
     }
    ],
    "coverage": "partial",
-   "question": "`_ATTN_BWD_CHUNK = 512` is justified only by an M1 Max timing comment (256: 79 ms, 512: 56, 1024: 61) and the Metal kernels in `_FM_FWD`/`_FM_BWD` have no write-up: which kernels exist for which backend, how is each checked for numerical equality, and why does the Metal path fall back to the chunked-backward SDPA for uncovered shapes?"
+   "question": "`_ATTN_BWD_CHUNK = 512` is justified only by an M1 Max timing comment (256: 79 ms, 512: 56, 1024: 61), and the Metal kernels (`_FM_FWD`/`_FM_BWD` of `flash_metal` and the vendored MLX kernels of `mlx_metal`) have no write-up: which kernels exist for which backend, how is each checked for numerical equality, and why does the Metal path fall back (`mlx_metal` to `flash_metal` to the chunked-backward SDPA) for uncovered shapes?"
   },
   {
    "id": "Q120",
@@ -7266,7 +7540,7 @@
    "code": [
     {
      "file": "crowdgpt/client/training/rounds.py",
-     "lines": "19-98",
+     "lines": "19-107",
      "symbol": "def run_single_round_wrapper"
     }
    ],
@@ -7278,17 +7552,17 @@
     },
     {
      "file": "docs/TUNING-MODEL-TRAINING.md",
-     "lines": "59-61",
+     "lines": "59-59",
      "symbol": "| 8 | Accumulation"
     },
     {
-     "file": "README.md",
-     "lines": "388-393",
-     "symbol": "A round trains the same number of tokens whatever the optimizer-step budget is"
+     "file": "docs/technical_paper.md",
+     "lines": "86-86",
+     "symbol": "A micro-step is a batch of 2 sequences of 2048 tokens"
     }
    ],
    "coverage": "partial",
-   "question": "`as_ = cc_accum or max(1, round(131072 / (bs * sl)))` sets the accumulation target, yet README.md still documents `accum = ceil(500 / targetOptimizerSteps)` and the variables `CROWDGPT_CLIENT_OPTIM`, `CROWDGPT_CLIENT_LR_RULE`, `CROWDGPT_CLIENT_LR_REF_STEPS` and `CROWDGPT_CLIENT_BASE_LR`, none of which the code reads: which rule is current, and why a 131,072-token accumulation target?"
+   "question": "`as_ = cc_accum or max(1, round(131072 / (bs * sl)))` sets the accumulation target outside a pool (a pool's value wins): why a 131,072-token accumulation target?"
   },
   {
    "id": "Q121",
@@ -7300,7 +7574,7 @@
    "code": [
     {
      "file": "crowdgpt/client/training/rounds.py",
-     "lines": "213-236",
+     "lines": "235-258",
      "symbol": "CAL_MAX_MICRO"
     }
    ],
@@ -7322,7 +7596,7 @@
    "code": [
     {
      "file": "crowdgpt/client/training/task_meta.py",
-     "lines": "29-60",
+     "lines": "29-61",
      "symbol": "def _parse_task_meta"
     },
     {
@@ -7339,13 +7613,13 @@
     },
     {
      "file": "docs/technical_paper.md",
-     "lines": "77-80",
-     "symbol": "### 4.2 The task"
+     "lines": "62-64",
+     "symbol": "Precision gets special treatment because bf16 matrix products"
     },
     {
      "file": "docs/technical_paper.md",
-     "lines": "144-160",
-     "symbol": "### 6.3 The precision problem"
+     "lines": "70-70",
+     "symbol": "A task fixes the starting checkpoint"
     }
    ],
    "coverage": "explained",
@@ -7406,9 +7680,14 @@
      "symbol": "| 16 | Warmup"
     },
     {
-     "file": "README.md",
-     "lines": "380-380",
-     "symbol": "because a cold AdamW's first step is `sign(g)` per coordinate"
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "53-53",
+     "symbol": "| 2 | Learning rate and warmup"
+    },
+    {
+     "file": "docs/technical_paper.md",
+     "lines": "86-86",
+     "symbol": "ten steps of linear warm-up"
     }
    ],
    "coverage": "partial",
@@ -7424,7 +7703,7 @@
    "code": [
     {
      "file": "crowdgpt/client/training/adamw.py",
-     "lines": "37-79",
+     "lines": "37-91",
      "symbol": "def _build_optimizers"
     },
     {
@@ -7458,7 +7737,7 @@
    "code": [
     {
      "file": "crowdgpt/client/training/engram_adam.py",
-     "lines": "61-112",
+     "lines": "69-120",
      "symbol": "def step"
     }
    ],
@@ -7470,8 +7749,13 @@
     },
     {
      "file": "docs/technical_paper.md",
-     "lines": "51-51",
-     "symbol": "Only the rows touched by a batch receive gradient"
+     "lines": "46-46",
+     "symbol": "Only the rows a batch touches receive gradient"
+    },
+    {
+     "file": "docs/technical_paper.md",
+     "lines": "86-86",
+     "symbol": "The engram table has its own sparse Adam"
     }
    ],
    "coverage": "partial",
@@ -7555,7 +7839,7 @@
    "code": [
     {
      "file": "crowdgpt/client/training/projection.py",
-     "lines": "57-66",
+     "lines": "63-72",
      "symbol": "def _wte_project_step"
     },
     {
@@ -7592,7 +7876,7 @@
     },
     {
      "file": "crowdgpt/client/training/cross_entropy.py",
-     "lines": "88-149",
+     "lines": "88-152",
      "symbol": "def _fwl"
     }
    ],
@@ -7687,12 +7971,12 @@
    "code": [
     {
      "file": "crowdgpt/client/training/trainstep.py",
-     "lines": "11-44",
+     "lines": "11-54",
      "symbol": "def _train_step_safe"
     },
     {
      "file": "crowdgpt/client/training/trainstep.py",
-     "lines": "47-72",
+     "lines": "57-82",
      "symbol": "def _paradigm_step_safe"
     }
    ],
@@ -7716,7 +8000,7 @@
    "code": [
     {
      "file": "crowdgpt/client/training/degrade_ladder.py",
-     "lines": "18-59",
+     "lines": "18-60",
      "symbol": "def step_down"
     }
    ],
@@ -7728,8 +8012,8 @@
     },
     {
      "file": "docs/technical_paper.md",
-     "lines": "86-88",
-     "symbol": "A **VRAM degradation ladder** lets smaller cards participate"
+     "lines": "90-90",
+     "symbol": "ladder of memory savings"
     }
    ],
    "coverage": "partial",
@@ -7745,12 +8029,12 @@
    "code": [
     {
      "file": "crowdgpt/client/training/model_build.py",
-     "lines": "29-60",
+     "lines": "39-70",
      "symbol": "def build_with_oom_retry"
     },
     {
      "file": "crowdgpt/client/training/model_build.py",
-     "lines": "9-26",
+     "lines": "9-36",
      "symbol": "def _build_model"
     }
    ],
@@ -7784,8 +8068,8 @@
     },
     {
      "file": "docs/technical_paper.md",
-     "lines": "144-160",
-     "symbol": "### 6.3 The precision problem"
+     "lines": "64-64",
+     "symbol": "Precision gets special treatment"
     }
    ],
    "coverage": "explained",
@@ -7810,9 +8094,14 @@
      "symbol": "## Unit checkpoint"
     },
     {
-     "file": "README.md",
-     "lines": "379-379",
-     "symbol": "| `CROWDGPT_UNIT_CHECKPOINT_EVERY` |"
+     "file": "docs/docs/environment-variables/index.html",
+     "lines": "30-30",
+     "symbol": "CROWDGPT_UNIT_CHECKPOINT_EVERY"
+    },
+    {
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "99-99",
+     "symbol": "CROWDGPT_UNIT_CHECKPOINT_EVERY"
     }
    ],
    "coverage": "explained",
@@ -7837,14 +8126,19 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "524-530",
-     "symbol": "### Multi-token prediction"
-    },
-    {
      "file": "research/V2_TRANSFER.md",
      "lines": "6-36",
      "symbol": "## MTP — multi-token prediction"
+    },
+    {
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "62-62",
+     "symbol": "| 11 | Multi-token term"
+    },
+    {
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "96-96",
+     "symbol": "CROWDGPT_MTP_TOKENS"
     }
    ],
    "coverage": "explained",
@@ -7869,11 +8163,6 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "490-506",
-     "symbol": "### Choosing a training rule"
-    },
-    {
      "file": "research/V2_PARADIGMS.md",
      "lines": "1-21",
      "symbol": "# v2 paradigms run end-to-end through one selector"
@@ -7882,6 +8171,11 @@
      "file": "research/V2_COMPAT.md",
      "lines": "22-42",
      "symbol": "## 2. Do they still produce the server's vector?"
+    },
+    {
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "71-71",
+     "symbol": "| 20 | Alternative paradigm"
     }
    ],
    "coverage": "explained",
@@ -7908,18 +8202,23 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "498-498",
-     "symbol": "| `solo` |"
-    },
-    {
      "file": "research/V2_COMPAT.md",
      "lines": "8-20",
      "symbol": "## 1. Do they compose on one model?"
+    },
+    {
+     "file": "research/V2_PARADIGMS.md",
+     "lines": "12-12",
+     "symbol": "SOLO (2 modules)"
+    },
+    {
+     "file": "docs/repo-architecture.md",
+     "lines": "199-199",
+     "symbol": "`solo`"
     }
    ],
    "coverage": "partial",
-   "question": "`solo.DEFAULT_MODULES = 4` but `ParadigmConfig.solo_modules = 2` and README.md says `CROWDGPT_SOLO_MODULES` defaults to 2: which default is used, why is the head `phi_k, tau_k, b_k`, what is lost versus backprop at 658 M, and why does upload exclude `solo_heads.`?"
+   "question": "`solo.DEFAULT_MODULES = 4` but `ParadigmConfig.solo_modules = 2` and `paradigm_hook` reads `CROWDGPT_SOLO_MODULES` with default 2: which default is used, why is the head `phi_k, tau_k, b_k`, what is lost versus backprop at 658 M, and why does upload exclude `solo_heads.`?"
   },
   {
    "id": "Q134",
@@ -7942,14 +8241,19 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "499-499",
-     "symbol": "| `relora` |"
-    },
-    {
      "file": "research/V2_PARADIGMS.md",
      "lines": "13-13",
      "symbol": "| ReLoRA (rank 8) |"
+    },
+    {
+     "file": "research/V2_PARADIGMS.md",
+     "lines": "19-22",
+     "symbol": "gain is expected — adapters only"
+    },
+    {
+     "file": "docs/repo-architecture.md",
+     "lines": "198-198",
+     "symbol": "`relora`"
     }
    ],
    "coverage": "partial",
@@ -7982,13 +8286,13 @@
     },
     {
      "file": "research/V2_SCALE_306M.md",
-     "lines": "24-36",
-     "symbol": "MOSAIC K=2 H=5"
+     "lines": "381-398",
+     "symbol": "## Local steps past five do not just fail, they diverge"
     },
     {
-     "file": "README.md",
-     "lines": "501-501",
-     "symbol": "| `mosaic` |"
+     "file": "research/V2_SCALE_306M.md",
+     "lines": "774-786",
+     "symbol": "**The optimum is 0.15, and the repeat proves the harness is deterministic there.**"
     }
    ],
    "coverage": "partial",
@@ -8018,9 +8322,9 @@
      "symbol": "## Reading"
     },
     {
-     "file": "README.md",
-     "lines": "500-500",
-     "symbol": "| `dust` |"
+     "file": "docs/repo-architecture.md",
+     "lines": "195-195",
+     "symbol": "`dust`"
     }
    ],
    "coverage": "explained",
@@ -8032,16 +8336,16 @@
    "category": "training process",
    "area": "transfer",
    "item": "crowdgpt/client/transfer/dataset.py (streaming token-shard dataset)",
-   "what": "Reads a 10 MiB sub-chunk of a pre-tokenised shard as windows of 2049 uint32 tokens, in a seeded order that is identical for every member of a pool, prefetching the next sub-chunk.",
+   "what": "Reads a 10 MiB sub-chunk of a pre-tokenised shard as windows of 2049 tokens (uint32, or uint16 when the task says tokenBytes 2), in a seeded order that is identical for every member of a pool, prefetching the next sub-chunk.",
    "code": [
     {
      "file": "crowdgpt/client/transfer/dataset.py",
-     "lines": "13-92",
+     "lines": "13-97",
      "symbol": "class StreamingShardDataset"
     },
     {
      "file": "crowdgpt/client/transfer/dataset.py",
-     "lines": "26-37",
+     "lines": "27-38",
      "symbol": "def cohort_slice_bytes"
     }
    ],
@@ -8053,12 +8357,12 @@
     },
     {
      "file": "docs/technical_paper.md",
-     "lines": "57-61",
+     "lines": "50-54",
      "symbol": "## 3. Data"
     }
    ],
    "coverage": "partial",
-   "question": "`StreamingShardDataset` sizes a cohort's slice to `steps x bs x tps x 4` bytes capped at `COHORT_MAX_SLICE = 64 MiB` ('past that the reading order wraps into a fresh pass'): how is the seed turned into a window order that all members reproduce, what is `slot` (the offset into the chunk), and what does the pool lose when the cap is hit?"
+   "question": "`StreamingShardDataset` sizes a cohort's slice to `steps x bs x tps x token_bytes` bytes (4 for uint32 shards, 2 for uint16) capped at `COHORT_MAX_SLICE = 64 MiB` ('past that the reading order wraps into a fresh pass'): how is the seed turned into a window order that all members reproduce, what is `slot` (the offset into the chunk), and what does the pool lose when the cap is hit?"
   },
   {
    "id": "Q137",
@@ -8081,9 +8385,14 @@
      "symbol": "| 23 | Delta"
     },
     {
-     "file": "docs/technical_paper.md",
-     "lines": "94-97",
-     "symbol": "### 4.5 Delta upload"
+     "file": "docs/NG_DELTA_CODEC.md",
+     "lines": "26-38",
+     "symbol": "## Wire format"
+    },
+    {
+     "file": "research/V2_TRANSFER.md",
+     "lines": "77-90",
+     "symbol": "Because the block is variable length"
     }
    ],
    "coverage": "partial",
@@ -8110,14 +8419,19 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "508-524",
-     "symbol": "### Sending less"
-    },
-    {
      "file": "docs/TUNING-MODEL-TRAINING.md",
      "lines": "98-98",
      "symbol": "| `CROWDGPT_DELTA_CODEC`, `CROWDGPT_SPARSE_FRAC`, `CROWDGPT_SPARSE_CONTAINER` |"
+    },
+    {
+     "file": "docs/technical_paper.md",
+     "lines": "96-106",
+     "symbol": "compresses it with a codec that follows SparseLoCo"
+    },
+    {
+     "file": "docs/technical_paper.md",
+     "lines": "128-128",
+     "symbol": "deltas in two different formats"
     }
    ],
    "coverage": "partial",
@@ -8145,13 +8459,18 @@
    "docs": [
     {
      "file": "docs/technical_paper.md",
-     "lines": "96-96",
-     "symbol": "The client computes `delta = final_weights − initial_weights`, casts to bf16"
+     "lines": "102-102",
+     "symbol": "The 1.3 GB of a dense bf16 delta become about 94 MB"
     },
     {
-     "file": "README.md",
-     "lines": "522-522",
-     "symbol": "which is why the dense default stays"
+     "file": "docs/NG_DELTA_CODEC.md",
+     "lines": "3-8",
+     "symbol": "usual gzip-compressed bf16 delta"
+    },
+    {
+     "file": "docs/docs/tasks/index.html",
+     "lines": "35-35",
+     "symbol": "Sent whole, it would weigh over a gigabyte"
     }
    ],
    "coverage": "partial",
@@ -8181,9 +8500,9 @@
      "symbol": "## Sparse deltas with error feedback"
     },
     {
-     "file": "README.md",
-     "lines": "515-523",
-     "symbol": "- **Delta codec.**"
+     "file": "docs/technical_paper.md",
+     "lines": "96-104",
+     "symbol": "SparseLoCo also carries an error-feedback residual"
     }
    ],
    "coverage": "explained",
@@ -8216,7 +8535,7 @@
     },
     {
      "file": "docs/repo-architecture.md",
-     "lines": "155-155",
+     "lines": "157-157",
      "symbol": "`spk2`"
     }
    ],
@@ -8276,9 +8595,14 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "512-515",
-     "symbol": "- **Engram rows.**"
+     "file": "docs/technical_paper.md",
+     "lines": "106-106",
+     "symbol": "The engram follows the dense part"
+    },
+    {
+     "file": "docs/technical_paper.md",
+     "lines": "168-168",
+     "symbol": "Engram rows are merged separately"
     },
     {
      "file": "docs/TUNING-MODEL-TRAINING.md",
@@ -8310,14 +8634,19 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "329-339",
-     "symbol": "## Files, logs and settings"
+     "file": "docs/docs/files/index.html",
+     "lines": "28-28",
+     "symbol": "Your login, settings, and anything waiting to be uploaded"
     },
     {
-     "file": "README.md",
-     "lines": "236-236",
-     "symbol": "`--gpu N` (or `CROWDGPT_GPU=N`) picks"
+     "file": "docs/docs/several-gpus/index.html",
+     "lines": "34-34",
+     "symbol": "The login, the settings and the downloaded model are shared between them"
+    },
+    {
+     "file": "docs/repo-architecture.md",
+     "lines": "92-92",
+     "symbol": "`storage`"
     }
    ],
    "coverage": "partial",
@@ -8344,9 +8673,19 @@
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "347-350",
-     "symbol": "CrowdGPT also records logs in `logs/client.log`"
+     "file": "docs/docs/files/index.html",
+     "lines": "28-28",
+     "symbol": "logs/client.log"
+    },
+    {
+     "file": "docs/docs/environment-variables/index.html",
+     "lines": "37-37",
+     "symbol": "CROWDGPT_LOG_MAX_BYTES"
+    },
+    {
+     "file": "docs/repo-architecture.md",
+     "lines": "85-85",
+     "symbol": "secrets redacted"
     }
    ],
    "coverage": "partial",
@@ -8373,7 +8712,7 @@
      "symbol": "`phase_timing`"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "`TimingRecorder` (CROWDGPT_TIMING_LOG) predates `--profile-log`: which phases does it record that the profiler does not, what is its file format, and should it be kept now that `profiler.py` times the same sections?"
   },
   {
@@ -8423,7 +8762,7 @@
    "code": [
     {
      "file": "crowdgpt/client/core/ui_prefs.py",
-     "lines": "23-31",
+     "lines": "24-32",
      "symbol": "def _save_ui_pref"
     },
     {
@@ -8439,8 +8778,8 @@
      "symbol": "`ui_prefs`"
     }
    ],
-   "coverage": "missing",
-   "question": "`UI_PREF_KEYS` limits the file to three client.html localStorage keys and `UI_PREF_MAX_CHARS = 65536`: why can the desktop window not rely on localStorage, and why this cap and this whitelist?"
+   "coverage": "partial",
+   "question": "`UI_PREF_KEYS` limits the file to five client.html localStorage keys (theme, user theme, favicon, show-activity, loss mode) and `UI_PREF_MAX_CHARS = 65536`: why can the desktop window not rely on localStorage, and why this cap and this whitelist?"
   },
   {
    "id": "Q146",
@@ -8452,7 +8791,7 @@
    "code": [
     {
      "file": "crowdgpt/client/core/errors.py",
-     "lines": "4-12",
+     "lines": "4-14",
      "symbol": "class CohortMemoryAbort"
     },
     {
@@ -8466,9 +8805,14 @@
      "file": "docs/repo-architecture.md",
      "lines": "84-84",
      "symbol": "`errors`"
+    },
+    {
+     "file": "DOCKER.md",
+     "lines": "432-432",
+     "symbol": "`ArchIncompatible`"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "What must the round loop do for each of `AuthRejected`, `CohortAbort`, `CohortMemoryAbort`, `ArchIncompatible`, `CoordinatorRejected` and `UploadUnconfirmed` (retry, skip the task, stop, exit code), and where is that contract written down?"
   },
   {
@@ -8508,23 +8852,33 @@
    "code": [
     {
      "file": "crowdgpt/client/model/tokenizer.py",
-     "lines": "17-29",
+     "lines": "26-38",
      "symbol": "def _load_tokenizer_worker"
     },
     {
      "file": "crowdgpt/client/model/tokenizer.py",
-     "lines": "31-41",
+     "lines": "103-113",
      "symbol": "def decode_ids"
     }
    ],
    "docs": [
     {
-     "file": "README.md",
-     "lines": "554-554",
-     "symbol": "--no-tokenizer"
+     "file": "docs/TUNING-MODEL-JUDGING.md",
+     "lines": "60-60",
+     "symbol": "| 5 | Preview"
+    },
+    {
+     "file": "docs/repo-architecture.md",
+     "lines": "134-134",
+     "symbol": "`tokenizer`"
+    },
+    {
+     "file": "DOCKER.md",
+     "lines": "416-416",
+     "symbol": "CROWDGPT_NO_TOKENIZER"
     }
    ],
-   "coverage": "missing",
+   "coverage": "partial",
    "question": "`PREVIEW_EVERY = 10` and the background load of `Qwen/Qwen3-0.6B` exist only for the 'Model predictions' card: what does `--no-tokenizer` skip, how large is the download, and why is the preview limited to a few positions of every tenth step?"
   },
   {
@@ -8549,24 +8903,34 @@
    "docs": [
     {
      "file": "docs/repo-architecture.md",
-     "lines": "172-172",
+     "lines": "174-174",
      "symbol": "`heap`"
+    },
+    {
+     "file": "docs/PROFILING-MEMORY-USAGE.md",
+     "lines": "93-93",
+     "symbol": "RAM held by the client process"
     }
    ],
-   "coverage": "missing",
-   "question": "`_trim_heap` runs only after the model and both optimizers are unreachable (the engram optimizer holds ~2.8 GB of moments): which platforms need it (glibc `malloc_trim`, Windows working-set), what residency does it recover in practice, and why is it not run after every step?"
+   "coverage": "partial",
+   "question": "`_trim_heap` runs only after the model and both optimizers are unreachable (the engram optimizer's moments are a compact buffer of about 280 MB for a task that touches 10% of the rows, not the 2.8 GB of torch's `SparseAdam`; see Q007): which platforms need it (glibc `malloc_trim`, Windows working-set), what residency does it recover in practice, and why is it not run after every step?"
   }
  ],
  "contradictions": [
   {
    "id": "Q001",
-   "status": "open",
+   "status": "resolved",
    "title": "README training settings that the client never reads",
    "doc": [
     {
-     "file": "README.md",
-     "lines": "380-383",
-     "symbol": "CROWDGPT_CLIENT_OPTIM"
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "83-86",
+     "symbol": "Set by the coordinator for a pool"
+    },
+    {
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "92-93",
+     "symbol": "CROWDGPT_CLIENT_LR"
     }
    ],
    "code": [
@@ -8581,10 +8945,22 @@
      "symbol": "def _parse_target_lr"
     }
    ],
-   "says_doc": "`CROWDGPT_CLIENT_OPTIM` (`auto`, `adamw`, `sgd`; `auto` picks SGD+Nesterov at 2 or fewer optimizer steps), `CROWDGPT_CLIENT_LR_RULE`, `CROWDGPT_CLIENT_LR_REF_STEPS` and `CROWDGPT_CLIENT_BASE_LR` steer the inner optimizer, and an unset `CROWDGPT_CLIENT_LR` is derived from the server's optimizer-step budget.",
-   "says_code": "No code reads those four variables and there is no SGD path: `_cohort_optimizer` only chooses between native, `adamw32` and `adamw8bit`, and an unset learning rate is the task's `targetLr` or the fixed default 1e-4.",
+   "says_doc": "TUNING-MODEL-TRAINING.md: in a cross-checked pool the optimizer, learning rate and warmup come from the task and override local settings; the only local learning-rate settings are CROWDGPT_CLIENT_LR (default 1e-4) and CROWDGPT_CLIENT_ENGRAM_LR. The four README variables are documented nowhere now.",
+   "says_code": "Unchanged: no code reads CROWDGPT_CLIENT_OPTIM, _LR_RULE, _LR_REF_STEPS or _BASE_LR; _cohort_optimizer only picks native, adamw32 or adamw8bit; an unset rate is the task's targetLr or 1e-4.",
    "question": "Which is right: were these settings removed (then the README rows go) or are they planned (then the code is missing)? What should the README say about how the inner learning rate and optimizer are chosen?",
-   "kind": "contradiction"
+   "kind": "contradiction",
+   "resolution": [
+    {
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "83-86",
+     "symbol": "Set by the coordinator for a pool"
+    },
+    {
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "92-93",
+     "symbol": "CROWDGPT_CLIENT_ENGRAM_LR"
+    }
+   ]
   },
   {
    "id": "Q002",
@@ -8592,37 +8968,42 @@
    "title": "How many micro-batches make one optimizer step",
    "doc": [
     {
-     "file": "README.md",
-     "lines": "384",
-     "symbol": "Micro-batches per optimizer step"
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "59",
+     "symbol": "about 131,072 tokens' worth"
     },
     {
-     "file": "README.md",
-     "lines": "388-392",
-     "symbol": "accum = ceil(500 / targetOptimizerSteps)"
+     "file": "docs/technical_paper.md",
+     "lines": "86",
+     "symbol": "gradients are accumulated over 8 micro-steps"
     }
    ],
    "code": [
     {
      "file": "crowdgpt/client/training/rounds.py",
-     "lines": "161",
+     "lines": "183-183",
      "symbol": "131072 / mbt"
     }
    ],
-   "says_doc": "One README row says `accum` comes from the task's `targetAccumSteps` and is used verbatim; the paragraph below it says `accum = ceil(500 / targetOptimizerSteps)` from `crossCheck.targetOptimizerSteps`. The two disagree with each other.",
-   "says_code": "`accum` is the task's `targetAccumSteps` only in a cohort that sent one; otherwise it is `max(1, round(131072 / (batch * sequence)))`, a fixed target of 131,072 tokens per optimizer step. `targetOptimizerSteps` appears nowhere in the code.",
-   "question": "Which rule is current, and why a 131,072-token target? What should the README say, and should the paragraph about `targetOptimizerSteps` and 500 micro-steps be removed?",
+   "says_doc": "TUNING-MODEL-TRAINING.md row 8: 'Micro-batches per optimizer step: the pool's value, or about 131,072 tokens' worth'; the paper (a pool): 8 micro-steps of 2 x 2048 tokens, 32,768 tokens per optimizer step. targetOptimizerSteps and the 500 / targetOptimizerSteps rule are gone.",
+   "says_code": "Unchanged: accum is the cohort's targetAccumSteps when one was sent, otherwise max(1, round(131072 / (batch * sequence))); targetOptimizerSteps appears nowhere in the code.",
+   "question": "The README no longer gives two rules, and `docs/TUNING-MODEL-TRAINING.md` row 8 now says what `rounds.py` does (the pool's accumulation, else about 131,072 tokens' worth). What is still unexplained is why the target is 131,072 tokens (see also Q120): should the paper or that row give the reason?",
    "kind": "contradiction"
   },
   {
    "id": "Q003",
-   "status": "open",
+   "status": "resolved",
    "title": "Engram learning rate: what its default is, and what a pool does to it",
    "doc": [
     {
-     "file": "README.md",
-     "lines": "385",
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "92-93",
      "symbol": "CROWDGPT_CLIENT_ENGRAM_LR"
+    },
+    {
+     "file": "docs/technical_paper.md",
+     "lines": "86",
+     "symbol": "The engram table has its own sparse Adam with the same learning rate"
     }
    ],
    "code": [
@@ -8632,20 +9013,32 @@
      "symbol": "def _build_optimizers"
     }
    ],
-   "says_doc": "`CROWDGPT_CLIENT_ENGRAM_LR`: \"Engram learning rate, default `1e-4`. Independent of the base lr\".",
-   "says_code": "Independent of the base rate in one respect only: `CROWDGPT_CLIENT_LR` does not change it. Its default is the `lr` the round passes in, which is the task's `crossCheck.targetLr` when the server sends one and 1e-4 otherwise, so by default it equals the base rate. In a cohort whose `targetLr` comes from the server, both rates are forced to it and `CROWDGPT_CLIENT_ENGRAM_LR` is ignored (the client logs it).",
+   "says_doc": "TUNING-MODEL-TRAINING.md: CROWDGPT_CLIENT_ENGRAM_LR default 'same as above' (the dense rate, 1e-4); the paper: the engram table has its own sparse Adam 'with the same learning rate'; pool-sent settings override local ones.",
+   "says_code": "Unchanged: eng_lr defaults to the round's lr (targetLr when sent, else 1e-4), CROWDGPT_CLIENT_LR does not change it, and with a server targetLr both rates are forced and the env override is ignored with a log line.",
    "question": "The README is right that the base-rate variable does not move the engram rate, but wrong that the default is a fixed `1e-4`, and it does not say that a pool ignores the variable. Should it say \"defaults to the task's `targetLr` (1e-4 when none is sent); ignored in a pool\"? Is it intended that both rates are equal by default?",
-   "kind": "contradiction"
+   "kind": "contradiction",
+   "resolution": [
+    {
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "92-93",
+     "symbol": "CROWDGPT_CLIENT_ENGRAM_LR"
+    },
+    {
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "83-86",
+     "symbol": "Set by the coordinator for a pool"
+    }
+   ]
   },
   {
    "id": "Q004",
    "status": "open",
-   "title": "SOLO: 2 modules or 4",
+   "title": "SOLO: DEFAULT_MODULES = 4 in solo.py, 2 everywhere else",
    "doc": [
     {
-     "file": "README.md",
-     "lines": "498",
-     "symbol": "CROWDGPT_SOLO_MODULES"
+     "file": "docs/TUNING-MODEL-TRAINING.md",
+     "lines": "71",
+     "symbol": "SOLO, ReLoRA, MOSAIC or DUST"
     }
    ],
    "code": [
@@ -8665,33 +9058,45 @@
      "symbol": "CROWDGPT_SOLO_MODULES"
     }
    ],
-   "says_doc": "The README says `CROWDGPT_SOLO_MODULES` defaults to 2.",
-   "says_code": "The paradigm hook and `ParadigmConfig` really use 2, but `solo.py` defines `DEFAULT_MODULES = 4` (\"the founder's target shape is a 1B model trained as 4 x 250M chunks\") and a test pins it; nothing in the training path reads it.",
-   "question": "Which default is intended? If 2, what is `DEFAULT_MODULES = 4` for, and should it be removed or renamed? If 4, the registry and the README are wrong.",
+   "says_doc": "No current document gives a SOLO module count: the README row that said 2 is gone.",
+   "says_code": "Unchanged: paradigm_hook.py reads CROWDGPT_SOLO_MODULES with default 2 and ParadigmConfig has solo_modules = 2, while solo.py still defines DEFAULT_MODULES = 4 (comment: 'a 1B model trained as 4 x 250M chunks').",
+   "question": "`solo.py` defines `DEFAULT_MODULES = 4` (a test pins it) while `ParadigmConfig` and `paradigm_hook.py` use 2 for `CROWDGPT_SOLO_MODULES`, and nothing in the training path reads the 4. Which default is intended, and should `DEFAULT_MODULES` be removed or renamed?",
    "kind": "contradiction"
   },
   {
    "id": "Q005",
-   "status": "open",
+   "status": "resolved",
    "title": "Activity monitor thresholds",
    "doc": [
     {
      "file": "docs/technical_paper.md",
-     "lines": "88",
-     "symbol": "UserActivityMonitor"
+     "lines": "92",
+     "symbol": "twenty samples taken six seconds apart"
+    },
+    {
+     "file": "docs/docs/troubleshooting/index.html",
+     "lines": "37",
+     "symbol": "After about two minutes"
     }
    ],
    "code": [
     {
      "file": "crowdgpt/client/device/autopause.py",
-     "lines": "49-53",
+     "lines": "50-55",
      "symbol": "self.cpu_busy_pct"
     }
    ],
-   "says_doc": "Training auto-pauses when CPU is above 85%, or other processes grew VRAM by more than a 1.5 GB margin, debounced over 4 samples.",
-   "says_code": "The defaults are CPU above 98%, VRAM growth above 8 GB and 20 consecutive samples at a 6 s interval (about two minutes). The class docstring lists the tunables but not `CROWDGPT_ACTIVITY_PAUSE_SAMPLES`.",
+   "says_doc": "technical_paper.md section 5.2: the client pauses when another process holds video memory, the CPU stays busy or free memory falls below a floor (2 GB, 0.5 GB on a Mac) for twenty samples taken six seconds apart; troubleshooting page: about two minutes.",
+   "says_code": "Unchanged: CPU above 98%, VRAM growth above 8 GB, RAM floor 2 GB (0.5 GB on a Mac), 20 consecutive samples at a 6 s interval; the docstring does not list CROWDGPT_ACTIVITY_PAUSE_SAMPLES.",
    "question": "Which values are intended, and why? Whichever is right, the other (and the docstring's tunables list) must change.",
-   "kind": "contradiction"
+   "kind": "contradiction",
+   "resolution": [
+    {
+     "file": "docs/technical_paper.md",
+     "lines": "92",
+     "symbol": "twenty samples taken six seconds apart"
+    }
+   ]
   },
   {
    "id": "Q006",
@@ -8721,8 +9126,8 @@
      "symbol": "mosaic_local_steps: int = 5"
     }
    ],
-   "says_doc": "The MOSAIC specification and the 306M scale report describe H = 30 local steps (and `MosaicConfig`'s outer rate 0.7).",
-   "says_code": "`MosaicConfig` in `mosaic.py` still defaults to 30 local steps and outer rate 0.7, but the shipped path (`ParadigmConfig` in `registry.py`) passes 5 and 0.15, measured as the optimum at 65 M.",
+   "says_doc": "research/mosaic_spec.md: each volunteer takes H local AdamW steps ('H = 30 in our runs'); V2_SCALE_306M.md reports a 'MOSAIC K=2 H=30' arm and a 'K=2 H=5' arm.",
+   "says_code": "Unchanged: MosaicConfig defaults to local_steps = 30 and outer_lr = 0.7; ParadigmConfig (the shipped path) passes mosaic_local_steps = 5 and mosaic_outer_lr = 0.15 with the 65 M sweep in its comment.",
    "question": "Which values are the supported configuration? Should `MosaicConfig` take the tuned defaults, and should the spec and report say that H = 30 was the first design and H = 5 / 0.15 what ships?",
    "kind": "contradiction"
   },
@@ -8733,7 +9138,7 @@
    "doc": [
     {
      "file": "crowdgpt/client/training/rounds.py",
-     "lines": "403-404",
+     "lines": "438-439",
      "symbol": "owns two full-size"
     },
     {
@@ -8745,18 +9150,69 @@
    "code": [
     {
      "file": "crowdgpt/client/training/engram_adam.py",
-     "lines": "8-18",
+     "lines": "9-19",
      "symbol": "class _EngramAdam"
     },
     {
      "file": "crowdgpt/client/training/adamw.py",
-     "lines": "77",
+     "lines": "89-89",
      "symbol": "_EngramAdam(ep"
     }
    ],
-   "says_doc": "Comments in `rounds.py` and `heap.py` say the engram optimizer \"owns two full-size moment tensors (2.8 GB for a 350M-parameter table)\".",
-   "says_code": "`_EngramAdam` keeps moments only for the rows a task touched (about 10%, around 280 MB) and was written to avoid exactly those two 1.4 GB tensors; only the fallback `torch.optim.AdamW` would hold them.",
-   "question": "Is the 2.8 GB figure still true for any path (the fallback when `_EngramAdam` fails to build), or are these comments stale and the memory reasoning around the heap trim wrong?",
+   "says_doc": "Comments in rounds.py and heap.py: the engram optimizer 'owns two full-size moment tensors (2.8 GB for a 350M-parameter table)'; TUNING-MODEL-TRAINING.md row 19 says the opposite ('state only for the rows touched').",
+   "says_code": "Unchanged: _EngramAdam keeps moments only for touched rows (about 280 MB) and was written to avoid the two 1.4 GB tensors; only the torch.optim.AdamW fallback would hold them.",
+   "question": "Is the 2.8 GB figure still true for any path (the fallback when `_EngramAdam` fails to build), or are these comments stale and the memory reasoning around the heap trim wrong? The same 2.8 GB figure is repeated in the questions Q083 and Q148.",
+   "kind": "contradiction"
+  },
+  {
+   "id": "Q149",
+   "status": "open",
+   "title": "Downloaded model files: checked against a fingerprint, or only when the coordinator sends one",
+   "doc": [
+    {
+     "file": "docs/docs/is-it-safe/index.html",
+     "lines": "28-28",
+     "symbol": "checked against a fingerprint before use"
+    }
+   ],
+   "code": [
+    {
+     "file": "crowdgpt/client/transfer/weights.py",
+     "lines": "75-77",
+     "symbol": "SHA-256 published by the coordinator"
+    },
+    {
+     "file": "crowdgpt/client/transfer/weights.py",
+     "lines": "96-100",
+     "symbol": "want = expected_sha.get(role)"
+    }
+   ],
+   "says_doc": "The is-it-safe page says the downloaded model files are checked against a fingerprint before use.",
+   "says_code": "`fetch_weights_from_hf` verifies the SHA-256 only when the task metadata carries one (\"None/absent -> not verified\"), and a cached file is reused when its size matches, without hashing it.",
+   "question": "Which is right, and what should the other say? Should the client refuse weights the coordinator gave no fingerprint for, or should the page say the check depends on the coordinator sending one?",
+   "kind": "contradiction"
+  },
+  {
+   "id": "Q150",
+   "status": "open",
+   "title": "Model address: only Hugging Face, or also the endpoint the user sets",
+   "doc": [
+    {
+     "file": "docs/docs/inside-the-program/index.html",
+     "lines": "69-69",
+     "symbol": "the client refuses a model from any other address"
+    }
+   ],
+   "code": [
+    {
+     "file": "crowdgpt/client/transfer/weights.py",
+     "lines": "54-62",
+     "symbol": "allowed = [\"https://huggingface.co\"]"
+    }
+   ],
+   "says_doc": "The inside-the-program page says the model and text come from Hugging Face and the client refuses a model from any other address.",
+   "says_code": "`_require_hf_url` accepts https://huggingface.co and also the origin of the user's `CROWDGPT_MODELDATA_ENDPOINT` (same scheme, host and port, no user info).",
+   "question": "Which is right, and what should the other say? The page may need to say that a user-set endpoint widens the list on purpose (see Q028 and Q030).",
    "kind": "contradiction"
   }
  ]

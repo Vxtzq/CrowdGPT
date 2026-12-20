@@ -8,9 +8,9 @@ why it is done that way. This is the audit of what is not, and of where the docu
 something other than the code does. It records the gaps as questions; it does not answer them and
 changes no behaviour.
 
-- **88 changes** of PR #256 (52 explained, 29 partial, 7 missing) and **139 client modules and screens** (34 explained, 81 partial, 24 missing) were mapped to the code and the Markdown that explains them.
-- **148 questions**: 7 contradictions, 36 on the changes, 105 on the client. 148 open, 0 resolved.
-- Every reference is pinned to a commit and checked by `scripts/review_refs.py check`. Code and documentation links on this page are to the files of this checkout; the page [changemap.html](changemap.html) shows the same data with before/after links pinned to `225d8c6` (upstream `main`) and `9ec61f2` (#256).
+- **88 changes** of PR #256 (52 explained, 31 partial, 5 missing) and **139 client modules and screens** (33 explained, 103 partial, 3 missing) were mapped to the code and the Markdown that explains them.
+- **151 questions**: 9 contradictions, 36 on the changes, 106 on the client. 148 open, 3 resolved.
+- Every reference is pinned to a commit and checked by `scripts/review_refs.py check`. Code and documentation links on this page are to the files of this checkout; the page [changemap.html](changemap.html) shows the same data with before/after links pinned to `225d8c6` (upstream `main`) and `5869c2b` (`main` after #256 was merged, client 4.38).
 
 Coverage: *explained* = the documentation says how and why; *partial* = what, without why (or one table row); *missing* = no Markdown covers it.
 
@@ -25,7 +25,7 @@ Decision records in `docs/for-agents/decision-records/` hold proposed answers. A
 
 ## For maintainers: the pinned commits
 
-`before` is upstream `main` at `225d8c6`; `after` is `9ec61f2`, the last commit of #256 before this audit. A squash merge of #256 drops that commit from the history, and then `check` only prints "revision not available" and verifies nothing. After #256 merges, run `python3 scripts/review_refs.py check --at <merge commit>`; if it is clean, set `after` in `changemap-data.json` to that commit (the dashboard links follow it), otherwise fix the references it lists first, then re-run `build`.
+`before` is upstream `main` at `225d8c6`, before #256; `after` is `5869c2b`, a commit of upstream `main` after #256 was merged (and client 4.38 released). Both stay reachable, so `check` verifies every reference. When `main` moves on (the documentation and the client change), run `python3 scripts/review_refs.py check --at <new commit>`; fix the references it lists (or answer the questions they belong to), then set `after` in `changemap-data.json` to that commit (the dashboard links follow it) and re-run `build`.
 
 ## Contradictions
 
@@ -33,59 +33,81 @@ The documentation says one thing and the code does another. Which is right, and 
 
 ### Q001 · README training settings that the client never reads
 
-Status: `open`
+Status: `resolved`
 
-- Docs say: `CROWDGPT_CLIENT_OPTIM` (`auto`, `adamw`, `sgd`; `auto` picks SGD+Nesterov at 2 or fewer optimizer steps), `CROWDGPT_CLIENT_LR_RULE`, `CROWDGPT_CLIENT_LR_REF_STEPS` and `CROWDGPT_CLIENT_BASE_LR` steer the inner optimizer, and an unset `CROWDGPT_CLIENT_LR` is derived from the server's optimizer-step budget. [`README.md:380-383`](../../README.md#L380-L383)
-- Code does: No code reads those four variables and there is no SGD path: `_cohort_optimizer` only chooses between native, `adamw32` and `adamw8bit`, and an unset learning rate is the task's `targetLr` or the fixed default 1e-4. [`crowdgpt/client/training/task_meta.py:16-27`](../../crowdgpt/client/training/task_meta.py#L16-L27), [`crowdgpt/client/training/learning_rate.py:37-45`](../../crowdgpt/client/training/learning_rate.py#L37-L45)
+- Docs say: TUNING-MODEL-TRAINING.md: in a cross-checked pool the optimizer, learning rate and warmup come from the task and override local settings; the only local learning-rate settings are CROWDGPT_CLIENT_LR (default 1e-4) and CROWDGPT_CLIENT_ENGRAM_LR. The four README variables are documented nowhere now. [`docs/TUNING-MODEL-TRAINING.md:83-86`](../../docs/TUNING-MODEL-TRAINING.md#L83-L86), [`docs/TUNING-MODEL-TRAINING.md:92-93`](../../docs/TUNING-MODEL-TRAINING.md#L92-L93)
+- Code does: Unchanged: no code reads CROWDGPT_CLIENT_OPTIM, _LR_RULE, _LR_REF_STEPS or _BASE_LR; _cohort_optimizer only picks native, adamw32 or adamw8bit; an unset rate is the task's targetLr or 1e-4. [`crowdgpt/client/training/task_meta.py:16-27`](../../crowdgpt/client/training/task_meta.py#L16-L27), [`crowdgpt/client/training/learning_rate.py:37-45`](../../crowdgpt/client/training/learning_rate.py#L37-L45)
 - Question: Which is right: were these settings removed (then the README rows go) or are they planned (then the code is missing)? What should the README say about how the inner learning rate and optimizer are chosen?
+
+Answered in: [`docs/TUNING-MODEL-TRAINING.md:83-86`](../../docs/TUNING-MODEL-TRAINING.md#L83-L86), [`docs/TUNING-MODEL-TRAINING.md:92-93`](../../docs/TUNING-MODEL-TRAINING.md#L92-L93)
 
 ### Q002 · How many micro-batches make one optimizer step
 
 Status: `open`
 
-- Docs say: One README row says `accum` comes from the task's `targetAccumSteps` and is used verbatim; the paragraph below it says `accum = ceil(500 / targetOptimizerSteps)` from `crossCheck.targetOptimizerSteps`. The two disagree with each other. [`README.md:384`](../../README.md#L384), [`README.md:388-392`](../../README.md#L388-L392)
-- Code does: `accum` is the task's `targetAccumSteps` only in a cohort that sent one; otherwise it is `max(1, round(131072 / (batch * sequence)))`, a fixed target of 131,072 tokens per optimizer step. `targetOptimizerSteps` appears nowhere in the code. [`crowdgpt/client/training/rounds.py:161`](../../crowdgpt/client/training/rounds.py#L161)
-- Question: Which rule is current, and why a 131,072-token target? What should the README say, and should the paragraph about `targetOptimizerSteps` and 500 micro-steps be removed?
+- Docs say: TUNING-MODEL-TRAINING.md row 8: 'Micro-batches per optimizer step: the pool's value, or about 131,072 tokens' worth'; the paper (a pool): 8 micro-steps of 2 x 2048 tokens, 32,768 tokens per optimizer step. targetOptimizerSteps and the 500 / targetOptimizerSteps rule are gone. [`docs/TUNING-MODEL-TRAINING.md:59`](../../docs/TUNING-MODEL-TRAINING.md#L59), [`docs/technical_paper.md:86`](../../docs/technical_paper.md#L86)
+- Code does: Unchanged: accum is the cohort's targetAccumSteps when one was sent, otherwise max(1, round(131072 / (batch * sequence))); targetOptimizerSteps appears nowhere in the code. [`crowdgpt/client/training/rounds.py:183-183`](../../crowdgpt/client/training/rounds.py#L183)
+- Question: The README no longer gives two rules, and `docs/TUNING-MODEL-TRAINING.md` row 8 now says what `rounds.py` does (the pool's accumulation, else about 131,072 tokens' worth). What is still unexplained is why the target is 131,072 tokens (see also Q120): should the paper or that row give the reason?
 
 ### Q003 · Engram learning rate: what its default is, and what a pool does to it
 
-Status: `open`
+Status: `resolved`
 
-- Docs say: `CROWDGPT_CLIENT_ENGRAM_LR`: "Engram learning rate, default `1e-4`. Independent of the base lr". [`README.md:385`](../../README.md#L385)
-- Code does: Independent of the base rate in one respect only: `CROWDGPT_CLIENT_LR` does not change it. Its default is the `lr` the round passes in, which is the task's `crossCheck.targetLr` when the server sends one and 1e-4 otherwise, so by default it equals the base rate. In a cohort whose `targetLr` comes from the server, both rates are forced to it and `CROWDGPT_CLIENT_ENGRAM_LR` is ignored (the client logs it). [`crowdgpt/client/training/adamw.py:37-49`](../../crowdgpt/client/training/adamw.py#L37-L49)
+- Docs say: TUNING-MODEL-TRAINING.md: CROWDGPT_CLIENT_ENGRAM_LR default 'same as above' (the dense rate, 1e-4); the paper: the engram table has its own sparse Adam 'with the same learning rate'; pool-sent settings override local ones. [`docs/TUNING-MODEL-TRAINING.md:92-93`](../../docs/TUNING-MODEL-TRAINING.md#L92-L93), [`docs/technical_paper.md:86`](../../docs/technical_paper.md#L86)
+- Code does: Unchanged: eng_lr defaults to the round's lr (targetLr when sent, else 1e-4), CROWDGPT_CLIENT_LR does not change it, and with a server targetLr both rates are forced and the env override is ignored with a log line. [`crowdgpt/client/training/adamw.py:37-49`](../../crowdgpt/client/training/adamw.py#L37-L49)
 - Question: The README is right that the base-rate variable does not move the engram rate, but wrong that the default is a fixed `1e-4`, and it does not say that a pool ignores the variable. Should it say "defaults to the task's `targetLr` (1e-4 when none is sent); ignored in a pool"? Is it intended that both rates are equal by default?
 
-### Q004 · SOLO: 2 modules or 4
+Answered in: [`docs/TUNING-MODEL-TRAINING.md:92-93`](../../docs/TUNING-MODEL-TRAINING.md#L92-L93), [`docs/TUNING-MODEL-TRAINING.md:83-86`](../../docs/TUNING-MODEL-TRAINING.md#L83-L86)
+
+### Q004 · SOLO: DEFAULT&#95;MODULES = 4 in solo.py, 2 everywhere else
 
 Status: `open`
 
-- Docs say: The README says `CROWDGPT_SOLO_MODULES` defaults to 2. [`README.md:498`](../../README.md#L498)
-- Code does: The paradigm hook and `ParadigmConfig` really use 2, but `solo.py` defines `DEFAULT_MODULES = 4` ("the founder's target shape is a 1B model trained as 4 x 250M chunks") and a test pins it; nothing in the training path reads it. [`crowdgpt/client/training/paradigms/solo.py:50-53`](../../crowdgpt/client/training/paradigms/solo.py#L50-L53), [`crowdgpt/client/training/paradigms/registry.py:32`](../../crowdgpt/client/training/paradigms/registry.py#L32), [`crowdgpt/client/training/paradigm_hook.py:21`](../../crowdgpt/client/training/paradigm_hook.py#L21)
-- Question: Which default is intended? If 2, what is `DEFAULT_MODULES = 4` for, and should it be removed or renamed? If 4, the registry and the README are wrong.
+- Docs say: No current document gives a SOLO module count: the README row that said 2 is gone. [`docs/TUNING-MODEL-TRAINING.md:71`](../../docs/TUNING-MODEL-TRAINING.md#L71)
+- Code does: Unchanged: paradigm_hook.py reads CROWDGPT_SOLO_MODULES with default 2 and ParadigmConfig has solo_modules = 2, while solo.py still defines DEFAULT_MODULES = 4 (comment: 'a 1B model trained as 4 x 250M chunks'). [`crowdgpt/client/training/paradigms/solo.py:50-53`](../../crowdgpt/client/training/paradigms/solo.py#L50-L53), [`crowdgpt/client/training/paradigms/registry.py:32`](../../crowdgpt/client/training/paradigms/registry.py#L32), [`crowdgpt/client/training/paradigm_hook.py:21`](../../crowdgpt/client/training/paradigm_hook.py#L21)
+- Question: `solo.py` defines `DEFAULT_MODULES = 4` (a test pins it) while `ParadigmConfig` and `paradigm_hook.py` use 2 for `CROWDGPT_SOLO_MODULES`, and nothing in the training path reads the 4. Which default is intended, and should `DEFAULT_MODULES` be removed or renamed?
 
 ### Q005 · Activity monitor thresholds
 
-Status: `open`
+Status: `resolved`
 
-- Docs say: Training auto-pauses when CPU is above 85%, or other processes grew VRAM by more than a 1.5 GB margin, debounced over 4 samples. [`docs/technical_paper.md:88`](../../docs/technical_paper.md#L88)
-- Code does: The defaults are CPU above 98%, VRAM growth above 8 GB and 20 consecutive samples at a 6 s interval (about two minutes). The class docstring lists the tunables but not `CROWDGPT_ACTIVITY_PAUSE_SAMPLES`. [`crowdgpt/client/device/autopause.py:49-53`](../../crowdgpt/client/device/autopause.py#L49-L53)
+- Docs say: technical_paper.md section 5.2: the client pauses when another process holds video memory, the CPU stays busy or free memory falls below a floor (2 GB, 0.5 GB on a Mac) for twenty samples taken six seconds apart; troubleshooting page: about two minutes. [`docs/technical_paper.md:92`](../../docs/technical_paper.md#L92), [`docs/docs/troubleshooting/index.html:37`](../../docs/docs/troubleshooting/index.html#L37)
+- Code does: Unchanged: CPU above 98%, VRAM growth above 8 GB, RAM floor 2 GB (0.5 GB on a Mac), 20 consecutive samples at a 6 s interval; the docstring does not list CROWDGPT_ACTIVITY_PAUSE_SAMPLES. [`crowdgpt/client/device/autopause.py:50-55`](../../crowdgpt/client/device/autopause.py#L50-L55)
 - Question: Which values are intended, and why? Whichever is right, the other (and the docstring's tunables list) must change.
+
+Answered in: [`docs/technical_paper.md:92`](../../docs/technical_paper.md#L92)
 
 ### Q006 · MOSAIC defaults: H = 30 and outer rate 0.7, or H = 5 and 0.15
 
 Status: `open`
 
-- Docs say: The MOSAIC specification and the 306M scale report describe H = 30 local steps (and `MosaicConfig`'s outer rate 0.7). [`research/mosaic_spec.md:24`](../../research/mosaic_spec.md#L24), [`research/V2_SCALE_306M.md:23`](../../research/V2_SCALE_306M.md#L23)
-- Code does: `MosaicConfig` in `mosaic.py` still defaults to 30 local steps and outer rate 0.7, but the shipped path (`ParadigmConfig` in `registry.py`) passes 5 and 0.15, measured as the optimum at 65 M. [`crowdgpt/client/training/paradigms/mosaic.py:34-37`](../../crowdgpt/client/training/paradigms/mosaic.py#L34-L37), [`crowdgpt/client/training/paradigms/registry.py:42-49`](../../crowdgpt/client/training/paradigms/registry.py#L42-L49)
+- Docs say: research/mosaic_spec.md: each volunteer takes H local AdamW steps ('H = 30 in our runs'); V2_SCALE_306M.md reports a 'MOSAIC K=2 H=30' arm and a 'K=2 H=5' arm. [`research/mosaic_spec.md:24`](../../research/mosaic_spec.md#L24), [`research/V2_SCALE_306M.md:23`](../../research/V2_SCALE_306M.md#L23)
+- Code does: Unchanged: MosaicConfig defaults to local_steps = 30 and outer_lr = 0.7; ParadigmConfig (the shipped path) passes mosaic_local_steps = 5 and mosaic_outer_lr = 0.15 with the 65 M sweep in its comment. [`crowdgpt/client/training/paradigms/mosaic.py:34-37`](../../crowdgpt/client/training/paradigms/mosaic.py#L34-L37), [`crowdgpt/client/training/paradigms/registry.py:42-49`](../../crowdgpt/client/training/paradigms/registry.py#L42-L49)
 - Question: Which values are the supported configuration? Should `MosaicConfig` take the tuned defaults, and should the spec and report say that H = 30 was the first design and H = 5 / 0.15 what ships?
 
 ### Q007 · Engram optimizer memory: touched rows only, or two full-size moments
 
 Status: `open`
 
-- Docs say: Comments in `rounds.py` and `heap.py` say the engram optimizer "owns two full-size moment tensors (2.8 GB for a 350M-parameter table)". [`crowdgpt/client/training/rounds.py:403-404`](../../crowdgpt/client/training/rounds.py#L403-L404), [`crowdgpt/client/training/heap.py:26`](../../crowdgpt/client/training/heap.py#L26)
-- Code does: `_EngramAdam` keeps moments only for the rows a task touched (about 10%, around 280 MB) and was written to avoid exactly those two 1.4 GB tensors; only the fallback `torch.optim.AdamW` would hold them. [`crowdgpt/client/training/engram_adam.py:8-18`](../../crowdgpt/client/training/engram_adam.py#L8-L18), [`crowdgpt/client/training/adamw.py:77`](../../crowdgpt/client/training/adamw.py#L77)
-- Question: Is the 2.8 GB figure still true for any path (the fallback when `_EngramAdam` fails to build), or are these comments stale and the memory reasoning around the heap trim wrong?
+- Docs say: Comments in rounds.py and heap.py: the engram optimizer 'owns two full-size moment tensors (2.8 GB for a 350M-parameter table)'; TUNING-MODEL-TRAINING.md row 19 says the opposite ('state only for the rows touched'). [`crowdgpt/client/training/rounds.py:438-439`](../../crowdgpt/client/training/rounds.py#L438-L439), [`crowdgpt/client/training/heap.py:26`](../../crowdgpt/client/training/heap.py#L26)
+- Code does: Unchanged: _EngramAdam keeps moments only for touched rows (about 280 MB) and was written to avoid the two 1.4 GB tensors; only the torch.optim.AdamW fallback would hold them. [`crowdgpt/client/training/engram_adam.py:9-19`](../../crowdgpt/client/training/engram_adam.py#L9-L19), [`crowdgpt/client/training/adamw.py:89-89`](../../crowdgpt/client/training/adamw.py#L89)
+- Question: Is the 2.8 GB figure still true for any path (the fallback when `_EngramAdam` fails to build), or are these comments stale and the memory reasoning around the heap trim wrong? The same 2.8 GB figure is repeated in the questions Q083 and Q148.
+
+### Q149 · Downloaded model files: checked against a fingerprint, or only when the coordinator sends one
+
+Status: `open`
+
+- Docs say: The is-it-safe page says the downloaded model files are checked against a fingerprint before use. [`docs/docs/is-it-safe/index.html:28-28`](../../docs/docs/is-it-safe/index.html#L28)
+- Code does: `fetch_weights_from_hf` verifies the SHA-256 only when the task metadata carries one ("None/absent -&#62; not verified"), and a cached file is reused when its size matches, without hashing it. [`crowdgpt/client/transfer/weights.py:75-77`](../../crowdgpt/client/transfer/weights.py#L75-L77), [`crowdgpt/client/transfer/weights.py:96-100`](../../crowdgpt/client/transfer/weights.py#L96-L100)
+- Question: Which is right, and what should the other say? Should the client refuse weights the coordinator gave no fingerprint for, or should the page say the check depends on the coordinator sending one?
+
+### Q150 · Model address: only Hugging Face, or also the endpoint the user sets
+
+Status: `open`
+
+- Docs say: The inside-the-program page says the model and text come from Hugging Face and the client refuses a model from any other address. [`docs/docs/inside-the-program/index.html:69-69`](../../docs/docs/inside-the-program/index.html#L69)
+- Code does: `_require_hf_url` accepts https://huggingface.co and also the origin of the user's `CROWDGPT_MODELDATA_ENDPOINT` (same scheme, host and port, no user info). [`crowdgpt/client/transfer/weights.py:54-62`](../../crowdgpt/client/transfer/weights.py#L54-L62)
+- Question: Which is right, and what should the other say? The page may need to say that a user-set endpoint widens the list on purpose (see Q028 and Q030).
 
 ## Questions on PR #256's changes
 
@@ -97,9 +119,9 @@ One section per scope of the PR. The links go to the changed code and to the doc
 
 Status: `open` · coverage: partial
 
-`core/throughput.py` (THROUGHPUT_FILE, THROUGHPUT_MIN_TRAIN_S = 120, THROUGHPUT_EMA = 0.5, one estimate per backend|GPU key) and `core/phase_timing.py` (`TimingRecorder`, `CROWDGPT_TIMING_LOG`) are one-line rows in the `core/` table. Why does the client report a measured tokens-per-second figure (`X-Client-Tokens-Per-Sec`) at all, why a 120 s minimum and a 0.5 moving average, and what is the timing log for next to `--profile-log`? Only code comments say so today.
+`core/throughput.py` (THROUGHPUT_FILE, THROUGHPUT_MIN_TRAIN_S = 120, THROUGHPUT_EMA = 0.5, one estimate per backend|GPU key and precision, the backend alone for DirectML) and `core/phase_timing.py` (`TimingRecorder`, `CROWDGPT_TIMING_LOG`) are one-line rows in the `core/` table. Why does the client report a measured tokens-per-second figure (`X-Client-Tokens-Per-Sec`, and since 4.33 `X-Client-Tokens-Per-Sec-Bf16` and `-Fp32`) at all, why a 120 s minimum and a 0.5 moving average, and what is the timing log for next to `--profile-log`? Only the fp32 rule of the legacy header is explained in docs (ROCM-GFX10XX-PRECISION.md, CHANGELOG); the rest only code comments say.
 
-Code: [`crowdgpt/client/core/phase_timing.py:9-62`](../../crowdgpt/client/core/phase_timing.py#L9-L62), [`crowdgpt/client/core/storage.py:14-40`](../../crowdgpt/client/core/storage.py#L14-L40), [`crowdgpt/client/core/config.py:5-50`](../../crowdgpt/client/core/config.py#L5-L50), [`crowdgpt/client/core/throughput.py:15-40`](../../crowdgpt/client/core/throughput.py#L15-L40). Docs: [`docs/repo-architecture.md:25-26`](../../docs/repo-architecture.md#L25-L26), [`docs/repo-architecture.md:75-94`](../../docs/repo-architecture.md#L75-L94), [`docs/repo-architecture.md:262-266`](../../docs/repo-architecture.md#L262-L266).
+Code: [`crowdgpt/client/core/phase_timing.py:9-62`](../../crowdgpt/client/core/phase_timing.py#L9-L62), [`crowdgpt/client/core/storage.py:14-40`](../../crowdgpt/client/core/storage.py#L14-L40), [`crowdgpt/client/core/config.py:5-53`](../../crowdgpt/client/core/config.py#L5-L53), [`crowdgpt/client/core/throughput.py:15-42`](../../crowdgpt/client/core/throughput.py#L15-L42). Docs: [`docs/repo-architecture.md:25-26`](../../docs/repo-architecture.md#L25-L26), [`docs/repo-architecture.md:75-94`](../../docs/repo-architecture.md#L75-L94), [`docs/repo-architecture.md:264-268`](../../docs/repo-architecture.md#L264-L268).
 
 Proposed answer: [CD-007](../for-agents/decision-records/CD-007-core-modules-and-qualified-names.md) (proposed, grounding: stated (commit messages `0819910` and `085fcb0`; `docs/repo-architecture.md`))
 
@@ -109,7 +131,7 @@ Status: `open` · coverage: partial
 
 Nothing explains how `device/vram_budget.py` (`install_hard_vram_cap`: on MPS it sets the process memory fraction to 1.0 so an oversized batch raises an OOM instead of swapping), `device/low_vram.py` (LOW_VRAM_GB = 2.0, LOW_VRAM_AUTO_MAX_GB = 4.5, LOW_VRAM_RESERVE_GB = 0.75) and `device/placement.py` (`_placement_budget_gb` = ram_gb - PLACEMENT_SAFETY_GB) fit together, nor why those thresholds. What is the order in which the budget, the low-VRAM switch, placement and the degrade ladder are decided, and why these values?
 
-Code: [`crowdgpt/client/device/hardware.py:32-46`](../../crowdgpt/client/device/hardware.py#L32-L46), [`crowdgpt/client/device/gpu_pin.py:34-51`](../../crowdgpt/client/device/gpu_pin.py#L34-L51), [`crowdgpt/client/device/vram_budget.py:11-34`](../../crowdgpt/client/device/vram_budget.py#L11-L34), [`crowdgpt/client/device/placement.py:8-13`](../../crowdgpt/client/device/placement.py#L8-L13). Docs: [`docs/repo-architecture.md:96-115`](../../docs/repo-architecture.md#L96-L115), [`docs/TUNING-MODEL-ARCHITECTURE.md:71-71`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L71), [`docs/TUNING-MODEL-ARCHITECTURE.md:107-107`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L107).
+Code: [`crowdgpt/client/device/hardware.py:36-50`](../../crowdgpt/client/device/hardware.py#L36-L50), [`crowdgpt/client/device/gpu_pin.py:34-51`](../../crowdgpt/client/device/gpu_pin.py#L34-L51), [`crowdgpt/client/device/vram_budget.py:12-35`](../../crowdgpt/client/device/vram_budget.py#L12-L35), [`crowdgpt/client/device/placement.py:8-13`](../../crowdgpt/client/device/placement.py#L8-L13). Docs: [`docs/repo-architecture.md:96-116`](../../docs/repo-architecture.md#L96-L116), [`docs/TUNING-MODEL-ARCHITECTURE.md:71-71`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L71), [`docs/TUNING-MODEL-ARCHITECTURE.md:107-107`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L107).
 
 Proposed answer: [CD-008](../for-agents/decision-records/CD-008-device-modules-by-question.md) (proposed, grounding: stated (commit message `085fcb0`; `docs/repo-architecture.md`))
 
@@ -119,7 +141,7 @@ Status: `open` · coverage: partial
 
 `model/transformer.py` (SotaGPT, now 100 lines) calls `residency`, `block_runner`, `base_weights`, and the kernel, compile and residency choices are separate modules. Why were kernel choice (`kernel_select`), `torch.compile` (`compiling`) and block residency taken out of `SotaGPT`, and is there an ordering the docs should state (e.g. placement before compile, probe before kernel demotion)? Today only a table row each describes them.
 
-Code: [`crowdgpt/client/model/attention.py:9-41`](../../crowdgpt/client/model/attention.py#L9-L41), [`crowdgpt/client/model/transformer_block.py:9-16`](../../crowdgpt/client/model/transformer_block.py#L9-L16), [`crowdgpt/client/model/engram.py:8-25`](../../crowdgpt/client/model/engram.py#L8-L25), [`crowdgpt/client/model/transformer.py:14-93`](../../crowdgpt/client/model/transformer.py#L14-L93). Docs: [`docs/repo-architecture.md:116-134`](../../docs/repo-architecture.md#L116-L134), [`docs/TUNING-MODEL-ARCHITECTURE.md:59-59`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L59), [`docs/TUNING-MODEL-ARCHITECTURE.md:71-72`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L71-L72).
+Code: [`crowdgpt/client/model/attention.py:9-41`](../../crowdgpt/client/model/attention.py#L9-L41), [`crowdgpt/client/model/transformer_block.py:9-16`](../../crowdgpt/client/model/transformer_block.py#L9-L16), [`crowdgpt/client/model/engram.py:9-28`](../../crowdgpt/client/model/engram.py#L9-L28), [`crowdgpt/client/model/transformer.py:14-93`](../../crowdgpt/client/model/transformer.py#L14-L93). Docs: [`docs/repo-architecture.md:117-136`](../../docs/repo-architecture.md#L117-L136), [`docs/TUNING-MODEL-ARCHITECTURE.md:59-59`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L59), [`docs/TUNING-MODEL-ARCHITECTURE.md:71-72`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L71-L72).
 
 Proposed answer: [CD-009](../for-agents/decision-records/CD-009-model-sotagpt-delegates.md) (proposed, grounding: stated (commit messages `2fc87bc`, `f260f2d` and `085fcb0`; the PR description))
 
@@ -129,7 +151,7 @@ Status: `open` · coverage: partial
 
 `transfer/transport.py` (`_fetch_with_retry`, orchestrator failover) and `transfer/chunked_upload.py` (`_chunked_submit_once`) hold the retry and failover policy, but no doc says it. How many attempts, on which errors, with what back-off, and when does the client switch to another orchestrator or give up on a chunked upload? Why is this the policy, and where in the docs should it live (project-architecture.md 'What crosses the network')?
 
-Code: [`crowdgpt/client/transfer/transport.py:31-37`](../../crowdgpt/client/transfer/transport.py#L31-L37), [`crowdgpt/client/transfer/heartbeat.py:20-99`](../../crowdgpt/client/transfer/heartbeat.py#L20-L99), [`crowdgpt/client/transfer/task_fetch.py:8-80`](../../crowdgpt/client/transfer/task_fetch.py#L8-L80), [`crowdgpt/client/transfer/chunked_upload.py:36-74`](../../crowdgpt/client/transfer/chunked_upload.py#L36-L74). Docs: [`docs/repo-architecture.md:136-159`](../../docs/repo-architecture.md#L136-L159), [`docs/project-architecture.md:142-154`](../../docs/project-architecture.md#L142-L154).
+Code: [`crowdgpt/client/transfer/transport.py:31-37`](../../crowdgpt/client/transfer/transport.py#L31-L37), [`crowdgpt/client/transfer/heartbeat.py:20-99`](../../crowdgpt/client/transfer/heartbeat.py#L20-L99), [`crowdgpt/client/transfer/task_fetch.py:8-80`](../../crowdgpt/client/transfer/task_fetch.py#L8-L80), [`crowdgpt/client/transfer/chunked_upload.py:36-74`](../../crowdgpt/client/transfer/chunked_upload.py#L36-L74). Docs: [`docs/repo-architecture.md:138-161`](../../docs/repo-architecture.md#L138-L161), [`docs/project-architecture.md:142-154`](../../docs/project-architecture.md#L142-L154).
 
 Proposed answer: [CD-010](../for-agents/decision-records/CD-010-transfer-everything-that-crosses-the-network.md) (proposed, grounding: stated (commit message `085fcb0`; `docs/repo-architecture.md`))
 
@@ -139,7 +161,7 @@ Status: `open` · coverage: partial
 
 The docs say `Api` (`app/jsapi.py`) and `TerminalDashboard` (`app/tui.py`) are assembled from mixins, one concern each, but not why mixins rather than helper modules, and not why `--doctor` is three modules (`doctor`, `doctor_probes`, `doctor_report`). What does each split buy (testability, import order, file size), and is there a rule for when a new method goes in a mixin vs a new module?
 
-Code: [`crowdgpt/client/app/tui.py:21-100`](../../crowdgpt/client/app/tui.py#L21-L100), [`crowdgpt/client/app/jsapi.py:10-89`](../../crowdgpt/client/app/jsapi.py#L10-L89), [`crowdgpt/client/app/doctor.py:24-30`](../../crowdgpt/client/app/doctor.py#L24-L30), [`crowdgpt/client/app/headless.py:62-102`](../../crowdgpt/client/app/headless.py#L62-L102). Docs: [`docs/repo-architecture.md:208-210`](../../docs/repo-architecture.md#L208-L210), [`docs/repo-architecture.md:255-258`](../../docs/repo-architecture.md#L255-L258).
+Code: [`crowdgpt/client/app/tui.py:21-100`](../../crowdgpt/client/app/tui.py#L21-L100), [`crowdgpt/client/app/jsapi.py:10-90`](../../crowdgpt/client/app/jsapi.py#L10-L90), [`crowdgpt/client/app/doctor.py:24-30`](../../crowdgpt/client/app/doctor.py#L24-L30), [`crowdgpt/client/app/headless.py:62-102`](../../crowdgpt/client/app/headless.py#L62-L102). Docs: [`docs/repo-architecture.md:210-212`](../../docs/repo-architecture.md#L210-L212), [`docs/repo-architecture.md:257-260`](../../docs/repo-architecture.md#L257-L260).
 
 Proposed answer: [CD-012](../for-agents/decision-records/CD-012-app-mixins-for-large-classes.md) (proposed, grounding: inferred (the commit says what moved, not why mixins))
 
@@ -149,7 +171,7 @@ Status: `open` · coverage: partial
 
 `app/dash_glue.py` (`_dash_start`, `_gpu_live_start`) is described by one table row. Why is the overview dashboard optional (`CROWDGPT_DASH=0`, 'any failure leaves the client as it was'), and what does `_gpu_live_start` read for the page's GPU box (memory, temperature, precision), from which tools, how often, and why did the glue move out of the same module as `dash.py`'s data code?
 
-Code: [`crowdgpt/client/app/dash.py:1-1048`](../../crowdgpt/client/app/dash.py#L1-L1048), [`crowdgpt/client/app/dash_glue.py:13-25`](../../crowdgpt/client/app/dash_glue.py#L13-L25), [`crowdgpt/client/app/dash_glue.py:44-59`](../../crowdgpt/client/app/dash_glue.py#L44-L59). Docs: [`docs/repo-architecture.md:219-220`](../../docs/repo-architecture.md#L219-L220).
+Code: [`crowdgpt/client/app/dash.py:1-1193`](../../crowdgpt/client/app/dash.py#L1-L1193), [`crowdgpt/client/app/dash_glue.py:14-26`](../../crowdgpt/client/app/dash_glue.py#L14-L26), [`crowdgpt/client/app/dash_glue.py:149-162`](../../crowdgpt/client/app/dash_glue.py#L149-L162). Docs: [`docs/repo-architecture.md:221-222`](../../docs/repo-architecture.md#L221-L222).
 
 Proposed answer: [CD-016](../for-agents/decision-records/CD-016-dashboard-module-moved-unchanged.md) (proposed, grounding: inferred (the entry states what moved, not why the glue is apart); the reader thread's stop: decided in the review of #256)
 
@@ -159,7 +181,7 @@ Status: `open` · coverage: partial
 
 `docker/docker-compose.yml` builds with `context: ..` and `dockerfile: docker/Dockerfile`, and its header comment says `run.sh` passes the project name and root `.env` (the volume is `<project>_crowdgpt-data`). Why were `Dockerfile` and the seven compose files moved to `docker/`, and what must a user who ran `docker compose up` from the root do now so that the data volume keeps its old name? DOCKER.md gives the new commands but not the reason or the volume consequence.
 
-Code: [`docker/Dockerfile:1-66`](../../docker/Dockerfile#L1-L66), [`docker/docker-compose.yml:1-82`](../../docker/docker-compose.yml#L1-L82), [`docker/docker-compose.cpu.yml:1-1`](../../docker/docker-compose.cpu.yml#L1). Docs: [`DOCKER.md:39-41`](../../DOCKER.md#L39-L41), [`docs/repo-architecture.md:342-346`](../../docs/repo-architecture.md#L342-L346), [`DOCKER.md:89-93`](../../DOCKER.md#L89-L93).
+Code: [`docker/Dockerfile:1-66`](../../docker/Dockerfile#L1-L66), [`docker/docker-compose.yml:1-82`](../../docker/docker-compose.yml#L1-L82), [`docker/docker-compose.cpu.yml:1-1`](../../docker/docker-compose.cpu.yml#L1). Docs: [`DOCKER.md:39-41`](../../DOCKER.md#L39-L41), [`docs/repo-architecture.md:344-348`](../../docs/repo-architecture.md#L344-L348), [`DOCKER.md:89-93`](../../DOCKER.md#L89-L93).
 
 Proposed answer: [CD-021](../for-agents/decision-records/CD-021-docker-files-in-docker-folder.md) (proposed, grounding: stated (commit message `4e4a0fa`; `docker/run.sh` and the compose file's header))
 
@@ -167,9 +189,9 @@ Proposed answer: [CD-021](../for-agents/decision-records/CD-021-docker-files-in-
 
 Status: `open` · coverage: missing
 
-`client_legacy.py` (the v3.2 client, 4,457 lines) and `install_old.sh` / `install_old.bat` are deleted; only docs/CHANGELOG.md (the 'removed' lines) records it, and no explanatory doc mentions them. Please confirm for docs/repo-architecture.md: nothing imported `client_legacy.py`, and `installer.py` already selects the ROCm 6.0 index for gfx906 / MI50 (`wheel_note = "gfx906 -> rocm6.0"`), so `install_old.*` had no job left. Should anyone still on the v3.2 client be pointed anywhere?
+CD-022 records that nothing imported `client_legacy.py` and that `installer.py` already selects the rocm6.0 index for gfx906 / MI50, so `install_old.*` had no job left. Should anyone still on the v3.2 client be pointed anywhere, and has the gfx906 path of `installer.py` been run on a real card (CD-022 says it was only compared on paper)?
 
-Code: none. Docs: none.
+Code: none. Docs: [`docs/ROCM_TUNING.md:139-143`](../../docs/ROCM_TUNING.md#L139-L143).
 
 Proposed answer: [CD-022](../for-agents/decision-records/CD-022-delete-client-legacy-and-install-old.md) (proposed, grounding: stated (commit messages `37c46c0` and `925a46d`; the PR description))
 
@@ -179,9 +201,9 @@ Proposed answer: [CD-022](../for-agents/decision-records/CD-022-delete-client-le
 
 Status: `open` · coverage: partial
 
-Why were `crowd_sparse.py`, `crowd_dash.py` and the four `mx250_*.py` helpers fetched on first use, each under its own `sha256_*` manifest key, and what went wrong with that (a first use offline, code running before any check, one module downloaded at a time)? In the new code `_REMOTE_EXTRA` in `client.py` (L277-281) holds the hash of every package file, and `dash_glue.py` and `backend_setup.py` import `dash` and `lowmem.mx250.tiled` directly. The CHANGELOG only says they are "part of the package".
+Why were `crowd_sparse.py`, `crowd_dash.py` and the four `mx250_*.py` helpers fetched on first use, each under its own `sha256_*` manifest key, and what went wrong with that (a first use offline, code running before any check, one module downloaded at a time)? In the new code `_REMOTE_EXTRA` in `client.py` holds the hash of every package file, and `dash_glue.py` and `backend_setup.py` import `dash` and `lowmem.mx250.tiled` directly. The CHANGELOG says they are "part of the package" and that `dash.py` needs "no download at first use and no older copy to replace", but not what was wrong with fetching them one by one.
 
-Code: [`client.py:277-281`](../../client.py#L277-L281), [`crowdgpt/client/app/dash_glue.py:13-25`](../../crowdgpt/client/app/dash_glue.py#L13-L25), [`crowdgpt/client/device/backend_setup.py:72-76`](../../crowdgpt/client/device/backend_setup.py#L72-L76). Docs: [`docs/CHANGELOG.md:69-70`](../../docs/CHANGELOG.md#L69-L70), [`docs/repo-architecture.md:267-270`](../../docs/repo-architecture.md#L267-L270), [`docs/guides/autoupdate.md:356-358`](../../docs/guides/autoupdate.md#L356-L358).
+Code: [`client.py:277-281`](../../client.py#L277-L281), [`crowdgpt/client/app/dash_glue.py:14-26`](../../crowdgpt/client/app/dash_glue.py#L14-L26), [`crowdgpt/client/device/backend_setup.py:75-79`](../../crowdgpt/client/device/backend_setup.py#L75-L79). Docs: [`docs/CHANGELOG.md:191-192`](../../docs/CHANGELOG.md#L191-L192), [`docs/repo-architecture.md:269-272`](../../docs/repo-architecture.md#L269-L272), [`docs/guides/autoupdate.md:378-380`](../../docs/guides/autoupdate.md#L378-L380).
 
 Proposed answer: [CD-001](../for-agents/decision-records/CD-001-package-signed-whole.md) (proposed, grounding: stated (the change's discussion; `docs/CHANGELOG.md`))
 
@@ -189,9 +211,9 @@ Proposed answer: [CD-001](../for-agents/decision-records/CD-001-package-signed-w
 
 Status: `open` · coverage: partial
 
-Why does `_apply_update` in `client.py` (L323-327) refuse a tuple of fewer than two strings but silently ignore anything after the first two, instead of refusing a third file? Is there still a caller, or an old-style updater, that can hand it `(client.py, client.html, crowd_sparse.py)`, and what is supposed to happen to that third file now that `crowd_sparse.py` is part of the package? The docs say what is refused but not who sends three files.
+Why does `_apply_update` in `client.py` refuse a tuple of fewer than two strings and ignore a third string, instead of refusing it, now that a third item that is a tuple is read as the signed manifest `(bytes, signature)` that `_newer_release` hands over for the handoff? Is there still a caller, or an old-style updater, that can hand it `(client.py, client.html, crowd_sparse.py)`, and what is supposed to happen to that third file now that `crowd_sparse.py` is part of the package? The docs say what is refused and that anything after the first two is ignored, but not who sends three items, nor that the third can be the manifest.
 
-Code: [`client.py:323-327`](../../client.py#L323-L327). Docs: [`docs/guides/autoupdate.md:150-151`](../../docs/guides/autoupdate.md#L150-L151), [`docs/CHANGELOG.md:69-70`](../../docs/CHANGELOG.md#L69-L70), [`docs/guides/autoupdate.md:402-403`](../../docs/guides/autoupdate.md#L402-L403).
+Code: [`client.py:347-351`](../../client.py#L347-L351). Docs: [`docs/guides/autoupdate.md:155-156`](../../docs/guides/autoupdate.md#L155-L156), [`docs/CHANGELOG.md:191-192`](../../docs/CHANGELOG.md#L191-L192), [`docs/guides/autoupdate.md:425-426`](../../docs/guides/autoupdate.md#L425-L426).
 
 Proposed answer: [CD-002](../for-agents/decision-records/CD-002-apply-update-takes-two-files.md) (proposed, grounding: not established)
 
@@ -199,9 +221,9 @@ Proposed answer: [CD-002](../for-agents/decision-records/CD-002-apply-update-tak
 
 Status: `open` · coverage: partial
 
-Why does `_update_screen_serve` in `client.py` (L641-691) retry a busy port every 3 s (`stop.wait(3.0)`), say so once on the terminal, and carry on with the download, instead of choosing another port or stopping the update? What is the usual case: an earlier client still holding 8765, or another GPU's web UI? The docs describe the page and its GET-only status, but not what a volunteer sees when the port is taken.
+Why does `_update_screen_serve` in `client.py` retry a busy port every 3 s (`stop.wait(3.0)`), say so once on the terminal, and carry on with the download, instead of choosing another port or stopping the update? What is the usual case: an earlier client still holding 8765, or another GPU's web UI? The docs describe the page and its GET-only status, but not what a volunteer sees when the port is taken.
 
-Code: [`client.py:612-622`](../../client.py#L612-L622), [`client.py:624-639`](../../client.py#L624-L639), [`client.py:641-691`](../../client.py#L641-L691), [`client.py:693-700`](../../client.py#L693-L700). Docs: [`docs/guides/autoupdate.md:198-200`](../../docs/guides/autoupdate.md#L198-L200), [`SECURITY.md:33-37`](../../SECURITY.md#L33-L37), [`docs/guides/autoupdate.md:301-305`](../../docs/guides/autoupdate.md#L301-L305).
+Code: [`client.py:677-687`](../../client.py#L677-L687), [`client.py:689-704`](../../client.py#L689-L704), [`client.py:706-756`](../../client.py#L706-L756), [`client.py:758-765`](../../client.py#L758-L765). Docs: [`docs/guides/autoupdate.md:220-222`](../../docs/guides/autoupdate.md#L220-L222), [`SECURITY.md:33-37`](../../SECURITY.md#L33-L37), [`docs/guides/autoupdate.md:323-327`](../../docs/guides/autoupdate.md#L323-L327).
 
 Proposed answer: [CD-003](../for-agents/decision-records/CD-003-update-screen-waits-for-its-port.md) (proposed, grounding: inferred (the docstring states the behaviour, not the reason))
 
@@ -209,9 +231,9 @@ Proposed answer: [CD-003](../for-agents/decision-records/CD-003-update-screen-wa
 
 Status: `open` · coverage: partial
 
-Why does `_update_screen_desktop` in `client.py` (L702-743) run the fetch in a worker thread and restart the client afterwards, instead of opening the real window in the same process? Its docstring says "pywebview starts once per process": is that a pywebview/Qt limit on a second `webview.start()`? And why does closing the window exit with "it continues at the next start" rather than finishing the fetch in the background? The docs say the client restarts but not why it has to.
+Why does `_update_screen_desktop` in `client.py` run the fetch in a worker thread and restart the client afterwards, instead of opening the real window in the same process? Its docstring says "pywebview starts once per process": is that a pywebview/Qt limit on a second `webview.start()`? And why does closing the window exit with "it continues at the next start" rather than finishing the fetch in the background? The docs say the client restarts but not why it has to.
 
-Code: [`client.py:702-743`](../../client.py#L702-L743). Docs: [`docs/guides/autoupdate.md:194-196`](../../docs/guides/autoupdate.md#L194-L196), [`docs/guides/autoupdate.md:301-302`](../../docs/guides/autoupdate.md#L301-L302), [`docs/CHANGELOG.md:98-100`](../../docs/CHANGELOG.md#L98-L100).
+Code: [`client.py:767-810`](../../client.py#L767-L810). Docs: [`docs/guides/autoupdate.md:216-218`](../../docs/guides/autoupdate.md#L216-L218), [`docs/guides/autoupdate.md:323-324`](../../docs/guides/autoupdate.md#L323-L324), [`docs/CHANGELOG.md:220-222`](../../docs/CHANGELOG.md#L220-L222).
 
 Proposed answer: [CD-004](../for-agents/decision-records/CD-004-desktop-update-screen-restarts.md) (proposed, grounding: stated (the docstring of `_update_screen_desktop`))
 
@@ -221,7 +243,7 @@ Status: `open` · coverage: partial
 
 `start_web` (`crowdgpt/client/app/web.py`) draws a random boot id for each process, puts it in the page and returns it from `/healthz`; the shim in `web_app.py` reloads when the event stream comes back and the id differs. Why compare a per-process id and not reload on every reconnect (a short network loss would wipe the page's state)? Which stale state forced it (the "Repairing..." overlay, the dev-mode notice), and why ask `/healthz` rather than the stream? Neither the id nor the check is described in any guide; repair-mode.md and autoupdate.md only say the tab reloads.
 
-Code: [`crowdgpt/client/app/web_app.py:25-41`](../../crowdgpt/client/app/web_app.py#L25-L41), [`crowdgpt/client/app/web_app.py:139-141`](../../crowdgpt/client/app/web_app.py#L139-L141), [`crowdgpt/client/app/web.py:48-50`](../../crowdgpt/client/app/web.py#L48-L50). Docs: [`docs/guides/repair-mode.md:284-285`](../../docs/guides/repair-mode.md#L284-L285), [`docs/guides/autoupdate.md:301-305`](../../docs/guides/autoupdate.md#L301-L305).
+Code: [`crowdgpt/client/app/web_app.py:25-41`](../../crowdgpt/client/app/web_app.py#L25-L41), [`crowdgpt/client/app/web_app.py:139-141`](../../crowdgpt/client/app/web_app.py#L139-L141), [`crowdgpt/client/app/web.py:48-50`](../../crowdgpt/client/app/web.py#L48-L50). Docs: [`docs/guides/repair-mode.md:284-285`](../../docs/guides/repair-mode.md#L284-L285), [`docs/guides/autoupdate.md:323-327`](../../docs/guides/autoupdate.md#L323-L327).
 
 Proposed answer: [CD-005](../for-agents/decision-records/CD-005-web-tab-reloads-on-new-process.md) (proposed, grounding: stated (the change's discussion and tests))
 
@@ -229,7 +251,7 @@ Proposed answer: [CD-005](../for-agents/decision-records/CD-005-web-tab-reloads-
 
 Status: `open` · coverage: partial
 
-Why is the whole `crowdgpt` folder in `UPDATABLE` in `docker/docker-entrypoint.sh` (L74-76), copied as a real copy into `/data/client` and replaced only when the image's `CLIENT_VERSION` is newer, while the rest of `/app` is only symlinked? What breaks if `crowdgpt/` stays a link into the image (an update would write package files into the image layer and lose them with the container)? Also, `crowdgpt/ng` and `crowdgpt/hivemind` are not signed but are copied too: intended? DOCKER.md section 7 says the updater replaces `client.py` and `client.html` and that the updated `client.py` brings its code, but never says the package lives in the volume.
+Why is the whole `crowdgpt` folder in `UPDATABLE` in `docker/docker-entrypoint.sh`, copied as a real copy into `/data/client` and replaced only when the image's `CLIENT_VERSION` is newer, while the rest of `/app` is only symlinked? What breaks if `crowdgpt/` stays a link into the image (an update would write package files into the image layer and lose them with the container)? Also, `crowdgpt/ng` and `crowdgpt/hivemind` are not signed but are copied too: intended? DOCKER.md section 7 says the updater replaces `client.py` and `client.html` and that the updated `client.py` brings its code, but never says the package lives in the volume.
 
 Code: [`docker/docker-entrypoint.sh:74-76`](../../docker/docker-entrypoint.sh#L74-L76). Docs: [`DOCKER.md:357-368`](../../DOCKER.md#L357-L368).
 
@@ -241,9 +263,9 @@ Proposed answer: [CD-006](../for-agents/decision-records/CD-006-docker-copies-th
 
 Status: `open` · coverage: partial
 
-`_signed_manifest` in `client.py` (L385-399) retries the signature with CRLF turned into LF "for a Windows checkout". `.gitattributes` already pins `docs/version.txt` and `.sig` to LF (release-signing.md says so), so which checkouts still contain CRLF there (an install made before `.gitattributes`, `core.autocrlf` set by hand)? Is the retry only a safety net, and does the same rule apply to `crowdgpt/release.txt`? The guides explain the signature rule and the hash rule for CRLF, not this retry.
+`_signed_manifest` in `client.py` retries the signature with CRLF turned into LF ("a git checkout that converts line ends hands over CRLF; what was signed has LF"). `.gitattributes` already pins `docs/version.txt` and `.sig` to LF (release-signing.md says so), so which checkouts still contain CRLF there (an install made before `.gitattributes`, `core.autocrlf` set by hand)? Is the retry only a safety net, and does the same rule apply to `crowdgpt/release.txt`? The guides explain the signature rule and the hash rule for CRLF, not this retry.
 
-Code: [`client.py:385-399`](../../client.py#L385-L399), [`client.py:401-406`](../../client.py#L401-L406). Docs: [`docs/guides/autoupdate.md:309-323`](../../docs/guides/autoupdate.md#L309-L323), [`docs/guides/dev-mode.md:69-81`](../../docs/guides/dev-mode.md#L69-L81), [`docs/guides/release-signing.md:268-268`](../../docs/guides/release-signing.md#L268).
+Code: [`client.py:449-463`](../../client.py#L449-L463), [`client.py:465-470`](../../client.py#L465-L470). Docs: [`docs/guides/autoupdate.md:331-345`](../../docs/guides/autoupdate.md#L331-L345), [`docs/guides/dev-mode.md:69-81`](../../docs/guides/dev-mode.md#L69-L81), [`docs/guides/release-signing.md:283-283`](../../docs/guides/release-signing.md#L283).
 
 Proposed answer: [CD-058](../for-agents/decision-records/CD-058-saved-manifest-needs-valid-signature.md) (proposed, grounding: stated (the docstring and comment of `_signed_manifest`; `docs/guides/dev-mode.md`))
 
@@ -253,7 +275,7 @@ Proposed answer: [CD-058](../for-agents/decision-records/CD-058-saved-manifest-n
 
 Status: `open` · coverage: missing
 
-Only docs/CHANGELOG.md:117-118 records that `--re` stopped abbreviating `--register` once `--repair` was added in `crowdgpt/client/app/arguments.py`; no guide or README says so. Is that a deliberate, documented CLI break (and should README/`--help` tell users to write `--reg` or the full name), or an accepted side effect that needs no more than the changelog line?
+Only docs/CHANGELOG.md (line 240) and CD-071 record that `--re` stopped abbreviating `--register` once `--repair` was added in `crowdgpt/client/app/arguments.py`; neither the README, the command-line page nor `--help` says to write `--reg` or the full name. Is that a deliberate, documented CLI break, or an accepted side effect that needs no more than the changelog line?
 
 Code: [`crowdgpt/client/app/arguments.py:12-12`](../../crowdgpt/client/app/arguments.py#L12), [`crowdgpt/client/app/arguments.py:47-48`](../../crowdgpt/client/app/arguments.py#L47-L48). Docs: none.
 
@@ -265,9 +287,9 @@ Proposed answer: [CD-071](../for-agents/decision-records/CD-071-re-no-longer-abb
 
 Status: `open` · coverage: partial
 
-The README row for `CROWDGPT_HOST_RAM_GUARD` says the guard refuses placements and VRAM-degrade rungs that would leave less than the reserve free, to avoid a swap freeze. It does not say that rung 6 (hard CPU-only fallback in `crowdgpt/client/training/degrade_ladder.py`) is now guarded, nor what happens when it is skipped (the ladder moves on to `continue`, with the log "rung 6 (CPU-only) would exceed the RAM reserve; skipping"). No doc describes the ladder rungs at all. What happens to the round when the last rung is skipped, and why is rung 6 asked with `engram_on_gpu=False` and no GPU layers?
+The environment-variables page says `CROWDGPT_HOST_RAM_GUARD` refuses plans that would leave less than the reserve free. No doc says that rung 6 (the hard CPU-only fallback in `crowdgpt/client/training/degrade_ladder.py`) is guarded too, what happens when it is skipped (the ladder moves on to `continue`, with the log "rung 6 (CPU-only) would exceed the RAM reserve; skipping"), or what the ladder's rungs are. What happens to the round when the last rung is skipped, and why is rung 6 asked with `engram_on_gpu=False` and no GPU layers?
 
-Code: [`crowdgpt/client/training/degrade_ladder.py:46-52`](../../crowdgpt/client/training/degrade_ladder.py#L46-L52). Docs: [`README.md:377`](../../README.md#L377).
+Code: [`crowdgpt/client/training/degrade_ladder.py:47-53`](../../crowdgpt/client/training/degrade_ladder.py#L47-L53). Docs: [`docs/docs/environment-variables/index.html:30`](../../docs/docs/environment-variables/index.html#L30).
 
 Proposed answer: [CD-083](../for-agents/decision-records/CD-083-host-ram-guard-at-ladder-rung-6.md) (proposed, grounding: stated (decided in the review of #256; commit `8bee9fc`; issue #280, fix PR #281 for `main`))
 
@@ -275,9 +297,9 @@ Proposed answer: [CD-083](../for-agents/decision-records/CD-083-host-ram-guard-a
 
 Status: `open` · coverage: partial
 
-README's `CROWDGPT_HOST_RAM_GUARD` and `CROWDGPT_HOST_RAM_RESERVE_GB` rows give the switch, the 2 GiB default and the reason, but not the check that `run_single_round_wrapper` in `crowdgpt/client/training/rounds.py` makes after the model is built: it trims the heap first (`heap._trim_heap()`, so the transient of the build is not read as steady state), measures the model's host footprint against `_available_training_ram`, logs the shortfall with the four ways out, then ends the round, or raises `CohortAbort` in a cohort. Why abort the whole cohort rather than let this member drop out, and where should this sequence be described (TUNING-MODEL-TRAINING.md row 7/12)?
+After the model is built, `run_single_round_wrapper` in `crowdgpt/client/training/rounds.py` trims the heap first (so the transient of the build is not read as steady state), measures the model's host footprint against `_available_training_ram` and only logs a warning when it does not fit; the round continues because the model is already built. No doc describes this check. Why only warn here when the placement ladder refuses such plans, and where should the sequence be described (`docs/TUNING-MODEL-TRAINING.md`, rows 7 and 12)?
 
-Code: [`crowdgpt/client/training/rounds.py:132-150`](../../crowdgpt/client/training/rounds.py#L132-L150). Docs: [`README.md:377-378`](../../README.md#L377-L378).
+Code: [`crowdgpt/client/training/rounds.py:157-175`](../../crowdgpt/client/training/rounds.py#L157-L175). Docs: [`docs/docs/environment-variables/index.html:30`](../../docs/docs/environment-variables/index.html#L30).
 
 Proposed answer: [CD-082](../for-agents/decision-records/CD-082-host-ram-guard-after-model-build.md) (proposed, grounding: stated (decided in the review of #256; commit `8bee9fc`; the comment in `rounds.py`; issue #280, fix PR #281 for `main`))
 
@@ -285,9 +307,9 @@ Proposed answer: [CD-082](../for-agents/decision-records/CD-082-host-ram-guard-a
 
 Status: `open` · coverage: partial
 
-docs/guides/autoupdate.md explains the general rule (an installed client could only replace client.py and client.html, so everything else is a signed package file) and the CHANGELOG says the helper modules are now part of the package. No guide says that the overview dashboard (`dash.py`, started by `_dash_start` in `crowdgpt/client/app/dash_glue.py`) used to be a pinned extra module (`crowd_dash.py`, `sha256_crowddash`) downloaded in a background thread at first use, nor why that design is gone. Is `CROWDGPT_DASH=0` / the `[dash] overview data disabled` fallback meant to be documented as the way to turn the overview off?
+The settings and environment-variables pages now document `CROWDGPT_DASH=0`, and `docs/CHANGELOG.md` says `crowd_dash.py` stopped being an extra module because `dash.py` ships inside the signed package. No guide says why the extra-module design (a pinned `sha256_crowddash`, downloaded in a background thread at first use) was dropped; should `docs/guides/autoupdate.md` say so?
 
-Code: [`crowdgpt/client/app/dash_glue.py:12-25`](../../crowdgpt/client/app/dash_glue.py#L12-L25). Docs: [`docs/guides/autoupdate.md:41-44`](../../docs/guides/autoupdate.md#L41-L44), [`docs/guides/autoupdate.md:356-358`](../../docs/guides/autoupdate.md#L356-L358), [`docs/CHANGELOG.md:69-70`](../../docs/CHANGELOG.md#L69-L70).
+Code: [`crowdgpt/client/app/dash_glue.py:13-26`](../../crowdgpt/client/app/dash_glue.py#L13-L26). Docs: [`docs/guides/autoupdate.md:41-44`](../../docs/guides/autoupdate.md#L41-L44), [`docs/guides/autoupdate.md:378-380`](../../docs/guides/autoupdate.md#L378-L380), [`docs/CHANGELOG.md:191-192`](../../docs/CHANGELOG.md#L191-L192).
 
 #### Q027 · Update screen palette follows the dashboard
 
@@ -295,7 +317,7 @@ Status: `open` · coverage: partial
 
 docs/guides/autoupdate.md step 9 describes the update screen, its constant-in-client.py rule and its five languages, but not its look. Why does the page in `client.py` repeat the dashboard's light and dark colour variables (`--bg`, `--accent`, `--accent-dim`, ...) instead of sharing them with `client.html`, how does it pick the theme (saved `crowdgpt-theme` in localStorage, else the browser's dark preference), and what keeps the two palettes from drifting apart (is there a test)?
 
-Code: [`client.py:459-462`](../../client.py#L459-L462). Docs: [`docs/guides/autoupdate.md:189-215`](../../docs/guides/autoupdate.md#L189-L215).
+Code: [`client.py:524-527`](../../client.py#L524-L527). Docs: [`docs/guides/autoupdate.md:211-237`](../../docs/guides/autoupdate.md#L211-L237).
 
 Proposed answer: [CD-084](../for-agents/decision-records/CD-084-update-screen-keeps-its-own-palette.md) (proposed, grounding: inferred)
 
@@ -307,7 +329,7 @@ Status: `open` · coverage: partial
 
 The only doc mention is the offline-round paragraph in docs/TUNING-MODEL-TRAINING.md (the fake coordinator is reached through `CROWDGPT_MODELDATA_ENDPOINT`). The README and DOCKER.md environment tables do not list `CROWDGPT_MODELDATA_ENDPOINT` (default https://huggingface.co, set in `crowdgpt/client/core/config.py`), and no doc says which downloads use it (token shards, default and fallback weights, post-round prefetch in `transfer/dataset.py` and `transfer/weights.py`), why it is a setting of its own rather than Hugging Face's `HF_ENDPOINT`, or that `--doctor` still probes huggingface.co directly. What is it supported for besides tests (mirrors?), and should it be in the README table?
 
-Code: [`crowdgpt/client/core/config.py:28-33`](../../crowdgpt/client/core/config.py#L28-L33), [`crowdgpt/client/transfer/dataset.py:39-44`](../../crowdgpt/client/transfer/dataset.py#L39-L44), [`crowdgpt/client/transfer/weights.py:70-71`](../../crowdgpt/client/transfer/weights.py#L70-L71), [`crowdgpt/client/transfer/weights.py:132-139`](../../crowdgpt/client/transfer/weights.py#L132-L139). Docs: [`docs/TUNING-MODEL-TRAINING.md:160-165`](../../docs/TUNING-MODEL-TRAINING.md#L160-L165).
+Code: [`crowdgpt/client/core/config.py:28-33`](../../crowdgpt/client/core/config.py#L28-L33), [`crowdgpt/client/transfer/dataset.py:41-46`](../../crowdgpt/client/transfer/dataset.py#L41-L46), [`crowdgpt/client/transfer/weights.py:71-72`](../../crowdgpt/client/transfer/weights.py#L71-L72), [`crowdgpt/client/transfer/weights.py:136-143`](../../crowdgpt/client/transfer/weights.py#L136-L143). Docs: [`docs/TUNING-MODEL-TRAINING.md:160-165`](../../docs/TUNING-MODEL-TRAINING.md#L160-L165).
 
 Proposed answer: [CD-079](../for-agents/decision-records/CD-079-modeldata-endpoint-setting.md) (proposed, grounding: stated (decided in the review of #256; commits `c43a32a`, `1411695`; the comment above `MODELDATA_ENDPOINT`))
 
@@ -315,37 +337,37 @@ Proposed answer: [CD-079](../for-agents/decision-records/CD-079-modeldata-endpoi
 
 Status: `open` · coverage: missing
 
-What does a user see when `CROWDGPT_MODELDATA_ENDPOINT` is mistyped? `_parse_modeldata_endpoint` in `crowdgpt/client/core/config.py` accepts only `http(s)://host[:port]` (path `/` at most, no userinfo/query/fragment), falls back to https://huggingface.co and logs one warning from `_warn_about_config` in `crowdgpt/client/app/cli.py`; only docs/CHANGELOG.md:129-131 says this. Why is a bad value ignored with a warning instead of refusing to start, and why must config import log nothing (the warning is deferred to start-up)?
+What does a user see when `CROWDGPT_MODELDATA_ENDPOINT` is mistyped? `_parse_modeldata_endpoint` in `crowdgpt/client/core/config.py` accepts only `http(s)://host[:port]` (path `/` at most, no userinfo/query/fragment), falls back to https://huggingface.co and logs one warning from `_warn_about_config` in `crowdgpt/client/app/cli.py`; only docs/CHANGELOG.md says this. Why is a bad value ignored with a warning instead of refusing to start, and why must config import log nothing (the warning is deferred to start-up)?
 
-Code: [`crowdgpt/client/core/config.py:11-26`](../../crowdgpt/client/core/config.py#L11-L26), [`crowdgpt/client/app/cli.py:16-18`](../../crowdgpt/client/app/cli.py#L16-L18), [`crowdgpt/client/app/cli.py:40-40`](../../crowdgpt/client/app/cli.py#L40). Docs: none.
+Code: [`crowdgpt/client/core/config.py:11-26`](../../crowdgpt/client/core/config.py#L11-L26), [`crowdgpt/client/app/cli.py:16-18`](../../crowdgpt/client/app/cli.py#L16-L18), [`crowdgpt/client/app/cli.py:40-40`](../../crowdgpt/client/app/cli.py#L40). Docs: [`docs/TUNING-MODEL-TRAINING.md:162-164`](../../docs/TUNING-MODEL-TRAINING.md#L162-L164).
 
 Proposed answer: [CD-080](../for-agents/decision-records/CD-080-modeldata-endpoint-validated.md) (proposed, grounding: stated (decided in the review of #256; the docstring and comment in `config.py`; commit `1411695`))
 
 #### Q030 · Weight URLs may be on the set endpoint
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
-Why does `_require_hf_url` in `crowdgpt/client/transfer/weights.py` accept the user's `CROWDGPT_MODELDATA_ENDPOINT` origin in addition to https://huggingface.co for coordinator-named weight URLs? The docstring gives the threat (a hostile coordinator pointing the client at a LAN host); no guide records that threat model or the same-origin rule (scheme, host, port, no userinfo), and SECURITY.md does not mention the weight-URL check. Should SECURITY.md say what the coordinator can and cannot make the client fetch, and why a user-set endpoint widens that on purpose?
+CD-081 records the threat that `_require_hf_url` guards against (a hostile coordinator naming a LAN host) and why a user-set `CROWDGPT_MODELDATA_ENDPOINT` origin is accepted too. Should SECURITY.md (or the Is-it-safe page) now say what the coordinator can and cannot make the client fetch, and that a user-set endpoint widens it on purpose?
 
-Code: [`crowdgpt/client/transfer/weights.py:50-66`](../../crowdgpt/client/transfer/weights.py#L50-L66). Docs: none.
+Code: [`crowdgpt/client/transfer/weights.py:50-66`](../../crowdgpt/client/transfer/weights.py#L50-L66). Docs: [`docs/docs/inside-the-program/index.html:69-69`](../../docs/docs/inside-the-program/index.html#L69).
 
 Proposed answer: [CD-081](../for-agents/decision-records/CD-081-weight-urls-on-the-set-endpoint.md) (proposed, grounding: stated (the docstring of `_require_hf_url`; commit `8bee9fc`; PR description))
 
 #### Q031 · Desktop window without pywebview names a way out
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
-Where should the pywebview requirement be documented? `run_gui` in `crowdgpt/client/app/gui.py` still exits with status 4 when the desktop window cannot open, but now also logs the way out (`--headless`, or `--headless --web`); only docs/CHANGELOG.md:153 mentions it. Is the exit status 4 / missing-pywebview case (the Qt backend is a default under `uv run crowdgpt`) meant to be in README's install or troubleshooting section?
+Where should the pywebview requirement be documented? `run_gui` in `crowdgpt/client/app/gui.py` still exits with status 4 when the desktop window cannot open, but now also logs the way out (`--headless`, or `--headless --web`); only docs/CHANGELOG.md mentions it. Is the exit status 4 / missing-pywebview case (the Qt backend is a default under `uv run crowdgpt`) meant to be in README's install or troubleshooting section?
 
-Code: [`crowdgpt/client/app/gui.py:95-99`](../../crowdgpt/client/app/gui.py#L95-L99). Docs: none.
+Code: [`crowdgpt/client/app/gui.py:95-99`](../../crowdgpt/client/app/gui.py#L95-L99). Docs: [`docs/docs/inside-the-program/index.html:45`](../../docs/docs/inside-the-program/index.html#L45), [`docs/docs/command-line/index.html:30`](../../docs/docs/command-line/index.html#L30).
 
 #### Q032 · Installer explains the ROCm choices
 
 Status: `open` · coverage: partial
 
-docs/ROCM_TUNING.md explains why gfx906 is pinned to the rocm6.0 index, and mentions `HSA_OVERRIDE_GFX_VERSION` only for `arch_supported=False`. Nothing says that `installer.py` reads `rocminfo` once (`_rocminfo`) and logs a hint per architecture (`_rocm_arch_hint`: HSA_OVERRIDE_GFX_VERSION=9.0.6 for gfx906, 10.3.0 for gfx103x, 11.0.0 for gfx110x, nothing for gfx120x, a generic line otherwise), nor why those values. Where did those overrides come from, are they validated on hardware, and why is gfx120x (RX 9000) silent? Also: why does `embedded_ico_bytes` read the icon from `crowdgpt/client/app/icons.py` first, with `client.py` as fallback?
+docs/ROCM_TUNING.md explains why gfx906 is pinned to the rocm6.0 index and, under 'GPUs the build has no code for', what `HSA_OVERRIDE_GFX_VERSION` does (ROCm reports another target and the arch check follows it; its one example is gfx90c run as 9.0.0). Nothing says that `installer.py` reads `rocminfo` once (`_rocminfo`) and logs a hint per architecture (`_rocm_arch_hint`: HSA_OVERRIDE_GFX_VERSION=9.0.6 for gfx906, 10.3.0 for gfx103x, 11.0.0 for gfx110x, nothing for gfx120x, a generic line otherwise), nor why those values. Where did those overrides come from, are they validated on hardware, and why is gfx120x (RX 9000) silent? Also: why does `embedded_ico_bytes` read the icon from `crowdgpt/client/app/icons.py` first, with `client.py` as fallback?
 
-Code: [`installer.py:1114-1127`](../../installer.py#L1114-L1127), [`installer.py:1128-1148`](../../installer.py#L1128-L1148), [`installer.py:1236-1236`](../../installer.py#L1236), [`installer.py:443-458`](../../installer.py#L443-L458). Docs: [`docs/ROCM_TUNING.md:90-98`](../../docs/ROCM_TUNING.md#L90-L98), [`docs/ROCM_TUNING.md:115-118`](../../docs/ROCM_TUNING.md#L115-L118).
+Code: [`installer.py:1463-1476`](../../installer.py#L1463-L1476), [`installer.py:1477-1497`](../../installer.py#L1477-L1497), [`installer.py:1585-1585`](../../installer.py#L1585), [`installer.py:652-667`](../../installer.py#L652-L667). Docs: [`docs/ROCM_TUNING.md:136-144`](../../docs/ROCM_TUNING.md#L136-L144), [`docs/ROCM_TUNING.md:171-174`](../../docs/ROCM_TUNING.md#L171-L174).
 
 Proposed answer: [CD-078](../for-agents/decision-records/CD-078-installer-rocm-hints.md) (proposed, grounding: stated (commit `925a46d`: the hints were ported from `install_old.sh`))
 
@@ -353,9 +375,9 @@ Proposed answer: [CD-078](../for-agents/decision-records/CD-078-installer-rocm-h
 
 Status: `open` · coverage: missing
 
-Why was a stop Event needed for the GPU-box thread started by `_gpu_live_start` in `crowdgpt/client/app/dash_glue.py`? docs/repo-architecture.md:220 only lists `dash_glue` as feeding the GPU box, and docs/CHANGELOG.md:67-68 has one line. What was observable before (a thread running after the window closed or after `run_web` stopped the server), and should the dashboard lifecycle (`_dash_start`, `_gpu_live_stop` called from `run_gui` and `run_web`) be written down somewhere?
+Why was a stop Event needed for the GPU-box thread started by `_gpu_live_start` in `crowdgpt/client/app/dash_glue.py`? docs/repo-architecture.md only lists `dash_glue` as feeding the GPU box, and docs/CHANGELOG.md has one line. What was observable before (a thread running after the window closed or after `run_web` stopped the server), and should the dashboard lifecycle (`_dash_start`, `_gpu_live_stop` called from `run_gui` and `run_web`) be written down somewhere?
 
-Code: [`crowdgpt/client/app/dash_glue.py:44-64`](../../crowdgpt/client/app/dash_glue.py#L44-L64), [`crowdgpt/client/app/gui.py:171-172`](../../crowdgpt/client/app/gui.py#L171-L172), [`crowdgpt/client/app/web_runner.py:63-63`](../../crowdgpt/client/app/web_runner.py#L63). Docs: none.
+Code: [`crowdgpt/client/app/dash_glue.py:149-167`](../../crowdgpt/client/app/dash_glue.py#L149-L167), [`crowdgpt/client/app/gui.py:176-177`](../../crowdgpt/client/app/gui.py#L176-L177), [`crowdgpt/client/app/web_runner.py:64-64`](../../crowdgpt/client/app/web_runner.py#L64). Docs: [`docs/repo-architecture.md:222`](../../docs/repo-architecture.md#L222).
 
 Proposed answer: [CD-077](../for-agents/decision-records/CD-077-gpu-reader-thread-stops.md) (proposed, grounding: stated (decided in the review of #256; commit `af3faa4`; `docs/CHANGELOG.md`))
 
@@ -363,9 +385,9 @@ Proposed answer: [CD-077](../for-agents/decision-records/CD-077-gpu-reader-threa
 
 Status: `open` · coverage: missing
 
-A test-only deletion with no documentation to point to. Is it right that no doc needs to say that no test pins CLIENT_VERSION (`test_client_version_is_4_24` in `tests/test_engram_q4_codec.py` failed on every release), or should the maintainer-checklist in docs/guides/autoupdate.md ("What a maintainer must keep in mind", the CLIENT_VERSION bump) say that releases need no test edits?
+CD-076 records that no test pins `CLIENT_VERSION` (`test_client_version_is_4_24` failed at every release) and that a release needs no test edit. Should the maintainer checklist in docs/guides/autoupdate.md ("What a maintainer must keep in mind") say so too?
 
-Code: none. Docs: none.
+Code: none. Docs: [`docs/guides/autoupdate.md:370-371`](../../docs/guides/autoupdate.md#L370-L371).
 
 Proposed answer: [CD-076](../for-agents/decision-records/CD-076-client-version-test-removed.md) (proposed, grounding: stated (decided in the review of #256; commit `aec6ec7`; PR description))
 
@@ -409,7 +431,7 @@ Status: `open` · coverage: partial
 
 The rule 'tests never import other tests; shared code lives in `tests/support/`' is stated without its reason: 28 test files used to import another test file, so a test ran only if another file was importable and moving one broke the rest. Is that the reason to document, and is the rule enforced by anything (a test or CI check that fails on `from tests.test_... import`), or only by convention?
 
-Code: [`tests/test_client/transfer/test_close_drain_rejected_upload.py:45-45`](../../tests/test_client/transfer/test_close_drain_rejected_upload.py#L45), [`tests/test_client/app/test_api_cli.py:15-15`](../../tests/test_client/app/test_api_cli.py#L15), [`tests/test_client/training/paradigms/test_mosaic.py:24-24`](../../tests/test_client/training/paradigms/test_mosaic.py#L24), [`tests/test_client/transfer/test_failover.py:18-18`](../../tests/test_client/transfer/test_failover.py#L18). Docs: [`docs/repo-architecture.md:321-323`](../../docs/repo-architecture.md#L321-L323).
+Code: [`tests/test_client/transfer/test_close_drain_rejected_upload.py:45-45`](../../tests/test_client/transfer/test_close_drain_rejected_upload.py#L45), [`tests/test_client/app/test_api_cli.py:15-15`](../../tests/test_client/app/test_api_cli.py#L15), [`tests/test_client/training/paradigms/test_mosaic.py:24-24`](../../tests/test_client/training/paradigms/test_mosaic.py#L24), [`tests/test_client/transfer/test_failover.py:18-18`](../../tests/test_client/transfer/test_failover.py#L18). Docs: [`docs/repo-architecture.md:323-325`](../../docs/repo-architecture.md#L323-L325).
 
 Proposed answer: [CD-026](../for-agents/decision-records/CD-026-tests-never-import-tests.md) (proposed, grounding: stated (commit message `439b733`; the PR description))
 
@@ -419,7 +441,7 @@ Status: `open` · coverage: partial
 
 `tests/support/stub_client.py` (`_load_client`, `_install_stubs`) loads client.py from a temporary copy and working directory with torch, numpy and requests replaced by stubs, 'so its checkpoints/ migration never touches a real folder'. When should a test use `stub_client` rather than `real_client`, which names does `_install_stubs` replace, and does it now depend on `client_files.copy_client`? The docs list it in one parenthesis.
 
-Code: [`tests/support/stub_client.py:68-99`](../../tests/support/stub_client.py#L68-L99), [`tests/support/stub_client.py:39-53`](../../tests/support/stub_client.py#L39-L53). Docs: [`docs/repo-architecture.md:321-323`](../../docs/repo-architecture.md#L321-L323).
+Code: [`tests/support/stub_client.py:68-99`](../../tests/support/stub_client.py#L68-L99), [`tests/support/stub_client.py:39-53`](../../tests/support/stub_client.py#L39-L53). Docs: [`docs/repo-architecture.md:323-325`](../../docs/repo-architecture.md#L323-L325).
 
 Proposed answer: [CD-027](../for-agents/decision-records/CD-027-tests-stub-and-real-client-loaders.md) (proposed, grounding: stated (docstrings of `tests/support/stub_client.py` and `real_client.py`; commit message `439b733`))
 
@@ -429,7 +451,7 @@ Status: `open` · coverage: partial
 
 `tests/support/client_files.py` `copy_client` copies client.py, the package and `docs/version.txt(.sig)` (skipping `release.txt*`, `release-pending.txt*`, `__pycache__`), and `private_package` swaps the package out of `sys.modules` and restores `sys.modules` and `sys.path` afterwards. Please confirm the reason to write down. The docstring says: without the signed manifest next to the copy, client.py treats it as an update to finish and fetches the package from the network, so the copy would not start offline. The code contradicts that reason: a test copy without the manifest that has its package is a development build and fetches nothing (`_must_fetch` in `client.py`), and `docs/version.txt` at this commit lists no package files, so the copy is a development build either way (see CD-028). Why is the manifest copied, then? What guarantees does `private_package` give (own module instances, own stubs)?
 
-Code: [`tests/support/client_files.py:17-29`](../../tests/support/client_files.py#L17-L29), [`tests/support/client_files.py:36-52`](../../tests/support/client_files.py#L36-L52). Docs: [`docs/repo-architecture.md:324-325`](../../docs/repo-architecture.md#L324-L325).
+Code: [`tests/support/client_files.py:17-29`](../../tests/support/client_files.py#L17-L29), [`tests/support/client_files.py:36-52`](../../tests/support/client_files.py#L36-L52). Docs: [`docs/repo-architecture.md:326-327`](../../docs/repo-architecture.md#L326-L327).
 
 Proposed answer: [CD-028](../for-agents/decision-records/CD-028-tests-copy-client-with-its-manifest.md) (proposed, grounding: stated for `private_package` (its docstring); not established for copying the manifest (the docstring's reason contradicts `_must_fetch`))
 
@@ -439,7 +461,7 @@ Status: `open` · coverage: partial
 
 `tests/support/real_client.py` (`_load_real_client`, `_REAL` = the module and its folder, or None without torch) is the loader for tests that need real numerics, used to skip them where torch is absent. Which tests use it, how is the skip done, and why does it need its own loader instead of `stub_client`? The docs mention it only by name.
 
-Code: [`tests/support/real_client.py:27-68`](../../tests/support/real_client.py#L27-L68). Docs: [`docs/repo-architecture.md:321-323`](../../docs/repo-architecture.md#L321-L323).
+Code: [`tests/support/real_client.py:27-68`](../../tests/support/real_client.py#L27-L68). Docs: [`docs/repo-architecture.md:323-325`](../../docs/repo-architecture.md#L323-L325).
 
 Proposed answer: [CD-027](../for-agents/decision-records/CD-027-tests-stub-and-real-client-loaders.md) (proposed, grounding: stated (docstrings of `tests/support/stub_client.py` and `real_client.py`; commit message `439b733`))
 
@@ -449,7 +471,7 @@ Status: `open` · coverage: partial
 
 `tests/support/fake_models.py` (`_FakeModel`, `_batch`) is 'the attributes the paradigm code reads from SotaGPT', and `delta_models.py` does the same for the delta layout. Which SotaGPT attributes are in that contract, and what keeps the fake from drifting when SotaGPT or a paradigm changes (is there a test comparing them)?
 
-Code: [`tests/support/fake_models.py:21-53`](../../tests/support/fake_models.py#L21-L53), [`tests/support/fake_models.py:56-60`](../../tests/support/fake_models.py#L56-L60). Docs: [`docs/repo-architecture.md:321-323`](../../docs/repo-architecture.md#L321-L323).
+Code: [`tests/support/fake_models.py:21-53`](../../tests/support/fake_models.py#L21-L53), [`tests/support/fake_models.py:56-60`](../../tests/support/fake_models.py#L56-L60). Docs: [`docs/repo-architecture.md:323-325`](../../docs/repo-architecture.md#L323-L325).
 
 Proposed answer: [CD-029](../for-agents/decision-records/CD-029-tests-shared-fake-model.md) (proposed, grounding: stated (commit message `439b733`; docstrings of `fake_models.py` and `test_solo.py`))
 
@@ -459,7 +481,7 @@ Status: `open` · coverage: partial
 
 `pyproject.toml` `[tool.coverage.report] include = ["crowdgpt/*", "client.py"]` and a `source` list that must still match the `-client` temporary copies named in `tests/support`. The docs say only 'coverage of `client.py` and `crowdgpt/`'. Why must `source` match the temporary copies (tests run a private copy of client.py, not the checkout's), and what is and is not measured as a result?
 
-Code: [`pyproject.toml:131-135`](../../pyproject.toml#L131-L135), [`pyproject.toml:121-125`](../../pyproject.toml#L121-L125). Docs: [`docs/repo-architecture.md:335-335`](../../docs/repo-architecture.md#L335), [`docs/repo-architecture.md:353-353`](../../docs/repo-architecture.md#L353).
+Code: [`pyproject.toml:131-135`](../../pyproject.toml#L131-L135), [`pyproject.toml:121-125`](../../pyproject.toml#L121-L125). Docs: [`docs/repo-architecture.md:337-337`](../../docs/repo-architecture.md#L337), [`docs/repo-architecture.md:355-355`](../../docs/repo-architecture.md#L355).
 
 Proposed answer: [CD-030](../for-agents/decision-records/CD-030-coverage-config-follows-the-package.md) (proposed, grounding: stated (comments in `pyproject.toml`; commit message `017007e`), except the reason for `include` (inferred))
 
@@ -473,9 +495,9 @@ One section per category: screen, behaviour, client architecture, model design, 
 
 Status: `open` · coverage: partial
 
-`DashboardPanels` draws header, training, loss graph (`_area_chart`), predictions and activity panels, but no document shows the screen or explains its layout rules: what does each panel mean, how does the layout reflow on resize, and why was a hand-drawn area chart chosen over rich's built-ins?
+`DashboardPanels` draws header, training, loss graph (`_area_chart`), predictions and activity panels. The command-line page shows the screen and lists its keys, but what does each panel mean, how does the layout reflow on resize (the wide and narrow layouts in `render`), and why was a hand-drawn area chart chosen over rich's built-ins?
 
-Code: [`crowdgpt/client/app/tui.py:21-80`](../../crowdgpt/client/app/tui.py#L21-L80), [`crowdgpt/client/app/tui_panels.py:130-178`](../../crowdgpt/client/app/tui_panels.py#L130-L178). Docs: [`README.md:394-400`](../../README.md#L394-L400), [`README.md:407-411`](../../README.md#L407-L411).
+Code: [`crowdgpt/client/app/tui.py:21-80`](../../crowdgpt/client/app/tui.py#L21-L80), [`crowdgpt/client/app/tui_panels.py:130-178`](../../crowdgpt/client/app/tui_panels.py#L130-L178). Docs: [`docs/docs/command-line/index.html:35-39`](../../docs/docs/command-line/index.html#L35-L39), [`docs/repo-architecture.md:236-241`](../../docs/repo-architecture.md#L236-L241).
 
 #### Q045 · crowdgpt/client/app/gui.py (desktop window; also webviewlib, win&#95;icon, icons, logos)
 
@@ -483,7 +505,7 @@ Status: `open` · coverage: partial
 
 `run_gui` closes through `_close_after_upload` so a volunteer cannot lose a finished delta, and webviewlib imports pywebview 'before torch so the GUI toolkit loads first': which platform defect forces that import order, what do icons.py/win_icon.py fix (taskbar icon, GTK size list), and what are the supported window backends per OS?
 
-Code: [`crowdgpt/client/app/gui.py:95-173`](../../crowdgpt/client/app/gui.py#L95-L173), [`crowdgpt/client/app/gui.py:75-93`](../../crowdgpt/client/app/gui.py#L75-L93). Docs: [`README.md:213-215`](../../README.md#L213-L215), [`docs/project-architecture.md:106-106`](../../docs/project-architecture.md#L106).
+Code: [`crowdgpt/client/app/gui.py:95-178`](../../crowdgpt/client/app/gui.py#L95-L178), [`crowdgpt/client/app/gui.py:75-93`](../../crowdgpt/client/app/gui.py#L75-L93). Docs: [`docs/docs/inside-the-program/index.html:45`](../../docs/docs/inside-the-program/index.html#L45), [`docs/project-architecture.md:106`](../../docs/project-architecture.md#L106), [`docs/repo-architecture.md:254-255`](../../docs/repo-architecture.md#L254-L255).
 
 #### Q046 · crowdgpt/client/app/webpage.py (client.html template and dev-mode state injection)
 
@@ -497,9 +519,9 @@ Code: [`crowdgpt/client/app/webpage.py:12-19`](../../crowdgpt/client/app/webpage
 
 Status: `open` · coverage: partial
 
-The login form defaults the server to `https://server.crowdgpt.net`, ticks 'Remember me' by default and offers 'continue anonymously' (`btn-anon`): what does remembering store and where, what do users lose by staying anonymous (the README says anonymous clients are told apart by IP), and which error codes does `showLoginError` map?
+The login form defaults the server to `https://server.crowdgpt.net`, ticks 'Remember me' by default and offers 'continue anonymously' (`btn-anon`): what exactly does remembering store beyond the login kept in `checkpoints/`, and which error codes does `showLoginError` map?
 
-Code: [`client.html:529-556`](../../client.html#L529-L556), [`client.html:942-942`](../../client.html#L942). Docs: [`DOCKER.md:281-281`](../../DOCKER.md#L281), [`README.md:221-221`](../../README.md#L221).
+Code: [`client.html:573-600`](../../client.html#L573-L600), [`client.html:1023-1023`](../../client.html#L1023). Docs: [`docs/docs/accounts/index.html:27`](../../docs/docs/accounts/index.html#L27), [`docs/docs/files/index.html:28`](../../docs/docs/files/index.html#L28), [`DOCKER.md:281`](../../DOCKER.md#L281).
 
 #### Q048 · client.html: Register screen (screen-register)
 
@@ -507,23 +529,23 @@ Status: `open` · coverage: partial
 
 `screen-register` asks for username, email and password and `_GUI_REGISTER_CODES` maps coordinator errors: what rules apply (username charset and length, password length), is the email verified or used for anything, and how does the register flow differ from `--register`?
 
-Code: [`client.html:543-559`](../../client.html#L543-L559), [`client.html:943-943`](../../client.html#L943). Docs: [`README.md:238-248`](../../README.md#L238-L248).
+Code: [`client.html:587-603`](../../client.html#L587-L603), [`client.html:1024-1024`](../../client.html#L1024). Docs: [`docs/docs/command-line/index.html:32`](../../docs/docs/command-line/index.html#L32), [`docs/docs/accounts/index.html:28`](../../docs/docs/accounts/index.html#L28).
 
 #### Q049 · client.html: Overview header and controls (Start, Stop, Stop after current)
 
 Status: `open` · coverage: partial
 
-`btn-stop-after-current` mirrors the terminal's `x` key but only the terminal is documented: what does the headline (`dz-h1`, `status-indicator data-s`) show in each state (idle, waiting, downloading, training, uploading, paused), and why does Stop ask for confirmation while Stop-after-current does not?
+`btn-stop-after-current` mirrors the terminal's `x` key; the first-task page lists the Calibrating, Waiting, Downloading, Training and Uploading statuses and says stopping at once loses the task. What does the headline (`dz-h1`, `status-indicator data-s`) show when idle or paused, and is the lost task the reason Stop asks for confirmation while Stop-after-current does not?
 
-Code: [`client.html:582-603`](../../client.html#L582-L603), [`client.html:917-917`](../../client.html#L917). Docs: [`README.md:402-403`](../../README.md#L402-L403).
+Code: [`client.html:630-651`](../../client.html#L630-L651), [`client.html:991-991`](../../client.html#L991). Docs: [`docs/docs/first-task/index.html:29`](../../docs/docs/first-task/index.html#L29), [`docs/docs/first-task/index.html:35`](../../docs/docs/first-task/index.html#L35), [`docs/docs/command-line/index.html:38`](../../docs/docs/command-line/index.html#L38).
 
 #### Q050 · client.html: Overview pipeline bars (Download, Train, Upload, Cross-check, Counted)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 What does each stage mean and which signal drives it (`dl_s`, training stats, upload events, `/fl/round_status` pool results for Cross-check, merge records for Counted), what does the bar show when a task is discarded, and why is 'Counted' separate from 'Cross-check'?
 
-Code: [`client.html:596-603`](../../client.html#L596-L603), [`client.html:1191-1228`](../../client.html#L1191-L1228). Docs: [`docs/repo-architecture.md:219-219`](../../docs/repo-architecture.md#L219).
+Code: [`client.html:644-651`](../../client.html#L644-L651), [`client.html:1283-1334`](../../client.html#L1283-L1334). Docs: [`docs/docs/first-task/index.html:32`](../../docs/docs/first-task/index.html#L32), [`docs/docs/troubleshooting/index.html:40-41`](../../docs/docs/troubleshooting/index.html#L40-L41), [`docs/docs/first-task/index.html:29`](../../docs/docs/first-task/index.html#L29).
 
 #### Q051 · client.html: Overview 'Your last 12 hours' strip
 
@@ -531,15 +553,15 @@ Status: `open` · coverage: missing
 
 `build_strip` uses `WINDOW_S = 12 h`, `RECENT_S = 36 h` and `NO_RESULT_S = 3 h` (after which an upload without result is 'unknown'): what do ok, part, bad, pend, unk and abort mean to a volunteer, why 3 hours, and how does `paired_with` decide to name a partner's GPU?
 
-Code: [`client.html:1263-1299`](../../client.html#L1263-L1299), [`crowdgpt/client/app/dash.py:246-287`](../../crowdgpt/client/app/dash.py#L246-L287). Docs: [`docs/repo-architecture.md:219-219`](../../docs/repo-architecture.md#L219).
+Code: [`client.html:1369-1405`](../../client.html#L1369-L1405), [`crowdgpt/client/app/dash.py:254-295`](../../crowdgpt/client/app/dash.py#L254-L295). Docs: none.
 
 #### Q052 · client.html: Overview activity list
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 `classify_log` keeps lines by the prefixes in `LOG_KINDS` and drops `LOG_SKIP`, `classify_retry` names the cause of a network retry and `NET_GAP_S = 5 min` groups them: which messages are meant to reach a volunteer, which stay in the log, and why are uploads removed once their pool has a result?
 
-Code: [`client.html:1300-1308`](../../client.html#L1300-L1308), [`crowdgpt/client/app/dash.py:293-372`](../../crowdgpt/client/app/dash.py#L293-L372). Docs: [`docs/repo-architecture.md:219-219`](../../docs/repo-architecture.md#L219).
+Code: [`client.html:1406-1414`](../../client.html#L1406-L1414), [`crowdgpt/client/app/dash.py:301-380`](../../crowdgpt/client/app/dash.py#L301-L380). Docs: [`docs/docs/troubleshooting/index.html:37-37`](../../docs/docs/troubleshooting/index.html#L37).
 
 #### Q053 · client.html: Overview 'Model predictions' card
 
@@ -547,7 +569,7 @@ Status: `open` · coverage: partial
 
 The card is fed by the `cards` built at the end of `_fwl` and decoded by `tokenizer.decode_ids` with `PREVIEW_EVERY = 10`; what does 'accuracy' (`dz-pacc`) count (top-1 over the shown positions, over how many steps), and why show training-batch predictions rather than a held-out sample?
 
-Code: [`client.html:1314-1350`](../../client.html#L1314-L1350), [`crowdgpt/client/model/tokenizer.py:31-41`](../../crowdgpt/client/model/tokenizer.py#L31-L41). Docs: [`docs/TUNING-MODEL-JUDGING.md:60-60`](../../docs/TUNING-MODEL-JUDGING.md#L60).
+Code: [`client.html:1420-1456`](../../client.html#L1420-L1456), [`crowdgpt/client/model/tokenizer.py:103-113`](../../crowdgpt/client/model/tokenizer.py#L103-L113). Docs: [`docs/TUNING-MODEL-JUDGING.md:60-60`](../../docs/TUNING-MODEL-JUDGING.md#L60).
 
 #### Q054 · client.html: Overview 'Next model update' card
 
@@ -555,15 +577,15 @@ Status: `open` · coverage: missing
 
 `build_pending` draws `PENDING_SHOW = 210` squares and `merged_tokens` splits your tokens into 'already in the model' and 'waiting': what is the next merge condition (pool count or time), how are the four loss shades chosen, and which public coordinator field gives the list?
 
-Code: [`client.html:619-631`](../../client.html#L619-L631), [`crowdgpt/client/app/dash.py:579-604`](../../crowdgpt/client/app/dash.py#L579-L604). Docs: [`docs/repo-architecture.md:219-219`](../../docs/repo-architecture.md#L219).
+Code: [`client.html:538-550`](../../client.html#L538-L550), [`crowdgpt/client/app/dash.py:632-657`](../../crowdgpt/client/app/dash.py#L632-L657). Docs: [`docs/technical_paper.md:136-136`](../../docs/technical_paper.md#L136), [`docs/docs/public-data/index.html:26-26`](../../docs/docs/public-data/index.html#L26).
 
 #### Q055 · client.html: Overview result banner ('won')
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 `build_last` shows a result for `LAST_SHOW_S = 10 min` and looks back `OUTCOME_LOOKBACK_S = 24 h`, and `discard_reason` and `short_reason` turn coordinator reasons into a few words: which reasons exist (outlier, timeout, round cut) and what should a volunteer do about each?
 
-Code: [`client.html:604-604`](../../client.html#L604), [`crowdgpt/client/app/dash.py:452-471`](../../crowdgpt/client/app/dash.py#L452-L471). Docs: [`docs/repo-architecture.md:219-219`](../../docs/repo-architecture.md#L219).
+Code: [`client.html:652-652`](../../client.html#L652), [`crowdgpt/client/app/dash.py:460-479`](../../crowdgpt/client/app/dash.py#L460-L479). Docs: [`docs/docs/troubleshooting/index.html:41-41`](../../docs/docs/troubleshooting/index.html#L41), [`docs/technical_paper.md:128-128`](../../docs/technical_paper.md#L128), [`docs/docs/first-task/index.html:32-32`](../../docs/docs/first-task/index.html#L32).
 
 #### Q056 · client.html: Contributions page
 
@@ -571,7 +593,7 @@ Status: `open` · coverage: missing
 
 `build_streak` covers `STREAK_DAYS = 42` and counts days without data as 0, `build_tasks` lists the 14-day local journal: what is a 'contribution' (accepted tasks, tokens), why do totals from the coordinator differ from the local task list, and what happens to the page for an anonymous user?
 
-Code: [`client.html:1394-1429`](../../client.html#L1394-L1429), [`crowdgpt/client/app/dash.py:549-561`](../../crowdgpt/client/app/dash.py#L549-L561). Docs: [`docs/repo-architecture.md:219-219`](../../docs/repo-architecture.md#L219).
+Code: [`client.html:1499-1536`](../../client.html#L1499-L1536), [`crowdgpt/client/app/dash.py:602-614`](../../crowdgpt/client/app/dash.py#L602-L614). Docs: [`docs/docs/questions/index.html:49-49`](../../docs/docs/questions/index.html#L49), [`docs/docs/settings/index.html:38-38`](../../docs/docs/settings/index.html#L38), [`docs/docs/files/index.html:28-28`](../../docs/docs/files/index.html#L28).
 
 #### Q057 · client.html: Network page
 
@@ -579,39 +601,39 @@ Status: `open` · coverage: partial
 
 `build_rounds` plots the loss per merged round with a band from the lowest to the highest pool and `build_hardware` reads `matchmaking.poolBreakdown` ('CUDA-bf16-ada'): what exactly is that loss (training loss reported by pools, not the held-out loss), what do the tiles count, and which public endpoint feeds each?
 
-Code: [`client.html:1442-1467`](../../client.html#L1442-L1467), [`crowdgpt/client/app/dash.py:564-573`](../../crowdgpt/client/app/dash.py#L564-L573). Docs: [`README.md:75-76`](../../README.md#L75-L76).
+Code: [`client.html:1566-1587`](../../client.html#L1566-L1587), [`crowdgpt/client/app/dash.py:617-626`](../../crowdgpt/client/app/dash.py#L617-L626). Docs: [`docs/docs/limits/index.html:28-28`](../../docs/docs/limits/index.html#L28), [`docs/technical_paper.md:208-208`](../../docs/technical_paper.md#L208), [`docs/docs/public-data/index.html:26-26`](../../docs/docs/public-data/index.html#L26).
 
 #### Q058 · client.html: Leaderboard page
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
-`build_board(top=100)` ranks by tokens and `build_rank` shows the two rows around you with the gap in tasks to the next place: what counts as tokens (accepted only?), can anonymous contributors appear, how are Weekly and Daily windows cut (UTC?), and how is the HiveMind flair shown?
+`build_board(top=100)` ranks by tokens and `build_rank` shows the two rows around you with the gap in tasks to the next place: how are the Weekly and Daily windows cut (UTC?), and does the board count accepted tokens only, as the questions page suggests?
 
-Code: [`client.html:1429-1441`](../../client.html#L1429-L1441), [`crowdgpt/client/app/dash.py:508-522`](../../crowdgpt/client/app/dash.py#L508-L522). Docs: none.
+Code: [`client.html:1536-1565`](../../client.html#L1536-L1565), [`crowdgpt/client/app/dash.py:526-540`](../../crowdgpt/client/app/dash.py#L526-L540). Docs: [`docs/docs/is-it-safe/index.html:33-33`](../../docs/docs/is-it-safe/index.html#L33), [`docs/docs/public-data/index.html:26-26`](../../docs/docs/public-data/index.html#L26), [`docs/docs/questions/index.html:49-49`](../../docs/docs/questions/index.html#L49).
 
 #### Q059 · client.html: Settings page
 
 Status: `open` · coverage: partial
 
-The VRAM limit selector 'uses less VRAM and streams more from RAM' and applies 'from the next task': what values does it offer, how does it interact with `--vram-gb`, a pool's fixed batch size and the low-VRAM mode, and where are the theme and colour options (`ui_prefs`) and the 14-day journal described for users?
+The VRAM limit selector 'uses less VRAM and streams more from RAM' and applies 'from the next task': what values does it offer, how does it interact with `--vram-gb`, a pool's fixed batch size and the low-VRAM mode? (The English Settings page now only says it is the share of the card's memory CrowdGPT plans to use, that lower is slower, and that it applies from the next task.)
 
-Code: [`client.html:668-689`](../../client.html#L668-L689), [`crowdgpt/client/app/api_devices.py:7-59`](../../crowdgpt/client/app/api_devices.py#L7-L59). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:107-107`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L107), [`docs/ROCM_TUNING.md:37-37`](../../docs/ROCM_TUNING.md#L37).
+Code: [`client.html:714-744`](../../client.html#L714-L744), [`crowdgpt/client/app/api_devices.py:7-57`](../../crowdgpt/client/app/api_devices.py#L7-L57). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:107-107`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L107), [`docs/ROCM_TUNING.md:45-45`](../../docs/ROCM_TUNING.md#L45).
 
 #### Q060 · client.html: Stop-confirmation dialog
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 What does stopping mid-task actually discard (the task is re-served to the pool? is the delta lost?), what does the body text say about 'Stop after current', and is the dialog skipped when no task is training?
 
-Code: [`client.html:702-705`](../../client.html#L702-L705). Docs: none.
+Code: [`client.html:758-761`](../../client.html#L758-L761). Docs: [`docs/docs/first-task/index.html:35-35`](../../docs/docs/first-task/index.html#L35), [`docs/docs/uninstall/index.html:26-26`](../../docs/docs/uninstall/index.html#L26).
 
 #### Q061 · client.html: Waiting and download overlay
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 `overlay_show` takes `title_key`, `subtitle_key` and `indeterminate` (for example `wait_coord`): which situations raise the overlay (waiting for a round, preflight wait for free GPU memory, weights download, update), and which message tells a volunteer how long to expect to wait?
 
-Code: [`client.html:696-701`](../../client.html#L696-L701), [`client.html:954-963`](../../client.html#L954-L963). Docs: [`README.md:425-427`](../../README.md#L425-L427).
+Code: [`client.html:751-757`](../../client.html#L751-L757), [`client.html:1035-1045`](../../client.html#L1035-L1045). Docs: [`docs/docs/first-task/index.html:29-29`](../../docs/docs/first-task/index.html#L29), [`docs/docs/troubleshooting/index.html:28-28`](../../docs/docs/troubleshooting/index.html#L28), [`docs/guides/repair-mode.md:283-283`](../../docs/guides/repair-mode.md#L283).
 
 #### Q062 · client.html: Update-policy dialog (Automatic / Ask / Never)
 
@@ -619,7 +641,7 @@ Status: `open` · coverage: partial
 
 `updShowPolicy` offers auto, ask and off with auto marked recommended: what exactly does each option say in the window (the text lives in `I18N`), why is auto recommended given the trust model, and why does the desktop default to 'not chosen yet' where headless defaults to auto?
 
-Code: [`client.html:706-715`](../../client.html#L706-L715), [`client.html:1020-1020`](../../client.html#L1020). Docs: [`docs/guides/autoupdate.md:99-107`](../../docs/guides/autoupdate.md#L99-L107).
+Code: [`client.html:762-771`](../../client.html#L762-L771), [`client.html:1102-1102`](../../client.html#L1102). Docs: [`docs/guides/autoupdate.md:104-112`](../../docs/guides/autoupdate.md#L104-L112).
 
 #### Q063 · client.html: Update-available dialog (Update now, View, Later)
 
@@ -627,7 +649,7 @@ Status: `open` · coverage: partial
 
 `updShowAvail` is shown once per version (`_UPDATE_PROMPTED`) and 'Update now' while a round runs sets `_UPDATE_APPROVED` so it applies at the boundary: how does the dialog tell the user that, what does 'View' open (`GITHUB_URL`), and what does it show in dev mode where the update overwrites edited files?
 
-Code: [`client.html:716-721`](../../client.html#L716-L721), [`client.html:1022-1022`](../../client.html#L1022). Docs: [`docs/guides/autoupdate.md:104-104`](../../docs/guides/autoupdate.md#L104), [`docs/guides/dev-mode.md:171-173`](../../docs/guides/dev-mode.md#L171-L173).
+Code: [`client.html:772-777`](../../client.html#L772-L777), [`client.html:1104-1104`](../../client.html#L1104). Docs: [`docs/guides/autoupdate.md:109-109`](../../docs/guides/autoupdate.md#L109), [`docs/guides/dev-mode.md:171-173`](../../docs/guides/dev-mode.md#L171-L173).
 
 #### Q064 · client.html: Web connection badges and the plain-HTTP banner
 
@@ -635,7 +657,7 @@ Status: `open` · coverage: partial
 
 The page shows `web-conn`, `web-closed`, `web-noauth` and the `web-http` banner: when does each appear (SSE reconnect, server stopped, auth mode `none` off loopback, non-HTTPS non-loopback origin), and what should a user do about each?
 
-Code: [`client.html:505-507`](../../client.html#L505-L507), [`client.html:526-526`](../../client.html#L526). Docs: [`SECURITY.md:171-173`](../../SECURITY.md#L171-L173).
+Code: [`client.html:550-552`](../../client.html#L550-L552), [`client.html:570-570`](../../client.html#L570). Docs: [`SECURITY.md:171-173`](../../SECURITY.md#L171-L173).
 
 #### Q065 · client.html: Dashboard languages (I18N, language selector)
 
@@ -643,7 +665,7 @@ Status: `open` · coverage: partial
 
 The Settings page says 'The overview pages are in English for now' while the login, status and update texts are in five languages: which keys are untranslated, who reviewed the French, Spanish, German and Turkish text (the dev-mode guide says not native speakers), and how can a volunteer contribute a language?
 
-Code: [`client.html:747-758`](../../client.html#L747-L758), [`client.html:767-767`](../../client.html#L767). Docs: [`docs/guides/dev-mode.md:216-217`](../../docs/guides/dev-mode.md#L216-L217), [`docs/CHANGELOG.md:92-96`](../../docs/CHANGELOG.md#L92-L96).
+Code: [`client.html:803-814`](../../client.html#L803-L814), [`client.html:823-823`](../../client.html#L823). Docs: [`docs/guides/dev-mode.md:216-217`](../../docs/guides/dev-mode.md#L216-L217), [`docs/CHANGELOG.md:214-218`](../../docs/CHANGELOG.md#L214-L218).
 
 ### Behaviour
 
@@ -653,15 +675,15 @@ Status: `open` · coverage: partial
 
 client.py sets `PYTORCH_HIP_ALLOC_CONF=expandable_segments:False`, forces expandable_segments off on ROCm but on elsewhere, and pins `TORCHINDUCTOR_COMPILE_THREADS=1`: the comments cite a +45 GiB RSS spike and 31 idle compile workers; which measurements and which hardware justify each default, and when may a user override them?
 
-Code: [`client.py:115-144`](../../client.py#L115-L144), [`client.py:974-981`](../../client.py#L974-L981). Docs: [`docs/ROCM_TUNING.md:7-27`](../../docs/ROCM_TUNING.md#L7-L27).
+Code: [`client.py:115-144`](../../client.py#L115-L144), [`client.py:1126-1133`](../../client.py#L1126-L1133). Docs: [`docs/ROCM_TUNING.md:7-35`](../../docs/ROCM_TUNING.md#L7-L35).
 
 #### Q067 · crowdgpt/client/core/config.py (upload and coordinator-outage tunables)
 
 Status: `open` · coverage: partial
 
-`SUBMIT_TRANSIENT_BUDGET_S = 900` and `FINALIZE_PENDING_WAIT_S = 900` are commented as sized from 3-7 minute Cloudflare outages and the 100 s 524 timeout; why 64 MiB chunks, an 80 MiB direct limit and 4 chunk retries, and which server limits (the paper cites 3 GiB total) must stay in step with them?
+`SUBMIT_TRANSIENT_BUDGET_S = 900` and `FINALIZE_PENDING_WAIT_S = 900` are commented as sized from 3-7 minute Cloudflare outages and the 100 s 524 timeout; why 64 MiB chunks, an 80 MiB direct limit and 4 chunk retries, and which server limits (the paper's per-sender caps: six uploads processed at once, two direct uploads per sender) must stay in step with them?
 
-Code: [`crowdgpt/client/core/config.py:35-48`](../../crowdgpt/client/core/config.py#L35-L48). Docs: [`docs/technical_paper.md:94-102`](../../docs/technical_paper.md#L94-L102).
+Code: [`crowdgpt/client/core/config.py:38-51`](../../crowdgpt/client/core/config.py#L38-L51). Docs: [`docs/technical_paper.md:108-108`](../../docs/technical_paper.md#L108), [`docs/technical_paper.md:194-194`](../../docs/technical_paper.md#L194).
 
 #### Q068 · crowdgpt/client/core/device&#95;id.py (persistent machine identifier)
 
@@ -669,39 +691,39 @@ Status: `open` · coverage: partial
 
 `_load_or_create_device_id` stores the id in `checkpoints/device_id.json`: what exactly does the coordinator do with it (pool same-actor guard, leaderboard, ban), what changes if a user copies the install folder or deletes the file, and why is a per-GPU id derived from it?
 
-Code: [`crowdgpt/client/core/device_id.py:9-52`](../../crowdgpt/client/core/device_id.py#L9-L52). Docs: [`README.md:236-236`](../../README.md#L236).
+Code: [`crowdgpt/client/core/device_id.py:9-52`](../../crowdgpt/client/core/device_id.py#L9-L52). Docs: [`docs/docs/accounts/index.html:28-28`](../../docs/docs/accounts/index.html#L28), [`docs/docs/several-gpus/index.html:34-34`](../../docs/docs/several-gpus/index.html#L34), [`DOCKER.md:8-8`](../../DOCKER.md#L8).
 
 #### Q069 · crowdgpt/client/core/throughput.py (measured tokens/s reported to the coordinator)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
-Why are `THROUGHPUT_MIN_TRAIN_S = 120` and `THROUGHPUT_EMA = 0.5` the chosen values, why does `_reported_tokens_per_sec` return the slower of the bf16 and fp32 estimates, and how does the coordinator turn the X-Client-Tokens-Per-Sec header into a shorter step count?
+Why does `THROUGHPUT_EMA = 0.5` weigh the newest task at half in the running tokens/s estimate (CD-007 says only what it does, not why that value)? The 120 s minimum, the slower-of-two rule and how the coordinator shortens the step count are now documented.
 
-Code: [`crowdgpt/client/core/throughput.py:34-57`](../../crowdgpt/client/core/throughput.py#L34-L57), [`crowdgpt/client/core/throughput.py:59-69`](../../crowdgpt/client/core/throughput.py#L59-L69). Docs: [`docs/repo-architecture.md:93-93`](../../docs/repo-architecture.md#L93).
+Code: [`crowdgpt/client/core/throughput.py:36-59`](../../crowdgpt/client/core/throughput.py#L36-L59), [`crowdgpt/client/core/throughput.py:61-71`](../../crowdgpt/client/core/throughput.py#L61-L71). Docs: [`docs/technical_paper.md:76-76`](../../docs/technical_paper.md#L76), [`docs/ROCM-GFX10XX-PRECISION.md:110-116`](../../docs/ROCM-GFX10XX-PRECISION.md#L110-L116).
 
 #### Q070 · crowdgpt/client/device/hwprobe.py (hardware probe in a child process, cached)
 
 Status: `open` · coverage: partial
 
-`_hw_probe_subprocess` runs `_HW_PROBE_SRC` in a child with `CROWDGPT_FREEZE_FIX = 2`: which freeze (driver init holding the GIL on the GUI thread?) did this fix, what makes `_hw_cache_key` invalidate the cached verdict, and why is there an inline fallback only for frozen builds?
+`_hw_probe_subprocess` runs `_HW_PROBE_SRC` in a child with `CROWDGPT_FREEZE_FIX = 2`: which freeze (driver init holding the GIL on the GUI thread?) did this fix, what makes `_hw_cache_key` invalidate the cached verdict, and why is there an inline fallback only when a child process cannot be spawned (a frozen build, no interpreter)?
 
-Code: [`crowdgpt/client/device/hwprobe.py:186-245`](../../crowdgpt/client/device/hwprobe.py#L186-L245), [`crowdgpt/client/device/hwprobe.py:258-299`](../../crowdgpt/client/device/hwprobe.py#L258-L299). Docs: [`docs/repo-architecture.md:107-107`](../../docs/repo-architecture.md#L107), [`docs/project-architecture.md:108-108`](../../docs/project-architecture.md#L108).
+Code: [`crowdgpt/client/device/hwprobe.py:201-260`](../../crowdgpt/client/device/hwprobe.py#L201-L260), [`crowdgpt/client/device/hwprobe.py:278-319`](../../crowdgpt/client/device/hwprobe.py#L278-L319). Docs: [`docs/repo-architecture.md:107-107`](../../docs/repo-architecture.md#L107), [`docs/project-architecture.md:108-108`](../../docs/project-architecture.md#L108).
 
 #### Q071 · crowdgpt/client/device/hardware.py (choosing the training device; also device&#95;state.py)
 
 Status: `open` · coverage: partial
 
-`_HW_ORDER = (cuda, rocm, mps, xpu, directml, cpu)` and `detect_training_backend` decide which backend wins on a machine with several: why that order, why is CUDA before ROCm, and when does a user's saved GPU choice override it?
+`detect_training_backend` falls through CUDA, ROCm, MPS, XPU, DirectML and CPU when no backend is forced: why that order, and when does a user's saved GPU choice (or `--gpu`) override it?
 
-Code: [`crowdgpt/client/device/hardware.py:86-114`](../../crowdgpt/client/device/hardware.py#L86-L114), [`crowdgpt/client/device/hardware.py:50-67`](../../crowdgpt/client/device/hardware.py#L50-L67). Docs: [`README.md:82-91`](../../README.md#L82-L91), [`docs/repo-architecture.md:106-106`](../../docs/repo-architecture.md#L106).
+Code: [`crowdgpt/client/device/hardware.py:100-131`](../../crowdgpt/client/device/hardware.py#L100-L131), [`crowdgpt/client/device/hardware.py:54-76`](../../crowdgpt/client/device/hardware.py#L54-L76). Docs: [`docs/docs/command-line/index.html:44-44`](../../docs/docs/command-line/index.html#L44), [`docs/docs/settings/index.html:27-27`](../../docs/docs/settings/index.html#L27), [`docs/docs/troubleshooting/index.html:30-30`](../../docs/docs/troubleshooting/index.html#L30).
 
 #### Q072 · crowdgpt/client/device/accel.py (out-of-memory detection, arch compatibility, autocast choice)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 `_pick_autocast` returns bf16 only on CUDA, ROCm and XPU when the device reports support, and never on MPS, DirectML or CPU, and `_OOM_MARKERS` counts `cublas_status_alloc_failed` as OOM: why is fp16 never used on pre-Ampere cards, why is MPS always fp32, and which failures must the ladder not treat as OOM?
 
-Code: [`crowdgpt/client/device/accel.py:79-86`](../../crowdgpt/client/device/accel.py#L79-L86), [`crowdgpt/client/device/accel.py:16-64`](../../crowdgpt/client/device/accel.py#L16-L64). Docs: [`docs/repo-architecture.md:100-100`](../../docs/repo-architecture.md#L100).
+Code: [`crowdgpt/client/device/accel.py:101-108`](../../crowdgpt/client/device/accel.py#L101-L108), [`crowdgpt/client/device/accel.py:28-86`](../../crowdgpt/client/device/accel.py#L28-L86). Docs: [`docs/ROCM-GFX10XX-PRECISION.md:86-87`](../../docs/ROCM-GFX10XX-PRECISION.md#L86-L87), [`docs/docs/environment-variables/index.html:35-35`](../../docs/docs/environment-variables/index.html#L35), [`docs/TUNING-MODEL-TRAINING.md:63-63`](../../docs/TUNING-MODEL-TRAINING.md#L63).
 
 #### Q073 · crowdgpt/client/device/backend&#95;setup.py (backend preparation and GPU pre-flight)
 
@@ -713,11 +735,11 @@ Code: [`crowdgpt/client/device/backend_setup.py:11-58`](../../crowdgpt/client/de
 
 #### Q074 · crowdgpt/client/device/gpu&#95;pin.py + training/multigpu.py (--gpus: replicas inside one client)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
-`--gpus` is documented nowhere but the code: why does `_multi_gpu_heterogeneous` force fp32 across different compute capabilities, how are replica weights re-synced each window (`_sync_replica_weights`), and what is the speed-up measured against running one process per `--gpu`?
+`--gpus` is now described (several-gpus page, paper section 5.2); how are replica weights re-synced each window (`_sync_replica_weights`) and what is the measured speed-up against one process per `--gpu`?
 
-Code: [`crowdgpt/client/device/gpu_pin.py:79-100`](../../crowdgpt/client/device/gpu_pin.py#L79-L100), [`crowdgpt/client/training/multigpu.py:128-173`](../../crowdgpt/client/training/multigpu.py#L128-L173). Docs: [`docs/repo-architecture.md:178-178`](../../docs/repo-architecture.md#L178).
+Code: [`crowdgpt/client/device/gpu_pin.py:79-100`](../../crowdgpt/client/device/gpu_pin.py#L79-L100), [`crowdgpt/client/training/multigpu.py:139-184`](../../crowdgpt/client/training/multigpu.py#L139-L184). Docs: [`docs/docs/several-gpus/index.html:26-26`](../../docs/docs/several-gpus/index.html#L26), [`docs/docs/several-gpus/index.html:28-28`](../../docs/docs/several-gpus/index.html#L28), [`docs/technical_paper.md:90-90`](../../docs/technical_paper.md#L90).
 
 #### Q075 · crowdgpt/client/device/vram&#95;budget.py (how much device memory the client may use)
 
@@ -725,13 +747,13 @@ Status: `open` · coverage: partial
 
 `SAFETY_MARGIN_GB = 1.0` and `ALLOCATOR_RESERVE_GB = 0.5` are subtracted from free memory and the hard cap is `total - safety`: how were these two numbers chosen, why is `UMA_VRAM_SHARE_DEFAULT = 0.75`, and why is DirectML fixed at 1.5 GB?
 
-Code: [`crowdgpt/client/device/vram_budget.py:65-106`](../../crowdgpt/client/device/vram_budget.py#L65-L106), [`crowdgpt/client/device/vram_budget.py:11-34`](../../crowdgpt/client/device/vram_budget.py#L11-L34). Docs: [`docs/ROCM_TUNING.md:22-25`](../../docs/ROCM_TUNING.md#L22-L25), [`docs/TUNING-MODEL-ARCHITECTURE.md:107-108`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L107-L108).
+Code: [`crowdgpt/client/device/vram_budget.py:96-127`](../../crowdgpt/client/device/vram_budget.py#L96-L127), [`crowdgpt/client/device/vram_budget.py:12-35`](../../crowdgpt/client/device/vram_budget.py#L12-L35). Docs: [`docs/ROCM_TUNING.md:23-26`](../../docs/ROCM_TUNING.md#L23-L26), [`docs/TUNING-MODEL-ARCHITECTURE.md:107-108`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L107-L108).
 
 #### Q076 · crowdgpt/client/device/memory&#95;estimate.py (byte estimates and checkpointing choice)
 
 Status: `open` · coverage: partial
 
-`_initial_use_ckpt` and `_initial_use_loss_ckpt` turn checkpointing off when the estimate says it fits: what safety factor does `_checkpoint_extra_bytes` apply, how much speed does it buy (NG_EFFICIENCY measured 10.9 % on a CPU only), and why is the fused head loss `_FusedHeadCE` chosen only on some devices?
+`_can_disable_checkpoint` and `_can_disable_loss_checkpoint` turn checkpointing off when the estimate says it fits: why `margin=1.25` over `_checkpoint_extra_bytes`/`_loss_head_extra_bytes`, how much speed does it buy (NG_EFFICIENCY measured 10.9 % on a CPU only), and why is the fused head loss `_FusedHeadCE` given up only on devices with enough spare memory?
 
 Code: [`crowdgpt/client/device/memory_estimate.py:44-51`](../../crowdgpt/client/device/memory_estimate.py#L44-L51), [`crowdgpt/client/device/memory_estimate.py:68-80`](../../crowdgpt/client/device/memory_estimate.py#L68-L80). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:115-117`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L115-L117), [`docs/repo-architecture.md:110-110`](../../docs/repo-architecture.md#L110).
 
@@ -749,7 +771,7 @@ Status: `open` · coverage: partial
 
 `_predict_optim` prefers 8-bit AdamW whenever bitsandbytes works: why is 8-bit the native default despite changing the update the delta carries, and how does a pool whose members differ in optimizer (8-bit vs fp32) reconcile them (`targetOptimizer` in `_cohort_optimizer`)?
 
-Code: [`crowdgpt/client/device/optim_capability.py:27-57`](../../crowdgpt/client/device/optim_capability.py#L27-L57), [`crowdgpt/client/device/optim_capability.py:68-77`](../../crowdgpt/client/device/optim_capability.py#L68-L77). Docs: [`docs/ROCM_TUNING.md:12-18`](../../docs/ROCM_TUNING.md#L12-L18), [`DOCKER.md:176-186`](../../DOCKER.md#L176-L186).
+Code: [`crowdgpt/client/device/optim_capability.py:27-62`](../../crowdgpt/client/device/optim_capability.py#L27-L62), [`crowdgpt/client/device/optim_capability.py:73-82`](../../crowdgpt/client/device/optim_capability.py#L73-L82). Docs: [`docs/ROCM_TUNING.md:12-19`](../../docs/ROCM_TUNING.md#L12-L19), [`DOCKER.md:176-186`](../../DOCKER.md#L176-L186).
 
 #### Q079 · crowdgpt/client/device/batch&#95;sizing.py (the batch size the client declares)
 
@@ -759,13 +781,21 @@ Status: `open` · coverage: partial
 
 Code: [`crowdgpt/client/device/batch_sizing.py:8-42`](../../crowdgpt/client/device/batch_sizing.py#L8-L42). Docs: [`docs/TUNING-MODEL-TRAINING.md:57-57`](../../docs/TUNING-MODEL-TRAINING.md#L57), [`docs/ROCM_TUNING.md:9-12`](../../docs/ROCM_TUNING.md#L9-L12).
 
+#### Q151 · crowdgpt/client/device/low&#95;vram.py (low-VRAM CUDA mode)
+
+Status: `open` · coverage: partial
+
+The environment-variables page and the `docs/repo-architecture.md` row say when low-VRAM mode turns on, not how it works or why: what is tiled, what is kept in RAM and what is reserved, and why `LOW_VRAM_GB = 2.0`, `LOW_VRAM_AUTO_MAX_GB = 4.5` and `LOW_VRAM_RESERVE_GB = 0.75`?
+
+Code: [`crowdgpt/client/device/low_vram.py:22-32`](../../crowdgpt/client/device/low_vram.py#L22-L32), [`crowdgpt/client/device/low_vram.py:34-42`](../../crowdgpt/client/device/low_vram.py#L34-L42). Docs: [`docs/docs/environment-variables/index.html:30-30`](../../docs/docs/environment-variables/index.html#L30), [`docs/repo-architecture.md:108-108`](../../docs/repo-architecture.md#L108).
+
 #### Q080 · crowdgpt/client/device/autopause.py (pause while the machine is in use)
 
 Status: `open` · coverage: partial
 
-Q005 covers which thresholds are right (technical_paper.md §4.3 against `cpu_busy_pct = 98`, `vram_other_gb = 8`, `samples_needed = 20`). What remains here: why were these values chosen (what use of the machine should pause training, and what is the cost of pausing too eagerly or too late), and does the dashboard tell the user that training paused because the machine is in use, and by which measure?
+Q005 covers which thresholds are right (technical_paper.md section 5.2 against `cpu_busy_pct = 98`, `vram_other_gb = 8`, `samples_needed = 20`). What remains here: why were these values chosen (what use of the machine should pause training, and what is the cost of pausing too eagerly or too late)? The dashboard does say why it paused (troubleshooting page).
 
-Code: [`crowdgpt/client/device/autopause.py:32-111`](../../crowdgpt/client/device/autopause.py#L32-L111), [`crowdgpt/client/device/autopause.py:93-126`](../../crowdgpt/client/device/autopause.py#L93-L126). Docs: [`docs/technical_paper.md:88-88`](../../docs/technical_paper.md#L88), [`docs/project-architecture.md:127-127`](../../docs/project-architecture.md#L127).
+Code: [`crowdgpt/client/device/autopause.py:32-114`](../../crowdgpt/client/device/autopause.py#L32-L114), [`crowdgpt/client/device/autopause.py:95-129`](../../crowdgpt/client/device/autopause.py#L95-L129). Docs: [`docs/technical_paper.md:92-92`](../../docs/technical_paper.md#L92), [`docs/docs/first-task/index.html:34-34`](../../docs/docs/first-task/index.html#L34), [`docs/docs/troubleshooting/index.html:37-37`](../../docs/docs/troubleshooting/index.html#L37).
 
 #### Q081 · crowdgpt/client/training/offload&#95;adamw.py (AdamW with moments in host RAM)
 
@@ -773,7 +803,7 @@ Status: `open` · coverage: partial
 
 `_OffloadAdamW` keeps moments and an fp32 master in host RAM and the comment says its delta 'matches the on-device optimizer within normal run-to-run noise': what was measured, what step-time penalty does the PCIe transfer add, and why is it validated only for CUDA, fp32 AdamW and stock backprop?
 
-Code: [`crowdgpt/client/training/offload_adamw.py:5-79`](../../crowdgpt/client/training/offload_adamw.py#L5-L79). Docs: [`README.md:375-375`](../../README.md#L375), [`docs/TUNING-MODEL-TRAINING.md:68-68`](../../docs/TUNING-MODEL-TRAINING.md#L68).
+Code: [`crowdgpt/client/training/offload_adamw.py:25-99`](../../crowdgpt/client/training/offload_adamw.py#L25-L99). Docs: [`docs/TUNING-MODEL-TRAINING.md:68-68`](../../docs/TUNING-MODEL-TRAINING.md#L68), [`docs/TUNING-MODEL-ARCHITECTURE.md:112-112`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L112).
 
 #### Q082 · crowdgpt/client/training/lowmem/mx250/budget.py (MX250 memory planner and CPU AdamW)
 
@@ -781,15 +811,15 @@ Status: `open` · coverage: partial
 
 `plan_update` and `choose_rows` size the CPU Adam chunk from `host_available`/`gpu_available`: what is the memory formula, what does `BudgetError` (turned into a `CohortAbort` by the guard) mean for the volunteer, and how long does one optimizer step take on a 2 GiB card?
 
-Code: [`crowdgpt/client/training/lowmem/mx250/budget.py:110-161`](../../crowdgpt/client/training/lowmem/mx250/budget.py#L110-L161), [`crowdgpt/client/training/lowmem/mx250/budget.py:77-107`](../../crowdgpt/client/training/lowmem/mx250/budget.py#L77-L107). Docs: [`README.md:374-374`](../../README.md#L374).
+Code: [`crowdgpt/client/training/lowmem/mx250/budget.py:110-161`](../../crowdgpt/client/training/lowmem/mx250/budget.py#L110-L161), [`crowdgpt/client/training/lowmem/mx250/budget.py:77-107`](../../crowdgpt/client/training/lowmem/mx250/budget.py#L77-L107). Docs: [`docs/docs/environment-variables/index.html:30-30`](../../docs/docs/environment-variables/index.html#L30).
 
 #### Q083 · crowdgpt/client/training/lowmem/mx250/engram&#95;pages.py (paged engram moments)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
-`PAGE = 128` and `WORKSPACE = 12*MIB` bound the temporary RAM of the sparse engram update: why these sizes, how do they relate to the 2.8 GB moment tensors, and what is the step-time overhead compared with `_EngramAdam`?
+`PAGE = 128` and `WORKSPACE = 12*MIB` bound the temporary RAM of the sparse engram update: why these sizes, how do they relate to the 2.8 GB that torch's `SparseAdam` would hold (see Q007), and what is the step-time overhead compared with `_EngramAdam`?
 
-Code: [`crowdgpt/client/training/lowmem/mx250/engram_pages.py:68-126`](../../crowdgpt/client/training/lowmem/mx250/engram_pages.py#L68-L126), [`crowdgpt/client/training/lowmem/mx250/engram_pages.py:9-11`](../../crowdgpt/client/training/lowmem/mx250/engram_pages.py#L9-L11). Docs: [`docs/repo-architecture.md:204-204`](../../docs/repo-architecture.md#L204).
+Code: [`crowdgpt/client/training/lowmem/mx250/engram_pages.py:68-126`](../../crowdgpt/client/training/lowmem/mx250/engram_pages.py#L68-L126), [`crowdgpt/client/training/lowmem/mx250/engram_pages.py:9-11`](../../crowdgpt/client/training/lowmem/mx250/engram_pages.py#L9-L11). Docs: [`docs/repo-architecture.md:206-206`](../../docs/repo-architecture.md#L206).
 
 #### Q084 · crowdgpt/client/training/lowmem/mx250/head.py + tiled.py (streamed head and tiled attention for 2 GiB cards)
 
@@ -797,7 +827,7 @@ Status: `open` · coverage: partial
 
 `StreamedCrossEntropy` and `tiled_attention` (64-row tiles) are 'only tested on the MX250': what are their peak memory and tokens/s on that card, how do both `verify` functions bound numerical error against the stock path, and may a pool mix MX250 with other cards?
 
-Code: [`crowdgpt/client/training/lowmem/mx250/head.py:6-45`](../../crowdgpt/client/training/lowmem/mx250/head.py#L6-L45), [`crowdgpt/client/training/lowmem/mx250/tiled.py:16-30`](../../crowdgpt/client/training/lowmem/mx250/tiled.py#L16-L30). Docs: [`docs/TUNING-MODEL-JUDGING.md:63-65`](../../docs/TUNING-MODEL-JUDGING.md#L63-L65), [`README.md:374-374`](../../README.md#L374).
+Code: [`crowdgpt/client/training/lowmem/mx250/head.py:6-45`](../../crowdgpt/client/training/lowmem/mx250/head.py#L6-L45), [`crowdgpt/client/training/lowmem/mx250/tiled.py:16-30`](../../crowdgpt/client/training/lowmem/mx250/tiled.py#L16-L30). Docs: [`docs/docs/environment-variables/index.html:30-30`](../../docs/docs/environment-variables/index.html#L30).
 
 #### Q085 · crowdgpt/client/transfer/accounts.py (login, registration, saved session, rejected sessions)
 
@@ -805,7 +835,7 @@ Status: `open` · coverage: partial
 
 `_auth_really_rejected` needs three 401s from `/auth/me` 3 s apart and `_wait_auth_rejected` backs off 30 s up to 300 s, never logging out: which production incident (proxy, tunnel hiccup, stale node) produced this rule, and where should a volunteer read that only Logout signs out?
 
-Code: [`crowdgpt/client/transfer/accounts.py:67-81`](../../crowdgpt/client/transfer/accounts.py#L67-L81), [`crowdgpt/client/transfer/accounts.py:83-93`](../../crowdgpt/client/transfer/accounts.py#L83-L93). Docs: [`README.md:248-251`](../../README.md#L248-L251), [`docs/repo-architecture.md:140-140`](../../docs/repo-architecture.md#L140).
+Code: [`crowdgpt/client/transfer/accounts.py:67-81`](../../crowdgpt/client/transfer/accounts.py#L67-L81), [`crowdgpt/client/transfer/accounts.py:83-93`](../../crowdgpt/client/transfer/accounts.py#L83-L93). Docs: [`docs/repo-architecture.md:142-142`](../../docs/repo-architecture.md#L142), [`docs/docs/command-line/index.html:33-33`](../../docs/docs/command-line/index.html#L33), [`docs/docs/settings/index.html:33-33`](../../docs/docs/settings/index.html#L33).
 
 #### Q086 · crowdgpt/client/transfer/transport.py (HTTP retries and orchestrator failover)
 
@@ -813,15 +843,15 @@ Status: `open` · coverage: partial
 
 `_post_json_with_retry` defaults to `retries=4`, `max_total_wait_s=7200` and treats `(409, 429, 500, 502, 503, 504, 524)` as transient only when `budget_s` is given: why those statuses and budgets, what do `CROWDGPT_ORCHESTRATORS` contain in production, and how does failover interact with an upload that already started on one node?
 
-Code: [`crowdgpt/client/transfer/transport.py:63-120`](../../crowdgpt/client/transfer/transport.py#L63-L120), [`crowdgpt/client/transfer/transport.py:122-152`](../../crowdgpt/client/transfer/transport.py#L122-L152). Docs: [`docs/project-architecture.md:123-123`](../../docs/project-architecture.md#L123), [`docs/technical_paper.md:90-92`](../../docs/technical_paper.md#L90-L92).
+Code: [`crowdgpt/client/transfer/transport.py:63-120`](../../crowdgpt/client/transfer/transport.py#L63-L120), [`crowdgpt/client/transfer/transport.py:122-152`](../../crowdgpt/client/transfer/transport.py#L122-L152). Docs: [`docs/docs/architecture/index.html:44-44`](../../docs/docs/architecture/index.html#L44), [`docs/project-architecture.md:123-123`](../../docs/project-architecture.md#L123).
 
 #### Q087 · crowdgpt/client/transfer/client&#95;headers.py (X-Client-&#42; headers describing this machine)
 
 Status: `open` · coverage: partial
 
-`_hardware_headers` sends X-Client-Backend, -Gpu-Name, -Autocast, -Optim, -Compiled, -Delta-Codec, -Engram-Codec and -Tokens-Per-Sec: which headers does the coordinator actually match pools on, which are informational, and what is promised about not collecting more than that?
+`_hardware_headers` sends X-Client-Backend, -Gpu-Name, -Autocast, -Optim, -Compiled, -Delta-Codec, -Engram-Codec and -Tokens-Per-Sec (and more): the pool matching rules are now in technical_paper.md section 4.2, but which headers are only informational, and is it promised that nothing more is collected than the is-it-safe page lists?
 
-Code: [`crowdgpt/client/transfer/client_headers.py:12-73`](../../crowdgpt/client/transfer/client_headers.py#L12-L73). Docs: [`docs/project-architecture.md:119-119`](../../docs/project-architecture.md#L119), [`docs/technical_paper.md:72-74`](../../docs/technical_paper.md#L72-L74).
+Code: [`crowdgpt/client/transfer/client_headers.py:12-86`](../../crowdgpt/client/transfer/client_headers.py#L12-L86). Docs: [`docs/technical_paper.md:62-62`](../../docs/technical_paper.md#L62), [`docs/docs/is-it-safe/index.html:33-33`](../../docs/docs/is-it-safe/index.html#L33), [`docs/docs/inside-the-program/index.html:36-36`](../../docs/docs/inside-the-program/index.html#L36).
 
 #### Q088 · crowdgpt/client/transfer/round&#95;wait.py (waiting for a round to open)
 
@@ -829,7 +859,7 @@ Status: `open` · coverage: partial
 
 `wait_for_round` sleeps 30 s between polls, retries errors every 10 s and logs at most every 30 s, and treats `is_aggregating`, `in_cooldown` and a round within 3 minutes of its end as 'not open': why are these the waiting conditions, and what do the dashboard's Waiting status and overlay tell a volunteer about each?
 
-Code: [`crowdgpt/client/transfer/round_wait.py:8-63`](../../crowdgpt/client/transfer/round_wait.py#L8-L63). Docs: [`docs/project-architecture.md:117-117`](../../docs/project-architecture.md#L117), [`README.md:425-426`](../../README.md#L425-L426).
+Code: [`crowdgpt/client/transfer/round_wait.py:8-63`](../../crowdgpt/client/transfer/round_wait.py#L8-L63). Docs: [`docs/technical_paper.md:58-58`](../../docs/technical_paper.md#L58), [`docs/docs/first-task/index.html:29-29`](../../docs/docs/first-task/index.html#L29), [`docs/docs/troubleshooting/index.html:28-28`](../../docs/docs/troubleshooting/index.html#L28).
 
 #### Q089 · crowdgpt/client/transfer/heartbeat.py (heartbeat and the upload cutoff)
 
@@ -837,7 +867,7 @@ Status: `open` · coverage: partial
 
 `ROUND_UPLOAD_RESERVE_MIN = 3` ends a round three minutes early and `HeartbeatManager` stops training when the coordinator says so: what is the heartbeat interval, what does the coordinator do when heartbeats stop, and how were three minutes chosen for a ~1 GB upload?
 
-Code: [`crowdgpt/client/transfer/heartbeat.py:20-99`](../../crowdgpt/client/transfer/heartbeat.py#L20-L99), [`crowdgpt/client/transfer/heartbeat.py:11-17`](../../crowdgpt/client/transfer/heartbeat.py#L11-L17). Docs: [`docs/project-architecture.md:118-118`](../../docs/project-architecture.md#L118), [`docs/repo-architecture.md:149-149`](../../docs/repo-architecture.md#L149).
+Code: [`crowdgpt/client/transfer/heartbeat.py:20-99`](../../crowdgpt/client/transfer/heartbeat.py#L20-L99), [`crowdgpt/client/transfer/heartbeat.py:11-17`](../../crowdgpt/client/transfer/heartbeat.py#L11-L17). Docs: [`docs/project-architecture.md:118-118`](../../docs/project-architecture.md#L118), [`docs/repo-architecture.md:151-151`](../../docs/repo-architecture.md#L151).
 
 #### Q090 · crowdgpt/client/transfer/task&#95;fetch.py (fetching a task and its weights)
 
@@ -869,7 +899,7 @@ Status: `open` · coverage: partial
 
 `_finalize_chunked_upload` treats a 524 (Cloudflare gives up at 100 s) as 'still running' and polls `/fl/submit/status` for up to 900 s at 30 s, and `_submit_delta_background` holds a second delta until the first finishes: what happens to the finished delta of task N+1 when the upload of task N fails, and who decides it is lost (`UploadUnconfirmed`)?
 
-Code: [`crowdgpt/client/transfer/upload.py:45-76`](../../crowdgpt/client/transfer/upload.py#L45-L76), [`crowdgpt/client/transfer/chunked_upload.py:76-110`](../../crowdgpt/client/transfer/chunked_upload.py#L76-L110). Docs: [`docs/technical_paper.md:98-100`](../../docs/technical_paper.md#L98-L100), [`docs/TUNING-MODEL-TRAINING.md:75-75`](../../docs/TUNING-MODEL-TRAINING.md#L75).
+Code: [`crowdgpt/client/transfer/upload.py:47-78`](../../crowdgpt/client/transfer/upload.py#L47-L78), [`crowdgpt/client/transfer/chunked_upload.py:76-110`](../../crowdgpt/client/transfer/chunked_upload.py#L76-L110). Docs: [`docs/technical_paper.md:108-108`](../../docs/technical_paper.md#L108), [`docs/docs/inside-the-program/index.html:33-33`](../../docs/docs/inside-the-program/index.html#L33).
 
 #### Q094 · crowdgpt/client/app/arguments.py + cli.py (command line and runner choice)
 
@@ -877,39 +907,39 @@ Status: `open` · coverage: partial
 
 `parse_args` defines the full option set but only a few appear in README.md: which options (`--rounds`, `--gpu`, `--gpus`, `--backend`, `--vram-gb`, `--paradigm`, `--no-update`, `--no-tokenizer`, `--dry-run`) are public, which are for maintainers, and why does `_pick_runner` make `--web` win over `--headless`?
 
-Code: [`crowdgpt/client/app/cli.py:20-53`](../../crowdgpt/client/app/cli.py#L20-L53), [`crowdgpt/client/app/cli.py:11-14`](../../crowdgpt/client/app/cli.py#L11-L14). Docs: [`README.md:367-367`](../../README.md#L367), [`README.md:211-223`](../../README.md#L211-L223).
+Code: [`crowdgpt/client/app/cli.py:20-53`](../../crowdgpt/client/app/cli.py#L20-L53), [`crowdgpt/client/app/cli.py:11-14`](../../crowdgpt/client/app/cli.py#L11-L14). Docs: [`docs/docs/command-line/index.html:44-44`](../../docs/docs/command-line/index.html#L44), [`README.md:154-154`](../../README.md#L154), [`DOCKER.md:287-287`](../../DOCKER.md#L287).
 
 #### Q095 · crowdgpt/client/app/headless.py (headless runner and exit codes)
 
 Status: `open` · coverage: partial
 
-`_run_headless` returns 2, 3, 5, 6 and 7 when the client itself fails, and 0 after a failed round, which is intended (a failed round is not a failure of the client; decided in the review of #256). No doc says which code means what: which of them should a supervisor such as systemd or Docker `restart: on-failure` restart on, and should that table be in DOCKER.md or the README?
+`_run_headless` returns 2, 3, 5, 6 and 7 when the client itself fails, and 0 after a failed round, which is intended (a failed round is not a failure of the client; decided in the review of #256). No doc says which code means what: which of them should a supervisor such as systemd or Docker `restart: on-failure` restart on, and should that table be in DOCKER.md or on the Command line page?
 
-Code: [`crowdgpt/client/app/headless.py:104-183`](../../crowdgpt/client/app/headless.py#L104-L183), [`crowdgpt/client/app/headless.py:37-60`](../../crowdgpt/client/app/headless.py#L37-L60). Docs: [`README.md:218-224`](../../README.md#L218-L224).
+Code: [`crowdgpt/client/app/headless.py:104-188`](../../crowdgpt/client/app/headless.py#L104-L188), [`crowdgpt/client/app/headless.py:37-60`](../../crowdgpt/client/app/headless.py#L37-L60). Docs: [`docs/docs/command-line/index.html:27-27`](../../docs/docs/command-line/index.html#L27), [`README.md:138-138`](../../README.md#L138).
 
 #### Q096 · crowdgpt/client/app/ui&#95;watchdog.py (restore a dashboard page that lost its session)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 `_start_ui_health_watchdog` handles WebKitGTK's white window and QtWebEngine's lost bridge (restart at most twice): which versions and failure rates motivated it, what interval and failure count does it use, and what does the volunteer see during the restart?
 
-Code: [`crowdgpt/client/app/ui_watchdog.py:23-102`](../../crowdgpt/client/app/ui_watchdog.py#L23-L102). Docs: [`docs/repo-architecture.md:240-240`](../../docs/repo-architecture.md#L240).
+Code: [`crowdgpt/client/app/ui_watchdog.py:23-102`](../../crowdgpt/client/app/ui_watchdog.py#L23-L102). Docs: [`docs/repo-architecture.md:242-242`](../../docs/repo-architecture.md#L242).
 
 #### Q097 · crowdgpt/client/app/stall&#95;watchdog.py (dump thread stacks when the process stalls)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 `_start_stall_watchdog(limit_s=8.0)` is on by default and writes `checkpoints/stall_trace.log`: which freezes (CUDA initialisation holding the GIL) has it diagnosed, should volunteers be told to attach the file to a bug report, and is `CROWDGPT_STALL_TRACE=0` safe for the Docker image?
 
-Code: [`crowdgpt/client/app/stall_watchdog.py:11-31`](../../crowdgpt/client/app/stall_watchdog.py#L11-L31). Docs: [`docs/repo-architecture.md:233-233`](../../docs/repo-architecture.md#L233).
+Code: [`crowdgpt/client/app/stall_watchdog.py:11-31`](../../crowdgpt/client/app/stall_watchdog.py#L11-L31). Docs: [`docs/repo-architecture.md:235-235`](../../docs/repo-architecture.md#L235).
 
 #### Q098 · crowdgpt/client/app/event&#95;sink.py (client events to the desktop page)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 `PywebviewSink` drops events when four `evaluate_js` calls are stuck and uses `maxsize=2048` and a 20 s deadline: which events may be dropped without harm, which must not (login, stop), and how does the page recover missing state afterwards?
 
-Code: [`crowdgpt/client/app/event_sink.py:7-43`](../../crowdgpt/client/app/event_sink.py#L7-L43). Docs: [`docs/repo-architecture.md:224-224`](../../docs/repo-architecture.md#L224).
+Code: [`crowdgpt/client/app/event_sink.py:7-43`](../../crowdgpt/client/app/event_sink.py#L7-L43). Docs: [`docs/repo-architecture.md:226-226`](../../docs/repo-architecture.md#L226).
 
 #### Q099 · crowdgpt/client/app/hw&#95;warmup.py (hardware warm-up at desktop start)
 
@@ -917,7 +947,7 @@ Status: `open` · coverage: partial
 
 `_prewarm_gpu` warms the driver in a child process because 'doing it in-process, even on a worker thread, froze the window': on which driver/OS was that reproduced, and how long does the first-start probe take before the Backend setting is usable?
 
-Code: [`crowdgpt/client/app/hw_warmup.py:46-62`](../../crowdgpt/client/app/hw_warmup.py#L46-L62), [`crowdgpt/client/app/hw_warmup.py:13-35`](../../crowdgpt/client/app/hw_warmup.py#L13-L35). Docs: [`docs/guides/autoupdate.md:87-89`](../../docs/guides/autoupdate.md#L87-L89), [`docs/repo-architecture.md:227-227`](../../docs/repo-architecture.md#L227).
+Code: [`crowdgpt/client/app/hw_warmup.py:46-62`](../../crowdgpt/client/app/hw_warmup.py#L46-L62), [`crowdgpt/client/app/hw_warmup.py:13-35`](../../crowdgpt/client/app/hw_warmup.py#L13-L35). Docs: [`docs/guides/autoupdate.md:87-89`](../../docs/guides/autoupdate.md#L87-L89), [`docs/repo-architecture.md:229-229`](../../docs/repo-architecture.md#L229).
 
 #### Q100 · crowdgpt/client/app/doctor.py + doctor&#95;report.py + doctor&#95;probes.py (--doctor)
 
@@ -925,7 +955,7 @@ Status: `open` · coverage: partial
 
 `_doctor_collect_report` marks some checks as warnings and others as failures (exit 1), and `_TLS_HINT` explains TLS-inspecting proxies: which checks are blocking and why, what exactly does the final device matmul prove, and what should a user paste into an issue (`--json`)?
 
-Code: [`crowdgpt/client/app/doctor_report.py:19-98`](../../crowdgpt/client/app/doctor_report.py#L19-L98), [`crowdgpt/client/app/doctor_probes.py:55-84`](../../crowdgpt/client/app/doctor_probes.py#L55-L84). Docs: [`README.md:352-366`](../../README.md#L352-L366), [`docs/guides/dev-mode.md:145-155`](../../docs/guides/dev-mode.md#L145-L155).
+Code: [`crowdgpt/client/app/doctor_report.py:19-103`](../../crowdgpt/client/app/doctor_report.py#L19-L103), [`crowdgpt/client/app/doctor_probes.py:56-85`](../../crowdgpt/client/app/doctor_probes.py#L56-L85). Docs: [`docs/docs/requirements/index.html:36-38`](../../docs/docs/requirements/index.html#L36-L38), [`docs/guides/dev-mode.md:145-157`](../../docs/guides/dev-mode.md#L145-L157), [`docs/docs/command-line/index.html:44-44`](../../docs/docs/command-line/index.html#L44).
 
 #### Q101 · crowdgpt/client/app/api&#95;account.py (sign in, register, anonymous, sign out from the dashboard)
 
@@ -937,11 +967,11 @@ Code: [`crowdgpt/client/app/api_account.py:7-51`](../../crowdgpt/client/app/api_
 
 #### Q102 · crowdgpt/client/app/api&#95;devices.py (backend, GPU and VRAM settings of the dashboard)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 `DeviceSettings` saves the chosen backend, GPU and VRAM limit and says 'applies from the next task': which settings persist across restarts, how are they combined with `--backend`, `--gpu` and `--vram-gb` (CLI wins for that run?), and what does the page do while a task is training?
 
-Code: [`crowdgpt/client/app/api_devices.py:7-59`](../../crowdgpt/client/app/api_devices.py#L7-L59). Docs: [`docs/repo-architecture.md:214-214`](../../docs/repo-architecture.md#L214).
+Code: [`crowdgpt/client/app/api_devices.py:7-57`](../../crowdgpt/client/app/api_devices.py#L7-L57). Docs: [`docs/docs/settings/index.html:27-29`](../../docs/docs/settings/index.html#L27-L29), [`DOCKER.md:8-9`](../../DOCKER.md#L8-L9), [`docs/repo-architecture.md:216-216`](../../docs/repo-architecture.md#L216).
 
 #### Q103 · crowdgpt/client/app/api&#95;training.py (start, stop and the round loop of the dashboard)
 
@@ -949,7 +979,7 @@ Status: `open` · coverage: partial
 
 `TrainingControl._rs` is the desktop twin of `_run_headless`: how do their stop, retry and error paths differ (user stop, 'stop after current', `CoordinatorRejected`, a failed round), and why does a failed round not stop the loop?
 
-Code: [`crowdgpt/client/app/api_training.py:71-138`](../../crowdgpt/client/app/api_training.py#L71-L138). Docs: [`docs/project-architecture.md:116-116`](../../docs/project-architecture.md#L116).
+Code: [`crowdgpt/client/app/api_training.py:74-141`](../../crowdgpt/client/app/api_training.py#L74-L141). Docs: [`docs/project-architecture.md:116-116`](../../docs/project-architecture.md#L116).
 
 #### Q104 · crowdgpt/client/app/dash.py (the overview's data: a local journal plus the coordinator's public numbers)
 
@@ -957,15 +987,15 @@ Status: `open` · coverage: partial
 
 `dash.py` fixes `JOURNAL_DAYS = 14`, `WINDOW_S = 12 h`, `POLL_S = 60`, `DAILY_EVERY_S = 120`, `ALLTIME_EVERY_S = 600`, `PAST_DAYS_EVERY_S = 6 h`: which public coordinator endpoints does it call, why these cadences (gentleness to the server), and what is promised about what leaves the machine?
 
-Code: [`crowdgpt/client/app/dash.py:1005-1048`](../../crowdgpt/client/app/dash.py#L1005-L1048), [`crowdgpt/client/app/dash.py:76-121`](../../crowdgpt/client/app/dash.py#L76-L121). Docs: [`docs/repo-architecture.md:219-219`](../../docs/repo-architecture.md#L219).
+Code: [`crowdgpt/client/app/dash.py:1142-1193`](../../crowdgpt/client/app/dash.py#L1142-L1193), [`crowdgpt/client/app/dash.py:79-124`](../../crowdgpt/client/app/dash.py#L79-L124). Docs: [`docs/repo-architecture.md:221-221`](../../docs/repo-architecture.md#L221).
 
 #### Q105 · crowdgpt/client/app/dash&#95;glue.py (events to the overview, GPU box readings)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 `_gpu_live_reading` shells out for memory and temperature (`parse_gpu_query`): which tool per backend (nvidia-smi, rocm-smi, none on MPS?), what is the polling interval and what does the GPU box show when no reading exists?
 
-Code: [`crowdgpt/client/app/dash_glue.py:27-42`](../../crowdgpt/client/app/dash_glue.py#L27-L42), [`crowdgpt/client/app/dash_glue.py:44-59`](../../crowdgpt/client/app/dash_glue.py#L44-L59). Docs: [`docs/repo-architecture.md:220-220`](../../docs/repo-architecture.md#L220).
+Code: [`crowdgpt/client/app/dash_glue.py:74-89`](../../crowdgpt/client/app/dash_glue.py#L74-L89), [`crowdgpt/client/app/dash_glue.py:149-162`](../../crowdgpt/client/app/dash_glue.py#L149-L162). Docs: [`docs/repo-architecture.md:222-222`](../../docs/repo-architecture.md#L222), [`docs/docs/is-it-safe/index.html:35-35`](../../docs/docs/is-it-safe/index.html#L35).
 
 #### Q106 · crowdgpt/client/app/web&#95;runner.py + web.py + web&#95;app.py (the web UI)
 
@@ -977,11 +1007,11 @@ Code: [`crowdgpt/client/app/web_app.py:110-143`](../../crowdgpt/client/app/web_a
 
 #### Q107 · crowdgpt/client/app/web&#95;sink.py (fan-out of events to browsers with replay)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 `WebSink` keeps `log_size = 500` frames and a per-subscriber `queue_size = 256`, and `WEB_STATE_GROUPS` lists which events are replayed (login_error is not): why these sizes, and what does a browser that was offline for an hour see after reconnecting?
 
-Code: [`crowdgpt/client/app/web_sink.py:21-94`](../../crowdgpt/client/app/web_sink.py#L21-L94), [`crowdgpt/client/app/web_sink.py:10-19`](../../crowdgpt/client/app/web_sink.py#L10-L19). Docs: [`docs/repo-architecture.md:250-250`](../../docs/repo-architecture.md#L250).
+Code: [`crowdgpt/client/app/web_sink.py:21-94`](../../crowdgpt/client/app/web_sink.py#L21-L94), [`crowdgpt/client/app/web_sink.py:10-19`](../../crowdgpt/client/app/web_sink.py#L10-L19). Docs: [`docs/repo-architecture.md:252-252`](../../docs/repo-architecture.md#L252).
 
 #### Q108 · crowdgpt/client/app/web&#95;login.py (sign the web UI in from the command line)
 
@@ -999,7 +1029,7 @@ Status: `open` · coverage: partial
 
 `run_blocks` streams blocks in `[start, stop)` order with checkpointing and `set_gpu_layers` moves the boundary: why stream whole blocks from RAM rather than quantise them, what does `to_cpu_only` guarantee, and how much slower is the all-streamed path measured?
 
-Code: [`crowdgpt/client/model/block_runner.py:8-26`](../../crowdgpt/client/model/block_runner.py#L8-L26), [`crowdgpt/client/model/residency.py:11-17`](../../crowdgpt/client/model/residency.py#L11-L17). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:67-67`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L67), [`README.md:92-92`](../../README.md#L92).
+Code: [`crowdgpt/client/model/block_runner.py:8-26`](../../crowdgpt/client/model/block_runner.py#L8-L26), [`crowdgpt/client/model/residency.py:11-17`](../../crowdgpt/client/model/residency.py#L11-L17). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:67-67`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L67), [`README.md:67-67`](../../README.md#L67), [`docs/docs/requirements/index.html:31-31`](../../docs/docs/requirements/index.html#L31).
 
 #### Q110 · crowdgpt/client/app/jsapi.py (the Api object the dashboard calls)
 
@@ -1007,7 +1037,7 @@ Status: `open` · coverage: partial
 
 `Api._mark_ui_ready` replays session state to a page that reloaded and the same `Api` serves pywebview and HTTP: what is the list of calls the page may make, how are events and calls ordered across a reload, and which calls are refused in web mode (`WEB_API_METHODS`)?
 
-Code: [`crowdgpt/client/app/jsapi.py:10-89`](../../crowdgpt/client/app/jsapi.py#L10-L89), [`crowdgpt/client/app/jsapi.py:71-101`](../../crowdgpt/client/app/jsapi.py#L71-L101). Docs: [`docs/repo-architecture.md:257-260`](../../docs/repo-architecture.md#L257-L260), [`docs/project-architecture.md:107-107`](../../docs/project-architecture.md#L107).
+Code: [`crowdgpt/client/app/jsapi.py:10-90`](../../crowdgpt/client/app/jsapi.py#L10-L90), [`crowdgpt/client/app/jsapi.py:72-102`](../../crowdgpt/client/app/jsapi.py#L72-L102). Docs: [`docs/repo-architecture.md:259-262`](../../docs/repo-architecture.md#L259-L262), [`docs/project-architecture.md:107-107`](../../docs/project-architecture.md#L107).
 
 ### Model design
 
@@ -1017,15 +1047,15 @@ Status: `open` · coverage: partial
 
 `MODEL_CONFIG` fixes `dim=1536`, `nLayers=24`, `nHeads=16`/`nKvHeads=4`, `mlpHidden=2560` and `ENG_NUM_BUCKETS=227865`: why these numbers (the ~0.66 B dense budget, the 4:1 GQA ratio, an MLP of 1.67x width instead of 4x, a bucket count that is not a power of two), and what was tried before settling on them?
 
-Code: [`crowdgpt/client/core/config.py:48-52`](../../crowdgpt/client/core/config.py#L48-L52), [`crowdgpt/client/core/config.py:80-86`](../../crowdgpt/client/core/config.py#L80-L86). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:57-59`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L57-L59), [`docs/TUNING-MODEL-ARCHITECTURE.md:98-103`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L98-L103), [`docs/technical_paper.md:33-57`](../../docs/technical_paper.md#L33-L57).
+Code: [`crowdgpt/client/core/config.py:51-55`](../../crowdgpt/client/core/config.py#L51-L55), [`crowdgpt/client/core/config.py:84-90`](../../crowdgpt/client/core/config.py#L84-L90). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:57-57`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L57), [`docs/TUNING-MODEL-ARCHITECTURE.md:98-101`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L98-L101), [`docs/technical_paper.md:28-38`](../../docs/technical_paper.md#L28-L38).
 
 #### Q112 · crowdgpt/client/model/transformer.py (SotaGPT: the model object)
 
 Status: `open` · coverage: partial
 
-`SotaGPT.__init__` uses LayerNorm (with bias) rather than RMSNorm, ties `wte` to `lm_head`, initialises the engram table at std 0.02 and caches streamed block copies only when the spare budget exceeds 2.5 GiB (costing ~849 MB): why these choices, and where should the 'implements roughly all of Qwen 3.5's features' claim be reconciled with LayerNorm?
+`SotaGPT.__init__` uses LayerNorm (with bias) rather than RMSNorm, ties `wte` to `lm_head`, initialises the engram table at std 0.02 and caches streamed block copies only when the spare budget exceeds 2.5 GiB (costing ~849 MB): why these choices?
 
-Code: [`crowdgpt/client/model/transformer.py:14-93`](../../crowdgpt/client/model/transformer.py#L14-L93), [`crowdgpt/client/model/transformer.py:15-65`](../../crowdgpt/client/model/transformer.py#L15-L65). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:59-62`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L59-L62), [`docs/TUNING-MODEL-ARCHITECTURE.md:75-95`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L75-L95), [`docs/technical_paper.md:33-39`](../../docs/technical_paper.md#L33-L39).
+Code: [`crowdgpt/client/model/transformer.py:14-93`](../../crowdgpt/client/model/transformer.py#L14-L93), [`crowdgpt/client/model/transformer.py:15-65`](../../crowdgpt/client/model/transformer.py#L15-L65). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:59-59`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L59), [`docs/TUNING-MODEL-ARCHITECTURE.md:75-95`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L75-L95), [`docs/technical_paper.md:22-26`](../../docs/technical_paper.md#L22-L26).
 
 #### Q113 · crowdgpt/client/model/attention.py (grouped-query attention)
 
@@ -1033,7 +1063,7 @@ Status: `open` · coverage: partial
 
 `GroupedQueryAttention` uses 16 query heads over 4 KV heads with `head_dim = 96` and no QK-norm or bias: why a 4:1 GQA ratio and a non-power-of-two head width, and why does the forward pass swallow `TypeError`/`RuntimeError` and demote the kernel instead of failing the task?
 
-Code: [`crowdgpt/client/model/attention.py:9-41`](../../crowdgpt/client/model/attention.py#L9-L41). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:63-64`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L63-L64), [`docs/technical_paper.md:44-44`](../../docs/technical_paper.md#L44).
+Code: [`crowdgpt/client/model/attention.py:9-41`](../../crowdgpt/client/model/attention.py#L9-L41). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:63-64`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L63-L64), [`docs/technical_paper.md:33-33`](../../docs/technical_paper.md#L33).
 
 #### Q114 · crowdgpt/client/model/rotary.py (rotary position tables)
 
@@ -1049,7 +1079,7 @@ Status: `open` · coverage: partial
 
 `SwiGLU` uses a hidden width of 2560 (about 1.67x the model width) with three bias-free matrices: how was 2560 chosen so that the dense parameter count stays at 657,787,392, and was a wider MLP with fewer layers considered?
 
-Code: [`crowdgpt/client/model/swiglu.py:8-12`](../../crowdgpt/client/model/swiglu.py#L8-L12). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:66-66`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L66), [`docs/technical_paper.md:45-45`](../../docs/technical_paper.md#L45).
+Code: [`crowdgpt/client/model/swiglu.py:8-12`](../../crowdgpt/client/model/swiglu.py#L8-L12). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:66-66`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L66), [`docs/technical_paper.md:34-34`](../../docs/technical_paper.md#L34), [`docs/docs/the-model/index.html:27-27`](../../docs/docs/the-model/index.html#L27).
 
 #### Q116 · crowdgpt/client/model/transformer&#95;block.py (pre-norm block, streamed block)
 
@@ -1065,7 +1095,7 @@ Status: `open` · coverage: partial
 
 `EngramMemory.forward` hashes `px * 1000003 + idx` modulo 227,865 with no collision handling and the first position sees a zero previous token: why a bigram hash, why that multiplier and bucket count, how much held-out loss does the engram buy (the table is ~350 M of ~1 B parameters), and what happens to the model when `CROWDGPT_ENGRAM=0` is set in a pool?
 
-Code: [`crowdgpt/client/model/engram.py:8-25`](../../crowdgpt/client/model/engram.py#L8-L25), [`crowdgpt/client/model/embedding.py:9-30`](../../crowdgpt/client/model/embedding.py#L9-L30). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:61-61`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L61), [`docs/technical_paper.md:51-54`](../../docs/technical_paper.md#L51-L54), [`README.md:92-92`](../../README.md#L92).
+Code: [`crowdgpt/client/model/engram.py:9-28`](../../crowdgpt/client/model/engram.py#L9-L28), [`crowdgpt/client/model/embedding.py:9-30`](../../crowdgpt/client/model/embedding.py#L9-L30). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:61-61`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L61), [`docs/technical_paper.md:40-48`](../../docs/technical_paper.md#L40-L48), [`README.md:67-67`](../../README.md#L67).
 
 #### Q118 · crowdgpt/client/model/param&#95;layout.py + base&#95;weights.py (the server's flat weight vector)
 
@@ -1073,15 +1103,15 @@ Status: `open` · coverage: partial
 
 `_LOCAL_ONLY_PREFIXES = ('engram.', 'solo_heads.', 'mtp_projs.')` keeps these tensors off the flat vector while the engram has a separate sparse tail: what is the exact order of the flat vector, how is the engram tail laid out after it, and what must a new tensor do to stay compatible with the coordinator?
 
-Code: [`crowdgpt/client/model/param_layout.py:38-43`](../../crowdgpt/client/model/param_layout.py#L38-L43), [`crowdgpt/client/model/base_weights.py:7-21`](../../crowdgpt/client/model/base_weights.py#L7-L21). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:70-70`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L70), [`README.md:503-505`](../../README.md#L503-L505).
+Code: [`crowdgpt/client/model/param_layout.py:38-43`](../../crowdgpt/client/model/param_layout.py#L38-L43), [`crowdgpt/client/model/base_weights.py:7-21`](../../crowdgpt/client/model/base_weights.py#L7-L21). Docs: [`docs/docs/use-the-model/index.html:38-38`](../../docs/docs/use-the-model/index.html#L38), [`docs/TUNING-MODEL-ARCHITECTURE.md:98-101`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L98-L101), [`research/V2_TRANSFER.md:22-25`](../../research/V2_TRANSFER.md#L22-L25).
 
 #### Q119 · crowdgpt/client/model/kernels.py (the attention kernels)
 
 Status: `open` · coverage: partial
 
-`_ATTN_BWD_CHUNK = 512` is justified only by an M1 Max timing comment (256: 79 ms, 512: 56, 1024: 61) and the Metal kernels in `_FM_FWD`/`_FM_BWD` have no write-up: which kernels exist for which backend, how is each checked for numerical equality, and why does the Metal path fall back to the chunked-backward SDPA for uncovered shapes?
+`_ATTN_BWD_CHUNK = 512` is justified only by an M1 Max timing comment (256: 79 ms, 512: 56, 1024: 61), and the Metal kernels (`_FM_FWD`/`_FM_BWD` of `flash_metal` and the vendored MLX kernels of `mlx_metal`) have no write-up: which kernels exist for which backend, how is each checked for numerical equality, and why does the Metal path fall back (`mlx_metal` to `flash_metal` to the chunked-backward SDPA) for uncovered shapes?
 
-Code: [`crowdgpt/client/model/kernels.py:57-93`](../../crowdgpt/client/model/kernels.py#L57-L93), [`crowdgpt/client/model/kernels.py:410-420`](../../crowdgpt/client/model/kernels.py#L410-L420). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:65-65`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L65), [`docs/ROCM_TUNING.md:39-39`](../../docs/ROCM_TUNING.md#L39).
+Code: [`crowdgpt/client/model/kernels.py:58-94`](../../crowdgpt/client/model/kernels.py#L58-L94), [`crowdgpt/client/model/kernels.py:584-594`](../../crowdgpt/client/model/kernels.py#L584-L594). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:65-65`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L65), [`docs/ROCM_TUNING.md:47-47`](../../docs/ROCM_TUNING.md#L47).
 
 ### Training process
 
@@ -1089,9 +1119,9 @@ Code: [`crowdgpt/client/model/kernels.py:57-93`](../../crowdgpt/client/model/ker
 
 Status: `open` · coverage: partial
 
-`as_ = cc_accum or max(1, round(131072 / (bs * sl)))` sets the accumulation target, yet README.md still documents `accum = ceil(500 / targetOptimizerSteps)` and the variables `CROWDGPT_CLIENT_OPTIM`, `CROWDGPT_CLIENT_LR_RULE`, `CROWDGPT_CLIENT_LR_REF_STEPS` and `CROWDGPT_CLIENT_BASE_LR`, none of which the code reads: which rule is current, and why a 131,072-token accumulation target?
+`as_ = cc_accum or max(1, round(131072 / (bs * sl)))` sets the accumulation target outside a pool (a pool's value wins): why a 131,072-token accumulation target?
 
-Code: [`crowdgpt/client/training/rounds.py:19-98`](../../crowdgpt/client/training/rounds.py#L19-L98). Docs: [`docs/TUNING-MODEL-TRAINING.md:11-39`](../../docs/TUNING-MODEL-TRAINING.md#L11-L39), [`docs/TUNING-MODEL-TRAINING.md:59-61`](../../docs/TUNING-MODEL-TRAINING.md#L59-L61), [`README.md:388-393`](../../README.md#L388-L393).
+Code: [`crowdgpt/client/training/rounds.py:19-107`](../../crowdgpt/client/training/rounds.py#L19-L107). Docs: [`docs/TUNING-MODEL-TRAINING.md:11-39`](../../docs/TUNING-MODEL-TRAINING.md#L11-L39), [`docs/TUNING-MODEL-TRAINING.md:59-59`](../../docs/TUNING-MODEL-TRAINING.md#L59), [`docs/technical_paper.md:86-86`](../../docs/technical_paper.md#L86).
 
 #### Q121 · crowdgpt/client/training/rounds.py (calibration steps before the pool's step count)
 
@@ -1099,7 +1129,7 @@ Status: `open` · coverage: partial
 
 `CAL_TIME_BUDGET = 90`, `CAL_MIN_MICRO = 3`, `CAL_MAX_MICRO_HARD = 20` and, on CPU, a calibration batch of `CROWDGPT_CPU_CAL_TOKENS=32` tokens scaled by `sl / limit`: why these numbers, how accurate is the resulting ETA after compilation warm-up, and is calibration still used now that most pools fix `targetLocalSteps`?
 
-Code: [`crowdgpt/client/training/rounds.py:213-236`](../../crowdgpt/client/training/rounds.py#L213-L236). Docs: [`docs/TUNING-MODEL-TRAINING.md:60-60`](../../docs/TUNING-MODEL-TRAINING.md#L60).
+Code: [`crowdgpt/client/training/rounds.py:235-258`](../../crowdgpt/client/training/rounds.py#L235-L258). Docs: [`docs/TUNING-MODEL-TRAINING.md:60-60`](../../docs/TUNING-MODEL-TRAINING.md#L60).
 
 #### Q122 · crowdgpt/client/training/learning&#95;rate.py (learning rate and warmup from the task)
 
@@ -1115,7 +1145,7 @@ Status: `open` · coverage: partial
 
 `_warmup_lr_scale` ramps linearly over the pool's `targetWarmupSteps` (at most 32): what failure in cold-start AdamW pools motivated warmup, why must the ramp be per optimizer step, and how is it preserved across an out-of-memory optimizer rebuild?
 
-Code: [`crowdgpt/client/training/warmup.py:4-13`](../../crowdgpt/client/training/warmup.py#L4-L13), [`crowdgpt/client/training/warmup.py:15-25`](../../crowdgpt/client/training/warmup.py#L15-L25). Docs: [`docs/TUNING-MODEL-TRAINING.md:67-67`](../../docs/TUNING-MODEL-TRAINING.md#L67), [`README.md:380-380`](../../README.md#L380).
+Code: [`crowdgpt/client/training/warmup.py:4-13`](../../crowdgpt/client/training/warmup.py#L4-L13), [`crowdgpt/client/training/warmup.py:15-25`](../../crowdgpt/client/training/warmup.py#L15-L25). Docs: [`docs/TUNING-MODEL-TRAINING.md:67-67`](../../docs/TUNING-MODEL-TRAINING.md#L67), [`docs/TUNING-MODEL-TRAINING.md:53-53`](../../docs/TUNING-MODEL-TRAINING.md#L53), [`docs/technical_paper.md:86-86`](../../docs/technical_paper.md#L86).
 
 #### Q124 · crowdgpt/client/training/adamw.py (dense and engram optimizers)
 
@@ -1123,7 +1153,7 @@ Status: `open` · coverage: partial
 
 `_build_optimizers` uses betas (0.9, 0.95), weight decay 0.01 and exempts LayerNorm gains and `wte`/`lm_head` because 'unseen vocab rows shrink'; the comment is the only record: what evidence chose these, and why does the engram table share the base learning rate instead of its own?
 
-Code: [`crowdgpt/client/training/adamw.py:37-79`](../../crowdgpt/client/training/adamw.py#L37-L79), [`crowdgpt/client/training/adamw.py:9-34`](../../crowdgpt/client/training/adamw.py#L9-L34). Docs: [`docs/TUNING-MODEL-TRAINING.md:68-68`](../../docs/TUNING-MODEL-TRAINING.md#L68), [`docs/TUNING-MODEL-TRAINING.md:102-105`](../../docs/TUNING-MODEL-TRAINING.md#L102-L105).
+Code: [`crowdgpt/client/training/adamw.py:37-91`](../../crowdgpt/client/training/adamw.py#L37-L91), [`crowdgpt/client/training/adamw.py:9-34`](../../crowdgpt/client/training/adamw.py#L9-L34). Docs: [`docs/TUNING-MODEL-TRAINING.md:68-68`](../../docs/TUNING-MODEL-TRAINING.md#L68), [`docs/TUNING-MODEL-TRAINING.md:102-105`](../../docs/TUNING-MODEL-TRAINING.md#L102-L105).
 
 #### Q125 · crowdgpt/client/training/engram&#95;adam.py (sparse Adam for the engram table)
 
@@ -1131,7 +1161,7 @@ Status: `open` · coverage: partial
 
 `_EngramAdam` keeps state 'only for the rows it has touched' while rounds.py's heap comment says the engram optimizer owns 'two full-size moment tensors (2.8 GB)': which is true after a full task, how does it differ from `torch.optim.SparseAdam`, and what does the CPU-side step cost per optimizer step?
 
-Code: [`crowdgpt/client/training/engram_adam.py:61-112`](../../crowdgpt/client/training/engram_adam.py#L61-L112). Docs: [`docs/TUNING-MODEL-TRAINING.md:70-70`](../../docs/TUNING-MODEL-TRAINING.md#L70), [`docs/technical_paper.md:51-51`](../../docs/technical_paper.md#L51).
+Code: [`crowdgpt/client/training/engram_adam.py:69-120`](../../crowdgpt/client/training/engram_adam.py#L69-L120). Docs: [`docs/TUNING-MODEL-TRAINING.md:70-70`](../../docs/TUNING-MODEL-TRAINING.md#L70), [`docs/technical_paper.md:46-46`](../../docs/technical_paper.md#L46), [`docs/technical_paper.md:86-86`](../../docs/technical_paper.md#L86).
 
 #### Q126 · crowdgpt/client/training/gradients.py (clipping, finiteness, partial windows)
 
@@ -1155,7 +1185,7 @@ Status: `open` · coverage: partial
 
 The client.py changelog records that the wte delta was 90.8 % rank-1 and ~80 % a constant row shift (`||wte||` 536 to 970 in a week for 0.24 nat), motivating `_EMB_SHARED = 0.1` and the `2026-12-05T18:00:00Z` switch: where is that measurement written up, how was 0.1 chosen over other values, and what is the plan to lift the projection?
 
-Code: [`crowdgpt/client/training/projection.py:57-66`](../../crowdgpt/client/training/projection.py#L57-L66), [`crowdgpt/client/training/projection.py:14-24`](../../crowdgpt/client/training/projection.py#L14-L24). Docs: [`docs/TUNING-MODEL-TRAINING.md:69-69`](../../docs/TUNING-MODEL-TRAINING.md#L69), [`docs/TUNING-MODEL-TRAINING.md:107-109`](../../docs/TUNING-MODEL-TRAINING.md#L107-L109).
+Code: [`crowdgpt/client/training/projection.py:63-72`](../../crowdgpt/client/training/projection.py#L63-L72), [`crowdgpt/client/training/projection.py:14-24`](../../crowdgpt/client/training/projection.py#L14-L24). Docs: [`docs/TUNING-MODEL-TRAINING.md:69-69`](../../docs/TUNING-MODEL-TRAINING.md#L69), [`docs/TUNING-MODEL-TRAINING.md:107-109`](../../docs/TUNING-MODEL-TRAINING.md#L107-L109).
 
 #### Q129 · crowdgpt/client/training/head&#95;projection.py (vocabulary projection, split-K on MPS)
 
@@ -1171,7 +1201,7 @@ Status: `open` · coverage: partial
 
 `_train_step_safe` retries the same micro-batch after each `DegradeLadder.step_down`: how many retries are allowed per batch, is the loss or gradient of the failed attempt discarded cleanly, and how is a pool's batch size kept constant while the placement shrinks?
 
-Code: [`crowdgpt/client/training/trainstep.py:11-44`](../../crowdgpt/client/training/trainstep.py#L11-L44), [`crowdgpt/client/training/trainstep.py:47-72`](../../crowdgpt/client/training/trainstep.py#L47-L72). Docs: [`docs/TUNING-MODEL-TRAINING.md:63-63`](../../docs/TUNING-MODEL-TRAINING.md#L63).
+Code: [`crowdgpt/client/training/trainstep.py:11-54`](../../crowdgpt/client/training/trainstep.py#L11-L54), [`crowdgpt/client/training/trainstep.py:57-82`](../../crowdgpt/client/training/trainstep.py#L57-L82). Docs: [`docs/TUNING-MODEL-TRAINING.md:63-63`](../../docs/TUNING-MODEL-TRAINING.md#L63).
 
 #### Q131 · crowdgpt/client/training/degrade&#95;ladder.py (the out-of-memory ladder)
 
@@ -1179,7 +1209,7 @@ Status: `open` · coverage: partial
 
 Why does the ladder go head, then half the blocks, then all blocks, then `LOSS_CHUNK` 256 to 128 to 64 (floors 32 and 16 in rungs 4 and 5), and only last CPU, why do rungs 4 and 5 skip rebuilding Adam, and why can a cohort round never take rung 6 (`CohortMemoryAbort`)?
 
-Code: [`crowdgpt/client/training/degrade_ladder.py:18-59`](../../crowdgpt/client/training/degrade_ladder.py#L18-L59). Docs: [`docs/TUNING-MODEL-TRAINING.md:63-63`](../../docs/TUNING-MODEL-TRAINING.md#L63), [`docs/technical_paper.md:86-88`](../../docs/technical_paper.md#L86-L88).
+Code: [`crowdgpt/client/training/degrade_ladder.py:18-60`](../../crowdgpt/client/training/degrade_ladder.py#L18-L60). Docs: [`docs/TUNING-MODEL-TRAINING.md:63-63`](../../docs/TUNING-MODEL-TRAINING.md#L63), [`docs/technical_paper.md:90-90`](../../docs/technical_paper.md#L90).
 
 #### Q132 · crowdgpt/client/training/model&#95;build.py (build the model for a task)
 
@@ -1187,15 +1217,15 @@ Status: `open` · coverage: partial
 
 `build_with_oom_retry` halves the batch size on out-of-memory unless a cohort fixes it: in a cohort which step does a build OOM take (ladder, abort, low-VRAM switch), how many retries are allowed, and what is reported to the coordinator when the batch shrank?
 
-Code: [`crowdgpt/client/training/model_build.py:29-60`](../../crowdgpt/client/training/model_build.py#L29-L60), [`crowdgpt/client/training/model_build.py:9-26`](../../crowdgpt/client/training/model_build.py#L9-L26). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:73-73`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L73).
+Code: [`crowdgpt/client/training/model_build.py:39-70`](../../crowdgpt/client/training/model_build.py#L39-L70), [`crowdgpt/client/training/model_build.py:9-36`](../../crowdgpt/client/training/model_build.py#L9-L36). Docs: [`docs/TUNING-MODEL-ARCHITECTURE.md:73-73`](../../docs/TUNING-MODEL-ARCHITECTURE.md#L73).
 
 #### Q133 · crowdgpt/client/training/paradigms/solo.py (SOLO: shared-output local learning)
 
 Status: `open` · coverage: partial
 
-`solo.DEFAULT_MODULES = 4` but `ParadigmConfig.solo_modules = 2` and README.md says `CROWDGPT_SOLO_MODULES` defaults to 2: which default is used, why is the head `phi_k, tau_k, b_k`, what is lost versus backprop at 658 M, and why does upload exclude `solo_heads.`?
+`solo.DEFAULT_MODULES = 4` but `ParadigmConfig.solo_modules = 2` and `paradigm_hook` reads `CROWDGPT_SOLO_MODULES` with default 2: which default is used, why is the head `phi_k, tau_k, b_k`, what is lost versus backprop at 658 M, and why does upload exclude `solo_heads.`?
 
-Code: [`crowdgpt/client/training/paradigms/solo.py:178-250`](../../crowdgpt/client/training/paradigms/solo.py#L178-L250), [`crowdgpt/client/training/paradigms/solo.py:64-82`](../../crowdgpt/client/training/paradigms/solo.py#L64-L82). Docs: [`README.md:498-498`](../../README.md#L498), [`research/V2_COMPAT.md:8-20`](../../research/V2_COMPAT.md#L8-L20).
+Code: [`crowdgpt/client/training/paradigms/solo.py:178-250`](../../crowdgpt/client/training/paradigms/solo.py#L178-L250), [`crowdgpt/client/training/paradigms/solo.py:64-82`](../../crowdgpt/client/training/paradigms/solo.py#L64-L82). Docs: [`research/V2_COMPAT.md:8-20`](../../research/V2_COMPAT.md#L8-L20), [`research/V2_PARADIGMS.md:12-12`](../../research/V2_PARADIGMS.md#L12), [`docs/repo-architecture.md:199-199`](../../docs/repo-architecture.md#L199).
 
 #### Q134 · crowdgpt/client/training/paradigms/relora.py (ReLoRA: low-rank adapters)
 
@@ -1203,7 +1233,7 @@ Status: `open` · coverage: partial
 
 `relora_rank = 8` and `relora_alpha = 1.0` are defaults while V2_PARADIGMS shows ReLoRA only moving 8.32 to 8.18 in 40 rounds: how often does `merge_and_restart` fold the adapters in a real round, what does the jagged schedule use as its restart period, and is ReLoRA expected to be deployed?
 
-Code: [`crowdgpt/client/training/paradigms/relora.py:21-47`](../../crowdgpt/client/training/paradigms/relora.py#L21-L47), [`crowdgpt/client/training/paradigms/relora.py:69-80`](../../crowdgpt/client/training/paradigms/relora.py#L69-L80). Docs: [`README.md:499-499`](../../README.md#L499), [`research/V2_PARADIGMS.md:13-13`](../../research/V2_PARADIGMS.md#L13).
+Code: [`crowdgpt/client/training/paradigms/relora.py:21-47`](../../crowdgpt/client/training/paradigms/relora.py#L21-L47), [`crowdgpt/client/training/paradigms/relora.py:69-80`](../../crowdgpt/client/training/paradigms/relora.py#L69-L80). Docs: [`research/V2_PARADIGMS.md:13-13`](../../research/V2_PARADIGMS.md#L13), [`research/V2_PARADIGMS.md:19-22`](../../research/V2_PARADIGMS.md#L19-L22), [`docs/repo-architecture.md:198-198`](../../docs/repo-architecture.md#L198).
 
 #### Q135 · crowdgpt/client/training/paradigms/mosaic.py (MOSAIC: module-sharded local learning)
 
@@ -1211,15 +1241,15 @@ Status: `open` · coverage: partial
 
 `ParadigmConfig` ships `mosaic_local_steps = 5`, `outer_lr = 0.15`, `outer_momentum = 0.9`, `share_trunk = True` from a sweep recorded only in code comments (H=1 6.2730, 5 5.8121; outer 1.0 6.0902 to 0.15 5.8121), while mosaic_spec.md and V2_SCALE_306M.md document H=30 and `outer_lr = 0.7`: which configuration is deployed, and where should the sweep be written?
 
-Code: [`crowdgpt/client/training/paradigms/mosaic.py:149-228`](../../crowdgpt/client/training/paradigms/mosaic.py#L149-L228), [`crowdgpt/client/training/paradigms/mosaic.py:111-146`](../../crowdgpt/client/training/paradigms/mosaic.py#L111-L146). Docs: [`research/mosaic_spec.md:9-34`](../../research/mosaic_spec.md#L9-L34), [`research/V2_SCALE_306M.md:24-36`](../../research/V2_SCALE_306M.md#L24-L36), [`README.md:501-501`](../../README.md#L501).
+Code: [`crowdgpt/client/training/paradigms/mosaic.py:149-228`](../../crowdgpt/client/training/paradigms/mosaic.py#L149-L228), [`crowdgpt/client/training/paradigms/mosaic.py:111-146`](../../crowdgpt/client/training/paradigms/mosaic.py#L111-L146). Docs: [`research/mosaic_spec.md:9-34`](../../research/mosaic_spec.md#L9-L34), [`research/V2_SCALE_306M.md:381-398`](../../research/V2_SCALE_306M.md#L381-L398), [`research/V2_SCALE_306M.md:774-786`](../../research/V2_SCALE_306M.md#L774-L786).
 
 #### Q136 · crowdgpt/client/transfer/dataset.py (streaming token-shard dataset)
 
 Status: `open` · coverage: partial
 
-`StreamingShardDataset` sizes a cohort's slice to `steps x bs x tps x 4` bytes capped at `COHORT_MAX_SLICE = 64 MiB` ('past that the reading order wraps into a fresh pass'): how is the seed turned into a window order that all members reproduce, what is `slot` (the offset into the chunk), and what does the pool lose when the cap is hit?
+`StreamingShardDataset` sizes a cohort's slice to `steps x bs x tps x token_bytes` bytes (4 for uint32 shards, 2 for uint16) capped at `COHORT_MAX_SLICE = 64 MiB` ('past that the reading order wraps into a fresh pass'): how is the seed turned into a window order that all members reproduce, what is `slot` (the offset into the chunk), and what does the pool lose when the cap is hit?
 
-Code: [`crowdgpt/client/transfer/dataset.py:13-92`](../../crowdgpt/client/transfer/dataset.py#L13-L92), [`crowdgpt/client/transfer/dataset.py:26-37`](../../crowdgpt/client/transfer/dataset.py#L26-L37). Docs: [`docs/TUNING-MODEL-TRAINING.md:55-55`](../../docs/TUNING-MODEL-TRAINING.md#L55), [`docs/technical_paper.md:57-61`](../../docs/technical_paper.md#L57-L61).
+Code: [`crowdgpt/client/transfer/dataset.py:13-97`](../../crowdgpt/client/transfer/dataset.py#L13-L97), [`crowdgpt/client/transfer/dataset.py:27-38`](../../crowdgpt/client/transfer/dataset.py#L27-L38). Docs: [`docs/TUNING-MODEL-TRAINING.md:55-55`](../../docs/TUNING-MODEL-TRAINING.md#L55), [`docs/technical_paper.md:50-54`](../../docs/technical_paper.md#L50-L54).
 
 #### Q137 · crowdgpt/client/transfer/delta&#95;encode.py (encode the trained model as the delta to upload)
 
@@ -1227,7 +1257,7 @@ Status: `open` · coverage: partial
 
 `encode` writes the header's `baseBytes` before the engram tail and picks `sparse`, `ngd1` or `off` with `ngd1` disabled whenever engram rows are present: why is the header written last in code but first on the wire, and where is the file layout (u32 header length, JSON, base block, engram tail) specified?
 
-Code: [`crowdgpt/client/transfer/delta_encode.py:9-65`](../../crowdgpt/client/transfer/delta_encode.py#L9-L65). Docs: [`docs/TUNING-MODEL-TRAINING.md:74-74`](../../docs/TUNING-MODEL-TRAINING.md#L74), [`docs/technical_paper.md:94-97`](../../docs/technical_paper.md#L94-L97).
+Code: [`crowdgpt/client/transfer/delta_encode.py:9-65`](../../crowdgpt/client/transfer/delta_encode.py#L9-L65). Docs: [`docs/TUNING-MODEL-TRAINING.md:74-74`](../../docs/TUNING-MODEL-TRAINING.md#L74), [`docs/NG_DELTA_CODEC.md:26-38`](../../docs/NG_DELTA_CODEC.md#L26-L38), [`research/V2_TRANSFER.md:77-90`](../../research/V2_TRANSFER.md#L77-L90).
 
 #### Q138 · crowdgpt/client/transfer/delta&#95;codec.py (which codec this round uses)
 
@@ -1235,7 +1265,7 @@ Status: `open` · coverage: partial
 
 `_effective_codec` lets a local `CROWDGPT_DELTA_CODEC` beat the server's `targetDeltaCodec`, and `ENGRAM_Q4_BLOCK = 128`, `ENGRAM_Q4_LEVELS = 7` are fixed: why should a volunteer's setting override the coordinator, what does a pool do when members disagree on the codec, and why is q4 the advertised engram capability?
 
-Code: [`crowdgpt/client/transfer/delta_codec.py:26-31`](../../crowdgpt/client/transfer/delta_codec.py#L26-L31), [`crowdgpt/client/transfer/delta_codec.py:34-44`](../../crowdgpt/client/transfer/delta_codec.py#L34-L44). Docs: [`README.md:508-524`](../../README.md#L508-L524), [`docs/TUNING-MODEL-TRAINING.md:98-98`](../../docs/TUNING-MODEL-TRAINING.md#L98).
+Code: [`crowdgpt/client/transfer/delta_codec.py:26-31`](../../crowdgpt/client/transfer/delta_codec.py#L26-L31), [`crowdgpt/client/transfer/delta_codec.py:34-44`](../../crowdgpt/client/transfer/delta_codec.py#L34-L44). Docs: [`docs/TUNING-MODEL-TRAINING.md:98-98`](../../docs/TUNING-MODEL-TRAINING.md#L98), [`docs/technical_paper.md:96-106`](../../docs/technical_paper.md#L96-L106), [`docs/technical_paper.md:128-128`](../../docs/technical_paper.md#L128).
 
 #### Q139 · crowdgpt/client/transfer/dense&#95;delta.py (dense bf16 delta, gzip container)
 
@@ -1243,7 +1273,7 @@ Status: `open` · coverage: partial
 
 `_write_base_delta_bf16` casts `trained - base` to bf16 and gzips it: what precision is lost relative to fp32 deltas, why gzip rather than zstd, and why is the 657,787,392-value dense delta (about 1.3 GB before compression) accepted as the default over sparse?
 
-Code: [`crowdgpt/client/transfer/dense_delta.py:13-29`](../../crowdgpt/client/transfer/dense_delta.py#L13-L29), [`crowdgpt/client/transfer/dense_delta.py:31-37`](../../crowdgpt/client/transfer/dense_delta.py#L31-L37). Docs: [`docs/technical_paper.md:96-96`](../../docs/technical_paper.md#L96), [`README.md:522-522`](../../README.md#L522).
+Code: [`crowdgpt/client/transfer/dense_delta.py:13-29`](../../crowdgpt/client/transfer/dense_delta.py#L13-L29), [`crowdgpt/client/transfer/dense_delta.py:31-37`](../../crowdgpt/client/transfer/dense_delta.py#L31-L37). Docs: [`docs/technical_paper.md:102-102`](../../docs/technical_paper.md#L102), [`docs/NG_DELTA_CODEC.md:3-8`](../../docs/NG_DELTA_CODEC.md#L3-L8), [`docs/docs/tasks/index.html:35-35`](../../docs/docs/tasks/index.html#L35).
 
 #### Q140 · crowdgpt/client/transfer/spk2.py (SK2: chunk-wise top-k with 2-bit values)
 
@@ -1251,7 +1281,7 @@ Status: `open` · coverage: partial
 
 `SPK2_CHUNK = 4096`, `SPK2_LEVELS = 4`, `SPK2_SIGMA = 6.0` and `SPK2_LLOYD_ITERS = 3` are 'wire contract' constants (the paper uses 64x64 blocks): why 4096 per chunk, what is the measured fidelity and size versus SK1 and dense at 2 %, and is SK2 or SK1 the production default (`CROWDGPT_SPARSE_CONTAINER=sk2`)?
 
-Code: [`crowdgpt/client/transfer/spk2.py:152-231`](../../crowdgpt/client/transfer/spk2.py#L152-L231), [`crowdgpt/client/transfer/spk2.py:80-103`](../../crowdgpt/client/transfer/spk2.py#L80-L103). Docs: [`research/mosaic_spec.md:24-28`](../../research/mosaic_spec.md#L24-L28), [`docs/repo-architecture.md:155-155`](../../docs/repo-architecture.md#L155).
+Code: [`crowdgpt/client/transfer/spk2.py:152-231`](../../crowdgpt/client/transfer/spk2.py#L152-L231), [`crowdgpt/client/transfer/spk2.py:80-103`](../../crowdgpt/client/transfer/spk2.py#L80-L103). Docs: [`research/mosaic_spec.md:24-28`](../../research/mosaic_spec.md#L24-L28), [`docs/repo-architecture.md:157-157`](../../docs/repo-architecture.md#L157).
 
 #### Q141 · crowdgpt/client/transfer/engram&#95;delta.py (sparse engram rows)
 
@@ -1259,7 +1289,7 @@ Status: `open` · coverage: partial
 
 `CROWDGPT_ENGRAM_DELTA_MASS = 0.995` and `..._MAX_FRAC = 0.10` carry a power-law argument (2 % of rows cover only 81.8 % of the mass) and q4 claims cos ~0.994 only in a docstring: where are these measurements, how does the coordinator merge q4 rows, and what is the effect on held-out loss?
 
-Code: [`crowdgpt/client/transfer/engram_delta.py:106-164`](../../crowdgpt/client/transfer/engram_delta.py#L106-L164), [`crowdgpt/client/transfer/engram_delta.py:56-103`](../../crowdgpt/client/transfer/engram_delta.py#L56-L103). Docs: [`README.md:512-515`](../../README.md#L512-L515), [`docs/TUNING-MODEL-TRAINING.md:74-74`](../../docs/TUNING-MODEL-TRAINING.md#L74).
+Code: [`crowdgpt/client/transfer/engram_delta.py:106-164`](../../crowdgpt/client/transfer/engram_delta.py#L106-L164), [`crowdgpt/client/transfer/engram_delta.py:56-103`](../../crowdgpt/client/transfer/engram_delta.py#L56-L103). Docs: [`docs/technical_paper.md:106-106`](../../docs/technical_paper.md#L106), [`docs/technical_paper.md:168-168`](../../docs/technical_paper.md#L168), [`docs/TUNING-MODEL-TRAINING.md:74-74`](../../docs/TUNING-MODEL-TRAINING.md#L74).
 
 ### Tooling
 
@@ -1269,7 +1299,7 @@ Status: `open` · coverage: partial
 
 storage.py keeps `auth_token.json`, `selected_gpu.json`, `device_id.json`, `web_token` and per-GPU `gpu-<id>` folders under `checkpoints/`: which files are shared between workers and which are private to one GPU, and why are secrets written through `_write_private` while `.part` downloads use `_local_file_lock`?
 
-Code: [`crowdgpt/client/core/storage.py:14-19`](../../crowdgpt/client/core/storage.py#L14-L19), [`crowdgpt/client/core/storage.py:42-59`](../../crowdgpt/client/core/storage.py#L42-L59). Docs: [`README.md:329-339`](../../README.md#L329-L339), [`README.md:236-236`](../../README.md#L236).
+Code: [`crowdgpt/client/core/storage.py:14-19`](../../crowdgpt/client/core/storage.py#L14-L19), [`crowdgpt/client/core/storage.py:42-59`](../../crowdgpt/client/core/storage.py#L42-L59). Docs: [`docs/docs/files/index.html:28-28`](../../docs/docs/files/index.html#L28), [`docs/docs/several-gpus/index.html:34-34`](../../docs/docs/several-gpus/index.html#L34), [`docs/repo-architecture.md:92-92`](../../docs/repo-architecture.md#L92).
 
 #### Q143 · crowdgpt/client/core/filelog.py (rotating client log with secrets redacted)
 
@@ -1277,11 +1307,11 @@ Status: `open` · coverage: partial
 
 `_LOG_QUERY_SECRET`, `_LOG_URL_USERINFO` and `_LOG_BEARER` redact secrets from every log line: which leaks (signed Hugging Face URLs, the web token, session tokens) motivated each pattern, and is the file log meant to be safe to attach to a public issue?
 
-Code: [`crowdgpt/client/core/filelog.py:18-47`](../../crowdgpt/client/core/filelog.py#L18-L47), [`crowdgpt/client/core/filelog.py:50-74`](../../crowdgpt/client/core/filelog.py#L50-L74). Docs: [`README.md:347-350`](../../README.md#L347-L350).
+Code: [`crowdgpt/client/core/filelog.py:18-47`](../../crowdgpt/client/core/filelog.py#L18-L47), [`crowdgpt/client/core/filelog.py:50-74`](../../crowdgpt/client/core/filelog.py#L50-L74). Docs: [`docs/docs/files/index.html:28-28`](../../docs/docs/files/index.html#L28), [`docs/docs/environment-variables/index.html:37-37`](../../docs/docs/environment-variables/index.html#L37), [`docs/repo-architecture.md:85-85`](../../docs/repo-architecture.md#L85).
 
 #### Q144 · crowdgpt/client/core/phase&#95;timing.py (opt-in per-round phase timing log)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 `TimingRecorder` (CROWDGPT_TIMING_LOG) predates `--profile-log`: which phases does it record that the profiler does not, what is its file format, and should it be kept now that `profiler.py` times the same sections?
 
@@ -1289,32 +1319,32 @@ Code: [`crowdgpt/client/core/phase_timing.py:9-62`](../../crowdgpt/client/core/p
 
 #### Q145 · crowdgpt/client/core/ui&#95;prefs.py (dashboard appearance kept on disk)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
-`UI_PREF_KEYS` limits the file to three client.html localStorage keys and `UI_PREF_MAX_CHARS = 65536`: why can the desktop window not rely on localStorage, and why this cap and this whitelist?
+`UI_PREF_KEYS` limits the file to five client.html localStorage keys (theme, user theme, favicon, show-activity, loss mode) and `UI_PREF_MAX_CHARS = 65536`: why can the desktop window not rely on localStorage, and why this cap and this whitelist?
 
-Code: [`crowdgpt/client/core/ui_prefs.py:23-31`](../../crowdgpt/client/core/ui_prefs.py#L23-L31), [`crowdgpt/client/core/ui_prefs.py:11-12`](../../crowdgpt/client/core/ui_prefs.py#L11-L12). Docs: [`docs/repo-architecture.md:94-94`](../../docs/repo-architecture.md#L94).
+Code: [`crowdgpt/client/core/ui_prefs.py:24-32`](../../crowdgpt/client/core/ui_prefs.py#L24-L32), [`crowdgpt/client/core/ui_prefs.py:11-12`](../../crowdgpt/client/core/ui_prefs.py#L11-L12). Docs: [`docs/repo-architecture.md:94-94`](../../docs/repo-architecture.md#L94).
 
 #### Q146 · crowdgpt/client/core/errors.py (also jsonsafe.py and envvars.py)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 What must the round loop do for each of `AuthRejected`, `CohortAbort`, `CohortMemoryAbort`, `ArchIncompatible`, `CoordinatorRejected` and `UploadUnconfirmed` (retry, skip the task, stop, exit code), and where is that contract written down?
 
-Code: [`crowdgpt/client/core/errors.py:4-12`](../../crowdgpt/client/core/errors.py#L4-L12), [`crowdgpt/client/core/jsonsafe.py:12-25`](../../crowdgpt/client/core/jsonsafe.py#L12-L25). Docs: [`docs/repo-architecture.md:84-84`](../../docs/repo-architecture.md#L84).
+Code: [`crowdgpt/client/core/errors.py:4-14`](../../crowdgpt/client/core/errors.py#L4-L14), [`crowdgpt/client/core/jsonsafe.py:12-25`](../../crowdgpt/client/core/jsonsafe.py#L12-L25). Docs: [`docs/repo-architecture.md:84-84`](../../docs/repo-architecture.md#L84), [`DOCKER.md:432-432`](../../DOCKER.md#L432).
 
 #### Q147 · crowdgpt/client/model/tokenizer.py (background tokenizer for the prediction preview)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
 `PREVIEW_EVERY = 10` and the background load of `Qwen/Qwen3-0.6B` exist only for the 'Model predictions' card: what does `--no-tokenizer` skip, how large is the download, and why is the preview limited to a few positions of every tenth step?
 
-Code: [`crowdgpt/client/model/tokenizer.py:17-29`](../../crowdgpt/client/model/tokenizer.py#L17-L29), [`crowdgpt/client/model/tokenizer.py:31-41`](../../crowdgpt/client/model/tokenizer.py#L31-L41). Docs: [`README.md:554-554`](../../README.md#L554).
+Code: [`crowdgpt/client/model/tokenizer.py:26-38`](../../crowdgpt/client/model/tokenizer.py#L26-L38), [`crowdgpt/client/model/tokenizer.py:103-113`](../../crowdgpt/client/model/tokenizer.py#L103-L113). Docs: [`docs/TUNING-MODEL-JUDGING.md:60-60`](../../docs/TUNING-MODEL-JUDGING.md#L60), [`docs/repo-architecture.md:134-134`](../../docs/repo-architecture.md#L134), [`DOCKER.md:416-416`](../../DOCKER.md#L416).
 
 #### Q148 · crowdgpt/client/training/heap.py (resident-memory reading and heap trimming)
 
-Status: `open` · coverage: missing
+Status: `open` · coverage: partial
 
-`_trim_heap` runs only after the model and both optimizers are unreachable (the engram optimizer holds ~2.8 GB of moments): which platforms need it (glibc `malloc_trim`, Windows working-set), what residency does it recover in practice, and why is it not run after every step?
+`_trim_heap` runs only after the model and both optimizers are unreachable (the engram optimizer's moments are a compact buffer of about 280 MB for a task that touches 10% of the rows, not the 2.8 GB of torch's `SparseAdam`; see Q007): which platforms need it (glibc `malloc_trim`, Windows working-set), what residency does it recover in practice, and why is it not run after every step?
 
-Code: [`crowdgpt/client/training/heap.py:22-46`](../../crowdgpt/client/training/heap.py#L22-L46), [`crowdgpt/client/training/heap.py:5-20`](../../crowdgpt/client/training/heap.py#L5-L20). Docs: [`docs/repo-architecture.md:172-172`](../../docs/repo-architecture.md#L172).
+Code: [`crowdgpt/client/training/heap.py:22-46`](../../crowdgpt/client/training/heap.py#L22-L46), [`crowdgpt/client/training/heap.py:5-20`](../../crowdgpt/client/training/heap.py#L5-L20). Docs: [`docs/repo-architecture.md:174-174`](../../docs/repo-architecture.md#L174), [`docs/PROFILING-MEMORY-USAGE.md:93-93`](../../docs/PROFILING-MEMORY-USAGE.md#L93).

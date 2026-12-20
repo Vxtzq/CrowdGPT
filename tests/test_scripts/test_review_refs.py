@@ -55,7 +55,8 @@ class GeneratedFilesTest(unittest.TestCase):
         self.assertEqual(rr.validate(self.data), [])
         ids = [i["id"] for _, i in rr.items(self.data) if i.get("id")]
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(ids, [f"Q{n:03d}" for n in range(1, len(ids) + 1)], "IDs are stable and consecutive")
+        # An ID is never reused or renumbered (decision records and issues name them); a question found later takes the next number.
+        self.assertEqual(sorted(ids), [f"Q{n:03d}" for n in range(1, len(ids) + 1)], "IDs have no gap")
 
     def test_every_question_has_an_id(self):
         for kind, item in rr.items(self.data):

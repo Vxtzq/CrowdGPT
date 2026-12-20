@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
 /* Layout: a sticky filter bar, then one band per scope; each change is a row of four cells read left to right
-   (in main -> problem -> in #256 -> how), stacked top to bottom on a phone. Diff colours mark the two sides. */
+   (in main before -> problem -> after #256 -> how), stacked top to bottom on a phone. Diff colours mark the two sides. */
 :root{
   --bg:#f6f7f9; --panel:#ffffff; --ink:#16191f; --muted:#5b6270; --line:#dde1e7;
   --accent:#1f5fbf; --del:#a3261d; --del-bg:#fbeceb; --add:#14713f; --add-bg:#e8f5ed;
@@ -117,7 +117,7 @@ mark{background:var(--mark);color:inherit;border-radius:2px}
   <p class="sub" id="sub"></p>
   <div class="legend">
     <span><i class="sw del"></i>in <code>main</code> before the change</span>
-    <span><i class="sw add"></i>in #256 after the change</span>
+    <span><i class="sw add"></i>in <code>main</code> after #256</span>
     <span><i class="sw" style="background:var(--doc-bg);border:1px solid var(--doc)"></i>documentation that explains it</span>
     <span>Each chip opens those exact lines on GitHub.</span>
   </div>
@@ -140,7 +140,7 @@ fetch('changemap-data.json').then(r => r.json()).then(DATA => {
 
 const BEFORE_URL = "https://github.com/Vxtzq/CrowdGPT/blob/" + DATA.before + "/";
 const AFTER_URL = "https://github.com/Vxtzq/CrowdGPT/blob/" + DATA.after + "/";
-// Decision records of #256 (proposed answers): they are on main only once #256 is merged, so the links 404 until then.
+// Decision records (proposed answers) live on main.
 const RECORD_URL = "https://github.com/Vxtzq/CrowdGPT/blob/main/docs/for-agents/decision-records/";
 const MODS = DATA.modules || [];
 const CONTRA = DATA.contradictions || [];
@@ -153,7 +153,7 @@ try { const h = decodeURIComponent(location.hash.slice(1));
   if (h === "modules" || h === "questions" || h === "contradictions") tab = h; else if (/^Q\d+$/.test(h)) { tab = "questions"; focusId = h; } else if (h) active = scopes.find(s => slug(s) === h) || null; } catch (e) {}
 document.getElementById("sub").innerHTML =
   `${DATA.entries.length} changes in ${scopes.length} scopes, and ${MODS.length} client modules and screens audited for documentation. ` +
-  `Before: <code>Vxtzq/CrowdGPT</code> <code>main</code> at <code>${DATA.before.slice(0,7)}</code>. After: #256 at <code>${DATA.after.slice(0,7)}</code>. ` +
+  `Before: <code>Vxtzq/CrowdGPT</code> <code>main</code> at <code>${DATA.before.slice(0,7)}</code>. After: <code>main</code> (#256 merged, client 4.38) at <code>${DATA.after.slice(0,7)}</code>. ` +
   `Every line range was checked against its revision (<code>scripts/review_refs.py check</code>). ` +
   `The same questions are listed in <a href="https://github.com/Vxtzq/CrowdGPT/blob/main/docs/review/OPEN_QUESTIONS.md" target="_blank" rel="noopener">OPEN_QUESTIONS.md</a>.`;
 function hl(text, q){ const t = esc(text); if (!q) return t;
@@ -199,11 +199,11 @@ function renderChanges(q){
     const items = DATA.entries.filter(e => e.scope === s && (!q || text(e).includes(q.toLowerCase())));
     if (!items.length) continue; shown += items.length;
     html += `<section class="scope" id="${slug(s)}"><h2>${esc(s)} <small>${items.length}</small></h2>` +
-      `<div class="head"><div>In main</div><div></div><div>Problem</div><div></div><div>In #256</div><div></div><div>Implementation</div></div>` +
+      `<div class="head"><div>In main</div><div></div><div>Problem</div><div></div><div>After #256</div><div></div><div>Implementation</div></div>` +
       items.map(e => `<article class="change" id="${esc(e.id || "")}"><h3>${qtag(e)}${hl(e.change, q)}${badge(e.coverage)}${stat(e)}</h3>` +
         `<div class="cell"><span class="lbl">In main</span>${refs(e.before, "del", q)}</div><div class="arrow" aria-hidden="true">→</div>` +
         `<div class="cell"><span class="lbl">Problem</span><p>${hl(e.problem, q)}</p></div><div class="arrow" aria-hidden="true">→</div>` +
-        `<div class="cell"><span class="lbl">In #256</span>${refs(e.after, "add", q)}</div><div class="arrow" aria-hidden="true">→</div>` +
+        `<div class="cell"><span class="lbl">After #256</span>${refs(e.after, "add", q)}</div><div class="arrow" aria-hidden="true">→</div>` +
         `<div class="cell"><span class="lbl">Implementation</span><p>${hl(e.implementation, q)}</p>${docs(e.docs, q)}</div>` +
         (e.question ? `<div class="q" style="grid-column:1/-1"><b>Question ${esc(e.id || "")}:</b> ${hl(e.question, q)}${recs(e)}</div>` : "") + `</article>`).join("") +
       `</section>`;

@@ -335,7 +335,7 @@ def render(data: dict, records: dict | None = None) -> str:
         f"- Every reference is pinned to a commit and checked by `scripts/review_refs.py check`. Code and documentation "
         f"links on this page are to the files of this checkout; the page [changemap.html](changemap.html) "
         f"shows the same data with before/after links pinned to `{data['before'][:7]}` (upstream `main`) "
-        f"and `{data['after'][:7]}` (#256).",
+        f"and `{data['after'][:7]}` (`main` after #256 was merged, client 4.38).",
         "",
         "Coverage: *explained* = the documentation says how and why; *partial* = what, without why (or one table row); "
         "*missing* = no Markdown covers it.",
@@ -357,11 +357,12 @@ def render(data: dict, records: dict | None = None) -> str:
         "",
         "## For maintainers: the pinned commits",
         "",
-        f"`before` is upstream `main` at `{data['before'][:7]}`; `after` is `{data['after'][:7]}`, the last commit of #256 "
-        "before this audit. A squash merge of #256 drops that commit from the history, and then `check` only prints "
-        "\"revision not available\" and verifies nothing. After #256 merges, run "
-        "`python3 scripts/review_refs.py check --at <merge commit>`; if it is clean, set `after` in `changemap-data.json` "
-        "to that commit (the dashboard links follow it), otherwise fix the references it lists first, then re-run `build`.",
+        f"`before` is upstream `main` at `{data['before'][:7]}`, before #256; `after` is `{data['after'][:7]}`, a commit of "
+        "upstream `main` after #256 was merged (and client 4.38 released). Both stay reachable, so `check` verifies "
+        "every reference. When `main` moves on (the documentation and the client change), run "
+        "`python3 scripts/review_refs.py check --at <new commit>`; fix the references it lists (or answer the questions "
+        "they belong to), then set `after` in `changemap-data.json` to that commit (the dashboard links follow it) "
+        "and re-run `build`.",
         "",
     ]
 
