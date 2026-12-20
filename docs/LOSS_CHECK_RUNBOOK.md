@@ -69,7 +69,15 @@ curl -s -o /dev/null -w '%{http_code}\n' \
 
 ## Week one: `log`
 
-Run `log` for at least 7 days. Watch `GET /api/admin/loss_ratchet?secret=…`:
+Run `log` for at least 7 days. Watch `GET /api/admin/loss_ratchet`. The admin
+routes take the secret in the `X-Admin-Secret` header; `?secret=` still works
+but it ends up in proxy logs and shell history, so don't use it:
+
+```sh
+curl -H "X-Admin-Secret: $CROWDGPT_ADMIN_SECRET" https://server.crowdgpt.net/api/admin/loss_ratchet
+```
+
+In it:
 
 - `lastAcceptedLoss` / `lastAcceptedStep` advance every round.
 - `recent` should show small negative deltas — the model improving.
@@ -87,13 +95,13 @@ Run `log` for at least 7 days. Watch `GET /api/admin/loss_ratchet?secret=…`:
    until a second, independent evaluator exists; set `0` only then, because
    `0` plus a broken evaluator rejects every round forever.
 4. Flip at a round boundary:
-   `POST /api/admin/loss_ratchet?secret=…&mode=enforce`
+   `POST /api/admin/loss_ratchet?mode=enforce` with the same header
    (or set `CROWDGPT_LOSS_CHECK_MODE=enforce` and restart — the admin call is
    reversible without a restart).
 
 ## Rollback
 
-`POST /api/admin/loss_ratchet?secret=…&mode=log` — the next round is measured
+`POST /api/admin/loss_ratchet?mode=log` (same header): the next round is measured
 and logged again, no rollback fires. `mode=off` stops measuring entirely.
 Both are one request and need no deploy.
 

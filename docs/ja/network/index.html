@@ -12,7 +12,7 @@
 <link rel="icon" type="image/svg+xml" href="../../static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
-<link rel="stylesheet" href="../../static/site.css">
+<link rel="stylesheet" href="../../static/site.css?v=00ef095c183b">
 </head>
 <body class="network">
 <a class="skip" href="#main">本文へ移動</a>
@@ -25,7 +25,7 @@
 <main id="main"><div class="page"><h1>ネットワークの現在</h1>
 <p class="live" style="margin:14px 0 26px" data-n="when">数字を読み込み中</p>
 <dl class="nums"><div><dt>学習中のコンピューター</dt><dd data-n="computers">–</dd></div><div><dt>24 時間に終わったタスク</dt><dd data-n="day">–</dd></div><div><dt>モデルへの変更</dt><dd data-n="step">–</dd></div><div><dt>処理したトークン</dt><dd data-n="tokens">–</dd></div></dl>
-<section class="sec"><h2>1 時間ごとに終わったタスク</h2><p>直近 24 時間です。1 つのタスクは 2 台のコンピューターが行い、結果が一致すると数に入ります。いま、<span data-n="working">–</span> 件のタスクが進んでいます。</p><div class="chart" id="hours"></div></section>
+<section class="sec"><h2>1 時間ごとに終わったタスク</h2><p>1 つのタスクは 2 台のコンピューターが行い、結果が一致すると数に入ります。いま、<span data-n="working">–</span> 件のタスクが進んでいます。</p><fieldset class="theme" id="hours-range"><legend>期間</legend><label><input type="radio" name="hours-range" value="day" checked><span>24 時間</span></label><label><input type="radio" name="hours-range" value="all"><span>最初から</span></label></fieldset><div class="chart" id="hours"></div></section>
 <section class="sec"><h2>モデルの予想は当たりやすくなっています</h2><p>線はラウンドごとの平均<a href="../../ja/docs/glossary/index.html#loss">損失</a>で、次に実際に来た単語にモデルがどれだけ驚いたかを表します。低いほど良い値です。このグラフの最初では、<span data-n="choices-first">363</span> 語の中から選ぶのと同じくらい分からずにいました。直近の 1 ラウンドでは、<span data-n="choices">–</span> です。</p><div class="chart" id="loss"></div><p class="live">学習に使った文章で測った値です。まだ見たことのない文章でどれくらいできるかは分かりません。</p></section>
 <section class="sec"><h2>このバージョンの進み具合</h2><p>Crowd-v1.6 は 1000 億トークンで学習する予定で、十億トークン単位では <span data-n="goal">–</span> まで終わりました。</p><div class="bar" data-bar><i></i></div><p>組になった 2 台の両方が数に入るので、モデルが目にした違う文章はおよそ半分になります。<a href="../../ja/roadmap/index.html">これまでのモデル</a></p></section>
 <div class="split"><section class="sec"><h2>どんなコンピューターで学習しているか</h2><p>相手を待っているコンピューターと、タスクに取り組んでいるコンピューターです。組は、似たハードウェアの間でしか作られません。</p><ul class="bars" id="hardware"></ul></section>
@@ -37,9 +37,9 @@
 <fieldset class="theme"><legend>配色</legend><label><input type="radio" name="theme" value="" checked><span>システム</span></label><label><input type="radio" name="theme" value="light"><span>ライト</span></label><label><input type="radio" name="theme" value="dark"><span>ダーク</span></label></fieldset></div>
 <nav aria-label="参加する"><h2>参加する</h2><a href="../../ja/install/index.html">インストール</a><a href="../../ja/docs/first-task/index.html">はじめてのタスク</a><a href="../../ja/docs/is-it-safe/index.html">安全ですか？</a><a href="../../ja/docs/uninstall/index.html">停止・アンインストール</a><a href="../../ja/give-text/index.html">学習用の文章を提供する</a></nav>
 <nav aria-label="知る"><h2>知る</h2><a href="../../ja/docs/what-is-crowdgpt/index.html">CrowdGPT とは</a><a href="../../ja/docs/tasks/index.html">タスクのしくみ</a><a href="../../ja/docs/limits/index.html">既知の課題</a><a href="../../ja/network/index.html">ネットワークの現在</a><a href="../../ja/docs/questions/index.html">よくある質問</a></nav>
-<nav aria-label="プロジェクト"><h2>プロジェクト</h2><a href="../../ja/roadmap/index.html">ロードマップ</a><a href="../../ja/people/index.html">参加者</a><a href="../../ja/contact/index.html">連絡先</a><a href="https://github.com/Vxtzq/CrowdGPT">プログラムのコード</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">サーバーのコード</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face のモデル</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Hugging Face の学習用文章</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
+<nav aria-label="プロジェクト"><h2>プロジェクト</h2><a href="../../ja/roadmap/index.html">ロードマップ</a><a href="../../ja/changelog/index.html">変更履歴</a><a href="../../ja/people/index.html">参加者</a><a href="../../ja/contact/index.html">連絡先</a><a href="https://github.com/Vxtzq/CrowdGPT">プログラムのコード</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">サーバーのコード</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face のモデル</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Hugging Face の学習用文章</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="検索"><form method="dialog"><input id="q" type="search" placeholder="ドキュメントを検索" autocomplete="off" spellcheck="false" aria-label="ドキュメントを検索" aria-controls="hits"><button class="close" value="close">閉じる</button></form><div id="hits" role="listbox" aria-label="検索結果"></div><p class="hint" aria-live="polite"></p></dialog>
-<script src="../../static/lang/ja.js"></script>
-<script src="../../static/site.js"></script>
+<script src="../../static/lang/ja.js?v=d44adc37af03"></script>
+<script src="../../static/site.js?v=0ba78446be60b"></script>
 </body>
 </html>

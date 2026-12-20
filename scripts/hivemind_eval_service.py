@@ -46,6 +46,7 @@ import math
 import os
 import sys
 import urllib.parse
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -270,7 +271,8 @@ def resolve_local_path(url: str) -> Path:
     if parsed.scheme == "file":
         if parsed.netloc not in ("", "localhost"):
             raise ValueError(f"file URL host must be empty or localhost: {value!r}")
-        path = urllib.parse.unquote(parsed.path)
+        # url2pathname, not just unquote: it also turns a Windows file URL path (/C:/x) into C:\x
+        path = urllib.request.url2pathname(parsed.path)
         if not path:
             raise ValueError(f"file URL has no path: {value!r}")
         return Path(path)

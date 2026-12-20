@@ -34,7 +34,7 @@
 <form id="c-new" method="post" hidden><fieldset disabled><h2>创建账号</h2>
 <label class="field" for="c-name2">账号名<input id="c-name2" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="20" pattern="[\p{L}\p{N}_\-]+" required><small>3 到 20 个字母、数字、- 或 _。所有人都能在“人员”页面上看到它。</small></label>
 <label class="field" for="c-mail">邮箱<input id="c-mail" type="email" autocomplete="email" required><small>它不会显示在网站上。</small></label>
-<label class="field" for="c-pass2">密码<input id="c-pass2" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>至少 6 个字符。选一个你在别处没用过的密码。</small></label>
+<label class="field" for="c-pass2">密码<input id="c-pass2" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>至少 8 个字符。选一个你在别处没用过的密码。</small></label>
 <button class="press">创建账号</button><p class="c-say" role="status"></p>
 <p>已经有账号了？ <button type="button" class="plain-button" data-to="c-login">登录</button></p></fieldset></form>
 <form id="c-lost" method="post" hidden><fieldset disabled><h2>忘记密码了？</h2>
@@ -50,7 +50,6 @@
 <dl class="nums" id="c-nums"></dl>
 <section class="sec" data-live><h2>从你的电脑到模型</h2><p class="live" id="c-act-say"></p>
 <div class="act" id="c-act"></div>
-<ul class="key c-key"><li><i class="k-mine"></i>已在模型中</li><li><i class="k-you"></i>正在等另一台电脑</li><li><i class="k-all"></i>没有被使用</li></ul>
 <h3 id="c-way-title"></h3><ol class="way" id="c-way"></ol></section>
 <section class="sec" data-live><h2>你的速度在所有人中的位置</h2><p class="live" id="c-swarm-say"></p><div class="swarm" id="c-swarm"></div></section>
 <section class="sec" data-live id="c-race-sec"><h2>下一个名次</h2><p class="live" id="c-race-say"></p><div class="race" id="c-race"></div></section>
@@ -68,7 +67,7 @@
 <label class="field" for="c-s-p2">你的密码<input id="c-s-p2" name="password" type="password" autocomplete="current-password" required></label></form></section>
 <section data-set="newPassword"><h2>密码</h2><p class="c-value">不显示</p><button type="button" class="talk">修改</button>
 <form hidden method="post"><label class="field" for="c-s-p3">你现在的密码<input id="c-s-p3" name="password" type="password" autocomplete="current-password" required></label>
-<label class="field" for="c-s-new">新密码<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>至少 6 个字符。选一个你在别处没用过的密码。</small></label>
+<label class="field" for="c-s-new">新密码<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>至少 8 个字符。选一个你在别处没用过的密码。</small></label>
 <label class="check" for="c-s-out"><input id="c-s-out" name="logoutOthers" type="checkbox"><span>同时退出我其他电脑上的登录。在你重新登录之前，它们会停止训练。</span></label></form></section>
 <section data-set="others"><h2>其他电脑</h2><p class="c-value">退出除这里以外所有地方的登录</p><button type="button" class="talk">退出登录</button>
 <form hidden method="post"><p class="c-help">如果你丢了一台电脑，或者在不属于你的电脑上登录过，就用这个。用这个账号的其他所有电脑都会停止训练，直到你在上面重新登录。</p></form></section>
@@ -78,7 +77,7 @@
 <fieldset class="theme"><legend>颜色</legend><label><input type="radio" name="theme" value="" checked><span>跟随系统</span></label><label><input type="radio" name="theme" value="light"><span>浅色</span></label><label><input type="radio" name="theme" value="dark"><span>深色</span></label></fieldset></div>
 <nav aria-label="参与"><h2>参与</h2><a href="../../zh/install/index.html">安装</a><a href="../../zh/docs/first-task/index.html">你的第一个任务</a><a href="../../zh/docs/is-it-safe/index.html">安全吗？</a><a href="../../zh/docs/uninstall/index.html">停止或卸载</a><a href="../../zh/give-text/index.html">提供学习用的文本</a></nav>
 <nav aria-label="了解"><h2>了解</h2><a href="../../zh/docs/what-is-crowdgpt/index.html">CrowdGPT 是什么</a><a href="../../zh/docs/tasks/index.html">任务是怎样进行的</a><a href="../../zh/docs/limits/index.html">已知的不足</a><a href="../../zh/network/index.html">网络现状</a><a href="../../zh/docs/questions/index.html">常见问题</a></nav>
-<nav aria-label="项目"><h2>项目</h2><a href="../../zh/roadmap/index.html">路线图</a><a href="../../zh/people/index.html">人员</a><a href="../../zh/contact/index.html">联系</a><a href="https://github.com/Vxtzq/CrowdGPT">程序代码</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">服务器代码</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face 上的模型</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Hugging Face 上的训练文本</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
+<nav aria-label="项目"><h2>项目</h2><a href="../../zh/roadmap/index.html">路线图</a><a href="../../zh/changelog/index.html">更新记录</a><a href="../../zh/people/index.html">人员</a><a href="../../zh/contact/index.html">联系</a><a href="https://github.com/Vxtzq/CrowdGPT">程序代码</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">服务器代码</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face 上的模型</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Hugging Face 上的训练文本</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="搜索"><form method="dialog"><input id="q" type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档" aria-controls="hits"><button class="close" value="close">关闭</button></form><div id="hits" role="listbox" aria-label="搜索结果"></div><p class="hint" aria-live="polite"></p></dialog>
 <script src="../../static/lang/zh.js"></script>
 <script src="../../static/console.js"></script>

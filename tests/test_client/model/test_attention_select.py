@@ -38,7 +38,7 @@ class _Clean(unittest.TestCase):
         client.kernel_select._reset_attention_choice()
         self._env = mock.patch.dict(os.environ, {}, clear=False)
         self._env.start()
-        for k in ("CROWDGPT_ATTN", "CROWDGPT_COMPILE_BACKEND", "CROWDGPT_ROCM_SDPA"):
+        for k in ("CROWDGPT_ATTN", "CROWDGPT_COMPILE_BACKEND", "CROWDGPT_ROCM_SDPA", "CROWDGPT_ATTN_CHUNK"):
             os.environ.pop(k, None)
 
     def tearDown(self):
@@ -78,12 +78,51 @@ class DefaultOrderTest(_Clean):
 
     def test_rocm_follows_the_sdpa_switch(self):
         with mock.patch.object(torch.version, "hip", "7.2", create=True), \
-                mock.patch.object(client.kernels, "_ROCM_SDPA_DEFAULT", "1"):
+                mock.patch.object(client.kernels, "_ROCM_SDPA_DEFAULT", "1"), \
+                mock.patch.object(client.kernels, "_rocm_gfx", return_value="gfx1102"):
             dev = torch.device("cuda", 0)
             os.environ["CROWDGPT_ROCM_SDPA"] = "0"
             self.assertEqual(client.kernel_select._attn_default_order(dev), ["chunked"])
             os.environ["CROWDGPT_ROCM_SDPA"] = "1"
             self.assertEqual(client.kernel_select._attn_default_order(dev), ["sdpa", "chunked"])
+
+    def test_rdna2_prefers_chunked_with_sdpa_fallback(self):
+        # gfx1030 - the measured part - gets chunked first but keeps SDPA as a
+        # fallback; an explicit CROWDGPT_ROCM_SDPA=1 still forces SDPA.
+        with mock.patch.object(torch.version, "hip", "7.2", create=True), \
+                mock.patch.object(client.kernels, "_ROCM_SDPA_DEFAULT", None), \
+                mock.patch.object(client.kernels, "_rocm_gfx", return_value="gfx1030"):
+            dev = torch.device("cuda", 0)
+            os.environ.pop("CROWDGPT_ROCM_SDPA", None)
+            self.assertEqual(client.kernel_select._attn_default_order(dev), ["chunked", "sdpa"])
+            os.environ["CROWDGPT_ROCM_SDPA"] = "1"
+            self.assertEqual(client.kernel_select._attn_default_order(dev), ["sdpa", "chunked"])
+
+    def test_other_rdna2_dies_keep_sdpa_until_measured(self):
+        # Only gfx1030 defaults to chunked; gfx1031 and the smaller-cache dies opt in
+        # through CROWDGPT_ROCM_SDPA=0, which lands on the same chunked-first order.
+        with mock.patch.object(torch.version, "hip", "7.2", create=True), \
+                mock.patch.object(client.kernels, "_ROCM_SDPA_DEFAULT", None), \
+                mock.patch.object(client.kernels, "_rocm_gfx", return_value="gfx1031"):
+            dev = torch.device("cuda", 0)
+            os.environ.pop("CROWDGPT_ROCM_SDPA", None)
+            self.assertEqual(client.kernel_select._attn_default_order(dev), ["sdpa", "chunked"])
+            os.environ["CROWDGPT_ROCM_SDPA"] = "0"
+            self.assertEqual(client.kernel_select._attn_default_order(dev), ["chunked", "sdpa"])
+
+    def test_chunk_cs_tracks_rdna2_infinity_cache(self):
+        want = {"gfx1030": 256, "gfx1031": 256, "gfx1032": 128, "gfx1033": 128,
+                "gfx1034": 128, "gfx1102": 64, "gfx906": 64, "": 64}
+        for gfx, expect in want.items():
+            with mock.patch.object(client.kernels, "_rocm_gfx", return_value=gfx), \
+                    mock.patch.object(client.kernels, "_ROCM_CHUNK_CS", None):
+                self.assertEqual(client.kernels._rocm_chunk_cs(), expect, gfx)
+
+    def test_chunk_cs_env_override_beats_the_arch(self):
+        with mock.patch.object(client.kernels, "_rocm_gfx", return_value="gfx1030"), \
+                mock.patch.object(client.kernels, "_ROCM_CHUNK_CS", None), \
+                mock.patch.dict(os.environ, {"CROWDGPT_ATTN_CHUNK": "512"}):
+            self.assertEqual(client.kernels._rocm_chunk_cs(), 512)
 
     def test_mx250_device_uses_its_kernel(self):
         dev = torch.device("cuda", 0)
@@ -135,7 +174,8 @@ class SelectTest(_Clean):
 
     def test_fastest_times_every_candidate(self):
         os.environ["CROWDGPT_ATTN"] = "fastest"
-        fake = {"sdpa": 0.03, "sdpa_expanded": 0.02, "chunked": 0.01, "sdpa_chunkbwd": 0.04, "flash_metal": 0.05}
+        fake = {"sdpa": 0.03, "sdpa_expanded": 0.02, "chunked": 0.01, "sdpa_chunkbwd": 0.04, "flash_metal": 0.05,
+                "mlx_metal": 0.06}
         with mock.patch.object(client.kernel_select, "_attn_probe", side_effect=lambda n, *a, **kw: fake[n]):
             self.assertEqual(client.kernel_select._select_attention(CPU, 64), "chunked")
         self.assertEqual(set(client.kernel_select._ATTN_REPORT[("cpu", None)]["tried"]), set(fake))
@@ -160,6 +200,30 @@ class SelectTest(_Clean):
         with mock.patch.dict(client.kernels._ATTN_KERNELS, {"sdpa": lambda q, k, v: client.kernels._attn_sdpa(q, k, v) * 1.1}):
             with self.assertRaises(ValueError):
                 client.kernel_select._attn_probe("sdpa", CPU, 32, torch.float32)
+
+    def test_probe_rejects_a_wrong_gradient_past_one_backward_block(self):
+        class BadGradPastBlock(torch.autograd.Function):
+            """Right forward everywhere; gradients 10% off once the sequence is past 512 tokens."""
+            @staticmethod
+            def forward(ctx, x, long):
+                ctx.long = long
+                return x.view_as(x)
+
+            @staticmethod
+            def backward(ctx, g):
+                return (g * 1.1 if ctx.long else g), None
+
+        def kernel(q, k, v):
+            long = q.size(2) > 512
+            return client.kernels._attn_sdpa(*(BadGradPastBlock.apply(t, long) for t in (q, k, v)))
+
+        with mock.patch.dict(client.kernels._ATTN_KERNELS, {"sdpa": kernel}):
+            client.kernel_select._attn_probe("sdpa", CPU, 512, torch.float32)      # a 512-token check can't see it
+            with self.assertRaisesRegex(ValueError, "gradient"):
+                client.kernel_select._attn_probe("sdpa", CPU, 1024, torch.float32)
+
+    def test_probe_accepts_correct_gradients_at_length(self):
+        client.kernel_select._attn_probe("sdpa", CPU, 1024, torch.float32)
 
 
 class ForwardTest(_Clean):

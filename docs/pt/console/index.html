@@ -34,7 +34,7 @@
 <form id="c-new" method="post" hidden><fieldset disabled><h2>Criar uma conta</h2>
 <label class="field" for="c-name2">Nome da conta<input id="c-name2" autocomplete="username" autocapitalize="none" spellcheck="false" minlength="3" maxlength="20" pattern="[\p{L}\p{N}_\-]+" required><small>De 3 a 20 letras, números, - ou _. Toda a gente o vê na página Pessoas.</small></label>
 <label class="field" for="c-mail">Email<input id="c-mail" type="email" autocomplete="email" required><small>Não aparece no site.</small></label>
-<label class="field" for="c-pass2">Palavra-passe<input id="c-pass2" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>Pelo menos 6 caracteres. Escolhe uma que não uses em mais lado nenhum.</small></label>
+<label class="field" for="c-pass2">Palavra-passe<input id="c-pass2" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>Pelo menos 8 caracteres. Escolhe uma que não uses em mais lado nenhum.</small></label>
 <button class="press">Criar conta</button><p class="c-say" role="status"></p>
 <p>Já tens uma? <button type="button" class="plain-button" data-to="c-login">Entrar</button></p></fieldset></form>
 <form id="c-lost" method="post" hidden><fieldset disabled><h2>Esqueceste a palavra-passe?</h2>
@@ -50,7 +50,6 @@
 <dl class="nums" id="c-nums"></dl>
 <section class="sec" data-live><h2>Do teu computador para o modelo</h2><p class="live" id="c-act-say"></p>
 <div class="act" id="c-act"></div>
-<ul class="key c-key"><li><i class="k-mine"></i>No modelo</li><li><i class="k-you"></i>À espera do outro computador</li><li><i class="k-all"></i>Não usado</li></ul>
 <h3 id="c-way-title"></h3><ol class="way" id="c-way"></ol></section>
 <section class="sec" data-live><h2>A tua velocidade entre as de toda a gente</h2><p class="live" id="c-swarm-say"></p><div class="swarm" id="c-swarm"></div></section>
 <section class="sec" data-live id="c-race-sec"><h2>O lugar seguinte</h2><p class="live" id="c-race-say"></p><div class="race" id="c-race"></div></section>
@@ -68,7 +67,7 @@
 <label class="field" for="c-s-p2">A tua palavra-passe<input id="c-s-p2" name="password" type="password" autocomplete="current-password" required></label></form></section>
 <section data-set="newPassword"><h2>Palavra-passe</h2><p class="c-value">Não é mostrada</p><button type="button" class="talk">Mudar</button>
 <form hidden method="post"><label class="field" for="c-s-p3">A palavra-passe que tens agora<input id="c-s-p3" name="password" type="password" autocomplete="current-password" required></label>
-<label class="field" for="c-s-new">Palavra-passe nova<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="6" maxlength="128" required><small>Pelo menos 6 caracteres. Escolhe uma que não uses em mais lado nenhum.</small></label>
+<label class="field" for="c-s-new">Palavra-passe nova<input id="c-s-new" name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128" required><small>Pelo menos 8 caracteres. Escolhe uma que não uses em mais lado nenhum.</small></label>
 <label class="check" for="c-s-out"><input id="c-s-out" name="logoutOthers" type="checkbox"><span>Terminar também a sessão nos meus outros computadores. Deixam de treinar até voltares a entrar neles.</span></label></form></section>
 <section data-set="others"><h2>Outros computadores</h2><p class="c-value">Terminar a sessão em todo o lado menos aqui</p><button type="button" class="talk">Terminar sessão</button>
 <form hidden method="post"><p class="c-help">Usa isto se perdeste um computador ou entraste num que não é teu. Todos os outros computadores com esta conta deixam de treinar até voltares a entrar neles.</p></form></section>
@@ -78,7 +77,7 @@
 <fieldset class="theme"><legend>Cores</legend><label><input type="radio" name="theme" value="" checked><span>Sistema</span></label><label><input type="radio" name="theme" value="light"><span>Claro</span></label><label><input type="radio" name="theme" value="dark"><span>Escuro</span></label></fieldset></div>
 <nav aria-label="Participar"><h2>Participar</h2><a href="../../pt/install/index.html">Instalar</a><a href="../../pt/docs/first-task/index.html">A tua primeira tarefa</a><a href="../../pt/docs/is-it-safe/index.html">É seguro?</a><a href="../../pt/docs/uninstall/index.html">Parar ou desinstalar</a><a href="../../pt/give-text/index.html">Dar texto para aprender</a></nav>
 <nav aria-label="Compreender"><h2>Compreender</h2><a href="../../pt/docs/what-is-crowdgpt/index.html">O que é o CrowdGPT</a><a href="../../pt/docs/tasks/index.html">Como funciona uma tarefa</a><a href="../../pt/docs/limits/index.html">O que ainda falha</a><a href="../../pt/network/index.html">A rede agora</a><a href="../../pt/docs/questions/index.html">Perguntas comuns</a></nav>
-<nav aria-label="Projeto"><h2>Projeto</h2><a href="../../pt/roadmap/index.html">Plano</a><a href="../../pt/people/index.html">Pessoas</a><a href="../../pt/contact/index.html">Contacto</a><a href="https://github.com/Vxtzq/CrowdGPT">Código do programa</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">Código do servidor</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Modelo no Hugging Face</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Texto de treino no Hugging Face</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
+<nav aria-label="Projeto"><h2>Projeto</h2><a href="../../pt/roadmap/index.html">Plano</a><a href="../../pt/changelog/index.html">Registo de alterações</a><a href="../../pt/people/index.html">Pessoas</a><a href="../../pt/contact/index.html">Contacto</a><a href="https://github.com/Vxtzq/CrowdGPT">Código do programa</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">Código do servidor</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Modelo no Hugging Face</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Texto de treino no Hugging Face</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="Pesquisar"><form method="dialog"><input id="q" type="search" placeholder="Pesquisar na documentação" autocomplete="off" spellcheck="false" aria-label="Pesquisar na documentação" aria-controls="hits"><button class="close" value="close">Fechar</button></form><div id="hits" role="listbox" aria-label="Resultados"></div><p class="hint" aria-live="polite"></p></dialog>
 <script src="../../static/lang/pt.js"></script>
 <script src="../../static/console.js"></script>

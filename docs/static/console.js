@@ -13,7 +13,7 @@ addEventListener('DOMContentLoaded', () => {
   }
 
   // ---- words
-  const LATER = tr('The server can’t be reached right now. Try again in a moment.'), WORDS = { 'Username taken': tr('That name is already taken.'), 'Email registered': tr('There is already an account with this email.'), 'Username 3-20 chars': tr('The name needs 3 to 20 characters.'), 'Invalid chars': tr('The name can only have letters, numbers, - and _.'), 'Prohibited words': tr('Please choose another name.'), 'Invalid email': tr('Check the email address.'), 'Password too short': tr('The password needs at least 6 characters.') }
+  const LATER = tr('The server can’t be reached right now. Try again in a moment.'), WORDS = { 'Username taken': tr('That name is already taken.'), 'Email registered': tr('There is already an account with this email.'), 'Username 3-20 chars': tr('The name needs 3 to 20 characters.'), 'Invalid chars': tr('The name can only have letters, numbers, - and _.'), 'Prohibited words': tr('Please choose another name.'), 'Invalid email': tr('Check the email address.'), 'Password too short': tr('The password needs at least 8 characters.') }
   const why = (e, fresh) => e.status === 401 ? tr('That name and password don’t match.') : e.status === 403 ? (fresh ? tr('That name can’t be used.') : tr('This account is suspended.')) : e.status === 429 ? (fresh ? tr('Too many tries from your connection. Try again in an hour.') : tr('Too many tries. Wait ten minutes and try again.')) : WORDS[e.message] || LATER
   // a text that depends on a number: the build finds both forms of every many(...) call, and each language picks its own with PluralRules
   const rule = new Intl.PluralRules(LANG), many = (n, one, more, v = {}) => tr(rule.select(n) === 'one' ? one : more, { n: num(n), ...v })
@@ -53,45 +53,30 @@ addEventListener('DOMContentLoaded', () => {
   const hex = (x, y, r) => { const h = r * .866, s = r / 2; return `M${(x - r).toFixed(1)} ${y.toFixed(1)}L${(x - s).toFixed(1)} ${(y - h).toFixed(1)}H${(x + s).toFixed(1)}L${(x + r).toFixed(1)} ${y.toFixed(1)}L${(x + s).toFixed(1)} ${(y + h).toFixed(1)}H${(x - s).toFixed(1)}Z` }
   const tells = (node, f) => { node.onpointermove = e => showTip(e.clientX, e.clientY, ...f()); node.onpointerleave = hideTip; return node }
   let chosen = null
-  // ---- your activity: a honeycomb wall of small hexagons, one per stretch of time (first row, then second)
-  const hexP = (x, y, r) => { const w = r * .866, s = r / 2; return `M${x.toFixed(1)} ${(y - r).toFixed(1)}L${(x + w).toFixed(1)} ${(y - s).toFixed(1)}V${(y + s).toFixed(1)}L${x.toFixed(1)} ${(y + r).toFixed(1)}L${(x - w).toFixed(1)} ${(y + s).toFixed(1)}V${(y - s).toFixed(1)}Z` }
+  // ---- your latest results: a plain table; a row selects the result the way list below follows
   const act = (log, now) => {
-    // the page may still be a cached copy from before the activity was redrawn (id c-river, class river)
+    // the page may still be a cached copy from before the activity was redrawn (id c-river)
     const box = $('#c-act') || $('#c-river'), say = $('#c-act-say') || $('#c-river-say'); if (!box) return
     box.classList.add('act')
-    const W = box.clientWidth, seen = now - log.from, hours = Math.min(seen / 3600, W > 900 ? 24 : W > 600 ? 5 : 3), from = now - hours * 3600, span = now - from
-    const list = log.mine.filter(p => p.me.ts >= from), joined = list.filter(p => p.passed).length
-    const hw = W < 480 ? 14 : W < 820 ? 16 : 18, gap = 2, rows = 2
-    const r = hw / Math.sqrt(3), dx = hw + gap, dy = 1.5 * r + gap * .866
-    const cols = Math.max(4, Math.floor((W - hw / 2) / dx)), N = cols * rows, step = span / N
-    const total = (cols - 1) * dx + dx / 2 + hw, x0 = (W - total) / 2 + hw / 2, padT = 2, H = Math.ceil(padT + 2 * r + (rows - 1) * dy + 28)
-    const cx = i => x0 + (i % cols) * dx + (Math.floor(i / cols) % 2 ? dx / 2 : 0), cy = i => padT + r + Math.floor(i / cols) * dy
-    const bins = Array.from({ length: N }, () => ({ tokens: 0, model: 0, waiting: 0, dropped: 0, tasks: [] }))
-    const bucketOf = p => Math.min(N - 1, Math.max(0, Math.floor((p.me.ts - from) / step)))
-    for (const p of list) { const b = bins[bucketOf(p)]; b.tokens += p.tokens; b.tasks.push(p); b[p.dropped ? 'dropped' : p.passed ? 'model' : 'waiting'] += p.tokens }
-    const high = Math.max(1, ...bins.map(b => b.tokens))
-    const pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'group', 'aria-label': tr('Your activity over time: one hexagon per stretch of time. Use the left and right arrow keys to go through your results.') })
-    const tick = Math.max(1, Math.ceil(cols / Math.max(2, Math.floor(W / 110))))
-    for (let j = 0; j < cols; j += tick) { const i = (rows - 1) * cols + j, x = cx(i); if (x < W - 55) pic.append(svg('text', { x: x < 30 ? 0 : x, y: H - 6, 'text-anchor': x < 30 ? 'start' : 'middle' }, at(from + i * step))) }
-    pic.append(svg('text', { x: W, y: H - 6, 'text-anchor': 'end' }, tr('Now')))
-    const marks = new Map(), pick = (p, own) => { if (own) chosen = p.id; for (const [i, g] of marks) { const on = i === bucketOf(p); g.setAttribute('aria-pressed', on); g.setAttribute('tabindex', on ? 0 : -1) } way(p, p === list.at(-1), now) }
-    bins.forEach((b, i) => {
-      const kinds = b.model ? 'g' : b.waiting ? 'you' : b.dropped ? 'off' : 'none', hx = svg('path', { class: 'hex ' + kinds, d: hexP(cx(i), cy(i), r) })
-      hx.style.setProperty('--d', Math.round(i / N * 450) + 'ms')
-      if (!b.tokens) { pic.append(hx); return }
-      hx.setAttribute('fill-opacity', (0.3 + 0.7 * b.tokens / high).toFixed(2))
-      const g = svg('g', { class: 'task', role: 'button', tabindex: -1, 'aria-pressed': 'false', 'aria-label': glue(tr('{a} to {b}', { a: at(from + i * step), b: at(from + (i + 1) * step) }), tr('{x} tokens', { x: short(b.tokens) }), many(b.tasks.length, '{n} task', '{n} tasks')) })
-      g.append(hx)
-      tells(g, () => [tr('{a} to {b}', { a: at(from + i * step), b: at(from + (i + 1) * step) }), tr('{x} tokens', { x: short(b.tokens) }), many(b.tasks.length, '{n} task', '{n} tasks')])
-      g.onclick = () => { const ts = b.tasks, k = ts.findIndex(q => q.id === chosen); pick(ts[k < 0 ? ts.length - 1 : (k + 1) % ts.length], true) }
-      g.onkeydown = e => { const k = list.findIndex(q => q.id === chosen), to = { ArrowRight: k + 1, ArrowLeft: k - 1, Home: 0, End: list.length - 1 }[e.key]; if (to !== undefined && list[to]) { e.preventDefault(); pick(list[to], true); marks.get(bucketOf(list[to]))?.focus() } else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); g.onclick() } }
-      marks.set(i, g); pic.append(g)
+    const W = box.clientWidth, seen = now - log.from, hours = Math.min(seen / 3600, W > 900 ? 24 : W > 600 ? 5 : 3), from = now - hours * 3600
+    const list = log.mine.filter(p => p.me.ts >= from), joined = list.filter(p => p.passed).length, shown = Math.max(1, Math.round(hours))
+    say.textContent = list.length ? glue(many(shown, 'The last hour.', 'The last {n} hours.'), many(joined, '{n} result of yours joined the model, out of {all} from everybody.', '{n} results of yours joined the model, out of {all} from everybody.', { all: num(log.all.filter(p => p.passed > from).length) }), tr('Choose a result to follow it.')) : many(shown, 'None of your results arrived in the last hour.', 'None of your results arrived in the last {n} hours.')
+    const pick = p => way(p, p === list.at(-1), now)
+    const recent = [...list].sort((a, b) => b.me.ts - a.me.ts).slice(0, 12)
+    const rows = recent.map(p => {
+      const r = el('tr', { className: 'act-row', tabIndex: 0 },
+        el('td', { textContent: at(p.me.ts) }),
+        el('td', { textContent: short(p.tokens) }),
+        el('td', { className: p.dropped ? 'off' : p.passed ? 'g' : 'you', textContent: p.dropped ? tr('Not used') : p.passed ? tr('In the model') : tr('Waiting for the other computer') }))
+      r.setAttribute('aria-pressed', p.id === chosen ? 'true' : 'false')
+      r.onclick = () => { chosen = p.id; act(log, now) }
+      r.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); r.onclick() } }
+      return r
     })
-    box.replaceChildren(pic); box.classList.toggle('first', !box.dataset.done); box.dataset.done = 1
-    let busy = 0, until = from; for (const p of [...list].sort((a, b) => a.start - b.start)) { busy += Math.max(0, p.me.ts - Math.max(until, p.start)); until = Math.max(until, p.me.ts) }
-    const shown = Math.max(1, Math.round(hours))
-    say.textContent = list.length ? glue(many(shown, 'The last hour.', 'The last {n} hours.'), many(joined, '{n} result of yours joined the model, out of {all} from everybody.', '{n} results of yours joined the model, out of {all} from everybody.', { all: num(log.all.filter(p => p.passed > from).length) }), tr('You were training {p} of that time.', { p: pct(Math.min(1, busy / Math.max(1, (list.at(-1)?.me.ts || now) - from))) }), tr('Choose a result to follow it.')) : many(shown, 'None of your results arrived in the last hour.', 'None of your results arrived in the last {n} hours.')
-    const p = list.find(q => q.id === chosen) || list.at(-1); $('#c-way').hidden = $('#c-way-title').hidden = !p; if (p) pick(p, false)
+    box.replaceChildren(el('table', { className: 'act-lb' },
+      el('thead', {}, el('tr', {}, el('th', { textContent: tr('Time') }), el('th', { textContent: tr('Tokens') }), el('th', { textContent: tr('State') }))),
+      el('tbody', {}, ...rows)))
+    const p = list.find(q => q.id === chosen) || list.at(-1); $('#c-way').hidden = $('#c-way-title').hidden = !p; if (p) pick(p)
   }
 
   // ---- one result, from start to publication
@@ -109,18 +94,24 @@ addEventListener('DOMContentLoaded', () => {
   const swarm = (log, now) => {
     const box = $('#c-swarm'), W = box.clientWidth, all = log.all.flatMap(p => p.subs.map(s => ({ ...s, me: s === p.me }))), mine = all.filter(s => s.me), say = $('#c-swarm-say'); if (all.length < 10) { say.textContent = tr('There aren’t enough results yet to compare.'); return box.replaceChildren() }
     const sp = all.map(s => s.speed).filter(v => v > 0); if (!sp.length) return box.replaceChildren()
-    const lo = Math.log10(Math.min(...sp) * .85), hi = Math.log10(Math.max(...sp) * 1.15), N = W < 520 ? 8 : 14, H = 220, T = 22, Bt = 30, bins = Array.from({ length: N }, () => ({ n: 0, me: 0 }))
+    const lo = Math.log10(Math.min(...sp) * .85), hi = Math.log10(Math.max(...sp) * 1.15), N = W < 520 ? 8 : 14, H = 244, T = 30, Bt = 50, bins = Array.from({ length: N }, () => ({ n: 0, me: 0 }))
     const binOf = v => Math.min(N - 1, Math.max(0, Math.floor((Math.log10(v) - lo) / (hi - lo) * N)))
     for (const s of all) if (s.speed > 0) { const b = bins[binOf(s.speed)]; b.n++; if (s.me) b.me++ }
-    const high = Math.max(1, ...bins.map(b => b.n)), Y = v => T + (1 - v / high) * (H - T - Bt), bw = W / N, pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img' })
-    for (let v = 0; v <= high; v += Math.max(1, Math.ceil(high / 4))) pic.append(svg('line', { class: 'grid', x1: 0, x2: W, y1: Y(v), y2: Y(v) }), svg('text', { x: 0, y: Y(v) - 4 }, String(v)))
-    bins.forEach((b, i) => { if (b.n) pic.append(svg('rect', { class: b.me ? 'g' : 'off', x: i * bw + 1, y: Y(b.n), width: Math.max(1, bw - 2), height: Math.max(1, Y(0) - Y(b.n)), rx: 3 })) })
-    const X = v => (Math.log10(v) - lo) / (hi - lo) * W
-    for (const v of [30, 100, 300, 1000, 3000, 10000, 30000]) if (v > 10 ** lo && v < 10 ** hi) pic.append(svg('text', { x: X(v), y: H - 8, 'text-anchor': 'middle' }, num(v)))
+    // The count axis steps by 1, 2 or 5 times a power of ten and ends on a step above the tallest bar,
+    // its numbers sit in a gutter left of the bars, and both axes say what they count.
+    const nice = r => { const p = 10 ** Math.floor(Math.log10(r)), f = r / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p }
+    const high = Math.max(1, ...bins.map(b => b.n)), step = Math.max(1, nice(high / 4)), top = Math.ceil(high / step) * step, L = 14 + 8.5 * num(top).length
+    const Y = v => T + (1 - v / top) * (H - T - Bt), bw = (W - L) / N, pic = svg('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img' })
+    for (let v = 0; v <= top; v += step) pic.append(svg('line', { class: 'grid', x1: L, x2: W, y1: Y(v), y2: Y(v) }), svg('text', { x: L - 8, y: Y(v) + 5, 'text-anchor': 'end' }, num(v)))
+    pic.append(svg('text', { class: 'ax', x: 0, y: 12 }, tr('Results')), svg('text', { class: 'ax', x: W, y: H - 4, 'text-anchor': 'end' }, tr('Tokens a second')))
+    bins.forEach((b, i) => { if (b.n) pic.append(svg('rect', { class: b.me ? 'g' : 'off', x: L + i * bw + 1, y: Y(b.n), width: Math.max(1, bw - 2), height: Math.max(1, Y(0) - Y(b.n)), rx: 3 })) })
+    const X = v => L + (Math.log10(v) - lo) / (hi - lo) * (W - L)
+    for (const v of [30, 100, 300, 1000, 3000, 10000, 30000]) if (v > 10 ** lo && v < 10 ** hi) pic.append(svg('text', { x: X(v), y: H - 28, 'text-anchor': 'middle' }, num(v)))
     const fastest = mine.length ? Math.max(...mine.map(s => s.speed)) : 0, slower = fastest ? all.filter(s => !s.me && s.speed < fastest).length / Math.max(1, all.length - mine.length) : 0
-    say.textContent = glue(tr('Tokens a second in each result of the last {t}, from start to delivery. One bar is a group of results; the green ones include yours.', { t: span(now - log.from) }), fastest && tr('Your fastest is ahead of {p} of the other results.', { p: pct(slower) }))
+    if (fastest) { const i = binOf(fastest), at = i === 0 ? ['start', L + 1] : i === N - 1 ? ['end', W - 1] : ['middle', L + (i + .5) * bw]; pic.append(svg('text', { class: 'you', x: at[1], y: Y(bins[i].n) - 8, 'text-anchor': at[0] }, tr('Your fastest'))) }
+    say.textContent = glue(tr('Tokens a second in each result of the last {t}, from start to delivery. Each bar counts the results of about the same speed, slower on the left and faster on the right. The green ones include yours.', { t: span(now - log.from) }), fastest && tr('Your fastest is ahead of {p} of the other results.', { p: pct(slower) }))
     pic.setAttribute('aria-label', say.textContent)
-    pic.onpointermove = e => { const b = pic.getBoundingClientRect(), i = Math.min(N - 1, Math.max(0, Math.floor((e.clientX - b.left) / b.width * N))), r = bins[i]; if (!r.n) return hideTip(); showTip(e.clientX, e.clientY, tr('{a} to {b} tokens a second', { a: num(Math.round(10 ** (lo + (hi - lo) * i / N))), b: num(Math.round(10 ** (lo + (hi - lo) * (i + 1) / N))) }), r.me ? many(r.n, '{n} result, {m} of them yours', '{n} results, {m} of them yours', { m: num(r.me) }) : many(r.n, '{n} result', '{n} results')) }
+    pic.onpointermove = e => { const b = pic.getBoundingClientRect(), x = (e.clientX - b.left) / b.width * W; if (x < L) return hideTip(); const i = Math.min(N - 1, Math.max(0, Math.floor((x - L) / bw))), r = bins[i]; if (!r.n) return hideTip(); showTip(e.clientX, e.clientY, tr('{a} to {b} tokens a second', { a: num(Math.round(10 ** (lo + (hi - lo) * i / N))), b: num(Math.round(10 ** (lo + (hi - lo) * (i + 1) / N))) }), r.me ? many(r.n, '{n} result, {m} of them yours', '{n} results, {m} of them yours', { m: num(r.me) }) : many(r.n, '{n} result', '{n} results')) }
     pic.onpointerleave = hideTip; box.replaceChildren(pic)
   }
 
@@ -149,7 +140,7 @@ addEventListener('DOMContentLoaded', () => {
     })
     pic.append(svg('line', { x1: 0, x2: W, y1: H - foot, y2: H - foot })); box.replaceChildren(pic)
     $('#c-rows').replaceChildren(...[...list].reverse().map(d => el('tr', {}, el('td', { textContent: name(d) }), el('td', { textContent: num(d.tokens) }), el('td', { textContent: num(d.tasks) }))))
-    $('#c-sum').textContent = s.totalTokens ? many(s.contributions || 0, '{x} tokens in {n} task since you started. Days are counted in UTC.', '{x} tokens in {n} tasks since you started. Days are counted in UTC.', { x: short(s.totalTokens) }) : tr('Numbers appear after your first task is accepted.')
+    $('#c-sum').textContent = s.totalTokens ? glue(many(s.contributions || 0, '{x} tokens in {n} task since you started. Days are counted in UTC.', '{x} tokens in {n} tasks since you started. Days are counted in UTC.', { x: short(s.totalTokens) }), tr('Each bar is one day, and its height is the number of tokens trained that day.')) : tr('Numbers appear after your first task is accepted.')
   }
 
   // ---- the sentence at the top, and four numbers
@@ -210,7 +201,7 @@ addEventListener('DOMContentLoaded', () => {
   const rows = $$('.c-rows section'), cover = mail => { const [a, b] = String(mail || '').split('@'); return b ? a.slice(0, 2) + '\u2026@' + b : tr('None') }
   const close = () => { for (const r of rows) { $('form', r).reset(); $('form', r).hidden = true; $('.talk', r).hidden = false; $('.c-done', r)?.remove() } }
   const values = () => { if (!me) return; const ready = !!me.example || Array.isArray(me.formerUsernames); $('#c-set-off').hidden = ready; $('#c-v-username').textContent = me.username; $('#c-v-email').textContent = cover(me.email); for (const r of rows) $('.talk', r).disabled = !ready }
-  const SET = { 'Wrong password': tr('That isn’t your password.'), 'Too many name changes; try again later': tr('You changed your name several times this month. Try again in a few weeks.'), 'Too many attempts; try again later': tr('Too many tries. Wait ten minutes and try again.'), 'Password must be 6-128 characters': tr('The password needs 6 to 128 characters.'), 'Invalid password': tr('Choose another password.') }
+  const SET = { 'Wrong password': tr('That isn’t your password.'), 'Too many name changes; try again later': tr('You changed your name several times this month. Try again in a few weeks.'), 'Too many attempts; try again later': tr('Too many tries. Wait ten minutes and try again.'), 'Password must be 8-128 characters': tr('The password needs 8 to 128 characters.'), 'Invalid password': tr('Choose another password.') }
   const DONE = { username: () => tr('Your new name is saved. The People page shows it in a few minutes.'), email: () => tr('Your new email is saved.'), newPassword: b => b.logoutOthers ? tr('Your new password is saved, and your other computers were logged out.') : tr('Your new password is saved. Your other computers keep training.'), others: (b, d) => d.ended ? many(d.ended, 'Done. {n} session was ended.', 'Done. {n} sessions were ended.') : tr('You weren’t logged in anywhere else.') }
   for (const r of rows) {
     const kind = r.dataset.set, form = $('form', r), start = $('.talk', r), say = el('p', { className: 'c-say', role: 'status' }), go = el('button', { className: 'press', textContent: kind === 'others' ? tr('Log out the others') : tr('Save') }), no = el('button', { type: 'button', className: 'plain-button', textContent: tr('Cancel') })

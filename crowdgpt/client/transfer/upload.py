@@ -1,5 +1,5 @@
 """The single background uploader and the upload of one delta file."""
-import gc, os, threading, time
+import gc, io, os, threading, time
 import requests
 
 from crowdgpt.client.core import config, errors
@@ -110,7 +110,7 @@ def _upload_delta_file(srv, h, delta_path, delta_size, meta, emit, se):
                     _hdr = {"Content-Type": "application/octet-stream", **h}
                     if meta.get("deltaCodec", "off") != "ngd1":
                         _hdr["Content-Encoding"] = "gzip"
-                    r = requests.post(f"{srv}/fl/submit", headers=_hdr, data=body, timeout=600); body = None
+                    r = requests.post(f"{srv}/fl/submit", headers=_hdr, data=io.BytesIO(body), timeout=600); body = None
                     if r.status_code in (413, 429, 500, 502, 503, 504, 524):
                         r = chunked_upload.chunked_submit_delta(srv, h, delta_path, meta, emit, se)
                     break

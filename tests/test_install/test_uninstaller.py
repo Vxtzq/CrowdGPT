@@ -17,10 +17,12 @@ def _fake_install(root: Path) -> Path:
     app = root / "share" / "crowdgpt"
     (app / "checkpoints").mkdir(parents=True)
     (app / "checkpoints" / "models--CrowdGPT--Crowd-v1.5").mkdir()
+    (app / "logs").mkdir()
     (app / ".venv" / "bin").mkdir(parents=True)
     for rel in ("client.py", "crowd_diloco.py", ".installed-version",
-                "device_id.json", "settings.json", "hw_probe.json", "token.json",
-                "session.json", "log.txt", "CrowdGPT.pyw", "uninstall.py",
+                "checkpoints/auth_token.json", "checkpoints/device_id.json",
+                "logs/client.log", "logs/client.log.1", "CrowdGPT.pyw",
+                "uninstall.py", "uninstall-quiet.bat", "icon.ico",
                 ".venv/bin/python"):
         (app / rel).write_text("x")
     (app / ".venv" / "bin" / "python").chmod(0o755)
@@ -110,8 +112,8 @@ class RemoveTest(_Base):
         rc, _ = self.lines(keep_data=True)
         self.assertEqual(rc, 0)
         self.assertTrue((self.app / "checkpoints" / "models--CrowdGPT--Crowd-v1.5").is_dir())
-        for name in ("device_id.json", "settings.json", "token.json", "session.json",
-                     "hw_probe.json", "log.txt"):
+        for name in ("checkpoints/auth_token.json", "checkpoints/device_id.json",
+                     "logs/client.log", "logs/client.log.1"):
             self.assertTrue((self.app / name).is_file(), name)
         self.assertFalse((self.app / ".venv").exists())
         self.assertFalse((self.app / "client.py").exists())
@@ -147,13 +149,17 @@ class RemoveTest(_Base):
     def test_dry_run_reports_kept_entries_when_keep_data(self):
         _, out = self.lines(dry_run=True, keep_data=True)
         self.assertTrue(any("would keep" in ln and "checkpoints" in ln for ln in out))
+        self.assertTrue(any("would keep" in ln and "logs" in ln for ln in out))
 
     def test_symlinked_app_dir_unlinks_the_link_only(self):
         target = self.root / "real"
         target.mkdir()
         (target / "client.py").write_text("x")
         link = self.root / "link"
-        link.symlink_to(target)
+        try:
+            link.symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest("creating a symlink is not permitted here (on Windows it needs Developer Mode or admin)")
         with mock.patch.object(uninstall, "app_dir", return_value=link):
             rc, _ = self.lines()
         self.assertEqual(rc, 0)
@@ -203,11 +209,14 @@ class LayoutTest(unittest.TestCase):
         self.assertTrue(any(p.endswith("CrowdGPT.app") for p in paths))
         self.assertTrue(any(p.endswith("crowdgpt-uninstall") for p in paths))
 
-    def test_windows_paths_are_shortcuts(self):
+    def test_windows_paths_cover_shortcuts_and_commands(self):
         with mock.patch.object(uninstall, "IS_WIN", True):
             paths = uninstall.integration_paths()
-        self.assertEqual(len(paths), 2)
-        self.assertTrue(all(p.suffix == ".lnk" for p in paths))
+        self.assertEqual([p.name for p in paths].count("CrowdGPT.lnk"), 2)
+        self.assertIn("crowdgpt.cmd", [p.name for p in paths])
+        self.assertIn("crowdgpt-uninstall.cmd", [p.name for p in paths])
+        self.assertEqual(len(paths), 4)
+        self.assertTrue(all(p.suffix in (".lnk", ".cmd") for p in paths))
 
     def test_hf_cache_follows_hf_home(self):
         with mock.patch.dict("os.environ", {"HF_HOME": "/tmp/hf"}):

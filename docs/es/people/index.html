@@ -12,7 +12,7 @@
 <link rel="icon" type="image/svg+xml" href="../../static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
-<link rel="stylesheet" href="../../static/site.css">
+<link rel="stylesheet" href="../../static/site.css?v=00ef095c183b">
 </head>
 <body class="people">
 <a class="skip" href="#main">Saltar al texto</a>
@@ -26,28 +26,25 @@
 <p class="lead">Gracias a todas las personas que dejan un ordenador encendido para esto, también a las que entrenan sin cuenta y no aparecen en esta lista. Gracias también a quienes escriben el código y a quienes responden preguntas en Discord.</p>
 <section class="sec" style="margin-top:0"><h2>Quién está entrenando</h2>
 <div class="lb-top"><fieldset class="theme" id="period"><legend>Periodo</legend><label><input type="radio" name="period" value="day"><span>Hoy</span></label><label><input type="radio" name="period" value="week" checked><span>7 días</span></label><label><input type="radio" name="period" value="all"><span>Desde el principio</span></label></fieldset>
+<fieldset class="theme" id="measure"><legend>Mostrar</legend><label><input type="radio" name="measure" value="tokens" checked><span>Tokens</span></label><label><input type="radio" name="measure" value="speed"><span>Velocidad</span></label></fieldset>
 <label class="field" for="who">Buscar un nombre<input id="who" type="search" autocomplete="off" spellcheck="false"></label></div>
 <p class="live" id="lb-say" aria-live="polite"></p>
-<div class="table"><table class="lb"><thead><tr><th scope="col">Puesto</th><th scope="col">Nombre</th><th scope="col">Tokens</th><th scope="col">Tareas</th></tr></thead><tbody id="lb"></tbody></table></div>
+<div class="table"><table class="lb"><thead><tr class="lb-head-tokens"><th scope="col">Puesto</th><th scope="col">Nombre</th><th scope="col">Tokens</th><th scope="col">Tareas</th></tr><tr class="lb-head-speed" hidden><th scope="col">Puesto</th><th scope="col">Nombre</th><th scope="col">Velocidad</th><th scope="col">Resultados</th></tr></thead><tbody id="lb"></tbody></table></div>
 <button type="button" class="plain-button" id="lb-more">Ver más</button>
-<p class="live"><svg class="shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Usuario avanzado, una cuenta elegida por Vxtzq.</p>
+<p class="live"><svg class="shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>Usuario avanzado, una cuenta con un largo historial de trabajo aceptado.</p>
 <p class="live">Los días se cuentan en UTC. Solo aparecen las personas con cuenta.</p>
-<p class="live"><button type="button" class="plain-button" id="speed-open" aria-expanded="false">Ver la velocidad por persona</button></p>
-<div id="speed" hidden><h3>Velocidad por persona</h3>
-<p class="live">La velocidad es la media de tokens por segundo de cada resultado de las últimas horas.</p>
-<div class="table"><table class="lb"><thead><tr><th scope="col">Puesto</th><th scope="col">Nombre</th><th scope="col">Velocidad</th><th scope="col">Resultados</th></tr></thead><tbody id="lb-speed"></tbody></table></div></div></section>
+<p class="live" id="lb-speed-note" hidden>La velocidad es la media de tokens por segundo de cada resultado de las últimas horas.</p></section>
 <section class="sec"><h2>Quién escribe el código</h2><p>Las personas cuyos cambios están en el programa o en el servidor, primero las que más cambios hicieron. Las cuentas automáticas no aparecen. Cualquiera puede proponer un cambio.</p><ul class="names" id="coders"></ul><p><a href="https://github.com/Vxtzq/CrowdGPT">El código en GitHub</a></p></section>
-<section class="sec split"><div><h2>Quién aloja el servidor</h2><p>El servidor que coordina el entrenamiento lo aloja <a href="https://xevex.dev">Xevex</a>. El modelo y el texto de entrenamiento se guardan en Hugging Face.</p></div>
-<div><h2>Otras formas de ayudar</h2><ul class="plain-list"><li><a href="../../es/give-text/index.html">Aportar texto para aprender</a></li><li><a href="https://github.com/Vxtzq/CrowdGPT/issues">Avisar de algo que no funciona</a></li><li><a href="https://discord.gg/2Shwqj3Xpx">Ayudar a los nuevos en Discord</a></li></ul></div></section></div>
+<section class="sec"><div><h2>Otras formas de ayudar</h2><ul class="plain-list"><li><a href="../../es/give-text/index.html">Aportar texto para aprender</a></li><li><a href="https://github.com/Vxtzq/CrowdGPT/issues">Avisar de algo que no funciona</a></li><li><a href="https://discord.gg/2Shwqj3Xpx">Ayudar a los nuevos en Discord</a></li></ul></div></section></div>
 </main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../../es/index.html" aria-label="CrowdGPT, inicio"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>Software libre, con licencia GPL&#8209;3.0. Este sitio no usa cookies.</p>
 <fieldset class="theme"><legend>Colores</legend><label><input type="radio" name="theme" value="" checked><span>Sistema</span></label><label><input type="radio" name="theme" value="light"><span>Claro</span></label><label><input type="radio" name="theme" value="dark"><span>Oscuro</span></label></fieldset></div>
 <nav aria-label="Participar"><h2>Participar</h2><a href="../../es/install/index.html">Instalar</a><a href="../../es/docs/first-task/index.html">Tu primera tarea</a><a href="../../es/docs/is-it-safe/index.html">¿Es seguro?</a><a href="../../es/docs/uninstall/index.html">Parar o desinstalar</a><a href="../../es/give-text/index.html">Aportar texto para aprender</a></nav>
 <nav aria-label="Entender"><h2>Entender</h2><a href="../../es/docs/what-is-crowdgpt/index.html">Qué es CrowdGPT</a><a href="../../es/docs/tasks/index.html">Cómo funciona una tarea</a><a href="../../es/docs/limits/index.html">Límites conocidos</a><a href="../../es/network/index.html">La red ahora</a><a href="../../es/docs/questions/index.html">Preguntas frecuentes</a></nav>
-<nav aria-label="Proyecto"><h2>Proyecto</h2><a href="../../es/roadmap/index.html">Plan</a><a href="../../es/people/index.html">Personas</a><a href="../../es/contact/index.html">Contacto</a><a href="https://github.com/Vxtzq/CrowdGPT">Código del programa</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">Código del servidor</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Modelo en Hugging Face</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Texto de entrenamiento en Hugging Face</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
+<nav aria-label="Proyecto"><h2>Proyecto</h2><a href="../../es/roadmap/index.html">Plan</a><a href="../../es/changelog/index.html">Registro de cambios</a><a href="../../es/people/index.html">Personas</a><a href="../../es/contact/index.html">Contacto</a><a href="https://github.com/Vxtzq/CrowdGPT">Código del programa</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">Código del servidor</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Modelo en Hugging Face</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Texto de entrenamiento en Hugging Face</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="Buscar"><form method="dialog"><input id="q" type="search" placeholder="Buscar en la documentación" autocomplete="off" spellcheck="false" aria-label="Buscar en la documentación" aria-controls="hits"><button class="close" value="close">Cerrar</button></form><div id="hits" role="listbox" aria-label="Resultados"></div><p class="hint" aria-live="polite"></p></dialog>
-<script src="../../static/lang/es.js"></script>
+<script src="../../static/lang/es.js?v=728464545f20"></script>
 <script src="../../static/data/people.js"></script>
-<script src="../../static/site.js"></script>
+<script src="../../static/site.js?v=0ba78446be60b"></script>
 </body>
 </html>

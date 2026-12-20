@@ -324,10 +324,11 @@ def _publish_backends(api, data):
     idle = api.thread is None or not api.thread.is_alive()
     sel = api.selected_backend
     pref = data.get("preferred") or "cpu"
-    if not honor and idle and sel == getattr(api, "_initial_backend", sel):
-        if sel in ("", None, "auto"):
-            api.selected_backend = pref
-        elif sel == "cpu" and pref != "cpu":
+    tb = device_state.train_backend
+    if sel in ("", None, "auto"):
+        api.selected_backend = (str(tb).strip().lower() if (not idle and tb) else pref)
+    elif not honor and idle and sel == getattr(api, "_initial_backend", sel):
+        if sel == "cpu" and pref != "cpu":
             api.selected_backend = pref
         elif sel == "directml" and pref in ("cuda", "rocm", "mps", "xpu"):
             api.selected_backend = pref

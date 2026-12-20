@@ -1,10 +1,11 @@
 """The attention kernels: SDPA, expanded, chunked, host, tiled."""
-import logging, math, os
+import logging, math, os, struct
 import torch
 import torch.nn.functional as F
 
 from crowdgpt.client.core import config
 from crowdgpt.client.device import accel
+from crowdgpt.client.model.mlx_metal_source import _MLX_COMMON, _MLX_ATTN, _MLX_GEMM, _MLX_VJP
 
 log = logging.getLogger("client")
 
@@ -32,7 +33,7 @@ _MX250_ATTN_DEVICE = None
 #            once on a small batch; the fleet keeps its numerics
 #   fastest  time every candidate that passes the check and keep the quickest
 #   legacy   the old inline dispatch, verbatim
-#   sdpa | sdpa_expanded | chunked | sdpa_chunkbwd | flash_metal   force one kernel (checked, then auto order)
+#   sdpa | sdpa_expanded | chunked | sdpa_chunkbwd | flash_metal | mlx_metal   force one kernel (checked, then auto order)
 # ---------------------------------------------------------------------------
 
 def _expand_kv_heads(t, nh):
@@ -407,8 +408,190 @@ def _attn_flash_metal(q, k, v):
         return o.transpose(1, 2)
     return _attn_sdpa_chunkbwd(q, k, v) if _SDPA_GQA else _attn_sdpa(q, k, v)
 
-def _attn_chunked(q, k, v, cs=64):
-    """Causal attention in 64-row query chunks with an fp32 softmax."""
+# ---------------------------------------------------------------------------
+# mlx_metal: MLX's Metal attention kernels for MPS (fp32), vendored from ml-explore/mlx (MIT, Apple).
+# Forward: MLX's steel attention kernel (32-query blocks over 4 simdgroups, 32-key tiles), saving the row
+# log-sum-exp. Backward: MLX's blocked backward (sdpa_vjp_blocked): for each 512 x 512 block pair on or
+# below the diagonal, S = Q K^T and dP = dO V^T as steel GEMMs, one kernel for P = exp(S*scale - lse) and
+# dS = P (dP - delta) scale, then dQ = dS K, dK = dS^T Q, dV = P^T dO as steel GEMMs, and reduce kernels
+# that accumulate them and sum dK/dV over the query heads sharing a KV head (no copied KV heads).
+# M1 Max, bs 2, seq 2048, 16/4 heads, hd 96: ~26 ms forward+backward vs ~40 for flash_metal (its backward
+# recomputes QK^T in both kernels and runs dK/dV once per query head); +10.8% tok/s end to end.
+# Scratch: three [B*H, 512, 512] fp32 tiles during the backward (~96 MiB at that shape).
+# Sources are compiled per shape with torch.mps.compile_shader (function constants and kernel parameters
+# baked in). Default on MPS ahead of flash_metal when the head dim has an MLX tile; the setup check verifies
+# it first, and any shape it does not cover takes flash_metal. Regenerate the sources with
+# scripts/gen_mlx_metal.py (the sources live in mlx_metal_source.py).
+# ---------------------------------------------------------------------------
+
+_MX_TILE = {64: 32, 72: 32, 80: 32, 96: 32, 128: 16}   # head dim -> keys per forward tile (MLX's instantiations)
+_MX_BLOCK = 512                                         # backward block rows; fastest of 256..2048 on M1 Max
+_MX_G = (64, 64, 16, 2, 2)                              # GEMM tiles bm, bn, bk, wm, wn: MLX's fp32 pick on M1/M2 Max
+_MX_LIBS = {}
+
+
+def _mx_tf(x): return "true" if x else "false"
+
+
+def _mx_forward(q, k, v):
+    """q [B,H,T,D], k/v [B,KVH,T,D] (unit last stride) -> o [B,T,H,D] memory, lse [B,H,T] (natural log)."""
+    q, k, v = _fm_ready(q), _fm_ready(k), _fm_ready(v); B, H, T, D = q.shape; KVH = k.shape[1]; BK = _MX_TILE[D]
+    key = ("attn", B, H, KVH, T, D, q.stride()[:3], k.stride()[:3], v.stride()[:3])
+    lib = _MX_LIBS.get(key)
+    if lib is None:
+        s3 = lambda t: "{%d, %d, %d}" % tuple(t)
+        pre = ("constant constexpr mlx::steel::AttnParams MLXA_PARAMS = {%d, %d, %d, %d, %d, %d, %.17gf, %d, %d, %d, %d, 0, 0, 0, %s, %s, %s, %s};"
+               % (B, H, D, T, T, H // KVH, 1 / math.sqrt(D), T // 32, T // BK, T // 32, T // BK,
+                  s3(q.stride()[:3]), s3(k.stride()[:3]), s3(v.stride()[:3]), s3((T * H * D, D, H * D))))
+        inst = f"attention<float, 32, {BK}, {D}, {D}, 4, 1, float, float>"
+        lib = _MX_LIBS[key] = torch.mps.compile_shader(
+            _MLX_COMMON + _MLX_ATTN.replace("MLXA_PRELUDE", pre)
+            + f'\ntemplate [[host_name("mx_attn")]] [[kernel]] decltype({inst}) {inst};\n')
+    o = q.new_empty(B, T, H, D); lse = q.new_empty(B, H, T)
+    lib.mx_attn(q, k, v, o, lse, threads=(T, H * 4, B), group_size=(32, 4, 1))
+    return o, lse
+
+
+def _mx_gemm(a, b, out, M, N, K, ta, tb, lda, ldb, bshape, astr, bstr):
+    """out[i] = op(a[i]) @ op(b[i]) over the batch ``bshape`` (row-major; astr/bstr are per-dimension element
+    strides), out dense [batch, M, N]. a, b and out may be views: the kernel starts at their first element."""
+    bm, bn, bk, wm, wn = _MX_G
+    tn, tm, nb = -(-N // bn), -(-M // bm), math.prod(bshape)
+    key = ("gemm", M, N, K, ta, tb, lda, ldb, tuple(bshape), tuple(astr), tuple(bstr))
+    lib = _MX_LIBS.get(key)
+    if lib is None:
+        ints = lambda xs: ", ".join(str(int(x)) for x in xs)
+        pre = ("constant constexpr mlx::steel::GEMMParams MLXG_PARAMS = {%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, 0, %d, %d};\n"
+               % (M, N, K, lda, ldb, N, tn, tm, astr[-1], bstr[-1], M * N, K // bk, len(bshape))
+               + f"constant int MLXG_BSHAPE[] = {{{ints(bshape)}}};\n"
+               + f"constant int64_t MLXG_BSTRIDES[] = {{{ints(list(astr) + list(bstr))}}};")
+        src = (_MLX_GEMM.replace("MLXG_PRELUDE", pre).replace("MLXG_HAS_BATCH", _mx_tf(len(bshape) > 1))
+               .replace("MLXG_USE_OUT_SOURCE", "false").replace("MLXG_DO_AXPBY", "false")
+               .replace("MLXG_ALIGN_M", _mx_tf(M % bm == 0)).replace("MLXG_ALIGN_N", _mx_tf(N % bn == 0))
+               .replace("MLXG_ALIGN_K", _mx_tf(K % bk == 0)))
+        inst = f"gemm<float, {bm}, {bn}, {bk}, {wm}, {wn}, {_mx_tf(ta)}, {_mx_tf(tb)}, float>"
+        lib = _MX_LIBS[key] = torch.mps.compile_shader(
+            _MLX_COMMON + src + f'\ntemplate [[host_name("mx_gemm")]] [[kernel]] decltype({inst}) {inst};\n')
+    lib.mx_gemm(a, b, out, threads=(tn * 32, tm * wn, nb * wm), group_size=(32, wn, wm))
+
+
+def _mx_vjp_lib():
+    lib = _MX_LIBS.get("vjp")
+    if lib is None: lib = _MX_LIBS["vjp"] = torch.mps.compile_shader(_MLX_COMMON + _MLX_VJP)
+    return lib
+
+
+def _mx_tile_params(bq, bk, T, i0, j0, scale, device):
+    """struct SDPAVJPTileParams {int bq, bk, qL, i0, j0; float scale; int diag_off, causal;} as a device buffer."""
+    key = ("tp", bq, bk, T, i0, j0, scale, str(device))
+    t = _MX_LIBS.get(key)
+    if t is None:
+        raw = struct.pack("<5if2i", bq, bk, T, i0, j0, scale, 0, 1)
+        t = _MX_LIBS[key] = torch.frombuffer(bytearray(raw), dtype=torch.int32).to(device)
+    return t
+
+
+def _mx_backward(q, k, v, o, lse, do):
+    """q [B,H,T,D], k/v [B,KVH,T,D], o/do [B,T,H,D], lse [B,H,T] -> dq [B,H,T,D], dk/dv [B,KVH,T,D]."""
+    q, k, v = q.contiguous(), k.contiguous(), v.contiguous()
+    B, H, T, D = q.shape; KVH = k.shape[1]; G = H // KVH; BH = B * H; scale = 1 / math.sqrt(D)
+    g = do.transpose(1, 2).contiguous()                                        # dO as [B, H, T, D]
+    delta = (do * o).sum(-1).transpose(1, 2).contiguous()                      # rowsum(dO * O): [B, H, T]
+    bl = min(_MX_BLOCK, T); ss = bl * bl
+    s_buf, dp_buf, p_buf = (q.new_empty(BH, bl, bl) for _ in range(3))
+    dq_t, dk_t, dv_t = (q.new_empty(BH, bl, D) for _ in range(3))
+    dq = q.new_empty(B, H, T, D); dk = q.new_empty(B, KVH, T, D); dv = q.new_empty(B, KVH, T, D)
+    bshape = (B, KVH, G)                                                        # one batch entry per query head
+    q_bs = (H * T * D, G * T * D, T * D); k_bs = (KVH * T * D, T * D, 0); t_bs = (H * ss, G * ss, ss)
+    lib = _mx_vjp_lib()
+
+    def reduce(src, acc, group, off, nbh, add):                                # acc[rows off..] (+)= sum_group src
+        (lib.sdpa_vjp_reduce_add if add else lib.sdpa_vjp_reduce_set)(
+            src, acc, acc, bl, D, group, T, off, threads=(D, bl, nbh), group_size=(min(D, 32), 8, 1))
+
+    for j0 in range(0, T, bl):
+        k_sl, v_sl = k[:, :, j0:j0 + bl], v[:, :, j0:j0 + bl]
+        kv_accum = False
+        for i0 in range(j0, T, bl):                                             # blocks on or below the diagonal
+            q_sl, g_sl = q[:, :, i0:i0 + bl], g[:, :, i0:i0 + bl]
+            _mx_gemm(q_sl, k_sl, s_buf, bl, bl, D, False, True, D, D, bshape, q_bs, k_bs)       # S = Q K^T
+            _mx_gemm(g_sl, v_sl, dp_buf, bl, bl, D, False, True, D, D, bshape, q_bs, k_bs)      # dP = dO V^T
+            lib.sdpa_vjp_ds(s_buf, dp_buf, lse, delta, dp_buf, p_buf,                           # dS over dP; P
+                            _mx_tile_params(bl, bl, T, i0, j0, scale, q.device),
+                            threads=(bl, bl, BH), group_size=(32, 8, 1))
+            _mx_gemm(dp_buf, k_sl, dq_t, bl, D, bl, False, False, bl, D, bshape, t_bs, k_bs)    # dQ = dS K
+            _mx_gemm(dp_buf, q_sl, dk_t, bl, D, bl, True, False, bl, D, bshape, t_bs, q_bs)     # dK = dS^T Q
+            _mx_gemm(p_buf, g_sl, dv_t, bl, D, bl, True, False, bl, D, bshape, t_bs, q_bs)      # dV = P^T dO
+            reduce(dq_t, dq, 1, i0, BH, j0 != 0)
+            reduce(dk_t, dk, G, j0, B * KVH, kv_accum)
+            reduce(dv_t, dv, G, j0, B * KVH, kv_accum)
+            kv_accum = True
+    return dq, dk, dv
+
+
+def _mx_register_ops():
+    """Expose the kernels as custom ops: opaque to torch.compile, so compiled blocks keep one graph."""
+    if hasattr(torch.ops, "crowdgpt") and hasattr(torch.ops.crowdgpt, "mlx_metal_fwd"):
+        return True    # registered by another import of this file (the bench loads it under its own name)
+    lib = torch.library
+
+    @lib.custom_op("crowdgpt::mlx_metal_fwd", mutates_args=())
+    def _fwd_op(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        return _mx_forward(q, k, v)
+
+    @_fwd_op.register_fake
+    def _(q, k, v):
+        B, H, T, D = q.shape
+        return q.new_empty(B, T, H, D), q.new_empty(B, H, T)
+
+    @lib.custom_op("crowdgpt::mlx_metal_bwd", mutates_args=())
+    def _bwd_op(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, o: torch.Tensor, lse: torch.Tensor,
+                do: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        return _mx_backward(q, k, v, o, lse, do)
+
+    @_bwd_op.register_fake
+    def _(q, k, v, o, lse, do):
+        return q.new_empty(q.shape), k.new_empty(k.shape), v.new_empty(v.shape)
+
+    def _setup(ctx, inputs, output):
+        ctx.save_for_backward(*inputs, *output)
+
+    def _backward(ctx, do, _dlse):
+        q, k, v, o, lse = ctx.saved_tensors
+        return torch.ops.crowdgpt.mlx_metal_bwd(q, k, v, o, lse, do.contiguous())
+
+    _fwd_op.register_autograd(_backward, setup_context=_setup)
+    return True
+
+try:
+    _MLX_METAL_OK = (hasattr(torch, "mps") and hasattr(torch.mps, "compile_shader")
+                     and hasattr(torch.library, "custom_op") and _mx_register_ops())
+except Exception as _mx_exc:    # pragma: no cover - old torch or a registration clash: flash_metal and SDPA only
+    log.debug(f"mlx_metal unavailable: {_mx_exc}")
+    _MLX_METAL_OK = False
+
+def _attn_mlx_metal(q, k, v):
+    """MLX's Metal attention on MPS; any shape it does not cover takes flash_metal (and its fallback)."""
+    T = q.size(2)
+    if (_MLX_METAL_OK and q.device.type == "mps" and q.dtype == torch.float32 and k.dtype == torch.float32
+            and v.dtype == torch.float32 and q.size(-1) in _MX_TILE and T >= 32 and T % 32 == 0
+            and T % min(_MX_BLOCK, T) == 0 and q.size(1) % k.size(1) == 0 and k.shape[2:] == q.shape[2:]
+            and v.shape == k.shape):
+        o, _ = torch.ops.crowdgpt.mlx_metal_fwd(q, k, v)
+        return o.transpose(1, 2)
+    return _attn_flash_metal(q, k, v)
+
+def _attn_chunked(q, k, v, cs=None):
+    """Causal attention in query chunks with an fp32 softmax.
+
+    ``cs`` is the query-chunk size in rows; it defaults to ``_rocm_chunk_cs()``.
+    64 everywhere except RDNA2 (gfx103x), where a larger chunk wins: it amortizes
+    a backward that is launch-bound [dominated by launching many small GPU
+    kernels rather than doing math], and the chunk's score block must fit RDNA2's
+    Infinity Cache [its large on-die L3]. cs=64 was tuned on Apple MPS and a
+    2 GB MX250. Exact for any cs.
+    """
+    if cs is None: cs = _rocm_chunk_cs()
     nh = q.size(1); k = _expand_kv_heads(k, nh); v = _expand_kv_heads(v, nh)
     T = q.size(2); chunks = []
     for i in range(0, T, cs):
@@ -455,31 +638,74 @@ def _attn_legacy(q, k, v):
 _ATTN_KERNELS = {
     "sdpa": _attn_sdpa, "sdpa_expanded": _attn_sdpa_expanded, "chunked": _attn_chunked,
     "sdpa_host": _attn_sdpa_host, "mx250": _attn_mx250, "legacy": _attn_legacy,
-    "sdpa_chunkbwd": _attn_sdpa_chunkbwd, "flash_metal": _attn_flash_metal,
+    "sdpa_chunkbwd": _attn_sdpa_chunkbwd, "flash_metal": _attn_flash_metal, "mlx_metal": _attn_mlx_metal,
 }
-_ATTN_FORCEABLE = ("sdpa", "sdpa_expanded", "chunked", "sdpa_chunkbwd", "flash_metal")
+_ATTN_FORCEABLE = ("sdpa", "sdpa_expanded", "chunked", "sdpa_chunkbwd", "flash_metal", "mlx_metal")
 
 try: _torch_is_compiling = torch.compiler.is_compiling
 except AttributeError:            # torch < 2.3: nothing can be compiling
     def _torch_is_compiling(): return False
 
 _ROCM_SDPA_DEFAULT = None
+_ROCM_GFX = None
+_ROCM_CHUNK_CS = None
+
+def _rocm_gfx():
+    """Device 0's ROCm target, bare and lower-cased ("gfx1030"), or "" if there
+    is no ROCm GPU. gcnArchName carries a feature suffix ("gfx1030:sramecc+:
+    xnack-"); the suffix is stripped so callers can match the target exactly."""
+    global _ROCM_GFX
+    if _ROCM_GFX is None:
+        try: _ROCM_GFX = str(torch.cuda.get_device_properties(0).gcnArchName or "").split(":")[0].strip().lower()
+        except Exception: _ROCM_GFX = ""
+    return _ROCM_GFX
+
+def _rocm_chunk_cs():
+    """Chunk size for `_attn_chunked` on this ROCm part (64 off ROCm).
+
+    The kernel is exact for any cs; cs only trades kernel-launch count against
+    wasted causal-diagonal work and the per-chunk score block [B, H, cs, S] fp32
+    (64 MiB at cs=256, bs=2, sl=2048). RDNA2's Infinity Cache [its large on-die
+    L3] is the binding constraint: cs=256's block fits the 128 MB (gfx1030) but
+    spills the 32 MB (gfx1032, RX 6600 XT) and 16 MB (gfx1034, RX 6500 XT), where
+    cs=128's 32 MiB block fits. Measured on gfx1030 (PRO V620, bs=2, sl=2048,
+    fp32): chunked cs=256 is +15% end to end over the SDPA `math` backend [the
+    naive fallback that materializes the full S×S score matrix] (1685 -> 1940
+    tok/s); cs=64 - the historical default, tuned on Apple MPS and a 2 GB MX250 -
+    is launch-bound and a regression there. Only gfx1030 is measured; the other
+    dies are cache-size heuristics. `CROWDGPT_ATTN_CHUNK` overrides.
+    """
+    global _ROCM_CHUNK_CS
+    if _ROCM_CHUNK_CS is not None: return _ROCM_CHUNK_CS
+    cs = 0
+    try: cs = int(os.environ.get("CROWDGPT_ATTN_CHUNK", "0") or 0)
+    except ValueError: cs = 0
+    if cs <= 0:
+        gfx = _rocm_gfx()
+        if gfx.startswith(("gfx1030", "gfx1031")): cs = 256    # Navi 21 (gfx1030): 128 MB, measured; Navi 22 (gfx1031): 96 MB
+        elif gfx.startswith("gfx103"): cs = 128                # smaller-cache RDNA2 (32 MB gfx1032 down to 16 MB gfx1034)
+        else: cs = 64
+    _ROCM_CHUNK_CS = cs
+    return cs
 
 def _rocm_sdpa_default():
     """Whether to try SDPA before the manual chunked attention on ROCm.
 
-    gfx115x (Strix Halo / RDNA3.5 APUs) has no enabled AOTriton flash or
-    memory-efficient backend, so SDPA falls back to the math kernel. Measured on
-    a Radeon 890M (gfx1150), bs4 sl512: 4.79 s/step with SDPA vs 4.09 s/step with
-    the chunked kernel, and 16.8 ms vs 6.3 ms for the attention op alone. Other
-    ROCm parts keep SDPA. `CROWDGPT_ROCM_SDPA` overrides either way.
+    gfx115x (Strix Halo / RDNA3.5 APUs) has no enabled AOTriton [Triton-compiled
+    fused-attention kernels] flash or memory-efficient backend, so SDPA falls
+    back to the `math` kernel [the naive, unfused path]. Measured on a Radeon
+    890M (gfx1150), bs4 sl512: 4.79 s/step with SDPA vs 4.09 s/step with the
+    chunked kernel, and 16.8 ms vs 6.3 ms for the attention op alone. RDNA2
+    gfx1030 - the one measured part - also prefers the chunked kernel, keeping
+    SDPA as a fallback (see `_attn_default_order`); the other RDNA2 dies opt in
+    through `CROWDGPT_ROCM_SDPA=0` until someone measures them. Other ROCm parts
+    keep SDPA. `CROWDGPT_ROCM_SDPA` overrides either way.
     """
     global _ROCM_SDPA_DEFAULT
     if _ROCM_SDPA_DEFAULT is not None: return _ROCM_SDPA_DEFAULT
     val = "1"
-    try:
-        gfx = str(torch.cuda.get_device_properties(0).gcnArchName or "")
-        if gfx.startswith("gfx115"): val = "0"
-    except Exception: pass
+    gfx = _rocm_gfx()
+    if gfx.startswith("gfx115"): val = "0"
+    elif gfx == "gfx1030": val = "0"   # the measured RDNA2 part: chunked first, SDPA as fallback
     _ROCM_SDPA_DEFAULT = val
     return val

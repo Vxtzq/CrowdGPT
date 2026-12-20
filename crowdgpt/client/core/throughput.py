@@ -19,7 +19,9 @@ _THROUGHPUT_LOCK = threading.Lock()
 
 def _throughput_key(backend=None, gpu=None):
     """One estimate per device: a GPU switch or a CPU run must not inherit another device's rate."""
-    base = f"{(backend or device_state.train_backend or 'UNKNOWN').upper()}|{gpu or hardware._accel_name()}"
+    b = (backend or device_state.train_backend or 'UNKNOWN').upper()
+    if b == "DIRECTML": return "DIRECTML"   # backend only: the reported name is display text and used to be the literal "DIRECTML" (see _reported_tokens_per_sec)
+    base = f"{b}|{gpu or hardware._accel_name()}"
     if len(storage._MULTI_GPU_INDICES) >= 2:
         return f"{base}|x{len(storage._MULTI_GPU_INDICES)}"
     return base
@@ -56,14 +58,39 @@ def _record_throughput(key, mode, tokens, seconds):
         log.warning(f"[throughput] could not save {THROUGHPUT_FILE}: {e}")
     return rate
 
-def _reported_tokens_per_sec(key=None):
-    """The slower of this device's bf16/fp32 estimates, or None before the first measured task.
-    The slower one on purpose: the coordinator only ever uses the value to LOWER a pool's step
-    count, and a bf16 rate quoted for an fp32 pool (about half as fast) would size that task
-    about twice too long -- the timeout this header exists to prevent. A fast card is not
-    affected either way: its step count stays far below what even its fp32 rate allows."""
-    dev = _load_throughput()["devices"].get(key or _throughput_key())
-    if not isinstance(dev, dict): return None
-    rates = [v.get("tok_s") for v in dev.values() if isinstance(v, dict)]
-    rates = [float(r) for r in rates if isinstance(r, (int, float)) and math.isfinite(r) and r > 0]
-    return min(rates) if rates else None
+def _reported_tokens_per_sec_by_precision(key=None):
+    """Per-precision measured training throughput for this device (e.g. {'bf16': ..., 'fp32': ...})."""
+    devices = _load_throughput()["devices"]
+    want = key or _throughput_key()
+    dev = devices.get(want)
+    if dev is None and want.split("|")[0].upper() == "DIRECTML":
+        # installs from before the DirectML name was reported recorded under "DIRECTML|DIRECTML" (or the marketing name): adopt it instead of starting cold
+        for k in sorted(devices):
+            if k.startswith("DIRECTML|"):
+                dev = devices[k]
+                break
+    if not isinstance(dev, dict): return {}
+    out = {}
+    for m, entry in dev.items():
+        if not isinstance(entry, dict): continue
+        r = entry.get("tok_s")
+        if isinstance(r, (int, float)) and not isinstance(r, bool) and math.isfinite(r) and r > 0:
+            out[str(m)] = float(r)
+    return out
+
+def _reported_tokens_per_sec(key=None, mode=None):
+    """This device's legacy estimate for X-Client-Tokens-Per-Sec, or None until measured.
+
+    When the device trains in fp32 the bf16 estimates are skipped: a card that moved to fp32
+    because bf16 is emulated there (ROCm gfx10xx, ~5x slower -- docs/ROCM-GFX10XX-PRECISION.md)
+    would otherwise be pinned to the bf16 rate measured before the switch forever (#338: a PRO
+    V620 reported 325 tok/s to the coordinator while training at 1,685), and the coordinator
+    kept sizing its pools for the emulated rate.
+
+    Otherwise the slower of the estimates for legacy coordinators that only read
+    X-Client-Tokens-Per-Sec; coordinators that know a pool's precision before sizing can read
+    X-Client-Tokens-Per-Sec-Bf16 and X-Client-Tokens-Per-Sec-Fp32 instead."""
+    rates = _reported_tokens_per_sec_by_precision(key)
+    if mode == "fp32":
+        return rates.get("fp32")
+    return min(rates.values()) if rates else None

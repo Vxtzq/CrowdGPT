@@ -274,6 +274,90 @@ class GpuLiveTests(unittest.TestCase):
         client.dash_glue._gpu_live_stop(mock.Mock(spec=[]))
         client.dash_glue._gpu_live_stop(mock.Mock())                  # a mock's attribute is not an event
 
+    def test_auto_backend_resolves_from_active_training_or_probe_cache(self):
+        # --web-autostart can start training while selected_backend is still "auto".
+        with mock.patch.object(client.client_headers, "_LAST_AUTOCAST", "bf16"), self._rocm_torch(), \
+             mock.patch.object(client.device_state, "train_backend", "ROCM"), \
+             mock.patch.object(client.dash_glue.shutil, "which", return_value=None):
+            self.assertEqual(client.dash_glue._gpu_live_reading("auto", 0),
+                             {"precision": "bf16", "used_gb": 2.0, "total_gb": 20.0})
+
+        with mock.patch.object(client.client_headers, "_LAST_AUTOCAST", None), self._rocm_torch(), \
+             mock.patch.object(client.device_state, "train_backend", None), \
+             mock.patch.dict(client.hwprobe._BACKEND_CACHE, {"preferred": "rocm"}, clear=False), \
+             mock.patch.object(client.dash_glue.shutil, "which", return_value=None):
+            self.assertEqual(client.dash_glue._gpu_live_reading("auto", 0), {"used_gb": 2.0, "total_gb": 20.0})
+
+        # Active train_backend takes precedence over a disagreeing probe cache.
+        with mock.patch.object(client.client_headers, "_LAST_AUTOCAST", None), self._rocm_torch(), \
+             mock.patch.object(client.device_state, "train_backend", "CPU"), \
+             mock.patch.dict(client.hwprobe._BACKEND_CACHE, {"preferred": "rocm"}, clear=False), \
+             mock.patch.object(client.dash_glue.shutil, "which", return_value=None):
+            self.assertEqual(client.dash_glue._effective_live_backend("auto"), "cpu")
+            self.assertIsNone(client.dash_glue._gpu_live_reading("auto", 0))
+
+        # Explicit non-auto backend is never overridden by train_backend or cache.
+        with mock.patch.object(client.client_headers, "_LAST_AUTOCAST", None), self._rocm_torch(), \
+             mock.patch.object(client.device_state, "train_backend", "ROCM"), \
+             mock.patch.dict(client.hwprobe._BACKEND_CACHE, {"preferred": "rocm"}, clear=False), \
+             mock.patch.object(client.dash_glue.shutil, "which", return_value=None):
+            self.assertIsNone(client.dash_glue._gpu_live_reading("cpu", 0))
+
+    def test_publish_backends_resolves_auto_even_when_autostart_is_running(self):
+        live_thread = types.SimpleNamespace(is_alive=lambda: True)
+        data = {"available": {"cpu": True, "rocm": True}, "preferred": "rocm", "gpus": []}
+
+        with mock.patch.dict(client.os.environ, {}, clear=False):
+            client.os.environ.pop("CROWDGPT_HONOR_SAVED_BACKEND", None)
+
+            # Active autostart with resolved train_backend.
+            events = []
+            api = types.SimpleNamespace(
+                thread=live_thread, selected_backend="auto", _initial_backend="auto",
+                emit=lambda ev, d: events.append((ev, d)),
+            )
+            with mock.patch.object(client.device_state, "train_backend", "ROCM"):
+                client.hwprobe._publish_backends(api, data)
+            self.assertEqual(api.selected_backend, "rocm")
+            self.assertEqual([d for ev, d in events if ev == "backends"][0]["current"], "rocm")
+
+            # Autostart before _do_backend_setup() finishes (train_backend still None) falls back to pref.
+            api_early = types.SimpleNamespace(
+                thread=live_thread, selected_backend="auto", _initial_backend="auto",
+                emit=lambda ev, d: None,
+            )
+            with mock.patch.object(client.device_state, "train_backend", None):
+                client.hwprobe._publish_backends(api_early, data)
+            self.assertEqual(api_early.selected_backend, "rocm")
+
+            # CLI set selected_backend="auto" over a saved _initial_backend="cpu" (--web --gpu N).
+            api_cli = types.SimpleNamespace(
+                thread=live_thread, selected_backend="auto", _initial_backend="cpu",
+                emit=lambda ev, d: None,
+            )
+            with mock.patch.object(client.device_state, "train_backend", "ROCM"):
+                client.hwprobe._publish_backends(api_cli, data)
+            self.assertEqual(api_cli.selected_backend, "rocm")
+
+            # An explicit non-auto backend like "cpu" is still left alone while training runs.
+            api_cpu = types.SimpleNamespace(
+                thread=live_thread, selected_backend="cpu", _initial_backend="cpu",
+                emit=lambda ev, d: None,
+            )
+            with mock.patch.object(client.device_state, "train_backend", "CPU"):
+                client.hwprobe._publish_backends(api_cpu, data)
+            self.assertEqual(api_cpu.selected_backend, "cpu")
+
+        # CROWDGPT_HONOR_SAVED_BACKEND=1 still resolves "auto" (not a valid UI dropdown option).
+        with mock.patch.dict(client.os.environ, {"CROWDGPT_HONOR_SAVED_BACKEND": "1"}, clear=False):
+            api_honor = types.SimpleNamespace(
+                thread=live_thread, selected_backend="auto", _initial_backend="auto",
+                emit=lambda ev, d: None,
+            )
+            with mock.patch.object(client.device_state, "train_backend", "ROCM"):
+                client.hwprobe._publish_backends(api_honor, data)
+            self.assertEqual(api_honor.selected_backend, "rocm")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,49 @@
+\documentclass[border=8pt]{standalone}
+\input{style}
+\begin{document}
+\begin{tikzpicture}[
+  x=1cm, y=1cm,
+  box/.style={draw=black!55, line width=0.45pt, rounded corners=2pt, fill=white, minimum height=0.86cm,
+              inner xsep=5pt, align=center, font=\small},
+  emb/.style={box, fill=inklight!60, draw=ink!75},
+  mem/.style={box, fill=accent!6, draw=accent!80},
+  op/.style={circle, draw=black!60, line width=0.45pt, inner sep=0pt, minimum size=0.36cm, fill=white, font=\small},
+  flow/.style={-{Stealth[length=4pt, width=3.2pt]}, line width=0.5pt, black!75},
+  note/.style={font=\footnotesize, black!60, align=center},
+]
+\node[box] (tok) at (0,0) {tokens};
+\node[emb] (wte) at (2.65,0.8) {embedding $E$\\$151\,669\times1536$};
+\node[mem] (eng) at (2.65,-0.8) {engram $M$\\$227\,865\times1536$};
+\node[op] (plus) at (4.65,0) {$+$};
+\draw[flow] (tok.east) -- ++(0.3,0) |- (wte.west);
+\draw[flow] (tok.east) -- ++(0.3,0) |- (eng.west);
+\draw[flow] (wte.east) -| (plus.north);
+\draw[flow] (eng.east) -| (plus.south);
+\node[note, text=accent!90, anchor=north] at (eng.south) {row $h(x_{t-1},x_t)$};
+
+\begin{scope}[xshift=5.25cm]
+  \node[box, minimum width=0.9cm] (ln1) at (0.8,0) {LN};
+  \node[box] (att) at (2.85,0) {attention\\16 q, 4 kv heads};
+  \node[op] (r1) at (4.6,0) {$+$};
+  \node[box, minimum width=0.9cm] (ln2) at (5.75,0) {LN};
+  \node[box] (mlp) at (7.5,0) {SwiGLU\\hidden 2560};
+  \node[op] (r2) at (9.1,0) {$+$};
+  \draw[flow] (ln1) -- (att); \draw[flow] (att) -- (r1); \draw[flow] (r1) -- (ln2);
+  \draw[flow] (ln2) -- (mlp); \draw[flow] (mlp) -- (r2);
+  \draw[flow] (0.12,0) -- (0.12,0.95) -| (r1.north);
+  \draw[flow] (5.1,0) -- (5.1,0.95) -| (r2.north);
+  \fill[black!75] (0.12,0) circle (1pt); \fill[black!75] (5.1,0) circle (1pt);
+  \node[draw=black!40, densely dashed, rounded corners=4pt, line width=0.4pt, inner sep=6pt,
+        fit={(ln1)(att)(r1)(ln2)(mlp)(r2)(0.12,1.0)}] (blk) {};
+  \node[note, anchor=north east] at (blk.south east) {$\times\,24$, width $d=1536$};
+\end{scope}
+\draw[flow] (plus.east) -- (ln1.west);
+
+\node[box, minimum width=0.9cm] (lnf) at (15.45,0) {LN};
+\node[emb] (head) at (16.95,0) {$E^{\top}$};
+\node[box] (logit) at (18.55,0) {logits};
+\draw[flow] (r2.east) -- (lnf.west);
+\draw[flow] (lnf) -- (head); \draw[flow] (head) -- (logit);
+\draw[densely dotted, ink!70, line width=0.5pt, -{Stealth[length=3.5pt]}] (wte.north) to[bend left=13] node[pos=0.5, above, note, text=ink!80] {the same matrix, reused at the output} (head.north);
+\end{tikzpicture}
+\end{document}

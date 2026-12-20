@@ -1,5 +1,5 @@
 """Chunked submission of a delta file."""
-import math, os, time
+import io, math, os, time
 import requests
 
 from crowdgpt.client.core import config, errors
@@ -49,7 +49,7 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
         part_sha = transport._sha256_hex(part); attempt = 0; chunk_deadline = time.monotonic() + config.SUBMIT_TRANSIENT_BUDGET_S
         while True:
             try:
-                rr = requests.post(f"{srv}/fl/submit/chunk?uploadId={upload_id}&index={idx}", data=part, headers={**h, "Content-Type": "application/octet-stream", "X-Chunk-Sha256": part_sha}, timeout=300)
+                rr = requests.post(f"{srv}/fl/submit/chunk?uploadId={upload_id}&index={idx}", data=io.BytesIO(part), headers={**h, "Content-Type": "application/octet-stream", "X-Chunk-Sha256": part_sha}, timeout=300)
                 if rr.status_code == 413: raise RuntimeError("CHUNK_TOO_LARGE")
                 rr.raise_for_status(); break
             except KeyboardInterrupt: raise

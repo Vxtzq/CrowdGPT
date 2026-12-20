@@ -1,5 +1,5 @@
 """The dashboard API's update actions."""
-import logging, threading, time
+import logging, os, subprocess, sys, threading, time
 from crowdgpt.client.core import launcher
 from crowdgpt.client.transfer import upload
 from crowdgpt.client.app import update_policy
@@ -86,3 +86,11 @@ class UpdateActions:
         if u != update_policy.GITHUB_URL and not u.startswith(update_policy.GITHUB_URL + "/"): u = update_policy.GITHUB_URL
         try: webbrowser.open(u)
         except Exception as e: log.warning(f"[ui] could not open browser: {e}")
+
+    def open_install_folder(self):
+        folder = str(launcher.CLIENT_FILE.resolve().parent)
+        try:
+            if os.name == "nt": os.startfile(folder)
+            elif sys.platform == "darwin": subprocess.Popen(["open", folder])
+            else: subprocess.Popen(["xdg-open", folder])
+        except Exception as e: log.warning(f"[ui] could not open install folder: {e}")

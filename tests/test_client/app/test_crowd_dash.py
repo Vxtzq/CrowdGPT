@@ -350,9 +350,17 @@ class HardwareTests(unittest.TestCase):
     def test_pool_breakdown_reads_as_hardware(self):
         hw = cd.build_hardware({"CUDA-bf16-ada": {"training": 6, "forming": 1, "clients": 13},
                                 "CUDA-fp32-pascal": {"training": 1, "forming": 0, "clients": 2},
-                                "CPU-fp32-unknown": {"training": 1, "forming": 1, "clients": 3}})
+                                "CPU-fp32-unknown": {"training": 1, "forming": 1, "clients": 3},
+                                "ROCM-bf16-rdna3": {"training": 3, "forming": 0, "clients": 7},
+                                "DIRECTML-fp32-rdna4": {"training": 2, "forming": 0, "clients": 5},
+                                "ROCM-fp32-amd_igpu": {"training": 2, "forming": 0, "clients": 6},
+                                "DIRECTML-fp32-rocm": {"training": 1, "forming": 0, "clients": 4},
+                                "ROCM-bf16-rocm": {"training": 1, "forming": 0, "clients": 1}})
         self.assertEqual([(h["label"], h["pools"], h["gpus"]) for h in hw],
-                         [("CUDA, bf16, Ada", 6, 13), ("CPU, fp32", 1, 3), ("CUDA, fp32, Pascal", 1, 2)])
+                         [("CUDA, bf16, Ada", 6, 13), ("ROCm, bf16, RDNA 3 (RX 7000)", 3, 7),
+                          ("ROCm, fp32, Integrated graphics", 2, 6),
+                          ("DirectML, fp32, RDNA 4 (RX 9000)", 2, 5), ("DirectML, fp32", 1, 4),
+                          ("CPU, fp32", 1, 3), ("CUDA, fp32, Pascal", 1, 2), ("ROCm, bf16", 1, 1)])
         self.assertEqual(cd.build_hardware(None), [])
 
 
@@ -858,6 +866,14 @@ class PollTests(unittest.TestCase):
         s = dash.snapshot()["streak"]
         self.assertEqual((s["cur"], s["best"]), (4, 4))
 
+    def test_pending_refreshes_from_a_short_history_request(self):
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
+        dash.poll()
+        loss_calls = [q for p, q in self.calls if p == "/api/loss_history"]
+        self.assertTrue(any(q.get("rounds") == "20000" for q in loss_calls))
+        self.assertTrue(any(q.get("rounds") == "6" and q.get("pools") == "600" for q in loss_calls))
+        self.assertEqual(dash.pending_body["rounds"][-1]["round"], 12)
+
     def test_poll_keeps_what_the_other_pages_show(self):
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
         dash.poll()
@@ -923,6 +939,18 @@ class PollTests(unittest.TestCase):
         who[0] = "a"; dash.poll()
         self.assertNotIn("2026-12-01", dash.cache["perDay"])
         self.assertEqual(dash.snapshot()["total"], 7)
+
+
+class BuildRoundsHistoryTests(unittest.TestCase):
+    """All-time loss chart keeps the whole history, not just the last 60 rounds."""
+
+    def test_all_rounds_are_kept_and_sorted(self):
+        rounds = [{"round": i, "ts": 1000 + i, "loss": 9.0 - i * .05, "lossMin": 1, "lossMax": 9.2}
+                  for i in range(85)]
+        got = cd.build_rounds({"rounds": list(reversed(rounds))})
+        self.assertEqual(len(got), 85)
+        self.assertEqual(got[0]["round"], 0)
+        self.assertEqual(got[-1]["round"], 84)
 
 
 class PendingTests(unittest.TestCase):

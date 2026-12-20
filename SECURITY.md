@@ -71,12 +71,12 @@ prepared on it. `release` holds releases only: every commit on it is a signed re
 files), it only ever moves by fast-forward to a release commit of `main`, and nothing else is pushed to it. Clients update from the
 tip of `release`, and `install.sh` / `install.bat` clone it. A checkout of `main` is normally a development build: its signed files
 differ from the manifest until the next release is signed; a checkout of `release` is `release`. The signature check
-(`scripts/sign_release.py verify`) runs in CI on pushes to `release` and on pull requests that target it, and not on `main`. `release` must exist before installers that clone it are on `main` (it was created at 4.26 and has not moved since; it fast-forwards to the release that ships this change): a fresh install from it before the next release is a 4.30 client reading `main`, which migrates at the next release.
+(`scripts/sign_release.py verify`) runs in CI on pushes to `release` and on pull requests that target it, and not on `main`. `release` must exist before installers that clone it are on `main` (it was created at 4.26 and has not moved since; it fast-forwards to the release that ships this change): a fresh install from it before the next release is a 4.36 client reading `main`, which migrates at the next release.
 
 **Push the release commit to `main` and to `release` in one atomic push** (`git push --atomic origin main main:release`: both refs
 move or neither does), so that `release` never lags behind `main`'s release commit and never holds changed files with the old manifest,
 or the new manifest without its files (the commit that moves it is the one that carries both). Two separate pushes leave a gap: a
-4.30 client that checks between them installs the new `client.py` and `client.html` from `main`, then reads only `release`, which still
+4.36 client that checks between them installs the new `client.py` and `client.html` from `main`, then reads only `release`, which still
 describes the old version, and it retries for about 9 minutes and refuses to start until `release` is pushed. The retries of a client that updates
 (about 9 minutes) only cover the CDN's lag after a push; they do not cover a `release` that is left out of step. A signed file changed
 on `release` without a new signature makes every fresh install and `git pull` a development build and makes updating clients refuse the update; for a package file it is worse:
@@ -86,7 +86,7 @@ manifest lists every file git tracks in the client's folders (`crowdgpt/client/`
 the manifest (commit its removal with the release), and a file git would store with CRLF line ends is refused (`.gitattributes`
 keeps those files LF), because clients hash the bytes they download.
 
-**Old clients (4.30 and earlier) read `main`.** They were installed when `main` held the releases. Such a client fetches only
+**Old clients (4.36 and earlier) read `main`.** They were installed when `main` held the releases. Such a client fetches only
 `main`'s `docs/version.txt` and `.sig`, `client.py` and `client.html` (checked by hash); the rest of its package then comes from
 `release`. So it updates as long as `main`'s manifest, `client.py` and `client.html` are the release's: right after a release
 commit, until a pull request changes one of those files (a pull request that touches only other files, the package included,
@@ -107,7 +107,7 @@ download in transit. Pushing to the repo is no longer enough to deliver an in-ap
 
 Does **not** protect against: theft of the private key *and* its passphrase; a malicious change that the
 maintainer reviews carelessly and then signs; clients older than the first signed release (they still trust `main`
-until they update once); other code paths such as `install.sh` / `install.bat` or `trust_remote_code`.
+until they update once); other code paths such as `install.sh` / `install.bat`.
 
 ## For users
 

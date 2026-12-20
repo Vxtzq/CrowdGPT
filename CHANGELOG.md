@@ -1,0 +1,568 @@
+# Changelog
+
+Every version of the CrowdGPT client, newest first, as shown on https://www.crowdgpt.net/changelog/.
+Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
+release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
+
+## 4.35 - 2026-12-19
+
+### Changed
+- The client now reports measured bf16 and fp32 training speeds separately alongside the combined throughput figure (#354).
+
+## 4.34 - 2026-12-19
+
+Internal changes only.
+
+## 4.33 - 2026-12-18
+
+### New
+- On Windows, the installer adds the `crowdgpt` and `crowdgpt-uninstall` commands, so the program can be started from a new terminal, as on Linux and macOS (#340).
+
+### Changed
+- On Macs with an M-series Max or Ultra chip, training now uses attention kernels ported from Apple's MLX, about 11% faster on an M1 Max. Other Macs keep the previous kernel and can try the new one with `CROWDGPT_ATTN=mlx_metal` (#336).
+- On AMD RDNA1 and RDNA2 cards (`gfx10xx`) under ROCm, training now runs in fp32, because these cards only emulate bf16. On a PRO V620 this made training about five times faster. `CROWDGPT_AUTOCAST=bf16` keeps the previous behaviour (#338).
+- On AMD cards with the `gfx1030` chip under ROCm, such as the RX 6800, RX 6900 XT and PRO V620, attention now uses CrowdGPT's chunked kernel instead of PyTorch's slow fallback, about 15% faster on a PRO V620. Other RDNA2 cards can opt in with `CROWDGPT_ROCM_SDPA=0` (#339).
+- On Windows with DirectML, the client now reports the name of the graphics card instead of `DIRECTML`, so the network page can group AMD cards by family (#341).
+
+### Fixed
+- When the graphics card runs out of memory and the program falls back to the processor, it first checks that the model fits in the computer's memory. A setup that would not fit is refused before training starts (#281).
+- Computers with an AMD graphics chip that the installed PyTorch has no code for, such as the Vega graphics in a Ryzen 7 5700G, no longer crash. The program moves on to the next option, usually the processor, and the log says why. `--doctor` shows such a chip as a failed check instead of crashing (#331).
+- Uploading a finished task over a slow connection no longer fails halfway. The upload only gives up when nothing has moved for several minutes, so slower home connections can deliver their results again (#332).
+- `crowdgpt-uninstall --keep-data` now keeps `logs/` as well as `checkpoints/` and the client state, and on Windows it no longer deletes the whole install folder. The kept `crowdgpt-uninstall` command and Settings entry stay available for a later second run, and uninstalling from the command prompt no longer ends with a batch file error (#351).
+- Starting the web interface with `--web-autostart` now shows live graphics card memory in the side bar instead of leaving the backend set to auto (#352).
+- On AMD Radeon RX 7900 / PRO W7800 (`gfx1100`) cards under ROCm, CrowdGPT now uses rocBLAS by default to avoid a severe fp32 slowdown in hipBLASLt. Set `CROWDGPT_ROCM_BLAS=default` to keep PyTorch's default (#353).
+
+## 4.31 - 2026-12-16
+
+### New
+- On the Overview, the daily and weekly leaderboard shows each person's average tokens a second and a line for everyone, and the network part gives the date the model would reach 100 billion tokens at the pace of the last 7 days (#323).
+- The graphics card box in the side bar shows memory on AMD, Intel and Apple too, and the temperature where the system gives it (#321).
+
+### Fixed
+- After you press Stop, the Cross-check step finishes instead of waiting for your pool forever (#319).
+
+## 4.30 - 2026-12-14
+
+### Changed
+- The window has the new logo and colours (#316).
+
+## 4.29 - 2026-12-14
+
+### New
+- If training pauses because free memory is low, the list on the Overview page says why (#314).
+- You can press Stop while the program waits for the server (#308).
+
+### Fixed
+- On Windows, the window no longer freezes at some starts (#313).
+- Training doesn't pause any more when free memory drops for a moment (#315).
+- Choosing Update automatically no longer starts training by itself (#298).
+- `--no-tokenizer` also works when you start from the window (#312).
+
+## 4.28 - 2026-12-13
+
+### Changed
+- The notice about a new version also appears while the window is open and not training (#297).
+
+### Fixed
+- Updates now arrive even when the program trains without a break. It waits for the upload in progress, then updates (#293).
+- On Windows, a hidden check no longer opens a console window every few seconds (#291).
+- The installer copes with a damaged download cache (#296) and no longer shows a needless error on Linux (#294).
+
+## 4.27 - 2026-12-13
+
+### New
+- You can choose several graphics cards in the window (#290).
+- Your username is at the top of the side menu (#285).
+
+### Fixed
+- The Overview page repairs itself when one of its files is missing or old (#288).
+
+## 4.26 - 2026-12-13
+
+### Fixed
+- The Overview page fits in smaller windows (#279).
+
+## 4.25 - 2026-12-13
+
+### New
+- A new Overview page with the task in progress, your last 12 hours, the network and the leaderboard (#268).
+- Stop after current task (#266).
+- A mode for NVIDIA cards with 2 GB of memory (#253).
+
+### Changed
+- Faster on Apple computers (#245) and when memory is tight (#243).
+
+### Fixed
+- A finished task is no longer lost when the server is briefly away (#270, #272, #273).
+- AMD cards on Linux receive updates like the others (#257).
+
+### Security
+- The model is only accepted from Hugging Face's own address (#275).
+
+## 4.24 - 2026-12-10
+
+This is the oldest version the server still accepts.
+
+### Changed
+- Smaller uploads for the lookup table (#261).
+
+## 4.23 - 2026-12-07
+
+### Changed
+- The model blocks that stay on the graphics card are compiled on every kind of device, with no setting needed, which makes training faster (#240).
+- When the server asks for it, the learning rate rises gradually over the first steps of a task, so a fresh pool starts more steadily (#241, #242).
+- Training uses a higher learning rate.
+
+## 4.22 - 2026-12-07
+
+### New
+- Laptops with a 2 GB GeForce MX250 can train, with a low-memory mode written for that card. Its extra files arrive with the signed update (#237, #239).
+
+### Changed
+- The program follows the learning rate the server sets for each pool (#238).
+
+## 4.21 - 2026-12-06
+
+### Changed
+- The program downloads and trains the Crowd-v1.6 model.
+
+## 4.20 - 2026-12-06
+
+### Changed
+- The loss head chooses its own memory setting instead of following the model blocks, so the speed-up from 4.18 applies on more computers (#233).
+
+### Fixed
+- The engram optimizer no longer reserves more memory than the table has rows, and a resumed task puts its state on the right device (#234).
+
+## 4.19 - 2026-12-06
+
+### New
+- The installer adds an uninstaller on Windows, Linux and macOS. It can keep your data with `--keep-data` (#231, #232).
+
+### Changed
+- Training needs much less memory. The engram optimizer keeps state only for the rows a task touches, about 2.4 GB less per task, and the 32 torch compile workers are gone.
+- Memory the program frees goes back to the system on Windows too, not only on Linux.
+
+## 4.18 - 2026-12-06
+
+### New
+- A Stop after current task button, or the x key in the terminal dashboard, stops training once the current task has finished and uploaded. Pressing it again cancels.
+- The Docker container keeps its own copy of the program up to date, and a Compose file runs the prebuilt ROCm images (#223).
+- Prebuilt ROCm images are published for the RDNA2, RDNA3 and RDNA3.5 families (#228).
+- With `--gpus`, one task can use several graphics cards by splitting its micro-batches between them (#230).
+
+### Changed
+- Remember me is ticked by default, so a restart no longer shows the sign-in page.
+- When there is enough memory, the loss head is no longer recomputed during training, which is much faster on Macs (#225).
+- On Macs, the largest step of the loss head runs in slices, which is several times faster (#226).
+
+### Fixed
+- The program no longer signs you out by itself. When the server refuses the session it waits and tries again, and only Logout signs you out.
+- On Linux, a window that falls back to the sign-in page while you are signed in is noticed within about 12 seconds and the session is put back.
+
+## 4.17 - 2026-12-05
+
+### Fixed
+- The startup check, the report to the server and training agree on whether bitsandbytes works.
+
+## 4.16 - 2026-12-05
+
+### Fixed
+- Several training bugs that held back model quality are fixed, in the optimizer, in offloading, in gradient accumulation and in the outer momentum (#222).
+
+## 4.15 - 2026-12-05
+
+### Fixed
+- Macs no longer crash on the embedding step, which used a number format their graphics chip does not have (#221).
+
+## 4.14 - 2026-12-05
+
+### Changed
+- The error feedback of compressed uploads starts again from zero with each task.
+
+## 4.13 - 2026-12-05
+
+### Changed
+- Each training step keeps only a tenth of the shift that every row of the embedding table receives, which had been growing the table for little gain. It started about six hours after the release, so everyone could update first, and `CROWDGPT_EMB_SHARED=1` turns it off.
+
+## 4.12 - 2026-12-05
+
+### New
+- Docker images for the processor, CUDA and Intel XPU are published on GitHub, along with a signed ROCm image for each AMD family (#212, #219).
+
+### Changed
+- The tab icon is the hexagon without a letter (#214).
+- A missing client.html is restored only from the signed release (#216).
+- A change of graphics card or backend applies from the next round instead of stopping the current one (#217).
+- The theme settings say which mode a custom theme applies to (#218).
+
+### Fixed
+- After a failed sign-in, the Sign in, Create account and Continue anonymously buttons no longer stay disabled until a restart, and dashboard errors show text instead of a translation key (#214).
+- Changes from 4.10 that were lost in a merge are back, such as the cache cleanup that waits for the weights and the per-card cleanup with `--gpu` (#214).
+
+## 4.11 - 2026-12-04
+
+### Fixed
+- The desktop window shows its text again. In 4.10 the page had a broken script block and every label was empty.
+
+## 4.10 - 2026-12-04
+
+### New
+- The sign-in screen shows which coordinator you are connecting to (#194).
+- Diagnostic logs are kept across runs, with a size limit (#200).
+- The program tells the server how fast it trains, in tokens a second (#205).
+- `--gpu N` runs one headless worker per graphics card from a single install (#210).
+
+### Changed
+- Training respects the memory limit of a container (#193).
+- The dashboard respects updates that a launcher manages (#195).
+- A new task no longer starts in the last minutes of a round, which are kept for uploads (#198).
+- The tab icon is the CrowdGPT hexagon (#204).
+- A cohort's data slice is read once per pass, sized to the task (#206).
+- The memory planner can turn activation checkpointing off again when there is room, and says so in the log (#207).
+- The 2-bit uploads use all four codes for the largest values (#208).
+
+### Fixed
+- A task's checkpoint is saved again when several optimizers are in use, so a restart can resume it (#181).
+- "Downloading weights" is logged only when weights are actually downloaded (#190).
+- `--doctor` looks at the saved session for the right coordinator and checks the install without writing to it (#191, #196).
+- Upload errors that will not go away are reported instead of retried (#192).
+- The cache is cleaned only when the weights are needed, never during an upload (#197).
+- Dashboard actions that fail say so (#199).
+- Closing the desktop window during an upload lets the upload finish first (#201).
+- The theme, custom CSS and tab icon are remembered between runs (#202).
+- The program never takes a training step with, or uploads, weights that contain NaN or infinite values (#209).
+- On Linux, triton loads before the desktop window opens (#213).
+
+## 4.9 - 2026-12-02
+
+### Fixed
+- A round is no longer lost to the upload compression, and the program says why the server refused an upload (#189).
+- A round that ends during a download no longer counts as if you had pressed Stop (#189).
+- The data slice moves on once it has been covered, instead of after a fixed 500 steps (#189).
+
+## 4.8 - 2026-12-01
+
+### Fixed
+- The compression module for uploads comes with the signed update, so installs from before it existed no longer fail when the server asks for compressed uploads (#182).
+
+## 4.7 - 2026-12-01
+
+### New
+- Uploads can use SparseLoCo, a 2-bit format that keeps the largest values of each block, which makes them much smaller (#177).
+
+## 4.6 - 2026-12-01
+
+### New
+- The web page can be restyled with a pasted theme, and its tab icon can be an emoji or an image that shows training progress as a ring (#165).
+- The server can choose the upload format for each task, and a format you set yourself still wins (#176).
+
+### Fixed
+- Windows shortcuts have a real icon and group with the program on the taskbar (#163).
+- `CROWDGPT_SPARSE_FEEDBACK=0` turns error feedback off for compressed uploads, as it said it did (#172).
+
+## 4.5 - 2026-11-29
+
+### Fixed
+- The program no longer signs you out for no reason.
+
+## 4.4 - 2026-11-29
+
+### New
+- On first launch the program asks once how to handle updates, never, ask first or automatic, and installs nothing before you answer. `CROWDGPT_UPDATE_POLICY` overrides the choice.
+- With `--web`, the program shows its page in a browser behind a token, also inside Docker (#156, #162).
+- Optimizer offload keeps the Adam state in system memory on CUDA, so small cards keep more of the model on the graphics card (#161).
+
+## 4.3 - 2026-11-27
+
+### Fixed
+- The Windows app no longer shows as not responding.
+
+## 4.2 - 2026-11-27
+
+### Fixed
+- Clients on 3.9 can update again, because client.py and client.html are served with the line endings their signed hashes expect (#150).
+- Cohort training moves through each data chunk instead of training on its first 10 MiB every time (#152).
+- The installer works on Chinese, Japanese and Korean Windows, where it failed to read requirements.txt (#154).
+
+## 4.1 - 2026-11-25
+
+### Fixed
+- The Windows app no longer stops responding at startup.
+- The app icon shows correctly on Windows.
+
+## 4.0 - 2026-11-25
+
+### Changed
+- The program tells the server the batch size you declared, and when running out of memory made it lower (#140).
+- The ROCm Docker image picks its base image for your graphics card and builds bitsandbytes from source (#141).
+- Uploads carry the program's version, and a missing data chunk is explained in the log (#145).
+- The Docker image pins torch when it is built (#148).
+
+### Fixed
+- `--paradigm dust` no longer crashes every round, and MOSAIC no longer takes two optimizer steps at once (#143).
+- Mac training stays inside the memory the machine really has, instead of making macOS swap or stop the program (#144).
+- Two downloads of the same file no longer race each other (#145).
+- The Mac installer no longer installs a processor-only setup by accident under Rosetta, and the first-run checks work (#146).
+- A computer whose loss head runs on the processor computes the same token embeddings as the rest of its pool (#147).
+
+## 3.9 - 2026-11-22
+
+### Fixed
+- Graphics chips that share memory with the processor no longer have their memory budget cut twice (#139).
+
+## 3.8 - 2026-11-22
+
+### New
+- The program warms up the graphics card before training and watches for stalls.
+
+### Fixed
+- The ROCm Docker setup uses a base image tag that exists (#138).
+
+## 3.7 - 2026-11-21
+
+No notes were kept for this version.
+
+## 3.6 - 2026-11-21
+
+The network moved to the Crowd-v1.5 model with this version.
+
+### Changed
+- The program trains the Crowd-v1.5 model, faster and with less graphics memory.
+- The program uses the batch size the server sets for the pool, which needed a matching server (#129).
+
+## 3.5 - 2026-11-15
+
+### Changed
+- The engram part of an upload holds only the rows that moved most, instead of always a tenth of the table, so uploads are smaller (#120).
+
+### Fixed
+- AMD processors with built-in graphics get a capped memory budget and the right attention for their chip, and the ROCm wheel index is fixed (#116).
+
+## 3.4 - 2026-11-15
+
+### New
+- Auto-pause stops training when another app, such as a game or a render, starts using the graphics card, the processor or the memory. `CROWDGPT_ACTIVITY_PAUSE=0` turns it off.
+- The program can move between several coordinators listed in `CROWDGPT_ORCHESTRATORS` when one does not answer (#108).
+- An optional 1-bit upload format, set with `CROWDGPT_DELTA_CODEC` (#112).
+
+### Changed
+- ROCm tuning, with batch sizes that respect the memory, a real bitsandbytes self-test and a startup report of what the card can do (#91).
+
+### Fixed
+- Stop releases all the graphics memory.
+
+## 3.3 - 2026-11-14
+
+### New
+- `--login` saves a session without the desktop app (#89).
+
+### Changed
+- Stalled weight downloads give up after two minutes (#77).
+- Activation checkpointing is used only when memory is short, which saves about a third of the work on large cards (#80).
+- Cohort placement is checked against the memory available before training starts (#85).
+- The loss head stays on the graphics card instead of being offloaded when that is faster (#86).
+- The weight prefetch waits for an upload to finish instead of competing with it.
+
+### Fixed
+- Background uploads survive Pause and Stop instead of throwing away a trained round (#76).
+- Running out of memory in the loss no longer resets the optimizer (#78).
+- The installers work better on every platform, and the headless installer no longer needs pywebview (#83, #87).
+- Registration no longer sends a corrupted e-mail field (#104).
+- The Hugging Face weight check no longer crashes after every download.
+- The program no longer retrains a task whose result is still uploading.
+
+## 3.2 - 2026-11-08
+
+### Fixed
+- The program stops when the coordinator refuses it, instead of retrying (#74).
+- Stopping the headless program with a signal works as before again, and loss checks run one at a time (#75).
+
+## 3.1 - 2026-11-08
+
+### New
+- Training continues while the previous result uploads, with at most one upload at a time.
+- A Docker setup runs the program in a container (#73).
+
+### Fixed
+- `--register` works again (#72).
+
+## 3.0 - 2026-11-07
+
+On the server, weight decay was lowered and the learning rate raised with this version.
+
+### New
+- The headless program can create an account (#63).
+- `--headless` shows a full-screen terminal dashboard (#64).
+- `--doctor` checks the computer and the install and reports what is wrong (#65).
+
+### Changed
+- Engram training is more stable.
+- Coordinator errors are shown instead of being retried in silence, and sign-in is safer (#68).
+- Training needs less memory, and long runs hold up better (#69).
+
+### Fixed
+- On Windows, the window no longer fails with a recursion error, and the installer window starts (#59).
+- The graphics memory estimate counts the activations that are kept, and the program can start without a window (#67).
+
+## 2.9 - 2026-11-01
+
+### Changed
+- Weights are cached by their content, so a new upload of the same file is not downloaded again.
+
+### Fixed
+- The app icon is sharp at every size, on Windows and on Linux.
+
+## 2.8 - 2026-10-31
+
+### Fixed
+- More fixes for the buttons in the window.
+
+## 2.7 - 2026-10-31
+
+### Changed
+- The loss the program reports is smoothed.
+
+### Fixed
+- Intel graphics cards work again through the XPU backend.
+- Random out-of-memory errors are fixed.
+
+## 2.6 - 2026-10-30
+
+### Fixed
+- Honest clients are flagged much less often.
+
+## 2.5 - 2026-10-30
+
+### New
+- Sign-in and registration have a Remember me box.
+
+### Changed
+- Signing in again after an update is clearer.
+
+## 2.4 - 2026-10-29
+
+No notes were kept for this version.
+
+## 2.3 - 2026-10-29
+
+### Fixed
+- A missing import is added.
+
+## 2.2 - 2026-10-29
+
+### New
+- The same account can train on several devices.
+
+## 2.1 - 2026-10-29
+
+### Fixed
+- Bugs in the window's buttons are fixed.
+
+## 2.0 - 2026-10-29
+
+The server also got stricter checks and flags fewer honest clients.
+
+### New
+- You can choose which graphics card to train on.
+- The program can switch between the 8-bit and the full-precision optimizer when the pool asks for it.
+
+### Fixed
+- The fallback that downloads weights from the coordinator retries again (#50).
+- The program no longer retries building the model forever when it runs out of memory at batch size 1 (#52).
+
+## 1.9 - 2026-10-28
+
+### Fixed
+- The program no longer freezes at startup on some computers.
+
+## 1.8 - 2026-10-28
+
+The server rolled back a broken model weight, seven steps, and its aggregation was fixed.
+
+### Changed
+- Engram training is on by default and wired into the model. `CROWDGPT_ENGRAM=0` turns it off.
+- The program reports its precision and optimizer, so the server can match it with similar computers.
+- On the processor, the batch size is capped at 2.
+- checkpoints/ stays next to client.py instead of the folder the program was started from (#34).
+- The program trains at the pool's batch size with offload instead of giving up the round (#42).
+
+### Fixed
+- The installers install bitsandbytes on NVIDIA, and install.sh installs QtPy with the Qt fallback (#37, #39).
+- Training stops when the server says the task is gone, instead of finding out at upload time (#43).
+
+## 1.7 - 2026-10-27
+
+### Changed
+- Training restarts by itself after an update.
+
+### Security
+- Updates are signed, and the program checks the signature against the keys it carries before it installs one.
+
+## 1.6 - 2026-10-27
+
+### Changed
+- The program uses less memory, and the upload is streamed to disk instead of being built in memory (#30).
+
+## 1.5 - 2026-10-27
+
+### Fixed
+- The training seed no longer overflows.
+
+## 1.4 - 2026-10-27
+
+### Fixed
+- The coordinator fallback no longer crashes with a ValueError.
+- A cohort round stops cleanly on a graphics error, so it is not taken for an outlier.
+
+### Security
+- Updates are checked against the SHA-256 hashes in version.txt before they are installed.
+
+## 1.3 - 2026-10-27
+
+### Changed
+- The program takes part in cohorts, where every member of a pool trains on the same data with the same seed, steps and batch size, so the server can compare them.
+- The program tells the server its backend, batch size, graphics memory and card when it asks for a task.
+
+## 1.2 - 2026-10-27
+
+### Changed
+- The window lives in its own page, client.html, instead of inside client.py.
+
+## 1.1 - 2026-10-26
+
+### Changed
+- Old cached files are removed to keep disk use down.
+- ROCm support and memory handling are better, and install.sh detects the distribution's ROCm (#8, #9, #11, #18).
+
+### Fixed
+- gfx906 cards work on Linux.
+- Bugs in the window are fixed.
+- The DirectML requirements install pywebview (#19).
+
+## 1 - 2026-10-12
+
+### Changed
+- Training needs less memory.
+- The installer is better.
+
+## 0.12 - 2026-10-12
+
+### New
+- A backend selector, and the chosen backend is remembered.
+
+### Changed
+- The tokenizer comes from Qwen3-0.6B.
+- Errors are logged with more detail.
+
+### Fixed
+- DirectML fixes.
+
+## 0.5 - 2026-10-04
+
+### New
+- The window shows a message of the day and estimates the time left.
+- An improved desktop window.
+
+### Changed
+- The program talks to the server over HTTPS.

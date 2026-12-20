@@ -67,7 +67,12 @@ def _hardware_headers(force_mode=None):
         "X-Client-Version":   launcher.CLIENT_VERSION,
     }
     # Measured on this device's own finished tasks; absent until the first one, so a fresh
-    # install keeps today's memory-based sizing.
-    tok_s = throughput._reported_tokens_per_sec(throughput._throughput_key(gpu=gpu))
+    # install keeps today's memory-based sizing. Per-precision headers are sent alongside the
+    # legacy header so coordinators can size bf16 and fp32 pools independently.
+    by_prec = throughput._reported_tokens_per_sec_by_precision(throughput._throughput_key(gpu=gpu))
+    tok_s = (by_prec.get("fp32") if autocast_str == "fp32"
+             else (min(by_prec.values()) if by_prec else None))
     if tok_s: headers["X-Client-Tokens-Per-Sec"] = f"{tok_s:.0f}"
+    if "bf16" in by_prec: headers["X-Client-Tokens-Per-Sec-Bf16"] = f"{by_prec['bf16']:.0f}"
+    if "fp32" in by_prec: headers["X-Client-Tokens-Per-Sec-Fp32"] = f"{by_prec['fp32']:.0f}"
     return headers

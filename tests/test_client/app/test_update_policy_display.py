@@ -114,7 +114,9 @@ class UpdatePolicyDisplay(unittest.TestCase):
     def _run(self, mode, scenario):
         src = _STUBS + f"var _updMode = {json.dumps(mode)};\n" + _page_code() + "\n(async () => {\n" \
             + scenario + "\n})().catch(error => { console.error(error); process.exitCode = 1; });\n"
-        result = subprocess.run(["node", "-e", src], capture_output=True, text=True, timeout=30)
+        # stdin, not `node -e`: Windows caps a command line at 32K characters and src exceeds it.
+        result = subprocess.run(["node", "-"], input=src, capture_output=True, text=True,
+                                encoding="utf-8", timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_managed_desktop_hides_every_update_control(self):

@@ -76,12 +76,17 @@ def _check_arch_and_warn(emit, device_idx):
     return False
 
 
+_DIRECTML_DEVICE_NAME = ""   # marketing name of the picked DirectML device, for _accel_name()
+
 def _pick_directml_device(dml):
+    global _DIRECTML_DEVICE_NAME
+    _DIRECTML_DEVICE_NAME = ""   # never keep a previous pick's name if this one fails
     try:
         devices = [(i, str(dml.device_name(i))) for i in range(dml.device_count())]
         if devices:
             preferred = [gpu for gpu in devices if "radeon rx" in gpu[1].lower()]
             idx, name = (preferred or devices)[0]
+            _DIRECTML_DEVICE_NAME = name
             log.info(f"[AMD-AUTO] DirectML device {idx}: {name}")
             return dml.device(idx)
     except Exception: pass
@@ -135,6 +140,10 @@ def _accel_name():
         elif device_state.train_backend == "XPU" and hasattr(torch, "xpu"):
             dev_idx = device_state.train_device.index if (device_state.train_device is not None and device_state.train_device.index is not None) else 0
             gpu = torch.xpu.get_device_name(dev_idx)
+        elif device_state.train_backend == "DIRECTML":
+            # The real card name, not "DIRECTML": the server buckets the public
+            # network page's hardware rows by the reported name's family.
+            gpu = _DIRECTML_DEVICE_NAME or "DIRECTML"
         elif device_state.train_backend: gpu = str(device_state.train_backend)
     except Exception: pass
     return gpu

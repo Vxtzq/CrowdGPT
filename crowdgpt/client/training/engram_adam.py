@@ -1,4 +1,5 @@
 """Sparse Adam for the engram table, with state only for the rows it has touched."""
+import numpy as np
 import torch
 
 from crowdgpt.client.core import errors
@@ -57,6 +58,13 @@ class _EngramAdam:
         v[:self.n] = self.v[:self.n]
         self.m, self.v = m, v
 
+    @staticmethod
+    def _sqrt_(t):
+        """In-place square root, right to the last bit on every processor (see _ram_adamw)."""
+        if t.device.type != "cpu": return t.sqrt_()
+        a = t.numpy(); np.sqrt(a, out=a)
+        return t
+
     @torch.no_grad()
     def step(self):
         if getattr(self, "_mx250_page_mode", False):
@@ -108,7 +116,7 @@ class _EngramAdam:
                 v.mul_(b2).addcmul_(batch_vals, batch_vals, value=1.0 - b2)
                 self.m[batch_slots] = m
                 self.v[batch_slots] = v
-                denom = (v / bc2).sqrt_().add_(self.eps)
+                denom = self._sqrt_(v / bc2).add_(self.eps)
                 p.data.index_copy_(0, batch_rows, (p.data[batch_rows] - (m / denom) * lr).to(p.dtype))
 
     def state_dict(self):

@@ -82,7 +82,7 @@ Windows:
 cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/install.bat && install.bat"
 ```
 
-The installer detects the GPU, installs the matching PyTorch build in its own environment, and adds a `crowdgpt` command and a desktop or Start menu shortcut. On a machine without a display, pass `--headless` to `install.sh`; `--backend` forces a backend.
+The installer detects the GPU, installs the matching PyTorch build in its own environment, and adds a `crowdgpt` command and a desktop or Start menu shortcut. On Linux and macOS the command is in `~/.local/bin`; on Windows `crowdgpt.cmd` and `crowdgpt-uninstall.cmd` are in `%LOCALAPPDATA%\CrowdGPT\bin`, which the installer adds to your user PATH (open a new terminal to use it). On a machine without a display, pass `--headless` to `install.sh`; `--backend` forces a backend.
 
 | OS | Install folder |
 |---|---|
@@ -90,7 +90,7 @@ The installer detects the GPU, installs the matching PyTorch build in its own en
 | macOS | `~/Library/Application Support/CrowdGPT` |
 | Windows | `%LOCALAPPDATA%\CrowdGPT` |
 
-The login, settings and downloaded weights are in `checkpoints/` inside that folder, and the log is `logs/client.log`. `crowdgpt-uninstall` removes the install (on Windows: Settings > Apps > CrowdGPT); `--keep-data` keeps `checkpoints/`. Installs from before 6 December 2026 have an older uninstaller that always deletes `checkpoints/`: run the installer once to replace it. See [Files](https://crowdgpt.net/docs/files/) and [Uninstall](https://crowdgpt.net/docs/uninstall/).
+The login, settings and downloaded weights are in `checkpoints/` inside that folder, and the log is `logs/client.log`. `crowdgpt-uninstall` removes the install (on Windows, so does Settings > Apps > CrowdGPT); `--keep-data` keeps `checkpoints/` and `logs/`. Older Windows installs have no `crowdgpt` command yet — auto-update does not add it; run the installer once to add the command and its PATH entry. Installs from before 6 December 2026 have an older uninstaller that always deletes `checkpoints/`: run the installer once to replace it. See [Files](https://crowdgpt.net/docs/files/) and [Uninstall](https://crowdgpt.net/docs/uninstall/).
 
 ### Docker
 
@@ -157,7 +157,7 @@ crowdgpt --web --no-browser           # dashboard on http://127.0.0.1:8765
 
 The client checks for a release at start and between tasks. It installs one only when `docs/version.txt` carries a valid signature from the maintainer's key and every file matches its hash, so a compromised repository or account cannot push code to clients. The app asks first; headless and web runs update on their own unless `CROWDGPT_UPDATE_POLICY=off` is set. See [Updates](https://crowdgpt.net/docs/updates/) and [SECURITY.md](./SECURITY.md).
 
-Pull requests go to `main`, so a checkout of `main` is usually a development build. The `release` branch holds signed releases only; the installers, the updates and the release images use it. Clients up to 4.30 still update from `main`.
+Pull requests go to `main`, so a checkout of `main` is usually a development build. The `release` branch holds signed releases only; the installers, the updates and the release images use it. Clients up to 4.36 still update from `main`.
 
 ### Troubleshooting
 
@@ -192,7 +192,7 @@ A release bumps `CLIENT_VERSION` in `client.py`, re-signs `docs/version.txt` wit
 
 ## Contributing
 
-Pull requests are welcome; [Contribute code](https://crowdgpt.net/docs/contribute-code/) describes the layout and the checks. Training data is added through pull requests as described in [docs/DATA.md](./docs/DATA.md). Report bugs with the issue template, including the client version and `logs/client.log`. Report security problems through GitHub's private vulnerability reporting, not in public issues. Questions go to [Discord](https://discord.gg/2Shwqj3Xpx).
+Pull requests are welcome; [Contribute code](https://crowdgpt.net/docs/contribute-code/) describes the layout and the checks. A change that people will notice brings a short note in `changes/next/` ([changes/README.md](./changes/README.md)), which goes into [CHANGELOG.md](./CHANGELOG.md) and the [changelog page](https://www.crowdgpt.net/changelog/) when the next version is signed. Training data is added through pull requests as described in [docs/DATA.md](./docs/DATA.md). Report bugs with the issue template, including the client version and `logs/client.log`. Report security problems through GitHub's private vulnerability reporting, not in public issues. Questions go to [Discord](https://discord.gg/2Shwqj3Xpx).
 
 ## License
 

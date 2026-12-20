@@ -21,6 +21,7 @@ def _rocm_profile():
         pass
     try: info["bf16"] = bool(torch.cuda.is_bf16_supported())
     except Exception: pass
+    info["bf16_emulated"] = bool(info["bf16"] and accel._bf16_emulated_rocm())
     info["bnb8"] = bool(optim_capability._bnb_optimizer_works())
     return info
 

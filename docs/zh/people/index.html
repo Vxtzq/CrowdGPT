@@ -12,7 +12,7 @@
 <link rel="icon" type="image/svg+xml" href="../../static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
-<link rel="stylesheet" href="../../static/site.css">
+<link rel="stylesheet" href="../../static/site.css?v=00ef095c183b">
 </head>
 <body class="people">
 <a class="skip" href="#main">跳到正文</a>
@@ -26,28 +26,25 @@
 <p class="lead">感谢每一位为此让电脑一直运行的人，包括那些不注册账号、不在这个名单上参与训练的人。也感谢编写代码的人，以及在 Discord 上回答问题的人。</p>
 <section class="sec" style="margin-top:0"><h2>谁在训练</h2>
 <div class="lb-top"><fieldset class="theme" id="period"><legend>时间段</legend><label><input type="radio" name="period" value="day"><span>今天</span></label><label><input type="radio" name="period" value="week" checked><span>7 天</span></label><label><input type="radio" name="period" value="all"><span>从一开始</span></label></fieldset>
+<fieldset class="theme" id="measure"><legend>显示</legend><label><input type="radio" name="measure" value="tokens" checked><span>token</span></label><label><input type="radio" name="measure" value="speed"><span>速度</span></label></fieldset>
 <label class="field" for="who">查找名字<input id="who" type="search" autocomplete="off" spellcheck="false"></label></div>
 <p class="live" id="lb-say" aria-live="polite"></p>
-<div class="table"><table class="lb"><thead><tr><th scope="col">排名</th><th scope="col">名字</th><th scope="col">token</th><th scope="col">任务</th></tr></thead><tbody id="lb"></tbody></table></div>
+<div class="table"><table class="lb"><thead><tr class="lb-head-tokens"><th scope="col">排名</th><th scope="col">名字</th><th scope="col">token</th><th scope="col">任务</th></tr><tr class="lb-head-speed" hidden><th scope="col">排名</th><th scope="col">名字</th><th scope="col">速度</th><th scope="col">结果</th></tr></thead><tbody id="lb"></tbody></table></div>
 <button type="button" class="plain-button" id="lb-more">显示更多</button>
-<p class="live"><svg class="shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>高级用户，由 Vxtzq 选定的账号。</p>
+<p class="live"><svg class="shield" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>高级用户，有长期被接受的训练记录的账号。</p>
 <p class="live">天数按 UTC 计算。只列出有账号的人。</p>
-<p class="live"><button type="button" class="plain-button" id="speed-open" aria-expanded="false">查看每人的速度</button></p>
-<div id="speed" hidden><h3>每人的速度</h3>
-<p class="live">速度是最近几小时各结果每秒 token 数的平均值。</p>
-<div class="table"><table class="lb"><thead><tr><th scope="col">排名</th><th scope="col">名字</th><th scope="col">速度</th><th scope="col">结果</th></tr></thead><tbody id="lb-speed"></tbody></table></div></div></section>
+<p class="live" id="lb-speed-note" hidden>速度是最近几小时各结果每秒 token 数的平均值。</p></section>
 <section class="sec"><h2>谁在写代码</h2><p>改动已经进入程序或服务器的人，改动最多的排在前面。自动账号不会列出。任何人都可以提出改动。</p><ul class="names" id="coders"></ul><p><a href="https://github.com/Vxtzq/CrowdGPT">GitHub 上的代码</a></p></section>
-<section class="sec split"><div><h2>谁托管服务器</h2><p>协调服务器由 <a href="https://xevex.dev">Xevex</a> 托管。模型和训练文本存放在 Hugging Face 上。</p></div>
-<div><h2>其他帮忙的方式</h2><ul class="plain-list"><li><a href="../../zh/give-text/index.html">提供学习用的文本</a></li><li><a href="https://github.com/Vxtzq/CrowdGPT/issues">报告不好用的地方</a></li><li><a href="https://discord.gg/2Shwqj3Xpx">在 Discord 上帮助新人</a></li></ul></div></section></div>
+<section class="sec"><div><h2>其他帮忙的方式</h2><ul class="plain-list"><li><a href="../../zh/give-text/index.html">提供学习用的文本</a></li><li><a href="https://github.com/Vxtzq/CrowdGPT/issues">报告不好用的地方</a></li><li><a href="https://discord.gg/2Shwqj3Xpx">在 Discord 上帮助新人</a></li></ul></div></section></div>
 </main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../../zh/index.html" aria-label="CrowdGPT 首页"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>自由软件，采用 GPL&#8209;3.0 许可证。本站不使用 cookie。</p>
 <fieldset class="theme"><legend>颜色</legend><label><input type="radio" name="theme" value="" checked><span>跟随系统</span></label><label><input type="radio" name="theme" value="light"><span>浅色</span></label><label><input type="radio" name="theme" value="dark"><span>深色</span></label></fieldset></div>
 <nav aria-label="参与"><h2>参与</h2><a href="../../zh/install/index.html">安装</a><a href="../../zh/docs/first-task/index.html">你的第一个任务</a><a href="../../zh/docs/is-it-safe/index.html">安全吗？</a><a href="../../zh/docs/uninstall/index.html">停止或卸载</a><a href="../../zh/give-text/index.html">提供学习用的文本</a></nav>
 <nav aria-label="了解"><h2>了解</h2><a href="../../zh/docs/what-is-crowdgpt/index.html">CrowdGPT 是什么</a><a href="../../zh/docs/tasks/index.html">任务是怎样进行的</a><a href="../../zh/docs/limits/index.html">已知的不足</a><a href="../../zh/network/index.html">网络现状</a><a href="../../zh/docs/questions/index.html">常见问题</a></nav>
-<nav aria-label="项目"><h2>项目</h2><a href="../../zh/roadmap/index.html">路线图</a><a href="../../zh/people/index.html">人员</a><a href="../../zh/contact/index.html">联系</a><a href="https://github.com/Vxtzq/CrowdGPT">程序代码</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">服务器代码</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face 上的模型</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Hugging Face 上的训练文本</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
+<nav aria-label="项目"><h2>项目</h2><a href="../../zh/roadmap/index.html">路线图</a><a href="../../zh/changelog/index.html">更新记录</a><a href="../../zh/people/index.html">人员</a><a href="../../zh/contact/index.html">联系</a><a href="https://github.com/Vxtzq/CrowdGPT">程序代码</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">服务器代码</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face 上的模型</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Hugging Face 上的训练文本</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="搜索"><form method="dialog"><input id="q" type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档" aria-controls="hits"><button class="close" value="close">关闭</button></form><div id="hits" role="listbox" aria-label="搜索结果"></div><p class="hint" aria-live="polite"></p></dialog>
-<script src="../../static/lang/zh.js"></script>
+<script src="../../static/lang/zh.js?v=7fa9ff0a3bd6"></script>
 <script src="../../static/data/people.js"></script>
-<script src="../../static/site.js"></script>
+<script src="../../static/site.js?v=0ba78446be60b"></script>
 </body>
 </html>

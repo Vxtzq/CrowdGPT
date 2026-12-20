@@ -28,6 +28,7 @@ RECENT_S = 36 * 3600            # the strip and the activity list only look this
 POLL_S = 60
 DAILY_EVERY_S = 120
 ALLTIME_EVERY_S = 600
+PENDING_EVERY_S = 60
 PAST_DAYS_EVERY_S = 6 * 3600
 PAST_DAYS_PAUSE_S = 0.3         # between the per-day history requests, to stay gentle with the server
 STREAK_DAYS = 42
@@ -569,13 +570,19 @@ def build_goal(total_tokens, week_tokens, now, goal=GOAL_TOKENS):
 
 
 ARCH_NAMES = {"pascal": "Pascal", "turing": "Turing", "ampere": "Ampere", "ada": "Ada", "hopper": "Hopper",
-              "blackwell_rtx": "Blackwell RTX", "blackwell_dc": "Blackwell DC", "volta": "Volta"}
-BACKEND_NAMES = {"CUDA": "CUDA", "ROCM": "ROCm", "MPS": "Apple MPS", "CPU": "CPU", "XPU": "Intel XPU"}
+              "blackwell_rtx": "Blackwell RTX", "blackwell_dc": "Blackwell DC", "volta": "Volta",
+              "rdna4": "RDNA 4 (RX 9000)", "rdna3": "RDNA 3 (RX 7000)", "rdna2": "RDNA 2 (RX 6000)",
+              "rdna1": "RDNA 1 (RX 5000)", "polaris": "Polaris (RX 400/500)", "vega": "Vega",
+              "cdna3": "CDNA 3 (MI300)", "cdna2": "CDNA 2 (MI200)", "cdna1": "CDNA 1 (MI100)",
+              "amd_igpu": "Integrated graphics"}
+BACKEND_NAMES = {"CUDA": "CUDA", "ROCM": "ROCm", "MPS": "Apple MPS", "CPU": "CPU", "XPU": "Intel XPU",
+                 "DIRECTML": "DirectML"}
 
 
 def build_hardware(breakdown):
     """matchmaking.poolBreakdown ('CUDA-bf16-ada': {training, clients, ...}) as readable rows,
-    the most GPUs first. Pools only form between alike hardware, so this is also who you can pair with."""
+    the most GPUs first. Clients are counted under their own card family; a mixed pool's
+    status is counted once, under its first member's family."""
     out = []
     for key, v in (breakdown or {}).items():
         if not isinstance(v, dict):
@@ -584,7 +591,7 @@ def build_hardware(breakdown):
         backend = BACKEND_NAMES.get(parts[0].upper(), parts[0]) if parts else str(key)
         label = [backend] + parts[1:2]
         arch = parts[2] if len(parts) > 2 else ""
-        if arch and arch not in ("unknown", parts[0].lower()):
+        if arch and arch not in ("unknown", "rocm", parts[0].lower()):
             label.append(ARCH_NAMES.get(arch, arch.replace("_", " ").title()))
         out.append({"key": key, "label": ", ".join(label), "pools": v.get("training") or 0,
                     "forming": v.get("forming") or 0, "gpus": v.get("clients") or 0})
@@ -607,7 +614,7 @@ def build_tasks(items, now, limit=60):
     return out[:limit]
 
 
-def build_rounds(body, limit=60):
+def build_rounds(body, limit=None):
     """The network's loss per merged round (mean, and the spread between pools), oldest first."""
     rounds = body.get("rounds") if isinstance(body, dict) else body
     out = []
@@ -616,7 +623,7 @@ def build_rounds(body, limit=60):
             out.append({"round": r.get("round"), "ts": r.get("ts"), "loss": r["loss"],
                         "lo": r.get("lossMin"), "hi": r.get("lossMax"), "deltas": r.get("deltas")})
     out.sort(key=lambda r: r["ts"] or 0)
-    return out[-limit:]
+    return out if limit is None else out[-limit:]
 
 
 PENDING_SHOW = 210   # the overview's grid: 7 rows of 30 squares at most; the count above it is the full one
@@ -807,7 +814,8 @@ class Dash:
         self.daily_at = self.week_at = None     # when those rows were fetched: their periods end then
         self.week_limit = None                  # rows asked for last time: 1 without an account
         self.rounds = []
-        self.loss_body = None           # /api/loss_history as last fetched, for the next-update grid
+        self.loss_body = None           # full /api/loss_history as last fetched, for merged-token totals
+        self.pending_body = None        # short /api/loss_history refreshed every minute, for the activity grid
         self._stop = threading.Event()
         self._kick = threading.Event()
         self._poll_now = False
@@ -818,7 +826,7 @@ class Dash:
         self._dl = None                 # the current or last weight download: {from, bytes} then {s, bytes, at}
         self._last_waitnote = None
         self._last_push = 0.0
-        self._t = {"daily": 0.0, "alltime": 0.0, "past": 0.0, "rounds": 0.0, "week": 0.0}
+        self._t = {"daily": 0.0, "alltime": 0.0, "past": 0.0, "rounds": 0.0, "week": 0.0, "pending": 0.0}
 
     def _load_cache(self):
         try:
@@ -969,12 +977,17 @@ class Dash:
                     self._save_cache()
         self._poll_outcomes()
         if now - self._t["rounds"] >= ALLTIME_EVERY_S:
-            body = self._get("/api/loss_history", rounds=200)
+            body = self._get("/api/loss_history", rounds=20000)
             if isinstance(body, (dict, list)):
                 self.rounds = build_rounds(body)
             if isinstance(body, dict):
                 self.loss_body = {"rounds": body.get("rounds"), "pools": body.get("pools")}
             self._t["rounds"] = now
+        if now - self._t["pending"] >= PENDING_EVERY_S:
+            pbody = self._get("/api/loss_history", rounds=6, pools=600)
+            if isinstance(pbody, dict):
+                self.pending_body = {"rounds": pbody.get("rounds"), "pools": pbody.get("pools")}
+            self._t["pending"] = now
         me = self.user_fn()
         personal = bool(me and me != "anonymous")
         limit = 1000 if personal else 1
@@ -1173,7 +1186,7 @@ class Dash:
                        "all": build_board(self.alltime_rows, me, "totalTokens", "contributions")}
                       if personal else None),
             "rounds": list(self.rounds),
-            "pending": build_pending(self.loss_body, items),
+            "pending": build_pending(self.pending_body or self.loss_body, items),
             "tasks": build_tasks(items, now),
             "total": contributions if personal else None,
             "goal": build_goal((self.net or {}).get("tokens"), self.week_total, self.week_at or now),

@@ -131,7 +131,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         if model is None: return
         # Host-RAM guard (dde7e3f; its call sites were lost in upstream's merge c78fea1). Release the
         # model-build transient (CPU-side construction copies freed by the device moves) before
-        # measuring, or the guard reads the spike, not steady state.
+        # measuring, or the guard reads the spike, not steady state. Non-fatal here (#281): the model is
+        # already built, so the guard only warns; the placement ladder's guard still refuses the rungs.
         heap._trim_heap()
         _host_total = offload_plan._model_host_ram_bytes(model)
         _host_now = offload_plan._host_ram_allocated_now_bytes(
@@ -141,13 +142,10 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         try: _host_avail = offload_plan._available_training_ram()
         except Exception: _host_avail = None
         if _host_avail is not None and not offload_plan._host_ram_fits(_host_total, allocated_now=_host_now, avail=_host_avail):
-            emit('log', f"⛔ Host RAM guard: this placement needs ~{(_host_total - _host_now) / 1024**3:.1f} GiB more RAM "
-                        f"(~{_host_total / 1024**3:.1f} GiB total) but only {_host_avail / 1024**3:.1f} GiB is available; "
-                        f"keeping {offload_plan._host_ram_reserve_bytes() / 1024**3:.1f} GiB in reserve. Free RAM, use a larger --vram-gb "
-                        f"(keeps more on the accelerator), set CROWDGPT_ENGRAM=0, or override with CROWDGPT_HOST_RAM_GUARD=0.")
-            if cohort_mode:
-                raise errors.CohortAbort("Host RAM guard: insufficient system RAM for this placement (see log).")
-            return
+            emit('log', f"⚠️ Host RAM guard: estimated need ~{(_host_total - _host_now) / 1024**3:.1f} GiB more "
+                        f"(~{_host_total / 1024**3:.1f} GiB total), available {_host_avail / 1024**3:.1f} GiB with a "
+                        f"{offload_plan._host_ram_reserve_bytes() / 1024**3:.1f} GiB reserve; continuing because the model is already built.")
+            heap._trim_heap()
         if prof is not None:
             _on_cpu = model.main_device.type == 'cpu'
             profiler.note(blocks=len(model.blocks), blocks_on_device=len(model.blocks) if _on_cpu else len(model.gpu_layer_set),
@@ -326,8 +324,16 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         # been competing for the device) nor for runs under THROUGHPUT_MIN_TRAIN_S.
         _tps = None if se.is_set() else throughput._record_throughput(
             throughput._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)
-        if _tps: emit('log', f"[THROUGHPUT] {(tt - _train_tt0) / _train_s:,.0f} tok/s this task ({'bf16' if ua else 'fp32'}); "
-                             f"reporting {(throughput._reported_tokens_per_sec() or _tps):,.0f} tok/s to the coordinator")
+        if _tps:
+            _mode = "bf16" if ua else "fp32"
+            _by_prec = throughput._reported_tokens_per_sec_by_precision()
+            _legacy = (_by_prec.get("fp32") if _mode == "fp32"
+                       else (min(_by_prec.values()) if _by_prec else None))
+            _rep = f"{(_legacy or _tps):,.0f} tok/s"
+            _parts = [f"{p}={_by_prec[p]:,.0f}" for p in ("bf16", "fp32") if p in _by_prec]
+            if _parts: _rep += f" ({', '.join(_parts)})"
+            emit('log', f"[THROUGHPUT] {(tt - _train_tt0) / _train_s:,.0f} tok/s this task ({_mode}); "
+                        f"reporting {_rep} to the coordinator")
 
         if se.is_set():
             emit('log', "Training interrupted. Partial progress was not submitted.")

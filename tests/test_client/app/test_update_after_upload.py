@@ -207,8 +207,8 @@ class TheTrainingLoops(_Case):
 
 
 class RestartOnWindows(unittest.TestCase):
-    """Windows starts a new process and ends this one. The training loop runs in a thread, where sys.exit ends
-    only the thread: the old window stayed open next to the new one, and --web kept its port."""
+    """Windows starts a new process and ends this one. sys.exit isn't enough in either place: in the training
+    thread it ends only the thread, and on the main thread the old window could stay open next to the new one."""
 
     def setUp(self):
         self.calls = []
@@ -233,9 +233,10 @@ class RestartOnWindows(unittest.TestCase):
             t = threading.Thread(target=run); t.start(); t.join(5)
         self.assertEqual(self.calls, ["new process", "only the thread ends"])
 
-    def test_from_the_main_thread_it_exits_normally(self):
-        with self.assertRaises(SystemExit): client._restart_self()
-        self.assertEqual(self.calls, ["new process"])
+    def test_from_the_main_thread_the_whole_process_ends(self):
+        client._restart_self()
+        self.assertEqual(self.calls, ["new process", ("end the process", 0)])
+        self.assertEqual(client.os.environ, {})
 
 
 if __name__ == "__main__":

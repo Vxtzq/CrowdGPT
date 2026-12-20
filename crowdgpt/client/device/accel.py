@@ -1,5 +1,5 @@
 """Accelerator helpers: out-of-memory detection, cache release, DirectML checks, autocast choice."""
-import gc
+import gc, os
 import torch
 
 
@@ -115,10 +115,32 @@ def _clear_accel_cache(device):
     except Exception: pass
     gc.collect()
 
+def _bf16_emulated_rocm():
+    """True on ROCm GPUs where bf16 is software-emulated rather than native: RDNA1/RDNA2
+    (gfx10xx — gfx1010..gfx1036) has no bf16 arithmetic in the ISA, so rocBLAS emulates the
+    GEMMs and every bf16 elementwise op pays convert overhead. Measured on gfx1030 (PRO V620,
+    ROCm 6.4, bs=2 sl=2048 full-model fwd+bwd+adamw32): emulated-bf16 autocast runs 332 tok/s
+    vs 1596 tok/s for fp32 — 4.8x slower; raw GEMM 9.6-11.0 TFLOPS bf16 vs 15.8-19.3 fp32.
+    The family-wide claim is inferred from the ISA (no RDNA1/2 part has native bf16; RDNA3 is
+    gfx11xx and CDNA2+ is gfx90a/gfx94x, both native), not measured on every variant. fp32 is
+    the faster, equally-valid path on gfx10xx, so autocast-bf16 is skipped there by default.
+    CROWDGPT_AUTOCAST=bf16 forces bf16 anyway; CROWDGPT_AUTOCAST=fp32 forces fp32 everywhere."""
+    try:
+        gfx = str(getattr(torch.cuda.get_device_properties(0), "gcnArchName", "") or "").split(":")[0]
+    except Exception:
+        return False
+    return gfx.startswith("gfx10")
+
 def _pick_autocast(backend):
     if backend in ("DIRECTML", "CPU"): return False, None
+    force = (os.environ.get("CROWDGPT_AUTOCAST") or "auto").strip().lower()
+    if force == "fp32": return False, None
     try:
-        if backend in ("CUDA", "ROCM") and torch.cuda.is_available() and torch.cuda.is_bf16_supported(): return True, torch.bfloat16
+        if backend in ("CUDA", "ROCM") and torch.cuda.is_available():
+            # ROCm gfx10xx (RDNA1/2): bf16 "works" but is emulated and pathologically slow;
+            # prefer fp32 unless bf16 is explicitly forced via CROWDGPT_AUTOCAST.
+            skip = backend == "ROCM" and force != "bf16" and _bf16_emulated_rocm()
+            if not skip and torch.cuda.is_bf16_supported(): return True, torch.bfloat16
         if backend == "XPU" and hasattr(torch, "xpu") and torch.xpu.is_bf16_supported(): return True, torch.bfloat16
     except Exception: pass
     return False, None

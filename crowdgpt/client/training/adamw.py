@@ -71,7 +71,9 @@ def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
                 import bitsandbytes as bnb
                 o = bnb.optim.AdamW8bit(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01)
             except Exception: o = None
-        if o is None: o = torch.optim.AdamW(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01, **({} if dev_type in ('cpu', 'cuda') else {"foreach": False}))
+        elif dev_type == 'cpu':
+            o = offload_adamw._ram_adamw(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01)
+        if o is None: o = torch.optim.AdamW(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01, **({} if dev_type == 'cuda' else {"foreach": False}))
         opts.append(o)
     ob = _MultiOpt(opts)
     try: oe = engram_adam._EngramAdam(ep, lr=eng_lr)

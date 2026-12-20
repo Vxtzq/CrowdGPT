@@ -166,6 +166,7 @@ class ResolveWebToken(unittest.TestCase):
         self.assertGreaterEqual(len(token), 40)
         self.assertEqual(self.path.read_text().strip(), token)
 
+    @unittest.skipIf(os.name == "nt", "file modes are POSIX-only")
     def test_generated_file_mode_0600(self):
         web_auth.resolve_web_token(None, self.path)
         self.assertEqual(stat.S_IMODE(os.stat(self.path).st_mode), 0o600)
@@ -299,6 +300,15 @@ _SHIM_MARK = "window.__CROWD_WEB__="
 _HTML = client.webpage.render_client_html(_TEMPLATE)
 
 
+def _node_eval(src):
+    """Run a node script from stdin as UTF-8.
+
+    `node -e` passes the script on the command line, which Windows caps at 32K characters, and
+    `text=True` alone decodes the output with the locale code page instead of UTF-8."""
+    return subprocess.run(["node", "-"], input=src, capture_output=True, text=True,
+                          encoding="utf-8", timeout=30)
+
+
 class RenderClientHtml(unittest.TestCase):
     def test_placeholders_replaced(self):
         out = client.webpage.render_client_html(_TEMPLATE)
@@ -331,7 +341,8 @@ class ClientHtmlScriptParses(unittest.TestCase):
                     fh.write(block)
                     path = fh.name
                 try:
-                    result = subprocess.run(["node", "--check", path], capture_output=True, text=True, timeout=30)
+                    result = subprocess.run(["node", "--check", path], capture_output=True, text=True,
+                                            encoding="utf-8", timeout=30)
                 finally:
                     os.unlink(path)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -561,7 +572,7 @@ const window = {pywebview: {api: {
     assert.deepEqual(sent, ['login', 'register', 'login_anon']);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
-        result = subprocess.run(["node", "-e", src + "\n" + script], capture_output=True, text=True, timeout=30)
+        result = _node_eval(src + "\n" + script)
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
@@ -596,8 +607,7 @@ function drawGraph() {}
 function requestAnimationFrame() {}
 const controls = ['btn-login', 'btn-register', 'btn-anon', 'go-to-login', 'go-to-register'];
 """
-        result = subprocess.run(["node", "-e", stubs + "\n".join(parts) + "\n" + script],
-                                capture_output=True, text=True, timeout=30)
+        result = _node_eval(stubs + "\n".join(parts) + "\n" + script)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_rejected_sign_in_releases_the_form(self):
@@ -653,7 +663,7 @@ _trainState = 'idle';
 overlayShow({title_key: 'dl_weights', indeterminate: false});
 assert.equal(elements['btn-overlay-stop'].disabled, true);    // nothing running: no dead button
 """
-        result = subprocess.run(["node", "-e", src + "\n" + script], capture_output=True, text=True, timeout=30)
+        result = _node_eval(src + "\n" + script)
         self.assertEqual(result.returncode, 0, result.stderr)
 
 
@@ -663,8 +673,8 @@ class ClientHtmlUserTheme(unittest.TestCase):
 
     def _js(self, expr):
         src = "\n".join(_page_line(p) for p in _THEME_FUNCS)
-        out = subprocess.run(["node", "-e", f"{src}\nprocess.stdout.write(JSON.stringify({expr}))"],
-                             capture_output=True, text=True, timeout=30, check=True)
+        out = _node_eval(f"{src}\nprocess.stdout.write(JSON.stringify({expr}))")
+        self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
     def _sanitize(self, css):
@@ -721,8 +731,8 @@ class ClientHtmlUserTheme(unittest.TestCase):
     def _i18n_js(self, expr):
         i18n = _TEMPLATE[_TEMPLATE.index("const I18N={"):_TEMPLATE.index("const THEME_TOKENS=")]
         src = i18n + "\n".join(_page_line(p) for p in _THEME_FUNCS)
-        out = subprocess.run(["node", "-e", f"{src}\nprocess.stdout.write(JSON.stringify({expr}))"],
-                             capture_output=True, text=True, timeout=30, check=True)
+        out = _node_eval(f"{src}\nprocess.stdout.write(JSON.stringify({expr}))")
+        self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
     def _apply_msg(self, css, is_dark, lang="en"):
@@ -783,8 +793,8 @@ class ClientHtmlFavicon(unittest.TestCase):
 
     def _js(self, expr):
         src = "\n".join(_page_line(p) for p in ("function faviconState(", "function drawFavicon("))
-        out = subprocess.run(["node", "-e", f"{src}\n{_FAKE_CTX}\nprocess.stdout.write(JSON.stringify({expr}))"],
-                             capture_output=True, text=True, timeout=30, check=True)
+        out = _node_eval(f"{src}\n{_FAKE_CTX}\nprocess.stdout.write(JSON.stringify({expr}))")
+        self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
     def test_state_per_status(self):
@@ -861,8 +871,8 @@ class ClientHtmlFaviconChoice(unittest.TestCase):
     def _js(self, expr):
         src = "\n".join(_page_line(p) for p in ("function faviconState(", "function drawFavicon(",
                                                  "function sanitizeGlyph(", "function parseFaviconPref("))
-        out = subprocess.run(["node", "-e", f"{src}\n{_FAKE_CTX}\nprocess.stdout.write(JSON.stringify({expr}))"],
-                             capture_output=True, text=True, timeout=30, check=True)
+        out = _node_eval(f"{src}\n{_FAKE_CTX}\nprocess.stdout.write(JSON.stringify({expr}))")
+        self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
     def test_glyph(self):
