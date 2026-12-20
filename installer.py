@@ -1939,11 +1939,6 @@ class InstallerAPI:
 
     def launch_client(self):
         self._launch_entry(self._entry_script())
-        if self.mode == "everything" and self.installed_app_dir:
-            self._launch_entry(
-                self.installed_app_dir / "burn_gui.py",
-                self.installed_app_dir / "CrowdGPT Burn.pyw",
-            )
         self.close_window()
 
     def launch_burn(self):
@@ -3070,7 +3065,7 @@ class InstallerAPI:
         self.log(f"Copying app files to {dst}")
         self._copy_tree(src, dst)
 
-        if self.mode in ("flash", "everything") and not (dst / "burn_gui.py").exists():
+        if self.mode == "flash" and not (dst / "burn_gui.py").exists():
             raise RuntimeError("Installed app is missing burn_gui.py")
 
         src_client = src / "client.py"
@@ -3184,31 +3179,6 @@ StartupNotify=true
 """)
         desktop.chmod(0o755)
 
-        if self.mode == "everything":
-            burn_entry = self.installed_app_dir / "burn_gui.py"
-            burn_launcher = bin_dir / "crowdgpt-burn"
-            burn_launcher.write_text(
-                f'#!/usr/bin/env bash\nexec "{self.installed_venv_py}" '
-                f'"{burn_entry}" "$@"\n'
-            )
-            burn_launcher.chmod(0o755)
-            burn_desktop = desktop_dir / "crowdgpt-burn.desktop"
-            burn_desktop.write_text(f"""[Desktop Entry]
-Version=1.0
-Type=Application
-Name=CrowdGPT Burn
-GenericName=Rust Training Client
-Comment=CrowdGPT Burn trainer for debugging Burn backends
-Exec="{burn_launcher}"
-Icon=crowdgpt
-Terminal=false
-Categories=Science;Network;Utility;
-Keywords=AI;ML;Training;Distributed;Burn;
-StartupNotify=true
-""")
-            burn_desktop.chmod(0o755)
-            self.log(f"Desktop entry (Burn): {burn_desktop}", "ok")
-            self.log(f"Command (Burn): {burn_launcher}", "ok")
 
         uninstall = bin_dir / "crowdgpt-uninstall"
         # Thin wrapper: the logic lives in <app>/uninstall.py so the removal list is the
@@ -3250,17 +3220,6 @@ StartupNotify=true
             f"runpy.run_path(r'{entry}', run_name='__main__')\n",
             encoding="utf-8",
         )
-        burn_launcher = None
-        if self.mode == "everything":
-            burn_entry = app_dir / "burn_gui.py"
-            burn_launcher = app_dir / "CrowdGPT Burn.pyw"
-            burn_launcher.write_text(
-                "import runpy, sys, os\n"
-                f"os.chdir(r'{app_dir}')\n"
-                f"sys.argv = [r'{burn_entry}'] + sys.argv[1:]\n"
-                f"runpy.run_path(r'{burn_entry}', run_name='__main__')\n",
-                encoding="utf-8",
-            )
 
         # crowdgpt / crowdgpt-uninstall commands: a bin directory added to the user PATH, so
         # the README's `crowdgpt --headless` etc. work in a new terminal. %~dp0 is the bin
@@ -3270,10 +3229,6 @@ StartupNotify=true
         (bin_dir / "crowdgpt.cmd").write_bytes(
             b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\'
             + entry.name.encode("ascii") + b'" %*\r\n')
-        if self.mode == "everything":
-            (bin_dir / "crowdgpt-burn.cmd").write_bytes(
-                b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\'
-                b'burn_gui.py" %*\r\n')
         # --keep-data removes the app venv but keeps this command so a later run can
         # finish the job. Fall back to the interpreter that made the venv (uv's Python
         # outlives it), not py/python on PATH where WindowsApps aliases only open the Store.
@@ -3301,15 +3256,13 @@ StartupNotify=true
         if ico_src is None:
             self.log("No .ico icon available — shortcut will use the default icon.", "warn")
 
-        def _ps_shortcut(path, shortcut_launcher=None,
-                         description="CrowdGPT - Decentralized AI Training Client"):
-            shortcut_launcher = shortcut_launcher or launcher
+        def _ps_shortcut(path):
             ps = (
                 f'$s = (New-Object -COM WScript.Shell).CreateShortcut("{path}")\n'
                 f'$s.TargetPath = "{venv_pyw}"\n'
-                f"$s.Arguments = '\"{shortcut_launcher}\"'\n"
+                f"$s.Arguments = '\"{launcher}\"'\n"
                 f'$s.WorkingDirectory = "{app_dir}"\n'
-                f'$s.Description = "{description}"\n'
+                f'$s.Description = "CrowdGPT - Decentralized AI Training Client"\n'
                 f'$s.WindowStyle = 1\n'
             )
             if ico_src:
@@ -3344,21 +3297,6 @@ StartupNotify=true
         except Exception:
             pass
 
-        if burn_launcher is not None:
-            burn_lnk = start_menu / "CrowdGPT Burn.lnk"
-            rc, out = _ps_shortcut(burn_lnk, burn_launcher, "CrowdGPT Burn - Rust trainer")
-            if rc == 0 and burn_lnk.exists():
-                self.log(f"Start Menu shortcut (Burn): {burn_lnk}", "ok")
-            else:
-                self.log(f"Start Menu shortcut (Burn) failed: {out[:200]}", "warn")
-            try:
-                if desktop_lnk.parent.exists():
-                    burn_desk = desktop_lnk.parent / "CrowdGPT Burn.lnk"
-                    _ps_shortcut(burn_desk, burn_launcher, "CrowdGPT Burn - Rust trainer")
-                    if burn_desk.exists():
-                        self.log(f"Desktop shortcut (Burn): {burn_desk}", "ok")
-            except Exception:
-                pass
 
         try:
             import winreg
@@ -3475,17 +3413,6 @@ StartupNotify=true
             launcher.chmod(0o755)
         except OSError as exc:
             self.log(f"Cannot write {launcher} ({exc}). Add {bin_dir} to PATH manually.", "warn")
-        if self.mode == "everything":
-            burn_launcher = bin_dir / "crowdgpt-burn"
-            burn_entry = self.installed_app_dir / "burn_gui.py"
-            try:
-                burn_launcher.write_text(
-                    f'#!/usr/bin/env bash\nexec "{self.installed_venv_py}" '
-                    f'"{burn_entry}" "$@"\n')
-                burn_launcher.chmod(0o755)
-                self.log(f"Burn command: {burn_launcher}", "ok")
-            except OSError as exc:
-                self.log(f"Cannot write {burn_launcher} ({exc}).", "warn")
 
         if app_bundle.exists():
             shutil.rmtree(app_bundle)
@@ -3529,43 +3456,6 @@ StartupNotify=true
             "-f", str(app_bundle),
         ])
 
-        if self.mode == "everything":
-            burn_bundle = apps_dir / "CrowdGPT Burn.app"
-            if burn_bundle.exists():
-                shutil.rmtree(burn_bundle)
-            (burn_bundle / "Contents" / "MacOS").mkdir(parents=True)
-            (burn_bundle / "Contents" / "Resources").mkdir(parents=True)
-            (burn_bundle / "Contents" / "Info.plist").write_text("""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleName</key><string>CrowdGPT Burn</string>
-  <key>CFBundleDisplayName</key><string>CrowdGPT Burn</string>
-  <key>CFBundleIdentifier</key><string>net.crowdgpt.burn</string>
-  <key>CFBundleVersion</key><string>1.0</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleExecutable</key><string>launcher</string>
-  <key>CFBundleIconFile</key><string>icon.icns</string>
-  <key>LSMinimumSystemVersion</key><string>11.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-</dict></plist>
-""")
-            burn_exe = burn_bundle / "Contents" / "MacOS" / "launcher"
-            burn_exe.write_text(
-                f'#!/usr/bin/env bash\nexec "{self.installed_venv_py}" '
-                f'"{self.installed_app_dir / "burn_gui.py"}"\n')
-            burn_exe.chmod(0o755)
-            icns = app_bundle / "Contents" / "Resources" / "icon.icns"
-            if icns.is_file():
-                shutil.copy2(icns, burn_bundle / "Contents" / "Resources" / "icon.icns")
-            elif icon_src:
-                self._make_icns(icon_src, burn_bundle / "Contents" / "Resources" / "icon.icns")
-            run_capture([
-                "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
-                "LaunchServices.framework/Support/lsregister",
-                "-f", str(burn_bundle),
-            ])
-            self.log(f"App bundle (Burn): {burn_bundle}", "ok")
 
         uninstall = bin_dir / "crowdgpt-uninstall"
         try:

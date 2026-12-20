@@ -1,7 +1,7 @@
 """The dashboard API's device settings: backends, GPU, memory budget."""
 import json
 from crowdgpt.client.core import storage
-from crowdgpt.client.device import gpu_pin, hwprobe, vram_budget
+from crowdgpt.client.device import gpu_pin, hwprobe, vram_budget, burn_backend
 
 
 class DeviceSettings:
@@ -11,7 +11,9 @@ class DeviceSettings:
         """Non-blocking. Serve the cache; a cold cache is filled by a child process."""
         cached = hwprobe._BACKEND_CACHE.get("available")
         probing = cached is None
-        self.emit('backends', {'available': cached or {"cpu": True},
+        probe = hwprobe._HW_PROBE.get("data") or {}
+        avail = burn_backend.with_available(cached or {"cpu": True}, probe)
+        self.emit('backends', {'available': avail,
                                'current': self.selected_backend, 'probing': probing})
         self.emit('vram', {'current': self.vram_gb})
         self.emit('gpus', gpu_pin._gpus_event(hwprobe._BACKEND_CACHE.get("gpus") or []))

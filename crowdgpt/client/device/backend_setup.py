@@ -3,7 +3,7 @@ import os, time
 import torch
 
 from crowdgpt.client.core import launcher, config
-from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, hwprobe, vram_budget, memory_estimate, placement, low_vram, rocm_blas
+from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, hwprobe, vram_budget, memory_estimate, placement, low_vram, rocm_blas, burn_backend
 from crowdgpt.client.model import kernels, kernel_select
 from crowdgpt.client.training import engram_adam
 
@@ -58,6 +58,14 @@ def _gpu_preflight(vram_gb, se, emit):
     return False
 
 def _do_backend_setup(selected_backend, vram_gb, emit):
+    if burn_backend.is_burn_backend(selected_backend):
+        device_state.train_backend = burn_backend.runtime_name(selected_backend)
+        device_state.train_device = None
+        emit('meta', {'backend': device_state.train_backend})
+        emit('log', f"Backend: {device_state.train_backend} ({selected_backend})")
+        if not burn_backend.find_burn_bin():
+            emit('log', "Burn binary not found; reinstall with Flash or Everything, or set CROWDGPT_BURN_BIN.")
+        return
     device_state.train_device, device_state.train_backend = hardware.detect_training_backend(selected_backend)
     emit('meta', {'backend': device_state.train_backend}); emit('log', f"Backend: {device_state.train_backend} ({device_state.train_device})")
     note = hwprobe._rocm_skip_note() if device_state.train_backend != "ROCM" else None
