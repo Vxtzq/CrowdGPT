@@ -8,6 +8,7 @@ release is signed. The format follows Keep a Changelog 1.1.0, with New in place 
 
 ### New
 - `python client.py --repair` restores any file that differs from the signed release, keeping your copy as a `.bak`. When files on disk differ, the dashboard lists them and offers a Repair button, which stays off while a round trains (#256).
+- Added dormant Crowd-v1.7 training support (looped hybrid Gated DeltaNet and GQA architecture, uint16 shards, 512-dim 2/3-gram Engram, and 65k preview tokeniser) gated by the coordinator's model version flag so Crowd-v1.6 runs remain unchanged (#366).
 
 ### Changed
 - The client is now a small `client.py` plus a folder of modules, which it downloads and checks against the signed release the first time it updates. While it does, a screen shows each step. Updates and installs now come from the `release` branch (#256).
