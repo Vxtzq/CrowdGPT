@@ -1,4 +1,4 @@
-CrowdGPT Client v4.37 changelog:
+CrowdGPT Client v4.38 changelog:
 - Refactor of the client in modules
 - Prepared Crowd-v1.7
 - Small security fixes
