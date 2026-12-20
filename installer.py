@@ -777,7 +777,7 @@ window.onLogBatch = function(batch) {
 window.onSubtitle = function(text) { setSubtitle(text); };
 window.onProgress = function(pct) { setProgress(pct); };
 
-window.onFinish = function(ok, title, body, canRelaunch, canRelaunchBurn) {
+window.onFinish = function(ok, title, body, canRelaunch) {
   state.done = true;
   state.failed = !ok;
   state.canRelaunch = !!canRelaunch;
@@ -798,13 +798,6 @@ window.onFinish = function(ok, title, body, canRelaunch, canRelaunchBurn) {
     b.textContent = t('launch');
     b.onclick = () => window.pywebview.api.launch_client();
     acts.appendChild(b);
-  }
-  if (ok && canRelaunchBurn) {
-    const bb = document.createElement('button');
-    bb.className = 'btn-secondary';
-    bb.textContent = t('launch_burn');
-    bb.onclick = () => window.pywebview.api.launch_burn();
-    acts.appendChild(bb);
   }
   if (!ok) {
     const copyBtn = document.createElement('button');
@@ -1820,7 +1813,7 @@ class InstallerAPI:
     def progress(self, pct):
         self._js(f"window.onProgress({pct})")
 
-    def finish(self, ok, title, body="", can_relaunch=False, can_relaunch_burn=False):
+    def finish(self, ok, title, body="", can_relaunch=False):
         self._flush_logs()
         self.finished = True
         if self.headless:
@@ -1829,8 +1822,7 @@ class InstallerAPI:
                 print(body, flush=True)
             return
         self._js(f"window.onFinish({str(ok).lower()}, "
-                 f"{json.dumps(title)}, {json.dumps(body)}, {str(can_relaunch).lower()}, "
-                 f"{str(can_relaunch_burn).lower()})")
+                 f"{json.dumps(title)}, {json.dumps(body)}, {str(can_relaunch).lower()})")
 
     # ---------- Process runner ----------
     def run(self, cmd, cwd=None, env=None, check=True, kind=""):
@@ -1947,6 +1939,11 @@ class InstallerAPI:
 
     def launch_client(self):
         self._launch_entry(self._entry_script())
+        if self.mode == "everything" and self.installed_app_dir:
+            self._launch_entry(
+                self.installed_app_dir / "burn_gui.py",
+                self.installed_app_dir / "CrowdGPT Burn.pyw",
+            )
         self.close_window()
 
     def launch_burn(self):
@@ -2144,9 +2141,7 @@ class InstallerAPI:
             detail=detail,
             launch=launch_hint,
         )
-        self.finish(True, self._t("ready_title"), body,
-                    can_relaunch=self.launch,
-                    can_relaunch_burn=self.launch and everything)
+        self.finish(True, self._t("ready_title"), body, can_relaunch=self.launch)
 
     # ---------- System ----------
     def check_system(self):

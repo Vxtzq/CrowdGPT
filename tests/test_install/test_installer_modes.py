@@ -31,7 +31,8 @@ class RenderHtmlTest(unittest.TestCase):
         self.assertIn('id="full-unavailable"', html)
         self.assertIn('id="btn-everything"', html)
         self.assertIn("STEPS_EVERYTHING", html)
-        self.assertIn("launch_burn", html)
+        self.assertIn("window.pywebview.api.launch_client()", html)
+        self.assertNotIn("window.pywebview.api.launch_burn()", html)
         self.assertIn("flashAvailable", html)
         self.assertIn("fullAvailable", html)
         self.assertIn('id="choose-flash"', html)
@@ -369,15 +370,25 @@ class EverythingModeTest(unittest.TestCase):
         api.install_integration = lambda: events.append("integrate")
         api.finalize = lambda: events.append("finalize")
         api._commit_venv = lambda: events.append("commit")
-        api.finish = lambda ok, title, body="", can_relaunch=False, can_relaunch_burn=False: finished.append(
-            (ok, can_relaunch, can_relaunch_burn)
-        )
+        api.finish = lambda ok, title, body="", can_relaunch=False: finished.append((ok, can_relaunch))
         api._do_install()
         self.assertLess(events.index("torch"), events.index("burn"))
         self.assertLess(events.index("burn"), events.index("webview"))
         self.assertEqual(events[-4:], ["promote", "integrate", "finalize", "commit"])
-        self.assertEqual(finished[0], (True, True, True))
+        self.assertEqual(finished[0], (True, True))
         self.assertTrue(api._entry_script().name == "client.py")
+
+    def test_launch_client_launches_both_when_everything_installed(self):
+        from pathlib import Path as P
+        api = object.__new__(installer.InstallerAPI)
+        api.mode = "everything"
+        api.installed_app_dir = P("/app")
+        api.installed_venv_py = P("/app/.venv/bin/python")
+        calls = []
+        api._launch_entry = lambda entry, windows_launcher=None: calls.append(entry.name)
+        api.close_window = lambda: None
+        api.launch_client()
+        self.assertEqual(calls, ["client.py", "burn_gui.py"])
 
 
 if __name__ == "__main__":
