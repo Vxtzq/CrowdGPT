@@ -51,7 +51,7 @@ import zipfile
 from pathlib import Path
 
 GITHUB_REPO_URL = "https://github.com/Vxtzq/CrowdGPT"
-GITHUB_SOURCE_URL = GITHUB_REPO_URL + "/archive/refs/heads/main.zip"
+GITHUB_SOURCE_URL = GITHUB_REPO_URL + "/archive/refs/heads/release.zip"   # `release` holds the signed releases; `main` is development
 DEFAULT_LOGO_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144">'
     '<rect width="144" height="144" rx="34" fill="#fff"/>'
@@ -381,8 +381,8 @@ def _safe_zip_member(rel: Path) -> bool:
 def download_github_source(dest, log=None, url: str = GITHUB_SOURCE_URL):
     """Download the CrowdGPT source archive and extract its tree into dest.
 
-    Standalone runs need no git checkout: the zip is the same main branch that
-    the shell and batch bootstraps used to clone.
+    Standalone runs need no git checkout: the zip is the same release branch that
+    the shell and batch bootstraps clone.
     """
     dest = Path(dest)
     log = log or (lambda _line: None)
@@ -650,16 +650,21 @@ WINDOWS_APP_ID = "Vxtzq.CrowdGPT.1"
 
 
 def embedded_ico_bytes(client_py: Path):
-    """The multi-size icon embedded in client.py (_EMBEDDED_ICO_B64), or None."""
-    try:
-        src = Path(client_py).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-    m = re.search(r'^_EMBEDDED_ICO_B64\s*=\s*"([A-Za-z0-9+/=]+)"', src, re.M)
-    if not m:
-        return None
-    data = base64.b64decode(m.group(1))
-    return data if data[:4] == b"\x00\x00\x01\x00" else None   # ICONDIR header
+    """The multi-size icon embedded in the client (_EMBEDDED_ICO_B64), or None.
+
+    It is in crowdgpt/client/app/icons.py next to client.py; a single-file client has it in client.py.
+    """
+    client_py = Path(client_py)
+    for source in (client_py.parent / "crowdgpt" / "client" / "app" / "icons.py", client_py):
+        try:
+            src = source.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        m = re.search(r'^_EMBEDDED_ICO_B64\s*=\s*"([A-Za-z0-9+/=]+)"', src, re.M)
+        if m:
+            data = base64.b64decode(m.group(1))
+            return data if data[:4] == b"\x00\x00\x01\x00" else None   # ICONDIR header
+    return None
 
 
 def _apply_windows_window_icon(title: str, ico_path: str, timeout: float = 15.0) -> bool:
@@ -1455,11 +1460,39 @@ class InstallerAPI:
                 return True
         return False
 
+    def _rocminfo(self) -> str:
+        """Output of `rocminfo`, read once; empty when the tool is missing or fails."""
+        if getattr(self, "_rocminfo_out", None) is None:
+            out = ""
+            if which("rocminfo"):
+                rc, text = run_capture(["rocminfo"])
+                if rc == 0:
+                    out = text
+            self._rocminfo_out = out
+        return self._rocminfo_out
+
     def _is_gfx906(self) -> bool:
-        if not which("rocminfo"):
-            return False
-        rc, out = run_capture(["rocminfo"])
-        return rc == 0 and "gfx906" in out
+        return "gfx906" in self._rocminfo()
+
+    def _rocm_arch_hint(self):
+        """Tell the user which HSA_OVERRIDE_GFX_VERSION their card may need (Linux ROCm)."""
+        archs = sorted(set(re.findall(r"gfx[0-9a-f]+", self._rocminfo())))
+        gfx = archs[0] if archs else ""
+        if gfx == "gfx906":
+            self.log("gfx906 detected (MI50 / Radeon VII): newer ROCm wheels (6.4+) drop its kernels, "
+                     "so PyTorch comes from the rocm6.0 index whatever ROCm the host has.", "warn")
+            self.log("If torch cannot see the GPU, try: export HSA_OVERRIDE_GFX_VERSION=9.0.6", "warn")
+        elif gfx.startswith("gfx103"):
+            self.log("RX 6000 (Navi 2x): you may need: export HSA_OVERRIDE_GFX_VERSION=10.3.0", "warn")
+        elif gfx.startswith("gfx110"):
+            self.log("RX 7000 (Navi 3x): you may need: export HSA_OVERRIDE_GFX_VERSION=11.0.0", "warn")
+        elif gfx.startswith("gfx120"):
+            pass
+        elif not gfx:
+            self.log("Could not read the GPU architecture. If torch cannot see the GPU, try "
+                     "HSA_OVERRIDE_GFX_VERSION matching your card.", "warn")
+        else:
+            self.log(f"GPU architecture: {gfx}. Check AMD's ROCm compatibility matrix.", "warn")
 
     def _detect_nvidia(self, forced):
         """Linux NVIDIA detection."""
@@ -1549,6 +1582,7 @@ class InstallerAPI:
         if not rocm_ver and not Path("/opt/rocm").exists() and not which("rocm-smi"):
             return False
 
+        self._rocm_arch_hint()
         if self._is_gfx906():
             self.backend = "amd"
             self.torch_index = "https://download.pytorch.org/whl/rocm6.0"
@@ -2453,7 +2487,7 @@ def _set_windows_console_visible(visible: bool) -> bool:
 def main():
     p = argparse.ArgumentParser(description="CrowdGPT GUI installer")
     p.add_argument("--repo-dir", default="",
-                   help="Local CrowdGPT checkout; omitted downloads the latest main archive")
+                   help="Local CrowdGPT checkout; omitted downloads the latest release archive")
     p.add_argument("--backend", default="",
                    choices=["", "nvidia", "amd", "rocm", "intel", "apple", "cpu"])
     p.add_argument("--no-launch", action="store_true")
