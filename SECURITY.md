@@ -132,9 +132,10 @@ than the client, repairing means installing that release, and it says so. If the
 client (a development build), it changes nothing and says why.
 
 What it replaces is kept next to the new file as `<name>.bak` (one copy, overwritten by the next repair or update; an update
-does not copy a file that already is the new one), so running it by mistake on edited code loses nothing. A start deletes
-the `.bak` and `.new` files older than 24 hours, next to `client.py` and in `crowdgpt/` (recursively), so a copy lives at most
-a day after it was made. A `.bak` file is never loaded, compared or uploaded. The button is refused while a
+does not copy a file that already is the new one), so running it by mistake on edited code loses nothing. The training
+rounds delete the `.bak` and `.new` files older than 24 hours, next to `client.py` and in `crowdgpt/client/` (recursively; a
+`.bak` elsewhere under `crowdgpt/` is yours and is left alone), so a copy lives about a day after it was made (a file `--repair` sets
+aside is dated when it is set aside). A `.bak` file is never loaded, compared or uploaded. The button is refused while a
 round is training, waits for an upload in flight, and in the web UI needs the access token like every other action. Limit: a
 repair is run by the `client.py` on disk. If that file was replaced by something hostile, do not expect it to repair itself:
 reinstall.

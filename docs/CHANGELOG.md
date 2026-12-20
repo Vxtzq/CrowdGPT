@@ -9,9 +9,13 @@ Each has a test; the guide is [docs/guides/autoupdate.md](guides/autoupdate.md).
   mismatch, version mismatch, a client.py that does not compile or a page without its placeholders; a network error
   is logged at INFO and is no refusal. "Update now" shows the reason or "No newer release" (`client._refuse`,
   `_LAST_REFUSAL`, `update_policy._no_update_text`).
+- An update is not installed after you asked to stop (a 426 or the check between rounds), and a restart that follows an
+  install is skipped when a repair began meanwhile (`update_policy._repair_blocks_restart`). A file `--repair` sets aside is
+  dated when it is set aside, so the 24 h clean-up no longer deletes it. "Update now" says when the download failed
+  (`_LAST_FAILURE`) instead of "up to date".
 - The window and `--web` install and restart at start with the policy `auto`, unless something runs
   (`hw_warmup`). `_apply_update` no longer copies a file that already is the new one over its `.bak`, backups are
-  dated when made, and the 24 h clean-up covers the `.bak` and `.new` files of `--repair` under `crowdgpt/`
+  dated when made, and the 24 h clean-up covers the `.bak` and `.new` files of `--repair` under `crowdgpt/client/`
   (`hf_cache`).
 - With `auto` the idle window installs and restarts, with the guards asked again right before the install; `ask`
   only shows the notice ([CD-087](for-agents/decision-records/CD-087-auto-installs-while-idle.md)).

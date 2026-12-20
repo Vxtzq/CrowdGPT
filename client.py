@@ -402,7 +402,7 @@ _APPLY_ERROR = ""      # why the last `_apply_update` returned False
 
 def _backup(path, backup):
     """Copy `path` to `backup`, dated now: the copy of an old file would otherwise look as old as the file, and
-    the 24 h clean-up of stale copies (transfer/hf_cache.py) would take it at the next start."""
+    the 24 h clean-up of stale copies (transfer/hf_cache.py) would take it during the next training round."""
     shutil.copy2(str(path), str(backup))
     try: os.utime(str(backup), None)
     except OSError: pass
