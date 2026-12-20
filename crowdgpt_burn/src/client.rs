@@ -18,7 +18,7 @@ use crate::dashboard::{Dashboard, Header, Key};
 use crate::data;
 use crate::devices::{self, Selector};
 use crate::heartbeat::Heartbeat;
-use crate::model::ModelConfig;
+use crate::model::{self as model_mod, ModelConfig};
 use crate::net;
 use crate::placement;
 use crate::state::{self, Throughput};
@@ -56,7 +56,7 @@ pub struct Args {
     #[arg(long, default_value_t = 0)]
     rounds: u64,
 
-    /// auto (the GPU wgpu ranks first), cpu, or gpu:N from `crowdgpt-burn devices`
+    /// auto, cpu, cuda, rocm, vulkan, metal, or gpu:N from `crowdgpt-burn devices`
     #[arg(long, default_value = "auto")]
     device: Selector,
 
@@ -223,7 +223,7 @@ impl Client {
             ("x-client-oom-downscales", "0".into()),
             ("x-client-vram-gb", format!("{memory_gb:.2}")),
             ("x-client-gpu-name", self.gpu.clone()),
-            ("x-client-autocast", "fp32".into()),
+            ("x-client-autocast", model_mod::autocast(&self.trainer.device).into()),
             ("x-client-optim", "adamw32".into()),
             ("x-client-optim-can-fp32", "1".into()),
             ("x-client-optim-can-8bit", "0".into()),
@@ -365,7 +365,8 @@ impl Client {
         else {
             return Ok(());
         };
-        let mut task = Task::parse(&metadata, self.config)?;
+        let allow_bf16 = model_mod::autocast(&self.trainer.device) == "bf16";
+        let mut task = Task::parse_for(&metadata, self.config, allow_bf16)?;
         if self.uploader.uploading(&task.id) {
             let id = shown(&task.id);
             log::info!(
@@ -401,7 +402,7 @@ impl Client {
                 let Some((metadata, start)) = payload else {
                     return Ok(());
                 };
-                task = Task::parse(&metadata, self.config)?;
+                task = Task::parse_for(&metadata, self.config, allow_bf16)?;
                 heartbeat.track(Some(&task.id));
                 start
             }
@@ -449,6 +450,23 @@ impl Client {
                             minutes_left: seconds_left / 60.0,
                             round,
                         });
+                    }
+                    Event::Preview { step, cards } => {
+                        let cards: Vec<_> = cards
+                            .into_iter()
+                            .map(|card| {
+                                serde_json::json!({
+                                    "context_ids": card.context_ids,
+                                    "target_id": card.target_id,
+                                    "pred_id": card.pred_id,
+                                    "prob": card.prob,
+                                })
+                            })
+                            .collect();
+                        log::info!(
+                            "[preview] {}",
+                            serde_json::json!({"step": step, "cards": cards})
+                        );
                     }
                     Event::Trained { tokens, seconds } => trained = Some((tokens, seconds)),
                 },

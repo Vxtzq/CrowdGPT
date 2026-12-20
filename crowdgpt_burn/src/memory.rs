@@ -1,11 +1,13 @@
 //! The memory a device trains with, `memory_config["ram_gb"]`, measured as
 //! client.py's `auto_detect_vram_budget` measures it: a GPU's free and total
 //! memory, an integrated GPU's share of system RAM, the CPU's available RAM.
-//! Burn can't tell a GPU's memory, so it comes from Vulkan, the API Burn trains
-//! through here.
+//! On Linux/Windows the GPU figure comes from Vulkan; on macOS it follows
+//! client.py's unified-memory share of physical RAM.
 
+#[cfg(not(target_os = "macos"))]
 use std::ffi::CStr;
 
+#[cfg(not(target_os = "macos"))]
 use ash::vk;
 use burn::tensor::Device;
 use sysinfo::{MemoryRefreshKind, RefreshKind, System};
@@ -13,6 +15,7 @@ use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 use crate::placement::{self, UNMEASURED_GB};
 
 /// What a GPU's driver reports.
+#[cfg(not(target_os = "macos"))]
 struct Gpu {
     total: u64,
     free: u64,
@@ -24,34 +27,61 @@ struct Gpu {
 pub fn measure(device: &Device) -> f64 {
     let ram = RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram());
     let system = System::new_with_specifics(ram);
-    let gpu = device.identity().and_then(|identity| {
-        let pci = identity.physical.and_then(|physical| physical.pci_address);
-        let pci = pci.map(|address| {
-            (
-                address.domain,
-                address.bus,
-                address.device,
-                address.function,
-            )
+    #[cfg(target_os = "macos")]
+    if device.identity().is_some() {
+        return macos_gb(&system);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let gpu = device.identity().and_then(|identity| {
+            let pci = identity.physical.and_then(|physical| physical.pci_address);
+            let pci = pci.map(|address| {
+                (
+                    address.domain,
+                    address.bus,
+                    address.device,
+                    address.function,
+                )
+            });
+            vulkan(&identity.name, pci)
+                .inspect_err(|error| log::warn!("GPU memory unknown: {error}"))
+                .ok()
         });
-        vulkan(&identity.name, pci)
-            .inspect_err(|error| log::warn!("GPU memory unknown: {error}"))
-            .ok()
-    });
-    match gpu {
-        Some(Gpu {
+        if let Some(Gpu {
             total,
             free,
             integrated,
-        }) => placement::usable_gb(total, free, integrated.then(|| system.total_memory())),
-        None if system.available_memory() > 0 => placement::cpu_gb(system.available_memory()),
-        None => UNMEASURED_GB,
+        }) = gpu
+        {
+            return placement::usable_gb(total, free, integrated.then(|| system.total_memory()));
+        }
     }
+    if system.available_memory() > 0 {
+        placement::cpu_gb(system.available_memory())
+    } else {
+        UNMEASURED_GB
+    }
+}
+
+/// Apple Silicon unified memory: `hw.memsize` times the UMA share, minus the
+/// safety margin, as client.py does for MPS (`torch.mps.recommended_max_memory`
+/// is about the same share of RAM).
+#[cfg(target_os = "macos")]
+fn macos_gb(system: &System) -> f64 {
+    let share = std::env::var("CROWDGPT_UMA_VRAM_SHARE")
+        .ok()
+        .and_then(|value| value.parse::<f64>().ok())
+        .unwrap_or(0.75)
+        .clamp(0.4, 1.0);
+    let total_gb = system.total_memory() as f64 / (1024.0 * 1024.0 * 1024.0);
+    let usable = (total_gb * share - 1.0).max(0.5);
+    (usable * 100.0).round() / 100.0
 }
 
 /// The largest device-local heap of the Vulkan device at `pci` (or, without a
 /// PCI address, named `name`). Its free memory is the budget left to this
 /// process (`VK_EXT_memory_budget`), or the whole heap without that extension.
+#[cfg(not(target_os = "macos"))]
 fn vulkan(name: &str, pci: Option<(u32, u8, u8, u8)>) -> Result<Gpu, String> {
     // SAFETY: the loader is the system's Vulkan; nothing it returns outlives the instance.
     let entry =
@@ -71,6 +101,7 @@ fn vulkan(name: &str, pci: Option<(u32, u8, u8, u8)>) -> Result<Gpu, String> {
     found
 }
 
+#[cfg(not(target_os = "macos"))]
 fn find(
     instance: &ash::Instance,
     name: &str,

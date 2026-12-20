@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::io::{self, Write};
 use std::ops::Range;
 
-use burn::tensor::{Device, IndexingUpdateOp, Int, Tensor, TensorData};
+use burn::tensor::{DType, Device, IndexingUpdateOp, Int, Tensor, TensorData};
 
 use crate::flat::{self, Weights};
 use crate::model::{Master, Update, adamw_device, add_assign, download, sum_squares, upload};
@@ -36,6 +36,8 @@ pub struct Head {
     chunk: usize,
     store: Store,
     device: Device,
+    /// A bf16/f16 copy of a device-resident readout for mixed-precision compute.
+    compute: Option<Tensor<2>>,
 }
 
 impl Head {
@@ -86,6 +88,7 @@ impl Head {
             chunk,
             store,
             device: device.clone(),
+            compute: None,
         }
     }
 
@@ -110,9 +113,51 @@ impl Head {
         }
     }
 
+    /// Logits of `hidden` (`[rows, dim]`) over the whole vocabulary, for the live preview.
+    pub fn logits(&self, hidden: Tensor<2>) -> Tensor<2> {
+        let hidden = if hidden.dtype() == DType::F32 {
+            hidden
+        } else {
+            hidden.cast(DType::F32)
+        };
+        let mut parts = Vec::new();
+        for (index, rows) in self.ranges().enumerate() {
+            let readout = self.readout(index, rows).transpose();
+            parts.push(hidden.clone().matmul(readout));
+        }
+        Tensor::cat(parts, 1)
+    }
+
+    /// A vocabulary slice in the compute dtype; device-resident weights keep a cached copy.
+    fn readout_for(&mut self, index: usize, rows: Range<usize>, dtype: DType) -> Tensor<2> {
+        if dtype != DType::F32 {
+            let value = match &self.store {
+                Store::Device { value, .. } => Some(value.clone()),
+                Store::Host(_) => None,
+            };
+            if let Some(value) = value {
+                if self.compute.is_none() {
+                    self.compute = Some(value.cast(dtype));
+                }
+                return self
+                    .compute
+                    .as_ref()
+                    .expect("cache filled")
+                    .clone()
+                    .narrow(0, rows.start, rows.len());
+            }
+        }
+        let readout = self.readout(index, rows);
+        if readout.dtype() == dtype {
+            readout
+        } else {
+            readout.cast(dtype)
+        }
+    }
+
     /// The tokens' rows, `[tokens, dim]`, on the device.
-    pub fn embed(&self, tokens: &[i64]) -> Tensor<2> {
-        match &self.store {
+    pub fn embed(&self, tokens: &[i64], dtype: DType) -> Tensor<2> {
+        let out = match &self.store {
             Store::Device { value, .. } => value.clone().select(0, ids(tokens, &self.device)),
             Store::Host(slices) => {
                 let mut rows = Vec::with_capacity(tokens.len() * self.dim);
@@ -122,6 +167,11 @@ impl Head {
                 }
                 upload(&rows, &self.device).reshape([tokens.len(), self.dim])
             }
+        };
+        if out.dtype() == dtype {
+            out
+        } else {
+            out.cast(dtype)
         }
     }
 
@@ -138,6 +188,11 @@ impl Head {
             Store::Device {
                 value, grad: total, ..
             } => {
+                let grad = if grad.dtype() == DType::F32 {
+                    grad
+                } else {
+                    grad.cast(DType::F32)
+                };
                 let base = total.take().unwrap_or_else(|| value.zeros_like());
                 *total = Some(base.select_assign(
                     0,
@@ -163,6 +218,11 @@ impl Head {
     fn add_grad(&mut self, index: usize, rows: Range<usize>, part: Tensor<2>) {
         match &mut self.store {
             Store::Device { value, grad, .. } => {
+                let part = if part.dtype() == DType::F32 {
+                    part
+                } else {
+                    part.cast(DType::F32)
+                };
                 let total = grad.take().unwrap_or_else(|| value.zeros_like());
                 let range = [rows, 0..self.dim];
                 *grad = Some(
@@ -190,6 +250,7 @@ impl Head {
         job_rows: usize,
     ) -> (f32, Tensor<2>) {
         let device = self.device.clone();
+        let dtype = hidden.dtype();
         let jobs: Vec<(Tensor<2>, &[i64])> = targets
             .chunks(job_rows)
             .enumerate()
@@ -206,12 +267,13 @@ impl Head {
         let mut slice_lse: Vec<Vec<Tensor<2>>> = vec![Vec::new(); jobs.len()];
         let mut target_logit: Vec<Option<Tensor<2>>> = vec![None; jobs.len()];
         for (index, rows) in ranges.iter().enumerate() {
-            let readout = self.readout(index, rows.clone()).transpose();
+            let readout = self.readout_for(index, rows.clone(), dtype).transpose();
             let mut slice_logits = Vec::with_capacity(jobs.len());
             for (job, (hidden, targets)) in jobs.iter().enumerate() {
                 let scores = hidden.clone().matmul(readout.clone());
                 slice_lse[job].push(log_sum_exp(scores.clone()));
                 let (local, inside) = local_targets(rows, targets, &device);
+                let inside = if inside.dtype() == dtype { inside } else { inside.cast(dtype) };
                 add(
                     &mut target_logit[job],
                     scores.clone().gather(1, local).mul(inside),
@@ -238,10 +300,11 @@ impl Head {
 
         let mut hidden_grad: Vec<Option<Tensor<2>>> = vec![None; jobs.len()];
         for ((index, rows), slice_logits) in ranges.into_iter().enumerate().zip(logits) {
-            let readout = self.readout(index, rows.clone());
+            let readout = self.readout_for(index, rows.clone(), dtype);
             let mut grad: Option<Tensor<2>> = None;
             for (job, ((hidden, targets), scores)) in jobs.iter().zip(slice_logits).enumerate() {
                 let (local, inside) = local_targets(&rows, targets, &device);
+                let inside = if inside.dtype() == dtype { inside } else { inside.cast(dtype) };
                 let delta = scores
                     .sub(lse[job].clone())
                     .exp()
@@ -253,7 +316,7 @@ impl Head {
             self.add_grad(index, rows, grad.expect("at least one job"));
         }
 
-        let loss = loss.expect("at least one job").into_scalar::<f32>() * scale;
+        let loss = download(loss.expect("at least one job"))[0] * scale;
         let hidden_grad = hidden_grad
             .into_iter()
             .map(|part| part.expect("at least one slice"))
@@ -273,6 +336,7 @@ impl Head {
 
     pub fn apply(&mut self, update: &Update) {
         let numel = self.numel();
+        self.compute = None;
         match &mut self.store {
             Store::Device {
                 value,

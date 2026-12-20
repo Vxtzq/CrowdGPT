@@ -17,7 +17,7 @@ use crate::bench::ChunkArgs;
 use crate::data::{self, Source, Windows};
 use crate::devices::{self, Selector};
 use crate::flat::Weights;
-use crate::model::{Model, ModelConfig, Schedule};
+use crate::model::{Model, ModelConfig, PreviewCard, Schedule};
 use crate::placement::{self, Choice, Placed};
 use crate::upload::{self, DeltaFile, EngramCodec, EngramRows, Report};
 use crate::view::Status;
@@ -102,6 +102,8 @@ pub struct Task {
     pub codec: Codec,
     pub engram_codec: EngramCodec,
     pub config: ModelConfig,
+    /// `crossCheck.targetAutocast`: fp32, bf16 or any.
+    pub autocast: String,
     pub data: Source,
 }
 
@@ -191,6 +193,11 @@ fn default_accum(batch: usize, seq: usize) -> usize {
 impl Task {
     /// `_parse_task_meta` and the checks `run_single_round_wrapper` makes before training.
     pub fn parse(task: &Value, config: ModelConfig) -> Result<Self, Stop> {
+        Self::parse_for(task, config, false)
+    }
+
+    /// Parse a pool task; `allow_bf16` is whether this device advertises bf16.
+    pub fn parse_for(task: &Value, config: ModelConfig, allow_bf16: bool) -> Result<Self, Stop> {
         let cross = &task["crossCheck"];
         if !truthy(&task["taskId"]) {
             return Err(Stop::Skip("the task has no taskId".into()));
@@ -218,9 +225,18 @@ impl Task {
                 log::info!("[COHORT] unknown targetOptimizer={other:?} — using AdamW fp32")
             }
         }
-        if cross["targetAutocast"] == "bf16" {
+        let autocast = match cross["targetAutocast"].as_str() {
+            Some(value @ ("fp32" | "bf16" | "any")) => value.to_string(),
+            _ => {
+                return Err(Stop::Skip(format!(
+                    "unsupported targetAutocast={}",
+                    cross["targetAutocast"]
+                )));
+            }
+        };
+        if autocast == "bf16" && !allow_bf16 {
             return Err(Stop::Skip(
-                "[COHORT] the pool trains in bf16, crowdgpt-burn in fp32 only".into(),
+                "[COHORT] the pool trains in bf16, this device advertises fp32 only".into(),
             ));
         }
         let whole = |key: &str| {
@@ -288,6 +304,7 @@ impl Task {
             codec,
             engram_codec,
             config,
+            autocast,
             data,
         })
     }
@@ -317,6 +334,8 @@ pub enum Event {
         tokens_per_sec: f64,
         seconds_left: f64,
     },
+    /// A live preview batch, as client.py's `model_preview` event.
+    Preview { step: u64, cards: Vec<PreviewCard> },
     /// The training's pace when it ends, stopped or not, unless it was abandoned: what
     /// `X-Client-Tokens-Per-Sec` reports.
     Trained { tokens: u64, seconds: f64 },
@@ -425,6 +444,19 @@ impl Trainer {
             &self.device,
             &mut weights,
         );
+        let dtype = match task.autocast.as_str() {
+            "fp32" => burn::tensor::DType::F32,
+            "bf16" if crate::model::autocast(&self.device) == "bf16" => {
+                burn::tensor::DType::BF16
+            }
+            "bf16" => {
+                return Err(Stop::Skip(
+                    "[COHORT] the pool trains in bf16, this device cannot run it".into(),
+                ));
+            }
+            _ => crate::model::compute_dtype(&self.device),
+        };
+        model.set_dtype(dtype);
         if !weights.is_finished() {
             return Err(Stop::failed("the start weights are longer than the model"));
         }
@@ -437,9 +469,10 @@ impl Trainer {
             "off"
         };
         let (seed, steps) = (task.seed, task.steps);
+        let dtype_name = if dtype == burn::tensor::DType::BF16 { "bf16" } else { "fp32" };
         log::info!(
             "Training: seed {seed}, {steps} micro-steps at batch {batch} | accum {accum} | lr {lr} | warmup {warmup} \
-             | fp32 | engram {engram}"
+             | {dtype_name} | engram {engram}"
         );
         events(Event::Status(Status::Training));
 
@@ -459,7 +492,9 @@ impl Trainer {
                 ));
             }
             let (inputs, targets) = windows.batch(step, task.batch);
-            let loss = f64::from(model.backward(&inputs, &targets, task.batch));
+            let want_preview = step == 0 || (step + 1) % 10 == 0;
+            let (loss, cards) = model.backward_with_preview(&inputs, &targets, task.batch, want_preview);
+            let loss = f64::from(loss);
             losses.push(loss);
             update_loss += if loss.is_finite() { loss } else { 0.0 };
             update_steps += 1;
@@ -474,6 +509,9 @@ impl Trainer {
                 tokens_per_sec: (step * row_tokens) as f64 / seconds.max(1.0),
                 seconds_left: (task.steps - step) as f64 * seconds / step as f64,
             });
+            if !cards.is_empty() {
+                events(Event::Preview { step, cards });
+            }
             if model.update_due() || step == task.steps {
                 (update_loss, update_steps) = (0.0, 0);
                 if !model.optimize() && model.abandoned() {
@@ -789,6 +827,7 @@ impl Progress {
                 }
             }
             Event::Status(_) => {}
+            Event::Preview { .. } => {}
             Event::Trained { tokens, seconds } => {
                 eprintln!("Trained {tokens} tokens in {seconds:.0} s")
             }
@@ -1184,7 +1223,7 @@ pub mod tests {
                 Event::Step {
                     step, step_loss, ..
                 } => Some((*step, *step_loss)),
-                Event::Status(_) | Event::Trained { .. } => None,
+                Event::Status(_) | Event::Preview { .. } | Event::Trained { .. } => None,
             })
             .collect();
         assert_eq!(
@@ -1318,12 +1357,18 @@ pub mod tests {
         let dir = scratch("gradients");
         let (abandoned, events) = train(&dir, &task, &start, windows(&task, &text(9)), false);
         assert!(matches!(abandoned, Err(Stop::Skip(reason)) if reason.contains("3 times")));
-        assert_eq!(events.len(), 7);
         assert!(matches!(events[0], Event::Status(Status::Training)));
         assert!(
             events[1..]
                 .iter()
-                .all(|event| matches!(event, Event::Step { .. }))
+                .all(|event| matches!(event, Event::Step { .. } | Event::Preview { .. }))
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, Event::Step { .. }))
+                .count(),
+            6
         );
         assert!(!dir.exists());
     }

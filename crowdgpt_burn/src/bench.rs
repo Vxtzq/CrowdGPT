@@ -307,7 +307,11 @@ pub fn run(args: &Args) -> ExitCode {
         },
         "schema": "ng-throughput-1",
         "throughput": {
-            "autocast": {"dtype": "None", "enabled": false},
+            "autocast": if crate::model::autocast(&device) == "bf16" {
+                serde_json::json!({"dtype": "bf16", "enabled": true})
+            } else {
+                serde_json::json!({"dtype": "None", "enabled": false})
+            },
             "batch": batch,
             "firstLoss": round(f64::from(losses[0]), 6),
             "lastLoss": round(f64::from(losses[losses.len() - 1]), 6),

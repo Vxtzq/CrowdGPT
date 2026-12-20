@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use burn::tensor::activation::{silu, softmax};
 use burn::tensor::module::{layer_norm, linear};
-use burn::tensor::{Bool, Device, Gradients, Tensor, TensorData};
+use burn::tensor::{Bool, DType, Device, Gradients, Tensor, TensorData};
 
 use crate::engram::Engram;
 use crate::flat::{self, Weights};
@@ -30,6 +30,32 @@ pub struct Chunks {
     pub job_rows: usize,
     /// Query positions per attention job; 0 means the whole sequence at once.
     pub attn: usize,
+}
+
+/// Compute dtype: bf16 by default on every non-CPU device that supports it
+/// (CUDA and Apple Metal), fp32 otherwise (Vulkan, CPUs).
+/// `CROWDGPT_BURN_DTYPE=bf16|fp32` overrides it for tests and benchmarks.
+pub fn compute_dtype(device: &Device) -> DType {
+    if let Ok(raw) = std::env::var("CROWDGPT_BURN_DTYPE") {
+        match raw.to_ascii_lowercase().as_str() {
+            "bf16" if device.supports_dtype(DType::BF16) => return DType::BF16,
+            "fp32" | "f32" => return DType::F32,
+            _ => {}
+        }
+    }
+    if !crate::devices::is_cpu(device) && device.supports_dtype(DType::BF16) {
+        return DType::BF16;
+    }
+    DType::F32
+}
+
+/// What the client announces as `X-Client-Autocast`.
+pub fn autocast(device: &Device) -> &'static str {
+    if compute_dtype(device) == DType::BF16 {
+        "bf16"
+    } else {
+        "fp32"
+    }
 }
 
 impl Default for Chunks {
@@ -435,6 +461,11 @@ impl Param {
                 None => self.host_grad = Some(grad),
             }
         } else {
+            let grad = if grad.dtype() == DType::F32 {
+                grad
+            } else {
+                grad.cast(DType::F32)
+            };
             self.grad = Some(match self.grad.take() {
                 Some(total) => total.add(grad),
                 None => grad,
@@ -520,6 +551,11 @@ pub fn upload(values: &[f32], device: &Device) -> Tensor<1> {
 }
 
 pub fn download<const D: usize>(tensor: Tensor<D>) -> Vec<f32> {
+    let tensor = if tensor.dtype() == DType::F32 {
+        tensor
+    } else {
+        tensor.cast(DType::F32)
+    };
     tensor
         .into_data()
         .try_into_vec::<f32>()
@@ -869,6 +905,7 @@ impl BlockTensors {
             ..
         } = *config;
         let [b, t, _] = x.dims();
+        let dtype = x.dtype();
         let h = layer_norm(x, self.ln1_w.clone(), Some(self.ln1_b.clone()), LN_EPS);
         let q = proj(h.clone(), self.wq.clone())
             .reshape([b, t, n_heads, head_dim])
@@ -879,7 +916,7 @@ impl BlockTensors {
         let v = proj(h, self.wv.clone())
             .reshape([b, t, n_kv_heads, head_dim])
             .swap_dims(1, 2);
-        let (cos, sin) = (positions.cos.clone(), positions.sin.clone());
+        let (cos, sin) = (positions.cos.clone().cast(dtype), positions.sin.clone().cast(dtype));
         let q = q
             .clone()
             .mul(cos.clone())
@@ -1036,8 +1073,15 @@ impl BlockParams {
     }
 
     /// The weights on the device; copies of them for a block in host RAM.
-    fn values(&self, device: &Device) -> [Tensor<1>; 11] {
-        std::array::from_fn(|i| self.params[i].value(device))
+    fn values(&self, device: &Device, dtype: DType) -> [Tensor<1>; 11] {
+        std::array::from_fn(|i| {
+            let value = self.params[i].value(device);
+            if value.dtype() == dtype {
+                value
+            } else {
+                value.cast(dtype)
+            }
+        })
     }
 
     fn accumulate(&mut self, leaves: &[Tensor<1>; 11], grads: &mut Gradients) {
@@ -1100,6 +1144,15 @@ impl Layout {
     }
 }
 
+/// One live prediction for the dashboard's Model predictions panel.
+#[derive(Clone, Debug)]
+pub struct PreviewCard {
+    pub context_ids: Vec<u32>,
+    pub target_id: u32,
+    pub pred_id: u32,
+    pub prob: f32,
+}
+
 pub struct Model {
     config: ModelConfig,
     head: Head,
@@ -1112,6 +1165,7 @@ pub struct Model {
     layout: Layout,
     schedule: Schedule,
     device: Device,
+    dtype: DType,
     /// Updates done.
     step: u32,
     /// Updates skipped for non-finite gradients.
@@ -1168,6 +1222,7 @@ impl Model {
             layout,
             schedule,
             device: device.clone(),
+            dtype: compute_dtype(device),
             step: 0,
             skipped: 0,
             micro_step: 0,
@@ -1175,6 +1230,15 @@ impl Model {
             peak_reserved: None,
             trace: Trace::from_env(device),
         }
+    }
+
+    #[cfg(test)]
+    pub fn dtype(&self) -> DType {
+        self.dtype
+    }
+
+    pub fn set_dtype(&mut self, dtype: DType) {
+        self.dtype = dtype;
     }
 
     pub fn num_params(&self) -> usize {
@@ -1234,6 +1298,17 @@ impl Model {
 
     /// Accumulates the gradients of one batch; `tokens` is `[batch, seq]`, row-major.
     pub fn backward(&mut self, tokens: &[i64], targets: &[i64], batch: usize) -> f32 {
+        self.backward_with_preview(tokens, targets, batch, false).0
+    }
+
+    /// Like `backward`, also returning the live prediction cards when asked.
+    pub fn backward_with_preview(
+        &mut self,
+        tokens: &[i64],
+        targets: &[i64],
+        batch: usize,
+        preview: bool,
+    ) -> (f32, Vec<PreviewCard>) {
         let Chunks {
             loss: loss_chunk,
             job_rows,
@@ -1242,15 +1317,22 @@ impl Model {
         let seq = tokens.len() / batch;
         let config = self.config;
         let dim = config.dim;
+        let dtype = self.dtype;
         self.micro_step += 1;
         self.pending += 1;
         let step_no = self.micro_step;
 
-        let mut embedded = self.head.embed(tokens);
+        let mut embedded = self.head.embed(tokens, dtype);
         if let Some(engram) = &self.engram {
             let mut memory = vec![0.0; tokens.len() * dim];
             engram.add_to(&mut memory, tokens, seq);
-            embedded = embedded.add(upload(&memory, &self.device).reshape([tokens.len(), dim]));
+            let memory = upload(&memory, &self.device).reshape([tokens.len(), dim]);
+            let memory = if memory.dtype() == dtype {
+                memory
+            } else {
+                memory.cast(dtype)
+            };
+            embedded = embedded.add(memory);
         }
         let mut x = embedded.reshape([batch, seq, dim]);
 
@@ -1259,7 +1341,7 @@ impl Model {
         let recompute = self.layout.recompute;
         let (mut inputs, mut copies, mut kept) = (Vec::new(), Vec::new(), Vec::new());
         for block in &self.blocks {
-            let values = block.values(&self.device);
+            let values = block.values(&self.device, dtype);
             if recompute {
                 inputs.push(x.clone());
                 x = BlockTensors::from_flat(&config, untracked(&values)).output(
@@ -1288,6 +1370,10 @@ impl Model {
             self.ln_f_b.value(&self.device),
         );
         let (norm_w, norm_b) = (
+            if norm_w.dtype() == dtype { norm_w } else { norm_w.cast(dtype) },
+            if norm_b.dtype() == dtype { norm_b } else { norm_b.cast(dtype) },
+        );
+        let (norm_w, norm_b) = (
             norm_w.autodiff().require_grad(),
             norm_b.autodiff().require_grad(),
         );
@@ -1298,6 +1384,11 @@ impl Model {
             self.blocks.len()
         ));
         sample_memory(&self.device, &mut self.peak_reserved);
+        let cards = if preview {
+            self.preview_cards(&hidden, tokens, targets, batch, seq)
+        } else {
+            Vec::new()
+        };
 
         // Loss per chunk, each with its own backward: logits are never recomputed.
         let scale = 1.0 / (tokens.len() * self.schedule.accum) as f32;
@@ -1344,7 +1435,7 @@ impl Model {
                 .enumerate()
                 .rev();
             for (index, ((block, input), copy)) in blocks {
-                let leaves = leaves(&copy.unwrap_or_else(|| block.values(device)));
+                let leaves = leaves(&copy.unwrap_or_else(|| block.values(device, dtype)));
                 let state = BlockTensors::from_flat(&config, leaves.clone())
                     .keep(&config, input, positions);
                 let (input_grad, sets) = state.backward(grad, positions);
@@ -1382,7 +1473,84 @@ impl Model {
         self.trace.mark(format_args!(
             "step {step_no}: embedding backward, loss {loss:.6}"
         ));
-        loss
+        (loss, cards)
+    }
+
+    /// Picks the same positions as client.py's `_fwl` preview and reads their top-1 token.
+    fn preview_cards(
+        &self,
+        hidden: &Tensor<3>,
+        tokens: &[i64],
+        targets: &[i64],
+        batch: usize,
+        seq: usize,
+    ) -> Vec<PreviewCard> {
+        let mut items: Vec<(usize, usize)> = Vec::new();
+        for b in 0..batch.min(3) {
+            if seq > 0 {
+                items.push((b, seq - 1));
+            }
+        }
+        for offset in [24usize, 48, 72] {
+            if let Some(p) = seq.checked_sub(offset + 1) {
+                if p >= 9 {
+                    items.push((0, p));
+                }
+            }
+        }
+        items.truncate(6);
+        if items.is_empty() {
+            return Vec::new();
+        }
+        let dim = self.config.dim;
+        let rows: Vec<Tensor<2>> = items
+            .iter()
+            .map(|&(b, p)| {
+                let row = hidden
+                    .clone()
+                    .narrow(1, p, 1)
+                    .narrow(0, b, 1)
+                    .reshape([1, dim]);
+                if row.dtype() == DType::F32 {
+                    row
+                } else {
+                    row.cast(DType::F32)
+                }
+            })
+            .collect();
+        let logits = download(self.head.logits(Tensor::cat(rows, 0)));
+        let vocab = self.config.vocab_size;
+        let mut cards = Vec::with_capacity(items.len());
+        for (i, &(b, p)) in items.iter().enumerate() {
+            let row = &logits[i * vocab..(i + 1) * vocab];
+            let (mut pred, mut top) = (0usize, f32::NEG_INFINITY);
+            for (j, &value) in row.iter().enumerate() {
+                if value > top {
+                    top = value;
+                    pred = j;
+                }
+            }
+            let sum: f32 = row.iter().map(|&value| (value - top).exp()).sum();
+            let prob = if sum.is_finite() && sum > 0.0 {
+                1.0 / sum
+            } else {
+                0.0
+            };
+            let start = p.saturating_sub(9);
+            let base = b * seq;
+            let context_ids = tokens[base + start..=base + p]
+                .iter()
+                .map(|&id| id.clamp(0, i64::from(u32::MAX)) as u32)
+                .collect();
+            let target_id = targets[base + p].clamp(0, i64::from(u32::MAX)) as u32;
+            cards.push(PreviewCard {
+                context_ids,
+                target_id,
+                pred_id: pred as u32,
+                prob,
+            });
+        }
+        cards
     }
 
     /// Of the base model, without the engram.
@@ -1980,6 +2148,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn preview_cards_cover_batch_and_offsets() {
+        let mut model = model(EVERY_STEP);
+        let (tokens, targets) = batch();
+        let (loss, cards) = model.backward_with_preview(&tokens, &targets, BATCH, true);
+        assert!(loss.is_finite());
+        assert_eq!(cards.len(), 5);
+        for card in &cards {
+            assert_eq!(card.context_ids.len(), 10);
+            assert!((card.target_id as usize) < TINY.vocab_size);
+            assert!((card.pred_id as usize) < TINY.vocab_size);
+            assert!(card.prob > 0.0 && card.prob <= 1.0);
+        }
+        let (loss, none) = model.backward_with_preview(&tokens, &targets, BATCH, false);
+        assert!(loss.is_finite());
+        assert!(none.is_empty());
+    }
+
     /// Whatever the chunks, the staged backward equals autodiff over the whole model.
     #[test]
     fn gradients_match_autodiff() {
@@ -2024,7 +2210,7 @@ mod tests {
             let leaves: Vec<_> = model
                 .blocks
                 .iter()
-                .map(|block| leaves(&block.values(&device)))
+                .map(|block| leaves(&block.values(&device, model.dtype())))
                 .collect();
             let leaf = |param: &Param| param.value(&device).autodiff().require_grad();
             let (norm_w, norm_b) = (leaf(&model.ln_f_w), leaf(&model.ln_f_b));

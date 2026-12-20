@@ -12,6 +12,14 @@ pub enum Selector {
     /// The GPU wgpu ranks first; `CUBECL_WGPU_DEFAULT_DEVICE` overrides it.
     Auto,
     Gpu(usize),
+    /// Burn's CUDA runtime.
+    Cuda,
+    /// Burn's ROCm/HIP runtime.
+    Rocm,
+    /// Burn's Vulkan runtime.
+    Vulkan,
+    /// Burn's Metal runtime (macOS).
+    Metal,
     /// Burn's CPU backend.
     Cpu,
 }
@@ -23,11 +31,15 @@ impl FromStr for Selector {
         match text {
             "auto" => Ok(Self::Auto),
             "cpu" => Ok(Self::Cpu),
+            "cuda" | "burn-cuda" => Ok(Self::Cuda),
+            "rocm" | "burn-rocm" => Ok(Self::Rocm),
+            "vulkan" | "burn-vulkan" => Ok(Self::Vulkan),
+            "metal" | "burn-metal" => Ok(Self::Metal),
             _ => text
                 .strip_prefix("gpu:")
                 .and_then(|index| index.parse().ok())
                 .map(Self::Gpu)
-                .ok_or("expected auto, cpu or gpu:N".into()),
+                .ok_or("expected auto, cpu, cuda, rocm, vulkan, metal or gpu:N".into()),
         }
     }
 }
@@ -38,6 +50,10 @@ impl Selector {
         match self {
             Self::Auto => "auto".into(),
             Self::Gpu(index) => format!("gpu:{index}"),
+            Self::Cuda => "cuda".into(),
+            Self::Rocm => "rocm".into(),
+            Self::Vulkan => "vulkan".into(),
+            Self::Metal => "metal".into(),
             Self::Cpu => "cpu".into(),
         }
     }
@@ -47,13 +63,27 @@ impl Selector {
     pub fn backend(&self) -> &'static str {
         match self {
             Self::Cpu => "BURN-CPU",
+            Self::Cuda => "BURN-CUDA",
+            Self::Rocm => "BURN-ROCM",
+            Self::Vulkan => "BURN-VULKAN",
+            Self::Metal => "BURN-METAL",
+            #[cfg(target_os = "macos")]
+            Self::Auto | Self::Gpu(_) => "BURN-METAL",
+            #[cfg(not(target_os = "macos"))]
             Self::Auto | Self::Gpu(_) => "BURN-VULKAN",
         }
     }
 
     pub fn open(&self) -> Result<Device, String> {
         match *self {
+            #[cfg(target_os = "macos")]
+            Self::Auto => Ok(Device::metal(DeviceKind::DefaultDevice)),
+            #[cfg(not(target_os = "macos"))]
             Self::Auto => Ok(Device::wgpu(DeviceKind::DefaultDevice)),
+            Self::Cuda => Ok(Device::cuda(0)),
+            Self::Rocm => Ok(Device::rocm(0)),
+            Self::Vulkan => Ok(Device::vulkan(DeviceKind::DefaultDevice)),
+            Self::Metal => Ok(Device::metal(DeviceKind::DefaultDevice)),
             Self::Cpu => Ok(Device::flex()),
             Self::Gpu(index) => {
                 let mut gpus = Device::enumerate_physical();

@@ -79,7 +79,8 @@ Names in `code` are client.py's.
   - Coordinators: `CROWDGPT_ORCHESTRATORS`, further coordinators to move on to when one can't be reached. crowdgpt-burn already moves on, but knows only `--server`.
   - Mid-task checkpoints: `CROWDGPT_UNIT_CHECKPOINT_EVERY` (`UnitCheckpoint`), off by default.
 - **Several GPUs:** `--gpu` workers and `CROWDGPT_GPUS`.
-- **Apple GPUs.** client.py trains on MPS. This build has only Burn's Vulkan runtime, so on macOS crowdgpt-burn trains on the CPU.
+- **Apple GPUs.** client.py trains on MPS. crowdgpt-burn enables Burn's Metal runtime alongside Vulkan, so on macOS it trains on Metal, in bf16 by default (`CROWDGPT_BURN_DTYPE=fp32` to force fp32; master weights and AdamW moments stay fp32), and budgets the unified memory as `0.75 * RAM - 1 GB` (override with `CROWDGPT_UMA_VRAM_SHARE`, as in client.py).
+- **AMD GPUs.** `--device rocm` runs Burn's HIP runtime (`BURN-ROCM`) and requires the system ROCm/HIP libraries; it is built alongside the other backends and chosen from the GUI when an AMD card is detected.
 - **Other modes of client.py:** `--dry-run`, `--doctor` and `--debug`.
 - **The log file** `logs/client.log` and its options (`CROWDGPT_LOG_FILE`, `CROWDGPT_LOG_LEVEL`, `CROWDGPT_LOG_MAX_BYTES`, `CROWDGPT_LOG_BACKUPS`).
 - **Weight cache housekeeping:**

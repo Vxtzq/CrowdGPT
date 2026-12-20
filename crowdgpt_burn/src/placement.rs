@@ -261,6 +261,10 @@ pub enum Choice {
     Streamed,
     Cached,
     Mixed,
+    /// Planner with the measured budget, keeping the head on device whenever it fits.
+    Head,
+    /// Whole model on device when the measured budget can hold it; otherwise Auto.
+    Max,
 }
 
 impl FromStr for Choice {
@@ -275,9 +279,12 @@ impl FromStr for Choice {
             "streamed" => Self::Streamed,
             "cached" => Self::Cached,
             "mixed" => Self::Mixed,
+            "head" => Self::Head,
+            "max" => Self::Max,
             _ => {
                 return Err(
-                    "expected auto, offload, device, kept, streamed, cached or mixed".into(),
+                    "expected auto, offload, device, kept, streamed, cached, mixed, head or max"
+                        .into(),
                 );
             }
         })
@@ -309,10 +316,35 @@ impl Choice {
                 blocks_on_device: c.n_layers / 2,
                 ..Layout::DEVICE
             },
+            Self::Head => {
+                if cpu {
+                    return auto;
+                }
+                let plan = plan(c, ram_gb, bs, sl, false);
+                let head_gpu = plan.head_gpu;
+                Layout {
+                    head_on_device: head_gpu,
+                    blocks_on_device: plan.gpu_layers,
+                    offload: false,
+                    recompute: recompute_blocks(c, Plan { head_gpu, ..plan }, cpu, bs, sl, ram_gb),
+                    cache_streamed: cache_streamed(c, plan.gpu_layers, cpu, bs, sl, ram_gb),
+                }
+            }
+            Self::Max => {
+                if !cpu && ram_gb >= 8.8 {
+                    Layout::DEVICE
+                } else {
+                    return auto;
+                }
+            }
+        };
+        let loss_chunk = match self {
+            Self::Head => plan(c, ram_gb, bs, sl, false).loss_chunk,
+            _ => LOSS_CHUNK,
         };
         Placed {
             layout,
-            loss_chunk: LOSS_CHUNK,
+            loss_chunk,
             ..auto
         }
     }

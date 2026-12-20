@@ -11,6 +11,7 @@ import argparse
 import base64
 import json
 import os
+import platform
 import queue
 import re
 import shutil
@@ -42,6 +43,7 @@ def _burn_dir() -> Path:
 
 
 TOKEN_FILE = _burn_dir() / "auth_token.json"
+BURN_LOG = _burn_dir() / "burn.log"
 
 
 def find_burn_bin(explicit: str = "") -> str:
@@ -88,6 +90,12 @@ class BurnApi:
         self._burn_bin = burn_bin
         self._server = server
         self._device = device
+        self._os = ("darwin" if sys.platform == "darwin" else
+                    "windows" if os.name == "nt" else "linux")
+        self._backend = ("burn-metal" if self._os == "darwin" else
+                         "burn-cuda" if self._has_nvidia() else "burn-vulkan")
+        if device in ("cuda", "vulkan", "metal"):
+            self._backend = f"burn-{device}"
         self._anon = False
         self._username = ""
         self._token = ""
@@ -101,7 +109,53 @@ class BurnApi:
         self._dash_dirty = False
         self._last_dash = 0.0
         self._lock = threading.Lock()
+        self._log_file = None
+        self._recent_lines = []
+        self._tokenizer = None
+        threading.Thread(target=self._load_tokenizer, daemon=True, name="burn-gui-tokenizer").start()
         threading.Thread(target=self._pump, daemon=True, name="burn-gui-pump").start()
+
+    def _load_tokenizer(self):
+        try:
+            from transformers import AutoTokenizer
+            for repo in ("Qwen/Qwen3-0.6B", "Vxtzq/Crowd-v1.6"):
+                try:
+                    tok = AutoTokenizer.from_pretrained(repo, trust_remote_code=False)
+                    if len(tok) >= 151000:
+                        self._tokenizer = tok
+                        return
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        try:
+            from tokenizers import Tokenizer
+            for repo in ("Qwen/Qwen3-0.6B", "Vxtzq/Crowd-v1.6"):
+                try:
+                    tok = Tokenizer.from_pretrained(repo)
+                    if 151000 <= int(tok.get_vocab_size()):
+                        self._tokenizer = tok
+                        return
+                except Exception:
+                    continue
+        except Exception:
+            pass
+
+    def _decode_ids(self, ids, max_chars=220):
+        if self._tokenizer is not None:
+            try:
+                text = self._tokenizer.decode([int(i) for i in ids], skip_special_tokens=True)
+                text = " ".join(text.split())
+                if len(text) > max_chars:
+                    text = text[:max_chars] + "…"
+                return text or "…"
+            except Exception:
+                pass
+        text = " ".join(f"#{int(i)}" for i in ids)
+        return text[:max_chars] + ("…" if len(text) > max_chars else "")
+
+    def _decode_one(self, token_id):
+        return self._decode_ids([int(token_id)], max_chars=32) or "␠"
 
     # ---- event bridge ----
     def _emit(self, ev, data=None):
@@ -160,17 +214,63 @@ class BurnApi:
     def _emit_dash_soon(self):
         self._dash_dirty = True
 
+    @staticmethod
+    def _has_nvidia():
+        if Path("/dev/nvidia0").exists():
+            return True
+        try:
+            import pynvml
+            pynvml.nvmlInit()
+            ok = pynvml.nvmlDeviceGetCount() > 0
+            pynvml.nvmlShutdown()
+            return ok
+        except Exception:
+            pass
+        if os.name == "nt":
+            windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+            return (windir / "System32" / "nvcuda.dll").exists()
+        return shutil.which("nvidia-smi") is not None
+
+    @staticmethod
+    def _has_amd():
+        if Path("/dev/kfd").exists():
+            return True
+        try:
+            for card in Path("/sys/class/drm").glob("card*/device/vendor"):
+                if card.read_text().strip().lower() == "0x1002":
+                    return True
+        except Exception:
+            pass
+        if os.name == "nt":
+            windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+            return (windir / "System32" / "amdhip64.dll").exists()
+        return False
+
+    def _available_backends(self):
+        avail = {k: False for k in (
+            "burn-cuda", "burn-rocm", "burn-vulkan", "burn-metal",
+            "cuda", "rocm", "mps", "xpu", "cpu")}
+        if self._os == "darwin":
+            avail["burn-metal"] = True
+        else:
+            avail["burn-vulkan"] = True
+            avail["burn-cuda"] = self._has_nvidia()
+            avail["burn-rocm"] = self._has_amd()
+            avail["rocm"] = self._has_amd()
+        return avail
+
     # ---- pywebview API used by client.html ----
     def get_backends(self):
         self._emit('backends', {
-            'available': {'burn': True, 'cuda': False, 'rocm': False, 'mps': False,
-                          'xpu': False, 'directml': False, 'cpu': False},
-            'current': 'burn', 'probing': False,
+            'available': self._available_backends(),
+            'current': self._backend, 'probing': False, 'os': self._os,
         })
         self._emit('vram', {'current': 0})
         self._emit('gpus', {'list': [], 'current': 0, 'selected': [0]})
 
     def set_backend(self, backend_name):
+        if backend_name in ("burn-cuda", "burn-rocm", "burn-vulkan", "burn-metal"):
+            self._backend = backend_name
         self.get_backends()
 
     def set_gpu(self, idx=None):
@@ -240,15 +340,31 @@ class BurnApi:
             self._emit('start_refused', {})
             return
         self._stop_requested = False
-        cmd = [self._burn_bin, "run", "--server", self._server, "--no-tui", "--device", self._device]
+        device = {"burn-cuda": "cuda", "burn-rocm": "rocm",
+                  "burn-vulkan": "vulkan", "burn-metal": "metal"}.get(
+                      self._backend, self._device)
+        # The full-device max layout runs out of VRAM in CUDA AdamW on a 12 GB card;
+        # the head layout keeps the head on GPU and 12/24 blocks, well within budget.
+        layout = "head" if device == "cuda" else "max"
+        cmd = [self._burn_bin, "run", "--server", self._server, "--no-tui",
+               "--device", device, "--layout", layout]
         if self._anon:
             cmd.append("--anon")
+        env = os.environ.copy()
+        env.setdefault("CUBECL_WGPU_MAX_TASKS", "64")
+        try:
+            BURN_LOG.parent.mkdir(parents=True, exist_ok=True)
+            self._log_file = open(BURN_LOG, "w", encoding="utf-8", buffering=1)
+            self._log_file.write("$ " + " ".join(cmd) + "\n")
+        except Exception:
+            self._log_file = None
+        self._recent_lines = []
         self._emit('started', {})
         self._emit('status', 'waiting')
         try:
             self._proc = subprocess.Popen(
                 cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                bufsize=1, env=os.environ.copy(),
+                bufsize=1, env=env,
                 start_new_session=(os.name != "nt"),
             )
         except Exception as exc:
@@ -289,6 +405,7 @@ class BurnApi:
     _STATUS_RE = re.compile(r"\[status\]\s+(\w+)")
     _TRAIN_RE = re.compile(r"\[train\]\s+step\s+(\d+)/(\d+)\s+loss=([0-9.]+)\s+tps=(\d+)\s+left=(-?[0-9.]+)m")
     _PROGRESS_RE = re.compile(r"\[progress\]\s+([0-9.]+)%\s+\(([0-9.]+)/([0-9.]+)\s+MB\)")
+    _PREVIEW_RE = re.compile(r"\[preview\]\s+(\{.*\})")
     _ROUND_RE = re.compile(r"\bRound\s+(\d+)(?:/\d+)?\b")
     _LINE_RE = re.compile(r"^\d\d:\d\d:\d\d\s+\[(\w+)\]\s+(.*)$")
 
@@ -298,13 +415,37 @@ class BurnApi:
                 line = raw.rstrip("\r\n")
                 if not line:
                     continue
+                if self._log_file is not None:
+                    try:
+                        self._log_file.write(line + "\n")
+                    except Exception:
+                        pass
+                self._recent_lines.append(line)
+                if len(self._recent_lines) > 40:
+                    del self._recent_lines[:-30]
                 self._handle_line(line)
         finally:
             rc = proc.wait()
+            if self._log_file is not None:
+                try:
+                    self._log_file.close()
+                except Exception:
+                    pass
+                self._log_file = None
             if self._stop_requested:
                 self._emit('status', 'idle')
             else:
-                self._emit('log', f'Burn exited with code {rc}')
+                text = "\n".join(self._recent_lines).lower()
+                oom = any(k in text for k in (
+                    "out of device memory", "out of memory",
+                    "cuda_error_out_of_memory", "bad_alloc"))
+                if oom:
+                    self._emit('log', f'Burn a manqué de VRAM (OOM CUDA). Log complet : {BURN_LOG}')
+                else:
+                    detail = next((l for l in reversed(self._recent_lines)
+                                   if "panicked" in l or "Error" in l), "")
+                    extra = f" : {detail[:180]}" if detail else ""
+                    self._emit('log', f'Burn exited with code {rc}{extra} (log : {BURN_LOG})')
                 self._emit('status', 'idle')
                 if rc == 2:
                     self._emit('logged_out', {})
@@ -334,6 +475,27 @@ class BurnApi:
         if m:
             pct, done, total = m.groups()
             self._emit('overlay_progress', {'done': float(done) * 1048576, 'total': float(total) * 1048576})
+            return
+        m = self._PREVIEW_RE.search(msg)
+        if m:
+            try:
+                data = json.loads(m.group(1))
+                cards = []
+                for c in data.get('cards', []):
+                    tid = int(c.get('target_id', 0))
+                    pid = int(c.get('pred_id', 0))
+                    cards.append({
+                        'context': self._decode_ids(c.get('context_ids', [])),
+                        'target': self._decode_one(tid),
+                        'pred': self._decode_one(pid),
+                        'match': tid == pid,
+                        'prob': c.get('prob', 0.0),
+                        'target_id': tid,
+                        'pred_id': pid,
+                    })
+                self._emit('model_preview', {'step': data.get('step', 0), 'cards': cards})
+            except Exception:
+                pass
             return
         m = self._ROUND_RE.search(msg)
         if m:
