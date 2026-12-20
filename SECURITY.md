@@ -131,8 +131,10 @@ nothing changed. What it does not trust: the files on disk, the download server,
 than the client, repairing means installing that release, and it says so. If the release cannot be read, or is older than the
 client (a development build), it changes nothing and says why.
 
-What it replaces is kept next to the new file as `<name>.bak` (one copy, overwritten by the next repair or update), so running
-it by mistake on edited code loses nothing. A `.bak` file is never loaded, compared or uploaded. The button is refused while a
+What it replaces is kept next to the new file as `<name>.bak` (one copy, overwritten by the next repair or update; an update
+does not copy a file that already is the new one), so running it by mistake on edited code loses nothing. A start deletes
+the `.bak` and `.new` files older than 24 hours, next to `client.py` and in `crowdgpt/` (recursively), so a copy lives at most
+a day after it was made. A `.bak` file is never loaded, compared or uploaded. The button is refused while a
 round is training, waits for an upload in flight, and in the web UI needs the access token like every other action. Limit: a
 repair is run by the `client.py` on disk. If that file was replaced by something hostile, do not expect it to repair itself:
 reinstall.

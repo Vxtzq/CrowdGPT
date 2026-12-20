@@ -56,7 +56,12 @@ def _hw_warmup(api, check_updates):
             _m = update_policy._update_mode()
             if _m == "ask": update_policy._offer_update(api.emit)
             elif _m == "auto" and launcher.check_for_update():
-                log.info("[update] new version staged; it applies at the next round boundary")
+                # Nothing runs at start, but check anyway: a restart must never cut a round or an upload.
+                if (getattr(api, "thread", None) is not None and api.thread.is_alive()) or upload._upload_active():
+                    log.info("[update] new version installed; it takes over at the next round boundary")
+                else:
+                    log.info("[update] new version installed; restarting")
+                    launcher._restart_self(resume_training=False)
     except Exception:
         pass
     hwprobe._WARMUP["active"] = False

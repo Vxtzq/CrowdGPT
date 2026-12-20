@@ -83,8 +83,11 @@ The client checks in three places:
 
 - **At start**, in headless mode, before training: `_check_at_start`, called by `main` in
   [crowdgpt/client/app/cli.py](../../crowdgpt/client/app/cli.py#L50). With the policy `ask` it only
-  says in the log that a newer release is available and how to install it. The desktop window
-  does the same from its warm-up thread, [app/hw_warmup.py](../../crowdgpt/client/app/hw_warmup.py#L58).
+  says in the log that a newer release is available and how to install it; with `auto` it installs it and restarts.
+  The desktop window and the web UI do the same from their warm-up thread,
+  [app/hw_warmup.py](../../crowdgpt/client/app/hw_warmup.py#L58): `ask` shows the notice, `auto` installs and
+  restarts at once, unless a round is training or an upload is in flight (then the release takes over at the next
+  round boundary, which finds the files already in place).
 - **Between two rounds**, never during one: `_check_updates_between_rounds` in
   [app/update_policy.py](../../crowdgpt/client/app/update_policy.py#L89). The task that just ended is
   usually still uploading and a restart would kill the upload, so a release that is ready waits for it,
@@ -148,9 +151,12 @@ Code: `_download_new_client` in [client.py](../../client.py#L331).
 
 ## 6. Replace the two files
 
-The current files are copied to `client.py.bak` and `client.html.bak`, the new ones are written
-under a temporary name, then renamed into place. If anything fails half-way the copies are put
-back.
+The current files are copied to `client.py.bak` and `client.html.bak` (dated at that moment), the new ones are
+written under a temporary name, then renamed into place. If anything fails half-way the copies are put
+back. A file that already is the new one is neither copied nor written, so installing the same release twice
+never overwrites the copy of the real previous version; with both files in place only the handoff is checked.
+The copies are one generation, and a start deletes those older than 24 hours (next to `client.py`, and in
+`crowdgpt/` for the ones `--repair` makes).
 
 An update is these two files. `_apply_update` refuses fewer than two and ignores anything after
 them.

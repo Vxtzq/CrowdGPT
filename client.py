@@ -365,6 +365,13 @@ def _download_new_client(expected_version, expected_hash_py=None, expected_hash_
 
 _APPLY_ERROR = ""      # why the last `_apply_update` returned False
 
+def _backup(path, backup):
+    """Copy `path` to `backup`, dated now: the copy of an old file would otherwise look as old as the file, and
+    the 24 h clean-up of stale copies (transfer/hf_cache.py) would take it at the next start."""
+    shutil.copy2(str(path), str(backup))
+    try: os.utime(str(backup), None)
+    except OSError: pass
+
 def _apply_update(new_files, manifest=None):
     """Install client.py and client.html (the first two of `new_files`). `manifest` is (bytes, signature) of the
     release they were checked against, written as the handoff for the package; a third item of `new_files` can
@@ -378,7 +385,8 @@ def _apply_update(new_files, manifest=None):
     if (not isinstance(new_files, tuple) or len(new_files) < 2
             or not all(isinstance(x, str) for x in new_files)): return False
     base = Path(__file__).resolve().parent
-    targets = {base / n: c for n, c in zip(("client.py", "client.html"), new_files)}
+    targets = {base / n: c for n, c in zip(("client.py", "client.html"), new_files)
+               if _file_hash(base / n) != hashlib.sha256(c.encode("utf-8")).hexdigest()}   # a file that already is the new one stays: its .bak would be overwritten by itself
     backups, temps, replaced = {}, {}, []
     handoff = {}                    # the handoff files as they were, to put back if this update fails
     for name in (PENDING_FILE, PENDING_FILE + ".sig"):
@@ -387,7 +395,7 @@ def _apply_update(new_files, manifest=None):
     try:
         for target, content in targets.items():
             if target.exists():
-                backup = target.with_name(target.name + ".bak"); shutil.copy2(str(target), str(backup)); backups[target] = backup
+                backup = target.with_name(target.name + ".bak"); _backup(target, backup); backups[target] = backup
             tmp = target.with_name(target.name + ".new")
             tmp.write_bytes(content.encode("utf-8"))     # as signed: write_text would turn each LF into CRLF on Windows
             if target.exists():
@@ -942,7 +950,7 @@ def _install_package(base, fetched, release=None, backup=False):
             tmp = base / (name + ".new")
             with open(tmp, "wb") as f:
                 f.write(fetched[name]); f.flush(); os.fsync(f.fileno())
-            if backup and (base / name).is_file(): shutil.copy2(base / name, base / (name + ".bak"))
+            if backup and (base / name).is_file(): _backup(base / name, base / (name + ".bak"))
             os.replace(tmp, base / name)
     except OSError as e:
         raise RuntimeError(f"could not write {name}: {e}") from e
