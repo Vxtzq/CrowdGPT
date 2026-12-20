@@ -21,7 +21,7 @@ Ruche** (@xaviercallens — `xaviercallens/HiveMind`).
 ## 2. Engagements proposés
 
 **HiveMind fournit**
-1. Le *loss check* sur GPU : `hivemind_loss_check.py` (calcul et vérification) et `hivemind_loss_check_service.py` (coordinateur
+1. Le *loss check* sur GPU : `crowdgpt/hivemind/loss_check.py` (calcul et vérification) et `crowdgpt/hivemind/loss_check_service.py` (coordinateur
    pour le backend : `GET /fl/loss_check/job`, `POST /fl/loss_check/receipt`), proposés dans une PR sur `Vxtzq/CrowdGPT` ; l'agent
    évaluateur `scripts/crowdgpt_loss_check_agent.py` côté HiveMind.
 2. Au moins un évaluateur GPU (identifiant `hivemind-t4`) qui prend les jobs **uniquement quand le GPU est libre** selon la politique

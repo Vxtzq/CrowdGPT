@@ -18,7 +18,7 @@
 <body class="doc">
 <a class="skip" href="#main">Zum Text springen</a>
 <div class="news"><p lang="en">Crowd-v1.6 is getting better at language! More infos on Discord.</p><button type="button" onclick="var n=this.parentElement;n.hidden=true;try{localStorage.setItem('news',n.querySelector('p').textContent.trim())}catch(e){}">Ausblenden</button></div>
-<header class="top"><a class="logo" href="../../de/index.html" aria-label="CrowdGPT, Startseite"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
+<header class="top"><a class="logo" href="../../de/index.html" aria-label="CrowdGPT, Startseite"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
 <button type="button" class="menu-open" popovertarget="menu">Menü</button><nav id="menu" aria-label="Hauptmenü"><a href="../../de/install/index.html">Installieren</a><a href="../../de/docs/index.html" aria-current="page">Doku</a><a href="../../de/network/index.html">Netzwerk</a><a href="../../de/roadmap/index.html">Fahrplan</a><a href="../../de/people/index.html">Mitwirkende</a><a class="narrow" href="../../de/give-text/index.html">Text beisteuern</a><a class="narrow" href="../../de/contact/index.html">Kontakt</a><a class="narrow" href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face</a><a href="https://github.com/Vxtzq/CrowdGPT">GitHub</a><div class="lang-row narrow"><a hreflang="en" lang="en" data-lang="en" href="../../changelog/index.html">English</a><a hreflang="pt-PT" lang="pt-PT" data-lang="pt" data-offer="Também podes ler esta página em português.|Ler em português|Não, obrigado" href="../../pt/changelog/index.html">Português</a><a hreflang="es" lang="es" data-lang="es" data-offer="También puedes leer esta página en español.|Leer en español|No, gracias" href="../../es/changelog/index.html">Español</a><a hreflang="fr" lang="fr" data-lang="fr" data-offer="Cette page existe aussi en français.|Lire en français|Non merci" href="../../fr/changelog/index.html">Français</a><a hreflang="de" lang="de" data-lang="de" aria-current="true" data-offer="Du kannst diese Seite auch auf Deutsch lesen.|Auf Deutsch lesen|Nein, danke" href="../../de/changelog/index.html">Deutsch</a><a hreflang="zh-Hans" lang="zh-Hans" data-lang="zh" data-offer="本页也有中文版。|阅读中文版|不用了" href="../../zh/changelog/index.html">中文</a><a hreflang="ja" lang="ja" data-lang="ja" data-offer="このページは日本語でも読めます。|日本語で読む|閉じる" href="../../ja/changelog/index.html">日本語</a></div></nav>
 <button type="button" class="lang-open" popovertarget="langs" aria-label="Sprache: Deutsch"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.700" d="M10 1.800a8.200 8.200 0 1 0 0 16.400 8.200 8.200 0 0 0 0-16.400zM1.800 10h16.400M10 1.800c-5 5-5 11.400 0 16.400 5-5 5-11.400 0-16.400"/></svg><span>Deutsch</span></button>
 <button type="button" class="search-open" aria-haspopup="dialog"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" d="M8.500 2.500a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM13 13l5 5"/></svg><span>Suchen</span><kbd>/</kbd></button><div popover id="langs" class="langs"><a hreflang="en" lang="en" data-lang="en" href="../../changelog/index.html">English</a><a hreflang="pt-PT" lang="pt-PT" data-lang="pt" data-offer="Também podes ler esta página em português.|Ler em português|Não, obrigado" href="../../pt/changelog/index.html">Português</a><a hreflang="es" lang="es" data-lang="es" data-offer="También puedes leer esta página en español.|Leer en español|No, gracias" href="../../es/changelog/index.html">Español</a><a hreflang="fr" lang="fr" data-lang="fr" data-offer="Cette page existe aussi en français.|Lire en français|Non merci" href="../../fr/changelog/index.html">Français</a><a hreflang="de" lang="de" data-lang="de" aria-current="true" data-offer="Du kannst diese Seite auch auf Deutsch lesen.|Auf Deutsch lesen|Nein, danke" href="../../de/changelog/index.html">Deutsch</a><a hreflang="zh-Hans" lang="zh-Hans" data-lang="zh" data-offer="本页也有中文版。|阅读中文版|不用了" href="../../zh/changelog/index.html">中文</a><a hreflang="ja" lang="ja" data-lang="ja" data-offer="このページは日本語でも読めます。|日本語で読む|閉じる" href="../../ja/changelog/index.html">日本語</a></div>
@@ -27,14 +27,40 @@
 <!-- changelog:versions -->
 <div class="rel-tabs"><a class="rel-tab" href="#client">Client</a><a class="rel-tab" href="#server">Server</a></div>
 <div class="rel-panel" id="client">
-<section class="rel" aria-labelledby="v4-35">
-<h2 id="v4-35"><span class="rel-num">4.35</span><time datetime="2026-12-19">19. Dezember 2026</time><span class="rel-badge">Aktuell</span><a class="anchor" href="#v4-35" aria-label="Link zu Version 4.35">#</a></h2>
+<section class="rel" aria-labelledby="v4-38">
+<h2 id="v4-38"><span class="rel-num">4.38</span><time datetime="2026-12-20">20. Dezember 2026</time><span class="rel-badge">Aktuell</span><a class="anchor" href="#v4-38" aria-label="Link zu Version 4.38">#</a></h2>
+<p class="rel-note" lang="en">Internal changes only.</p>
+</section>
+<section class="rel" aria-labelledby="v4-37">
+<h2 id="v4-37"><span class="rel-num">4.37</span><time datetime="2026-12-20">20. Dezember 2026</time><a class="anchor" href="#v4-37" aria-label="Link zu Version 4.37">#</a></h2>
+<h3 class="rel-kind">Neu</h3>
+<ul lang="en"><li><code>python client.py --repair</code> restores any file that differs from the signed release, keeping your copy as a <code>.bak</code>. When files on disk differ, the dashboard lists them and offers a Repair button, which stays off while a round trains (<a href="https://github.com/Vxtzq/CrowdGPT/pull/256">256</a>).</li><li>Added dormant Crowd-v1.7 training support (looped hybrid Gated DeltaNet and GQA architecture, uint16 shards, 512-dim 2/3-gram Engram, and 65k preview tokeniser) gated by the coordinator’s model version flag so Crowd-v1.6 runs remain unchanged (<a href="https://github.com/Vxtzq/CrowdGPT/pull/366">366</a>).</li></ul>
 <h3 class="rel-kind">Geändert</h3>
-<ul lang="en"><li>The client now reports measured bf16 and fp32 training speeds separately alongside the combined throughput figure (<a href="https://github.com/Vxtzq/CrowdGPT/pull/354">354</a>).</li></ul>
+<ul lang="en"><li>The client is now a small <code>client.py</code> plus a folder of modules, which it downloads and checks against the signed release the first time it updates. While it does, a screen shows each step. Updates and installs now come from the <code>release</code> branch (<a href="https://github.com/Vxtzq/CrowdGPT/pull/256">256</a>).</li></ul>
+<h3 class="rel-kind">Behoben</h3>
+<ul lang="en"><li>The logo no longer shows a light line between the blue and the green (<a href="https://github.com/Vxtzq/CrowdGPT/pull/375">375</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-36">
+<h2 id="v4-36"><span class="rel-num">4.36</span><time datetime="2026-12-20">20. Dezember 2026</time><a class="anchor" href="#v4-36" aria-label="Link zu Version 4.36">#</a></h2>
+<h3 class="rel-kind">Neu</h3>
+<ul lang="en"><li>On Linux there is now an installer in a single file. It downloads the program and sets up everything it needs, without Python or Git.</li></ul>
+<h3 class="rel-kind">Behoben</h3>
+<ul lang="en"><li>The part of the model trained in the computer’s memory now comes out the same on Intel and AMD processors, and updating it is faster (<a href="https://github.com/Vxtzq/CrowdGPT/pull/367">367</a>).</li></ul>
+<h3 class="rel-kind">Sicherheit</h3>
+<ul lang="en"><li>Loading the tokenizer can no longer run code from an online repository (<a href="https://github.com/Vxtzq/CrowdGPT/pull/368">368</a>).</li></ul>
+</section>
+<section class="rel" aria-labelledby="v4-35">
+<h2 id="v4-35"><span class="rel-num">4.35</span><time datetime="2026-12-19">19. Dezember 2026</time><a class="anchor" href="#v4-35" aria-label="Link zu Version 4.35">#</a></h2>
+<h3 class="rel-kind">Neu</h3>
+<ul lang="en"><li>The Overview page shows the model’s loss in a chart, for all time or for the task you are training now.</li><li>Settings has a button that opens the install folder, and an option that brings back the Next model update grid, which no longer shows by default.</li></ul>
+<h3 class="rel-kind">Geändert</h3>
+<ul lang="en"><li>The client now reports measured bf16 and fp32 training speeds separately alongside the combined throughput figure (<a href="https://github.com/Vxtzq/CrowdGPT/pull/354">354</a>).</li><li>When the computer looks short of memory for a task, the program warns and carries on instead of dropping the task.</li></ul>
+<h3 class="rel-kind">Behoben</h3>
+<ul lang="en"><li>The program’s window no longer uses more and more memory while it stays open.</li><li>On Windows, the old window closes when the program restarts after an update, instead of staying open next to the new one.</li></ul>
 </section>
 <section class="rel" aria-labelledby="v4-34">
 <h2 id="v4-34"><span class="rel-num">4.34</span><time datetime="2026-12-19">19. Dezember 2026</time><a class="anchor" href="#v4-34" aria-label="Link zu Version 4.34">#</a></h2>
-<p class="rel-note" lang="en">Internal changes only.</p>
+<p class="rel-note" lang="en">The same program as 4.33 with a new version number. The memory fix announced with it arrived in 4.35.</p>
 </section>
 <section class="rel" aria-labelledby="v4-33">
 <h2 id="v4-33"><span class="rel-num">4.33</span><time datetime="2026-12-18">18. Dezember 2026</time><a class="anchor" href="#v4-33" aria-label="Link zu Version 4.33">#</a></h2>
@@ -447,10 +473,15 @@
 </div>
 <div class="rel-panel" id="server">
 <p class="rel-intro">Versionen des CrowdGPT-Servers, des Koordinators, mit dem jeder Client spricht. Die Nummern führen zur Änderung auf GitHub.</p>
+<section class="rel" aria-labelledby="server-v3-4">
+<h2 id="server-v3-4"><span class="rel-num">3.4</span><time datetime="2026-12-20">20. Dezember 2026</time><span class="rel-badge">Aktuell</span><a class="anchor" href="#server-v3-4" aria-label="Link zu Version 3.4">#</a></h2>
+<h3 class="rel-kind">Neu</h3>
+<ul lang="en"><li>Dormant Crowd-v1.7 model support behind <code>CROWDGPT_MODEL_VERSION</code> (<code>v1.6</code> remains the default with no behavioral change): 1.01B looped Gated DeltaNet + Engram architecture, 65k tokenizer, uint16 dataset chunks with periodic Hugging Face chunk discovery, DeltaNet kernel cohorting (<code>fla</code> vs <code>torch</code>), and v1.7 batch-size header support (<a href="https://github.com/Vxtzq/CrowdGPT-Server/pull/104">104</a>).</li></ul>
+</section>
 <section class="rel" aria-labelledby="server-v3-3">
-<h2 id="server-v3-3"><span class="rel-num">3.3</span><time datetime="2026-12-19">19. Dezember 2026</time><span class="rel-badge">Aktuell</span><a class="anchor" href="#server-v3-3" aria-label="Link zu Version 3.3">#</a></h2>
+<h2 id="server-v3-3"><span class="rel-num">3.3</span><time datetime="2026-12-19">19. Dezember 2026</time><a class="anchor" href="#server-v3-3" aria-label="Link zu Version 3.3">#</a></h2>
 <h3 class="rel-kind">Sicherheit</h3>
-<ul lang="en"><li>Fix for an issue that was reported privately. Nothing changes for volunteers.</li></ul>
+<ul lang="en"><li>Results from the members of a pool are now always compared with each other before they are merged, and are discarded if that can’t be done.</li></ul>
 </section>
 <section class="rel" aria-labelledby="server-v3-2">
 <h2 id="server-v3-2"><span class="rel-num">3.2</span><time datetime="2026-12-19">19. Dezember 2026</time><a class="anchor" href="#server-v3-2" aria-label="Link zu Version 3.2">#</a></h2>
@@ -460,7 +491,7 @@
 <section class="rel" aria-labelledby="server-v3-1">
 <h2 id="server-v3-1"><span class="rel-num">3.1</span><time datetime="2026-12-19">19. Dezember 2026</time><a class="anchor" href="#server-v3-1" aria-label="Link zu Version 3.1">#</a></h2>
 <h3 class="rel-kind">Sicherheit</h3>
-<ul lang="en"><li>Fixes for two issues that were reported privately. Nothing changes for volunteers.</li></ul>
+<ul lang="en"><li>The public round status no longer shows details that identify other members.</li><li>Direct uploads are limited in size and number before the server stores anything.</li></ul>
 </section>
 <section class="rel" aria-labelledby="server-v3-0">
 <h2 id="server-v3-0"><span class="rel-num">3.0</span><time datetime="2026-12-19">19. Dezember 2026</time><a class="anchor" href="#server-v3-0" aria-label="Link zu Version 3.0">#</a></h2>
@@ -473,9 +504,9 @@
 </div>
 <!-- /changelog:versions -->
 <nav class="next" aria-label="Nächste und vorige Seite"><a href="../../de/docs/public-data/index.html" rel="prev"><span>Zurück</span>Öffentliche Daten</a><a href="../../de/docs/glossary/index.html" rel="next"><span>Weiter</span>Glossar</a></nav><p class="edit">Stimmt etwas nicht? <a href="https://github.com/Vxtzq/CrowdGPT/issues">Auf GitHub melden</a>.</p></article><nav class="toc" aria-label="Versionen"><h2>Versionen</h2><ul><!-- changelog:toc -->
-<li><a href="#v4-35">4.35, 19. Dez.</a></li><li><a href="#v4-34">4.34, 19. Dez.</a></li><li><a href="#v4-33">4.33, 18. Dez.</a></li><li><a href="#v4-31">4.31, 16. Dez.</a></li><li><a href="#v4-30">4.30, 14. Dez.</a></li><li><a href="#v4-29">4.29, 14. Dez.</a></li><li><a href="#v4-28">4.28, 13. Dez.</a></li><li><a href="#v4-27">4.27, 13. Dez.</a></li><li class="rel-toc-head">Ältere</li><li><a href="#v4-26">4.0 – 4.26 <span class="rel-toc-count">(27)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head">Server</li><li class="rel-toc-server"><a href="#server-v3-3">3.3, 19. Dez.</a></li><li class="rel-toc-server"><a href="#server-v3-2">3.2, 19. Dez.</a></li><li class="rel-toc-server"><a href="#server-v3-1">3.1, 19. Dez.</a></li><li class="rel-toc-server"><a href="#server-v3-0">3.0, 19. Dez.</a></li>
+<li><a href="#v4-38">4.38, 20. Dez.</a></li><li><a href="#v4-37">4.37, 20. Dez.</a></li><li><a href="#v4-36">4.36, 20. Dez.</a></li><li><a href="#v4-35">4.35, 19. Dez.</a></li><li><a href="#v4-34">4.34, 19. Dez.</a></li><li><a href="#v4-33">4.33, 18. Dez.</a></li><li><a href="#v4-31">4.31, 16. Dez.</a></li><li><a href="#v4-30">4.30, 14. Dez.</a></li><li class="rel-toc-head">Ältere</li><li><a href="#v4-29">4.0 – 4.29 <span class="rel-toc-count">(30)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head">Server</li><li class="rel-toc-server"><a href="#server-v3-4">3.4, 20. Dez.</a></li><li class="rel-toc-server"><a href="#server-v3-3">3.3, 19. Dez.</a></li><li class="rel-toc-server"><a href="#server-v3-2">3.2, 19. Dez.</a></li><li class="rel-toc-server"><a href="#server-v3-1">3.1, 19. Dez.</a></li><li class="rel-toc-server"><a href="#server-v3-0">3.0, 19. Dez.</a></li>
 <!-- /changelog:toc --></ul></nav></div></main>
-<footer><div class="in"><div class="foot-a"><a class="logo" href="../../de/index.html" aria-label="CrowdGPT, Startseite"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h32l16 28-16 28H16L0 28z"/><path class="y" d="M28 0h32l16 28-16 28H28L12 28z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>Freie Software unter der GPL&#8209;3.0. Diese Website verwendet keine Cookies.</p>
+<footer><div class="in"><div class="foot-a"><a class="logo" href="../../de/index.html" aria-label="CrowdGPT, Startseite"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>Freie Software unter der GPL&#8209;3.0. Diese Website verwendet keine Cookies.</p>
 <fieldset class="theme"><legend>Farben</legend><label><input type="radio" name="theme" value="" checked><span>System</span></label><label><input type="radio" name="theme" value="light"><span>Hell</span></label><label><input type="radio" name="theme" value="dark"><span>Dunkel</span></label></fieldset></div>
 <nav aria-label="Mitmachen"><h2>Mitmachen</h2><a href="../../de/install/index.html">Installieren</a><a href="../../de/docs/first-task/index.html">Deine erste Aufgabe</a><a href="../../de/docs/is-it-safe/index.html">Ist es sicher?</a><a href="../../de/docs/uninstall/index.html">Anhalten oder deinstallieren</a><a href="../../de/give-text/index.html">Text zum Lernen beisteuern</a></nav>
 <nav aria-label="Verstehen"><h2>Verstehen</h2><a href="../../de/docs/what-is-crowdgpt/index.html">Was CrowdGPT ist</a><a href="../../de/docs/tasks/index.html">Wie eine Aufgabe abläuft</a><a href="../../de/docs/limits/index.html">Bekannte Grenzen</a><a href="../../de/network/index.html">Das Netzwerk jetzt</a><a href="../../de/docs/questions/index.html">Häufige Fragen</a></nav>
