@@ -93,6 +93,10 @@ The client checks in three places:
   usually still uploading and a restart would kill the upload, so a release that is ready waits for it,
   then installs and restarts, with the files it had already downloaded and checked (a release is fetched once, not again after the wait). Stop, or stop after the current task, ends the wait and installs nothing.
   Without a `stop` (called outside the training loops) a running upload leaves the update for later.
+- **When the coordinator refuses the version (HTTP 426)** in a headless or terminal-dashboard run:
+  `_on_update_required` does the between-rounds check once more before the run ends with exit code 7 (`auto`
+  installs and restarts; `ask` logs how to install it; `--no-update` and `off` do nothing). In `ask`, the
+  `update_available` event of the between-rounds check is logged as well, with the same text as the start-up line.
 - **While the desktop window is open and nothing trains**: `_idle_update_start` in the same module, started
   by the window. After 60 s and then every 30 minutes it looks for a newer release and shows the update
   notice (`ask`, once per version) or, with `auto`, installs it and restarts. Nothing is looked for or installed

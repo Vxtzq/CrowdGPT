@@ -79,6 +79,13 @@ def _offer_update(emit):
         emit('update_available', {"version": remote, "current": launcher.CLIENT_VERSION, "url": GITHUB_URL + "/commits/release"})
     return remote
 
+def _available_text(remote):
+    """The line that says, with no dashboard to show a notice in, that release `remote` is available and how to install it."""
+    how = ("python client.py --repair installs it, keeping your changed files as <name>.bak" if _dev_mode()
+           else "start once with CROWDGPT_UPDATE_POLICY=auto to install it")
+    return (f"[update] version {remote} is available; this client is {launcher.CLIENT_VERSION}. "
+            f"The update policy is 'ask', so nothing was installed: {how}.")
+
 def _check_at_start():
     """A headless start. 'auto': install a newer signed release and restart. 'ask': there is no
     dashboard to offer it in, so say once, in the log, that one is available and how to install it."""
@@ -87,11 +94,17 @@ def _check_at_start():
         if launcher.check_for_update(): launcher._restart_self()
     elif mode == "ask":
         remote = _offer_update(lambda *_: None)
-        if remote:
-            how = ("python client.py --repair installs it, keeping your changed files as <name>.bak" if _dev_mode()
-                   else "start once with CROWDGPT_UPDATE_POLICY=auto to install it")
-            log.warning(f"[update] version {remote} is available; this client is {launcher.CLIENT_VERSION}. "
-                        f"The update policy is 'ask', so nothing was installed: {how}.")
+        if remote: log.warning(_available_text(remote))
+
+def _on_update_required(emit, stop=None):
+    """The coordinator refuses this client version (HTTP 426), and the run is about to end. 'Auto': install a newer
+    release and restart (the between-rounds path, which waits for the upload in flight). 'Ask': there is nothing
+    to click in a terminal, so say how to install it, even if the notice was already given once."""
+    if _update_mode() == "ask":
+        remote = _offer_update(lambda *_: None)
+        if remote: log.warning(_available_text(remote))
+        return
+    _check_updates_between_rounds(emit, stop)
 
 def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
     """Install a newer release and restart. The task that just ended is usually still uploading, and a restart
