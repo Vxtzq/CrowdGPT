@@ -29,12 +29,21 @@
 <div class="rel-panel" id="client">
 <section class="rel" aria-labelledby="v4-36">
 <h2 id="v4-36"><span class="rel-num">4.36</span><time datetime="2026-12-20">20 décembre 2026</time><span class="rel-badge">Dernière</span><a class="anchor" href="#v4-36" aria-label="Lien vers la version 4.36">#</a></h2>
-<p class="rel-note" lang="en">Internal changes only.</p>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>On Linux there is now an installer in a single file. It downloads the program and sets up everything it needs, without Python or Git.</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The part of the model trained in the computer’s memory now comes out the same on Intel and AMD processors, and updating it is faster (<a href="https://github.com/Vxtzq/CrowdGPT/pull/367">367</a>).</li></ul>
+<h3 class="rel-kind">Sécurité</h3>
+<ul lang="en"><li>Loading the tokenizer can no longer run code from an online repository (<a href="https://github.com/Vxtzq/CrowdGPT/pull/368">368</a>).</li></ul>
 </section>
 <section class="rel" aria-labelledby="v4-35">
 <h2 id="v4-35"><span class="rel-num">4.35</span><time datetime="2026-12-19">19 décembre 2026</time><a class="anchor" href="#v4-35" aria-label="Lien vers la version 4.35">#</a></h2>
+<h3 class="rel-kind">Nouveau</h3>
+<ul lang="en"><li>The Overview page shows the model’s loss in a chart, for all time or for the task you are training now.</li><li>Settings has a button that opens the install folder, and an option that brings back the Next model update grid, which no longer shows by default.</li></ul>
 <h3 class="rel-kind">Modifié</h3>
-<ul lang="en"><li>The client now reports measured bf16 and fp32 training speeds separately alongside the combined throughput figure (<a href="https://github.com/Vxtzq/CrowdGPT/pull/354">354</a>).</li></ul>
+<ul lang="en"><li>The client now reports measured bf16 and fp32 training speeds separately alongside the combined throughput figure (<a href="https://github.com/Vxtzq/CrowdGPT/pull/354">354</a>).</li><li>When the computer looks short of memory for a task, the program warns and carries on instead of dropping the task.</li></ul>
+<h3 class="rel-kind">Corrigé</h3>
+<ul lang="en"><li>The program’s window no longer uses more and more memory while it stays open.</li><li>On Windows, the old window closes when the program restarts after an update, instead of staying open next to the new one.</li></ul>
 </section>
 <section class="rel" aria-labelledby="v4-34">
 <h2 id="v4-34"><span class="rel-num">4.34</span><time datetime="2026-12-19">19 décembre 2026</time><a class="anchor" href="#v4-34" aria-label="Lien vers la version 4.34">#</a></h2>
