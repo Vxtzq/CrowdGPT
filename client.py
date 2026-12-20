@@ -299,8 +299,8 @@ def _fetch_remote_version():
     """The signed release as a `_Release`, or (None, None, None). The manifest that was read is also kept in
     `_REMOTE_MANIFEST` by one assignment at the end (a failed read empties it the same way); the list is never
     emptied while the network is being read. Whoever installs something takes `release.manifest`, not the list."""
-    global _LAST_REFUSAL
-    _LAST_REFUSAL = ""
+    global _LAST_REFUSAL, _LAST_FAILURE
+    _LAST_REFUSAL = ""; _LAST_FAILURE = ""
     pair = []
     try:
         found = _read_release(pair)
@@ -311,6 +311,8 @@ def _fetch_remote_version():
 # refusal is logged as `Update refused: <reason>` at WARNING; a network error is not a refusal and is logged
 # at INFO. "Update now" reads this to tell "no newer release" from "refused".
 _LAST_REFUSAL = ""
+# Why the last read or download failed on the network (not a refusal): "Update now" says so instead of "up to date".
+_LAST_FAILURE = ""
 
 def _refuse(reason):
     global _LAST_REFUSAL
@@ -354,6 +356,8 @@ def _read_release(pair):
         rv = requests.get(VERSION_URL, timeout=5); rv.raise_for_status()
         rs = requests.get(VERSION_SIG_URL, timeout=5); rs.raise_for_status()
     except Exception as e:
+        global _LAST_FAILURE
+        _LAST_FAILURE = "the release server could not be reached"
         log.info(f"Update check: the signed release could not be read ({e})"); return none
     try:
         manifest = rv.content
@@ -380,6 +384,8 @@ def _download_new_client(expected_version, expected_hash_py=None, expected_hash_
         response = requests.get(CLIENT_URL, timeout=60); response.raise_for_status(); code = response.text
         response = requests.get(HTML_URL, timeout=60); response.raise_for_status(); html = response.text
     except Exception as e:
+        global _LAST_FAILURE
+        _LAST_FAILURE = "the new client.py or client.html could not be downloaded"
         log.info(f"Update check: could not download client update ({e})"); return None
     if not (_is_sha256(expected_hash_py) and _is_sha256(expected_hash_html)): return _refuse("the release pins no valid sha256 for client.py and client.html")
     if hashlib.sha256(code.encode('utf-8')).hexdigest() != expected_hash_py: return _refuse("the downloaded client.py does not match the hash in the signed release")

@@ -11,13 +11,18 @@ from support.stub_client import client
 
 
 class Warmup(unittest.TestCase):
-    def _warm(self, mode="auto", installed=True, training=False, uploading=False, check_updates=True):
+    def _warm(self, mode="auto", installed=True, training=False, uploading=False, check_updates=True, upload_during_check=False):
         api = SimpleNamespace(emit=mock.Mock(), thread=SimpleNamespace(is_alive=lambda: True) if training else None)
+        state = {"uploading": uploading}
+
+        def check_for_update():
+            if upload_during_check: state["uploading"] = True      # Start finished a task and its upload began meanwhile
+            return installed
         with mock.patch.object(client.update_policy, "_update_mode", lambda: mode), \
              mock.patch.object(client.hw_warmup.hwprobe, "_probe_backends_now", lambda a: None), \
-             mock.patch.object(client.hw_warmup.upload, "_upload_active", lambda: uploading), \
+             mock.patch.object(client.hw_warmup.upload, "_upload_active", lambda: state["uploading"]), \
              mock.patch.object(client.update_policy, "_offer_update") as offer, \
-             mock.patch.object(client, "check_for_update", return_value=installed) as check, \
+             mock.patch.object(client, "check_for_update", side_effect=check_for_update) as check, \
              mock.patch.object(client, "_restart_self") as restart:
             client.hw_warmup._hw_warmup(api, check_updates)
         return check, restart, offer
@@ -30,9 +35,41 @@ class Warmup(unittest.TestCase):
         self._warm(installed=False)[1].assert_not_called()
 
     def test_never_restarts_over_a_round_or_an_upload(self):
-        for kw in ({"training": True}, ):
+        for kw in ({"training": True}, {"upload_during_check": True}):
             with self.subTest(**kw):
                 self._warm(**kw)[1].assert_not_called()
+
+    def test_a_repair_begun_during_the_check_restarts_nothing(self):
+        lock = client.update_policy._REPAIR_RUNNING
+        def repair_begins(): lock.acquire(blocking=False); return True
+        api = SimpleNamespace(emit=mock.Mock(), thread=None)
+        try:
+            with mock.patch.object(client.update_policy, "_update_mode", lambda: "auto"), \
+                 mock.patch.object(client.hw_warmup.hwprobe, "_probe_backends_now", lambda a: None), \
+                 mock.patch.object(client.hw_warmup.upload, "_upload_active", lambda: False), \
+                 mock.patch.object(client, "check_for_update", side_effect=repair_begins), \
+                 mock.patch.object(client, "_restart_self") as restart:
+                client.hw_warmup._hw_warmup(api, True)
+        finally:
+            if lock.locked(): lock.release()
+        restart.assert_not_called()
+
+    def test_dev_mode_offers_and_never_installs(self):
+        """Not `_update_mode` mocked away: the real function reads the package state, here 'dev' (edited files)."""
+        api = SimpleNamespace(emit=mock.Mock(), thread=None)
+        with mock.patch.dict("os.environ", {"CROWDGPT_UPDATE_POLICY": "auto"}), \
+             mock.patch.object(client.package_state, "STATE", "dev"), \
+             mock.patch.object(client.hw_warmup.hwprobe, "_probe_backends_now", lambda a: None), \
+             mock.patch.object(client.hw_warmup.upload, "_upload_active", lambda: False), \
+             mock.patch.object(client.update_policy, "_UPDATE_PROMPTED", set()), \
+             mock.patch.object(client, "_fetch_remote_version", return_value=("9.9", "h", "h")), \
+             mock.patch.object(client, "check_for_update") as check, mock.patch.object(client, "_newer_release") as newer, \
+             mock.patch.object(client, "_apply_update") as apply_, mock.patch.object(client, "_restart_self") as restart:
+            client.hw_warmup._hw_warmup(api, True)
+        self.assertEqual(client.update_policy._update_mode.__name__, "_update_mode")
+        api.emit.assert_called_once()
+        self.assertEqual(api.emit.call_args[0][0], "update_available")
+        for m in (check, newer, apply_, restart): m.assert_not_called()
 
     def test_an_upload_in_flight_checks_nothing(self):
         check, restart, _ = self._warm(uploading=True)

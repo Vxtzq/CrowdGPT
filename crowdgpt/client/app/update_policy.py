@@ -20,6 +20,13 @@ _UPDATE_APPROVED = threading.Event() # user pressed "Update now" while a round w
 _REPAIR_RUNNING = threading.Lock()   # held while the dashboard's Repair runs: one at a time, and training does not start
 REPAIR_UPLOAD_WAIT = 600             # seconds a repair waits for the upload in flight before it gives up
 
+def _repair_blocks_restart():
+    """True, with a log line, when a repair began after the update was installed: restarting would cut into it.
+    The handoff the update wrote makes the next start finish the update."""
+    if not _REPAIR_RUNNING.locked(): return False
+    log.info("[update] a repair is running: the new version is installed, and takes over at the next start")
+    return True
+
 def _update_mode():
     """off | ask | auto | pending. CROWDGPT_UPDATE_POLICY (a/b/c or off/ask/auto) wins, then the saved choice;
     in dev mode 'auto' becomes 'ask', wherever it came from.
@@ -68,6 +75,8 @@ def _no_update_text():
     client.py logged as `Update refused: ...`) or no newer release at all."""
     reason = launcher._LAST_REFUSAL
     if reason: return f"Update refused: {reason}."
+    failure = launcher._LAST_FAILURE
+    if failure: return f"Update not done: {failure}."
     return "No newer release: this client is up to date (or the release server could not be reached)."
 
 def _offer_update(emit):
@@ -104,6 +113,7 @@ def _on_update_required(emit, stop=None):
         remote = _offer_update(lambda *_: None)
         if remote: log.warning(_available_text(remote))
         return
+    if stop is not None and stop(): return            # the user asked to stop: the update happens at the next start
     _check_updates_between_rounds(emit, stop)
 
 def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
@@ -114,6 +124,7 @@ def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
     try:
         mode = _update_mode()
         if mode in ("off", "pending") or _REPAIR_RUNNING.locked(): return    # a repair swaps files: no update meanwhile
+        if stop is not None and stop(): return             # the user asked to stop: no install, no restart into training; the next start updates
         if mode == "ask" and not _UPDATE_APPROVED.is_set():
             _offer_update(emit); return
         if upload._upload_active() and stop is None: return
@@ -123,7 +134,9 @@ def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
             emit('log', f"🔄 Version {version} is ready: restarting as soon as the upload finishes."); emit('status', 'waiting')
             while upload._upload_active() and not stop(): time.sleep(0.5)
             if stop(): return
-        if launcher._apply_update(files): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=resume())
+        if launcher._apply_update(files):
+            emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2)
+            if not _repair_blocks_restart() and not upload._upload_active(): launcher._restart_self(resume_training=resume())
     except Exception: pass
 
 def _idle_busy(api):
@@ -139,6 +152,7 @@ def _idle_install(api):
     if not launcher._apply_update(files): return
     api.emit('log', f"🔄 Updated to version {version} while idle — restarting...")
     time.sleep(2)
+    if _repair_blocks_restart() or upload._upload_active(): return
     launcher._restart_self(resume_training=bool(api.thread is not None and api.thread.is_alive()))
 
 def _idle_update_start(api, every=1800.0, first=60.0):

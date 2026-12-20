@@ -32,6 +32,7 @@ class _Case(unittest.TestCase):
     def setUp(self):
         p = mock.patch.object(client, "UPDATE_PUBKEYS", [release_signing.PUBLIC_KEY]); p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(client, "_LAST_REFUSAL", ""); p.start(); self.addCleanup(p.stop)     # whatever an earlier test left
+        p = mock.patch.object(client, "_LAST_FAILURE", ""); p.start(); self.addCleanup(p.stop)
 
     def assertRefused(self, call, reason):
         with self.assertLogs("client", level="WARNING") as logs:
@@ -127,6 +128,15 @@ class UpdateNow(_Case):
     def test_says_no_newer_release_when_nothing_was_refused(self):
         with mock.patch.object(client, "_LAST_REFUSAL", ""):
             self.assertIn("No newer release", self._say())
+
+    def test_a_failed_download_says_so_not_up_to_date(self):
+        def down(url, **k):
+            if url.endswith(".html") or url.endswith(".py"): raise ConnectionError("network unreachable")
+            return Resp(MANIFEST) if not url.endswith(".sig") else Resp(release_signing.sign(release_signing.SEED, MANIFEST))
+        with mock.patch.object(client.requests, "get", down), mock.patch.object(client, "CLIENT_VERSION", "1.0"):
+            self.assertFalse(client.check_for_update())
+        text = self._say()
+        self.assertNotIn("up to date", text); self.assertIn("could not be downloaded", text)
 
     def test_says_the_reason_when_a_release_was_refused(self):
         with mock.patch.object(client, "_LAST_REFUSAL", "the downloaded client.py does not compile"):
