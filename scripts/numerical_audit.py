@@ -14,6 +14,7 @@ so gradients pass at 1e-4 relative (or 1e-5 absolute for near-zero tensors) and
 the loss at 1e-5 relative. Half precision would need looser bounds; the audit
 refuses it rather than pretending.
 """
+
 import argparse
 import json
 import math
@@ -63,16 +64,15 @@ def run_step(model, x, y, sl):
         p.grad = None
     loss, _ = cross_entropy._fwl(model, x, y, sl, False, None, 1.0, preview=False)
     loss.backward()
-    grads = {n: (p.grad.detach().clone() if p.grad is not None else None)
-             for n, p in model.named_parameters()}
+    grads = {n: (p.grad.detach().clone() if p.grad is not None else None) for n, p in model.named_parameters()}
     return float(loss.detach()), grads
 
 
 def audit(args) -> dict:
     dev, backend = hardware.detect_training_backend(args.device)
     vram_budget.install_hard_vram_cap(dev)
-    projection._EMB_SHARED = 1.0          # the projection runs in the optimizer step, not the audited backward
-    torch.manual_seed(0)              # identical weights on both sides
+    projection._EMB_SHARED = 1.0  # the projection runs in the optimizer step, not the audited backward
+    torch.manual_seed(0)  # identical weights on both sides
     model = transformer.SotaGPT(backend, dev, gpu_layers=None, bs=args.batch, sl=args.seq)
     model.train()
     model.use_ckpt = False
@@ -91,8 +91,10 @@ def audit(args) -> dict:
         ok = compiling._apply_block_compile(model, args.batch, args.seq)
         if not ok:
             raise SystemExit(f"compilation failed: {model._compile_status}")
-        xw, yw = torch.randint(0, config.VOCAB_SIZE, (args.batch, args.seq), device=dev), \
-                 torch.randint(0, config.VOCAB_SIZE, (args.batch, args.seq), device=dev)
+        xw, yw = (
+            torch.randint(0, config.VOCAB_SIZE, (args.batch, args.seq), device=dev),
+            torch.randint(0, config.VOCAB_SIZE, (args.batch, args.seq), device=dev),
+        )
         run_step(model, xw, yw, args.seq)
         loss_c, grads_c = run_step(model, x, y, args.seq)
 
@@ -106,22 +108,31 @@ def audit(args) -> dict:
             passed = absd <= GRAD_ATOL or rel <= GRAD_RTOL
             rows.append({"param": name, "maxAbs": absd, "maxRel": rel, "scale": scale, "pass": passed})
         rows.sort(key=lambda r: -r["maxRel"])
-        results.append({
-            "seed": seed,
-            "lossEager": loss_e, "lossCompiled": loss_c, "lossRel": loss_rel,
-            "lossPass": loss_rel <= LOSS_RTOL,
-            "gradsChecked": len(rows),
-            "gradsFailed": sum(1 for r in rows if not r["pass"]),
-            "worst": rows[:5],
-            "compileStatus": model._compile_status,
-            "compiledBlocks": len(getattr(model, "_compiled_blocks", ())),
-        })
+        results.append(
+            {
+                "seed": seed,
+                "lossEager": loss_e,
+                "lossCompiled": loss_c,
+                "lossRel": loss_rel,
+                "lossPass": loss_rel <= LOSS_RTOL,
+                "gradsChecked": len(rows),
+                "gradsFailed": sum(1 for r in rows if not r["pass"]),
+                "worst": rows[:5],
+                "compileStatus": model._compile_status,
+                "compiledBlocks": len(getattr(model, "_compiled_blocks", ())),
+            }
+        )
         # back to eager for the next seed's reference
         for i in list(getattr(model, "_compiled_blocks", ())):
             compiling._set_block_compiled(model.blocks[i], False)
         model._compiled_blocks = set()
-    return {"schema": "ng-numerical-audit-1", "device": str(dev), "seq": args.seq,
-            "batch": args.batch, "results": results}
+    return {
+        "schema": "ng-numerical-audit-1",
+        "device": str(dev),
+        "seq": args.seq,
+        "batch": args.batch,
+        "results": results,
+    }
 
 
 def main(argv=None) -> int:
@@ -141,10 +152,14 @@ def main(argv=None) -> int:
         for r in report["results"]:
             ok &= r["lossPass"] and r["gradsFailed"] == 0
             print(f"seed {r['seed']}: compile {r['compileStatus']} ({r['compiledBlocks']} blocks)")
-            print(f"  loss   eager {r['lossEager']:.8f}  compiled {r['lossCompiled']:.8f}  rel {r['lossRel']:.2e}  {'PASS' if r['lossPass'] else 'FAIL'}")
+            print(
+                f"  loss   eager {r['lossEager']:.8f}  compiled {r['lossCompiled']:.8f}  rel {r['lossRel']:.2e}  {'PASS' if r['lossPass'] else 'FAIL'}"
+            )
             print(f"  grads  {r['gradsChecked']} tensors, {r['gradsFailed']} outside tolerance")
             for w in r["worst"]:
-                print(f"    {w['param'][:44]:44s} abs {w['maxAbs']:.2e}  rel {w['maxRel']:.2e}  scale {w['scale']:.2e}  {'ok' if w['pass'] else 'FAIL'}")
+                print(
+                    f"    {w['param'][:44]:44s} abs {w['maxAbs']:.2e}  rel {w['maxRel']:.2e}  scale {w['scale']:.2e}  {'ok' if w['pass'] else 'FAIL'}"
+                )
             print()
         print("AUDIT", "PASS" if ok else "FAIL")
     ok = all(r["lossPass"] and r["gradsFailed"] == 0 for r in report["results"])

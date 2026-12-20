@@ -2,6 +2,7 @@
 
 Activated only when the coordinator serves a v1.7 ``modelConfig``; v1.6 clients stay on SotaGPT.
 """
+
 import logging, os
 
 import torch
@@ -15,7 +16,7 @@ from crowdgpt.client.model import compiling, kernel_select, kernels, param_layou
 from crowdgpt.client.training import head_projection
 
 log = logging.getLogger("client")
-GB = 1024 ** 3
+GB = 1024**3
 
 SUPPORTED_MODEL_VERSIONS = ("v1.6", "v1.7")
 
@@ -24,6 +25,7 @@ _FLA_DELTANET_FAILED = False
 _fla_chunk_gated_delta_rule = None
 try:
     from fla.ops.gated_delta_rule import chunk_gated_delta_rule as _fla_chunk_gated_delta_rule  # type: ignore
+
     _HAS_FLA_DELTANET = True
 except Exception:
     _HAS_FLA_DELTANET = False
@@ -60,6 +62,7 @@ def _v17_fla_compatible_for_device(device=None):
             cc_major, _ = torch.cuda.get_device_capability(dev)
             if cc_major >= 10:
                 import triton  # type: ignore
+
                 if _v17_parse_version_tuple(getattr(triton, "__version__", "0.0.0")) < (3, 7, 1):
                     _FLA_DELTANET_FAILED = True
                     return False
@@ -77,9 +80,9 @@ def _detect_deltanet_kernel(device=None):
 def _is_v17_model_cfg(cfg):
     if not isinstance(cfg, dict):
         return False
-    return (
-        str(cfg.get("architecture") or "") == "CrowdV17"
-        or str(cfg.get("modelVersion") or "").strip().lower() in ("v1.7", "1.7")
+    return str(cfg.get("architecture") or "") == "CrowdV17" or str(cfg.get("modelVersion") or "").strip().lower() in (
+        "v1.7",
+        "1.7",
     )
 
 
@@ -105,6 +108,7 @@ _V17_HAS_FUSED_RMS_NORM = hasattr(F, "rms_norm")
 try:
     _v17_dynamo_disable = torch._dynamo.disable
 except Exception:
+
     def _v17_dynamo_disable(fn):
         return fn
 
@@ -117,7 +121,11 @@ def _v17_run_fla_gated_delta_rule(q, k, v, g, beta):
         return None
     try:
         out, _ = _fla_chunk_gated_delta_rule(
-            q, k, v, g, beta,
+            q,
+            k,
+            v,
+            g,
+            beta,
             scale=1.0,
             initial_state=None,
             output_final_state=False,
@@ -144,7 +152,9 @@ class _v17_RMSNorm(nn.Module):
 
 
 def _v17_build_rope_tables(max_seq, head_dim, base=50000.0, device=None):
-    inv_freq = 1.0 / (float(base) ** (torch.arange(0, int(head_dim), 2, dtype=torch.float32, device=device) / float(head_dim)))
+    inv_freq = 1.0 / (
+        float(base) ** (torch.arange(0, int(head_dim), 2, dtype=torch.float32, device=device) / float(head_dim))
+    )
     t = torch.arange(int(max_seq), dtype=torch.float32, device=device)
     freqs = torch.outer(t, inv_freq)
     return torch.cos(freqs)[None, None, :, :], torch.sin(freqs)[None, None, :, :]
@@ -152,8 +162,8 @@ def _v17_build_rope_tables(max_seq, head_dim, base=50000.0, device=None):
 
 def _v17_apply_rope(x, cos, sin, pos_offset=0):
     t = x.shape[2]
-    c = cos[:, :, pos_offset:pos_offset + t, :].to(x.dtype)
-    s = sin[:, :, pos_offset:pos_offset + t, :].to(x.dtype)
+    c = cos[:, :, pos_offset : pos_offset + t, :].to(x.dtype)
+    s = sin[:, :, pos_offset : pos_offset + t, :].to(x.dtype)
     x1, x2 = x[..., ::2], x[..., 1::2]
     return torch.stack((x1 * c - x2 * s, x1 * s + x2 * c), dim=-1).flatten(-2)
 
@@ -203,12 +213,13 @@ class _v17_StreamedCrossEntropyZ(torch.autograd.Function):
     Streams ``rows`` vocab rows from CPU RAM to GPU per block (~3 MiB peak VRAM) while
     computing exact CE + Z-loss and exact input/weight gradients.
     """
+
     @staticmethod
     def forward(ctx, hidden, weight, targets, z_weight, rows):
         x = hidden.reshape(-1, hidden.shape[-1])
         y = targets.reshape(-1).to(x.device)
         n = len(y)
-        valid = (y != -100)
+        valid = y != -100
         valid_f = valid.to(torch.float32)
         valid_count = int(valid.sum().item())
         indices = torch.arange(n, device=x.device)
@@ -216,7 +227,7 @@ class _v17_StreamedCrossEntropyZ(torch.autograd.Function):
         log_z = torch.full((n,), -torch.inf, dtype=acc_dtype, device=x.device)
         selected = torch.zeros(n, dtype=torch.float32, device=x.device)
         for start in range(0, len(weight), rows):
-            block = weight[start:start + rows].to(device=x.device, dtype=x.dtype)
+            block = weight[start : start + rows].to(device=x.device, dtype=x.dtype)
             scores = F.linear(x, block).float()
             local = y - start
             in_block = valid & (local >= 0) & (local < len(block))
@@ -240,7 +251,7 @@ class _v17_StreamedCrossEntropyZ(torch.autograd.Function):
         hidden, weight, y, log_z = ctx.saved_tensors
         x = hidden.reshape(-1, hidden.shape[-1])
         n = len(y)
-        valid = (y != -100)
+        valid = y != -100
         valid_f = valid.to(torch.float32)
         dx = torch.zeros_like(x) if ctx.needs_input_grad[0] else None
         dw = torch.zeros_like(weight) if ctx.needs_input_grad[1] else None
@@ -250,7 +261,7 @@ class _v17_StreamedCrossEntropyZ(torch.autograd.Function):
         scale = (grad_loss.float() / float(ctx.valid_count)) * valid_f
         p_mult = 1.0 + 2.0 * ctx.z_weight * log_z if ctx.z_weight > 0.0 else None
         for start in range(0, len(weight), ctx.rows):
-            block = weight[start:start + ctx.rows].to(device=x.device, dtype=x.dtype)
+            block = weight[start : start + ctx.rows].to(device=x.device, dtype=x.dtype)
             ds = F.linear(x, block).float().sub_(log_z[:, None]).exp_()
             if p_mult is not None:
                 ds.mul_(p_mult[:, None])
@@ -262,7 +273,7 @@ class _v17_StreamedCrossEntropyZ(torch.autograd.Function):
             if dx is not None:
                 dx.addmm_(ds_cast, block)
             if dw is not None:
-                dw[start:start + len(block)].copy_((ds_cast.T @ x).to(weight.device, dtype=weight.dtype))
+                dw[start : start + len(block)].copy_((ds_cast.T @ x).to(weight.device, dtype=weight.dtype))
             del block, ds, ds_cast
         return (dx.reshape_as(hidden) if dx is not None else None), dw, None, None, None
 
@@ -292,7 +303,9 @@ def _v17_chunked_cross_entropy(h, weight, targets, z_weight=0.0, chunk_tokens=10
         hc = h_flat[start:end]
         tc = t_flat[start:end]
         if use_checkpoint and h.requires_grad:
-            c_loss = checkpoint(_v17_ce_z_chunk, hc, weight, tc, float(z_weight), use_reentrant=False, preserve_rng_state=False)
+            c_loss = checkpoint(
+                _v17_ce_z_chunk, hc, weight, tc, float(z_weight), use_reentrant=False, preserve_rng_state=False
+            )
         else:
             c_loss = _v17_ce_z_chunk(hc, weight, tc, float(z_weight))
         total = total + c_loss.float()
@@ -344,8 +357,9 @@ class _v17_CompactEngramTable(nn.Module):
 
     def forward(self, input_ids, target_dtype):
         if self.table.num_embeddings <= 1 or self.buckets <= 0:
-            return torch.zeros(input_ids.shape[0], input_ids.shape[1], self.hidden_size,
-                               device=self.device, dtype=target_dtype)
+            return torch.zeros(
+                input_ids.shape[0], input_ids.shape[1], self.hidden_size, device=self.device, dtype=target_dtype
+            )
         tdev = self.table.weight.device
         ids_i64 = input_ids.detach().to(device=tdev, dtype=torch.int64)
         bsz, seqlen = ids_i64.shape
@@ -413,7 +427,9 @@ class _v17_GatedDeltaNetAttention(nn.Module):
         orig_dtype = h.dtype
 
         # Fused QKV+G and alpha+beta GEMMs (skip temp weight concat on DirectML / 2 GiB low-VRAM)
-        low_mem = (h.device.type == "privateuseone") or (kernels._MX250_ATTN_DEVICE is not None and h.device == kernels._MX250_ATTN_DEVICE)
+        low_mem = (h.device.type == "privateuseone") or (
+            kernels._MX250_ATTN_DEVICE is not None and h.device == kernels._MX250_ATTN_DEVICE
+        )
         if low_mem:
             q_raw, k_raw, v_raw, g_raw = self.q_proj(h), self.k_proj(h), self.v_proj(h), self.g_proj(h)
             a_raw, b_raw = self.alpha_proj(h), self.beta_proj(h)
@@ -429,8 +445,8 @@ class _v17_GatedDeltaNetAttention(nn.Module):
         #   to pure-PyTorch mid-round (would diverge from fla cohort peers on cross-check).
         # - deltanet_kernel == "auto" (non-cohort / solo): try fla, fall back to pure-PyTorch.
         # - deltanet_kernel == "torch": always run deterministic pure-PyTorch.
-        strict_fla = (self.deltanet_kernel == "fla")
-        want_fla = (self.deltanet_kernel in ("fla", "auto"))
+        strict_fla = self.deltanet_kernel == "fla"
+        want_fla = self.deltanet_kernel in ("fla", "auto")
         fla_dtype = (
             torch.get_autocast_dtype("cuda")
             if (h.device.type == "cuda" and torch.is_autocast_enabled("cuda"))
@@ -448,12 +464,16 @@ class _v17_GatedDeltaNetAttention(nn.Module):
                 out_f = self.o_norm(o_fla.to(orig_dtype)) * g_out_f.to(orig_dtype)
                 return self.proj(out_f.reshape(b, t, self.inner_dim))
             if strict_fla:
-                raise errors.CohortKernelAbort("fla-core DeltaNet kernel failed inside a 'fla' cohort; aborting round to preserve cross-check parity (rejoining next round as 'torch').")
+                raise errors.CohortKernelAbort(
+                    "fla-core DeltaNet kernel failed inside a 'fla' cohort; aborting round to preserve cross-check parity (rejoining next round as 'torch')."
+                )
         elif strict_fla:
             if fla_dtype in (torch.bfloat16, torch.float16):
                 global _FLA_DELTANET_FAILED
                 _FLA_DELTANET_FAILED = True
-            raise errors.CohortKernelAbort(f"Cohort requires 'fla' DeltaNet kernel, but fla is unavailable/incompatible for dtype={fla_dtype} on {h.device}; rejoining next round as 'torch'.")
+            raise errors.CohortKernelAbort(
+                f"Cohort requires 'fla' DeltaNet kernel, but fla is unavailable/incompatible for dtype={fla_dtype} on {h.device}; rejoining next round as 'torch'."
+            )
 
         # Universal deterministic pure-PyTorch chunkwise WY recurrence (FP32 internal state)
         q = F.normalize(q_raw.view(b, t, nh, hd).transpose(1, 2).float(), p=2, dim=-1, eps=1e-6)
@@ -534,7 +554,9 @@ class _v17_Block(nn.Module):
         self.q_dim = self.num_heads * self.head_dim
         self.kv_dim = self.num_kv_heads * self.head_dim
         self.mlp_hidden = h_mlp
-        self.accept_value_residual = bool(accept_value_residual and cfg.get("useValueResidual", True) and not self.use_deltanet)
+        self.accept_value_residual = bool(
+            accept_value_residual and cfg.get("useValueResidual", True) and not self.use_deltanet
+        )
 
         # Register parameters/submodules in exact HF CrowdV17Block order!
         self.norm1 = _v17_RMSNorm(d, eps=eps)
@@ -576,7 +598,9 @@ class _v17_Block(nn.Module):
             x = x + self.deltanet(h)
         else:
             b, t, _ = h.shape
-            low_mem = (h.device.type == "privateuseone") or (kernels._MX250_ATTN_DEVICE is not None and h.device == kernels._MX250_ATTN_DEVICE)
+            low_mem = (h.device.type == "privateuseone") or (
+                kernels._MX250_ATTN_DEVICE is not None and h.device == kernels._MX250_ATTN_DEVICE
+            )
             if low_mem:
                 q, k, v = self.q_proj(h), self.k_proj(h), self.v_proj(h)
             else:
@@ -615,7 +639,9 @@ class _v17_Block(nn.Module):
 
         s2 = self.loop_film_mlp[loop_idx] if (self.loop_film_mlp is not None and loop_idx >= 0) else None
         h2 = self.norm2(x, scale_mod=s2)
-        low_mem = (h2.device.type == "privateuseone") or (kernels._MX250_ATTN_DEVICE is not None and h2.device == kernels._MX250_ATTN_DEVICE)
+        low_mem = (h2.device.type == "privateuseone") or (
+            kernels._MX250_ATTN_DEVICE is not None and h2.device == kernels._MX250_ATTN_DEVICE
+        )
         if low_mem:
             x = x + self.down_proj(F.silu(self.gate_proj(h2)) * self.up_proj(h2))
         else:
@@ -641,27 +667,33 @@ def _v17_streamed_block_cached(block, params, dev, dtype, x, cos, sin, loop_idx,
     return torch.func.functional_call(block, params, (x, cos, sin, loop_idx, v0, return_v))
 
 
-def _v17_plan_placement(cfg, device, backend_name, budget_gb, bs=1, sl=4096,
-                        u8=False, loss_chunk=1024, act_bytes=None, offload=False):
+def _v17_plan_placement(
+    cfg, device, backend_name, budget_gb, bs=1, sl=4096, u8=False, loss_chunk=1024, act_bytes=None, offload=False
+):
     """VRAM placement planner for Crowd-v1.7 (20 physical blocks + 65k tied embedding)."""
     n_phys = int(cfg.get("numEntryLayers", 6)) + int(cfg.get("numCoreLayers", 8)) + int(cfg.get("numExitLayers", 6))
-    n_eff = int(cfg.get("effectiveLayers") or (
-        int(cfg.get("numEntryLayers", 6))
-        + int(cfg.get("numCoreLayers", 8)) * int(cfg.get("numLoops", 2))
-        + int(cfg.get("numExitLayers", 6))
-    ))
+    n_eff = int(
+        cfg.get("effectiveLayers")
+        or (
+            int(cfg.get("numEntryLayers", 6))
+            + int(cfg.get("numCoreLayers", 8)) * int(cfg.get("numLoops", 2))
+            + int(cfg.get("numExitLayers", 6))
+        )
+    )
     lc = int(cfg.get("chunkedCeTokens", loss_chunk) or loss_chunk)
     if backend_name == "ROCM":
         lc = min(lc, 512)
     if device is None or device.type == "cpu":
         return False, 0, min(lc, 256)
-    GB = 1024 ** 3
-    d = int(cfg["dim"]); h_mlp = int(cfg.get("mlpHidden", 4352)); vocab = int(cfg["vocabSize"])
+    GB = 1024**3
+    d = int(cfg["dim"])
+    h_mlp = int(cfg.get("mlpHidden", 4352))
+    vocab = int(cfg["vocabSize"])
     cd = act_bytes if act_bytes is not None else (2 if device.type in ("cuda", "xpu") else 4)
     budget = int(max(0.0, float(budget_gb)) * GB)
     opt_b = 0 if offload else (2 if u8 else 8)
     per_block = d * h_mlp * 3 + d * d * 4  # ~29.5M params/block average
-    head_params = vocab * d                # ~100.7M params (2.3x smaller than v1.6)
+    head_params = vocab * d  # ~100.7M params (2.3x smaller than v1.6)
     extra_params = d * d * 2 + d * int(cfg.get("engramDim", 512))  # mtp_head + engram.proj
     blk_res = per_block * (4 + 4 + opt_b)
     head_res = head_params * (4 + 4 + opt_b)
@@ -694,8 +726,9 @@ def _v17_plan_placement(cfg, device, backend_name, budget_gb, bs=1, sl=4096,
     return head_gpu, n, lc
 
 
-def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, engram_on_gpu,
-                           bs, sl, u8, act_bytes, offload, budget_gb):
+def _v17_initial_ckpt_plan(
+    cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, engram_on_gpu, bs, sl, u8, act_bytes, offload, budget_gb
+):
     """Budget-aware selective activation checkpointing + un-checkpointed CE decision.
 
     Returns ``(ckpt_blocks, use_loss_ckpt)`` where ``ckpt_blocks`` in ``[0, n_eff]`` is how
@@ -705,19 +738,19 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
     if is_cpu or int(gpu_layers) < n_phys or not head_on_gpu or engram_on_gpu:
         return n_eff, True
     try:
-        GB = 1024 ** 3
-        d = int(cfg["dim"]); h_mlp = int(cfg.get("mlpHidden", 4352)); vocab = int(cfg["vocabSize"])
+        GB = 1024**3
+        d = int(cfg["dim"])
+        h_mlp = int(cfg.get("mlpHidden", 4352))
+        vocab = int(cfg["vocabSize"])
         cd = int(act_bytes or 2)
         opt_b = 0 if offload else (2 if u8 else 8)
         # Total resident core weights + grads + optimizer + reserve
-        total_core = 661_049_233 if (d == 1536 and vocab == 65536) else (
-            vocab * d + n_phys * (d * h_mlp * 3 + d * d * 4) + d * d * 2
+        total_core = (
+            661_049_233
+            if (d == 1536 and vocab == 65536)
+            else (vocab * d + n_phys * (d * h_mlp * 3 + d * d * 4) + d * d * 2)
         )
-        base_bytes = (
-            total_core * (4 + 4 + opt_b)
-            + n_eff * bs * sl * d * cd
-            + int(config.ALLOCATOR_RESERVE_GB * GB)
-        )
+        base_bytes = total_core * (4 + 4 + opt_b) + n_eff * bs * sl * d * cd + int(config.ALLOCATOR_RESERVE_GB * GB)
         spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes
         if spare <= 0:
             return n_eff, True
@@ -743,9 +776,20 @@ class CrowdV17(nn.Module):
 
     _is_crowd_v17 = True
 
-    def __init__(self, bn, device, model_cfg=None, gpu_layers=None, bs=1, sl=4096,
-                 u8_override=None, act_bytes_override=None, force_head_cpu=False,
-                 optim_offload=False, deltanet_kernel=None):
+    def __init__(
+        self,
+        bn,
+        device,
+        model_cfg=None,
+        gpu_layers=None,
+        bs=1,
+        sl=4096,
+        u8_override=None,
+        act_bytes_override=None,
+        force_head_cpu=False,
+        optim_offload=False,
+        deltanet_kernel=None,
+    ):
         super().__init__()
         cfg = dict(model_cfg or {})
         cfg.setdefault("vocabSize", 65536)
@@ -798,12 +842,22 @@ class CrowdV17(nn.Module):
         self.backend_name = bn
         is_cpu = (device is None) or (device.type == "cpu")
 
-        _u8 = u8_override if u8_override is not None else (
-            optim_capability.has_bitsandbytes() and device is not None and device.type in ("cuda",))
+        _u8 = (
+            u8_override
+            if u8_override is not None
+            else (optim_capability.has_bitsandbytes() and device is not None and device.type in ("cuda",))
+        )
         if gpu_layers is None:
             head_gpu, gpu_layers, self.loss_chunk_hint = _v17_plan_placement(
-                cfg, device, bn, placement._placement_budget_gb(), bs=bs, sl=sl,
-                u8=_u8, act_bytes=act_bytes_override, offload=optim_offload,
+                cfg,
+                device,
+                bn,
+                placement._placement_budget_gb(),
+                bs=bs,
+                sl=sl,
+                u8=_u8,
+                act_bytes=act_bytes_override,
+                offload=optim_offload,
             )
         else:
             head_gpu = int(gpu_layers) >= self.n_layers
@@ -815,21 +869,34 @@ class CrowdV17(nn.Module):
         self.optim_offload = bool(optim_offload) and not is_cpu
         self.cache_streamed_params = False
         _eng_u8 = u8_override if u8_override is not None else optim_capability._optimizer_8bit_available(bn)
-        self.engram_on_gpu = memory_estimate._engram_gpu_enabled(bn, device, bs, sl, _eng_u8) if config.ENGRAM_ACTIVE else False
+        self.engram_on_gpu = (
+            memory_estimate._engram_gpu_enabled(bn, device, bs, sl, _eng_u8) if config.ENGRAM_ACTIVE else False
+        )
         self.engram_device = device if self.engram_on_gpu else self.cpu_device
 
         self.ckpt_blocks, self.use_loss_ckpt = _v17_initial_ckpt_plan(
-            cfg, is_cpu, self.gpu_layers, self.n_layers, self.effective_layers,
-            self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8,
+            cfg,
+            is_cpu,
+            self.gpu_layers,
+            self.n_layers,
+            self.effective_layers,
+            self.head_on_gpu,
+            self.engram_on_gpu,
+            bs,
+            sl,
+            _u8,
             act_bytes_override if act_bytes_override is not None else (2 if not is_cpu else 4),
-            self.optim_offload, device_state.memory_config.get("ram_gb", 0.0),
+            self.optim_offload,
+            device_state.memory_config.get("ram_gb", 0.0),
         )
         self.use_ckpt = self.ckpt_blocks > 0
         if not is_cpu:
-            log.info(f"[CrowdV17] 6+8x2+6 (20 phys -> {self.effective_layers} eff), d_ff={cfg['mlpHidden']}, "
-                     f"engram_layer={self.engram_layer}, deltanet={self.deltanet_kernel}, "
-                     f"resident={self.gpu_layers}/{self.n_layers}, head_gpu={self.head_on_gpu}, "
-                     f"ckpt={self.ckpt_blocks}/{self.effective_layers}, loss_ckpt={self.use_loss_ckpt}")
+            log.info(
+                f"[CrowdV17] 6+8x2+6 (20 phys -> {self.effective_layers} eff), d_ff={cfg['mlpHidden']}, "
+                f"engram_layer={self.engram_layer}, deltanet={self.deltanet_kernel}, "
+                f"resident={self.gpu_layers}/{self.n_layers}, head_gpu={self.head_on_gpu}, "
+                f"ckpt={self.ckpt_blocks}/{self.effective_layers}, loss_ckpt={self.use_loss_ckpt}"
+            )
 
         # Exact HF CrowdV17ForCausalLM module registration order (285 core tensors, 661,049,233 params):
         # 1. Leading tied token embedding (strictly index 0!)
@@ -837,22 +904,42 @@ class CrowdV17(nn.Module):
         # 2. Entry, 3:1 Hybrid Core, and Exit blocks
         dn_every = max(1, int(cfg.get("deltanetFullEvery", 4)))
         use_dn = bool(cfg.get("useDeltanet", True))
-        self.entry_blocks = nn.ModuleList([
-            _v17_Block(cfg, is_core=False, accept_value_residual=(i > 0), use_deltanet=False,
-                       deltanet_kernel=self.deltanet_kernel)
-            for i in range(self.num_entry_layers)
-        ])
-        self.core_blocks = nn.ModuleList([
-            _v17_Block(cfg, is_core=True, accept_value_residual=True,
-                       use_deltanet=(use_dn and ((i + 1) % dn_every != 0)),
-                       deltanet_kernel=self.deltanet_kernel)
-            for i in range(self.num_core_layers)
-        ])
-        self.exit_blocks = nn.ModuleList([
-            _v17_Block(cfg, is_core=False, accept_value_residual=True, use_deltanet=False,
-                       deltanet_kernel=self.deltanet_kernel)
-            for _ in range(self.num_exit_layers)
-        ])
+        self.entry_blocks = nn.ModuleList(
+            [
+                _v17_Block(
+                    cfg,
+                    is_core=False,
+                    accept_value_residual=(i > 0),
+                    use_deltanet=False,
+                    deltanet_kernel=self.deltanet_kernel,
+                )
+                for i in range(self.num_entry_layers)
+            ]
+        )
+        self.core_blocks = nn.ModuleList(
+            [
+                _v17_Block(
+                    cfg,
+                    is_core=True,
+                    accept_value_residual=True,
+                    use_deltanet=(use_dn and ((i + 1) % dn_every != 0)),
+                    deltanet_kernel=self.deltanet_kernel,
+                )
+                for i in range(self.num_core_layers)
+            ]
+        )
+        self.exit_blocks = nn.ModuleList(
+            [
+                _v17_Block(
+                    cfg,
+                    is_core=False,
+                    accept_value_residual=True,
+                    use_deltanet=False,
+                    deltanet_kernel=self.deltanet_kernel,
+                )
+                for _ in range(self.num_exit_layers)
+            ]
+        )
         # 3. Loop conditioner
         eps = float(cfg.get("rmsNormEps", 1e-6))
         self.loop_cond = _v17_LoopConditioner(self.max_loops, self.hidden_size, eps=eps)
@@ -866,9 +953,16 @@ class CrowdV17(nn.Module):
         eng_buckets = int(cfg.get("engramBuckets", 683593))
         eng_dim = int(cfg.get("engramDim", 512))
         self.engram = (
-            _v17_CompactEngramTable(eng_buckets, eng_dim, self.hidden_size, eps=eps,
-                                    device=device or self.cpu_device, table_device=self.engram_device)
-            if eng_buckets > 0 else None
+            _v17_CompactEngramTable(
+                eng_buckets,
+                eng_dim,
+                self.hidden_size,
+                eps=eps,
+                device=device or self.cpu_device,
+                table_device=self.engram_device,
+            )
+            if eng_buckets > 0
+            else None
         )
 
         # RoPE tables (interleaved even/odd, base=50000)
@@ -984,31 +1078,42 @@ class CrowdV17(nn.Module):
     def embed_only(self, idx, head_w=None):
         dev = self.main_device or self.cpu_device
         wdev = self.embed_tokens.weight.device
-        if (head_w is not None and not self.head_on_gpu and head_w.device == dev
-                and head_w.dtype == self.embed_tokens.weight.dtype):
+        if (
+            head_w is not None
+            and not self.head_on_gpu
+            and head_w.device == dev
+            and head_w.dtype == self.embed_tokens.weight.dtype
+        ):
             x = F.embedding(idx.to(dev), head_w)
             if x.dtype != torch.float32:
                 x = x.float()
             return x
-        sparse_input = (kernels._MX250_ATTN_DEVICE is not None and dev == kernels._MX250_ATTN_DEVICE
-                        and wdev.type == "cpu" and head_w is self.embed_tokens.weight)
+        sparse_input = (
+            kernels._MX250_ATTN_DEVICE is not None
+            and dev == kernels._MX250_ATTN_DEVICE
+            and wdev.type == "cpu"
+            and head_w is self.embed_tokens.weight
+        )
         x = F.embedding(idx.to(wdev), self.embed_tokens.weight, sparse=sparse_input)
         return x.to(dev) if x.device != dev else x
 
-    def _run_block(self, phys_idx, eff_idx, blk, x, cos, sin, loop_idx, v0, return_v,
-                   ckpt_limit, stream_dtype):
+    def _run_block(self, phys_idx, eff_idx, blk, x, cos, sin, loop_idx, v0, return_v, ckpt_limit, stream_dtype):
         dev = self.main_device or self.cpu_device
         want_ckpt = (eff_idx < ckpt_limit) and self.training and (not return_v)
         if dev.type == "cpu" or phys_idx in self.gpu_layer_set:
             if want_ckpt:
+
                 def _fn(inp, v0_in):
                     out, _ = blk(inp, cos, sin, loop_idx, v0_in, False)
                     return out
+
                 if v0 is not None:
                     return checkpoint(_fn, x, v0, use_reentrant=False, preserve_rng_state=False), None
+
                 def _fn0(inp):
                     out, _ = blk(inp, cos, sin, loop_idx, None, False)
                     return out
+
                 return checkpoint(_fn0, x, use_reentrant=False, preserve_rng_state=False), None
             return blk(x, cos, sin, loop_idx, v0, return_v)
         # Streamed block (from CPU RAM)
@@ -1016,25 +1121,37 @@ class CrowdV17(nn.Module):
             params = transformer_block._streamed_block_params(blk, dev, stream_dtype)
             if return_v:
                 return _v17_streamed_block_cached(blk, params, dev, stream_dtype, x, cos, sin, loop_idx, v0, True)
+
             def _sfn(inp, v0_in):
-                out, _ = _v17_streamed_block_cached(blk, params, dev, stream_dtype, inp, cos, sin, loop_idx, v0_in, False)
+                out, _ = _v17_streamed_block_cached(
+                    blk, params, dev, stream_dtype, inp, cos, sin, loop_idx, v0_in, False
+                )
                 return out
+
             if v0 is not None:
                 return checkpoint(_sfn, x, v0, use_reentrant=False, preserve_rng_state=False), None
+
             def _sfn0(inp):
-                out, _ = _v17_streamed_block_cached(blk, params, dev, stream_dtype, inp, cos, sin, loop_idx, None, False)
+                out, _ = _v17_streamed_block_cached(
+                    blk, params, dev, stream_dtype, inp, cos, sin, loop_idx, None, False
+                )
                 return out
+
             return checkpoint(_sfn0, x, use_reentrant=False, preserve_rng_state=False), None
         if return_v:
             return _v17_streamed_block(blk, dev, stream_dtype, x, cos, sin, loop_idx, v0, True)
+
         def _ufn(inp, v0_in):
             out, _ = _v17_streamed_block(blk, dev, stream_dtype, inp, cos, sin, loop_idx, v0_in, False)
             return out
+
         if v0 is not None:
             return checkpoint(_ufn, x, v0, use_reentrant=False, preserve_rng_state=False), None
+
         def _ufn0(inp):
             out, _ = _v17_streamed_block(blk, dev, stream_dtype, inp, cos, sin, loop_idx, None, False)
             return out
+
         return checkpoint(_ufn0, x, use_reentrant=False, preserve_rng_state=False), None
 
     def forward_features(self, idx, use_chunked=True, use_ckpt=None, stream_dtype=None, head_w=None):
@@ -1084,9 +1201,7 @@ class CrowdV17(nn.Module):
         # 3. Exit blocks (6 Full-GQA blocks)
         exit_base = self.num_entry_layers + self.num_core_layers
         for ei, blk in enumerate(self.exit_blocks):
-            x, _ = self._run_block(
-                exit_base + ei, eff_idx, blk, x, cos, sin, -1, v0, False, ckpt_limit, stream_dtype
-            )
+            x, _ = self._run_block(exit_base + ei, eff_idx, blk, x, cos, sin, -1, v0, False, ckpt_limit, stream_dtype)
             eff_idx += 1
 
         return self.norm(x)
@@ -1096,16 +1211,23 @@ class CrowdV17(nn.Module):
         z_w = self.z_loss_weight if self.training else 0.0
         # 2 GiB low-VRAM CUDA (MX250) path: keep tied vocab weight in CPU RAM and stream rows
         host_weight = self.lm_head.weight if kernels._MX250_ATTN_DEVICE is not None else None
-        if (host_weight is not None and self.main_device == kernels._MX250_ATTN_DEVICE
-                and stream_dtype is None and host_weight.device.type == "cpu"
-                and host_weight.dtype == torch.float32
-                and self.embed_tokens.weight is host_weight):
+        if (
+            host_weight is not None
+            and self.main_device == kernels._MX250_ATTN_DEVICE
+            and stream_dtype is None
+            and host_weight.device.type == "cpu"
+            and host_weight.dtype == torch.float32
+            and self.embed_tokens.weight is host_weight
+        ):
             if not getattr(self, "_mx250_stream_reported", False):
-                log.info("MX250 CrowdV17 vocabulary streaming active: up to 512 rows per block, %.0f MiB head weight in RAM",
-                         host_weight.numel() * host_weight.element_size() / 1024**2)
+                log.info(
+                    "MX250 CrowdV17 vocabulary streaming active: up to 512 rows per block, %.0f MiB head weight in RAM",
+                    host_weight.numel() * host_weight.element_size() / 1024**2,
+                )
                 self._mx250_stream_reported = True
             xe = self.forward_features(x, use_chunked=True, use_ckpt=True, stream_dtype=None, head_w=host_weight)
             from mx250_budget import choose_rows, gpu_available, BudgetError
+
             try:
                 rows = choose_rows(gpu_available(xe.device), 512, 16 * (xe.numel() // xe.size(-1) + xe.size(-1)))
             except BudgetError as exc:
@@ -1161,7 +1283,7 @@ class CrowdV17(nn.Module):
         for n, p in self.named_parameters():
             if param_layout._is_server_param(n, lora):
                 s = p.numel()
-                src = ft[o:o + s].view(p.shape)
+                src = ft[o : o + s].view(p.shape)
                 if p.device.type == "privateuseone":
                     src = src.to(device="cpu", dtype=p.dtype).contiguous().to(device=p.device)
                 elif p.device.type != "cpu":
@@ -1170,4 +1292,3 @@ class CrowdV17(nn.Module):
                 o += s
         if o != ft.numel():
             raise RuntimeError(f"CrowdV17 weight size mismatch: loaded {o:,}, expected {ft.numel():,}")
-

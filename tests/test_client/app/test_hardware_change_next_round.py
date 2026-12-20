@@ -8,6 +8,7 @@ is the real Api.
 
     python -m unittest discover -s tests -p test_hardware_change_next_round.py -v
 """
+
 import shutil
 import tempfile
 import threading
@@ -25,22 +26,33 @@ class HardwareChangeMidRound(unittest.TestCase):
         api = self.api = client.jsapi.Api.__new__(client.jsapi.Api)
         api.emit = self.events = _Events()
         api.stop_event = threading.Event()
-        api.auth_token = "tok"; api.server_url = SERVER
-        api.selected_backend = "cuda"; api.vram_gb = 0.0; api._hw_changed = False
-        tmp = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        api._backend_file = Path(tmp) / "selected_backend.json"; api._vram_file = Path(tmp) / "selected_vram.json"
-        api.thread = mock.MagicMock(); api.thread.is_alive.return_value = True   # a run is in progress
+        api.auth_token = "tok"
+        api.server_url = SERVER
+        api.selected_backend = "cuda"
+        api.vram_gb = 0.0
+        api._hw_changed = False
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        api._backend_file = Path(tmp) / "selected_backend.json"
+        api._vram_file = Path(tmp) / "selected_vram.json"
+        api.thread = mock.MagicMock()
+        api.thread.is_alive.return_value = True  # a run is in progress
         api.get_backends = mock.MagicMock()
         api._check_updates_between_rounds = mock.MagicMock()
         self.patched = {}
-        for p in (mock.patch.multiple(client.backend_setup, _do_backend_setup=mock.DEFAULT, _gpu_preflight=mock.DEFAULT),
-                  mock.patch.multiple(client.vram_budget, apply_vram_override=mock.DEFAULT),
-                  mock.patch.multiple(client.gpu_pin, _save_saved_gpu_idx=mock.DEFAULT),
-                  mock.patch.multiple(client.tokenizer, start_tokenizer_loader=mock.DEFAULT),
-                  mock.patch.multiple(client.storage, _GPU_PIN=None)):
-            self.patched.update(p.start()); self.addCleanup(p.stop)
+        for p in (
+            mock.patch.multiple(client.backend_setup, _do_backend_setup=mock.DEFAULT, _gpu_preflight=mock.DEFAULT),
+            mock.patch.multiple(client.vram_budget, apply_vram_override=mock.DEFAULT),
+            mock.patch.multiple(client.gpu_pin, _save_saved_gpu_idx=mock.DEFAULT),
+            mock.patch.multiple(client.tokenizer, start_tokenizer_loader=mock.DEFAULT),
+            mock.patch.multiple(client.storage, _GPU_PIN=None),
+        ):
+            self.patched.update(p.start())
+            self.addCleanup(p.stop)
         self.patched["_gpu_preflight"].return_value = True
-        p = mock.patch.object(client.time, "sleep", side_effect=_fast_sleep(api.stop_event)); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(client.time, "sleep", side_effect=_fast_sleep(api.stop_event))
+        p.start()
+        self.addCleanup(p.stop)
 
     def _run(self, change):
         """Run _rs for ROUNDS rounds, calling `change` during the first. Returns each round's outcome."""
@@ -62,7 +74,7 @@ class HardwareChangeMidRound(unittest.TestCase):
         outcome = self._run(lambda: self.api.set_backend("cpu"))
         self.assertEqual(outcome, [("cpu", "submitted")] * ROUNDS)
         setup = self.patched["_do_backend_setup"]
-        self.assertEqual([c.args[0] for c in setup.call_args_list], ["cuda", "cpu"])   # at Start, then once
+        self.assertEqual([c.args[0] for c in setup.call_args_list], ["cuda", "cpu"])  # at Start, then once
         self.assertIn("Backend → cpu (applies from the next round)", self.events.logs())
         self.assertNotIn("👋 Training stopped by user.", self.events.logs()[:-1])
 
@@ -79,7 +91,7 @@ class HardwareChangeMidRound(unittest.TestCase):
         self.assertFalse(self.api._hw_changed)
         outcome = self._run(lambda: None)
         self.assertEqual(len(outcome), ROUNDS)
-        self.assertEqual(self.patched["_do_backend_setup"].call_count, 1)   # Start's own setup reads the choice
+        self.assertEqual(self.patched["_do_backend_setup"].call_count, 1)  # Start's own setup reads the choice
 
     def test_failed_switch_stops_with_the_error(self):
         self.patched["_do_backend_setup"].side_effect = [None, RuntimeError("no such device")]

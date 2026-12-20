@@ -1,4 +1,5 @@
 """The terminal dashboard."""
+
 import logging, os, sys, threading, time
 from collections import deque
 from crowdgpt.client.app import richlib, tui_text
@@ -17,6 +18,7 @@ class _DashboardLogHandler(logging.Handler):
             self.dashboard.add_log(record.getMessage(), record.levelname)
         except Exception:
             pass  # a display failure must never break training
+
 
 class TerminalDashboard(tui_events.DashboardEvents, tui_panels.DashboardPanels, tui_keys.DashboardKeys):
     """Full-screen terminal view over the same events as the GUI."""
@@ -136,7 +138,12 @@ class TerminalDashboard(tui_events.DashboardEvents, tui_panels.DashboardPanels, 
             summary.append(f"{tui_text._fmt_int(step)} / {tui_text._fmt_int(target)} steps", style="bold")
             if loss is not None:
                 summary.append(f" · last loss {loss:.4f}", style="yellow")
-            self.console.print(richlib.Panel(summary, title="CrowdGPT session summary", box=richlib.rich_box.ROUNDED, border_style="cyan"))
+            self.console.print(
+                richlib.Panel(
+                    summary, title="CrowdGPT session summary", box=richlib.rich_box.ROUNDED, border_style="cyan"
+                )
+            )
+
 
 def _tui_enabled(args):
     if getattr(args, "no_tui", False):
@@ -153,6 +160,7 @@ def _tui_enabled(args):
         return bool(sys.stdout.isatty())
     except Exception:
         return False
+
 
 _HEADLESS_EXIT_MESSAGES = {
     2: "Authentication failed or no saved session. Run --login, pass --user/--password, or sign in with the desktop app.",

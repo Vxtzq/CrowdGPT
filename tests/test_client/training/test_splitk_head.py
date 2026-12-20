@@ -6,6 +6,7 @@ of the vocab projection splits K there. Elsewhere the math must stay plain.
 
 Run:  python3 -m unittest discover -s tests -v
 """
+
 import sys
 import unittest
 from pathlib import Path

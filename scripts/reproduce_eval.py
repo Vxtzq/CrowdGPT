@@ -40,7 +40,9 @@ def checkpoint_paths(model_path: str | None, engram_path: str | None) -> tuple[s
         return model_path, engram_path
     from huggingface_hub import hf_hub_download
 
-    repo = load_client_module(REPO_ROOT).config.HF_MODEL_REPO_ID   # the model in training changes; the client knows which one
+    repo = load_client_module(
+        REPO_ROOT
+    ).config.HF_MODEL_REPO_ID  # the model in training changes; the client knows which one
     if not model_path:
         model_path = hf_hub_download(repo, "model_bf16.safetensors", revision="main")
     if not engram_path:
@@ -66,8 +68,9 @@ def run(
         model_id = "uniform"
     elif model == "client":
         model_path, engram_path = checkpoint_paths(weights, engram)
-        fn = client_logits_from_safetensors(model_path, engram_path, manifest.seq_len, device=device,
-                                            repo_root=REPO_ROOT)
+        fn = client_logits_from_safetensors(
+            model_path, engram_path, manifest.seq_len, device=device, repo_root=REPO_ROOT
+        )
         version = getattr(load_client_module(REPO_ROOT), "CLIENT_VERSION", "unknown")
         model_id = f"crowdgpt-client-{version}"
     else:

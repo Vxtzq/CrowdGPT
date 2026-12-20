@@ -1,4 +1,5 @@
 """Guarded optimizer step: never let NaN or Inf reach the weights or the upload."""
+
 import logging
 import torch
 
@@ -9,6 +10,7 @@ log = logging.getLogger("client")
 
 
 NONFINITE_STEP_LIMIT = 3
+
 
 class _NonFiniteGuard:
     """Never let NaN/Inf reach the weights, and never upload them.
@@ -21,8 +23,11 @@ class _NonFiniteGuard:
     optimizer step: a non-finite step is skipped (grads dropped, Adam moments untouched), and
     after NONFINITE_STEP_LIMIT of them the task is abandoned instead of burning the rest of it.
     """
+
     def __init__(self, limit=NONFINITE_STEP_LIMIT, warmup_steps=0, base_lr=None, eng_lr=None):
-        self.limit = int(limit); self.skipped = 0; self.applied = 0
+        self.limit = int(limit)
+        self.skipped = 0
+        self.applied = 0
         self.warmup_steps = max(0, int(warmup_steps or 0))
         self.base_lr = float(base_lr) if base_lr is not None else None
         self.eng_lr = float(eng_lr) if eng_lr is not None else self.base_lr
@@ -32,9 +37,11 @@ class _NonFiniteGuard:
         active = getattr(model, "_mx250_stream_reported", False)
         if active:
             from crowdgpt.client.training.lowmem.mx250 import budget
+
             def phase(label):
                 torch.cuda.synchronize(model.main_device)
                 log.info("MX250 Update %d: %s", micro_step, label)
+
             phase("memory planning")
             try:
                 disk, chunk = budget.plan_update(ob, oe, model.main_device)
@@ -47,7 +54,8 @@ class _NonFiniteGuard:
                 scale = warmup._warmup_lr_scale(self.applied, self.warmup_steps)
                 warmup._set_optimizers_lr(ob, oe, self.base_lr * scale, self.eng_lr * scale)
             beta = projection._EMB_SHARED if emb_shared is None else emb_shared
-            if active: phase("gradients checked, row mean before update")
+            if active:
+                phase("gradients checked, row mean before update")
             _m0 = projection._wte_row_mean(model) if beta < 1.0 else None
             if active:
                 for opt in ob.opts:
@@ -68,16 +76,23 @@ class _NonFiniteGuard:
                     ob.sync_param(wte.weight)
             if active:
                 phase("Engram update")
-            oe.step(); oe.zero_grad(set_to_none=True)
+            oe.step()
+            oe.zero_grad(set_to_none=True)
             if active:
                 phase("weight update complete")
             self.applied += 1
             return True
         self.skipped += 1
-        ob.zero_grad(set_to_none=True); oe.zero_grad(set_to_none=True)
-        if emit: emit('log', f"⚠️ Non-finite gradients at micro-step {micro_step}: optimizer step skipped "
-                             f"({self.skipped}/{self.limit})")
+        ob.zero_grad(set_to_none=True)
+        oe.zero_grad(set_to_none=True)
+        if emit:
+            emit(
+                "log",
+                f"⚠️ Non-finite gradients at micro-step {micro_step}: optimizer step skipped "
+                f"({self.skipped}/{self.limit})",
+            )
         return self.skipped < self.limit
+
 
 def _weights_finite(model, chunk=1 << 24):
     """True when every parameter, engram table included, is finite. Chunked, so the CPU-resident
@@ -85,5 +100,6 @@ def _weights_finite(model, chunk=1 << 24):
     for p in model.parameters():
         flat = p.detach().reshape(-1)
         for i in range(0, flat.numel(), chunk):
-            if not bool(torch.isfinite(flat[i:i + chunk]).all()): return False
+            if not bool(torch.isfinite(flat[i : i + chunk]).all()):
+                return False
     return True

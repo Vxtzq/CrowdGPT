@@ -5,6 +5,7 @@ imports from the same folder are a restart). CUDA device enumeration is stubbed:
 
     PYTHONPATH=tests python -m unittest test_gpu_select -v
 """
+
 import contextlib
 import hashlib
 import importlib.util
@@ -33,6 +34,7 @@ except ImportError as _missing:  # pragma: no cover
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from support.client_files import copy_client, private_package  # noqa: E402
+
 BASE_ID = "0123456789abcdef"
 UUID_A = "6a7c1b3e-5f21-4c8e-9d0a-1b2c3d4e5f60"
 UUID_B = "f0e1d2c3-b4a5-4697-8879-6a5b4c3d2e1f"
@@ -40,11 +42,12 @@ _SEQ = itertools.count()
 
 
 class _NeverClosedBytesIO(io.BytesIO):
-    def close(self): pass
+    def close(self):
+        pass
 
 
 def _gpu(name, uuid):
-    return types.SimpleNamespace(name=name, uuid=uuid, total_memory=24 * 1024 ** 3)
+    return types.SimpleNamespace(name=name, uuid=uuid, total_memory=24 * 1024**3)
 
 
 TWO_GPUS = [_gpu("Fake RTX 4090 A", UUID_A), _gpu("Fake RTX 4090 B", UUID_B)]
@@ -67,22 +70,25 @@ def _load(home):
     """Import client.py as a process started from `home` would: its checkpoints/ is home/checkpoints."""
     copy_client(home)
     saved_stdio, saved_cwd, saved_env = (sys.stdout, sys.stderr), os.getcwd(), dict(os.environ)
-    root = logging.getLogger(); saved_handlers, saved_level = list(root.handlers), root.level
+    root = logging.getLogger()
+    saved_handlers, saved_level = list(root.handlers), root.level
     spec = importlib.util.spec_from_file_location(f"crowdgpt_client_gpu_{next(_SEQ)}", home / "client.py")
     mod = importlib.util.module_from_spec(spec)
     try:
         # client.py rewraps sys.stdout/stderr at import; hand it throwaway streams and restore the real ones.
         sys.stdout, sys.stderr = (io.TextIOWrapper(_NeverClosedBytesIO(), encoding="utf-8") for _ in range(2))
         os.chdir(home)
-        sys.modules[spec.name] = mod   # client.py finds itself there to forward `client.X = ...`
+        sys.modules[spec.name] = mod  # client.py finds itself there to forward `client.X = ...`
         with private_package():
             spec.loader.exec_module(mod)
     finally:
         sys.modules.pop(spec.name, None)
         os.chdir(saved_cwd)
         sys.stdout, sys.stderr = saved_stdio
-        root.handlers[:] = saved_handlers; root.setLevel(saved_level)
-        os.environ.clear(); os.environ.update(saved_env)
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_level)
+        os.environ.clear()
+        os.environ.update(saved_env)
     return mod
 
 
@@ -94,18 +100,22 @@ def _fake_cuda(gpus):
     torch is the ROCm build the client would otherwise, correctly, call the backend ROCM.
     """
     cuda = torch.cuda
-    with mock.patch.object(torch.version, "hip", None, create=True), \
-         mock.patch.object(cuda, "is_available", return_value=True), \
-         mock.patch.object(cuda, "device_count", return_value=len(gpus)), \
-         mock.patch.object(cuda, "get_device_properties", side_effect=lambda i: gpus[int(i)]), \
-         mock.patch.object(cuda, "get_device_name", side_effect=lambda i: gpus[int(i)].name), \
-         mock.patch.object(cuda, "set_device") as set_device:
+    with (
+        mock.patch.object(torch.version, "hip", None, create=True),
+        mock.patch.object(cuda, "is_available", return_value=True),
+        mock.patch.object(cuda, "device_count", return_value=len(gpus)),
+        mock.patch.object(cuda, "get_device_properties", side_effect=lambda i: gpus[int(i)]),
+        mock.patch.object(cuda, "get_device_name", side_effect=lambda i: gpus[int(i)].name),
+        mock.patch.object(cuda, "set_device") as set_device,
+    ):
         yield set_device
 
 
 def _parse(mod, *argv, env=None):
-    with mock.patch.object(sys, "argv", ["client.py", *argv]), \
-         mock.patch.dict(os.environ, {**_clean_env(), **(env or {})}, clear=True):
+    with (
+        mock.patch.object(sys, "argv", ["client.py", *argv]),
+        mock.patch.dict(os.environ, {**_clean_env(), **(env or {})}, clear=True),
+    ):
         return mod.arguments.parse_args()
 
 
@@ -149,21 +159,33 @@ class GpuFlag(unittest.TestCase):
         msg = str(cm.exception)
         self.assertIn("there is no GPU 2", msg)
         self.assertIn("0 = Fake RTX 4090 A, 1 = Fake RTX 4090 B", msg)
-        self.assertEqual((mod.device_id.DEVICE_ID, mod.storage._GPU_PIN, mod.storage._state_dir()), (BASE_ID, None, mod.storage.CHECKPOINT_DIR))
+        self.assertEqual(
+            (mod.device_id.DEVICE_ID, mod.storage._GPU_PIN, mod.storage._state_dir()),
+            (BASE_ID, None, mod.storage.CHECKPOINT_DIR),
+        )
 
     def test_out_of_range_index_exits_2_from_the_command_line(self):
         # The real entry point on this machine: no stub, so torch sees no GPU at all.
         copy_client(self.home)
-        r = subprocess.run([sys.executable, str(self.home / "client.py"), "--headless", "--gpu", "64"],
-                           cwd=self.home, env=_clean_env(), capture_output=True, text=True, timeout=300)
+        r = subprocess.run(
+            [sys.executable, str(self.home / "client.py"), "--headless", "--gpu", "64"],
+            cwd=self.home,
+            env=_clean_env(),
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
         self.assertEqual(r.returncode, 2, r.stderr[-2000:])
         self.assertIn("--gpu 64: there is no GPU 64. Available:", r.stderr)
 
     def test_flag_misuse_is_a_usage_error(self):
         mod = _load(self.home)
         for argv in (("--gpu", "1"), ("--headless", "--gpu", "-1"), ("--headless", "--gpu", "1", "--backend", "cpu")):
-            with self.subTest(argv=argv), self.assertRaises(SystemExit) as cm, \
-                 contextlib.redirect_stderr(io.StringIO()):
+            with (
+                self.subTest(argv=argv),
+                self.assertRaises(SystemExit) as cm,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
                 _parse(mod, *argv)
             self.assertEqual(cm.exception.code, 2)
 
@@ -190,14 +212,18 @@ class Identity(unittest.TestCase):
         self.assertEqual((self.home / "checkpoints" / "device_id.json").read_bytes(), before)
         ck = mod.storage.CHECKPOINT_DIR
         self.assertEqual(mod.unit_checkpoint.UnitCheckpoint("task-1", 0).path, ck / "unit_resume" / "task-1.pt")
-        self.assertEqual(sorted(p.name for p in ck.iterdir()), ["device_id.json"])   # no per-GPU folder
+        self.assertEqual(sorted(p.name for p in ck.iterdir()), ["device_id.json"])  # no per-GPU folder
 
     def test_without_the_flag_nothing_moves(self):
         mod = _load(self.home)
-        self.assertEqual((mod.storage._GPU_PIN, mod.storage._state_dir(), mod.storage._PART_SUFFIX), (None, mod.storage.CHECKPOINT_DIR, ".part"))
+        self.assertEqual(
+            (mod.storage._GPU_PIN, mod.storage._state_dir(), mod.storage._PART_SUFFIX),
+            (None, mod.storage.CHECKPOINT_DIR, ".part"),
+        )
 
     def test_fresh_install_without_the_flag_keeps_one_id_across_restarts(self):
-        home = _new_home(base_id=None); self.addCleanup(shutil.rmtree, home, ignore_errors=True)
+        home = _new_home(base_id=None)
+        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
         first = _load(home).device_id.DEVICE_ID
         self.assertRegex(first, r"^[0-9a-f]{16}$")
         self.assertEqual(_load(home).device_id.DEVICE_ID, first)
@@ -212,7 +238,7 @@ class Identity(unittest.TestCase):
             # Format pinned on purpose: changing it changes every multi-GPU volunteer's coordinator identity.
             want = BASE_ID + "-" + hashlib.sha256(f"{BASE_ID}|uuid:{uuid.replace('-', '')}".encode()).hexdigest()[:8]
             self.assertEqual(dev_id, want)
-            self.assertRegex(dev_id, r"^[A-Za-z0-9_-]{1,32}$")   # survives the server's _sanitize_device_id
+            self.assertRegex(dev_id, r"^[A-Za-z0-9_-]{1,32}$")  # survives the server's _sanitize_device_id
         # Restart both (fresh imports from the same install): same ids.
         self.assertEqual(_start_worker(self.home, 1)[0].device_id.DEVICE_ID, id1)
         self.assertEqual(_start_worker(self.home, 0)[0].device_id.DEVICE_ID, id0)
@@ -221,7 +247,7 @@ class Identity(unittest.TestCase):
 
     def test_the_id_follows_the_card_not_its_slot(self):
         id_b = _start_worker(self.home, 1)[0].device_id.DEVICE_ID
-        swapped = list(reversed(TWO_GPUS))   # card B now enumerates first
+        swapped = list(reversed(TWO_GPUS))  # card B now enumerates first
         self.assertEqual(_start_worker(self.home, 0, swapped)[0].device_id.DEVICE_ID, id_b)
 
     def test_blank_or_shared_uuids_fall_back_to_the_index(self):
@@ -256,7 +282,9 @@ class PerProcessFiles(unittest.TestCase):
             self.assertTrue(m.storage._state_dir().is_dir())
             self.assertEqual(m.storage._state_dir().name, "gpu-" + m.device_id.DEVICE_ID.rsplit("-", 1)[1])
             self.assertEqual(m.storage._PART_SUFFIX, f".{m.storage._state_dir().name}.part")
-        self.assertNotEqual(m0.unit_checkpoint.UnitCheckpoint("t", 1).path, m1.unit_checkpoint.UnitCheckpoint("t", 1).path)
+        self.assertNotEqual(
+            m0.unit_checkpoint.UnitCheckpoint("t", 1).path, m1.unit_checkpoint.UnitCheckpoint("t", 1).path
+        )
         self.assertNotEqual(m0.storage._PART_SUFFIX, m1.storage._PART_SUFFIX)
         self.assertEqual(_start_worker(self.home, 1)[0].storage._state_dir(), m1.storage._state_dir())
 
@@ -265,37 +293,59 @@ class PerProcessFiles(unittest.TestCase):
         m1, *_ = _start_worker(self.home, 1)
         old = time.time() - 2 * 3600
         files = {}
-        for owner, d in (("root", m0.storage.CHECKPOINT_DIR), ("gpu0", m0.storage._state_dir()), ("gpu1", m1.storage._state_dir())):
-            f = d / "delta-abc.gz"; f.write_bytes(b"x"); os.utime(f, (old, old)); files[owner] = f
+        for owner, d in (
+            ("root", m0.storage.CHECKPOINT_DIR),
+            ("gpu0", m0.storage._state_dir()),
+            ("gpu1", m1.storage._state_dir()),
+        ):
+            f = d / "delta-abc.gz"
+            f.write_bytes(b"x")
+            os.utime(f, (old, old))
+            files[owner] = f
         m1.hf_cache.prune_hf_cache()
         self.assertEqual({k: f.exists() for k, f in files.items()}, {"root": True, "gpu0": True, "gpu1": False})
-        plain = _load(self.home)   # a process without --gpu prunes only the shared folder's deltas
+        plain = _load(self.home)  # a process without --gpu prunes only the shared folder's deltas
         plain.hf_cache.prune_hf_cache()
         self.assertEqual({k: f.exists() for k, f in files.items()}, {"root": False, "gpu0": True, "gpu1": False})
 
     def _fetch_cached_weights(self, mod):
         """fetch_weights_from_hf on a cache hit: no download, then its leftover-.part cleanup runs."""
-        blobs = mod.storage.CHECKPOINT_DIR / "hf_weights" / "blobs"; blobs.mkdir(parents=True, exist_ok=True)
+        blobs = mod.storage.CHECKPOINT_DIR / "hf_weights" / "blobs"
+        blobs.mkdir(parents=True, exist_ok=True)
         (blobs / "model__cid1__16.safetensors").write_bytes(b"\0" * 16)
-        md = {"weights": {"source": "huggingface", "revision": "r1", "files": {"model": {"url": "https://huggingface.co/x/resolve/r1/m", "size": 16}}}}
-        with mock.patch.object(mod.weights, "_hf_head_identity", return_value=("cid1", 16)), \
-             mock.patch.object(mod.config, "ENGRAM_ACTIVE", False), \
-             mock.patch.object(mod.weights, "_load_safetensors_flat", return_value="weights"):
-            self.assertEqual(mod.weights.fetch_weights_from_hf(md, threading.Event(), lambda *a: None), ("weights", None))
+        md = {
+            "weights": {
+                "source": "huggingface",
+                "revision": "r1",
+                "files": {"model": {"url": "https://huggingface.co/x/resolve/r1/m", "size": 16}},
+            }
+        }
+        with (
+            mock.patch.object(mod.weights, "_hf_head_identity", return_value=("cid1", 16)),
+            mock.patch.object(mod.config, "ENGRAM_ACTIVE", False),
+            mock.patch.object(mod.weights, "_load_safetensors_flat", return_value="weights"),
+        ):
+            self.assertEqual(
+                mod.weights.fetch_weights_from_hf(md, threading.Event(), lambda *a: None), ("weights", None)
+            )
         return blobs
 
     def test_weight_downloads_never_share_or_delete_another_workers_part_file(self):
         m0, *_ = _start_worker(self.home, 0)
         m1, *_ = _start_worker(self.home, 1)
         dest = m0.storage.CHECKPOINT_DIR / "hf_weights" / "blobs" / "model__cid2__99.safetensors"
-        parts = {"plain": dest.with_name(dest.name + ".part"),
-                 "gpu0": dest.with_name(dest.name + m0.storage._PART_SUFFIX), "gpu1": dest.with_name(dest.name + m1.storage._PART_SUFFIX)}
+        parts = {
+            "plain": dest.with_name(dest.name + ".part"),
+            "gpu0": dest.with_name(dest.name + m0.storage._PART_SUFFIX),
+            "gpu1": dest.with_name(dest.name + m1.storage._PART_SUFFIX),
+        }
         self.assertEqual(len(set(parts.values())), 3)
         blobs = self._fetch_cached_weights(m1)
-        for p in parts.values(): p.write_bytes(b"partial")
-        self._fetch_cached_weights(m1)   # worker 1 cleans only its own leftover
+        for p in parts.values():
+            p.write_bytes(b"partial")
+        self._fetch_cached_weights(m1)  # worker 1 cleans only its own leftover
         self.assertEqual({k: p.exists() for k, p in parts.items()}, {"plain": True, "gpu0": True, "gpu1": False})
-        self._fetch_cached_weights(_load(self.home))   # no --gpu: its own .part only, never a worker's
+        self._fetch_cached_weights(_load(self.home))  # no --gpu: its own .part only, never a worker's
         self.assertEqual({k: p.exists() for k, p in parts.items()}, {"plain": False, "gpu0": True, "gpu1": False})
         self.assertTrue((blobs / "model__cid1__16.safetensors").exists())
 
@@ -304,12 +354,17 @@ class PerProcessFiles(unittest.TestCase):
         dest = m1.storage.CHECKPOINT_DIR / "hf_weights" / "blobs" / "model__cid3__4.safetensors"
         seen = []
         real_open = open
+
         def spy_open(path, *a, **kw):
-            seen.append(Path(path).name); return real_open(path, *a, **kw)
+            seen.append(Path(path).name)
+            return real_open(path, *a, **kw)
+
         resp = mock.MagicMock(status_code=200, headers={"content-length": "4"})
         resp.iter_content.return_value = [b"abcd"]
         with mock.patch.object(m1.requests, "get", return_value=resp), mock.patch("builtins.open", spy_open):
-            m1.download._download_file_with_progress("https://hf.invalid/m", dest, lambda *a: None, threading.Event(), expected_size=4)
+            m1.download._download_file_with_progress(
+                "https://hf.invalid/m", dest, lambda *a: None, threading.Event(), expected_size=4
+            )
         self.assertEqual(dest.read_bytes(), b"abcd")
         self.assertIn(dest.name + m1.storage._PART_SUFFIX, seen)
 
@@ -324,11 +379,12 @@ class WebWorker(unittest.TestCase):
         (ck / "selected_backend.json").write_text(json.dumps({"backend": "cpu"}))
         (ck / "selected_gpu.json").write_text(json.dumps({"index": 0}))
         mod, *_ = _start_worker(self.home, 1)
-        api = mod.jsapi.Api(); api.emit = mock.MagicMock()
-        self.assertEqual(api.selected_backend, "cpu")   # what the window saved
+        api = mod.jsapi.Api()
+        api.emit = mock.MagicMock()
+        self.assertEqual(api.selected_backend, "cpu")  # what the window saved
         mod.web_runner._apply_cli_settings(api, _parse(mod, "--web", "--gpu", "1"))
-        self.assertEqual(api.selected_backend, "auto")   # a --gpu worker trains on its GPU, not the saved CPU choice
-        with mock.patch.object(mod.hwprobe, "probe_backends_async"):   # no hardware-probe child process
+        self.assertEqual(api.selected_backend, "auto")  # a --gpu worker trains on its GPU, not the saved CPU choice
+        with mock.patch.object(mod.hwprobe, "probe_backends_async"):  # no hardware-probe child process
             api.set_gpu(0)
         self.assertEqual(json.loads((ck / "selected_gpu.json").read_text()), {"index": 0})
         self.assertEqual(mod.gpu_pin._load_saved_gpu_idx(), 1)

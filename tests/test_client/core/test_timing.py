@@ -18,6 +18,7 @@ class TimingTests(unittest.TestCase):
         # Reuse the stdlib-only client loader from the coordinator tests: it
         # stubs torch/numpy/requests, so this module runs in upstream CI.
         from support import stub_client as base
+
         cls.client = base.client
 
     @classmethod

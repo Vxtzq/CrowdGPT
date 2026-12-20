@@ -4,12 +4,13 @@ Standard library only (RFC 8032, written for clarity, not speed, and not for rea
 tests must be able to produce a manifest the client accepts once the test has put `PUBLIC_KEY`
 in the client's `UPDATE_PUBKEYS`, without the `cryptography` package and without any real key.
 """
+
 import base64
 import hashlib
 from pathlib import Path
 
-_P = 2 ** 255 - 19
-_L = 2 ** 252 + 27742317777372353535851937790883648493
+_P = 2**255 - 19
+_L = 2**252 + 27742317777372353535851937790883648493
 _D = (-121665 * pow(121666, _P - 2, _P)) % _P
 _GY = 4 * pow(5, _P - 2, _P) % _P
 _GX = 15112221349535400772501151409588531511454012693041857206046113283949847762202
@@ -28,7 +29,8 @@ def _add(p, q):
 def _mul(s, p):
     r = (0, 1, 1, 0)
     while s > 0:
-        if s & 1: r = _add(r, p)
+        if s & 1:
+            r = _add(r, p)
         p = _add(p, p)
         s >>= 1
     return r
@@ -76,16 +78,26 @@ def signed_release(client, version, pins, hash_py="a" * 64, hash_html="b" * 64, 
     `PUBLIC_KEY` (patch `UPDATE_PUBKEYS`) for the kept manifest to count.
     """
     manifest = manifest_bytes(client, version, pins, hash_py, hash_html)
-    client._REMOTE_EXTRA.clear(); client._REMOTE_EXTRA.update(pins); client._REMOTE_ROOTS[:] = ROOTS
+    client._REMOTE_EXTRA.clear()
+    client._REMOTE_EXTRA.update(pins)
+    client._REMOTE_ROOTS[:] = ROOTS
     client._REMOTE_MANIFEST[:] = [manifest, sign(seed, manifest)]
     return client._Release((version, hash_py, hash_html), client._REMOTE_MANIFEST)
 
 
 def _setting(name):
     """A tuple that scripts/sign_release.py declares, read from the script itself."""
-    return tuple(__import__("ast").literal_eval(next(
-        l.split("=", 1)[1].strip() for l in (Path(__file__).resolve().parents[2] / "scripts" / "sign_release.py")
-        .read_text(encoding="utf-8").splitlines() if l.startswith(f"{name} = "))))
+    return tuple(
+        __import__("ast").literal_eval(
+            next(
+                l.split("=", 1)[1].strip()
+                for l in (Path(__file__).resolve().parents[2] / "scripts" / "sign_release.py")
+                .read_text(encoding="utf-8")
+                .splitlines()
+                if l.startswith(f"{name} = ")
+            )
+        )
+    )
 
 
 # The root folders and single files a release made by scripts/sign_release.py has.
@@ -101,6 +113,7 @@ def manifest_bytes(client, version, pins, hash_py="a" * 64, hash_html="b" * 64):
 def release_files(client):
     """The files of a release made from this checkout: everything in ROOTS, and FILES."""
     from support.client_files import REPO
+
     return tuple(sorted(client._signed_files_on_disk(REPO, ROOTS) | set(FILES)))
 
 

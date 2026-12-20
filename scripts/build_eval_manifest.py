@@ -111,7 +111,9 @@ def build(
         if shard >= shards:
             break
         path = hf_hub_download(repo_id=repo, filename=entry["path"], repo_type="dataset", revision=sha)
-        tokens = tokenizer(Path(path).read_text(encoding="utf-8", errors="replace"), add_special_tokens=False)["input_ids"]
+        tokens = tokenizer(Path(path).read_text(encoding="utf-8", errors="replace"), add_special_tokens=False)[
+            "input_ids"
+        ]
         if not tokens:
             continue
         array = np.asarray(tokens, dtype=np.uint32)

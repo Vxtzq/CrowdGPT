@@ -5,6 +5,7 @@ Sweeps lr at L=4 and L=12 under two parametrisations:
   mup  : residual branches scaled by 1/sqrt(2L), the depth part of muP
 If mup works, the best lr is the same at both depths; under std it moves.
 """
+
 import os, sys, math, time
 import numpy as np
 import torch
@@ -23,8 +24,12 @@ class Block(nn.Module):
     def __init__(self, scale):
         super().__init__()
         self.scale = scale
-        self.ln1 = nn.LayerNorm(D); self.qkv = nn.Linear(D, 3 * D); self.proj = nn.Linear(D, D)
-        self.ln2 = nn.LayerNorm(D); self.up = nn.Linear(D, 4 * D); self.down = nn.Linear(4 * D, D)
+        self.ln1 = nn.LayerNorm(D)
+        self.qkv = nn.Linear(D, 3 * D)
+        self.proj = nn.Linear(D, D)
+        self.ln2 = nn.LayerNorm(D)
+        self.up = nn.Linear(D, 4 * D)
+        self.down = nn.Linear(4 * D, D)
 
     def forward(self, x):
         b, t, _ = x.shape
@@ -58,16 +63,20 @@ class Tiny(nn.Module):
 def batch(seed):
     g = torch.Generator().manual_seed(seed * 1_000_003 + 17)
     off = torch.randint(0, train.size - T - 1, (B,), generator=g).numpy()
-    x = np.stack([train[o:o + T] for o in off]).astype(np.int64)
-    y = np.stack([train[o + 1:o + T + 1] for o in off]).astype(np.int64)
+    x = np.stack([train[o : o + T] for o in off]).astype(np.int64)
+    y = np.stack([train[o + 1 : o + T + 1] for o in off]).astype(np.int64)
     return torch.from_numpy(x).to(DEV), torch.from_numpy(y).to(DEV)
 
 
 EVAL = []
 for i in range(8):
     o = i * (T + 1)
-    EVAL.append((torch.from_numpy(np.stack([val[o:o + T]]).astype(np.int64)).to(DEV),
-                 torch.from_numpy(np.stack([val[o + 1:o + T + 1]]).astype(np.int64)).to(DEV)))
+    EVAL.append(
+        (
+            torch.from_numpy(np.stack([val[o : o + T]]).astype(np.int64)).to(DEV),
+            torch.from_numpy(np.stack([val[o + 1 : o + T + 1]]).astype(np.int64)).to(DEV),
+        )
+    )
 
 
 def ce(logits, y):
@@ -75,11 +84,13 @@ def ce(logits, y):
 
 
 def evaluate(m):
-    m.eval(); tot = 0.0
+    m.eval()
+    tot = 0.0
     with torch.no_grad():
         for x, y in EVAL:
             tot += float(ce(m(x), y))
-    m.train(); return tot / len(EVAL)
+    m.train()
+    return tot / len(EVAL)
 
 
 def run(layers, param, lr):
@@ -95,7 +106,7 @@ def run(layers, param, lr):
     return evaluate(m), sum(p.numel() for p in m.parameters())
 
 
-print(f"steps={STEPS} tokens/run={STEPS*B*T:,} device={DEV}", flush=True)
+print(f"steps={STEPS} tokens/run={STEPS * B * T:,} device={DEV}", flush=True)
 rows = []
 for param in ("std", "mup"):
     for layers in (4, 12):
@@ -103,13 +114,18 @@ for param in ("std", "mup"):
             t0 = time.perf_counter()
             loss, n = run(layers, param, lr)
             rows.append((param, layers, lr, loss))
-            print(f"{param:4s} L={layers:2d} lr={lr:7.0e}  held-out {loss:8.4f}  "
-                  f"params {n/1e6:5.2f}M  {time.perf_counter()-t0:5.1f}s", flush=True)
+            print(
+                f"{param:4s} L={layers:2d} lr={lr:7.0e}  held-out {loss:8.4f}  "
+                f"params {n / 1e6:5.2f}M  {time.perf_counter() - t0:5.1f}s",
+                flush=True,
+            )
 
 for param in ("std", "mup"):
     print(f"\n{param}:")
     for layers in (4, 12):
         sub = [r for r in rows if r[0] == param and r[1] == layers]
         best = min(sub, key=lambda r: r[3])
-        print(f"  L={layers:2d} best lr {best[2]:.0e} -> {best[3]:.4f}   "
-              + "  ".join(f"{lr:.0e}:{l:.3f}" for _, _, lr, l in sub))
+        print(
+            f"  L={layers:2d} best lr {best[2]:.0e} -> {best[3]:.4f}   "
+            + "  ".join(f"{lr:.0e}:{l:.3f}" for _, _, lr, l in sub)
+        )

@@ -4,6 +4,7 @@ Reuses the stubbed client import from test_coordinator_rejected: no torch, no GU
 
     python -m unittest discover -s tests -v
 """
+
 import json
 import threading
 import unittest
@@ -13,8 +14,11 @@ from support.stub_client import client
 
 
 class _Sink:
-    def __init__(self): self.got = []
-    def send(self, ev, data): self.got.append((ev, data))
+    def __init__(self):
+        self.got = []
+
+    def send(self, ev, data):
+        self.got.append((ev, data))
 
 
 def _bare_api():
@@ -26,11 +30,14 @@ def _bare_api():
 class EmitFanOut(unittest.TestCase):
     def setUp(self):
         self.api = _bare_api()
-        p = mock.patch("builtins.print"); p.start(); self.addCleanup(p.stop)
+        p = mock.patch("builtins.print")
+        p.start()
+        self.addCleanup(p.stop)
 
     def test_every_sink_gets_sanitized_event(self):
         a, b = _Sink(), _Sink()
-        self.api._add_sink(a); self.api._add_sink(b)
+        self.api._add_sink(a)
+        self.api._add_sink(b)
         self.api.emit("status", {"loss": float("nan"), 3: (1, 2)})
         expected = [("status", {"loss": 0.0, "3": [1, 2]})]
         self.assertEqual(a.got, expected)
@@ -44,20 +51,25 @@ class EmitFanOut(unittest.TestCase):
     def test_failing_sink_does_not_starve_the_others(self):
         bad, good = mock.Mock(), _Sink()
         bad.send.side_effect = RuntimeError("boom")
-        self.api._add_sink(bad); self.api._add_sink(good)
+        self.api._add_sink(bad)
+        self.api._add_sink(good)
         self.api.emit("log", "x")
         self.assertEqual(good.got, [("log", "x")])
 
     def test_stats_throttle_still_applies(self):
-        s = _Sink(); self.api._add_sink(s)
+        s = _Sink()
+        self.api._add_sink(s)
         with mock.patch.object(client.time, "time", side_effect=[100.0, 100.05, 100.2]):
-            for i in range(3): self.api.emit("stats", {"i": i})
+            for i in range(3):
+                self.api.emit("stats", {"i": i})
         self.assertEqual([d["i"] for _, d in s.got], [0, 2])
 
     def test_preview_loss_throttle_still_applies(self):
-        s = _Sink(); self.api._add_sink(s)
+        s = _Sink()
+        self.api._add_sink(s)
         with mock.patch.object(client.time, "time", side_effect=[100.0, 100.3, 100.5]):
-            for i in range(3): self.api.emit("preview_loss", i)
+            for i in range(3):
+                self.api.emit("preview_loss", i)
         self.assertEqual([d for _, d in s.got], [0, 2])
 
 
@@ -71,7 +83,8 @@ class PywebviewSinkPump(unittest.TestCase):
         ready.set()
         self.assertTrue(done.wait(2.0))
         window.evaluate_js.assert_called_once_with(
-            f'window.handleEvent({json.dumps("status")}, {json.dumps({"a": 1})});')
+            f"window.handleEvent({json.dumps('status')}, {json.dumps({'a': 1})});"
+        )
 
 
 if __name__ == "__main__":

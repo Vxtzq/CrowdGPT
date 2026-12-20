@@ -20,6 +20,7 @@ server can scatter entries into the weights it already holds with `index_add_`
 and never materialises a dense delta. Client-local tensors (`engram.`,
 `solo_heads.`, `mtp_projs.`) are not in the vector and are never encoded here.
 """
+
 from __future__ import annotations
 
 import struct
@@ -43,6 +44,7 @@ META_BYTES = "baseBytes"
 
 META_COUNT = "baseCount"
 
+
 @dataclass(frozen=True)
 class SparseConfig:
     """How much of a delta to send, and whether to carry the rest forward.
@@ -63,6 +65,7 @@ class SparseConfig:
             raise ValueError(f"sparse frac must be in (0, 1], got {self.frac!r}")
         if int(self.min_entries) < 1:
             raise ValueError(f"min_entries must be >= 1, got {self.min_entries!r}")
+
 
 def config_from_env(env=None):
     """Read the codec settings; ``None`` when sparsity is not requested."""
@@ -85,16 +88,20 @@ def config_from_env(env=None):
     except ValueError:
         return SparseConfig(error_feedback=feedback)
 
+
 HEADER_BYTES = 12  # magic(4) + uint32 entry count + uint32 flat-vector length
+
 
 def block_bytes(count: int) -> int:
     """Bytes the base block occupies for ``count`` entries (header included)."""
     return HEADER_BYTES + int(count) * ENTRY_BYTES
 
+
 def entry_count(numel: int, cfg: SparseConfig) -> int:
     """How many entries a tensor of ``numel`` coordinates gets."""
     k = int(round(float(cfg.frac) * int(numel)))
     return max(int(cfg.min_entries), min(int(numel), k))
+
 
 def select(delta: torch.Tensor, cfg: SparseConfig) -> tuple[torch.Tensor, torch.Tensor]:
     """Top-|value| entries of a flat delta. Returns ``(indices, values)``.
@@ -109,6 +116,7 @@ def select(delta: torch.Tensor, cfg: SparseConfig) -> tuple[torch.Tensor, torch.
         return idx, flat
     _, idx = torch.topk(flat.abs(), k, sorted=False)
     return idx, flat[idx]
+
 
 def encode_block(pairs, total: int) -> bytes:
     """Serialise ``pairs`` (an iterable of (index tensor, value tensor)) to bytes.
@@ -127,6 +135,7 @@ def encode_block(pairs, total: int) -> bytes:
     val_all = np.concatenate(val_parts) if val_parts else np.zeros(0, dtype=np.uint16)
     return MAGIC + struct.pack("<II", count, int(total)) + idx_all.tobytes() + val_all.tobytes()
 
+
 def decode_block(raw: bytes) -> tuple[np.ndarray, np.ndarray, int]:
     """Inverse of :func:`encode_block` → ``(indices, values_fp32, total)``.
 
@@ -141,9 +150,10 @@ def decode_block(raw: bytes) -> tuple[np.ndarray, np.ndarray, int]:
     need = block_bytes(count)
     if len(raw) < need:
         raise ValueError(f"short sparse delta: {len(raw)} < {need}")
-    idx = np.frombuffer(raw[12:12 + count * 4], dtype=np.uint32)
-    vals = torch.from_numpy(np.frombuffer(raw[12 + count * 4:need], dtype=np.int16).copy())
+    idx = np.frombuffer(raw[12 : 12 + count * 4], dtype=np.uint32)
+    vals = torch.from_numpy(np.frombuffer(raw[12 + count * 4 : need], dtype=np.int16).copy())
     return idx, vals.view(torch.bfloat16).to(torch.float32).numpy(), int(total)
+
 
 class ErrorFeedback:
     """Residual of what a round dropped, re-added to the next round's delta.

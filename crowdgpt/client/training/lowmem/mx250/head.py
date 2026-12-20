@@ -1,4 +1,5 @@
 """Streamed FP32 vocabulary projection and cross-entropy for the GeForce MX250. Weights stay on the CPU."""
+
 import torch
 from torch.nn import functional as F
 
@@ -12,7 +13,7 @@ class StreamedCrossEntropy(torch.autograd.Function):
         log_z = torch.full((len(y),), -torch.inf, dtype=torch.float64, device=x.device)
         selected = x.new_zeros(len(y))
         for start in range(0, len(weight), rows):
-            block = weight[start:start + rows].to(x.device)
+            block = weight[start : start + rows].to(x.device)
             scores = F.linear(x, block)
             local = y - start
             in_block = (local >= 0) & (local < len(block))
@@ -31,7 +32,7 @@ class StreamedCrossEntropy(torch.autograd.Function):
         dx = torch.zeros_like(x) if ctx.needs_input_grad[0] else None
         dw = torch.empty_like(weight) if ctx.needs_input_grad[1] else None
         for start in range(0, len(weight), ctx.rows):
-            block = weight[start:start + ctx.rows].to(x.device)
+            block = weight[start : start + ctx.rows].to(x.device)
             ds = F.linear(x, block).sub_(log_z[:, None]).exp_()
             local = y - start
             valid = (local >= 0) & (local < len(block))
@@ -40,7 +41,7 @@ class StreamedCrossEntropy(torch.autograd.Function):
             if dx is not None:
                 dx.addmm_(ds, block)
             if dw is not None:
-                dw[start:start + len(block)].copy_(ds.T @ x)
+                dw[start : start + len(block)].copy_(ds.T @ x)
             del block, ds
         return dx.reshape_as(hidden) if dx is not None else None, dw, None, None
 

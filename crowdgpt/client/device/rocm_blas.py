@@ -1,4 +1,5 @@
 """Which BLAS library ROCm uses for GEMMs: rocBLAS where hipBLASLt regresses."""
+
 import os
 import torch
 
@@ -6,6 +7,7 @@ from crowdgpt.client.device import device_state
 
 
 _ROCM_BLAS_APPLIED = False
+
 
 def _rocm_prefer_rocblas(gfx):
     """Whether a ROCm GPU should prefer rocBLAS over PyTorch's default hipBLASLt.
@@ -18,10 +20,12 @@ def _rocm_prefer_rocblas(gfx):
     base = str(gfx or "").split(":", 1)[0].strip().lower()
     return base == "gfx1100"
 
+
 def _rocm_blas_setter():
     cuda_be = getattr(getattr(torch, "backends", None), "cuda", None)
     setter = getattr(cuda_be, "preferred_blas_library", None)
     return setter if callable(setter) else None
+
 
 def _reset_rocm_blas():
     global _ROCM_BLAS_APPLIED
@@ -34,6 +38,7 @@ def _reset_rocm_blas():
         except Exception:
             return
     _ROCM_BLAS_APPLIED = False
+
 
 def _configure_rocm_blas(device=None, emit=None):
     """Select rocBLAS on ROCm targets where hipBLASLt regresses, unless overridden.
@@ -61,8 +66,11 @@ def _configure_rocm_blas(device=None, emit=None):
         forced = True
     elif override:
         if emit:
-            emit('log', f"ROCm BLAS: ignoring unknown CROWDGPT_ROCM_BLAS={override!r} "
-                        "(expected default, rocblas, or hipblaslt)")
+            emit(
+                "log",
+                f"ROCm BLAS: ignoring unknown CROWDGPT_ROCM_BLAS={override!r} "
+                "(expected default, rocblas, or hipblaslt)",
+            )
         override = ""
     if not forced and (os.environ.get("TORCH_BLAS_PREFER_HIPBLASLT") or "").strip() != "":
         _reset_rocm_blas()
@@ -97,8 +105,11 @@ def _configure_rocm_blas(device=None, emit=None):
         arch = gfx.split(":", 1)[0].strip() or "ROCm"
         label = "rocBLAS" if target == "cublas" else "hipBLASLt"
         if forced:
-            emit('log', f"ROCm BLAS: preferring {label} on {arch} (forced via CROWDGPT_ROCM_BLAS)")
+            emit("log", f"ROCm BLAS: preferring {label} on {arch} (forced via CROWDGPT_ROCM_BLAS)")
         else:
-            emit('log', f"ROCm BLAS: preferring {label} on {arch} "
-                        "(set CROWDGPT_ROCM_BLAS=default or TORCH_BLAS_PREFER_HIPBLASLT=1 to override)")
+            emit(
+                "log",
+                f"ROCm BLAS: preferring {label} on {arch} "
+                "(set CROWDGPT_ROCM_BLAS=default or TORCH_BLAS_PREFER_HIPBLASLT=1 to override)",
+            )
     return target

@@ -1,4 +1,5 @@
 """The individual checks of --doctor: package versions, saved session, signed release, network reachability, device self-test."""
+
 import hashlib, json, signal, sys, time
 import importlib.metadata as importlib_metadata
 from pathlib import Path
@@ -20,6 +21,7 @@ def _doctor_package_version(name):
         except Exception:
             return None
 
+
 def _doctor_sha256_local(path):
     """Hash a shipped file after normalizing CRLF, matching the release manifest convention."""
     try:
@@ -28,9 +30,11 @@ def _doctor_sha256_local(path):
     except OSError:
         return None
 
+
 def _doctor_package_probe():
     """What client.py found at start when it compared its files with the signed manifest on disk. No network."""
     return {"state": package_state.STATE, "differs": list(package_state.DIFFERS)}
+
 
 def _doctor_session_probe():
     """Read the saved session without ever returning the token for display."""
@@ -39,12 +43,14 @@ def _doctor_session_probe():
         data = json.loads(storage.AUTH_TOKEN_FILE.read_text(encoding="utf-8"))
         token = data.get("token") if isinstance(data, dict) else None
         if isinstance(token, str) and token.strip():
-            result.update({
-                "present": True,
-                "username": data.get("username"),
-                "server": data.get("server"),
-                "remember": data.get("remember"),
-            })
+            result.update(
+                {
+                    "present": True,
+                    "username": data.get("username"),
+                    "server": data.get("server"),
+                    "remember": data.get("remember"),
+                }
+            )
             return result, token
         result["error"] = "auth file has no usable token"
     except FileNotFoundError:
@@ -52,6 +58,7 @@ def _doctor_session_probe():
     except Exception as exc:
         result["error"] = type(exc).__name__
     return result, None
+
 
 def _doctor_update_probe():
     """Fetch and verify the signed update manifest without applying an update."""
@@ -84,16 +91,22 @@ def _doctor_update_probe():
         result["error"] = f"{type(exc).__name__}: {exc}"
     return result
 
+
 # certifi does not read the macOS keychain or Windows store, so a TLS-inspecting
 # corporate proxy breaks every HTTPS call until the user points requests at its CA.
-_TLS_HINT = ("Certificate check failed; a TLS-inspecting proxy (for example a corporate network) "
-             "is likely. Set REQUESTS_CA_BUNDLE and SSL_CERT_FILE to a PEM bundle that includes "
-             "its root CA, then rerun")
+_TLS_HINT = (
+    "Certificate check failed; a TLS-inspecting proxy (for example a corporate network) "
+    "is likely. Set REQUESTS_CA_BUNDLE and SSL_CERT_FILE to a PEM bundle that includes "
+    "its root CA, then rerun"
+)
+
 
 def _doctor_http_probe(url, headers=None, timeout=3.0):
     started = time.time()
     try:
-        with requests.get(url, headers=headers or {}, timeout=timeout, stream=True, allow_redirects=not headers) as response:
+        with requests.get(
+            url, headers=headers or {}, timeout=timeout, stream=True, allow_redirects=not headers
+        ) as response:
             status = response.status_code
         return {
             "ok": 200 <= status < 400,
@@ -102,10 +115,21 @@ def _doctor_http_probe(url, headers=None, timeout=3.0):
             "error": None,
         }
     except requests.exceptions.SSLError as exc:
-        return {"ok": False, "status": None, "ms": int((time.time() - started) * 1000),
-                "error": f"{type(exc).__name__}: {exc}. {_TLS_HINT}", "tls": True}
+        return {
+            "ok": False,
+            "status": None,
+            "ms": int((time.time() - started) * 1000),
+            "error": f"{type(exc).__name__}: {exc}. {_TLS_HINT}",
+            "tls": True,
+        }
     except Exception as exc:
-        return {"ok": False, "status": None, "ms": int((time.time() - started) * 1000), "error": f"{type(exc).__name__}: {exc}"}
+        return {
+            "ok": False,
+            "status": None,
+            "ms": int((time.time() - started) * 1000),
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+
 
 def _doctor_gpu_child_test(device):
     """CUDA/ROCm: the matmul and the 8-bit optimizer test run in the hardware-probe child. A GPU the
@@ -117,18 +141,35 @@ def _doctor_gpu_child_test(device):
     if data is None:
         rc = hwprobe._HW_PROBE.get("exit")
         if isinstance(rc, int) and rc < 0:
-            try: how = f"crashed with {signal.Signals(-rc).name}"
-            except ValueError: how = f"was killed by signal {-rc}"
+            try:
+                how = f"crashed with {signal.Signals(-rc).name}"
+            except ValueError:
+                how = f"was killed by signal {-rc}"
         elif rc == "timeout":
             how = "did not finish in time"
         else:
             how = f"ended without an answer (exit code {rc})"
-        return {"status": "fail", "detail": f"the GPU test {how}; it ran in a separate process", "ms": None, "bnb8": False}
+        return {
+            "status": "fail",
+            "detail": f"the GPU test {how}; it ran in a separate process",
+            "ms": None,
+            "bnb8": False,
+        }
     bnb8 = bool(data.get("bnb8"))
     if data.get("warmed"):
-        return {"status": "ok", "detail": f"matmul on {device} in a separate process ({elapsed} ms with its start)",
-                "ms": elapsed, "bnb8": bnb8}
-    return {"status": "fail", "detail": data.get("error") or f"the matmul on {device} did not run", "ms": None, "bnb8": bnb8}
+        return {
+            "status": "ok",
+            "detail": f"matmul on {device} in a separate process ({elapsed} ms with its start)",
+            "ms": elapsed,
+            "bnb8": bnb8,
+        }
+    return {
+        "status": "fail",
+        "detail": data.get("error") or f"the matmul on {device} did not run",
+        "ms": None,
+        "bnb8": bnb8,
+    }
+
 
 def _doctor_self_test(device, backend):
     if device is None or backend == "DIRECTML":
@@ -140,9 +181,12 @@ def _doctor_self_test(device, backend):
         with torch.no_grad():
             left = torch.ones((8, 8), device=device)
             right = left @ left
-        if device.type == "cuda": torch.cuda.synchronize(device)
-        elif device.type == "mps" and hasattr(torch, "mps"): torch.mps.synchronize()
-        elif device.type == "xpu" and hasattr(torch, "xpu"): torch.xpu.synchronize()
+        if device.type == "cuda":
+            torch.cuda.synchronize(device)
+        elif device.type == "mps" and hasattr(torch, "mps"):
+            torch.mps.synchronize()
+        elif device.type == "xpu" and hasattr(torch, "xpu"):
+            torch.xpu.synchronize()
         elapsed = int((time.time() - started) * 1000)
         del left, right
         return {"status": "ok", "detail": f"8x8 matmul on {device} ({elapsed} ms)", "ms": elapsed}

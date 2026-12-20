@@ -9,6 +9,7 @@ temporary folder without client.html, and HTTP calls are mocks.
 
     python -m unittest discover -s tests -p test_html_repair.py -v
 """
+
 import shutil
 import unittest
 from pathlib import Path
@@ -31,9 +32,11 @@ class MissingPage(unittest.TestCase):
         self.addCleanup(HTML.unlink, missing_ok=True)
 
     def _load(self):
-        with mock.patch.object(client, "_fetch_remote_version") as fetch, \
-             mock.patch.object(client.requests, "get") as get, \
-             self.assertLogs("client", "ERROR") as logs:
+        with (
+            mock.patch.object(client, "_fetch_remote_version") as fetch,
+            mock.patch.object(client.requests, "get") as get,
+            self.assertLogs("client", "ERROR") as logs,
+        ):
             page = client.webpage._load_client_html_template()
         fetch.assert_not_called()
         get.assert_not_called()

@@ -13,6 +13,7 @@ and at 200-400x backprop's cost per step it needs a population of >=512 before t
 numbers mean anything. It stays selectable because a peer with spare compute and a
 large round is exactly the population that could make it work; it is never a default.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -63,8 +64,12 @@ class ParadigmConfig:
         if self.name in PENDING:
             raise ParadigmError(
                 f"{self.name} is not implemented in this build: "
-                + ("MOSAIC has no reference paper or repo (TODO V2I-3)"
-                   if self.name == "mosaic" else "DUST is TODO V2I-4"))
+                + (
+                    "MOSAIC has no reference paper or repo (TODO V2I-3)"
+                    if self.name == "mosaic"
+                    else "DUST is TODO V2I-4"
+                )
+            )
         if self.name not in PARADIGMS:
             raise ParadigmError(f"unknown paradigm {self.name!r}; have {PARADIGMS}")
         if self.name == "solo" and self.solo_modules < 2:
@@ -82,9 +87,7 @@ def _ce(logits, target):
     import torch
 
     tgt = target[:, :-1].to(logits.device)
-    return torch.nn.functional.cross_entropy(
-        logits[:, :-1].float().reshape(-1, logits.shape[-1]),
-        tgt.reshape(-1))
+    return torch.nn.functional.cross_entropy(logits[:, :-1].float().reshape(-1, logits.shape[-1]), tgt.reshape(-1))
 
 
 @dataclass
@@ -117,16 +120,25 @@ class Paradigm:
         if self.name == "dust":
             from crowdgpt.client.training.paradigms.dust import linear_layers
 
-            return {"paradigm": "dust", "layers": len(linear_layers(model)),
-                    "population": self.type.dust_population, "sigma": self.type.dust_sigma}
+            return {
+                "paradigm": "dust",
+                "layers": len(linear_layers(model)),
+                "population": self.type.dust_population,
+                "sigma": self.type.dust_sigma,
+            }
 
         if self.name == "mosaic":
             from crowdgpt.client.training.paradigms.mosaic import MosaicConfig, attach as mosaic_attach
 
-            return mosaic_attach(model, MosaicConfig(slices=self.type.mosaic_slices,
-                                                    local_steps=self.type.mosaic_local_steps,
-                                                    outer_lr=self.type.mosaic_outer_lr,
-                                                    outer_momentum=self.type.mosaic_outer_momentum))
+            return mosaic_attach(
+                model,
+                MosaicConfig(
+                    slices=self.type.mosaic_slices,
+                    local_steps=self.type.mosaic_local_steps,
+                    outer_lr=self.type.mosaic_outer_lr,
+                    outer_momentum=self.type.mosaic_outer_momentum,
+                ),
+            )
 
         from crowdgpt.client.training.paradigms.relora import attach
 
@@ -134,8 +146,7 @@ class Paradigm:
         return {"paradigm": "relora", "adapters": n, "rank": self.type.relora_rank}
 
     # ── one step ───────────────────────────────────────────────────────────
-    def step(self, model, x, y, *, loss_scale: float = 1.0,
-             loss_chunk: int = 256) -> float:
+    def step(self, model, x, y, *, loss_scale: float = 1.0, loss_chunk: int = 256) -> float:
         """Run one training step; gradients are accumulated, not applied."""
         if self.name == "backprop":
             loss = _ce(model(x), y) * loss_scale
@@ -145,8 +156,7 @@ class Paradigm:
         if self.name == "solo":
             from crowdgpt.client.training.paradigms.solo import solo_step
 
-            loss, _ = solo_step(model, x, y, splits=model.solo_splits,
-                                loss_scale=loss_scale, loss_chunk=loss_chunk)
+            loss, _ = solo_step(model, x, y, splits=model.solo_splits, loss_scale=loss_scale, loss_chunk=loss_chunk)
             return float(loss)
 
         if self.name == "mosaic":
@@ -156,10 +166,12 @@ class Paradigm:
             # paradigms (H x slices), which is the method's actual cost.
             from crowdgpt.client.training.paradigms.mosaic import MosaicConfig, aggregate, local_delta
 
-            cfg = MosaicConfig(slices=self.type.mosaic_slices,
-                               local_steps=self.type.mosaic_local_steps,
-                               outer_lr=self.type.mosaic_outer_lr,
-                               outer_momentum=self.type.mosaic_outer_momentum)
+            cfg = MosaicConfig(
+                slices=self.type.mosaic_slices,
+                local_steps=self.type.mosaic_local_steps,
+                outer_lr=self.type.mosaic_outer_lr,
+                outer_momentum=self.type.mosaic_outer_momentum,
+            )
             splits = model.mosaic_splits
             current = {n: p.detach().clone() for n, p in model.named_parameters()}
             deltas = []
@@ -171,12 +183,20 @@ class Paradigm:
                         for n, p in model.named_parameters():
                             if n in current:
                                 p.copy_(current[n])
-                deltas.append(local_delta(model, slices=splits, k=k, x=x, y=y,
-                                          steps=cfg.local_steps, lr=self.type.mosaic_inner_lr,
-                                          loss_chunk=loss_chunk,
-                                          share_trunk=self.type.mosaic_share_trunk))
-            new_w, state = aggregate(current, deltas, cfg=cfg,
-                                     state=getattr(model, "_mosaic_state", None))
+                deltas.append(
+                    local_delta(
+                        model,
+                        slices=splits,
+                        k=k,
+                        x=x,
+                        y=y,
+                        steps=cfg.local_steps,
+                        lr=self.type.mosaic_inner_lr,
+                        loss_chunk=loss_chunk,
+                        share_trunk=self.type.mosaic_share_trunk,
+                    )
+                )
+            new_w, state = aggregate(current, deltas, cfg=cfg, state=getattr(model, "_mosaic_state", None))
             with __import__("torch").no_grad():
                 for n, p in model.named_parameters():
                     if n in new_w:
@@ -192,8 +212,7 @@ class Paradigm:
         if self.name == "dust":
             from crowdgpt.client.training.paradigms.dust import DustConfig, dust_step
 
-            cfg = DustConfig(population=self.type.dust_population, sigma=self.type.dust_sigma,
-                             seed=self.type.dust_seed)
+            cfg = DustConfig(population=self.type.dust_population, sigma=self.type.dust_sigma, seed=self.type.dust_seed)
             step_idx = int(self.meta.get("dust_step", 0))
             self.meta["dust_step"] = step_idx + 1
             return float(dust_step(model, x, y, cfg=cfg, step=step_idx, loss_fn=_ce, loss_scale=loss_scale))

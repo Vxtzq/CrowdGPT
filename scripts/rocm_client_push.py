@@ -59,10 +59,19 @@ def pack() -> int:
 
 def scp(env: dict) -> None:
     host = f"{env['ROCM_USERNAME']}@{env['ROCM_TEST_IP']}"
-    cmd = ["scp", "-o", "StrictHostKeyChecking=accept-new",
-           "-o", f"UserKnownHostsFile={KNOWN_HOSTS}",
-           "-o", "NumberOfPasswordPrompts=1", "-o", "ConnectTimeout=10",
-           str(TARBALL), f"{host}:/tmp/client.tgz"]
+    cmd = [
+        "scp",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        f"UserKnownHostsFile={KNOWN_HOSTS}",
+        "-o",
+        "NumberOfPasswordPrompts=1",
+        "-o",
+        "ConnectTimeout=10",
+        str(TARBALL),
+        f"{host}:/tmp/client.tgz",
+    ]
     run_env = dict(env, SSH_ASKPASS=str(ASKPASS), SSH_ASKPASS_REQUIRE="force", DISPLAY=":0")
     subprocess.run(cmd, env=run_env, check=True, stdout=subprocess.DEVNULL)
 
@@ -78,9 +87,11 @@ def driver(args) -> str:
     ]
     common = "--server {} --no-update --headless".format(args.url) if args.url else ""
     if args.url and args.register:
-        lines.append(f"{PY} client.py {common} --register --user {shlex.quote(args.register)}"
-                     f" --email {shlex.quote(args.email or args.register + '@example.invalid')}"
-                     " || echo REGISTER_FAILED")
+        lines.append(
+            f"{PY} client.py {common} --register --user {shlex.quote(args.register)}"
+            f" --email {shlex.quote(args.email or args.register + '@example.invalid')}"
+            " || echo REGISTER_FAILED"
+        )
     if args.url:
         tok = f"CROWDGPT_TOKEN={shlex.quote(args.token)} " if args.token else ""
         lines += [
@@ -114,8 +125,7 @@ def main() -> int:
     print("scp ok")
 
     script = driver(a)
-    proc = subprocess.run(["bash", str(RRUN), script], env=env,
-                          capture_output=True, text=True)
+    proc = subprocess.run(["bash", str(RRUN), script], env=env, capture_output=True, text=True)
     sys.stdout.write(proc.stdout)
     if proc.stderr.strip():
         sys.stderr.write(proc.stderr[-2000:])

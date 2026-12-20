@@ -4,6 +4,7 @@ The status page merged with a green CI, so the interesting cases here are the
 ones a normal test suite misses: a change that is entirely inside the directory
 nobody publishes, and a comparison that cannot be made at all.
 """
+
 from __future__ import annotations
 
 import io
@@ -17,14 +18,16 @@ from contextlib import redirect_stderr, redirect_stdout
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")))
 
 from scripts.check_site_sync import (  # noqa: E402
-    ZERO_SHA, changed_paths, main, violations,
+    ZERO_SHA,
+    changed_paths,
+    main,
+    violations,
 )
 
 
 class ViolationsTest(unittest.TestCase):
     def test_a_website_change_alone_is_a_violation(self):
-        self.assertEqual(violations(["website/status.html"]),
-                         ["website/status.html"])
+        self.assertEqual(violations(["website/status.html"]), ["website/status.html"])
 
     def test_the_merge_that_started_this(self):
         # The real shape of the merge: status page edited, metrics page deleted,
@@ -55,8 +58,7 @@ class ViolationsTest(unittest.TestCase):
         # "website-old/" is not the published copy either way, and "docsfoo" is
         # not docs/. A prefix check must be on the directory boundary.
         self.assertEqual(violations(["website-old/a.html"]), [])
-        self.assertEqual(violations(["website/a.html", "docsfoo/x.html"]),
-                         ["website/a.html"])
+        self.assertEqual(violations(["website/a.html", "docsfoo/x.html"]), ["website/a.html"])
 
     def test_the_directory_itself_counts(self):
         self.assertEqual(violations(["website"]), ["website"])
@@ -76,8 +78,7 @@ class CommandLineTest(unittest.TestCase):
         self.assertIn("docs/", err)
 
     def test_a_consistent_change_exits_zero(self):
-        code, out, _ = self.run_main(
-            ["--paths", "website/status.html", "docs/status.html"])
+        code, out, _ = self.run_main(["--paths", "website/status.html", "docs/status.html"])
         self.assertEqual(code, 0)
         self.assertIn("consistent", out)
 
@@ -88,8 +89,7 @@ class CommandLineTest(unittest.TestCase):
 
     def test_an_unreadable_base_fails_closed(self):
         # A guard that cannot look must not report success.
-        code, _, err = self.run_main(["--base", "no-such-ref-xyz",
-                                      "--cwd", tempfile.gettempdir()])
+        code, _, err = self.run_main(["--base", "no-such-ref-xyz", "--cwd", tempfile.gettempdir()])
         self.assertEqual(code, 2)
         self.assertIn("fails closed", err)
 
@@ -102,22 +102,21 @@ class GitBackedTest(unittest.TestCase):
         self.addCleanup(__import__("shutil").rmtree, self.dir, True)
 
         def git(*args):
-            subprocess.run(["git", *args], cwd=self.dir, check=True,
-                           capture_output=True, text=True)
+            subprocess.run(["git", *args], cwd=self.dir, check=True, capture_output=True, text=True)
 
         git("init", "-q", "-b", "main")
         git("config", "user.email", "test@example.com")
         git("config", "user.name", "test")
-        for path, body in (("website/status.html", "old"),
-                           ("docs/index.html", "home")):
+        for path, body in (("website/status.html", "old"), ("docs/index.html", "home")):
             full = os.path.join(self.dir, path)
             os.makedirs(os.path.dirname(full), exist_ok=True)
             with open(full, "w") as handle:
                 handle.write(body)
         git("add", "-A")
         git("commit", "-q", "-m", "base")
-        self.base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.dir,
-                                   capture_output=True, text=True).stdout.strip()
+        self.base = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=self.dir, capture_output=True, text=True
+        ).stdout.strip()
 
     def write(self, path: str, body: str) -> None:
         full = os.path.join(self.dir, path)
@@ -127,10 +126,8 @@ class GitBackedTest(unittest.TestCase):
 
     def commit(self, message: str = "change") -> None:
         """The guard compares commits, so a test change has to be one."""
-        subprocess.run(["git", "add", "-A"], cwd=self.dir, check=True,
-                       capture_output=True, text=True)
-        subprocess.run(["git", "commit", "-q", "-m", message], cwd=self.dir,
-                       check=True, capture_output=True, text=True)
+        subprocess.run(["git", "add", "-A"], cwd=self.dir, check=True, capture_output=True, text=True)
+        subprocess.run(["git", "commit", "-q", "-m", message], cwd=self.dir, check=True, capture_output=True, text=True)
 
     def test_changed_paths_reads_the_diff(self):
         self.write("website/status.html", "new")

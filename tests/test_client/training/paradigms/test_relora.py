@@ -73,7 +73,7 @@ def test_schedule_jagged_lr_and_restart():
     s = ReLoRASchedule(base_lr=3e-4, segment_lr=3e-3, inner_steps=10)
     assert s.lr_at(0) == pytest.approx(3e-3)
     assert s.lr_at(9) < s.lr_at(0)
-    assert s.lr_at(10) == pytest.approx(3e-3)   # restart resets the rate
+    assert s.lr_at(10) == pytest.approx(3e-3)  # restart resets the rate
     assert not s.wants_restart(0)
     assert s.wants_restart(10) and s.wants_restart(20)
     with pytest.raises(ValueError):

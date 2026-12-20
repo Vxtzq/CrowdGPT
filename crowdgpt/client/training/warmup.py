@@ -12,6 +12,7 @@ def _warmup_lr_scale(opt_step_idx, warmup_steps):
         return 1.0
     return min(1.0, (max(0, int(opt_step_idx)) + 1) / float(ws))
 
+
 def _set_optimizers_lr(ob, oe, base_lr, eng_lr):
     """Apply scalar learning rates to `_MultiOpt` (AdamW / AdamW8bit / _OffloadAdamW) and engram opt."""
     if ob is not None:

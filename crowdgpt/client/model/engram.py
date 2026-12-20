@@ -1,4 +1,5 @@
 """Engram memory: a hashed bigram embedding table added to the token embedding."""
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -10,10 +11,11 @@ class EngramMemory(nn.Module):
     def __init__(self, bn, device, table_device=None):
         super().__init__()
         self.device = device
-        self.table_device = torch.device(table_device or 'cpu')
+        self.table_device = torch.device(table_device or "cpu")
         rows = config.ENG_NUM_BUCKETS if config.ENGRAM_ACTIVE else 1
         self.table = nn.Embedding(rows, config.DIM, sparse=True).to(self.table_device)
         nn.init.normal_(self.table.weight, mean=0.0, std=0.02)
+
     def forward(self, idx):
         if self.table.num_embeddings <= 1:
             return torch.zeros(idx.shape[0], idx.shape[1], config.DIM, device=self.device, dtype=torch.float32)

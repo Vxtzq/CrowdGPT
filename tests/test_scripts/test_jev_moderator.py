@@ -36,7 +36,8 @@ class FakeClient:
         want = self.answers[min(len(self.calls) - 1, len(self.answers) - 1)]
         rest = (1 - self.p) / (len(label) - 1)
         return [{"token": " " + label[want], "logprob": math.log(self.p)}] + [
-            {"token": lab, "logprob": math.log(rest)} for c, lab in label.items() if c != want]
+            {"token": lab, "logprob": math.log(rest)} for c, lab in label.items() if c != want
+        ]
 
 
 class Decide(unittest.TestCase):
@@ -47,12 +48,15 @@ class Decide(unittest.TestCase):
         d = jm.decide(top, self.MAP, abstain_below=0.6)
         self.assertEqual(d.verdict, "OK")
         self.assertAlmostEqual(sum(d.distribution.values()), 1.0, places=3)
-        self.assertGreater(d.probability, 0.74)           # 0.6 / 0.8 renormalised
+        self.assertGreater(d.probability, 0.74)  # 0.6 / 0.8 renormalised
         self.assertFalse(d.abstained)
 
     def test_whitespace_spelling_counts_once(self):
-        top = [{"token": " B", "logprob": math.log(0.7)}, {"token": "B", "logprob": math.log(0.2)},
-               {"token": "A", "logprob": math.log(0.1)}]
+        top = [
+            {"token": " B", "logprob": math.log(0.7)},
+            {"token": "B", "logprob": math.log(0.2)},
+            {"token": "A", "logprob": math.log(0.1)},
+        ]
         d = jm.decide(top, self.MAP, abstain_below=0.6)
         self.assertEqual(d.verdict, "SEXUAL")
         self.assertAlmostEqual(d.distribution["SEXUAL"], 0.875, places=3)
@@ -111,8 +115,15 @@ class Extract(unittest.TestCase):
 
 
 class FileVerdict(unittest.TestCase):
-    KW = dict(policy=jm.CATEGORIES, window_chars=1000, max_windows=4, abstain_below=0.6,
-              reject_prob=0.85, reject_windows=2, flag_prob=0.5)
+    KW = dict(
+        policy=jm.CATEGORIES,
+        window_chars=1000,
+        max_windows=4,
+        abstain_below=0.6,
+        reject_prob=0.85,
+        reject_windows=2,
+        flag_prob=0.5,
+    )
     LONG = " ".join(f"w{i}" for i in range(5000))
 
     def test_all_ok_is_accept(self):
@@ -235,8 +246,15 @@ class FakeTarget:
 
 
 def rec(path, verdict, rev="abc123", size=None):
-    return {"path": path, "verdict": verdict, "revision": rev, "size": size,
-            "reason": "r", "scores": {"OK": 1.0}, "windows": [{"offset": 0}]}
+    return {
+        "path": path,
+        "verdict": verdict,
+        "revision": rev,
+        "size": size,
+        "reason": "r",
+        "scores": {"OK": 1.0},
+        "windows": [{"offset": 0}],
+    }
 
 
 class PushClean(unittest.TestCase):
@@ -247,8 +265,15 @@ class PushClean(unittest.TestCase):
 
     def test_latest_verdict_wins_and_errors_are_ignored(self):
         with tempfile.TemporaryDirectory() as d:
-            out = self.write_out(d, [rec("a.txt", "reject"), rec("a.txt", "accept"),
-                                     rec("b.txt", "accept"), {"path": "b.txt", "verdict": "error"}])
+            out = self.write_out(
+                d,
+                [
+                    rec("a.txt", "reject"),
+                    rec("a.txt", "accept"),
+                    rec("b.txt", "accept"),
+                    {"path": "b.txt", "verdict": "error"},
+                ],
+            )
             v = jm.load_verdicts(out)
         self.assertEqual({p: r["verdict"] for p, r in v.items()}, {"a.txt": "accept", "b.txt": "accept"})
 
@@ -268,19 +293,18 @@ class PushClean(unittest.TestCase):
         manifest = [json.loads(x) for x in files[jm.MANIFEST].decode().splitlines()]
         self.assertEqual([m["path"] for m in manifest], ["a.txt", "dir/b.md"])
         self.assertEqual(manifest[0]["source"], "Vxtzq/CrowdGPT-Pending")
-        self.assertNotIn("windows", manifest[0])                     # per-window detail stays local
+        self.assertNotIn("windows", manifest[0])  # per-window detail stays local
         self.assertIn("CrowdGPT-Pending", files["README.md"].decode())
 
     def test_existing_files_and_card_are_kept(self):
         t = FakeTarget(existing={"a.txt", "README.md", jm.MANIFEST})
-        stats = jm.push_clean(t, [rec("a.txt", "accept"), rec("b.txt", "accept")],
-                              lambda r: b"x", source="s")
+        stats = jm.push_clean(t, [rec("a.txt", "accept"), rec("b.txt", "accept")], lambda r: b"x", source="s")
         self.assertEqual((stats["pushed"], stats["already_there"]), (1, 1))
         uploaded = {p for _, c in t.commits for p in c}
         self.assertNotIn("a.txt", uploaded)
         self.assertNotIn("README.md", uploaded)
         manifest = dict(t.commits)["Update moderation manifest"][jm.MANIFEST].decode()
-        self.assertIn('"a.txt"', manifest)                           # still listed: it is in the set
+        self.assertIn('"a.txt"', manifest)  # still listed: it is in the set
 
     def test_nothing_new_means_no_commit(self):
         t = FakeTarget(existing={"a.txt", "README.md", jm.MANIFEST})
@@ -307,6 +331,7 @@ class PushClean(unittest.TestCase):
             if r["path"] == "bad.txt":
                 raise OSError("gone")
             return b"ok"
+
         t = FakeTarget()
         stats = jm.push_clean(t, [rec("bad.txt", "accept"), rec("ok.txt", "accept")], read, source="s")
         self.assertEqual((stats["pushed"], stats["unreadable"]), (1, 1))
@@ -322,24 +347,25 @@ class PushClean(unittest.TestCase):
         t = FakeTarget(existing={"a.txt": 3, "b.txt": 99, "README.md": 10, jm.MANIFEST: 10})
         recs = [rec("a.txt", "accept", size=3), rec("b.txt", "accept", size=3)]
         stats = jm.push_clean(t, recs, lambda r: b"new", source="s")
-        self.assertEqual((stats["already_there"], stats["pushed"]), (1, 1))   # a: same size; b: changed
+        self.assertEqual((stats["already_there"], stats["pushed"]), (1, 1))  # a: same size; b: changed
 
     def test_bytes_that_dont_match_the_moderated_size_are_not_uploaded(self):
         t = FakeTarget(existing={"a.txt": 99, jm.MANIFEST: 1})
         recs = [rec("a.txt", "accept", size=3), rec("b.txt", "accept", size=3)]
         stats = jm.push_clean(t, recs, lambda r: b"truncated", source="s")
         self.assertEqual((stats["pushed"], stats["unreadable"]), (0, 2))
-        self.assertEqual(t.files["a.txt"], 99)                        # the older copy is left alone
+        self.assertEqual(t.files["a.txt"], 99)  # the older copy is left alone
 
     def test_cache_writes_are_atomic(self):
         import io
+
         orig = jm._get
         jm._get = lambda url, timeout=0: io.BytesIO(b"data")
         try:
             with tempfile.TemporaryDirectory() as d:
                 root = Path(d) / ("0" * 12)
                 root.mkdir()
-                (root / "a.txt.part").write_bytes(b"da")              # left by an interrupted run
+                (root / "a.txt.part").write_bytes(b"da")  # left by an interrupted run
                 self.assertEqual(jm.hf_read("x/y", "0" * 40, "a.txt", Path(d)), b"data")
                 self.assertEqual((root / "a.txt").read_bytes(), b"data")
                 self.assertFalse((root / "a.txt.part").exists())
@@ -381,8 +407,10 @@ class PushClean(unittest.TestCase):
         t = jm.DryRunTarget("nobody/does-not-exist-" + "x" * 8)
         orig = jm.HubTarget
         try:
+
             def boom(*a, **k):
                 raise SystemExit("--push-clean needs huggingface_hub")
+
             jm.HubTarget = boom
             self.assertEqual(t.existing(), {})
         finally:
@@ -395,9 +423,17 @@ class PushClean(unittest.TestCase):
             (d / "src" / "good.txt").write_text("fine", encoding="utf-8")
             (d / "src" / "bad.txt").write_text("nope", encoding="utf-8")
             out = self.write_out(d, [rec("good.txt", "accept", "local"), rec("bad.txt", "reject", "local")])
-            argv = ["--local", str(d / "src"), "--out", str(out), "--push-only",
-                    "--push-clean", "me/Clean", "--dry-run"]
-            orig = jm.HubTarget                                       # stay offline
+            argv = [
+                "--local",
+                str(d / "src"),
+                "--out",
+                str(out),
+                "--push-only",
+                "--push-clean",
+                "me/Clean",
+                "--dry-run",
+            ]
+            orig = jm.HubTarget  # stay offline
             jm.HubTarget = lambda *a, **k: (_ for _ in ()).throw(SystemExit("offline"))
             try:
                 self.assertEqual(jm.main(argv), 0)
@@ -412,6 +448,7 @@ class PushClean(unittest.TestCase):
     def test_rate_limits_are_retried(self):
         import io
         import urllib.error
+
         calls = []
 
         def urlopen(req, timeout):
@@ -426,23 +463,24 @@ class PushClean(unittest.TestCase):
         try:
             self.assertEqual(jm._get(jm.HF + "/x").read(), b"ok")
             calls.clear()
-            urlopen_404 = lambda req, timeout: (_ for _ in ()).throw(   # noqa: E731
-                urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None))
+            urlopen_404 = lambda req, timeout: (_ for _ in ()).throw(  # noqa: E731
+                urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, None)
+            )
             jm.urllib.request.urlopen = urlopen_404
             with self.assertRaises(urllib.error.HTTPError):
                 jm._get(jm.HF + "/missing")
         finally:
             jm.urllib.request.urlopen, jm.time.sleep = orig
-        self.assertEqual(len(sleeps), 2)                              # 404 is not retried
+        self.assertEqual(len(sleeps), 2)  # 404 is not retried
 
     def test_cli_argument_rules(self):
         with self.assertRaises(SystemExit):
-            jm.main(["--push-only"])                                  # needs --push-clean
+            jm.main(["--push-only"])  # needs --push-clean
         with self.assertRaises(SystemExit):
-            jm.main(["--out", "x.jsonl"])                             # moderation needs --model
+            jm.main(["--out", "x.jsonl"])  # moderation needs --model
         for flag in ("--dry-run", "--prune", "--overwrite", "--include-review", "--private"):
             with self.subTest(flag=flag), self.assertRaises(SystemExit):
-                jm.main(["--model", "m", flag])                       # would quietly moderate for real
+                jm.main(["--model", "m", flag])  # would quietly moderate for real
         for bad in ("not a repo", "CrowdGPT-Clean", "a/b/c", "me/-x", "me/x.", "/me/x"):
             with self.subTest(bad=bad), self.assertRaises(SystemExit):
                 jm.main(["--push-only", "--push-clean", bad])

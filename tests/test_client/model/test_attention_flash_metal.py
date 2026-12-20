@@ -13,6 +13,7 @@ falls back to the chunked-backward SDPA kernel, so the forward never fails over 
 
 Run:  python3 -m unittest tests.test_attention_flash_metal -v
 """
+
 import os
 import sys
 import unittest
@@ -29,8 +30,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import client  # noqa: E402
 
 MPS = torch.device("mps")
-_ON_MPS = unittest.skipUnless(torch.backends.mps.is_available() and client.kernels._FLASH_METAL_OK,
-                              "needs MPS with compile_shader and torch.library.custom_op")
+_ON_MPS = unittest.skipUnless(
+    torch.backends.mps.is_available() and client.kernels._FLASH_METAL_OK,
+    "needs MPS with compile_shader and torch.library.custom_op",
+)
 
 
 def _qkv(B=2, H=16, KV=4, T=256, D=96, seed=0):
@@ -40,7 +43,9 @@ def _qkv(B=2, H=16, KV=4, T=256, D=96, seed=0):
 
 def _reference(q, k, v):
     h = q.size(1)
-    return F.scaled_dot_product_attention(q, client.kernels._expand_kv_heads(k, h), client.kernels._expand_kv_heads(v, h), is_causal=True)
+    return F.scaled_dot_product_attention(
+        q, client.kernels._expand_kv_heads(k, h), client.kernels._expand_kv_heads(v, h), is_causal=True
+    )
 
 
 def _grads(fn, q, k, v, go):
@@ -86,7 +91,7 @@ class FlashMetalTest(unittest.TestCase):
         q, k, v = (t.to(MPS) for t in _qkv(T=64))
         o = client.kernels._attn_flash_metal(q, k, v)
         self.assertEqual(o.shape, q.shape)
-        self.assertTrue(o.transpose(1, 2).is_contiguous())    # wo(o.transpose(1, 2).view(B, T, C)) copies nothing
+        self.assertTrue(o.transpose(1, 2).is_contiguous())  # wo(o.transpose(1, 2).view(B, T, C)) copies nothing
 
     def test_no_graph_breaks_inside_a_compiled_function(self):
         q, k, v = (t.to(MPS).requires_grad_(True) for t in _qkv(T=64))
@@ -141,23 +146,43 @@ class OrderTest(unittest.TestCase):
 
     def test_default_on_mps_ahead_of_the_chunked_backward(self):
         # +3.7% end to end over sdpa_chunkbwd on an M1 Max (production shape, 3 rounds).
-        with mock.patch.object(client.kernels, "_SDPA_GQA", True), mock.patch.object(client.kernels, "_FLASH_METAL_OK", True), \
-                mock.patch.object(client.kernels, "_MLX_METAL_OK", False), mock.patch.object(client.config, "HEAD_DIM", 96):
-            self.assertEqual(client.kernel_select._attn_default_order(MPS), ["flash_metal", "sdpa_chunkbwd", "sdpa", "sdpa_expanded"])
+        with (
+            mock.patch.object(client.kernels, "_SDPA_GQA", True),
+            mock.patch.object(client.kernels, "_FLASH_METAL_OK", True),
+            mock.patch.object(client.kernels, "_MLX_METAL_OK", False),
+            mock.patch.object(client.config, "HEAD_DIM", 96),
+        ):
+            self.assertEqual(
+                client.kernel_select._attn_default_order(MPS), ["flash_metal", "sdpa_chunkbwd", "sdpa", "sdpa_expanded"]
+            )
 
     def test_not_the_default_when_the_shader_is_unavailable(self):
-        with mock.patch.object(client.kernels, "_SDPA_GQA", True), mock.patch.object(client.kernels, "_FLASH_METAL_OK", False), \
-                mock.patch.object(client.kernels, "_MLX_METAL_OK", False), mock.patch.object(client.config, "HEAD_DIM", 96):
+        with (
+            mock.patch.object(client.kernels, "_SDPA_GQA", True),
+            mock.patch.object(client.kernels, "_FLASH_METAL_OK", False),
+            mock.patch.object(client.kernels, "_MLX_METAL_OK", False),
+            mock.patch.object(client.config, "HEAD_DIM", 96),
+        ):
             self.assertEqual(client.kernel_select._attn_default_order(MPS), ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"])
 
     def test_not_the_default_for_other_head_dims(self):
-        with mock.patch.object(client.kernels, "_SDPA_GQA", True), mock.patch.object(client.kernels, "_FLASH_METAL_OK", True), \
-                mock.patch.object(client.kernels, "_MLX_METAL_OK", False), mock.patch.object(client.config, "HEAD_DIM", 64):
+        with (
+            mock.patch.object(client.kernels, "_SDPA_GQA", True),
+            mock.patch.object(client.kernels, "_FLASH_METAL_OK", True),
+            mock.patch.object(client.kernels, "_MLX_METAL_OK", False),
+            mock.patch.object(client.config, "HEAD_DIM", 64),
+        ):
             self.assertEqual(client.kernel_select._attn_default_order(MPS), ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"])
 
     def test_fastest_policy_times_it_on_mps(self):
-        with mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "fastest"}), \
-                mock.patch.object(client.kernel_select, "_attn_probe", side_effect=lambda n, *a, **kw: 0.01 if n == "flash_metal" else 0.02):
+        with (
+            mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "fastest"}),
+            mock.patch.object(
+                client.kernel_select,
+                "_attn_probe",
+                side_effect=lambda n, *a, **kw: 0.01 if n == "flash_metal" else 0.02,
+            ),
+        ):
             self.assertEqual(client.kernel_select._select_attention(MPS, 64), "flash_metal")
 
     def test_cpu_unchanged(self):

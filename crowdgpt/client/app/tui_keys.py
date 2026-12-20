@@ -1,4 +1,5 @@
 """The terminal dashboard's keyboard controls, on POSIX and Windows."""
+
 import os, sys, threading, time
 
 
@@ -9,10 +10,12 @@ except Exception:
 
 try:
     import termios, tty, select
+
     _POSIX_KEYS = True
 except Exception:
     termios = tty = select = None
     _POSIX_KEYS = False
+
 
 class DashboardKeys:
     """Keyboard controls of the dashboard: pause, resume, stop."""
@@ -46,7 +49,8 @@ class DashboardKeys:
             if self._on_toggle:
                 self._on_toggle()
         elif key == "x":
-            if getattr(self, "_on_stop_after_current", None): self._on_stop_after_current()
+            if getattr(self, "_on_stop_after_current", None):
+                self._on_stop_after_current()
         elif key in ("q", "\x03"):
             self._key_stop.set()
             if self._on_quit:

@@ -87,8 +87,7 @@ class EggrollModelTests(unittest.TestCase):
         with TORCH.inference_mode():
             fused = BENCH.forward(params, model, tokens, pert, sigma, rank)
             dense = {
-                name: value + BENCH.materialize_delta(pert, name, value, sigma, rank)
-                for name, value in params.items()
+                name: value + BENCH.materialize_delta(pert, name, value, sigma, rank) for name, value in params.items()
             }
             expected = BENCH.forward(dense, model, tokens)
         self.assertTrue(TORCH.allclose(fused, expected, atol=1e-5, rtol=1e-4))
@@ -108,18 +107,30 @@ class EggrollModelTests(unittest.TestCase):
     def test_cli_accepts_all_benchmark_flags(self):
         args = BENCH.parse_args(
             [
-                "--device", "cpu",
-                "--population", "4",
-                "--rank", "2",
-                "--sigma", "0.02",
-                "--lr", "0.05",
-                "--steps", "2",
-                "--dim", "8",
-                "--layers", "1",
-                "--heads", "2",
-                "--seq", "4",
-                "--vocab", "8",
-                "--seed", "7",
+                "--device",
+                "cpu",
+                "--population",
+                "4",
+                "--rank",
+                "2",
+                "--sigma",
+                "0.02",
+                "--lr",
+                "0.05",
+                "--steps",
+                "2",
+                "--dim",
+                "8",
+                "--layers",
+                "1",
+                "--heads",
+                "2",
+                "--seq",
+                "4",
+                "--vocab",
+                "8",
+                "--seed",
+                "7",
             ]
         )
         self.assertEqual((args.device, args.population, args.rank), ("cpu", 4, 2))

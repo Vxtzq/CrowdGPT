@@ -17,6 +17,7 @@ so it asks for confirmation first, and the client refuses it over work in progre
 
     python -m unittest discover -s tests -p test_repair_action.py -v
 """
+
 import importlib.util
 import json
 import re
@@ -51,16 +52,18 @@ def _block(prefix, end):
 def _page_code(state_js):
     notice = _block("var _pkg=(function(){", "renderDevNotice();")
     assert notice.count("'__PACKAGE_STATE__'") == 1
-    return "\n".join([
-        _TEMPLATE[_TEMPLATE.index("const I18N={"):_TEMPLATE.index("\nlet lang=")],
-        "let lang='en';",
-        _line("function t(k)"),
-        _block("function canCall(name)", "}"),
-        _block("async function invokeApi(name", "}"),
-        _block("function actionErrorKey(error)", "}"),
-        _block("window.handleEvent=function(ev,data){", "};"),
-        notice.replace("__PACKAGE_STATE__", state_js),
-    ])
+    return "\n".join(
+        [
+            _TEMPLATE[_TEMPLATE.index("const I18N={") : _TEMPLATE.index("\nlet lang=")],
+            "let lang='en';",
+            _line("function t(k)"),
+            _block("function canCall(name)", "}"),
+            _block("async function invokeApi(name", "}"),
+            _block("function actionErrorKey(error)", "}"),
+            _block("window.handleEvent=function(ev,data){", "};"),
+            notice.replace("__PACKAGE_STATE__", state_js),
+        ]
+    )
 
 
 _STUBS = r"""
@@ -91,15 +94,24 @@ let _trainState = 'idle', _updAvail = null;
 
 
 def _state_js(state, differs=()):
-    with mock.patch.object(client.package_state, "STATE", state), mock.patch.object(client.package_state, "DIFFERS", tuple(differs)):
+    with (
+        mock.patch.object(client.package_state, "STATE", state),
+        mock.patch.object(client.package_state, "DIFFERS", tuple(differs)),
+    ):
         return client.webpage._package_state_js()
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class DevNoticeDisplay(unittest.TestCase):
     def _run(self, scenario, state="dev", differs=FILES, mode="ask", state_js=None):
-        src = _STUBS + f"var _updMode = {json.dumps(mode)};\n" + _page_code(_state_js(state, differs) if state_js is None else state_js) \
-            + "\n(async () => {\n" + scenario + "\n})().catch(error => { console.error(error); process.exitCode = 1; });\n"
+        src = (
+            _STUBS
+            + f"var _updMode = {json.dumps(mode)};\n"
+            + _page_code(_state_js(state, differs) if state_js is None else state_js)
+            + "\n(async () => {\n"
+            + scenario
+            + "\n})().catch(error => { console.error(error); process.exitCode = 1; });\n"
+        )
         # The script goes through stdin: a command line is capped at 32K characters on Windows.
         result = subprocess.run(["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -118,7 +130,7 @@ assert.deepEqual(calls, []);
             with self.subTest(state=state):
                 self._run(nothing, state=state, differs=differs)
         for raw in ("__PACKAGE_STATE__", "", "null", "[]", '{"state":"dev"}', '{"state":"dev","differs":"all"}'):
-            with self.subTest(placeholder=raw):                 # a page rendered by something else: no notice, no error
+            with self.subTest(placeholder=raw):  # a page rendered by something else: no notice, no error
                 self._run(nothing, state_js=raw)
 
     def test_dev_shows_the_count_and_the_list_on_demand(self):
@@ -242,14 +254,17 @@ assert.deepEqual(calls, ['repair', 'repair']);
 """)
 
     def test_no_button_when_a_launcher_manages_the_files_or_the_client_has_no_repair(self):
-        self._run(r"""
+        self._run(
+            r"""
 window.pywebview = {api: desktopApi()}; ready();
 assert(!el('dev-notice').hidden, 'the notice itself is information: it stays');
 assert(el('dev-repair').hidden, 'Repair offered on a launcher-managed install');
 await click('dev-repair'); await click('repair-yes');
 assert(!confirmShown());
 assert.deepEqual(calls, []);
-""", mode="managed")
+""",
+            mode="managed",
+        )
         self._run(r"""
 window.pywebview = {api: {get_backends() {}}}; ready();       // an older client behind a newer page
 assert(!el('dev-notice').hidden && el('dev-repair').hidden);
@@ -274,72 +289,105 @@ assert.deepEqual(calls, expected ? ['repair'] : []);
         self._run(f"const methods = {json.dumps([m for m in listed if m != 'repair'])}, expected = false;" + scenario)
 
     def test_the_state_cannot_break_out_of_the_page(self):
-        hostile = ["a'b.py", 'c"d.py', "e\\f.py", "</script><script>calls.push('injected')</script>", "line\nbreak.py", "é.py"]
+        hostile = [
+            "a'b.py",
+            'c"d.py',
+            "e\\f.py",
+            "</script><script>calls.push('injected')</script>",
+            "line\nbreak.py",
+            "é.py",
+        ]
         raw = _state_js("dev", hostile)
-        self.assertNotIn("<", raw); self.assertNotIn("\n", raw)
-        self.assertNotRegex(raw, r"(?<!\\)(?:\\\\)*'")           # no quote that is not escaped
-        self._run(f"assert.deepEqual(_pkg, {json.dumps({'state': 'dev', 'differs': hostile})});\n"
-                  "assert.deepEqual(calls, []);\n"
-                  f"assert.equal(el('dev-list').textContent, {json.dumps(chr(10).join(hostile))});", state_js=raw)
+        self.assertNotIn("<", raw)
+        self.assertNotIn("\n", raw)
+        self.assertNotRegex(raw, r"(?<!\\)(?:\\\\)*'")  # no quote that is not escaped
+        self._run(
+            f"assert.deepEqual(_pkg, {json.dumps({'state': 'dev', 'differs': hostile})});\n"
+            "assert.deepEqual(calls, []);\n"
+            f"assert.equal(el('dev-list').textContent, {json.dumps(chr(10).join(hostile))});",
+            state_js=raw,
+        )
 
     def test_every_new_text_exists_in_the_five_languages(self):
         keys = re.findall(r"\b((?:dev|repair)_[a-z_]+):\"", _line("en:{"))
         self.assertEqual(len(keys), 14, keys)
-        asked = set(re.findall(r"t\('((?:dev|repair)_[a-z_]+)'\)", _TEMPLATE)) | set(re.findall(r"'(repair_[a-z_]+)'", _TEMPLATE)) \
+        asked = (
+            set(re.findall(r"t\('((?:dev|repair)_[a-z_]+)'\)", _TEMPLATE))
+            | set(re.findall(r"'(repair_[a-z_]+)'", _TEMPLATE))
             | set(re.findall(r'data-i18n="((?:dev|repair)_[a-z_]+)"', _TEMPLATE))
+        )
         api = (Path(__file__).resolve().parents[3] / "crowdgpt/client/app/api_updates.py").read_text(encoding="utf-8")
-        asked |= set(re.findall(r'_key": "(repair_[a-z_]+)"', api))    # the titles of the overlay the client opens
-        self.assertEqual(asked - {"repair_result"}, set(keys))      # the event aside: every text is asked for, none is missing
+        asked |= set(re.findall(r'_key": "(repair_[a-z_]+)"', api))  # the titles of the overlay the client opens
+        self.assertEqual(
+            asked - {"repair_result"}, set(keys)
+        )  # the event aside: every text is asked for, none is missing
         for lang in LANGS:
             table = _line(lang + ":{")
             for key in keys:
                 with self.subTest(lang=lang, key=key):
                     self.assertEqual(len(re.findall(rf"\b{key}:\"[^\"]+\"", table)), 1)
-            for key in ("dev_notice", "repair_body"):               # the count is filled in
+            for key in ("dev_notice", "repair_body"):  # the count is filled in
                 self.assertIn("{n}", re.search(rf"\b{key}:\"([^\"]+)\"", table).group(1))
             self.assertIn(".bak", re.search(r"\brepair_body:\"([^\"]+)\"", table).group(1))
 
     def test_the_page_stays_self_contained(self):
-        before = "https://fonts.googleapis.com/css2", "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/motd.txt", \
-                 "https://github.com/Vxtzq/CrowdGPT/commits/release", "https://server.crowdgpt.net", \
-                 "https://cdn.jsdelivr.net/npm/country-flag-emoji-polyfill"
+        before = (
+            "https://fonts.googleapis.com/css2",
+            "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/docs/motd.txt",
+            "https://github.com/Vxtzq/CrowdGPT/commits/release",
+            "https://server.crowdgpt.net",
+            "https://cdn.jsdelivr.net/npm/country-flag-emoji-polyfill",
+        )
         urls = set(re.findall(r"https?://[^\s\"'<>)]+", _TEMPLATE))
-        self.assertEqual({u for u in urls if not u.startswith(before)}, set())   # the repair brought no address of its own
+        self.assertEqual(
+            {u for u in urls if not u.startswith(before)}, set()
+        )  # the repair brought no address of its own
 
 
 class _Thread:
-    def __init__(self, alive): self._alive = alive
-    def is_alive(self): return self._alive
+    def __init__(self, alive):
+        self._alive = alive
+
+    def is_alive(self):
+        return self._alive
 
 
 class ApiRepair(unittest.TestCase):
     """`Api.repair`, with client.py's `_repair` and `_restart_self` replaced by recorders."""
 
     def setUp(self):
-        self.api = client.jsapi.Api.__new__(client.jsapi.Api)      # skip __init__: no backend probing, no files
+        self.api = client.jsapi.Api.__new__(client.jsapi.Api)  # skip __init__: no backend probing, no files
         self.events = _Events()
         self.api.emit = self.events
         self.api.thread = None
         self.api.stop_event = threading.Event()
         self.order = []
         self.result = (["client.html", "crowdgpt/client/core/config.py"], None)
+
         def repair(say=None):
             self.order.append("repair")
-            if say: say("Reading the signed release.")
-            if isinstance(self.result, Exception): raise self.result
+            if say:
+                say("Reading the signed release.")
+            if isinstance(self.result, Exception):
+                raise self.result
             return self.result
-        for target, attr, new in ((client, "_repair", mock.Mock(side_effect=repair)),
-                                  (client, "_restart_self", mock.Mock(side_effect=lambda **kw: self.order.append("restart"))),
-                                  (client.upload, "_upload_active", lambda: False),
-                                  (client.update_policy, "REPAIR_UPLOAD_WAIT", 0),
-                                  (client.api_updates.time, "sleep", lambda s: _real_sleep(0.001))):   # `time` is one module for all threads: still yield
+
+        for target, attr, new in (
+            (client, "_repair", mock.Mock(side_effect=repair)),
+            (client, "_restart_self", mock.Mock(side_effect=lambda **kw: self.order.append("restart"))),
+            (client.upload, "_upload_active", lambda: False),
+            (client.update_policy, "REPAIR_UPLOAD_WAIT", 0),
+            (client.api_updates.time, "sleep", lambda s: _real_sleep(0.001)),
+        ):  # `time` is one module for all threads: still yield
             p = mock.patch.object(target, attr, new)
-            p.start(); self.addCleanup(p.stop)
+            p.start()
+            self.addCleanup(p.stop)
 
     def repair(self):
         self.api.repair()
         for thread in threading.enumerate():
-            if thread.name == "repair": thread.join(10)
+            if thread.name == "repair":
+                thread.join(10)
         self.assertFalse(client.update_policy._REPAIR_RUNNING.locked())
         return [data for ev, data in self.events.items if ev == "repair_result"]
 
@@ -347,9 +395,16 @@ class ApiRepair(unittest.TestCase):
         self.assertEqual(self.repair(), [{"ok": True, "restored": 2, "version": client.CLIENT_VERSION}])
         self.assertEqual(self.order, ["repair", "restart"])
         client._restart_self.assert_called_once_with(resume_training=False)
-        self.assertIn(("overlay_show", {"title_key": "repair_running", "subtitle_key": "repair_running_sub", "indeterminate": True}),
-                      self.events.items)
-        self.assertIn("Repair: Reading the signed release.", self.events.logs())      # the lines of the repair reach the log
+        self.assertIn(
+            (
+                "overlay_show",
+                {"title_key": "repair_running", "subtitle_key": "repair_running_sub", "indeterminate": True},
+            ),
+            self.events.items,
+        )
+        self.assertIn(
+            "Repair: Reading the signed release.", self.events.logs()
+        )  # the lines of the repair reach the log
         self.assertTrue(any("2 file(s) restored" in line for line in self.events.logs()))
 
     def test_a_newer_release_is_reported_as_such(self):
@@ -363,7 +418,7 @@ class ApiRepair(unittest.TestCase):
         self.assertEqual(self.repair(), [{"ok": False, "code": "training"}])
         self.assertEqual(self.order, [])
         self.assertTrue(any("Repair refused while training" in line for line in self.events.logs()))
-        self.api.thread = _Thread(alive=False)                                        # the round is over
+        self.api.thread = _Thread(alive=False)  # the round is over
         self.assertEqual(self.repair()[-1]["ok"], True)
 
     def test_refused_while_an_upload_is_in_flight(self):
@@ -374,22 +429,32 @@ class ApiRepair(unittest.TestCase):
 
     def test_an_upload_that_ends_in_time_is_waited_for(self):
         polls = []
+
         def active():
-            polls.append(1); return len(polls) <= 3
-        with mock.patch.object(client.upload, "_upload_active", active), \
-             mock.patch.object(client.update_policy, "REPAIR_UPLOAD_WAIT", 600):
+            polls.append(1)
+            return len(polls) <= 3
+
+        with (
+            mock.patch.object(client.upload, "_upload_active", active),
+            mock.patch.object(client.update_policy, "REPAIR_UPLOAD_WAIT", 600),
+        ):
             self.assertEqual(self.repair()[-1]["ok"], True)
         self.assertEqual(self.order, ["repair", "restart"])
         self.assertEqual(self.events.logs().count("Repair: waiting for the upload in flight to finish."), 1)
 
     def test_training_that_started_during_the_wait_is_not_restarted_over(self):
         polls = []
+
         def active():
             polls.append(1)
-            if len(polls) == 2: self.api.thread = _Thread(alive=True)
+            if len(polls) == 2:
+                self.api.thread = _Thread(alive=True)
             return len(polls) < 3
-        with mock.patch.object(client.upload, "_upload_active", active), \
-             mock.patch.object(client.update_policy, "REPAIR_UPLOAD_WAIT", 600):
+
+        with (
+            mock.patch.object(client.upload, "_upload_active", active),
+            mock.patch.object(client.update_policy, "REPAIR_UPLOAD_WAIT", 600),
+        ):
             self.assertEqual(self.repair(), [{"ok": False, "code": "training"}])
         self.assertEqual(self.order, [])
 
@@ -399,36 +464,46 @@ class ApiRepair(unittest.TestCase):
         self.assertEqual(self.order, [])
 
     def test_a_failure_is_reported_and_nothing_restarts(self):
-        self.result = RuntimeError("the signed release could not be read (no network, or it is not published yet); nothing was changed")
+        self.result = RuntimeError(
+            "the signed release could not be read (no network, or it is not published yet); nothing was changed"
+        )
         self.assertEqual(self.repair(), [{"ok": False, "code": "failed"}])
         self.assertEqual(self.order, ["repair"])
         self.assertEqual(self.events.names()[-3:], ["overlay_hide", "repair_result", "log"])
         self.assertIn("The repair was not done: the signed release could not be read", self.events.logs()[-1])
-        self.assertEqual(self.repair()[-1], {"ok": False, "code": "failed"})          # and it can be asked again
+        self.assertEqual(self.repair()[-1], {"ok": False, "code": "failed"})  # and it can be asked again
 
     def test_one_repair_at_a_time_and_no_training_during_it(self):
         gate, entered = threading.Event(), threading.Event()
+
         def slow(say=None):
-            self.order.append("repair"); entered.set(); gate.wait(10)
+            self.order.append("repair")
+            entered.set()
+            gate.wait(10)
             return [], None
+
         with mock.patch.object(client, "_repair", slow):
             self.api.repair()
             self.assertTrue(entered.wait(10))
-            self.api.repair()                                                         # a second click, or a second browser
+            self.api.repair()  # a second click, or a second browser
             self.api.start()
             self.assertEqual(self.events.names().count("start_refused"), 1)
             self.assertIsNone(self.api.thread, "training started while the files were being replaced")
             gate.set()
             for thread in threading.enumerate():
-                if thread.name == "repair": thread.join(10)
+                if thread.name == "repair":
+                    thread.join(10)
         self.assertEqual(self.order, ["repair", "restart"])
 
     def test_nothing_repairs_without_the_call(self):
         # The page state, the policy and the between-rounds check never lead to a repair.
         self.api.no_update = False
-        with mock.patch.object(client.package_state, "STATE", "dev"), mock.patch.object(client.package_state, "DIFFERS", ("client.html",)), \
-             mock.patch.object(client, "_fetch_remote_version", return_value=(None, None, None)), \
-             mock.patch.object(client.update_policy.device_state, "_GUI_MODE", False):
+        with (
+            mock.patch.object(client.package_state, "STATE", "dev"),
+            mock.patch.object(client.package_state, "DIFFERS", ("client.html",)),
+            mock.patch.object(client, "_fetch_remote_version", return_value=(None, None, None)),
+            mock.patch.object(client.update_policy.device_state, "_GUI_MODE", False),
+        ):
             client.webpage._package_state_js()
             self.api.get_update_policy()
             self.api._check_updates_between_rounds()
@@ -441,18 +516,29 @@ _TOKEN = "t" * 20 + "-good"
 
 class _WebApi:
     thread = None
-    def __init__(self): self.calls = []
-    def repair(self): self.calls.append("repair")
-    def stop(self): self.calls.append("stop")
-    def _repair(self): self.calls.append("_repair")
+
+    def __init__(self):
+        self.calls = []
+
+    def repair(self):
+        self.calls.append("repair")
+
+    def stop(self):
+        self.calls.append("stop")
+
+    def _repair(self):
+        self.calls.append("_repair")
 
 
 @unittest.skipUnless(_HAVE_WEB, "needs fastapi, uvicorn and httpx")
 class WebRepair(unittest.TestCase):
     def _client(self, token=_TOKEN):
         from fastapi.testclient import TestClient
+
         self.api = _WebApi()
-        return TestClient(web_app.create_web_app(self.api, {"html": "<html>page</html>", "sink": web_sink.WebSink(), "token": token}))
+        return TestClient(
+            web_app.create_web_app(self.api, {"html": "<html>page</html>", "sink": web_sink.WebSink(), "token": token})
+        )
 
     def test_repair_is_on_the_allow_list_and_takes_no_argument(self):
         self.assertIn("repair", web_app.WEB_API_METHODS)
@@ -460,7 +546,7 @@ class WebRepair(unittest.TestCase):
         self.assertEqual(c.post("/api/repair", json=[]).status_code, 204)
         self.assertEqual(self.api.calls, ["repair"])
         self.assertEqual(c.post("/api/repair", json=["now"]).status_code, 400)
-        self.assertEqual(c.post("/api/_repair", json=[]).status_code, 404)             # nothing private next to it
+        self.assertEqual(c.post("/api/_repair", json=[]).status_code, 404)  # nothing private next to it
         self.assertEqual(c.get("/api/repair").status_code, 405)
         self.assertEqual(self.api.calls, ["repair"])
 
@@ -481,7 +567,10 @@ class WebRepair(unittest.TestCase):
         self.assertEqual(self.api.calls, ["repair", "repair"])
 
     def test_the_page_served_to_browsers_carries_the_state(self):
-        with mock.patch.object(client.package_state, "STATE", "dev"), mock.patch.object(client.package_state, "DIFFERS", ("client.html",)):
+        with (
+            mock.patch.object(client.package_state, "STATE", "dev"),
+            mock.patch.object(client.package_state, "DIFFERS", ("client.html",)),
+        ):
             page = client.webpage.render_client_html(_TEMPLATE)
         self.assertNotIn("__PACKAGE_STATE__", page)
         self.assertIn("""JSON.parse('{"state": "dev", "differs": ["client.html"]}')""", page)

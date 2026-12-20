@@ -4,6 +4,7 @@ MPS has no float64, so `_wte_row_mean` may not accumulate in fp64 there.
 
 Run:  python3 -m unittest discover -s tests -v
 """
+
 import sys
 import unittest
 from pathlib import Path

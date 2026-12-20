@@ -3,6 +3,7 @@
 `main` is the development branch and `release` holds signed releases only (docs/guides/release-signing.md).
 A client, the installers and the image workflows must follow `release`; nothing here needs the network.
 """
+
 import re
 import sys
 import unittest
@@ -52,7 +53,7 @@ class InstallerTest(unittest.TestCase):
         self.assertIn("git merge-base --is-ancestor HEAD origin/release", sh)
         self.assertIn("git merge-base --is-ancestor HEAD origin/release", bat)
         # the fetch comes first, so that origin/release exists when the ownership is decided
-        self.assertLess(sh.index('git fetch --all --prune --tags'), sh.index("--is-ancestor"))
+        self.assertLess(sh.index("git fetch --all --prune --tags"), sh.index("--is-ancestor"))
         self.assertLess(bat.index("git fetch --all --prune --tags"), bat.index("--is-ancestor"))
         self.assertLess(sh.index("--is-ancestor"), sh.index('"$OWNED" -eq 1 && "$BRANCH" == "main"'))
         self.assertLess(bat.index("--is-ancestor"), bat.index('if defined OWNED if "!BRANCH!"=="main"'))
@@ -67,7 +68,7 @@ class InstallerTest(unittest.TestCase):
         for line in bat[start:end].splitlines():
             if line.lstrip().upper().startswith("REM "):
                 continue
-            plain = re.sub(r'"[^"]*"', "", line).replace("^(", "").replace("^)", "")   # a ")" in quotes is safe
+            plain = re.sub(r'"[^"]*"', "", line).replace("^(", "").replace("^)", "")  # a ")" in quotes is safe
             if (depth > 0 or "(" in plain) and re.search(r"%(CD|REPO_DIR|TEMP)%", plain):
                 offenders.append(line.strip())
             depth += plain.count("(") - plain.count(")")
@@ -88,7 +89,9 @@ class InstallerTest(unittest.TestCase):
         self.assertLess(bat.index("local changes detected"), bat.index("git checkout -q -B !BRANCH!"))
 
     def test_the_install_commands_fetch_the_installer_from_release(self):
-        pages = sorted(p.relative_to(REPO).as_posix() for p in (REPO / "docs").glob("**/install/index.html"))   # the site, in every language
+        pages = sorted(
+            p.relative_to(REPO).as_posix() for p in (REPO / "docs").glob("**/install/index.html")
+        )  # the site, in every language
         self.assertIn("docs/install/index.html", pages)
         for name in ("README.md", "docs/easy_install.md", *pages):
             text = (REPO / name).read_text(encoding="utf-8")
@@ -99,8 +102,14 @@ class InstallerTest(unittest.TestCase):
 
 class ReleasePushDocsTest(unittest.TestCase):
     def test_a_release_is_pushed_to_main_and_release_in_one_atomic_push(self):
-        names = ("SECURITY.md", "docs/guides/release-signing.md", "README.md", "docs/guides/autoupdate.md",
-                 "docs/CHANGELOG.md", "scripts/sign_release.py")
+        names = (
+            "SECURITY.md",
+            "docs/guides/release-signing.md",
+            "README.md",
+            "docs/guides/autoupdate.md",
+            "docs/CHANGELOG.md",
+            "scripts/sign_release.py",
+        )
         for name in names:
             text = (REPO / name).read_text(encoding="utf-8")
             flat = re.sub(r"[\s#]+", " ", text)
@@ -115,8 +124,8 @@ class WorkflowTest(unittest.TestCase):
 
     def test_the_signature_check_runs_on_release_and_pull_requests_targeting_it(self):
         text = self.read("checks.yml")
-        step = text[text.index("name: Release signature matches client files"):]
-        step = step[:step.index("run: python scripts/sign_release.py verify")]
+        step = text[text.index("name: Release signature matches client files") :]
+        step = step[: step.index("run: python scripts/sign_release.py verify")]
         self.assertIn("github.ref == 'refs/heads/release'", step)
         self.assertIn("github.event_name == 'push' || github.event_name == 'workflow_dispatch'", step)
         self.assertIn("github.base_ref == 'release'", step)

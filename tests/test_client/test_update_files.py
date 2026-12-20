@@ -6,6 +6,7 @@ file, and is now a module of the crowdgpt.client package, which client.py brings
 version at start (tests/test_client/test_package.py). A manifest that still carries the old
 `sha256_clientsparse` key must not bring the third file back.
 """
+
 import hashlib
 import sys
 from pathlib import Path
@@ -38,6 +39,7 @@ class _Resp:
 
 class _Requests:
     """Serves files by URL suffix."""
+
     def __init__(self, files):
         self.files = files
 
@@ -51,6 +53,7 @@ class _Requests:
 class UpdateShipsTheCodecTest(unittest.TestCase):
     def setUp(self):
         import client
+
         self.C = client
         self._saved = (client.requests, client._apply_update, client.__file__)
 
@@ -67,7 +70,7 @@ class UpdateShipsTheCodecTest(unittest.TestCase):
         self.assertEqual(got, (CODE, HTML))
 
     def test_an_old_style_pin_does_not_bring_back_a_third_file(self):
-        self._http()                                      # serves no crowd_sparse.py: asking for it would fail
+        self._http()  # serves no crowd_sparse.py: asking for it would fail
         self.C._REMOTE_EXTRA["crowd_sparse.py"] = SHA(SPARSE)
         self.assertEqual(self.C._download_new_client("9.9", SHA(CODE), SHA(HTML)), (CODE, HTML))
 
@@ -77,8 +80,9 @@ class UpdateShipsTheCodecTest(unittest.TestCase):
 
     def test_apply_update_writes_two_files_and_keeps_backups(self):
         import tempfile
+
         tmp = Path(tempfile.mkdtemp())
-        self.C.__file__ = str(tmp / "client.py")          # _apply_update writes next to this
+        self.C.__file__ = str(tmp / "client.py")  # _apply_update writes next to this
         (tmp / "client.py").write_text("old\n")
         self.assertTrue(self.C._apply_update((CODE, HTML)))
         self.assertEqual((tmp / "client.py").read_text(), CODE)
@@ -88,6 +92,7 @@ class UpdateShipsTheCodecTest(unittest.TestCase):
 
     def test_apply_update_ignores_what_follows_the_two_files(self):
         import tempfile
+
         tmp = Path(tempfile.mkdtemp())
         self.C.__file__ = str(tmp / "client.py")
         self.assertTrue(self.C._apply_update((CODE, HTML, SPARSE)))
@@ -96,6 +101,7 @@ class UpdateShipsTheCodecTest(unittest.TestCase):
 
     def test_apply_update_refuses_fewer_than_two_files(self):
         import tempfile
+
         tmp = Path(tempfile.mkdtemp())
         self.C.__file__ = str(tmp / "client.py")
         self.assertFalse(self.C._apply_update((CODE,)))
@@ -105,8 +111,9 @@ class UpdateShipsTheCodecTest(unittest.TestCase):
         """It must not raise at submit time; it must fall back and say so once."""
         package = sys.modules.get(CODEC.rpartition(".")[0])
         saved, attr = sys.modules.get(CODEC), getattr(package, "sparse", None)
-        sys.modules[CODEC] = None                        # makes importing the codec raise
-        if attr is not None: del package.sparse          # `from crowdgpt.client.transfer import sparse` would find it there
+        sys.modules[CODEC] = None  # makes importing the codec raise
+        if attr is not None:
+            del package.sparse  # `from crowdgpt.client.transfer import sparse` would find it there
         try:
             self.C.sparse_delta._SPARSE.update(cfg=None, key=("unset",), _reported=False)
             self.assertIsNone(self.C.sparse_delta._sparse_config(0.03))
@@ -116,15 +123,24 @@ class UpdateShipsTheCodecTest(unittest.TestCase):
                 sys.modules[CODEC] = saved
             else:
                 sys.modules.pop(CODEC, None)
-            if attr is not None: package.sparse = attr
+            if attr is not None:
+                package.sparse = attr
             self.C.sparse_delta._SPARSE.update(cfg=None, key=("unset",), _reported=False)
 
 
 class ManifestTest(unittest.TestCase):
     def test_the_new_field_round_trips(self):
         import client
-        man = (b"4.8\nsha256_clientpy: " + b"a" * 64 + b"\nsha256_clienthtml: " + b"b" * 64 +
-               b"\nsha256_clientsparse: " + b"c" * 64 + b"\nexpires: 2027-05-30\n")
+
+        man = (
+            b"4.8\nsha256_clientpy: "
+            + b"a" * 64
+            + b"\nsha256_clienthtml: "
+            + b"b" * 64
+            + b"\nsha256_clientsparse: "
+            + b"c" * 64
+            + b"\nexpires: 2027-05-30\n"
+        )
         m = client._parse_manifest(man)
         self.assertEqual(m["sha256_clientsparse"], "c" * 64)
         self.assertEqual(m["version"], "4.8")

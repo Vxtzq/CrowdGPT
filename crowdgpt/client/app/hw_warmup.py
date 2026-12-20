@@ -1,4 +1,5 @@
 """Hardware warm-up at desktop start: cached probe, background refresh, update check."""
+
 import logging, os, threading, time
 import torch
 
@@ -28,20 +29,26 @@ def _prewarm_gpu(api):
             return
         t0 = time.time()
         with torch.cuda.device(dev):
-            a = torch.zeros(16, 16, device=dev); float((a @ a).sum().item()); del a
+            a = torch.zeros(16, 16, device=dev)
+            float((a @ a).sum().item())
+            del a
         torch.cuda.empty_cache()
         log.info(f"[gpu] ready in {time.time() - t0:.1f}s")
     except Exception as e:
         log.warning(f"[gpu] pre-warm skipped: {e}")
+
 
 def _load_hw_cache():
     """Fill the backend cache from the last hardware probe on disk, so the page lists backends at once."""
     cached = hwprobe._hw_cache_load()
     if cached:
         hwprobe._HW_PROBE["data"] = cached
-        hwprobe._BACKEND_CACHE.update(available=dict(cached.get("available") or {"cpu": True}),
-                              gpus=list(cached.get("gpus") or []),
-                              preferred=cached.get("preferred") or "cpu")
+        hwprobe._BACKEND_CACHE.update(
+            available=dict(cached.get("available") or {"cpu": True}),
+            gpus=list(cached.get("gpus") or []),
+            preferred=cached.get("preferred") or "cpu",
+        )
+
 
 def _hw_warmup(api, check_updates):
     """Probe the hardware and check for an update. The heavy part is a CHILD
@@ -54,10 +61,15 @@ def _hw_warmup(api, check_updates):
     try:
         if check_updates and not upload._upload_active() and not update_policy._REPAIR_RUNNING.locked():
             _m = update_policy._update_mode()
-            if _m == "ask": update_policy._offer_update(api.emit)
+            if _m == "ask":
+                update_policy._offer_update(api.emit)
             elif _m == "auto" and launcher.check_for_update():
                 # Nothing runs at start, but check anyway: a restart must never cut a round or an upload.
-                if (getattr(api, "thread", None) is not None and api.thread.is_alive()) or upload._upload_active() or update_policy._REPAIR_RUNNING.locked():
+                if (
+                    (getattr(api, "thread", None) is not None and api.thread.is_alive())
+                    or upload._upload_active()
+                    or update_policy._REPAIR_RUNNING.locked()
+                ):
                     log.info("[update] new version installed; it takes over at the next round boundary or start")
                 else:
                     log.info("[update] new version installed; restarting")
@@ -65,6 +77,7 @@ def _hw_warmup(api, check_updates):
     except Exception:
         pass
     hwprobe._WARMUP["active"] = False
+
 
 def _start_hw_warmup(api, check_updates):
     threading.Thread(target=_hw_warmup, args=(api, check_updates), daemon=True, name="hw-warmup").start()

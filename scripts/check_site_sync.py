@@ -20,6 +20,7 @@ Usage::
 Exit codes: 0 consistent, 1 website/ changed without docs/, 2 the comparison
 could not be made (a guard that cannot look must not report success).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -64,8 +65,7 @@ def violations(changed) -> list:
 
 def _git(args, cwd: str) -> tuple:
     try:
-        proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True,
-                              text=True, check=False)
+        proc = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=False)
     except OSError as exc:
         return 1, "", str(exc)
     return proc.returncode, proc.stdout, proc.stderr
@@ -88,13 +88,11 @@ def changed_paths(base: str, *, cwd: str = ".") -> list:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Fail a website/ change that has no docs/ counterpart.")
-    parser.add_argument("--base", default="origin/main",
-                        help="commit or ref to compare HEAD against")
-    parser.add_argument("--paths", nargs="*", default=None,
-                        help="check these paths instead of asking git "
-                             "(used by the tests)")
+    parser = argparse.ArgumentParser(description="Fail a website/ change that has no docs/ counterpart.")
+    parser.add_argument("--base", default="origin/main", help="commit or ref to compare HEAD against")
+    parser.add_argument(
+        "--paths", nargs="*", default=None, help="check these paths instead of asking git (used by the tests)"
+    )
     parser.add_argument("--cwd", default=".", help="repository to inspect")
     args = parser.parse_args(argv)
 
@@ -108,14 +106,12 @@ def main(argv=None) -> int:
             changed = changed_paths(args.base, cwd=args.cwd)
         except RuntimeError as exc:
             print(f"could not compare against {args.base!r}: {exc}", file=sys.stderr)
-            print("this guard fails closed: fix the base ref and re-run.",
-                  file=sys.stderr)
+            print("this guard fails closed: fix the base ref and re-run.", file=sys.stderr)
             return 2
 
     bad = violations(changed)
     if bad:
-        print(MESSAGE.format(paths="\n".join(f"  {p}" for p in bad)),
-              file=sys.stderr)
+        print(MESSAGE.format(paths="\n".join(f"  {p}" for p in bad)), file=sys.stderr)
         return 1
     print(f"{len(changed)} changed path(s); website/ and docs/ are consistent")
     return 0

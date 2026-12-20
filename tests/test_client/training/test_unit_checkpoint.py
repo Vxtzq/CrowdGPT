@@ -54,8 +54,9 @@ class UnitCheckpointTest(unittest.TestCase):
             optimizer.zero_grad(set_to_none=True)
 
     def save(self, checkpoint, model, optimizers, step):
-        checkpoint.maybe_save(model, optimizers, micro_step=step, tt=4 * step,
-                              loss_sum=5, loss_sq=7, loss_count=step, opt_steps=step)
+        checkpoint.maybe_save(
+            model, optimizers, micro_step=step, tt=4 * step, loss_sum=5, loss_sq=7, loss_count=step, opt_steps=step
+        )
 
     def assert_round_trip(self, device, interval, accumulation):
         model, optimizers = self.unit(device)
@@ -68,10 +69,17 @@ class UnitCheckpointTest(unittest.TestCase):
 
         fresh, restored = self.unit(device)
         resumed = client.unit_checkpoint.UnitCheckpoint("task", interval)
-        self.assertEqual(resumed.load(fresh, restored), {
-            "micro_step": step, "tokens": 4 * step, "loss_sum": 5, "loss_sq": 7,
-            "loss_count": step, "opt_steps": step,
-        })
+        self.assertEqual(
+            resumed.load(fresh, restored),
+            {
+                "micro_step": step,
+                "tokens": 4 * step,
+                "loss_sum": 5,
+                "loss_sq": 7,
+                "loss_count": step,
+                "opt_steps": step,
+            },
+        )
         self.assertEqual(len(restored[0].opts), 2)
         children = (*optimizers[0].opts, optimizers[1])
         restored_children = (*restored[0].opts, restored[1])
@@ -94,9 +102,16 @@ class UnitCheckpointTest(unittest.TestCase):
         same = lambda m: [torch.optim.AdamW([m.first]), torch.optim.AdamW([m.second])]
         resumes = {
             "count": (lambda m: [torch.optim.AdamW([m.first, m.second])], "now [('AdamW', 2)]", False),
-            "type": (lambda m: [torch.optim.AdamW([m.first]), torch.optim.SGD([m.second], lr=0.1)], "('SGD', 1)", False),
-            "shape": (lambda m: [torch.optim.AdamW([m.first]), torch.optim.AdamW([torch.nn.Parameter(torch.zeros(3))])],
-                      "optimizer layout changed", False),
+            "type": (
+                lambda m: [torch.optim.AdamW([m.first]), torch.optim.SGD([m.second], lr=0.1)],
+                "('SGD', 1)",
+                False,
+            ),
+            "shape": (
+                lambda m: [torch.optim.AdamW([m.first]), torch.optim.AdamW([torch.nn.Parameter(torch.zeros(3))])],
+                "optimizer layout changed",
+                False,
+            ),
             "missing state": (same, "optimizer state for 1 of 2 optimizers", True),
         }
         source, optimizers = self.unit()
@@ -160,7 +175,9 @@ class UnitCheckpointTest(unittest.TestCase):
                 for step in range(1, 6):
                     self.save(checkpoint, model, optimizers, step)
                     exists = checkpoint.path.exists()
-                    saved.append(torch.load(checkpoint.path, weights_only=True)["counters"]["micro_step"] if exists else None)
+                    saved.append(
+                        torch.load(checkpoint.path, weights_only=True)["counters"]["micro_step"] if exists else None
+                    )
                 self.assertEqual(saved, expected)
 
         self.save(client.unit_checkpoint.UnitCheckpoint("disabled", 1), model, optimizers, 1)

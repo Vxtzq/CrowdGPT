@@ -11,6 +11,7 @@ Anything it does not cover falls back to flash_metal (and from there to the chun
 
 Run:  python3 -m unittest tests.test_client.model.test_attention_mlx_metal -v
 """
+
 import os
 import sys
 import unittest
@@ -27,8 +28,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import client  # noqa: E402
 
 MPS = torch.device("mps")
-_ON_MPS = unittest.skipUnless(torch.backends.mps.is_available() and client.kernels._MLX_METAL_OK,
-                              "needs MPS with compile_shader and torch.library.custom_op")
+_ON_MPS = unittest.skipUnless(
+    torch.backends.mps.is_available() and client.kernels._MLX_METAL_OK,
+    "needs MPS with compile_shader and torch.library.custom_op",
+)
 
 
 def _qkv(B=2, H=16, KV=4, T=256, D=96, seed=0):
@@ -38,7 +41,9 @@ def _qkv(B=2, H=16, KV=4, T=256, D=96, seed=0):
 
 def _reference(q, k, v):
     h = q.size(1)
-    return F.scaled_dot_product_attention(q, client.kernels._expand_kv_heads(k, h), client.kernels._expand_kv_heads(v, h), is_causal=True)
+    return F.scaled_dot_product_attention(
+        q, client.kernels._expand_kv_heads(k, h), client.kernels._expand_kv_heads(v, h), is_causal=True
+    )
 
 
 def _grads(fn, q, k, v, go):
@@ -61,14 +66,14 @@ class MlxMetalTest(unittest.TestCase):
             self.assertLess(_rel(g, w), tol, name)
 
     def test_passes_the_setup_check_with_gradients_past_one_block(self):
-        client.kernel_select._attn_probe("mlx_metal", MPS, 2048, torch.float32)      # raises if dq/dk/dv are off
+        client.kernel_select._attn_probe("mlx_metal", MPS, 2048, torch.float32)  # raises if dq/dk/dv are off
 
     def test_matches_float64_within_one_block(self):
         q, k, v = _qkv(T=256)
         self.check(q, k, v, torch.randn(q.shape))
 
     def test_matches_float64_across_blocks_and_the_diagonal(self):
-        q, k, v = _qkv(B=1, T=1536)                     # three 512-row blocks: six block pairs
+        q, k, v = _qkv(B=1, T=1536)  # three 512-row blocks: six block pairs
         self.check(q, k, v, torch.randn(q.shape))
 
     def test_one_query_head_per_kv_head(self):
@@ -91,7 +96,7 @@ class MlxMetalTest(unittest.TestCase):
         q, k, v = (t.to(MPS) for t in _qkv(T=64))
         o = client.kernels._attn_mlx_metal(q, k, v)
         self.assertEqual(o.shape, q.shape)
-        self.assertTrue(o.transpose(1, 2).is_contiguous())    # wo(o.transpose(1, 2).view(B, T, C)) copies nothing
+        self.assertTrue(o.transpose(1, 2).is_contiguous())  # wo(o.transpose(1, 2).view(B, T, C)) copies nothing
 
     def test_no_graph_breaks_inside_a_compiled_function(self):
         q, k, v = (t.to(MPS).requires_grad_(True) for t in _qkv(T=64))
@@ -149,16 +154,22 @@ class OrderTest(unittest.TestCase):
         self.assertIn("mlx_metal", client.kernels._ATTN_FORCEABLE)
 
     def _order_on(self, chip):
-        with mock.patch.object(client.kernels, "_SDPA_GQA", True), mock.patch.object(client.kernels, "_FLASH_METAL_OK", True), \
-                mock.patch.object(client.kernels, "_MLX_METAL_OK", True), mock.patch.object(client.config, "HEAD_DIM", 96), \
-                mock.patch.object(client.kernel_select, "_apple_chip_name", return_value=chip):
+        with (
+            mock.patch.object(client.kernels, "_SDPA_GQA", True),
+            mock.patch.object(client.kernels, "_FLASH_METAL_OK", True),
+            mock.patch.object(client.kernels, "_MLX_METAL_OK", True),
+            mock.patch.object(client.config, "HEAD_DIM", 96),
+            mock.patch.object(client.kernel_select, "_apple_chip_name", return_value=chip),
+        ):
             return client.kernel_select._attn_default_order(MPS)
 
     def test_default_on_max_and_ultra_ahead_of_flash_metal(self):
         # +11.5% end to end over flash_metal on an M1 Max (production shape, 4 rounds); its GEMM tiles are
         # MLX's pick for Max-class GPUs.
         for chip in ("Apple M1 Max", "Apple M2 Ultra"):
-            self.assertEqual(self._order_on(chip), ["mlx_metal", "flash_metal", "sdpa_chunkbwd", "sdpa", "sdpa_expanded"], chip)
+            self.assertEqual(
+                self._order_on(chip), ["mlx_metal", "flash_metal", "sdpa_chunkbwd", "sdpa", "sdpa_expanded"], chip
+            )
 
     def test_other_chips_keep_flash_metal_until_measured(self):
         for chip in ("Apple M1", "Apple M2 Pro", ""):
@@ -168,9 +179,15 @@ class OrderTest(unittest.TestCase):
         self.assertIsInstance(client.kernel_select._apple_chip_name(), str)
 
     def test_not_the_default_when_its_shaders_are_unavailable(self):
-        with mock.patch.object(client.kernels, "_SDPA_GQA", True), mock.patch.object(client.kernels, "_FLASH_METAL_OK", True), \
-                mock.patch.object(client.kernels, "_MLX_METAL_OK", False), mock.patch.object(client.config, "HEAD_DIM", 96):
-            self.assertEqual(client.kernel_select._attn_default_order(MPS), ["flash_metal", "sdpa_chunkbwd", "sdpa", "sdpa_expanded"])
+        with (
+            mock.patch.object(client.kernels, "_SDPA_GQA", True),
+            mock.patch.object(client.kernels, "_FLASH_METAL_OK", True),
+            mock.patch.object(client.kernels, "_MLX_METAL_OK", False),
+            mock.patch.object(client.config, "HEAD_DIM", 96),
+        ):
+            self.assertEqual(
+                client.kernel_select._attn_default_order(MPS), ["flash_metal", "sdpa_chunkbwd", "sdpa", "sdpa_expanded"]
+            )
 
     def test_cpu_unchanged(self):
         self.assertEqual(client.kernel_select._attn_default_order(torch.device("cpu")), ["sdpa", "sdpa_expanded"])

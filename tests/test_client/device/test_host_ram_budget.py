@@ -2,6 +2,7 @@
 
 Run:  python3 -m unittest tests.test_host_ram_budget -v
 """
+
 import sys
 import unittest
 from pathlib import Path
@@ -15,7 +16,7 @@ except ImportError as _missing:  # pragma: no cover
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import client  # noqa: E402
 
-GIB = 1024 ** 3
+GIB = 1024**3
 HEAD = client.config.VOCAB_SIZE * client.config.DIM
 
 
@@ -102,13 +103,15 @@ class FitsTest(unittest.TestCase):
     def test_guard_disabled_always_fits(self):
         with mock.patch.dict(client.os.environ, {"CROWDGPT_HOST_RAM_GUARD": "0"}):
             self.assertFalse(client.offload_plan._host_ram_guard_enabled())
-            self.assertTrue(client.offload_plan._host_ram_fits(10 ** 12, avail=0))
+            self.assertTrue(client.offload_plan._host_ram_fits(10**12, avail=0))
 
     def test_reserve_env_override(self):
         with mock.patch.dict(client.os.environ, {"CROWDGPT_HOST_RAM_RESERVE_GB": "3.5"}):
             self.assertEqual(client.offload_plan._host_ram_reserve_bytes(), int(3.5 * GIB))
         with mock.patch.dict(client.os.environ, {"CROWDGPT_HOST_RAM_RESERVE_GB": "bogus"}):
-            self.assertEqual(client.offload_plan._host_ram_reserve_bytes(), int(client.config.HOST_RAM_RESERVE_GB * GIB))
+            self.assertEqual(
+                client.offload_plan._host_ram_reserve_bytes(), int(client.config.HOST_RAM_RESERVE_GB * GIB)
+            )
 
 
 class LadderGuardTest(unittest.TestCase):
@@ -116,8 +119,10 @@ class LadderGuardTest(unittest.TestCase):
         model = _StubModel()
         ladder = client.degrade_ladder.DegradeLadder(model)
         emit = _Emit()
-        with mock.patch.object(client.offload_plan, "_available_training_ram", return_value=1 * GIB), \
-             mock.patch.object(client.accel, "_clear_accel_cache"):
+        with (
+            mock.patch.object(client.offload_plan, "_available_training_ram", return_value=1 * GIB),
+            mock.patch.object(client.accel, "_clear_accel_cache"),
+        ):
             self.assertTrue(ladder.step_down(emit))
         # Rungs 1-3 skipped (placement untouched); the loss-chunk rung still applies.
         self.assertEqual(model.calls, [])
@@ -129,8 +134,10 @@ class LadderGuardTest(unittest.TestCase):
     def test_rung_applies_when_ram_is_plentiful(self):
         model = _StubModel()
         ladder = client.degrade_ladder.DegradeLadder(model)
-        with mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB), \
-             mock.patch.object(client.accel, "_clear_accel_cache"):
+        with (
+            mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB),
+            mock.patch.object(client.accel, "_clear_accel_cache"),
+        ):
             self.assertTrue(ladder.step_down(_Emit()))
         self.assertEqual(model.calls, [("force_head_cpu",)])
         self.assertFalse(model.head_on_gpu)
@@ -138,16 +145,18 @@ class LadderGuardTest(unittest.TestCase):
     def _last_rung(self, avail_gib):
         model = _StubModel(head_on_gpu=False, gpu_layers=0)
         ladder = client.degrade_ladder.DegradeLadder(model)
-        ladder.stage = 5                                     # rungs 1-5 already taken
+        ladder.stage = 5  # rungs 1-5 already taken
         emit = _Emit()
-        with mock.patch.object(client.offload_plan, "_available_training_ram", return_value=int(avail_gib * GIB)), \
-             mock.patch.object(client.accel, "_clear_accel_cache"):
+        with (
+            mock.patch.object(client.offload_plan, "_available_training_ram", return_value=int(avail_gib * GIB)),
+            mock.patch.object(client.accel, "_clear_accel_cache"),
+        ):
             stepped = ladder.step_down(emit)
         return model, stepped, emit
 
     def test_cpu_only_rung_is_skipped_when_it_would_exceed_the_reserve(self):
         model, stepped, emit = self._last_rung(1)
-        self.assertFalse(stepped)                            # nothing left to try: the round gives up
+        self.assertFalse(stepped)  # nothing left to try: the round gives up
         self.assertNotIn(("to_cpu_only",), model.calls)
         self.assertIn("rung 6 (CPU-only) would exceed the RAM reserve", emit.text())
 
@@ -163,6 +172,7 @@ class PostBuildGuardTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import inspect
+
         cls.src = inspect.getsource(client.rounds.run_single_round_wrapper)
 
     def test_guard_sits_between_model_build_and_first_use(self):
@@ -173,14 +183,18 @@ class PostBuildGuardTest(unittest.TestCase):
         self.assertLess(build, guard)
         self.assertLess(guard, first_use)
         block = src[build:first_use]
-        for name in ("heap._trim_heap()", "offload_plan._model_host_ram_bytes(",
-                     "offload_plan._host_ram_allocated_now_bytes(", "offload_plan._available_training_ram()",
-                     "Host RAM guard"):
+        for name in (
+            "heap._trim_heap()",
+            "offload_plan._model_host_ram_bytes(",
+            "offload_plan._host_ram_allocated_now_bytes(",
+            "offload_plan._available_training_ram()",
+            "Host RAM guard",
+        ):
             self.assertIn(name, block)
 
     def test_guard_warns_but_does_not_abort_after_model_build(self):
         src = self.src
-        block = src[src.index("offload_plan._host_ram_fits("):src.index("iew = ie.view(")]
+        block = src[src.index("offload_plan._host_ram_fits(") : src.index("iew = ie.view(")]
         self.assertNotIn("raise errors.CohortAbort(", block)
         self.assertIn("continuing because the model is already built", block)
         self.assertNotIn("if cohort_mode:", block)
@@ -188,15 +202,19 @@ class PostBuildGuardTest(unittest.TestCase):
 
 class OffloadGateTest(unittest.TestCase):
     def _ok(self, avail_gib):
-        with mock.patch.object(client.optim_capability, "_predict_optim", return_value="adamw32"), \
-             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=int(avail_gib * GIB)), \
-             mock.patch.dict(client.os.environ, {"CROWDGPT_OPTIM_OFFLOAD": "auto"}):
+        with (
+            mock.patch.object(client.optim_capability, "_predict_optim", return_value="adamw32"),
+            mock.patch.object(client.offload_plan, "_available_training_ram", return_value=int(avail_gib * GIB)),
+            mock.patch.dict(client.os.environ, {"CROWDGPT_OPTIM_OFFLOAD": "auto"}),
+        ):
             return client.offload_plan._optim_offload_ok("CUDA", torch.device("cuda", 0), None)
 
     def test_gate_charges_worst_case_engram_moments(self):
-        need = (client.offload_plan._optim_offload_host_bytes()
-                + (client.config.EXPECTED_ENGRAM_SIZE * 8 if client.config.ENGRAM_ACTIVE else 0)
-                + int(client.config.OFFLOAD_HOST_MARGIN_GB * GIB))
+        need = (
+            client.offload_plan._optim_offload_host_bytes()
+            + (client.config.EXPECTED_ENGRAM_SIZE * 8 if client.config.ENGRAM_ACTIVE else 0)
+            + int(client.config.OFFLOAD_HOST_MARGIN_GB * GIB)
+        )
         self.assertFalse(self._ok(need / GIB - 1))
         self.assertTrue(self._ok(need / GIB + 1))
 
@@ -210,38 +228,52 @@ class RssTest(unittest.TestCase):
         self.assertGreater(client.heap._rss_gb(), 0.0)
 
 
-
 class CompileProbeTest(unittest.TestCase):
     def test_inductor_skipped_without_triton_on_cuda(self):
         import importlib.util
         import types
+
         if importlib.util.find_spec("triton") is not None:
             self.skipTest("triton installed; probe would not skip")
         block = mock.Mock()
-        model = types.SimpleNamespace(
-            blocks=[block], main_device=torch.device("cuda", 0), gpu_layer_set={0})
+        model = types.SimpleNamespace(blocks=[block], main_device=torch.device("cuda", 0), gpu_layer_set={0})
         with mock.patch.object(client.compiling, "_compile_backend", return_value="inductor"):
             self.assertFalse(client.compiling._apply_block_compile(model, 1, 16))
         block.compile.assert_not_called()
         self.assertEqual(model._compile_status, "off (no triton)")
+
 
 class AllocatorConfTest(unittest.TestCase):
     def test_expandable_segments_off_on_rocm(self):
         # Fresh-interpreter check: client.py sets the allocator conf at import,
         # before any CUDA allocation in this process could mask the default.
         import subprocess
-        code = ("import client, os, torch;"
-                "print(os.environ.get('PYTORCH_CUDA_ALLOC_CONF',''));"
-                "print(os.environ.get('PYTORCH_ALLOC_CONF',''));"
-                "print('hip' if getattr(torch.version,'hip',None) else 'nohip')")
-        env = {k: v for k, v in client.os.environ.items()
-               if k not in ("PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_ALLOC_CONF", "PYTORCH_HIP_ALLOC_CONF")}
-        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                           cwd=str(Path(client.__file__).resolve().parent), env=env, timeout=120)
+
+        code = (
+            "import client, os, torch;"
+            "print(os.environ.get('PYTORCH_CUDA_ALLOC_CONF',''));"
+            "print(os.environ.get('PYTORCH_ALLOC_CONF',''));"
+            "print('hip' if getattr(torch.version,'hip',None) else 'nohip')"
+        )
+        env = {
+            k: v
+            for k, v in client.os.environ.items()
+            if k not in ("PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_ALLOC_CONF", "PYTORCH_HIP_ALLOC_CONF")
+        }
+        r = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            cwd=str(Path(client.__file__).resolve().parent),
+            env=env,
+            timeout=120,
+        )
         self.assertEqual(r.returncode, 0, r.stderr[-500:])
         cuda_conf, alloc_conf, flavor = r.stdout.strip().splitlines()[-3:]
         want = "expandable_segments:False" if flavor == "hip" else "expandable_segments:True"
         self.assertEqual(cuda_conf, want)
         self.assertEqual(alloc_conf, want)
+
+
 if __name__ == "__main__":
     unittest.main()

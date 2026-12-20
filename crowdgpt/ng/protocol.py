@@ -192,10 +192,14 @@ def generate_keypair() -> tuple[str, str]:
         format=serialization.PrivateFormat.Raw,
         encryption_algorithm=serialization.NoEncryption(),
     ).hex()
-    public_hex = private.public_key().public_bytes(
-        encoding=serialization.Encoding.Raw,
-        format=serialization.PublicFormat.Raw,
-    ).hex()
+    public_hex = (
+        private.public_key()
+        .public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        .hex()
+    )
     return private_hex, public_hex
 
 
@@ -208,10 +212,14 @@ def sign_payload(payload: Mapping[str, Any], private_key_hex: str, signer: str) 
     private = private_cls.from_private_bytes(bytes.fromhex(private_key_hex))
     from cryptography.hazmat.primitives import serialization
 
-    public_hex = private.public_key().public_bytes(
-        encoding=serialization.Encoding.Raw,
-        format=serialization.PublicFormat.Raw,
-    ).hex()
+    public_hex = (
+        private.public_key()
+        .public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        .hex()
+    )
     signature = private.sign(canonical_bytes(payload)).hex()
     return {
         "payload": dict(payload),
@@ -900,14 +908,15 @@ class RoundRecord:
         return RoundRecord(
             **{
                 **{field.name: getattr(self, field.name) for field in fields(self) if field.name != "certificate"},
-                "certificate": tuple(
-                    {"node": node, "pubkey": pubkey, "sig": sig} for node, pubkey, sig in signatures
-                ),
+                "certificate": tuple({"node": node, "pubkey": pubkey, "sig": sig} for node, pubkey, sig in signatures),
             }
         )
 
 
-FIELDS = {cls: [field.name for field in fields(cls)] for cls in (Ticket, StepReceipt, EvalResult, CheckpointRef, NodeRecord, RoundRecord)}
+FIELDS = {
+    cls: [field.name for field in fields(cls)]
+    for cls in (Ticket, StepReceipt, EvalResult, CheckpointRef, NodeRecord, RoundRecord)
+}
 
 
 def new_ticket_id() -> str:

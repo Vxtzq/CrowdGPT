@@ -4,6 +4,7 @@ The cases that matter most are the ones a release would get wrong quietly: a sec
 of the same version, a note that slips HTML onto crowdgpt.net, a page edited by hand around the
 generated part, and the signed release files, which the tool must never write.
 """
+
 from __future__ import annotations
 
 import os
@@ -220,21 +221,21 @@ class RenderTest(_Repo):
     def test_render_fills_every_language_and_keeps_the_hand_written_parts(self):
         self.note("332.fixed.md", "Slow uploads work.")
         written = cl.render(self.root)
-        self.assertEqual(len(written), len(cl.LANGS) + 1)   # the pages and the feed
+        self.assertEqual(len(written), len(cl.LANGS) + 1)  # the pages and the feed
         en = (self.root / "docs" / "changelog" / "index.html").read_text()
         self.assertIn("Hand-written title", en)
         self.assertIn("Hand-written footer", en)
         self.assertNotIn(">old<", en)
-        self.assertIn('id="v4-32"', en)                     # client.py says 4.32 is next
+        self.assertIn('id="v4-32"', en)  # client.py says 4.32 is next
         self.assertIn("Not released yet", en)
         self.assertIn('<time datetime="2026-12-16">16 December 2026</time>', en)
         self.assertIn('<a href="#v4-31">4.31, 16 Dec</a>', en)
-        self.assertIn("Older versions are in the", en)      # 4.24 is not the first version
+        self.assertIn("Older versions are in the", en)  # 4.24 is not the first version
         pt = (self.root / "docs" / "pt" / "changelog" / "index.html").read_text()
         self.assertIn("16 de dezembro de 2026", pt)
         self.assertIn("Corrigido", pt)
         self.assertIn('<ul lang="en">', pt)
-        self.assertEqual(cl.render(self.root), [])          # nothing left to change
+        self.assertEqual(cl.render(self.root), [])  # nothing left to change
 
     def test_render_needs_the_markers(self):
         (self.root / "docs" / "fr" / "changelog" / "index.html").write_text("<html>no markers</html>")
@@ -253,8 +254,15 @@ class RenderTest(_Repo):
         self.assertIn("Next version", en)
 
     def test_dates_read_naturally_in_each_language(self):
-        want = {"en": "16 December 2026", "pt": "16 de dezembro de 2026", "es": "16 de diciembre de 2026",
-                "fr": "16 décembre 2026", "de": "16. Dezember 2026", "zh": "2026年12月16日", "ja": "2026年12月16日"}
+        want = {
+            "en": "16 December 2026",
+            "pt": "16 de dezembro de 2026",
+            "es": "16 de diciembre de 2026",
+            "fr": "16 décembre 2026",
+            "de": "16. Dezember 2026",
+            "zh": "2026年12月16日",
+            "ja": "2026年12月16日",
+        }
         for lang, text in want.items():
             self.assertEqual(cl.nice_date("2026-12-16", lang), text)
 
@@ -279,7 +287,8 @@ class RenderTest(_Repo):
         for rel, text in signed.items():
             self.assertEqual((self.root / rel).read_text(), text)
         allowed = ("CHANGELOG.md", "changes/next/", "docs/changelog/") + tuple(
-            f"docs/{s['dir']}changelog/" for s in cl.LANGS.values())
+            f"docs/{s['dir']}changelog/" for s in cl.LANGS.values()
+        )
         for path in written:
             self.assertTrue(path.relative_to(self.root).as_posix().startswith(allowed), path)
 
@@ -310,7 +319,7 @@ class ServerTest(_Repo):
         pt = self.page("pt")
         self.assertIn('href="#client">Cliente</a>', pt)
         self.assertIn('href="#server">Servidor</a>', pt)
-        self.assertEqual(cl.render(self.root), [])          # nothing left to change
+        self.assertEqual(cl.render(self.root), [])  # nothing left to change
 
     def test_server_anchors_never_clash_with_client_ones(self):
         self.server(SERVER.replace("3.1", "4.31"))
@@ -358,13 +367,30 @@ class ServerTest(_Repo):
 class SideListTest(unittest.TestCase):
     """The list of versions beside the page: recent release lines one by one, the rest grouped."""
 
-    NUMBERS = ["4.13.1", "4.13.0", "4.12", "4.11", "4.10", "4.9", "4.8", "4.7", "4.6",
-               "4.5", "4.4", "3.1", "3.0", "2.0", "1", "0.5"]
+    NUMBERS = [
+        "4.13.1",
+        "4.13.0",
+        "4.12",
+        "4.11",
+        "4.10",
+        "4.9",
+        "4.8",
+        "4.7",
+        "4.6",
+        "4.5",
+        "4.4",
+        "3.1",
+        "3.0",
+        "2.0",
+        "1",
+        "0.5",
+    ]
 
     def items(self, lang="en"):
         text = "# Changelog\n\n" + "".join(
             f"## {n} - 2026-12-{31 - i:02d}\n\nNo notes were kept for this version.\n\n"
-            for i, n in enumerate(self.NUMBERS))
+            for i, n in enumerate(self.NUMBERS)
+        )
         return cl.toc_items(cl.parse_changelog(text)[1], lang)
 
     def test_a_version_and_its_fixes_are_one_line(self):
@@ -390,10 +416,18 @@ class SideListTest(unittest.TestCase):
 @unittest.skipUnless(shutil.which("git"), "needs git")
 class _GitRepo(_Repo):
     def git(self, *args):
-        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-                   GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
-        return subprocess.run(["git", *args], cwd=self.root, env=env, check=True,
-                              capture_output=True, text=True).stdout.strip()
+        env = dict(
+            os.environ,
+            GIT_AUTHOR_NAME="t",
+            GIT_AUTHOR_EMAIL="t@t",
+            GIT_COMMITTER_NAME="t",
+            GIT_COMMITTER_EMAIL="t@t",
+            GIT_CONFIG_GLOBAL=os.devnull,
+            GIT_CONFIG_SYSTEM=os.devnull,
+        )
+        return subprocess.run(
+            ["git", *args], cwd=self.root, env=env, check=True, capture_output=True, text=True
+        ).stdout.strip()
 
     def commit(self, files, title="change"):
         for rel, text in files.items():
@@ -436,8 +470,14 @@ class UnnotedCommitsTest(_GitRepo):
         self.sign("4.31", "Client v4.31")
 
     def sign(self, number, title):
-        return self.commit({"client.py": f'CLIENT_VERSION = "{number}"\n', "docs/version.txt": f"{number}\nsha256: x\n",
-                            "docs/version.txt.sig": f"signature of {number} {title}\n"}, title)
+        return self.commit(
+            {
+                "client.py": f'CLIENT_VERSION = "{number}"\n',
+                "docs/version.txt": f"{number}\nsha256: x\n",
+                "docs/version.txt.sig": f"signature of {number} {title}\n",
+            },
+            title,
+        )
 
     def release(self, number, signed):
         cl.release(number, "2026-12-20", self.root, signed=signed)
@@ -449,8 +489,15 @@ class UnnotedCommitsTest(_GitRepo):
         self.commit({"client.py": "c"}, "swap predictions and loss cards")
         self.commit({"installer.py": "d"}, "Remove the old welcome page")
         top = self.release("4.32", self.sign("4.32", "Client v4.32"))
-        self.assertEqual(top.items, {"new": ["Add loss chart selector."], "changed": ["Swap predictions and loss cards."],
-                                     "fixed": ["Fix UI renderer memory growth."], "removed": ["Remove the old welcome page."]})
+        self.assertEqual(
+            top.items,
+            {
+                "new": ["Add loss chart selector."],
+                "changed": ["Swap predictions and loss cards."],
+                "fixed": ["Fix UI renderer memory growth."],
+                "removed": ["Remove the old welcome page."],
+            },
+        )
         self.assertEqual(top.note, "")
 
     def test_titles_that_say_nothing_or_touch_nothing_people_run_are_left_out(self):

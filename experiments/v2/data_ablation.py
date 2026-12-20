@@ -4,6 +4,7 @@ FineWeb-Edu is quality-filtered but not deduplicated. This measures the duplicat
 rate of the corpus at 128-token granularity and then trains identical arms on the
 raw stream versus the deduplicated stream at fixed compute.
 """
+
 import hashlib, os, sys, time
 import numpy as np
 import torch
@@ -22,20 +23,28 @@ n_chunks = train.size // CHUNK
 raw_bytes = np.asarray(train[: n_chunks * CHUNK]).tobytes()
 seen, keep = set(), []
 for i in range(n_chunks):
-    h = hashlib.blake2b(raw_bytes[i * CHUNK * 2:(i + 1) * CHUNK * 2], digest_size=8).digest()
+    h = hashlib.blake2b(raw_bytes[i * CHUNK * 2 : (i + 1) * CHUNK * 2], digest_size=8).digest()
     if h not in seen:
-        seen.add(h); keep.append(i)
+        seen.add(h)
+        keep.append(i)
 dup_rate = 1.0 - len(keep) / n_chunks
-dedup = np.concatenate([np.asarray(train[i * CHUNK:(i + 1) * CHUNK]) for i in keep])
-print(f"chunks {n_chunks:,}  unique {len(keep):,}  duplicate rate {dup_rate:.2%}  "
-      f"tokens {n_chunks*CHUNK:,} -> {dedup.size:,}  ({time.perf_counter()-t0:.1f}s)", flush=True)
+dedup = np.concatenate([np.asarray(train[i * CHUNK : (i + 1) * CHUNK]) for i in keep])
+print(
+    f"chunks {n_chunks:,}  unique {len(keep):,}  duplicate rate {dup_rate:.2%}  "
+    f"tokens {n_chunks * CHUNK:,} -> {dedup.size:,}  ({time.perf_counter() - t0:.1f}s)",
+    flush=True,
+)
 
 
 class Block(nn.Module):
     def __init__(self):
         super().__init__()
-        self.ln1 = nn.LayerNorm(D); self.qkv = nn.Linear(D, 3 * D); self.proj = nn.Linear(D, D)
-        self.ln2 = nn.LayerNorm(D); self.up = nn.Linear(D, 4 * D); self.down = nn.Linear(4 * D, D)
+        self.ln1 = nn.LayerNorm(D)
+        self.qkv = nn.Linear(D, 3 * D)
+        self.proj = nn.Linear(D, D)
+        self.ln2 = nn.LayerNorm(D)
+        self.up = nn.Linear(D, 4 * D)
+        self.down = nn.Linear(4 * D, D)
 
     def forward(self, x):
         b, t, _ = x.shape
@@ -68,16 +77,20 @@ class Tiny(nn.Module):
 def get(stream, seed, step):
     g = torch.Generator().manual_seed(seed * 1_000_003 + step)
     off = torch.randint(0, stream.size - T - 1, (B,), generator=g).numpy()
-    x = np.stack([stream[o:o + T] for o in off]).astype(np.int64)
-    y = np.stack([stream[o + 1:o + T + 1] for o in off]).astype(np.int64)
+    x = np.stack([stream[o : o + T] for o in off]).astype(np.int64)
+    y = np.stack([stream[o + 1 : o + T + 1] for o in off]).astype(np.int64)
     return torch.from_numpy(x).to(DEV), torch.from_numpy(y).to(DEV)
 
 
 EVAL = []
 for i in range(8):
     o = i * (T + 1)
-    EVAL.append((torch.from_numpy(np.stack([val[o:o + T]]).astype(np.int64)).to(DEV),
-                 torch.from_numpy(np.stack([val[o + 1:o + T + 1]]).astype(np.int64)).to(DEV)))
+    EVAL.append(
+        (
+            torch.from_numpy(np.stack([val[o : o + T]]).astype(np.int64)).to(DEV),
+            torch.from_numpy(np.stack([val[o + 1 : o + T + 1]]).astype(np.int64)).to(DEV),
+        )
+    )
 
 
 def ce(logits, y):
@@ -85,11 +98,13 @@ def ce(logits, y):
 
 
 def evaluate(m):
-    m.eval(); tot = 0.0
+    m.eval()
+    tot = 0.0
     with torch.no_grad():
         for x, y in EVAL:
             tot += float(ce(m(x), y))
-    m.train(); return tot / len(EVAL)
+    m.train()
+    return tot / len(EVAL)
 
 
 def run(label, stream, seed):
@@ -107,12 +122,15 @@ def run(label, stream, seed):
         if (s + 1) % (STEPS // 4) == 0:
             curve.append(evaluate(m))
     toks = STEPS * B * T
-    print(f"{label:6s} eval {['%.4f' % c for c in curve]}  final {curve[-1]:.4f}  "
-          f"{toks/(time.perf_counter()-t0):9,.0f} tok/s  {time.perf_counter()-t0:5.1f}s", flush=True)
+    print(
+        f"{label:6s} eval {['%.4f' % c for c in curve]}  final {curve[-1]:.4f}  "
+        f"{toks / (time.perf_counter() - t0):9,.0f} tok/s  {time.perf_counter() - t0:5.1f}s",
+        flush=True,
+    )
     return curve[-1]
 
 
-print(f"L={Lh} d={D} V={V}  steps={STEPS}  tokens/arm={STEPS*B*T:,}", flush=True)
+print(f"L={Lh} d={D} V={V}  steps={STEPS}  tokens/arm={STEPS * B * T:,}", flush=True)
 for seed in (0, 1):
     a = run(f"raw{seed}", train, seed)
     b = run(f"dedup{seed}", dedup, seed)

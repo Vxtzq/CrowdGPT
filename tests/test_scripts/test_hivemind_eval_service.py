@@ -116,8 +116,9 @@ def open_test_job(coord: lcs.LossCheckCoordinator, job_id: str = "job-1") -> lcs
     )
 
 
-def receipt_for(job: lcs.LossCheckJob, *, evaluator_id: str = "eval-a", key: bytes = KEY_A,
-                before: float = 3.0, after: float = 2.9) -> lc.LossCheckReceipt:
+def receipt_for(
+    job: lcs.LossCheckJob, *, evaluator_id: str = "eval-a", key: bytes = KEY_A, before: float = 3.0, after: float = 2.9
+) -> lc.LossCheckReceipt:
     starts = tuple(lc.heldout_windows(len(TOKENS), job.window, job.n, job.seed))
     receipt = lc.LossCheckReceipt(
         evaluator_id=evaluator_id,
@@ -202,12 +203,15 @@ class TestConfigParsing(unittest.TestCase):
 
     def test_eval_fn_must_be_callable(self) -> None:
         with self.assertRaises(ValueError):
-            hes.ServiceConfig(state_path=Path("s.json"), evaluator_keys={"a": KEY_A},
-                              server_secret=KEY_A, eval_fn=not_callable)  # type: ignore[arg-type]
+            hes.ServiceConfig(
+                state_path=Path("s.json"), evaluator_keys={"a": KEY_A}, server_secret=KEY_A, eval_fn=not_callable
+            )  # type: ignore[arg-type]
 
     def test_invalid_route_prefix(self) -> None:
         with self.assertRaises(ValueError):
-            hes.ServiceConfig(state_path=Path("s.json"), evaluator_keys={"a": KEY_A}, server_secret=KEY_A, route_prefix="no-slash")
+            hes.ServiceConfig(
+                state_path=Path("s.json"), evaluator_keys={"a": KEY_A}, server_secret=KEY_A, route_prefix="no-slash"
+            )
 
     def test_create_router_requires_fastapi(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -225,8 +229,9 @@ class TestConfigParsing(unittest.TestCase):
         self.assertEqual(summary["evaluator_ids"], ["eval-a", "eval-b"])
         self.assertEqual(summary["server_secret_bytes"], len(SECRET))
         self.assertIsNone(summary["eval_fn"])
-        configured = hes.ServiceConfig(state_path=Path("/tmp/state.json"), evaluator_keys={"a": KEY_A},
-                                       server_secret=KEY_A, eval_fn=fake_eval)
+        configured = hes.ServiceConfig(
+            state_path=Path("/tmp/state.json"), evaluator_keys={"a": KEY_A}, server_secret=KEY_A, eval_fn=fake_eval
+        )
         self.assertEqual(configured.safe_summary()["eval_fn"], f"{__name__}:fake_eval")
 
     def test_main_print_config(self) -> None:
@@ -312,10 +317,18 @@ class TestLocalArtifacts(unittest.TestCase):
             blobs = {"base": BASE, "candidate": CANDIDATE}
             loader = hes.FileJobLoader(weights_loader=lambda p: blobs[p.stem])
             job = lcs.LossCheckJob(
-                job_id="j1", base_url=str(base), base_sha256=lc.weights_sha256(BASE),
-                candidate_url=candidate.as_uri(), candidate_sha256=lc.weights_sha256(CANDIDATE),
-                heldout_url=str(held), heldout_sha256=lc.tokens_sha256(TOKENS),
-                window=WINDOW, n=N_WINDOWS, seed=1, created_at=0.0, expires_at=1.0,
+                job_id="j1",
+                base_url=str(base),
+                base_sha256=lc.weights_sha256(BASE),
+                candidate_url=candidate.as_uri(),
+                candidate_sha256=lc.weights_sha256(CANDIDATE),
+                heldout_url=str(held),
+                heldout_sha256=lc.tokens_sha256(TOKENS),
+                window=WINDOW,
+                n=N_WINDOWS,
+                seed=1,
+                created_at=0.0,
+                expires_at=1.0,
             )
             self.assertEqual(loader(job), (BASE, CANDIDATE, TOKENS))
             broken = lcs.LossCheckJob(**{**job.__dict__, "base_sha256": "0" * 64})
@@ -391,10 +404,14 @@ class TestFakeLoaderHandler(unittest.TestCase):
             self.assertEqual(coord.required, 1)
             with self.assertRaises(ValueError):
                 coord.open_job(
-                    base_url="mem:base", base_sha256=lc.weights_sha256(BASE),
-                    candidate_url="mem:candidate", candidate_sha256=lc.weights_sha256(CANDIDATE),
-                    heldout_url="mem:heldout", heldout_sha256=lc.tokens_sha256(TOKENS),
-                    window=WINDOW, n=N_WINDOWS - 1,
+                    base_url="mem:base",
+                    base_sha256=lc.weights_sha256(BASE),
+                    candidate_url="mem:candidate",
+                    candidate_sha256=lc.weights_sha256(CANDIDATE),
+                    heldout_url="mem:heldout",
+                    heldout_sha256=lc.tokens_sha256(TOKENS),
+                    window=WINDOW,
+                    n=N_WINDOWS - 1,
                 )
             open_test_job(coord, job_id="dupe")
             with self.assertRaises(ValueError):
@@ -450,8 +467,15 @@ class TestCoordinatorEval(unittest.TestCase):
 
         def evaluator(payload: dict[str, object]) -> dict[str, object]:
             calls.append(payload)
-            return {"loss": 3, "ciLow": 2.9, "ciHigh": 3.1, "windows": 8,
-                    "manifestSha256": "ab" * 32, "modelSha256": "", "note": "internal"}
+            return {
+                "loss": 3,
+                "ciLow": 2.9,
+                "ciHigh": 3.1,
+                "windows": 8,
+                "manifestSha256": "ab" * 32,
+                "modelSha256": "",
+                "note": "internal",
+            }
 
         status, body = hes.evaluate_round(self._request(junk="ignored"), evaluator)
         self.assertEqual(status, 200)
@@ -536,26 +560,28 @@ class TestRouter(unittest.TestCase):
             router = hes.create_router(config, RecordingLoader())
             paths = sorted(route.path for route in router.routes)
             prefix = config.route_prefix
-            self.assertEqual(paths, sorted([f"{prefix}/job", f"{prefix}/receipt",
-                                            f"{prefix}/eval", f"{prefix}/gate"]))
+            self.assertEqual(paths, sorted([f"{prefix}/job", f"{prefix}/receipt", f"{prefix}/eval", f"{prefix}/gate"]))
 
     def test_eval_route_answers_the_coordinator_contract(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             config = config_for(root / "state.json")
             coord = make_coordinator(root, RecordingLoader())
-            app = hes.create_app(config, coordinator=coord,
-                                 eval_fn=lambda p: {"loss": 2.5, "ciLow": 2.4, "ciHigh": 2.6, "windows": 4})
+            app = hes.create_app(
+                config, coordinator=coord, eval_fn=lambda p: {"loss": 2.5, "ciLow": 2.4, "ciHigh": 2.6, "windows": 4}
+            )
             client = TestClient(app)
-            response = client.post(f"{config.route_prefix}/eval",
-                                   json={"round": 3, "globalStep": 7, "checkpoint": "model.bin"})
+            response = client.post(
+                f"{config.route_prefix}/eval", json={"round": 3, "globalStep": 7, "checkpoint": "model.bin"}
+            )
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["loss"], 2.5)
             self.assertEqual(response.json()["source"], "hivemind-eval-service")
 
             unevaluated = hes.create_app(config, coordinator=coord)
             response = TestClient(unevaluated).post(
-                f"{config.route_prefix}/eval", json={"round": 3, "globalStep": 7, "checkpoint": "model.bin"})
+                f"{config.route_prefix}/eval", json={"round": 3, "globalStep": 7, "checkpoint": "model.bin"}
+            )
             self.assertEqual(response.status_code, 503)
             self.assertIn("not configured", response.json()["error"])
 
@@ -570,17 +596,21 @@ class TestRouter(unittest.TestCase):
     def test_config_eval_fn_enables_the_route(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             base = config_for(Path(td) / "state.json")
-            config = hes.ServiceConfig(state_path=base.state_path, evaluator_keys=base.evaluator_keys,
-                                       server_secret=base.server_secret, eval_fn=fake_eval)
+            config = hes.ServiceConfig(
+                state_path=base.state_path,
+                evaluator_keys=base.evaluator_keys,
+                server_secret=base.server_secret,
+                eval_fn=fake_eval,
+            )
             coord = make_coordinator(Path(td), RecordingLoader())
             request = {"round": 1, "globalStep": 2, "checkpoint": "model.bin"}
             response = TestClient(hes.create_app(config, coordinator=coord)).post(
-                f"{config.route_prefix}/eval", json=request)
+                f"{config.route_prefix}/eval", json=request
+            )
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.json()["loss"], 2.5)
 
-            overridden = TestClient(hes.create_app(config, coordinator=coord,
-                                                   eval_fn=lambda p: {"loss": 9.0}))
+            overridden = TestClient(hes.create_app(config, coordinator=coord, eval_fn=lambda p: {"loss": 9.0}))
             response = overridden.post(f"{config.route_prefix}/eval", json=request)
             self.assertEqual(response.json()["loss"], 9.0)
 

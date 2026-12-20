@@ -125,13 +125,11 @@ class SoloHead(nn.Module):
         return f"dim={self.phi.in_features}, vocab={self.bias.numel()}"
 
 
-def build_solo_heads(dim: int, vocab: int, modules: int,
-                     mlp: bool = False) -> nn.ModuleDict:
+def build_solo_heads(dim: int, vocab: int, modules: int, mlp: bool = False) -> nn.ModuleDict:
     """One head per non-terminal module (the terminal module keeps the readout)."""
     if modules < 2:
         raise ValueError("SOLO needs at least two modules")
-    return nn.ModuleDict({str(k): SoloHead(dim, vocab, mlp=mlp)
-                          for k in range(modules - 1)})
+    return nn.ModuleDict({str(k): SoloHead(dim, vocab, mlp=mlp) for k in range(modules - 1)})
 
 
 def chunked_solo_ce(
@@ -158,8 +156,8 @@ def chunked_solo_ce(
     step = max(1, int(pos_step))
     total = xs.new_zeros(())
     for i in range(0, t, step):
-        x = xs[:, i:i + step, :]
-        y = ys[:, i:i + step]
+        x = xs[:, i : i + step, :]
+        y = ys[:, i : i + step]
         # No torch.nn.functional here on purpose: cross-entropy is assembled
         # from primitives so that a stubbed or monkeypatched `F` cannot change
         # what the estimator computes. logsumexp - gather IS cross-entropy and
@@ -218,7 +216,11 @@ def solo_step(
         for k in range(len(splits) - 1):
             lo, hi = splits[k]
             h = model.run_blocks(
-                h, lo, hi, use_chunked=use_chunked, use_ckpt=use_ckpt,
+                h,
+                lo,
+                hi,
+                use_chunked=use_chunked,
+                use_ckpt=use_ckpt,
                 stream_dtype=stream_dtype,
             )
             head = heads[str(k)]
@@ -227,7 +229,12 @@ def solo_step(
             w_bar = model.head_weight(stream_dtype).detach()
             proj = head.project(h)
             loss_k = chunked_solo_ce(
-                proj, w_bar, y_dev, tau=head.tau, bias=head.bias, pos_step=loss_chunk,
+                proj,
+                w_bar,
+                y_dev,
+                tau=head.tau,
+                bias=head.bias,
+                pos_step=loss_chunk,
             )
             (loss_k * loss_scale).backward()
             local.append(float(loss_k.detach()))
@@ -238,7 +245,11 @@ def solo_step(
 
         lo, hi = splits[-1]
         h = model.run_blocks(
-            h, lo, hi, use_chunked=use_chunked, use_ckpt=use_ckpt,
+            h,
+            lo,
+            hi,
+            use_chunked=use_chunked,
+            use_ckpt=use_ckpt,
             stream_dtype=stream_dtype,
         )
         h = model.ln_f(h)
@@ -258,9 +269,7 @@ class _null_ctx:
         return False
 
 
-def reference_local_gradient(
-    xs: torch.Tensor, w: torch.Tensor, ys: torch.Tensor
-) -> torch.Tensor:
+def reference_local_gradient(xs: torch.Tensor, w: torch.Tensor, ys: torch.Tensor) -> torch.Tensor:
     """``W^T delta`` for a set of hidden states, with ``delta`` from the loss.
 
     Only used by the tests and by the diagnostic that checks the local gradient
@@ -272,8 +281,7 @@ def reference_local_gradient(
     return xs.grad
 
 
-def solo_module_step(model, x, y, *, splits, module, loss_scale=1.0, loss_chunk=256,
-                     use_ckpt=True, stream_dtype=None):
+def solo_module_step(model, x, y, *, splits, module, loss_scale=1.0, loss_chunk=256, use_ckpt=True, stream_dtype=None):
     """One module-parallel step: a peer trains only module ``module`` of ``splits``.
 
     This is the shape Crowd actually runs, because its peers are independent
@@ -302,13 +310,11 @@ def solo_module_step(model, x, y, *, splits, module, loss_scale=1.0, loss_chunk=
     h = model.run_blocks(h, lo, hi, use_ckpt=use_ckpt, stream_dtype=stream_dtype)
     ydev = y.to(h.device)
     if terminal:
-        loss = chunked_solo_ce(model.ln_f(h), model.head_weight(stream_dtype), ydev,
-                               pos_step=loss_chunk)
+        loss = chunked_solo_ce(model.ln_f(h), model.head_weight(stream_dtype), ydev, pos_step=loss_chunk)
     else:
         head = heads[str(module)]
         wbar = model.head_weight(stream_dtype).detach()
-        loss = chunked_solo_ce(head.project(h), wbar, ydev, tau=head.tau, bias=head.bias,
-                               pos_step=loss_chunk)
+        loss = chunked_solo_ce(head.project(h), wbar, ydev, tau=head.tau, bias=head.bias, pos_step=loss_chunk)
     (loss * loss_scale).backward()
     return (loss * loss_scale).detach(), [float(loss.detach())]
 

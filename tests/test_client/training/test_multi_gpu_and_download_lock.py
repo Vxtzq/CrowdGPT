@@ -16,6 +16,7 @@ from types import SimpleNamespace
 try:
     import torch
     import torch.nn as nn
+
     _HAS_TORCH = True
 except ImportError:
     _HAS_TORCH = False
@@ -29,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from support.client_files import REPO, client_source  # noqa: E402
 
 CLIENT = REPO / "client.py"
-SOURCE = client_source()   # client.py and the crowdgpt.client modules as one text
+SOURCE = client_source()  # client.py and the crowdgpt.client modules as one text
 TREE = ast.parse(SOURCE)
 
 
@@ -39,7 +40,8 @@ def _load(names, ns):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name in names:
             if isinstance(node, ast.FunctionDef):
                 node.decorator_list = [
-                    d for d in node.decorator_list
+                    d
+                    for d in node.decorator_list
                     if not (isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "no_grad")
                 ]
             body.append(node)
@@ -51,15 +53,20 @@ class MultiGpuSpecTests(unittest.TestCase):
     def setUp(self):
         log = logging.getLogger("test_mgpu")
         log.addHandler(logging.NullHandler())
-        self.ns = _load(("_parse_gpus_spec", "_pin_multi_gpus", "_partition_microbatches"), {
-            "log": log,
-            "storage": SimpleNamespace(_GPU_PIN=None, _MULTI_GPU_INDICES=[]),   # the pin state lives in crowdgpt.client.core.storage
-            "_gpu_devices": lambda backend=None: [
-                (0, "RTX 4090 A", "aaa"),
-                (1, "RTX 4090 B", "bbb"),
-                (2, "RTX 4090 C", "ccc"),
-            ],
-        })
+        self.ns = _load(
+            ("_parse_gpus_spec", "_pin_multi_gpus", "_partition_microbatches"),
+            {
+                "log": log,
+                "storage": SimpleNamespace(
+                    _GPU_PIN=None, _MULTI_GPU_INDICES=[]
+                ),  # the pin state lives in crowdgpt.client.core.storage
+                "_gpu_devices": lambda backend=None: [
+                    (0, "RTX 4090 A", "aaa"),
+                    (1, "RTX 4090 B", "bbb"),
+                    (2, "RTX 4090 C", "ccc"),
+                ],
+            },
+        )
 
     def test_parse_gpus_spec_valid(self):
         parse = self.ns["_parse_gpus_spec"]
@@ -105,11 +112,17 @@ class CrossProcessDownloadLockTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="crowdgpt-lock-"))
         self.addCleanup(lambda: [p.unlink(missing_ok=True) for p in self.tmp.glob("*")] or self.tmp.rmdir())
-        self.ns = _load(("_cross_process_lock",), {
-            "os": os, "sys": sys, "time": time, "Path": Path,
-            "contextmanager": contextlib.contextmanager,
-            "msvcrt": msvcrt,
-        })
+        self.ns = _load(
+            ("_cross_process_lock",),
+            {
+                "os": os,
+                "sys": sys,
+                "time": time,
+                "Path": Path,
+                "contextmanager": contextlib.contextmanager,
+                "msvcrt": msvcrt,
+            },
+        )
 
     def test_cross_process_lock_blocks_second_process_and_honors_stop_event(self):
         lock_file = self.tmp / "weights.safetensors.lock"
@@ -137,7 +150,9 @@ os.close(fd)
 """
         proc = subprocess.Popen(
             [sys.executable, "-c", child_code],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
         )
         try:
             line = proc.stdout.readline().strip()
@@ -159,10 +174,13 @@ os.close(fd)
                 waited = time.monotonic() - t1
             self.assertGreaterEqual(waited, 0.2)
         finally:
-            try: proc.wait(timeout=10)
+            try:
+                proc.wait(timeout=10)
             finally:
-                if proc.stdout: proc.stdout.close()
-                if proc.stderr: proc.stderr.close()
+                if proc.stdout:
+                    proc.stdout.close()
+                if proc.stderr:
+                    proc.stderr.close()
 
     def test_download_lock_deduplicates_concurrent_downloaders(self):
         dest = self.tmp / "model_blob.safetensors"
@@ -185,8 +203,13 @@ os.close(fd)
             return _FakeResp()
 
         dl_ns = {
-            "os": os, "sys": sys, "time": time, "threading": threading, "Path": Path,
-            "contextmanager": contextlib.contextmanager, "msvcrt": msvcrt,
+            "os": os,
+            "sys": sys,
+            "time": time,
+            "threading": threading,
+            "Path": Path,
+            "contextmanager": contextlib.contextmanager,
+            "msvcrt": msvcrt,
             "_DOWNLOAD_LOCKS": {},
             "_DOWNLOAD_LOCKS_GUARD": threading.Lock(),
             "storage": SimpleNamespace(_PART_SUFFIX=".part"),
@@ -205,11 +228,19 @@ os.close(fd)
         out = []
         stop = threading.Event()
         t1 = threading.Thread(
-            target=lambda: out.append(dl_ns["_download_file_with_progress"](
-                "https://hf.invalid/m", dest, lambda *a: None, stop, expected_size=8)))
+            target=lambda: out.append(
+                dl_ns["_download_file_with_progress"](
+                    "https://hf.invalid/m", dest, lambda *a: None, stop, expected_size=8
+                )
+            )
+        )
         t2 = threading.Thread(
-            target=lambda: out.append(dl_ns2["_download_file_with_progress"](
-                "https://hf.invalid/m", dest, lambda *a: None, stop, expected_size=8)))
+            target=lambda: out.append(
+                dl_ns2["_download_file_with_progress"](
+                    "https://hf.invalid/m", dest, lambda *a: None, stop, expected_size=8
+                )
+            )
+        )
         t1.start()
         time.sleep(0.1)
         t2.start()
@@ -225,9 +256,12 @@ os.close(fd)
 @unittest.skipUnless(_HAS_TORCH, "requires torch")
 class MultiGpuNumericParityTests(unittest.TestCase):
     def test_parallel_microbatch_reduction_matches_single_model_dense_and_sparse(self):
-        ns = _load(("_sync_replica_weights", "_reduce_replica_grads", "_partition_microbatches"), {
-            "torch": torch,
-        })
+        ns = _load(
+            ("_sync_replica_weights", "_reduce_replica_grads", "_partition_microbatches"),
+            {
+                "torch": torch,
+            },
+        )
 
         class TinyNet(nn.Module):
             def __init__(self):

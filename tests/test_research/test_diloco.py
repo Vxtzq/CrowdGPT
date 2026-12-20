@@ -50,9 +50,9 @@ def test_min_peers_is_enforced():
 
 def test_one_stale_round_is_accepted_and_two_beyond_is_dropped():
     c = _coord(min_peers=2, max_stale_steps=2)
-    c.submit("a", 2, np.zeros(N, dtype=np.float32))      # 2 ahead: allowed
+    c.submit("a", 2, np.zeros(N, dtype=np.float32))  # 2 ahead: allowed
     assert c.peers_ready() == 1
-    c.submit("b", 3, np.zeros(N, dtype=np.float32))      # 3 ahead: dropped
+    c.submit("b", 3, np.zeros(N, dtype=np.float32))  # 3 ahead: dropped
     assert c.dropped_stale == 1 and c.peers_ready() == 1
 
 
@@ -66,7 +66,7 @@ def test_a_closed_round_cannot_be_used_again():
     with pytest.raises(DilocoRoundError):
         c.submit("late", 0, theta)
     with pytest.raises(DilocoRoundError):
-        c.finalize(theta)                                 # nothing pending
+        c.finalize(theta)  # nothing pending
 
 
 def test_outer_step_moves_toward_the_peer_average():

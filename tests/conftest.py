@@ -17,6 +17,7 @@ pytest-xdist worker):
 `pytest --show-output` sends that output to the terminal instead: every log line and message of
 the code under test, as it happens (use it with `-n 0`, workers have no terminal of their own).
 """
+
 import gc
 import io
 import os
@@ -25,7 +26,7 @@ import tempfile
 
 import pytest
 
-LOG_ENV = "CROWDGPT_TEST_OUTPUT_LOG"       # set by the main process, read by its xdist workers
+LOG_ENV = "CROWDGPT_TEST_OUTPUT_LOG"  # set by the main process, read by its xdist workers
 
 
 class _KeepOpen(io.BufferedWriter):
@@ -39,8 +40,12 @@ def _stream(raw):
 
 
 def pytest_addoption(parser):
-    parser.addoption("--show-output", action="store_true", default=False,
-                     help="print what the code under test writes to stdout/stderr instead of logging it to a file")
+    parser.addoption(
+        "--show-output",
+        action="store_true",
+        default=False,
+        help="print what the code under test writes to stdout/stderr instead of logging it to a file",
+    )
 
 
 def pytest_configure(config):
@@ -78,7 +83,8 @@ def pytest_sessionfinish(session, exitstatus):
     # what tests wrote to them would come out at interpreter exit, after pytest's summary.
     for obj in gc.get_objects():
         try:
-            if type(obj) is io.TextIOWrapper and not obj.closed and obj.writable(): obj.flush()
+            if type(obj) is io.TextIOWrapper and not obj.closed and obj.writable():
+                obj.flush()
         except (OSError, ValueError, ReferenceError):
             pass
 
@@ -95,4 +101,3 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     except OSError:
         return
     terminalreporter.write_line(f"output of the code under test: {log}   (pytest -n 0 --show-output prints it live)")
-

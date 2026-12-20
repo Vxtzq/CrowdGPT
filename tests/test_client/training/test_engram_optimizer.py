@@ -1,7 +1,8 @@
 """The engram optimizer must match torch's SparseAdam while storing far less state.
 
-    python -m unittest tests.test_engram_optimizer -v
+python -m unittest tests.test_engram_optimizer -v
 """
+
 from __future__ import annotations
 
 import unittest
@@ -39,8 +40,7 @@ class EquivalenceTest(unittest.TestCase):
                 param.grad = _sparse_grad(param, idx, values=vals.clone())
                 opt.step()
                 opt.zero_grad(set_to_none=True)
-        self.assertTrue(torch.allclose(a.weight, b.weight, atol=1e-6),
-                        (a.weight - b.weight).abs().max().item())
+        self.assertTrue(torch.allclose(a.weight, b.weight, atol=1e-6), (a.weight - b.weight).abs().max().item())
 
     def test_untouched_rows_never_move(self):
         emb = _table()
@@ -84,7 +84,7 @@ class FootprintTest(unittest.TestCase):
             idx = torch.arange(start, min(start + 100, 4096))
             emb.weight.grad = _sparse_grad(emb.weight, idx, torch.randn(idx.numel(), 8))
             opt.step()
-        nonempty = (opt.m[:opt.n].abs().sum(1) > 0).sum().item()
+        nonempty = (opt.m[: opt.n].abs().sum(1) > 0).sum().item()
         self.assertEqual(nonempty, opt.n)
 
     def test_slot_map_survives_a_state_dict(self):

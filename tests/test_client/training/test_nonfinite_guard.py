@@ -3,6 +3,7 @@
 The coordinator bans the sending subnet for 24 h on a NaN/Inf delta, so the client has to catch
 it first. Run:  PYTHONPATH=tests python -m unittest test_nonfinite_guard -v
 """
+
 import inspect
 import math
 import sys
@@ -21,11 +22,13 @@ import client  # noqa: E402
 
 class Tiny(nn.Module):
     """Dense weights plus an `engram.` table, which `_clip_base_grads` leaves out."""
+
     def __init__(self):
         super().__init__()
         torch.manual_seed(0)
         self.lin = nn.Linear(8, 8)
-        self.engram = nn.Module(); self.engram.table = nn.Embedding(16, 8, sparse=True)
+        self.engram = nn.Module()
+        self.engram.table = nn.Embedding(16, 8, sparse=True)
 
     def forward(self, x, idx):
         return (self.lin(x) + self.engram.table(idx)).pow(2).mean()
@@ -39,7 +42,8 @@ def optimizers(m):
 
 def backward(m, poison=False):
     x = torch.randn(4, 8)
-    if poison: x[0, 0] = float("nan")
+    if poison:
+        x[0, 0] = float("nan")
     m(x, torch.randint(0, 16, (4,))).backward()
 
 
@@ -49,50 +53,64 @@ def all_finite(m):
 
 class GuardTest(unittest.TestCase):
     def test_clip_returns_the_pre_clip_norm(self):
-        m = Tiny(); backward(m)
+        m = Tiny()
+        backward(m)
         n = client.gradients._clip_base_grads(m)
         self.assertTrue(torch.is_tensor(n) and math.isfinite(float(n)) and float(n) > 0)
 
     def test_a_finite_step_is_taken(self):
-        m = Tiny(); ob, oe = optimizers(m); before = m.lin.weight.detach().clone()
+        m = Tiny()
+        ob, oe = optimizers(m)
+        before = m.lin.weight.detach().clone()
         backward(m)
         self.assertTrue(client.guard._NonFiniteGuard().step(m, ob, oe))
         self.assertFalse(torch.equal(before, m.lin.weight))
 
     def test_a_nan_batch_is_skipped_and_the_weights_stay_finite(self):
-        m = Tiny(); ob, oe = optimizers(m); before = [p.detach().clone() for p in m.parameters()]
-        g = client.guard._NonFiniteGuard(); logs = []
+        m = Tiny()
+        ob, oe = optimizers(m)
+        before = [p.detach().clone() for p in m.parameters()]
+        g = client.guard._NonFiniteGuard()
+        logs = []
         backward(m, poison=True)
         self.assertTrue(g.step(m, ob, oe, emit=lambda k, v: logs.append(v), micro_step=7))
         self.assertEqual(g.skipped, 1)
-        for b, p in zip(before, m.parameters()): self.assertTrue(torch.equal(b, p))
+        for b, p in zip(before, m.parameters()):
+            self.assertTrue(torch.equal(b, p))
         self.assertTrue(all(p.grad is None for p in m.parameters()))
         self.assertIn("micro-step 7", logs[0])
-        backward(m)                                   # the next clean batch trains normally
+        backward(m)  # the next clean batch trains normally
         self.assertTrue(g.step(m, ob, oe))
         self.assertTrue(all_finite(m))
 
     def test_repeated_nan_batches_abandon_the_task(self):
-        m = Tiny(); ob, oe = optimizers(m); g = client.guard._NonFiniteGuard(limit=3)
+        m = Tiny()
+        ob, oe = optimizers(m)
+        g = client.guard._NonFiniteGuard(limit=3)
         results = []
         for _ in range(3):
-            backward(m, poison=True); results.append(g.step(m, ob, oe))
+            backward(m, poison=True)
+            results.append(g.step(m, ob, oe))
         self.assertEqual(results, [True, True, False])
         self.assertTrue(all_finite(m))
 
     def test_weights_finite_checks_every_parameter_in_chunks(self):
         m = Tiny()
         self.assertTrue(client.guard._weights_finite(m, chunk=5))
-        with torch.no_grad(): m.engram.table.weight[15, 7] = float("inf")
+        with torch.no_grad():
+            m.engram.table.weight[15, 7] = float("inf")
         self.assertFalse(client.guard._weights_finite(m, chunk=5))
 
 
 class UnguardedStepTest(unittest.TestCase):
     def test_what_one_nan_batch_does_without_the_guard(self):
         """The step `main` takes: clip, then step. Every dense weight becomes NaN."""
-        m = Tiny(); ob, oe = optimizers(m)
+        m = Tiny()
+        ob, oe = optimizers(m)
         backward(m, poison=True)
-        client.gradients._clip_base_grads(m); ob.step(); oe.step()
+        client.gradients._clip_base_grads(m)
+        ob.step()
+        oe.step()
         self.assertTrue(bool(torch.isnan(m.lin.weight).all()))
         self.assertFalse(all_finite(m))
 
@@ -102,7 +120,7 @@ class WiringTest(unittest.TestCase):
         src = inspect.getsource(client.rounds.run_single_round_wrapper)
         # Trailing arguments (e.g. emb_shared) may change; the result must be checked either way.
         self.assertEqual(src.count("if not nfg.step(model, ob, oe, emit, micro_step"), 2)
-        self.assertNotIn("_clip_base_grads(model)\n", src)   # no unguarded clip-and-step left
+        self.assertNotIn("_clip_base_grads(model)\n", src)  # no unguarded clip-and-step left
 
     def test_non_finite_weights_are_never_encoded(self):
         src = inspect.getsource(client.rounds.run_single_round_wrapper)

@@ -1,4 +1,5 @@
 """Mean and spread of a task's per-step losses, as reported to the coordinator."""
+
 import math
 
 

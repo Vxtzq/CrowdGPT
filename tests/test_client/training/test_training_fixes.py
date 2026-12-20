@@ -1,4 +1,5 @@
 """Regression tests for critical client training & v2 module bug fixes."""
+
 from __future__ import annotations
 
 import ast
@@ -14,6 +15,7 @@ except ImportError:  # the stdlib-only CI job
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from support.client_files import client_source  # noqa: E402
+
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 

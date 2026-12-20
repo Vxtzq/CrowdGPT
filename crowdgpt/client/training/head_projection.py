@@ -1,4 +1,5 @@
 """The vocabulary projection, with its input gradient summed in slices on MPS."""
+
 import torch
 import torch.nn.functional as F
 
@@ -16,12 +17,13 @@ def _splitk_grad_x(g, w, k_step=16384, force=False):
         return g @ w
     acc = torch.zeros(*g.shape[:-1], w.shape[1], dtype=g.dtype, device=g.device)
     for k in range(0, w.shape[0], k_step):
-        acc += g[..., k:k + k_step] @ w[k:k + k_step]
+        acc += g[..., k : k + k_step] @ w[k : k + k_step]
     return acc
 
 
 class _SplitKLinear(torch.autograd.Function):
     """F.linear whose input gradient goes through ``_splitk_grad_x``."""
+
     @staticmethod
     def forward(ctx, x, w):
         ctx.save_for_backward(x, w)

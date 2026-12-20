@@ -5,6 +5,7 @@ averages their weights and applies one outer Nesterov-SGD step. The only thing
 that crosses the network is that average, once per round. So the currency is
 "uploads per million tokens" and the question is what it costs in held-out loss.
 """
+
 import os, sys, time
 import numpy as np
 import torch
@@ -23,8 +24,12 @@ val = np.memmap(VAL, dtype=np.uint16, mode="r")
 class Block(nn.Module):
     def __init__(self):
         super().__init__()
-        self.ln1 = nn.LayerNorm(D); self.qkv = nn.Linear(D, 3 * D); self.proj = nn.Linear(D, D)
-        self.ln2 = nn.LayerNorm(D); self.up = nn.Linear(D, 4 * D); self.down = nn.Linear(4 * D, D)
+        self.ln1 = nn.LayerNorm(D)
+        self.qkv = nn.Linear(D, 3 * D)
+        self.proj = nn.Linear(D, D)
+        self.ln2 = nn.LayerNorm(D)
+        self.up = nn.Linear(D, 4 * D)
+        self.down = nn.Linear(4 * D, D)
 
     def forward(self, x):
         b, t, _ = x.shape
@@ -57,16 +62,20 @@ class Tiny(nn.Module):
 def batch(seed, worker):
     g = torch.Generator().manual_seed(seed * 1_000_003 + worker * 7919)
     off = torch.randint(0, train.size - T - 1, (B,), generator=g).numpy()
-    x = np.stack([train[o:o + T] for o in off]).astype(np.int64)
-    y = np.stack([train[o + 1:o + T + 1] for o in off]).astype(np.int64)
+    x = np.stack([train[o : o + T] for o in off]).astype(np.int64)
+    y = np.stack([train[o + 1 : o + T + 1] for o in off]).astype(np.int64)
     return torch.from_numpy(x).to(DEV), torch.from_numpy(y).to(DEV)
 
 
 EVAL = []
 for i in range(8):
     o = i * (T + 1)
-    EVAL.append((torch.from_numpy(np.stack([val[o:o + T]]).astype(np.int64)).to(DEV),
-                 torch.from_numpy(np.stack([val[o + 1:o + T + 1]]).astype(np.int64)).to(DEV)))
+    EVAL.append(
+        (
+            torch.from_numpy(np.stack([val[o : o + T]]).astype(np.int64)).to(DEV),
+            torch.from_numpy(np.stack([val[o + 1 : o + T + 1]]).astype(np.int64)).to(DEV),
+        )
+    )
 
 
 def ce(logits, y):
@@ -74,11 +83,13 @@ def ce(logits, y):
 
 
 def evaluate(model):
-    model.eval(); tot = 0.0
+    model.eval()
+    tot = 0.0
     with torch.no_grad():
         for x, y in EVAL:
             tot += float(ce(model(x), y))
-    model.train(); return tot / len(EVAL)
+    model.train()
+    return tot / len(EVAL)
 
 
 def run(inner_steps):
@@ -114,12 +125,18 @@ def run(inner_steps):
             curve.append(evaluate(globe))
     dt = time.perf_counter() - t0
     toks = rounds * inner_steps * K * B * T
-    print(f"inner={inner_steps:4d}  uploads={rounds:5d}  tokens={toks:,}  "
-          f"tokens/upload={toks/rounds:10,.0f}  held-out {curve[-1]:.4f}  "
-          f"{toks/dt:9,.0f} tok/s  {dt:6.1f}s", flush=True)
+    print(
+        f"inner={inner_steps:4d}  uploads={rounds:5d}  tokens={toks:,}  "
+        f"tokens/upload={toks / rounds:10,.0f}  held-out {curve[-1]:.4f}  "
+        f"{toks / dt:9,.0f} tok/s  {dt:6.1f}s",
+        flush=True,
+    )
     return curve[-1], rounds, toks
 
 
-print(f"K={K} target tokens={TARGET_TOKENS:,}  model {sum(p.numel() for p in Tiny().parameters())/1e6:.2f}M  dev={DEV}", flush=True)
+print(
+    f"K={K} target tokens={TARGET_TOKENS:,}  model {sum(p.numel() for p in Tiny().parameters()) / 1e6:.2f}M  dev={DEV}",
+    flush=True,
+)
 for inner in INNER:
     run(inner)

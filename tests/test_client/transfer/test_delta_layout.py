@@ -49,8 +49,7 @@ def test_delta_is_exactly_the_server_layout(paradigm):
     model = _Fake()
     ref = _server_vector(model).clone()
     if paradigm:
-        CP.select(paradigm, solo_modules=2, relora_rank=4, mosaic_slices=2,
-                  mosaic_local_steps=1).attach(model)
+        CP.select(paradigm, solo_modules=2, relora_rank=4, mosaic_slices=2, mosaic_local_steps=1).attach(model)
     blob = _write(model, ref)
     assert len(blob) == ref.numel() * 2, f"{paradigm or 'stock'} emitted {len(blob)} bytes"
 
@@ -76,8 +75,7 @@ def test_relora_adapter_is_folded_into_its_weight_position():
         for mod in lora.values():
             mod.A.normal_(0.0, 0.2)
             mod.B.normal_(0.0, 0.2)
-    fused = {name: mod.delta_weight().detach().reshape(-1).float().clone()
-             for name, mod in lora.items()}
+    fused = {name: mod.delta_weight().detach().reshape(-1).float().clone() for name, mod in lora.items()}
     # The writer frees each parameter as it streams it (the client discards the
     # model after a round), so the layout has to be captured first.
     layout = [(n, p.numel()) for n, p in model.named_parameters() if C.param_layout._is_server_param(n, lora)]
@@ -92,7 +90,7 @@ def test_relora_adapter_is_folded_into_its_weight_position():
         if n.endswith(".base.weight"):
             path = n[: -len(".base.weight")]
             want = fused[path]
-            got = delta[o:o + s]
+            got = delta[o : o + s]
             assert torch.allclose(got, want, atol=2e-2), f"{path}: adapter delta not in the wire vector"
             checked += 1
         o += s
@@ -106,8 +104,9 @@ def test_relora_round_survives_load_base_weights():
     obj.attach(model)
     lora = C.param_layout._lora_layers(model)
     before = {name: mod.A.detach().clone() for name, mod in lora.items()}
-    target = torch.full((sum(p.numel() for n, p in model.named_parameters()
-                              if C.param_layout._is_server_param(n, lora)),), 0.5)
+    target = torch.full(
+        (sum(p.numel() for n, p in model.named_parameters() if C.param_layout._is_server_param(n, lora)),), 0.5
+    )
     C.transformer.SotaGPT.load_base_weights(model, target)
     for n, p in model.named_parameters():
         if not C.param_layout._is_server_param(n, lora):

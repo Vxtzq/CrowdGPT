@@ -4,6 +4,7 @@ Uses the stubbed client from support.stub_client (no torch, no GPU, no network).
 
     python -m unittest discover -s tests -v
 """
+
 import argparse
 import contextlib
 import os
@@ -17,7 +18,7 @@ from unittest import mock
 
 from support.stub_client import SERVER, _Events, _FastEvent, _fast_sleep, client
 
-GIB = 1024 ** 3
+GIB = 1024**3
 
 
 def _env(**values):
@@ -57,11 +58,13 @@ class LowVramReason(unittest.TestCase):
 class LowVramFallback(unittest.TestCase):
     def _ok(self, backend="CUDA", total_gib=2.0, active=False, **env):
         props = types.SimpleNamespace(total_memory=int(total_gib * GIB))
-        with _env(**env), \
-             mock.patch.object(client.device_state, "train_backend", backend, create=True), \
-             mock.patch.object(client.device_state, "train_device", types.SimpleNamespace(index=0), create=True), \
-             mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", object() if active else None), \
-             mock.patch.object(client.torch.cuda, "get_device_properties", return_value=props, create=True):
+        with (
+            _env(**env),
+            mock.patch.object(client.device_state, "train_backend", backend, create=True),
+            mock.patch.object(client.device_state, "train_device", types.SimpleNamespace(index=0), create=True),
+            mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", object() if active else None),
+            mock.patch.object(client.torch.cuda, "get_device_properties", return_value=props, create=True),
+        ):
             return client.low_vram._low_vram_fallback_ok()
 
     def test_small_cuda_cards_switch(self):
@@ -89,31 +92,44 @@ class GuiSwitch(unittest.TestCase):
         self.api = client.jsapi.Api.__new__(client.jsapi.Api)
         self.api.emit = self.events = _Events()
         self.api.stop_event = threading.Event()
-        self.api.auth_token = "tok"; self.api.server_url = SERVER
-        self.api.selected_backend = "cuda"; self.api.vram_gb = 0.0
+        self.api.auth_token = "tok"
+        self.api.server_url = SERVER
+        self.api.selected_backend = "cuda"
+        self.api.vram_gb = 0.0
         self.api.thread = None
         self.api._vram_file = tmp / "selected_vram.json"
         self.api._check_updates_between_rounds = mock.MagicMock()
         self.patched = {}
-        for p in (mock.patch.multiple(client.backend_setup, _do_backend_setup=mock.DEFAULT, _gpu_preflight=mock.DEFAULT),
-                  mock.patch.multiple(client.vram_budget, apply_vram_override=mock.DEFAULT),
-                  mock.patch.multiple(client.hf_cache, prune_hf_cache=mock.DEFAULT),
-                  mock.patch.multiple(client.upload, _submit_delta_background=mock.DEFAULT),
-                  mock.patch.multiple(client.storage, AUTH_TOKEN_FILE=token_file)):
-            self.patched.update(p.start()); self.addCleanup(p.stop)
+        for p in (
+            mock.patch.multiple(client.backend_setup, _do_backend_setup=mock.DEFAULT, _gpu_preflight=mock.DEFAULT),
+            mock.patch.multiple(client.vram_budget, apply_vram_override=mock.DEFAULT),
+            mock.patch.multiple(client.hf_cache, prune_hf_cache=mock.DEFAULT),
+            mock.patch.multiple(client.upload, _submit_delta_background=mock.DEFAULT),
+            mock.patch.multiple(client.storage, AUTH_TOKEN_FILE=token_file),
+        ):
+            self.patched.update(p.start())
+            self.addCleanup(p.stop)
         self.patched["_gpu_preflight"].return_value = True
         self.sleep = _fast_sleep(self.api.stop_event)
-        p = mock.patch.object(client.time, "sleep", side_effect=self.sleep); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(client.time, "sleep", side_effect=self.sleep)
+        p.start()
+        self.addCleanup(p.stop)
 
     def _run(self, outcomes, fallback_ok):
         calls = []
+
         def round_fn(*a, **k):
             calls.append(1)
             outcome = outcomes[len(calls) - 1] if len(calls) <= len(outcomes) else None
-            if len(calls) >= len(outcomes): self.api.stop_event.set()
-            if outcome is not None: raise outcome
-        with mock.patch.object(client.rounds, "run_single_round_wrapper", side_effect=round_fn), \
-             mock.patch.object(client.low_vram, "_low_vram_fallback_ok", return_value=fallback_ok):
+            if len(calls) >= len(outcomes):
+                self.api.stop_event.set()
+            if outcome is not None:
+                raise outcome
+
+        with (
+            mock.patch.object(client.rounds, "run_single_round_wrapper", side_effect=round_fn),
+            mock.patch.object(client.low_vram, "_low_vram_fallback_ok", return_value=fallback_ok),
+        ):
             self.api._rs()
         return len(calls)
 
@@ -124,7 +140,7 @@ class GuiSwitch(unittest.TestCase):
         self.assertIn(("vram", {"current": client.low_vram.LOW_VRAM_GB}), self.events.items)
         self.assertIn('"vram_gb": 2.0', self.api._vram_file.read_text())
         setup = self.patched["_do_backend_setup"]
-        self.assertEqual(setup.call_count, 2)            # once at start, once more for the switch
+        self.assertEqual(setup.call_count, 2)  # once at start, once more for the switch
         self.assertEqual(setup.call_args_list[-1].args[1], client.low_vram.LOW_VRAM_GB)
         logs = self.events.logs()
         self.assertTrue(any("Switching to the low-VRAM mode" in l for l in logs), logs)
@@ -148,9 +164,11 @@ class CliSwitch(unittest.TestCase):
     """_run_headless: the switch does not spend one of the requested rounds."""
 
     def _run_cli(self, side_effect, fallback_ok, rounds=1):
-        with mock.patch.object(client.rounds, "run_single_round_wrapper", side_effect=side_effect) as run, \
-             mock.patch.object(client.low_vram, "_low_vram_fallback_ok", return_value=fallback_ok), \
-             mock.patch.object(client.upload, "_join_upload"):
+        with (
+            mock.patch.object(client.rounds, "run_single_round_wrapper", side_effect=side_effect) as run,
+            mock.patch.object(client.low_vram, "_low_vram_fallback_ok", return_value=fallback_ok),
+            mock.patch.object(client.upload, "_join_upload"),
+        ):
             rc = self._run_headless(rounds)
         return rc, run.call_count
 
@@ -158,19 +176,35 @@ class CliSwitch(unittest.TestCase):
         control = client.run_control.HeadlessRunControl(None)
         control.halt_event = _FastEvent()  # the 10 s pause between CLI rounds becomes 10 ms
         self.events = _Events()
-        args = argparse.Namespace(password=None, token="tok", anon=False, user=None, server=SERVER, backend="cpu",
-                                  vram_gb=0.0, no_tokenizer=True, dry_run=False, rounds=rounds, no_update=True)
-        patched = {client.backend_setup: dict(_do_backend_setup=mock.DEFAULT),
-                   client.vram_budget: dict(apply_vram_override=mock.DEFAULT),
-                   client.hf_cache: dict(prune_hf_cache=mock.DEFAULT),
-                   client.update_policy: dict(_check_updates_between_rounds=mock.DEFAULT),
-                   client.accounts: dict(_clear_saved_token_if_matches=mock.DEFAULT),
-                   client.upload: dict(_submit_delta_background=mock.DEFAULT)}
-        with contextlib.ExitStack() as stack, \
-             mock.patch.object(client.headless.signal, "signal"), \
-             mock.patch.object(client.time, "sleep", side_effect=(sleep := _fast_sleep(control.halt_event))), \
-             mock.patch.object(client.requests, "get", side_effect=AssertionError("no coordinator in this test")):
-            for module, names in patched.items(): stack.enter_context(mock.patch.multiple(module, **names))
+        args = argparse.Namespace(
+            password=None,
+            token="tok",
+            anon=False,
+            user=None,
+            server=SERVER,
+            backend="cpu",
+            vram_gb=0.0,
+            no_tokenizer=True,
+            dry_run=False,
+            rounds=rounds,
+            no_update=True,
+        )
+        patched = {
+            client.backend_setup: dict(_do_backend_setup=mock.DEFAULT),
+            client.vram_budget: dict(apply_vram_override=mock.DEFAULT),
+            client.hf_cache: dict(prune_hf_cache=mock.DEFAULT),
+            client.update_policy: dict(_check_updates_between_rounds=mock.DEFAULT),
+            client.accounts: dict(_clear_saved_token_if_matches=mock.DEFAULT),
+            client.upload: dict(_submit_delta_background=mock.DEFAULT),
+        }
+        with (
+            contextlib.ExitStack() as stack,
+            mock.patch.object(client.headless.signal, "signal"),
+            mock.patch.object(client.time, "sleep", side_effect=(sleep := _fast_sleep(control.halt_event))),
+            mock.patch.object(client.requests, "get", side_effect=AssertionError("no coordinator in this test")),
+        ):
+            for module, names in patched.items():
+                stack.enter_context(mock.patch.multiple(module, **names))
             rc = client.headless._run_headless(args, self.events, control=control)
         self.assertFalse(sleep.expired(), "hit the test deadline instead of stopping")
         return rc
@@ -193,8 +227,10 @@ class ActivityMonitorInLowVramMode(unittest.TestCase):
         monitor = client.autopause.UserActivityMonitor(stop, _Events())
         monitor.interval_s = 0.01
         monitor.samples_needed = 10_000
-        with mock.patch.object(client.offload_plan, "_available_training_ram", return_value=0), \
-             mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", object()):
+        with (
+            mock.patch.object(client.offload_plan, "_available_training_ram", return_value=0),
+            mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", object()),
+        ):
             monitor.start()
             try:
                 self.assertFalse(stop.wait(0.3))

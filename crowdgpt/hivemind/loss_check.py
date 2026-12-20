@@ -37,8 +37,15 @@ except ImportError:  # pragma: no cover - stdlib-only backend / CI mode
 
 RECEIPT_SCHEMA = "hivemind.crowdgpt.loss_check.v1"
 CROWD_V1_CONFIG: dict[str, int | bool] = {
-    "vocabSize": 151669, "dim": 1536, "nLayers": 24, "nHeads": 16, "nKvHeads": 4,
-    "headDim": 96, "maxSeqLen": 2048, "mlpHidden": 2560, "weightTying": True,
+    "vocabSize": 151669,
+    "dim": 1536,
+    "nLayers": 24,
+    "nHeads": 16,
+    "nKvHeads": 4,
+    "headDim": 96,
+    "maxSeqLen": 2048,
+    "mlpHidden": 2560,
+    "weightTying": True,
 }
 CROWD_V1_ENGRAM_BUCKETS = 227_865
 CROWD_V1_ENGRAM_CONFIG: dict[str, int | bool] = {
@@ -65,7 +72,7 @@ if nn is not None:
         return e.cos()[None, None].to(device), e.sin()[None, None].to(device)
 
     def _rotate_half(x: Any) -> Any:
-        return torch.cat((-x[..., x.shape[-1] // 2:], x[..., : x.shape[-1] // 2]), -1)
+        return torch.cat((-x[..., x.shape[-1] // 2 :], x[..., : x.shape[-1] // 2]), -1)
 
     class _Attention(nn.Module):
         def __init__(self, c: Mapping[str, int | bool]) -> None:
@@ -190,7 +197,7 @@ if nn is not None:
             with torch.no_grad():
                 for p in targets:
                     s = p.numel()
-                    p.copy_(source[o: o + s].view(p.shape).to(p.dtype))
+                    p.copy_(source[o : o + s].view(p.shape).to(p.dtype))
                     o += s
 
         def forward(self, idx: Any) -> Any:
@@ -309,7 +316,7 @@ def window_losses(
         for i in range(0, len(starts), batch):
             if stop is not None and stop():
                 raise Interrupted(f"stopped after {len(out)} of {len(starts)} windows")
-            chunk = np.stack([arr[s: s + window] for s in starts[i: i + batch]]).astype(np.int64)
+            chunk = np.stack([arr[s : s + window] for s in starts[i : i + batch]]).astype(np.int64)
             t = torch.from_numpy(chunk).to(device)
             logits = model(t[:, :-1]).float()
             ce = F.cross_entropy(logits.reshape(-1, logits.shape[-1]), t[:, 1:].reshape(-1), reduction="none")
@@ -356,7 +363,9 @@ class LossCheckReceipt:
         return _replace(self, signature_hex=hmac.new(key, self.payload(), hashlib.sha256).hexdigest())
 
     def verify_signature(self, key: bytes) -> bool:
-        return bool(self.signature_hex) and hmac.compare_digest(hmac.new(key, self.payload(), hashlib.sha256).hexdigest(), self.signature_hex)
+        return bool(self.signature_hex) and hmac.compare_digest(
+            hmac.new(key, self.payload(), hashlib.sha256).hexdigest(), self.signature_hex
+        )
 
     @property
     def mean_before(self) -> float:
@@ -409,7 +418,9 @@ def make_receipt(
     for flat in (base, candidate):
         m = model_factory()
         m.load_flat(flat)
-        losses.append(tuple(window_losses(m, heldout, starts, window, device=device, dtype=dtype, batch=batch, stop=stop)))
+        losses.append(
+            tuple(window_losses(m, heldout, starts, window, device=device, dtype=dtype, batch=batch, stop=stop))
+        )
         del m
         if str(device).startswith("cuda"):
             torch.cuda.empty_cache()

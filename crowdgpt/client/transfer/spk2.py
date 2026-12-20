@@ -1,4 +1,5 @@
 """SK2 container: chunk-wise top-k selection with 2-bit quantised values (the SparseLoCo configuration)."""
+
 from __future__ import annotations
 
 import struct
@@ -38,13 +39,14 @@ import torch
 
 SPK2_MAGIC = b"SPK2"
 
-SPK2_CHUNK = 4096          # parameters per chunk; part of the wire contract
+SPK2_CHUNK = 4096  # parameters per chunk; part of the wire contract
 
-SPK2_LEVELS = 4            # 2 bits
+SPK2_LEVELS = 4  # 2 bits
 
-SPK2_SIGMA = 6.0           # the [-6 sigma, 6 sigma] range the paper divides into bins
+SPK2_SIGMA = 6.0  # the [-6 sigma, 6 sigma] range the paper divides into bins
 
-SPK2_HEADER = 4 + 5 * 4   # magic(4) + chunk, n_chunks, total, m_full, m_last (5 x uint32)
+SPK2_HEADER = 4 + 5 * 4  # magic(4) + chunk, n_chunks, total, m_full, m_last (5 x uint32)
+
 
 def spk2_chunk_entries(chunk_len: int, frac: float) -> int:
     """Entries one chunk sends: ``frac`` of its coordinates, at least one.
@@ -55,7 +57,9 @@ def spk2_chunk_entries(chunk_len: int, frac: float) -> int:
     n = int(chunk_len)
     return max(1, min(n, int(round(float(frac) * n))))
 
-SPK2_LLOYD_ITERS = 3       # threshold refinements per sign; 3 costs what the old quantizer did
+
+SPK2_LLOYD_ITERS = 3  # threshold refinements per sign; 3 costs what the old quantizer did
+
 
 def _split_magnitudes(a, iters=SPK2_LLOYD_ITERS):
     """Two levels for one sign's magnitudes ``a`` → ``(is_large, small_mean, large_mean)``.
@@ -65,17 +69,23 @@ def _split_magnitudes(a, iters=SPK2_LLOYD_ITERS):
     selection leaves) and moving the threshold ``iters`` times gets within a fraction of a
     percent of the converged error, at the cost of a few array sums on ~64 values.
     """
-    t = float(a.mean()); total = float(a.sum())
+    t = float(a.mean())
+    total = float(a.sum())
     for _ in range(iters):
-        big = a >= t; nb = int(big.sum())
-        if nb == 0 or nb == a.size: break
+        big = a >= t
+        nb = int(big.sum())
+        if nb == 0 or nb == a.size:
+            break
         s_big = float(a[big].sum())
         t = 0.5 * ((total - s_big) / (a.size - nb) + s_big / nb)
-    big = a >= t; nb = int(big.sum())
+    big = a >= t
+    nb = int(big.sum())
     if nb == 0 or nb == a.size:
-        m = float(a.mean()); return np.ones(a.size, bool), m, m
+        m = float(a.mean())
+        return np.ones(a.size, bool), m, m
     s_big = float(a[big].sum())
     return big, (total - s_big) / (a.size - nb), s_big / nb
+
 
 def quantise_2bit(vals):
     """2-bit quantizer for one chunk's selected values → ``(codes, centroids)``.
@@ -102,6 +112,7 @@ def quantise_2bit(vals):
     codes[~neg] = np.where(big_p, 3, 2)
     return codes, np.array([-n_big, -n_small, p_small, p_big], dtype=np.float32)
 
+
 def _quantise_2bit_stat(vals):
     """Intellect-1 statistical 2-bit quantizer → ``(codes, centroids)``.
 
@@ -126,9 +137,11 @@ def _quantise_2bit_stat(vals):
             cents[j] = float(v[sel].mean())
     return codes, cents
 
+
 def dequantise_2bit(codes, centroids):
     c = np.asarray(codes, dtype=np.int64)
     return np.asarray(centroids, dtype=np.float32)[c]
+
 
 def pack_2bit(codes) -> bytes:
     """Four codes per byte, two bits each, low bits first. Wire contract with the server."""
@@ -140,6 +153,7 @@ def pack_2bit(codes) -> bytes:
     out = q[:, 0] | (q[:, 1] << 2) | (q[:, 2] << 4) | (q[:, 3] << 6)
     return out.tobytes()
 
+
 def unpack_2bit(raw: bytes, count: int):
     b = np.frombuffer(raw, dtype=np.uint8)
     codes = np.empty(b.size * 4, dtype=np.uint8)
@@ -148,6 +162,7 @@ def unpack_2bit(raw: bytes, count: int):
     codes[2::4] = (b >> 4) & 0b11
     codes[3::4] = (b >> 6) & 0b11
     return codes[:count]
+
 
 class SPK2Writer:
     """Build an SPK2 block from a flat delta fed in parameter-sized pieces.
@@ -173,10 +188,10 @@ class SPK2Writer:
         self._parts = []
         self.n_chunks = 0
         self.entries = 0
-        self.mass_in = 0.0        # sum |delta| fed in (after the residual)
-        self.mass_sent = 0.0      # sum |dequantized value| actually transmitted
-        self.sq_sel = 0.0         # sum of squares of the selected values
-        self.sq_err = 0.0         # sum of squares of (selected - what the decoder rebuilds)
+        self.mass_in = 0.0  # sum |delta| fed in (after the residual)
+        self.mass_sent = 0.0  # sum |dequantized value| actually transmitted
+        self.sq_sel = 0.0  # sum of squares of the selected values
+        self.sq_err = 0.0  # sum of squares of (selected - what the decoder rebuilds)
         self.m_full = spk2_chunk_entries(self.chunk, self.frac)
         self.m_last = 0
 
@@ -185,12 +200,14 @@ class SPK2Writer:
         if self._expected + v.size > self.total:
             raise ValueError(f"delta overruns the flat vector: {self._expected}+{v.size} > {self.total}")
         if self._carry.size:
-            buf = np.concatenate((self._carry, v)); base = self._carry_off
+            buf = np.concatenate((self._carry, v))
+            base = self._carry_off
         else:
-            buf = v; base = self._expected
+            buf = v
+            base = self._expected
         off = 0
         while off + self.chunk <= buf.size:
-            self._emit(base + off, buf[off:off + self.chunk])
+            self._emit(base + off, buf[off : off + self.chunk])
             off += self.chunk
         self._carry = buf[off:].copy()
         self._carry_off = base + off
@@ -211,40 +228,42 @@ class SPK2Writer:
             # total is an exact multiple of the chunk: the last chunk is a full one, and the
             # decoder has no other way to know that than being told.
             self.m_last = self.m_full
-        head = (SPK2_MAGIC + struct.pack("<IIIII", self.chunk, self.n_chunks, self.total,
-                                        self.m_full, self.m_last))
+        head = SPK2_MAGIC + struct.pack("<IIIII", self.chunk, self.n_chunks, self.total, self.m_full, self.m_last)
         return head + b"".join(self._parts)
 
     def _emit(self, start: int, chunk_vals) -> None:
-        d = np.array(chunk_vals, dtype=np.float32, copy=True)   # never alias the caller's buffer
+        d = np.array(chunk_vals, dtype=np.float32, copy=True)  # never alias the caller's buffer
         n = d.size
         if self.residual is not None:
-            d += np.asarray(self.residual[start:start + n], dtype=np.float32)
+            d += np.asarray(self.residual[start : start + n], dtype=np.float32)
         self.mass_in += float(np.abs(d).sum())
         m = spk2_chunk_entries(n, self.frac)
         if m >= n:
             idx = np.arange(n, dtype=np.int64)
         else:
-            idx = np.argpartition(-np.abs(d), m - 1)[:m].astype(np.int64)   # top-m by |value|
-        idx.sort()                                    # ascending offsets: the decoder relies on it
+            idx = np.argpartition(-np.abs(d), m - 1)[:m].astype(np.int64)  # top-m by |value|
+        idx.sort()  # ascending offsets: the decoder relies on it
         codes, cents = quantise_2bit(d[idx])
-        cents = np.asarray(cents, dtype="<f2")        # what the block carries: the residual must
-        deq = dequantise_2bit(codes, cents)           # subtract what the decoder will rebuild
+        cents = np.asarray(cents, dtype="<f2")  # what the block carries: the residual must
+        deq = dequantise_2bit(codes, cents)  # subtract what the decoder will rebuild
         self.mass_sent += float(np.abs(deq).sum())
-        sel = d[idx]; err = sel - deq
-        self.sq_sel += float(np.dot(sel, sel)); self.sq_err += float(np.dot(err, err))
+        sel = d[idx]
+        err = sel - deq
+        self.sq_sel += float(np.dot(sel, sel))
+        self.sq_err += float(np.dot(err, err))
         if self.residual is not None:
             d[idx] -= deq
-            self.residual[start:start + n] = d        # fp16 buffer: the documented precision
+            self.residual[start : start + n] = d  # fp16 buffer: the documented precision
         if start + self.chunk > self.total:
             self.m_last = int(m)
         elif self.n_chunks == 0:
-            self.m_full = int(m)                      # trust the first full chunk over the estimate
+            self.m_full = int(m)  # trust the first full chunk over the estimate
         self._parts.append(np.asarray(idx, dtype="<u2").tobytes())
         self._parts.append(pack_2bit(codes))
         self._parts.append(np.asarray(cents, dtype="<f2").tobytes())
         self.n_chunks += 1
         self.entries += int(m)
+
 
 def decode_spk2(raw: bytes, model_size: int):
     """SPK2 → ``(global int64 indices, float32 values)``.
@@ -279,9 +298,9 @@ def decode_spk2(raw: bytes, model_size: int):
         need = off_bytes + code_bytes + SPK2_LEVELS * 2
         if len(raw) < pos + need:
             raise ValueError(f"chunk {c}: short block, {len(raw) - pos} bytes left, need {need}")
-        offs = np.frombuffer(raw[pos:pos + off_bytes], dtype="<u2")
-        codes = unpack_2bit(raw[pos + off_bytes:pos + off_bytes + code_bytes], m)
-        cents = np.frombuffer(raw[pos + off_bytes + code_bytes:pos + need], dtype="<f2")
+        offs = np.frombuffer(raw[pos : pos + off_bytes], dtype="<u2")
+        codes = unpack_2bit(raw[pos + off_bytes : pos + off_bytes + code_bytes], m)
+        cents = np.frombuffer(raw[pos + off_bytes + code_bytes : pos + need], dtype="<f2")
         pos += need
         if offs.size > 1 and not bool(np.all(offs[1:] > offs[:-1])):
             # Ascending is what makes the single range check below sufficient; without it a
@@ -289,7 +308,7 @@ def decode_spk2(raw: bytes, model_size: int):
             raise ValueError(f"chunk {c}: offsets are not ascending")
         if offs.size and int(offs[-1]) >= clen:
             raise ValueError(f"chunk {c}: offset {int(offs[-1])} outside {clen}")
-        idx_out[k:k + m] = start + offs.astype(np.int64)
-        val_out[k:k + m] = dequantise_2bit(codes, cents)
+        idx_out[k : k + m] = start + offs.astype(np.int64)
+        val_out[k : k + m] = dequantise_2bit(codes, cents)
         k += m
     return torch.from_numpy(idx_out[:k].copy()), torch.from_numpy(val_out[:k].copy())

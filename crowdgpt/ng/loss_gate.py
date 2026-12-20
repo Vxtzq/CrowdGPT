@@ -168,8 +168,9 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _download(url: str, dest: Path, *, opener: Callable[..., Any] = urllib.request.urlopen,
-              max_bytes: int = DEFAULT_MAX_BYTES) -> Path:
+def _download(
+    url: str, dest: Path, *, opener: Callable[..., Any] = urllib.request.urlopen, max_bytes: int = DEFAULT_MAX_BYTES
+) -> Path:
     written = 0
     with opener(url, timeout=600) as response, open(dest, "wb") as handle:
         while True:
@@ -185,15 +186,18 @@ def _download(url: str, dest: Path, *, opener: Callable[..., Any] = urllib.reque
     return dest
 
 
-def fetch_candidate(candidate: Candidate, dest_dir: Path, *,
-                    opener: Callable[..., Any] = urllib.request.urlopen) -> dict[str, Path]:
+def fetch_candidate(
+    candidate: Candidate, dest_dir: Path, *, opener: Callable[..., Any] = urllib.request.urlopen
+) -> dict[str, Path]:
     """Download the staged candidate and verify any declared digests."""
 
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     paths: dict[str, Path] = {}
-    for role, url, expected in (("model", candidate.model_url, candidate.model_sha256),
-                                ("engram", candidate.engram_url, candidate.engram_sha256)):
+    for role, url, expected in (
+        ("model", candidate.model_url, candidate.model_sha256),
+        ("engram", candidate.engram_url, candidate.engram_sha256),
+    ):
         if url is None:
             continue
         path = _download(url, dest_dir / f"{role}.bin", opener=opener)
@@ -205,9 +209,15 @@ def fetch_candidate(candidate: Candidate, dest_dir: Path, *,
     return paths
 
 
-def make_gate_scorer(*, manifest_path: str | Path, data_root: str | Path, count: int | None,
-                     seed: int, logits_for: Callable[[Mapping[str, Path], Any], Callable[[Any], Any]],
-                     fetch: Callable[[Candidate, Path], dict[str, Path]] = fetch_candidate) -> Callable[[dict[str, Any]], EvalReport]:
+def make_gate_scorer(
+    *,
+    manifest_path: str | Path,
+    data_root: str | Path,
+    count: int | None,
+    seed: int,
+    logits_for: Callable[[Mapping[str, Path], Any], Callable[[Any], Any]],
+    fetch: Callable[[Candidate, Path], dict[str, Path]] = fetch_candidate,
+) -> Callable[[dict[str, Any]], EvalReport]:
     """Build a scorer over a fixed manifest.
 
     ``logits_for(paths)`` turns downloaded artifacts into a ``logits_fn`` that
@@ -223,8 +233,14 @@ def make_gate_scorer(*, manifest_path: str | Path, data_root: str | Path, count:
         with tempfile.TemporaryDirectory(prefix="loss-gate-") as tmp:
             paths = fetch(request["candidate"], Path(tmp))
             fn = logits_for(paths, manifest)
-            return evaluate(manifest, fn, root=data_root, count=count, seed=seed,
-                            model_id=f"sha256:{request['candidate'].model_sha256 or 'unverified'}")
+            return evaluate(
+                manifest,
+                fn,
+                root=data_root,
+                count=count,
+                seed=seed,
+                model_id=f"sha256:{request['candidate'].model_sha256 or 'unverified'}",
+            )
 
     return scorer
 
@@ -280,8 +296,9 @@ def load_client_module(repo_root: str | Path | None = None) -> Any:
     return sys.modules[name]
 
 
-def client_logits_from_arrays(iw: Any, ie: Any, seq_len: int, *, device: str | None = None,
-                              repo_root: str | Path | None = None) -> Callable[[Any], Any]:
+def client_logits_from_arrays(
+    iw: Any, ie: Any, seq_len: int, *, device: str | None = None, repo_root: str | Path | None = None
+) -> Callable[[Any], Any]:
     """Build ``client.py``'s model from flat weight tensors and score with it."""
 
     import numpy as np
@@ -301,8 +318,14 @@ def client_logits_from_arrays(iw: Any, ie: Any, seq_len: int, *, device: str | N
     return logits
 
 
-def client_logits(weights: str | Path, engram: str | Path | None, seq_len: int, *,
-                  device: str | None = None, repo_root: str | Path | None = None) -> Callable[[Any], Any]:
+def client_logits(
+    weights: str | Path,
+    engram: str | Path | None,
+    seq_len: int,
+    *,
+    device: str | None = None,
+    repo_root: str | Path | None = None,
+) -> Callable[[Any], Any]:
     """Gate mode: the coordinator serves candidate weights as flat bf16."""
 
     client = load_client_module(repo_root)
@@ -313,9 +336,14 @@ def client_logits(weights: str | Path, engram: str | Path | None, seq_len: int, 
     return client_logits_from_arrays(iw, ie, seq_len, device=device, repo_root=repo_root)
 
 
-def client_logits_from_safetensors(model_path: str | Path, engram_path: str | Path | None, seq_len: int, *,
-                                   device: str | None = None,
-                                   repo_root: str | Path | None = None) -> Callable[[Any], Any]:
+def client_logits_from_safetensors(
+    model_path: str | Path,
+    engram_path: str | Path | None,
+    seq_len: int,
+    *,
+    device: str | None = None,
+    repo_root: str | Path | None = None,
+) -> Callable[[Any], Any]:
     """Reproduction mode: the HF checkpoint is one flat safetensors tensor per role."""
 
     client = load_client_module(repo_root)

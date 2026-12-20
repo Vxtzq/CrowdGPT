@@ -1,4 +1,5 @@
 """Which delta codec this round uses: local setting, coordinator instruction, or dense."""
+
 import os
 
 
@@ -11,16 +12,17 @@ DELTA_CODEC = (os.environ.get("CROWDGPT_DELTA_CODEC", "off") or "off").strip().l
 # CROWDGPT_DELTA_CODEC being set on every machine.  An explicit local value still wins: the
 # person running the box is the one who knows its uplink.  `_effective_codec()` reads this.
 _SERVER_CODEC = {"codec": None, "frac": None, "engram_codec": None}
-CODEC_CAPABILITY = "sparse"          # advertised as X-Client-Delta-Codec
-ENGRAM_CODEC_CAPABILITY = "q4"       # advertised as X-Client-Engram-Codec
-ENGRAM_Q4_BLOCK = 128                # per-block symmetric 4-bit quantization group size
-ENGRAM_Q4_LEVELS = 7                 # signed levels in [-7, +7], stored as nibble (q + 8)
+CODEC_CAPABILITY = "sparse"  # advertised as X-Client-Delta-Codec
+ENGRAM_CODEC_CAPABILITY = "q4"  # advertised as X-Client-Engram-Codec
+ENGRAM_Q4_BLOCK = 128  # per-block symmetric 4-bit quantization group size
+ENGRAM_Q4_LEVELS = 7  # signed levels in [-7, +7], stored as nibble (q + 8)
 # Which sparse container to write. "sk2" is the SparseLoCo configuration (chunk-wise top-k
 # plus 2-bit values, ~2.25 B/entry); "sk1" is the older global top-k at bf16 (6 B/entry).
 # The coordinator picks the decoder from the block magic, so the two sides need no agreement
 # in advance and either can be upgraded first.
 SPARSE_CONTAINER = (os.environ.get("CROWDGPT_SPARSE_CONTAINER", "sk2") or "sk2").strip().lower()
-if SPARSE_CONTAINER not in ("sk1", "sk2"): SPARSE_CONTAINER = "sk2"
+if SPARSE_CONTAINER not in ("sk1", "sk2"):
+    SPARSE_CONTAINER = "sk2"
 
 
 def _effective_codec():

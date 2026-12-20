@@ -1,4 +1,5 @@
 """MOSAIC: slicing, median-clipped uploads, outer step, slice-local training."""
+
 from __future__ import annotations
 
 import sys
@@ -19,15 +20,22 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from crowdgpt.client.training.paradigms.mosaic import (MosaicConfig, MosaicError, aggregate, attach, fit_head, local_delta,  # noqa: E402
-                          median_clip, slice_of)
+from crowdgpt.client.training.paradigms.mosaic import (
+    MosaicConfig,
+    MosaicError,
+    aggregate,
+    attach,
+    fit_head,
+    local_delta,  # noqa: E402
+    median_clip,
+    slice_of,
+)
 from support.fake_models import _FakeModel, _batch  # noqa: E402
 
 
 class _Forwarding(_FakeModel):
     def forward(self, idx):
-        return torch.nn.functional.linear(
-            self.ln_f(self.run_blocks(self.embed(idx))), self.head_weight())
+        return torch.nn.functional.linear(self.ln_f(self.run_blocks(self.embed(idx))), self.head_weight())
 
 
 def test_attach_covers_every_block_and_builds_k_minus_one_heads():
@@ -61,7 +69,7 @@ def test_median_clip_bounds_the_oversized_upload():
     big = {"w": torch.full((4,), 10.0)}
     clipped = median_clip([a, b, big])
     norms = [float(v["w"].norm()) for v in clipped]
-    assert norms[2] == pytest.approx(norms[0]), norms          # big pulled down to the median
+    assert norms[2] == pytest.approx(norms[0]), norms  # big pulled down to the median
     assert norms[0] == pytest.approx(2.0) and norms[1] == pytest.approx(2.0)
 
 
@@ -80,8 +88,11 @@ def test_aggregate_rejects_empty_but_accepts_disjoint_slices():
     # Two volunteers on different slices: disjoint key sets are the normal case,
     # and each slice must be merged independently rather than rejected.
     current = {"w": torch.zeros(2), "v": torch.zeros(2)}
-    out, _ = aggregate(current, [{"w": torch.full((2,), 2.0)}, {"v": torch.full((2,), -2.0)}],
-                       cfg=MosaicConfig(outer_lr=1.0, outer_momentum=0.0))
+    out, _ = aggregate(
+        current,
+        [{"w": torch.full((2,), 2.0)}, {"v": torch.full((2,), -2.0)}],
+        cfg=MosaicConfig(outer_lr=1.0, outer_momentum=0.0),
+    )
     assert torch.allclose(out["w"], torch.full((2,), 2.0))
     assert torch.allclose(out["v"], torch.full((2,), -2.0))
 
@@ -90,14 +101,12 @@ def test_local_delta_touches_only_its_slice():
     model = _Forwarding(modules=2)
     attach(model, MosaicConfig(slices=2, local_steps=2))
     x, y = _batch(2, 4)
-    delta = local_delta(model, slices=model.mosaic_splits, k=0, x=x, y=y, steps=2, lr=1e-2,
-                        loss_chunk=4)
+    delta = local_delta(model, slices=model.mosaic_splits, k=0, x=x, y=y, steps=2, lr=1e-2, loss_chunk=4)
     assert delta and all(n.startswith(("blocks.0", "blocks.1", "wte.")) for n in delta)
     assert any(float(v.abs().sum()) > 0 for v in delta.values())
     # slice 0 owns the embedding (and with it the tied readout)
     assert any(n.startswith("wte.") for n in delta)
     assert not any(n.startswith(("ln_f.", "solo_heads.")) for n in delta)
-
 
 
 def test_overlap_lets_two_slices_train_the_boundary_block():
@@ -112,24 +121,19 @@ def test_overlap_lets_two_slices_train_the_boundary_block():
     attach(model, MosaicConfig(slices=2, local_steps=1))
     x, y = _batch(2, 4)
 
-    plain = local_delta(model, slices=model.mosaic_splits, k=0, x=x, y=y, steps=1,
-                        lr=1e-3)
-    assert not any(nm.startswith("blocks.2.") for nm in plain), \
-        "overlap=0 must not train the neighbour's block"
+    plain = local_delta(model, slices=model.mosaic_splits, k=0, x=x, y=y, steps=1, lr=1e-3)
+    assert not any(nm.startswith("blocks.2.") for nm in plain), "overlap=0 must not train the neighbour's block"
 
-    wide = local_delta(model, slices=model.mosaic_splits, k=0, x=x, y=y, steps=1,
-                       lr=1e-3, overlap=1)
-    assert any(nm.startswith("blocks.2.") for nm in wide), \
-        f"overlap=1 should reach block 2, got {sorted(wide)[:6]}"
-    assert not any(nm.startswith("blocks.3.") for nm in wide), \
-        "overlap=1 must reach exactly one block past the cut"
+    wide = local_delta(model, slices=model.mosaic_splits, k=0, x=x, y=y, steps=1, lr=1e-3, overlap=1)
+    assert any(nm.startswith("blocks.2.") for nm in wide), f"overlap=1 should reach block 2, got {sorted(wide)[:6]}"
+    assert not any(nm.startswith("blocks.3.") for nm in wide), "overlap=1 must reach exactly one block past the cut"
 
-    other = local_delta(model, slices=model.mosaic_splits, k=1, x=x, y=y, steps=1,
-                        lr=1e-3, overlap=1)
-    assert any(nm.startswith("blocks.1.") for nm in other), \
+    other = local_delta(model, slices=model.mosaic_splits, k=1, x=x, y=y, steps=1, lr=1e-3, overlap=1)
+    assert any(nm.startswith("blocks.1.") for nm in other), (
         f"the upper slice should also reach down to block 1, got {sorted(other)[:6]}"
-    assert not any(nm.startswith("solo_heads.") for nm in wide), \
-        "heads are local and must never be uploaded"
+    )
+    assert not any(nm.startswith("solo_heads.") for nm in wide), "heads are local and must never be uploaded"
+
 
 def test_fresh_local_batches_use_each_steps_own_batch():
     """H steps on one batch is H epochs; `xy_seq` gives each step fresh data.
@@ -149,8 +153,7 @@ def test_fresh_local_batches_use_each_steps_own_batch():
 
     def run(**kw):
         m = copy.deepcopy(base)
-        return local_delta(m, slices=m.mosaic_splits, k=0, x=x1, y=y1, steps=2,
-                           lr=1e-2, loss_chunk=4, **kw)
+        return local_delta(m, slices=m.mosaic_splits, k=0, x=x1, y=y1, steps=2, lr=1e-2, loss_chunk=4, **kw)
 
     plain = run()
     one = run(xy_seq=[(x1, y1)])
@@ -176,8 +179,7 @@ def test_share_trunk_lets_the_terminal_slice_train_the_tied_readout():
     alone = local_delta(model, slices=slices, k=1, x=x, y=y, steps=1, lr=1e-3, loss_chunk=4)
     assert not any(n.startswith("wte.") for n in alone), "terminal slice owns the readout only when asked"
 
-    shared = local_delta(model, slices=slices, k=1, x=x, y=y, steps=1, lr=1e-3, loss_chunk=4,
-                         share_trunk=True)
+    shared = local_delta(model, slices=slices, k=1, x=x, y=y, steps=1, lr=1e-3, loss_chunk=4, share_trunk=True)
     assert "wte.weight" in shared
     assert any(n.startswith("ln_f.") for n in shared)
     assert not any(n.startswith(("solo_heads.", "blocks.0.")) for n in shared)
@@ -198,13 +200,13 @@ def test_local_delta_trains_the_solo_head_but_never_uploads_it():
     head = model.solo_heads["0"]
     before = {n: p.detach().clone() for n, p in head.named_parameters()}
     x, y = _batch(2, 4)
-    delta = local_delta(model, slices=model.mosaic_splits, k=0, x=x, y=y, steps=3, lr=1e-2,
-                        loss_chunk=4)
+    delta = local_delta(model, slices=model.mosaic_splits, k=0, x=x, y=y, steps=3, lr=1e-2, loss_chunk=4)
     # The skip path is zero-initialised and only receives a gradient when the
     # slice input is handed to the head (`head_skip`, covered separately), so it
     # is excluded here: this test is about the head that is always active.
-    moved = {n: float((p.detach() - before[n]).abs().max())
-             for n, p in head.named_parameters() if not n.startswith("skip.")}
+    moved = {
+        n: float((p.detach() - before[n]).abs().max()) for n, p in head.named_parameters() if not n.startswith("skip.")
+    }
     assert all(v > 0 for v in moved.values()), f"head weights did not move: {moved}"
     # ... but the head is client-local: it must never appear in the uploaded delta.
     assert not any("solo_heads" in n for n in delta)
@@ -237,8 +239,7 @@ def test_head_skip_lets_the_head_see_the_slice_input():
 
     x, y = _batch(2, 4)
     local_delta(plain, slices=plain.mosaic_splits, k=0, x=x, y=y, steps=2, lr=1e-2)
-    local_delta(skipping, slices=skipping.mosaic_splits, k=0, x=x, y=y, steps=2,
-                lr=1e-2, head_skip=True)
+    local_delta(skipping, slices=skipping.mosaic_splits, k=0, x=x, y=y, steps=2, lr=1e-2, head_skip=True)
 
     def skip_mag(model):
         return float(model.solo_heads["0"].skip.weight.abs().max())
@@ -246,8 +247,7 @@ def test_head_skip_lets_the_head_see_the_slice_input():
     assert skip_mag(plain) == 0.0, "the skip path must stay untouched when it is off"
     assert skip_mag(skipping) > 0.0, "head_skip must give the skip path a gradient"
     # The head is still client-local: no head tensor may reach the wire.
-    delta = local_delta(skipping, slices=skipping.mosaic_splits, k=0, x=x, y=y,
-                        steps=1, lr=1e-2, head_skip=True)
+    delta = local_delta(skipping, slices=skipping.mosaic_splits, k=0, x=x, y=y, steps=1, lr=1e-2, head_skip=True)
     assert not any("solo_heads" in n for n in delta)
 
 
@@ -257,14 +257,15 @@ def test_fit_head_trains_the_head_and_freezes_the_trunk():
     attach(model, MosaicConfig(slices=2, local_steps=1))
     head = model.solo_heads["0"]
     before_head = {n: p.detach().clone() for n, p in head.named_parameters()}
-    before_trunk = {n: p.detach().clone() for n, p in model.named_parameters()
-                    if n.startswith("blocks.")}
+    before_trunk = {n: p.detach().clone() for n, p in model.named_parameters() if n.startswith("blocks.")}
     x, y = _batch(2, 4)
-    loss = fit_head(model, slices=model.mosaic_splits, k=0, x=x, y=y, steps=5,
-                    lr=1e-2, loss_chunk=4)
+    loss = fit_head(model, slices=model.mosaic_splits, k=0, x=x, y=y, steps=5, lr=1e-2, loss_chunk=4)
     assert loss == loss  # finite, not nan
-    moved = {n: float((p.detach() - before_head[n]).abs().max())
-             for n, p in head.named_parameters() if not n.startswith("skip.")}
+    moved = {
+        n: float((p.detach() - before_head[n]).abs().max())
+        for n, p in head.named_parameters()
+        if not n.startswith("skip.")
+    }
     assert all(v > 0 for v in moved.values()), f"head did not move: {moved}"
     for n, p in model.named_parameters():
         if n.startswith("blocks."):

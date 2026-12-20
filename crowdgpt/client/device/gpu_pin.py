@@ -1,4 +1,5 @@
 """Pinning a worker to one GPU (--gpu) or to several (--gpus), the saved GPU choice, and the GPUs ticked in the window (they switch the `--gpus` engine on from the next round)"""
+
 import hashlib, json, logging, re
 import torch
 
@@ -10,17 +11,20 @@ log = logging.getLogger("client")
 
 def _gpu_devices(backend=None):
     """[(index, name, uuid hex or "")] of the devices --gpu counts: CUDA/ROCm, or XPU with --backend xpu or no CUDA."""
-    for ns in ((getattr(torch, "xpu", None),) if backend == "xpu" else (torch.cuda, getattr(torch, "xpu", None))):
+    for ns in (getattr(torch, "xpu", None),) if backend == "xpu" else (torch.cuda, getattr(torch, "xpu", None)):
         try:
-            if ns is None or not ns.is_available(): continue
+            if ns is None or not ns.is_available():
+                continue
             n = int(ns.device_count())
-        except Exception: continue
+        except Exception:
+            continue
         out = []
         for i in range(n):
             try:
                 p = ns.get_device_properties(i)
                 out.append((i, str(p.name), re.sub(r"[^0-9a-f]", "", str(getattr(p, "uuid", "") or "").lower())))
-            except Exception: out.append((i, f"device {i}", ""))
+            except Exception:
+                out.append((i, f"device {i}", ""))
         return out
     return []
 
@@ -41,13 +45,16 @@ def _pin_gpu(idx, backend=None):
     if not any(i == idx for i, _n, _u in devs):
         seen = ", ".join(f"{i} = {n}" for i, n, _u in devs) or "none (no CUDA, ROCm or XPU device is visible)"
         raise RuntimeError(f"--gpu {idx}: there is no GPU {idx}. Available: {seen}")
-    uuids = [u for _i, _n, u in devs]; u = uuids[idx]
-    key = f"uuid:{u}" if u.strip("0") and uuids.count(u) == 1 else f"index:{idx}"   # blank or shared UUIDs: index
+    uuids = [u for _i, _n, u in devs]
+    u = uuids[idx]
+    key = f"uuid:{u}" if u.strip("0") and uuids.count(u) == 1 else f"index:{idx}"  # blank or shared UUIDs: index
     device_id.DEVICE_ID = _gpu_worker_id(device_id._load_or_create_device_id(), key)
     storage._GPU_PIN, storage._GPU_TAG = idx, device_id.DEVICE_ID.rsplit("-", 1)[1]
     storage._PART_SUFFIX = f".gpu-{storage._GPU_TAG}.part"
     storage._state_dir().mkdir(parents=True, exist_ok=True)
-    log.info(f"[device] GPU {idx} ({devs[idx][1]}): id={device_id.DEVICE_ID[:8]}…-{storage._GPU_TAG} (by {key.split(':')[0]}), files in {storage._state_dir().name}/")
+    log.info(
+        f"[device] GPU {idx} ({devs[idx][1]}): id={device_id.DEVICE_ID[:8]}…-{storage._GPU_TAG} (by {key.split(':')[0]}), files in {storage._state_dir().name}/"
+    )
     return device_id.DEVICE_ID
 
 
@@ -114,7 +121,8 @@ def _multi_gpu_heterogeneous():
 
 
 def _load_saved_gpu_idx():
-    if storage._GPU_PIN is not None: return storage._GPU_PIN   # --gpu wins over the window's saved choice, for this process only
+    if storage._GPU_PIN is not None:
+        return storage._GPU_PIN  # --gpu wins over the window's saved choice, for this process only
     try:
         if storage.GPU_SELECTION_FILE.exists():
             v = json.loads(storage.GPU_SELECTION_FILE.read_text()).get("index")
@@ -129,7 +137,8 @@ def _save_saved_gpu_idx(idx, indices=()):
     """`index` alone is what every client reads; `indices` is added when several GPUs are ticked."""
     try:
         data = {"index": int(idx)}
-        if len(indices) > 1: data["indices"] = [int(i) for i in indices]
+        if len(indices) > 1:
+            data["indices"] = [int(i) for i in indices]
         storage.GPU_SELECTION_FILE.write_text(json.dumps(data))
     except Exception:
         pass
@@ -137,11 +146,14 @@ def _save_saved_gpu_idx(idx, indices=()):
 
 def _load_saved_gpus():
     """Every GPU to train on: the ones named by --gpu/--gpus, else the ones ticked in the window."""
-    if storage._GPU_PIN is not None: return list(storage._MULTI_GPU_INDICES) or [storage._GPU_PIN]
+    if storage._GPU_PIN is not None:
+        return list(storage._MULTI_GPU_INDICES) or [storage._GPU_PIN]
     try:
         several = sorted({int(i) for i in json.loads(storage.GPU_SELECTION_FILE.read_text()).get("indices") or []})
-        if len(several) > 1: return several
-    except Exception: pass
+        if len(several) > 1:
+            return several
+    except Exception:
+        pass
     one = _load_saved_gpu_idx()
     return [] if one is None else [one]
 
@@ -150,15 +162,17 @@ def _gpus_event(gpus):
     """The page's 'gpus' event: the cards found, the ones ticked, and the first of those."""
     known = [g["idx"] for g in gpus]
     picked = [i for i in _load_saved_gpus() if i in known] or known[:1]
-    return {'list': gpus, 'current': picked[0] if picked else 0, 'selected': picked}
+    return {"list": gpus, "current": picked[0] if picked else 0, "selected": picked}
 
 
 def _use_ticked_gpus():
     """Several GPUs ticked in the window turn on the --gpus engine, with the card the model was set up on first.
     Cards that are gone or that this PyTorch build can't use are left out. --gpu and --gpus are not touched."""
-    if storage._GPU_PIN is not None: return
+    if storage._GPU_PIN is not None:
+        return
     storage._MULTI_GPU_INDICES = []
-    if device_state.train_backend not in ("CUDA", "ROCM"): return
+    if device_state.train_backend not in ("CUDA", "ROCM"):
+        return
     first = device_state.train_device.index or 0
     usable = [i for i in _load_saved_gpus() if i < torch.cuda.device_count() and accel._check_arch_compat(i)[0]]
     if first in usable and len(usable) > 1:

@@ -10,5 +10,6 @@ or `docs/version.txt` in a checkout).
 def __getattr__(name):
     if name == "__version__":
         from crowdgpt.client.core import launcher
+
         return launcher.CLIENT_VERSION
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

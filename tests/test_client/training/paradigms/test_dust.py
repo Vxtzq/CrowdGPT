@@ -1,4 +1,5 @@
 """DUST must produce a usable gradient direction without calling backward."""
+
 from __future__ import annotations
 
 import sys
@@ -34,7 +35,7 @@ class MLP(nn.Module):
 
     def forward(self, idx):
         h = torch.tanh(self.fc1(idx))
-        return self.fc2(h)          # logits over V, no time dim
+        return self.fc2(h)  # logits over V, no time dim
 
 
 def batch(n=4, t=6):
@@ -137,8 +138,9 @@ def test_dust_accumulates_and_scales_like_backward():
         assert torch.allclose(a.grad, b.grad, atol=1e-6)
 
 
-@pytest.mark.skipif(not torch.backends.mps.is_available() and not torch.cuda.is_available(),
-                    reason="needs a second device")
+@pytest.mark.skipif(
+    not torch.backends.mps.is_available() and not torch.cuda.is_available(), reason="needs a second device"
+)
 def test_dust_handles_layers_on_different_devices():
     dev = "cuda" if torch.cuda.is_available() else "mps"
     model = MLP()

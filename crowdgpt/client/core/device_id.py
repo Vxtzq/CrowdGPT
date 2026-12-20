@@ -1,4 +1,5 @@
 """The persistent identifier of this machine."""
+
 import json, logging, os, time, uuid
 
 from crowdgpt.client.core import launcher, storage
@@ -12,16 +13,19 @@ def _load_or_create_device_id() -> str:
     devices running the same account are treated as distinct training clients
     (separate pools, delta slots, quotas). The UUID part is still used for
     user-level bans / trust / token accounting."""
+
     def _read_id():
         try:
             v = json.loads(storage.DEVICE_ID_FILE.read_text()).get("id")
-            if isinstance(v, str) and 8 <= len(v) <= 32: return v
+            if isinstance(v, str) and 8 <= len(v) <= 32:
+                return v
         except Exception:
             pass
         return None
 
     winner = _read_id()
-    if winner: return winner
+    if winner:
+        return winner
     new_id = uuid.uuid4().hex[:16]
     payload = json.dumps({"id": new_id, "created": time.time()})
     for _ in range(3):
@@ -32,24 +36,32 @@ def _load_or_create_device_id() -> str:
             # then use its ID so both instances agree on one device identity.
             for _ in range(20):
                 winner = _read_id()
-                if winner: return winner
+                if winner:
+                    return winner
                 time.sleep(0.05)
             # A corrupt/empty file would otherwise make every launch generate a new
             # ID; clear it and retry the exclusive create (bounded).
-            try: os.unlink(str(storage.DEVICE_ID_FILE))
-            except OSError: break
+            try:
+                os.unlink(str(storage.DEVICE_ID_FILE))
+            except OSError:
+                break
             continue
         except OSError:
             return new_id
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(payload); f.flush(); os.fsync(f.fileno())
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
             return new_id
         except Exception:
-            try: os.unlink(str(storage.DEVICE_ID_FILE))
-            except OSError: pass
+            try:
+                os.unlink(str(storage.DEVICE_ID_FILE))
+            except OSError:
+                pass
             return new_id
     return new_id
+
 
 DEVICE_ID = None
 if not launcher._DOCTOR_ONLY:

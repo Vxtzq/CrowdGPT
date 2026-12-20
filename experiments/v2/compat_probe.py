@@ -1,5 +1,7 @@
 """Which of ReLoRA / SOLO / MOSAIC actually compose, and which silently do nothing?"""
+
 import sys
+
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT")
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT/tests")
 
@@ -22,8 +24,9 @@ def batch():
 
 
 def cfg(name, **kw):
-    base = dict(solo_modules=2, relora_rank=4, mosaic_slices=2,
-                mosaic_local_steps=2, mosaic_inner_lr=3e-3, dust_population=8)
+    base = dict(
+        solo_modules=2, relora_rank=4, mosaic_slices=2, mosaic_local_steps=2, mosaic_inner_lr=3e-3, dust_population=8
+    )
     base.update(kw)
     return CP.select(name, **base)
 
@@ -47,23 +50,25 @@ def run(label, order):
         server_delta = T._decode(blob)
         nz = int((server_delta != 0).sum())
         trainable = [n for n, p in model.named_parameters() if p.requires_grad]
-        print(f"{label:16s} loss={loss:7.4f} |d|={float(server_delta.norm()):9.5f} "
-              f"nz={nz:4d}/{server_delta.numel():4d} trainable={len(trainable):3d}")
+        print(
+            f"{label:16s} loss={loss:7.4f} |d|={float(server_delta.norm()):9.5f} "
+            f"nz={nz:4d}/{server_delta.numel():4d} trainable={len(trainable):3d}"
+        )
     except Exception as exc:
         print(f"{label:16s} FAILED  {type(exc).__name__}: {exc}")
 
 
 print(f"tiny model: DIM={T.DIM} VOCAB={T.VOCAB} layers={T.LAYERS}")
 for label, order in [
-    ("backprop",      ["backprop"]),
-    ("solo",          ["solo"]),
-    ("relora",        ["relora"]),
-    ("mosaic",        ["mosaic"]),
-    ("solo+mosaic",   ["solo", "mosaic"]),
-    ("mosaic+solo",   ["mosaic", "solo"]),
+    ("backprop", ["backprop"]),
+    ("solo", ["solo"]),
+    ("relora", ["relora"]),
+    ("mosaic", ["mosaic"]),
+    ("solo+mosaic", ["solo", "mosaic"]),
+    ("mosaic+solo", ["mosaic", "solo"]),
     ("relora+mosaic", ["relora", "mosaic"]),
     ("mosaic+relora", ["mosaic", "relora"]),
-    ("relora+solo",   ["relora", "solo"]),
-    ("solo+relora",   ["solo", "relora"]),
+    ("relora+solo", ["relora", "solo"]),
+    ("solo+relora", ["solo", "relora"]),
 ]:
     run(label, order)

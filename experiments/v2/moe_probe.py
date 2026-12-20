@@ -35,20 +35,21 @@ from crowdgpt.client.training.paradigms import mosaic as crowd_mosaic  # noqa: E
 
 DEV = torch.device(os.environ.get("SOLO_DEV", "cuda" if torch.cuda.is_available() else "cpu"))
 
-V = 4096          # matches the BPE-4096 bins on the box
+V = 4096  # matches the BPE-4096 bins on the box
 D = 256
 L = 4
 T = 256
 B = 4
-N_EXP = 8         # experts per layer = columns
-TOP_K = 2         # active routed experts
-H_EXP = 64        # per-expert hidden; active MLP rows = TOP_K*H_EXP + H_EXP(shared)
-H_DENSE = (TOP_K + 1) * H_EXP   # dense control, matched on *active* compute
+N_EXP = 8  # experts per layer = columns
+TOP_K = 2  # active routed experts
+H_EXP = 64  # per-expert hidden; active MLP rows = TOP_K*H_EXP + H_EXP(shared)
+H_DENSE = (TOP_K + 1) * H_EXP  # dense control, matched on *active* compute
 
 TOK = os.environ.get("V15_TOK", "/tmp/v15data/tok")
 
 
 # ---------------------------------------------------------------- model
+
 
 class Expert(nn.Module):
     """SwiGLU MLP, the shape SotaGPT uses, so dense and MoE are comparable."""
@@ -93,7 +94,7 @@ class MoELayer(nn.Module):
         if only is None:
             out = self.shared(x)
             for e, expert in enumerate(self.experts):
-                sel = (topi == e)
+                sel = topi == e
                 mask = sel.any(dim=-1)
                 if not bool(mask.any()):
                     continue
@@ -104,7 +105,7 @@ class MoELayer(nn.Module):
             mask = torch.ones(x.shape[:2], dtype=torch.bool, device=x.device)
             return (out, mask) if return_mask else out
 
-        sel = (topi == only)
+        sel = topi == only
         mask = sel.any(dim=-1)
         w = (topv * sel.to(topv.dtype)).sum(dim=-1, keepdim=True)
         out = self.shared(x)
@@ -152,10 +153,9 @@ class Net(nn.Module):
         super().__init__()
         self.moe = moe
         self.wte = nn.Embedding(V, D)
-        self.blocks = nn.ModuleList([
-            Block(MoELayer(D, H_EXP, N_EXP, TOP_K) if moe else DenseLayer(D, H_DENSE))
-            for _ in range(L)
-        ])
+        self.blocks = nn.ModuleList(
+            [Block(MoELayer(D, H_EXP, N_EXP, TOP_K) if moe else DenseLayer(D, H_DENSE)) for _ in range(L)]
+        )
         self.ln_f = nn.LayerNorm(D)
         self.lm_head = nn.Linear(D, V, bias=False)
         self.lm_head.weight = self.wte.weight
@@ -177,6 +177,7 @@ class Net(nn.Module):
 
 # ---------------------------------------------------------------- data
 
+
 def _mem(name):
     return np.memmap(os.path.join(TOK, name), dtype=np.uint16, mode="r")
 
@@ -186,8 +187,7 @@ def batch(step, seed=0, n=B):
     g = torch.Generator().manual_seed(seed * 1_000_003 + step * 7919)
     span = data.size - (T + 1) * n - 1
     off = int(torch.randint(0, span, (1,), generator=g).item())
-    blk = torch.from_numpy(np.asarray(data[off:off + (T + 1) * n],
-                                      dtype=np.int64).reshape(n, T + 1))
+    blk = torch.from_numpy(np.asarray(data[off : off + (T + 1) * n], dtype=np.int64).reshape(n, T + 1))
     return blk[:, :-1].to(DEV), blk[:, 1:].to(DEV)
 
 
@@ -195,8 +195,9 @@ def eval_windows(k=8):
     data = _mem("val.bin")
     out = []
     for i in range(k):
-        blk = torch.from_numpy(np.asarray(data[i * (T + 1) * B:(i + 1) * (T + 1) * B],
-                                          dtype=np.int64).reshape(B, T + 1))
+        blk = torch.from_numpy(
+            np.asarray(data[i * (T + 1) * B : (i + 1) * (T + 1) * B], dtype=np.int64).reshape(B, T + 1)
+        )
         out.append((blk[:, :-1].to(DEV), blk[:, 1:].to(DEV)))
     return out
 
@@ -221,8 +222,11 @@ def expert_share(model, windows):
         if isinstance(blk.layer, MoELayer):
             cap = []
             caps.append(cap)
-            handles.append(blk.layer.router.register_forward_hook(
-                lambda _m, _i, out, cap=cap: cap.append(out.topk(TOP_K, dim=-1).indices)))
+            handles.append(
+                blk.layer.router.register_forward_hook(
+                    lambda _m, _i, out, cap=cap: cap.append(out.topk(TOP_K, dim=-1).indices)
+                )
+            )
     model.eval()
     for x, _y in windows:
         model(x)
@@ -238,8 +242,7 @@ def param_counts(model):
     total = sum(p.numel() for p in model.parameters())
     if not model.moe:
         return total, total
-    all_experts = sum(p.numel() for blk in model.blocks
-                      for p in blk.layer.experts.parameters())
+    all_experts = sum(p.numel() for blk in model.blocks for p in blk.layer.experts.parameters())
     one_expert = sum(p.numel() for p in model.blocks[0].layer.experts[0].parameters())
     # per layer, not once overall: every layer drops (N_EXP - TOP_K) experts
     return total, total - all_experts + TOP_K * one_expert * len(model.blocks)
@@ -247,9 +250,11 @@ def param_counts(model):
 
 # ---------------------------------------------------------------- trainers
 
+
 def train_full(model, steps, lr=3e-4, windows=None, eval_every=250):
-    opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad],
-                            lr=lr, betas=(0.9, 0.95), weight_decay=0.01)
+    opt = torch.optim.AdamW(
+        [p for p in model.parameters() if p.requires_grad], lr=lr, betas=(0.9, 0.95), weight_decay=0.01
+    )
     curve, t0 = [], time.perf_counter()
     for s in range(steps):
         x, y = batch(s)
@@ -300,19 +305,32 @@ def column_step(model, col, x, y, opt, local_steps, owns_router):
     return last
 
 
-def train_columns(model, rounds, local_steps, *, outer_lr=0.15, momentum=0.9,
-                  router_mode="anchor", anchor_every=1, windows=None, eval_every=50,
-                  lr=1e-3, balance_weight=0.0):
-    cfg = crowd_mosaic.MosaicConfig(slices=N_EXP, local_steps=local_steps,
-                                    outer_lr=outer_lr, outer_momentum=momentum)
+def train_columns(
+    model,
+    rounds,
+    local_steps,
+    *,
+    outer_lr=0.15,
+    momentum=0.9,
+    router_mode="anchor",
+    anchor_every=1,
+    windows=None,
+    eval_every=50,
+    lr=1e-3,
+    balance_weight=0.0,
+):
+    cfg = crowd_mosaic.MosaicConfig(slices=N_EXP, local_steps=local_steps, outer_lr=outer_lr, outer_momentum=momentum)
     state = None
     curve, t0 = [], time.perf_counter()
 
     # One persistent optimiser per column: a fresh AdamW at one step is sign-SGD.
     col_opts = [
-        torch.optim.AdamW([p for blk in model.blocks if isinstance(blk.layer, MoELayer)
-                           for p in blk.layer.experts[j].parameters()],
-                          lr=lr, betas=(0.9, 0.95), weight_decay=0.01)
+        torch.optim.AdamW(
+            [p for blk in model.blocks if isinstance(blk.layer, MoELayer) for p in blk.layer.experts[j].parameters()],
+            lr=lr,
+            betas=(0.9, 0.95),
+            weight_decay=0.01,
+        )
         for j in range(N_EXP)
     ]
     trunk = trunk_params(model)
@@ -321,22 +339,30 @@ def train_columns(model, rounds, local_steps, *, outer_lr=0.15, momentum=0.9,
         # column 0 also owns the trunk; it is the only optimiser allowed to step it
         col_opts[0] = torch.optim.AdamW(
             [p for blk in model.blocks for p in blk.layer.experts[0].parameters()] + trunk,
-            lr=lr, betas=(0.9, 0.95), weight_decay=0.01)
-    print(f"  trunk params {sum(p.numel() for p in trunk):,} of "
-          f"{sum(p.numel() for p in model.parameters()):,}", flush=True)
+            lr=lr,
+            betas=(0.9, 0.95),
+            weight_decay=0.01,
+        )
+    print(
+        f"  trunk params {sum(p.numel() for p in trunk):,} of {sum(p.numel() for p in model.parameters()):,}",
+        flush=True,
+    )
 
     for r in range(rounds):
         base = {n: p.detach().clone() for n, p in model.named_parameters()}
 
         for k in range(N_EXP):
-            owns = (router_mode == "slice" and k == 0)
+            owns = router_mode == "slice" and k == 0
             freeze_trunk(model, not owns)
             x, y = batch(r * N_EXP + k)
             column_step(model, k, x, y, col_opts[k], local_steps, owns)
         freeze_trunk(model, False)
 
-        changed = {n: (p.detach() - base[n]) for n, p in model.named_parameters()
-                   if n in base and not torch.equal(p.detach(), base[n])}
+        changed = {
+            n: (p.detach() - base[n])
+            for n, p in model.named_parameters()
+            if n in base and not torch.equal(p.detach(), base[n])
+        }
         if changed:
             new, state = crowd_mosaic.aggregate(base, [changed], cfg=cfg, state=state)
             with torch.no_grad():
@@ -349,8 +375,9 @@ def train_columns(model, rounds, local_steps, *, outer_lr=0.15, momentum=0.9,
             caps, handles = [], []
             for blk in model.blocks:
                 if isinstance(blk.layer, MoELayer):
-                    handles.append(blk.layer.router.register_forward_hook(
-                        lambda _m, _i, out, caps=caps: caps.append(out)))
+                    handles.append(
+                        blk.layer.router.register_forward_hook(lambda _m, _i, out, caps=caps: caps.append(out))
+                    )
             trunk_opt.zero_grad(set_to_none=True)
             loss = ce(model(ax), ay)
             if balance_weight > 0 and caps:
@@ -388,8 +415,16 @@ def main():
     a = ap.parse_args()
 
     windows = eval_windows()
-    out = {"device": str(DEV), "vocab": V, "dim": D, "layers": L, "experts": N_EXP,
-           "topK": TOP_K, "hExp": H_EXP, "hDense": H_DENSE}
+    out = {
+        "device": str(DEV),
+        "vocab": V,
+        "dim": D,
+        "layers": L,
+        "experts": N_EXP,
+        "topK": TOP_K,
+        "hExp": H_EXP,
+        "hDense": H_DENSE,
+    }
 
     if a.skip_baselines:
         windows = windows
@@ -407,23 +442,39 @@ def main():
         out["moe"] = dict(zip(("params", "active"), param_counts(moe)))
         print(f"moe    total={out['moe']['params']:,} active={out['moe']['active']:,}", flush=True)
         curve, secs = train_full(moe, a.steps, windows=windows, eval_every=max(1, a.steps // 4))
-        out["moe"].update(curve=curve, final=curve[-1] if curve else None,
-                          seconds=round(secs, 1), share=expert_share(moe, windows))
+        out["moe"].update(
+            curve=curve, final=curve[-1] if curve else None, seconds=round(secs, 1), share=expert_share(moe, windows)
+        )
         print(f"moe    curve={curve} {secs:.1f}s share={out['moe']['share']}", flush=True)
 
     for mode in [m.strip() for m in a.arms.split(",") if m.strip()]:
         torch.manual_seed(0)
         m = Net(moe=True).to(DEV)
-        curve, secs = train_columns(m, a.rounds, a.local_steps, router_mode=mode,
-                                    outer_lr=a.outer_lr, momentum=a.outer_momentum,
-                                    balance_weight=a.balance_weight,
-                                    windows=windows, eval_every=max(1, a.rounds // 4))
+        curve, secs = train_columns(
+            m,
+            a.rounds,
+            a.local_steps,
+            router_mode=mode,
+            outer_lr=a.outer_lr,
+            momentum=a.outer_momentum,
+            balance_weight=a.balance_weight,
+            windows=windows,
+            eval_every=max(1, a.rounds // 4),
+        )
         key = f"columns_{mode}_olr{a.outer_lr}_bw{a.balance_weight}"
-        out[key] = {"curve": curve, "final": curve[-1] if curve else None,
-                    "seconds": round(secs, 1), "share": expert_share(m, windows),
-                    "outerLr": a.outer_lr, "balanceWeight": a.balance_weight}
-        print(f"columns/{mode:6s} olr={a.outer_lr} bw={a.balance_weight} curve={curve} "
-              f"{secs:.1f}s share={out[key]['share']}", flush=True)
+        out[key] = {
+            "curve": curve,
+            "final": curve[-1] if curve else None,
+            "seconds": round(secs, 1),
+            "share": expert_share(m, windows),
+            "outerLr": a.outer_lr,
+            "balanceWeight": a.balance_weight,
+        }
+        print(
+            f"columns/{mode:6s} olr={a.outer_lr} bw={a.balance_weight} curve={curve} "
+            f"{secs:.1f}s share={out[key]['share']}",
+            flush=True,
+        )
 
     if a.json:
         with open(a.json, "w") as f:

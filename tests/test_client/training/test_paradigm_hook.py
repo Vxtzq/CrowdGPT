@@ -151,7 +151,9 @@ def test_train_step_dispatches_to_the_attached_paradigm():
 # _paradigm_step_safe hands loss_scale to the paradigm and does not scale the gradients itself, while
 # this test expects the client to scale them. Whether the client or the test is right is undecided;
 # strict, so the mark has to be removed once either is fixed.
-@pytest.mark.xfail(strict=True, reason="client passes loss_scale to the paradigm instead of scaling the gradients itself")
+@pytest.mark.xfail(
+    strict=True, reason="client passes loss_scale to the paradigm instead of scaling the gradients itself"
+)
 def test_gradient_accumulation_scale_is_applied_for_self_assigning_paradigms():
     class _P:
         name = "dust"

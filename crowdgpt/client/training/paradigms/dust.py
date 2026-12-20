@@ -44,9 +44,7 @@ class DustConfig:
 
 def derive_seed(base_seed: int, step: int, draw: int, name: str) -> int:
     """Stable seed per (run, step, draw, layer) so a run is reproducible."""
-    digest = hashlib.blake2b(
-        f"{int(base_seed)}:{int(step)}:{int(draw)}:{name}".encode("ascii"), digest_size=8
-    ).digest()
+    digest = hashlib.blake2b(f"{int(base_seed)}:{int(step)}:{int(draw)}:{name}".encode("ascii"), digest_size=8).digest()
     return int.from_bytes(digest, "little") >> 1
 
 
@@ -66,12 +64,14 @@ class _Perturb:
     def _pre(self, name: str):
         def hook(_mod, args):
             self.inputs[name] = args[0].detach()
+
         return hook
 
     def _post(self, name: str):
         def hook(_mod, _args, out):
             n = self.noise.get(name)
             return out if n is None else out + self.sign * n
+
         return hook
 
     def __enter__(self):
@@ -98,8 +98,9 @@ def _draw(layers, rows: int, seq: int, *, cfg: DustConfig, step: int, draw: int)
     return noise
 
 
-def dust_step(model, x, y, *, cfg: DustConfig = DustConfig(), step: int = 0, loss_fn=None,
-              loss_scale: float = 1.0) -> float:
+def dust_step(
+    model, x, y, *, cfg: DustConfig = DustConfig(), step: int = 0, loss_fn=None, loss_scale: float = 1.0
+) -> float:
     """Add a perturbation estimate, times ``loss_scale``, to each Linear's ``.grad``.
 
     Grads are accumulated like ``loss.backward()`` so gradient accumulation works, and
@@ -111,8 +112,11 @@ def dust_step(model, x, y, *, cfg: DustConfig = DustConfig(), step: int = 0, los
     layers = linear_layers(model)
     if not layers:
         raise DustError("model has no nn.Linear layers to perturb")
-    loss_fn = loss_fn or (lambda logits, tgt: F.cross_entropy(
-        logits[:, :-1].float().reshape(-1, logits.shape[-1]), tgt[:, :-1].reshape(-1)))
+    loss_fn = loss_fn or (
+        lambda logits, tgt: F.cross_entropy(
+            logits[:, :-1].float().reshape(-1, logits.shape[-1]), tgt[:, :-1].reshape(-1)
+        )
+    )
     rows, seq = x.shape[0], x.shape[1]
 
     clean = 0.0

@@ -2,6 +2,7 @@
 
 Run:  PYTHONPATH=tests python -m unittest test_checkpoint_optout -v
 """
+
 import inspect
 import sys
 import unittest
@@ -16,7 +17,7 @@ except ImportError as _missing:  # pragma: no cover
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 import client  # noqa: E402
 
-BS, SL = 2, 2048          # the cohort batch and sequence every pool trains at
+BS, SL = 2, 2048  # the cohort batch and sequence every pool trains at
 
 
 def decide(budget_gb, *, is_cpu=False, gpu_layers=None, head_on_gpu=True, engram_on_gpu=False, u8=True):
@@ -71,7 +72,7 @@ class LossCheckpointingTest(unittest.TestCase):
 
         def fake_ckpt(fn, *a, **k):
             ckpt_calls.append(fn)
-            return fn(*a)   # checkpoint consumes its own kwargs before calling fn
+            return fn(*a)  # checkpoint consumes its own kwargs before calling fn
 
         def fake_ce(xs, w, ys, pos_step=64):
             ce_calls.append(pos_step)
@@ -83,9 +84,11 @@ class LossCheckpointingTest(unittest.TestCase):
 
         m = self._FakeModel(use_ckpt)
         x = torch.zeros(1, sl, dtype=torch.long)
-        with mock.patch.object(client.cross_entropy, "checkpoint", fake_ckpt, create=True), \
-             mock.patch.object(client.cross_entropy, "_chunk_ce", fake_ce), \
-             mock.patch.object(client.cross_entropy, "_fused_head_loss", fake_fused):
+        with (
+            mock.patch.object(client.cross_entropy, "checkpoint", fake_ckpt, create=True),
+            mock.patch.object(client.cross_entropy, "_chunk_ce", fake_ce),
+            mock.patch.object(client.cross_entropy, "_fused_head_loss", fake_fused),
+        ):
             client.cross_entropy._fwl(m, x, x, sl, False, None, loss_chunk=loss_chunk)
         return ckpt_calls, ce_calls, fused_calls
 
@@ -133,9 +136,19 @@ class LossCheckpointingTest(unittest.TestCase):
 
         m.forward_features = track_ff
         x = torch.zeros(1, 8, dtype=torch.long)
-        with mock.patch.object(client.cross_entropy, "checkpoint", lambda fn, *a, **k: (ckpt_calls.append(fn), fn(*a))[1], create=True), \
-             mock.patch.object(client.cross_entropy, "_fused_head_loss", lambda *a: self.fail("fused head with memory to spare")), \
-             mock.patch.object(client.cross_entropy, "_chunk_ce", lambda xs, w, ys, pos_step=64: (ce_calls.append(pos_step), torch.zeros((), requires_grad=True))[1]):
+        with (
+            mock.patch.object(
+                client.cross_entropy, "checkpoint", lambda fn, *a, **k: (ckpt_calls.append(fn), fn(*a))[1], create=True
+            ),
+            mock.patch.object(
+                client.cross_entropy, "_fused_head_loss", lambda *a: self.fail("fused head with memory to spare")
+            ),
+            mock.patch.object(
+                client.cross_entropy,
+                "_chunk_ce",
+                lambda xs, w, ys, pos_step=64: (ce_calls.append(pos_step), torch.zeros((), requires_grad=True))[1],
+            ),
+        ):
             client.cross_entropy._fwl(m, x, x, 8, False, None, loss_chunk=4)
         self.assertEqual(block_ckpts, [True])
         self.assertEqual(ckpt_calls, [])
@@ -147,7 +160,7 @@ class WiringTest(unittest.TestCase):
         # The regression: SotaGPT never assigned use_ckpt, so `_fwl` always fell back to True.
         src = inspect.getsource(client.transformer.SotaGPT.__init__)
         self.assertIn("self.use_ckpt = memory_estimate._initial_use_ckpt(", src)
-        self.assertIn("[VRAM] activation checkpointing off", src)   # visible in the client log
+        self.assertIn("[VRAM] activation checkpointing off", src)  # visible in the client log
 
     def test_forward_reads_the_model_flag(self):
         src = inspect.getsource(client.cross_entropy._fwl)
@@ -157,7 +170,9 @@ class WiringTest(unittest.TestCase):
     def test_oom_ladder_still_turns_checkpointing_back_on_first(self):
         src = inspect.getsource(client.trainstep._train_step_safe)
         self.assertLess(src.index("model.use_ckpt = True"), src.index("for p in model.parameters(): p.grad = None"))
-        self.assertLess(src.index("model.use_loss_ckpt = True"), src.index("for p in model.parameters(): p.grad = None"))
+        self.assertLess(
+            src.index("model.use_loss_ckpt = True"), src.index("for p in model.parameters(): p.grad = None")
+        )
 
 
 if __name__ == "__main__":

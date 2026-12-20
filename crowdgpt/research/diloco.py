@@ -127,9 +127,7 @@ class DilocoCoordinator:
     def submit(self, peer_id: str, round_index: int, tensor: np.ndarray) -> None:
         """Record one peer's delta for ``round_index``, compressing it on the wire."""
         if round_index < self.round_index:
-            raise DilocoRoundError(
-                f"round {round_index} already closed (current {self.round_index})"
-            )
+            raise DilocoRoundError(f"round {round_index} already closed (current {self.round_index})")
         lag = round_index - self.round_index
         if lag > self.config.max_stale_steps:
             self.dropped_stale += 1
@@ -152,9 +150,7 @@ class DilocoCoordinator:
         vector as float32; the return value is a new array, never a view.
         """
         if require and not self.ready():
-            raise DilocoRoundError(
-                f"{len(self._pending)} peer(s) pending, need {self.config.min_peers}"
-            )
+            raise DilocoRoundError(f"{len(self._pending)} peer(s) pending, need {self.config.min_peers}")
         if not self._pending:
             raise DilocoRoundError("no peer payloads to finalize")
         payloads: Sequence[SparsePayload] = [p for _, p in self._pending.values()]

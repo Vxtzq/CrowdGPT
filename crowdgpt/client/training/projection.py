@@ -1,4 +1,5 @@
 """Shared-mode projection of the embedding step."""
+
 import datetime, os
 import torch
 
@@ -34,8 +35,7 @@ def _emb_shared_beta(created_ms, override=None):
     if beta >= 1.0:
         return 1.0
     try:
-        t0 = datetime.datetime.fromisoformat(
-            _EMB_SHARED_AT.replace("Z", "+00:00")).timestamp() * 1000.0
+        t0 = datetime.datetime.fromisoformat(_EMB_SHARED_AT.replace("Z", "+00:00")).timestamp() * 1000.0
         if created_ms is None or float(created_ms) < t0:
             return 1.0
     except (TypeError, ValueError):
@@ -56,7 +56,7 @@ def _wte_row_mean(model, rows=8192):
     acc_dtype = torch.float32 if w.device.type == "mps" else torch.float64
     acc = torch.zeros(w.shape[1], dtype=acc_dtype, device=w.device)
     for i in range(0, w.shape[0], rows):
-        acc += w[i:i + rows].float().sum(0).to(acc_dtype)
+        acc += w[i : i + rows].float().sum(0).to(acc_dtype)
     return acc / w.shape[0]
 
 

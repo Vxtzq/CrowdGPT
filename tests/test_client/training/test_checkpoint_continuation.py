@@ -8,6 +8,7 @@ bitwise identical to the uninterrupted step: every model tensor and every optimi
 
     python -m unittest discover -s tests -p test_checkpoint_continuation.py -v
 """
+
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,9 +21,9 @@ except ImportError as exc:
 
 import client
 
-ACCUM = 2          # micro-batches per optimizer step (gradient accumulation)
-CKPT_EVERY = 4     # save after two optimizer steps at accumulation 2
-LR = 1e-4          # client default base lr
+ACCUM = 2  # micro-batches per optimizer step (gradient accumulation)
+CKPT_EVERY = 4  # save after two optimizer steps at accumulation 2
+LR = 1e-4  # client default base lr
 BATCHES = [torch.tensor([[1, 2], [3, 4]]), torch.tensor([[5, 6], [7, 8]])]
 
 
@@ -65,8 +66,7 @@ def named_optimizer_state(model, optimizers):
             for group in child.param_groups:
                 for p in group["params"]:
                     st = child.state.get(p) or {}
-                    out[by_id[id(p)]] = {k: (v.clone() if isinstance(v, torch.Tensor) else v)
-                                         for k, v in st.items()}
+                    out[by_id[id(p)]] = {k: (v.clone() if isinstance(v, torch.Tensor) else v) for k, v in st.items()}
     return out
 
 
@@ -137,16 +137,33 @@ class CheckpointContinuation(unittest.TestCase):
         self.optimizer_step(model, (ob, oe), 1)
         micro_steps = ACCUM * 2
         tokens = BATCHES[0].numel() * micro_steps
-        checkpoint.maybe_save(model, (ob, oe), micro_step=micro_steps, tt=tokens,
-                              loss_sum=5.0, loss_sq=7.0, loss_count=micro_steps, opt_steps=2)
+        checkpoint.maybe_save(
+            model,
+            (ob, oe),
+            micro_step=micro_steps,
+            tt=tokens,
+            loss_sum=5.0,
+            loss_sq=7.0,
+            loss_count=micro_steps,
+            opt_steps=2,
+        )
         self.assertTrue(checkpoint.path.exists(), "unit checkpoint was not written")
-        self.optimizer_step(model, (ob, oe), 2)                       # step 3, uninterrupted
+        self.optimizer_step(model, (ob, oe), 2)  # step 3, uninterrupted
 
         fresh, (ob2, oe2) = self.new_unit()
         counters = client.unit_checkpoint.UnitCheckpoint("continuation", CKPT_EVERY).load(fresh, (ob2, oe2))
-        self.assertEqual(counters, {"micro_step": micro_steps, "tokens": tokens, "loss_sum": 5.0,
-                                    "loss_sq": 7.0, "loss_count": micro_steps, "opt_steps": 2})
-        self.optimizer_step(fresh, (ob2, oe2), 2)                     # step 3, reloaded
+        self.assertEqual(
+            counters,
+            {
+                "micro_step": micro_steps,
+                "tokens": tokens,
+                "loss_sum": 5.0,
+                "loss_sq": 7.0,
+                "loss_count": micro_steps,
+                "opt_steps": 2,
+            },
+        )
+        self.optimizer_step(fresh, (ob2, oe2), 2)  # step 3, reloaded
 
         a, b = model.state_dict(), fresh.state_dict()
         self.assertEqual(set(a), set(b))

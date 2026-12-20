@@ -7,6 +7,7 @@ tiny blobs, and the HEAD identity check, the byte download and the safetensors l
 
     python -m unittest discover -s tests -p test_weight_cache_status.py -v
 """
+
 import hashlib
 import os
 import shutil
@@ -19,9 +20,9 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest import mock
 
-MODEL_SIZE = 4096          # synthetic tiny weights -- nothing like the real ~1.5 GB blobs
+MODEL_SIZE = 4096  # synthetic tiny weights -- nothing like the real ~1.5 GB blobs
 ENGRAM_SIZE = 2048
-MODEL_CID = "a" * 64       # stand-in for the X-Linked-Etag sha256 the HEAD check returns
+MODEL_CID = "a" * 64  # stand-in for the X-Linked-Etag sha256 the HEAD check returns
 ENGRAM_CID = "b" * 64
 MODEL_URL = "https://huggingface.co/offline/resolve/testrev/model_bf16.safetensors"
 ENGRAM_URL = "https://huggingface.co/offline/resolve/testrev/engram_bf16.safetensors"
@@ -38,6 +39,7 @@ CLIENT = tcr.client
 
 
 # -- offline fixtures ----------------------------------------------------------------------
+
 
 class Recorder:
     """Collects every emit(kind, payload) the routine makes, in order."""
@@ -57,10 +59,16 @@ class Recorder:
 
 def make_md(model_sha="", engram_sha=""):
     """Synthetic task metadata advertising two Hugging Face weight files (offline URLs)."""
-    return {"weights": {"source": "huggingface", "revision": REVISION, "files": {
-        "model": {"url": MODEL_URL, "size": MODEL_SIZE, "sha256": model_sha},
-        "engram": {"url": ENGRAM_URL, "size": ENGRAM_SIZE, "sha256": engram_sha},
-    }}}
+    return {
+        "weights": {
+            "source": "huggingface",
+            "revision": REVISION,
+            "files": {
+                "model": {"url": MODEL_URL, "size": MODEL_SIZE, "sha256": model_sha},
+                "engram": {"url": ENGRAM_URL, "size": ENGRAM_SIZE, "sha256": engram_sha},
+            },
+        }
+    }
 
 
 def blob_path(mod, role, cid, size):
@@ -94,19 +102,20 @@ def _run_fetch(mod, cache_dir, md, write_download_bytes=None, rec=None, calls=No
     def fake_download(url, dest, emit, stop_evt, expected_size=None, label="file"):
         dest = Path(dest)
         calls.append({"url": url, "dest": dest, "expected_size": expected_size, "label": label})
-        payload = (write_download_bytes(dest) if write_download_bytes
-                   else DOWNLOAD_BYTE * int(expected_size or 0))
+        payload = write_download_bytes(dest) if write_download_bytes else DOWNLOAD_BYTE * int(expected_size or 0)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(payload)
         return dest
 
     def fake_head(url):
-        snapshots.append({
-            "url": url,
-            "blob_files": sorted(str(p.relative_to(cache_dir)) for p in cache_dir.rglob("*") if p.is_file()),
-            "part_files": [p.name for p in cache_dir.rglob("*.part")],
-            "events": list(rec.events),
-        })
+        snapshots.append(
+            {
+                "url": url,
+                "blob_files": sorted(str(p.relative_to(cache_dir)) for p in cache_dir.rglob("*") if p.is_file()),
+                "part_files": [p.name for p in cache_dir.rglob("*.part")],
+                "events": list(rec.events),
+            }
+        )
         return {MODEL_URL: (MODEL_CID, MODEL_SIZE), ENGRAM_URL: (ENGRAM_CID, ENGRAM_SIZE)}.get(url, (None, None))
 
     def fake_load(path, expected_numel, label="weights"):
@@ -214,9 +223,9 @@ class WeightStatusVerification(unittest.TestCase):
         announcements = [p for p in rec.logs() if isinstance(p, str) and p.startswith("Downloading")]
         self.assertEqual(announcements, ["Downloading model_bf16.safetensors from Hugging Face..."])
         self.assertEqual(len(calls), 1, calls)
-        self.assertEqual(calls[0]["dest"], m)              # same content-addressed path (cid+size)
+        self.assertEqual(calls[0]["dest"], m)  # same content-addressed path (cid+size)
         self.assertEqual(calls[0]["expected_size"], MODEL_SIZE)
-        self.assertEqual(m.read_bytes(), DOWNLOAD_BYTE * MODEL_SIZE)   # replaced with full size
+        self.assertEqual(m.read_bytes(), DOWNLOAD_BYTE * MODEL_SIZE)  # replaced with full size
         self.assertEqual(loads[0]["path"], m)
         # untouched engram still served from cache
         self.assertEqual(e.read_bytes(), b"E" * ENGRAM_SIZE)
@@ -231,18 +240,27 @@ class WeightStatusVerification(unittest.TestCase):
         rec, calls, loads = Recorder(), [], []
 
         def write_poison(dest):
-            return b"P" * ENGRAM_SIZE      # size gate passes, sha gate must not
+            return b"P" * ENGRAM_SIZE  # size gate passes, sha gate must not
 
         with self.assertRaises(RuntimeError) as ctx:
-            _run_fetch(CLIENT, self.cache, make_md(engram_sha=good),
-                       write_download_bytes=write_poison, rec=rec, calls=calls, loads=loads)
+            _run_fetch(
+                CLIENT,
+                self.cache,
+                make_md(engram_sha=good),
+                write_download_bytes=write_poison,
+                rec=rec,
+                calls=calls,
+                loads=loads,
+            )
         self.assertIn("SHA-256 mismatch", str(ctx.exception))
         self.assertIn("engram_bf16.safetensors", str(ctx.exception))
-        self.assertEqual(len(calls), 1)                       # engram was fetched
+        self.assertEqual(len(calls), 1)  # engram was fetched
         self.assertEqual(loads, [], "loader ran on bytes that failed verification")
-        self.assertFalse(blob_path(CLIENT, "engram", ENGRAM_CID, ENGRAM_SIZE).exists(),
-                         "rejected download left a poisoned blob in the cache")
-        self.assertEqual(m.read_bytes(), b"M" * MODEL_SIZE)             # cached model untouched
+        self.assertFalse(
+            blob_path(CLIENT, "engram", ENGRAM_CID, ENGRAM_SIZE).exists(),
+            "rejected download left a poisoned blob in the cache",
+        )
+        self.assertEqual(m.read_bytes(), b"M" * MODEL_SIZE)  # cached model untouched
         self.assertFalse(any("Weight cache" in p for p in rec.logs()))
         # the call site catches this RuntimeError -> "Falling back to coordinator weight stream"
 
@@ -285,6 +303,7 @@ class WeightStatusVerification(unittest.TestCase):
             CLIENT.download._DOWNLOAD_LOCKS.clear()
             CLIENT.download._DOWNLOAD_LOCKS.update(saved)
             lock.release()
+
         self.addCleanup(_restore)
 
         _, _, rec, calls, _, _ = _run_fetch(CLIENT, self.cache, make_md())
@@ -300,9 +319,14 @@ class WeightStatusVerification(unittest.TestCase):
 
     # -- guard: weight URLs must be on the Hugging Face endpoint (https://huggingface.co unless CROWDGPT_MODELDATA_ENDPOINT is set) ---------------------------------
     def test_weight_url_on_another_host_refused_before_any_request(self):
-        for bad in ("http://192.168.1.1/admin", "http://huggingface.co/x/resolve/main/model_bf16.safetensors",
-                    "https://huggingface.co.evil.example/m", "https://huggingface.co@10.0.0.5/m",
-                    "https://huggingface.co:8443/m", "file:///etc/passwd"):
+        for bad in (
+            "http://192.168.1.1/admin",
+            "http://huggingface.co/x/resolve/main/model_bf16.safetensors",
+            "https://huggingface.co.evil.example/m",
+            "https://huggingface.co@10.0.0.5/m",
+            "https://huggingface.co:8443/m",
+            "file:///etc/passwd",
+        ):
             md = make_md()
             md["weights"]["files"]["model"]["url"] = bad
             calls = []
@@ -323,12 +347,18 @@ class WeightStatusVerification(unittest.TestCase):
 
 class HfEndpointTest(unittest.TestCase):
     """CROWDGPT_MODELDATA_ENDPOINT is used only as `http(s)://host[:port]`; anything else is ignored with one warning at start-up."""
+
     DEFAULT = "https://huggingface.co"
 
     def test_valid_origins_are_used_without_a_warning(self):
-        for raw, want in (("https://hf-mirror.com", "https://hf-mirror.com"), ("https://hf-mirror.com/", "https://hf-mirror.com"),
-                          ("http://127.0.0.1:8080", "http://127.0.0.1:8080"), (" http://localhost:9 ", "http://localhost:9"),
-                          ("https://[::1]:8443/", "https://[::1]:8443"), ("https://huggingface.co", self.DEFAULT)):
+        for raw, want in (
+            ("https://hf-mirror.com", "https://hf-mirror.com"),
+            ("https://hf-mirror.com/", "https://hf-mirror.com"),
+            ("http://127.0.0.1:8080", "http://127.0.0.1:8080"),
+            (" http://localhost:9 ", "http://localhost:9"),
+            ("https://[::1]:8443/", "https://[::1]:8443"),
+            ("https://huggingface.co", self.DEFAULT),
+        ):
             with self.subTest(raw):
                 self.assertEqual(CLIENT.config._parse_modeldata_endpoint(raw), (want, None))
 
@@ -338,10 +368,23 @@ class HfEndpointTest(unittest.TestCase):
                 self.assertEqual(CLIENT.config._parse_modeldata_endpoint(raw), (self.DEFAULT, None))
 
     def test_anything_else_is_the_default_with_a_warning(self):
-        for raw in ("hf-mirror.com", "localhost:8080", "//hf-mirror.com", "ftp://hf-mirror.com", "https://", "https:///x",
-                    "https://hf-mirror.com/some/path", "https://user:pw@hf-mirror.com", "https://user@hf-mirror.com",
-                    "https://hf-mirror.com?x=1", "https://hf-mirror.com/?x=1", "https://hf-mirror.com#frag", "https://hf-mirror.com:notaport",
-                    "https://hf-mirror.com:99999", "file:///etc/passwd"):
+        for raw in (
+            "hf-mirror.com",
+            "localhost:8080",
+            "//hf-mirror.com",
+            "ftp://hf-mirror.com",
+            "https://",
+            "https:///x",
+            "https://hf-mirror.com/some/path",
+            "https://user:pw@hf-mirror.com",
+            "https://user@hf-mirror.com",
+            "https://hf-mirror.com?x=1",
+            "https://hf-mirror.com/?x=1",
+            "https://hf-mirror.com#frag",
+            "https://hf-mirror.com:notaport",
+            "https://hf-mirror.com:99999",
+            "file:///etc/passwd",
+        ):
             with self.subTest(raw):
                 value, warning = CLIENT.config._parse_modeldata_endpoint(raw)
                 self.assertEqual(value, self.DEFAULT)
@@ -351,44 +394,71 @@ class HfEndpointTest(unittest.TestCase):
     def _import_config(self, **env):
         """crowdgpt.client.core.config in a fresh interpreter: (CROWDGPT_MODELDATA_ENDPOINT, MODELDATA_ENDPOINT_WARNING, what it printed)."""
         import json, subprocess
+
         base = {k: v for k, v in os.environ.items() if k != "CROWDGPT_MODELDATA_ENDPOINT"}
-        code = ("import json, crowdgpt.client.core.config as c; print(json.dumps([c.MODELDATA_ENDPOINT, c.MODELDATA_ENDPOINT_WARNING]))")
-        r = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]);" + code, str(tcr.REPO)],
-                           env={**base, **env}, capture_output=True, text=True, timeout=60)
+        code = "import json, crowdgpt.client.core.config as c; print(json.dumps([c.MODELDATA_ENDPOINT, c.MODELDATA_ENDPOINT_WARNING]))"
+        r = subprocess.run(
+            [sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]);" + code, str(tcr.REPO)],
+            env={**base, **env},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr, "", "importing config must log nothing")
         return (*json.loads(r.stdout), r.stdout)
 
     def test_importing_config_reads_the_environment_and_logs_nothing(self):
         self.assertEqual(self._import_config()[:2], (self.DEFAULT, None))
-        self.assertEqual(self._import_config(CROWDGPT_MODELDATA_ENDPOINT="https://hf-mirror.com/")[:2], ("https://hf-mirror.com", None))
+        self.assertEqual(
+            self._import_config(CROWDGPT_MODELDATA_ENDPOINT="https://hf-mirror.com/")[:2],
+            ("https://hf-mirror.com", None),
+        )
         value, warning, _ = self._import_config(CROWDGPT_MODELDATA_ENDPOINT="hf-mirror.com")
-        self.assertEqual(value, self.DEFAULT); self.assertIn("hf-mirror.com", warning)
+        self.assertEqual(value, self.DEFAULT)
+        self.assertIn("hf-mirror.com", warning)
         # Hugging Face's own variable, set for other tools, changes nothing here.
         self.assertEqual(self._import_config(HF_ENDPOINT="https://hf-mirror.com")[:2], (self.DEFAULT, None))
 
     def test_start_up_logs_the_warning_once_and_only_when_there_is_one(self):
-        with mock.patch.object(CLIENT.config, "MODELDATA_ENDPOINT_WARNING", "CROWDGPT_MODELDATA_ENDPOINT='x' is not an origin"):
-            with self.assertLogs("client", "WARNING") as logs: CLIENT.cli._warn_about_config()
+        with mock.patch.object(
+            CLIENT.config, "MODELDATA_ENDPOINT_WARNING", "CROWDGPT_MODELDATA_ENDPOINT='x' is not an origin"
+        ):
+            with self.assertLogs("client", "WARNING") as logs:
+                CLIENT.cli._warn_about_config()
         self.assertEqual([r.getMessage() for r in logs.records], ["CROWDGPT_MODELDATA_ENDPOINT='x' is not an origin"])
         with mock.patch.object(CLIENT.config, "MODELDATA_ENDPOINT_WARNING", None):
-            with self.assertNoLogs("client", "WARNING"): CLIENT.cli._warn_about_config()
+            with self.assertNoLogs("client", "WARNING"):
+                CLIENT.cli._warn_about_config()
 
     def test_weight_urls_on_the_hf_endpoint_are_accepted_next_to_huggingface(self):
         mirror = "https://hf-mirror.com"
         with mock.patch.object(CLIENT.config, "MODELDATA_ENDPOINT", mirror):
             for ok in (mirror + "/Vxtzq/m/resolve/r/model_bf16.safetensors", "https://hf-mirror.com:443/x", MODEL_URL):
-                with self.subTest(ok): self.assertEqual(CLIENT.weights._require_hf_url(ok, "model"), ok)
-            for bad in ("http://hf-mirror.com/x", "https://hf-mirror.com.evil.example/x", "https://hf-mirror.com@10.0.0.5/x",
-                        "https://hf-mirror.com:8443/x", "hf-mirror.com/x", "/Vxtzq/m/resolve/r/model_bf16.safetensors", "http://10.0.0.5/x"):
-                with self.subTest(bad), self.assertRaises(RuntimeError) as ctx: CLIENT.weights._require_hf_url(bad, "model")
+                with self.subTest(ok):
+                    self.assertEqual(CLIENT.weights._require_hf_url(ok, "model"), ok)
+            for bad in (
+                "http://hf-mirror.com/x",
+                "https://hf-mirror.com.evil.example/x",
+                "https://hf-mirror.com@10.0.0.5/x",
+                "https://hf-mirror.com:8443/x",
+                "hf-mirror.com/x",
+                "/Vxtzq/m/resolve/r/model_bf16.safetensors",
+                "http://10.0.0.5/x",
+            ):
+                with self.subTest(bad), self.assertRaises(RuntimeError) as ctx:
+                    CLIENT.weights._require_hf_url(bad, "model")
             self.assertIn("not on https://huggingface.co or " + mirror, str(ctx.exception))
 
     def test_without_hf_endpoint_only_huggingface_is_accepted_and_the_message_is_unchanged(self):
         with mock.patch.object(CLIENT.config, "MODELDATA_ENDPOINT", self.DEFAULT):
             self.assertEqual(CLIENT.weights._require_hf_url(MODEL_URL, "model"), MODEL_URL)
-            with self.assertRaises(RuntimeError) as ctx: CLIENT.weights._require_hf_url("https://hf-mirror.com/x", "model")
-            self.assertEqual(str(ctx.exception), "model: weight URL is not on https://huggingface.co, refused: https://hf-mirror.com/x")
+            with self.assertRaises(RuntimeError) as ctx:
+                CLIENT.weights._require_hf_url("https://hf-mirror.com/x", "model")
+            self.assertEqual(
+                str(ctx.exception),
+                "model: weight URL is not on https://huggingface.co, refused: https://hf-mirror.com/x",
+            )
 
     def test_a_relative_url_cannot_pass_with_an_invalid_endpoint(self):
         # hf-mirror.com without a scheme falls back to the default, so a scheme-less URL is still refused

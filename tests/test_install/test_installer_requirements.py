@@ -1,7 +1,8 @@
 """Installer requirements step: pip-cache bypass and transformers pin.
 
-    python -m unittest discover -s tests -p test_installer_requirements.py -v
+python -m unittest discover -s tests -p test_installer_requirements.py -v
 """
+
 from __future__ import annotations
 
 import tempfile
@@ -56,7 +57,8 @@ class InstallRequirementsPinTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             api.repo_dir = Path(d)
             (api.repo_dir / "requirements.txt").write_text(
-                "torch>=2.6.0\ntransformers\nnumpy>=1.24.0\n", encoding="utf-8")
+                "torch>=2.6.0\ntransformers\nnumpy>=1.24.0\n", encoding="utf-8"
+            )
             api.install_requirements()
         return seen["text"]
 

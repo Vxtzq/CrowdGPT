@@ -1,4 +1,5 @@
 """Pause training while another application is using the machine."""
+
 import os, sys, threading
 import torch
 
@@ -10,12 +11,14 @@ from crowdgpt.client.model import kernels
 def _activity_pause_enabled():
     return os.environ.get("CROWDGPT_ACTIVITY_PAUSE", "1").strip().lower() not in ("0", "false", "no", "off")
 
+
 def _activity_env_float(name, default, minv):
     try:
         v = float((os.environ.get(name, "") or "").strip() or default)
     except (TypeError, ValueError):
         v = float(default)
     return max(v, minv)
+
 
 def _current_accel_index():
     try:
@@ -28,6 +31,7 @@ def _current_accel_index():
         return int(torch.cuda.current_device())
     except Exception:
         return 0
+
 
 class UserActivityMonitor:
     """Best-effort watchdog: pauses training when the user starts another heavy task (a game,
@@ -43,13 +47,17 @@ class UserActivityMonitor:
     Disable with CROWDGPT_ACTIVITY_PAUSE=0. Tunables: CROWDGPT_ACTIVITY_PAUSE_INTERVAL (seconds),
     CROWDGPT_ACTIVITY_PAUSE_CPU (%), CROWDGPT_ACTIVITY_PAUSE_RAM (GB), CROWDGPT_ACTIVITY_PAUSE_VRAM (GB).
     """
+
     def __init__(self, stop_event, emit):
         self.stop_event = stop_event
         self.emit = emit
         self.interval_s = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_INTERVAL", 6.0, 2.0)
         self.cpu_busy_pct = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_CPU", 98.0, 50.0)
-        self.ram_floor_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_RAM",
-                                                config.RAM_CRITICAL_GB if sys.platform == "darwin" else config.HOST_RAM_RESERVE_GB, 0.25)
+        self.ram_floor_gb = _activity_env_float(
+            "CROWDGPT_ACTIVITY_PAUSE_RAM",
+            config.RAM_CRITICAL_GB if sys.platform == "darwin" else config.HOST_RAM_RESERVE_GB,
+            0.25,
+        )
         self.vram_other_gb = _activity_env_float("CROWDGPT_ACTIVITY_PAUSE_VRAM", 8.0, 0.25)
         # consecutive busy samples before pausing (default 20 x 6 s = ~2 min), so a short CPU spike does not stop training
         self.samples_needed = int(_activity_env_float("CROWDGPT_ACTIVITY_PAUSE_SAMPLES", 20, 1))
@@ -61,6 +69,7 @@ class UserActivityMonitor:
         self._t = threading.Thread(target=self._run, daemon=True, name="activity-monitor")
         try:
             import psutil
+
             self._proc = psutil.Process()
         except Exception:
             self._proc = None
@@ -85,10 +94,12 @@ class UserActivityMonitor:
                     self.stop_event.set()
                     try:
                         self.emit("log", "🛑 Paused: " + "; ".join(reasons) + ". Press Start after freeing resources.")
-                    except Exception: pass
+                    except Exception:
+                        pass
                     try:
-                        self.emit('stopped', {})
-                    except Exception: pass
+                        self.emit("stopped", {})
+                    except Exception:
+                        pass
             else:
                 self._busy_streak = 0
 
@@ -100,11 +111,13 @@ class UserActivityMonitor:
             # update against free RAM itself, so the floor would stop every round on a small laptop.
             if kernels._MX250_ATTN_DEVICE is None and avail < self.ram_floor_gb:
                 reasons.append(f"RAM low: {avail:.1f} GiB available")
-                if avail < config.RAM_CRITICAL_GB: return reasons, True
+                if avail < config.RAM_CRITICAL_GB:
+                    return reasons, True
         except Exception:
             pass
         try:
             import psutil
+
             total = psutil.cpu_percent(interval=None) or 0.0
             if total > self.cpu_busy_pct:
                 own = self._proc.cpu_percent(interval=None) if self._proc is not None else 0.0
@@ -120,7 +133,8 @@ class UserActivityMonitor:
                 other = (total - free) - int(torch.cuda.memory_reserved(idx))
                 # "other" always contains the CUDA context and the desktop (browser, compositor), which are there before
                 # any game starts. Only growth since this monitor started counts as another app taking the GPU.
-                if self._vram_base is None or other < self._vram_base: self._vram_base = other
+                if self._vram_base is None or other < self._vram_base:
+                    self._vram_base = other
                 grown = other - self._vram_base
                 if grown > self.vram_other_gb * 1024**3:
                     reasons.append(f"VRAM taken by another app: +{grown / 1024**3:.1f} GB")

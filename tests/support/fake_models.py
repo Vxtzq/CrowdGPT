@@ -1,4 +1,5 @@
 """A small trunk with the attributes the paradigm code reads from SotaGPT. Needs torch."""
+
 import torch
 import torch.nn as nn
 
@@ -41,8 +42,7 @@ class _FakeModel(nn.Module):
     def embed(self, idx, head_w=None):  # noqa: D401 - mirrors SotaGPT.embed
         return self.wte(idx)
 
-    def run_blocks(self, x, start=0, stop=None, use_chunked=True, use_ckpt=True,
-                   stream_dtype=None):
+    def run_blocks(self, x, start=0, stop=None, use_chunked=True, use_ckpt=True, stream_dtype=None):
         stop = len(self.blocks) if stop is None else stop
         for i in range(max(0, start), stop):
             x = self.blocks[i](x)

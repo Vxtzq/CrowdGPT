@@ -165,7 +165,12 @@ def build_crowdgpt_client_hardware_headers(
     dev_clean = "".join(c if c.isalnum() or c in "-_" else "-" for c in str(device_suffix or "gpu0").strip()) or "gpu0"
     if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
         raise ValueError("batch_size must be an integer >= 1.")
-    if isinstance(vram_gb, bool) or not isinstance(vram_gb, (int, float)) or not math.isfinite(float(vram_gb)) or float(vram_gb) <= 0.0:
+    if (
+        isinstance(vram_gb, bool)
+        or not isinstance(vram_gb, (int, float))
+        or not math.isfinite(float(vram_gb))
+        or float(vram_gb) <= 0.0
+    ):
         raise ValueError("vram_gb must be a finite positive number.")
     if (
         not isinstance(compute_capability, tuple)
@@ -234,11 +239,7 @@ def parse_crowdgpt_task_crosscheck(
             pass
 
     if cohort_mode and (
-        cc_seed is None
-        or cc_steps is None
-        or cc_bs is None
-        or cc_accum is None
-        or cc_autocast is None
+        cc_seed is None or cc_steps is None or cc_bs is None or cc_accum is None or cc_autocast is None
     ):
         cohort_mode = False
         cc_seed = cc_steps = cc_bs = cc_accum = cc_autocast = None
@@ -354,15 +355,7 @@ def pack_crowdgpt_delta_stream(
     _require_torch_numpy()
     if base_delta_bf16.dtype != torch.bfloat16:
         base_delta_bf16 = base_delta_bf16.to(torch.bfloat16)
-    flat_uint16 = (
-        base_delta_bf16.detach()
-        .to("cpu")
-        .contiguous()
-        .reshape(-1)
-        .view(torch.int16)
-        .numpy()
-        .view(np.uint16)
-    )
+    flat_uint16 = base_delta_bf16.detach().to("cpu").contiguous().reshape(-1).view(torch.int16).numpy().view(np.uint16)
     si = (
         np.ascontiguousarray(engram_indices, dtype=np.uint32)
         if engram_indices is not None and len(engram_indices) > 0
@@ -429,12 +422,8 @@ def unpack_crowdgpt_delta_stream(
     base_bf16 = torch.from_numpy(base_int16).view(torch.bfloat16)
 
     if sparse_count > 0:
-        si = np.frombuffer(
-            body[base_bytes_len : base_bytes_len + engram_idx_bytes], dtype=np.uint32
-        ).copy()
-        sv = np.frombuffer(
-            body[base_bytes_len + engram_idx_bytes :], dtype=np.uint16
-        ).copy()
+        si = np.frombuffer(body[base_bytes_len : base_bytes_len + engram_idx_bytes], dtype=np.uint32).copy()
+        sv = np.frombuffer(body[base_bytes_len + engram_idx_bytes :], dtype=np.uint16).copy()
     else:
         si = np.array([], dtype=np.uint32)
         sv = np.array([], dtype=np.uint16)
@@ -452,10 +441,7 @@ def _flatten_delta(delta: Any) -> Any:
     _require_torch_numpy()
     if isinstance(delta, torch.Tensor):
         return delta.detach().to("cpu", dtype=torch.float32).reshape(-1)
-    parts = [
-        delta[k].detach().to("cpu", dtype=torch.float32).reshape(-1)
-        for k in sorted(delta.keys())
-    ]
+    parts = [delta[k].detach().to("cpu", dtype=torch.float32).reshape(-1) for k in sorted(delta.keys())]
     return torch.cat(parts, dim=0) if parts else torch.zeros(0, dtype=torch.float32)
 
 
@@ -536,11 +522,7 @@ def multi_krum_select_and_aggregate(
     if n == 0:
         raise ValueError("At least one delta is required.")
 
-    clamped_all_w = (
-        _validate_and_clamp_token_weights(token_weights, n)
-        if token_weights is not None
-        else None
-    )
+    clamped_all_w = _validate_and_clamp_token_weights(token_weights, n) if token_weights is not None else None
     flat = [_flatten_delta(d) for d in deltas]
     if n == 1:
         tok = int(round(clamped_all_w[0])) if clamped_all_w is not None else 1
@@ -613,7 +595,9 @@ def check_weight_rms_collapse_guard(
     if flat_old.numel() == 0 or flat_old.numel() != flat_new.numel():
         raise ValueError("old_weights and new_weights must be non-empty and have identical element counts.")
     if not (bool(torch.isfinite(flat_old).all()) and bool(torch.isfinite(flat_new).all())):
-        return WeightRmsGuardDecision(False, float("nan"), float("nan"), float("nan"), float("nan"), "REJECTED_NON_FINITE_WEIGHTS")
+        return WeightRmsGuardDecision(
+            False, float("nan"), float("nan"), float("nan"), float("nan"), "REJECTED_NON_FINITE_WEIGHTS"
+        )
     old_f64 = flat_old.to(torch.float64)
     new_f64 = flat_new.to(torch.float64)
     rms_old = float(torch.sqrt(torch.mean(old_f64 * old_f64)).item())
@@ -624,11 +608,15 @@ def check_weight_rms_collapse_guard(
     diff_half = new_f64 - 0.5 * old_f64
     halving_residual_rms = float(torch.sqrt(torch.mean(diff_half * diff_half)).item())
     if halving_residual_rms <= halving_residual_tol and rms_ratio < min_rms_ratio:
-        return WeightRmsGuardDecision(False, rms_old, rms_new, rms_ratio, halving_residual_rms, "REJECTED_ZERO_PARTICIPANT_WEIGHT_HALVING")
+        return WeightRmsGuardDecision(
+            False, rms_old, rms_new, rms_ratio, halving_residual_rms, "REJECTED_ZERO_PARTICIPANT_WEIGHT_HALVING"
+        )
     if rms_ratio < min_rms_ratio:
         return WeightRmsGuardDecision(False, rms_old, rms_new, rms_ratio, halving_residual_rms, "REJECTED_RMS_COLLAPSE")
     if rms_ratio > max_rms_ratio:
-        return WeightRmsGuardDecision(False, rms_old, rms_new, rms_ratio, halving_residual_rms, "REJECTED_RMS_EXPLOSION")
+        return WeightRmsGuardDecision(
+            False, rms_old, rms_new, rms_ratio, halving_residual_rms, "REJECTED_RMS_EXPLOSION"
+        )
     return WeightRmsGuardDecision(True, rms_old, rms_new, rms_ratio, halving_residual_rms, "ACCEPTED_RMS_HEALTHY")
 
 

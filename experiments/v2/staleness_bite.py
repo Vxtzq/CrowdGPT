@@ -7,6 +7,7 @@ because tensor blocks align differently with the outer trajectory, so it correct
 per block. Two data regimes: IID (all workers see the whole corpus) and non-IID
 (worker k sees a disjoint slice) -- the regime HeLoCo says is worst.
 """
+
 import os, sys, time, math
 import numpy as np
 import torch
@@ -17,7 +18,7 @@ DEV = torch.device("cuda")
 K = 4
 INNER = int(os.environ.get("SB_INNER", 25))
 STALE = int(os.environ.get("SB_STALE", 2))
-ARM = os.environ.get("SB_ARM", "naive")          # naive | mla | block
+ARM = os.environ.get("SB_ARM", "naive")  # naive | mla | block
 NONIID = os.environ.get("SB_NONIID", "0") == "1"
 TARGET = int(float(sys.argv[1]) * 1e6) if len(sys.argv) > 1 else 2_000_000
 TRAIN, VAL = "/tmp/v15data/tok/train.bin", "/tmp/v15data/tok/val.bin"
@@ -28,8 +29,12 @@ val = np.memmap(VAL, dtype=np.uint16, mode="r")
 class Block(nn.Module):
     def __init__(self):
         super().__init__()
-        self.ln1 = nn.LayerNorm(D); self.qkv = nn.Linear(D, 3 * D); self.proj = nn.Linear(D, D)
-        self.ln2 = nn.LayerNorm(D); self.up = nn.Linear(D, 4 * D); self.down = nn.Linear(4 * D, D)
+        self.ln1 = nn.LayerNorm(D)
+        self.qkv = nn.Linear(D, 3 * D)
+        self.proj = nn.Linear(D, D)
+        self.ln2 = nn.LayerNorm(D)
+        self.up = nn.Linear(D, 4 * D)
+        self.down = nn.Linear(4 * D, D)
 
     def forward(self, x):
         b, t, _ = x.shape
@@ -73,16 +78,20 @@ def batch(seed, worker):
     lo, hi = span_for(worker)
     g = torch.Generator().manual_seed(seed * 1_000_003 + worker * 7919)
     off = (torch.randint(0, hi - lo, (B,), generator=g) + lo).numpy()
-    x = np.stack([train[o:o + T] for o in off]).astype(np.int64)
-    y = np.stack([train[o + 1:o + T + 1] for o in off]).astype(np.int64)
+    x = np.stack([train[o : o + T] for o in off]).astype(np.int64)
+    y = np.stack([train[o + 1 : o + T + 1] for o in off]).astype(np.int64)
     return torch.from_numpy(x).to(DEV), torch.from_numpy(y).to(DEV)
 
 
 EVAL = []
 for i in range(8):
     o = i * (T + 1)
-    EVAL.append((torch.from_numpy(np.stack([val[o:o + T]]).astype(np.int64)).to(DEV),
-                 torch.from_numpy(np.stack([val[o + 1:o + T + 1]]).astype(np.int64)).to(DEV)))
+    EVAL.append(
+        (
+            torch.from_numpy(np.stack([val[o : o + T]]).astype(np.int64)).to(DEV),
+            torch.from_numpy(np.stack([val[o + 1 : o + T + 1]]).astype(np.int64)).to(DEV),
+        )
+    )
 
 
 def ce(logits, y):
@@ -90,11 +99,13 @@ def ce(logits, y):
 
 
 def evaluate(model):
-    model.eval(); tot = 0.0
+    model.eval()
+    tot = 0.0
     with torch.no_grad():
         for x, y in EVAL:
             tot += float(ce(model(x), y))
-    model.train(); return tot / len(EVAL)
+    model.train()
+    return tot / len(EVAL)
 
 
 rounds = max(1, TARGET // (INNER * K * B * T))
@@ -105,8 +116,8 @@ workers = [Tiny().to(DEV) for _ in range(K)]
 inners = [torch.optim.AdamW(w.parameters(), lr=3e-4, betas=(0.9, 0.95), weight_decay=0.01) for w in workers]
 
 curve = [evaluate(globe)]
-history = []          # worker 0 states, one per round
-prev_grad = None      # last accepted pseudo-gradient, for the momentum extrapolation
+history = []  # worker 0 states, one per round
+prev_grad = None  # last accepted pseudo-gradient, for the momentum extrapolation
 t0 = time.perf_counter()
 
 for r in range(rounds):
@@ -128,8 +139,8 @@ for r in range(rounds):
                 src = stale_state if (wi == 0 and stale_state is not None) else w.state_dict()
                 acc += src[name].float()
             mean = acc / K
-            g = (p.float() - mean).reshape(-1)          # DiLoCo pseudo-gradient
-            deltas[name] = mean - p.float()             # what the stale worker would have moved
+            g = (p.float() - mean).reshape(-1)  # DiLoCo pseudo-gradient
+            deltas[name] = mean - p.float()  # what the stale worker would have moved
             grads[name] = g
 
         # ---- correction ------------------------------------------------------
@@ -144,7 +155,7 @@ for r in range(rounds):
                 g, pv = grads[name], prev_grad[name]
                 dot = float((g * pv).sum())
                 nrm = float(pv.norm()) ** 2 + 1e-12
-                align = max(0.0, dot / nrm)             # 0 when opposed, 1 when aligned
+                align = max(0.0, dot / nrm)  # 0 when opposed, 1 when aligned
                 grads[name] = g + align * 0.9 * (g - pv)
 
         flat_prev = {n: g.detach().clone() for n, g in grads.items()}
@@ -161,6 +172,9 @@ for r in range(rounds):
 tok = rounds * INNER * K * B * T
 dt = time.perf_counter() - t0
 loss = evaluate(globe)
-print(f"arm={ARM:5s} noniid={int(NONIID)} stale={STALE} inner={INNER} rounds={rounds} "
-      f"tokens={tok:,} curve={['%.4f' % c for c in curve]} held-out {loss:.4f} "
-      f"{tok/dt:9,.0f} tok/s {dt:6.1f}s", flush=True)
+print(
+    f"arm={ARM:5s} noniid={int(NONIID)} stale={STALE} inner={INNER} rounds={rounds} "
+    f"tokens={tok:,} curve={['%.4f' % c for c in curve]} held-out {loss:.4f} "
+    f"{tok / dt:9,.0f} tok/s {dt:6.1f}s",
+    flush=True,
+)

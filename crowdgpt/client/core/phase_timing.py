@@ -1,4 +1,5 @@
 """Opt-in per-round phase timing log."""
+
 import datetime, json, os, threading, time
 from pathlib import Path
 

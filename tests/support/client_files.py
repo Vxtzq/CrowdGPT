@@ -4,6 +4,7 @@ Standard library only. client.py is the entry point and the package holds the co
 that loads a private copy has to copy both, and a test that reads the client's source has to look
 in both.
 """
+
 import contextlib
 import shutil
 import sys
@@ -22,8 +23,12 @@ def copy_client(dest, repo=REPO):
     """
     dest = Path(dest)
     shutil.copy(repo / "client.py", dest)
-    shutil.copytree(repo / PACKAGE, dest / PACKAGE, ignore=shutil.ignore_patterns("__pycache__", "release.txt*", "release-pending.txt*"),
-                    dirs_exist_ok=True)
+    shutil.copytree(
+        repo / PACKAGE,
+        dest / PACKAGE,
+        ignore=shutil.ignore_patterns("__pycache__", "release.txt*", "release-pending.txt*"),
+        dirs_exist_ok=True,
+    )
     (dest / "docs").mkdir(exist_ok=True)
     for name in ("version.txt", "version.txt.sig"):
         shutil.copy(repo / "docs" / name, dest / "docs" / name)

@@ -5,6 +5,7 @@ It runs the same pywebview page as the normal client, starts `crowdgpt-burn run`
 as the training engine, and translates its plain log lines into the page's
 status/stats/log events.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -38,8 +39,7 @@ def _xdg_data_dir() -> Path:
 
 def _burn_dir() -> Path:
     app = "CrowdGPT" if os.name == "nt" or sys.platform == "darwin" else "crowdgpt"
-    return Path(os.environ.get("CROWDGPT_BURN_DIR") or
-                (_xdg_data_dir() / app / "checkpoints" / "crowdgpt-burn"))
+    return Path(os.environ.get("CROWDGPT_BURN_DIR") or (_xdg_data_dir() / app / "checkpoints" / "crowdgpt-burn"))
 
 
 TOKEN_FILE = _burn_dir() / "auth_token.json"
@@ -71,14 +71,18 @@ def _svg_uri(path: Path) -> str:
 def render_html(server: str) -> str:
     html = (ROOT / "client.html").read_text(encoding="utf-8")
     logo = _svg_uri(ROOT / "docs" / "logo-app.svg")
-    html = (html.replace("__LOGO__", logo)
-                .replace("__LOGO_DARK__", logo)
-                .replace("__VERSION__", "burn")
-                .replace("__UPDATE_MODE__", "off")
-                .replace(f'value="{DEFAULT_SERVER}"', f'value="{server}"'))
+    html = (
+        html.replace("__LOGO__", logo)
+        .replace("__LOGO_DARK__", logo)
+        .replace("__VERSION__", "burn")
+        .replace("__UPDATE_MODE__", "off")
+        .replace(f'value="{DEFAULT_SERVER}"', f'value="{server}"')
+    )
     # Live loss chart is the useful default for the Burn engine; no merged-round history yet.
-    inject = ("<script>try{localStorage.setItem('crowdgpt-dz-loss-mode','live');"
-              "localStorage.setItem('crowdgpt-show-activity','0')}catch(e){}</script>")
+    inject = (
+        "<script>try{localStorage.setItem('crowdgpt-dz-loss-mode','live');"
+        "localStorage.setItem('crowdgpt-show-activity','0')}catch(e){}</script>"
+    )
     idx = html.lower().find("<script")
     if idx >= 0:
         html = html[:idx] + inject + html[idx:]
@@ -90,10 +94,8 @@ class BurnApi:
         self._burn_bin = burn_bin
         self._server = server
         self._device = device
-        self._os = ("darwin" if sys.platform == "darwin" else
-                    "windows" if os.name == "nt" else "linux")
-        self._backend = ("burn-metal" if self._os == "darwin" else
-                         "burn-cuda" if self._has_nvidia() else "burn-vulkan")
+        self._os = "darwin" if sys.platform == "darwin" else "windows" if os.name == "nt" else "linux"
+        self._backend = "burn-metal" if self._os == "darwin" else "burn-cuda" if self._has_nvidia() else "burn-vulkan"
         if device in ("cuda", "vulkan", "metal"):
             self._backend = f"burn-{device}"
         self._anon = False
@@ -118,6 +120,7 @@ class BurnApi:
     def _load_tokenizer(self):
         try:
             from transformers import AutoTokenizer
+
             for repo in ("Qwen/Qwen3-0.6B", "Vxtzq/Crowd-v1.6"):
                 try:
                     tok = AutoTokenizer.from_pretrained(repo, trust_remote_code=False)
@@ -130,6 +133,7 @@ class BurnApi:
             pass
         try:
             from tokenizers import Tokenizer
+
             for repo in ("Qwen/Qwen3-0.6B", "Vxtzq/Crowd-v1.6"):
                 try:
                     tok = Tokenizer.from_pretrained(repo)
@@ -176,10 +180,15 @@ class BurnApi:
             if self._dash_dirty and time.time() - self._last_dash >= 1.0:
                 self._dash_dirty = False
                 self._last_dash = time.time()
-                self._emit('dash', {
-                    "at": time.time(), "rounds": [], "pending": None,
-                    "activity": list(self._activity[-80:]),
-                })
+                self._emit(
+                    "dash",
+                    {
+                        "at": time.time(),
+                        "rounds": [],
+                        "pending": None,
+                        "activity": list(self._activity[-80:]),
+                    },
+                )
 
     def _add_activity(self, message: str, kind: str = "info"):
         with self._lock:
@@ -201,7 +210,7 @@ class BurnApi:
 
     def _boot(self):
         if self._load_saved():
-            self._emit('login_success', {'username': self._username or 'saved session', 'autologin': True})
+            self._emit("login_success", {"username": self._username or "saved session", "autologin": True})
         self._emit_dash_soon()
         # The dashboard starts on All time; Burn has no merged-round history, so show live loss.
         try:
@@ -220,6 +229,7 @@ class BurnApi:
             return True
         try:
             import pynvml
+
             pynvml.nvmlInit()
             ok = pynvml.nvmlDeviceGetCount() > 0
             pynvml.nvmlShutdown()
@@ -247,9 +257,10 @@ class BurnApi:
         return False
 
     def _available_backends(self):
-        avail = {k: False for k in (
-            "burn-cuda", "burn-rocm", "burn-vulkan", "burn-metal",
-            "cuda", "rocm", "mps", "xpu", "cpu")}
+        avail = {
+            k: False
+            for k in ("burn-cuda", "burn-rocm", "burn-vulkan", "burn-metal", "cuda", "rocm", "mps", "xpu", "cpu")
+        }
         if self._os == "darwin":
             avail["burn-metal"] = True
         else:
@@ -261,12 +272,17 @@ class BurnApi:
 
     # ---- pywebview API used by client.html ----
     def get_backends(self):
-        self._emit('backends', {
-            'available': self._available_backends(),
-            'current': self._backend, 'probing': False, 'os': self._os,
-        })
-        self._emit('vram', {'current': 0})
-        self._emit('gpus', {'list': [], 'current': 0, 'selected': [0]})
+        self._emit(
+            "backends",
+            {
+                "available": self._available_backends(),
+                "current": self._backend,
+                "probing": False,
+                "os": self._os,
+            },
+        )
+        self._emit("vram", {"current": 0})
+        self._emit("gpus", {"list": [], "current": 0, "selected": [0]})
 
     def set_backend(self, backend_name):
         if backend_name in ("burn-cuda", "burn-rocm", "burn-vulkan", "burn-metal"):
@@ -277,7 +293,7 @@ class BurnApi:
         self.get_backends()
 
     def set_vram(self, gb=0):
-        self._emit('log', 'Burn uses its own placement budget; VRAM limit is not used.')
+        self._emit("log", "Burn uses its own placement budget; VRAM limit is not used.")
 
     def set_ui_pref(self, key, value):
         return True
@@ -296,58 +312,57 @@ class BurnApi:
         rc, out = self._burn_account(["login", "--server", self._server, "--user", str(user or "")], env)
         if rc == 0 and self._load_saved():
             self._anon = False
-            self._emit('login_success', {'username': self._username or user})
+            self._emit("login_success", {"username": self._username or user})
         else:
             code = "network" if ("reach" in out.lower() or "network" in out.lower()) else "invalid_credentials"
-            self._emit('login_error', {'code': code})
+            self._emit("login_error", {"code": code})
 
     def register(self, srv=None, user=None, email=None, password=None, remember=True):
         self._server = (srv or self._server or DEFAULT_SERVER).rstrip("/")
-        threading.Thread(target=self._do_register,
-                         args=(user, email, password), daemon=True).start()
+        threading.Thread(target=self._do_register, args=(user, email, password), daemon=True).start()
 
     def _do_register(self, user, email, password):
         env = os.environ.copy()
         env["CROWDGPT_PASSWORD"] = str(password or "")
         env["CROWDGPT_EMAIL"] = str(email or "")
-        rc, out = self._burn_account(["register", "--server", self._server,
-                                      "--user", str(user or ""), "--email", str(email or "")], env)
+        rc, out = self._burn_account(
+            ["register", "--server", self._server, "--user", str(user or ""), "--email", str(email or "")], env
+        )
         if rc == 0 and self._load_saved():
             self._anon = False
-            self._emit('login_success', {'username': self._username or user})
+            self._emit("login_success", {"username": self._username or user})
         else:
             low = out.lower()
             code = "network" if "reach" in low else "username_taken" if "taken" in low else "register_failed"
-            self._emit('login_error', {'code': code})
+            self._emit("login_error", {"code": code})
 
     def login_anon(self):
         self._anon = True
         self._username = "anonymous"
-        self._emit('login_success', {'username': 'anonymous'})
+        self._emit("login_success", {"username": "anonymous"})
 
     def logout(self):
         self.stop()
         self._anon = False
         self._token = ""
         self._username = ""
-        self._emit('logged_out', {})
+        self._emit("logged_out", {})
 
     def start(self):
         if self._proc is not None and self._proc.poll() is None:
             return
         if not self._anon and not self._load_saved():
-            self._emit('log', 'Sign in first, or use anonymous training.')
-            self._emit('start_refused', {})
+            self._emit("log", "Sign in first, or use anonymous training.")
+            self._emit("start_refused", {})
             return
         self._stop_requested = False
-        device = {"burn-cuda": "cuda", "burn-rocm": "rocm",
-                  "burn-vulkan": "vulkan", "burn-metal": "metal"}.get(
-                      self._backend, self._device)
+        device = {"burn-cuda": "cuda", "burn-rocm": "rocm", "burn-vulkan": "vulkan", "burn-metal": "metal"}.get(
+            self._backend, self._device
+        )
         # The full-device max layout runs out of VRAM in CUDA AdamW on a 12 GB card;
         # the head layout keeps the head on GPU and 12/24 blocks, well within budget.
         layout = "head" if device == "cuda" else "max"
-        cmd = [self._burn_bin, "run", "--server", self._server, "--no-tui",
-               "--device", device, "--layout", layout]
+        cmd = [self._burn_bin, "run", "--server", self._server, "--no-tui", "--device", device, "--layout", layout]
         if self._anon:
             cmd.append("--anon")
         env = os.environ.copy()
@@ -359,18 +374,22 @@ class BurnApi:
         except Exception:
             self._log_file = None
         self._recent_lines = []
-        self._emit('started', {})
-        self._emit('status', 'waiting')
+        self._emit("started", {})
+        self._emit("status", "waiting")
         try:
             self._proc = subprocess.Popen(
-                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                bufsize=1, env=env,
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                env=env,
                 start_new_session=(os.name != "nt"),
             )
         except Exception as exc:
             self._proc = None
-            self._emit('log', f'Could not start Burn: {exc}')
-            self._emit('status', 'idle')
+            self._emit("log", f"Could not start Burn: {exc}")
+            self._emit("status", "idle")
             return
         self._reader = threading.Thread(target=self._read_proc, args=(self._proc,), daemon=True)
         self._reader.start()
@@ -379,7 +398,7 @@ class BurnApi:
         proc = self._proc
         if proc is not None and proc.poll() is None:
             self._stop_requested = True
-            self._emit('stopped', {})
+            self._emit("stopped", {})
             try:
                 if os.name == "nt":
                     proc.terminate()
@@ -392,7 +411,7 @@ class BurnApi:
                     pass
 
     def stop_after_current(self):
-        self._emit('log', 'Burn stops at the next micro-step.')
+        self._emit("log", "Burn stops at the next micro-step.")
         self.stop()
 
     def open_github(self, url=None):
@@ -433,22 +452,22 @@ class BurnApi:
                     pass
                 self._log_file = None
             if self._stop_requested:
-                self._emit('status', 'idle')
+                self._emit("status", "idle")
             else:
                 text = "\n".join(self._recent_lines).lower()
-                oom = any(k in text for k in (
-                    "out of device memory", "out of memory",
-                    "cuda_error_out_of_memory", "bad_alloc"))
+                oom = any(
+                    k in text
+                    for k in ("out of device memory", "out of memory", "cuda_error_out_of_memory", "bad_alloc")
+                )
                 if oom:
-                    self._emit('log', f'Burn a manqué de VRAM (OOM CUDA). Log complet : {BURN_LOG}')
+                    self._emit("log", f"Burn a manqué de VRAM (OOM CUDA). Log complet : {BURN_LOG}")
                 else:
-                    detail = next((l for l in reversed(self._recent_lines)
-                                   if "panicked" in l or "Error" in l), "")
+                    detail = next((l for l in reversed(self._recent_lines) if "panicked" in l or "Error" in l), "")
                     extra = f" : {detail[:180]}" if detail else ""
-                    self._emit('log', f'Burn exited with code {rc}{extra} (log : {BURN_LOG})')
-                self._emit('status', 'idle')
+                    self._emit("log", f"Burn exited with code {rc}{extra} (log : {BURN_LOG})")
+                self._emit("status", "idle")
                 if rc == 2:
-                    self._emit('logged_out', {})
+                    self._emit("logged_out", {})
             self._proc = None
 
     def _handle_line(self, line):
@@ -459,41 +478,50 @@ class BurnApi:
         if m:
             st = m.group(1).lower()
             if st in ("waiting", "downloading", "preparing", "training", "uploading", "idle"):
-                self._emit('status', st)
+                self._emit("status", st)
             return
         m = self._TRAIN_RE.search(msg)
         if m:
             step, target, loss, tps, left = m.groups()
             if self._round == 0:
                 self._round = 1
-            self._emit('stats', {
-                'step': int(step), 'target': int(target), 'loss': float(loss),
-                'tps': float(tps), 'time_left': float(left), 'round': self._round,
-            })
+            self._emit(
+                "stats",
+                {
+                    "step": int(step),
+                    "target": int(target),
+                    "loss": float(loss),
+                    "tps": float(tps),
+                    "time_left": float(left),
+                    "round": self._round,
+                },
+            )
             return
         m = self._PROGRESS_RE.search(msg)
         if m:
             pct, done, total = m.groups()
-            self._emit('overlay_progress', {'done': float(done) * 1048576, 'total': float(total) * 1048576})
+            self._emit("overlay_progress", {"done": float(done) * 1048576, "total": float(total) * 1048576})
             return
         m = self._PREVIEW_RE.search(msg)
         if m:
             try:
                 data = json.loads(m.group(1))
                 cards = []
-                for c in data.get('cards', []):
-                    tid = int(c.get('target_id', 0))
-                    pid = int(c.get('pred_id', 0))
-                    cards.append({
-                        'context': self._decode_ids(c.get('context_ids', [])),
-                        'target': self._decode_one(tid),
-                        'pred': self._decode_one(pid),
-                        'match': tid == pid,
-                        'prob': c.get('prob', 0.0),
-                        'target_id': tid,
-                        'pred_id': pid,
-                    })
-                self._emit('model_preview', {'step': data.get('step', 0), 'cards': cards})
+                for c in data.get("cards", []):
+                    tid = int(c.get("target_id", 0))
+                    pid = int(c.get("pred_id", 0))
+                    cards.append(
+                        {
+                            "context": self._decode_ids(c.get("context_ids", [])),
+                            "target": self._decode_one(tid),
+                            "pred": self._decode_one(pid),
+                            "match": tid == pid,
+                            "prob": c.get("prob", 0.0),
+                            "target_id": tid,
+                            "pred_id": pid,
+                        }
+                    )
+                self._emit("model_preview", {"step": data.get("step", 0), "cards": cards})
             except Exception:
                 pass
             return
@@ -505,7 +533,7 @@ class BurnApi:
         self._add_activity(msg, kind)
         # Keep the last log line visible in the old top bar too.
         if not msg.startswith("Pool matchmaking"):
-            self._emit('log', msg)
+            self._emit("log", msg)
 
 
 def main(argv=None):
@@ -524,8 +552,12 @@ def main(argv=None):
 
     api = BurnApi(burn_bin, args.server.rstrip("/"), args.device)
     window = webview.create_window(
-        "CrowdGPT Burn", html=render_html(args.server.rstrip("/")),
-        js_api=api, width=1000, height=720, min_size=(320, 240),
+        "CrowdGPT Burn",
+        html=render_html(args.server.rstrip("/")),
+        js_api=api,
+        width=1000,
+        height=720,
+        min_size=(320, 240),
     )
     api._window = window
 

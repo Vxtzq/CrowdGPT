@@ -1,7 +1,8 @@
 """Mac install and first-run checks: Rosetta detection, Command Line Tools, TLS-proxy hint.
 
-    python -m unittest discover -s tests -v
+python -m unittest discover -s tests -v
 """
+
 from __future__ import annotations
 
 import unittest

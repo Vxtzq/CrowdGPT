@@ -78,10 +78,24 @@ WeightsLoader = Callable[[LossCheckJob], tuple[Any, Any, Any]]
 
 
 class LossCheckCoordinator:
-    def __init__(self, *, evaluator_keys: Mapping[str, bytes], server_secret: bytes, state_path: Path | str, loader: WeightsLoader,
-                 model_factory: Callable[[], Any] | None = None, k: int = 2, tol: float = 2e-3, max_regression_tolerance: float = 0.0,
-                 min_windows: int = 8, required_receipts: int = 1, agreement_tol: float = 2e-3, job_ttl_s: float = 3600.0,
-                 max_receipts_per_minute: int = 60, clock: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self,
+        *,
+        evaluator_keys: Mapping[str, bytes],
+        server_secret: bytes,
+        state_path: Path | str,
+        loader: WeightsLoader,
+        model_factory: Callable[[], Any] | None = None,
+        k: int = 2,
+        tol: float = 2e-3,
+        max_regression_tolerance: float = 0.0,
+        min_windows: int = 8,
+        required_receipts: int = 1,
+        agreement_tol: float = 2e-3,
+        job_ttl_s: float = 3600.0,
+        max_receipts_per_minute: int = 60,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         if required_receipts < 1 or not evaluator_keys:
             raise ValueError("need at least one evaluator key and required_receipts >= 1")
         if required_receipts > len(evaluator_keys):
@@ -116,17 +130,41 @@ class LossCheckCoordinator:
         os.replace(tmp, self.path)
 
     # ---------------------------------------------------------------- backend API
-    def open_job(self, *, base_url: str, base_sha256: str, candidate_url: str, candidate_sha256: str, heldout_url: str,
-                 heldout_sha256: str, window: int = 2048, n: int = 32, heldout_range: str = "", job_id: str | None = None) -> LossCheckJob:
+    def open_job(
+        self,
+        *,
+        base_url: str,
+        base_sha256: str,
+        candidate_url: str,
+        candidate_sha256: str,
+        heldout_url: str,
+        heldout_sha256: str,
+        window: int = 2048,
+        n: int = 32,
+        heldout_range: str = "",
+        job_id: str | None = None,
+    ) -> LossCheckJob:
         """One job per candidate. The seed is drawn here, after the candidate is fixed."""
         if n < self.min_windows:
             raise ValueError(f"n={n} is below min_windows={self.min_windows}: every receipt would be rejected")
         if window < 1:
             raise ValueError(f"window={window} must be a positive token count")
         now = self.clock()
-        job = LossCheckJob(job_id=job_id or secrets.token_hex(8), base_url=base_url, base_sha256=base_sha256, candidate_url=candidate_url,
-                           candidate_sha256=candidate_sha256, heldout_url=heldout_url, heldout_sha256=heldout_sha256, window=window, n=n,
-                           seed=secrets.randbelow(2**31), created_at=now, expires_at=now + self.ttl, heldout_range=heldout_range)
+        job = LossCheckJob(
+            job_id=job_id or secrets.token_hex(8),
+            base_url=base_url,
+            base_sha256=base_sha256,
+            candidate_url=candidate_url,
+            candidate_sha256=candidate_sha256,
+            heldout_url=heldout_url,
+            heldout_sha256=heldout_sha256,
+            window=window,
+            n=n,
+            seed=secrets.randbelow(2**31),
+            created_at=now,
+            expires_at=now + self.ttl,
+            heldout_range=heldout_range,
+        )
         with self._lock:
             if job.job_id in self.state.jobs:
                 raise ValueError(f"job {job.job_id} already exists")
@@ -189,12 +227,27 @@ class LossCheckCoordinator:
         # cannot be counted twice.
         with self._verify_slot:
             base, cand, held = self.loader(job)
-            v = lc.verify_receipt(r, evaluator_keys=self.keys, server_secret=self.secret, expected_base_sha256=job.base_sha256,
-                                  expected_candidate_sha256=job.candidate_sha256, heldout=held,
-                                  recompute=lc.cpu_recompute_fn(self.model_factory, base, cand, held, job.window), k=self.k, tol=self.tol,
-                                  max_regression_tolerance=self.max_regression, min_windows=self.min_windows)
-        verdict = {"accepted": v.accepted, "reason": v.reason, "loss_before": _finite_or_none(v.loss_before),
-                   "loss_after": _finite_or_none(v.loss_after), "delta_loss": _finite_or_none(v.delta_loss), "checked": list(v.checked)}
+            v = lc.verify_receipt(
+                r,
+                evaluator_keys=self.keys,
+                server_secret=self.secret,
+                expected_base_sha256=job.base_sha256,
+                expected_candidate_sha256=job.candidate_sha256,
+                heldout=held,
+                recompute=lc.cpu_recompute_fn(self.model_factory, base, cand, held, job.window),
+                k=self.k,
+                tol=self.tol,
+                max_regression_tolerance=self.max_regression,
+                min_windows=self.min_windows,
+            )
+        verdict = {
+            "accepted": v.accepted,
+            "reason": v.reason,
+            "loss_before": _finite_or_none(v.loss_before),
+            "loss_after": _finite_or_none(v.loss_after),
+            "delta_loss": _finite_or_none(v.delta_loss),
+            "checked": list(v.checked),
+        }
         if v.reason.startswith("REJECTED"):
             # a receipt that fails verification never counts; a held candidate (honest numbers, loss went up) does count
             return 200, {"recorded": False, "verdict": verdict}
@@ -205,19 +258,34 @@ class LossCheckCoordinator:
                 return 410, {"error": "job expired during verification"}
             if any(x["receipt"]["evaluator_id"] == r.evaluator_id for x in self.state.receipts.get(r.round_id, [])):
                 return 409, {"error": "this evaluator already answered this job"}
-            self.state.receipts.setdefault(r.round_id, []).append({"receipt": json.loads(r.to_json()), "verdict": verdict})
+            self.state.receipts.setdefault(r.round_id, []).append(
+                {"receipt": json.loads(r.to_json()), "verdict": verdict}
+            )
             rs = self.state.receipts[r.round_id]
             out: dict[str, Any] = {"recorded": True, "verdict": verdict, "receipts": len(rs), "required": self.required}
             if len(rs) >= self.required:
                 parsed = [lc.LossCheckReceipt.from_json(json.dumps(x["receipt"])) for x in rs]
-                disagree = [lc.receipts_agree(a, b, self.agreement_tol)[1] for i, a in enumerate(parsed) for b in parsed[i + 1:]
-                            if not lc.receipts_agree(a, b, self.agreement_tol)[0]]
+                disagree = [
+                    lc.receipts_agree(a, b, self.agreement_tol)[1]
+                    for i, a in enumerate(parsed)
+                    for b in parsed[i + 1 :]
+                    if not lc.receipts_agree(a, b, self.agreement_tol)[0]
+                ]
                 if disagree:
-                    dec = {"accepted": False, "reason": f"EVALUATORS_DISAGREE ({disagree[0]})", "evaluators": [p.evaluator_id for p in parsed]}
+                    dec = {
+                        "accepted": False,
+                        "reason": f"EVALUATORS_DISAGREE ({disagree[0]})",
+                        "evaluators": [p.evaluator_id for p in parsed],
+                    }
                 else:
-                    dec = {"accepted": all(x["verdict"]["accepted"] for x in rs), "reason": rs[-1]["verdict"]["reason"],
-                           "loss_before": verdict["loss_before"], "loss_after": verdict["loss_after"], "delta_loss": verdict["delta_loss"],
-                           "evaluators": [p.evaluator_id for p in parsed]}
+                    dec = {
+                        "accepted": all(x["verdict"]["accepted"] for x in rs),
+                        "reason": rs[-1]["verdict"]["reason"],
+                        "loss_before": verdict["loss_before"],
+                        "loss_after": verdict["loss_after"],
+                        "delta_loss": verdict["delta_loss"],
+                        "evaluators": [p.evaluator_id for p in parsed],
+                    }
                 dec["decided_at"] = self.clock()
                 self.state.decisions[r.round_id] = dec
                 out["decision"] = dec
@@ -248,6 +316,7 @@ def fastapi_router(coord: LossCheckCoordinator, prefix: str = "/fl/loss_check") 
     @router.post("/receipt")
     async def post_receipt(request: Request) -> Response:
         from starlette.concurrency import run_in_threadpool
+
         declared = request.headers.get("content-length", "")
         if declared.isdigit() and int(declared) > MAX_RECEIPT_BYTES:
             return JSONResponse({"error": "receipt too large"}, status_code=413)

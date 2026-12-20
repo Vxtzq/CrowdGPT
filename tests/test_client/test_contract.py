@@ -2,6 +2,7 @@
 
 Run:  python3 -m unittest discover -s tests -v
 """
+
 import inspect
 import sys
 import tempfile
@@ -36,8 +37,7 @@ class ChunkDiscoveryTest(unittest.TestCase):
     def _discover(self, head):
         ds = object.__new__(client.dataset.StreamingShardDataset)
         ds.repo_id = "org/data"
-        with mock.patch.object(client.requests, "head", side_effect=head), \
-             mock.patch.object(client.time, "sleep"):
+        with mock.patch.object(client.requests, "head", side_effect=head), mock.patch.object(client.time, "sleep"):
             return ds._discover(7)
 
     def test_error_names_http_status(self):
@@ -50,6 +50,7 @@ class ChunkDiscoveryTest(unittest.TestCase):
     def test_error_names_network_failure(self):
         def boom(*a, **k):
             raise requests.exceptions.SSLError("certificate verify failed")
+
         with self.assertLogs(client.log, level="WARNING"):
             with self.assertRaises(RuntimeError) as cm:
                 self._discover(boom)
@@ -86,11 +87,18 @@ class SharedDownloadTest(unittest.TestCase):
             dest = Path(tmp) / "blob.safetensors"
             stop = threading.Event()
             with mock.patch.object(client.requests, "get", side_effect=lambda *a, **k: _Body()):
-                threads = [threading.Thread(target=client.download._download_file_with_progress,
-                                            args=("http://x/blob", dest, lambda *a, **k: None, stop),
-                                            kwargs={"expected_size": 4}) for _ in range(2)]
-                for t in threads: t.start()
-                for t in threads: t.join()
+                threads = [
+                    threading.Thread(
+                        target=client.download._download_file_with_progress,
+                        args=("http://x/blob", dest, lambda *a, **k: None, stop),
+                        kwargs={"expected_size": 4},
+                    )
+                    for _ in range(2)
+                ]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
             self.assertEqual(dest.read_bytes(), b"abcd")
             self.assertFalse(dest.with_suffix(".safetensors.part").exists())
         self.assertEqual(max(overlap), 1)

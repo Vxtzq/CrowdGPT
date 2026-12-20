@@ -1,4 +1,5 @@
 """End-to-end smoke for the v2 paradigm selector: backprop / SOLO / ReLoRA."""
+
 import os, sys, time
 import numpy as np, torch, torch.nn as nn
 
@@ -16,8 +17,12 @@ val = np.memmap(VAL, dtype=np.uint16, mode="r")
 class Block(nn.Module):
     def __init__(self):
         super().__init__()
-        self.ln1 = nn.LayerNorm(D); self.qkv = nn.Linear(D, 3 * D); self.proj = nn.Linear(D, D)
-        self.ln2 = nn.LayerNorm(D); self.up = nn.Linear(D, 4 * D); self.down = nn.Linear(4 * D, D)
+        self.ln1 = nn.LayerNorm(D)
+        self.qkv = nn.Linear(D, 3 * D)
+        self.proj = nn.Linear(D, D)
+        self.ln2 = nn.LayerNorm(D)
+        self.up = nn.Linear(D, 4 * D)
+        self.down = nn.Linear(4 * D, D)
 
     def forward(self, x, cos=None, sin=None, use_chunked=True):
         b, t, _ = x.shape
@@ -63,25 +68,31 @@ class Tiny(nn.Module):
 def batch(seed):
     g = torch.Generator().manual_seed(seed)
     off = torch.randint(0, train.size - T - 1, (B,), generator=g).numpy()
-    x = np.stack([train[o:o + T] for o in off]).astype(np.int64)
-    y = np.stack([train[o + 1:o + T + 1] for o in off]).astype(np.int64)
+    x = np.stack([train[o : o + T] for o in off]).astype(np.int64)
+    y = np.stack([train[o + 1 : o + T + 1] for o in off]).astype(np.int64)
     return torch.from_numpy(x).to(DEV), torch.from_numpy(y).to(DEV)
 
 
 EVAL = []
 for i in range(8):
     o = i * (T + 1)
-    EVAL.append((torch.from_numpy(np.stack([val[o:o + T]]).astype(np.int64)).to(DEV),
-                 torch.from_numpy(np.stack([val[o + 1:o + T + 1]]).astype(np.int64)).to(DEV)))
+    EVAL.append(
+        (
+            torch.from_numpy(np.stack([val[o : o + T]]).astype(np.int64)).to(DEV),
+            torch.from_numpy(np.stack([val[o + 1 : o + T + 1]]).astype(np.int64)).to(DEV),
+        )
+    )
 
 
 def held(model):
-    model.eval(); tot = 0.0
+    model.eval()
+    tot = 0.0
     with torch.no_grad():
         for x, y in EVAL:
             lo = model(x)
             tot += float(torch.nn.functional.cross_entropy(lo[:, :-1].float().reshape(-1, V), y[:, :-1].reshape(-1)))
-    model.train(); return tot / len(EVAL)
+    model.train()
+    return tot / len(EVAL)
 
 
 for name in ("backprop", "solo", "relora"):
@@ -104,6 +115,9 @@ for name in ("backprop", "solo", "relora"):
             CP.merge_and_restart(model)
     after = held(model)
     dt = time.perf_counter() - t0
-    print(f"{name:9s} trainable={sum(p.numel() for p in params)/1e3:7.1f}k  "
-          f"held {before:.4f} -> {after:.4f}  ({before - after:+.4f})  "
-          f"{STEPS*B*T/dt:7.0f} tok/s  {dt:5.1f}s  attach={info}", flush=True)
+    print(
+        f"{name:9s} trainable={sum(p.numel() for p in params) / 1e3:7.1f}k  "
+        f"held {before:.4f} -> {after:.4f}  ({before - after:+.4f})  "
+        f"{STEPS * B * T / dt:7.0f} tok/s  {dt:5.1f}s  attach={info}",
+        flush=True,
+    )

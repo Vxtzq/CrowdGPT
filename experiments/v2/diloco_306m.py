@@ -7,6 +7,7 @@ optimizer state, because four sets of Adam moments for 306 M params do not fit
 alongside the weights. Inner steps per round are what the tiny-model result
 turned on, and that is preserved exactly.
 """
+
 import os, sys, time
 import numpy as np
 import torch
@@ -26,8 +27,12 @@ val = np.memmap(VAL, dtype=np.uint16, mode="r")
 class Block(nn.Module):
     def __init__(self):
         super().__init__()
-        self.ln1 = nn.LayerNorm(D); self.qkv = nn.Linear(D, 3 * D); self.proj = nn.Linear(D, D)
-        self.ln2 = nn.LayerNorm(D); self.up = nn.Linear(D, 4 * D); self.down = nn.Linear(4 * D, D)
+        self.ln1 = nn.LayerNorm(D)
+        self.qkv = nn.Linear(D, 3 * D)
+        self.proj = nn.Linear(D, D)
+        self.ln2 = nn.LayerNorm(D)
+        self.up = nn.Linear(D, 4 * D)
+        self.down = nn.Linear(4 * D, D)
 
     def forward(self, x):
         b, t, _ = x.shape
@@ -60,16 +65,20 @@ class Model(nn.Module):
 def batch(seed, worker):
     g = torch.Generator().manual_seed(seed * 1_000_003 + worker * 7919)
     off = torch.randint(0, train.size - T - 1, (B,), generator=g).numpy()
-    x = np.stack([train[o:o + T] for o in off]).astype(np.int64)
-    y = np.stack([train[o + 1:o + T + 1] for o in off]).astype(np.int64)
+    x = np.stack([train[o : o + T] for o in off]).astype(np.int64)
+    y = np.stack([train[o + 1 : o + T + 1] for o in off]).astype(np.int64)
     return torch.from_numpy(x).to(DEV), torch.from_numpy(y).to(DEV)
 
 
 EVAL = []
 for i in range(8):
     o = i * (T + 1)
-    EVAL.append((torch.from_numpy(np.stack([val[o:o + T]]).astype(np.int64)).to(DEV),
-                 torch.from_numpy(np.stack([val[o + 1:o + T + 1]]).astype(np.int64)).to(DEV)))
+    EVAL.append(
+        (
+            torch.from_numpy(np.stack([val[o : o + T]]).astype(np.int64)).to(DEV),
+            torch.from_numpy(np.stack([val[o + 1 : o + T + 1]]).astype(np.int64)).to(DEV),
+        )
+    )
 
 
 def ce(logits, y):
@@ -77,11 +86,13 @@ def ce(logits, y):
 
 
 def evaluate(model):
-    model.eval(); tot = 0.0
+    model.eval()
+    tot = 0.0
     with torch.no_grad():
         for x, y in EVAL:
             tot += float(ce(model(x), y))
-    model.train(); return tot / len(EVAL)
+    model.train()
+    return tot / len(EVAL)
 
 
 def run(inner):
@@ -96,14 +107,12 @@ def run(inner):
     opt_o = torch.optim.SGD(globe.parameters(), lr=0.7, momentum=0.9, nesterov=True)
     rounds = max(1, TARGET // (inner * K * B * T))
     # bf16 snapshots: four 306M fp32 copies per round dominated the step time at inner=1.
-    snap = [{k: v.detach().to('cpu', torch.bfloat16).clone() for k, v in globe.state_dict().items()}
-            for _ in range(K)]
+    snap = [{k: v.detach().to("cpu", torch.bfloat16).clone() for k, v in globe.state_dict().items()} for _ in range(K)]
     # One inner optimizer per worker, created once. Rebuilding AdamW inside the round
     # loop reallocated ~2.4 GB of moments per worker per round (4x per round at inner=1)
     # and dropped throughput to ~1.5k tok/s. Keeping the state is also what DiLoCo does:
     # inner optimizers persist across outer steps.
-    opts = [torch.optim.AdamW(globe.parameters(), lr=3e-4, betas=(0.9, 0.95), weight_decay=0.01)
-            for _ in range(K)]
+    opts = [torch.optim.AdamW(globe.parameters(), lr=3e-4, betas=(0.9, 0.95), weight_decay=0.01) for _ in range(K)]
     curve, seen, nxt = [evaluate(globe)], 0, EVAL_EVERY
     t0 = time.perf_counter()
     for r in range(rounds):
@@ -113,7 +122,8 @@ def run(inner):
         base = {k: v.detach().cpu().clone() for k, v in globe.state_dict().items()}
         for wi in range(K):
             globe.load_state_dict(base)
-            opt = opts[wi]; opt.zero_grad(set_to_none=True)
+            opt = opts[wi]
+            opt.zero_grad(set_to_none=True)
             for j in range(inner):
                 x, y = batch(r * inner + j, wi)
                 opt.zero_grad(set_to_none=True)
@@ -121,24 +131,28 @@ def run(inner):
                 torch.nn.utils.clip_grad_norm_(globe.parameters(), 1.0)
                 opt.step()
             snap[wi] = {k: v.detach().cpu().clone() for k, v in globe.state_dict().items()}
-        globe.load_state_dict(base)                 # restore theta (not worker 0's result)
+        globe.load_state_dict(base)  # restore theta (not worker 0's result)
         with torch.no_grad():
             for name, p in globe.named_parameters():
                 acc = torch.zeros_like(p, dtype=torch.float32)
                 for wi in range(K):
                     acc += snap[wi][name].to(DEV, torch.float32)
-                p.grad = p.float() - acc / K       # DiLoCo: theta - mean(theta_k)
+                p.grad = p.float() - acc / K  # DiLoCo: theta - mean(theta_k)
             opt_o.step()
         # redistribute: the aggregated model is the next round's starting point for all K workers.
         for wi in range(K):
             snap[wi] = {k: v.detach().cpu().clone() for k, v in globe.state_dict().items()}
         seen += inner * K * B * T
         if seen >= nxt:
-            curve.append(evaluate(globe)); nxt += EVAL_EVERY
+            curve.append(evaluate(globe))
+            nxt += EVAL_EVERY
     dt = time.perf_counter() - t0
-    print(f"inner={inner:4d} params={n/1e6:.1f}M rounds={rounds:4d} tokens={seen:,} "
-          f"curve={['%.4f' % c for c in curve]} held-out {curve[-1]:.4f} "
-          f"{seen/dt:9,.0f} tok/s {dt:6.1f}s uploads={rounds}", flush=True)
+    print(
+        f"inner={inner:4d} params={n / 1e6:.1f}M rounds={rounds:4d} tokens={seen:,} "
+        f"curve={['%.4f' % c for c in curve]} held-out {curve[-1]:.4f} "
+        f"{seen / dt:9,.0f} tok/s {dt:6.1f}s uploads={rounds}",
+        flush=True,
+    )
 
 
 print(f"K={K} B={B} T={T} target={TARGET:,} dev={DEV}", flush=True)

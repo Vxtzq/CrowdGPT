@@ -4,6 +4,7 @@ Reuses the stubbed client import from test_coordinator_rejected: no torch, no GU
 
     python -m unittest discover -s tests -v
 """
+
 import argparse
 import sys
 import threading
@@ -22,8 +23,11 @@ def _args(**kw):
 
 class _FakeApi:
     def __init__(self):
-        self.server_url = SERVER; self.auth_token = None; self.username = None
-        self.emit = _Events(); self.start = mock.MagicMock()
+        self.server_url = SERVER
+        self.auth_token = None
+        self.username = None
+        self.emit = _Events()
+        self.start = mock.MagicMock()
 
 
 class CliLogin(unittest.TestCase):
@@ -115,23 +119,32 @@ class RoundCap(unittest.TestCase):
         self.api = client.jsapi.Api.__new__(client.jsapi.Api)
         self.api.emit = self.events = _Events()
         self.api.stop_event = threading.Event()
-        self.api.auth_token = "tok"; self.api.server_url = SERVER
-        self.api.selected_backend = "cpu"; self.api.vram_gb = 0.0
+        self.api.auth_token = "tok"
+        self.api.server_url = SERVER
+        self.api.selected_backend = "cpu"
+        self.api.vram_gb = 0.0
         self.api._check_updates_between_rounds = mock.MagicMock()
         self.patched = {}
-        for p in (mock.patch.multiple(client.backend_setup, _do_backend_setup=mock.DEFAULT, _gpu_preflight=mock.DEFAULT),
-                  mock.patch.multiple(client.vram_budget, apply_vram_override=mock.DEFAULT)):
-            self.patched.update(p.start()); self.addCleanup(p.stop)
+        for p in (
+            mock.patch.multiple(client.backend_setup, _do_backend_setup=mock.DEFAULT, _gpu_preflight=mock.DEFAULT),
+            mock.patch.multiple(client.vram_budget, apply_vram_override=mock.DEFAULT),
+        ):
+            self.patched.update(p.start())
+            self.addCleanup(p.stop)
         self.patched["_gpu_preflight"].return_value = True
         p = mock.patch.object(client.time, "sleep", side_effect=_fast_sleep(self.api.stop_event))
-        p.start(); self.addCleanup(p.stop)
+        p.start()
+        self.addCleanup(p.stop)
         self.rounds = 0
 
     def _run(self, fail=False):
         def round_fn(*_a, **_k):
             self.rounds += 1
-            if self.rounds >= self.SAFETY: self.api.stop_event.set()
-            if fail: raise RuntimeError("boom")
+            if self.rounds >= self.SAFETY:
+                self.api.stop_event.set()
+            if fail:
+                raise RuntimeError("boom")
+
         with mock.patch.object(client.rounds, "run_single_round_wrapper", side_effect=round_fn):
             self.api._rs()
 
@@ -156,11 +169,14 @@ class NoUpdate(unittest.TestCase):
     def _check(self, **attrs):
         api = client.jsapi.Api.__new__(client.jsapi.Api)
         api.emit = _Events()
-        for k, v in attrs.items(): setattr(api, k, v)
+        for k, v in attrs.items():
+            setattr(api, k, v)
         # A released install: in dev mode (the suite's own copy on an unsigned branch) updates are only offered.
-        with mock.patch.object(client, "_newer_release", return_value=(None, None)) as check, \
-             mock.patch.object(client.package_state, "STATE", "release"), \
-             mock.patch.object(client.upload, "_upload_active", return_value=False):
+        with (
+            mock.patch.object(client, "_newer_release", return_value=(None, None)) as check,
+            mock.patch.object(client.package_state, "STATE", "release"),
+            mock.patch.object(client.upload, "_upload_active", return_value=False),
+        ):
             api._check_updates_between_rounds()
         return check
 
@@ -177,11 +193,13 @@ class HeadlessStart(unittest.TestCase):
     def _start(self, mode, remote="99.0", state="release"):
         client.update_policy._UPDATE_PROMPTED.clear()
         self.addCleanup(client.update_policy._UPDATE_PROMPTED.clear)
-        with mock.patch.object(client.update_policy, "_update_mode", return_value=mode), \
-             mock.patch.object(client.package_state, "STATE", state), \
-             mock.patch.object(client, "_fetch_remote_version", return_value=(remote, "a" * 64, "b" * 64)), \
-             mock.patch.object(client, "check_for_update", return_value=False) as install, \
-             self.assertNoLogs("client", "WARNING") if remote is None else self.assertLogs("client", "WARNING") as logs:
+        with (
+            mock.patch.object(client.update_policy, "_update_mode", return_value=mode),
+            mock.patch.object(client.package_state, "STATE", state),
+            mock.patch.object(client, "_fetch_remote_version", return_value=(remote, "a" * 64, "b" * 64)),
+            mock.patch.object(client, "check_for_update", return_value=False) as install,
+            self.assertNoLogs("client", "WARNING") if remote is None else self.assertLogs("client", "WARNING") as logs,
+        ):
             client.update_policy._check_at_start()
         return install, ("\n".join(logs.output) if remote is not None else "")
 
@@ -200,8 +218,10 @@ class HeadlessStart(unittest.TestCase):
         self._start("ask", remote=None)
 
     def test_auto_installs(self):
-        with mock.patch.object(client.update_policy, "_update_mode", return_value="auto"), \
-             mock.patch.object(client, "check_for_update", return_value=False) as install:
+        with (
+            mock.patch.object(client.update_policy, "_update_mode", return_value="auto"),
+            mock.patch.object(client, "check_for_update", return_value=False) as install,
+        ):
             client.update_policy._check_at_start()
         install.assert_called_once_with()
 
@@ -210,14 +230,18 @@ class ManagedUpdates(unittest.TestCase):
     def test_managed_mode_refuses_update_actions(self):
         api = client.jsapi.Api()
         api.no_update = True
-        with mock.patch.object(api, "emit") as emit, \
-             mock.patch.object(client.update_policy, "_save_update_mode") as save, \
-             mock.patch.object(client, "check_for_update") as update, \
-             mock.patch.object(client.api_updates.threading, "Thread") as thread:
+        with (
+            mock.patch.object(api, "emit") as emit,
+            mock.patch.object(client.update_policy, "_save_update_mode") as save,
+            mock.patch.object(client, "check_for_update") as update,
+            mock.patch.object(client.api_updates.threading, "Thread") as thread,
+        ):
             api.get_update_policy()
             api.set_update_policy("auto")
             api.update_now()
-        emit.assert_called_once_with("update_policy", {"mode": "off", "current": client.CLIENT_VERSION, "managed": True})
+        emit.assert_called_once_with(
+            "update_policy", {"mode": "off", "current": client.CLIENT_VERSION, "managed": True}
+        )
         save.assert_not_called()
         update.assert_not_called()
         thread.assert_not_called()
@@ -234,16 +258,20 @@ class ManagedUpdates(unittest.TestCase):
         self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
         with mock.patch("sys.argv", ["client.py", "--no-update"]):
             args = client.arguments.parse_args()
-        with mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT), \
-             mock.patch.multiple(client.device_state, _GUI_MODE=False), \
-             mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
-             mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
-             mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT), \
-             mock.patch.multiple(client.update_policy, _idle_update_start=mock.DEFAULT), \
-             mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
-             mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
-             mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)), \
-             mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
+        with (
+            mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT),
+            mock.patch.multiple(client.device_state, _GUI_MODE=False),
+            mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT),
+            mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT),
+            mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT),
+            mock.patch.multiple(client.update_policy, _idle_update_start=mock.DEFAULT),
+            mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT),
+            mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT),
+            mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)),
+            mock.patch.multiple(
+                client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create
+            ),
+        ):
             self.assertEqual(client.gui.run_gui(args), 0)
         self.assertTrue(window["api"].no_update)
         self.assertIn("var m='managed'", window["html"])

@@ -51,7 +51,9 @@ import zipfile
 from pathlib import Path
 
 GITHUB_REPO_URL = "https://github.com/Vxtzq/CrowdGPT"
-GITHUB_SOURCE_URL = GITHUB_REPO_URL + "/archive/refs/heads/release.zip"   # `release` holds the signed releases; `main` is development
+GITHUB_SOURCE_URL = (
+    GITHUB_REPO_URL + "/archive/refs/heads/release.zip"
+)  # `release` holds the signed releases; `main` is development
 DEFAULT_LOGO_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 144 144">'
     '<rect width="144" height="144" rx="34" fill="#fff"/>'
@@ -59,7 +61,7 @@ DEFAULT_LOGO_SVG = (
     '<path fill="#00a0dc" d="M16 0h16v56H16L0 28z"/>'
     '<path fill="#ffd600" d="M44 0h16l16 28-16 28H44z"/>'
     '<path fill="#008600" d="M28 0h20l16 28-16 28H28L12 28z"/>'
-    '</g></svg>'
+    "</g></svg>"
 )
 
 try:
@@ -335,6 +337,7 @@ window.addEventListener('keydown', e => {
 # Logo + window icon
 # ============================================================
 
+
 def _source_cache_dir() -> Path:
     if os.name == "nt":
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
@@ -501,8 +504,11 @@ def _child_launch_env():
     if os.name == "nt" and mei:
         try:
             root = os.path.abspath(mei).lower()
-            parts = [p for p in env.get("PATH", "").split(os.pathsep)
-                     if p and not os.path.abspath(p).lower().startswith(root)]
+            parts = [
+                p
+                for p in env.get("PATH", "").split(os.pathsep)
+                if p and not os.path.abspath(p).lower().startswith(root)
+            ]
             env["PATH"] = os.pathsep.join(parts)
         except Exception:
             pass
@@ -511,11 +517,11 @@ def _child_launch_env():
 
 def _popen_detached(cmd, cwd=None):
     env = _child_launch_env()
-    kwargs = dict(cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    kwargs = dict(cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if os.name == "nt":
-        kwargs["creationflags"] = (getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-                                  | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200))
+        kwargs["creationflags"] = getattr(subprocess, "DETACHED_PROCESS", 0x00000008) | getattr(
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200
+        )
     else:
         kwargs["start_new_session"] = True
     return subprocess.Popen([str(c) for c in cmd], **kwargs)
@@ -621,6 +627,7 @@ def _prepare_qt_icon_early(source_path):
 # General helpers
 # ============================================================
 
+
 def _rocm_torch_index(rocm_ver: str) -> str:
     """PyTorch wheel index for a detected ROCm version.
 
@@ -630,20 +637,30 @@ def _rocm_torch_index(rocm_ver: str) -> str:
     machines, and gfx1150 needs the 7.2 build.
     """
     parts = (rocm_ver or "").split(".")
-    try: vmaj = int(parts[0])
-    except Exception: vmaj = 0
-    try: vmin = int(parts[1])
-    except Exception: vmin = 0
+    try:
+        vmaj = int(parts[0])
+    except Exception:
+        vmaj = 0
+    try:
+        vmin = int(parts[1])
+    except Exception:
+        vmin = 0
     if vmaj == 7:
-        if vmin >= 2: return "https://download.pytorch.org/whl/rocm7.2"
-        if vmin == 1: return "https://download.pytorch.org/whl/rocm7.1"
+        if vmin >= 2:
+            return "https://download.pytorch.org/whl/rocm7.2"
+        if vmin == 1:
+            return "https://download.pytorch.org/whl/rocm7.1"
         return "https://download.pytorch.org/whl/rocm7.0"
     if vmaj == 6:
-        if vmin >= 3: return "https://download.pytorch.org/whl/rocm6.3"
-        if vmin == 2: return "https://download.pytorch.org/whl/rocm6.2"
+        if vmin >= 3:
+            return "https://download.pytorch.org/whl/rocm6.3"
+        if vmin == 2:
+            return "https://download.pytorch.org/whl/rocm6.2"
         return "https://download.pytorch.org/whl/rocm6.1"
-    if vmaj == 5: return "https://download.pytorch.org/whl/rocm5.7"
+    if vmaj == 5:
+        return "https://download.pytorch.org/whl/rocm5.7"
     return "https://download.pytorch.org/whl/rocm6.1"
+
 
 # Must match the SetCurrentProcessExplicitAppUserModelID() call in client.py.
 WINDOWS_APP_ID = "Vxtzq.CrowdGPT.1"
@@ -663,7 +680,7 @@ def embedded_ico_bytes(client_py: Path):
         m = re.search(r'^_EMBEDDED_ICO_B64\s*=\s*"([A-Za-z0-9+/=]+)"', src, re.M)
         if m:
             data = base64.b64decode(m.group(1))
-            return data if data[:4] == b"\x00\x00\x01\x00" else None   # ICONDIR header
+            return data if data[:4] == b"\x00\x00\x01\x00" else None  # ICONDIR header
     return None
 
 
@@ -676,12 +693,19 @@ def _apply_windows_window_icon(title: str, ico_path: str, timeout: float = 15.0)
     try:
         import ctypes
         from ctypes import wintypes
+
         u = ctypes.windll.user32
         u.FindWindowW.restype = wintypes.HWND
         u.FindWindowW.argtypes = (wintypes.LPCWSTR, wintypes.LPCWSTR)
         u.LoadImageW.restype = wintypes.HANDLE
-        u.LoadImageW.argtypes = (wintypes.HINSTANCE, wintypes.LPCWSTR, wintypes.UINT,
-                                 ctypes.c_int, ctypes.c_int, wintypes.UINT)
+        u.LoadImageW.argtypes = (
+            wintypes.HINSTANCE,
+            wintypes.LPCWSTR,
+            wintypes.UINT,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        )
         u.SendMessageW.argtypes = (wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
         hwnd = None
         end = time.time() + timeout
@@ -695,8 +719,9 @@ def _apply_windows_window_icon(title: str, ico_path: str, timeout: float = 15.0)
         SM_CXICON, SM_CYICON, SM_CXSMICON, SM_CYSMICON = 11, 12, 49, 50
         ok = False
         for which, mx, my in ((1, SM_CXICON, SM_CYICON), (0, SM_CXSMICON, SM_CYSMICON)):  # BIG, SMALL
-            h = u.LoadImageW(None, ico_path, IMAGE_ICON, u.GetSystemMetrics(mx),
-                             u.GetSystemMetrics(my), LR_LOADFROMFILE)
+            h = u.LoadImageW(
+                None, ico_path, IMAGE_ICON, u.GetSystemMetrics(mx), u.GetSystemMetrics(my), LR_LOADFROMFILE
+            )
             if h:
                 u.SendMessageW(hwnd, WM_SETICON, which, h)
                 ok = True
@@ -705,9 +730,10 @@ def _apply_windows_window_icon(title: str, ico_path: str, timeout: float = 15.0)
         print(f"[installer] Could not set the window icon: {e}", flush=True)
         return False
 
+
 # PowerShell snippet: stamp System.AppUserModel.ID onto an existing .lnk
 # (WScript.Shell can't set it; needs IPropertyStore on the ShellLink object).
-_PS_SET_LNK_APPID = r'''
+_PS_SET_LNK_APPID = r"""
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -740,7 +766,8 @@ public static class CrowdLnk {
     }
 }
 "@
-'''
+"""
+
 
 def _torch_below_2_6(torch_ver):
     # transformers 5.x needs torch >= 2.6; older torch (torch-directml pins
@@ -793,8 +820,7 @@ def _windows_cmd_path(path: str) -> str:
     """Use %APPDATA% and the other known folders so a .cmd line stays ASCII for any user name."""
     full = ntpath.abspath(path)
     norm = ntpath.normcase(full)
-    for var in ("APPDATA", "LOCALAPPDATA", "USERPROFILE",
-                "PROGRAMFILES", "PROGRAMFILES(X86)"):
+    for var in ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "PROGRAMFILES", "PROGRAMFILES(X86)"):
         base = os.environ.get(var)
         if not base:
             continue
@@ -810,8 +836,7 @@ def _windows_cmd_path(path: str) -> str:
 def _window_toolkit():
     """Toolkit to ask pywebview for, or None for its own order. On Linux that order tries GTK first and prints a
     traceback when PyGObject is missing, before opening the window with Qt."""
-    if (platform.system() == "Linux" and not os.environ.get("PYWEBVIEW_GUI")
-            and importlib.util.find_spec("gi") is None):
+    if platform.system() == "Linux" and not os.environ.get("PYWEBVIEW_GUI") and importlib.util.find_spec("gi") is None:
         return "qt"
     return None
 
@@ -822,23 +847,27 @@ def _webview_backend_ok() -> bool:
     if _os == "Windows":
         try:
             from webview.platforms import edgechromium  # noqa: F401
+
             return True
         except Exception:
             pass
     if _os == "Darwin":
         try:
             import webview.platforms.cocoa  # noqa: F401
+
             return True
         except Exception:
             pass
     try:
         from qtpy import QtCore  # noqa: F401
         from PyQt6 import QtWebEngineWidgets  # noqa: F401
+
         return True
     except Exception:
         pass
     try:
         import gi  # noqa: F401
+
         return True
     except Exception:
         return False
@@ -868,6 +897,7 @@ def _windows_path_with_entry(value, entry):
 def _read_windows_user_path():
     """(value, regtype) of HKCU\\Environment Path; ("", None) when the value does not exist."""
     import winreg
+
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _WINDOWS_USER_ENV_KEY, 0, winreg.KEY_READ) as k:
             return winreg.QueryValueEx(k, "Path")
@@ -878,14 +908,15 @@ def _read_windows_user_path():
 def _broadcast_environment_change():
     try:
         import ctypes
-        ctypes.windll.user32.SendMessageTimeoutW(
-            0xFFFF, 0x001A, 0, ctypes.c_wchar_p("Environment"), 0x0002, 5000, None)
+
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, ctypes.c_wchar_p("Environment"), 0x0002, 5000, None)
     except Exception:
         pass
 
 
 def _write_windows_user_path(value, regtype):
     import winreg
+
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _WINDOWS_USER_ENV_KEY, 0, winreg.KEY_SET_VALUE) as k:
         winreg.SetValueEx(k, "Path", 0, regtype or winreg.REG_EXPAND_SZ, value)
     _broadcast_environment_change()
@@ -905,13 +936,20 @@ def _add_windows_user_path(entry):
 # InstallerAPI
 # ============================================================
 
+
 class InstallerAPI:
     # Known ROCm-capable gfx targets on Windows via AMD TheRock.
     # Same list the v13 install.bat validates against.
     ROCM_WINDOWS_GFX_TARGETS = {
-        "gfx1200", "gfx1201",
-        "gfx1100", "gfx1101", "gfx1102",
-        "gfx1030", "gfx1031", "gfx1032", "gfx1034",
+        "gfx1200",
+        "gfx1201",
+        "gfx1100",
+        "gfx1101",
+        "gfx1102",
+        "gfx1030",
+        "gfx1031",
+        "gfx1032",
+        "gfx1034",
         "gfx1010",
     }
 
@@ -938,7 +976,7 @@ class InstallerAPI:
         self.torch_index = None
         self.wheel_note = ""
         self.torch_ver = ""
-        self.rocm_gfx = None          # Windows AMD ROCm target (e.g. "gfx1200")
+        self.rocm_gfx = None  # Windows AMD ROCm target (e.g. "gfx1200")
         self.installed_venv_py = None
         self.installed_app_dir = None
 
@@ -1005,8 +1043,9 @@ class InstallerAPI:
             if body:
                 print(body, flush=True)
             return
-        self._js(f"window.onFinish({str(ok).lower()}, "
-                 f"{json.dumps(title)}, {json.dumps(body)}, {str(can_relaunch).lower()})")
+        self._js(
+            f"window.onFinish({str(ok).lower()}, {json.dumps(title)}, {json.dumps(body)}, {str(can_relaunch).lower()})"
+        )
 
     # ---------- Process runner ----------
     def run(self, cmd, cwd=None, env=None, check=True, kind=""):
@@ -1020,9 +1059,14 @@ class InstallerAPI:
             raise RuntimeError("Cancelled by user")
         try:
             proc = subprocess.Popen(
-                [str(c) for c in cmd], cwd=str(cwd) if cwd else None, env=env,
-                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, bufsize=1, errors="replace",
+                [str(c) for c in cmd],
+                cwd=str(cwd) if cwd else None,
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+                errors="replace",
             )
         except FileNotFoundError:
             raise RuntimeError(f"Command not found: {cmd[0]}")
@@ -1089,13 +1133,11 @@ class InstallerAPI:
             else:
                 client = self.installed_app_dir / "client.py"
                 if client.exists():
-                    _popen_detached([self.installed_venv_py, client],
-                                    cwd=str(self.installed_app_dir))
+                    _popen_detached([self.installed_venv_py, client], cwd=str(self.installed_app_dir))
         else:
             client = self.installed_app_dir / "client.py"
             if client.exists():
-                _popen_detached([self.installed_venv_py, client],
-                                cwd=str(self.installed_app_dir))
+                _popen_detached([self.installed_venv_py, client], cwd=str(self.installed_app_dir))
         self.close_window()
 
     # ---------- Install flow ----------
@@ -1141,9 +1183,18 @@ class InstallerAPI:
             done += 1
             self.progress(done / total_steps * 100)
 
-        _begin("check");   self.subtitle("Checking system…");                  self.check_system();             _end("check", f"{self.os_name}/{self.arch}")
-        _begin("git");     self.subtitle("Syncing repository…");               self.sync_repo();                _end("git")
-        _begin("detect");  self.subtitle("Detecting hardware…");               self.detect_backend();           _end("detect", self.backend or "cpu")
+        _begin("check")
+        self.subtitle("Checking system…")
+        self.check_system()
+        _end("check", f"{self.os_name}/{self.arch}")
+        _begin("git")
+        self.subtitle("Syncing repository…")
+        self.sync_repo()
+        _end("git")
+        _begin("detect")
+        self.subtitle("Detecting hardware…")
+        self.detect_backend()
+        _end("detect", self.backend or "cpu")
         self.log(f"Backend: {self.backend}", "ok")
         if self.rocm_gfx:
             self.log(f"ROCm target: {self.rocm_gfx}", "ok")
@@ -1153,14 +1204,31 @@ class InstallerAPI:
             self.log("Torch index: (torch-directml from PyPI)", "ok")
         self.log(f"Note: {self.wheel_note}", "ok")
 
-        _begin("venv");    self.subtitle("Creating virtual environment…");     self.create_venv();              _end("venv")
-        _begin("torch");   self.subtitle("Installing PyTorch (few minutes)…"); self.install_torch();            _end("torch", self.torch_ver)
-        _begin("reqs");    self.subtitle("Installing project dependencies…");  self.install_requirements();     _end("reqs")
-        _begin("extras");  self.subtitle("Installing extras…");                self.install_extras();           _end("extras")
+        _begin("venv")
+        self.subtitle("Creating virtual environment…")
+        self.create_venv()
+        _end("venv")
+        _begin("torch")
+        self.subtitle("Installing PyTorch (few minutes)…")
+        self.install_torch()
+        _end("torch", self.torch_ver)
+        _begin("reqs")
+        self.subtitle("Installing project dependencies…")
+        self.install_requirements()
+        _end("reqs")
+        _begin("extras")
+        self.subtitle("Installing extras…")
+        self.install_extras()
+        _end("extras")
         if self.headless:
-            _begin("webview"); self.log("Headless install: skipping GUI backend.", "ok"); _end("webview", "skipped")
+            _begin("webview")
+            self.log("Headless install: skipping GUI backend.", "ok")
+            _end("webview", "skipped")
         else:
-            _begin("webview"); self.subtitle("Installing GUI backend…");       self.install_webview_for_client(); _end("webview")
+            _begin("webview")
+            self.subtitle("Installing GUI backend…")
+            self.install_webview_for_client()
+            _end("webview")
 
         if self.integrate:
             _begin("integrate")
@@ -1172,7 +1240,10 @@ class InstallerAPI:
             done += 1
             self.progress(done / total_steps * 100)
 
-        _begin("finalize"); self.subtitle("Finalizing…"); self.finalize(); _end("finalize")
+        _begin("finalize")
+        self.subtitle("Finalizing…")
+        self.finalize()
+        _end("finalize")
 
         self.subtitle("Installation complete")
         self.log("", "ok")
@@ -1188,10 +1259,11 @@ class InstallerAPI:
         elif self.integrate:
             launch_hint = "crowdgpt"
         else:
-            launch_hint = f"{self.installed_venv_py} {self.installed_app_dir/'client.py'}"
+            launch_hint = f"{self.installed_venv_py} {self.installed_app_dir / 'client.py'}"
 
         self.finish(
-            True, "CrowdGPT is ready",
+            True,
+            "CrowdGPT is ready",
             f"Installed to {self.installed_app_dir}\n"
             f"Backend: {self.backend}\n"
             f"Torch: {self.torch_ver}\n"
@@ -1215,9 +1287,7 @@ class InstallerAPI:
     def sync_repo(self):
         if self.standalone or not (self.repo_dir / "client.py").exists():
             if self.repo_dir.exists() and any(self.repo_dir.iterdir()) and not self.standalone:
-                raise RuntimeError(
-                    f"{self.repo_dir} is not empty and does not contain client.py"
-                )
+                raise RuntimeError(f"{self.repo_dir} is not empty and does not contain client.py")
             self.log(f"Fetching CrowdGPT source from {GITHUB_SOURCE_URL} …")
             download_github_source(self.repo_dir, log=self.log)
             vf = self.repo_dir / "docs" / "version.txt"
@@ -1240,10 +1310,16 @@ class InstallerAPI:
         missing or on a non-PATH directory."""
         if self.os_name != "Windows":
             return []
-        rc, out = run_capture([
-            "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
-            "Get-CimInstance -ClassName Win32_VideoController | ForEach-Object { $_.Name }"
-        ])
+        rc, out = run_capture(
+            [
+                "powershell",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                "Get-CimInstance -ClassName Win32_VideoController | ForEach-Object { $_.Name }",
+            ]
+        )
         if rc != 0:
             self.log(f"WMI GPU query failed (rc={rc}): {out[:200]}", "warn")
             return []
@@ -1259,7 +1335,9 @@ class InstallerAPI:
                 Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe",
                 Path(r"C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe"),
                 Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
-                    / "NVIDIA Corporation" / "NVSMI" / "nvidia-smi.exe",
+                / "NVIDIA Corporation"
+                / "NVSMI"
+                / "nvidia-smi.exe",
             ]
             for cand in candidates:
                 if cand.is_file():
@@ -1271,8 +1349,7 @@ class InstallerAPI:
         smi = self._find_nvidia_smi()
         if smi:
             self.log(f"nvidia-smi: {smi}")
-            rc, out = run_capture([smi, "--query-gpu=driver_version",
-                                   "--format=csv,noheader"])
+            rc, out = run_capture([smi, "--query-gpu=driver_version", "--format=csv,noheader"])
             driver = out.strip().splitlines()[0].strip() if rc == 0 and out.strip() else ""
             try:
                 major = int(driver.split(".")[0]) if driver else 0
@@ -1284,10 +1361,13 @@ class InstallerAPI:
             if names:
                 self.log(f"nvidia-smi GPUs: {' | '.join(names.splitlines()[:3])}")
 
-            is_bw = bool(re.search(
-                r"RTX\s*50\d\d|B100|B200|GB200|GB10(\D|$)|DGX.?Spark|Blackwell",
-                names, re.I,
-            ))
+            is_bw = bool(
+                re.search(
+                    r"RTX\s*50\d\d|B100|B200|GB200|GB10(\D|$)|DGX.?Spark|Blackwell",
+                    names,
+                    re.I,
+                )
+            )
 
             if is_bw:
                 self.backend = "nvidia"
@@ -1315,9 +1395,7 @@ class InstallerAPI:
 
         # nvidia-smi missing everywhere → fall back to WMI
         names = self._wmi_gpu_names()
-        nv = [n for n in names if any(
-            k in n.lower() for k in ("nvidia", "geforce", "quadro", "tesla", "rtx")
-        )]
+        nv = [n for n in names if any(k in n.lower() for k in ("nvidia", "geforce", "quadro", "tesla", "rtx"))]
         if not nv:
             return False
 
@@ -1358,16 +1436,21 @@ class InstallerAPI:
         ps1 = self._find_detect_amd_ps1()
         if ps1 is None:
             self.log(
-                "detect_amd_gpu.ps1 not found in repo root or installer dir — "
-                "AMD will fall back to DirectML",
+                "detect_amd_gpu.ps1 not found in repo root or installer dir — AMD will fall back to DirectML",
                 "warn",
             )
             return None
         self.log(f"Identifying AMD ROCm target via {ps1.name} ...")
-        rc, out = run_capture([
-            "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-            "-File", str(ps1),          # absolute path, no cwd dependency
-        ])
+        rc, out = run_capture(
+            [
+                "powershell",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(ps1),  # absolute path, no cwd dependency
+            ]
+        )
         if rc != 0:
             self.log(f"detect_amd_gpu.ps1 exited {rc}: {out[:300]}", "warn")
             return None
@@ -1386,14 +1469,12 @@ class InstallerAPI:
 
     def _detect_amd_windows(self) -> bool:
         """AMD on Windows:
-             - if detect_amd_gpu.ps1 identifies a ROCm-capable gfx target -> ROCm (TheRock, experimental)
-             - otherwise                                                  -> DirectML
-           Mirrors the v13 install.bat choose_rocm_gpu / detect_backend split.
+          - if detect_amd_gpu.ps1 identifies a ROCm-capable gfx target -> ROCm (TheRock, experimental)
+          - otherwise                                                  -> DirectML
+        Mirrors the v13 install.bat choose_rocm_gpu / detect_backend split.
         """
         names = self._wmi_gpu_names()
-        amd = [n for n in names if any(
-            k in n.lower() for k in ("amd", "radeon", "ati ")
-        )]
+        amd = [n for n in names if any(k in n.lower() for k in ("amd", "radeon", "ati "))]
         if not amd:
             return False
 
@@ -1440,8 +1521,7 @@ class InstallerAPI:
     def _is_blackwell(self) -> bool:
         if not which("nvidia-smi"):
             return False
-        rc, out = run_capture(["nvidia-smi", "--query-gpu=compute_cap",
-                               "--format=csv,noheader"])
+        rc, out = run_capture(["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"])
         if rc == 0 and out.strip():
             for cap in out.splitlines():
                 cap = cap.strip()
@@ -1455,8 +1535,7 @@ class InstallerAPI:
             return False
         rc, out = run_capture(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"])
         if rc == 0 and out:
-            if re.search(r"RTX\s*50\d\d|B100|B200|GB200|GB10(\D|$)|DGX.?Spark|Blackwell",
-                         out, re.I):
+            if re.search(r"RTX\s*50\d\d|B100|B200|GB200|GB10(\D|$)|DGX.?Spark|Blackwell", out, re.I):
                 return True
         return False
 
@@ -1479,8 +1558,11 @@ class InstallerAPI:
         archs = sorted(set(re.findall(r"gfx[0-9a-f]+", self._rocminfo())))
         gfx = archs[0] if archs else ""
         if gfx == "gfx906":
-            self.log("gfx906 detected (MI50 / Radeon VII): newer ROCm wheels (6.4+) drop its kernels, "
-                     "so PyTorch comes from the rocm6.0 index whatever ROCm the host has.", "warn")
+            self.log(
+                "gfx906 detected (MI50 / Radeon VII): newer ROCm wheels (6.4+) drop its kernels, "
+                "so PyTorch comes from the rocm6.0 index whatever ROCm the host has.",
+                "warn",
+            )
             self.log("If torch cannot see the GPU, try: export HSA_OVERRIDE_GFX_VERSION=9.0.6", "warn")
         elif gfx.startswith("gfx103"):
             self.log("RX 6000 (Navi 2x): you may need: export HSA_OVERRIDE_GFX_VERSION=10.3.0", "warn")
@@ -1489,15 +1571,17 @@ class InstallerAPI:
         elif gfx.startswith("gfx120"):
             pass
         elif not gfx:
-            self.log("Could not read the GPU architecture. If torch cannot see the GPU, try "
-                     "HSA_OVERRIDE_GFX_VERSION matching your card.", "warn")
+            self.log(
+                "Could not read the GPU architecture. If torch cannot see the GPU, try "
+                "HSA_OVERRIDE_GFX_VERSION matching your card.",
+                "warn",
+            )
         else:
             self.log(f"GPU architecture: {gfx}. Check AMD's ROCm compatibility matrix.", "warn")
 
     def _detect_nvidia(self, forced):
         """Linux NVIDIA detection."""
-        rc, out = run_capture(["nvidia-smi", "--query-gpu=driver_version",
-                               "--format=csv,noheader"])
+        rc, out = run_capture(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"])
         driver = out.strip().splitlines()[0].strip() if rc == 0 and out.strip() else ""
         try:
             major = int(driver.split(".")[0]) if driver else 0
@@ -1623,25 +1707,19 @@ class InstallerAPI:
                     self.wheel_note = "forced: amd/rocm6.1"
             elif forced == "rocm":
                 if self.os_name != "Windows":
-                    raise RuntimeError(
-                        "--backend rocm is Windows-only (TheRock). On Linux use --backend amd."
-                    )
+                    raise RuntimeError("--backend rocm is Windows-only (TheRock). On Linux use --backend amd.")
                 if not self._detect_amd_windows():
-                    raise RuntimeError(
-                        "--backend rocm: no AMD GPU detected via WMI"
-                    )
+                    raise RuntimeError("--backend rocm: no AMD GPU detected via WMI")
                 if self.backend != "rocm":
                     raise RuntimeError(
-                        f"--backend rocm: {self.wheel_note}. "
-                        "Use --backend amd to force DirectML instead."
+                        f"--backend rocm: {self.wheel_note}. Use --backend amd to force DirectML instead."
                     )
                 return
             elif forced == "nvidia":
                 if self.os_name == "Windows":
                     if not self._detect_nvidia_windows():
                         raise RuntimeError(
-                            "--backend nvidia: no NVIDIA GPU found "
-                            "(nvidia-smi missing and WMI shows no NVIDIA device)"
+                            "--backend nvidia: no NVIDIA GPU found (nvidia-smi missing and WMI shows no NVIDIA device)"
                         )
                 else:
                     self._detect_nvidia(forced=True)
@@ -1655,7 +1733,8 @@ class InstallerAPI:
                 # Under Rosetta platform.machine() says x86_64 and there is no MPS torch wheel.
                 raise RuntimeError(
                     "This Python runs under Rosetta (x86_64) on an Apple Silicon Mac, so it would "
-                    "get a CPU-only install. Open a native (arm64) Terminal and run install.sh again.")
+                    "get a CPU-only install. Open a native (arm64) Terminal and run install.sh again."
+                )
             if self.arch == "arm64":
                 self.backend = "apple"
                 self.torch_index = "https://pypi.org/simple"
@@ -1723,18 +1802,17 @@ class InstallerAPI:
         if frozen:
             self.log("Standalone installer: creating the client venv with uv (Python 3.11)…")
             uv = ensure_uv(self.log)
-            self.run([uv, "venv", "--clear", "--seed",
-                      "--python", "3.11", str(venv_dir)])
+            self.run([uv, "venv", "--clear", "--seed", "--python", "3.11", str(venv_dir)])
         else:
             rc = subprocess.run(
                 [sys.executable, "-m", "venv", str(venv_dir)],
-                capture_output=True, text=True,
+                capture_output=True,
+                text=True,
             ).returncode
             if rc != 0:
                 self.log("venv failed, falling back to uv...", "warn")
                 uv = ensure_uv(self.log)
-                self.run([uv, "venv", "--clear", "--seed",
-                          "--python", "3.11", str(venv_dir)])
+                self.run([uv, "venv", "--clear", "--seed", "--python", "3.11", str(venv_dir)])
         sub = "Scripts/python.exe" if self.os_name == "Windows" else "bin/python"
         venv_py = venv_dir / sub
         if not venv_py.exists():
@@ -1746,8 +1824,7 @@ class InstallerAPI:
 
     # ---------- Torch ----------
     def _index_has_wheel_for(self) -> bool:
-        if not self.torch_index or not self.torch_index.startswith(
-                "https://download.pytorch.org/whl/"):
+        if not self.torch_index or not self.torch_index.startswith("https://download.pytorch.org/whl/"):
             return True
         py = str(self.installed_venv_py)
         rc, out = run_capture([py, "-c", "import sys; print('%d%d' % sys.version_info[:2])"])
@@ -1762,6 +1839,7 @@ class InstallerAPI:
             arch_tag = "linux_x86_64"
         try:
             import urllib.request
+
             url = self.torch_index.rstrip("/") + "/torch/"
             with urllib.request.urlopen(url, timeout=15) as r:
                 page = r.read().decode("utf-8", "replace")
@@ -1772,9 +1850,9 @@ class InstallerAPI:
     def install_torch(self):
         py = str(self.installed_venv_py)
         subprocess.run(
-            [py, "-m", "pip", "uninstall", "-y",
-             "torch", "torchvision", "torchaudio", "torch-directml"],
-            capture_output=True, text=True,
+            [py, "-m", "pip", "uninstall", "-y", "torch", "torchvision", "torchaudio", "torch-directml"],
+            capture_output=True,
+            text=True,
         )
 
         # ---- Windows AMD ROCm (TheRock) — try first; fall back to DirectML on failure ----
@@ -1782,15 +1860,23 @@ class InstallerAPI:
             gfx = self.rocm_gfx
             if not gfx:
                 self.log("backend=rocm but no gfx target set — switching to DirectML", "warn")
-                self.backend = "amd"; self.torch_index = ""
+                self.backend = "amd"
+                self.torch_index = ""
                 self.wheel_note = "ROCm target unknown; DirectML fallback"
             else:
                 self.log(f"Installing Windows ROCm torch via AMD TheRock ({gfx})...")
-                rc = self.run([
-                    py, "-m", "pip", "install",
-                    "--index-url", "https://stable.repo.amd.com/rocm/whl-next/",
-                    f"torch[device-{gfx}]==2.13.0+rocm10.1.0",
-                ], check=False)
+                rc = self.run(
+                    [
+                        py,
+                        "-m",
+                        "pip",
+                        "install",
+                        "--index-url",
+                        "https://stable.repo.amd.com/rocm/whl-next/",
+                        f"torch[device-{gfx}]==2.13.0+rocm10.1.0",
+                    ],
+                    check=False,
+                )
                 if rc == 0:
                     check = (
                         "import torch\n"
@@ -1811,8 +1897,7 @@ class InstallerAPI:
                     rc2, out2 = run_capture([py, "-c", check])
                     if rc2 == 0:
                         self.log(out2.strip(), "ok")
-                        rc3, out3 = run_capture([py, "-c",
-                            "import torch; print(torch.__version__)"])
+                        rc3, out3 = run_capture([py, "-c", "import torch; print(torch.__version__)"])
                         self.torch_ver = out3.strip() if rc3 == 0 else "unknown"
                         return
                     self.log(f"ROCm runtime test failed:\n{out2[:400]}", "warn")
@@ -1836,14 +1921,28 @@ class InstallerAPI:
                 self.log("torch-directml failed; falling back to CPU", "warn")
                 self.backend = "cpu"
                 self.torch_index = "https://download.pytorch.org/whl/cpu"
-                self.run([py, "-m", "pip", "install",
-                          "torch", "torchvision", "torchaudio",
-                          "--index-url", "https://download.pytorch.org/whl/cpu"])
+                self.run(
+                    [
+                        py,
+                        "-m",
+                        "pip",
+                        "install",
+                        "torch",
+                        "torchvision",
+                        "torchaudio",
+                        "--index-url",
+                        "https://download.pytorch.org/whl/cpu",
+                    ]
+                )
             else:
-                rc2, out2 = run_capture([py, "-c",
-                    "import torch, torch_directml as d; "
-                    "print(f'torch={torch.__version__} directml_devices={d.device_count()}')"
-                ])
+                rc2, out2 = run_capture(
+                    [
+                        py,
+                        "-c",
+                        "import torch, torch_directml as d; "
+                        "print(f'torch={torch.__version__} directml_devices={d.device_count()}')",
+                    ]
+                )
                 if rc2 == 0:
                     self.log(out2.strip(), "ok")
                 else:
@@ -1862,8 +1961,7 @@ class InstallerAPI:
             self.run(["uv", "python", "install", "3.11"])
             venv_dir = self.installed_app_dir / ".venv"
             shutil.rmtree(venv_dir, ignore_errors=True)
-            self.run(["uv", "venv", "--clear", "--seed",
-                      "--python", "3.11", str(venv_dir)])
+            self.run(["uv", "venv", "--clear", "--seed", "--python", "3.11", str(venv_dir)])
             sub = "Scripts/python.exe" if self.os_name == "Windows" else "bin/python"
             self.installed_venv_py = venv_dir / sub
             py = str(self.installed_venv_py)
@@ -1893,8 +1991,7 @@ class InstallerAPI:
             return
         lines = req.read_text(encoding="utf-8").splitlines()
         filtered = [
-            l for l in lines
-            if not re.match(r"^\s*(torch|torchvision|torchaudio|torch-directml)(\s*[<>=!~].*)?$", l)
+            l for l in lines if not re.match(r"^\s*(torch|torchvision|torchaudio|torch-directml)(\s*[<>=!~].*)?$", l)
         ]
         if _torch_below_2_6(self.torch_ver):
             # Pin here, not just in install_extras(): installing transformers
@@ -1946,15 +2043,13 @@ class InstallerAPI:
             self.log("Installing pywebview + pythonnet (native WebView2, no Qt)...")
             rc = self.run([py, "-m", "pip", "install", "pywebview", "pythonnet"], check=False)
             if rc == 0:
-                rc2, out = run_capture([py, "-c",
-                    "from webview.platforms import edgechromium; print('EDGE_OK')"])
+                rc2, out = run_capture([py, "-c", "from webview.platforms import edgechromium; print('EDGE_OK')"])
                 if rc2 == 0 and "EDGE_OK" in out:
                     self.log("EdgeChromium backend OK (no Qt needed)", "ok")
                     return
                 self.log(f"EdgeChromium check failed: {out[:200]}", "warn")
             self.log("Falling back to PyQt6 for Windows...", "warn")
-            rc = self.run([py, "-m", "pip", "install",
-                           "QtPy", "PyQt6", "PyQt6-WebEngine"], check=False)
+            rc = self.run([py, "-m", "pip", "install", "QtPy", "PyQt6", "PyQt6-WebEngine"], check=False)
             if rc != 0:
                 raise RuntimeError("Could not install any webview backend on Windows")
             return
@@ -1975,12 +2070,10 @@ class InstallerAPI:
             return
 
         self.log("Installing Qt backend (PyQt6 + WebEngine)...")
-        rc = self.run([py, "-m", "pip", "install",
-                       "QtPy", "PyQt6", "PyQt6-WebEngine"], check=False)
+        rc = self.run([py, "-m", "pip", "install", "QtPy", "PyQt6", "PyQt6-WebEngine"], check=False)
         if rc != 0:
             self.log("PyQt6 failed, trying PyQt5 fallback...", "warn")
-            rc = self.run([py, "-m", "pip", "install",
-                           "QtPy", "PyQt5", "PyQtWebEngine"], check=False)
+            rc = self.run([py, "-m", "pip", "install", "QtPy", "PyQt5", "PyQtWebEngine"], check=False)
             if rc != 0:
                 raise RuntimeError("Could not install any Qt backend")
 
@@ -2018,8 +2111,16 @@ class InstallerAPI:
             self._install_linux_integration()
 
     def _copy_tree(self, src, dst):
-        excludes = {".git", ".venv", ".installer-venv", "checkpoints",
-                    "pending_uploads", "__pycache__", ".installed-version", "logs"}
+        excludes = {
+            ".git",
+            ".venv",
+            ".installer-venv",
+            "checkpoints",
+            "pending_uploads",
+            "__pycache__",
+            ".installed-version",
+            "logs",
+        }
         for item in src.iterdir():
             if item.name in excludes:
                 continue
@@ -2027,17 +2128,18 @@ class InstallerAPI:
             if item.is_dir():
                 if target.exists():
                     shutil.rmtree(target)
-                shutil.copytree(item, target,
-                                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+                shutil.copytree(item, target, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             else:
                 shutil.copy2(item, target)
 
         rc, out = run_capture(["git", "-C", str(src), "log", "-1", "--format=%H|%ci|%s"])
         if rc == 0 and out.strip():
             parts = out.strip().split("|", 2)
-            stamp = (f"commit: {parts[0]}\n"
-                     f"date:   {parts[1] if len(parts) > 1 else '?'}\n"
-                     f"subject:{parts[2] if len(parts) > 2 else '?'}\n")
+            stamp = (
+                f"commit: {parts[0]}\n"
+                f"date:   {parts[1] if len(parts) > 1 else '?'}\n"
+                f"subject:{parts[2] if len(parts) > 2 else '?'}\n"
+            )
         else:
             version = ""
             vf = dst / "docs" / "version.txt"
@@ -2045,14 +2147,15 @@ class InstallerAPI:
                 lines = vf.read_text(encoding="utf-8", errors="replace").splitlines()
                 if lines:
                     version = lines[0].strip()
-            stamp = (f"version: {version or 'unknown'}\n"
-                     f"source:  {GITHUB_SOURCE_URL}\n"
-                     f"date:    {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+            stamp = (
+                f"version: {version or 'unknown'}\n"
+                f"source:  {GITHUB_SOURCE_URL}\n"
+                f"date:    {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+            )
         (dst / ".installed-version").write_text(stamp)
 
     def _pick_icon_src(self):
-        for cand in ("docs/logo-app.svg", "docs/logo-app.png",
-                     "docs/logo-black.svg", "docs/logo-white.svg"):
+        for cand in ("docs/logo-app.svg", "docs/logo-app.png", "docs/logo-black.svg", "docs/logo-white.svg"):
             p = self.installed_app_dir / cand
             if p.exists():
                 return p, (cand if "logo-app" in cand else f"monochrome fallback: {cand}")
@@ -2068,8 +2171,7 @@ class InstallerAPI:
 
         launcher = bin_dir / "crowdgpt"
         launcher.write_text(
-            f'#!/usr/bin/env bash\nexec "{self.installed_venv_py}" '
-            f'"{self.installed_app_dir}/client.py" "$@"\n'
+            f'#!/usr/bin/env bash\nexec "{self.installed_venv_py}" "{self.installed_app_dir}/client.py" "$@"\n'
         )
         launcher.chmod(0o755)
 
@@ -2077,16 +2179,15 @@ class InstallerAPI:
         if icon_src:
             if icon_src.suffix == ".png":
                 shutil.copy2(icon_src, icon_dir / "crowdgpt.png")
-                self.log(f"Icon installed: {icon_dir/'crowdgpt.png'} ({note})", "ok")
+                self.log(f"Icon installed: {icon_dir / 'crowdgpt.png'} ({note})", "ok")
             else:
                 png = icon_dir / "crowdgpt.png"
-                rc, _ = run_capture(["rsvg-convert", "-a", "-w", "256", "-h", "256",
-                                     str(icon_src), "-o", str(png)])
+                rc, _ = run_capture(["rsvg-convert", "-a", "-w", "256", "-h", "256", str(icon_src), "-o", str(png)])
                 if rc == 0 and png.exists():
                     self.log(f"Icon installed (rasterised): {png} ({note})", "ok")
                 else:
                     shutil.copy2(icon_src, icon_scalable / "crowdgpt.svg")
-                    self.log(f"Icon installed (SVG): {icon_scalable/'crowdgpt.svg'} ({note})", "ok")
+                    self.log(f"Icon installed (SVG): {icon_scalable / 'crowdgpt.svg'} ({note})", "ok")
         else:
             self.log("No icon found under docs/ — generic icon will be used.", "warn")
 
@@ -2118,15 +2219,16 @@ StartupNotify=true
         )
         uninstall.chmod(0o755)
 
-        for cmd in (["update-desktop-database", str(desktop_dir)],
-                    ["gtk-update-icon-cache", "-f", "-t",
-                     str(Path.home() / ".local" / "share" / "icons" / "hicolor")]):
+        for cmd in (
+            ["update-desktop-database", str(desktop_dir)],
+            ["gtk-update-icon-cache", "-f", "-t", str(Path.home() / ".local" / "share" / "icons" / "hicolor")],
+        ):
             run_capture(cmd)
 
         self.log(f"Desktop entry: {desktop}", "ok")
         self.log(f"Command: {launcher}", "ok")
         if str(bin_dir) not in os.environ.get("PATH", "").split(":"):
-            self.log(f"⚠ {bin_dir} not on PATH — add: export PATH=\"$HOME/.local/bin:$PATH\"", "warn")
+            self.log(f'⚠ {bin_dir} not on PATH — add: export PATH="$HOME/.local/bin:$PATH"', "warn")
 
     def _install_windows_integration(self):
         """Windows: .pyw launcher + commands on PATH + Start Menu + Desktop shortcut + Add/Remove Programs."""
@@ -2153,24 +2255,27 @@ StartupNotify=true
         bin_dir = app_dir / "bin"
         bin_dir.mkdir(parents=True, exist_ok=True)
         (bin_dir / "crowdgpt.cmd").write_bytes(
-            b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\client.py" %*\r\n')
+            b'@echo off\r\n"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\client.py" %*\r\n'
+        )
         # --keep-data removes the app venv but keeps this command so a later run can
         # finish the job. Fall back to the interpreter that made the venv (uv's Python
         # outlives it), not py/python on PATH where WindowsApps aliases only open the Store.
         (bin_dir / "crowdgpt-uninstall.cmd").write_bytes(
-            b'@echo off\r\n'
+            b"@echo off\r\n"
             b'if not exist "%~dp0..\\.venv\\Scripts\\python.exe" goto no_venv\r\n'
             b'"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\uninstall.py" %*\r\n'
-            b'exit /b %ERRORLEVEL%\r\n'
-            b':no_venv\r\n' +
-            f'"{_windows_cmd_path(_windows_base_python())}" "%~dp0..\\uninstall.py" %*\r\n'.encode("ascii") +
-            b'exit /b %ERRORLEVEL%\r\n')
+            b"exit /b %ERRORLEVEL%\r\n"
+            b":no_venv\r\n"
+            + f'"{_windows_cmd_path(_windows_base_python())}" "%~dp0..\\uninstall.py" %*\r\n'.encode("ascii")
+            + b"exit /b %ERRORLEVEL%\r\n"
+        )
         try:
             _add_windows_user_path(str(bin_dir))
             self.log(f"Command: crowdgpt  ({bin_dir}; open a new terminal to use it)", "ok")
         except Exception as e:
-            self.log(f"Could not add {bin_dir} to the user PATH: {e}. "
-                     "Add it manually to use the crowdgpt command.", "warn")
+            self.log(
+                f"Could not add {bin_dir} to the user PATH: {e}. Add it manually to use the crowdgpt command.", "warn"
+            )
 
         # Icon for the shortcut. A .lnk can only point at .ico/.exe/.dll (a .png
         # silently falls back to the pythonw.exe icon), and the repo ships no .ico,
@@ -2188,21 +2293,21 @@ StartupNotify=true
                 f"$s.Arguments = '\"{launcher}\"'\n"
                 f'$s.WorkingDirectory = "{app_dir}"\n'
                 f'$s.Description = "CrowdGPT - Decentralized AI Training Client"\n'
-                f'$s.WindowStyle = 1\n'
+                f"$s.WindowStyle = 1\n"
             )
             if ico_src:
                 ps += f'$s.IconLocation = "{ico_src},0"\n'
-            ps += '$s.Save()\n'
+            ps += "$s.Save()\n"
             # client.py calls SetCurrentProcessExplicitAppUserModelID(WINDOWS_APP_ID).
             # Without the same ID on the shortcut Windows can't match the running
             # window to it: the taskbar button gets its own group and pinning it
             # pins pythonw.exe (Python icon / blank icon after relaunch).
             ps += _PS_SET_LNK_APPID + f'[CrowdLnk]::SetAppId("{path}", "{WINDOWS_APP_ID}")\n'
-            return run_capture(["powershell", "-NoProfile", "-ExecutionPolicy",
-                                "Bypass", "-Command", ps])
+            return run_capture(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps])
 
-        start_menu = Path(os.environ.get("APPDATA", str(Path.home()))) \
-                     / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+        start_menu = (
+            Path(os.environ.get("APPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+        )
         start_menu.mkdir(parents=True, exist_ok=True)
         lnk = start_menu / "CrowdGPT.lnk"
         rc, out = _ps_shortcut(lnk)
@@ -2224,6 +2329,7 @@ StartupNotify=true
 
         try:
             import winreg
+
             uninstall_key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CrowdGPT"
             uninstaller = app_dir / "uninstall.py"
             quiet = app_dir / "uninstall-quiet.bat"
@@ -2233,23 +2339,23 @@ StartupNotify=true
             # one): uv's Python outlives the venv and works when py/python are not on PATH.
             base_pythonw = _windows_gui_python(_windows_base_python())
             quiet.write_bytes(
-                b'@echo off\r\n' +
-                f'start "" "{_windows_cmd_path(base_pythonw)}" "%~dp0uninstall.py" --yes\r\n'.encode("ascii") +
-                b'exit /b\r\n'
+                b"@echo off\r\n"
+                + f'start "" "{_windows_cmd_path(base_pythonw)}" "%~dp0uninstall.py" --yes\r\n'.encode("ascii")
+                + b"exit /b\r\n"
             )
             # The Add/Remove entry opens the window without a console via pythonw.
             gui_cmd = f'"{base_pythonw}" "{uninstaller}"'
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, uninstall_key) as k:
-                winreg.SetValueEx(k, "DisplayName",     0, winreg.REG_SZ,    "CrowdGPT")
-                winreg.SetValueEx(k, "DisplayVersion",  0, winreg.REG_SZ,    "1.0")
-                winreg.SetValueEx(k, "Publisher",       0, winreg.REG_SZ,    "CrowdGPT Project")
-                winreg.SetValueEx(k, "InstallLocation", 0, winreg.REG_SZ,    str(app_dir))
+                winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, "CrowdGPT")
+                winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, "1.0")
+                winreg.SetValueEx(k, "Publisher", 0, winreg.REG_SZ, "CrowdGPT Project")
+                winreg.SetValueEx(k, "InstallLocation", 0, winreg.REG_SZ, str(app_dir))
                 if ico_src:
-                    winreg.SetValueEx(k, "DisplayIcon", 0, winreg.REG_SZ,    str(ico_src))
-                winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ,    gui_cmd)
+                    winreg.SetValueEx(k, "DisplayIcon", 0, winreg.REG_SZ, str(ico_src))
+                winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ, gui_cmd)
                 winreg.SetValueEx(k, "QuietUninstallString", 0, winreg.REG_SZ, str(quiet))
-                winreg.SetValueEx(k, "NoModify",        0, winreg.REG_DWORD, 1)
-                winreg.SetValueEx(k, "NoRepair",        0, winreg.REG_DWORD, 1)
+                winreg.SetValueEx(k, "NoModify", 0, winreg.REG_DWORD, 1)
+                winreg.SetValueEx(k, "NoRepair", 0, winreg.REG_DWORD, 1)
             self.log("Registered in Add/Remove Programs", "ok")
         except Exception as e:
             self.log(f"Registry entry failed (continuing): {e}", "warn")
@@ -2279,19 +2385,29 @@ StartupNotify=true
             self.log("iconutil not found (not macOS?) — skipping icns", "warn")
             return False
         import tempfile
+
         with tempfile.TemporaryDirectory() as tmp:
             iconset = Path(tmp) / "crowdgpt.iconset"
             iconset.mkdir()
-            sizes = [(16, "icon_16x16.png"), (32, "icon_16x16@2x.png"),
-                     (32, "icon_32x32.png"), (64, "icon_32x32@2x.png"),
-                     (128, "icon_128x128.png"), (256, "icon_128x128@2x.png"),
-                     (256, "icon_256x256.png"), (512, "icon_256x256@2x.png"),
-                     (512, "icon_512x512.png"), (1024, "icon_512x512@2x.png")]
+            sizes = [
+                (16, "icon_16x16.png"),
+                (32, "icon_16x16@2x.png"),
+                (32, "icon_32x32.png"),
+                (64, "icon_32x32@2x.png"),
+                (128, "icon_128x128.png"),
+                (256, "icon_128x128@2x.png"),
+                (256, "icon_256x256.png"),
+                (512, "icon_256x256@2x.png"),
+                (512, "icon_512x512.png"),
+                (1024, "icon_512x512@2x.png"),
+            ]
             try:
                 from PyQt6.QtGui import QPixmap, QPainter
                 from PyQt6.QtCore import Qt
+
                 if src.suffix.lower() == ".svg":
                     from PyQt6.QtSvg import QSvgRenderer
+
                     r = QSvgRenderer(str(src))
                     if not r.isValid():
                         return False
@@ -2306,7 +2422,8 @@ StartupNotify=true
                     base = QPixmap(str(src))
                     for size, name in sizes:
                         scaled = base.scaled(
-                            size, size,
+                            size,
+                            size,
                             Qt.AspectRatioMode.KeepAspectRatio,
                             Qt.TransformationMode.SmoothTransformation,
                         )
@@ -2314,8 +2431,7 @@ StartupNotify=true
             except Exception as e:
                 self.log(f"icns render failed: {e}", "warn")
                 return False
-            rc, _ = run_capture(["iconutil", "-c", "icns", str(iconset),
-                                 "-o", str(icns_out)])
+            rc, _ = run_capture(["iconutil", "-c", "icns", str(iconset), "-o", str(icns_out)])
             return rc == 0 and icns_out.exists()
 
     def _install_macos_integration(self):
@@ -2329,8 +2445,7 @@ StartupNotify=true
         except OSError:
             bin_dir = Path("/usr/local/bin")
         launcher = bin_dir / "crowdgpt"
-        script = (f'#!/usr/bin/env bash\nexec "{self.installed_venv_py}" '
-                  f'"{self.installed_app_dir}/client.py" "$@"\n')
+        script = f'#!/usr/bin/env bash\nexec "{self.installed_venv_py}" "{self.installed_app_dir}/client.py" "$@"\n'
         try:
             launcher.write_text(script)
             launcher.chmod(0o755)
@@ -2358,8 +2473,7 @@ StartupNotify=true
 </dict></plist>
 """)
         exe = app_bundle / "Contents" / "MacOS" / "launcher"
-        exe.write_text(f'#!/usr/bin/env bash\nexec "{self.installed_venv_py}" '
-                       f'"{self.installed_app_dir}/client.py"\n')
+        exe.write_text(f'#!/usr/bin/env bash\nexec "{self.installed_venv_py}" "{self.installed_app_dir}/client.py"\n')
         exe.chmod(0o755)
 
         icon_src, note = self._pick_icon_src()
@@ -2373,18 +2487,22 @@ StartupNotify=true
             self.log("No icon found under docs/ — .app will use default icon.", "warn")
 
         # Register with LaunchServices so Spotlight/Launchpad see it immediately
-        run_capture([
-            "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
-            "LaunchServices.framework/Support/lsregister",
-            "-f", str(app_bundle),
-        ])
+        run_capture(
+            [
+                "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
+                "LaunchServices.framework/Support/lsregister",
+                "-f",
+                str(app_bundle),
+            ]
+        )
 
         uninstall = bin_dir / "crowdgpt-uninstall"
         try:
             uninstall.write_text(
                 "#!/usr/bin/env bash\n"
                 "# CrowdGPT uninstaller: crowdgpt-uninstall [--yes|--keep-data|--dry-run]\n"
-                f'exec python3 "{self.installed_app_dir}/uninstall.py" "$@"\n')
+                f'exec python3 "{self.installed_app_dir}/uninstall.py" "$@"\n'
+            )
             uninstall.chmod(0o755)
             self.log(f"Uninstall command: {uninstall}", "ok")
         except OSError as exc:
@@ -2394,11 +2512,15 @@ StartupNotify=true
 
     def finalize(self):
         py = str(self.installed_venv_py)
-        rc, out = run_capture([py, "-c",
-            "import torch; import transformers; "
-            "assert transformers.utils.is_torch_available(); "
-            "print(f'OK torch={torch.__version__} transformers={transformers.__version__}')"
-        ])
+        rc, out = run_capture(
+            [
+                py,
+                "-c",
+                "import torch; import transformers; "
+                "assert transformers.utils.is_torch_available(); "
+                "print(f'OK torch={torch.__version__} transformers={transformers.__version__}')",
+            ]
+        )
         if rc != 0:
             raise RuntimeError(
                 "torch + transformers don't link. Model loading will fail.\n"
@@ -2408,35 +2530,43 @@ StartupNotify=true
         self.log(out.strip(), "ok")
 
         if self.backend == "rocm":
-            rc, out = run_capture([py, "-c",
-                "import torch\n"
-                "assert torch.version.hip, 'torch has no HIP support'\n"
-                "assert torch.cuda.is_available(), 'HIP is present but no AMD device is visible'\n"
-                "gs = [(i, torch.cuda.get_device_name(i), int(torch.cuda.get_device_properties(i).total_memory))"
-                "       for i in range(torch.cuda.device_count())]\n"
-                "ds = [g for g in gs if 'radeon rx' in g[1].lower()]\n"
-                "assert ds, f'No discrete Radeon RX visible via HIP (saw: {[g[1] for g in gs]})'\n"
-                "g = max(ds, key=lambda v: v[2])\n"
-                "torch.cuda.set_device(g[0])\n"
-                "x = torch.ones((256, 256), device='cuda:' + str(g[0]))\n"
-                "y = x @ x\n"
-                "torch.cuda.synchronize(g[0])\n"
-                "assert float(y[0, 0].cpu()) == 256.0, 'Wrong matmul result'\n"
-                "print(f'ROCm OK: {g[1]} / hip {torch.version.hip}')"
-            ])
+            rc, out = run_capture(
+                [
+                    py,
+                    "-c",
+                    "import torch\n"
+                    "assert torch.version.hip, 'torch has no HIP support'\n"
+                    "assert torch.cuda.is_available(), 'HIP is present but no AMD device is visible'\n"
+                    "gs = [(i, torch.cuda.get_device_name(i), int(torch.cuda.get_device_properties(i).total_memory))"
+                    "       for i in range(torch.cuda.device_count())]\n"
+                    "ds = [g for g in gs if 'radeon rx' in g[1].lower()]\n"
+                    "assert ds, f'No discrete Radeon RX visible via HIP (saw: {[g[1] for g in gs]})'\n"
+                    "g = max(ds, key=lambda v: v[2])\n"
+                    "torch.cuda.set_device(g[0])\n"
+                    "x = torch.ones((256, 256), device='cuda:' + str(g[0]))\n"
+                    "y = x @ x\n"
+                    "torch.cuda.synchronize(g[0])\n"
+                    "assert float(y[0, 0].cpu()) == 256.0, 'Wrong matmul result'\n"
+                    "print(f'ROCm OK: {g[1]} / hip {torch.version.hip}')",
+                ]
+            )
             if rc != 0:
                 raise RuntimeError(f"ROCm final check failed:\n{out}")
             self.log(out.strip(), "ok")
 
         elif self.backend == "amd":
-            rc, out = run_capture([py, "-c",
-                "import torch, torch_directml as d\n"
-                "assert d.is_available(), 'no DirectML device'\n"
-                "dev = d.device(0)\n"
-                "x = torch.randn(64, 64).to(dev)\n"
-                "y = x @ x\n"
-                "print(f'DirectML OK: {d.device_name(0)}')"
-            ])
+            rc, out = run_capture(
+                [
+                    py,
+                    "-c",
+                    "import torch, torch_directml as d\n"
+                    "assert d.is_available(), 'no DirectML device'\n"
+                    "dev = d.device(0)\n"
+                    "x = torch.randn(64, 64).to(dev)\n"
+                    "y = x @ x\n"
+                    "print(f'DirectML OK: {d.device_name(0)}')",
+                ]
+            )
             if rc != 0:
                 self.log(f"DirectML final check failed: {out[:300]}", "warn")
             else:
@@ -2446,6 +2576,7 @@ StartupNotify=true
 # ============================================================
 # Headless
 # ============================================================
+
 
 def run_headless(api):
     print("\n=== CrowdGPT installer (text mode) ===\n")
@@ -2458,6 +2589,7 @@ def run_headless(api):
 # Windows console visibility
 # ============================================================
 
+
 def _set_windows_console_visible(visible: bool) -> bool:
     """Hide the launching CMD while the GUI is open; return whether it worked.
 
@@ -2469,6 +2601,7 @@ def _set_windows_console_visible(visible: bool) -> bool:
         return False
     try:
         import ctypes
+
         hwnd = ctypes.windll.kernel32.GetConsoleWindow()
         if not hwnd:
             return False
@@ -2484,12 +2617,13 @@ def _set_windows_console_visible(visible: bool) -> bool:
 # Main
 # ============================================================
 
+
 def main():
     p = argparse.ArgumentParser(description="CrowdGPT GUI installer")
-    p.add_argument("--repo-dir", default="",
-                   help="Local CrowdGPT checkout; omitted downloads the latest release archive")
-    p.add_argument("--backend", default="",
-                   choices=["", "nvidia", "amd", "rocm", "intel", "apple", "cpu"])
+    p.add_argument(
+        "--repo-dir", default="", help="Local CrowdGPT checkout; omitted downloads the latest release archive"
+    )
+    p.add_argument("--backend", default="", choices=["", "nvidia", "amd", "rocm", "intel", "apple", "cpu"])
     p.add_argument("--no-launch", action="store_true")
     p.add_argument("--no-integrate", action="store_true")
     p.add_argument("--headless", action="store_true")
@@ -2514,11 +2648,7 @@ def main():
         _os = platform.system()
         # Windows + macOS always have a GUI available — they do NOT set
         # DISPLAY / WAYLAND_DISPLAY (those are X11/Wayland only).
-        has_display = (
-            _os in ("Windows", "Darwin")
-            or os.environ.get("DISPLAY")
-            or os.environ.get("WAYLAND_DISPLAY")
-        )
+        has_display = _os in ("Windows", "Darwin") or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
         if not has_display:
             print("[installer] No DISPLAY / WAYLAND_DISPLAY — using headless mode.", flush=True)
             headless = True
@@ -2540,7 +2670,7 @@ def main():
         return 0
 
     logo_light_uri = _logo_data_uri(args.logo) or _svg_data_uri(DEFAULT_LOGO_SVG)
-    logo_dark_uri  = _logo_data_uri(args.logo_dark)
+    logo_dark_uri = _logo_data_uri(args.logo_dark)
     if not args.logo:
         print("[installer] No --logo supplied — using the embedded CrowdGPT logo.", flush=True)
 
@@ -2555,10 +2685,12 @@ def main():
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
             import atexit
+
             atexit.register(lambda p=win_ico: os.path.exists(p) and os.remove(p))
         try:
             # Own taskbar group, so the button shows the window icon, not python.exe's.
             import ctypes
+
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Vxtzq.CrowdGPT.Installer")
         except Exception:
             pass
@@ -2569,6 +2701,7 @@ def main():
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(DEFAULT_LOGO_SVG)
             import atexit
+
             atexit.register(lambda p=_icon_src: os.path.exists(p) and os.remove(p))
         if _icon_src and os.path.exists(_icon_src):
             _prepare_qt_icon_early(_icon_src)
@@ -2584,8 +2717,7 @@ def main():
     api._window = window
     window.events.closing += lambda: (setattr(api, "cancelled", True), True)[1]
     if win_ico:
-        threading.Thread(target=_apply_windows_window_icon, args=("CrowdGPT Installer", win_ico),
-                         daemon=True).start()
+        threading.Thread(target=_apply_windows_window_icon, args=("CrowdGPT Installer", win_ico), daemon=True).start()
 
     # Hide the console only after the GUI window has been created. Keep the
     # process alive and restore the same console when the user closes the GUI.

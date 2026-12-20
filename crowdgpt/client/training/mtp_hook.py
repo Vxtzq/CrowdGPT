@@ -1,6 +1,5 @@
 """Attaches the optional multi-token prediction objective (crowdgpt.client.training.mtp)."""
 
-
 _MTP = {"loaded": False, "cfg": None}
 
 
@@ -9,6 +8,7 @@ def _mtp_config():
     if not _MTP["loaded"]:
         try:
             from crowdgpt.client.training import mtp as crowd_mtp
+
             _MTP["cfg"] = crowd_mtp.config_from_env()
         except Exception as exc:
             # A broken import must not stop a volunteer training next-token only.
@@ -21,14 +21,18 @@ def _mtp_config():
 def _attach_mtp(model, emit=None):
     """Give the trunk extra prediction depths when the run asked for them."""
     cfg = _mtp_config()
-    if cfg is None: return None
+    if cfg is None:
+        return None
     try:
         from crowdgpt.client.training import mtp as crowd_mtp
+
         info = crowd_mtp.attach(model, cfg)
     except Exception as exc:
-        if emit: emit('log', f"⚠️ MTP could not attach ({exc}); training next-token only")
+        if emit:
+            emit("log", f"⚠️ MTP could not attach ({exc}); training next-token only")
         return None
-    if emit: emit('log', f"🔮 MTP active: {info['depths']} extra depth(s), weight {info['weight']}")
+    if emit:
+        emit("log", f"🔮 MTP active: {info['depths']} extra depth(s), weight {info['weight']}")
     return cfg
 
 
@@ -41,6 +45,8 @@ def _add_mtp(model, loss, x, y, loss_scale=1.0):
     should fail the step loudly rather than silently train something else.
     """
     cfg = _mtp_config()
-    if cfg is None: return loss
+    if cfg is None:
+        return loss
     from crowdgpt.client.training import mtp as crowd_mtp
+
     return loss + crowd_mtp.mtp_loss(model, x, y, cfg) * float(loss_scale)

@@ -1,4 +1,5 @@
 """Replica runner that spreads the micro-batches of one accumulation window over several GPUs."""
+
 import torch
 
 from crowdgpt.client.core import config
@@ -19,8 +20,10 @@ def _sync_replica_weights(primary, replicas):
                 devs.add(rp.device)
     for dev in devs:
         try:
-            if dev.type == "cuda": torch.cuda.synchronize(dev)
-            elif dev.type == "xpu": torch.xpu.synchronize(dev)
+            if dev.type == "cuda":
+                torch.cuda.synchronize(dev)
+            elif dev.type == "xpu":
+                torch.xpu.synchronize(dev)
         except Exception:
             pass
 
@@ -33,8 +36,10 @@ def _reduce_replica_grads(primary, replicas):
     for rep in replicas:
         dev = getattr(rep, "main_device", None)
         try:
-            if dev is not None and dev.type == "cuda": torch.cuda.synchronize(dev)
-            elif dev is not None and dev.type == "xpu": torch.xpu.synchronize(dev)
+            if dev is not None and dev.type == "cuda":
+                torch.cuda.synchronize(dev)
+            elif dev is not None and dev.type == "xpu":
+                torch.xpu.synchronize(dev)
         except Exception:
             pass
         for pp, rp in zip(prim_params, rep.parameters()):
@@ -72,9 +77,12 @@ class _MultiGpuMicrobatchRunner:
     produces the same update as a single-GPU peer while utilizing all local GPUs at once and
     preserving independent external cross-checking.
     """
-    def __init__(self, primary, primary_ladder, gpu_indices, bn, bs, sl,
-                 u8_override, act_bytes_override, force_head_cpu, emit):
+
+    def __init__(
+        self, primary, primary_ladder, gpu_indices, bn, bs, sl, u8_override, act_bytes_override, force_head_cpu, emit
+    ):
         from concurrent.futures import ThreadPoolExecutor
+
         self.primary = primary
         self.replicas = []
         self._workers = [(primary, primary_ladder)]
@@ -82,16 +90,21 @@ class _MultiGpuMicrobatchRunner:
         dev_type = primary.main_device.type
         for idx in gpu_indices[1:]:
             if bn in ("CUDA", "ROCM") and not hardware._check_arch_and_warn(emit, idx):
-                emit('log', f"[MULTI-GPU] skipping GPU {idx} (incompatible arch)")
+                emit("log", f"[MULTI-GPU] skipping GPU {idx} (incompatible arch)")
                 continue
             try:
                 if offload_plan._host_ram_guard_enabled():
                     # Conservative: upper-bounds a replica by the primary's footprint
                     # minus the shared flat weights (replicas have no optimizer of their own).
                     _flats = config.EXPECTED_MODEL_BYTES + (config.EXPECTED_ENGRAM_BYTES if config.ENGRAM_ACTIVE else 0)
-                    _need = offload_plan._model_host_ram_bytes(primary) - _flats + offload_plan._host_ram_reserve_bytes()
+                    _need = (
+                        offload_plan._model_host_ram_bytes(primary) - _flats + offload_plan._host_ram_reserve_bytes()
+                    )
                     if offload_plan._available_training_ram() < _need:
-                        emit('log', f"[MULTI-GPU] low host RAM — stopping replica setup before GPU {idx} (needs ~{_need / 1024**3:.1f} GiB available)")
+                        emit(
+                            "log",
+                            f"[MULTI-GPU] low host RAM — stopping replica setup before GPU {idx} (needs ~{_need / 1024**3:.1f} GiB available)",
+                        )
                         break
             except Exception:
                 pass
@@ -102,31 +115,48 @@ class _MultiGpuMicrobatchRunner:
                 with vram_budget._card_budget(dev):
                     if getattr(primary, "_is_crowd_v17", False):
                         rep = crowd_v17.CrowdV17(
-                            bn, dev, model_cfg=getattr(primary, "model_cfg", None),
-                            gpu_layers=None, bs=bs, sl=sl,
-                            u8_override=u8_override, act_bytes_override=act_bytes_override,
-                            force_head_cpu=force_head_cpu, optim_offload=False,
+                            bn,
+                            dev,
+                            model_cfg=getattr(primary, "model_cfg", None),
+                            gpu_layers=None,
+                            bs=bs,
+                            sl=sl,
+                            u8_override=u8_override,
+                            act_bytes_override=act_bytes_override,
+                            force_head_cpu=force_head_cpu,
+                            optim_offload=False,
                             deltanet_kernel=getattr(primary, "deltanet_kernel", None),
                         )
                     else:
                         rep = transformer.SotaGPT(
-                            bn, dev, gpu_layers=None, bs=bs, sl=sl,
-                            u8_override=u8_override, act_bytes_override=act_bytes_override,
-                            force_head_cpu=force_head_cpu, optim_offload=False,
+                            bn,
+                            dev,
+                            gpu_layers=None,
+                            bs=bs,
+                            sl=sl,
+                            u8_override=u8_override,
+                            act_bytes_override=act_bytes_override,
+                            force_head_cpu=force_head_cpu,
+                            optim_offload=False,
                         )
                 if getattr(rep, "engram", None) is not None:
                     rep.engram.table.to(rep.engram_device)
                 _sync_replica_weights(primary, [rep])
                 rep.train()
                 self.replicas.append(rep)
-                self._workers.append((rep, degrade_ladder.DegradeLadder(rep, allow_cpu_fallback=primary_ladder.allow_cpu_fallback)))
+                self._workers.append(
+                    (rep, degrade_ladder.DegradeLadder(rep, allow_cpu_fallback=primary_ladder.allow_cpu_fallback))
+                )
             except Exception as e:
-                emit('log', f"[MULTI-GPU] could not initialize replica on {dev}: {e}; continuing without it")
+                emit("log", f"[MULTI-GPU] could not initialize replica on {dev}: {e}; continuing without it")
                 accel._clear_accel_cache(dev)
         if self.replicas:
             self._pool = ThreadPoolExecutor(max_workers=len(self._workers), thread_name_prefix="crowdgpt-mgpu")
             used = [getattr(m.main_device, "index", 0) for m, _ in self._workers]
-            emit('log', f"[MULTI-GPU] micro-batch parallelism active across {len(self._workers)} GPUs ({used}) in 1 pool slot")
+            emit(
+                "log",
+                f"[MULTI-GPU] micro-batch parallelism active across {len(self._workers)} GPUs ({used}) in 1 pool slot",
+            )
 
     @property
     def active(self):
@@ -150,11 +180,15 @@ class _MultiGpuMicrobatchRunner:
             m, lad = self._workers[w_idx]
             dev = getattr(m, "main_device", None)
             if dev is not None and dev.type == "cuda" and dev.index is not None:
-                try: torch.cuda.set_device(dev.index)
-                except Exception: pass
+                try:
+                    torch.cuda.set_device(dev.index)
+                except Exception:
+                    pass
             elif dev is not None and dev.type == "xpu" and dev.index is not None:
-                try: torch.xpu.set_device(dev.index)
-                except Exception: pass
+                try:
+                    torch.xpu.set_device(dev.index)
+                except Exception:
+                    pass
             if w_idx > 0:
                 for p in m.parameters():
                     p.grad = None
@@ -185,8 +219,10 @@ class _MultiGpuMicrobatchRunner:
 
     def close(self):
         if self._pool is not None:
-            try: self._pool.shutdown(wait=True, cancel_futures=True)
-            except Exception: pass
+            try:
+                self._pool.shutdown(wait=True, cancel_futures=True)
+            except Exception:
+                pass
             self._pool = None
         devs = [getattr(r, "main_device", None) for r in self.replicas]
         self.replicas.clear()

@@ -1,4 +1,5 @@
 """Docker wiring for the web UI: entrypoint flags and compose settings."""
+
 import os
 import re
 import shutil
@@ -20,7 +21,7 @@ except ImportError:
     yaml = None
 
 
-PACKAGE = "crowdgpt"   # holds client.py's code: copied with it, never linked
+PACKAGE = "crowdgpt"  # holds client.py's code: copied with it, never linked
 VERSION_FILE = f"{PACKAGE}/client/__init__.py"
 
 
@@ -59,9 +60,11 @@ class EntrypointRun:
         bindir = Path(tmp, "bin")
         bindir.mkdir()
         fake = bindir / "python"
-        fake.write_text('#!/bin/sh\necho "CWD=$(pwd)"\n'
-                        'echo "ROCM=${CROWDGPT_ROCM_AUTOUPDATE-unset}"\n'
-                        'for a in "$@"; do echo "$a"; done\n')
+        fake.write_text(
+            '#!/bin/sh\necho "CWD=$(pwd)"\n'
+            'echo "ROCM=${CROWDGPT_ROCM_AUTOUPDATE-unset}"\n'
+            'for a in "$@"; do echo "$a"; done\n'
+        )
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         env = {
             "PATH": f"{bindir}:/usr/bin:/bin",
@@ -69,8 +72,7 @@ class EntrypointRun:
             "CROWDGPT_APP_DIR": str(app),
             **extra_env,
         }
-        out = subprocess.run(["bash", str(ENTRYPOINT)], env=env, capture_output=True,
-                             text=True, timeout=30, check=True)
+        out = subprocess.run(["bash", str(ENTRYPOINT)], env=env, capture_output=True, text=True, timeout=30, check=True)
         lines = out.stdout.split()
         cwd = Path(lines[0].removeprefix("CWD="))
         rocm = lines[1].removeprefix("ROCM=")
@@ -98,7 +100,7 @@ class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
     def test_updates_are_on_by_default(self):
         args, _, rocm, _, _ = self.run_entrypoint({})
         self.assertNotIn("--no-update", args)
-        self.assertEqual(rocm, "unset")   # deprecated: setting it would make the client warn on every start
+        self.assertEqual(rocm, "unset")  # deprecated: setting it would make the client warn on every start
 
     def test_rocm_values_are_left_to_the_client(self):
         """The entrypoint cannot tell the backend; the client reads 0 as CROWDGPT_NO_UPDATE=1 on ROCm only."""
@@ -133,6 +135,7 @@ class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
             (data / "client").mkdir()
             (data / "client" / "client.py").write_text('CLIENT_VERSION = "4.16"\n')
             (data / "client" / "client.html").write_text("updated html\n")
+
         _, _, _, _, data = self.run_entrypoint({}, version="4.15", setup=setup)
         self.assertIn('"4.16"', (data / "client" / "client.py").read_text())
         self.assertEqual((data / "client" / "client.html").read_text(), "updated html\n")
@@ -144,6 +147,7 @@ class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
             (data / "client" / PACKAGE / "client").mkdir(parents=True)
             (data / "client" / VERSION_FILE).write_text('__version__ = "4.9"\n')
             (data / "client" / PACKAGE / "client" / "removed_since.py").write_text("old module\n")
+
         _, _, _, app, data = self.run_entrypoint({}, version="4.15", setup=setup)
         for name in self.UPDATABLE:
             with self.subTest(name=name):
@@ -156,6 +160,7 @@ class EntrypointAutoUpdateTest(EntrypointRun, unittest.TestCase):
             (data / "client").mkdir()
             os.symlink("/nonexistent/crowd_old.py", data / "client" / "crowd_old.py")
             os.symlink("/nonexistent/requirements.txt", data / "client" / "requirements.txt")
+
         _, _, _, app, data = self.run_entrypoint({}, setup=setup)
         self.assertFalse(os.path.lexists(data / "client" / "crowd_old.py"))
         self.assertEqual(os.readlink(data / "client" / "requirements.txt"), str(app / "requirements.txt"))
@@ -183,7 +188,10 @@ class RunShWebHintTest(unittest.TestCase):
             env = {"PATH": f"{bindir}:/usr/bin:/bin", **(extra_env or {})}
             out = subprocess.run(
                 ["bash", str(Path(tmp, "docker", "run.sh")), "cpu", *args],
-                env=env, capture_output=True, text=True, timeout=30,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
             )
             return out.returncode, out.stderr
 
@@ -193,8 +201,9 @@ class RunShWebHintTest(unittest.TestCase):
         self.assertIn("Web UI: http://localhost:8765", err)
 
     def test_custom_port_and_lan_publish_address(self):
-        _, err = self.run_sh(["up", "-d"], {
-            "CROWDGPT_WEB": "1", "CROWDGPT_WEB_PUBLISH": "192.168.1.5", "CROWDGPT_WEB_PORT": "9000"})
+        _, err = self.run_sh(
+            ["up", "-d"], {"CROWDGPT_WEB": "1", "CROWDGPT_WEB_PUBLISH": "192.168.1.5", "CROWDGPT_WEB_PORT": "9000"}
+        )
         self.assertIn("Web UI: http://192.168.1.5:9000", err)
 
     def test_token_hint_when_auth_needs_one(self):
@@ -267,14 +276,13 @@ class ComposeWebTest(unittest.TestCase):
             fake = Path(tmp, "curl")
             fake.write_text('#!/bin/sh\nfor a in "$@"; do echo "$a"; done\n')
             fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
-            full_env = {"PATH": f"{tmp}:/usr/bin:/bin", "CROWDGPT_WEB": "1",
-                        "CROWDGPT_WEB_PORT": "8765", **env}
-            out = subprocess.run(["sh", "-c", cmd], env=full_env, capture_output=True,
-                                 text=True, timeout=10, check=True).stdout.split()
+            full_env = {"PATH": f"{tmp}:/usr/bin:/bin", "CROWDGPT_WEB": "1", "CROWDGPT_WEB_PORT": "8765", **env}
+            out = subprocess.run(
+                ["sh", "-c", cmd], env=full_env, capture_output=True, text=True, timeout=10, check=True
+            ).stdout.split()
         return next((a for a in out if a.startswith("http")), None)
 
-    @unittest.skipIf(os.name == "nt" or shutil.which("sh") is None,
-                     "runs the container healthcheck in a POSIX shell")
+    @unittest.skipIf(os.name == "nt" or shutil.which("sh") is None, "runs the container healthcheck in a POSIX shell")
     def test_healthcheck_probes_container_loopback(self):
         self.assertEqual(self.probe_url({}), "http://127.0.0.1:8765/healthz")
         self.assertEqual(self.probe_url({"CROWDGPT_WEB_PORT": "9000"}), "http://127.0.0.1:9000/healthz")
@@ -282,18 +290,17 @@ class ComposeWebTest(unittest.TestCase):
     def test_bridge_networking_publishes_web_port_on_loopback(self):
         self.assertNotIn("network_mode", self.service)
         self.assertNotIn("network", self.service["build"])
-        self.assertEqual(self.service["ports"], [
-            "${CROWDGPT_WEB_PUBLISH:-127.0.0.1}:${CROWDGPT_WEB_PORT:-8765}:${CROWDGPT_WEB_PORT:-8765}"])
+        self.assertEqual(
+            self.service["ports"],
+            ["${CROWDGPT_WEB_PUBLISH:-127.0.0.1}:${CROWDGPT_WEB_PORT:-8765}:${CROWDGPT_WEB_PORT:-8765}"],
+        )
 
-    @unittest.skipIf(os.name == "nt" or shutil.which("sh") is None,
-                     "runs the container healthcheck in a POSIX shell")
+    @unittest.skipIf(os.name == "nt" or shutil.which("sh") is None, "runs the container healthcheck in a POSIX shell")
     def test_healthcheck_skips_probe_when_web_is_off(self):
         self.assertIsNone(self.probe_url({"CROWDGPT_WEB": "0"}))
 
-
     def test_updates_are_on_by_default(self):
-        self.assertEqual(self.service["environment"]["CROWDGPT_NO_UPDATE"],
-                         "${CROWDGPT_NO_UPDATE:-0}")
+        self.assertEqual(self.service["environment"]["CROWDGPT_NO_UPDATE"], "${CROWDGPT_NO_UPDATE:-0}")
         # The ROCm overlay uses Compose's !reset tag, which PyYAML cannot load.
         rocm = Path(ROOT, "docker", "docker-compose.rocm.yml").read_text()
         self.assertIn('CROWDGPT_ROCM_AUTOUPDATE: "${CROWDGPT_ROCM_AUTOUPDATE:-}"', rocm)

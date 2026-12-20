@@ -2,6 +2,7 @@
 
 Standard library only: `rocminfo` is replaced by canned output and nothing is installed.
 """
+
 import sys
 import unittest
 from pathlib import Path
@@ -13,7 +14,7 @@ import installer  # noqa: E402
 
 
 def _api(rocminfo):
-    api = object.__new__(installer.InstallerAPI)      # no window, no detection: only what these methods read
+    api = object.__new__(installer.InstallerAPI)  # no window, no detection: only what these methods read
     api._rocminfo_out = rocminfo
     api.logged = []
     api.log = lambda line, kind="": api.logged.append((kind, str(line)))

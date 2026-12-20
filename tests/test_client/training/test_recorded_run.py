@@ -11,6 +11,7 @@ code produces from those batches (on a small seeded model; the real one needs 2 
 Run:  python3 -m unittest discover -s tests -v
 To record again, see "Checking a change" in docs/TUNING-MODEL-TRAINING.md.
 """
+
 import json
 import sys
 import unittest
@@ -42,8 +43,8 @@ FIXTURE = Path(__file__).resolve().parents[2] / "fixtures" / "recorded_run"
 #
 # So each tolerance is about 10 times under the smallest change it is there to catch and more
 # than 1000 times over the noise measured.
-RTOL = 1e-5           # losses and parameter norms
-UPDATE_RTOL = 1e-3    # how far each tensor moved
+RTOL = 1e-5  # losses and parameter norms
+UPDATE_RTOL = 1e-3  # how far each tensor moved
 
 
 def _read(name):
@@ -94,8 +95,9 @@ class RecordedTaskSettingsTest(unittest.TestCase):
 
     def test_batches_have_the_task_s_batch_size(self):
         steps = self.recording["fixture"]["micro_steps"]
-        self.assertEqual(self.tokens.shape, (steps, self.settings["batch_size"],
-                                             self.recording["fixture"]["tokens_per_window"] + 1))
+        self.assertEqual(
+            self.tokens.shape, (steps, self.settings["batch_size"], self.recording["fixture"]["tokens_per_window"] + 1)
+        )
         self.assertEqual(self.indices.shape, (steps, self.settings["batch_size"]))
 
 
@@ -109,8 +111,10 @@ class RecordedWindowOrderTest(unittest.TestCase):
         cls.dataset = _read("recording.json")["dataset"]
 
     def _dataset(self):
-        ds = object.__new__(self.client.dataset.StreamingShardDataset)   # no download: only what the order needs
-        ds.n = self.dataset["windows"]; ds.slot = self.dataset["slot"]; ds._perm = None
+        ds = object.__new__(self.client.dataset.StreamingShardDataset)  # no download: only what the order needs
+        ds.n = self.dataset["windows"]
+        ds.slot = self.dataset["slot"]
+        ds._perm = None
         return ds
 
     def test_order_is_reproduced_from_the_seed(self):
@@ -125,7 +129,8 @@ class RecordedWindowOrderTest(unittest.TestCase):
         self.assertTrue(all(0 <= i < self.dataset["windows"] for i in flat))
 
     def test_another_seed_gives_another_order(self):
-        ds = self._dataset(); ds.slot += 1
+        ds = self._dataset()
+        ds.slot += 1
         bs = self.indices.shape[1]
         self.assertNotEqual(ds._cohort_windows(0, bs).tolist(), self.indices[0].tolist())
 
@@ -139,7 +144,11 @@ class RecordedReplayTest(unittest.TestCase):
         cls.got = training_replay.replay(FIXTURE)
 
     def _close(self, got, want, what, rtol=RTOL):
-        self.assertLessEqual(abs(got - want), rtol * abs(want), f"{what}: {got!r} instead of {want!r} (torch {torch.__version__}, recorded with {self.expected['torch']})")
+        self.assertLessEqual(
+            abs(got - want),
+            rtol * abs(want),
+            f"{what}: {got!r} instead of {want!r} (torch {torch.__version__}, recorded with {self.expected['torch']})",
+        )
 
     def test_losses(self):
         self.assertEqual(len(self.got["losses"]), len(self.expected["losses"]))

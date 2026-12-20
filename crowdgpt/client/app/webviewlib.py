@@ -1,4 +1,5 @@
 """Optional pywebview import. Imported before torch, as in the single-file client, so the GUI toolkit loads first."""
+
 import logging, os, sys
 
 
@@ -10,6 +11,7 @@ if sys.platform.startswith("linux") and os.environ.get("CROWDGPT_WEBKIT_GPU", "0
     os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
 try:
     import webview
+
     _WEBVIEW_OK = True
     _WEBVIEW_ERR = None
 except Exception as _e:

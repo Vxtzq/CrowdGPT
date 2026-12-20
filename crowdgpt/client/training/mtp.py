@@ -29,6 +29,7 @@ The loss is added to the main one by `client.py` behind `CROWDGPT_MTP_TOKENS`
 the trunk hidden state is not exposed by `_fwl`; a production build that reuses
 the main pass's hidden state would pay nothing extra.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -70,8 +71,7 @@ def attach(model, cfg: MTPConfig = MTPConfig()):
     device = getattr(model, "main_device", None)
     if device is not None:
         model.mtp_projs = model.mtp_projs.to(device)
-    return {"mtp": True, "depths": int(cfg.tokens), "weight": float(cfg.weight),
-            "params": int(cfg.tokens) * dim * dim}
+    return {"mtp": True, "depths": int(cfg.tokens), "weight": float(cfg.weight), "params": int(cfg.tokens) * dim * dim}
 
 
 def is_attached(model) -> bool:
@@ -109,7 +109,7 @@ def mtp_loss(model, x, y, cfg: MTPConfig = MTPConfig(), *, hidden=None):
         loss_k = F.cross_entropy(logits.reshape(-1, vocab), target.reshape(-1))
         total = loss_k if total is None else total + loss_k
         used += 1
-    if total is None:                       # batch shorter than the deepest shift
+    if total is None:  # batch shorter than the deepest shift
         return torch.zeros((), device=hidden.device)
     return (total / used) * float(cfg.weight)
 

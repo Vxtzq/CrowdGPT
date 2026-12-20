@@ -1,4 +1,5 @@
 """--register and --login from the command line."""
+
 import getpass, logging, os, sys
 
 from crowdgpt.client.transfer import accounts
@@ -17,6 +18,7 @@ _REGISTER_ERRORS = {
     "server_error": "the coordinator had a server error",
     "register_failed": "the coordinator rejected the registration",
 }
+
 
 def run_register(args):
     username = (args.user or "").strip()
@@ -63,6 +65,7 @@ def run_register(args):
         return 0
     print(f"Registered {username} on {args.server}. Session saved for headless training.")
     return 0
+
 
 def run_login(args):
     username = (args.user or "").strip()

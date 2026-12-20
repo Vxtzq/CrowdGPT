@@ -2,6 +2,7 @@
 
 `_REAL` is `(module, temporary folder)`, or None when torch or numpy is not installed.
 """
+
 import importlib.util
 import io
 import logging
@@ -21,7 +22,8 @@ except Exception:  # pragma: no cover - optional stack; the stub job has no whee
 
 
 class _NeverClosedBytesIO(io.BytesIO):
-    def close(self): pass
+    def close(self):
+        pass
 
 
 def _load_real_client():
@@ -47,7 +49,7 @@ def _load_real_client():
         sys.stdout, sys.stderr = fakes
         # Import migrates $CWD/checkpoints; run from the temp dir so a real profile is untouched.
         os.chdir(tmp)
-        sys.modules[spec.name] = mod   # client.py finds itself there to forward `client.X = ...`
+        sys.modules[spec.name] = mod  # client.py finds itself there to forward `client.X = ...`
         with private_package():
             spec.loader.exec_module(mod)
     except ImportError:

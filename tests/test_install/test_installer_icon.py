@@ -15,9 +15,9 @@ class EmbeddedIco(unittest.TestCase):
     def test_reads_the_icon_embedded_in_client_py(self):
         data = installer.embedded_ico_bytes(REPO / "client.py")
         self.assertIsNotNone(data)
-        self.assertEqual(data[:4], b"\x00\x00\x01\x00")      # ICONDIR header
+        self.assertEqual(data[:4], b"\x00\x00\x01\x00")  # ICONDIR header
         count = int.from_bytes(data[4:6], "little")
-        self.assertGreaterEqual(count, 4)                    # multi-size icon
+        self.assertGreaterEqual(count, 4)  # multi-size icon
 
     def test_missing_or_iconless_file_gives_none(self):
         with tempfile.TemporaryDirectory() as d:
