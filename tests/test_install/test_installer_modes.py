@@ -89,6 +89,14 @@ class BurnModeTest(unittest.TestCase):
         api.os_name, api.arch = "Windows", "amd64"
         self.assertEqual(api._burn_asset_name(), "crowdgpt-burn-windows-x86_64.exe")
 
+    def test_burn_download_url_uses_rolling_release_tag(self):
+        api = object.__new__(installer.InstallerAPI)
+        api.os_name, api.arch = "Linux", "x86_64"
+        urls = api._burn_download_urls()
+        self.assertEqual(urls, [
+            "https://github.com/Vxtzq/CrowdGPT/releases/download/burn-latest/crowdgpt-burn-linux-x86_64"
+        ])
+
     def test_install_burn_copies_local_binary_and_installs_minimal_deps(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

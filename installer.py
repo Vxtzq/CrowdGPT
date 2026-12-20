@@ -51,6 +51,8 @@ from pathlib import Path
 
 GITHUB_REPO_URL = "https://github.com/Vxtzq/CrowdGPT"
 GITHUB_SOURCE_URL = GITHUB_REPO_URL + "/archive/refs/heads/release.zip"   # `release` holds the signed releases; `main` is development
+BURN_RELEASE_TAG = "burn-latest"   # rolling prerelease holding the latest Burn binaries, independent of client releases
+BURN_DOWNLOAD_URL = GITHUB_REPO_URL + "/releases/download/" + BURN_RELEASE_TAG
 
 INSTALLER_LANG_NAMES = [
     ("en", "English"), ("fr", "Français"), ("de", "Deutsch"),
@@ -2957,6 +2959,14 @@ class InstallerAPI:
                 return candidate
         return None
 
+    def _burn_download_urls(self):
+        urls = []
+        override = os.environ.get("CROWDGPT_BURN_URL", "").strip()
+        if override:
+            urls.append(override)
+        urls.append(f"{BURN_DOWNLOAD_URL}/{self._burn_asset_name()}")
+        return urls
+
     def install_burn(self):
         name = self._burn_exe_name()
         dst = self.installed_app_dir / name
@@ -2966,11 +2976,7 @@ class InstallerAPI:
             self.log(f"Copying local Burn trainer from {local}")
             shutil.copy2(local, dst)
         else:
-            urls = []
-            override = os.environ.get("CROWDGPT_BURN_URL", "").strip()
-            if override:
-                urls.append(override)
-            urls.append(f"{GITHUB_REPO_URL}/releases/latest/download/{self._burn_asset_name()}")
+            urls = self._burn_download_urls()
             last_err = None
             for url in urls:
                 try:
