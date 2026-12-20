@@ -1,0 +1,146 @@
+"""Accelerator helpers: out-of-memory detection, cache release, DirectML checks, autocast choice."""
+import gc, os
+import torch
+
+
+def _xpu_available():
+    """Intel Arc / DC GPU. Modern PyTorch (>=2.4) supports XPU natively via
+    torch.xpu; IPEX (`intel_extension_for_pytorch`) is deprecated and NOT
+    installed by the current XPU wheel. The old import-gate silently disabled
+    XPU on every modern Arc install."""
+    try:
+        return hasattr(torch, "xpu") and bool(torch.xpu.is_available())
+    except Exception:
+        return False
+
+def _rocm_arch_supported(gfx, archs):
+    """Whether a ROCm build of PyTorch has code for the chip whose gcnArchName is `gfx`
+    (e.g. "gfx90c:xnack-"); `archs` is torch.cuda.get_arch_list(). Feature suffixes are
+    ignored. An unknown chip or list, or a list with generic targets (gfx9-generic and
+    the like, which cover several chips), does not block."""
+    want = str(gfx or "").split(":")[0].strip().lower()
+    have = [str(a).split(":")[0].strip().lower() for a in (archs or []) if str(a).strip()]
+    if not want or not have or any(a.endswith("-generic") for a in have):
+        return True
+    return want in have
+
+
+def _check_arch_compat(device_idx):
+    """Returns (compatible, arch_needed, arch_have).
+
+    ROCm: the gfx target against the build's list (_rocm_arch_supported). A chip the build
+    lacks can segfault on its first tensor instead of raising, so it has to be caught here.
+
+    CUDA compatibility rules:
+      1. Exact sm_XY match → runs natively.
+      2. Any sm_X* with same major X in the wheel → runs natively (minor version fwd-compat
+         within same major: sm_89 GPU runs sm_90 kernels? No — it runs sm_8X kernels.
+         Actually a sm_89 GPU runs any sm_8X wheel binary, and JIT-compiles any compute_8X PTX.)
+      3. Any compute_X* PTX in the wheel → runs via JIT (small startup cost).
+      4. Otherwise: no path from this wheel → incompatible (this is the RTX 50-series case:
+         sm_120 GPU, wheel has only sm_75..sm_90, no compute_12X PTX)."""
+    if getattr(torch.version, "hip", None):
+        try:
+            gfx = str(getattr(torch.cuda.get_device_properties(device_idx), "gcnArchName", "") or "")
+        except Exception:
+            return True, "rocm", []
+        try:
+            arch_have = [str(a) for a in torch.cuda.get_arch_list()]
+        except Exception:
+            arch_have = []
+        return _rocm_arch_supported(gfx, arch_have), (gfx.split(":")[0] or "rocm"), arch_have
+    try:
+        major, minor = torch.cuda.get_device_capability(device_idx)
+    except Exception:
+        return True, "?", []
+    arch_needed = f"sm_{major}{minor}"
+    try:
+        arch_have = list(torch.cuda.get_arch_list())
+    except Exception:
+        arch_have = []
+    if not arch_have:
+        # Cannot determine — fail open (don't block training on older torch builds
+        # that don't expose get_arch_list). Worst case: user sees the runtime
+        # cudaErrorNoKernelImageForDevice instead of a pre-flight message.
+        return True, arch_needed, []
+
+    # 1. Exact match
+    if arch_needed in arch_have or f"{arch_needed}a" in arch_have:
+        return True, arch_needed, arch_have
+
+    # 2. Any sm_X* in wheel with SAME MAJOR (Ada sm_89 gets sm_80/sm_86/sm_89, not sm_90)
+    same_major_sm = any(
+        h.startswith(f"sm_{major}") and h[3:].isdigit() for h in arch_have
+    )
+    if same_major_sm:
+        return True, arch_needed, arch_have
+
+    # 3. Any compute_X* PTX in wheel with SAME MAJOR (JIT path)
+    same_major_ptx = any(
+        h.startswith(f"compute_{major}") and h[8:].isdigit() for h in arch_have
+    )
+    if same_major_ptx:
+        return True, arch_needed, arch_have
+
+    # 4. No compatible path — this is the real "wrong wheel" case
+    return False, arch_needed, arch_have
+def _is_directml(t):
+    try: return t.device.type == 'privateuseone'
+    except Exception: return False
+def _is_directml_device(d):
+    try: return d.type == 'privateuseone'
+    except Exception: return False
+
+def _is_accel_error(msg):
+    m = msg.lower()
+    return any(k in m for k in ("privateuse1", "unbox expects", "not implemented for", "not supported", "unsupported data type", "bfloat16", "internal assert", "dml", "scatter", "compilegraph", "out of memory", "allocation", "device_type", "not implemented for unique"))
+
+_OOM_MARKERS = ("out of memory", "cublas_status_alloc_failed", "cudnn_status_alloc_failed",
+                "cublas_status_not_initialized", "cusolver_status_alloc_failed")
+
+def _is_oom(e):
+    """Allocation failures count as OOM, including cuBLAS/cuDNN handle creation: when the GPU is full they fail
+    with CUBLAS_STATUS_ALLOC_FAILED instead of 'out of memory' and used to skip the VRAM ladder entirely."""
+    if isinstance(e, torch.cuda.OutOfMemoryError): return True
+    if isinstance(e, RuntimeError):
+        m = str(e).lower()
+        return any(k in m for k in _OOM_MARKERS)
+    return False
+
+def _clear_accel_cache(device):
+    try:
+        if device is not None and device.type == 'cuda': torch.cuda.empty_cache()
+        elif device is not None and device.type == 'xpu': torch.xpu.empty_cache()
+        elif device is not None and device.type == 'mps': torch.mps.empty_cache()
+    except Exception: pass
+    gc.collect()
+
+def _bf16_emulated_rocm():
+    """True on ROCm GPUs where bf16 is software-emulated rather than native: RDNA1/RDNA2
+    (gfx10xx — gfx1010..gfx1036) has no bf16 arithmetic in the ISA, so rocBLAS emulates the
+    GEMMs and every bf16 elementwise op pays convert overhead. Measured on gfx1030 (PRO V620,
+    ROCm 6.4, bs=2 sl=2048 full-model fwd+bwd+adamw32): emulated-bf16 autocast runs 332 tok/s
+    vs 1596 tok/s for fp32 — 4.8x slower; raw GEMM 9.6-11.0 TFLOPS bf16 vs 15.8-19.3 fp32.
+    The family-wide claim is inferred from the ISA (no RDNA1/2 part has native bf16; RDNA3 is
+    gfx11xx and CDNA2+ is gfx90a/gfx94x, both native), not measured on every variant. fp32 is
+    the faster, equally-valid path on gfx10xx, so autocast-bf16 is skipped there by default.
+    CROWDGPT_AUTOCAST=bf16 forces bf16 anyway; CROWDGPT_AUTOCAST=fp32 forces fp32 everywhere."""
+    try:
+        gfx = str(getattr(torch.cuda.get_device_properties(0), "gcnArchName", "") or "").split(":")[0]
+    except Exception:
+        return False
+    return gfx.startswith("gfx10")
+
+def _pick_autocast(backend):
+    if backend in ("DIRECTML", "CPU"): return False, None
+    force = (os.environ.get("CROWDGPT_AUTOCAST") or "auto").strip().lower()
+    if force == "fp32": return False, None
+    try:
+        if backend in ("CUDA", "ROCM") and torch.cuda.is_available():
+            # ROCm gfx10xx (RDNA1/2): bf16 "works" but is emulated and pathologically slow;
+            # prefer fp32 unless bf16 is explicitly forced via CROWDGPT_AUTOCAST.
+            skip = backend == "ROCM" and force != "bf16" and _bf16_emulated_rocm()
+            if not skip and torch.cuda.is_bf16_supported(): return True, torch.bfloat16
+        if backend == "XPU" and hasattr(torch, "xpu") and torch.xpu.is_bf16_supported(): return True, torch.bfloat16
+    except Exception: pass
+    return False, None

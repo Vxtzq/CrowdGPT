@@ -1,0 +1,28 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "schedule": ["before 5am on monday"],
+  "automerge": false,
+  "vulnerabilityAlerts": {
+    "enabled": true,
+    "prCreation": "immediate"
+  },
+  "packageRules": [
+    {
+      "description": "Major updates are never automerged (manual review only); not disabled outright so major security fixes still surface immediately via vulnerabilityAlerts",
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "labels": ["major-manual"]
+    },
+    {
+      "description": "Keep action references pinned to full SHAs (matches in-tree convention)",
+      "matchManagers": ["github-actions"],
+      "pinDigests": true
+    },
+    {
+      "description": "Keep base images digest-pinned",
+      "matchManagers": ["dockerfile", "docker-compose"],
+      "pinDigests": true
+    }
+  ]
+}

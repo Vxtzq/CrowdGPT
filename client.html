@@ -46,6 +46,7 @@ button{font-family:inherit;font-size:12.5px;font-weight:500;cursor:pointer;borde
 .btn-primary{background-color:var(--text);color:var(--bg);border:1px solid var(--text);padding:9px 14px}
 .btn-primary:hover:not(:disabled){opacity:.85}
 body.dark .btn-primary{background-color:var(--bg-softer)!important;color:var(--text)!important;border-color:var(--border-strong)!important}
+#btn-start,body.dark #btn-start{background-color:var(--dz-go)!important;border-color:var(--dz-go)!important;color:var(--dz-on-go)!important}
 .btn-danger{background:transparent;color:var(--err);border:1px solid var(--err);padding:9px 14px}
 .btn-danger:hover:not(:disabled){background:var(--err);color:var(--on-accent)}
 button:disabled{opacity:.4;cursor:not-allowed}
@@ -137,7 +138,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
 @media(max-width:520px){header{height:auto;flex-wrap:wrap;padding:8px 12px}#user-info{display:none}.controls button{flex:1}}
 .remember{display:flex;align-items:center;gap:7px;margin:2px 0 10px;font-size:12px;color:var(--text-dim);cursor:pointer;user-select:none}.remember input{width:auto;margin:0;cursor:pointer}
 #app-foot{display:none;flex:0 0 auto;padding:6px clamp(12px,2vw,20px);border-top:1px solid var(--border);font-size:11px;color:var(--text-muted);font-family:var(--mono)}body.dashboard-active #app-foot{display:block}#app-foot a{color:var(--accent-dim);cursor:pointer;text-decoration:underline;margin-left:4px}
-.web-warn{background:var(--warn-soft);color:var(--warn);border-color:var(--warn-border)}[data-web-conn="retrying"] #web-conn,[data-web-conn="closed"] #web-closed{display:inline-block}.web-banner{flex:0 0 auto;padding:4px clamp(12px,2vw,20px);font-size:11px;font-family:var(--mono);text-align:center;color:var(--warn);background:var(--warn-soft);border-bottom:1px solid var(--border)}
+.web-warn{background:var(--warn-soft);color:var(--warn);border-color:var(--warn-border)}[data-web-conn="retrying"] #web-conn,[data-web-conn="closed"] #web-closed{display:inline-block}.dev-notice{flex:0 0 auto;padding:4px clamp(12px,2vw,20px);font-size:12px;text-align:center;color:var(--text-dim);background:var(--warn-soft);border-bottom:1px solid var(--border)}.dev-notice a{color:var(--warn);cursor:pointer;text-decoration:underline;margin:0 6px}.dev-notice button{font:inherit;font-size:11px;padding:1px 8px;margin-left:4px;background:var(--bg-soft);color:var(--text);border:1px solid var(--border-strong);border-radius:4px;cursor:pointer}.dev-notice button:disabled{opacity:.5;cursor:default}#dev-msg{margin-top:2px;color:var(--warn)}#dev-list{margin:4px auto 2px;max-height:120px;overflow:auto;text-align:left;width:fit-content;max-width:100%;font-family:var(--mono);font-size:11px;color:var(--text-muted)}.web-banner{flex:0 0 auto;padding:4px clamp(12px,2vw,20px);font-size:11px;font-family:var(--mono);text-align:center;color:var(--warn);background:var(--warn-soft);border-bottom:1px solid var(--border)}
 .look-ov{background:var(--overlay)}
 .look-card{width:min(560px,92vw)}
 #look-css{display:block;width:100%;min-height:170px;resize:vertical;font-family:var(--mono);font-size:12px;line-height:1.5;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:var(--r);padding:8px 10px;outline:none}
@@ -149,8 +150,8 @@ button:disabled{opacity:.4;cursor:not-allowed}
 #fav-emoji{width:56px;text-align:center;font-size:16px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:var(--r);padding:4px;outline:none}
 #fav-preview{width:24px;height:24px;clip-path:polygon(25% 5%,75% 5%,100% 50%,75% 95%,25% 95%,0 50%)}
 /* overview dashboard */
-:root{--dz-won:rgba(34,197,94,.08);--dz-won-border:rgba(34,197,94,.28);--dz-tick:#fff;--dz-todo:#efefec;--dz-done:#15803d;--dz-now:#86efac;--dz-side:#f7f7f5;--dz-nav-on:#fff;--dz-nav-ring:var(--border);--dz-g2:#86efac;--dz-g3:#22c55e;--dz-g4:#15803d;--dz-wait:#c4c4be;--dz-stage-done:var(--text);--dz-mu1:#15803d;--dz-mu2:#22c55e;--dz-mu3:#86efac;--dz-mu4:#dcfce7}
-body.dark{--dz-side:transparent;--dz-nav-on:var(--bg-softer);--dz-nav-ring:transparent;--dz-todo:#2c2e33;--dz-done:#16a34a;--dz-now:#bbf7d0;--dz-g2:#15803d;--dz-g3:#22c55e;--dz-g4:#86efac;--dz-wait:#4a4c52;--dz-stage-done:#9b9da4;--dz-mu1:#86efac;--dz-mu2:#22c55e;--dz-mu3:#15803d;--dz-mu4:#14532d}
+:root{--dz-won:rgba(34,197,94,.08);--dz-won-border:rgba(34,197,94,.28);--dz-tick:#fff;--dz-todo:#efefec;--dz-done:#15803d;--dz-now:#86efac;--dz-side:#f7f7f5;--dz-nav-on:#fff;--dz-nav-ring:var(--border);--dz-g2:#86efac;--dz-g3:#22c55e;--dz-g4:#15803d;--dz-wait:#c4c4be;--dz-stage-done:var(--text);--dz-mu1:#0f7f38;--dz-mu2:#1fa64a;--dz-mu3:#97ca3d;--dz-mu4:#ffd21f;--dz-mu0:#b9b9b2;--dz-go:#15803d;--dz-on-go:#fff}
+body.dark{--dz-side:transparent;--dz-nav-on:var(--bg-softer);--dz-nav-ring:transparent;--dz-todo:#2c2e33;--dz-done:#16a34a;--dz-now:#bbf7d0;--dz-g2:#15803d;--dz-g3:#22c55e;--dz-g4:#86efac;--dz-wait:#4a4c52;--dz-stage-done:#9b9da4;--dz-mu1:#15803d;--dz-mu2:#22b455;--dz-mu3:#a3d24a;--dz-mu4:#ffd62e;--dz-mu0:#55575e}
 body.dashboard-active>header{display:none}
 body.dashboard-active main{padding:0;overflow:hidden}
 #view-dashboard{height:auto}
@@ -193,13 +194,14 @@ body.dashboard-active #view-dashboard{height:100%}
   .dz-sideboxes .dz-devs{grid-column:1/-1}.dz-sideboxes .dz-devlist{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
 }
 @media(max-width:560px){.dz-sideboxes{grid-template-columns:1fr}.dz-nav em,.dz-user{display:none}}
-.dz-box{background:var(--bg-soft);border:1px solid var(--border);border-radius:10px;padding:14px}
+.dz-side>*{flex:0 0 auto}
+.dz-box{background:var(--bg-soft);border:1px solid var(--border);border-radius:10px;padding:14px;min-width:0}
 .dz-box h3{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dz-box p{font-size:12px;color:var(--text-muted);margin-top:2px}
 .dz-link{display:inline-block;margin-top:8px;color:var(--accent-dim);font-size:12px;font-weight:500;cursor:pointer;text-decoration:none}
 .dz-link:hover{text-decoration:underline}
-.dz-dl{display:grid;grid-template-columns:1fr auto;gap:6px 8px;font-size:13px;margin-top:10px}
-.dz-dl dt{color:var(--text-muted)}.dz-dl dd{text-align:right;font-weight:500;white-space:nowrap}
+.dz-dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;font-size:13px;margin-top:10px}
+.dz-dl dt{color:var(--text-muted);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dz-dl dd{text-align:right;font-weight:500;white-space:nowrap;min-width:0}
 .dz-dl .dz-membar{grid-column:1/-1;height:4px;border-radius:3px;background:var(--dz-todo);overflow:hidden;margin:-1px 0 2px}
 .dz-dev[hidden],.dz-devs[hidden]{display:none}
 .dz-devs{margin-top:auto}.dz-devs .dz-dev{margin-top:0}
@@ -252,7 +254,7 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-won b{color:var(--text);font-weight:600}
 .dz-won .r{margin-left:auto;color:var(--text-muted);font-size:12px;white-space:nowrap}
 .dz-card{background:var(--bg-soft);border:1px solid var(--border);border-radius:10px;min-width:0;overflow:hidden}
-/* the 12 h card across the page, then Activity | Model predictions | Next model update */
+/* the 12 h card across the page, then Activity | Model predictions | Model loss */
 .dz-row{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:stretch}
 .dz-row>.dz-card{display:flex;flex-direction:column}
 .dz-tlcard{padding-bottom:14px}
@@ -379,14 +381,17 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-bars i:hover{opacity:.8}
 .dz-baxis{display:flex;justify-content:space-between;padding:6px 18px 14px;font-size:11px;color:var(--text-muted)}
 .dz-chart{position:relative;padding:8px 18px 14px}
-/* Overview: the next model update, one square per result the server took in since its last merge */
+/* Overview: the next model update, one hexagon per result the server took in since its last merge */
 .dz-munum{padding:12px 18px 0;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
 .dz-munum b{font-size:22px;font-weight:600;letter-spacing:-.01em}
 .dz-munum span{font-size:13px;color:var(--text-dim)}
 .dz-munum small{flex-basis:100%;font-size:12px;color:var(--text-muted);margin-top:2px;line-height:1.45}
 .dz-mugrid{display:grid;grid-auto-flow:column;grid-template-rows:repeat(7,auto);grid-auto-columns:minmax(0,24px);justify-content:start;gap:3px;padding:12px 18px 10px}
+.dz-mugrid[hidden]{display:none}
 .dz-mugrid:empty{display:none}
-.dz-mugrid i{aspect-ratio:1;border-radius:2px;background:var(--dz-todo)}
+.dz-mugrid i,.dz-mugrid i:not([class])::after{clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
+.dz-mugrid i{aspect-ratio:1.155;position:relative;background:var(--dz-mu0)}
+.dz-mugrid i:not([class])::after{content:"";position:absolute;inset:1.5px;background:var(--bg-soft)}
 .dz-mugrid i.l1,.dz-mukey i.l1{background:var(--dz-mu1)}.dz-mugrid i.l2,.dz-mukey i.l2{background:var(--dz-mu2)}
 .dz-mugrid i.l3,.dz-mukey i.l3{background:var(--dz-mu3)}.dz-mugrid i.l4,.dz-mukey i.l4{background:var(--dz-mu4)}
 .dz-mugrid i.me,.dz-mukey i.me{background:var(--text)}
@@ -395,7 +400,7 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-mukey{display:flex;justify-content:space-between;gap:10px;padding:0 18px 12px;font-size:11.5px;color:var(--text-dim)}
 .dz-mukey[hidden]{display:none}
 .dz-mukey span{display:inline-flex;align-items:center;gap:4px}
-.dz-mukey i{width:10px;height:10px;border-radius:2px;display:inline-block}
+.dz-mukey i{width:12px;height:10.4px;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%);display:inline-block}
 .dz-muloss{border-top:1px solid var(--border);padding:12px 18px 14px;display:flex;flex-direction:column;gap:4px;min-height:150px}
 .dz-muloss small{font-size:12px;color:var(--text-muted)}
 .dz-muloss .r{display:flex;align-items:baseline;gap:8px}
@@ -405,13 +410,12 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-muloss polyline{fill:none;stroke:var(--accent);stroke-width:1.6;vector-effect:non-scaling-stroke}
 .dz-muloss .cap{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--text-muted)}
 /* Network page: numbers, the loss chart and who is training */
-.dz-ngrid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:14px;align-items:stretch}
+.dz-ngrid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:stretch}
 .dz-ngrid>.dz-card{display:flex;flex-direction:column}
 .dz-chartbox{height:300px;min-width:0}
 .dz-ngrid .dz-note{padding-top:2px}
 @media(max-width:1180px){.dz-ngrid{grid-template-columns:minmax(0,1fr)}}
 .dz-chart svg{display:block;width:100%;height:220px;overflow:visible}
-.dz-chart .band{fill:var(--dz-g2);opacity:.35}
 .dz-chart .line{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round}
 .dz-chart .grid{stroke:var(--grid);stroke-width:1}
 .dz-chart .ax{fill:var(--text-muted);font-size:11px}
@@ -438,6 +442,13 @@ body.dashboard-active #view-dashboard{height:100%}
 .dz-page[data-page=board] .dz-tbl thead th{position:sticky;top:0;z-index:1;background:var(--bg-soft)}
 @media(min-width:1181px){.dz-page[data-page=board]>.dz-card{flex:1 1 0;min-height:300px;overflow-y:auto}}
 .dz-bbar .s{font-size:12.5px;color:var(--text-muted)}
+.dz-lossbar{padding:0 18px 8px}
+.dz-lossnow{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dz-actwidget{border-bottom:1px solid var(--border);padding-bottom:2px}
+.dz-actwidget[hidden]{display:none}
+.dz-btn{background:var(--bg);border:1px solid var(--border);color:var(--text);border-radius:7px;padding:7px 12px;font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}
+.dz-btn:hover{border-color:var(--border-strong);background:var(--bg-softer)}
+.dz-check{width:18px;height:18px;accent-color:var(--accent);cursor:pointer}
 /* the overview's Network card, where the epoch map was */
 .dz-note{font-size:12px;color:var(--text-muted);padding:0 18px 14px}
 .dz-set{max-width:760px}
@@ -507,8 +518,9 @@ body.dashboard-active #view-dashboard{height:100%}
   .dz-main>.dz-row{flex:1 1 0;min-height:300px;grid-template-columns:minmax(0,1.06fr) minmax(0,1fr);grid-template-rows:minmax(90px,.35fr) minmax(150px,.65fr);gap:10px}
   .dz-row>.dz-card{min-height:0}
   .dz-row>.dz-actcard{grid-column:1;grid-row:1}
-  .dz-row>.dz-predcard{grid-column:1;grid-row:2}
-  .dz-row>.dz-mucard{grid-column:2;grid-row:1/3;overflow-y:auto}
+  .dz-row>.dz-overviewloss{grid-column:1;grid-row:2;overflow-y:auto}
+  .dz-row>.dz-predcard{grid-column:2;grid-row:1/3}
+  .dz-overviewloss .dz-chartbox{height:auto;min-height:120px;flex:1 1 0}
   .dz-row .dz-ph{padding:10px 14px 0}
   .dz-row .dz-ph h2{font-size:14px}
   .dz-logwrap{flex:1 1 0;min-height:0;margin-top:6px}
@@ -556,6 +568,7 @@ body.dashboard-active #view-dashboard{height:100%}
   </div>
 </header>
 <div class="web-banner" id="web-http" data-i18n="web_http" hidden></div>
+<div class="dev-notice" id="dev-notice" role="status" hidden><span id="dev-text"></span><a id="dev-show" data-i18n="dev_show"></a><button type="button" id="dev-repair" data-i18n="dev_repair"></button><button type="button" id="dev-close" data-i18n="close"></button><div id="dev-msg" hidden></div><pre id="dev-list" hidden></pre></div>
 <main>
   <div id="view-login" class="view active">
     <div class="login-box">
@@ -630,7 +643,7 @@ body.dashboard-active #view-dashboard{height:100%}
         <div class="error-box" id="action-error" role="alert"></div>
         <section class="dz-pipe" id="round-progress">
           <div><span class="bar" id="dz-p-dl"><i></i></span><label><b>Download</b><span id="dz-l-dl"></span></label></div>
-          <div><span class="bar" id="dz-p-tr"><i id="progress-bar"></i><span class="pct" id="dz-tr-pct"></span><span class="left" id="dz-tr-left"></span></span><label><b>Train</b><span id="dz-l-tr">step <span id="stat-step-cur">0</span> of <span id="stat-step-tot">0</span></span></label></div>
+          <div><span class="bar" id="dz-p-tr"><i id="progress-bar"></i><span class="pct" id="dz-tr-pct"></span><span class="left" id="dz-tr-left"></span></span><label><b>Train</b><span id="dz-l-tr">step <span id="stat-step-cur">0</span> of <span id="stat-step-tot">0</span><span id="dz-l-tr-loss"></span></span></label></div>
           <div><span class="bar" id="dz-p-up"><i></i></span><label><b>Upload</b><span id="dz-l-up"></span></label></div>
           <div><span class="bar" id="dz-p-cc"><i></i></span><label><b>Cross-check</b><span id="dz-l-cc"></span></label></div>
           <div><span class="bar" id="dz-p-mg"><i></i></span><label><b>Counted</b><span id="dz-l-mg"></span></label></div>
@@ -647,18 +660,21 @@ body.dashboard-active #view-dashboard{height:100%}
             <div class="dz-ph"><h2>Activity</h2><span class="s">all times local</span></div>
             <div class="dz-logwrap"><div class="dz-log" id="dz-log"></div></div>
           </div>
+          <div class="dz-card dz-losscard dz-overviewloss">
+            <div class="dz-ph"><h2 id="dz-n-loss-h">Model loss after each merge</h2><span class="s" id="dz-n-loss-s"></span></div>
+            <div class="dz-bbar dz-lossbar"><div class="dz-sel" id="dz-n-loss-tabs" role="tablist" aria-label="Loss chart"><button type="button" role="tab" data-m="all">All time</button><button type="button" role="tab" data-m="live">Current loss</button></div><span class="s dz-lossnow" id="dz-loss-one"></span></div>
+            <div class="dz-chartbox"><div class="dz-chart" id="dz-n-loss" data-h="220"></div></div>
+            <p class="dz-note" id="dz-n-loss-note">The line is the average loss the pools reported for each merged round. Lower is better.</p>
+          </div>
           <div class="dz-card dz-predcard">
+            <div class="dz-actwidget" id="dz-actwidget" hidden>
+              <div class="dz-ph"><h2>Next model update</h2><span class="s" id="dz-mu-s"></span></div>
+              <div class="dz-munum" id="dz-mu-num"></div>
+              <div class="dz-mugrid" id="dz-mu-grid" hidden></div>
+              <div class="dz-mukey" id="dz-mu-key" hidden><span>Loss: lower <i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> higher</span><span><i class="me"></i> Yours</span></div>
+            </div>
             <div class="dz-ph"><h2>Model predictions</h2><span class="s"><span id="dz-pacc"></span><span id="preview-step"></span></span></div>
             <div id="model-preview" class="dz-preds"><div class="dz-empty" data-i18n="waiting_preview"></div></div>
-          </div>
-          <div class="dz-card dz-mucard">
-            <div class="dz-ph"><h2>Next model update</h2><span class="s" id="dz-mu-s"></span></div>
-            <div class="dz-munum" id="dz-mu-num"></div>
-            <div class="dz-mugrid" id="dz-mu-grid"></div>
-            <div class="dz-mukey" id="dz-mu-key" hidden><span>Loss: lower <i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i> higher</span><span><i class="me"></i> Yours</span></div>
-            <div class="dz-muloss"><small>Model loss</small><div class="r"><b id="dz-mu-loss">—</b><span id="dz-mu-from"></span></div>
-              <svg id="dz-mu-svg" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true"><polyline id="dz-mu-line" points=""/></svg>
-              <div class="cap" id="dz-mu-cap"></div></div>
           </div>
         </section>
         <div class="dz-sideboxes" id="dz-sideboxes"></div>
@@ -683,11 +699,6 @@ body.dashboard-active #view-dashboard{height:100%}
         <div class="dz-ptitle"><h1>Network</h1><p class="dz-lead" id="dz-n-lead"></p></div>
         <div class="dz-tiles" id="dz-n-tiles"></div>
         <section class="dz-ngrid">
-          <div class="dz-card dz-losscard">
-            <div class="dz-ph"><h2>Model loss after each merge</h2><span class="s" id="dz-n-loss-s"></span></div>
-            <div class="dz-chartbox"><div class="dz-chart" id="dz-n-loss" data-h="220"></div></div>
-            <p class="dz-note">The line is the average loss the pools reported for each merged round, and the band runs from the lowest to the highest pool. Lower is better.</p>
-          </div>
           <div class="dz-card dz-hwcard">
             <div class="dz-ph"><h2>Hardware training now</h2><span class="s" id="dz-n-hw-s"></span></div>
             <div class="dz-hw" id="dz-n-hw"></div>
@@ -716,8 +727,16 @@ body.dashboard-active #view-dashboard{height:100%}
           <div class="dz-field"><div><b>Colours</b><small>Change the palette, or paste your own.</small></div><div class="ctl" id="dz-s-look"></div></div>
         </div>
         <div class="dz-card">
+          <div class="dz-ph"><h2>Overview</h2></div>
+          <div class="dz-field"><div><b>Show activity tab</b><small>Show the old Next model update result grid above Model predictions.</small></div><div class="ctl"><input type="checkbox" id="pref-show-activity" class="dz-check"></div></div>
+        </div>
+        <div class="dz-card">
           <div class="dz-ph"><h2>Account</h2></div>
           <div class="dz-field"><div><b>Signed in as</b><small id="dz-s-foot"></small></div><div class="ctl" id="dz-s-user"></div></div>
+        </div>
+        <div class="dz-card">
+          <div class="dz-ph"><h2>Files</h2></div>
+          <div class="dz-field"><div><b>Install folder</b><small>Open the folder that holds the client files and checkpoints.</small></div><div class="ctl"><button type="button" class="dz-btn" id="btn-open-install">Open install folder</button></div></div>
         </div>
         <div class="dz-card">
           <div class="dz-ph"><h2>Overview data</h2></div>
@@ -756,6 +775,11 @@ body.dashboard-active #view-dashboard{height:100%}
   <button type="button" id="upd-view" class="upd-opt" style="margin:0;text-align:center;flex:1 1 auto"></button>
   <button type="button" id="upd-later" class="upd-opt" style="margin:0;text-align:center;flex:1 1 auto"></button></div>
 </div></div>
+<div class="upd-ov" id="repair-confirm"><div class="upd-card">
+  <h3 data-i18n="repair_title"></h3><p id="repair-body"></p>
+  <div class="upd-row"><button type="button" class="btn-primary" id="repair-yes" data-i18n="dev_repair"></button>
+  <button type="button" id="repair-no" class="upd-opt" style="margin:0;text-align:center;flex:1 1 auto" data-i18n="repair_cancel"></button></div>
+</div></div>
 <div class="upd-ov look-ov" id="look-overlay"><div class="upd-card look-card">
   <h3 id="look-title" data-i18n="look_title"></h3><p id="look-sub" data-i18n="look_sub"></p>
   <textarea id="look-css" aria-labelledby="look-title" aria-describedby="look-sub" spellcheck="false" placeholder=":root{--accent:#7c3aed}"></textarea>
@@ -777,11 +801,11 @@ body.dashboard-active #view-dashboard{height:100%}
 </div>
 <script>
 const I18N={
-en:{upd_rec:"Recommended",upd_title:"Automatic updates",upd_sub:"Choose how CrowdGPT gets new versions. You can change this later with the Update settings link at the bottom.",upd_a:"Never update",upd_a_d:"You keep this version, but you may be refused work when the network changes. Not recommended.",upd_b:"Ask me first",upd_b_d:"You get a notice with a link to what changed on GitHub, then you choose Update or Later.",upd_c:"Update automatically",upd_c_d:"Always run the latest version. Signed updates are checked, then installed between rounds.",upd_avail_title:"Update available",upd_avail_body:"Version {v} is available (you have {c}).",upd_view:"View on GitHub",upd_now:"Update now",upd_later:"Later",upd_settings:"Update settings",upd_close:"Close",upd_cur:"Current choice",login_pre:"Sign in to ",login_sub:"Welcome back to the swarm.",register_title_pre:"Join ",register_sub:"Create your account.",server_url:"Server address",username:"Username",password:"Password",email:"Email",login_btn:"Log in",register_btn:"Create account",no_account:"No account?",register_link:"Create one",have_account:"Already registered?",login_link:"Log in",anon_preface:"Stay anonymous?",anon_link:"Skip and contribute anonymously",dash_title:"Training",loss:"Loss",tokens_sec:"Tokens/sec",time_left:"Time left",round:"Round",step:"Step",loss_history:"Loss history",waiting_data:"Waiting for data…",model_thoughts:"Model Predictions",waiting_preview:"Waiting for first prediction…",idle:"Idle",training:"Training…",waiting:"Waiting…",uploading:"Uploading…",downloading:"Downloading…",preparing:"Preparing…",calibrating:"Calibrating…",dl_weights:"Downloading weights…",wait_coord:"Waiting for coordinator…",wait_coord_sub:"This can take a few minutes.",start:"Start training",stop:"Stop",err_invalid_credentials:"Invalid username or password.",err_username_taken:"Username taken.",err_email_taken:"Email already registered.",err_weak_password:"Password must be ≥6 chars.",err_invalid_input:"Check your input.",err_login_failed:"Login failed.",err_register_failed:"Registration failed.",err_network:"Cannot reach server.",motd_title:"System Notice",close:"Close",remember:"Remember me",not_user:"Not {u}?",logout:"Log out",anon_session:"Training anonymously.",login_instead:"Log in",web_retrying:"Disconnected, retrying…",web_closed:"Disconnected, reload the page",web_noauth:"Unauthenticated",web_http:"Unencrypted HTTP connection.",look_btn:"Customize look",look_title:"Customize look",look_sub:"Paste a theme written by any AI chat. Copy the prompt, replace ___ with your wish, paste the AI's answer here, then Apply. Use :root{...} for light mode and body.dark{...} for dark mode.",look_apply:"Apply",look_reset:"Reset to default",look_copy:"Copy prompt for your AI",look_copied:"Prompt copied. Paste it into your AI chat.",look_dropped:"{n} line(s) ignored: only the listed CSS variables are allowed.",look_saved_light:"Saved for light mode (:root). Switch to light mode to see it, or use body.dark{...} for dark mode.",look_saved_dark:"Saved for dark mode (body.dark). Switch to dark mode to see it, or use :root{...} for light mode.",fav_label:"Tab icon",fav_choose:"Choose image…",fav_clear:"Default icon",fav_bad_file:"Use a PNG, JPEG or WebP image under 2 MB."},
-fr:{upd_rec:"Recommandé",upd_title:"Mises à jour automatiques",upd_sub:"Choisissez comment CrowdGPT reçoit les nouvelles versions. Vous pourrez changer plus tard avec le lien Réglages de mise à jour, en bas.",upd_a:"Ne jamais mettre à jour",upd_a_d:"Vous gardez cette version, mais le réseau peut vous refuser du travail s'il change. Déconseillé.",upd_b:"Me demander d'abord",upd_b_d:"Une notification avec un lien vers les changements sur GitHub, puis vous choisissez Mettre à jour ou Plus tard.",upd_c:"Mettre à jour automatiquement",upd_c_d:"Toujours la dernière version. Les mises à jour signées sont vérifiées puis installées entre deux rounds.",upd_avail_title:"Mise à jour disponible",upd_avail_body:"La version {v} est disponible (vous avez la {c}).",upd_view:"Voir sur GitHub",upd_now:"Mettre à jour",upd_later:"Plus tard",upd_settings:"Réglages de mise à jour",upd_close:"Fermer",upd_cur:"Choix actuel",login_pre:"Connexion à ",login_sub:"Bon retour parmi nous.",register_title_pre:"Rejoignez ",register_sub:"Créez votre compte.",server_url:"Adresse",username:"Nom d'utilisateur",password:"Mot de passe",email:"E-mail",login_btn:"Se connecter",register_btn:"Créer le compte",no_account:"Pas de compte ?",register_link:"Créer un compte",have_account:"Déjà inscrit ?",login_link:"Se connecter",anon_preface:"Rester anonyme ?",anon_link:"Continuer anonymement",dash_title:"Entraînement",loss:"Perte",tokens_sec:"Tokens/sec",time_left:"Reste",round:"Manche",step:"Étape",loss_history:"Historique",waiting_data:"En attente…",model_thoughts:"Prédictions",waiting_preview:"En attente…",idle:"Inactif",training:"Entraînement…",waiting:"Attente…",uploading:"Envoi…",downloading:"Téléchargement…",preparing:"Préparation…",calibrating:"Calibration…",dl_weights:"Téléchargement des poids…",wait_coord:"Attente du coordinateur…",wait_coord_sub:"Cela peut prendre quelques minutes.",start:"Démarrer",stop:"Arrêter",err_invalid_credentials:"Identifiants invalides.",err_username_taken:"Nom pris.",err_email_taken:"E-mail déjà enregistré.",err_weak_password:"Mot de passe ≥6 caractères.",err_invalid_input:"Vérifiez la saisie.",err_login_failed:"Échec de connexion.",err_register_failed:"Échec d'inscription.",err_network:"Serveur injoignable.",motd_title:"Avis système",close:"Fermer",remember:"Se souvenir de moi",not_user:"Pas {u} ?",logout:"Se déconnecter",anon_session:"Entraînement anonyme.",login_instead:"Se connecter",web_retrying:"Déconnecté, nouvelle tentative…",web_closed:"Déconnecté, rechargez la page",web_noauth:"Sans authentification",web_http:"Connexion HTTP non chiffrée.",look_btn:"Personnaliser l'apparence",look_title:"Personnaliser l'apparence",look_sub:"Collez un thème écrit par n'importe quel chat IA. Copiez la requête, remplacez ___ par votre souhait, collez ici la réponse de l'IA, puis Appliquer. Utilisez :root{...} pour le mode clair et body.dark{...} pour le mode sombre.",look_apply:"Appliquer",look_reset:"Revenir au défaut",look_copy:"Copier la requête pour votre IA",look_copied:"Requête copiée. Collez-la dans votre chat IA.",look_dropped:"{n} ligne(s) ignorée(s) : seules les variables CSS listées sont permises.",look_saved_light:"Enregistré pour le mode clair (:root). Passez en mode clair pour le voir, ou utilisez body.dark{...} pour le mode sombre.",look_saved_dark:"Enregistré pour le mode sombre (body.dark). Passez en mode sombre pour le voir, ou utilisez :root{...} pour le mode clair.",fav_label:"Icône de l'onglet",fav_choose:"Choisir une image…",fav_clear:"Icône par défaut",fav_bad_file:"Utilisez une image PNG, JPEG ou WebP de moins de 2 Mo."},
-es:{upd_rec:"Recomendado",upd_title:"Actualizaciones automáticas",upd_sub:"Elige cómo recibe CrowdGPT las nuevas versiones. Puedes cambiarlo luego con el enlace Ajustes de actualización, abajo.",upd_a:"No actualizar nunca",upd_a_d:"Conservas esta versión, pero la red puede rechazar tu trabajo cuando cambie. No recomendado.",upd_b:"Preguntarme primero",upd_b_d:"Recibes un aviso con un enlace a los cambios en GitHub y eliges Actualizar o Más tarde.",upd_c:"Actualizar automáticamente",upd_c_d:"Siempre la última versión. Las actualizaciones firmadas se verifican y se instalan entre rondas.",upd_avail_title:"Actualización disponible",upd_avail_body:"La versión {v} está disponible (tienes la {c}).",upd_view:"Ver en GitHub",upd_now:"Actualizar ahora",upd_later:"Más tarde",upd_settings:"Ajustes de actualización",upd_close:"Cerrar",upd_cur:"Elección actual",login_pre:"Inicia sesión en ",login_sub:"Bienvenido de vuelta.",register_title_pre:"Únete a ",register_sub:"Crea tu cuenta.",server_url:"Servidor",username:"Usuario",password:"Contraseña",email:"Correo",login_btn:"Iniciar sesión",register_btn:"Crear cuenta",no_account:"¿Sin cuenta?",register_link:"Crear una",have_account:"¿Registrado?",login_link:"Iniciar sesión",anon_preface:"¿Anónimo?",anon_link:"Continuar anónimamente",dash_title:"Entrenamiento",loss:"Pérdida",tokens_sec:"Tokens/seg",time_left:"Queda",round:"Ronda",step:"Paso",loss_history:"Historial",waiting_data:"Esperando…",model_thoughts:"Predicciones",waiting_preview:"Esperando…",idle:"Inactivo",training:"Entrenando…",waiting:"Esperando…",uploading:"Subiendo…",downloading:"Descargando…",preparing:"Preparando…",calibrating:"Calibrando…",dl_weights:"Descargando pesos…",wait_coord:"Esperando coordinador…",wait_coord_sub:"Puede tardar unos minutos.",start:"Iniciar",stop:"Detener",err_invalid_credentials:"Credenciales inválidas.",err_username_taken:"Usuario en uso.",err_email_taken:"Correo ya registrado.",err_weak_password:"Contraseña ≥6 caracteres.",err_invalid_input:"Revisa los datos.",err_login_failed:"Falló el inicio de sesión.",err_register_failed:"Falló el registro.",err_network:"Servidor inaccesible.",motd_title:"Aviso",close:"Cerrar",remember:"Recordarme",not_user:"¿No eres {u}?",logout:"Cerrar sesión",anon_session:"Entrenando de forma anónima.",login_instead:"Iniciar sesión",web_retrying:"Desconectado, reintentando…",web_closed:"Desconectado, recarga la página",web_noauth:"Sin autenticación",web_http:"Conexión HTTP sin cifrar.",look_btn:"Personalizar apariencia",look_title:"Personalizar apariencia",look_sub:"Pega un tema escrito por cualquier chat de IA. Copia la instrucción, cambia ___ por tu deseo, pega aquí la respuesta de la IA y pulsa Aplicar. Usa :root{...} para el modo claro y body.dark{...} para el modo oscuro.",look_apply:"Aplicar",look_reset:"Restablecer",look_copy:"Copiar instrucción para tu IA",look_copied:"Instrucción copiada. Pégala en tu chat de IA.",look_dropped:"{n} línea(s) ignorada(s): solo se permiten las variables CSS de la lista.",look_saved_light:"Guardado para el modo claro (:root). Cambia al modo claro para verlo o usa body.dark{...} para el modo oscuro.",look_saved_dark:"Guardado para el modo oscuro (body.dark). Cambia al modo oscuro para verlo o usa :root{...} para el modo claro.",fav_label:"Icono de la pestaña",fav_choose:"Elegir imagen…",fav_clear:"Icono predeterminado",fav_bad_file:"Usa una imagen PNG, JPEG o WebP de menos de 2 MB."},
-de:{upd_rec:"Empfohlen",upd_title:"Automatische Updates",upd_sub:"Wähle, wie CrowdGPT neue Versionen erhält. Du kannst das später über den Link Update-Einstellungen unten ändern.",upd_a:"Nie aktualisieren",upd_a_d:"Du behältst diese Version, aber das Netzwerk kann Arbeit ablehnen, wenn es sich ändert. Nicht empfohlen.",upd_b:"Zuerst fragen",upd_b_d:"Du bekommst einen Hinweis mit Link zu den Änderungen auf GitHub und wählst Aktualisieren oder Später.",upd_c:"Automatisch aktualisieren",upd_c_d:"Immer die neueste Version. Signierte Updates werden geprüft und zwischen den Runden installiert.",upd_avail_title:"Update verfügbar",upd_avail_body:"Version {v} ist verfügbar (du hast {c}).",upd_view:"Auf GitHub ansehen",upd_now:"Jetzt aktualisieren",upd_later:"Später",upd_settings:"Update-Einstellungen",upd_close:"Schließen",upd_cur:"Aktuelle Wahl",login_pre:"Anmelden bei ",login_sub:"Willkommen zurück.",register_title_pre:"Tritt ",register_sub:"Erstelle dein Konto.",server_url:"Serveradresse",username:"Benutzername",password:"Passwort",email:"E-Mail",login_btn:"Anmelden",register_btn:"Konto erstellen",no_account:"Kein Konto?",register_link:"Erstellen",have_account:"Bereits registriert?",login_link:"Anmelden",anon_preface:"Anonym bleiben?",anon_link:"Anonym fortfahren",dash_title:"Training",loss:"Verlust",tokens_sec:"Tokens/Sek",time_left:"Rest",round:"Runde",step:"Schritt",loss_history:"Verlauf",waiting_data:"Warte…",model_thoughts:"Vorhersagen",waiting_preview:"Warte…",idle:"Bereit",training:"Training…",waiting:"Warten…",uploading:"Upload…",downloading:"Herunterladen…",preparing:"Vorbereitung…",calibrating:"Kalibrierung…",dl_weights:"Gewichte werden geladen…",wait_coord:"Warte auf Koordinator…",wait_coord_sub:"Kann ein paar Minuten dauern.",start:"Training starten",stop:"Stopp",err_invalid_credentials:"Ungültig.",err_username_taken:"Benutzername vergeben.",err_email_taken:"E-Mail bereits registriert.",err_weak_password:"Passwort ≥6 Zeichen.",err_invalid_input:"Eingabe prüfen.",err_login_failed:"Anmeldung fehlgeschlagen.",err_register_failed:"Registrierung fehlgeschlagen.",err_network:"Server nicht erreichbar.",motd_title:"Systemmeldung",close:"Schließen",remember:"Angemeldet bleiben",not_user:"Nicht {u}?",logout:"Abmelden",anon_session:"Anonymes Training.",login_instead:"Anmelden",web_retrying:"Getrennt, neuer Versuch…",web_closed:"Getrennt, Seite neu laden",web_noauth:"Ohne Authentifizierung",web_http:"Unverschlüsselte HTTP-Verbindung.",look_btn:"Aussehen anpassen",look_title:"Aussehen anpassen",look_sub:"Füge ein Theme ein, das ein beliebiger KI-Chat geschrieben hat. Kopiere den Prompt, ersetze ___ durch deinen Wunsch, füge die Antwort der KI hier ein und klicke auf Anwenden. Nutze :root{...} für den hellen Modus und body.dark{...} für den dunklen Modus.",look_apply:"Anwenden",look_reset:"Zurücksetzen",look_copy:"Prompt für deine KI kopieren",look_copied:"Prompt kopiert. Füge ihn in deinen KI-Chat ein.",look_dropped:"{n} Zeile(n) ignoriert: nur die aufgeführten CSS-Variablen sind erlaubt.",look_saved_light:"Für den hellen Modus (:root) gespeichert. Wechsle in den hellen Modus, um es zu sehen, oder nutze body.dark{...} für den dunklen Modus.",look_saved_dark:"Für den dunklen Modus (body.dark) gespeichert. Wechsle in den dunklen Modus, um es zu sehen, oder nutze :root{...} für den hellen Modus.",fav_label:"Tab-Symbol",fav_choose:"Bild wählen…",fav_clear:"Standardsymbol",fav_bad_file:"Nutze ein PNG-, JPEG- oder WebP-Bild unter 2 MB."},
-tr:{upd_rec:"Önerilen",upd_title:"Otomatik güncellemeler",upd_sub:"CrowdGPT'nin yeni sürümleri nasıl alacağını seçin. Bunu sonra alttaki Güncelleme ayarları bağlantısından değiştirebilirsiniz.",upd_a:"Hiç güncelleme",upd_a_d:"Bu sürümü korursunuz, ancak ağ değişirse işiniz reddedilebilir. Önerilmez.",upd_b:"Önce bana sor",upd_b_d:"GitHub'daki değişikliklere bağlantı içeren bir bildirim alırsınız, sonra Güncelle veya Sonra seçersiniz.",upd_c:"Otomatik güncelle",upd_c_d:"Her zaman en son sürüm. İmzalı güncellemeler doğrulanır ve turlar arasında kurulur.",upd_avail_title:"Güncelleme mevcut",upd_avail_body:"{v} sürümü mevcut (sizde {c} var).",upd_view:"GitHub'da gör",upd_now:"Şimdi güncelle",upd_later:"Sonra",upd_settings:"Güncelleme ayarları",upd_close:"Kapat",upd_cur:"Mevcut seçim",login_pre:"Giriş yap: ",login_sub:"Sürüye hoş geldin.",register_title_pre:"Katıl: ",register_sub:"Hesabını oluştur.",server_url:"Sunucu",username:"Kullanıcı adı",password:"Şifre",email:"E-posta",login_btn:"Giriş yap",register_btn:"Hesap oluştur",no_account:"Hesap yok mu?",register_link:"Oluştur",have_account:"Kayıtlı mısın?",login_link:"Giriş yap",anon_preface:"Anonim kal?",anon_link:"Anonim devam et",dash_title:"Eğitim",loss:"Kayıp",tokens_sec:"Token/sn",time_left:"Kalan",round:"Tur",step:"Adım",loss_history:"Geçmiş",waiting_data:"Bekleniyor…",model_thoughts:"Tahminler",waiting_preview:"Bekleniyor…",idle:"Boşta",training:"Eğitiliyor…",waiting:"Bekleniyor…",uploading:"Yükleniyor…",downloading:"İndiriliyor…",preparing:"Hazırlanıyor…",calibrating:"Kalibre ediliyor…",dl_weights:"Ağırlıklar yükleniyor…",wait_coord:"Koordinatör bekleniyor…",wait_coord_sub:"Birkaç dakika sürebilir.",start:"Eğitimi başlat",stop:"Durdur",err_invalid_credentials:"Geçersiz.",err_username_taken:"Kullanıcı adı alınmış.",err_email_taken:"E-posta kayıtlı.",err_weak_password:"Şifre ≥6 karakter.",err_invalid_input:"Girdiyi kontrol et.",err_login_failed:"Giriş başarısız.",err_register_failed:"Kayıt başarısız.",err_network:"Sunucuya ulaşılamıyor.",motd_title:"Sistem Uyarısı",close:"Kapat",remember:"Beni hatırla",not_user:"{u} değil misin?",logout:"Çıkış yap",anon_session:"Anonim eğitim.",login_instead:"Giriş yap",web_retrying:"Bağlantı koptu, yeniden deneniyor…",web_closed:"Bağlantı koptu, sayfayı yenileyin",web_noauth:"Kimlik doğrulama yok",web_http:"Şifrelenmemiş HTTP bağlantısı.",look_btn:"Görünümü özelleştir",look_title:"Görünümü özelleştir",look_sub:"Herhangi bir yapay zekâ sohbetinin yazdığı temayı yapıştırın. İstemi kopyalayın, ___ yerine isteğinizi yazın, yanıtı buraya yapıştırıp Uygula'ya basın. Açık mod için :root{...}, koyu mod için body.dark{...} kullanın.",look_apply:"Uygula",look_reset:"Varsayılana dön",look_copy:"Yapay zekâ için istemi kopyala",look_copied:"İstem kopyalandı. Yapay zekâ sohbetinize yapıştırın.",look_dropped:"{n} satır yok sayıldı: yalnızca listelenen CSS değişkenlerine izin verilir.",look_saved_light:"Açık mod (:root) için kaydedildi. Görmek için açık moda geçin veya koyu mod için body.dark{...} kullanın.",look_saved_dark:"Koyu mod (body.dark) için kaydedildi. Görmek için koyu moda geçin veya açık mod için :root{...} kullanın.",fav_label:"Sekme simgesi",fav_choose:"Görsel seç…",fav_clear:"Varsayılan simge",fav_bad_file:"2 MB'tan küçük bir PNG, JPEG veya WebP görseli kullanın."}
+en:{upd_rec:"Recommended",upd_title:"Automatic updates",upd_sub:"Choose how CrowdGPT gets new versions. You can change this later with the Update settings link at the bottom.",upd_a:"Never update",upd_a_d:"You keep this version, but you may be refused work when the network changes. Not recommended.",upd_b:"Ask me first",upd_b_d:"You get a notice with a link to what changed on GitHub, then you choose Update or Later.",upd_c:"Update automatically",upd_c_d:"Always run the latest version. Signed updates are checked, then installed between rounds.",upd_avail_title:"Update available",upd_avail_body:"Version {v} is available (you have {c}).",upd_view:"View on GitHub",upd_now:"Update now",upd_later:"Later",upd_settings:"Update settings",upd_close:"Close",upd_cur:"Current choice",login_pre:"Sign in to ",login_sub:"Welcome back to the swarm.",register_title_pre:"Join ",register_sub:"Create your account.",server_url:"Server address",username:"Username",password:"Password",email:"Email",login_btn:"Log in",register_btn:"Create account",no_account:"No account?",register_link:"Create one",have_account:"Already registered?",login_link:"Log in",anon_preface:"Stay anonymous?",anon_link:"Skip and contribute anonymously",dash_title:"Training",loss:"Loss",tokens_sec:"Tokens/sec",time_left:"Time left",round:"Round",step:"Step",loss_history:"Loss history",waiting_data:"Waiting for data…",model_thoughts:"Model Predictions",waiting_preview:"Waiting for first prediction…",idle:"Idle",training:"Training…",waiting:"Waiting…",uploading:"Uploading…",downloading:"Downloading…",preparing:"Preparing…",calibrating:"Calibrating…",dl_weights:"Downloading weights…",wait_coord:"Waiting for coordinator…",wait_coord_sub:"This can take a few minutes.",start:"Start training",stop:"Stop",err_invalid_credentials:"Invalid username or password.",err_username_taken:"Username taken.",err_email_taken:"Email already registered.",err_weak_password:"Password must be ≥6 chars.",err_invalid_input:"Check your input.",err_login_failed:"Login failed.",err_register_failed:"Registration failed.",err_network:"Cannot reach server.",motd_title:"System Notice",close:"Close",remember:"Remember me",not_user:"Not {u}?",logout:"Log out",anon_session:"Training anonymously.",login_instead:"Log in",web_retrying:"Disconnected, retrying…",web_closed:"Disconnected, reload the page",web_noauth:"Unauthenticated",web_http:"Unencrypted HTTP connection.",look_btn:"Customize look",look_title:"Customize look",look_sub:"Paste a theme written by any AI chat. Copy the prompt, replace ___ with your wish, paste the AI's answer here, then Apply. Use :root{...} for light mode and body.dark{...} for dark mode.",look_apply:"Apply",look_reset:"Reset to default",look_copy:"Copy prompt for your AI",look_copied:"Prompt copied. Paste it into your AI chat.",look_dropped:"{n} line(s) ignored: only the listed CSS variables are allowed.",look_saved_light:"Saved for light mode (:root). Switch to light mode to see it, or use body.dark{...} for dark mode.",look_saved_dark:"Saved for dark mode (body.dark). Switch to dark mode to see it, or use :root{...} for light mode.",fav_label:"Tab icon",fav_choose:"Choose image…",fav_clear:"Default icon",fav_bad_file:"Use a PNG, JPEG or WebP image under 2 MB.",dev_notice:"Dev mode: {n} file(s) differ from the signed release. Updates are offered, not installed automatically.",dev_show:"Show files",dev_repair:"Repair",repair_title:"Repair CrowdGPT?",repair_body:"The {n} file(s) that differ are replaced by those of the signed release, downloaded and verified. The current files are kept next to them as .bak copies. If a newer version has been published, it is installed instead. CrowdGPT then restarts.",repair_cancel:"Cancel",repair_started:"Repair started…",repair_running:"Repairing…",repair_running_sub:"Downloading and checking the released files. CrowdGPT restarts when it is done.",repair_done:"Repaired. CrowdGPT is restarting.",repair_training:"Stop training first: a repair is not done during a round.",repair_uploading:"An upload is still in progress. Try again when it has finished.",repair_managed:"Not available here: the launcher manages this install.",repair_failed:"The repair could not be completed. Nothing unverified was written; see the log and try again."},
+fr:{upd_rec:"Recommandé",upd_title:"Mises à jour automatiques",upd_sub:"Choisissez comment CrowdGPT reçoit les nouvelles versions. Vous pourrez changer plus tard avec le lien Réglages de mise à jour, en bas.",upd_a:"Ne jamais mettre à jour",upd_a_d:"Vous gardez cette version, mais le réseau peut vous refuser du travail s'il change. Déconseillé.",upd_b:"Me demander d'abord",upd_b_d:"Une notification avec un lien vers les changements sur GitHub, puis vous choisissez Mettre à jour ou Plus tard.",upd_c:"Mettre à jour automatiquement",upd_c_d:"Toujours la dernière version. Les mises à jour signées sont vérifiées puis installées entre deux rounds.",upd_avail_title:"Mise à jour disponible",upd_avail_body:"La version {v} est disponible (vous avez la {c}).",upd_view:"Voir sur GitHub",upd_now:"Mettre à jour",upd_later:"Plus tard",upd_settings:"Réglages de mise à jour",upd_close:"Fermer",upd_cur:"Choix actuel",login_pre:"Connexion à ",login_sub:"Bon retour parmi nous.",register_title_pre:"Rejoignez ",register_sub:"Créez votre compte.",server_url:"Adresse",username:"Nom d'utilisateur",password:"Mot de passe",email:"E-mail",login_btn:"Se connecter",register_btn:"Créer le compte",no_account:"Pas de compte ?",register_link:"Créer un compte",have_account:"Déjà inscrit ?",login_link:"Se connecter",anon_preface:"Rester anonyme ?",anon_link:"Continuer anonymement",dash_title:"Entraînement",loss:"Perte",tokens_sec:"Tokens/sec",time_left:"Reste",round:"Manche",step:"Étape",loss_history:"Historique",waiting_data:"En attente…",model_thoughts:"Prédictions",waiting_preview:"En attente…",idle:"Inactif",training:"Entraînement…",waiting:"Attente…",uploading:"Envoi…",downloading:"Téléchargement…",preparing:"Préparation…",calibrating:"Calibration…",dl_weights:"Téléchargement des poids…",wait_coord:"Attente du coordinateur…",wait_coord_sub:"Cela peut prendre quelques minutes.",start:"Démarrer",stop:"Arrêter",err_invalid_credentials:"Identifiants invalides.",err_username_taken:"Nom pris.",err_email_taken:"E-mail déjà enregistré.",err_weak_password:"Mot de passe ≥6 caractères.",err_invalid_input:"Vérifiez la saisie.",err_login_failed:"Échec de connexion.",err_register_failed:"Échec d'inscription.",err_network:"Serveur injoignable.",motd_title:"Avis système",close:"Fermer",remember:"Se souvenir de moi",not_user:"Pas {u} ?",logout:"Se déconnecter",anon_session:"Entraînement anonyme.",login_instead:"Se connecter",web_retrying:"Déconnecté, nouvelle tentative…",web_closed:"Déconnecté, rechargez la page",web_noauth:"Sans authentification",web_http:"Connexion HTTP non chiffrée.",look_btn:"Personnaliser l'apparence",look_title:"Personnaliser l'apparence",look_sub:"Collez un thème écrit par n'importe quel chat IA. Copiez la requête, remplacez ___ par votre souhait, collez ici la réponse de l'IA, puis Appliquer. Utilisez :root{...} pour le mode clair et body.dark{...} pour le mode sombre.",look_apply:"Appliquer",look_reset:"Revenir au défaut",look_copy:"Copier la requête pour votre IA",look_copied:"Requête copiée. Collez-la dans votre chat IA.",look_dropped:"{n} ligne(s) ignorée(s) : seules les variables CSS listées sont permises.",look_saved_light:"Enregistré pour le mode clair (:root). Passez en mode clair pour le voir, ou utilisez body.dark{...} pour le mode sombre.",look_saved_dark:"Enregistré pour le mode sombre (body.dark). Passez en mode sombre pour le voir, ou utilisez :root{...} pour le mode clair.",fav_label:"Icône de l'onglet",fav_choose:"Choisir une image…",fav_clear:"Icône par défaut",fav_bad_file:"Utilisez une image PNG, JPEG ou WebP de moins de 2 Mo.",dev_notice:"Mode dev : {n} fichier(s) diffèrent de la version signée. Les mises à jour sont proposées, pas installées automatiquement.",dev_show:"Voir les fichiers",dev_repair:"Réparer",repair_title:"Réparer CrowdGPT ?",repair_body:"Les {n} fichier(s) qui diffèrent sont remplacés par ceux de la version signée, téléchargés puis vérifiés. Les fichiers actuels sont conservés à côté, en copies .bak. Si une version plus récente a été publiée, c'est elle qui est installée. CrowdGPT redémarre ensuite.",repair_cancel:"Annuler",repair_started:"Réparation lancée…",repair_running:"Réparation…",repair_running_sub:"Téléchargement et vérification des fichiers publiés. CrowdGPT redémarre à la fin.",repair_done:"Réparé. CrowdGPT redémarre.",repair_training:"Arrêtez d'abord l'entraînement : aucune réparation pendant une manche.",repair_uploading:"Un envoi est encore en cours. Réessayez quand il sera terminé.",repair_managed:"Indisponible ici : le lanceur gère cette installation.",repair_failed:"La réparation n'a pas abouti. Rien de non vérifié n'a été écrit ; consultez le journal puis réessayez."},
+es:{upd_rec:"Recomendado",upd_title:"Actualizaciones automáticas",upd_sub:"Elige cómo recibe CrowdGPT las nuevas versiones. Puedes cambiarlo luego con el enlace Ajustes de actualización, abajo.",upd_a:"No actualizar nunca",upd_a_d:"Conservas esta versión, pero la red puede rechazar tu trabajo cuando cambie. No recomendado.",upd_b:"Preguntarme primero",upd_b_d:"Recibes un aviso con un enlace a los cambios en GitHub y eliges Actualizar o Más tarde.",upd_c:"Actualizar automáticamente",upd_c_d:"Siempre la última versión. Las actualizaciones firmadas se verifican y se instalan entre rondas.",upd_avail_title:"Actualización disponible",upd_avail_body:"La versión {v} está disponible (tienes la {c}).",upd_view:"Ver en GitHub",upd_now:"Actualizar ahora",upd_later:"Más tarde",upd_settings:"Ajustes de actualización",upd_close:"Cerrar",upd_cur:"Elección actual",login_pre:"Inicia sesión en ",login_sub:"Bienvenido de vuelta.",register_title_pre:"Únete a ",register_sub:"Crea tu cuenta.",server_url:"Servidor",username:"Usuario",password:"Contraseña",email:"Correo",login_btn:"Iniciar sesión",register_btn:"Crear cuenta",no_account:"¿Sin cuenta?",register_link:"Crear una",have_account:"¿Registrado?",login_link:"Iniciar sesión",anon_preface:"¿Anónimo?",anon_link:"Continuar anónimamente",dash_title:"Entrenamiento",loss:"Pérdida",tokens_sec:"Tokens/seg",time_left:"Queda",round:"Ronda",step:"Paso",loss_history:"Historial",waiting_data:"Esperando…",model_thoughts:"Predicciones",waiting_preview:"Esperando…",idle:"Inactivo",training:"Entrenando…",waiting:"Esperando…",uploading:"Subiendo…",downloading:"Descargando…",preparing:"Preparando…",calibrating:"Calibrando…",dl_weights:"Descargando pesos…",wait_coord:"Esperando coordinador…",wait_coord_sub:"Puede tardar unos minutos.",start:"Iniciar",stop:"Detener",err_invalid_credentials:"Credenciales inválidas.",err_username_taken:"Usuario en uso.",err_email_taken:"Correo ya registrado.",err_weak_password:"Contraseña ≥6 caracteres.",err_invalid_input:"Revisa los datos.",err_login_failed:"Falló el inicio de sesión.",err_register_failed:"Falló el registro.",err_network:"Servidor inaccesible.",motd_title:"Aviso",close:"Cerrar",remember:"Recordarme",not_user:"¿No eres {u}?",logout:"Cerrar sesión",anon_session:"Entrenando de forma anónima.",login_instead:"Iniciar sesión",web_retrying:"Desconectado, reintentando…",web_closed:"Desconectado, recarga la página",web_noauth:"Sin autenticación",web_http:"Conexión HTTP sin cifrar.",look_btn:"Personalizar apariencia",look_title:"Personalizar apariencia",look_sub:"Pega un tema escrito por cualquier chat de IA. Copia la instrucción, cambia ___ por tu deseo, pega aquí la respuesta de la IA y pulsa Aplicar. Usa :root{...} para el modo claro y body.dark{...} para el modo oscuro.",look_apply:"Aplicar",look_reset:"Restablecer",look_copy:"Copiar instrucción para tu IA",look_copied:"Instrucción copiada. Pégala en tu chat de IA.",look_dropped:"{n} línea(s) ignorada(s): solo se permiten las variables CSS de la lista.",look_saved_light:"Guardado para el modo claro (:root). Cambia al modo claro para verlo o usa body.dark{...} para el modo oscuro.",look_saved_dark:"Guardado para el modo oscuro (body.dark). Cambia al modo oscuro para verlo o usa :root{...} para el modo claro.",fav_label:"Icono de la pestaña",fav_choose:"Elegir imagen…",fav_clear:"Icono predeterminado",fav_bad_file:"Usa una imagen PNG, JPEG o WebP de menos de 2 MB.",dev_notice:"Modo dev: {n} archivo(s) difieren de la versión firmada. Las actualizaciones se ofrecen, no se instalan automáticamente.",dev_show:"Ver archivos",dev_repair:"Reparar",repair_title:"¿Reparar CrowdGPT?",repair_body:"Los {n} archivo(s) que difieren se sustituyen por los de la versión firmada, descargados y verificados. Los archivos actuales se conservan al lado como copias .bak. Si se ha publicado una versión más reciente, se instala esa. Después CrowdGPT se reinicia.",repair_cancel:"Cancelar",repair_started:"Reparación iniciada…",repair_running:"Reparando…",repair_running_sub:"Descargando y verificando los archivos publicados. CrowdGPT se reinicia al terminar.",repair_done:"Reparado. CrowdGPT se está reiniciando.",repair_training:"Detén primero el entrenamiento: no se repara durante una ronda.",repair_uploading:"Todavía hay una subida en curso. Inténtalo de nuevo cuando termine.",repair_managed:"No disponible aquí: el lanzador gestiona esta instalación.",repair_failed:"No se pudo completar la reparación. No se escribió nada sin verificar; consulta el registro e inténtalo de nuevo."},
+de:{upd_rec:"Empfohlen",upd_title:"Automatische Updates",upd_sub:"Wähle, wie CrowdGPT neue Versionen erhält. Du kannst das später über den Link Update-Einstellungen unten ändern.",upd_a:"Nie aktualisieren",upd_a_d:"Du behältst diese Version, aber das Netzwerk kann Arbeit ablehnen, wenn es sich ändert. Nicht empfohlen.",upd_b:"Zuerst fragen",upd_b_d:"Du bekommst einen Hinweis mit Link zu den Änderungen auf GitHub und wählst Aktualisieren oder Später.",upd_c:"Automatisch aktualisieren",upd_c_d:"Immer die neueste Version. Signierte Updates werden geprüft und zwischen den Runden installiert.",upd_avail_title:"Update verfügbar",upd_avail_body:"Version {v} ist verfügbar (du hast {c}).",upd_view:"Auf GitHub ansehen",upd_now:"Jetzt aktualisieren",upd_later:"Später",upd_settings:"Update-Einstellungen",upd_close:"Schließen",upd_cur:"Aktuelle Wahl",login_pre:"Anmelden bei ",login_sub:"Willkommen zurück.",register_title_pre:"Tritt ",register_sub:"Erstelle dein Konto.",server_url:"Serveradresse",username:"Benutzername",password:"Passwort",email:"E-Mail",login_btn:"Anmelden",register_btn:"Konto erstellen",no_account:"Kein Konto?",register_link:"Erstellen",have_account:"Bereits registriert?",login_link:"Anmelden",anon_preface:"Anonym bleiben?",anon_link:"Anonym fortfahren",dash_title:"Training",loss:"Verlust",tokens_sec:"Tokens/Sek",time_left:"Rest",round:"Runde",step:"Schritt",loss_history:"Verlauf",waiting_data:"Warte…",model_thoughts:"Vorhersagen",waiting_preview:"Warte…",idle:"Bereit",training:"Training…",waiting:"Warten…",uploading:"Upload…",downloading:"Herunterladen…",preparing:"Vorbereitung…",calibrating:"Kalibrierung…",dl_weights:"Gewichte werden geladen…",wait_coord:"Warte auf Koordinator…",wait_coord_sub:"Kann ein paar Minuten dauern.",start:"Training starten",stop:"Stopp",err_invalid_credentials:"Ungültig.",err_username_taken:"Benutzername vergeben.",err_email_taken:"E-Mail bereits registriert.",err_weak_password:"Passwort ≥6 Zeichen.",err_invalid_input:"Eingabe prüfen.",err_login_failed:"Anmeldung fehlgeschlagen.",err_register_failed:"Registrierung fehlgeschlagen.",err_network:"Server nicht erreichbar.",motd_title:"Systemmeldung",close:"Schließen",remember:"Angemeldet bleiben",not_user:"Nicht {u}?",logout:"Abmelden",anon_session:"Anonymes Training.",login_instead:"Anmelden",web_retrying:"Getrennt, neuer Versuch…",web_closed:"Getrennt, Seite neu laden",web_noauth:"Ohne Authentifizierung",web_http:"Unverschlüsselte HTTP-Verbindung.",look_btn:"Aussehen anpassen",look_title:"Aussehen anpassen",look_sub:"Füge ein Theme ein, das ein beliebiger KI-Chat geschrieben hat. Kopiere den Prompt, ersetze ___ durch deinen Wunsch, füge die Antwort der KI hier ein und klicke auf Anwenden. Nutze :root{...} für den hellen Modus und body.dark{...} für den dunklen Modus.",look_apply:"Anwenden",look_reset:"Zurücksetzen",look_copy:"Prompt für deine KI kopieren",look_copied:"Prompt kopiert. Füge ihn in deinen KI-Chat ein.",look_dropped:"{n} Zeile(n) ignoriert: nur die aufgeführten CSS-Variablen sind erlaubt.",look_saved_light:"Für den hellen Modus (:root) gespeichert. Wechsle in den hellen Modus, um es zu sehen, oder nutze body.dark{...} für den dunklen Modus.",look_saved_dark:"Für den dunklen Modus (body.dark) gespeichert. Wechsle in den dunklen Modus, um es zu sehen, oder nutze :root{...} für den hellen Modus.",fav_label:"Tab-Symbol",fav_choose:"Bild wählen…",fav_clear:"Standardsymbol",fav_bad_file:"Nutze ein PNG-, JPEG- oder WebP-Bild unter 2 MB.",dev_notice:"Dev-Modus: {n} Datei(en) weichen von der signierten Version ab. Updates werden angeboten, nicht automatisch installiert.",dev_show:"Dateien anzeigen",dev_repair:"Reparieren",repair_title:"CrowdGPT reparieren?",repair_body:"Die {n} abweichenden Datei(en) werden durch die der signierten Version ersetzt, heruntergeladen und geprüft. Die aktuellen Dateien bleiben daneben als .bak-Kopien erhalten. Wurde inzwischen eine neuere Version veröffentlicht, wird diese installiert. Danach startet CrowdGPT neu.",repair_cancel:"Abbrechen",repair_started:"Reparatur gestartet…",repair_running:"Reparatur…",repair_running_sub:"Die veröffentlichten Dateien werden heruntergeladen und geprüft. Danach startet CrowdGPT neu.",repair_done:"Repariert. CrowdGPT startet neu.",repair_training:"Stoppe zuerst das Training: Während einer Runde wird nicht repariert.",repair_uploading:"Ein Upload läuft noch. Versuche es erneut, wenn er fertig ist.",repair_managed:"Hier nicht verfügbar: Der Launcher verwaltet diese Installation.",repair_failed:"Die Reparatur konnte nicht abgeschlossen werden. Es wurde nichts Ungeprüftes geschrieben; sieh ins Protokoll und versuche es erneut."},
+tr:{upd_rec:"Önerilen",upd_title:"Otomatik güncellemeler",upd_sub:"CrowdGPT'nin yeni sürümleri nasıl alacağını seçin. Bunu sonra alttaki Güncelleme ayarları bağlantısından değiştirebilirsiniz.",upd_a:"Hiç güncelleme",upd_a_d:"Bu sürümü korursunuz, ancak ağ değişirse işiniz reddedilebilir. Önerilmez.",upd_b:"Önce bana sor",upd_b_d:"GitHub'daki değişikliklere bağlantı içeren bir bildirim alırsınız, sonra Güncelle veya Sonra seçersiniz.",upd_c:"Otomatik güncelle",upd_c_d:"Her zaman en son sürüm. İmzalı güncellemeler doğrulanır ve turlar arasında kurulur.",upd_avail_title:"Güncelleme mevcut",upd_avail_body:"{v} sürümü mevcut (sizde {c} var).",upd_view:"GitHub'da gör",upd_now:"Şimdi güncelle",upd_later:"Sonra",upd_settings:"Güncelleme ayarları",upd_close:"Kapat",upd_cur:"Mevcut seçim",login_pre:"Giriş yap: ",login_sub:"Sürüye hoş geldin.",register_title_pre:"Katıl: ",register_sub:"Hesabını oluştur.",server_url:"Sunucu",username:"Kullanıcı adı",password:"Şifre",email:"E-posta",login_btn:"Giriş yap",register_btn:"Hesap oluştur",no_account:"Hesap yok mu?",register_link:"Oluştur",have_account:"Kayıtlı mısın?",login_link:"Giriş yap",anon_preface:"Anonim kal?",anon_link:"Anonim devam et",dash_title:"Eğitim",loss:"Kayıp",tokens_sec:"Token/sn",time_left:"Kalan",round:"Tur",step:"Adım",loss_history:"Geçmiş",waiting_data:"Bekleniyor…",model_thoughts:"Tahminler",waiting_preview:"Bekleniyor…",idle:"Boşta",training:"Eğitiliyor…",waiting:"Bekleniyor…",uploading:"Yükleniyor…",downloading:"İndiriliyor…",preparing:"Hazırlanıyor…",calibrating:"Kalibre ediliyor…",dl_weights:"Ağırlıklar yükleniyor…",wait_coord:"Koordinatör bekleniyor…",wait_coord_sub:"Birkaç dakika sürebilir.",start:"Eğitimi başlat",stop:"Durdur",err_invalid_credentials:"Geçersiz.",err_username_taken:"Kullanıcı adı alınmış.",err_email_taken:"E-posta kayıtlı.",err_weak_password:"Şifre ≥6 karakter.",err_invalid_input:"Girdiyi kontrol et.",err_login_failed:"Giriş başarısız.",err_register_failed:"Kayıt başarısız.",err_network:"Sunucuya ulaşılamıyor.",motd_title:"Sistem Uyarısı",close:"Kapat",remember:"Beni hatırla",not_user:"{u} değil misin?",logout:"Çıkış yap",anon_session:"Anonim eğitim.",login_instead:"Giriş yap",web_retrying:"Bağlantı koptu, yeniden deneniyor…",web_closed:"Bağlantı koptu, sayfayı yenileyin",web_noauth:"Kimlik doğrulama yok",web_http:"Şifrelenmemiş HTTP bağlantısı.",look_btn:"Görünümü özelleştir",look_title:"Görünümü özelleştir",look_sub:"Herhangi bir yapay zekâ sohbetinin yazdığı temayı yapıştırın. İstemi kopyalayın, ___ yerine isteğinizi yazın, yanıtı buraya yapıştırıp Uygula'ya basın. Açık mod için :root{...}, koyu mod için body.dark{...} kullanın.",look_apply:"Uygula",look_reset:"Varsayılana dön",look_copy:"Yapay zekâ için istemi kopyala",look_copied:"İstem kopyalandı. Yapay zekâ sohbetinize yapıştırın.",look_dropped:"{n} satır yok sayıldı: yalnızca listelenen CSS değişkenlerine izin verilir.",look_saved_light:"Açık mod (:root) için kaydedildi. Görmek için açık moda geçin veya koyu mod için body.dark{...} kullanın.",look_saved_dark:"Koyu mod (body.dark) için kaydedildi. Görmek için koyu moda geçin veya açık mod için :root{...} kullanın.",fav_label:"Sekme simgesi",fav_choose:"Görsel seç…",fav_clear:"Varsayılan simge",fav_bad_file:"2 MB'tan küçük bir PNG, JPEG veya WebP görseli kullanın.",dev_notice:"Geliştirici modu: {n} dosya imzalı sürümden farklı. Güncellemeler önerilir, otomatik kurulmaz.",dev_show:"Dosyaları göster",dev_repair:"Onar",repair_title:"CrowdGPT onarılsın mı?",repair_body:"Farklı olan {n} dosya, indirilip doğrulanan imzalı sürümdeki dosyalarla değiştirilir. Mevcut dosyalar yanlarında .bak kopyası olarak saklanır. Daha yeni bir sürüm yayımlandıysa onun yerine o kurulur. Ardından CrowdGPT yeniden başlar.",repair_cancel:"İptal",repair_started:"Onarım başladı…",repair_running:"Onarılıyor…",repair_running_sub:"Yayımlanan dosyalar indiriliyor ve doğrulanıyor. Bitince CrowdGPT yeniden başlar.",repair_done:"Onarıldı. CrowdGPT yeniden başlıyor.",repair_training:"Önce eğitimi durdurun: tur sırasında onarım yapılmaz.",repair_uploading:"Bir yükleme hâlâ sürüyor. Bittiğinde yeniden deneyin.",repair_managed:"Burada kullanılamaz: bu kurulumu başlatıcı yönetiyor.",repair_failed:"Onarım tamamlanamadı. Doğrulanmamış hiçbir şey yazılmadı; günlüğe bakıp yeniden deneyin."}
 };
 Object.assign(I18N.en,{stop_after_current:"Stop after current task",cancel_stop_after_current:"Cancel stop after task"});
 Object.assign(I18N.fr,{stop_after_current:"Arrêter après la tâche en cours",cancel_stop_after_current:"Annuler l'arrêt après la tâche"});
@@ -807,7 +831,7 @@ function faviconState(status,step,target){const busy=['waiting','uploading','dow
 function drawFavicon(ctx,size,state,col,glyph){const c=size/2,w=size*.08,q=.9,m=w/2/(q/Math.hypot(.5,q)),r=c-m,ir=r-m;const hex=(R,frac)=>{const p=[[0,-q],[.5,-q],[1,0],[.5,q],[-.5,q],[-1,0],[-.5,-q],[0,-q]],len=i=>Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);let left=frac*(2+4*Math.hypot(.5,q));ctx.beginPath();ctx.moveTo(c,c-q*R);for(let i=1;i<p.length&&left>0;i++){const k=Math.min(1,left/len(i)),a=p[i-1],b=p[i];ctx.lineTo(c+R*(a[0]+(b[0]-a[0])*k),c+R*(a[1]+(b[1]-a[1])*k));left-=len(i)}if(frac>=1)ctx.closePath()};ctx.clearRect(0,0,size,size);ctx.lineWidth=w;ctx.lineCap='butt';ctx.lineJoin='miter';hex(r,1);ctx.strokeStyle=col.text;ctx.stroke();if(state.ring!=='none'&&state.frac>0){hex(r,state.frac);ctx.strokeStyle=state.ring==='accent'?col.accent:col.muted;ctx.stroke()}if(!glyph)return;if(typeof glyph==='object'){ctx.save();hex(ir,1);ctx.clip();ctx.drawImage(glyph,c-ir,c-ir,ir*2,ir*2);ctx.restore();return}ctx.fillStyle=col.text;ctx.font='600 '+Math.round(size*.5)+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(glyph,c,c+size*.03,ir*1.5)}
 function sanitizeGlyph(text){const s=String(text||'').replace(/[\u0000-\u001f\u007f]/g,'').trim();if(!s)return '';const g=(typeof Intl!=='undefined'&&Intl.Segmenter)?Array.from(new Intl.Segmenter().segment(s),x=>x.segment):Array.from(s);return /\p{Extended_Pictographic}/u.test(g[0])?g[0]:g.slice(0,2).join('').trim()}
 function parseFaviconPref(raw){let p;try{p=JSON.parse(raw)}catch(e){return null}if(!p||typeof p!=='object')return null;if(p.type==='emoji'){const v=sanitizeGlyph(p.value);return v?{type:'emoji',value:v}:null}if(p.type==='image'&&typeof p.value==='string'&&p.value.length<=20000&&/^data:image\/png;base64,[A-Za-z0-9+\/]+=*$/.test(p.value))return {type:'image',value:p.value};return null}
-function applyT(){document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.getAttribute('data-i18n')));document.getElementById('status-indicator').textContent=t(statusKey).replace(/\s*(\.\.\.|\u2026)$/,'');const lb=document.getElementById('btn-look');if(lb){lb.title=t('look_btn');lb.setAttribute('aria-label',t('look_btn'))}if(window.renderFoot)renderFoot()}
+function applyT(){document.querySelectorAll('[data-i18n]').forEach(e=>e.textContent=t(e.getAttribute('data-i18n')));document.getElementById('status-indicator').textContent=t(statusKey).replace(/\s*(\.\.\.|\u2026)$/,'');const lb=document.getElementById('btn-look');if(lb){lb.title=t('look_btn');lb.setAttribute('aria-label',t('look_btn'))}if(window.renderFoot)renderFoot();if(window.renderDevNotice)renderDevNotice()}
 document.getElementById('lang-select').addEventListener('change',e=>{lang=e.target.value;applyT();try{_updText();renderFoot()}catch(_){}});
 let pendingAuthRequest = null;
 function showAuthScreen(name){if(name==='register')document.getElementById('reg-server').value=document.getElementById('login-server').value;document.querySelectorAll('.auth-screen').forEach(s=>s.classList.remove('active'));document.getElementById('screen-'+name).classList.add('active');document.getElementById('login-error').classList.remove('show');document.getElementById('reg-error').classList.remove('show')}
@@ -858,7 +882,7 @@ function showActionError(name, error) {
 }
 function callApi(name, ...args) {
     if (!canCall(name)) {
-        if (name !== 'open_github') showActionError(name, new Error('Unavailable'));
+        if (name !== 'open_github' && name !== 'open_install_folder') showActionError(name, new Error('Unavailable'));
         return false;
     }
     document.getElementById('action-error').classList.remove('show');
@@ -1023,7 +1047,7 @@ function overlayHide() {
     document.getElementById('overlay').classList.remove('show');
     placeRoundNote(false);
 }
-function drawGraph(){const c=document.getElementById('loss-graph');if(!c)return;const empty=document.getElementById('graph-empty');if(lossHistory.length<2){c.classList.add('hidden-graph');if(empty)empty.classList.remove('hidden-empty');return}c.classList.remove('hidden-graph');if(empty)empty.classList.add('hidden-empty');const rect=c.getBoundingClientRect();const W=rect.width,H=rect.height;if(W<10||H<10){requestAnimationFrame(drawGraph);return}const ctx=c.getContext('2d');const dpr=window.devicePixelRatio||1;c.width=Math.round(W*dpr);c.height=Math.round(H*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);const data=lossHistory.slice(-MAXP);const mn=Math.min(...data),mx=Math.max(...data),range=(mx-mn)||1;const pad=6,pH=H-pad*2,pW=W-pad*2,st=pW/(data.length-1);const cs=getComputedStyle(document.body),accent=cs.getPropertyValue('--accent').trim();ctx.strokeStyle=cs.getPropertyValue('--grid').trim();for(let g=1;g<4;g++){const y=pad+pH*g/4;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(pad+pW,y);ctx.stroke()}const pt=i=>[pad+i*st,pad+pH-(data[i]-mn)/range*pH];ctx.beginPath();data.forEach((v,i)=>{const[x,y]=pt(i);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.lineTo(pad+pW,pad+pH);ctx.lineTo(pad,pad+pH);ctx.closePath();const gr=ctx.createLinearGradient(0,0,0,H);ctx.fillStyle=accent;const a0=ctx.fillStyle;gr.addColorStop(0,accent);gr.addColorStop(1,a0[0]==='#'?a0+'00':'transparent');ctx.fillStyle=gr;ctx.globalAlpha=.18;ctx.fill();ctx.globalAlpha=1;ctx.beginPath();data.forEach((v,i)=>{const[x,y]=pt(i);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.strokeStyle=accent;ctx.lineWidth=1.5;ctx.stroke()}
+function drawGraph(){const c=document.getElementById('loss-graph');if(!c)return;const empty=document.getElementById('graph-empty');if(lossHistory.length<2){c.classList.add('hidden-graph');if(empty)empty.classList.remove('hidden-empty');return}c.classList.remove('hidden-graph');if(empty)empty.classList.add('hidden-empty');const rect=c.getBoundingClientRect();const W=rect.width,H=rect.height;if(W<10||H<10){setTimeout(()=>requestAnimationFrame(drawGraph),250);return}const ctx=c.getContext('2d');const dpr=window.devicePixelRatio||1;const cw=Math.round(W*dpr),ch=Math.round(H*dpr);if(c.width!==cw||c.height!==ch){c.width=cw;c.height=ch}ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,W,H);const data=lossHistory.slice(-MAXP);const mn=Math.min(...data),mx=Math.max(...data),range=(mx-mn)||1;const pad=6,pH=H-pad*2,pW=W-pad*2,st=pW/(data.length-1);const cs=getComputedStyle(document.body),accent=cs.getPropertyValue('--accent').trim();ctx.strokeStyle=cs.getPropertyValue('--grid').trim();for(let g=1;g<4;g++){const y=pad+pH*g/4;ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(pad+pW,y);ctx.stroke()}const pt=i=>[pad+i*st,pad+pH-(data[i]-mn)/range*pH];ctx.beginPath();data.forEach((v,i)=>{const[x,y]=pt(i);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.lineTo(pad+pW,pad+pH);ctx.lineTo(pad,pad+pH);ctx.closePath();const gr=ctx.createLinearGradient(0,0,0,H);ctx.fillStyle=accent;const a0=ctx.fillStyle;gr.addColorStop(0,accent);gr.addColorStop(1,a0[0]==='#'?a0+'00':'transparent');ctx.fillStyle=gr;ctx.globalAlpha=.18;ctx.fill();ctx.globalAlpha=1;ctx.beginPath();data.forEach((v,i)=>{const[x,y]=pt(i);i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.strokeStyle=accent;ctx.lineWidth=1.5;ctx.stroke()}
 function roundNote(text) {
     const note = document.getElementById('round-note');
     note.textContent = text || '';
@@ -1042,11 +1066,12 @@ else if(ev==='stopped'){_trainState='stopping';document.getElementById('btn-stop
 else if(ev==='start_refused'){_trainState='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true}
 else if(ev==='logged_out'){document.getElementById('view-dashboard').classList.remove('active');document.getElementById('view-login').classList.add('active');document.body.classList.remove('dashboard-active');document.getElementById('user-info').textContent='';window._user=null;renderFoot();_trainState='idle';statusKey='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true;lossHistory.length=0;['stat-loss','stat-tps','stat-time','stat-round'].forEach(i=>document.getElementById(i).textContent='—');['stat-step-cur','stat-step-tot'].forEach(i=>document.getElementById(i).textContent='0');document.getElementById('progress-bar').style.width='0%';document.getElementById('progress-text').textContent='0%';document.getElementById('graph-last').textContent='';document.getElementById('status-event').textContent='';overlayHide();document.getElementById('login-pass').value='';setPendingAuth(null);showAuthScreen('login');applyT();requestAnimationFrame(drawGraph)}
 else if(ev==='log'){document.getElementById('status-event').textContent=data}
-else if(ev==='backends'){const sel=document.getElementById('backend-select');sel.innerHTML='';window._currentBackend=data.current;const order=[{key:'cuda',label:'CUDA (NVIDIA)'},{key:'rocm',label:'ROCm (AMD)'},{key:'mps',label:'MPS (Apple)'},{key:'xpu',label:'XPU (Intel)'},{key:'directml',label:'DirectML (Windows)'},{key:'cpu',label:'CPU'}];order.forEach(bk=>{const opt=document.createElement('option');opt.value=bk.key;opt.textContent=bk.label;opt.disabled=!data.available[bk.key];if(bk.key===data.current)opt.selected=true;sel.appendChild(opt)});sel.dataset.current=sel.value;sel.disabled=false}
+else if(ev==='backends'){const sel=document.getElementById('backend-select');sel.innerHTML='';window._currentBackend=data.current;const order=[...(data.available.burn?[{key:'burn',label:'Burn (Vulkan)'}]:[]),{key:'cuda',label:'CUDA (NVIDIA)'},{key:'rocm',label:'ROCm (AMD)'},{key:'mps',label:'MPS (Apple)'},{key:'xpu',label:'XPU (Intel)'},{key:'directml',label:'DirectML (Windows)'},{key:'cpu',label:'CPU'}];order.forEach(bk=>{const opt=document.createElement('option');opt.value=bk.key;opt.textContent=bk.label;opt.disabled=!data.available[bk.key];if(bk.key===data.current)opt.selected=true;sel.appendChild(opt)});sel.dataset.current=sel.value;sel.disabled=false}
 else if(ev==='vram'){const vs=document.getElementById('vram-select');if(vs){const vv=String(Math.round(data.current||0));vs.value=[...vs.options].some(o=>o.value===vv)?vv:'0';vs.dataset.current=vs.value}}
 else if(ev==='gpus'){gpuData=data;drawGpus()}
 else if(ev==='update_policy'){_updMode=data.managed?'managed':data.mode;if(_updMode==='pending'&&canConfigureUpdates())updShowPolicy();renderFoot()}
 else if(ev==='update_available'&&canConfigureUpdates()){_updAvail=data;updShowAvail()}
+else if(ev==='repair_result'){repairResult(data)}
 else if(ev==='overlay_show'){overlayShow(data)}
 else if(ev==='overlay_progress'){const bar=document.getElementById('overlay-bar');if(data.total>0){bar.classList.remove('indet');const pct=Math.min(100,data.done/data.total*100);document.getElementById('overlay-fill').style.width=pct+'%';document.getElementById('overlay-pct').textContent=pct.toFixed(1)+'%';document.getElementById('overlay-mb').textContent=mb(data.done)+' / '+mb(data.total)+' MB'}}
 else if(ev==='overlay_hide'){overlayHide()}
@@ -1070,7 +1095,7 @@ else if(ev==='status'){
 document.getElementById('btn-stop-after-current').disabled=document.getElementById('btn-stop').disabled;
 };
 const _pageHandleEvent=window.handleEvent;
-(function(){const link=document.getElementById('favicon'),cv=document.createElement('canvas');cv.width=cv.height=64;let st='idle',step=0,target=0,last=0,timer=null;window.favGlyph='';function draw(){last=Date.now();timer=null;const cs=getComputedStyle(document.body),v=n=>cs.getPropertyValue(n).trim();drawFavicon(cv.getContext('2d'),64,faviconState(st,step,target),{accent:v('--accent'),muted:v('--text-muted'),text:v('--text')},window.favGlyph);link.href=cv.toDataURL('image/png')}function soon(){if(!timer)timer=setTimeout(draw,Math.max(0,1000-(Date.now()-last)))}window.favRedraw=soon;window.handleEvent=function(ev,data){_pageHandleEvent(ev,data);if(ev==='status')st=data;else if(ev==='stats'||ev==='cal_stats'){step=Number(data.step);target=Number(ev==='cal_stats'?data.total:data.target)}else return;soon()};const mo=new MutationObserver(soon);mo.observe(document.body,{attributes:true,attributeFilter:['class']});mo.observe(document.getElementById('user-theme'),{childList:true,characterData:true,subtree:true});draw()})();
+(function(){const link=document.getElementById('favicon'),cv=document.createElement('canvas');cv.width=cv.height=64;let st='idle',step=0,target=0,last=0,timer=null,lastHref='';window.favGlyph='';function draw(){last=Date.now();timer=null;const cs=getComputedStyle(document.body),v=n=>cs.getPropertyValue(n).trim();drawFavicon(cv.getContext('2d'),64,faviconState(st,step,target),{accent:v('--accent'),muted:v('--text-muted'),text:v('--text')},window.favGlyph);const href=cv.toDataURL('image/png');if(href!==lastHref){link.href=href;lastHref=href}}function soon(){if(!timer)timer=setTimeout(draw,Math.max(0,10000-(Date.now()-last)))}window.favRedraw=soon;window.handleEvent=function(ev,data){_pageHandleEvent(ev,data);if(ev==='status')st=data;else if(ev==='stats'||ev==='cal_stats'){step=Number(data.step);target=Number(ev==='cal_stats'?data.total:data.target)}else return;soon()};const mo=new MutationObserver(soon);mo.observe(document.body,{attributes:true,attributeFilter:['class']});mo.observe(document.getElementById('user-theme'),{childList:true,characterData:true,subtree:true});draw()})();
 var _updMode=(function(){var m='__UPDATE_MODE__';return /^(off|ask|auto|pending|managed)$/.test(m)?m:null})(),_updAvail=null;
 document.addEventListener('DOMContentLoaded',function(){if(_updMode==='pending'&&canConfigureUpdates())updShowPolicy()});
 function _updText(){const m={'upd-title':'upd_title','upd-sub':'upd_sub','upd-a':'upd_a','upd-a-d':'upd_a_d','upd-b':'upd_b','upd-b-d':'upd_b_d','upd-c':'upd_c','upd-c-d':'upd_c_d','upd-rec':'upd_rec','upd-close':'upd_close','upd-avail-title':'upd_avail_title','upd-now':'upd_now','upd-view':'upd_view','upd-later':'upd_later'};for(const id in m){const e=document.getElementById(id);if(e)e.textContent=t(m[id])}if(_updAvail){document.getElementById('upd-avail-body').textContent=t('upd_avail_body').replace('{v}',_updAvail.version).replace('{c}',_updAvail.current)}}
@@ -1095,13 +1120,57 @@ document.getElementById('upd-now').addEventListener('click',async()=>{
     finally { document.getElementById('upd-avail').classList.remove('show'); }
 });
 document.getElementById('upd-later').addEventListener('click',()=>document.getElementById('upd-avail').classList.remove('show'));
-document.getElementById('upd-view').addEventListener('click',()=>{const u=(_updAvail&&_updAvail.url)||'https://github.com/Vxtzq/CrowdGPT/commits/main';if(!callApi('open_github',u))window.open(u,'_blank','noopener')});
+document.getElementById('upd-view').addEventListener('click',()=>{const u=(_updAvail&&_updAvail.url)||'https://github.com/Vxtzq/CrowdGPT/commits/release';if(!callApi('open_github',u))window.open(u,'_blank','noopener')});
 function canConfigureUpdates(){
     return _updMode!=='managed' && !window.__CROWD_WEB__ && typeof window.pywebview?.api?.set_update_policy==='function';
 }
 function renderFoot(){const f=document.getElementById('app-foot');if(!f)return;const u=window._user;const _us=_updMode==='managed'?' - '+escapeHtml(t('updates_managed')):canConfigureUpdates()?' - <a id="btn-upd">'+escapeHtml(t('upd_settings'))+'</a>':'';if(!u){f.innerHTML='';return}if(u==='anonymous')f.innerHTML=escapeHtml(t('anon_session'))+' <a id="btn-logout">'+escapeHtml(t('login_instead'))+'</a>'+_us;else f.innerHTML=escapeHtml(t('not_user').replace('{u}',u))+' <a id="btn-logout">'+escapeHtml(t('logout'))+'</a>'+_us}
 document.getElementById('app-foot').addEventListener('click',e=>{if(e.target&&e.target.id==='btn-logout'){e.preventDefault();callApi('logout')}if(e.target&&e.target.id==='btn-upd'){e.preventDefault();updShowPolicy()}});
 (function(){const KEY='crowdgpt-user-theme',st=document.getElementById('user-theme'),ov=document.getElementById('look-overlay'),ta=document.getElementById('look-css'),msg=document.getElementById('look-msg');function use(css){st.textContent=css;requestAnimationFrame(drawGraph)}try{use(sanitizeTheme(localStorage.getItem('crowdgpt-user-theme')).css)}catch(e){}function save(css){try{if(css)localStorage.setItem(KEY,css);else localStorage.removeItem(KEY)}catch(e){}}const FKEY='crowdgpt-favicon',fe=document.getElementById('fav-emoji'),ff=document.getElementById('fav-file'),fp=document.getElementById('fav-preview');function setFav(pref,store){if(store){try{if(pref)localStorage.setItem(FKEY,JSON.stringify(pref));else localStorage.removeItem(FKEY)}catch(e){}}if(pref&&pref.type==='image'){const im=new Image();im.onload=()=>{window.favGlyph=im;fp.src=pref.value;fp.hidden=false;window.favRedraw()};im.src=pref.value;return}window.favGlyph=pref?pref.value:'';fp.hidden=true;fp.removeAttribute('src');window.favRedraw()}try{const fv=parseFaviconPref(localStorage.getItem('crowdgpt-favicon'));if(fv&&fv.type==='emoji')fe.value=fv.value;setFav(fv,false)}catch(e){}fe.addEventListener('input',()=>{const v=sanitizeGlyph(fe.value);setFav(v?{type:'emoji',value:v}:null,true)});document.getElementById('fav-clear').addEventListener('click',()=>{fe.value='';msg.textContent='';setFav(null,true)});ff.addEventListener('change',()=>{const f=ff.files[0];ff.value='';if(!f)return;const bad=()=>{msg.textContent=t('fav_bad_file')};if(!/^image\/(png|jpeg|webp)$/.test(f.type)||f.size>2097152){bad();return}const url=URL.createObjectURL(f),im=new Image();im.onload=()=>{URL.revokeObjectURL(url);const cv=document.createElement('canvas');cv.width=cv.height=48;const sz=Math.min(im.width,im.height);cv.getContext('2d').drawImage(im,(im.width-sz)/2,(im.height-sz)/2,sz,sz,0,0,48,48);const pref=parseFaviconPref(JSON.stringify({type:'image',value:cv.toDataURL('image/png')}));if(!pref){bad();return}fe.value='';msg.textContent='';setFav(pref,true)};im.onerror=()=>{URL.revokeObjectURL(url);bad()};im.src=url});document.getElementById('btn-look').addEventListener('click',()=>{ta.value=st.textContent;ta.placeholder=themePlaceholder(document.body.classList.contains('dark'));msg.textContent='';ov.classList.add('show')});document.getElementById('look-close').addEventListener('click',()=>ov.classList.remove('show'));document.getElementById('look-apply').addEventListener('click',()=>{const r=sanitizeTheme(ta.value);use(r.css);save(r.css);ta.value=r.css;msg.textContent=themeApplyMessage(r,document.body.classList.contains('dark'))});document.getElementById('look-reset').addEventListener('click',()=>{use('');save('');ta.value='';msg.textContent=''});document.getElementById('look-copy').addEventListener('click',()=>{const p=buildThemePrompt('',readTokens(document.querySelector('style').textContent));const done=()=>{msg.textContent=t('look_copied')};const legacy=()=>{const x=document.createElement('textarea');x.value=p;document.body.appendChild(x);x.select();try{document.execCommand('copy');done()}catch(e){}x.remove()};if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(p).then(done,legacy);else legacy()})})();
+// Dev mode: the files differ from the signed release (PACKAGE_STATE in client.py). The notice says so and offers
+// the repair, which replaces files and restarts the client: it is asked for twice (button, then confirmation).
+var _pkg=(function(){try{const p=JSON.parse('__PACKAGE_STATE__');return p&&p.state==='dev'&&Array.isArray(p.differs)?p:null}catch(e){return null}})(),_devClosed=false,_devMsg='',_repairBusy=false;
+function canRepair(){return !!_pkg&&_updMode!=='managed'&&canCall('repair')}
+function renderDevNotice(){
+    const box=document.getElementById('dev-notice');
+    box.hidden=!_pkg||_devClosed;
+    if(box.hidden)return;
+    document.getElementById('dev-text').textContent=t('dev_notice').replace('{n}',_pkg.differs.length);
+    document.getElementById('dev-list').textContent=_pkg.differs.join('\n');
+    document.getElementById('repair-body').textContent=t('repair_body').replace('{n}',_pkg.differs.length);
+    // While the page shows training (from Start until the client is idle again) the button is off and says why:
+    // the client refuses a repair then anyway (Api.repair), so the confirmation would lead nowhere.
+    const training=_trainState!=='idle';
+    const button=document.getElementById('dev-repair'),msg=document.getElementById('dev-msg');
+    const text=_devMsg||(training&&canRepair()?'repair_training':'');
+    button.hidden=!canRepair()||_devMsg==='repair_done';
+    button.disabled=_repairBusy||training;
+    msg.textContent=text?t(text):'';
+    msg.hidden=!text;
+}
+function repairResult(data){
+    _repairBusy=false;
+    _devMsg=data&&data.ok?'repair_done':({training:'repair_training',uploading:'repair_uploading',managed:'repair_managed'}[data&&data.code]||'repair_failed');
+    _devClosed=false;
+    renderDevNotice();
+}
+document.getElementById('dev-show').addEventListener('click',()=>{const list=document.getElementById('dev-list');list.hidden=!list.hidden});
+document.getElementById('dev-close').addEventListener('click',()=>{_devClosed=true;renderDevNotice()});
+document.getElementById('dev-repair').addEventListener('click',()=>{if(!_repairBusy&&_trainState==='idle'&&canRepair())document.getElementById('repair-confirm').classList.add('show')});
+document.getElementById('repair-no').addEventListener('click',()=>document.getElementById('repair-confirm').classList.remove('show'));
+document.getElementById('repair-yes').addEventListener('click',async()=>{
+    document.getElementById('repair-confirm').classList.remove('show');
+    if(_repairBusy||_trainState!=='idle'||!canRepair())return;
+    _repairBusy=true;_devMsg='repair_started';renderDevNotice();
+    try { await invokeApi('repair'); }
+    catch(error) { _repairBusy=false;_devMsg=actionErrorKey(error);renderDevNotice(); }
+});
+window.addEventListener('pywebviewready',renderDevNotice);
+document.getElementById('btn-start').addEventListener('click',renderDevNotice);
+document.getElementById('btn-stop').addEventListener('click',renderDevNotice);
+const _devHandleEvent=window.handleEvent;
+window.handleEvent=function(ev,data){_devHandleEvent(ev,data);if(ev==='status'&&data==='idle'&&_devMsg==='repair_training')_devMsg='';if(['started','stopped','start_refused','status','login_success','logged_out'].includes(ev))renderDevNotice()};
+renderDevNotice();
 function escapeHtml(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 window.addEventListener('resize',()=>requestAnimationFrame(drawGraph));
 function updateLogo(){try{const img=document.getElementById('logo-img');if(!img)return;const isDark=document.body.classList.contains('dark');const src=isDark?img.getAttribute('data-dark'):img.getAttribute('data-light');if(src&&src.length>30)img.src=src}catch(e){}}
@@ -1113,11 +1182,18 @@ document.getElementById('motd-close').addEventListener('click',()=>document.getE
 </script>
 <script>
 // Overview dashboard: listens to the same events as the page above, plus 'task', 'task_end' and
-// 'dash' (crowd_dash.py), and draws the overview. Everything here is optional: an error in it is
+// 'dash' (crowdgpt/client/app/dash.py), and draws the overview. Everything here is optional: an error in it is
 // caught, logged to the console, and the controls above keep working.
 (function(){
 const $=id=>document.getElementById(id);
 const S={status:'idle',cur:null,dash:null,loss:[],dl:null,stats:null,gpus:null,backend:null,gpuLive:null};
+const PREF_ACTIVITY='crowdgpt-show-activity',PREF_LMODE='crowdgpt-dz-loss-mode';
+let showActivity=false,lossMode='all',lossRaf=0;
+try{if(localStorage.getItem(PREF_ACTIVITY)==='1')showActivity=true;
+  const lm=localStorage.getItem(PREF_LMODE);if(lm==='all'||lm==='live')lossMode=lm}catch(e){}
+function applyDisplayPrefs(){
+  renderModel();
+}
 const NF=new Intl.NumberFormat('en');
 const fmt=n=>NF.format(n);
 const esc=s=>escapeHtml(s);
@@ -1130,7 +1206,7 @@ const ICON={
   wait:'<svg viewBox="0 0 16 16" class="dz-ic wait"><circle cx="8" cy="8" r="6.5" fill="none"/><path d="M8 4.6V8l2.3 1.6" fill="none"/></svg>',
   info:'<svg viewBox="0 0 16 16" class="dz-ic info"><circle cx="8" cy="8" r="3"/></svg>',
   upd:'<svg viewBox="0 0 16 16" class="dz-ic upd"><circle cx="8" cy="8" r="6.5" fill="none"/><path d="M8 11V5M5.6 7.2L8 4.8l2.4 2.4" fill="none"/></svg>'};
-const BACKEND={cuda:'CUDA',rocm:'ROCm',mps:'Apple MPS',xpu:'Intel XPU',directml:'DirectML',cpu:'CPU'};
+const BACKEND={burn:'Burn (Vulkan)',cuda:'CUDA',rocm:'ROCm',mps:'Apple MPS',xpu:'Intel XPU',directml:'DirectML',cpu:'CPU'};
 const hm=ts=>new Date(ts*1000).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
 const hms=ts=>new Date(ts*1000).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const dmon=d=>d.toLocaleDateString('en-GB',{day:'numeric',month:'short'});
@@ -1149,7 +1225,7 @@ function renderTop(){
     h=cn?cap(cn)+' is '+(pct||0)+'% done':'Training'+(pct!=null?', '+pct+'% done':'');
     const tl=S.stats&&Number(S.stats.time_left);
     lead=isFinite(tl)&&tl>0?'<b>'+plural(Math.round(tl),'minute')+' left</b>, ends about '+hm(Date.now()/1000+tl*60)+'.':'';
-    const dc=S.dash&&S.dash.cur,pw=dc&&c&&dc.taskId===c.taskId?dc.paired:null;   // 'an RTX 3060', from crowd_dash.paired_with
+    const dc=S.dash&&S.dash.cur,pw=dc&&c&&dc.taskId===c.taskId?dc.paired:null;   // 'an RTX 3060', from dash.paired_with
     if(c&&c.poolSize>1)lead+=' Same chunk as '+esc(pw||plural(c.poolSize-1,'other GPU'))+' in your pool, for the cross-check.';
   }else if(bg){const n=chunkName(c.chunk);h=n?'Sending '+n:'Sending your result';lead='The client keeps sending it until the coordinator has it, then takes the next task.'}
   else if(st==='waiting'){h='Waiting for a task';lead='The coordinator hands out the next chunk when a pool is ready.'}
@@ -1172,6 +1248,9 @@ function renderPipe(){pipeBars();
 function updTrain(){
   const tr=S.status==='training'&&S.stats&&S.stats.target>0,pct=tr?Math.min(100,Math.floor(S.stats.step/S.stats.target*100)):null;
   const pe=$('dz-tr-pct'),le=$('dz-tr-left'),bar=$('dz-p-tr');
+  const lossEl=$('dz-l-tr-loss'),lv=S.stats&&S.stats.loss,showL=tr&&lv!=null&&isFinite(lv);
+  if(lossEl)lossEl.textContent=showL?' · loss '+lv.toFixed(4):'';
+  const one=$('dz-loss-one');if(one)one.textContent=lv!=null&&isFinite(lv)?'loss '+lv.toFixed(4):'';
   if(pct==null){pe.textContent='';le.textContent='';return}
   bar.firstElementChild.style.width=Math.min(100,S.stats.step/S.stats.target*100).toFixed(2)+'%';
   pe.textContent=pct+'%';pe.style.left=pct+'%';pe.classList.toggle('out',pct<8);
@@ -1181,7 +1260,7 @@ function updTrain(){
 // S.cur's upload: its own result first (from 'task_end'), then the pool's outcome (from the coordinator)
 function curRes(){
   const c=S.cur,dc=S.dash&&S.dash.cur;let res=c&&c.end?c.end:null;
-  if(c&&dc&&dc.taskId===c.taskId&&(!res||res==='submitted')){if(['ok','part','bad'].includes(dc.result))res=dc.result;else if(dc.result==='pend')res='submitted'}
+  if(c&&dc&&dc.taskId===c.taskId&&(!res||res==='submitted')){if(['ok','part','bad','unk'].includes(dc.result))res=dc.result;else if(dc.result==='pend')res='submitted'}
   return res;
 }
 // The upload before the running task. Its pool usually settles while the next task trains, so the
@@ -1442,12 +1521,14 @@ function renderContrib(){
     tasks.map(x=>'<tr><td>'+esc(dayLabel(x.ts).replace(/^(Today|Yesterday), .*/,'$1'))+', '+hm(x.ts)+'</td><td>'+(Number.isInteger(x.chunk)?fmt(x.chunk):'—')+'</td><td class="n">'+(x.steps?fmt(x.steps):'—')+'</td><td class="n">'+dur(x.dur)+(x.k==='run'?' so far':'')+'</td><td><span class="dz-res"><i class="'+x.k+'"></i>'+esc(RES[x.k]||x.k)+'</span></td></tr>').join('')+'</tbody></table>';
 }
 
-function boardTable(b,nCol){
+// tokens per second, averaged over a whole period: whole numbers from 10 up
+const rate=v=>v==null||!isFinite(v)?'—':v>=10?fmt(Math.round(v)):v.toFixed(1);
+function boardTable(b,nCol,avg){
   if(!b)return personalEmpty('the leaderboard');
   if(!b.rows.length)return '<div class="dz-empty">Nobody yet.</div>';
-  const row=x=>'<tr class="'+(x.me?'me':'')+'"><td>#'+x.r+'</td><td class="name">'+(x.me?'You':esc(x.name))+'</td><td class="n">'+compact(x.tokens)+'</td><td class="n">'+fmt(x.n)+'</td></tr>';
-  return '<table class="dz-tbl"><thead><tr><th></th><th>Name</th><th class="n">Tokens</th><th class="n">'+nCol+'</th></tr></thead><tbody>'+
-    b.rows.map(row).join('')+(b.me?'<tr class="gap"><td colspan="4">⋯</td></tr>'+row(b.me):'')+'</tbody></table>';
+  const row=x=>'<tr class="'+(x.me?'me':'')+'"><td>#'+x.r+'</td><td class="name">'+(x.me?'You':esc(x.name))+'</td><td class="n">'+compact(x.tokens)+'</td>'+(avg?'<td class="n">'+rate(x.rate)+'</td>':'')+'<td class="n">'+fmt(x.n)+'</td></tr>';
+  return '<table class="dz-tbl"><thead><tr><th></th><th>Name</th><th class="n">Tokens</th>'+(avg?'<th class="n">Avg tok/s</th>':'')+'<th class="n">'+nCol+'</th></tr></thead><tbody>'+
+    b.rows.map(row).join('')+(b.me?'<tr class="gap"><td colspan="'+(avg?5:4)+'">⋯</td></tr>'+row(b.me):'')+'</tbody></table>';
 }
 // one table and a period selector, like the website's leaderboard
 let boardMode='all';
@@ -1456,13 +1537,30 @@ function renderBoard(){
   const d=S.dash||{},b=d.board||{},cur=b[{all:'all',week:'week',day:'today'}[boardMode]];
   const nx=new Date();nx.setUTCHours(24,0,0,0);
   $('dz-b-lead').textContent=d.user==='anonymous'?'Sign in with an account to see where you stand.':
-    'Ranked by tokens trained'+(boardMode==='day'?', resets at '+hm(nx.getTime()/1000):boardMode==='week'?', over the last 7 days':'')+'.';
+    'Ranked by tokens trained'+(boardMode==='day'?', resets at '+hm(nx.getTime()/1000):boardMode==='week'?', over the last 7 days':'')+'.'+
+    (boardMode==='all'?'':' Avg tok/s divides the tokens by the time '+(boardMode==='day'?'since 00:00 UTC (an hour at least)':'since the start of those 7 days')+', so hours of steady training count.');
   document.querySelectorAll('#dz-b-tabs button').forEach(x=>{const on=x.dataset.m===boardMode;x.classList.toggle('on',on);x.setAttribute('aria-selected',on)});
-  $('dz-b-table').innerHTML=boardTable(cur,'Tasks');
-  $('dz-b-s').textContent=cur?plural(cur.of,'contributor')+(boardMode==='day'?' today':boardMode==='week'?' this week':''):'';
+  $('dz-b-table').innerHTML=boardTable(cur,'Tasks',boardMode!=='all');
+  const tot=cur&&cur.total;
+  $('dz-b-s').textContent=cur?plural(cur.of,'contributor')+(boardMode==='day'?' today':boardMode==='week'?' this week':'')+
+    (tot?' · everyone: '+rate(tot.rate)+' tok/s'+(tot.steps>0?', '+tot.stepsRate.toFixed(1)+' steps/s':'')+' on average':''):'';
 }
 $('dz-b-tabs').addEventListener('click',e=>{const x=e.target.closest('button[data-m]');if(!x)return;boardMode=x.dataset.m;try{localStorage.setItem('crowdgpt-dz-board',boardMode)}catch(e){}renderBoard()});
+$('dz-n-loss-tabs').addEventListener('click',e=>{const x=e.target.closest('button[data-m]');if(!x)return;lossMode=x.dataset.m==='live'?'live':'all';try{localStorage.setItem(PREF_LMODE,lossMode)}catch(e){}renderLossChart()});
+const _chkAct=$('pref-show-activity');
+if(_chkAct){_chkAct.checked=showActivity;_chkAct.addEventListener('change',e=>{showActivity=e.target.checked;try{localStorage.setItem(PREF_ACTIVITY,showActivity?'1':'0')}catch(e){}applyDisplayPrefs()})}
+$('btn-open-install').addEventListener('click',()=>callApi('open_install_folder'));
 
+// the planned run, at the pace of the last 7 days (crowd_dash.build_goal), in the style of the
+// numbers around it ("64.8B tokens")
+function goalText(g){
+  if(!g)return '';
+  const b=v=>v>=1e9?(v/1e9).toFixed(v>=1e10?0:1)+'B':compact(Math.round(v));
+  if(g.reached)return ' The '+b(g.goal)+' tokens planned for this model are done.';
+  if(g.far||!g.at)return ' At the pace of the last 7 days, '+b(g.goal)+' tokens are more than ten years away.';
+  return ' At the pace of the last 7 days, about '+b(g.perDay)+' a day, '+b(g.goal)+' tokens would be reached around '+
+    new Date(g.at*1000).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'})+'.';
+}
 // The overview's Network card (where the epoch map was): the coordinator's public numbers, with a
 // selector for the model loss per merged round, the hardware in pools, and this task's own loss.
 function renderNetwork(){
@@ -1477,76 +1575,94 @@ function renderNetwork(){
       e&&e.mine?fmt(e.mine)+' of them by you'+(since?' since '+since:''):''),
     cell('Tokens trained',n&&n.tokens!=null?compact(n.tokens):'—',n&&n.users!=null?'by '+plural(n.users,'account'):'',n&&n.repo?n.repo:'')].join('');
   $('dz-n-lead').textContent=n&&n.gpus!=null?(n.gpus===1?'1 GPU is':fmt(n.gpus)+' GPUs are')+' training right now'+(n.pools!=null?', in '+plural(n.pools,'pool')+(n.forming?' and '+fmt(n.forming)+' more forming':''):'')+'.'
-    +(n.users!=null&&n.tokens!=null?' '+plural(n.users,'account')+' have trained '+compact(n.tokens)+' tokens so far.':''):'';
+    +(n.users!=null&&n.tokens!=null?' '+plural(n.users,'account')+' have trained '+compact(n.tokens)+' tokens so far.':'')+goalText((S.dash&&S.dash.goal)||null):'';
   $('dz-n-network').textContent=n&&n.gpus!=null?plural(n.gpus,'GPU'):'';
-  const rs=(S.dash&&S.dash.rounds)||[];
-  const l1=rs.length>1?rs[rs.length-1].loss:null,l0=rs.length>1?rs[0].loss:null;
-  $('dz-n-loss-s').innerHTML=l1!=null?'<b>'+l1.toFixed(2)+'</b> now, '+(l1<=l0?'down':'up')+' from <b>'+l0.toFixed(2)+'</b> over the last '+plural(rs.length-1,'merge'):'';
   const hw=(n&&n.hardware)||[],he=$('dz-n-hw');
   $('dz-n-hw-s').textContent=hw.length?plural(hw.length,'kind')+' of hardware':'';
   if(!hw.length)he.innerHTML='<div class="dz-empty">Loading…</div>';
   else{const max=Math.max(...hw.map(h=>h.gpus),1);
     he.innerHTML=hw.map(h=>'<div title="'+esc(h.key)+'"><span>'+esc(h.label)+'</span><u><i style="width:'+(h.gpus/max*100).toFixed(1)+'%"></i></u><em>'+plural(h.gpus,'client')+', '+plural(h.pools,'pool')+'</em></div>').join('');}
-  if(page==='network')renderLossRounds();
 }
 
 let roundsDrawn=null;
+function renderLossLive(){
+  const el=$('dz-n-loss');if(!el)return;
+  const data=(S.loss||[]).filter(p=>Array.isArray(p)&&isFinite(p[1]));
+  if(data.length<2){el.innerHTML=S.status==='training'?'<div class="dz-empty">Waiting for the next step…</div>':'';roundsDrawn=null;return}
+  const box=el.parentElement,W=Math.max(320,el.clientWidth-36),H=Math.max(120,box&&box.clientHeight?box.clientHeight-14:(Number(el.dataset.h)||170)),L=34,R=8,T=8,B=22;
+  const xs=data.map(p=>p[0]),ys=data.map(p=>p[1]);
+  const lo=Math.min(...ys),hi=Math.max(...ys),span=(hi-lo)||1,x0=Math.min(...xs),x1=Math.max(...xs),xspan=(x1-x0)||1;
+  const X=v=>L+(W-L-R)*(v-x0)/xspan,Y=v=>T+(H-T-B)*(1-(v-lo)/span);
+  let g='';for(let i=0;i<=4;i++){const v=hi-(hi-lo)*i/4,y=Y(v);g+='<line class="grid" x1="'+L+'" x2="'+(W-R)+'" y1="'+y.toFixed(1)+'" y2="'+y.toFixed(1)+'"/><text class="ax" x="'+(L-6)+'" y="'+(y+4).toFixed(1)+'" text-anchor="end">'+v.toFixed(2)+'</text>'}
+  const line=data.map(([s,l])=>X(s).toFixed(1)+','+Y(l).toFixed(1)).join(' ');
+  const ticks=[0,Math.floor((data.length-1)/2),data.length-1].map(i=>'<text class="ax" x="'+X(xs[i]).toFixed(1)+'" y="'+(H-4)+'" text-anchor="'+(i===0?'start':i===data.length-1?'end':'middle')+'">step '+fmt(xs[i])+'</text>').join('');
+  el.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" style="height:'+H+'px" role="img" aria-label="Current training loss">'+g+'<polyline class="line" points="'+line+'"/>'+ticks+'</svg>';
+  roundsDrawn=null;
+}
+function renderLossChart(){
+  const tabs=$('dz-n-loss-tabs');if(tabs)tabs.querySelectorAll('button[data-m]').forEach(b=>{const on=b.dataset.m===lossMode;b.classList.toggle('on',on);b.setAttribute('aria-selected',on?'true':'false')});
+  const head=$('dz-n-loss-s'),note=$('dz-n-loss-note'),title=$('dz-n-loss-h');
+  if(lossMode==='live'){
+    if(title)title.textContent='Model loss during this task';
+    if(note)note.textContent='Live training loss of the current task, one point per step. Lower is better.';
+    const lv=S.stats&&S.stats.loss;
+    if(head)head.innerHTML=lv!=null&&isFinite(lv)?'<b>'+lv.toFixed(2)+'</b> now'+(S.stats.target?' at step '+fmt(S.stats.step)+' of '+fmt(S.stats.target):''):(S.status==='training'?'waiting for the first step':'not training');
+    renderLossLive();
+  }else{
+    if(title)title.textContent='Model loss after each merge';
+    if(note)note.textContent='The line is the average loss the pools reported for each merged round. Lower is better.';
+    const rs=(S.dash&&S.dash.rounds)||[],l1=rs.length>1?rs[rs.length-1].loss:null,l0=rs.length>1?Math.max(rs[0].loss||0,rs[0].hi||0):null;
+    if(head)head.innerHTML=l1!=null?'<b>'+l1.toFixed(2)+'</b> now, '+(l1<=l0?'down':'up')+' from <b>'+l0.toFixed(2)+'</b> over the last '+plural(rs.length-1,'merge'):'';
+    renderLossRounds();
+  }
+}
+function lossRoundValue(r,i){return i===0&&r?Math.max(r.loss||0,r.hi||0):r.loss}
 function renderLossRounds(){
   const rs=(S.dash&&S.dash.rounds)||[],el=$('dz-n-loss');
   if(rs.length<2){el.innerHTML='<div class="dz-empty">Loading…</div>';roundsDrawn=null;return}
-  const box=el.parentElement,W=Math.max(320,el.clientWidth-36),H=Math.max(Number(el.dataset.h)||170,(box?box.clientHeight:0)-14),L=34,R=8,T=8,B=22;
-  const lo=Math.min(...rs.map(r=>r.lo!=null?r.lo:r.loss)),hi=Math.max(...rs.map(r=>r.hi!=null?r.hi:r.loss));
+  const box=el.parentElement,W=Math.max(320,el.clientWidth-36),H=Math.max(120,box&&box.clientHeight?box.clientHeight-14:(Number(el.dataset.h)||170)),L=34,R=8,T=8,B=22;
+  const vals=rs.map(lossRoundValue),lo=Math.min(...vals),hi=Math.max(...vals);
   const y0=Math.floor(lo*2)/2,y1=Math.ceil(hi*2)/2;
   const X=i=>L+(W-L-R)*i/(rs.length-1),Y=v=>T+(H-T-B)*(1-(v-y0)/Math.max(.001,y1-y0));
   let g='';for(let v=y0;v<=y1+1e-9;v+=y1-y0>4?1:.5)g+='<line class="grid" x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(v).toFixed(1)+'" y2="'+Y(v).toFixed(1)+'"/><text class="ax" x="'+(L-6)+'" y="'+(Y(v)+4).toFixed(1)+'" text-anchor="end">'+v.toFixed(1)+'</text>';
-  const band=rs.map((r,i)=>X(i).toFixed(1)+','+Y(r.hi!=null?r.hi:r.loss).toFixed(1)).join(' ')+' '+rs.map((r,i)=>[i,r]).reverse().map(([i,r])=>X(i).toFixed(1)+','+Y(r.lo!=null?r.lo:r.loss).toFixed(1)).join(' ');
-  const line=rs.map((r,i)=>X(i).toFixed(1)+','+Y(r.loss).toFixed(1)).join(' ');
-  const ticks=[0,Math.floor((rs.length-1)/2),rs.length-1].map(i=>'<text class="ax" x="'+X(i).toFixed(1)+'" y="'+(H-4)+'" text-anchor="'+(i===0?'start':i===rs.length-1?'end':'middle')+'">round '+fmt(rs[i].round)+'</text>').join('');
-  el.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" style="height:'+H+'px" role="img" aria-label="Loss per merged round">'+g+'<polygon class="band" points="'+band+'"/><polyline class="line" points="'+line+'"/>'+ticks+
+  const line=vals.map((v,i)=>X(i).toFixed(1)+','+Y(v).toFixed(1)).join(' ');
+  const ticks=[0,Math.floor((rs.length-1)/2),rs.length-1].map(i=>'<text class="ax" x="'+X(i).toFixed(1)+'" y="'+(H-4)+'" text-anchor="'+(i===0?'start':i===rs.length-1?'end':'middle')+'">'+esc(dmon(new Date(rs[i].ts*1000)))+'</text>').join('');
+  el.innerHTML='<svg viewBox="0 0 '+W+' '+H+'" style="height:'+H+'px" role="img" aria-label="Loss per merged round">'+g+'<polyline class="line" points="'+line+'"/>'+ticks+
     '<line class="cross" id="dz-n-cross" y1="'+T+'" y2="'+(H-B)+'" visibility="hidden"/><circle class="dot" id="dz-n-dot" r="4" visibility="hidden"/></svg><div class="dz-tip" id="dz-n-tip" hidden></div>';
-  roundsDrawn={rs,X,Y,W,H,L,R};
+  roundsDrawn={rs,vals,X,Y,W,H,L,R};
   const svg=el.querySelector('svg');
   svg.addEventListener('mousemove',ev=>{const d=roundsDrawn;if(!d)return;const bb=svg.getBoundingClientRect(),x=(ev.clientX-bb.left)*d.W/bb.width;
-    const i=Math.max(0,Math.min(d.rs.length-1,Math.round((x-d.L)/(d.W-d.L-d.R)*(d.rs.length-1)))),r=d.rs[i],cx=d.X(i),cy=d.Y(r.loss);
+    const i=Math.max(0,Math.min(d.rs.length-1,Math.round((x-d.L)/(d.W-d.L-d.R)*(d.rs.length-1)))),r=d.rs[i],v=d.vals[i],cx=d.X(i),cy=d.Y(v);
     const cr=$('dz-n-cross'),dt=$('dz-n-dot'),tp=$('dz-n-tip');cr.setAttribute('x1',cx);cr.setAttribute('x2',cx);cr.setAttribute('visibility','visible');dt.setAttribute('cx',cx);dt.setAttribute('cy',cy);dt.setAttribute('visibility','visible');
-    tp.innerHTML='<b>Round '+fmt(r.round)+'</b>, '+esc(new Date(r.ts*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))+'<br>loss '+r.loss.toFixed(3)+(r.lo!=null?' (pools '+r.lo.toFixed(2)+' to '+r.hi.toFixed(2)+')':'')+(r.deltas?'<br>'+plural(r.deltas,'result')+' merged':'');
+    tp.innerHTML='<b>Round '+fmt(r.round)+'</b>, '+esc(new Date(r.ts*1000).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))+'<br>loss '+v.toFixed(3)+(r.deltas?'<br>'+plural(r.deltas,'result')+' merged':'');
     tp.hidden=false;const px=cx*bb.width/d.W+18;tp.style.left=Math.min(px+12,el.clientWidth-tp.offsetWidth-4)+'px';tp.style.top=(cy*bb.height/d.H+10)+'px'});
   svg.addEventListener('mouseleave',()=>{['dz-n-cross','dz-n-dot'].forEach(id=>$(id).setAttribute('visibility','hidden'));$('dz-n-tip').hidden=true});
 }
 
 function renderPage(){
   renderNavCounts();
-  const f={contrib:renderContrib,network:renderNetwork,board:renderBoard}[page];
+  const f={overview:renderLossChart,contrib:renderContrib,network:renderNetwork,board:renderBoard}[page];
   if(f)try{f()}catch(e){console.warn('[dash]',page,e)}
 }
 
-// the next model update: one square per result the server took in since its last merge (oldest first, so
-// the grid fills column by column), shaded by loss, ours in ink; the model's loss per merge below it
+// the old Next model update activity widget, shown only when "Show activity tab" is ticked
 function renderModel(){
-  const P=S.dash&&S.dash.pending,R=(S.dash&&S.dash.rounds)||[];
-  const num=$('dz-mu-num'),grid=$('dz-mu-grid');
-  if(!P){$('dz-mu-s').textContent='';num.innerHTML='<span>Waiting for the network…</span>';grid.innerHTML='';$('dz-mu-key').hidden=true}
-  else{
-    $('dz-mu-s').textContent='collecting since '+hm(P.since);
-    const res=P.results||[],n=P.n||0;
-    num.innerHTML='<b>'+n.toLocaleString('en-US')+'</b><span>'+(n===1?'result':'results')+' in'+(P.mine?', '+P.mine+' of them yours':'')+'</span>'+
-      '<small>Each square is a chunk that passed the cross-check.'+(P.usual?' An update usually takes about '+P.usual+'.':'')+
-      (n>res.length?' Showing the latest '+res.length+'.':'')+'</small>';
-    const ls=res.map(r=>r.loss).filter(x=>x!=null).sort((a,b)=>a-b),q=f=>ls[Math.floor(f*(ls.length-1))];
-    const lv=x=>x==null||!ls.length?'l3':x<=q(.25)?'l1':x<=q(.5)?'l2':x<=q(.75)?'l3':'l4';
-    const cells=Math.min(210,Math.max(res.length,Math.ceil(Math.max(res.length,P.usual||0)/7)*7));
-    let g='';for(let i=0;i<cells;i++){const r=res[i];
-      g+=r?'<i class="'+(r.mine?'me':lv(r.loss))+(i===res.length-1?' new':'')+'" title="'+hm(r.ts)+(r.loss!=null?', loss '+r.loss.toFixed(2):'')+(r.mine?', yours':'')+'"></i>':'<i></i>'}
-    grid.innerHTML=g;$('dz-mu-key').hidden=!res.length;
-  }
-  const L=R.map(r=>r.loss).filter(x=>typeof x==='number');
-  if(L.length){const a=L[0],z=L[L.length-1];$('dz-mu-loss').textContent=z.toFixed(2);
-    $('dz-mu-from').textContent=L.length>1?(z<=a?'down':'up')+' from '+a.toFixed(2)+' on '+new Date(R[0].ts*1000).toLocaleDateString('en-GB',{day:'numeric',month:'short'}):''}
-  else{$('dz-mu-loss').textContent='—';$('dz-mu-from').textContent=''}
-  if(L.length>1){const lo=Math.min(...L),hi=Math.max(...L),sp=hi-lo||1;
-    $('dz-mu-line').setAttribute('points',L.map((v,i)=>(i/(L.length-1)*300).toFixed(1)+','+(4+(hi-v)/sp*72).toFixed(1)).join(' '));
-    $('dz-mu-cap').innerHTML='<span>'+new Date(R[0].ts*1000).toLocaleDateString('en-GB',{day:'numeric',month:'short'})+'</span><span>the last '+L.length+' updates</span><span>'+hm(R[R.length-1].ts)+'</span>'}
-  else{$('dz-mu-line').setAttribute('points','');$('dz-mu-cap').innerHTML=''}
+  const aw=$('dz-actwidget');if(!aw)return;
+  if(!showActivity){aw.hidden=true;return}
+  aw.hidden=false;
+  const P=S.dash&&S.dash.pending,num=$('dz-mu-num'),grid=$('dz-mu-grid'),key=$('dz-mu-key');
+  if(!P){$('dz-mu-s').textContent='';num.innerHTML='<span>Waiting for the network…</span>';grid.innerHTML='';grid.hidden=true;key.hidden=true;return}
+  $('dz-mu-s').textContent='collecting since '+hm(P.since);
+  const res=P.results||[],n=P.n||0;
+  num.innerHTML='<b>'+n.toLocaleString('en-US')+'</b><span>'+(n===1?'result':'results')+' in'+(P.mine?', '+P.mine+' of them yours':'')+'</span>'+
+    '<small>Each hexagon is a chunk that passed the cross-check.'+(P.usual?' An update usually takes about '+P.usual+'.':'')+
+    (n>res.length?' Showing the latest '+res.length+'.':'')+'</small>';
+  const ls=res.map(r=>r.loss).filter(x=>x!=null).sort((a,b)=>a-b),q=f=>ls[Math.floor(f*(ls.length-1))];
+  const lv=x=>x==null||!ls.length?'l3':x<=q(.25)?'l1':x<=q(.5)?'l2':x<=q(.75)?'l3':'l4';
+  const cells=Math.min(210,Math.max(res.length,Math.ceil(Math.max(res.length,P.usual||0)/7)*7));
+  let g='';for(let i=0;i<cells;i++){const r=res[i];
+    g+=r?'<i class="'+(r.mine?'me':lv(r.loss))+(i===res.length-1?' new':'')+'" title="'+hm(r.ts)+(r.loss!=null?', loss '+r.loss.toFixed(2):'')+(r.mine?', yours':'')+'"></i>':'<i></i>'}
+  grid.innerHTML=g;grid.hidden=false;key.hidden=!res.length;
 }
 function renderUser(){
   const el=$('dz-user');if(!el)return;
@@ -1565,13 +1681,15 @@ function onEvent(ev,data){
   if(ev==='status'){if(data==='downloading')S.dl=null;if(data==='uploading'&&S.cur)S.cur.uploading=true;S.status=data;renderTop();renderPipe();renderStrip();return}
   if(ev==='task'){const o=S.cur;
     if(o&&data&&o.taskId!==data.taskId&&o.end){const r=curRes();S.prev=o.end==='submitted'?{taskId:o.taskId,chunk:o.chunk,k:['ok','part','bad'].includes(r)?r:'pend'}:null}
-    S.cur=Object.assign({},data,{uploading:false,end:null});S.loss=[];S.stats=null;$('progress-bar').style.width='0%';renderTop();renderPipe();return}
+    S.cur=Object.assign({},data,{uploading:false,end:null});S.loss=[];S.stats=null;$('progress-bar').style.width='0%';renderTop();renderPipe();if(page==='overview'&&lossMode==='live')renderLossChart();return}
   if(ev==='task_end'){if(S.cur&&data&&data.taskId===S.cur.taskId)S.cur.end=data.result;renderTop();renderPipe();return}
   if(ev==='stats'||ev==='cal_stats'){
-    S.stats={step:Number(data.step),target:Number(ev==='cal_stats'?data.total:data.target),time_left:Number(data.time_left)};
     const loss=Number(data.loss),step=Number(data.step);
+    S.stats={step:step,target:Number(ev==='cal_stats'?data.total:data.target),time_left:Number(data.time_left),loss:isFinite(loss)?loss:null};
     if(ev==='stats'&&S.status==='training'&&isFinite(loss)&&loss>0){if(!S.loss.length||step!==S.loss[S.loss.length-1][0])S.loss.push([step,loss]);else S.loss[S.loss.length-1][1]=loss;if(S.loss.length>6000)S.loss=S.loss.filter((p,i)=>i%2===0)}
-    renderTop();renderPipe();$('dz-l-tr').style.visibility=S.stats.target>0?'visible':'hidden';return}
+    renderTop();renderPipe();$('dz-l-tr').style.visibility=S.stats.target>0?'visible':'hidden';
+    if(lossMode==='live'&&page==='overview'&&!lossRaf)lossRaf=requestAnimationFrame(()=>{lossRaf=0;if(page==='overview'&&lossMode==='live')renderLossChart()});
+    return}
   if(ev==='overlay_progress'){if(data&&data.total>0)S.dl=Math.min(1,data.done/data.total);if(S.status==='downloading'){renderPipe();renderTop()}return}
   if(ev==='gpus'){S.gpus=data;renderSide();renderPage();return}
   if(ev==='backends'){S.backend=data&&data.current;renderSide();return}
@@ -1583,9 +1701,10 @@ const prev=window.handleEvent;
 window.handleEvent=function(ev,data){prev(ev,data);try{onEvent(ev,data)}catch(e){console.warn('[dash]',ev,e)}};
 if(window.ResizeObserver){
   let rw=0,rh=0;const nv=$('dz-n-loss').parentElement;
-  new ResizeObserver(()=>{const w=nv.clientWidth,h=nv.clientHeight;if(page==='network'&&w&&(Math.abs(w-rw)>8||Math.abs(h-rh)>8)){rw=w;rh=h;renderLossRounds()}}).observe(nv)}
+  new ResizeObserver(()=>{const w=nv.clientWidth,h=nv.clientHeight;if(page==='overview'&&w&&(Math.abs(w-rw)>8||Math.abs(h-rh)>8)){rw=w;rh=h;if(lossMode==='live')renderLossLive();else renderLossRounds()}}).observe(nv)}
 placeBoxes();
 if(document.body.classList.contains('dashboard-active'))placeControls(true);
+applyDisplayPrefs();
 showPage(page);
 setInterval(()=>{try{renderStrip();renderWon()}catch(e){}},30000);
 renderAll();

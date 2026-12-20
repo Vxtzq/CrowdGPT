@@ -1,0 +1,122 @@
+"""Update consent (off / ask / auto), the between-rounds update check (it waits for the upload in flight before it installs), and the look for a newer release while the window is idle"""
+import json, logging, os, threading, time
+import torch
+
+from crowdgpt.client.core import launcher, storage, package_state
+from crowdgpt.client.device import device_state
+from crowdgpt.client.transfer import upload
+
+log = logging.getLogger("client")
+
+
+# ---- update consent (asked once, in the GUI, on a fresh install) ----
+UPDATE_POLICY_FILE = storage.CHECKPOINT_DIR / "update_policy.json"
+GITHUB_URL = "https://github.com/Vxtzq/CrowdGPT"
+_UPDATE_ALIASES = {"a": "off", "off": "off", "never": "off", "no": "off", "0": "off",
+                   "b": "ask", "ask": "ask",
+                   "c": "auto", "auto": "auto", "yes": "auto", "1": "auto"}
+_UPDATE_PROMPTED = set()             # versions already announced this session (ask mode shows each once)
+_UPDATE_APPROVED = threading.Event() # user pressed "Update now" while a round was running: apply at the round boundary
+_REPAIR_RUNNING = threading.Lock()   # held while the dashboard's Repair runs: one at a time, and training does not start
+REPAIR_UPLOAD_WAIT = 600             # seconds a repair waits for the upload in flight before it gives up
+
+def _update_mode():
+    """off | ask | auto | pending. CROWDGPT_UPDATE_POLICY (a/b/c or off/ask/auto) wins, then the saved choice;
+    in dev mode 'auto' becomes 'ask', wherever it came from.
+    Nothing chosen yet: the desktop GUI is 'pending' (no update installs until the user answers the popup);
+    headless/CLI/web/Docker keep the historical behaviour, 'auto'."""
+    env = os.environ.get("CROWDGPT_UPDATE_POLICY", "").strip().lower()
+    mode = _UPDATE_ALIASES.get(env)
+    if not mode:
+        try: mode = _UPDATE_ALIASES.get(str(json.loads(UPDATE_POLICY_FILE.read_text(encoding="utf-8")).get("mode", "")).lower())
+        except Exception: pass
+    mode = mode or ("pending" if device_state._GUI_MODE else "auto")
+    # Dev mode (files that differ from the signed release, see core/package_state.py): an update
+    # would replace the edited files, so it is offered, never installed unasked, whatever was chosen.
+    if mode == "auto" and _dev_mode(): return "ask"
+    return mode
+
+def _dev_mode():
+    return package_state.STATE == "dev"
+
+def _save_update_mode(mode):
+    mode = _UPDATE_ALIASES.get(str(mode).strip().lower())
+    if not mode: return None
+    storage._write_private(UPDATE_POLICY_FILE, json.dumps({"mode": mode, "chosen_at": int(time.time())}))
+    return mode
+
+ROCM_AUTOUPDATE_DEPRECATED = ("CROWDGPT_ROCM_AUTOUPDATE is deprecated. To disable automated updates, use "
+                              "CROWDGPT_NO_UPDATE=1 instead. Auto-updates for ROCm is now supported by default.")
+_ROCM_AUTOUPDATE_WARNED = threading.Event()
+
+def _no_update_env():
+    """True when the environment turns updates off: CROWDGPT_NO_UPDATE=1, or, on a ROCm build of PyTorch
+    only, the deprecated CROWDGPT_ROCM_AUTOUPDATE=0.
+
+    Until 4.23 CROWDGPT_ROCM_AUTOUPDATE gated updates on ROCm by itself (they ran only when it was 1), so
+    ROCm installs made with install.sh never updated. It no longer blocks anything on its own; any value
+    logs the deprecation warning once, and only 0 is read, as a toggle for CROWDGPT_NO_UPDATE=1 on ROCm."""
+    rocm = os.environ.get("CROWDGPT_ROCM_AUTOUPDATE", "").strip()
+    if rocm and not _ROCM_AUTOUPDATE_WARNED.is_set():
+        _ROCM_AUTOUPDATE_WARNED.set()
+        log.warning(ROCM_AUTOUPDATE_DEPRECATED)
+    rocm_off = rocm == "0" and bool(getattr(torch.version, "hip", None))
+    return os.environ.get("CROWDGPT_NO_UPDATE", "").strip() == "1" or rocm_off
+
+def _offer_update(emit):
+    """'Ask' mode: announce a newer signed release once per version; nothing is downloaded or installed."""
+    remote, _hp, _hh = launcher._fetch_remote_version()
+    if not remote or launcher._parse_version(remote) <= launcher._parse_version(launcher.CLIENT_VERSION): return None
+    if remote not in _UPDATE_PROMPTED:
+        _UPDATE_PROMPTED.add(remote)
+        emit('update_available', {"version": remote, "current": launcher.CLIENT_VERSION, "url": GITHUB_URL + "/commits/release"})
+    return remote
+
+def _check_at_start():
+    """A headless start. 'auto': install a newer signed release and restart. 'ask': there is no
+    dashboard to offer it in, so say once, in the log, that one is available and how to install it."""
+    mode = _update_mode()
+    if mode == "auto":
+        if launcher.check_for_update(): launcher._restart_self()
+    elif mode == "ask":
+        remote = _offer_update(lambda *_: None)
+        if remote:
+            how = ("python client.py --repair installs it, keeping your changed files as <name>.bak" if _dev_mode()
+                   else "start once with CROWDGPT_UPDATE_POLICY=auto to install it")
+            log.warning(f"[update] version {remote} is available; this client is {launcher.CLIENT_VERSION}. "
+                        f"The update policy is 'ask', so nothing was installed: {how}.")
+
+def _check_updates_between_rounds(emit, stop=None, resume=lambda: True):
+    """Install a newer release and restart. The task that just ended is usually still uploading, and a restart
+    would kill that upload: the training loops pass `stop` (true once the user wants to stop), and a release that
+    is ready to install then waits for the upload. Without `stop` a running upload leaves the update for later.
+    `resume` says, right before the restart, whether the new client starts training by itself."""
+    try:
+        mode = _update_mode()
+        if mode in ("off", "pending"): return
+        if mode == "ask" and not _UPDATE_APPROVED.is_set():
+            _offer_update(emit); return
+        if upload._upload_active():
+            version = launcher._newer_release()[0] if stop is not None else None
+            if not version: return
+            emit('log', f"🔄 Version {version} is ready: restarting as soon as the upload finishes."); emit('status', 'waiting')
+            while upload._upload_active() and not stop(): time.sleep(0.5)
+            if stop(): return
+        if launcher.check_for_update(): emit('log', "🔄 Updated to a new version — restarting..."); emit('status', 'idle'); time.sleep(2); launcher._restart_self(resume_training=resume())
+    except Exception: pass
+
+def _idle_update_start(api, every=1800.0, first=60.0):
+    """While the window is open and nothing trains, look for a newer release now and then and show the update notice.
+    It never restarts by itself: the user may have stopped training to do something else, and the window would pop up
+    over it. During training the check between tasks does the update. It also waits while Repair runs: a repair reads
+    the release's file list from the shared manifest, and a newer release read in the middle would mix two releases."""
+    def run():
+        time.sleep(first)
+        while True:
+            try:
+                busy = (upload._upload_active() or _REPAIR_RUNNING.locked()
+                        or (api.thread is not None and api.thread.is_alive()))
+                if not busy and _update_mode() in ("ask", "auto"): _offer_update(api.emit)
+            except Exception: pass
+            time.sleep(every)
+    threading.Thread(target=run, daemon=True, name="crowdgpt-idle-update").start()
