@@ -42,7 +42,8 @@ For a separate hardware check with the same test, use a slice with at least 4097
 
 ## Measurements on 21 December 2026
 
-- CPU unit suite on Linux with Burn 0.22.1 and Rust 1.100.1 passed 115 tests. The full checkpoint test is opt-in and ran separately.
+- CPU unit suite on Linux with Burn 0.22.1 and Rust 1.100.1 passed 116 tests. The full checkpoint test is opt-in and ran separately. Two runs produced byte-identical compressed files.
+- A loopback coordinator received the v1.7 headers from the actual CPU executable. An incompatible v1.6 assignment stopped before weight download.
 - The small full-depth model uses width 32, a 128-token vocabulary and two 17-position examples. Across 286 tensors the full graph's relative gradient error against Python was 0.0000164. The checkpointed trainer's one-step update differed by 0.041% in relative L2 at LR 0.0004. All 301 real-shard batch pairs matched the Python hashes.
 - On a full-size v1.7 checkpoint rounded to BF16, CPU training at LR 0.0004 for one 16-position step gave loss 1.612972 in Burn and 1.612932 in PyTorch. The two decoded SPK3 core updates had cosine 0.99874, norm ratio 0.999995 and 99.89% index overlap. Both moved the Engram gate by +0.000400007. The server decoder read 41,457,553 entries including all 151,441 controls. Its Q4 decoder also read 30 Engram rows of width 512.
 - Earlier component checks on an AMD Radeon AI PRO R9700 with ROCm passed 11 DeltaNet forward/backward cases and the small full-graph model. The long DeltaNet case used two heads of width 16. The width-96 case used 129 positions. These checks predate the checkpointed trainer.

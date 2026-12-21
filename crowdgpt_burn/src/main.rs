@@ -73,3 +73,11 @@ fn main() -> ExitCode {
         Command::Task(args) => task::run(&args),
     }
 }
+
+#[test]
+fn cli_accepts_v17_on_both_training_commands() {
+    use clap::CommandFactory;
+    Cli::command().debug_assert();
+    assert!(Cli::try_parse_from(["crowdgpt-burn", "run", "--v17", "--anon"]).is_ok());
+    assert!(Cli::try_parse_from(["crowdgpt-burn", "task", "--v17", "saved.json"]).is_ok());
+}
