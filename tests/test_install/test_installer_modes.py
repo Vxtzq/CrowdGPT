@@ -31,6 +31,7 @@ class RenderHtmlTest(unittest.TestCase):
         self.assertIn('id="full-unavailable"', html)
         self.assertIn('id="btn-everything"', html)
         self.assertIn("STEPS_EVERYTHING", html)
+        self.assertIn('["burn", "step_burn"], ["reqs", "step_reqs"]', html)
         self.assertIn("window.pywebview.api.launch_client()", html)
         self.assertNotIn("window.pywebview.api.launch_burn()", html)
         self.assertIn("flashAvailable", html)
@@ -368,6 +369,56 @@ class VenvStagingTest(unittest.TestCase):
             api._rollback_venv()
             self.assertEqual((final / "bin" / "python").read_text(), "old")
             self.assertFalse((root / ".venv.old").exists())
+
+
+class FlashModeTest(unittest.TestCase):
+    def test_flash_install_runs_requirements_without_torch(self):
+        from pathlib import Path as P
+        events = []
+        finished = []
+        api = object.__new__(installer.InstallerAPI)
+        api.mode = "flash"
+        api.lang = "en"
+        api.os_name = "Linux"
+        api.arch = "x86_64"
+        api.headless = False
+        api.integrate = True
+        api.launch = True
+        api.backend = "vulkan"
+        api.torch_index = ""
+        api.wheel_note = ""
+        api.torch_ver = ""
+        api.rocm_gfx = None
+        api.burn_bin = P("/app/crowdgpt-burn")
+        api.installed_app_dir = P("/app")
+        api.installed_venv_py = P("/app/.venv/bin/python")
+        api.log = lambda *a, **k: None
+        api.subtitle = lambda *a, **k: None
+        api.progress = lambda *a, **k: None
+        api.step = lambda *a, **k: None
+        api.check_system = lambda: events.append("check")
+        api.sync_repo = lambda: events.append("sync")
+        api.detect_burn_hardware = lambda: events.append("detect")
+        api.detect_backend = lambda: events.append("detect")
+        api.create_venv = lambda: events.append("venv")
+        api.install_torch = lambda: events.append("torch")
+        api.install_requirements = lambda: events.append("reqs")
+        api.install_extras = lambda: events.append("extras")
+        api.install_burn = lambda: events.append("burn")
+        api.install_webview_for_client = lambda: events.append("webview")
+        api._promote_venv = lambda: events.append("promote")
+        api.install_integration = lambda: events.append("integrate")
+        api.finalize = lambda: events.append("finalize")
+        api._commit_venv = lambda: events.append("commit")
+        api.finish = lambda ok, title, body="", can_relaunch=False: finished.append((ok, can_relaunch))
+        api._do_install()
+        self.assertEqual(events, [
+            "check", "sync", "detect", "venv", "burn", "reqs",
+            "webview", "promote", "integrate", "finalize", "commit",
+        ])
+        self.assertNotIn("torch", events)
+        self.assertNotIn("extras", events)
+        self.assertEqual(finished[0], (True, True))
 
 
 class EverythingModeTest(unittest.TestCase):
