@@ -1,0 +1,5 @@
+// Copy to Signing.local.xcconfig (ignored by git) and put your team ID here:
+// Xcode > Settings > Accounts, or the OU field of your Apple Development certificate.
+DEVELOPMENT_TEAM = YOURTEAMID
+// If net.crowdgpt.ipad is taken for your team, override it too:
+// PRODUCT_BUNDLE_IDENTIFIER = com.example.crowdgpt

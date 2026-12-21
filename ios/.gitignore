@@ -6,3 +6,10 @@ xcuserdata/
 *.xcuserstate
 /CrowdGPT.xcodeproj/project.xcworkspace/xcuserdata/
 DerivedData/
+# Signing: your team ID, certificates, profiles
+/Signing.local.xcconfig
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.cer
+*.certSigningRequest

@@ -1,0 +1,4 @@
+// Signing for the CrowdGPT target. Your Apple team ID goes in Signing.local.xcconfig,
+// which git ignores: copy Signing.local.xcconfig.example to it and fill in your team.
+DEVELOPMENT_TEAM =
+#include? "Signing.local.xcconfig"

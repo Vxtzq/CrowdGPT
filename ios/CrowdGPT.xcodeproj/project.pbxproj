@@ -23,6 +23,7 @@
 		C06B93016F317D8B42AD4EF0 /* CrowdGPT.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "CrowdGPT.entitlements"; sourceTree = "<group>"; };
 		28F5584D8EC5D7BA4F0F649D /* crowdgpt_core.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = crowdgpt_core.h; path = CrowdGPTCore/include/crowdgpt_core.h; sourceTree = "<group>"; };
 		FCD042863904972BF4F52423 /* build-rust.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = "build-rust.sh"; sourceTree = "<group>"; };
+		A1B2C3D4E5F6A7B8C9D0E1F2 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -63,6 +64,7 @@
 			children = (
 				28F5584D8EC5D7BA4F0F649D /* crowdgpt_core.h */,
 				FCD042863904972BF4F52423 /* build-rust.sh */,
+				A1B2C3D4E5F6A7B8C9D0E1F2 /* Signing.xcconfig */,
 			);
 			name = "Rust client";
 			sourceTree = "<group>";
@@ -224,11 +226,12 @@
 		};
 		EACD6A27D34CB40AF181B70F /* Debug */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1B2C3D4E5F6A7B8C9D0E1F2 /* Signing.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = CrowdGPT/CrowdGPT.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				ENABLE_DEBUG_DYLIB = NO;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/CrowdGPTCore/include";
@@ -268,11 +271,12 @@
 		};
 		44340146C46784F0D7118E72 /* Release */ = {
 			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1B2C3D4E5F6A7B8C9D0E1F2 /* Signing.xcconfig */;
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = CrowdGPT/CrowdGPT.entitlements;
 				CODE_SIGN_STYLE = Automatic;
+				ENABLE_DEBUG_DYLIB = NO;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = "";
 				"EXCLUDED_ARCHS[sdk=iphonesimulator*]" = x86_64;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/CrowdGPTCore/include";
