@@ -15,7 +15,7 @@ import torch
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 from crowdgpt.client.core import launcher
-launcher.bind(dict(CLIENT_FILE=root / "client.py", _DOCTOR_ONLY=True, CLIENT_VERSION="4.40"))
+launcher.bind(dict(CLIENT_FILE=root / "client.py", _DOCTOR_ONLY=True, CLIENT_VERSION="4.41"))
 from crowdgpt.client.model.crowd_v17 import CrowdV17, _v17_GatedDeltaNetAttention
 
 
@@ -38,11 +38,18 @@ def case(batch, length, heads, width):
                 gradients={k: flat(v.grad) for k, v in params.items()})
 
 
-def layout():
-    cfg = dict(modelVersion="v1.7", architecture="CrowdV17", vocabSize=65536, dim=1536,
+def production_config():
+    return dict(modelVersion="v1.7", architecture="CrowdV17", vocabSize=65536, dim=1536,
                numEntryLayers=6, numCoreLayers=8, numExitLayers=6, numLoops=2, maxLoops=3,
                nHeads=16, nKvHeads=4, headDim=96, maxSeqLen=4096, mlpHidden=4352,
-               engramBuckets=683593, engramDim=512, engramLayer=2, effectiveLayers=28)
+               engramBuckets=683593, engramDim=512, engramLayer=2, effectiveLayers=28,
+               ropeTheta=50000., rmsNormEps=1.e-6, qkNorm=True, weightTying=True,
+               useLoopFilm=True, useValueResidual=True, useDeltanet=True,
+               deltanetFullEvery=4, deltanetChunkSize=64, mtpWeight=.2, zLossWeight=.0001)
+
+
+def layout():
+    cfg = production_config()
     with torch.device("meta"):
         model = CrowdV17("CPU", torch.device("meta"), model_cfg=cfg, gpu_layers=0, sl=64)
     sizes = [p.numel() for _, p in model.core_named_parameters()]
