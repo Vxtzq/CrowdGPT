@@ -1737,6 +1737,7 @@ class InstallerAPI:
             for name in (".installed-version", "client.py", "burn_gui.py", ".venv", "venv")
         )
         mode = "full"
+        explicit_mode = False
         stamp = app / ".installed-version"
         if stamp.is_file():
             try:
@@ -1745,9 +1746,10 @@ class InstallerAPI:
                         value = line.split(":", 1)[1].strip().lower()
                         if value in ("flash", "full", "everything"):
                             mode = value
+                            explicit_mode = True
             except OSError:
                 pass
-        if mode != "flash" and any(
+        if not explicit_mode and any(
             (app / name).is_file() for name in ("crowdgpt-burn", "crowdgpt-burn.exe")
         ):
             mode = "flash"

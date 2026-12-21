@@ -283,6 +283,40 @@ class ExistingInstallTest(unittest.TestCase):
             self.assertEqual(state["mode"], "flash")
             self.assertEqual(state["dir"], str(app))
 
+    def test_detects_everything_mode_with_burn_binary(self):
+        from pathlib import Path as P
+        with tempfile.TemporaryDirectory() as d:
+            home = P(d)
+            app = home / ".local" / "share" / "crowdgpt"
+            app.mkdir(parents=True)
+            (app / "client.py").write_text("print('ok')\n")
+            (app / "crowdgpt-burn").write_text("burn\n")
+            (app / ".installed-version").write_text("version: 4.42\nmode:   everything\n")
+            api = object.__new__(installer.InstallerAPI)
+            api.os_name = "Linux"
+            api._flash_supported = lambda: True
+            api._amd_rocm_supported = lambda: True
+            with mock.patch.object(P, "home", return_value=home):
+                state = api.get_install_state()
+            self.assertEqual(state["mode"], "everything")
+
+    def test_infers_flash_when_stamp_has_no_mode(self):
+        from pathlib import Path as P
+        with tempfile.TemporaryDirectory() as d:
+            home = P(d)
+            app = home / ".local" / "share" / "crowdgpt"
+            app.mkdir(parents=True)
+            (app / "client.py").write_text("print('ok')\n")
+            (app / "crowdgpt-burn").write_text("burn\n")
+            (app / ".installed-version").write_text("version: 4.40\n")
+            api = object.__new__(installer.InstallerAPI)
+            api.os_name = "Linux"
+            api._flash_supported = lambda: True
+            api._amd_rocm_supported = lambda: True
+            with mock.patch.object(P, "home", return_value=home):
+                state = api.get_install_state()
+            self.assertEqual(state["mode"], "flash")
+
     def test_uninstall_flow_runs_uninstaller_with_yes(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
