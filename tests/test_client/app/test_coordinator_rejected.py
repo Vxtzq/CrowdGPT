@@ -725,6 +725,7 @@ class GuiLoop(unittest.TestCase):
         self.api.stop_event = threading.Event()
         self.api.auth_token = "tok"; self.api.server_url = SERVER
         self.api.selected_backend = "cpu"; self.api.vram_gb = 0.0
+        self.api.no_tokenizer = True  # Keep the preview loader out of mocked training rounds.
         self.api._check_updates_between_rounds = mock.MagicMock()
         self.rounds = 0
         self.patched = {}
