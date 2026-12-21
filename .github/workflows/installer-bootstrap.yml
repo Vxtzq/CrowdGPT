@@ -9,6 +9,11 @@ concurrency:
 
 on:
   workflow_dispatch:
+    inputs:
+      onefile:
+        description: Build a single executable instead of an onedir folder
+        type: boolean
+        default: true
 
 jobs:
   build:
@@ -65,7 +70,14 @@ jobs:
 
       - name: Build installer bootstrap
         shell: bash
-        run: python scripts/build_installer_bootstrap.py
+        env:
+          ONEFILE: ${{ inputs.onefile && '1' || '0' }}
+        run: |
+          if [[ "$ONEFILE" == "1" ]]; then
+            python scripts/build_installer_bootstrap.py --onefile
+          else
+            python scripts/build_installer_bootstrap.py
+          fi
 
       - name: Show built files
         shell: bash
