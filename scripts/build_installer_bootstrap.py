@@ -112,16 +112,22 @@ def write_windows_version_file(path: Path, version: str) -> None:
 
 
 def main(argv=None) -> int:
+    system = platform.system()
+    default_icon = ""
+    if system == "Windows" and (ROOT / "res" / "icon.ico").is_file():
+        default_icon = str(ROOT / "res" / "icon.ico")
+    elif system == "Darwin" and (ROOT / "res" / "icon.icns").is_file():
+        default_icon = str(ROOT / "res" / "icon.icns")
+
     p = argparse.ArgumentParser(description="Build the CrowdGPT installer bootstrap with PyInstaller")
     p.add_argument("--onefile", action="store_true",
                    help="Build one file (less AV friendly: extracts to temp at runtime)")
     p.add_argument("--windowed", action="store_true", help="Hide the console window")
     p.add_argument("--output-dir", default=str(ROOT / "dist" / "installer-bootstrap"))
     p.add_argument("--name", default=f"CrowdGPT-Installer-{platform_tag()}")
-    p.add_argument("--icon", default="", help="Optional .ico/.icns path")
+    p.add_argument("--icon", default=default_icon, help="Optional .ico/.icns path")
     args = p.parse_args(argv)
 
-    system = platform.system()
     hidden = LINUX_HIDDEN if system == "Linux" else WINDOWS_HIDDEN if system == "Windows" else MACOS_HIDDEN if system == "Darwin" else []
 
     out = Path(args.output_dir)
@@ -139,6 +145,7 @@ def main(argv=None) -> int:
         "--workpath", str(work),
         "--specpath", str(work),
         "--collect-all", "webview",
+        "--collect-all", "certifi",
     ]
     if args.windowed:
         cmd.append("--windowed")
@@ -157,8 +164,11 @@ def main(argv=None) -> int:
         print("Warning: --onefile is more often flagged by antivirus; --onedir is safer.", flush=True)
     subprocess.run(cmd, check=True)
     suffix = ".exe" if system == "Windows" else ""
-    target = out / (args.name + suffix)
-    if args.onefile:
+    if system == "Darwin" and args.windowed:
+        target = out / (args.name + ".app")
+        print(f"Built {target}", flush=True)
+    elif args.onefile:
+        target = out / (args.name + suffix)
         print(f"Built {target}", flush=True)
     else:
         print(f"Built {out / args.name} ({args.name + suffix} inside)", flush=True)

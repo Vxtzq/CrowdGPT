@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import os
 import runpy
+import ssl
 import sys
 import tempfile
 import traceback
@@ -102,6 +103,14 @@ def _validate_installer_source(data: bytes, label: str) -> str:
     return text
 
 
+def _ssl_context():
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
 def _download_latest_installer(dest: Path) -> str:
     parsed = urllib.parse.urlparse(INSTALLER_URL)
     if parsed.scheme != "https" or parsed.hostname != "raw.githubusercontent.com":
@@ -113,7 +122,7 @@ def _download_latest_installer(dest: Path) -> str:
             "Cache-Control": "no-cache",
         },
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with urllib.request.urlopen(req, timeout=30, context=_ssl_context()) as resp:
         status = getattr(resp, "status", 200)
         if status != 200:
             raise RuntimeError(f"GitHub answered HTTP {status}")

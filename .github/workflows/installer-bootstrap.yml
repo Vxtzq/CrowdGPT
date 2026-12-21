@@ -68,7 +68,7 @@ jobs:
               export PREFIX=/opt/py312
               dnf install -y gcc make openssl-devel bzip2-devel libffi-devel \
                 zlib-devel xz-devel sqlite-devel readline-devel ncurses-devel \
-                >/tmp/dnf.log 2>&1
+                libxkbcommon libxkbcommon-x11 >/tmp/dnf.log 2>&1
               cd /tmp
               curl -fsSLO "https://www.python.org/ftp/python/${PYTHON_VERSION}/Python-${PYTHON_VERSION}.tgz"
               tar xzf "Python-${PYTHON_VERSION}.tgz"
@@ -78,7 +78,7 @@ jobs:
               make -j"$(nproc)" >/tmp/make.log 2>&1
               make install >/tmp/install.log 2>&1
               "$PREFIX/bin/python3" -m pip install --upgrade pip >/tmp/pip.log 2>&1
-              "$PREFIX/bin/python3" -m pip install pyinstaller pywebview qtpy \
+              "$PREFIX/bin/python3" -m pip install pyinstaller pywebview qtpy certifi \
                 "PyQt6==6.9.1" "PyQt6-WebEngine==6.9.0" >>/tmp/pip.log 2>&1
               cd /work
               "$PREFIX/bin/python3" scripts/build_installer_bootstrap.py $BUILD_ARGS \
@@ -93,9 +93,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            python -m pip install pyinstaller pywebview pythonnet
+            python -m pip install pyinstaller pywebview certifi pythonnet
           else
-            python -m pip install pyinstaller pywebview
+            python -m pip install pyinstaller pywebview certifi
           fi
 
       - name: Build installer bootstrap
@@ -104,11 +104,14 @@ jobs:
         env:
           ONEFILE: ${{ inputs.onefile && '1' || '0' }}
         run: |
+          ARGS=()
           if [[ "$ONEFILE" == "1" ]]; then
-            python scripts/build_installer_bootstrap.py --onefile
-          else
-            python scripts/build_installer_bootstrap.py
+            ARGS+=(--onefile)
           fi
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            ARGS+=(--windowed)
+          fi
+          python scripts/build_installer_bootstrap.py "${ARGS[@]}"
 
       - name: Show built files
         shell: bash
