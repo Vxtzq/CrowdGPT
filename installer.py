@@ -599,7 +599,7 @@ const STEPS_FULL = [
 ];
 const STEPS_FLASH = [
   ["check", "step_check"], ["git", "step_git"], ["detect", "step_detect"], ["venv", "step_venv"],
-  ["burn", "step_burn"], ["webview", "step_webview"], ["integrate", "step_integrate"], ["finalize", "step_finalize"],
+  ["burn", "step_burn"], ["reqs", "step_reqs"], ["webview", "step_webview"], ["integrate", "step_integrate"], ["finalize", "step_finalize"],
 ];
 const STEPS_EVERYTHING = [
   ["check", "step_check"], ["git", "step_git"], ["detect", "step_detect"], ["venv", "step_venv"],
@@ -2043,7 +2043,7 @@ class InstallerAPI:
     def _do_install(self):
         flash = self.mode == "flash"
         everything = self.mode == "everything"
-        total_steps = 8 if flash else (11 if everything else 10)
+        total_steps = 9 if flash else (11 if everything else 10)
         done = 0
 
         def _begin(sid):
@@ -2076,6 +2076,7 @@ class InstallerAPI:
 
         if flash:
             _begin("burn"); self.subtitle(self._t("sub_burn")); self.install_burn(); _end("burn", "Rust Burn")
+            _begin("reqs"); self.subtitle(self._t("sub_reqs")); self.install_requirements(); _end("reqs")
         else:
             _begin("torch");  self.subtitle(self._t("sub_torch"));  self.install_torch();        _end("torch", self.torch_ver)
             _begin("reqs");   self.subtitle(self._t("sub_reqs"));   self.install_requirements(); _end("reqs")
