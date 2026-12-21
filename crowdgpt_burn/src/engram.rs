@@ -71,11 +71,12 @@ impl Engram {
 
     /// `grad` is the embedding's: the sum passes it on unchanged.
     pub fn backward(&mut self, tokens: &[i64], seq: usize, grad: &[f32]) {
-        for (row, part) in self
-            .rows(tokens, seq)
-            .into_iter()
-            .zip(grad.chunks(self.dim))
-        {
+        self.backward_rows(&self.rows(tokens, seq), grad);
+    }
+
+    pub(crate) fn backward_rows(&mut self, rows: &[usize], grad: &[f32]) {
+        assert_eq!(rows.len() * self.dim, grad.len());
+        for (&row, part) in rows.iter().zip(grad.chunks(self.dim)) {
             let total = self.grads.entry(row).or_insert_with(|| vec![0.0; self.dim]);
             for (total, value) in total.iter_mut().zip(part) {
                 *total += value;

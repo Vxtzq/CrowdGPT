@@ -75,7 +75,7 @@ const LN_EPS: f64 = 1e-5;
 const ROPE_BASE: f32 = 10_000.0;
 
 /// The model's shapes; the default is the one the network trains.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct ModelConfig {
     pub vocab_size: usize,
     pub dim: usize,
@@ -106,6 +106,30 @@ impl Default for ModelConfig {
 }
 
 impl ModelConfig {
+    pub const V17: Self = Self {
+        vocab_size: 65_536,
+        dim: 1536,
+        n_layers: 20,
+        n_heads: 16,
+        n_kv_heads: 4,
+        head_dim: 96,
+        mlp_hidden: 4352,
+        max_seq_len: 4096,
+        engram_rows: 683_593,
+    };
+
+    pub fn is_v17(&self) -> bool {
+        *self == Self::V17
+    }
+
+    pub fn for_training(v17: bool) -> Self {
+        if v17 || std::env::var("CROWDGPT_BURN_V17").as_deref() == Ok("1") {
+            Self::V17
+        } else {
+            Self::default()
+        }
+    }
+
     /// A toy model; its sizes leave partial chunks, and token pairs that share an
     /// engram row, on purpose.
     pub const TINY: Self = Self {
@@ -122,6 +146,9 @@ impl ModelConfig {
 
     /// Weights in the server's flat vector: the head, the blocks and the final norm.
     pub fn base_numel(&self) -> usize {
+        if self.is_v17() {
+            return crate::spk3::BASE;
+        }
         let Self {
             vocab_size,
             dim,
@@ -137,7 +164,12 @@ impl ModelConfig {
     }
 
     pub fn engram_numel(&self) -> usize {
-        self.engram_rows * self.dim
+        self.engram_rows
+            * if self.is_v17() {
+                crate::v17::ENGRAM_DIM
+            } else {
+                self.dim
+            }
     }
 }
 
@@ -267,7 +299,7 @@ impl Schedule {
 pub const NONFINITE_STEP_LIMIT: u32 = 3;
 
 /// `_warmup_lr_scale`; `applied` counts the updates done.
-fn warmup_scale(applied: u32, warmup: u32) -> f64 {
+pub(crate) fn warmup_scale(applied: u32, warmup: u32) -> f64 {
     if warmup == 0 {
         1.0
     } else {
@@ -935,7 +967,10 @@ impl BlockTensors {
         let v = proj(h, self.wv.clone())
             .reshape([b, t, n_kv_heads, head_dim])
             .swap_dims(1, 2);
-        let (cos, sin) = (positions.cos.clone().cast(dtype), positions.sin.clone().cast(dtype));
+        let (cos, sin) = (
+            positions.cos.clone().cast(dtype),
+            positions.sin.clone().cast(dtype),
+        );
         let q = q
             .clone()
             .mul(cos.clone())
@@ -1393,8 +1428,16 @@ impl Model {
             self.ln_f_b.value(&self.device),
         );
         let (norm_w, norm_b) = (
-            if norm_w.dtype() == dtype { norm_w } else { norm_w.cast(dtype) },
-            if norm_b.dtype() == dtype { norm_b } else { norm_b.cast(dtype) },
+            if norm_w.dtype() == dtype {
+                norm_w
+            } else {
+                norm_w.cast(dtype)
+            },
+            if norm_b.dtype() == dtype {
+                norm_b
+            } else {
+                norm_b.cast(dtype)
+            },
         );
         let (norm_w, norm_b) = (
             norm_w.autodiff().require_grad(),

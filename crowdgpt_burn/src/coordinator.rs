@@ -406,6 +406,13 @@ impl Coordinator {
         })
     }
 
+    /// v1.7 tasks and all subsequent upload requests use the 4.41 protocol.
+    /// Keep the legacy client version unchanged in v1.6 mode.
+    pub(crate) fn enable_v17(&mut self) {
+        self.headers
+            .insert("x-client-version", HeaderValue::from_static("4.41"));
+    }
+
     fn url(&self, path: &str) -> String {
         format!("{}{path}", self.urls[0])
     }

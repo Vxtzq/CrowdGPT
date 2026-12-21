@@ -84,6 +84,8 @@ impl From<serde_json::Error> for Stop {
 pub enum Codec {
     /// SPK2 over this share of the positions.
     Sparse(f64),
+    /// Compact SPK2 stream plus all FP32 controls.
+    Spk3,
     /// Dense bf16.
     Off,
 }
@@ -201,10 +203,15 @@ impl Task {
         let cross = &task["crossCheck"];
         // A saved task can bypass coordinator negotiation. Never load a new
         // architecture or silently encode a protected update as SPK2.
-        if [task.get("modelVersion"), task["modelConfig"].get("modelVersion")]
-            .into_iter()
-            .flatten()
-            .any(|v| !matches!(v.as_str(), Some("v1.6" | "1.6")))
+        if config.is_v17() {
+            crate::v17::validate(task)?;
+        } else if [
+            task.get("modelVersion"),
+            task["modelConfig"].get("modelVersion"),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|v| !matches!(v.as_str(), Some("v1.6" | "1.6")))
             || task["modelConfig"]["architecture"] == "CrowdV17"
             || !cross["controlCodec"].is_null()
         {
@@ -302,10 +309,18 @@ impl Task {
             accum,
             lr: target_lr(&cross["targetLr"]),
             warmup: target_warmup(&cross["targetWarmupSteps"]),
-            emb_shared: emb_shared(&task["createdAt"]),
+            emb_shared: if config.is_v17() && emb_shared(&task["createdAt"]) < 1.0 {
+                task["modelConfig"]["embShared"].as_f64().unwrap()
+            } else {
+                emb_shared(&task["createdAt"])
+            },
             ..Schedule::CLIENT
         };
-        let codec = codec(&cross["targetDeltaCodec"], &cross["targetSparseFrac"]);
+        let codec = if cross["controlCodec"] == crate::spk3::TAG {
+            Codec::Spk3
+        } else {
+            codec(&cross["targetDeltaCodec"], &cross["targetSparseFrac"])
+        };
         let engram_codec = EngramCodec::from_server(&cross["targetEngramCodec"]);
         let id = task["taskId"].clone();
         Ok(Self {
@@ -409,6 +424,42 @@ pub struct Trainer {
     pub dir: PathBuf,
 }
 
+// The task loop owns reporting, interruption, delta encoding and upload for both models.
+enum Network {
+    Legacy(Box<Model>),
+    V17(Box<crate::v17::Trainer>),
+}
+
+impl Network {
+    fn base_weights(&self) -> Vec<std::borrow::Cow<'_, [f32]>> {
+        match self {
+            Self::Legacy(m) => m.base_weights(),
+            Self::V17(m) => m.base_weights(),
+        }
+    }
+
+    fn engram(&self) -> Option<&crate::engram::Engram> {
+        match self {
+            Self::Legacy(m) => m.engram(),
+            Self::V17(m) => Some(&m.table),
+        }
+    }
+
+    fn updates(&self) -> u32 {
+        match self {
+            Self::Legacy(m) => m.updates(),
+            Self::V17(m) => m.updates,
+        }
+    }
+
+    fn skipped(&self) -> u32 {
+        match self {
+            Self::Legacy(m) => m.skipped(),
+            Self::V17(_) => 0, // A non-finite value ends a v1.7 task immediately.
+        }
+    }
+}
+
 impl Trainer {
     /// Where `task` trains on this device.
     pub fn place(&self, task: &Task) -> Placed {
@@ -431,46 +482,60 @@ impl Trainer {
         stop: impl Fn() -> bool,
         mut events: impl FnMut(Event),
     ) -> Result<Delta, Stop> {
-        let placed = self.place(task);
         let (memory_gb, batch, seq) = (self.memory_gb, task.batch, task.seq);
-        if placed.predegraded {
-            let estimate = placed.estimate;
-            log::info!(
-                "[COHORT] target bs={batch} exceeds local estimate (bs={estimate}); pre-degrading the head placement"
-            );
-        }
-        if !placed.layout.recompute {
-            log::info!(
-                "[VRAM] activation checkpointing off: the {memory_gb:.1} GB budget leaves room for every layer's \
-                 activations at bs {batch}, seq {seq}"
-            );
-        }
         let mut weights = start.weights()?;
-        let chunks = self.chunks.chunks(placed.loss_chunk);
-        let layout = placement::describe(&placed.layout, task.config.n_layers);
-        log::info!("Placement: {layout}, loss chunk {}", chunks.loss);
-        let mut model = Model::new(
-            task.config,
-            seq,
-            chunks,
-            placed.layout,
-            task.schedule,
-            &self.device,
-            &mut weights,
-        );
-        let dtype = match task.autocast.as_str() {
-            "fp32" => burn::tensor::DType::F32,
-            "bf16" if crate::model::autocast(&self.device) == "bf16" => {
-                burn::tensor::DType::BF16
+        let (mut model, declared, dtype_name) = if task.config.is_v17() {
+            let model = crate::v17::Trainer::new(&mut weights, &self.device, task.schedule);
+            (Network::V17(Box::new(model)), crate::v17::BATCH, "fp32")
+        } else {
+            let placed = self.place(task);
+            if placed.predegraded {
+                let estimate = placed.estimate;
+                log::info!(
+                    "[COHORT] target bs={batch} exceeds local estimate (bs={estimate}); pre-degrading the head placement"
+                );
             }
-            "bf16" => {
-                return Err(Stop::Skip(
-                    "[COHORT] the pool trains in bf16, this device cannot run it".into(),
-                ));
+            if !placed.layout.recompute {
+                log::info!(
+                    "[VRAM] activation checkpointing off: the {memory_gb:.1} GB budget leaves room for every layer's \
+                 activations at bs {batch}, seq {seq}"
+                );
             }
-            _ => crate::model::compute_dtype(&self.device),
+            let chunks = self.chunks.chunks(placed.loss_chunk);
+            let layout = placement::describe(&placed.layout, task.config.n_layers);
+            log::info!("Placement: {layout}, loss chunk {}", chunks.loss);
+            let mut model = Model::new(
+                task.config,
+                seq,
+                chunks,
+                placed.layout,
+                task.schedule,
+                &self.device,
+                &mut weights,
+            );
+            let dtype = match task.autocast.as_str() {
+                "fp32" => burn::tensor::DType::F32,
+                "bf16" if crate::model::autocast(&self.device) == "bf16" => {
+                    burn::tensor::DType::BF16
+                }
+                "bf16" => {
+                    return Err(Stop::Skip(
+                        "[COHORT] the pool trains in bf16, this device cannot run it".into(),
+                    ));
+                }
+                _ => crate::model::compute_dtype(&self.device),
+            };
+            model.set_dtype(dtype);
+            (
+                Network::Legacy(Box::new(model)),
+                placed.estimate,
+                if dtype == burn::tensor::DType::BF16 {
+                    "bf16"
+                } else {
+                    "fp32"
+                },
+            )
         };
-        model.set_dtype(dtype);
         if !weights.is_finished() {
             return Err(Stop::failed("the start weights are longer than the model"));
         }
@@ -483,7 +548,6 @@ impl Trainer {
             "off"
         };
         let (seed, steps) = (task.seed, task.steps);
-        let dtype_name = if dtype == burn::tensor::DType::BF16 { "bf16" } else { "fp32" };
         log::info!(
             "Training: seed {seed}, {steps} micro-steps at batch {batch} | accum {accum} | lr {lr} | warmup {warmup} \
              | {dtype_name} | engram {engram}"
@@ -507,7 +571,15 @@ impl Trainer {
             }
             let (inputs, targets) = windows.batch(step, task.batch);
             let want_preview = step == 0 || (step + 1) % 10 == 0;
-            let (loss, cards) = model.backward_with_preview(&inputs, &targets, task.batch, want_preview);
+            let (loss, cards) = match &mut model {
+                Network::Legacy(m) => {
+                    m.backward_with_preview(&inputs, &targets, task.batch, want_preview)
+                }
+                Network::V17(m) => (
+                    m.backward(&inputs, &targets, task.batch, &stop)?,
+                    Vec::new(),
+                ),
+            };
             let loss = f64::from(loss);
             losses.push(loss);
             update_loss += if loss.is_finite() { loss } else { 0.0 };
@@ -526,14 +598,19 @@ impl Trainer {
             if !cards.is_empty() {
                 events(Event::Preview { step, cards });
             }
-            if model.update_due() || step == task.steps {
+            if step % accum as u64 == 0 || step == task.steps {
                 (update_loss, update_steps) = (0.0, 0);
-                if !model.optimize() && model.abandoned() {
-                    return Err(Stop::Skip(format!(
-                        "Training produced non-finite gradients {} times; abandoning this task without \
+                match &mut model {
+                    Network::V17(m) => m.optimize()?,
+                    Network::Legacy(m) => {
+                        if !m.optimize() && m.abandoned() {
+                            return Err(Stop::Skip(format!(
+                                "Training produced non-finite gradients {} times; abandoning this task without \
                          uploading (a NaN/Inf delta gets the whole subnet banned for 24 h).",
-                        model.skipped()
-                    )));
+                                m.skipped()
+                            )));
+                        }
+                    }
                 }
             }
         }
@@ -569,7 +646,7 @@ impl Trainer {
         }
         events(Event::Status(Status::Uploading));
 
-        let Value::Object(extra) = json!({
+        let Value::Object(mut extra) = json!({
             "paradigm": "backprop",
             "deltaSchema": task.schema(),
             "dilocoInner": 0,
@@ -579,7 +656,7 @@ impl Trainer {
             "actualSeed": task.seed,
             "actualSteps": task.steps,
             "actualBatchSize": task.batch,
-            "declaredBatchSize": placed.estimate,
+            "declaredBatchSize": declared,
             "oomDownscales": 0,
             "lastLoss": losses.last,
             "lossStd": loss_std,
@@ -587,6 +664,9 @@ impl Trainer {
         }) else {
             unreachable!("an object literal")
         };
+        if task.codec == Codec::Spk3 {
+            extra.insert("controlCodec".into(), crate::spk3::TAG.into());
+        }
         let report = Report {
             task_id: task.id.clone(),
             loss,
@@ -625,7 +705,7 @@ fn create_delta(dir: &Path) -> io::Result<(PathBuf, File)> {
 
 /// The delta from `start` to `model`, in the task's codec; returns the header.
 fn write_delta(
-    model: &Model,
+    model: &Network,
     start: &Start,
     task: &Task,
     report: &Report,
@@ -636,6 +716,18 @@ fn write_delta(
     let read = |from: &mut Weights, len| from.take(len, |_| unreachable!("start weights are read"));
     let mut before = start.weights()?;
     let block = match task.codec {
+        Codec::Spk3 => {
+            let lengths: Vec<_> = base.iter().map(|p| p.len()).collect();
+            let mut writer = crate::spk3::Writer::new(&lengths).map_err(Stop::Abort)?;
+            for tensor in &base {
+                let mut delta = read(&mut before, tensor.len());
+                for (value, &new) in delta.iter_mut().zip(tensor.iter()) {
+                    *value = new - *value;
+                }
+                writer.feed(&delta).map_err(Stop::Abort)?;
+            }
+            Some(writer.finish().map_err(Stop::Abort)?)
+        }
         Codec::Sparse(frac) => {
             let mut writer = spk2::Writer::new(task.config.base_numel(), frac);
             for piece in pieces() {
@@ -705,6 +797,9 @@ fn write_delta(
 
 #[derive(clap::Args)]
 pub struct Args {
+    /// Enable experimental Crowd v1.7 FP32 training (also CROWDGPT_BURN_V17=1)
+    #[arg(long)]
+    v17: bool,
     /// The task's metadata, as /fl/task?skip_weights=true gives it
     file: PathBuf,
 
@@ -745,7 +840,7 @@ fn run_file(args: &Args) -> Result<Delta, Stop> {
     let text = fs::read(&args.file)
         .map_err(|error| Stop::failed(format!("{}: {error}", args.file.display())))?;
     let metadata: Value = serde_json::from_slice(&text)?;
-    let config = ModelConfig::default();
+    let config = ModelConfig::for_training(args.v17);
     let task = Task::parse(&metadata, config)?;
     let dir = args
         .out
@@ -893,6 +988,103 @@ pub mod tests {
             parse(&cross(json!({"controlCodec":"v17-fp32-1"}))),
             Err(Stop::Abort(_))
         ));
+    }
+
+    fn v17_metadata() -> Value {
+        let mut meta = cross(json!({
+            "targetOptimizer":"adamw_fp32","targetDeltaNetKernel":"torch",
+            "targetDeltaCodec":"sparse","targetSparseFrac":0.0625,
+            "controlCodec":"v17-fp32-1","targetEngramCodec":"q4",
+            "targetLr":0.0004,"targetWarmupSteps":0
+        }));
+        meta["modelVersion"] = json!("v1.7");
+        meta["modelConfig"] = crate::v17::preset();
+        meta["modelConfig"]["embShared"] = json!(0.1);
+        meta["modelSize"] = json!(661049233);
+        meta["engramParams"] = json!(349999616);
+        meta["createdAt"] = json!(1800000000000_u64);
+        meta["weightFormat"] = json!("bf16");
+        meta["datasetConfig"] = json!({
+            "repoId":"CrowdGPT/CrowdGPT-v2-600B","chunkIdx":650,
+            "totalChunks":830,"tokensPerSample":4097,"tokenBytes":2
+        });
+        meta
+    }
+
+    #[test]
+    fn v17_negotiation_is_strict() {
+        let mut meta = v17_metadata();
+        let parse_v17 = |m: &Value| Task::parse_for(m, ModelConfig::V17, true);
+        let task = parse_v17(&meta).unwrap();
+        assert_eq!(task.codec, Codec::Spk3);
+        assert_eq!(task.seq, 4096);
+        assert_eq!(task.schema(), "embproj1");
+        assert!(parse(&meta).is_err());
+        assert!(parse_v17(&cross(json!({}))).is_err());
+        for (path, value) in [
+            ("/modelConfig/numLoops", json!(3)),
+            ("/modelConfig/useDeltanet", json!(false)),
+            ("/modelSize", json!(657787392)),
+            ("/engramParams", json!(350000640)),
+            ("/datasetConfig/tokenBytes", json!(4)),
+            ("/datasetConfig/chunkIdx", json!(830)),
+            ("/crossCheck/targetDeltaNetKernel", json!("fla")),
+            ("/crossCheck/targetAutocast", json!("bf16")),
+            ("/crossCheck/targetOptimizer", json!("adamw8bit")),
+            ("/crossCheck/targetSparseFrac", json!(0.1)),
+            ("/crossCheck/controlCodec", json!("future")),
+            ("/crossCheck/targetBatchSize", json!(0)),
+        ] {
+            let mut bad = meta.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            assert!(parse_v17(&bad).is_err(), "{path}");
+        }
+        meta["crossCheck"]["controlCodec"] = Value::Null;
+        assert_eq!(parse_v17(&meta).unwrap().codec, Codec::Sparse(0.0625));
+    }
+
+    // Local integration check only. No coordinator, credentials or upload.
+    #[test]
+    #[ignore = "requires local 1B weights and a real uint16 slice, see V17_CHECK.md"]
+    fn full_size_v17_checkpoint() {
+        let dir = PathBuf::from(std::env::var_os("BURN_V17_FIXTURE").unwrap());
+        let mut meta = v17_metadata();
+        meta["crossCheck"]["targetLocalSteps"] = json!(1);
+        meta["crossCheck"]["targetBatchSize"] = json!(1);
+        let c = ModelConfig::V17;
+        let mut task = Task::parse(&meta, c).unwrap();
+        // Keep all production tensors. Limit only the time axis for a CPU smoke check.
+        task.seq = std::env::var("BURN_V17_POSITIONS")
+            .unwrap_or_else(|_| "16".into())
+            .parse()
+            .unwrap();
+        assert!((2..=4096).contains(&task.seq));
+        let selector: Selector = std::env::var("BURN_V17_DEVICE")
+            .unwrap_or_else(|_| "cpu".into())
+            .parse()
+            .unwrap();
+        let start = Start::Files(vec![
+            (dir.join("model_bf16.safetensors"), c.base_numel()),
+            (dir.join("engram_bf16.safetensors"), c.engram_numel()),
+        ]);
+        let bytes = fs::read(dir.join("slice.bin")).unwrap();
+        let ids = data::TokenFormat::U16
+            .decode(&bytes[..2 * (task.seq + 1)])
+            .unwrap();
+        let windows = Windows::new(ids, task.seq + 1, 0).unwrap();
+        let mut engine = trainer(&dir);
+        engine.device = selector.open().unwrap();
+        let delta = engine
+            .run(&task, &start, windows, || false, |_| {})
+            .unwrap();
+        let h: Value = serde_json::from_str(&delta.header).unwrap();
+        println!("{} {}", delta.path.display(), delta.header);
+        assert_eq!(h["controlCodec"], crate::spk3::TAG);
+        assert_eq!(h["baseBytes"], 94836356);
+        assert_eq!(h["engramCodec"], "q4");
+        assert_eq!(h["optimizerSteps"], 1);
+        assert_eq!(h["tokensProcessed"], task.seq);
+        assert!(h["loss"].as_f64().unwrap().is_finite());
     }
 
     /// Expected from client.py's `_parse_target_lr`, `_parse_target_warmup_steps` and `_emb_shared_beta`.

@@ -1,5 +1,5 @@
-//! Small, full-depth FP32 parity model. All operands and activations reside
-//! on one device. The live low-memory trainer does not use this path.
+//! Shared operations for the full-depth reference and the checkpointed trainer.
+pub(crate) mod training;
 use super::{Params, constant, download, forward, relative};
 use burn::tensor::{
     Device, Int, Tensor, TensorData,
@@ -10,6 +10,33 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 type X = Tensor<3>;
+
+fn hashes(tokens: &[i64], t: usize, buckets: usize) -> [Vec<i64>; 2] {
+    let mut two = Vec::new();
+    let mut three = Vec::new();
+    for row in tokens.chunks_exact(t) {
+        let (mut last, mut previous) = (0, 0);
+        for &id in row {
+            let pair = (id * 1_000_003) ^ (last * 2_654_435_761);
+            two.push(pair % buckets as i64);
+            three.push((pair ^ (previous * 1_597_334_677)) % buckets as i64);
+            previous = last;
+            last = id;
+        }
+    }
+    [two, three]
+}
+
+fn cross_entropy(features: X, weight: Tensor<1>, labels: Tensor<3, Int>, z: f32) -> Tensor<1> {
+    let logits = proj(features, weight);
+    let logp = log_softmax(logits.clone(), 2);
+    let logsum = logits.narrow(2, 0, 1).sub(logp.clone().narrow(2, 0, 1));
+    logp.gather(2, labels)
+        .neg()
+        .add(logsum.clone().mul(logsum).mul_scalar(z))
+        .mean()
+}
+
 fn norm(x: X, gain: Tensor<1>) -> X {
     let width = x.dims()[2];
     let inv = x
@@ -55,6 +82,59 @@ fn rope(q: X) -> X {
     .reshape([bh, t, h])
 }
 
+/// Limit score tensors to a query tile and its visible prefix. One full
+/// [16,4096,4096] FP32 attention matrix would be a single 1 GiB allocation.
+fn causal_attention(q: X, k: X, v: X, tile: usize) -> X {
+    let [_, t, h] = q.dims();
+    let mut pieces = Vec::new();
+    for start in (0..t).step_by(tile) {
+        let n = tile.min(t - start);
+        let end = start + n;
+        let mask: Vec<_> = (0..n * end)
+            .map(|i| {
+                if start + i / end >= i % end {
+                    0.0
+                } else {
+                    -1e9
+                }
+            })
+            .collect();
+        let mask = constant(&mask, &q.device()).reshape([1, n, end]);
+        let scores = q
+            .clone()
+            .narrow(1, start, n)
+            .matmul(k.clone().narrow(1, 0, end).swap_dims(1, 2))
+            .div_scalar((h as f32).sqrt())
+            .add(mask);
+        pieces.push(softmax(scores, 2).matmul(v.clone().narrow(1, 0, end)));
+    }
+    Tensor::cat(pieces, 1)
+}
+
+#[test]
+fn attention_tiles_match_one_matrix_including_backward() {
+    let device = Device::flex();
+    let run = |tile| {
+        let input = |bias: f32| {
+            let data: Vec<_> = (0..2 * 13 * 8)
+                .map(|i| (i as f32 * 0.17 + bias).sin())
+                .collect();
+            constant(&data, &device).reshape([2, 13, 8]).require_grad()
+        };
+        let (q, k, v) = (input(0.), input(1.), input(2.));
+        let y = causal_attention(q.clone(), k.clone(), v.clone(), tile);
+        let mut g = y.clone().sum().backward();
+        let mut values = download(y.inner());
+        for x in [q, k, v] {
+            values.extend(download(x.grad_remove(&mut g).unwrap()));
+        }
+        values
+    };
+    for (a, b) in run(5).iter().zip(run(13)) {
+        assert!((a - b).abs() < 1e-5);
+    }
+}
+
 struct Hybrid {
     params: Params,
     heads: usize,
@@ -74,23 +154,15 @@ impl Hybrid {
         let w = self
             .get("engram.table.weight")
             .reshape([self.buckets, self.ed]);
-        let mut two = Vec::new();
-        let mut three = Vec::new();
-        for row in tokens.chunks_exact(t) {
-            let mut last = 0;
-            let mut previous = 0;
-            for &id in row {
-                let pair = (id * 1_000_003) ^ (last * 2_654_435_761);
-                two.push(pair % self.buckets as i64);
-                three.push((pair ^ (previous * 1_597_334_677)) % self.buckets as i64);
-                previous = last;
-                last = id;
-            }
-        }
+        let [two, three] = hashes(tokens, t, self.buckets);
         let dev = w.device();
         let a = embedding(w.clone(), ids(two, b, t, &dev));
         let z = embedding(w, ids(three, b, t, &dev));
-        let y = norm(a.add(z).mul_scalar(0.5), self.get("engram.norm.weight"));
+        self.memory(a.add(z).mul_scalar(0.5))
+    }
+
+    fn memory(&self, x: X) -> X {
+        let y = norm(x, self.get("engram.norm.weight"));
         proj(y, self.get("engram.proj.weight"))
             .mul(self.get("engram.gate").tanh().reshape([1, 1, 1]))
     }
@@ -141,16 +213,7 @@ impl Hybrid {
             } else {
                 *first = Some(v.clone());
             }
-            let mask: Vec<_> = (0..t * t)
-                .map(|i| if i / t >= i % t { 0.0 } else { -1.0e9 })
-                .collect();
-            let mask = constant(&mask, &q.device()).reshape([1, t, t]);
-            let scores = q
-                .matmul(k.swap_dims(1, 2))
-                .div_scalar((h as f32).sqrt())
-                .add(mask);
-            let a = softmax(scores, 2)
-                .matmul(repeat(v))
+            let a = causal_attention(q, k, repeat(v), 256)
                 .reshape([b, nh, t, h])
                 .swap_dims(1, 2)
                 .reshape([b, t, nh * h]);
@@ -161,6 +224,20 @@ impl Hybrid {
         let ff =
             silu(proj(z.clone(), param("gate_proj.weight"))).mul(proj(z, param("up_proj.weight")));
         x.add(proj(ff, param("down_proj.weight")))
+    }
+
+    fn mtp(&self, prior: X, next: X) -> X {
+        let pair = X::cat(
+            vec![
+                norm(prior.clone(), self.get("mtp_head.norm_h.weight")),
+                norm(next, self.get("mtp_head.norm_e.weight")),
+            ],
+            2,
+        );
+        norm(
+            prior.add(proj(pair, self.get("mtp_head.proj.weight"))),
+            self.get("mtp_head.out_norm.weight"),
+        )
     }
 
     fn loss(&self, tokens: &[Vec<i64>], cfg: &Value) -> (Tensor<1>, X) {
@@ -215,13 +292,7 @@ impl Hybrid {
                 .flat_map(|row| row[offset..].iter().copied())
                 .collect();
             let labels = ids(targets, b, t + 1 - offset, &device).reshape([b, t + 1 - offset, 1]);
-            let logits = proj(features, w.clone());
-            let logp = log_softmax(logits.clone(), 2);
-            let logsum = logits.narrow(2, 0, 1).sub(logp.clone().narrow(2, 0, 1));
-            logp.gather(2, labels)
-                .neg()
-                .add(logsum.clone().mul(logsum).mul_scalar(z))
-                .mean()
+            cross_entropy(features, w.clone(), labels, z)
         };
         let main = ce(
             hidden.clone(),
@@ -230,17 +301,7 @@ impl Hybrid {
         );
         let prior = hidden.clone().narrow(1, 0, t - 1);
         let next = emb.narrow(1, 1, t - 1);
-        let pair = X::cat(
-            vec![
-                norm(prior.clone(), self.get("mtp_head.norm_h.weight")),
-                norm(next, self.get("mtp_head.norm_e.weight")),
-            ],
-            2,
-        );
-        let mtp = norm(
-            prior.add(proj(pair, self.get("mtp_head.proj.weight"))),
-            self.get("mtp_head.out_norm.weight"),
-        );
+        let mtp = self.mtp(prior, next);
         (
             main.add(ce(mtp, 2, 0.).mul_scalar(cfg["mtpWeight"].as_f64().unwrap() as f32)),
             hidden,

@@ -42,7 +42,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Compare a v1.7 Gated DeltaNet block with an offline Python reference.
+    /// Compare the v1.7 trainer, Gated DeltaNet and data order with Python offline.
     V17Check(v17::Args),
     /// Tokens/s of the training step, as tools/bench_throughput.py reports it
     Bench(bench::Args),

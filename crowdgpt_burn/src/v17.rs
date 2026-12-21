@@ -1,4 +1,4 @@
-//! Offline Crowd v1.7 checks. No task requests, model downloads or submissions.
+//! Crowd v1.7 FP32 training and offline Python parity checks.
 use crate::{
     data::{TokenFormat, Windows},
     devices::Selector,
@@ -6,6 +6,90 @@ use crate::{
     spk3,
 };
 mod hybrid;
+mod layout;
+pub(crate) use hybrid::training::Trainer;
+pub const ENGRAM_DIM: usize = 512;
+// Serialize sequences within a microbatch. The strict pool's default is two.
+pub const BATCH: usize = 2;
+
+pub(crate) fn preset() -> Value {
+    json!({
+        "architecture":"CrowdV17","modelVersion":"v1.7",
+        "vocabSize":65536,"dim":1536,"nLayers":20,
+        "numEntryLayers":6,"numCoreLayers":8,"numExitLayers":6,
+        "numLoops":2,"maxLoops":3,"effectiveLayers":28,
+        "nHeads":16,"nKvHeads":4,"headDim":96,"mlpHidden":4352,
+        "maxSeqLen":4096,"ropeTheta":50000.0,"rmsNormEps":1e-6,
+        "qkNorm":true,"useLoopFilm":true,"useValueResidual":true,
+        "useDeltanet":true,"deltanetFullEvery":4,"deltanetChunkSize":64,
+        "weightTying":true,"mtpWeight":0.2,"zLossWeight":1e-4,
+        "engramBuckets":683593,"engramDim":ENGRAM_DIM,"engramLayer":2
+    })
+}
+
+/// Check both saved tasks and negotiated ones before fetching any checkpoint.
+/// The server's "torch" selects the reference recurrence, never the FLA variant.
+pub(crate) fn validate(task: &Value) -> Result<(), crate::task::Stop> {
+    use crate::{model::ModelConfig, task::Stop};
+    let model = &task["modelConfig"];
+    let data = &task["datasetConfig"];
+    let cross = &task["crossCheck"];
+    let expected = preset();
+    for (key, value) in expected.as_object().unwrap() {
+        if &model[key] != value && !(value.is_number() && value.as_f64() == model[key].as_f64()) {
+            return Err(Stop::Abort(format!("Unsupported v1.7 modelConfig.{key}")));
+        }
+    }
+    if task["modelVersion"] != "v1.7"
+        || task["modelSize"] != ModelConfig::V17.base_numel()
+        || task["engramParams"] != ModelConfig::V17.engram_numel()
+        || task["weightFormat"] != "bf16"
+        || data["tokenBytes"] != 2
+        || data["tokensPerSample"] != 4097
+        || data["repoId"].as_str().is_none_or(str::is_empty)
+        || data["chunkIdx"]
+            .as_u64()
+            .zip(data["totalChunks"].as_u64())
+            .is_none_or(|(i, n)| i >= n)
+    {
+        return Err(Stop::Abort(
+            "Incompatible Crowd v1.7 checkpoint or dataset metadata".into(),
+        ));
+    }
+    if !matches!(cross["targetAutocast"].as_str(), Some("fp32" | "any"))
+        || !matches!(
+            cross["targetOptimizer"].as_str(),
+            Some("adamw32" | "adamw_fp32" | "any")
+        )
+        || cross["targetDeltaNetKernel"] != "torch"
+        || !matches!(cross["targetBatchSize"].as_u64(), Some(1..=2))
+        || !matches!(cross["targetEngramCodec"].as_str(), Some("q4" | "bf16"))
+        || cross["targetLocalSteps"]
+            .as_u64()
+            .is_none_or(|n| n == 0 || n > u32::MAX as u64)
+        || cross["targetLr"]
+            .as_f64()
+            .is_none_or(|lr| lr <= 0. || lr > 0.01)
+        || cross["targetWarmupSteps"].as_u64().is_none_or(|n| n > 32)
+        || model["embShared"]
+            .as_f64()
+            .is_none_or(|beta| !(0.0..=1.0).contains(&beta))
+    {
+        return Err(Stop::Abort("Unsupported v1.7 pool. Burn requires FP32 AdamW, reference DeltaNet and a fixed batch of one or two.".into()));
+    }
+    if cross["targetDeltaCodec"] != "sparse"
+        || cross["targetSparseFrac"]
+            .as_f64()
+            .is_none_or(|f| f <= 0. || f > 1.)
+        || (!cross["controlCodec"].is_null()
+            && (cross["controlCodec"] != spk3::TAG || cross["targetSparseFrac"] != 0.0625))
+    {
+        return Err(Stop::Abort(
+            "Unsupported v1.7 delta codec or density".into(),
+        ));
+    }
+    Ok(())
+}
 use burn::tensor::{
     Device, Tensor,
     activation::{sigmoid, silu},
@@ -228,6 +312,15 @@ fn execute(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     for case in cases {
         check(case, &device)?;
     }
+    let lengths: Vec<usize> = serde_json::from_value(fixture["lengths"].clone())?;
+    if layout::tensors(crate::model::ModelConfig::V17, ENGRAM_DIM)
+        .iter()
+        .map(|(_, n)| *n)
+        .ne(lengths.iter().copied())
+    {
+        return Err("production checkpoint does not match Python tensor boundaries".into());
+    }
+    hybrid::training::check(&fixture["model"], &device)?;
     hybrid::check_model(&fixture["model"], &device)?;
     if let Some(path) = args.shard {
         let bytes = std::fs::read(path)?;
@@ -256,7 +349,6 @@ fn execute(args: Args) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         println!("301 input/label batch pairs matched");
     }
     if let Some(path) = args.spk3_output {
-        let lengths: Vec<usize> = serde_json::from_value(fixture["lengths"].clone())?;
         spk3::write_test_vector(&lengths, &path)?;
     }
     println!(

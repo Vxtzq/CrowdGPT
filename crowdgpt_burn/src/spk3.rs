@@ -1,9 +1,10 @@
-//! Offline writer for the opt-in v17-fp32-1 protocol in server draft 112.
+//! Protected control tensors for the negotiated v17-fp32-1 protocol.
 use crate::spk2;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-const BASE: usize = 661_049_233;
+pub const TAG: &str = "v17-fp32-1";
+pub const BASE: usize = 661_049_233;
 const CONTROLS: usize = 151_441;
 const LAYOUT: &str = "4c422274e2b2d4f754664c1a5d03599ed083872ca3251a007f655e26cd8095ab";
 const BLOCK_BYTES: usize = 94_836_356;

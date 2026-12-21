@@ -32,6 +32,9 @@ const STALE_DELTA: Duration = Duration::from_secs(60 * 60);
 
 #[derive(clap::Args)]
 pub struct Args {
+    /// Enable experimental Crowd v1.7 FP32 training (also CROWDGPT_BURN_V17=1)
+    #[arg(long)]
+    v17: bool,
     /// Coordinator URL
     #[arg(long, default_value = DEFAULT_SERVER)]
     server: String,
@@ -211,8 +214,12 @@ impl Client {
             self.trainer.memory_gb,
             devices::is_cpu(&self.trainer.device),
         );
-        let batch =
-            placement::recommend_batch_size(&self.config, memory_gb, self.config.max_seq_len, cpu);
+        let v17 = self.config.is_v17();
+        let batch = if v17 {
+            crate::v17::BATCH
+        } else {
+            placement::recommend_batch_size(&self.config, memory_gb, self.config.max_seq_len, cpu)
+        };
         let headers = [
             ("x-client-backend", self.backend.to_owned()),
             ("x-client-batch-size", batch.to_string()),
@@ -223,7 +230,15 @@ impl Client {
             ("x-client-oom-downscales", "0".into()),
             ("x-client-vram-gb", format!("{memory_gb:.2}")),
             ("x-client-gpu-name", self.gpu.clone()),
-            ("x-client-autocast", model_mod::autocast(&self.trainer.device).into()),
+            (
+                "x-client-autocast",
+                if v17 {
+                    "fp32"
+                } else {
+                    model_mod::autocast(&self.trainer.device)
+                }
+                .into(),
+            ),
             ("x-client-optim", "adamw32".into()),
             ("x-client-optim-can-fp32", "1".into()),
             ("x-client-optim-can-8bit", "0".into()),
@@ -240,7 +255,19 @@ impl Client {
             .throughput
             .reported()
             .map(|rate| ("x-client-tokens-per-sec", format!("{rate:.0}")));
-        let headers = headers.into_iter().chain(measured);
+        let capabilities = v17.then(|| {
+            [
+                ("x-client-model-versions", "v1.7".to_string()),
+                ("x-client-deltanet-kernel", "torch".to_string()),
+                ("x-client-spk3", crate::spk3::TAG.to_string()),
+                ("x-client-batch-size-v17", batch.to_string()),
+                ("x-client-batch-size-declared-v17", batch.to_string()),
+            ]
+        });
+        let headers = headers
+            .into_iter()
+            .chain(measured)
+            .chain(capabilities.into_iter().flatten());
         headers
             .filter_map(|(name, value)| {
                 Some((
@@ -421,7 +448,11 @@ impl Client {
         log::info!(
             "[COHORT] chunk {chunk}: {count} windows for {steps} steps x bs {batch}, in the pool's order"
         );
-        self.declared = Some(self.trainer.place(&task).estimate);
+        self.declared = Some(if task.config.is_v17() {
+            crate::v17::BATCH
+        } else {
+            self.trainer.place(&task).estimate
+        });
 
         let task_id = task.id.clone();
         let (trainer, stop) = (Arc::clone(&self.trainer), heartbeat.end.clone());
@@ -643,7 +674,7 @@ async fn start(args: &Args) -> Exit {
         args.server
     );
     let memory_gb = args.placement.memory(&device);
-    let (coordinator, http) = match (
+    let (mut coordinator, http) = match (
         Coordinator::new(&args.server, token.as_deref(), &device_id),
         net::client(),
     ) {
@@ -660,7 +691,13 @@ async fn start(args: &Args) -> Exit {
     let control = Control::default();
     quit_on_signals(&control);
     open_dashboard(args, &dir, backend, &control);
-    let config = ModelConfig::default();
+    let config = ModelConfig::for_training(args.v17);
+    if config.is_v17() {
+        coordinator.enable_v17();
+        log::warn!(
+            "Experimental Crowd v1.7 training: FP32, host AdamW, reference DeltaNet. Full-context device support is still under validation."
+        );
+    }
     let trainer = Trainer {
         device,
         chunks: args.chunks,
@@ -678,12 +715,16 @@ async fn start(args: &Args) -> Exit {
         backend,
         throughput: Throughput {
             path: dir.join("throughput.json"),
-            key: format!("{backend}|{gpu}"),
+            key: if config.is_v17() {
+                format!("v1.7|{backend}|{gpu}")
+            } else {
+                format!("{backend}|{gpu}")
+            },
         },
         gpu,
         declared: None,
         uploader: Uploader::default(),
-        prefetch: true,
+        prefetch: !config.is_v17(),
         control,
     };
     let (exit, reason) = client.rounds(args.rounds).await;
@@ -757,6 +798,26 @@ mod tests {
             prefetch: false,
             control: Control::default(),
         }
+    }
+
+    #[test]
+    fn v17_capabilities_are_opt_in() {
+        let dir = scratch("v17-headers");
+        let server = Server::new(|_| fake::Reply::new(404, ""));
+        let mut c = client(&server, &dir);
+        let legacy = c.hardware();
+        assert!(!legacy.contains_key("x-client-model-versions"));
+        assert!(!legacy.contains_key("x-client-spk3"));
+        c.config = ModelConfig::V17;
+        let h = c.hardware();
+        assert_eq!(h["x-client-backend"], "BURN-CPU");
+        assert_eq!(h["x-client-model-versions"], "v1.7");
+        assert_eq!(h["x-client-deltanet-kernel"], "torch");
+        assert_eq!(h["x-client-spk3"], "v17-fp32-1");
+        assert_eq!(h["x-client-autocast"], "fp32");
+        assert_eq!(h["x-client-batch-size-v17"], "2");
+        assert_eq!(h["x-client-batch-size-declared-v17"], "2");
+        fs::remove_dir_all(dir).ok();
     }
 
     const CHUNK: &str = "/datasets/Vxtzq/CrowdGPT/resolve/main/chunks/chunk_0000.bin";
