@@ -42,7 +42,7 @@ Crowd-v1.6 is a 658M-parameter decoder with 24 layers, the Qwen3 tokenizer and a
 
 <p align="center">
   <img
-    src="./docs/benchmarks/benchmarks4.webp"
+    src="./docs/benchmarks/benchv16.webp"
     alt="Crowd-v1.6 benchmark results"
     width="100%"
     style="width: 100%; max-width: 100%; height: auto; display: block; border-radius: 12px;"
