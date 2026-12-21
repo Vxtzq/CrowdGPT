@@ -51,12 +51,53 @@ pub struct Step {
     pub round: u64,
 }
 
+/// What an embedding app hears about the run (the iPadOS app), besides the dashboard or
+/// the log lines: see [`observe`].
+#[derive(Clone, Debug)]
+pub enum Event<'a> {
+    Status(Status),
+    Paused(bool),
+    /// A download's bytes so far, of the total.
+    Progress { done: u64, total: u64 },
+    Step(Step),
+    /// A delta reached the coordinator; whether it counted it.
+    Submitted { counted: bool },
+    Log { level: &'static str, message: &'a str },
+}
+
+/// Called with every [`Event`], from whichever thread the run is on.
+pub type Observer = Box<dyn Fn(&Event) + Send + Sync>;
+
+static OBSERVER: RwLock<Option<Observer>> = RwLock::new(None);
+
+/// Hands every following event to `observer`, or stops with `None`.
+#[allow(dead_code)] // the iPadOS app's (ios/), not the command line's
+pub fn observe(observer: Option<Observer>) {
+    *OBSERVER.write().unwrap_or_else(PoisonError::into_inner) = observer;
+}
+
+fn notify(event: &Event) {
+    if let Some(observer) = OBSERVER
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+    {
+        observer(event);
+    }
+}
+
+/// The coordinator's verdict on an upload.
+pub fn submitted(counted: bool) {
+    notify(&Event::Submitted { counted });
+}
+
 static DASHBOARD: RwLock<Option<Arc<Dashboard>>> = RwLock::new(None);
 static SHOWN: Mutex<Shown> = Mutex::new(Shown {
     step: None,
     step_line: None,
     progress: None,
     progress_line: None,
+    observed_progress: None,
 });
 
 /// When each kind of event was last shown.
@@ -65,6 +106,7 @@ struct Shown {
     step_line: Option<Instant>,
     progress: Option<Instant>,
     progress_line: Option<Instant>,
+    observed_progress: Option<Instant>,
 }
 
 fn dashboard() -> Option<Arc<Dashboard>> {
@@ -112,6 +154,7 @@ fn due(last: &mut Option<Instant>, every: Duration) -> bool {
 }
 
 pub fn status(status: Status) {
+    notify(&Event::Status(status));
     match dashboard() {
         Some(dashboard) => dashboard.status(status),
         None => log::info!("[status] {}", status.name()),
@@ -119,6 +162,7 @@ pub fn status(status: Status) {
 }
 
 pub fn paused(paused: bool) {
+    notify(&Event::Paused(paused));
     if let Some(dashboard) = dashboard() {
         dashboard.paused(paused);
     }
@@ -147,6 +191,9 @@ impl Drop for Showing {
 /// A download's bytes so far, of `total`: on the dashboard four times a second, as a line
 /// every 5 s.
 pub fn progress(done: u64, total: u64) {
+    if done >= total || due(&mut shown().observed_progress, Duration::from_millis(250)) {
+        notify(&Event::Progress { done, total });
+    }
     if let Some(dashboard) = dashboard() {
         if due(&mut shown().progress, Duration::from_millis(250)) {
             dashboard.progress(done, total);
@@ -169,6 +216,7 @@ pub fn step(step: Step) {
     if !due(&mut shown().step, Duration::from_millis(250)) && !last {
         return;
     }
+    notify(&Event::Step(step));
     if let Some(dashboard) = dashboard() {
         return dashboard.step(step);
     }
@@ -212,6 +260,10 @@ impl Log for Logger {
             return;
         }
         let message = record.args().to_string();
+        notify(&Event::Log {
+            level: level_name(record.level()),
+            message: &message,
+        });
         match dashboard() {
             Some(dashboard) => dashboard.log(record.level(), message),
             None => {

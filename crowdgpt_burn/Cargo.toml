@@ -7,6 +7,11 @@ license-file = "../LICENSE"
 description = "CrowdGPT training backend on Burn: Vulkan/Metal/WebGPU GPUs that PyTorch cannot drive"
 publish = false
 
+[features]
+# Only Burn's Metal and CPU backends, as the iPadOS app (ios/CrowdGPTCore) builds this
+# code; it turns on there. CUDA, ROCm and Vulkan then report that they are unavailable.
+ipados = []
+
 [dependencies]
 burn = { version = "0.22.1", features = ["cuda", "rocm", "vulkan", "metal", "flex", "fusion", "autotune"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -25,5 +30,5 @@ sha2 = "0.11"
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
 tokio = { version = "1", features = ["fs", "io-util", "rt", "signal", "time"] }
 
-[target.'cfg(not(target_os = "macos"))'.dependencies]
+[target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
 ash = "0.38"

@@ -4,10 +4,10 @@
 //! On Linux/Windows the GPU figure comes from Vulkan; on macOS it follows
 //! client.py's unified-memory share of physical RAM.
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 use std::ffi::CStr;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 use ash::vk;
 use burn::tensor::Device;
 use sysinfo::{MemoryRefreshKind, RefreshKind, System};
@@ -15,7 +15,7 @@ use sysinfo::{MemoryRefreshKind, RefreshKind, System};
 use crate::placement::{self, UNMEASURED_GB};
 
 /// What a GPU's driver reports.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 struct Gpu {
     total: u64,
     free: u64,
@@ -31,7 +31,11 @@ pub fn measure(device: &Device) -> f64 {
     if device.identity().is_some() {
         return macos_gb(&system);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "ios")]
+    if device.identity().is_some() {
+        return ios_gb();
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     {
         let gpu = device.identity().and_then(|identity| {
             let pci = identity.physical.and_then(|physical| physical.pci_address);
@@ -78,10 +82,24 @@ fn macos_gb(system: &System) -> f64 {
     (usable * 100.0).round() / 100.0
 }
 
+/// iPadOS and iOS: what the system still lets this app allocate
+/// (`os_proc_available_memory`, which the increased-memory-limit entitlement
+/// raises), minus the safety margin. The GPU shares this memory, so it is
+/// the whole budget.
+#[cfg(target_os = "ios")]
+fn ios_gb() -> f64 {
+    unsafe extern "C" {
+        fn os_proc_available_memory() -> usize;
+    }
+    // SAFETY: a plain query of libSystem, with no arguments (iOS 13 and later).
+    let available = unsafe { os_proc_available_memory() } as u64;
+    placement::cpu_gb(available)
+}
+
 /// The largest device-local heap of the Vulkan device at `pci` (or, without a
 /// PCI address, named `name`). Its free memory is the budget left to this
 /// process (`VK_EXT_memory_budget`), or the whole heap without that extension.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 fn vulkan(name: &str, pci: Option<(u32, u8, u8, u8)>) -> Result<Gpu, String> {
     // SAFETY: the loader is the system's Vulkan; nothing it returns outlives the instance.
     let entry =
@@ -101,7 +119,7 @@ fn vulkan(name: &str, pci: Option<(u32, u8, u8, u8)>) -> Result<Gpu, String> {
     found
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 fn find(
     instance: &ash::Instance,
     name: &str,

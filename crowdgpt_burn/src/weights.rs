@@ -193,6 +193,16 @@ fn tensor(path: &Path, len: usize) -> Result<Stream> {
 
 /// client.py's `CHECKPOINT_DIR`, where its installer puts it.
 pub fn checkpoint_dir() -> Option<PathBuf> {
+    // iPadOS and iOS: the app's own Application Support, inside its sandbox.
+    if cfg!(target_os = "ios") {
+        return Some(
+            dirs::home_dir()?
+                .join("Library")
+                .join("Application Support")
+                .join("CrowdGPT")
+                .join("checkpoints"),
+        );
+    }
     let app = if cfg!(any(target_os = "macos", windows)) {
         "CrowdGPT"
     } else {

@@ -1,0 +1,49 @@
+# The crowdgpt-burn client as a static library for the iPadOS app (../CrowdGPT).
+# It compiles crowdgpt_burn/src itself (see src/lib.rs), with only the Burn
+# backends an iPad has: Metal for training, flex (CPU) as a fallback.
+[package]
+name = "crowdgpt-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license-file = "../../LICENSE"
+description = "crowdgpt-burn as a static library for the CrowdGPT iPadOS app"
+publish = false
+
+[lib]
+name = "crowdgpt_core"
+path = "src/lib.rs"
+crate-type = ["staticlib", "rlib"]
+
+[features]
+default = ["ipados"]
+# crowdgpt_burn/src's switch for a build with only Metal and the CPU (see devices.rs).
+ipados = []
+
+[dependencies]
+burn = { version = "0.22.1", features = ["metal", "flex", "fusion", "autotune"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+clap = { version = "4", features = ["derive"] }
+dirs = "7"
+flate2 = "1"
+half = "2"
+log = "0.4"
+ratatui = "0.30"
+rand_mt = { version = "6", default-features = false }
+# Apple's TLS (Security.framework) rather than a C crypto library cross-compiled for iOS.
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "http2", "charset", "system-proxy"] }
+rpassword = "7"
+safetensors = "0.8"
+serde_json = "1"
+sha2 = "0.11"
+sysinfo = { version = "0.39", default-features = false, features = ["system"] }
+tokio = { version = "1", features = ["fs", "io-util", "rt", "signal", "time"] }
+
+# Only to run this crate's tests on a Linux or Windows machine: memory.rs reads Vulkan there.
+[target.'cfg(not(any(target_os = "macos", target_os = "ios")))'.dependencies]
+ash = "0.38"
+
+[profile.release]
+debug = "line-tables-only"
+lto = "thin"
+codegen-units = 4

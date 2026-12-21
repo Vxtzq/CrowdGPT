@@ -67,22 +67,30 @@ impl Selector {
             Self::Rocm => "BURN-ROCM",
             Self::Vulkan => "BURN-VULKAN",
             Self::Metal => "BURN-METAL",
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             Self::Auto | Self::Gpu(_) => "BURN-METAL",
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             Self::Auto | Self::Gpu(_) => "BURN-VULKAN",
         }
     }
 
     pub fn open(&self) -> Result<Device, String> {
         match *self {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             Self::Auto => Ok(Device::metal(DeviceKind::DefaultDevice)),
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             Self::Auto => Ok(Device::wgpu(DeviceKind::DefaultDevice)),
+            #[cfg(not(any(target_os = "ios", feature = "ipados")))]
             Self::Cuda => Ok(Device::cuda(0)),
+            #[cfg(not(any(target_os = "ios", feature = "ipados")))]
             Self::Rocm => Ok(Device::rocm(0)),
+            #[cfg(not(any(target_os = "ios", feature = "ipados")))]
             Self::Vulkan => Ok(Device::vulkan(DeviceKind::DefaultDevice)),
+            // The iPadOS app's build has only Burn's Metal and CPU backends.
+            #[cfg(any(target_os = "ios", feature = "ipados"))]
+            Self::Cuda | Self::Rocm | Self::Vulkan => {
+                Err(format!("{} is not available on iPadOS: use metal", self.label()))
+            }
             Self::Metal => Ok(Device::metal(DeviceKind::DefaultDevice)),
             Self::Cpu => Ok(Device::flex()),
             Self::Gpu(index) => {

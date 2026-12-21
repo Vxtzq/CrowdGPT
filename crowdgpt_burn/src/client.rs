@@ -175,6 +175,38 @@ impl Control {
     }
 }
 
+/// The running client's [`Control`], for an app that embeds the client (the iPadOS app):
+/// [`request_stop`] and [`set_paused`] act on it as the dashboard's keys do.
+static EMBEDDED: std::sync::Mutex<Option<Control>> = std::sync::Mutex::new(None);
+
+fn embedded() -> Option<Control> {
+    EMBEDDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+/// Stops the run as a first Ctrl+C does: training ends at the next safe step and an upload
+/// gets 15 s more. Never quits the process, unlike a second Ctrl+C.
+#[allow(dead_code)] // the iPadOS app's (ios/), not the command line's
+pub fn request_stop() {
+    if let Some(control) = embedded()
+        && !control.quitting()
+    {
+        control.quit();
+    }
+}
+
+/// Pauses training at the next safe step, or starts it again, as the dashboard's s does.
+#[allow(dead_code)] // the iPadOS app's (ios/), not the command line's
+pub fn set_paused(paused: bool) {
+    if let Some(control) = embedded()
+        && control.paused() != paused
+    {
+        control.toggle();
+    }
+}
+
 /// What the rounds share.
 struct Client {
     coordinator: Coordinator,
@@ -658,6 +690,9 @@ async fn start(args: &Args) -> Exit {
         }
     };
     let control = Control::default();
+    *EMBEDDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(control.clone());
     quit_on_signals(&control);
     open_dashboard(args, &dir, backend, &control);
     let config = ModelConfig::default();
@@ -687,6 +722,10 @@ async fn start(args: &Args) -> Exit {
         control,
     };
     let (exit, reason) = client.rounds(args.rounds).await;
+    EMBEDDED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     // Unless a panic closed it already.
     if let Some(dashboard) = view::detach() {
         dashboard.stop();
@@ -702,6 +741,11 @@ async fn start(args: &Args) -> Exit {
 }
 
 pub fn run(args: &Args) -> ExitCode {
+    ExitCode::from(run_code(args))
+}
+
+/// [`run`]'s exit code as a number, for an app that embeds the client.
+pub fn run_code(args: &Args) -> u8 {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build();
@@ -712,7 +756,7 @@ pub fn run(args: &Args) -> ExitCode {
         },
         |runtime| runtime.block_on(start(args)),
     );
-    ExitCode::from(exit as u8)
+    exit as u8
 }
 
 #[cfg(test)]

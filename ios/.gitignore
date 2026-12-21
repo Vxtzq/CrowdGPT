@@ -1,0 +1,8 @@
+# Rust build output and the library copied for Xcode
+/CrowdGPTCore/target/
+/build/
+# Xcode per-user state
+xcuserdata/
+*.xcuserstate
+/CrowdGPT.xcodeproj/project.xcworkspace/xcuserdata/
+DerivedData/

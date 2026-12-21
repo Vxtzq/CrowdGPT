@@ -282,9 +282,11 @@ async fn report(coordinator: &Coordinator, reply: &Reply) -> bool {
         if truthy(&answer["duplicate"]) {
             let reason = answer.get("reason").map_or("duplicate".into(), shown);
             log::info!("Not counted by server ({reason})");
+            crate::view::submitted(false);
             return false;
         }
         log::info!("Submitted successfully!");
+        crate::view::submitted(true);
         return true;
     }
     let (code, detail) = (reply.status.as_u16(), reply.detail());
