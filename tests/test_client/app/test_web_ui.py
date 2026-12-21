@@ -637,6 +637,46 @@ for (const status of [401, 403, 500, 503, 400, undefined]) {
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
+class ClientHtmlLossReset(unittest.TestCase):
+    """Stopping or finishing a run clears both live loss datasets so the next run starts blank."""
+
+    def _clear_src(self):
+        return re.search(r"^window\.clearLiveLoss=function\(redraw\)\{.*?^\};", _TEMPLATE, re.M | re.S).group()
+
+    def test_clear_live_loss_empties_both_charts(self):
+        script = r"""
+const assert = require('node:assert/strict');
+let lossHistory = [1, 2, 3], rendered = 0, drawn = 0, raf = 0;
+const S = {loss: [[1, 1.5]], stats: {loss: 1.5}, status: 'training'};
+const elements = {'graph-last': {textContent: '1.5'}, 'stat-loss': {textContent: '1.5'}};
+const document = {getElementById: id => elements[id]};
+const window = {};
+function renderLossChart() { rendered++; }
+function drawGraph() { drawn++; }
+function requestAnimationFrame(fn) { raf++; fn(); }
+"""
+        tail = r"""
+window.clearLiveLoss(true);
+assert.equal(lossHistory.length, 0);
+assert.deepEqual(S.loss, []);
+assert.equal(S.stats, null);
+assert.equal(elements['graph-last'].textContent, '');
+assert.equal(elements['stat-loss'].textContent, '\u2014');
+assert.equal(rendered, 1);
+assert.equal(raf, 1);
+assert.equal(drawn, 1);
+"""
+        result = _node_eval(script + self._clear_src() + tail)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_start_stop_and_idle_clear_the_loss_chart(self):
+        self.assertRegex(_TEMPLATE, r"ev==='started'\)\{[^\n]*clearLiveLoss\?\.\(true\)")
+        self.assertRegex(_TEMPLATE, r"ev==='stopped'\)\{[^\n]*clearLiveLoss\?\.\(true\)")
+        self.assertIn("if(ev==='started'||ev==='stopped'){S.loss=[];S.stats=null;", _TEMPLATE)
+        self.assertIn("if(data==='idle'){S.loss=[];S.stats=null}", _TEMPLATE)
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
 class ClientHtmlOverlayStop(unittest.TestCase):
     """The waiting/download overlay covers the dashboard, Stop button included: its own Stop
     button must be enabled exactly while a run is up, so the user can always leave the wait."""

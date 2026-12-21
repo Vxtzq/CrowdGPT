@@ -142,7 +142,7 @@ log = logging.getLogger("client")
 # when the client was this one file.
 CLIENT_FILE = Path(__file__)
 
-CLIENT_VERSION = "4.41"
+CLIENT_VERSION = "4.42"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/docs/version.txt"
 CLIENT_URL  = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.py"
 HTML_URL    = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.html"
@@ -1216,7 +1216,13 @@ try:
     from crowdgpt.client.core import launcher as _launcher
     _launcher.bind(globals())
     from crowdgpt.client.app import webviewlib      # before torch, as in the single-file client
-    import torch
+    try:
+        import torch
+    except ModuleNotFoundError as _torch_missing:
+        if getattr(_torch_missing, "name", "") != "torch":
+            raise
+        from crowdgpt.client.core import torch_stub
+        torch = torch_stub.install()
     if getattr(torch.version, "hip", None):
         os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:False")
         os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:False")
@@ -1239,6 +1245,12 @@ try:
     from crowdgpt.client.transfer import download, accounts, delta_codec, transport, client_headers, dataset, heartbeat, round_wait, task_fetch, chunked_upload, dense_delta, sparse_delta, engram_delta, ngd1, upload, hf_cache, weights, delta_encode
     from crowdgpt.client.training import head_projection, degrade_ladder, mtp_hook, paradigm_hook, offload_adamw, engram_adam, adamw, unit_checkpoint, gradients, projection, warmup, guard, heap, learning_rate, task_meta, loss_summary, round_autocast, cross_entropy, trainstep, model_build, multigpu, rounds
     from crowdgpt.client.app import webviewlib, richlib, icons, logos, win_icon, event_sink, tui_text, run_control, arguments, stall_watchdog, ui_watchdog, account_cli, api_account, api_devices, tui_events, tui_keys, tui_labels, tui_panels, tui, update_policy, webpage, hw_warmup, doctor_probes, doctor_report, doctor, api_updates, api_training, dash, dash_glue, jsapi, gui, headless, web_runner, cli
+
+    if getattr(torch, "__crowdgpt_stub__", False) is True:
+        # Keep the stub only in modules that imported it above; hide it from later library
+        # detection (transformers checks find_spec("torch")) so tokenizer-only paths still work.
+        for _mod_name in [name for name in sys.modules if name == "torch" or name.startswith("torch.")]:
+            sys.modules.pop(_mod_name, None)
 
     package_state._note_package_state()      # dev mode: are these the files of the signed release?
 except Exception as _import_error:

@@ -12,9 +12,27 @@ backend_setup = client.backend_setup
 
 class BurnBackendTest(unittest.TestCase):
     def test_no_binary_means_no_burn_entries(self):
-        with mock.patch.object(burn_backend, "find_burn_bin", return_value=None):
+        with mock.patch.object(burn_backend, "find_burn_bin", return_value=None), \
+             mock.patch.object(burn_backend, "torch_available", return_value=True):
             self.assertEqual(burn_backend.available_backends({"available": {"cuda": True}}), {})
             self.assertEqual(burn_backend.with_available({"cpu": True}, {}), {"cpu": True})
+
+    def test_flash_without_torch_greys_pytorch_backends(self):
+        with mock.patch.object(burn_backend, "find_burn_bin", return_value="/bin/burn"), \
+             mock.patch.object(burn_backend, "torch_available", return_value=False), \
+             mock.patch.object(burn_backend.sys, "platform", "linux"), \
+             mock.patch.object(burn_backend, "_has_nvidia", return_value=True), \
+             mock.patch.object(burn_backend, "_has_amd", return_value=False):
+            out = burn_backend.with_available(
+                {"cpu": True, "cuda": True, "rocm": True, "mps": True, "xpu": True, "directml": True}, {})
+            self.assertTrue(out["burn-cuda"])
+            self.assertTrue(out["burn-vulkan"])
+            for key in ("cpu", "cuda", "rocm", "mps", "xpu", "directml"):
+                self.assertFalse(out[key], key)
+            probe = burn_backend.burn_only_probe()
+            self.assertEqual(probe["preferred"], "burn-cuda")
+            self.assertFalse(probe["available"]["cuda"])
+            self.assertTrue(probe["available"]["burn-cuda"])
 
     def test_macos_exposes_burn_metal(self):
         with mock.patch.object(burn_backend, "find_burn_bin", return_value="/bin/burn"), \

@@ -160,10 +160,34 @@ class BurnModeTest(unittest.TestCase):
             self.assertTrue(any("Reusing installed Burn trainer" in m for m in logs))
             self.assertEqual(len(calls), 1)
 
+    def test_flash_entry_is_normal_client(self):
+        with tempfile.TemporaryDirectory() as d:
+            app = Path(d)
+            (app / "client.py").write_text("print('ok')\n")
+            stub = app / "crowdgpt" / "client" / "core" / "torch_stub.py"
+            stub.parent.mkdir(parents=True)
+            stub.write_text("ACTIVE = False\n")
+            (app / "burn_gui.py").write_text("print('old')\n")
+            api = object.__new__(installer.InstallerAPI)
+            api.mode = "flash"
+            api.installed_app_dir = app
+            self.assertEqual(api._entry_script().name, "client.py")
+
+    def test_flash_entry_falls_back_to_burn_gui_for_old_release(self):
+        with tempfile.TemporaryDirectory() as d:
+            app = Path(d)
+            (app / "client.py").write_text("print('old')\n")
+            (app / "burn_gui.py").write_text("print('old')\n")
+            api = object.__new__(installer.InstallerAPI)
+            api.mode = "flash"
+            api.installed_app_dir = app
+            self.assertEqual(api._entry_script().name, "burn_gui.py")
+
     def test_finalize_flash_does_not_check_torch(self):
         with tempfile.TemporaryDirectory() as d:
             app = Path(d)
-            (app / "burn_gui.py").write_text("print('ok')\n")
+            (app / "client.py").write_text("print('ok')\n")
+            (app / "client.html").write_text("<html></html>\n")
             burn = app / "crowdgpt-burn"
             burn.write_bytes(b"x" * 1_100_000)
             api = object.__new__(installer.InstallerAPI)

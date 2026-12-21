@@ -38,6 +38,22 @@ _RUNTIMES = {
 _ROOT = Path(__file__).resolve().parents[3]
 
 
+_TORCH_KEYS = ("cuda", "rocm", "mps", "xpu", "directml", "cpu")
+
+
+def torch_available() -> bool:
+    try:
+        import torch
+    except Exception:
+        return False
+    return getattr(torch, "__crowdgpt_stub__", False) is not True
+
+
+def torch_stub_active() -> bool:
+    mod = sys.modules.get("crowdgpt.client.core.torch_stub")
+    return getattr(mod, "ACTIVE", False) is True
+
+
 def is_burn_backend(name) -> bool:
     return str(name or "").strip().lower() in _DEVICES
 
@@ -110,17 +126,46 @@ def available_backends(probe=None):
     return out
 
 
+def preferred_backend(avail=None):
+    a = avail or available_backends()
+    for key in ("burn-cuda", "burn-metal", "burn-rocm", "burn-vulkan"):
+        if a.get(key):
+            return key
+    return "burn-vulkan"
+
+
 def with_available(avail=None, probe=None):
-    """Copy of `avail` with Burn keys added when the Burn binary is present."""
-    out = dict(avail or {"cpu": True})
+    """Copy of `avail` with Burn keys added when the Burn binary is present.
+    In a Flash/Burn-only install PyTorch is absent, so every PyTorch backend is marked unavailable."""
+    if not torch_available():
+        out = {k: False for k in _TORCH_KEYS}
+    else:
+        out = dict(avail or {"cpu": True})
     out.update(available_backends(probe))
     return out
+
+
+def burn_only_probe():
+    avail = {k: False for k in _TORCH_KEYS}
+    avail.update(available_backends())
+    return {
+        "available": avail, "gpus": [], "preferred": preferred_backend(avail),
+        "bnb": False, "bnb8": False, "bf16": False, "cc": "", "warmed": False,
+        "torch": "", "hip": "", "error": "torch not installed (Burn-only Flash install)",
+    }
 
 
 def decorate_probe(data):
     if not isinstance(data, dict):
         return data
     got = available_backends(data)
+    if not torch_available():
+        avail = {k: False for k in _TORCH_KEYS}
+        avail.update(got)
+        new = dict(data)
+        new["available"] = avail
+        new["preferred"] = preferred_backend(avail)
+        return new
     if not got:
         return data
     new = dict(data)

@@ -1073,8 +1073,8 @@ window.handleEvent=function(ev,data){
     }
 if(ev==='login_success'){document.getElementById('view-login').classList.remove('active');document.getElementById('view-dashboard').classList.add('active');document.body.classList.add('dashboard-active');document.getElementById('user-info').textContent=data.username;window._user=data.username;_trainState='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true;renderFoot();setPendingAuth(null);requestAnimationFrame(drawGraph)}
 else if(ev==='login_error'){const code=data.code||'err_invalid_credentials';const map={invalid_credentials:'err_invalid_credentials',login_failed:'err_login_failed',username_taken:'err_username_taken',email_taken:'err_email_taken',weak_password:'err_weak_password',invalid_input:'err_invalid_input',register_failed:'err_register_failed',network:'err_network'};const tk=map[code]||'err_login_failed';setPendingAuth(null);showAuthError(tk)}
-else if(ev==='started'){_trainState='starting';document.getElementById('btn-start').disabled=true;document.getElementById('btn-stop').disabled=false}
-else if(ev==='stopped'){_trainState='stopping';document.getElementById('btn-stop').disabled=true}
+else if(ev==='started'){_trainState='starting';document.getElementById('btn-start').disabled=true;document.getElementById('btn-stop').disabled=false;window.clearLiveLoss?.(true)}
+else if(ev==='stopped'){_trainState='stopping';document.getElementById('btn-stop').disabled=true;window.clearLiveLoss?.(true)}
 else if(ev==='start_refused'){_trainState='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true}
 else if(ev==='logged_out'){document.getElementById('view-dashboard').classList.remove('active');document.getElementById('view-login').classList.add('active');document.body.classList.remove('dashboard-active');document.getElementById('user-info').textContent='';window._user=null;renderFoot();_trainState='idle';statusKey='idle';document.getElementById('btn-start').disabled=false;document.getElementById('btn-stop').disabled=true;lossHistory.length=0;['stat-loss','stat-tps','stat-time','stat-round'].forEach(i=>document.getElementById(i).textContent='—');['stat-step-cur','stat-step-tot'].forEach(i=>document.getElementById(i).textContent='0');document.getElementById('progress-bar').style.width='0%';document.getElementById('progress-text').textContent='0%';document.getElementById('graph-last').textContent='';document.getElementById('status-event').textContent='';overlayHide();document.getElementById('login-pass').value='';setPendingAuth(null);showAuthScreen('login');applyT();requestAnimationFrame(drawGraph)}
 else if(ev==='log'){document.getElementById('status-event').textContent=data}
@@ -1096,6 +1096,7 @@ else if(ev==='status'){
     if(data==='training'||data==='idle'||data==='calibrating'||data==='preparing')overlayHide();
     if(data==='idle'){
         _trainState = 'idle';
+        window.clearLiveLoss?.(true);
         document.getElementById('btn-start').disabled = false;
         document.getElementById('btn-stop').disabled = true;
         document.getElementById('btn-stop-after-current').disabled = true;
@@ -1199,6 +1200,14 @@ document.getElementById('motd-close').addEventListener('click',()=>document.getE
 (function(){
 const $=id=>document.getElementById(id);
 const S={status:'idle',cur:null,dash:null,loss:[],dl:null,stats:null,gpus:null,backend:null,gpuLive:null};
+window.clearLiveLoss=function(redraw){
+  lossHistory.length=0;
+  S.loss=[];S.stats=null;
+  const gl=document.getElementById('graph-last');if(gl)gl.textContent='';
+  const sl=document.getElementById('stat-loss');if(sl)sl.textContent='\u2014';
+  try{if(typeof renderLossChart==='function')renderLossChart()}catch(e){}
+  if(redraw)requestAnimationFrame(drawGraph);
+};
 const PREF_ACTIVITY='crowdgpt-show-activity',PREF_LMODE='crowdgpt-dz-loss-mode';
 let showActivity=false,lossMode='all',lossRaf=0;
 try{if(localStorage.getItem(PREF_ACTIVITY)==='1')showActivity=true;
@@ -1690,7 +1699,8 @@ function renderAll(){renderPage();[renderUser,renderTop,renderPipe,renderSide,re
 function onEvent(ev,data){
   if(ev==='dash'){S.dash=data;renderAll();return}
   if(ev==='gpu_live'){S.gpuLive=data;renderSide();return}
-  if(ev==='status'){if(data==='downloading')S.dl=null;if(data==='uploading'&&S.cur)S.cur.uploading=true;S.status=data;renderTop();renderPipe();renderStrip();return}
+  if(ev==='started'||ev==='stopped'){S.loss=[];S.stats=null;if(page==='overview')renderLossChart();return}
+  if(ev==='status'){if(data==='downloading')S.dl=null;if(data==='uploading'&&S.cur)S.cur.uploading=true;S.status=data;if(data==='idle'){S.loss=[];S.stats=null}renderTop();renderPipe();renderStrip();if(data==='idle'&&page==='overview')renderLossChart();return}
   if(ev==='task'){const o=S.cur;
     if(o&&data&&o.taskId!==data.taskId&&o.end){const r=curRes();S.prev=o.end==='submitted'?{taskId:o.taskId,chunk:o.chunk,k:['ok','part','bad'].includes(r)?r:'pend'}:null}
     S.cur=Object.assign({},data,{uploading:false,end:null});S.loss=[];S.stats=null;$('progress-bar').style.width='0%';renderTop();renderPipe();if(page==='overview'&&lossMode==='live')renderLossChart();return}

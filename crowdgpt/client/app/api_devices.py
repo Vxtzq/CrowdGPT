@@ -9,6 +9,8 @@ class DeviceSettings:
 
     def get_backends(self):
         """Non-blocking. Serve the cache; a cold cache is filled by a child process."""
+        if burn_backend.torch_stub_active() and not burn_backend.is_burn_backend(self.selected_backend):
+            self.selected_backend = burn_backend.preferred_backend()
         cached = hwprobe._BACKEND_CACHE.get("available")
         probing = cached is None
         probe = hwprobe._HW_PROBE.get("data") or {}

@@ -1920,7 +1920,13 @@ class InstallerAPI:
         threading.Timer(0.2, lambda: os._exit(0)).start()
 
     def _entry_script(self):
-        return self.installed_app_dir / ("burn_gui.py" if self.mode == "flash" else "client.py")
+        client = self.installed_app_dir / "client.py"
+        if self.mode == "flash" and client.is_file():
+            stub = self.installed_app_dir / "crowdgpt" / "client" / "core" / "torch_stub.py"
+            fallback = self.installed_app_dir / "burn_gui.py"
+            if not stub.is_file() and fallback.is_file():
+                return fallback
+        return client
 
     def _launch_entry(self, entry, windows_launcher=None):
         if not (self.installed_venv_py and self.installed_app_dir):
@@ -3076,8 +3082,10 @@ class InstallerAPI:
         self.log(f"Copying app files to {dst}")
         self._copy_tree(src, dst)
 
-        if self.mode == "flash" and not (dst / "burn_gui.py").exists():
-            raise RuntimeError("Installed app is missing burn_gui.py")
+        if self.mode == "flash":
+            for needed in ("client.py", "client.html"):
+                if not (dst / needed).is_file():
+                    raise RuntimeError(f"Installed app is missing {needed}")
 
         src_client = src / "client.py"
         dst_client = dst / "client.py"
@@ -3490,8 +3498,9 @@ StartupNotify=true
             rc, out = run_capture([str(burn), "--help"])
             if rc != 0:
                 raise RuntimeError(f"Burn trainer check failed:\n{out[:500]}")
-            if not (self.installed_app_dir / "burn_gui.py").is_file():
-                raise RuntimeError("burn_gui.py not installed")
+            for needed in ("client.py", "client.html"):
+                if not (self.installed_app_dir / needed).is_file():
+                    raise RuntimeError(f"{needed} not installed")
             rc, out = run_capture([py, "-c",
                 "import tokenizers, huggingface_hub; "
                 "print(f'OK tokenizers={tokenizers.__version__} huggingface_hub={huggingface_hub.__version__}')"

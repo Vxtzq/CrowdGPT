@@ -69,12 +69,30 @@ def _svg_uri(path: Path) -> str:
     return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii")
 
 
+def _client_version() -> str:
+    try:
+        text = (ROOT / "client.py").read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"^CLIENT_VERSION\s*=\s*['\"]([^'\"]+)['\"]", text, re.M)
+        if m:
+            return m.group(1).strip()
+    except OSError:
+        pass
+    try:
+        lines = (ROOT / "docs" / "version.txt").read_text(encoding="utf-8", errors="replace").splitlines()
+        if lines and lines[0].strip():
+            return lines[0].strip()
+    except OSError:
+        pass
+    return "dev"
+
+
 def render_html(server: str) -> str:
     html = (ROOT / "client.html").read_text(encoding="utf-8")
     logo = _svg_uri(ROOT / "docs" / "logo-app.svg")
     html = (html.replace("__LOGO__", logo)
                 .replace("__LOGO_DARK__", logo)
-                .replace("__VERSION__", "burn")
+                .replace("__VERSION__", _client_version())
+                .replace("__PACKAGE_STATE__", "{}")
                 .replace("__UPDATE_MODE__", "off")
                 .replace(f'value="{DEFAULT_SERVER}"', f'value="{server}"'))
     # Live loss chart is the useful default for the Burn engine; no merged-round history yet.
@@ -527,7 +545,7 @@ def main(argv=None):
 
     api = BurnApi(burn_bin, args.server.rstrip("/"), args.device)
     window = webview.create_window(
-        "CrowdGPT Burn", html=render_html(args.server.rstrip("/")),
+        "CrowdGPT", html=render_html(args.server.rstrip("/")),
         js_api=api, width=1000, height=720, min_size=(320, 240),
     )
     api._window = window

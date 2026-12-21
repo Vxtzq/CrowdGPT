@@ -32,6 +32,7 @@ def _hw_cache_key():
     ver = getattr(torch, "version", None)
     raw = "|".join((
         str(getattr(torch, "__version__", "?")),
+        "stub" if getattr(torch, "__crowdgpt_stub__", False) is True else "torch",
         str(getattr(ver, "hip", "") or ""),
         str(getattr(ver, "cuda", "") or ""),
         sys.platform, platform.machine(), str(sys.executable), launcher.CLIENT_VERSION,
@@ -281,6 +282,18 @@ def _hw_probe_inline_fallback():
 
 def hw_probe(refresh=False, warm=False, publish=None):
     """Cached verdict, else a child-process probe. Safe from any thread."""
+    if not burn_backend.torch_available():
+        data = burn_backend.burn_only_probe()
+        _HW_PROBE["data"] = data
+        _HW_PROBE["stamp"] = time.time()
+        _BACKEND_CACHE.update(available=dict(data["available"]),
+                              gpus=[], preferred=data["preferred"])
+        if publish is not None:
+            try:
+                publish(data)
+            except Exception as e:
+                log.warning(f"[hw] publish failed: {e}")
+        return data
     with _BACKEND_LOCK:
         already = _BACKEND_CACHE["busy"]
         if not already:
@@ -337,7 +350,12 @@ def _publish_backends(api, data):
             api.selected_backend = pref
         elif sel == "directml" and pref in ("cuda", "rocm", "mps", "xpu"):
             api.selected_backend = pref
-    api.emit('backends', {'available': burn_backend.with_available(data.get("available"), data),
+    avail = burn_backend.with_available(data.get("available"), data)
+    if (burn_backend.torch_stub_active()
+            and not burn_backend.is_burn_backend(api.selected_backend)
+            and any(avail.get(k) for k in burn_backend.BURN_KEYS)):
+        api.selected_backend = burn_backend.preferred_backend(avail)
+    api.emit('backends', {'available': avail,
                           'current': api.selected_backend, 'probing': False})
     api.emit('gpus', gpu_pin._gpus_event(data.get("gpus") or []))
 
