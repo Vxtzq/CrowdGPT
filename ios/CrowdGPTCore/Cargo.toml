@@ -47,3 +47,9 @@ ash = "0.38"
 debug = "line-tables-only"
 lto = "thin"
 codegen-units = 4
+
+# cubecl-wgpu 0.11.4 builds its native Metal (MSL) path only for macOS; on iOS every
+# MSL function is a stub, so `--device metal` cannot open the GPU. vendor/cubecl-wgpu is
+# 0.11.4 with those gates widened from target_os = "macos" to target_vendor = "apple".
+[patch.crates-io]
+cubecl-wgpu = { path = "vendor/cubecl-wgpu" }

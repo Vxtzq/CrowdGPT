@@ -71,6 +71,7 @@ Advanced holds the coordinator's address and a cap on the memory the client plan
 | `CrowdGPTCore/` | A Rust static library that compiles `crowdgpt_burn/src` with only Burn's Metal and CPU backends (feature `ipados`), plus `src/ffi.rs`: `cg_run`, `cg_stop`, `cg_set_paused`, `cg_login` |
 | `CrowdGPTCore/include/crowdgpt_core.h` | The C interface the app calls, and the JSON events it gets back |
 | `CrowdGPT/` | The SwiftUI app: `Worker.swift` runs `cg_run` on its own thread and turns its events into what the screen shows |
+| `CrowdGPTCore/vendor/cubecl-wgpu/` | cubecl-wgpu 0.11.4, patched in through `[patch.crates-io]`: its native Metal (MSL) path was built only for `target_os = "macos"`, so on iPadOS the GPU refused to open (`MslCompiler … unavailable`). The patch widens those gates to `target_vendor = "apple"`; drop it once an upstream release does the same |
 | `build-rust.sh` | Builds the library for the iPad or the simulator; Xcode runs it before compiling |
 
 The run is `crowdgpt-burn run --device metal --no-tui` with the app's token: same

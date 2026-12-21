@@ -253,7 +253,12 @@ struct Logger;
 
 impl Log for Logger {
     fn enabled(&self, metadata: &Metadata) -> bool {
-        metadata.level() <= Level::Info && metadata.target().starts_with(env!("CARGO_CRATE_NAME"))
+        let target = metadata.target();
+        if target.starts_with(env!("CARGO_CRATE_NAME")) {
+            return metadata.level() <= Level::Info;
+        }
+        // Burn's and CubeCL's warnings explain a GPU that falls back or fails to open.
+        metadata.level() <= Level::Warn && (target.starts_with("cubecl") || target.starts_with("burn"))
     }
 
     fn log(&self, record: &Record) {
