@@ -243,11 +243,16 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
         cmd += ["--rounds", str(int(max_rounds))]
     if vram_gb and float(vram_gb) > 0:
         cmd += ["--vram-gb", f"{float(vram_gb):g}"]
-    if token and not anon:
-        cmd += ["--token", str(token)]
-    else:
-        cmd += ["--anon"]
     env = os.environ.copy()
+    if env.get("CROWDGPT_BURN_V17") == "1":
+        # Older binaries must reject the option before requesting a v1.6 task.
+        cmd += ["--v17"]
+    # Rust already reads this variable. Keep the token out of argv and burn.log.
+    if token and not anon:
+        env["CROWDGPT_TOKEN"] = str(token)
+    else:
+        env.pop("CROWDGPT_TOKEN", None)
+        cmd += ["--anon"]
     env.setdefault("CUBECL_WGPU_MAX_TASKS", "64")
     burn_dir = storage.CHECKPOINT_DIR / "crowdgpt-burn"
     log_path = burn_dir / "burn.log"

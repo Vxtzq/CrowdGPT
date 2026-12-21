@@ -1,6 +1,7 @@
 """Burn backends exposed by the normal client."""
 from __future__ import annotations
 
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -11,6 +12,24 @@ backend_setup = client.backend_setup
 
 
 class BurnBackendTest(unittest.TestCase):
+    def test_v17_is_explicit_and_credentials_stay_out_of_command_log(self):
+        for enabled, anonymous in [("0", False), ("1", False), ("1", True)]:
+            with self.subTest(enabled=enabled, anonymous=anonymous), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(burn_backend, "find_burn_bin", return_value="/bin/burn"), \
+                    mock.patch.object(burn_backend.storage, "CHECKPOINT_DIR", Path(tmp)), \
+                    mock.patch.dict(burn_backend.os.environ, CROWDGPT_BURN_V17=enabled, CROWDGPT_TOKEN="old"), \
+                    mock.patch.object(burn_backend.subprocess, "Popen", side_effect=OSError("test")) as popen:
+                burn_backend.run_session("burn-cuda", server="http://localhost", token="session-example",
+                                         anon=anonymous, stop_event=None, emit=lambda *_: None)
+                cmd = popen.call_args.args[0]
+                self.assertEqual("--v17" in cmd, enabled == "1")
+                self.assertEqual("--anon" in cmd, anonymous)
+                self.assertEqual(popen.call_args.kwargs["env"].get("CROWDGPT_TOKEN"),
+                                 None if anonymous else "session-example")
+                self.assertNotIn("session-example", cmd)
+                log = (Path(tmp) / "crowdgpt-burn" / "burn.log").read_text(encoding="utf-8")
+                self.assertNotIn("session-example", log)
+
     def test_no_binary_means_no_burn_entries(self):
         with mock.patch.object(burn_backend, "find_burn_bin", return_value=None):
             self.assertEqual(burn_backend.available_backends({"available": {"cuda": True}}), {})
