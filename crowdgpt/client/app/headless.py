@@ -4,7 +4,7 @@ import json, logging, os, signal, threading, time
 from crowdgpt.client.core import errors, storage, filelog
 from crowdgpt.client.transfer import accounts, task_fetch, upload
 from crowdgpt.client.model import tokenizer
-from crowdgpt.client.device import hwprobe, vram_budget, backend_setup, low_vram
+from crowdgpt.client.device import hwprobe, vram_budget, backend_setup, low_vram, burn_backend
 from crowdgpt.client.app import update_policy, tui, run_control
 from crowdgpt.client.training import rounds
 
@@ -139,7 +139,6 @@ def _run_headless(args, emit, dashboard=None, control=None):
     try: backend_setup._do_backend_setup(selected, args.vram_gb, emit)
     except Exception: return 3
     if dashboard: dashboard.update_context(backend=selected)
-    from crowdgpt.client.device import burn_backend
     if burn_backend.is_burn_backend(selected):
         if args.dry_run:
             emit('log', f"Burn backend selected: {selected}")
