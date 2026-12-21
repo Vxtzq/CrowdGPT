@@ -1,8 +1,9 @@
 """The X-Client-* headers that describe this machine to the coordinator."""
+import os
 import torch
 
 from crowdgpt.client.core import launcher, device_id, config, throughput
-from crowdgpt.client.transfer import delta_codec
+from crowdgpt.client.transfer import delta_codec, spk3
 from crowdgpt.client.device import device_state, accel, gpu_pin, hardware, optim_capability, batch_sizing
 from crowdgpt.client.model import compiling, crowd_v17
 
@@ -53,6 +54,7 @@ def _hardware_headers(force_mode=None):
         # Tells the coordinator this client can ship a sparse base block. A deployment that
         # requires sparse refuses clients that do not advertise it, at /fl/task time, rather
         # than after a 1.3 GB upload it would throw away.
+        "X-Client-SPK3": spk3.TAG if delta_codec.SPARSE_CONTAINER == "sk2" and not os.getenv("CROWDGPT_DELTA_CODEC") else "",
         "X-Client-Delta-Codec": delta_codec.CODEC_CAPABILITY,
         "X-Client-Engram-Codec": delta_codec.ENGRAM_CODEC_CAPABILITY,
         # Tells the coordinator this client honors crossCheck.targetLr (so mixed rolling-upgrade

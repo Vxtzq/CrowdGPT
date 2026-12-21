@@ -389,6 +389,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         accel._clear_accel_cache(device_state.train_device); heap._trim_heap()
 
         submit_extra = {
+            **({"controlCodec": md["crossCheck"]["controlCodec"]}
+               if (md.get("crossCheck") or {}).get("controlCodec") else {}),
             "paradigm": envvars._paradigm_name() or "backprop",
             "deltaSchema": "embproj1" if _beta_step < 1.0 else "plain",
             "dilocoInner": int(os.environ.get("CROWDGPT_DILOCO_INNER", "0") or 0),
