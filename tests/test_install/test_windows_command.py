@@ -154,7 +154,9 @@ class WindowsInstallIntegrationTests(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.api = object.__new__(installer.InstallerAPI)
+        self.api = installer.InstallerAPI(
+            repo_dir=self.app, backend_override=None, launch=False, integrate=True, headless=True,
+        )
         self.api.installed_app_dir = self.app
         self.api.installed_venv_py = self.app / ".venv" / "Scripts" / "python.exe"
         self.logs = []
@@ -185,6 +187,14 @@ class WindowsInstallIntegrationTests(unittest.TestCase):
                 self.assertEqual(data, expected)
                 expected.decode("ascii")
                 self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
+
+    def test_flash_install_launches_burn_from_both_entry_points(self):
+        self.api.mode = "flash"
+        (self.app / "burn_gui.py").touch()
+        self._run()
+        self.assertEqual((self.app / "bin" / "crowdgpt.cmd").read_bytes(),
+                         CROWDGPT_CMD.replace(b"client.py", b"burn_gui.py"))
+        self.assertIn(str(self.app / "burn_gui.py"), (self.app / "CrowdGPT.pyw").read_text(encoding="utf-8"))
 
     @unittest.skipUnless(os.name == "nt", "runs the generated .cmd through cmd.exe")
     def test_uninstall_command_works_after_venv_is_removed(self):
