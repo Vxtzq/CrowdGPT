@@ -20,6 +20,16 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+      WINDOWS_TIMESTAMP_URL: ${{ secrets.WINDOWS_TIMESTAMP_URL }}
+      MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+      MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+      MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+      MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+      MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+      MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
     strategy:
       fail-fast: false
       matrix:
@@ -112,6 +122,100 @@ jobs:
             ARGS+=(--windowed)
           fi
           python scripts/build_installer_bootstrap.py "${ARGS[@]}"
+
+      - name: Sign Windows installer
+        if: runner.os == 'Windows' && env.WINDOWS_CERT_PFX_BASE64 != ''
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pfx = Join-Path $env:RUNNER_TEMP 'crowdgpt-codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) {
+            $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+          }
+          if (-not $signtool) { throw 'signtool.exe not found' }
+          $exe = 'dist/installer-bootstrap/CrowdGPT-Installer-windows-x86_64.exe'
+          $timestamp = if ($env:WINDOWS_TIMESTAMP_URL) { $env:WINDOWS_TIMESTAMP_URL } else { 'http://timestamp.digicert.com' }
+          & $signtool sign /fd SHA256 /f $pfx /p $env:WINDOWS_CERT_PASSWORD /tr $timestamp /td SHA256 $exe
+          if ($LASTEXITCODE -ne 0) { throw "signtool sign failed ($LASTEXITCODE)" }
+          & $signtool verify /pa /v $exe
+          if ($LASTEXITCODE -ne 0) { throw "signtool verify failed ($LASTEXITCODE)" }
+          Remove-Item $pfx -Force
+
+      - name: Sign and notarize macOS installer
+        if: >-
+          runner.os == 'macOS' &&
+          env.MACOS_CERT_P12_BASE64 != '' &&
+          env.MACOS_NOTARY_APPLE_ID != '' &&
+          env.MACOS_NOTARY_TEAM_ID != '' &&
+          env.MACOS_NOTARY_PASSWORD != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$(find dist/installer-bootstrap -maxdepth 1 -name '*.app' -type d | head -1)"
+          if [[ -z "$APP" ]]; then
+            echo "No .app bundle found" >&2
+            exit 1
+          fi
+          KEYCHAIN="$RUNNER_TEMP/crowdgpt-signing.keychain-db"
+          KEYCHAIN_PASSWORD="${MACOS_KEYCHAIN_PASSWORD:-crowdgpt-$RANDOM-$RANDOM}"
+          cleanup() {
+            rm -f "$RUNNER_TEMP/crowdgpt-signing.p12" "$RUNNER_TEMP/crowdgpt-notarize.zip"
+            security delete-keychain "$KEYCHAIN" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 -D -o "$RUNNER_TEMP/crowdgpt-signing.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security default-keychain -s "$KEYCHAIN"
+          security import "$RUNNER_TEMP/crowdgpt-signing.p12" -k "$KEYCHAIN" \
+            -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" |
+            sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)"
+          if [[ -z "$IDENTITY" ]]; then
+            echo "No Developer ID Application identity found in the p12" >&2
+            security find-identity -v -p codesigning "$KEYCHAIN" >&2
+            exit 1
+          fi
+          for binary in "$APP"/Contents/MacOS/*; do
+            codesign --force --options runtime --timestamp --sign "$IDENTITY" "$binary"
+          done
+          codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          ditto -c -k --keepParent "$APP" "$RUNNER_TEMP/crowdgpt-notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/crowdgpt-notarize.zip" \
+            --apple-id "$MACOS_NOTARY_APPLE_ID" \
+            --team-id "$MACOS_NOTARY_TEAM_ID" \
+            --password "$MACOS_NOTARY_PASSWORD" \
+            --wait
+          xcrun stapler staple "$APP"
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=2 "$APP"
+
+      - name: Package macOS installer as DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$(find dist/installer-bootstrap -maxdepth 1 -name '*.app' -type d | head -1)"
+          if [[ -z "$APP" ]]; then
+            echo "No .app bundle found" >&2
+            exit 1
+          fi
+          NAME="$(basename "$APP" .app)"
+          STAGE="$RUNNER_TEMP/crowdgpt-dmg"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          ditto "$APP" "$STAGE/$NAME.app"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "CrowdGPT Installer" -srcfolder "$STAGE" \
+            -ov -format UDZO "dist/installer-bootstrap/$NAME.dmg"
+          rm -f "dist/installer-bootstrap/$NAME"
 
       - name: Show built files
         shell: bash
