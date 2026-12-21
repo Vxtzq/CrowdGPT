@@ -52,6 +52,11 @@ pub struct Args {
     #[arg(long)]
     anon: bool,
 
+    /// Don't train the engram table, as client.py's --no-engram [or env CROWDGPT_ENGRAM=0].
+    /// Saves its memory; the coordinator pools such clients only with each other.
+    #[arg(long)]
+    no_engram: bool,
+
     /// Rounds to run; 0 runs until stopped
     #[arg(long, default_value_t = 0)]
     rounds: u64,
@@ -76,6 +81,12 @@ pub struct Args {
 }
 
 impl Args {
+    /// Whether the engram table trains: client.py's `ENGRAM_ACTIVE`, which `--no-engram`
+    /// or `CROWDGPT_ENGRAM` other than 1 turns off.
+    fn engram(&self) -> bool {
+        !self.no_engram && std::env::var("CROWDGPT_ENGRAM").unwrap_or_else(|_| "1".into()) == "1"
+    }
+
     /// As client.py's `_tui_enabled`: on a terminal unless asked otherwise.
     fn dashboard(&self) -> bool {
         let term = std::env::var("TERM").unwrap_or_default().to_lowercase();
@@ -695,7 +706,15 @@ async fn start(args: &Args) -> Exit {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(control.clone());
     quit_on_signals(&control);
     open_dashboard(args, &dir, backend, &control);
-    let config = ModelConfig::default();
+    let config = if args.engram() {
+        ModelConfig::default()
+    } else {
+        log::info!("Engram off: the engram table is neither downloaded nor trained.");
+        ModelConfig {
+            engram_rows: 0,
+            ..ModelConfig::default()
+        }
+    };
     let trainer = Trainer {
         device,
         chunks: args.chunks,
@@ -1108,6 +1127,29 @@ mod tests {
         };
         let want = ["2000", "2002", "1234"].map(|rate| Some(rate.to_owned()));
         assert_eq!([2000.5, 2001.5, 1234.4].map(reported), want);
+    }
+
+    /// `--no-engram` builds the model without the engram table and says so in
+    /// `X-Client-Engram`, which the coordinator pools by.
+    #[test]
+    fn no_engram_like_client() {
+        use clap::{Args as _, FromArgMatches as _};
+        let parse = |words: &[&str]| {
+            let command = clap::Command::new("run").no_binary_name(true);
+            let matches = Args::augment_args(command).try_get_matches_from(words).unwrap();
+            Args::from_arg_matches(&matches).unwrap()
+        };
+        assert!(!parse(&["--anon", "--no-engram"]).engram());
+        if std::env::var_os("CROWDGPT_ENGRAM").is_none() {
+            assert!(parse(&["--anon"]).engram());
+        }
+        let dir = scratch("engram");
+        let server = Server::new(|_| fake::Reply::new(404, ""));
+        let header = |client: &Client| client.hardware()["x-client-engram"].clone();
+        let mut client = client(&server, &dir);
+        assert_eq!(header(&client), "1");
+        client.config.engram_rows = 0;
+        assert_eq!(header(&client), "0");
     }
 
     #[cfg(unix)]

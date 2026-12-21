@@ -297,6 +297,7 @@ mod tests {
         let words = |list: &[&str]| list.iter().map(|word| word.to_string()).collect();
         let parsed = parse(words(&["--token", "t", "--device", "metal", "--no-tui", "--vram-gb", "10.5"]));
         assert!(parsed.is_ok(), "{:?}", parsed.err());
+        assert!(parse(words(&["--anon", "--no-engram", "--device", "metal", "--no-tui"])).is_ok());
         assert!(parse(words(&["--no-such-option"])).is_err());
     }
 

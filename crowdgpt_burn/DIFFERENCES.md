@@ -73,7 +73,7 @@ Names in `code` are client.py's.
   - the activity pause (`CROWDGPT_ACTIVITY_PAUSE*`): training pauses while the machine is busy with its CPU, RAM or VRAM.
 - **GPU check before a task** (`_gpu_preflight`): on CUDA and ROCm, client.py waits while another program holds the GPU's memory (`CROWDGPT_MIN_FREE_VRAM_GB`).
 - **Environment options.** Each one has client.py's default for now.
-  - Training: `CROWDGPT_CLIENT_LR`, `CROWDGPT_CLIENT_ENGRAM_LR`, `CROWDGPT_CLIENT_GRAD_CLIP`, `CROWDGPT_EMB_SHARED`, `CROWDGPT_EMB_SHARED_AT` and `CROWDGPT_ENGRAM`. `bench` has `--no-engram`.
+  - Training: `CROWDGPT_CLIENT_LR`, `CROWDGPT_CLIENT_ENGRAM_LR`, `CROWDGPT_CLIENT_GRAD_CLIP`, `CROWDGPT_EMB_SHARED` and `CROWDGPT_EMB_SHARED_AT`. `run` and `bench` have `--no-engram`, and `run` reads `CROWDGPT_ENGRAM` as client.py does.
   - Delta: `CROWDGPT_DELTA_CODEC` with crowd_sparse's `CROWDGPT_SPARSE_*` options, `CROWDGPT_SPARSE_CONTAINER` (SK1), `CROWDGPT_ENGRAM_CODEC`, `CROWDGPT_ENGRAM_DELTA_MAX_FRAC` and `CROWDGPT_ENGRAM_DELTA_MASS`. `CROWDGPT_DILOCO_INNER` is only reported.
   - Weights: `CROWDGPT_PREFETCH`.
   - Coordinators: `CROWDGPT_ORCHESTRATORS`, further coordinators to move on to when one can't be reached. crowdgpt-burn already moves on, but knows only `--server`.

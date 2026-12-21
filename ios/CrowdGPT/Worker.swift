@@ -88,8 +88,9 @@ final class Worker: ObservableObject {
 
     // MARK: Running
 
-    /// Starts training with a session token, or anonymously when `token` is nil.
-    func start(server: String, token: String?, vramGB: Double?) {
+    /// Starts training with a session token, or anonymously when `token` is nil; without
+    /// the engram table when `engram` is false (`--no-engram`).
+    func start(server: String, token: String?, vramGB: Double?, engram: Bool) {
         guard phase == .stopped else { return }
         var arguments = ["--server", server, "--device", "metal", "--no-tui"]
         if let token {
@@ -99,6 +100,9 @@ final class Worker: ObservableObject {
         }
         if let vramGB {
             arguments += ["--vram-gb", String(format: "%.2f", vramGB)]
+        }
+        if !engram {
+            arguments.append("--no-engram")
         }
         phase = .running
         status = "idle"

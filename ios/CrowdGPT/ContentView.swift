@@ -9,6 +9,8 @@ struct ContentView: View {
     @AppStorage("anonymous") private var anonymous = false
     /// 0 means: let the client measure the memory it may use.
     @AppStorage("vramGB") private var vramGB = 0.0
+    /// Whether to train the engram table (off: `--no-engram`).
+    @AppStorage("engram") private var engram = true
 
     @State private var account = Keychain.load()
     @State private var signingIn = false
@@ -84,12 +86,20 @@ struct ContentView: View {
 
     private var controlSection: some View {
         Section {
+            Toggle("Train the engram table", isOn: $engram)
+                .disabled(worker.phase != .stopped)
+            if !engram {
+                Text("Off saves at least 1.4 GB of memory and skips its download. You'll only be paired with clients that also turned it off.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             switch worker.phase {
             case .stopped:
                 Button {
                     worker.start(server: server,
                                  token: anonymous ? nil : account?.token,
-                                 vramGB: vramGB > 0 ? vramGB : nil)
+                                 vramGB: vramGB > 0 ? vramGB : nil,
+                                 engram: engram)
                 } label: {
                     Label("Start contributing", systemImage: "play.fill")
                         .frame(maxWidth: .infinity)
@@ -172,8 +182,10 @@ struct ContentView: View {
     private var deviceSection: some View {
         Section("This iPad") {
             LabeledContent("Memory the app may use", value: String(format: "%.1f GB", memoryGB))
-            if memoryGB < 11 && worker.phase == .stopped {
-                Text("Training needs about 11 GB; with less, the client may skip tasks or run out of memory.")
+            if memoryGB < neededGB && worker.phase == .stopped {
+                Text(engram
+                     ? "Training needs about 11 GB, plus at least 1.4 GB for the engram table. With less, the client may run out of memory; turning the engram off helps."
+                     : "Training needs about 11 GB; with less, the client may run out of memory.")
                     .font(.footnote)
                     .foregroundStyle(.orange)
             }
@@ -197,6 +209,12 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    /// The memory training needs: the model's estimate, plus the engram table's weights
+    /// (its optimizer state grows on top as rows are touched).
+    private var neededGB: Double {
+        engram ? 12.4 : 11
     }
 
     // MARK: Text

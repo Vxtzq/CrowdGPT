@@ -12,9 +12,11 @@ uploads the weight delta.
 
 - **An iPad with 16 GB of memory** (iPad Pro with 1 TB or 2 TB of storage, M1 or later).
   Training the 658M-parameter model takes about 11 GB (`placement.rs`: 16 bytes per
-  parameter, plus activations), and the GPU shares that memory. iPadOS caps every app
-  below the iPad's physical memory; the app's entitlements ask for the higher cap. The
-  screen shows how much the app may use.
+  parameter, plus activations), and the GPU shares that memory. The engram table adds at
+  least 1.4 GB more (its fp32 rows; its optimizer state grows as rows are touched), so on
+  an iPad turning it off may be what makes training fit. iPadOS caps every app below the
+  iPad's physical memory; the app's entitlements ask for the higher cap. The screen shows
+  how much the app may use.
 - **About 5 GB of free storage**: about 2 GB of weights, the next version while it
   downloads, and one compressed delta while it uploads.
 - **The app on screen.** iPadOS doesn't let a background app use the GPU, so training
@@ -56,8 +58,11 @@ small to train, and says so on screen.
 ## Using it
 
 Sign in with your CrowdGPT account (the session token is kept in the Keychain; the
-password isn't kept), or turn on training without an account. Then Start. Advanced holds
-the coordinator's address and a cap on the memory the client plans with (`--vram-gb`).
+password isn't kept), or turn on training without an account. Then Start. "Train the
+engram table" is client.py's `--no-engram` when off: the table is neither downloaded nor
+trained, and the coordinator pairs the iPad only with clients that also turned it off.
+Advanced holds the coordinator's address and a cap on the memory the client plans with
+(`--vram-gb`).
 
 ## How it fits together
 

@@ -54,6 +54,7 @@ pub struct Step {
 /// What an embedding app hears about the run (the iPadOS app), besides the dashboard or
 /// the log lines: see [`observe`].
 #[derive(Clone, Debug)]
+#[allow(dead_code)] // read by the iPadOS app (ios/), not the command line
 pub enum Event<'a> {
     Status(Status),
     Paused(bool),
