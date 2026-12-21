@@ -16,6 +16,7 @@ pub const HUB: &str = "https://huggingface.co";
 
 /// Where a task's text comes from: its `datasetConfig` and cohort targets.
 pub struct Source {
+    pub token_format: TokenFormat,
     pub repo_id: String,
     pub chunk: u64,
     /// The server's slice size in bytes, `subChunkSize`.
@@ -28,6 +29,45 @@ pub struct Source {
     pub batch: u64,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TokenFormat {
+    U16,
+    U32,
+}
+
+impl TokenFormat {
+    pub fn from_width(bytes: u64) -> Result<Self> {
+        match bytes {
+            2 => Ok(Self::U16),
+            4 => Ok(Self::U32),
+            _ => Err(format!("unsupported datasetConfig.tokenBytes: {bytes}").into()),
+        }
+    }
+
+    fn width(self) -> u64 {
+        match self {
+            Self::U16 => 2,
+            Self::U32 => 4,
+        }
+    }
+
+    pub fn decode(self, bytes: &[u8]) -> Result<Vec<u32>> {
+        if !(bytes.len() as u64).is_multiple_of(self.width()) {
+            return Err("truncated token in shard slice".into());
+        }
+        Ok(match self {
+            Self::U16 => bytes
+                .chunks_exact(2)
+                .map(|pair| u32::from(u16::from_le_bytes([pair[0], pair[1]])))
+                .collect(),
+            Self::U32 => bytes
+                .chunks_exact(4)
+                .map(|word| u32::from_le_bytes(word.try_into().expect("four bytes")))
+                .collect(),
+        })
+    }
+}
+
 const MIB: u64 = 1 << 20;
 /// Most a slice holds; past it the reading order wraps into a fresh pass.
 const MAX_SLICE: u64 = 64 * MIB;
@@ -35,8 +75,12 @@ const MAX_SLICE: u64 = 64 * MIB;
 /// The slice's bytes in a chunk of `chunk_bytes`: room for every window of the task, in
 /// whole MiB, between the server's size and `MAX_SLICE`, and inside the chunk.
 fn slice(source: &Source, chunk_bytes: u64) -> Range<u64> {
-    let need =
-        (source.steps * source.batch * source.tokens_per_sample as u64 * 4).div_ceil(MIB) * MIB;
+    let need = (source.steps
+        * source.batch
+        * source.tokens_per_sample as u64
+        * source.token_format.width())
+    .div_ceil(MIB)
+        * MIB;
     let size = need
         .min(MAX_SLICE)
         .max(source.slice_bytes)
@@ -51,10 +95,7 @@ pub async fn load(client: &reqwest::Client, hub: &str, source: &Source) -> Resul
     let (url, chunk_bytes) = locate(client, hub, source).await?;
     let range = slice(source, chunk_bytes);
     let bytes = fetch(client, &url, range).await?;
-    let tokens = bytes
-        .chunks_exact(4)
-        .map(|token| u32::from_le_bytes(token.try_into().expect("4 bytes")))
-        .collect();
+    let tokens = source.token_format.decode(&bytes)?;
     Windows::new(tokens, source.tokens_per_sample, source.seed)
 }
 
@@ -140,8 +181,11 @@ pub struct Windows {
 
 impl Windows {
     pub fn new(tokens: Vec<u32>, width: usize, seed: u64) -> Result<Self> {
+        if width < 2 {
+            return Err("a window must contain at least two tokens".into());
+        }
         let count = tokens.len() / width;
-        if width < 2 || count == 0 || u32::try_from(count).is_err() {
+        if count == 0 || u32::try_from(count).is_err() {
             return Err(format!(
                 "{} tokens can't be cut into windows of {width}",
                 tokens.len()
@@ -223,6 +267,7 @@ mod tests {
         batch: u64,
     ) -> Source {
         Source {
+            token_format: TokenFormat::U32,
             repo_id: String::new(),
             chunk: 3,
             slice_bytes,
@@ -231,6 +276,26 @@ mod tests {
             steps,
             batch,
         }
+    }
+
+    #[test]
+    fn token_width_controls_both_range_and_decoding() {
+        let mut s = source(MIB, 4097, 0, 301, 2);
+        assert_eq!(slice(&s, 400_000_000), 0..10 * MIB);
+        s.token_format = TokenFormat::from_width(2).unwrap();
+        assert_eq!(slice(&s, 400_000_000), 0..5 * MIB);
+        assert_eq!(
+            s.token_format
+                .decode(&[0, 0, 0x34, 0x12, 255, 255])
+                .unwrap(),
+            vec![0, 4660, 65535]
+        );
+        assert_eq!(
+            TokenFormat::U32.decode(&[0x34, 0x12, 1, 0]).unwrap(),
+            vec![70196]
+        );
+        assert!(TokenFormat::from_width(3).is_err());
+        assert!(s.token_format.decode(&[0, 1, 2]).is_err());
     }
 
     /// Expected from numpy's `RandomState(key).permutation(n)`.

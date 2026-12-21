@@ -284,6 +284,25 @@ pub struct Update {
     grad_scale: f32,
 }
 
+impl Update {
+    /// One v1.7 FP32 step. Engram rows use separate, unclipped moments.
+    pub(crate) fn v17_step(step: u32, lr: f64, norm: f64, engram: bool) -> Self {
+        let mut opt = AdamW {
+            lr,
+            ..AdamW::default()
+        };
+        if engram {
+            opt.beta2 = 0.999;
+            opt.weight_decay = 0.0;
+        }
+        Self {
+            opt,
+            step,
+            grad_scale: if engram { 1.0 } else { clip_scale(norm, 1.0) },
+        }
+    }
+}
+
 /// `clip_grad_norm_`'s factor. `clamp` keeps a NaN, as torch does; `min` would not.
 fn clip_scale(norm: f64, max_norm: f64) -> f32 {
     (max_norm / (norm + 1e-6)).clamp(0.0, 1.0) as f32

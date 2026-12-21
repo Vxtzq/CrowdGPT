@@ -20,10 +20,12 @@ mod model;
 mod net;
 mod placement;
 mod spk2;
+mod spk3;
 mod state;
 mod submit;
 mod task;
 mod upload;
+mod v17;
 mod view;
 mod weights;
 
@@ -40,6 +42,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Compare a v1.7 Gated DeltaNet block with an offline Python reference.
+    V17Check(v17::Args),
     /// Tokens/s of the training step, as tools/bench_throughput.py reports it
     Bench(bench::Args),
     /// The GPUs this build can train on, as JSON
@@ -59,6 +63,7 @@ enum Command {
 fn main() -> ExitCode {
     view::init();
     match Cli::parse().command {
+        Command::V17Check(args) => v17::run(args),
         Command::Bench(args) => bench::run(&args),
         Command::Devices => devices::run(),
         Command::Dump(args) => dump::run(&args),

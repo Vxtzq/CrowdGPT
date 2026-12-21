@@ -199,6 +199,19 @@ impl Task {
     /// Parse a pool task; `allow_bf16` is whether this device advertises bf16.
     pub fn parse_for(task: &Value, config: ModelConfig, allow_bf16: bool) -> Result<Self, Stop> {
         let cross = &task["crossCheck"];
+        // A saved task can bypass coordinator negotiation. Never load a new
+        // architecture or silently encode a protected update as SPK2.
+        if [task.get("modelVersion"), task["modelConfig"].get("modelVersion")]
+            .into_iter()
+            .flatten()
+            .any(|v| !matches!(v.as_str(), Some("v1.6" | "1.6")))
+            || task["modelConfig"]["architecture"] == "CrowdV17"
+            || !cross["controlCodec"].is_null()
+        {
+            return Err(Stop::Abort(
+                "This Burn training path only supports Crowd v1.6 without a control codec".into(),
+            ));
+        }
         if !truthy(&task["taskId"]) {
             return Err(Stop::Skip("the task has no taskId".into()));
         }
@@ -268,6 +281,7 @@ impl Task {
             return Err(Stop::failed(reason));
         }
         let data = Source {
+            token_format: crate::data::TokenFormat::from_width(field("tokenBytes", 4)?)?,
             repo_id: dataset["repoId"]
                 .as_str()
                 .unwrap_or(DATASET_REPO)
@@ -865,6 +879,20 @@ pub mod tests {
 
     fn parse(task: &Value) -> Result<Task, Stop> {
         Task::parse(task, ModelConfig::default())
+    }
+
+    #[test]
+    fn refuse_unsupported_architectures_and_control_codecs() {
+        let mut v17 = cross(json!({}));
+        v17["modelVersion"] = json!("v1.7");
+        assert!(matches!(parse(&v17), Err(Stop::Abort(_))));
+        v17["modelVersion"] = json!("v1.6");
+        v17["modelConfig"] = json!({"architecture":"CrowdV17"});
+        assert!(matches!(parse(&v17), Err(Stop::Abort(_))));
+        assert!(matches!(
+            parse(&cross(json!({"controlCodec":"v17-fp32-1"}))),
+            Err(Stop::Abort(_))
+        ));
     }
 
     /// Expected from client.py's `_parse_target_lr`, `_parse_target_warmup_steps` and `_emb_shared_beta`.
