@@ -732,9 +732,15 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
         spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes
         if spare <= 0:
             return n_eff, True
-        # First check un-checkpointed CE (both main CE + training-only MTP CE hold logits and
-        # backward buffers live simultaneously when loss_ckpt=False).
-        ce_mult = 2.5 if float(cfg.get("mtpWeight", 0.2) or 0.0) > 0.0 else 1.5
+        # Without loss checkpointing, every chunk stays live until backward.
+        # Main CE saves FP32 log probabilities. Z-loss also keeps the original
+        # logits for logsumexp, and MTP saves a second set of log probabilities.
+        # Keep the existing half-buffer allowance for temporary work.
+        ce_mult = 1.5
+        if float(cfg.get("zLossWeight", 1e-4) or 0.0) > 0.0:
+            ce_mult += 1.0
+        if float(cfg.get("mtpWeight", 0.2) or 0.0) > 0.0:
+            ce_mult += 1.0
         ce_extra = int(ce_mult * bs * sl * vocab * 4)
         use_loss_ckpt = spare <= ce_extra
         if not use_loss_ckpt:
