@@ -18,6 +18,7 @@ import json
 import math
 import struct
 import threading
+import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -403,6 +404,34 @@ class FakeCoordinator:
                     return self._file(coordinator.files[path], head)
                 if path.startswith("/fl/") and not self._check_fl_auth(path):
                     return self._send(401, {"detail": "unauthorized"}, head=head)
+                if path == "/api/stats":
+                    return self._send(
+                        200,
+                        {
+                            "round": coordinator.round_number,
+                            "active_clients": 3,
+                            "total_tokens": 1_000_000,
+                            "hardware": [],
+                        },
+                        head=head,
+                    )
+                if path == "/api/loss_history":
+                    now_ts = int(time.time())
+                    return self._send(
+                        200,
+                        {
+                            "rounds": [
+                                {"round": max(1, coordinator.round_number - 1), "loss": 3.4, "ts": now_ts - 3600},
+                                {"round": coordinator.round_number, "loss": 2.9, "ts": now_ts - 60},
+                            ],
+                            "pending": {"n": 0, "since": now_ts - 60, "results": []},
+                        },
+                        head=head,
+                    )
+                if path in ("/api/leaderboard", "/api/leaderboard/daily"):
+                    return self._send(200, {"entries": []}, head=head)
+                if path == "/api/public_log":
+                    return self._send(200, {"events": []}, head=head)
                 if path == "/fl/round_status":
                     return self._send(
                         200,
