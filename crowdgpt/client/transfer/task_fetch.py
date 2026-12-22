@@ -5,12 +5,30 @@ from crowdgpt.client.core import errors, config
 from crowdgpt.client.transfer import download, accounts, transport, client_headers, heartbeat
 
 
+def _report_kernel(md, headers, emit):
+    """Distinguish local detection from the kernel assigned to the whole pool."""
+    cc = md.get("crossCheck") or {}
+    assigned = cc.get("targetDeltaNetKernel")
+    if not cc.get("enabled") or assigned not in ("torch", "fla"):
+        return
+    local = headers.get("X-Client-DeltaNet-Kernel", "unknown")
+    precision = cc.get("targetAutocast")
+    if precision not in ("bf16", "fp32"):
+        precision = "unknown"
+    note = ""
+    if local == "fla" and assigned == "torch":
+        note = (" (FP32 requires torch)" if precision == "fp32"
+                else " (using the coordinator's shared kernel for cross-check)")
+    emit("log", f"[COHORT] DeltaNet advertised={local} assigned={assigned} autocast={precision}{note}")
+
+
 def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
     bad_4xx = 0
     while not se.is_set() and not (stop_after is not None and stop_after.is_set()) and (not hb or not hb.should_stop()):
         try:
+            headers = {**(h or {}), **client_headers._hardware_headers()}
             r = transport._get_with_failover(srv, "/fl/task?format=bf16&skip_weights=true",
-                                   headers={**(h or {}), **client_headers._hardware_headers()},
+                                   headers=headers,
                                    timeout=30, emit=emit, se=se)
             if r.status_code == 401:
                 if not accounts._auth_really_rejected(srv, h, emit):
@@ -53,11 +71,15 @@ def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
                             if se.is_set() or (hb and hb.should_stop()) or (stop_after is not None and stop_after.is_set()): return None
                             time.sleep(1)
                         continue
+                    _report_kernel(md, headers, emit)
                     return md
                 raw = r.content
                 if len(raw) >= 4:
                     ml = struct.unpack('<I', raw[:4])[0]
-                    if len(raw) >= 4 + ml: return json.loads(raw[4:4 + ml].decode())
+                    if len(raw) >= 4 + ml:
+                        md = json.loads(raw[4:4 + ml].decode())
+                        _report_kernel(md, headers, emit)
+                        return md
                 raise RuntimeError("Invalid task metadata response")
             if r.status_code in (429, 503, 504):
                 detail = transport._http_detail(r)

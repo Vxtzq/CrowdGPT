@@ -384,6 +384,9 @@ when `PIP_NO_INDEX=1` or a custom `PIP_INDEX_URL` is set.
 
 The coordinator still assigns a kernel and precision. A successful import
 does not guarantee an FLA assignment or a specific speed on a given GPU.
+For a v1.7 cross-check task, look for `[COHORT] DeltaNet` in the log.
+`advertised=fla assigned=torch` means the client offered FLA and the
+coordinator chose PyTorch for this task. All peers must use that choice.
 
 ## 13. Compare the files on disk with the release
 
