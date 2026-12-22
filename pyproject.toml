@@ -118,15 +118,24 @@ addopts = "-s -p no:cacheprovider -n auto --dist loadfile"
 # Coverage is opt-in:  uv run pytest --cov   (add --cov-report=html for htmlcov/index.html)
 [tool.coverage.run]
 branch = true
-# Matched by path, not by package name: many tests load a private copy of client.py and the
-# package from a temporary folder (tests/support names it crowdgpt-<kind>-<random>-client), and
-# those runs count too.
-source = [".", "*/crowdgpt-*-client"]
+parallel = true
+# Track coverage across child Python processes (e.g. offline-round and golden-path E2E tests).
+patch = ["subprocess"]
+# `source = ["."]` keeps every unimported repository file in the denominator, while `source_pkgs`
+# matches the package and temp-copy client module names dynamically so tests that copy client.py
+# into a temporary folder (or install it into a temp HOME) are counted instead of dropped.
+source = ["."]
+source_pkgs = ["crowdgpt", "client", "crowdgpt_client_under_test", "crowdgpt_codec_client"]
 omit = ["tests/*", "experiments/*"]
 
 [tool.coverage.paths]
-# Folds the temporary copies back onto the files of the repository.
-repo = [".", "*/crowdgpt-*-client"]
+# Folds temporary copies and test-installed layouts back onto the files of the repository.
+repo = [
+    ".",
+    "*/crowdgpt-*-client",
+    "*/.local/share/crowdgpt",
+    "*/CrowdGPT",
+]
 
 [tool.coverage.report]
 include = ["crowdgpt/*", "client.py"]
