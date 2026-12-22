@@ -135,10 +135,10 @@ elif [ "$BITSANDBYTES" = "1" ] \
 fi
 
 # 4. Install fla-core on CUDA/ROCm for fused Triton Gated DeltaNet kernels (Crowd-v1.7).
-#    Pure-Python package (einops + packaging; does not pull torch). Optional: falls back to PyTorch.
+#    Pinned to 0.6.x (pure-Python einops + packaging; older/future releases may pull torch).
 if [ "$BACKEND" = "cuda" ] || [ "$BACKEND" = "rocm" ]; then
     log "installing fla-core"
-    python -m pip install fla-core \
+    python -m pip install 'fla-core>=0.6,<0.7' \
         || log "WARNING: fla-core install failed; client will fall back to pure-PyTorch DeltaNet"
 fi
 

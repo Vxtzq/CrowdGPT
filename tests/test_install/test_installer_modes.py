@@ -557,7 +557,7 @@ class InstallExtrasTest(unittest.TestCase):
                 with mock.patch.object(installer, "run_capture", return_value=(0 if status else 1, status)):
                     api.install_extras()
                 pkgs = [call.args[0][-1] for call in api.run.call_args_list]
-                self.assertEqual(pkgs[-1], "fla-core")
+                self.assertEqual(pkgs[-1], "fla-core>=0.6,<0.7")
                 self.assertEqual("triton-windows==3.9.0.post30" in pkgs, should_install)
                 if should_install:
                     install = api.run.call_args_list[1]
@@ -580,7 +580,7 @@ class InstallExtrasTest(unittest.TestCase):
                 api.run = lambda cmd, check=True: calls.append((cmd, check)) or 0
                 api.install_extras()
                 pkgs = [cmd[-1] for cmd, _ in calls]
-                self.assertEqual(pkgs, ["bitsandbytes", "fla-core"])
+                self.assertEqual(pkgs, ["bitsandbytes", "fla-core>=0.6,<0.7"])
                 self.assertTrue(all(check is False for _, check in calls))
                 self.assertFalse(any(level == "warn" for level, _ in logs))
 
@@ -591,7 +591,7 @@ class InstallExtrasTest(unittest.TestCase):
         api.installed_venv_py = Path("/venv/bin/python")
         logs = []
         api.log = lambda msg, level="info": logs.append((level, msg))
-        api.run = lambda cmd, check=True: 1 if cmd[-1] == "fla-core" else 0
+        api.run = lambda cmd, check=True: 1 if cmd[-1] == "fla-core>=0.6,<0.7" else 0
         api.install_extras()
         self.assertTrue(any(level == "warn" and "fla-core" in msg for level, msg in logs))
 
