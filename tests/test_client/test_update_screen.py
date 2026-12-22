@@ -399,6 +399,7 @@ class LanguageTest(ScreenCase):
         self.broken[self.names[3]] = [OSError("reset")]
         with mock.patch.object(client, "_package_progress", progress):
             client._ensure_package()
+            progress("accelerators")
             progress("restarting", version="99.0")
             for message in PlainWordsTest.MESSAGES:
                 progress("waiting", seconds=70, reason=message); progress("failed", reason=message)
@@ -407,7 +408,7 @@ class LanguageTest(ScreenCase):
     def test_every_message_of_the_status_has_a_key_the_page_knows_and_is_shown_in_every_language(self):
         seen = self.statuses()
         self.assertEqual({s["key"] for s in seen}, {"step_start", "step_checking", "step_downloading", "step_writing",
-                                                      "step_waiting", "step_done", "step_restarting", "step_failed"})
+                                                      "step_accelerators", "step_waiting", "step_done", "step_restarting", "step_failed"})
         self.assertEqual({s["reason_key"] for s in seen}, {"", *client._UPDATE_REASONS})
         source = __import__("inspect").getsource(client._package_progress)
         _, langs, words = run_page()

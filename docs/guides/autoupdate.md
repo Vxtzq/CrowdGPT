@@ -33,7 +33,8 @@ flowchart TD
     J -- "a download fails" --> K["11. Wait and try again<br/>5, 15, 30, 60, 120, 300 s"]
     K --> J
     J --> L["12. Write the files, then keep the manifest,<br/>remove the handoff"]
-    L --> I2["Import the package"]
+    L --> G2["Check optional GPU packages on supported updates"]
+    G2 --> I2["Import the package"]
     I2 --> M["13. Compare the files on disk with the release:<br/>release, dev or unknown"]
     M --> N["14. Start"]
 ```
@@ -351,6 +352,38 @@ and the page reloads itself:
 <img src="../screenshots/update-screen-web-after.png" width="560" alt="The same browser tab once the real web UI answered">
 
 Code: the end of `_install_package` and `_save_release` in [client.py](../../client.py#L568).
+
+### Optional GPU packages
+
+When finishing a signed update, the new client can add missing Triton and
+FLA packages to a Full or Everything installation. This happens after the
+client files have been verified and before the client imports PyTorch.
+The update screen shows when it is installing GPU packages. Normal launches
+make no package downloads. Set `CROWDGPT_AUTO_FLA=0` to skip this step and
+ignore any packages the updater previously added.
+
+The client checks the installer's `.installed-version` receipt and the
+app's own `.venv`. It skips source checkouts, shared Python installations,
+Flash installs, CPU and explicitly selected Burn backends, disabled
+updates and `CROWD_V1_7_DISABLE_FLA=1`. The update also skips downloads
+when `PIP_NO_INDEX=1` or a custom `PIP_INDEX_URL` is set.
+
+- On x86-64 Windows and Linux with NVIDIA compute capability 8 or newer,
+  a missing Triton wheel is installed only for PyTorch `2.14.1+cu130`.
+  The pinned Windows download is about 73 MB and the Linux download is
+  about 248 MB. If no pinned wheel matches the Python version, this step
+  fails safely.
+- With a compatible Triton already installed, CUDA and Linux ROCm can get
+  missing `fla-core`, `einops` and `packaging` wheels. ROCm keeps its own
+  Triton. Existing packages take precedence.
+- The signed helper pins the versions and SHA-256 hashes of the wheels
+  from PyPI. It installs them into a temporary directory, tests the imports
+  in a separate process and only then makes the directory available to
+  CrowdGPT. It does not upgrade PyTorch. A failure leaves the signed
+  client usable and can be retried on the next signed update.
+
+The coordinator still assigns a kernel and precision. A successful import
+does not guarantee an FLA assignment or a specific speed on a given GPU.
 
 ## 13. Compare the files on disk with the release
 
