@@ -32,6 +32,10 @@ def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
         paradigm_hook._attach_paradigm(model, emit)
         mtp_hook._attach_mtp(model, emit)
     model.train()
+    if getattr(model, "serial_cohort_rows", False) is True:
+        emit("log", f"[CrowdV17] Low VRAM: processing batch {bs} one {sl}-token row at a time "
+                    f"(loss chunk {model.loss_chunk_hint}).")
+        bs = 1  # Warm up the shape actually used by training.
     compiling._apply_block_compile(model, bs, sl, accel._pick_autocast(bn) if autocast is None else autocast, emit)
     return model
 

@@ -812,6 +812,15 @@ class CrowdV17(nn.Module):
         self.gpu_layers = 0 if is_cpu else max(0, min(self.n_layers, int(gpu_layers)))
         self.gpu_layer_set = set(range(self.gpu_layers))
         self.head_on_gpu = bool(head_gpu) and not is_cpu and not bool(force_head_cpu)
+        # A forced CPU head means the pool batch exceeds this client's estimate.
+        # Keep the full-batch placement above for backward headroom. Only the
+        # number of rows live at once and the size of the logits tiles change.
+        self.serial_cohort_rows = bool(
+            bn == "CUDA" and not is_cpu and force_head_cpu and bs > 1
+            and kernels._MX250_ATTN_DEVICE is None
+        )
+        if self.serial_cohort_rows:
+            self.loss_chunk_hint = min(self.loss_chunk_hint, config.LOSS_CHUNK)
         self.optim_offload = bool(optim_offload) and not is_cpu
         self.cache_streamed_params = False
         _eng_u8 = u8_override if u8_override is not None else optim_capability._optimizer_8bit_available(bn)

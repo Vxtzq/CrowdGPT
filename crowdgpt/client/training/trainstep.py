@@ -8,9 +8,34 @@ from crowdgpt.client.model import kernels
 from crowdgpt.client.training import cross_entropy, mtp_hook
 
 
+def _serial_v17_backward(model, x, y, sl, ua, ad, ls, preview, loss_chunk):
+    """Accumulate one cohort batch without keeping two rows' activations live."""
+    # Training windows are full, equal-length uint16 rows. Both CE and MTP
+    # therefore have equal denominators across rows. Never split the context.
+    rows = x.shape[0]
+    total = 0.0
+    for i in range(rows):
+        with profiler.section("step.forward"):
+            loss, cards = cross_entropy._fwl(
+                model, x[i:i + 1], y[i:i + 1], sl, ua, ad, ls / rows,
+                preview=preview and i == 0, loss_chunk=loss_chunk,
+            )
+        if i == 0:
+            first_cards = cards
+        with profiler.section("step.backward"):
+            loss.backward()
+        total = total + loss.detach()
+        del loss
+    return total, first_cards
+
+
 def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
+    serial = getattr(model, "serial_cohort_rows", False) is True
+    prior_grads = serial and any(p.grad is not None for p in model.parameters())
     while True:
         try:
+            if serial:
+                return _serial_v17_backward(model, x, y, sl, ua, ad, ls, preview, ladder.loss_chunk)
             with profiler.section("step.forward"):
                 lo, cards = cross_entropy._fwl(model, x, y, sl, ua, ad, ls, preview=preview, loss_chunk=ladder.loss_chunk)
                 if not getattr(model, "_is_crowd_v17", False):
@@ -28,6 +53,11 @@ def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
                 for frame in traceback.extract_tb(e.__traceback__)[-8:]:
                     emit('log', f"MX250 OOM location: {Path(frame.filename).name}:{frame.lineno} {frame.name}: {frame.line or ''}")
                 raise errors.CohortAbort("MX250: CUDA memory exhausted; stopping this round before an incomplete update.") from e
+            if prior_grads:
+                # Retrying just this batch would silently drop earlier batches
+                # in the same optimiser window along with any partial row.
+                model.zero_grad(set_to_none=True)
+                raise errors.CohortMemoryAbort("Out of memory during gradient accumulation. Skipping incomplete update.") from e
             # Checkpointing is the cheapest rung: restore it before giving up GPU
             # residency or lowering the batch size.
             if getattr(model, "_is_crowd_v17", False):

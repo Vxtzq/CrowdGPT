@@ -8,6 +8,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 try:
     import numpy as np
@@ -136,6 +137,78 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
                     p.fill_(0.25)  # make engram active for gradient/layer-2 tests
         m.train()
         return m
+
+    def test_low_vram_cuda_keeps_logical_batch_and_uses_smaller_warmup(self):
+        cfg = _small_v17_cfg(maxSeqLen=4096, chunkedCeTokens=1024)
+        # Test placement without allocating a CUDA model or compiling any kernels.
+        with mock.patch.object(C.kernel_select, "_select_attention"), \
+             mock.patch.object(C.crowd_v17, "_v17_plan_placement", return_value=(False, 3, 1024)) as plan, \
+             mock.patch.object(C.crowd_v17.CrowdV17, "load_base_weights"), \
+             mock.patch.object(C.compiling, "_apply_block_compile") as warm:
+            for forced, bs, serial in ((True, 2, True), (False, 2, False), (True, 1, False)):
+                model = C.model_build._build_model(
+                    "CUDA", torch.device("meta"), None, None, mock.Mock(), bs=bs, sl=4096,
+                    u8_override=False, force_head_cpu=forced, autocast=(False, None),
+                    model_cfg=cfg, deltanet_kernel="torch",
+                )
+                self.assertEqual(plan.call_args.kwargs["bs"], bs)
+                self.assertEqual(model.serial_cohort_rows, serial)
+                self.assertEqual(warm.call_args.args[1:3], (1 if serial else bs, 4096))
+                self.assertEqual(model.loss_chunk_hint, C.config.LOSS_CHUNK if serial else 1024)
+                if serial:
+                    self.assertLessEqual(4096, bs * C.config.MAX_SEQ_LEN)
+                    self.assertFalse(model.head_on_gpu)
+                    self.assertTrue(model.use_loss_ckpt)
+                    self.assertEqual(model.ckpt_blocks, model.effective_layers)
+
+    def test_serial_rows_match_accumulated_gradients_including_mtp_and_sparse_engram(self):
+        cfg = _small_v17_cfg(engramBuckets=32)
+        ref, split = self._build_seeded(cfg), self._build_seeded(cfg)
+        self.assertFalse(ref.serial_cohort_rows)
+        split.serial_cohort_rows = True
+        for model in (ref, split):
+            model.ckpt_blocks = model.effective_layers
+            model.use_ckpt = model.use_loss_ckpt = True
+        for _ in range(2):
+            seq = torch.randint(0, cfg["vocabSize"], (2, 33))
+            args = (seq[:, :-1], seq[:, 1:], 32, False, None, 0.5)
+            expected, _ = C.trainstep._train_step(ref, *args, False, C.degrade_ladder.DegradeLadder(ref), mock.Mock())
+            with mock.patch.object(C.cross_entropy, "_fwl", wraps=C.cross_entropy._fwl) as forward:
+                got, _ = C.trainstep._train_step(split, *args, False, C.degrade_ladder.DegradeLadder(split), mock.Mock())
+                self.assertEqual([tuple(c.args[1].shape) for c in forward.call_args_list], [(1, 32), (1, 32)])
+            self.assertFalse(got.requires_grad)
+            torch.testing.assert_close(got, expected.detach())
+        self.assertTrue(split.engram.table.weight.grad.is_sparse)
+        for name, param in ref.named_parameters():
+            other = split.get_parameter(name)
+            with self.subTest(param=name):
+                torch.testing.assert_close(param.grad.to_dense(), other.grad.to_dense(), rtol=1e-4, atol=1e-5)
+
+    def test_serial_oom_retries_whole_batch_or_aborts_incomplete_accumulation(self):
+        model = self._build_seeded(_small_v17_cfg())
+        model.serial_cohort_rows = True
+        param = model.engram.gate
+        ladder = mock.Mock(loss_chunk=32, stage=1)
+        x = torch.tensor([[2], [6]])
+        visits = []
+
+        def forward(m, row, y, sl, ua, ad, scale, preview, loss_chunk):
+            visits.append((row.item(), preview))
+            if len(visits) == 2:
+                raise torch.cuda.OutOfMemoryError("out of memory on second row")
+            return (param * row.item() * scale).sum(), [row.item()] if preview else []
+
+        with mock.patch.object(C.cross_entropy, "_fwl", side_effect=forward):
+            args = (model, x, x, 1, False, None, 0.5, True, ladder, mock.Mock())
+            _, cards = C.trainstep._train_step(*args)
+            self.assertEqual(visits, [(2, True), (6, False)] * 2)
+            self.assertEqual(cards, [2])
+            self.assertEqual(param.grad.item(), 2.0)
+            visits.clear()
+            with self.assertRaises(C.errors.CohortMemoryAbort):
+                C.trainstep._train_step(*args)
+            self.assertIsNone(param.grad)
+            ladder.step_down.assert_called_once()
 
     def test_deterministic_reproducibility_bit_identical(self):
         cfg = _small_v17_cfg()
