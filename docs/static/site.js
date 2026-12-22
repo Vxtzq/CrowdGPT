@@ -268,12 +268,12 @@ const chart = $('.chart#loss'); if (chart) {
   const pic = chart.appendChild(svg('svg', { role: 'img', tabindex: 0 })); let pts = [], k = -1, box = {}
   const render = () => {
     const W = chart.clientWidth, H = 330, L = 34, R = 70, T = 12, B = 34, r = D?.rounds || [], hist = Array.isArray(D?.stats?.lossHistory) ? D.stats.lossHistory.map(Number).filter(Number.isFinite) : []
-    const useHist = !r.length && hist.length > 0, vals = useHist ? hist : r.map((q, i) => i === 0 ? startOf(r) : q.loss)
+    const useHist = hist.length > 0 && r.length < 2, vals = useHist ? (r.length === 1 ? [...hist, Number(r[0].loss)] : hist) : r.map((q, i) => i === 0 ? startOf(r) : q.loss)
     if (!W || !vals.length) { pts = []; pic.replaceChildren(); return }
     const lo = Math.floor(Math.min(...vals) - .1), hi0 = Math.ceil(Math.max(...vals, useHist ? vals[0] : startOf(r))), hi = hi0 <= lo ? lo + 1 : hi0
     const Y = v => T + (hi - v) / (hi - lo) * (H - T - B), t0 = !useHist && r.length ? r[0].ts : 0, t1 = !useHist && r.length ? r.at(-1).ts : 0
     const X = useHist ? i => L + (vals.length === 1 ? .5 : i / (vals.length - 1)) * (W - L - R) : r.length === 1 ? () => L + (W - L - R) / 2 : t => L + (t - t0) / (t1 - t0) * (W - L - R)
-    pts = useHist ? vals.map((v, i) => ({ x: X(i), y: Y(v), v, q: null })) : r.map((q, i) => ({ x: X(q.ts), y: Y(vals[i]), v: vals[i], q }))
+    pts = useHist ? vals.map((v, i) => ({ x: X(i), y: Y(v), v, q: r.length === 1 && i === vals.length - 1 ? r[0] : null })) : r.map((q, i) => ({ x: X(q.ts), y: Y(vals[i]), v: vals[i], q }))
     box = { L, R, T, B, H, W }; pic.setAttribute('viewBox', `0 0 ${W} ${H}`); pic.setAttribute('aria-label', useHist
       ? tr('Loss {n}', { n: num(vals.at(-1), 2, 2) })
       : tr('Average loss per round, from {a} on {t} to {b} on {u}. Lower is better. Use the arrow keys to read each round.', { a: num(startOf(r), 2, 2), t: clock(t0), b: num(r.at(-1).loss, 2, 2), u: clock(t1) })); pic.replaceChildren()
