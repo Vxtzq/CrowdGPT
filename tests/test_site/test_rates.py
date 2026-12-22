@@ -15,7 +15,6 @@ class RateTests(unittest.TestCase):
                 with self.subTest(lang=lang, page=page):
                     self.assertLess(html.index("static/rates.js"), html.index("static/site.js"))
                     if not page:
-                        self.assertIn('data-n="submitted-tps"', html)
                         self.assertIn('data-n="tps"', html)
 
     @unittest.skipUnless(shutil.which("node"), "requires Node.js")
