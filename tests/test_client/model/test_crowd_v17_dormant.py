@@ -127,6 +127,54 @@ class CrowdV17LayoutAndContractTests(unittest.TestCase):
 
 
 class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
+    def test_flat_chunk_recurrence_matches_matmul_outputs_and_all_input_gradients(self):
+        rng = torch.Generator().manual_seed(7)
+        for n in (1, 3, 64):
+            # Include transposed batch/head strides and the 4,096-token case.
+            b, h, size, dim = 2, 2, 64, 16
+            def sample(*shape):
+                return (torch.randn(*shape, generator=rng) * 0.02).requires_grad_()
+
+            u, w = sample(b, h, n, size, dim * 2).chunk(2, dim=-1)
+            q = sample(b, n, size, h, dim).movedim(3, 1)
+            key = sample(b, n, size, h, dim).movedim(3, 1)
+            args = (u, w, q, sample(b, h, n, size, size), sample(b, h, n), key)
+            grad = sample(b, h, n * size, dim).detach()
+            for bf16 in (False, True):
+                with self.subTest(chunks=n, bf16=bf16):
+                    with torch.autocast("cpu", dtype=torch.bfloat16, enabled=bf16):
+                        ref = C.crowd_v17._v17_torch_recurrence(*args, flat=False)
+                        out = C.crowd_v17._v17_torch_recurrence(*args, flat=True)
+                    torch.testing.assert_close(out, ref, rtol=0, atol=0)
+                    ref_grads = torch.autograd.grad(ref, args, grad, allow_unused=True)
+                    grads = torch.autograd.grad(out, args, grad, allow_unused=True)
+                    for got, expected in zip(grads, ref_grads):
+                        torch.testing.assert_close(got, expected, rtol=0, atol=0)
+
+    def test_torch_bf16_reclaims_only_exit_blocks_with_headroom(self):
+        cfg = dict(dim=1536, mlpHidden=4352, vocabSize=65536, useDeltanet=True)
+        def plan(budget, exits, width=2, kernel="torch", offload=False):
+            return C.crowd_v17._v17_initial_ckpt_plan(
+                dict(cfg, numExitLayers=exits), False, 20, 20, 28, True, False,
+                2, 4096, True, width, offload, budget, kernel)
+
+        before, loss = plan(28, 0)
+        after, new_loss = plan(28, 6)
+        self.assertFalse(loss or new_loss)
+        self.assertLess(after, before)
+        self.assertGreaterEqual(after, 28 - 6)
+        for budget in (13.13, 16, 19, 24, 28, 30, 40, 80):
+            for kwargs in (dict(width=4), dict(kernel="fla"), dict(offload=True)):
+                self.assertEqual(plan(budget, 6, **kwargs), plan(budget, 0, **kwargs))
+            old, old_loss = plan(budget, 0)
+            new, new_loss = plan(budget, 6)
+            self.assertEqual(old_loss, new_loss)
+            self.assertLessEqual(new, old)
+            if old_loss or old <= 22:
+                self.assertEqual(old, new)
+            else:
+                self.assertGreaterEqual(new, 22)
+
     def _build_seeded(self, cfg, seed=7):
         torch.manual_seed(seed)
         m = C.crowd_v17.CrowdV17("CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=cfg["maxSeqLen"],
