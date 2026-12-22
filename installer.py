@@ -1456,6 +1456,19 @@ public static class CrowdLnk {
 "@
 '''
 
+def _page_has_wheel(page: str, tag: str, arch_tag: str) -> bool:
+    """True if a PyTorch index page lists a torch wheel for this Python and platform.
+
+    Wheel names end in e.g. -cp311-cp311-manylinux_2_28_aarch64.whl or
+    -cp311-cp311-win_amd64.whl, so the platform is matched at the end of the name.
+    """
+    if arch_tag == "win_amd64":
+        plat = r"win_amd64"
+    else:
+        plat = r"[a-z0-9_]*linux[a-z0-9_]*_" + re.escape(arch_tag)
+    return re.search(r"-" + re.escape(tag) + r"-[a-z0-9_.]+-" + plat + r"\.whl", page) is not None
+
+
 def _torch_below_2_6(torch_ver):
     # transformers 5.x needs torch >= 2.6; older torch builds (some older
     # CUDA wheels and CPU builds) must stay on transformers 4.x.
@@ -2765,15 +2778,15 @@ class InstallerAPI:
         if self.os_name == "Windows":
             arch_tag = "win_amd64"
         elif self.arch in ("aarch64", "arm64"):
-            arch_tag = "linux_aarch64"
+            arch_tag = "aarch64"
         else:
-            arch_tag = "linux_x86_64"
+            arch_tag = "x86_64"
         try:
             import urllib.request
             url = self.torch_index.rstrip("/") + "/torch/"
             with urllib.request.urlopen(url, timeout=15) as r:
                 page = r.read().decode("utf-8", "replace")
-            return tag in page and arch_tag in page
+            return _page_has_wheel(page, tag, arch_tag)
         except Exception:
             return True
 
@@ -2846,7 +2859,9 @@ class InstallerAPI:
                 "warn",
             )
             self.run(["uv", "python", "install", "3.11"])
-            venv_dir = self.installed_app_dir / ".venv"
+            # Rebuild the staged venv, not the live one: the staged venv is the
+            # one that gets activated, and the live one must survive a failure.
+            venv_dir = self._venv_staging or (self.installed_app_dir / ".venv")
             shutil.rmtree(venv_dir, ignore_errors=True)
             self.run(["uv", "venv", "--clear", "--seed",
                       "--python", "3.11", str(venv_dir)])
