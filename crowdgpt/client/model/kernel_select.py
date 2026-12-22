@@ -68,7 +68,7 @@ def _attention_kernel(device):
 
 def _attn_demote(device, failed, exc):
     """A kernel raised at a shape the setup check did not cover: move down the order."""
-    order = _attn_default_order(device)
+    order = _ATTN_REPORT.get(_attn_key(device), {}).get("order") or _attn_default_order(device)
     rest = order[order.index(failed) + 1:] if failed in order else [n for n in order if n != failed]
     if not rest: return None
     _ATTN_CHOICE[_attn_key(device)] = rest[0]
@@ -129,15 +129,24 @@ def _attn_probe(name, device, sl, dtype, timed=False, reps=3):
     return sorted(times)[len(times) // 2]
 
 def _select_attention(device, sl=config.MAX_SEQ_LEN, autocast=(False, None), emit=None):
-    """Pick the attention kernel for ``device`` once, before training. Returns its name."""
+    """Probe again if a new cohort needs a different attention policy."""
     if device is None: device = torch.device("cpu")
     key = _attn_key(device)
-    if key in _ATTN_REPORT: return _ATTN_CHOICE[key]
     say = (lambda m: emit('log', m)) if emit else log.info
     mode = (os.environ.get("CROWDGPT_ATTN") or "auto").strip().lower()
     order = _attn_default_order(device)
     dtype = autocast[1] if autocast and autocast[0] and autocast[1] is not None else torch.float32
-    report = {"policy": mode, "device": str(device), "dtype": str(dtype), "tried": {}}
+    # On gfx1201 the FP32 math SDPA path materialises the 4096 x 4096
+    # attention scores. BF16 still benefits from fused SDPA.
+    if (mode == "auto" and sl >= 4096 and dtype == torch.float32
+            and device.type == "cuda" and getattr(torch.version, "hip", None)
+            and "CROWDGPT_ROCM_SDPA" not in os.environ
+            and kernels._rocm_device_gfx(device) == "gfx1201"):
+        order = ["chunked", "sdpa"]
+    previous = _ATTN_REPORT.get(key)
+    if previous and previous.get("order") == order and previous.get("policy") == mode:
+        return _ATTN_CHOICE[key]
+    report = {"policy": mode, "device": str(device), "dtype": str(dtype), "tried": {}, "order": order}
     if mode == "legacy" or order[0] in ("mx250", "sdpa_host"):
         # MX250 runs its own self-test at setup; DirectML has a single path.
         name = "legacy" if mode == "legacy" else order[0]

@@ -110,9 +110,32 @@ class DefaultOrderTest(_Clean):
             os.environ["CROWDGPT_ROCM_SDPA"] = "0"
             self.assertEqual(client.kernel_select._attn_default_order(dev), ["chunked", "sdpa"])
 
+    def test_long_fp32_on_gfx1201_respects_cohort_changes_and_overrides(self):
+        dev = torch.device("cuda", 1)
+        select = client.kernel_select._select_attention
+        with mock.patch.object(torch.version, "hip", "7.2", create=True), \
+                mock.patch.object(client.kernels, "_ROCM_SDPA_DEFAULT", "1"), \
+                mock.patch.object(torch.cuda, "get_device_properties") as props, \
+                mock.patch.object(client.kernel_select, "_attn_probe", return_value=0):
+            props.return_value.gcnArchName = "gfx1201:sramecc-:xnack-"
+            self.assertEqual(select(dev, 2048), "sdpa")
+            self.assertEqual(select(dev, 4096), "chunked")
+            props.assert_called_with(dev)
+            self.assertEqual(select(dev, 4096, (True, torch.bfloat16)), "sdpa")
+            self.assertEqual(select(dev, 4096), "chunked")
+            self.assertEqual(client.kernel_select._attn_demote(dev, "chunked", RuntimeError()), "sdpa")
+            self.assertEqual(select(dev, 4096), "sdpa")
+            with mock.patch.dict(os.environ, {"CROWDGPT_ROCM_SDPA": "1"}):
+                self.assertEqual(select(dev, 4096), "sdpa")
+            self.assertEqual(select(dev, 4096), "chunked")
+            props.return_value.gcnArchName = "gfx1100"
+            self.assertEqual(select(dev, 4096), "sdpa")
+            props.side_effect = RuntimeError("no arch")
+            self.assertEqual(select(dev, 4096), "sdpa")
+
     def test_chunk_cs_tracks_rdna2_infinity_cache(self):
         want = {"gfx1030": 256, "gfx1031": 256, "gfx1032": 128, "gfx1033": 128,
-                "gfx1034": 128, "gfx1102": 64, "gfx906": 64, "": 64}
+                "gfx1034": 128, "gfx1102": 64, "gfx1201": 256, "gfx906": 64, "": 64}
         for gfx, expect in want.items():
             with mock.patch.object(client.kernels, "_rocm_gfx", return_value=gfx), \
                     mock.patch.object(client.kernels, "_ROCM_CHUNK_CS", None):
@@ -421,14 +444,32 @@ class InductorSupportTest(_Clean):
 
     def test_build_model_warms_up_with_the_round_autocast(self):
         with mock.patch.object(client.transformer, "SotaGPT", return_value=mock.MagicMock()), \
-             mock.patch.object(client.kernel_select, "_select_attention"), \
+             mock.patch.object(client.kernel_select, "_select_attention") as select, \
              mock.patch.object(client.paradigm_hook, "_attach_paradigm"), mock.patch.object(client.mtp_hook, "_attach_mtp"), \
              mock.patch.object(client.accel, "_pick_autocast", return_value=(True, torch.bfloat16)), \
              mock.patch.object(client.compiling, "_apply_block_compile") as compile_:
             client.model_build._build_model("CUDA", CPU, None, None, lambda *a: None, bs=2, sl=16, autocast=(False, None))
+            self.assertEqual(select.call_args.args[2], (False, None))
             self.assertEqual(compile_.call_args.args[3], (False, None))
             client.model_build._build_model("CUDA", CPU, None, None, lambda *a: None, bs=2, sl=16)
+            self.assertEqual(select.call_args.args[2], (True, torch.bfloat16))
             self.assertEqual(compile_.call_args.args[3], (True, torch.bfloat16))
+
+    def test_v17_rocm_replica_probes_its_own_device_with_cohort_precision(self):
+        primary = mock.Mock(main_device=torch.device("cuda", 0), _is_crowd_v17=True)
+        emit = mock.Mock()
+        with mock.patch.object(client.hardware, "_check_arch_and_warn", return_value=True), \
+                mock.patch.object(client.offload_plan, "_host_ram_guard_enabled", return_value=False), \
+                mock.patch.object(client.vram_budget, "install_hard_vram_cap"), \
+                mock.patch.object(client.vram_budget, "_card_budget"), \
+                mock.patch.object(client.accel, "_clear_accel_cache"), \
+                mock.patch.object(client.kernel_select, "_select_attention") as select, \
+                mock.patch.object(client.crowd_v17, "CrowdV17", side_effect=RuntimeError("stop after probe")):
+            for width, cast in ((4, (False, None)), (2, (True, torch.bfloat16))):
+                client.multigpu._MultiGpuMicrobatchRunner(
+                    primary, None, [0, 1], "ROCM", 2, 4096, True, width, False, emit)
+                select.assert_called_once_with(torch.device("cuda", 1), 4096, cast, emit)
+                select.reset_mock()
 
     def test_the_round_builds_with_the_autocast_it_trains_with(self):
         # The build moved to model_build.build_with_oom_retry: the round hands it (ua, ad), and it hands

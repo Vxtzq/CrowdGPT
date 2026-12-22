@@ -650,14 +650,20 @@ _ROCM_SDPA_DEFAULT = None
 _ROCM_GFX = None
 _ROCM_CHUNK_CS = None
 
+def _rocm_device_gfx(device):
+    """Read the target of this replica, tolerating missing ROCm properties."""
+    try:
+        return str(torch.cuda.get_device_properties(device).gcnArchName or "").split(":")[0].strip().lower()
+    except Exception:
+        return ""
+
 def _rocm_gfx():
     """Device 0's ROCm target, bare and lower-cased ("gfx1030"), or "" if there
     is no ROCm GPU. gcnArchName carries a feature suffix ("gfx1030:sramecc+:
     xnack-"); the suffix is stripped so callers can match the target exactly."""
     global _ROCM_GFX
     if _ROCM_GFX is None:
-        try: _ROCM_GFX = str(torch.cuda.get_device_properties(0).gcnArchName or "").split(":")[0].strip().lower()
-        except Exception: _ROCM_GFX = ""
+        _ROCM_GFX = _rocm_device_gfx(0)
     return _ROCM_GFX
 
 def _rocm_chunk_cs():
@@ -672,8 +678,8 @@ def _rocm_chunk_cs():
     fp32): chunked cs=256 is +15% end to end over the SDPA `math` backend [the
     naive fallback that materializes the full S×S score matrix] (1685 -> 1940
     tok/s); cs=64 - the historical default, tuned on Apple MPS and a 2 GB MX250 -
-    is launch-bound and a regression there. Only gfx1030 is measured; the other
-    dies are cache-size heuristics. `CROWDGPT_ATTN_CHUNK` overrides.
+    is launch-bound and a regression there. gfx1201 also uses 256 rows for
+    4096-token FP32 attention. `CROWDGPT_ATTN_CHUNK` overrides.
     """
     global _ROCM_CHUNK_CS
     if _ROCM_CHUNK_CS is not None: return _ROCM_CHUNK_CS
@@ -682,7 +688,7 @@ def _rocm_chunk_cs():
     except ValueError: cs = 0
     if cs <= 0:
         gfx = _rocm_gfx()
-        if gfx.startswith(("gfx1030", "gfx1031")): cs = 256    # Navi 21 (gfx1030): 128 MB, measured; Navi 22 (gfx1031): 96 MB
+        if gfx.startswith(("gfx1030", "gfx1031", "gfx1201")): cs = 256
         elif gfx.startswith("gfx103"): cs = 128                # smaller-cache RDNA2 (32 MB gfx1032 down to 16 MB gfx1034)
         else: cs = 64
     _ROCM_CHUNK_CS = cs

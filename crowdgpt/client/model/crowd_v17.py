@@ -530,13 +530,15 @@ class _v17_GatedDeltaNetAttention(nn.Module):
 
         state = torch.zeros((b, nh, hd, hd), device=h.device, dtype=torch.float32)
         outs = []
-        for idx in range(n_chunks):
-            u_adj = u_all[:, :, idx] - torch.matmul(w_all[:, :, idx], state)
-            o_chunk = torch.matmul(q_scaled[:, :, idx], state) + torch.matmul(qk_causal[:, :, idx], u_adj)
+        # Unbind once. Indexing the full history in every iteration makes
+        # autograd allocate a full-sized slice gradient for each chunk.
+        chunks = zip(u_all.unbind(2), w_all.unbind(2), q_scaled.unbind(2),
+                     qk_causal.unbind(2), chunk_decay.unbind(2), k_decay_end.unbind(2))
+        for u_i, w_i, q_i, qk_i, decay_i, k_i in chunks:
+            u_adj = u_i - torch.matmul(w_i, state)
+            o_chunk = torch.matmul(q_i, state) + torch.matmul(qk_i, u_adj)
             outs.append(o_chunk)
-            state = state * chunk_decay[:, :, idx, None, None] + torch.matmul(
-                k_decay_end[:, :, idx].transpose(-1, -2), u_adj
-            )
+            state = state * decay_i[..., None, None] + torch.matmul(k_i.transpose(-1, -2), u_adj)
 
         out = torch.cat(outs, dim=2)[:, :, :t, :]
         out = self.o_norm(out.to(orig_dtype)) * g_out.to(orig_dtype)
@@ -724,8 +726,8 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
     """Budget-aware selective activation checkpointing + un-checkpointed CE decision.
 
     Returns ``(ckpt_blocks, use_loss_ckpt)`` where ``ckpt_blocks`` in ``[0, n_eff]`` is how
-    many effective blocks use activation checkpointing (0 = no recomputation on 24GB+,
-    partial on 12-16GB, n_eff = full checkpointing on <=8GB/streamed).
+    many effective blocks use activation checkpointing. The memory available
+    after the loss and workspace estimates determines how many can skip it.
     """
     if is_cpu or int(gpu_layers) < n_phys or not head_on_gpu or engram_on_gpu:
         return n_eff, True
@@ -733,6 +735,14 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
         GB = 1024 ** 3
         d = int(cfg["dim"]); h_mlp = int(cfg.get("mlpHidden", 4352)); vocab = int(cfg["vocabSize"])
         cd = int(act_bytes or 2)
+        # Torch DeltaNet keeps FP32 intermediates even with BF16 autocast.
+        # Only budget for the smaller fused path on a low-precision FLA task.
+        hybrid = bool(cfg.get("useDeltanet"))
+        fused = cd == 2 and deltanet_kernel == "fla"
+        if hybrid and not fused:
+            cd = max(cd, 4)
+        block_bytes = bs * sl * (10 * d + 2 * h_mlp) * cd
+        per_eff_block = int(2.5 * block_bytes)
         opt_b = 0 if offload else (2 if u8 else 8)
         # Total resident core weights + grads + optimizer + reserve
         total_core = 661_049_233 if (d == 1536 and vocab == 65536) else (
@@ -744,6 +754,10 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
             + int(config.ALLOCATOR_RESERVE_GB * GB)
         )
         spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes
+        if hybrid:
+            # Keep space for recomputation and backward. Charge the larger
+            # torch workspace here once per pass, not on all 28 saved blocks.
+            spare -= 2 * int((2.5 if fused else 3.2) * block_bytes)
         if spare <= 0:
             return n_eff, True
         # Without loss checkpointing, every chunk stays live until backward.
@@ -759,13 +773,6 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
         use_loss_ckpt = spare <= ce_extra
         if not use_loss_ckpt:
             spare -= ce_extra
-        # Then budget how many effective blocks can skip recomputation. Fused fla-core DeltaNet
-        # uses ~2.5x the base estimate; the pure-PyTorch fallback retains extra FP32 chunk
-        # intermediates in autograd across the 12 effective DeltaNet layers (~3.2x).
-        kernel = str(deltanet_kernel or "").strip().lower()
-        use_dn = bool(cfg.get("useDeltanet", True))
-        block_mult = 3.2 if (use_dn and kernel != "fla") else 2.5
-        per_eff_block = int(block_mult * bs * sl * (10 * d + 2 * h_mlp) * cd)
         unckpt = max(0, min(n_eff, int(spare // max(1, per_eff_block))))
         ckpt_blocks = max(0, n_eff - unckpt)
         return ckpt_blocks, use_loss_ckpt
@@ -1050,6 +1057,12 @@ class CrowdV17(nn.Module):
         dev = self.main_device or self.cpu_device
         want_ckpt = (eff_idx < ckpt_limit) and self.training and (not return_v)
         if dev.type == "cpu" or phys_idx in self.gpu_layer_set:
+            if return_v and self.training and eff_idx < ckpt_limit:
+                # The first block also returns the shared value residual.
+                # Checkpoint both outputs together so it can be recomputed.
+                def _first(inp):
+                    return blk(inp, cos, sin, loop_idx, None, True)
+                return checkpoint(_first, x, use_reentrant=False, preserve_rng_state=False)
             if want_ckpt:
                 def _fn(inp, v0_in):
                     out, _ = blk(inp, cos, sin, loop_idx, v0_in, False)

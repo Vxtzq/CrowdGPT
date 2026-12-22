@@ -138,6 +138,23 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
         m.train()
         return m
 
+    def test_hybrid_planner_keeps_workspace_even_with_bf16_autocast(self):
+        cfg = dict(dim=1536, mlpHidden=4352, vocabSize=65536, mtpWeight=0.2, useDeltanet=True)
+
+        def plan(budget, width, u8):
+            return C.crowd_v17._v17_initial_ckpt_plan(
+                cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+                u8=u8, act_bytes=width, offload=False, budget_gb=budget,
+            )
+
+        for width in (2, 4):
+            for u8 in (True, False):
+                self.assertEqual(plan(13.13, width, u8), (28, True))
+                blocks, _ = plan(29.5, width, u8)
+                self.assertGreater(blocks, 0)
+                self.assertLess(blocks, 28)
+                self.assertEqual(plan(80, width, u8), (0, False))
+
     def test_low_vram_cuda_keeps_logical_batch_and_uses_smaller_warmup(self):
         cfg = _small_v17_cfg(maxSeqLen=4096, chunkedCeTokens=1024)
         # Test placement without allocating a CUDA model or compiling any kernels.
@@ -305,8 +322,11 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
         m_full = self._build_seeded(cfg, seed=11)
         m_full.ckpt_blocks = m_full.effective_layers
         m_full.use_loss_ckpt = True
+        first_calls = []
+        m_full.entry_blocks[0].register_forward_pre_hook(lambda module, args: first_calls.append(1))
         lo_full, _, _ = m_full.forward_loss(x, y)
         lo_full.backward()
+        self.assertEqual(len(first_calls), 2, "the first value-residual block must also recompute")
 
         self.assertAlmostEqual(float(lo_ref.item()), float(lo_mid.item()), places=6)
         self.assertAlmostEqual(float(lo_ref.item()), float(lo_full.item()), places=6)

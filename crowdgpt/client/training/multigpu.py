@@ -3,7 +3,7 @@ import torch
 
 from crowdgpt.client.core import config
 from crowdgpt.client.device import accel, hardware, vram_budget, offload_plan
-from crowdgpt.client.model import transformer, crowd_v17
+from crowdgpt.client.model import transformer, crowd_v17, kernel_select
 from crowdgpt.client.training import degrade_ladder, trainstep
 
 
@@ -101,6 +101,9 @@ class _MultiGpuMicrobatchRunner:
                 accel._clear_accel_cache(dev)
                 with vram_budget._card_budget(dev):
                     if getattr(primary, "_is_crowd_v17", False):
+                        if bn == "ROCM" and act_bytes_override in (2, 4):
+                            autocast = (True, torch.bfloat16) if act_bytes_override == 2 else (False, None)
+                            kernel_select._select_attention(dev, sl, autocast, emit)
                         rep = crowd_v17.CrowdV17(
                             bn, dev, model_cfg=getattr(primary, "model_cfg", None),
                             gpu_layers=None, bs=bs, sl=sl,
