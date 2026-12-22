@@ -27,6 +27,11 @@
 <!-- changelog:versions -->
 <div class="rel-tabs"><a class="rel-tab" href="#client">Client</a><a class="rel-tab" href="#server">Server</a></div>
 <div class="rel-panel" id="client">
+<section class="rel rel-next" aria-labelledby="next">
+<h2 id="next"><span class="rel-num">Next version</span><span class="rel-badge upcoming">Not released yet</span><a class="anchor" href="#next" aria-label="Link to version Next version">#</a></h2>
+<h3 class="rel-kind">New</h3>
+<ul><li>Crowd-v1.7 clients now report next-token cross-entropy to the server. The PyTorch client shows it alongside total training loss, which still includes multi-token prediction and z-loss (<a href="https://github.com/Vxtzq/CrowdGPT/pull/401">401</a>).</li></ul>
+</section>
 <section class="rel" aria-labelledby="v4-45">
 <h2 id="v4-45"><span class="rel-num">4.45</span><time datetime="2026-12-22">22 December 2026</time><span class="rel-badge">Latest</span><a class="anchor" href="#v4-45" aria-label="Link to version 4.45">#</a></h2>
 <h3 class="rel-kind">Fixed</h3>
@@ -514,8 +519,13 @@
 </div>
 <div class="rel-panel" id="server">
 <p class="rel-intro">Versions of the CrowdGPT server, the coordinator every client talks to. The numbers lead to the change on GitHub.</p>
+<section class="rel" aria-labelledby="server-v3-6">
+<h2 id="server-v3-6"><span class="rel-num">3.6</span><time datetime="2026-12-22">22 December 2026</time><span class="rel-badge">Latest</span><a class="anchor" href="#server-v3-6" aria-label="Link to version 3.6">#</a></h2>
+<h3 class="rel-kind">Changed</h3>
+<ul><li>During Crowd-v1.7 startup, one new global step can trigger a weight upload once the configured cooldown has elapsed (25 minutes by default). After Hugging Face reaches step 20, the usual step threshold applies again. Setting <code>CROWDGPT_HF_UPLOAD_STEPS=0</code> still disables step-triggered uploads.</li></ul>
+</section>
 <section class="rel" aria-labelledby="server-v3-5">
-<h2 id="server-v3-5"><span class="rel-num">3.5</span><time datetime="2026-12-21">21 December 2026</time><span class="rel-badge">Latest</span><a class="anchor" href="#server-v3-5" aria-label="Link to version 3.5">#</a></h2>
+<h2 id="server-v3-5"><span class="rel-num">3.5</span><time datetime="2026-12-21">21 December 2026</time><a class="anchor" href="#server-v3-5" aria-label="Link to version 3.5">#</a></h2>
 <h3 class="rel-kind">Fixed</h3>
 <ul><li>Optional SPK3 uploads preserve small Crowd v1.7 gate and normalisation updates that sparse selection could drop. Enable <code>CROWDGPT_V17_SPK3=1</code> after updating clients. The default stays off.</li></ul>
 </section>
@@ -550,7 +560,7 @@
 </div>
 <!-- /changelog:versions -->
 <nav class="next" aria-label="Next and previous page"><a href="../docs/public-data/index.html" rel="prev"><span>Previous</span>Public data</a><a href="../docs/glossary/index.html" rel="next"><span>Next</span>Glossary</a></nav><p class="edit">Something wrong? <a href="https://github.com/Vxtzq/CrowdGPT/issues">Report it on GitHub</a>.</p></article><nav class="toc" aria-label="Versions"><h2>Versions</h2><ul><!-- changelog:toc -->
-<li><a href="#v4-45">4.45, 22 Dec</a></li><li><a href="#v4-44">4.44, 22 Dec</a></li><li><a href="#v4-43">4.43, 22 Dec</a></li><li><a href="#v4-42">4.42, 21 Dec</a></li><li><a href="#v4-41">4.41, 21 Dec</a></li><li><a href="#v4-40">4.40, 20 Dec</a></li><li><a href="#v4-39">4.39, 20 Dec</a></li><li><a href="#v4-38">4.38, 20 Dec</a></li><li class="rel-toc-head">Older</li><li><a href="#v4-37">4.0 – 4.37 <span class="rel-toc-count">(37)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head">Server</li><li class="rel-toc-server"><a href="#server-v3-5">3.5, 21 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-4">3.4, 20 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-3">3.3, 19 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-2">3.2, 19 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-1">3.1, 19 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-0">3.0, 19 Dec</a></li>
+<li><a href="#next">Next version</a></li><li><a href="#v4-45">4.45, 22 Dec</a></li><li><a href="#v4-44">4.44, 22 Dec</a></li><li><a href="#v4-43">4.43, 22 Dec</a></li><li><a href="#v4-42">4.42, 21 Dec</a></li><li><a href="#v4-41">4.41, 21 Dec</a></li><li><a href="#v4-40">4.40, 20 Dec</a></li><li><a href="#v4-39">4.39, 20 Dec</a></li><li><a href="#v4-38">4.38, 20 Dec</a></li><li class="rel-toc-head">Older</li><li><a href="#v4-37">4.0 – 4.37 <span class="rel-toc-count">(37)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head">Server</li><li class="rel-toc-server"><a href="#server-v3-6">3.6, 22 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-5">3.5, 21 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-4">3.4, 20 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-3">3.3, 19 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-2">3.2, 19 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-1">3.1, 19 Dec</a></li><li class="rel-toc-server"><a href="#server-v3-0">3.0, 19 Dec</a></li>
 <!-- /changelog:toc --></ul></nav></div></main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../index.html" aria-label="CrowdGPT, home"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>Free software under the GPL&#8209;3.0 licence. This site doesn’t use cookies.</p>
 <fieldset class="theme"><legend>Colours</legend><label><input type="radio" name="theme" value="" checked><span>System</span></label><label><input type="radio" name="theme" value="light"><span>Light</span></label><label><input type="radio" name="theme" value="dark"><span>Dark</span></label></fieldset></div>
