@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import html
 import http.server
+import io
 import json
 import os
 import shutil
@@ -686,6 +687,262 @@ def qa_gp5_shutdown_and_recovery(out_dir: Path) -> dict:
     return {"id": "gp5_shutdown_and_recovery", "ok": ok, "video": str(mp4), "details": details}
 
 
+def _encode_svg_frames(svg_frames: list[tuple[float, str]], out_mp4: Path) -> Path:
+    rsvg = shutil.which("rsvg-convert")
+    ffmpeg = shutil.which("ffmpeg")
+    if not rsvg or not ffmpeg:
+        raise RuntimeError("Need rsvg-convert and ffmpeg on PATH to encode QA videos")
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="crowdgpt-qa-rich-") as d:
+        fdir = Path(d)
+        concat_lines = []
+        for idx, (dur, svg_text) in enumerate(svg_frames):
+            svg_p = fdir / f"f{idx:04d}.svg"
+            png_p = fdir / f"f{idx:04d}.png"
+            svg_p.write_text(svg_text, encoding="utf-8")
+            subprocess.run([rsvg, "-o", str(png_p), str(svg_p)], check=True)
+            concat_lines.append(f"file '{png_p}'\nduration {max(0.15, dur):.3f}\n")
+        last_png = fdir / f"f{len(svg_frames) - 1:04d}.png"
+        concat_lines.append(f"file '{last_png}'\n")
+        list_p = fdir / "frames.txt"
+        list_p.write_text("".join(concat_lines), encoding="utf-8")
+        subprocess.run(
+            [
+                ffmpeg,
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(list_p),
+                "-vf",
+                "fps=15,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                "22",
+                "-movflags",
+                "+faststart",
+                str(out_mp4),
+            ],
+            check=True,
+            capture_output=True,
+        )
+    return out_mp4
+
+
+def _render_rich_svg(renderable, title: str, width: int = 116, height: int = 34) -> str:
+    from rich.console import Console
+
+    con = Console(
+        file=io.StringIO(), record=True, force_terminal=True, width=width, height=height, color_system="truecolor"
+    )
+    con.print(renderable)
+    return con.export_svg(title=title)
+
+
+def qa_gp9_tui_rich(out_dir: Path) -> dict:
+    """Record CrowdGPT's real full-screen Rich TUI (`--headless --tui`) driven by a live CPU round + s/x/q keys."""
+    with tempfile.TemporaryDirectory(prefix="crowdgpt-qa-gp9-") as d:
+        root = Path(d)
+        cfg, weights, shard, geometry = golden_path.build_tiny_artifacts(root)
+        home = root / "home"
+        home.mkdir()
+        app = golden_path.install_into_temp_home(home)
+        auth = {
+            "users": {"alice": {"password": "password123", "email": "a@example.com", "token": "tok_tui_qa_alice"}},
+            "require_auth": True,
+        }
+        coord = golden_path.start_coordinator(cfg, weights, shard, geometry, auth=auth)
+        frames_dir = root / "svg_frames"
+        frames_dir.mkdir()
+        try:
+            # Run a real installed client child with TINY_OVERRIDES that captures live TerminalDashboard SVG frames
+            # during an actual CPU training round + simulated 's' (pause/resume) and 'x' (stop-after-current) keys.
+            driver = f"""
+import io, json, logging, os, sys, threading, time
+from pathlib import Path
+app_dir = Path({str(app)!r})
+frames_dir = Path({str(frames_dir)!r})
+sys.path.insert(0, str(app_dir))
+import client
+from crowdgpt.client.app import headless, richlib, run_control, tui, tui_text
+from crowdgpt.client.core import config
+for k, v in json.loads({json.dumps(dict(golden_path.TINY_OVERRIDES))!r}).items():
+    setattr(config, k, v)
+    setattr(client, k, v)
+
+frames_meta = []
+def snap(renderable, label, hold=0.8):
+    con = richlib.Console(file=io.StringIO(), record=True, force_terminal=True, width=116, height=34, color_system="truecolor")
+    con.print(renderable)
+    p = frames_dir / f"f{{len(frames_meta):04d}}.svg"
+    p.write_text(con.export_svg(title=f"GP-9 · CrowdGPT Rich TUI (--headless --tui) · {{label}}"), encoding="utf-8")
+    frames_meta.append([hold, str(p)])
+
+dash = tui.TerminalDashboard(console=richlib.Console(file=io.StringIO(), force_terminal=True, width=116, height=34))
+dash.update_context(username="alice", server={coord.url!r}, backend="cpu")
+ctrl = run_control.HeadlessRunControl(dash)
+dash._on_toggle = ctrl.toggle
+dash._on_quit = ctrl.request_quit
+dash._on_stop_after_current = ctrl.toggle_stop_after_current
+
+root_log = logging.getLogger()
+root_log.handlers = [tui._DashboardLogHandler(dash)]
+root_log.setLevel(logging.INFO)
+
+snap(dash.render(), "1/6 Connected as alice — starting TUI", 1.2)
+did_keys = {{"pause": False, "sac": False}}
+orig_emit = dash.emit
+def hooked_emit(ev, data):
+    orig_emit(ev, data)
+    if ev == "status":
+        snap(dash.render(), f"Status: {{data}}", 0.9)
+    elif ev == "stats":
+        step = data.get("step", 0)
+        target = data.get("target", 0)
+        snap(dash.render(), f"Live training step {{step}}/{{target}} · loss={{data.get('loss', 0):.4f}}", 0.75)
+        if step >= 2 and not did_keys["pause"]:
+            did_keys["pause"] = True
+            dash.add_log("[QA KEY] User pressed 's' -> Pause training", "WARNING")
+            dash._handle_key("s")
+            snap(dash.render(), "Key 's' pressed -> PAUSED", 1.2)
+            dash.add_log("[QA KEY] User pressed 's' -> Resume training", "INFO")
+            dash._handle_key("s")
+            snap(dash.render(), "Key 's' pressed -> RESUMED", 0.9)
+        if step >= 4 and not did_keys["sac"]:
+            did_keys["sac"] = True
+            dash.add_log("[QA KEY] User pressed 'x' -> Stop after current task", "WARNING")
+            dash._handle_key("x")
+            snap(dash.render(), "Key 'x' pressed -> STOP AFTER CURRENT", 1.1)
+    elif ev == "task_end":
+        snap(dash.render(), f"Upload finished: {{data.get('result')}}", 1.0)
+
+args = client.arguments.parse_args.__globals__["argparse"].Namespace(
+    headless=True, tui=True, no_tui=False, register=False, login=False,
+    server={coord.url!r}, user="alice", email=None, password="password123", token=None,
+    anon=False, backend="cpu", vram_gb=0.0, gpu=None, gpus=None, rounds=2,
+    no_tokenizer=True, no_update=True, no_engram=False, paradigm="", diloco_inner=0,
+    dry_run=False, debug=False, profile_log=None, doctor=False, json=False, repair=False,
+    web=False, no_browser=True, web_autostart=False, web_host=None, web_port=None, web_auth=None, web_token=None,
+)
+rc = headless._run_headless(args, hooked_emit, dashboard=dash, control=ctrl)
+# Capture final session summary panel (same panel TerminalDashboard.stop() prints)
+s = dash.snapshot()
+summary = richlib.Text()
+summary.append(f"Round {{s['round']}} · ", style="dim")
+summary.append(f"{{tui_text._fmt_int(s['step'])}} / {{tui_text._fmt_int(s['target'])}} steps", style="bold")
+if s["loss"] is not None:
+    summary.append(f" · last loss {{s['loss']:.4f}}", style="yellow")
+panel = richlib.Panel(summary, title="CrowdGPT session summary", box=richlib.rich_box.ROUNDED, border_style="cyan")
+from rich.align import Align as _Align
+snap(_Align.center(panel, vertical="middle", height=34), "Session complete (stopped cleanly after round 1 via 'x')", 2.4)
+(frames_dir / "meta.json").write_text(json.dumps({{"rc": rc, "frames": frames_meta, "sac_set": ctrl.stop_after_current_event.is_set()}}))
+raise SystemExit(rc)
+"""
+            env = _base_env(home, {"CROWDGPT_MODELDATA_ENDPOINT": coord.url, "CROWDGPT_LOG_FILE": "0"})
+            r = _run_cmd([sys.executable, "-c", driver], env, timeout=120.0)
+            meta_p = frames_dir / "meta.json"
+            if not meta_p.is_file():
+                raise RuntimeError(f"TUI capture failed (rc={r.returncode}):\n{r.stderr}\n{r.stdout}")
+            meta = json.loads(meta_p.read_text(encoding="utf-8"))
+            svg_frames = [(dur, Path(p).read_text(encoding="utf-8")) for dur, p in meta["frames"]]
+            mp4 = _encode_svg_frames(svg_frames, out_dir / "gp9_tui_rich_live.mp4")
+            sub_ok = len(coord.submissions) == 1 and coord.submissions[0]["problems"] == []
+            ok = r.returncode == 0 and sub_ok and meta["sac_set"] and len(svg_frames) >= 6
+            details = {
+                "rc": r.returncode,
+                "frames": len(svg_frames),
+                "submissions": len(coord.submissions),
+                "sac_set": meta["sac_set"],
+            }
+        finally:
+            coord.stop()
+    return {"id": "gp9_tui_rich_live", "ok": ok, "video": str(mp4), "details": details}
+
+
+def qa_gp10_headless_ui(out_dir: Path) -> dict:
+    """Record plain-log Headless UI (`--headless --no-tui`): auth errors, `--dry-run`, and inline `--user/--password`."""
+    rec = TerminalRecorder(
+        "GP-10 · Headless Plain-Log UI (--headless --no-tui)",
+        "Non-TTY server/SSH workflow: missing-auth exit 2, wrong password, --dry-run, inline login round",
+    )
+    ok = True
+    details: dict = {}
+    with tempfile.TemporaryDirectory(prefix="crowdgpt-qa-gp10-") as d:
+        root = Path(d)
+        cfg, weights, shard, geometry = golden_path.build_tiny_artifacts(root)
+        home = root / "home"
+        home.mkdir()
+        app = golden_path.install_into_temp_home(home)
+        auth = {
+            "users": {"alice": {"password": "password123", "email": "a@example.com", "token": "tok_hl_qa_alice"}},
+            "require_auth": True,
+        }
+        coord = golden_path.start_coordinator(cfg, weights, shard, geometry, auth=auth)
+        try:
+            env = {"HOME": str(home), "CROWDGPT_MODELDATA_ENDPOINT": coord.url, "CROWDGPT_LOG_FILE": "0"}
+            base = [
+                "--headless",
+                "--no-tui",
+                "--backend",
+                "cpu",
+                "--no-update",
+                "--no-tokenizer",
+                "--server",
+                coord.url,
+            ]
+
+            rec.step("1/4 Unhappy path: --headless --no-tui with no saved session -> exit 2")
+            rec.type_command(f"python client.py --headless --no-tui --backend cpu --rounds 1 --server {coord.url}")
+            rc1, out1 = golden_path.run_installed_client(app, [*base, "--rounds", "1"], env_extra=env)
+            rec.add_output(out1, max_lines=6)
+            rec.note(f"  Exit code: {rc1} (expected 2: auth required)")
+
+            rec.step("2/4 Unhappy path: inline --user alice --password wrongpass -> exit 2")
+            rec.type_command(
+                f"python client.py --headless --no-tui --user alice --password wrongpass --server {coord.url}"
+            )
+            rc2, out2 = golden_path.run_installed_client(
+                app, [*base, "--user", "alice", "--password", "wrongpass", "--rounds", "1"], env_extra=env
+            )
+            rec.add_output(out2, max_lines=6)
+            rec.note(f"  Exit code: {rc2} (expected 2: invalid credentials)")
+
+            rec.step("3/4 Dry-run preflight: --dry-run fetches task metadata without training")
+            rec.type_command(
+                f"python client.py --headless --no-tui --user alice --password *** --dry-run --server {coord.url}"
+            )
+            rc3, out3 = golden_path.run_installed_client(
+                app, [*base, "--user", "alice", "--password", "password123", "--dry-run"], env_extra=env
+            )
+            rec.add_output(out3, max_lines=6)
+            rec.note(f"  Dry-run exit code: {rc3}, submissions so far: {len(coord.submissions)}")
+
+            rec.step("4/4 Happy path: inline --user/--password full CPU round with structured logs")
+            rec.type_command(
+                f"python client.py --headless --no-tui --user alice --password *** --rounds 1 --server {coord.url}"
+            )
+            rc4, out4 = golden_path.run_installed_client(
+                app, [*base, "--user", "alice", "--password", "password123", "--rounds", "1"], env_extra=env
+            )
+            rec.add_output(out4, max_lines=10)
+            sub_ok = len(coord.submissions) == 1 and coord.submissions[0]["problems"] == []
+            rec.note(f"  Round exit code: {rc4}, authenticated delta verified: {sub_ok}")
+
+            ok = rc1 == 2 and rc2 == 2 and rc3 == 0 and rc4 == 0 and sub_ok
+            details = {"noauth_rc": rc1, "badpw_rc": rc2, "dryrun_rc": rc3, "round_rc": rc4, "delta_ok": sub_ok}
+            rec.finish(ok, "Headless plain-log UI auth errors, --dry-run, and live authenticated round verified")
+        finally:
+            coord.stop()
+
+    mp4 = rec.encode_mp4(out_dir / "gp10_headless_cli.mp4")
+    return {"id": "gp10_headless_cli", "ok": ok, "video": str(mp4), "details": details}
+
+
 # ── Live Visual QA Server Harness (for Browser Screen Recording of Web, Docker & Desktop UI) ───────
 
 _DESKTOP_SIM_SHIM = """<script>
@@ -989,8 +1246,8 @@ def main() -> int:
     parser.add_argument(
         "--only",
         nargs="*",
-        choices=("gp1", "gp2", "gp3", "gp4", "gp5"),
-        help="Run only specific terminal QA scenarios",
+        choices=("gp1", "gp2", "gp3", "gp4", "gp5", "gp9", "gp10"),
+        help="Run only specific terminal/TUI QA scenarios",
     )
     args = parser.parse_args()
 
@@ -1005,6 +1262,8 @@ def main() -> int:
         ("gp3", qa_gp3_anonymous_contribution),
         ("gp4", qa_gp4_logged_in_and_logging),
         ("gp5", qa_gp5_shutdown_and_recovery),
+        ("gp9", qa_gp9_tui_rich),
+        ("gp10", qa_gp10_headless_ui),
     ]
     selected = set(args.only) if args.only else {k for k, _ in runners}
     results = []

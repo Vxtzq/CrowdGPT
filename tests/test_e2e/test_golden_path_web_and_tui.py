@@ -17,15 +17,23 @@ import io
 import json
 import logging
 import os
+import select
 import signal
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest import mock
+
+try:
+    import pty as _pty
+except ImportError:  # pragma: no cover - Windows
+    _pty = None
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
@@ -242,6 +250,248 @@ class TerminalDashboardTests(unittest.TestCase):
         dash.set_paused(True)
         console.print(dash.render())
         self.assertTrue(dash.snapshot()["paused"])
+
+    def test_tui_keys_handle_key_maps_s_space_x_q_and_ctrl_c(self):
+        dash = self.tui.TerminalDashboard(console=_RichConsole(file=io.StringIO(), force_terminal=True))
+        toggles, quits, sacs = [], [], []
+        dash._on_toggle = lambda: toggles.append(1)
+        dash._on_quit = lambda: quits.append(1)
+        dash._on_stop_after_current = lambda: sacs.append(1)
+        for k in ("s", "S", " ", "x", "X", "q", "\x03"):
+            dash._handle_key(k)
+        self.assertEqual(len(toggles), 3)
+        self.assertEqual(len(sacs), 2)
+        self.assertEqual(len(quits), 2)
+
+
+def _spawn_in_pty(app_dir: Path, cli_args: list[str], *, env_extra: dict[str, str] | None = None):
+    """Spawn an installed client attached to a real POSIX PTY so Rich TUI & tui_keys run natively."""
+    from scripts import offline_round
+
+    master_fd, slave_fd = _pty.openpty()
+    env = offline_round._child_env(
+        os.environ, {"TERM": "xterm-256color", "COLUMNS": "116", "LINES": "34", **(env_extra or {})}
+    )
+    cmd = [
+        sys.executable,
+        "-u",
+        str(REPO / "scripts" / "offline_round.py"),
+        "_client",
+        str(app_dir),
+        json.dumps(dict(golden_path.TINY_OVERRIDES)),
+        *cli_args,
+    ]
+    proc = subprocess.Popen(
+        cmd,
+        stdin=slave_fd,
+        stdout=slave_fd,
+        stderr=slave_fd,
+        env=env,
+        close_fds=True,
+    )
+    os.close(slave_fd)
+
+    chunks: list[bytes] = []
+    stop_read = threading.Event()
+
+    def _drain():
+        while not stop_read.is_set():
+            try:
+                r, _, _ = select.select([master_fd], [], [], 0.1)
+                if r:
+                    data = os.read(master_fd, 4096)
+                    if not data:
+                        break
+                    chunks.append(data)
+            except OSError:
+                break
+
+    reader = threading.Thread(target=_drain, daemon=True)
+    reader.start()
+
+    def _finish():
+        stop_read.set()
+        reader.join(timeout=2.0)
+        try:
+            os.close(master_fd)
+        except OSError:
+            pass
+        return b"".join(chunks).decode("utf-8", errors="replace")
+
+    return proc, master_fd, chunks, _finish
+
+
+@unittest.skipUnless(
+    golden_path.FULL_STACK and _RichConsole is not None and _pty is not None and os.name != "nt",
+    "needs torch, rich, and POSIX pty",
+)
+class InstalledTuiPtyGoldenPathTests(unittest.TestCase):
+    """End-to-end: run the real full-screen Rich TUI (`--headless --tui`) in a live POSIX PTY with real keystrokes."""
+
+    def test_tui_in_real_pty_renders_dashboard_and_handles_x_stop_after_current_key(self):
+        with tempfile.TemporaryDirectory(prefix="crowdgpt-gp-tui-pty-") as d:
+            root = Path(d)
+            cfg, weights, shard, geometry = golden_path.build_tiny_artifacts(root)
+            home = root / "home"
+            home.mkdir()
+            app = golden_path.install_into_temp_home(home)
+            coord = golden_path.start_coordinator(cfg, weights, shard, geometry, scenario="ok")
+            self.addCleanup(coord.stop)
+
+            proc, master_fd, _chunks, finish = _spawn_in_pty(
+                app,
+                [
+                    "--headless",
+                    "--tui",
+                    "--anon",
+                    "--backend",
+                    "cpu",
+                    "--rounds",
+                    "2",
+                    "--no-update",
+                    "--no-tokenizer",
+                    "--server",
+                    coord.url,
+                ],
+                env_extra={"HOME": str(home), "CROWDGPT_MODELDATA_ENDPOINT": coord.url, "CROWDGPT_LOG_FILE": "0"},
+            )
+            self.addCleanup(lambda: proc.poll() is None and proc.kill())
+
+            # Wait until the real TUI has rendered and the client is actively in round 1.
+            deadline = time.monotonic() + 60.0
+            while time.monotonic() < deadline:
+                if coord.heartbeat_event.is_set() or any(p == "/fl/task" for _, p, _ in coord.requests):
+                    break
+                time.sleep(0.1)
+            time.sleep(0.4)
+            # Send real 'x' keystroke (stop after current task) over the PTY.
+            os.write(master_fd, b"x")
+
+            rc = proc.wait(timeout=90.0)
+            output = finish()
+            self.assertEqual(rc, 0, f"TUI exited {rc}:\n{output[-1200:]}")
+            # Because 'x' was pressed during round 1, it must stop after round 1 instead of running round 2.
+            self.assertEqual(
+                len(coord.submissions), 1, f"expected 1 submission after 'x', got {len(coord.submissions)}"
+            )
+            self.assertEqual(coord.submissions[0]["problems"], [])
+            self.assertIn("CrowdGPT", output)
+            self.assertIn("session summary", output.lower())
+
+    def test_tui_in_real_pty_handles_s_pause_resume_and_q_quit_keys(self):
+        with tempfile.TemporaryDirectory(prefix="crowdgpt-gp-tui-keys-") as d:
+            root = Path(d)
+            cfg, weights, shard, geometry = golden_path.build_tiny_artifacts(root)
+            home = root / "home"
+            home.mkdir()
+            app = golden_path.install_into_temp_home(home)
+            coord = golden_path.start_coordinator(cfg, weights, shard, geometry, scenario="wait")
+            self.addCleanup(coord.stop)
+
+            proc, master_fd, _chunks, finish = _spawn_in_pty(
+                app,
+                [
+                    "--headless",
+                    "--tui",
+                    "--anon",
+                    "--backend",
+                    "cpu",
+                    "--rounds",
+                    "1",
+                    "--no-update",
+                    "--no-tokenizer",
+                    "--server",
+                    coord.url,
+                ],
+                env_extra={"HOME": str(home), "CROWDGPT_MODELDATA_ENDPOINT": coord.url, "CROWDGPT_LOG_FILE": "0"},
+            )
+            self.addCleanup(lambda: proc.poll() is None and proc.kill())
+
+            # Wait for the live TUI to start waiting for peers, then send real 's' (pause), 's' (resume), 'q' (quit).
+            deadline = time.monotonic() + 30.0
+            while time.monotonic() < deadline:
+                if any(p == "/fl/task" for _, p, _ in coord.requests):
+                    break
+                time.sleep(0.1)
+            time.sleep(0.4)
+            os.write(master_fd, b"s")
+            time.sleep(0.4)
+            os.write(master_fd, b"s")
+            time.sleep(0.4)
+            os.write(master_fd, b"q")
+
+            rc = proc.wait(timeout=30.0)
+            output = finish()
+            self.assertEqual(rc, 0, f"TUI quit via 'q' exited {rc}:\n{output[-1200:]}")
+            self.assertIn("CrowdGPT", output)
+
+
+@unittest.skipUnless(golden_path.FULL_STACK and os.name != "nt", "needs torch and POSIX")
+class HeadlessCliUiGoldenPathTests(unittest.TestCase):
+    """End-to-end plain-log Headless UI (`--headless --no-tui`): auth errors, `--dry-run`, and inline `--user/--password`."""
+
+    def test_headless_no_tui_auth_errors_dry_run_and_inline_login_round(self):
+        with tempfile.TemporaryDirectory(prefix="crowdgpt-gp-headless-ui-") as d:
+            root = Path(d)
+            cfg, weights, shard, geometry = golden_path.build_tiny_artifacts(root)
+            home = root / "home"
+            home.mkdir()
+            app = golden_path.install_into_temp_home(home)
+            auth = {
+                "users": {"alice": {"password": "password123", "email": "a@example.com", "token": "tok_hl_alice"}},
+                "require_auth": True,
+            }
+            coord = golden_path.start_coordinator(cfg, weights, shard, geometry, auth=auth)
+            self.addCleanup(coord.stop)
+            env = {"HOME": str(home), "CROWDGPT_MODELDATA_ENDPOINT": coord.url, "CROWDGPT_LOG_FILE": "0"}
+            base_flags = [
+                "--headless",
+                "--no-tui",
+                "--backend",
+                "cpu",
+                "--no-update",
+                "--no-tokenizer",
+                "--server",
+                coord.url,
+            ]
+
+            # 1) Missing auth & no --anon -> exit 2 with clear diagnostic
+            rc_noauth, out_noauth = golden_path.run_installed_client(app, [*base_flags, "--rounds", "1"], env_extra=env)
+            self.assertEqual(rc_noauth, 2)
+            self.assertIn("no saved session", "\n".join(out_noauth).lower())
+
+            # 2) --user without --password -> exit 2
+            rc_nopw, out_nopw = golden_path.run_installed_client(
+                app, [*base_flags, "--user", "alice", "--rounds", "1"], env_extra=env
+            )
+            self.assertEqual(rc_nopw, 2)
+            self.assertIn("--password", "\n".join(out_nopw))
+
+            # 3) Wrong password -> exit 2
+            rc_badpw, out_badpw = golden_path.run_installed_client(
+                app, [*base_flags, "--user", "alice", "--password", "wrongpass", "--rounds", "1"], env_extra=env
+            )
+            self.assertEqual(rc_badpw, 2)
+            self.assertIn("login failed", "\n".join(out_badpw).lower())
+
+            # 4) --dry-run with valid inline credentials -> exit 0, fetches task metadata without training/submitting
+            rc_dry, _ = golden_path.run_installed_client(
+                app, [*base_flags, "--user", "alice", "--password", "password123", "--dry-run"], env_extra=env
+            )
+            self.assertEqual(rc_dry, 0)
+            self.assertEqual(len(coord.submissions), 0)
+
+            # 5) Full plain-log headless round with inline --user/--password -> exit 0 + structured output + accepted delta
+            rc_ok, out_ok = golden_path.run_installed_client(
+                app, [*base_flags, "--user", "alice", "--password", "password123", "--rounds", "1"], env_extra=env
+            )
+            joined = "\n".join(out_ok)
+            self.assertEqual(rc_ok, 0, joined[-1000:])
+            self.assertIn("Round 1/1", joined)
+            self.assertIn("[status]", joined)
+            self.assertEqual(len(coord.submissions), 1)
+            self.assertEqual(coord.submissions[0]["problems"], [])
+            self.assertTrue(all(h == "Bearer tok_hl_alice" for _, _, h in coord.auth_headers))
 
 
 class DesktopWatchdogTests(unittest.TestCase):
