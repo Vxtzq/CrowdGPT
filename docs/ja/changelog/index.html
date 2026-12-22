@@ -29,6 +29,8 @@
 <div class="rel-panel" id="client">
 <section class="rel rel-next" aria-labelledby="next">
 <h2 id="next"><span class="rel-num">次のバージョン</span><span class="rel-badge upcoming">未リリース</span><a class="anchor" href="#next" aria-label="バージョン 次のバージョン へのリンク">#</a></h2>
+<h3 class="rel-kind">変更</h3>
+<ul lang="en"><li>CUDA, ROCm and Docker installs now pin <code>fla-core</code> to the 0.6.x release line so a future release cannot pull a hard PyTorch dependency and replace the GPU PyTorch build (<a href="https://github.com/Vxtzq/CrowdGPT/pull/417">417</a>).</li></ul>
 <h3 class="rel-kind">修正</h3>
 <ul lang="en"><li>Fixed a bug where the stall watchdog could permanently freeze the desktop and web client on macOS (or crash it on Linux) under heavy CPU load. The watchdog now uses a GIL-safe stack sampler by default, while <code>CROWDGPT_STALL_TRACE=faulthandler</code> keeps the previous C timer available on demand (<a href="https://github.com/Vxtzq/CrowdGPT/pull/414">414</a>).</li></ul>
 </section>
