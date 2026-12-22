@@ -2904,6 +2904,29 @@ class InstallerAPI:
         finally:
             tmp.unlink(missing_ok=True)
 
+    def _windows_triton(self, py):
+        """Only add a missing wheel on the CUDA build reported in #407."""
+        rc, output = run_capture([py, "-c", (
+            "from importlib.util import find_spec; import torch; "
+            "print('present' if find_spec('triton') else "
+            "('supported' if torch.cuda.is_available() and "
+            "torch.cuda.get_device_capability()[0] >= 8 else 'unsupported'))"
+        )])
+        status = output.strip().splitlines()[-1] if rc == 0 and output.strip() else ""
+        if status == "present":
+            self.log("Keeping the existing Triton installation.")
+            return
+        if (status != "supported" or self.torch_ver != "2.14.1+cu130"
+                or self.arch not in ("amd64", "x86_64")):
+            self.log("No matching Triton wheel selected for this Windows setup. "
+                     "Without Triton, Crowd-v1.7 uses slower PyTorch DeltaNet kernels.", "warn")
+            return
+        self.log("Installing optional Triton for Windows (CUDA 13.0)...")
+        rc = self.run([py, "-m", "pip", "install", "--only-binary=:all:", "--no-deps",
+                       "triton-windows==3.9.0.post30"], check=False)
+        if rc != 0:
+            self.log("Triton for Windows unavailable. Crowd-v1.7 will use PyTorch DeltaNet.", "warn")
+
     def install_extras(self):
         py = str(self.installed_venv_py)
         # Safety net: install_requirements already pins for torch < 2.6, but
@@ -2920,6 +2943,8 @@ class InstallerAPI:
                     "to adamw_fp32 — expect cross-check flags in mixed-optimizer pools.",
                     "warn",
                 )
+            if self.backend == "nvidia" and self.os_name == "Windows":
+                self._windows_triton(py)
             self.log("Installing fla-core (fused Gated DeltaNet kernels)...")
             rc = self.run([py, "-m", "pip", "install", "fla-core"], check=False)
             if rc != 0:

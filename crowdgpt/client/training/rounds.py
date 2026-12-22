@@ -252,13 +252,14 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             CAL_MAX_MICRO = max(config.CAL_MIN_MICRO, min(as_, config.CAL_MAX_MICRO_HARD))
             if model.main_device.type == 'cpu': CAL_MAX_MICRO = 1
             emit('status', 'calibrating'); ob.zero_grad(set_to_none=True); cal_count = 0
+            window = []
             while (micro_step < CAL_MAX_MICRO) and ((time.time() - cs_) < config.CAL_TIME_BUDGET):
                 if hb.should_stop() or se.is_set(): return
                 if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
                 x, y = ds.get_batch(bs, seed=(abs(hash("cal")) % 10000) + micro_step)
                 step_x, step_y, step_sl = task_meta._cpu_calibration_batch(x, y, sl) if model.main_device.type == 'cpu' else (x, y, sl)
                 want_preview = ((micro_step + 1) % tokenizer.PREVIEW_EVERY == 0) if device_state.train_backend == 'ROCM' else ((micro_step == 0) or ((micro_step + 1) % tokenizer.PREVIEW_EVERY == 0))
-                lo, cards = trainstep._train_step(model, step_x, step_y, step_sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
+                lo, cards = trainstep._train_step(model, step_x, step_y, step_sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit, window=window)
                 lval, ce = trainstep._step_metrics(model, lo)
                 micro_step += 1; cal_count += 1
                 _unscaled = lval * as_
@@ -278,6 +279,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                                    'tps': jsonsafe.safe_float(current_tps), 'time_left': jsonsafe.safe_float((remaining if micro_step >= config.CAL_MIN_MICRO else 0) / 60.0)})
                 tt += step_x.numel(); del lo, x, y, step_x, step_y
             if hb.should_stop() or se.is_set(): return
+            window.clear()
             if cal_count > 0:
                 gradients._rescale_partial_grads(model, as_, cal_count)
                 if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
@@ -346,16 +348,18 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 for _mi, raw_lo, numel, cards, ce in window_results:
                     _record_step(raw_lo, numel, cards, ce)
             else:
+                window = []
                 for mi in range(as_):
                     if not _inner_continue(): break
                     if ds.needs_new_subchunk(bs): ds.advance(srv, "bf16")
                     sd = None if cohort_mode else (abs(hash("t")) % 10000) + micro_step * 1000 + mi   # a cohort's order comes from its seed (the slot) and the step
                     with profiler.section("data"): x, y = ds.get_batch(bs, seed=sd, step=micro_step)
                     want_preview = (model.main_device.type != 'cpu') and ((micro_step == 0) or ((micro_step + 1) % tokenizer.PREVIEW_EVERY == 0))
-                    with profiler.section("step"): lo, cards = trainstep._train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
+                    with profiler.section("step"): lo, cards = trainstep._train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit, window=window)
                     raw_lo, ce = trainstep._step_metrics(model, lo)
                     _record_step(raw_lo, x.numel(), cards, ce)
                     del lo, x, y
+                window.clear()
             if hb.should_stop() or se.is_set() or accum_count == 0: break
             gradients._rescale_partial_grads(model, as_, accum_count)
             with profiler.section("optimizer"):

@@ -3,7 +3,7 @@ import torch
 
 from crowdgpt.client.core import config
 from crowdgpt.client.device import accel, hardware, vram_budget, offload_plan
-from crowdgpt.client.model import transformer, crowd_v17
+from crowdgpt.client.model import transformer, crowd_v17, kernel_select
 from crowdgpt.client.training import degrade_ladder, trainstep
 
 
@@ -101,6 +101,9 @@ class _MultiGpuMicrobatchRunner:
                 accel._clear_accel_cache(dev)
                 with vram_budget._card_budget(dev):
                     if getattr(primary, "_is_crowd_v17", False):
+                        if bn == "ROCM" and act_bytes_override in (2, 4):
+                            autocast = (True, torch.bfloat16) if act_bytes_override == 2 else (False, None)
+                            kernel_select._select_attention(dev, sl, autocast, emit)
                         rep = crowd_v17.CrowdV17(
                             bn, dev, model_cfg=getattr(primary, "model_cfg", None),
                             gpu_layers=None, bs=bs, sl=sl,
@@ -141,7 +144,6 @@ class _MultiGpuMicrobatchRunner:
         reduce grads onto primary, and return [(mi, loss_scalar, numel, cards, ce), ...] sorted by mi."""
         if not batches:
             return []
-        fn = step_fn or trainstep._train_step
         buckets = _partition_microbatches(batches, len(self._workers))
 
         def _worker(w_idx, items):
@@ -159,8 +161,12 @@ class _MultiGpuMicrobatchRunner:
                 for p in m.parameters():
                     p.grad = None
             out = []
+            window = []
             for mi, xb, yb, want_prev in items:
-                lo, cards = fn(m, xb, yb, sl, ua, ad, ls, want_prev, lad, emit)
+                if step_fn is None:
+                    lo, cards = trainstep._train_step(m, xb, yb, sl, ua, ad, ls, want_prev, lad, emit, window=window)
+                else:
+                    lo, cards = step_fn(m, xb, yb, sl, ua, ad, ls, want_prev, lad, emit)
                 raw_lo, ce = trainstep._step_metrics(m, lo)
                 out.append((mi, raw_lo, int(xb.numel()), cards, ce))
                 del lo
