@@ -42,6 +42,22 @@ class TrainingControl:
         if _sac is not None: _sac.clear()
         self._stop_activity_monitor()
         self.emit('stopped', {})
+    def _restart_training(self):
+        """Stop the current run and start a fresh one after a mid-run backend change."""
+        t = getattr(self, "thread", None)
+        if t is None or not t.is_alive():
+            self.start(); return
+        self._restart_pending = True
+        self.stop_event.set()
+        _sac = getattr(self, "stop_after_current_event", None)
+        if _sac is not None: _sac.clear()
+        self._stop_activity_monitor()
+        self.emit('stopped', {})
+        def _relaunch():
+            t.join()
+            self._restart_pending = False
+            self.start()
+        threading.Thread(target=_relaunch, daemon=True, name="restart-training").start()
     def stop_after_current(self):
         """Toggle 'stop after the current task': set/clear the deferred flag the
         round loop checks between tasks. Never touches stop_event, so the
@@ -80,19 +96,24 @@ class TrainingControl:
             stop_after_event=getattr(self, "stop_after_current_event", None),
             emit=self.emit,
         )
-        self.emit('status', 'idle')
         if rc == 2:
+            self.emit('status', 'idle')
             self.auth_token = None
             try: storage.AUTH_TOKEN_FILE.unlink(missing_ok=True)
             except Exception: pass
             self.emit('log', "🔒 Session expired — please log in again.")
             self.emit('logged_out', {})
-        elif self.stop_event.is_set() or (
-                getattr(self, "stop_after_current_event", None) is not None
-                and self.stop_after_current_event.is_set()):
-            self.emit('log', "👋 Training stopped by user.")
+        elif getattr(self, "_restart_pending", False):
+            self.emit('status', 'waiting')
+            self.emit('log', "↻ Restarting training with the new backend…")
         else:
-            self.emit('log', "👋 Burn training stopped.")
+            self.emit('status', 'idle')
+            if self.stop_event.is_set() or (
+                    getattr(self, "stop_after_current_event", None) is not None
+                    and self.stop_after_current_event.is_set()):
+                self.emit('log', "👋 Training stopped by user.")
+            else:
+                self.emit('log', "👋 Burn training stopped.")
 
     def _round_cap_reached(self, round_count):
         if not self.max_rounds or round_count < self.max_rounds: return False
@@ -171,6 +192,10 @@ class TrainingControl:
             for _ in range(wait_s):
                 if self.stop_event.is_set() or pending(): break
                 time.sleep(1)
+        if getattr(self, "_restart_pending", False):
+            self.emit('status', 'waiting')
+            self.emit('log', "↻ Restarting training with the new backend…")
+            return
         monitor = getattr(self, "_activity_monitor", None)
         paused = monitor is not None and monitor._fired        # it sets stop_event too, and has logged its reason
         by_user = not paused and (self.stop_event.is_set() or pending())

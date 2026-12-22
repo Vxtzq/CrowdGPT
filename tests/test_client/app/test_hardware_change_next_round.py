@@ -1,13 +1,12 @@
-"""Picking a GPU or backend while training applies from the next round; it does not stop training.
+"""Picking a GPU applies from the next round; picking another backend restarts training.
 
-Both selectors say the change "applies from the next round". set_gpu and set_backend used to set
-Api.stop_event instead, which inside the round is the user's Stop: the round returned with
-"Partial progress was not submitted." and _rs then ended training, so no next round ran at all.
-The fake round below only stands in for run_single_round_wrapper's stop-event checks; the rest
-is the real Api.
+A GPU change keeps the current round and is picked up before the next one. A backend change is
+confirmed in the UI and then stops the current run and starts a fresh one on the new backend, so
+the screen never claims a backend the running worker is not using.
 
     python -m unittest discover -s tests -p test_hardware_change_next_round.py -v
 """
+import json
 import shutil
 import tempfile
 import threading
@@ -58,13 +57,34 @@ class HardwareChangeMidRound(unittest.TestCase):
             self.api._rs()
         return outcome
 
-    def test_backend_change_finishes_the_round_then_switches(self):
-        outcome = self._run(lambda: self.api.set_backend("cpu"))
-        self.assertEqual(outcome, [("cpu", "submitted")] * ROUNDS)
-        setup = self.patched["_do_backend_setup"]
-        self.assertEqual([c.args[0] for c in setup.call_args_list], ["cuda", "cpu"])   # at Start, then once
-        self.assertIn("Backend → cpu (applies from the next round)", self.events.logs())
-        self.assertNotIn("👋 Training stopped by user.", self.events.logs()[:-1])
+    def test_backend_change_stops_and_restarts_training(self):
+        old_started = threading.Event(); restarted = threading.Event()
+        def old_run():
+            old_started.set()
+            self.api.stop_event.wait(5)
+        old = threading.Thread(target=old_run, daemon=True)
+        old.start()
+        self.assertTrue(old_started.wait(1))
+        self.api.thread = old
+        self.api.start = mock.MagicMock(side_effect=restarted.set)
+        self.api.set_backend("cpu")
+        self.assertEqual(self.api.selected_backend, "cpu")
+        self.assertEqual(json.loads(self.api._backend_file.read_text()), {"backend": "cpu"})
+        self.assertIn("stopped", self.events.names())
+        self.assertTrue(self.api.stop_event.is_set())
+        self.assertIn("Backend → cpu (restarting training)", self.events.logs())
+        self.assertTrue(restarted.wait(2), "training did not restart after the backend change")
+        self.api.start.assert_called_once()
+        self.assertFalse(self.api._hw_changed)
+        self.assertFalse(getattr(self.api, "_restart_pending", False))
+
+    def test_backend_change_while_stopping_only_saves_the_choice(self):
+        self.api.stop_event.set()
+        self.api.start = mock.MagicMock()
+        self.api.set_backend("cpu")
+        self.assertEqual(self.api.selected_backend, "cpu")
+        self.assertNotIn("stopped", self.events.names())
+        self.api.start.assert_not_called()
 
     def test_gpu_change_finishes_the_round_then_switches(self):
         outcome = self._run(lambda: self.api.set_gpu(1))

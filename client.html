@@ -762,6 +762,10 @@ body.dashboard-active #view-dashboard{height:100%}
   <h3 id="stop-title">Stop training?</h3><p id="stop-body"></p>
   <div class="upd-row"><button type="button" class="btn-primary" id="stop-keep">Keep training</button><button type="button" class="btn-danger" id="stop-yes">Stop</button></div>
 </div></div>
+<div class="upd-ov dz-confirm" id="backend-confirm" role="dialog" aria-modal="true" aria-labelledby="backend-confirm-title"><div class="upd-card">
+  <h3 id="backend-confirm-title" data-i18n="backend_confirm_title">Change backend?</h3><p data-i18n="backend_confirm_body">Changing backend will make training restart and lose the current task. Do you want to proceed?</p>
+  <div class="upd-row"><button type="button" class="btn-primary" id="backend-confirm-cancel" data-i18n="backend_confirm_cancel">Keep current backend</button><button type="button" class="btn-danger" id="backend-confirm-yes" data-i18n="backend_confirm_yes">Change and restart</button></div>
+</div></div>
 <div class="upd-ov" id="upd-overlay"><div class="upd-card">
   <h3 id="upd-title"></h3><p id="upd-sub"></p>
   <div id="upd-choices">
@@ -815,6 +819,11 @@ Object.assign(I18N.fr,{stop_after_current:"Arrêter après la tâche en cours",c
 Object.assign(I18N.es,{stop_after_current:"Detener tras la tarea actual",cancel_stop_after_current:"Cancelar parada tras la tarea"});
 Object.assign(I18N.de,{stop_after_current:"Nach aktueller Aufgabe stoppen",cancel_stop_after_current:"Stopp nach Aufgabe abbrechen"});
 Object.assign(I18N.tr,{stop_after_current:"Geçerli görevden sonra durdur",cancel_stop_after_current:"Görev sonrası durdurmayı iptal et"});
+Object.assign(I18N.en,{backend_confirm_title:"Change backend?",backend_confirm_body:"Changing backend will make training restart and lose the current task. Do you want to proceed?",backend_confirm_cancel:"Keep current backend",backend_confirm_yes:"Change and restart"});
+Object.assign(I18N.fr,{backend_confirm_title:"Changer de backend ?",backend_confirm_body:"Changer de backend va redémarrer l'entraînement et perdre la tâche en cours. Veux-tu continuer ?",backend_confirm_cancel:"Garder le backend actuel",backend_confirm_yes:"Changer et redémarrer"});
+Object.assign(I18N.es,{backend_confirm_title:"¿Cambiar de backend?",backend_confirm_body:"Cambiar de backend reiniciará el entrenamiento y perderá la tarea actual. ¿Quieres continuar?",backend_confirm_cancel:"Mantener el backend actual",backend_confirm_yes:"Cambiar y reiniciar"});
+Object.assign(I18N.de,{backend_confirm_title:"Backend wechseln?",backend_confirm_body:"Ein Backend-Wechsel startet das Training neu und verwirft die aktuelle Aufgabe. Möchtest du fortfahren?",backend_confirm_cancel:"Aktuelles Backend behalten",backend_confirm_yes:"Wechseln und neu starten"});
+Object.assign(I18N.tr,{backend_confirm_title:"Arka ucu değiştir?",backend_confirm_body:"Arka ucu değiştirmek eğitimi yeniden başlatır ve geçerli görevi kaybeder. Devam etmek istiyor musun?",backend_confirm_cancel:"Mevcut arka ucu koru",backend_confirm_yes:"Değiştir ve yeniden başlat"});
 Object.assign(I18N.en, {
     err_action: 'The action failed. Try again.',
     err_web_auth: 'Dashboard access expired. Reopen using your web access token.',
@@ -925,7 +934,32 @@ function drawGpus(){
         'These cards are different. Each one gets the same share of a task, so the slower one sets the pace.'+(fp32?' They also have to train in fp32. The faster card alone may finish sooner.':'');
 }
 document.getElementById('gpu-select').addEventListener('change',e=>{const on=tickedGpus();if(on.length)callApi('set_gpu',on);else e.target.checked=true});
-document.getElementById('backend-select').addEventListener('change',e=>{const nb=e.target.value;if(nb===window._currentBackend)return;callApi('set_backend',nb);});
+(function(){
+    const sel=document.getElementById('backend-select'),box=document.getElementById('backend-confirm');
+    let pendingBackend=null;
+    function closeBackendConfirm(){box.classList.remove('show');pendingBackend=null;if(window._currentBackend)sel.value=window._currentBackend;sel.focus();}
+    sel.addEventListener('change',e=>{
+        const nb=e.target.value;
+        if(nb===window._currentBackend)return;
+        const st=(document.getElementById('status-indicator')||{dataset:{}}).dataset.s||'';
+        const active=_trainState==='starting'||_trainState==='running'||['training','downloading','preparing','calibrating','uploading'].includes(st);
+        if(active){
+            pendingBackend=nb;
+            if(window._currentBackend)sel.value=window._currentBackend;
+            box.classList.add('show');
+            document.getElementById('backend-confirm-cancel').focus();
+            return;
+        }
+        callApi('set_backend',nb);
+    });
+    document.getElementById('backend-confirm-cancel').addEventListener('click',closeBackendConfirm);
+    document.getElementById('backend-confirm-yes').addEventListener('click',()=>{
+        const nb=pendingBackend;pendingBackend=null;box.classList.remove('show');
+        if(nb)callApi('set_backend',nb);
+    });
+    box.addEventListener('click',e=>{if(e.target===box)closeBackendConfirm();});
+    document.addEventListener('keydown',e=>{if(e.key==='Escape'&&box.classList.contains('show'))closeBackendConfirm();});
+})();
 function setPendingAuth(request) {
     pendingAuthRequest = request;
     const pending = request !== null;

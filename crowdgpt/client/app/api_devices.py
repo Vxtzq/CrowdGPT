@@ -52,10 +52,15 @@ class DeviceSettings:
         self.emit('log', f"VRAM limit: {'Auto' if gb <= 0 else f'{gb:g} GB'}" + (" (applies from the next round)" if busy else ""))
 
     def set_backend(self, backend_name):
+        was = self.selected_backend
         self.selected_backend = backend_name
         try: self._backend_file.write_text(json.dumps({"backend": backend_name}))
         except Exception: pass
         self.get_backends()
-        if self.thread and self.thread.is_alive():
-            self._hw_changed = True   # the current round finishes on the old backend
-            self.emit('log', f"Backend → {backend_name} (applies from the next round)")
+        if backend_name == was:
+            return
+        se = getattr(self, "stop_event", None)
+        busy = self.thread is not None and self.thread.is_alive() and not (se is not None and se.is_set())
+        if busy:
+            self.emit('log', f"Backend → {backend_name} (restarting training)")
+            self._restart_training()
