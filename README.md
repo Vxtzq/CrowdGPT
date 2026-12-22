@@ -188,6 +188,8 @@ uv run pytest
 
 `pyproject.toml` runs the suite on one worker per core. CI runs two jobs on every push and pull request: `checks` (compiles the code, runs the tests with torch stubbed, parses the shell scripts, validates the compose files, checks that website changes reach `docs/` and that the release signature matches the client files) and `unit-tests-torch` (the suite with CPU PyTorch, with coverage).
 
+To reproduce the contributor golden paths manually against the local `FakeCoordinator` (Web UI, Docker managed UI, Desktop GUI, CLI/TUI, and auditable QA video recording), see [docs/guides/manual-qa-golden-paths.md](./docs/guides/manual-qa-golden-paths.md).
+
 A release bumps `CLIENT_VERSION` in `client.py`, re-signs `docs/version.txt` with `python3 scripts/sign.py` and goes out with one push, `git push --atomic origin main main:release`, so `release` never lags behind. Only the maintainer holds the key.
 
 ## Contributing
