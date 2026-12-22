@@ -103,8 +103,9 @@ const refresh = async () => {
   try {
     const get = async p => { const r = await fetch(API + p, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw Error(p + ' ' + r.status); return r.json() }
     const [stats, loss, geo, log, ever] = await Promise.all([get('/api/stats'), get('/api/loss_history?rounds=5000'), get('/api/geo?mode=active'), get('/api/public_log'), get('/api/geo?mode=all_time')])
-    if (!loss.pools?.length || !stats.matchmaking) throw Error('the answer has no tasks in it')
-    D = { at: Date.now() / 1000, stats, pools: loss.pools, rounds: loss.rounds, geo, ever: Object.keys(ever.by_alpha2), log: log.events, live: true }; draw()
+    if (!stats?.matchmaking) throw Error('the answer has no tasks in it')
+    const pools = Array.isArray(loss?.pools) ? loss.pools : [], rounds = Array.isArray(loss?.rounds) ? loss.rounds : []
+    D = { at: Date.now() / 1000, stats, pools, rounds, geo, ever: Object.keys(ever?.by_alpha2 || {}), log: Array.isArray(log?.events) ? log.events : [], live: true }; draw()
   } catch (e) {
     console.info('Live numbers unavailable:', e.message); if (D) return
     for (const when of $$('[data-n="when"]')) when.textContent = tr('The server can’t be reached right now. Try again in a moment.')
@@ -153,12 +154,12 @@ const hours = $('#hours'); if (hours) {
 }
 
 // ---- plain numbers in the text
-const perplexity = l => Math.round(Math.exp(l)), placed = d => Object.entries(d.geo.by_alpha2).filter(([k, n]) => n && /^[A-Z]{2}$/.test(k) && !/^(XX|T1)$/.test(k))
+const perplexity = l => Math.round(Math.exp(l)), placed = d => Object.entries(d.geo?.by_alpha2 || {}).filter(([k, n]) => n && /^[A-Z]{2}$/.test(k) && !/^(XX|T1)$/.test(k))
 // the first round published (step 83) had a mean of 5.89 but a pool measured 9.13, so the chart starts at 9.13
-const startOf = r => Math.max(r[0].loss || 0, r[0].lossMax || 0)
+const startOf = r => r?.length ? Math.max(r[0].loss || 0, r[0].lossMax || 0) : 0
 views.push(d => {
   const put = (k, v) => { for (const e of $$(`[data-n="${k}"]`)) e.textContent = v }, r = d.rounds, done = r.at(-1), mm = d.stats.matchmaking
-  put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', num(done.loss, 2, 2)); put('loss-first', num(startOf(r), 2, 2)); put('choices', num(perplexity(done.loss))); put('choices-first', num(perplexity(startOf(r))))
+  put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', done ? num(done.loss, 2, 2) : '–'); put('loss-first', r.length ? num(startOf(r), 2, 2) : '–'); put('choices', done ? num(perplexity(done.loss)) : '–'); put('choices-first', r.length ? num(perplexity(startOf(r))) : '–')
   put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : tr('The server can’t be reached right now. Try again in a moment.'))
   // speed across the network: the tokens of the pools merged in the last hour, over that time, to 3 figures, in K or M
   const hr = d.pools.filter(p => d.at - p.ts <= 3600), tps = hr.length > 1 ? Math.round(hr.reduce((a, p) => a + (p.tokens || 0), 0) / Math.max(60, d.at - hr[0].ts)) : 0
@@ -198,7 +199,9 @@ const SAY = {
   pool_start: e => ['', e.power_solo ? tr('An approved person started a task alone') : tr('A pair started a task')], pool_passed: e => ['', e.power_solo ? tr('A result made alone was accepted') : tr('Two results agreed')], aggregation: e => ['', tr('Change number {n} was made to the model', { n: num(e.step) })], hf_upload: e => ['', tr('The model was published, with {n} changes so far', { n: num(e.step) })],
   pool_discarded: e => ['', e.submitted < 2 ? tr('A task was dropped for lack of two usable results') : tr('Two results disagreed and were thrown away')] }
 const logBox = $('#log'); if (logBox) views.push(d => {
-  const ev = d.log.filter(e => SAY[e.type]).sort((a, b) => b.ts - a.ts), has = t => ev.filter(e => e.type === t).length, mins = Math.round((ev[0].ts - ev.at(-1).ts) / 60)
+  const ev = d.log.filter(e => SAY[e.type]).sort((a, b) => b.ts - a.ts)
+  if (!ev.length) { $('#log-say').textContent = ''; logBox.replaceChildren(); return }
+  const has = t => ev.filter(e => e.type === t).length, mins = Math.round((ev[0].ts - ev.at(-1).ts) / 60)
   const span = mins < 100 ? tr('{n} minutes', { n: num(mins) }) : tr('{n} hours', { n: num(Math.round(mins / 60)) }), gone = has('pool_discarded')
   $('#log-say').textContent = gone === 1 ? tr('In the last {t} on record, {a} results were accepted and 1 task was dropped.', { t: span, a: num(has('pool_passed')) }) : tr('In the last {t} on record, {a} results were accepted and {b} tasks were dropped.', { t: span, a: num(has('pool_passed')), b: num(gone) })
   logBox.replaceChildren(...ev.slice(0, 16).map(e => { const [who, text] = SAY[e.type](e); return el('li', { className: e.type }, el('time', { textContent: new Date(e.ts * 1000).toLocaleTimeString(EN ? 'en-GB' : LANG, { hour: '2-digit', minute: '2-digit' }) }), el('span', {}, ...(who ? [el('b', { textContent: who === 'anonymous' ? tr('Somebody without an account') : who }), ' '] : []), text)) }))
@@ -260,7 +263,7 @@ const M = $('#map'); if (M && window.LAND) {
 const chart = $('.chart#loss'); if (chart) {
   const pic = chart.appendChild(svg('svg', { role: 'img', tabindex: 0 })); let pts = [], k = -1, box = {}
   const render = () => {
-    const W = chart.clientWidth, H = 330, L = 34, R = 70, T = 12, B = 34, r = D?.rounds; if (!W || !r) return; const t0 = r[0].ts, t1 = r.at(-1).ts, lo = Math.floor(Math.min(...r.map(q => q.loss)) - .1), hi = Math.ceil(Math.max(...r.map(q => q.loss), startOf(r))), X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B)
+    const W = chart.clientWidth, H = 330, L = 34, R = 70, T = 12, B = 34, r = D?.rounds; if (!W || !r?.length) { pts = []; pic.replaceChildren(); return } const t0 = r[0].ts, t1 = r.at(-1).ts, lo = Math.floor(Math.min(...r.map(q => q.loss)) - .1), hi = Math.ceil(Math.max(...r.map(q => q.loss), startOf(r))), X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B)
     pts = r.map((q, i) => { const v = i === 0 ? startOf(r) : q.loss; return { x: X(q.ts), y: Y(v), v, q } }); box = { L, R, T, B, H, W }; pic.setAttribute('viewBox', `0 0 ${W} ${H}`); pic.setAttribute('aria-label', tr('Average loss per round, from {a} on {t} to {b} on {u}. Lower is better. Use the arrow keys to read each round.', { a: num(startOf(r), 2, 2), t: clock(t0), b: num(r.at(-1).loss, 2, 2), u: clock(t1) })); pic.replaceChildren()
     for (let v = lo; v <= hi; v++) pic.append(svg('line', { class: 'grid', x1: L, x2: W - R, y1: Y(v), y2: Y(v) }), svg('text', { x: 0, y: Y(v) + 5 }, v))
     const day = new Date(t0 * 1000); day.setHours(24, 0, 0, 0); const step = W < 600 ? 2 : 1; for (let i = 0, t = day / 1000; t < t1; t += 86400, i++) if (i % step === 0) pic.append(svg('text', { x: X(t), y: H - 8, 'text-anchor': 'middle' }, new Date(t * 1000).toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short' })))
