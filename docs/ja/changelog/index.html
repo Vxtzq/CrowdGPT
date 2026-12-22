@@ -32,7 +32,7 @@
 <h3 class="rel-kind">変更</h3>
 <ul lang="en"><li>CUDA and ROCm setups now install <code>fla-core</code> for fused Crowd-v1.7 Gated DeltaNet kernels, keeping GPUs with Triton older than 3.3.0 on the pure-PyTorch fallback. Crowd-v1.7 activation checkpointing now accounts for the extra memory of the pure-PyTorch DeltaNet path and steps up gradually on out-of-memory errors instead of jumping straight to full recomputation (<a href="https://github.com/Vxtzq/CrowdGPT/pull/406">406</a>).</li></ul>
 <h3 class="rel-kind">修正</h3>
-<ul lang="en"><li>With several coordinators listed in <code>CROWDGPT_ORCHESTRATORS</code>, a finished task is no longer lost when the first one is down and another accepts the upload (<a href="https://github.com/Vxtzq/CrowdGPT/pull/402">402</a>).</li></ul>
+<ul lang="en"><li>With several coordinators listed in <code>CROWDGPT_ORCHESTRATORS</code>, a finished task is no longer lost when the first one is down and another accepts the upload (<a href="https://github.com/Vxtzq/CrowdGPT/pull/402">402</a>).</li><li>Crowd-v1.7 reduces peak GPU memory use and speeds up the PyTorch DeltaNet backward pass. When recovering from an out-of-memory error, the client now repeats the affected part of the optimiser step so earlier gradients are preserved on each GPU (<a href="https://github.com/Vxtzq/CrowdGPT/pull/405">405</a>).</li></ul>
 </section>
 <section class="rel" aria-labelledby="v4-47">
 <h2 id="v4-47"><span class="rel-num">4.47</span><time datetime="2026-12-22">2026年12月22日</time><span class="rel-badge">最新</span><a class="anchor" href="#v4-47" aria-label="バージョン 4.47 へのリンク">#</a></h2>
