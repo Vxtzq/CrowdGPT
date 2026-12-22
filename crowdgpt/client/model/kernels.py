@@ -42,9 +42,20 @@ def _expand_kv_heads(t, nh):
     if nkv == nh: return t
     return t.unsqueeze(2).expand(B, nkv, nh // nkv, T, D).reshape(B, nh, T, D)
 
+def _sdpa_fuses_gqa(device_type, dtype):
+    """False where SDPA has no fused kernel for grouped KV heads.
+
+    On NVIDIA CUDA, enable_gqa only reaches the flash kernel, which has no FP32 path, so
+    FP32 falls back to the math kernel and stores the full T x T matrix per head: over
+    4 GiB for one 4,096-token row of Crowd-v1.7, against under 200 MiB with expanded heads.
+    ROCm is left as it is until it is measured.
+    """
+    return not (device_type == "cuda" and dtype == torch.float32 and not getattr(torch.version, "hip", None))
+
 def _attn_sdpa(q, k, v):
-    # SDPA can broadcast grouped KV heads, so keep K/V unexpanded on torch>=2.5.
-    if _SDPA_GQA and k.size(1) != q.size(1):
+    # SDPA can broadcast grouped KV heads, so keep K/V unexpanded on torch>=2.5
+    # wherever a fused kernel takes them.
+    if _SDPA_GQA and k.size(1) != q.size(1) and _sdpa_fuses_gqa(q.device.type, q.dtype):
         if getattr(torch.version, "hip", None) and q.device.type == "cuda":
             # ROCm flash-attention backward returns contiguous dQ/dK/dV while PyTorch's meta
             # kernel expects the input strides, tripping Inductor's assert_size_stride guard.

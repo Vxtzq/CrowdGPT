@@ -515,6 +515,7 @@ class InductorSupportTest(_Clean):
                 self._heads = heads
                 self._contig = contiguous
                 self.device = CUDA0
+                self.dtype = torch.bfloat16
 
             def size(self, dim):
                 return self._heads if dim == 1 else 1
