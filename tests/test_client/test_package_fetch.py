@@ -116,13 +116,14 @@ class FetchCase(unittest.TestCase):
 class OptionalWheelsTest(FetchCase):
     def test_only_a_signed_handoff_runs_the_hook_once_after_saving(self):
         def finish(base):
-            self.assertEqual(base, self.home)
+            # Windows runners may expose the same temp directory via an 8.3 alias.
+            self.assertTrue(base.samefile(self.home))
             self.assert_installed()
         with mock.patch.object(client, "__name__", "__main__"), mock.patch.object(
                 client, "_finish_gpu_update", side_effect=finish) as hook:
             client._ensure_package()
             client._ensure_package()
-        hook.assert_called_once_with(self.home)
+        hook.assert_called_once()
 
     def test_no_hook_on_a_package_fetch_without_handoff(self):
         for f in self.pending:
