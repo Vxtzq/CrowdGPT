@@ -12,7 +12,7 @@
 <link rel="icon" type="image/svg+xml" href="../static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
-<link rel="stylesheet" href="../static/site.css?v=fbc563303ea1">
+<link rel="stylesheet" href="../static/site.css?v=hourly1">
 </head>
 <body data-goal-total="500" class="home">
 <a class="skip" href="#main">Saltar al texto</a>
@@ -30,11 +30,12 @@
 </section>
 
 <section class="in"><dl class="tiles">
-<div><dt>Tokens por segundo</dt><dd data-n="tps">–</dd></div>
-<div><dt>GPUs activas ahora</dt><dd data-n="computers">–</dd></div>
+<div><dt>Tokens enviados/s</dt><dd data-n="submitted-tps">–</dd></div>
+<div><dt>Tokens verificados/s</dt><dd data-n="tps">–</dd></div>
+<div><dt>Clientes en <span data-n="client-minutes">15</span> min</dt><dd data-n="computers">–</dd></div>
 <div><dt>Tokens procesados</dt><dd data-n="tokens-short">–</dd></div>
 <div><dt>Pérdida de entrenamiento</dt><dd data-n="loss">–</dd></div>
-</dl><p class="tiles-when"><span data-n="when">Cargando los números</span>. <a href="../es/network/index.html">Ver la red</a></p></section>
+</dl><p class="tiles-when">Las tasas incluyen a ambos participantes durante la última hora. Los envíos cuentan al recibirse y los resultados verificados al aprobarse el grupo. ≈ indica una estimación. <span data-n="when">Cargando los números</span>. <a href="../es/network/index.html">Ver la red</a></p></section>
 
 <section class="part wash" id="where">
 <h2>Dónde están los ordenadores</h2>
@@ -101,6 +102,7 @@
 <script src="../static/lang/es.js"></script>
 <script src="../static/data/guess.js"></script>
 <script src="../static/data/map.js"></script>
-<script src="../static/site.js?v=6679799031739"></script>
+<script src="../static/rates.js?v=hourly1"></script>
+<script src="../static/site.js?v=hourly1"></script>
 </body>
 </html>

@@ -12,7 +12,7 @@
 <link rel="icon" type="image/svg+xml" href="./static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
-<link rel="stylesheet" href="./static/site.css?v=fbc563303ea1">
+<link rel="stylesheet" href="./static/site.css?v=hourly1">
 </head>
 <body data-goal-total="500" class="home">
 <a class="skip" href="#main">Skip to the text</a>
@@ -30,11 +30,12 @@
 </section>
 
 <section class="in"><dl class="tiles">
-<div><dt>Tokens per second</dt><dd data-n="tps">–</dd></div>
-<div><dt>GPUs currently active</dt><dd data-n="computers">–</dd></div>
+<div><dt>Submitted tok/s</dt><dd data-n="submitted-tps">–</dd></div>
+<div><dt>Verified tok/s</dt><dd data-n="tps">–</dd></div>
+<div><dt>Clients seen in <span data-n="client-minutes">15</span> min</dt><dd data-n="computers">–</dd></div>
 <div><dt>Tokens processed</dt><dd data-n="tokens-short">–</dd></div>
 <div><dt>Training loss</dt><dd data-n="loss">–</dd></div>
-</dl><p class="tiles-when"><span data-n="when">Loading the numbers</span>. <a href="./network/index.html">See the network</a></p></section>
+</dl><p class="tiles-when">Rates count both partners over the last hour. Uploads count on arrival. Verified work counts when the pool passes. ≈ means estimated. <span data-n="when">Loading the numbers</span>. <a href="./network/index.html">See the network</a></p></section>
 
 <section class="part wash" id="where">
 <h2>Where the computers are</h2>
@@ -100,6 +101,7 @@
 <dialog class="search" aria-label="Search"><form method="dialog"><input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-label="Search the docs" aria-controls="hits"><button class="close" value="close">Close</button></form><div id="hits" role="listbox" aria-label="Results"></div><p class="hint" aria-live="polite"></p></dialog>
 <script src="./static/data/guess.js"></script>
 <script src="./static/data/map.js"></script>
-<script src="./static/site.js?v=6679799031739"></script>
+<script src="./static/rates.js?v=hourly1"></script>
+<script src="./static/site.js?v=hourly1"></script>
 </body>
 </html>
