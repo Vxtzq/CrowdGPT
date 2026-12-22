@@ -102,12 +102,7 @@ const draw = () => { for (const v of views) try { v(D) } catch (e) { console.err
 const refresh = async () => {
   try {
     const get = async p => { const r = await fetch(API + p, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw Error(p + ' ' + r.status); return r.json() }
-    const pendingStats = get('/api/stats')
-    // Request the longer event history only when legacy counters need it.
-    const pendingLog = $('[data-n="submitted-tps"]')
-      ? pendingStats.then(s => get(s.throughput?.submittedTokens == null ? '/api/public_log?limit=2000' : '/api/public_log'))
-      : get('/api/public_log')
-    const [stats, loss, geo, log, ever] = await Promise.all([pendingStats, get('/api/loss_history?rounds=5000'), get('/api/geo?mode=active'), pendingLog, get('/api/geo?mode=all_time')])
+    const [stats, loss, geo, log, ever] = await Promise.all([get('/api/stats'), get('/api/loss_history?rounds=5000'), get('/api/geo?mode=active'), get('/api/public_log'), get('/api/geo?mode=all_time')])
     if (!stats?.matchmaking) throw Error('the answer has no tasks in it')
     const pools = Array.isArray(loss?.pools) ? loss.pools : [], rounds = Array.isArray(loss?.rounds) ? loss.rounds : []
     D = { at: Date.now() / 1000, stats, pools, rounds, geo, ever: Object.keys(ever?.by_alpha2 || {}), log: Array.isArray(log?.events) ? log.events : [], live: true }; draw()
@@ -172,14 +167,13 @@ views.push(d => {
   put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : tr('The server can’t be reached right now. Try again in a moment.'))
   const sig3 = n => { const p = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 2); return Math.round(n / p) * p }
   const rate = n => { const s = sig3(n); return s >= 1e6 ? num(s / 1e6, s >= 1e8 ? 0 : s >= 1e7 ? 1 : 2) + 'M' : s >= 1e3 ? num(s / 1e3, s >= 1e5 ? 0 : s >= 1e4 ? 1 : 2) + 'K' : num(s) }
-  if ($('[data-n="submitted-tps"]') && window.CrowdRates) {
-    const { submitted, checked } = window.CrowdRates.hourly(d.stats, d.pools, d.log, d.at)
+  if ($('[data-n="tps"]') && window.CrowdRates) {
+    const { checked } = window.CrowdRates.hourly(d.stats, d.pools, d.log, d.at)
     const display = metric => {
       if (metric == null) return '–'
       const value = metric.value > 0 && metric.value < 1 ? '<1' : rate(Math.round(metric.value))
       return (metric.estimate ? '≈' : '') + value
     }
-    put('submitted-tps', display(submitted))
     put('tps', display(checked))
     put('client-minutes', num((d.stats.activeClientWindowSeconds ?? 900) / 60))
   }
