@@ -1482,11 +1482,10 @@ def _torch_below_2_6(torch_ver):
 def _fla_core_spec(backend: str, torch_ver: str, triton_ver: str = "") -> str:
     """Return the pip requirement for fla-core, matching gpu_extras.py.
 
-    ROCm Torch 2.9 + Triton 3.5 timed out on first kernel use with 0.6.2 on
-    R9700, so that combo stays on the tested 0.5.2 wheel. Everything else uses
-    the 0.6.x line (pure-Python einops + packaging; no hard torch dep).
+    Linux ROCm (backend == "amd") on Torch 2.9 + Triton 3.5 stays on 0.5.2
+    because 0.6.2 timed out on first kernel use on R9700.
     """
-    if (backend in ("amd", "rocm")
+    if (backend == "amd"
             and (torch_ver or "").startswith("2.9.")
             and (triton_ver or "").startswith("3.5.")):
         return "fla-core==0.5.2"
@@ -2989,7 +2988,7 @@ class InstallerAPI:
                 self._windows_triton(py)
             triton_ver = (
                 self._triton_version(py)
-                if self.backend in ("amd", "rocm") and (self.torch_ver or "").startswith("2.9.")
+                if self.backend == "amd" and (self.torch_ver or "").startswith("2.9.")
                 else ""
             )
             fla_spec = _fla_core_spec(self.backend, self.torch_ver, triton_ver)

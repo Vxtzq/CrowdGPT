@@ -600,10 +600,6 @@ class InstallExtrasTest(unittest.TestCase):
             installer._fla_core_spec("amd", "2.9.1+rocm7.2.3.gitebc02d69", "3.5.1+rocm7.2.3"),
             "fla-core==0.5.2",
         )
-        self.assertEqual(
-            installer._fla_core_spec("rocm", "2.9.0+rocm7.2", "3.5.0"),
-            "fla-core==0.5.2",
-        )
         for backend, torch_ver, triton_ver in (
             ("amd", "2.9.1+rocm7.2", "3.8.0"),
             ("amd", "2.9.1+rocm7.2", ""),
