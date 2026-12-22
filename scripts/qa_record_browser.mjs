@@ -248,12 +248,20 @@ class BrowserRecorder {
     return false;
   }
 
-  async dismissMotdIfShown() {
+  async dismissMotdIfShown(waitMs = 0) {
+    if (waitMs > 0) {
+      await this.waitUntil(() => this.evalJs("!!document.querySelector('#motd-overlay.show #motd-close')"), waitMs, 100);
+    }
     const shown = await this.evalJs("!!document.querySelector('#motd-overlay.show #motd-close')");
-    if (shown) await this.moveAndClick('#motd-close', 250);
+    if (shown) {
+      await this.moveAndClick('#motd-close', 350, true);
+    }
   }
 
-  async moveAndClick(selector, pauseAfterMs = 450) {
+  async moveAndClick(selector, pauseAfterMs = 450, skipMotdCheck = false) {
+    if (!skipMotdCheck && selector !== '#motd-close') {
+      await this.dismissMotdIfShown(0);
+    }
     const box = await this.evalJs(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
       if (!el) return null;
@@ -316,8 +324,8 @@ async function recordWebUi(rec, info, outDir) {
   await rec.clearAndType('input[name="token"]', info.web.token);
   await rec.moveAndClick('button', 700);
   await rec.waitUntil(() => rec.evalJs("!!document.getElementById('login-user')"), 10000);
-  await sleep(400);
-  await rec.dismissMotdIfShown();
+  await rec.hudStep(title, '2b/6 Dismiss version notice popup if shown');
+  await rec.dismissMotdIfShown(1200);
 
   await rec.hudStep(title, '3/6 Sign in as contributor alice via real login form');
   await rec.clearAndType('#login-server', info.coord_url);
@@ -369,7 +377,7 @@ async function recordDockerManagedUi(rec, info, outDir) {
   await rec.navigate(baseUrl + info.docker.path);
   await rec.startRecording();
   await rec.waitUntil(() => rec.evalJs("!!document.getElementById('btn-anon')"), 10000);
-  await rec.dismissMotdIfShown();
+  await rec.dismissMotdIfShown(1200);
 
   await rec.hudStep(title, '1/4 Authenticated Docker Web UI -> continue anonymously');
   await sleep(600);
@@ -410,7 +418,7 @@ async function recordDesktopGui(rec, info, outDir) {
   await rec.navigate(baseUrl + info.desktop.path);
   await rec.startRecording();
   await rec.waitUntil(() => rec.evalJs("!!document.getElementById('btn-login')"), 10000);
-  await rec.dismissMotdIfShown();
+  await rec.dismissMotdIfShown(1200);
 
   await rec.hudStep(title, '1/7 Auth validation: bad password shows clear error, switch to Register & back');
   await rec.clearAndType('#login-user', 'alice');

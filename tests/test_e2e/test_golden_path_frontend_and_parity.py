@@ -235,7 +235,9 @@ class DesktopGuiFrontendGoldenPathTests(unittest.TestCase):
 
         res = _run_frontend({"mode": "desktop", "scenario": "desktop_full", "html": rendered})
 
-        # Auth screens & client/server validation feedback
+        # System/version notice popup dismissal & auth screens
+        self.assertTrue(res["motdShown"])
+        self.assertTrue(res["motdDismissed"])
         self.assertTrue(res["startOnLogin"])
         self.assertTrue(res["emptyLoginErr"])
         self.assertIn("Invalid username or password", res["badCredsMsg"])

@@ -600,7 +600,13 @@ async function runDesktopFull(cfg) {
     win.dispatchEvent({ type: 'pywebviewready' });
     await new Promise(r => setTimeout(r, 20));
 
-    // 1. Auth screen navigation + client-side validation + server-side error feedback
+    // 1. Dismiss version/system notice popup if displayed, then test auth screen navigation & errors
+    doc.getElementById('motd-text').textContent = 'Client v4.49 changelog';
+    doc.getElementById('motd-overlay').classList.add('show');
+    const motdShown = doc.getElementById('motd-overlay').classList.contains('show');
+    doc.getElementById('motd-close').click();
+    const motdDismissed = !doc.getElementById('motd-overlay').classList.contains('show');
+
     const startOnLogin = doc.getElementById('view-login').classList.contains('active')
       && doc.getElementById('screen-login').classList.contains('active');
     doc.getElementById('btn-login').click();
@@ -747,6 +753,7 @@ async function runDesktopFull(cfg) {
       && !doc.getElementById('view-dashboard').classList.contains('active');
 
     return {
+      motdShown, motdDismissed,
       startOnLogin, emptyLoginErr, badCredsMsg, onRegister, emptyRegErr, dupUserMsg, backOnLogin, onDashboard,
       pagesVisited, userJumpPage, liveTabActive, weekTabActive,
       gpuRowVisible, startDisabled, stopEnabled,
