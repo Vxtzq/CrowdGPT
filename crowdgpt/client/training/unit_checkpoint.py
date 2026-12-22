@@ -48,7 +48,8 @@ class UnitCheckpoint:
             log.warning(f"Unit checkpoint load failed ({e}); starting the unit over")
             return None
 
-    def maybe_save(self, model, optimizers, *, micro_step, tt, loss_sum, loss_sq, loss_count, opt_steps=0):
+    def maybe_save(self, model, optimizers, *, micro_step, tt, loss_sum, loss_sq, loss_count, opt_steps=0,
+                   next_token_ce=None):
         if not self.enabled or micro_step - self._last < self.every: return
         self._last = micro_step
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -59,7 +60,8 @@ class UnitCheckpoint:
                         "optim_engram": optimizers[1].state_dict(),
                         "counters": {"micro_step": int(micro_step), "tokens": int(tt),
                                      "loss_sum": float(loss_sum), "loss_sq": float(loss_sq),
-                                     "loss_count": int(loss_count), "opt_steps": int(opt_steps)}},
+                                     "loss_count": int(loss_count), "opt_steps": int(opt_steps),
+                                     **({"next_token_ce": next_token_ce} if next_token_ce else {})}},
                        tmp)
             os.replace(tmp, self.path)
         except Exception as e:

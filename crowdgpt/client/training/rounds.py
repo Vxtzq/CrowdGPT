@@ -246,6 +246,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             uck.clear()
         emit('log', f"Backend: {device_state.train_backend} | autocast: {ua} | bs={bs} | accum={as_} | lr={_peak_base_lr:g} | warmup={cc_warmup} | dtype={'bf16' if ua else 'fp32'} | engram={'on' if config.ENGRAM_ACTIVE else 'off'} | optim={optim_capability._predict_optim(device_state.train_backend, force_mode=optim_mode)}{'+offload' if getattr(model, 'optim_offload', False) else ''}")
         cs_ = time.time(); _train_t0 = time.monotonic(); _train_tt0 = tt; target_micro_steps = 100
+        task_ce = loss_summary.NextTokenCE((_resumed or {}).get("next_token_ce"))
         if cohort_mode: target_micro_steps = int(cc_steps); emit('status', 'training')
         else:
             CAL_MAX_MICRO = max(config.CAL_MIN_MICRO, min(as_, config.CAL_MAX_MICRO_HARD))
@@ -258,9 +259,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 step_x, step_y, step_sl = task_meta._cpu_calibration_batch(x, y, sl) if model.main_device.type == 'cpu' else (x, y, sl)
                 want_preview = ((micro_step + 1) % tokenizer.PREVIEW_EVERY == 0) if device_state.train_backend == 'ROCM' else ((micro_step == 0) or ((micro_step + 1) % tokenizer.PREVIEW_EVERY == 0))
                 lo, cards = trainstep._train_step(model, step_x, step_y, step_sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
-                lval = float(lo.item()); micro_step += 1; cal_count += 1
+                lval, ce = trainstep._step_metrics(model, lo)
+                micro_step += 1; cal_count += 1
                 _unscaled = lval * as_
                 if math.isfinite(_unscaled):   # a NaN would poison the mean the coordinator is sent
+                    task_ce.add(ce)
                     last_step_loss = _unscaled
                     round_loss_sum += _unscaled; round_loss_sq_sum += _unscaled * _unscaled; round_loss_count += 1
                 if cards: emit('model_preview', {'step': micro_step, 'cards': cards})
@@ -270,7 +273,9 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     sps_micro = eta_elapsed / micro_step; rh = max(0.1, rs.get("max_round_hours", 2.0) - rs.get("round_elapsed_hours", 0))
                     remaining = max(60, (rh * 3600) - eta_elapsed - (config.UPLOAD_BUFFER_MIN * 60))
                     target_micro_steps = micro_step + int(remaining / sps_micro)
-                emit('cal_stats', {'step': micro_step, 'total': target_micro_steps, 'loss': jsonsafe.safe_float(lval * as_, 10.0), 'tps': jsonsafe.safe_float(current_tps), 'time_left': jsonsafe.safe_float((remaining if micro_step >= config.CAL_MIN_MICRO else 0) / 60.0)})
+                emit('cal_stats', {'step': micro_step, 'total': target_micro_steps, 'loss': jsonsafe.safe_float(lval * as_, 10.0),
+                                   **({'next_token_ce': ce} if ce is not None and math.isfinite(ce) else {}),
+                                   'tps': jsonsafe.safe_float(current_tps), 'time_left': jsonsafe.safe_float((remaining if micro_step >= config.CAL_MIN_MICRO else 0) / 60.0)})
                 tt += step_x.numel(); del lo, x, y, step_x, step_y
             if hb.should_stop() or se.is_set(): return
             if cal_count > 0:
@@ -278,7 +283,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
                 uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
                                loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
-                               loss_count=round_loss_count, opt_steps=nfg.applied); gc.collect()
+                               loss_count=round_loss_count, opt_steps=nfg.applied, next_token_ce=task_ce.state()); gc.collect()
 
         if se.is_set(): return
         if cohort_mode: dl = float('inf'); target_micro_steps = int(cc_steps)
@@ -294,12 +299,14 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         def _outer_continue(): return (not hb.should_stop()) and (not se.is_set()) and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
         def _inner_continue(): return (not hb.should_stop()) and (not se.is_set()) and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
 
-        def _record_step(raw_lo, numel, cards):
+        def _record_step(raw_lo, numel, cards, ce):
             nonlocal tt, accum_count, micro_step, als, round_loss_sum, round_loss_sq_sum, round_loss_count, last_step_loss, target_micro_steps, last_stats_emit
             lval = float(raw_lo) * as_
             tt += numel; accum_count += 1; micro_step += 1
             if math.isfinite(lval):   # a NaN would poison the mean the coordinator is sent
                 als += lval; round_loss_sum += lval; round_loss_sq_sum += lval * lval; round_loss_count += 1
+                window_ce.add(ce)
+                task_ce.add(ce)
                 last_step_loss = lval
             if cards: emit('model_preview', {'step': micro_step, 'cards': cards})
             elapsed_total = time.time() - cs_
@@ -309,10 +316,13 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             at_cohort_end = cohort_mode and micro_step >= int(cc_steps)
             if time.time() - last_stats_emit > 0.25 or at_cohort_end or (not cohort_mode and time.time() >= dl):
                 last_stats_emit = time.time()
-                emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': jsonsafe.safe_float(als / max(1, accum_count), 10.0), 'tps': jsonsafe.safe_float(tt / max(elapsed_total, 1)), 'global_step': gs, 'round': cr, 'time_left': jsonsafe.safe_float(max(0, rem_time / 60))})
+                emit('stats', {'step': micro_step, 'target': target_micro_steps, 'loss': jsonsafe.safe_float(als / max(1, accum_count), 10.0),
+                               **window_ce.fields(accum_count), 'tps': jsonsafe.safe_float(tt / max(elapsed_total, 1)),
+                               'global_step': gs, 'round': cr, 'time_left': jsonsafe.safe_float(max(0, rem_time / 60))})
 
         while _outer_continue():
             ob.zero_grad(set_to_none=True); als = 0.0; accum_count = 0
+            window_ce = loss_summary.NextTokenCE()
             if multi_runner is not None and multi_runner.active:
                 window_batches = []
                 for mi in range(as_):
@@ -333,8 +343,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     window_results = multi_runner.run_window(window_batches, sl, ua, ad, ls, emit)
                 finally:
                     del window_batches
-                for _mi, raw_lo, numel, cards in window_results:
-                    _record_step(raw_lo, numel, cards)
+                for _mi, raw_lo, numel, cards, ce in window_results:
+                    _record_step(raw_lo, numel, cards, ce)
             else:
                 for mi in range(as_):
                     if not _inner_continue(): break
@@ -343,7 +353,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     with profiler.section("data"): x, y = ds.get_batch(bs, seed=sd, step=micro_step)
                     want_preview = (model.main_device.type != 'cpu') and ((micro_step == 0) or ((micro_step + 1) % tokenizer.PREVIEW_EVERY == 0))
                     with profiler.section("step"): lo, cards = trainstep._train_step(model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit)
-                    _record_step(lo.item(), x.numel(), cards)
+                    raw_lo, ce = trainstep._step_metrics(model, lo)
+                    _record_step(raw_lo, x.numel(), cards, ce)
                     del lo, x, y
             if hb.should_stop() or se.is_set() or accum_count == 0: break
             gradients._rescale_partial_grads(model, as_, accum_count)
@@ -354,7 +365,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             with profiler.section("checkpoint"):
                 uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
                                loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
-                               loss_count=round_loss_count, opt_steps=nfg.applied)
+                               loss_count=round_loss_count, opt_steps=nfg.applied, next_token_ce=task_ce.state())
 
         _train_s = time.monotonic() - _train_t0
         timing.phase("train", _train_s, tokens=tt, steps=micro_step)
@@ -385,8 +396,10 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         if cohort_mode and int(micro_step) != int(cc_steps): emit('log', f"[COHORT] only completed {micro_step}/{cc_steps} steps; aborting upload"); return
         fl, fl_std = loss_summary.loss_summary(round_loss_sum, round_loss_sq_sum, round_loss_count, last_step_loss)
         _last_str = f"{last_step_loss:.4f}" if last_step_loss is not None else "n/a"
+        report_loss, report_stats = task_ce.submission(fl, last_step_loss, fl_std, round_loss_count)
+        ce_text = f" · reporting next-token CE {report_loss:.4f} ({task_ce.count} samples)" if task_ce.count else ""
         emit('log', f"Done: {micro_step} micro-steps, loss {fl:.4f} ± {fl_std:.4f} "
-                    f"(mean of {round_loss_count}, last {_last_str})")
+                    f"(mean of {round_loss_count}, last {_last_str}){ce_text}")
         if nfg.skipped: emit('log', f"   {nfg.skipped} optimizer step(s) skipped for non-finite gradients")
         if not guard._weights_finite(model):
             emit('log', "The trained weights contain NaN/Inf; discarding this task without uploading "
@@ -418,14 +431,12 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             "actualBatchSize": int(bs),
             "declaredBatchSize": int(batch_sizing._BS_STATE["declared"] or bs),
             "oomDownscales": int(batch_sizing._BS_STATE["downscales"]),
-            "lastLoss": float(last_step_loss) if last_step_loss is not None else None,
-            "lossStd": float(fl_std),
-            "lossSamples": int(round_loss_count),
+            **report_stats,
         }
         try:
             with profiler.section("encode"):
                 delta_path, delta_size, meta = delta_encode.encode(
-                    model, iw, iew, {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt}, submit_extra, emit)
+                    model, iw, iew, {"taskId": tid, "loss": report_loss, "localSteps": micro_step, "tokensProcessed": tt}, submit_extra, emit)
         finally: iw = None; model = None; iew = None; accel._clear_accel_cache(device_state.train_device)
 
         timing_handoff = upload._submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused

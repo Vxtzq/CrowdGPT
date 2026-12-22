@@ -204,7 +204,7 @@ impl Trainer {
 
     // Main head and next-token-conditioned MTP share both readout and embedding.
     // Normalize separately over T and T-1, including a partial last chunk.
-    fn heads(&mut self, hidden: X, emb: X, targets: &[i64], chunk: usize) -> (f32, X) {
+    fn heads(&mut self, hidden: X, emb: X, targets: &[i64], chunk: usize) -> (f32, f32, X) {
         let [_, t, d] = hidden.dims();
         let device = self.device.clone();
         let weight = constant(&self.masters[WTE].weights, &device);
@@ -212,6 +212,7 @@ impl Trainer {
         let mut dx = vec![0.; t * d];
         let mut de = vec![0.; t * d];
         let mut total = 0.;
+        let mut next_token_ce = 0.;
         for offset in 0..=1 {
             let len = t - offset;
             for start in (0..len).step_by(chunk) {
@@ -241,9 +242,18 @@ impl Trainer {
                 let begin = start + offset;
                 let labels =
                     ids(targets[begin..begin + n].to_vec(), 1, n, &device).reshape([1, n, 1]);
-                let loss = cross_entropy(features, w.clone(), labels, z)
-                    .mul_scalar(factor * n as f32 / len as f32);
-                total += download(loss.clone().inner())[0];
+                let (objective, nll) = cross_entropy(features, w.clone(), labels, z);
+                let scale = factor * n as f32 / len as f32;
+                let loss = objective.mul_scalar(scale);
+                if offset == 0 {
+                    // Report the detached t+1 mean before z-loss, in the same transfer.
+                    let pair = Tensor::cat(vec![loss.clone().inner(), nll.inner().mean()], 0);
+                    let values = download(pair);
+                    total += values[0];
+                    next_token_ce += values[1] * scale;
+                } else {
+                    total += download(loss.clone().inner())[0];
+                }
                 let mut g = loss.backward();
                 sum_into(
                     &mut dx[start * d..(start + n) * d],
@@ -269,7 +279,11 @@ impl Trainer {
         } else {
             self.grads.insert(WTE.into(), readout);
         }
-        (total, constant(&dx, &device).reshape([1, t, d]))
+        (
+            total,
+            next_token_ce,
+            constant(&dx, &device).reshape([1, t, d]),
+        )
     }
 
     fn sequence(
@@ -278,7 +292,7 @@ impl Trainer {
         targets: &[i64],
         chunk: usize,
         stop: &impl Fn() -> bool,
-    ) -> Result<f32, Stop> {
+    ) -> Result<(f32, f32), Stop> {
         let (t, d, ed) = (tokens.len(), self.config.dim, self.table.dim());
         let device = self.device.clone();
         let mut input = Vec::with_capacity(t * d);
@@ -322,8 +336,8 @@ impl Trainer {
                 .inner()
                 .autodiff();
         }
-        let (loss, mut dx) = self.heads(x, emb, targets, chunk);
-        if !loss.is_finite() {
+        let (loss, next_token_ce, mut dx) = self.heads(x, emb, targets, chunk);
+        if !loss.is_finite() || !next_token_ce.is_finite() {
             return Err(Stop::Skip("Non-finite v1.7 loss, dropping task".into()));
         }
         let mut dv: Option<X> = None;
@@ -378,7 +392,7 @@ impl Trainer {
             d,
         );
         self.sequences += 1;
-        Ok(loss)
+        Ok((loss, next_token_ce))
     }
 
     pub(crate) fn backward(
@@ -389,11 +403,12 @@ impl Trainer {
         stop: &impl Fn() -> bool,
     ) -> Result<f32, Stop> {
         let t = inputs.len() / batch;
-        let mut loss = 0.;
+        let mut next_token_ce = 0.;
         for (x, y) in inputs.chunks_exact(t).zip(targets.chunks_exact(t)) {
-            loss += self.sequence(x, y, LOSS_ROWS, stop)?;
+            let (_, ce) = self.sequence(x, y, LOSS_ROWS, stop)?;
+            next_token_ce += ce;
         }
-        Ok(loss / batch as f32)
+        Ok(next_token_ce / batch as f32)
     }
 
     pub(crate) fn optimize(&mut self) -> Result<(), Stop> {
@@ -482,7 +497,8 @@ pub(crate) fn check(case: &Value, device: &Device) -> crate::data::Result<()> {
     for row in &rows {
         loss += m
             .sequence(&row[..row.len() - 1], &row[1..], 7, &|| false)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+            .0;
     }
     let diff = (loss as f64 / rows.len() as f64 - case["loss"].as_f64().unwrap()).abs();
     m.optimize().map_err(|e| e.to_string())?;
@@ -561,18 +577,25 @@ fn shared_blocks_and_both_skip_gradients_match_full_graph() {
         ed,
     };
     let rows = [vec![1, 3, 7, 3, 7, 9], vec![8, 1, 1, 1, 8, 7]];
+    let mut ce_cfg = cfg.clone();
+    ce_cfg["mtpWeight"] = json!(0.0);
+    ce_cfg["zLossWeight"] = json!(0.0);
+    let reference_ce = download(model.loss(&rows, &ce_cfg).0.inner())[0];
     let (loss, hidden) = model.loss(&rows, &cfg);
     drop(hidden);
     let reference = download(loss.clone().inner())[0];
     let mut g = loss.backward();
-    let mut actual = 0.;
+    let (mut actual, mut actual_ce) = (0., 0.);
     for row in &rows {
-        actual += trainer
+        let (objective, ce) = trainer
             .sequence(&row[..5], &row[1..], 3, &|| false)
-            .unwrap()
-            * 0.5;
+            .unwrap();
+        actual += objective * 0.5;
+        actual_ce += ce * 0.5;
     }
     assert!((actual - reference).abs() < 1e-5);
+    assert!((actual_ce - reference_ce).abs() < 1e-5);
+    assert!(actual_ce < actual);
     let table = trainer.table.grad();
     let (mut sq, mut norm) = (0., 0.);
     for (name, p) in model.params {

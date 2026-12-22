@@ -1305,7 +1305,8 @@ function updTrain(){
   const pe=$('dz-tr-pct'),le=$('dz-tr-left'),bar=$('dz-p-tr');
   const lossEl=$('dz-l-tr-loss'),lv=S.stats&&S.stats.loss,showL=tr&&lv!=null&&isFinite(lv);
   if(lossEl)lossEl.textContent=showL?' · loss '+lv.toFixed(4):'';
-  const one=$('dz-loss-one');if(one)one.textContent=lv!=null&&isFinite(lv)?'loss '+lv.toFixed(4):'';
+  const one=$('dz-loss-one'),ce=S.stats&&S.stats.next_token_ce;
+  if(one)one.textContent=lv!=null&&isFinite(lv)?(ce!=null?'Next-token CE '+ce.toFixed(4)+' · total ':'loss ')+lv.toFixed(4):'';
   if(pct==null){pe.textContent='';le.textContent='';return}
   bar.firstElementChild.style.width=Math.min(100,S.stats.step/S.stats.target*100).toFixed(2)+'%';
   pe.textContent=pct+'%';pe.style.left=pct+'%';pe.classList.toggle('out',pct<8);
@@ -1659,7 +1660,9 @@ function renderLossChart(){
   const head=$('dz-n-loss-s'),note=$('dz-n-loss-note'),title=$('dz-n-loss-h');
   if(lossMode==='live'){
     if(title)title.textContent='Model loss during this task';
-    if(note)note.textContent='Live training loss of the current task, one point per step. Lower is better.';
+    if(note)note.textContent=S.stats&&S.stats.next_token_ce!=null
+      ?'The line shows total training loss. Next-token CE excludes MTP and z-loss.'
+      :'Live training loss of the current task, one point per step. Lower is better.';
     const lv=S.stats&&S.stats.loss;
     if(head)head.innerHTML=lv!=null&&isFinite(lv)?'<b>'+lv.toFixed(2)+'</b> now'+(S.stats.target?' at step '+fmt(S.stats.step)+' of '+fmt(S.stats.target):''):(S.status==='training'?'waiting for the first step':'not training');
     renderLossLive();
@@ -1741,7 +1744,8 @@ function onEvent(ev,data){
   if(ev==='task_end'){if(S.cur&&data&&data.taskId===S.cur.taskId)S.cur.end=data.result;renderTop();renderPipe();return}
   if(ev==='stats'||ev==='cal_stats'){
     const loss=Number(data.loss),step=Number(data.step);
-    S.stats={step:step,target:Number(ev==='cal_stats'?data.total:data.target),time_left:Number(data.time_left),loss:isFinite(loss)?loss:null};
+    S.stats={step:step,target:Number(ev==='cal_stats'?data.total:data.target),time_left:Number(data.time_left),loss:isFinite(loss)?loss:null,
+      next_token_ce:Number.isFinite(data.next_token_ce)?data.next_token_ce:null};
     if(ev==='stats'&&S.status==='training'&&isFinite(loss)&&loss>0){if(!S.loss.length||step!==S.loss[S.loss.length-1][0])S.loss.push([step,loss]);else S.loss[S.loss.length-1][1]=loss;if(S.loss.length>6000)S.loss=S.loss.filter((p,i)=>i%2===0)}
     renderTop();renderPipe();$('dz-l-tr').style.visibility=S.stats.target>0?'visible':'hidden';
     if(lossMode==='live'&&page==='overview'&&!lossRaf)lossRaf=requestAnimationFrame(()=>{lossRaf=0;if(page==='overview'&&lossMode==='live')renderLossChart()});

@@ -47,6 +47,7 @@ class TerminalDashboard(tui_events.DashboardEvents, tui_panels.DashboardPanels, 
         self.step = 0
         self.target = 0
         self.loss = None
+        self.next_token_ce = None
         self.best_loss = None
         self.tps = None
         self.time_left = None
@@ -87,6 +88,7 @@ class TerminalDashboard(tui_events.DashboardEvents, tui_panels.DashboardPanels, 
                 "step": self.step,
                 "target": self.target,
                 "loss": self.loss,
+                "next_token_ce": self.next_token_ce,
                 "best_loss": self.best_loss,
                 "tps": self.tps,
                 "time_left": self.time_left,

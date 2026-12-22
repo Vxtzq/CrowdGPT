@@ -17,6 +17,7 @@ class DashboardEvents:
                 step = tui_text._num_or_none(payload.get("step"))
                 target = tui_text._num_or_none(payload.get("target", payload.get("total")))
                 loss = tui_text._num_or_none(payload.get("loss"))
+                self.next_token_ce = tui_text._num_or_none(payload.get("next_token_ce"))
                 tps = tui_text._num_or_none(payload.get("tps"))
                 time_left = tui_text._num_or_none(payload.get("time_left"))
                 round_no = tui_text._num_or_none(payload.get("round"))

@@ -13,6 +13,10 @@ log = logging.getLogger("client")
 
 def _headless_emit(verbose=False):
     _last = {"prog": 0.0, "last_stats": 0.0}
+    def loss_text(data):
+        ce = data.get("next_token_ce")
+        return f"loss={data.get('loss', 0):.4f}" + (f" next_token_ce={ce:.4f}" if ce is not None else "")
+
     def emit(ev, data):
         if ev == 'log': log.info(str(data))
         elif ev == 'status': log.info(f"[status] {data}")
@@ -20,9 +24,9 @@ def _headless_emit(verbose=False):
             now = time.time()
             if now - _last["last_stats"] < 10.0: return
             _last["last_stats"] = now
-            log.info(f"[train] step {data.get('step')}/{data.get('target')} loss={data.get('loss', 0):.4f} tps={data.get('tps', 0):.0f} left={data.get('time_left', 0):.0f}m")
+            log.info(f"[train] step {data.get('step')}/{data.get('target')} {loss_text(data)} tps={data.get('tps', 0):.0f} left={data.get('time_left', 0):.0f}m")
         elif ev == 'update_available': log.warning(update_policy._available_text(data.get('version')))
-        elif ev == 'cal_stats': log.info(f"[cal] step {data.get('step')}/{data.get('total')} loss={data.get('loss', 0):.4f}")
+        elif ev == 'cal_stats': log.info(f"[cal] step {data.get('step')}/{data.get('total')} {loss_text(data)}")
         elif ev == 'model_preview':
             for c in data.get('cards', []): log.info(f"[preview] {str(c.get('context', ''))[-40:]!r} → pred={c.get('pred')!r} target={c.get('target')!r} {'✓' if c.get('match') else '✗'}")
         elif ev == 'overlay_progress':

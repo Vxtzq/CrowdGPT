@@ -138,7 +138,7 @@ class _MultiGpuMicrobatchRunner:
 
     def run_window(self, batches, sl, ua, ad, ls, emit, step_fn=None):
         """Execute `batches` = [(mi, x, y, want_preview), ...] in parallel across all GPUs,
-        reduce grads onto primary, and return [(mi, loss_scalar, numel, cards), ...] sorted by mi."""
+        reduce grads onto primary, and return [(mi, loss_scalar, numel, cards, ce), ...] sorted by mi."""
         if not batches:
             return []
         fn = step_fn or trainstep._train_step
@@ -161,7 +161,8 @@ class _MultiGpuMicrobatchRunner:
             out = []
             for mi, xb, yb, want_prev in items:
                 lo, cards = fn(m, xb, yb, sl, ua, ad, ls, want_prev, lad, emit)
-                out.append((mi, float(lo.item()), int(xb.numel()), cards))
+                raw_lo, ce = trainstep._step_metrics(m, lo)
+                out.append((mi, raw_lo, int(xb.numel()), cards, ce))
                 del lo
             return out
 

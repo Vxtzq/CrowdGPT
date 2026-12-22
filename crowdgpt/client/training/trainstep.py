@@ -8,12 +8,22 @@ from crowdgpt.client.model import kernels
 from crowdgpt.client.training import cross_entropy, mtp_hook
 
 
+def _step_metrics(model, loss):
+    """Read the scaled objective and optional unscaled next-token CE in one transfer."""
+    ce = getattr(model, "last_next_token_ce", None)
+    if ce is None or getattr(model, "paradigm_obj", None) is not None:
+        return float(loss.item()), None
+    raw_loss, next_token_ce = torch.stack((loss.detach(), ce)).tolist()
+    return raw_loss, next_token_ce
+
+
 def _serial_v17_backward(model, x, y, sl, ua, ad, ls, preview, loss_chunk):
     """Accumulate one cohort batch without keeping two rows' activations live."""
     # Training windows are full, equal-length uint16 rows. Both CE and MTP
     # therefore have equal denominators across rows. Never split the context.
     rows = x.shape[0]
     total = 0.0
+    ce_total = 0.0
     for i in range(rows):
         with profiler.section("step.forward"):
             loss, cards = cross_entropy._fwl(
@@ -25,7 +35,12 @@ def _serial_v17_backward(model, x, y, sl, ua, ad, ls, preview, loss_chunk):
         with profiler.section("step.backward"):
             loss.backward()
         total = total + loss.detach()
+        row_ce = getattr(model, "last_next_token_ce", None)
+        if row_ce is not None:
+            ce_total = ce_total + row_ce
         del loss
+    if row_ce is not None:
+        model.last_next_token_ce = ce_total / rows
     return total, first_cards
 
 
