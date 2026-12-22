@@ -335,17 +335,20 @@ class ClientHtmlScriptParses(unittest.TestCase):
     def test_inline_scripts_parse(self):
         blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script\b[^>]*>", _TEMPLATE, re.S | re.I)
         self.assertTrue(blocks)
-        for index, block in enumerate(blocks):
+        # One node for all the blocks, with room to start: on a busy Windows runner a cold start
+        # has taken more than 30 seconds. vm.Script parses each block as a classic browser script.
+        src = ("const vm = require('vm'); const bad = {};"
+               "JSON.parse(require('fs').readFileSync(0, 'utf8')).forEach((b, i) => {"
+               " try { new vm.Script(b, {filename: `block${i}.js`}); }"
+               " catch (e) { bad[i] = String(e.stack).split('\\n').slice(0, 5).join('\\n'); } });"
+               "process.stdout.write(JSON.stringify(bad));")
+        result = subprocess.run(["node", "-e", src], input=json.dumps(blocks), capture_output=True, text=True,
+                                encoding="utf-8", timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bad = json.loads(result.stdout)
+        for index in range(len(blocks)):
             with self.subTest(block=index):
-                with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:
-                    fh.write(block)
-                    path = fh.name
-                try:
-                    result = subprocess.run(["node", "--check", path], capture_output=True, text=True,
-                                            encoding="utf-8", timeout=30)
-                finally:
-                    os.unlink(path)
-                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn(str(index), bad, bad.get(str(index)))
 
 
 class ClientHtmlWebIndicators(unittest.TestCase):
