@@ -4,6 +4,15 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.48 - 2026-12-22
+
+### Changed
+- CUDA and ROCm setups now install `fla-core` for fused Crowd-v1.7 Gated DeltaNet kernels, keeping GPUs with Triton older than 3.3.0 on the pure-PyTorch fallback. Crowd-v1.7 activation checkpointing now accounts for the extra memory of the pure-PyTorch DeltaNet path and steps up gradually on out-of-memory errors instead of jumping straight to full recomputation (#406).
+
+### Fixed
+- With several coordinators listed in `CROWDGPT_ORCHESTRATORS`, a finished task is no longer lost when the first one is down and another accepts the upload (#402).
+- Crowd-v1.7 reduces peak GPU memory use and speeds up the PyTorch DeltaNet backward pass. When recovering from an out-of-memory error, the client now repeats the affected part of the optimiser step so earlier gradients are preserved on each GPU (#405).
+
 ## 4.47 - 2026-12-22
 
 ### Fixed
