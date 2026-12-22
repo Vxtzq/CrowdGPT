@@ -25,20 +25,20 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white">
   <img src="https://img.shields.io/badge/License-GPL--3.0-green?style=for-the-badge">
-  <img src="https://img.shields.io/badge/Version-v4.30-green?style=for-the-badge">
+  <img src="https://img.shields.io/github/v/tag/Vxtzq/CrowdGPT?sort=semver&style=for-the-badge&label=Version&color=green">
   <a href="https://discord.gg/2Shwqj3Xpx"><img src="https://img.shields.io/badge/Discord-Join%20Server-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>
-  <img src="https://img.shields.io/endpoint?style=for-the-badge&url=https%3A%2F%2Fhuggingface.co%2FVxtzq%2FCrowd-v1.6%2Fraw%2Fmain%2Fbadge_tokens.json" alt="Tokens Processed">
+  <img src="https://img.shields.io/endpoint?style=for-the-badge&url=https%3A%2F%2Fhuggingface.co%2FCrowdGPT%2FCrowd-v1.7%2Fraw%2Fmain%2Fbadge_tokens.json" alt="Tokens Processed">
 </p>
 
 CrowdGPT trains a language model on computers lent by volunteers. This repository holds the client: the desktop app, the headless and browser modes, the installers and the Docker images. The coordinator that hands out tasks and merges the results is [CrowdGPT-Server](https://github.com/Vxtzq/CrowdGPT-Server).
 
 ## How it works
 
-The client asks the coordinator for a task and joins a pool with another volunteer whose hardware matches. Both download the current weights of [Crowd-v1.6](https://huggingface.co/Vxtzq/Crowd-v1.6) from Hugging Face, train on the same slice of the dataset with the same seed and step count, and upload their weight delta in chunks. The coordinator compares the two deltas, applies them to the global model and publishes the new weights for the next tasks.
+The client asks the coordinator for a task and joins a pool with another volunteer whose hardware matches. Both download the current weights of [Crowd-v1.7](https://huggingface.co/CrowdGPT/Crowd-v1.7) from Hugging Face, train on the same slice of the dataset with the same seed and step count, and upload their weight delta in chunks. The coordinator compares the two deltas, applies them to the global model and publishes the new weights for the next tasks.
 
 The client never runs code sent by the coordinator. It receives weights and data only, and new code reaches it as a client release signed with the maintainer's key (see [Updates](#updates)).
 
-Crowd-v1.6 is a 658M-parameter decoder with 24 layers, the Qwen3 tokenizer and a 350M-parameter lookup table (the engram). Details are on [The model](https://crowdgpt.net/docs/the-model/) and in [ARCHITECTURE.md](./docs/ARCHITECTURE.md).
+Crowd-v1.7 has about 1.01B parameters: a 661M-parameter core and a 350M-parameter lookup table (the engram). The core has 20 blocks. The 8 in the middle run twice and mostly use Gated DeltaNet, and the first and last 6 use full attention, so the model works as 28 layers. It has its own tokenizer of 65,536 tokens and reads 4,096 tokens at a time. Crowd-v1.6, the previous model, had 658M parameters, 24 layers and the Qwen3 tokenizer. Details are on [The model](https://crowdgpt.net/docs/the-model/) and in [ARCHITECTURE.md](./docs/ARCHITECTURE.md).
 
 <p align="center">
   <img
@@ -49,7 +49,7 @@ Crowd-v1.6 is a 658M-parameter decoder with 24 layers, the Qwen3 tokenizer and a
   >
 </p>
 
-These benchmarks measure general English, not reasoning. They are run with [CrowdEval](https://github.com/Vxtzq/CrowdEval).
+These are the results of Crowd-v1.6. They measure general English, not reasoning. They are run with [CrowdEval](https://github.com/Vxtzq/CrowdEval).
 
 ## Requirements
 
@@ -63,8 +63,9 @@ These benchmarks measure general English, not reasoning. They are run with [Crow
 
 - Python 3.11. The installers download it with [uv](https://docs.astral.sh/uv/), so it does not need to be installed first.
 - git.
-- About 8 GB of disk: 6 GB for the program and PyTorch, 2 GB for the model.
+- About 8 GB of disk for the Full install: 6 GB for the program and PyTorch, 2 GB for the model. The Flash install stays under 1 GB, plus the model.
 - The engram table adds about 1.4 GB of RAM (`--no-engram` turns it off). Layers that do not fit in VRAM are kept in RAM and streamed to the GPU.
+- On Windows, Crowd-v1.7 needs Triton for its fast kernels. Without it, training is several times slower ([#407](https://github.com/Vxtzq/CrowdGPT/issues/407)).
 
 More on [Requirements](https://crowdgpt.net/docs/requirements/).
 
@@ -82,7 +83,7 @@ Windows:
 cmd /c "curl.exe -fsSL -o install.bat https://raw.githubusercontent.com/Vxtzq/CrowdGPT/main/install.bat && install.bat"
 ```
 
-The installer detects the GPU, installs the matching PyTorch build in its own environment, and adds a `crowdgpt` command and a desktop or Start menu shortcut. On Linux and macOS the command is in `~/.local/bin`; on Windows `crowdgpt.cmd` and `crowdgpt-uninstall.cmd` are in `%LOCALAPPDATA%\CrowdGPT\bin`, which the installer adds to your user PATH (open a new terminal to use it). On a machine without a display, pass `--headless` to `install.sh`; `--backend` forces a backend.
+The installer first asks for Flash or Full. Full is the PyTorch client this page describes, about 6 GB installed. Flash installs `crowdgpt-burn`, an experimental trainer written in Rust with [Burn](https://burn.dev), under 1 GB and slower than Full. In Full mode the installer detects the GPU, installs the matching PyTorch build in its own environment, and adds a `crowdgpt` command and a desktop or Start menu shortcut. On Linux and macOS the command is in `~/.local/bin`; on Windows `crowdgpt.cmd` and `crowdgpt-uninstall.cmd` are in `%LOCALAPPDATA%\CrowdGPT\bin`, which the installer adds to your user PATH (open a new terminal to use it). On a machine without a display, pass `--headless` to `install.sh`; `--backend` forces a backend.
 
 | OS | Install folder |
 |---|---|
@@ -171,7 +172,8 @@ Run `crowdgpt --doctor` first. If the log, the dashboard or `--doctor` says "dev
 | `crowdgpt/client/` | The client: `app/` (command line, app, web dashboard, doctor), `core/`, `device/` (GPU detection and memory), `model/`, `training/` (training loop, low-VRAM mode, opt-in training rules) and `transfer/` (coordinator protocol, downloads, uploads, delta codecs) |
 | `client.html` | The app and web dashboard |
 | `pyproject.toml`, `uv.lock` | Dependencies and the `crowdgpt` commands |
-| `install.sh`, `install.bat`, `installer.py`, `uninstall.py` | Installers and uninstaller |
+| `install.sh`, `install.bat`, `installer.py`, `installer_bootstrap.py`, `uninstall.py` | Installers and uninstaller |
+| `crowdgpt_burn/`, `burn_gui.py` | The Rust Burn trainer of the Flash install and its window ([DIFFERENCES.md](./crowdgpt_burn/DIFFERENCES.md)) |
 | `docker/` | Container images and compose files |
 | `tests/` | Test suite |
 | `scripts/` | Release signing (`sign.py`), the offline round, benchmarks and evaluation scripts |
