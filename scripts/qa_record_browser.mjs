@@ -368,7 +368,15 @@ async function recordWebUi(rec, info, outDir) {
   await sleep(1200);
 
   const mp4 = await rec.stopRecording(path.join(outDir, 'gp6_web_ui_live.mp4'));
-  return { id: 'gp6_web_ui_live', ok: !!(loggedIn && done && loggedOut), video: mp4 };
+  return {
+    id: 'gp6_web_ui_live',
+    ok: !!(loggedIn && done && loggedOut),
+    video: mp4,
+    mocks: [{
+      what: 'Local FakeCoordinator (alice account) + TINY_OVERRIDES 2-layer model (installed --web server, token gate, Chromium, SSE & PyTorch CPU round are real)',
+      why: 'Tests the real browser + --web server + CPU training offline without touching production or waiting hours on full weights',
+    }],
+  };
 }
 
 async function recordDockerManagedUi(rec, info, outDir) {
@@ -409,7 +417,16 @@ async function recordDockerManagedUi(rec, info, outDir) {
   await sleep(1200);
 
   const mp4 = await rec.stopRecording(path.join(outDir, 'gp7_docker_managed_ui.mp4'));
-  return { id: 'gp7_docker_managed_ui', ok, video: mp4, details: { repairCode, hasUpd } };
+  return {
+    id: 'gp7_docker_managed_ui',
+    ok,
+    video: mp4,
+    mocks: [{
+      what: 'Local FakeCoordinator + --web --no-update run directly outside a Docker daemon (installed --web server, Chromium, SSE & /api/repair managed refusal are real)',
+      why: 'Verifies managed-container UI flags and repair refusal without requiring Docker installed on the test host',
+    }],
+    details: { repairCode, hasUpd },
+  };
 }
 
 async function recordDesktopGui(rec, info, outDir) {
@@ -467,7 +484,15 @@ async function recordDesktopGui(rec, info, outDir) {
   await sleep(1200);
 
   const mp4 = await rec.stopRecording(path.join(outDir, 'gp8_desktop_gui.mp4'));
-  return { id: 'gp8_desktop_gui', ok: !!backLogin, video: mp4 };
+  return {
+    id: 'gp8_desktop_gui',
+    ok: !!backLogin,
+    video: mp4,
+    mocks: [{
+      what: 'Simulated window.pywebview.api bridge (_DESKTOP_SIM_SHIM) with synthetic CUDA / 2x RTX 4090 GPU, download, stats, and preview events (rendered Desktop client.html UI in Chromium is real)',
+      why: 'Native pywebview OS windows do not run in headless Chromium/CI and this host has no NVIDIA GPUs; mocking bridge events verifies Desktop-only controls and multi-GPU layouts',
+    }],
+  };
 }
 
 async function main() {

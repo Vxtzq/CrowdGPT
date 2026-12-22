@@ -77,6 +77,26 @@ class QaAuditRecorderTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, res.stderr)
 
+    def test_every_qa_scenario_declares_explicit_mock_disclosures(self):
+        expected_ids = {
+            "gp1_install_uninstall",
+            "gp2_account_onboarding",
+            "gp3_anonymous_contribution",
+            "gp4_logged_in_and_logging",
+            "gp5_shutdown_and_recovery",
+            "gp6_web_ui_live",
+            "gp7_docker_managed_ui",
+            "gp8_desktop_gui",
+            "gp9_tui_rich_live",
+            "gp10_headless_cli",
+        }
+        self.assertEqual(set(self.qa.SCENARIO_MOCKS.keys()), expected_ids)
+        for sid, entries in self.qa.SCENARIO_MOCKS.items():
+            self.assertTrue(entries, f"{sid} must list its mocks/substitutes")
+            for entry in entries:
+                self.assertTrue(entry.get("what"), f"{sid} mock entry missing 'what'")
+                self.assertTrue(entry.get("why"), f"{sid} mock entry missing 'why'")
+
 
 if __name__ == "__main__":
     unittest.main()

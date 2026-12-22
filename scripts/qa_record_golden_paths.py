@@ -46,6 +46,71 @@ if str(REPO / "tests") not in sys.path:
 
 from support import golden_path
 
+# ── Per-Scenario Mock Disclosures (audited into qa_manifest.json and shown under every video) ───────
+
+SCENARIO_MOCKS: dict[str, list[dict[str, str]]] = {
+    "gp1_install_uninstall": [
+        {
+            "what": "Isolated temporary HOME + local repo copy for installer.py (SVG terminal chrome around real stdout/stderr)",
+            "why": "Avoids modifying the real user's ~/.local install and records CLI output headlessly without a display server",
+        },
+    ],
+    "gp2_account_onboarding": [
+        {
+            "what": "Local FakeCoordinator HTTP auth endpoints (/auth/register, /auth/login) + SVG terminal chrome",
+            "why": "Coordinator server code is outside this repo and QA must exercise 200/409/401 flows offline without touching production",
+        },
+    ],
+    "gp3_anonymous_contribution": [
+        {
+            "what": "Local FakeCoordinator (/fl/*, HF weight files, submit-422 scenario) + TINY_OVERRIDES 2-layer model + SVG terminal chrome (PyTorch CPU training & SPK2 encoding are real)",
+            "why": "Runs real training/upload/rejection paths deterministically offline in seconds instead of hours on full production weights",
+        },
+    ],
+    "gp4_logged_in_and_logging": [
+        {
+            "what": "Local FakeCoordinator (require_auth=True) + TINY_OVERRIDES 2-layer model + SVG terminal chrome (PyTorch CPU training, Bearer headers & file logging are real)",
+            "why": "Verifies real Bearer auth and log-file secret redaction offline against deterministic tiny weights",
+        },
+    ],
+    "gp5_shutdown_and_recovery": [
+        {
+            "what": "Local FakeCoordinator (slow-submit gate to pause mid-upload) + TINY_OVERRIDES 2-layer model + SVG terminal chrome (POSIX SIGTERM/SIGKILL signals & process recovery are real)",
+            "why": "Deterministically holds the upload open so SIGTERM drain and SIGKILL crash recovery can be triggered reliably mid-flight",
+        },
+    ],
+    "gp6_web_ui_live": [
+        {
+            "what": "Local FakeCoordinator (require_auth=True, alice account) + TINY_OVERRIDES 2-layer model (installed --web server, token gate, Chromium browser, HTTP/SSE & PyTorch CPU round are real)",
+            "why": "Tests the real browser + --web server + live CPU round offline without hitting production servers or waiting hours on full weights",
+        },
+    ],
+    "gp7_docker_managed_ui": [
+        {
+            "what": "Local FakeCoordinator + --web --no-update launched directly instead of inside a Docker container (installed --web server, Chromium browser, SSE & /api/repair managed refusal are real)",
+            "why": "Exercises the exact managed-container UI flags and repair refusal without requiring a Docker daemon",
+        },
+    ],
+    "gp8_desktop_gui": [
+        {
+            "what": "Simulated window.pywebview.api bridge (_DESKTOP_SIM_SHIM) emitting synthetic CUDA/2x RTX 4090 GPU, download, stats, and model_preview events (rendered Desktop client.html UI/CSS/JS in Chromium is real)",
+            "why": "Native pywebview OS windows do not run in headless Chromium/CI and this host has no NVIDIA GPUs; mocking bridge events verifies Desktop-only controls and multi-GPU layouts",
+        },
+    ],
+    "gp9_tui_rich_live": [
+        {
+            "what": "Local FakeCoordinator + TINY_OVERRIDES 2-layer model + programmatic 's'/'x' key calls into TerminalDashboard._handle_key (PyTorch CPU training, HeadlessRunControl & Rich Console.export_svg() rendering are real)",
+            "why": "Drives the real Rich TUI through a real CPU round offline and captures crisp native Rich SVG frames without needing an interactive terminal",
+        },
+    ],
+    "gp10_headless_cli": [
+        {
+            "what": "Local FakeCoordinator (require_auth=True) + TINY_OVERRIDES 2-layer model + SVG terminal chrome (client.py --headless --no-tui CLI, exit codes & PyTorch CPU training are real)",
+            "why": "Verifies real non-TTY auth errors, --dry-run, and inline login training offline in seconds",
+        },
+    ],
+}
+
 # ── Terminal Frame Renderer (SVG -> rsvg-convert -> ffmpeg MP4) ────────────────────────────────────
 
 TERM_W = 1120
@@ -298,7 +363,13 @@ def qa_gp1_install_uninstall(out_dir: Path) -> dict:
         rec.finish(ok, "Fresh install -> --version -> --doctor --json -> uninstall succeeded")
 
     mp4 = rec.encode_mp4(out_dir / "gp1_install_uninstall.mp4")
-    return {"id": "gp1_install_uninstall", "ok": ok, "video": str(mp4), "details": details}
+    return {
+        "id": "gp1_install_uninstall",
+        "ok": ok,
+        "video": str(mp4),
+        "mocks": SCENARIO_MOCKS["gp1_install_uninstall"],
+        "details": details,
+    }
 
 
 def qa_gp2_account_onboarding(out_dir: Path) -> dict:
@@ -413,7 +484,13 @@ def qa_gp2_account_onboarding(out_dir: Path) -> dict:
             coord.stop()
 
     mp4 = rec.encode_mp4(out_dir / "gp2_account_onboarding.mp4")
-    return {"id": "gp2_account_onboarding", "ok": ok, "video": str(mp4), "details": details}
+    return {
+        "id": "gp2_account_onboarding",
+        "ok": ok,
+        "video": str(mp4),
+        "mocks": SCENARIO_MOCKS["gp2_account_onboarding"],
+        "details": details,
+    }
 
 
 def qa_gp3_anonymous_contribution(out_dir: Path) -> dict:
@@ -498,7 +575,13 @@ def qa_gp3_anonymous_contribution(out_dir: Path) -> dict:
         rec.finish(ok, "Anonymous happy round accepted & HTTP 422 rejection handled cleanly")
 
     mp4 = rec.encode_mp4(out_dir / "gp3_anonymous_contribution.mp4")
-    return {"id": "gp3_anonymous_contribution", "ok": ok, "video": str(mp4), "details": details}
+    return {
+        "id": "gp3_anonymous_contribution",
+        "ok": ok,
+        "video": str(mp4),
+        "mocks": SCENARIO_MOCKS["gp3_anonymous_contribution"],
+        "details": details,
+    }
 
 
 def qa_gp4_logged_in_and_logging(out_dir: Path) -> dict:
@@ -563,7 +646,13 @@ def qa_gp4_logged_in_and_logging(out_dir: Path) -> dict:
             coord.stop()
 
     mp4 = rec.encode_mp4(out_dir / "gp4_logged_in_and_logging.mp4")
-    return {"id": "gp4_logged_in_and_logging", "ok": ok, "video": str(mp4), "details": details}
+    return {
+        "id": "gp4_logged_in_and_logging",
+        "ok": ok,
+        "video": str(mp4),
+        "mocks": SCENARIO_MOCKS["gp4_logged_in_and_logging"],
+        "details": details,
+    }
 
 
 def qa_gp5_shutdown_and_recovery(out_dir: Path) -> dict:
@@ -684,7 +773,13 @@ def qa_gp5_shutdown_and_recovery(out_dir: Path) -> dict:
         rec.finish(ok, "Graceful SIGTERM drain (rc=0) and SIGKILL (-9) -> clean recovery verified")
 
     mp4 = rec.encode_mp4(out_dir / "gp5_shutdown_and_recovery.mp4")
-    return {"id": "gp5_shutdown_and_recovery", "ok": ok, "video": str(mp4), "details": details}
+    return {
+        "id": "gp5_shutdown_and_recovery",
+        "ok": ok,
+        "video": str(mp4),
+        "mocks": SCENARIO_MOCKS["gp5_shutdown_and_recovery"],
+        "details": details,
+    }
 
 
 def _encode_svg_frames(svg_frames: list[tuple[float, str]], out_mp4: Path) -> Path:
@@ -861,7 +956,13 @@ raise SystemExit(rc)
             }
         finally:
             coord.stop()
-    return {"id": "gp9_tui_rich_live", "ok": ok, "video": str(mp4), "details": details}
+    return {
+        "id": "gp9_tui_rich_live",
+        "ok": ok,
+        "video": str(mp4),
+        "mocks": SCENARIO_MOCKS["gp9_tui_rich_live"],
+        "details": details,
+    }
 
 
 def qa_gp10_headless_ui(out_dir: Path) -> dict:
@@ -940,7 +1041,13 @@ def qa_gp10_headless_ui(out_dir: Path) -> dict:
             coord.stop()
 
     mp4 = rec.encode_mp4(out_dir / "gp10_headless_cli.mp4")
-    return {"id": "gp10_headless_cli", "ok": ok, "video": str(mp4), "details": details}
+    return {
+        "id": "gp10_headless_cli",
+        "ok": ok,
+        "video": str(mp4),
+        "mocks": SCENARIO_MOCKS["gp10_headless_cli"],
+        "details": details,
+    }
 
 
 # ── Live Visual QA Server Harness (for Browser Screen Recording of Web, Docker & Desktop UI) ───────
