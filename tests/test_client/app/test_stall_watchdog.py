@@ -26,7 +26,8 @@ stall_watchdog = client.stall_watchdog
 _VALID_LINE_RE = re.compile(
     r"^(?:"
     r"Stall \(\d+\.\d{2}s at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\)!"
-    r"|Thread 0x[0-9a-f]{16}(?: \[[^\]]+\])? \(most recent call first\):"
+    r"|" + re.escape(stall_watchdog._POST_STALL_NOTE)
+    + r"|Thread 0x[0-9a-f]{16}(?: \[[^\]]+\])? \(most recent call first\):"
     r'|  File ".*", line \d+ in .+'
     r"|  \.\.\."
     r")$"
@@ -98,7 +99,9 @@ class StallWatchdogTest(unittest.TestCase):
                 th.join(timeout=2.0)
         dump_mock.assert_not_called()
         content = (self.tmp / "stall_trace.log").read_text(encoding="utf-8")
+        lines = content.splitlines()
         self.assertIn("Stall (", content)
+        self.assertEqual(lines[1], stall_watchdog._POST_STALL_NOTE)
         self.assertIn("Thread 0x", content)
         self.assertIn("[stall-watchdog]", content)
 
