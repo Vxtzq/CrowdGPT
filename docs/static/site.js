@@ -159,7 +159,11 @@ const perplexity = l => Math.round(Math.exp(l)), placed = d => Object.entries(d.
 const startOf = r => r?.length ? Math.max(r[0].loss || 0, r[0].lossMax || 0) : 0
 views.push(d => {
   const put = (k, v) => { for (const e of $$(`[data-n="${k}"]`)) e.textContent = v }, r = d.rounds, done = r.at(-1), mm = d.stats.matchmaking
-  put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', done ? num(done.loss, 2, 2) : '–'); put('loss-first', r.length ? num(startOf(r), 2, 2) : '–'); put('choices', done ? num(perplexity(done.loss)) : '–'); put('choices-first', r.length ? num(perplexity(startOf(r))) : '–')
+  const hist = Array.isArray(d.stats.lossHistory) ? d.stats.lossHistory.map(Number).filter(Number.isFinite) : []
+  const statLast = Number(d.stats.lastLoss)
+  const lastVal = done ? Number(done.loss) : (Number.isFinite(statLast) && statLast !== 0 ? statLast : hist.length ? hist.at(-1) : (Number.isFinite(statLast) ? statLast : null))
+  const firstVal = r.length ? startOf(r) : hist.length ? hist[0] : null
+  put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', lastVal != null ? num(lastVal, 2, 2) : '–'); put('loss-first', firstVal != null ? num(firstVal, 2, 2) : '–'); put('choices', lastVal != null ? num(perplexity(lastVal)) : '–'); put('choices-first', firstVal != null ? num(perplexity(firstVal)) : '–')
   put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : tr('The server can’t be reached right now. Try again in a moment.'))
   // speed across the network: the tokens of the pools merged in the last hour, over that time, to 3 figures, in K or M
   const hr = d.pools.filter(p => d.at - p.ts <= 3600), tps = hr.length > 1 ? Math.round(hr.reduce((a, p) => a + (p.tokens || 0), 0) / Math.max(60, d.at - hr[0].ts)) : 0
@@ -263,13 +267,27 @@ const M = $('#map'); if (M && window.LAND) {
 const chart = $('.chart#loss'); if (chart) {
   const pic = chart.appendChild(svg('svg', { role: 'img', tabindex: 0 })); let pts = [], k = -1, box = {}
   const render = () => {
-    const W = chart.clientWidth, H = 330, L = 34, R = 70, T = 12, B = 34, r = D?.rounds; if (!W || !r?.length) { pts = []; pic.replaceChildren(); return } const t0 = r[0].ts, t1 = r.at(-1).ts, lo = Math.floor(Math.min(...r.map(q => q.loss)) - .1), hi = Math.ceil(Math.max(...r.map(q => q.loss), startOf(r))), X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B)
-    pts = r.map((q, i) => { const v = i === 0 ? startOf(r) : q.loss; return { x: X(q.ts), y: Y(v), v, q } }); box = { L, R, T, B, H, W }; pic.setAttribute('viewBox', `0 0 ${W} ${H}`); pic.setAttribute('aria-label', tr('Average loss per round, from {a} on {t} to {b} on {u}. Lower is better. Use the arrow keys to read each round.', { a: num(startOf(r), 2, 2), t: clock(t0), b: num(r.at(-1).loss, 2, 2), u: clock(t1) })); pic.replaceChildren()
+    const W = chart.clientWidth, H = 330, L = 34, R = 70, T = 12, B = 34, r = D?.rounds || [], hist = Array.isArray(D?.stats?.lossHistory) ? D.stats.lossHistory.map(Number).filter(Number.isFinite) : []
+    const useHist = !r.length && hist.length > 0, vals = useHist ? hist : r.map((q, i) => i === 0 ? startOf(r) : q.loss)
+    if (!W || !vals.length) { pts = []; pic.replaceChildren(); return }
+    const lo = Math.floor(Math.min(...vals) - .1), hi0 = Math.ceil(Math.max(...vals, useHist ? vals[0] : startOf(r))), hi = hi0 <= lo ? lo + 1 : hi0
+    const Y = v => T + (hi - v) / (hi - lo) * (H - T - B), t0 = !useHist && r.length ? r[0].ts : 0, t1 = !useHist && r.length ? r.at(-1).ts : 0
+    const X = useHist ? i => L + (vals.length === 1 ? .5 : i / (vals.length - 1)) * (W - L - R) : r.length === 1 ? () => L + (W - L - R) / 2 : t => L + (t - t0) / (t1 - t0) * (W - L - R)
+    pts = useHist ? vals.map((v, i) => ({ x: X(i), y: Y(v), v, q: null })) : r.map((q, i) => ({ x: X(q.ts), y: Y(vals[i]), v: vals[i], q }))
+    box = { L, R, T, B, H, W }; pic.setAttribute('viewBox', `0 0 ${W} ${H}`); pic.setAttribute('aria-label', useHist
+      ? tr('Loss {n}', { n: num(vals.at(-1), 2, 2) })
+      : tr('Average loss per round, from {a} on {t} to {b} on {u}. Lower is better. Use the arrow keys to read each round.', { a: num(startOf(r), 2, 2), t: clock(t0), b: num(r.at(-1).loss, 2, 2), u: clock(t1) })); pic.replaceChildren()
     for (let v = lo; v <= hi; v++) pic.append(svg('line', { class: 'grid', x1: L, x2: W - R, y1: Y(v), y2: Y(v) }), svg('text', { x: 0, y: Y(v) + 5 }, v))
-    const day = new Date(t0 * 1000); day.setHours(24, 0, 0, 0); const step = W < 600 ? 2 : 1; for (let i = 0, t = day / 1000; t < t1; t += 86400, i++) if (i % step === 0) pic.append(svg('text', { x: X(t), y: H - 8, 'text-anchor': 'middle' }, new Date(t * 1000).toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short' })))
-    const e = pts.at(-1); pic.append(svg('path', { class: 'line', d: pts.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join('') }), svg('circle', { class: 'dot', cx: e.x, cy: e.y, r: 5 }), svg('text', { class: 'last', x: e.x + 12, y: e.y + 6 }, num(e.v, 2, 2)))
+    if (!useHist && r.length > 1) {
+      const day = new Date(t0 * 1000); day.setHours(24, 0, 0, 0); const step = W < 600 ? 2 : 1; for (let i = 0, t = day / 1000; t < t1; t += 86400, i++) if (i % step === 0) pic.append(svg('text', { x: X(t), y: H - 8, 'text-anchor': 'middle' }, new Date(t * 1000).toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short' })))
+    } else if (useHist && vals.length > 1) {
+      pic.append(svg('text', { x: L, y: H - 8 }, tr('Earlier')), svg('text', { x: W - R, y: H - 8, 'text-anchor': 'end' }, tr('Now')))
+    }
+    const e = pts.at(-1)
+    if (pts.length > 1) pic.append(svg('path', { class: 'line', d: pts.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join('') }))
+    pic.append(svg('circle', { class: 'dot', cx: e.x, cy: e.y, r: 5 }), svg('text', { class: 'last', x: e.x + 12, y: e.y + 6 }, num(e.v, 2, 2)))
   }
-  const at = (i, cx, cy) => { for (const n of $$('.cross,.here', pic)) n.remove(); if (i < 0 || !pts[i]) return hideTip(); const p = pts[i], b = pic.getBoundingClientRect(); pic.append(svg('line', { class: 'cross', x1: p.x, x2: p.x, y1: box.T, y2: box.H - box.B }), svg('circle', { class: 'dot here', cx: p.x, cy: p.y, r: 6 })); showTip(cx ?? b.left + p.x, cy ?? b.top + p.y, tr('Loss {n}', { n: num(p.v, 2, 2) }), tr('Like choosing between {n} words', { n: num(perplexity(p.v)) }), tr('{t}, {n} results', { t: clock(p.q.ts), n: num(p.q.deltas) })) }
+  const at = (i, cx, cy) => { for (const n of $$('.cross,.here', pic)) n.remove(); if (i < 0 || !pts[i]) return hideTip(); const p = pts[i], b = pic.getBoundingClientRect(); pic.append(svg('line', { class: 'cross', x1: p.x, x2: p.x, y1: box.T, y2: box.H - box.B }), svg('circle', { class: 'dot here', cx: p.x, cy: p.y, r: 6 })); const rows = [tr('Like choosing between {n} words', { n: num(perplexity(p.v)) })]; if (p.q) rows.push(tr('{t}, {n} results', { t: clock(p.q.ts), n: num(p.q.deltas) })); showTip(cx ?? b.left + p.x, cy ?? b.top + p.y, tr('Loss {n}', { n: num(p.v, 2, 2) }), ...rows) }
   pic.onpointermove = e => { if (!pts.length) return; const x = e.clientX - pic.getBoundingClientRect().left; k = pts.reduce((b, p, i) => Math.abs(p.x - x) < Math.abs(pts[b].x - x) ? i : b, 0); at(k, e.clientX, e.clientY) }
   pic.onpointerleave = pic.onblur = () => { k = -1; at(-1) }; pic.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d && pts.length) { e.preventDefault(); k = k < 0 ? pts.length - 1 : Math.max(0, Math.min(pts.length - 1, k + d)); at(k) } }
   const ro = new ResizeObserver(render); ro.observe(chart); views.push(render)
