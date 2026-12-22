@@ -300,6 +300,21 @@ class _StubModel:
 
 @unittest.skipUnless(hasattr(torch.nn.Module, "compile"), "needs nn.Module.compile")
 class CompileTest(_Clean):
+    def test_v17_announces_each_kernel_before_warmup(self):
+        os.environ["CROWDGPT_COMPILE_BACKEND"] = "aot_eager"
+        m = _StubModel()
+        m._is_crowd_v17 = True
+        m.blocks[1].use_deltanet = True
+        events = []
+        with mock.patch.object(client.compiling, "_warm_compiled_block",
+                               side_effect=lambda model, bi, *args: events.append(bi)):
+            self.assertTrue(client.compiling._apply_block_compile(
+                m, 2, 16, emit=lambda kind, message: events.append(message)))
+        self.assertIn("attention kernels (1/2)", events[0])
+        self.assertEqual(events[1], 0)
+        self.assertIn("DeltaNet kernels (2/2)", events[2])
+        self.assertEqual(events[3], 1)
+
     def test_compile_is_always_on(self):
         # No flag: every device compiles, and a failure at the warm-up falls back to eager.
         for dev in (None, torch.device("cpu"), torch.device("mps")):

@@ -539,10 +539,38 @@ class EverythingModeTest(unittest.TestCase):
 
 
 class InstallExtrasTest(unittest.TestCase):
+    def test_windows_triton_only_for_supported_cuda_when_missing(self):
+        for status, torch_ver, should_install in (
+            ("supported", "2.14.1+cu130", True),
+            ("present", "2.14.1+cu130", False),
+            ("unsupported", "2.14.1+cu130", False),
+            ("supported", "2.9.1+cu128", False),
+            ("", "2.14.1+cu130", False),
+        ):
+            with self.subTest(status=status, torch=torch_ver):
+                api = object.__new__(installer.InstallerAPI)
+                api.os_name, api.arch, api.backend = "Windows", "amd64", "nvidia"
+                api.torch_ver = torch_ver
+                api.installed_venv_py = Path("/app/venv/python.exe")
+                api.log, api.run = mock.Mock(), mock.Mock()
+                api.run.side_effect = lambda cmd, check: int(cmd[-1].startswith("triton-windows"))
+                with mock.patch.object(installer, "run_capture", return_value=(0 if status else 1, status)):
+                    api.install_extras()
+                pkgs = [call.args[0][-1] for call in api.run.call_args_list]
+                self.assertEqual(pkgs[-1], "fla-core")
+                self.assertEqual("triton-windows==3.9.0.post30" in pkgs, should_install)
+                if should_install:
+                    install = api.run.call_args_list[1]
+                    self.assertIn("--no-deps", install.args[0])
+                    self.assertIn("--only-binary=:all:", install.args[0])
+                    self.assertFalse(install.kwargs["check"])
+                    self.assertTrue(any("warn" in c.args for c in api.log.call_args_list))
+
     def test_gpu_backends_install_bitsandbytes_and_fla_core(self):
         for backend in ("nvidia", "amd"):
             with self.subTest(backend=backend):
                 api = object.__new__(installer.InstallerAPI)
+                api.os_name = "Linux"
                 api.backend = backend
                 api.torch_ver = "2.10.0"
                 api.installed_venv_py = Path("/venv/bin/python")

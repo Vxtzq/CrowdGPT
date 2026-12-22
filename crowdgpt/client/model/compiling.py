@@ -141,7 +141,11 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
                     if bool(getattr(model.blocks[bi], "use_deltanet", False)) == want_dn:
                         warm_ids.append(bi)
                         break
-            for bi in (warm_ids or [ids[0]]):
+            warm_ids = warm_ids or [ids[0]]
+            for idx, bi in enumerate(warm_ids, 1):
+                kind = "DeltaNet" if getattr(model.blocks[bi], "use_deltanet", False) else "attention"
+                say(f"Compiling Crowd-v1.7 {kind} kernels ({idx}/{len(warm_ids)}). "
+                    "The first run can take several minutes.")
                 _warm_compiled_block(model, bi, bs, sl, autocast)
         else:
             _warm_compiled_block(model, ids[0], bs, sl, autocast)
