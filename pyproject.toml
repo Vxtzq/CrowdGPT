@@ -103,6 +103,9 @@ py-modules = ["client"]
 [tool.setuptools.packages.find]
 include = ["crowdgpt*"]
 
+[tool.setuptools.package-data]
+"crowdgpt.client.model" = ["v17_preview.txt", "v17_preview.LICENSE"]
+
 [tool.setuptools.dynamic]
 # CLIENT_VERSION in client.py, the one version number of the client (read without importing it).
 version = { attr = "client.CLIENT_VERSION" }

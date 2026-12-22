@@ -143,6 +143,7 @@ def _run_headless(args, emit, dashboard=None, control=None):
     try: backend_setup._do_backend_setup(selected, args.vram_gb, emit)
     except Exception: return 3
     if dashboard: dashboard.update_context(backend=selected)
+    tokenizer.PREVIEW_ENABLED = not args.no_tokenizer
     if burn_backend.is_burn_backend(selected):
         if args.dry_run:
             emit('log', f"Burn backend selected: {selected}")
