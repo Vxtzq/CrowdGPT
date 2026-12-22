@@ -4,6 +4,12 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.47 - 2026-12-22
+
+### Fixed
+- Crowd-v1.7 prediction previews now use a built-in vocabulary so they can show readable text offline. Spaces, tabs and line breaks have visible symbols when they are the predicted or expected token (#403).
+- Crowd v1.7 now accounts for the extra GPU memory used by Z-loss when deciding whether to recompute the loss during training. This reduces the risk of running out of memory partway through a task (#404).
+
 ## 4.46 - 2026-12-22
 
 ### New
