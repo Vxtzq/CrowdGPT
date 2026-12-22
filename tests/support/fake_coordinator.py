@@ -27,11 +27,21 @@ from urllib.parse import parse_qs, urlsplit
 SCENARIOS = {
     "ok": "a normal round",
     "wait": "the first task request is answered with 'wait for peers'",
+    "wait-header": "the first task request is answered with X-Status: wait headers",
     "submit-503": "the direct upload is answered 503 once; the client falls back to chunks",
+    "submit-422": "the direct upload is rejected with 422",
+    "slow-submit": "the direct upload pauses until submit_release is set (for SIGTERM-during-upload tests)",
     "bad-chunk": "the first chunk is answered 500 once; the client sends it again",
     "sync-finalize": "chunked upload, and the finalize is answered at once (200), as a coordinator that ignores 'async' does",
     "refused": "the task request is answered 403; the client stops without training",
     "update-required": "the task request is answered 426; the client stops without training",
+    "hf-fallback": "Hugging Face weight downloads fail 500; the client falls back to the coordinator inline stream",
+    "inline-truncated": "HF downloads fail 500 and the inline coordinator stream is truncated",
+    "auth-hiccup": "the first task request returns 401 while /auth/me returns 200; the client retries without logging out",
+    "auth-rejected": "task requests and /auth/me both return 401",
+    "task-503": "the first task request returns 503; the client retries and succeeds",
+    "task-400": "task requests return 400 (bad request)",
+    "round-ended": "heartbeat signals round_ended once training starts",
 }
 
 
@@ -159,7 +169,17 @@ def check_delta(raw_gz, task, model_size, engram_rows, dim):
 class FakeCoordinator:
     """Serves one task. `files` maps a URL path to a local file; `geometry` is (model_size, engram_rows, dim)."""
 
-    def __init__(self, task, files, geometry, scenario="ok", round_number=1, revision="offline"):
+    def __init__(
+        self,
+        task,
+        files,
+        geometry,
+        scenario="ok",
+        round_number=1,
+        revision="offline",
+        auth=None,
+        inline_weights=None,
+    ):
         if scenario not in SCENARIOS:
             raise ValueError(f"unknown scenario {scenario!r}; one of {', '.join(SCENARIOS)}")
         self.task = task
@@ -168,9 +188,16 @@ class FakeCoordinator:
         self.scenario = scenario
         self.round_number = round_number
         self.revision = revision
+        self.auth = auth  # None, or dict(users={u: {password, email, token}}, require_auth=bool, register_mode=str)
+        self._inline_weights = inline_weights
         self.requests = []  # (method, path without query, status), in order
+        self.auth_headers = []  # (method, path, Authorization header or None) for /fl/* requests
         self.submissions = []  # {"via", "report", "problems"}
         self.problems = []  # protocol problems seen outside a delta's content
+        self.heartbeats = 0
+        self.heartbeat_event = threading.Event()
+        self.submit_started = threading.Event()
+        self.submit_release = threading.Event()
         self._uploads = {}
         self._finalized = {}
         self._once = set()
@@ -179,6 +206,29 @@ class FakeCoordinator:
         self._httpd = None
         self._thread = None
         self.url = None
+
+    def _valid_tokens(self):
+        if not self.auth:
+            return set()
+        return {u["token"] for u in self.auth.get("users", {}).values() if u.get("token")}
+
+    def _build_inline_weights(self):
+        if self._inline_weights is not None:
+            return self._inline_weights
+        # Assemble flat bf16 bytes from the safetensors weight files registered in self.files.
+        from safetensors.torch import load_file
+
+        model_raw = b""
+        engram_raw = b""
+        for url_path, file_path in self.files.items():
+            if url_path.endswith("model_bf16.safetensors"):
+                t = load_file(str(file_path))["weights"].contiguous()
+                model_raw = bytes(t.untyped_storage().tolist())
+            elif url_path.endswith("engram_bf16.safetensors"):
+                t = load_file(str(file_path))["weights"].contiguous()
+                engram_raw = bytes(t.untyped_storage().tolist())
+        self._inline_weights = model_raw + engram_raw
+        return self._inline_weights
 
     def start(self):
         self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
@@ -333,10 +383,26 @@ class FakeCoordinator:
             def do_GET(self):
                 self._get(head=False)
 
+            def _check_fl_auth(self, path):
+                hdr = self.headers.get("Authorization")
+                with coordinator._lock:
+                    coordinator.auth_headers.append((self.command, path, hdr))
+                if not coordinator.auth or not coordinator.auth.get("require_auth"):
+                    return True
+                if not hdr or not hdr.startswith("Bearer "):
+                    return False
+                return hdr[7:].strip() in coordinator._valid_tokens()
+
             def _get(self, head):
-                path = urlsplit(self.path).path
+                parsed = urlsplit(self.path)
+                path = parsed.path
+                query = parse_qs(parsed.query)
                 if path in coordinator.files:
+                    if coordinator.scenario in ("hf-fallback", "inline-truncated") and path.endswith(".safetensors"):
+                        return self._send(500, {"detail": "offline test: HF weight unavailable"}, head=head)
                     return self._file(coordinator.files[path], head)
+                if path.startswith("/fl/") and not self._check_fl_auth(path):
+                    return self._send(401, {"detail": "unauthorized"}, head=head)
                 if path == "/fl/round_status":
                     return self._send(
                         200,
@@ -354,14 +420,56 @@ class FakeCoordinator:
                         return self._send(403, {"detail": "offline test: client refused"}, head=head)
                     if coordinator.scenario == "update-required":
                         return self._send(426, {"detail": "offline test: update required"}, head=head)
+                    if coordinator.scenario == "auth-rejected":
+                        return self._send(401, {"detail": "offline test: token rejected"}, head=head)
+                    if coordinator.scenario == "auth-hiccup" and coordinator._first_time("auth-hiccup"):
+                        return self._send(401, {"detail": "offline test: transient proxy 401"}, head=head)
+                    if coordinator.scenario == "task-503" and coordinator._first_time("task-503"):
+                        return self._send(503, {"detail": "offline test: coordinator busy"}, head=head)
+                    if coordinator.scenario == "task-400":
+                        return self._send(400, {"detail": "offline test: bad request"}, head=head)
                     if coordinator.scenario == "wait" and coordinator._first_time("wait"):
                         return self._send(200, {"status": "wait", "poolFill": 1, "poolSize": 2}, head=head)
+                    if coordinator.scenario == "wait-header" and coordinator._first_time("wait-header"):
+                        return self._send(
+                            200,
+                            b"",
+                            content_type="application/octet-stream",
+                            headers={"X-Status": "wait", "X-Pool-Fill": "1", "X-Pool-Size": "2"},
+                            head=head,
+                        )
+                    skip_weights = (query.get("skip_weights") or [""])[0].lower() == "true"
+                    if not skip_weights and coordinator.scenario in ("hf-fallback", "inline-truncated"):
+                        meta_bytes = json.dumps(coordinator.task).encode()
+                        if coordinator.scenario == "inline-truncated":
+                            payload = struct.pack("<I", len(meta_bytes)) + meta_bytes + b"\x00" * 16
+                        else:
+                            payload = (
+                                struct.pack("<I", len(meta_bytes)) + meta_bytes + coordinator._build_inline_weights()
+                            )
+                        return self._send(200, payload, content_type="application/octet-stream", head=head)
                     return self._send(200, coordinator.task, head=head)
                 if path == "/fl/submit/status":
-                    return self._status(parse_qs(urlsplit(self.path).query), head)
+                    return self._status(query, head)
                 if path == "/fl/heartbeat":
+                    with coordinator._lock:
+                        coordinator.heartbeats += 1
+                    coordinator.heartbeat_event.set()
+                    if coordinator.scenario == "round-ended":
+                        return self._send(200, {"status": "round_ended"}, head=head)
                     return self._send(200, {"status": "ok"}, head=head)
                 if path == "/auth/me":
+                    if coordinator.scenario == "auth-rejected":
+                        return self._send(401, {"detail": "offline test: token rejected"}, head=head)
+                    if coordinator.auth:
+                        hdr = self.headers.get("Authorization") or ""
+                        if not hdr.startswith("Bearer "):
+                            return self._send(401, {"detail": "missing token"}, head=head)
+                        tok = hdr[7:].strip()
+                        for uname, info in coordinator.auth.get("users", {}).items():
+                            if info.get("token") == tok:
+                                return self._send(200, {"username": uname}, head=head)
+                        return self._send(401, {"detail": "invalid token"}, head=head)
                     return self._send(200, {"username": "offline"}, head=head)
                 if path.startswith("/api/models/"):
                     return self._send(200, {"sha": coordinator.revision}, head=head)
@@ -374,9 +482,47 @@ class FakeCoordinator:
                 path = url.path
                 query = parse_qs(url.query)
                 body = self._body()
+                if path == "/auth/login":
+                    data = json.loads(body.decode() or "{}")
+                    uname = data.get("username", "")
+                    pw = data.get("password", "")
+                    users = (coordinator.auth or {}).get("users", {})
+                    info = users.get(uname)
+                    if info and info.get("password") == pw:
+                        return self._send(200, {"token": info["token"], "username": uname})
+                    return self._send(401, {"detail": "invalid credentials"})
+                if path == "/auth/register":
+                    data = json.loads(body.decode() or "{}")
+                    mode = (coordinator.auth or {}).get("register_mode")
+                    if mode == "rate_limited":
+                        return self._send(429, {"detail": "too many requests"})
+                    if mode == "server_error":
+                        return self._send(500, {"detail": "internal error"})
+                    if mode == "invalid_input":
+                        return self._send(400, {"detail": "invalid fields"})
+                    uname = (data.get("username") or "").strip()
+                    email = (data.get("email") or "").strip()
+                    pw = data.get("password") or ""
+                    if len(pw) < 6:
+                        return self._send(400, {"detail": "password too short (minimum 6)"})
+                    users = (coordinator.auth or {}).setdefault("users", {})
+                    if uname in users:
+                        return self._send(409, {"detail": "username already exists"})
+                    if any(u.get("email") == email for u in users.values()):
+                        return self._send(409, {"detail": "email already registered"})
+                    tok = f"tok_{uname}_{uuid.uuid4().hex[:8]}"
+                    users[uname] = {"password": pw, "email": email, "token": tok}
+                    return self._send(200, {"token": tok, "username": uname})
+                if path.startswith("/fl/") and not self._check_fl_auth(path):
+                    return self._send(401, {"detail": "unauthorized"})
                 if path == "/fl/submit":
                     if coordinator.scenario == "submit-503" and coordinator._first_time("submit-503"):
                         return self._send(503, {"detail": "offline test: try again"})
+                    if coordinator.scenario == "submit-422":
+                        return self._send(422, {"detail": "offline test: delta rejected"})
+                    if coordinator.scenario == "slow-submit":
+                        coordinator.submit_started.set()
+                        coordinator.submit_release.wait(timeout=10.0)
                     if self.headers.get("Content-Encoding") != "gzip":
                         with coordinator._lock:
                             coordinator.problems.append("direct upload without Content-Encoding: gzip")
