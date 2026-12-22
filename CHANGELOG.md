@@ -4,6 +4,14 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.49 - 2026-12-22
+
+### New
+- On supported GPU installations, client updates can now add missing Triton and FLA packages automatically. The training log shows which DeltaNet kernel the client offered and which one the coordinator chose (#411).
+
+### Fixed
+- The Linux installer no longer fails with "No module named torch" on Blackwell cards with recent drivers, such as the DGX Spark, and no longer deletes the previous install when it switches to Python 3.11 (#412).
+
 ## 4.48 - 2026-12-22
 
 ### Changed
