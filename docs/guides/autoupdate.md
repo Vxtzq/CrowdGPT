@@ -375,7 +375,10 @@ when `PIP_NO_INDEX=1` or a custom `PIP_INDEX_URL` is set.
   fails safely.
 - With a compatible Triton already installed, CUDA and Linux ROCm can get
   missing `fla-core`, `einops` and `packaging` wheels. ROCm keeps its own
-  Triton. Existing packages take precedence.
+  Triton. Existing packages take precedence. The helper requires PyTorch
+  2.7 or later. For ROCm with PyTorch 2.9 and Triton 3.5 it selects
+  `fla-core==0.5.2`, which completed full-context training on an R9700.
+  Other supported combinations use `fla-core==0.6.2`.
 - The signed helper pins the versions and SHA-256 hashes of the wheels
   from PyPI. It installs them into a temporary directory, tests the imports
   in a separate process and only then makes the directory available to

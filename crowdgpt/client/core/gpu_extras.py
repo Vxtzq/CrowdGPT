@@ -21,6 +21,7 @@ import tempfile
 # Missing Triton is supported only on the indicated CUDA build, never on ROCm.
 _WHEELS = {
     "fla": "fla-core==0.6.2 --hash=sha256:8b061ad4dd4aba3f9ddf91dbd75aed1fe4473a011d12d2251df52a19530e7e4a",
+    "fla_rocm29": "fla-core==0.5.2 --hash=sha256:5e830c85bad3d0d34677f98ac7074d08687a3756f0f0499d95ceb96eb6920761",
     "einops": "einops==0.8.2 --hash=sha256:54058201ac7087911181bfec4af6091bb59380360f069276601256a76af08193",
     "packaging": "packaging==25.0 --hash=sha256:29572ef2b1f17581046b3a2227d5c611fb25ec70ca1ba8554b24b0e69331a484",
     "win32": ("triton-windows==3.9.0.post30"
@@ -84,6 +85,9 @@ if not callable(chunk_gated_delta_rule):
 
 
 def _requirements(system, torch_version, hip, devices, missing, triton_version):
+    torch_match = re.match(r"^(\d+)\.(\d+)\.", torch_version)
+    if not torch_match or tuple(map(int, torch_match.groups())) < (2, 7):
+        return []
     if hip:
         if system != "linux" or os.getenv("CROWDGPT_ROCM_AUTOUPDATE", "").strip() == "0":
             return []
@@ -99,7 +103,12 @@ def _requirements(system, torch_version, hip, devices, missing, triton_version):
         match = re.match(r"^(\d+)\.(\d+)\.(\d+)", triton_version or "")
         if not match or tuple(map(int, match.groups())) < minimum:
             return []
-    packages.extend(_WHEELS[k] for k in ("fla", "einops", "packaging") if k in missing)
+    if "fla" in missing:
+        # R9700 with ROCm Torch 2.9 + Triton 3.5 timed out on first use
+        # with 0.6.2 even though the import check succeeded.
+        use_052 = hip and torch_version.startswith("2.9.") and triton_version.startswith("3.5.")
+        packages.append(_WHEELS["fla_rocm29" if use_052 else "fla"])
+    packages.extend(_WHEELS[k] for k in ("einops", "packaging") if k in missing)
     return packages
 
 

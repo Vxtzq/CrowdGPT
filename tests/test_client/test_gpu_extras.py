@@ -37,6 +37,16 @@ class SelectionTest(unittest.TestCase):
         with mock.patch.dict(os.environ, CROWDGPT_ROCM_AUTOUPDATE="0"):
             self.assertEqual(self.plan(**case), [])
 
+    def test_rocm_pin_is_specific_to_torch_29_triton_35(self):
+        with mock.patch.dict(os.environ, CROWDGPT_ROCM_AUTOUPDATE="1"):
+            version = "2.9.1+rocm7.2.3.gitebc02d69"
+            args = ("linux", version, True, [], ["fla"], "3.5.1+rocm7.2.3")
+            self.assertEqual(gpu._requirements(*args), [gpu._WHEELS["fla_rocm29"]])
+            self.assertEqual(gpu._requirements(*args[:-1], "3.8.0"), [gpu._WHEELS["fla"]])
+            self.assertEqual(gpu._requirements("linux", "2.9.1+cu128", False, [8], ["fla"], "3.5.1"),
+                             [gpu._WHEELS["fla"]])
+            self.assertEqual(gpu._requirements("linux", "2.6.0", True, [], ["fla"], "3.5.1"), [])
+
 
 class ManagedTest(unittest.TestCase):
     def setUp(self):
