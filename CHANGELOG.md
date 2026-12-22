@@ -4,6 +4,14 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.46 - 2026-12-22
+
+### New
+- Crowd-v1.7 clients now report next-token cross-entropy to the server. The PyTorch client shows it alongside total training loss, which still includes multi-token prediction and z-loss (#401).
+
+### Changed
+- Bump client version from 4.45 to 4.46.
+
 ## 4.45 - 2026-12-22
 
 ### Fixed
