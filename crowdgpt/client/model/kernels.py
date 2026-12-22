@@ -45,6 +45,12 @@ def _expand_kv_heads(t, nh):
 def _attn_sdpa(q, k, v):
     # SDPA can broadcast grouped KV heads, so keep K/V unexpanded on torch>=2.5.
     if _SDPA_GQA and k.size(1) != q.size(1):
+        if getattr(torch.version, "hip", None) and q.device.type == "cuda":
+            # ROCm flash-attention backward returns contiguous dQ/dK/dV while PyTorch's meta
+            # kernel expects the input strides, tripping Inductor's assert_size_stride guard.
+            if not q.is_contiguous(): q = q.contiguous()
+            if not k.is_contiguous(): k = k.contiguous()
+            if not v.is_contiguous(): v = v.contiguous()
         return F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)
     nh = q.size(1)
     return F.scaled_dot_product_attention(q, _expand_kv_heads(k, nh), _expand_kv_heads(v, nh), is_causal=True)

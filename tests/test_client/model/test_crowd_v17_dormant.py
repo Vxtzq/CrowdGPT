@@ -691,11 +691,13 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         m.main_device = type("_FakeCudaDev", (), {"type": "cuda"})()
         m.gpu_layer_set = {0}
         old_hip = getattr(torch.version, "hip", None)
+        old_ver = torch.__version__
         old_ok = C.compiling._COMPILE_RUNTIME_OK
         old_env = os.environ.pop("CROWDGPT_V17_ROCM_COMPILE", None)
         old_backend = os.environ.pop("CROWDGPT_COMPILE_BACKEND", None)
         try:
             torch.version.hip = "7.2.3"
+            torch.__version__ = "2.9.1+rocm7.2"
             C.compiling._COMPILE_RUNTIME_OK = None
             compiled = C.compiling._apply_block_compile(m, bs=1, sl=32, autocast=(True, torch.bfloat16))
             self.assertFalse(compiled)
@@ -703,6 +705,7 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             self.assertIsNone(C.compiling._COMPILE_RUNTIME_OK)
         finally:
             torch.version.hip = old_hip
+            torch.__version__ = old_ver
             C.compiling._COMPILE_RUNTIME_OK = old_ok
             if old_env is not None:
                 os.environ["CROWDGPT_V17_ROCM_COMPILE"] = old_env
