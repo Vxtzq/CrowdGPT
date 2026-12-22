@@ -631,6 +631,24 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             if old_backend is not None:
                 os.environ["CROWDGPT_COMPILE_BACKEND"] = old_backend
 
+    def test_v17_loss_plan_accounts_for_both_z_loss_and_mtp_at_4096(self):
+        # A full 2 x 4096 x 65536 FP32 buffer costs 2 GiB. With AdamW8bit
+        # and a 13.13 GiB budget the old 5 GiB estimate just fit, but the
+        # three saved buffers alone need almost 6 GiB before backward.
+        def loss_checkpoint(act_bytes, **weights):
+            cfg = {"dim": 1536, "mlpHidden": 4352, "vocabSize": 65536, **weights}
+            return C.crowd_v17._v17_initial_ckpt_plan(
+                cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+                u8=True, act_bytes=act_bytes, offload=False, budget_gb=13.13,
+            )[1]
+
+        for width in (4, 2):
+            with self.subTest(act_bytes=width):
+                self.assertTrue(loss_checkpoint(width, zLossWeight=1e-4, mtpWeight=0.2))
+                self.assertTrue(loss_checkpoint(width))  # CrowdV17 defaults
+                self.assertFalse(loss_checkpoint(width, zLossWeight=0.0))
+                self.assertFalse(loss_checkpoint(width, mtpWeight=0.0))
+
     def test_v17_initial_ckpt_plan_stays_conservative_on_30gb_at_4096(self):
         full_cfg = {
             "dim": 1536, "mlpHidden": 4352, "vocabSize": 65536, "mtpWeight": 0.2,
