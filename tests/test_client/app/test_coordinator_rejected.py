@@ -229,6 +229,22 @@ class FetchRaisesOnRefusal(unittest.TestCase):
         wait.assert_called_once()
         clear_token.assert_not_called()
 
+    def test_kernel_report_uses_actual_headers_and_does_not_override_assignment(self):
+        for precision, assigned in (("bf16", "torch"), ("bf16", "fla"), ("fp32", "torch")):
+            md = {"taskId": "t1", "crossCheck": {"enabled": True, "targetAutocast": precision,
+                                                 "targetDeltaNetKernel": assigned}}
+            resp = _response(200, md, {"content-type": "application/json"})
+            emit = _Events()
+            headers = {"Authorization": "private", "X-Client-DeltaNet-Kernel": "torch"}
+            with mock.patch.object(client.requests, "get", return_value=resp), mock.patch.object(
+                    client.task_fetch.client_headers, "_hardware_headers", return_value={"X-Client-DeltaNet-Kernel": "fla"}):
+                result = client.task_fetch.fetch_task_metadata(SERVER, headers, self.se, emit)
+            self.assertEqual(result["crossCheck"]["targetDeltaNetKernel"], assigned)
+            logs = str(emit.items)
+            self.assertIn(f"advertised=fla assigned={assigned} autocast={precision}", logs)
+            self.assertEqual("FP32 requires torch" in logs, precision == "fp32")
+            self.assertNotIn("private", logs)
+
     def test_metadata_transient_error_still_retried(self):
         responses = [_response(503), _response(200, {"taskId": "t1"}, {"content-type": "application/json"})]
         with mock.patch.object(client.time, "sleep"), \

@@ -113,6 +113,51 @@ class FetchCase(unittest.TestCase):
         return cm.exception
 
 
+class OptionalWheelsTest(FetchCase):
+    def test_only_a_signed_handoff_runs_the_hook_once_after_saving(self):
+        def finish(base):
+            # Windows runners may expose the same temp directory via an 8.3 alias.
+            self.assertTrue(base.samefile(self.home))
+            self.assert_installed()
+        with mock.patch.object(client, "__name__", "__main__"), mock.patch.object(
+                client, "_finish_gpu_update", side_effect=finish) as hook:
+            client._ensure_package()
+            client._ensure_package()
+        hook.assert_called_once()
+
+    def test_no_hook_on_a_package_fetch_without_handoff(self):
+        for f in self.pending:
+            (self.home / f).unlink()
+        with mock.patch.object(client, "__name__", "__main__"), mock.patch.object(client, "_finish_gpu_update") as hook:
+            client._ensure_package()
+        self.assert_installed()
+        hook.assert_not_called()
+
+    def test_optional_install_failure_cannot_retry_or_fail_the_signed_update(self):
+        import subprocess
+        from crowdgpt.client.core import gpu_extras
+        with mock.patch.object(client, "__name__", "__main__"), mock.patch.object(client.sys, "argv", ["client.py"]), \
+                mock.patch.object(client, "_is_release_install", return_value=True), \
+                mock.patch.object(client, "_updates_turned_off", return_value=False), \
+                mock.patch.object(gpu_extras, "provision", side_effect=subprocess.TimeoutExpired("pip", 180)) as install:
+            client._ensure_package()
+        install.assert_called_once()
+        self.assert_installed()
+        self.assertEqual(self.sleeps, [])
+
+    def test_policy_backend_and_release_checks_run_before_probe(self):
+        from crowdgpt.client.core import gpu_extras
+        with mock.patch.object(gpu_extras, "provision") as install, \
+                mock.patch.object(client, "_is_release_install", return_value=True) as signed:
+            for args in (["--backend=cpu"], ["--backend", "burn-cuda"], ["--no-update"], ["--help"]):
+                with mock.patch.object(client.sys, "argv", ["client.py", *args]):
+                    client._finish_gpu_update(self.home)
+            with mock.patch.object(client.sys, "argv", ["client.py"]):
+                signed.return_value = False
+                client._finish_gpu_update(self.home)
+        install.assert_not_called()
+
+
 class ManifestUnreachableTest(FetchCase):
     def test_no_manifest_is_retried_then_reported_and_leaves_nothing(self):
         self.manifest_up = False
