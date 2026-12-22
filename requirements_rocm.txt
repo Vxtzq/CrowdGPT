@@ -13,8 +13,9 @@ sentencepiece
 tiktoken
 transformers
 safetensors
-# fused Triton Gated DeltaNet kernels for Crowd-v1.7 (optional; requires Triton >= 3.3)
-fla-core
+# fused Triton Gated DeltaNet kernels for Crowd-v1.7 (optional; requires Triton >= 3.3;
+# pinned to 0.6.x so pip cannot pull a release with a hard torch dependency)
+fla-core>=0.6,<0.7
 rich>=13.0.0
 psutil>=5.9.0
 pywebview

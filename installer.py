@@ -2961,7 +2961,7 @@ class InstallerAPI:
             if self.backend == "nvidia" and self.os_name == "Windows":
                 self._windows_triton(py)
             self.log("Installing fla-core (fused Gated DeltaNet kernels)...")
-            rc = self.run([py, "-m", "pip", "install", "fla-core"], check=False)
+            rc = self.run([py, "-m", "pip", "install", "fla-core>=0.6,<0.7"], check=False)
             if rc != 0:
                 self.log(
                     "fla-core failed (fused DeltaNet unavailable). Client will fall back "
