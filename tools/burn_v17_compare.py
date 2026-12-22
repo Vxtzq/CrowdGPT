@@ -51,7 +51,7 @@ def reference(folder, positions, spk3):
         else:
             writer.feed(delta)
         start += size
-    return loss.item(), spk3.pack(spans, controls, writer.finish())
+    return model.last_next_token_ce.item(), spk3.pack(spans, controls, writer.finish())
 
 
 def main():

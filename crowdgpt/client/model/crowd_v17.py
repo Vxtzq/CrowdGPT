@@ -229,14 +229,18 @@ class _v17_StreamedCrossEntropyZ(torch.autograd.Function):
         ctx.valid_count = valid_count
         ctx.save_for_backward(hidden, weight, y, log_z_f)
         if valid_count <= 0:
-            return torch.zeros((), dtype=torch.float32, device=x.device)
+            ce = torch.zeros((), dtype=torch.float32, device=x.device)
+            ctx.mark_non_differentiable(ce)
+            return torch.zeros_like(ce), ce
         ce_sum = ((log_z_f - selected) * valid_f).sum()
+        ce = ce_sum / float(valid_count)
+        ctx.mark_non_differentiable(ce)
         if z_weight > 0.0:
             ce_sum = ce_sum + float(z_weight) * (log_z_f.pow(2) * valid_f).sum()
-        return ce_sum / float(valid_count)
+        return ce_sum / float(valid_count), ce
 
     @staticmethod
-    def backward(ctx, grad_loss):
+    def backward(ctx, grad_loss, _grad_ce):
         hidden, weight, y, log_z = ctx.saved_tensors
         x = hidden.reshape(-1, hidden.shape[-1])
         n = len(y)
@@ -271,15 +275,17 @@ def _v17_ce_z_chunk(h_chunk, weight, t_chunk, z_weight):
     logits = head_projection._head_linear(h_chunk.to(weight.dtype), weight)
     logits_f = logits.float()
     loss = F.cross_entropy(logits_f, t_chunk, ignore_index=-100, reduction="sum")
+    ce = loss.detach()
     if z_weight > 0.0:
         valid = (t_chunk != -100).to(torch.float32)
         z = logits_f.logsumexp(dim=-1).pow(2)
         loss = loss + z_weight * (z * valid).sum()
-    return loss
+    return loss, ce
 
 
-def _v17_chunked_cross_entropy(h, weight, targets, z_weight=0.0, chunk_tokens=1024, use_checkpoint=True):
-    """Exact Cross-Entropy (+ optional Z-loss) over token chunks without full [B, T, V] logits."""
+def _v17_chunked_cross_entropy(h, weight, targets, z_weight=0.0, chunk_tokens=1024,
+                               use_checkpoint=True, *, report_ce=False):
+    """Chunked CE + optional z-loss, optionally returning detached CE alongside the loss."""
     h_flat = h.reshape(-1, h.shape[-1])
     t_flat = targets.reshape(-1)
     n_tok = h_flat.shape[0]
@@ -287,16 +293,21 @@ def _v17_chunked_cross_entropy(h, weight, targets, z_weight=0.0, chunk_tokens=10
     denom = valid_count.clamp_min(1).to(torch.float32)
     step = max(32, int(chunk_tokens))
     total = torch.zeros((), device=h.device, dtype=torch.float32)
+    ce_total = torch.zeros_like(total) if report_ce else None
     for start in range(0, n_tok, step):
         end = min(start + step, n_tok)
         hc = h_flat[start:end]
         tc = t_flat[start:end]
         if use_checkpoint and h.requires_grad:
-            c_loss = checkpoint(_v17_ce_z_chunk, hc, weight, tc, float(z_weight), use_reentrant=False, preserve_rng_state=False)
+            c_loss, c_ce = checkpoint(_v17_ce_z_chunk, hc, weight, tc, float(z_weight), use_reentrant=False, preserve_rng_state=False)
         else:
-            c_loss = _v17_ce_z_chunk(hc, weight, tc, float(z_weight))
+            c_loss, c_ce = _v17_ce_z_chunk(hc, weight, tc, float(z_weight))
         total = total + c_loss.float()
-    return torch.where(valid_count > 0, total / denom, torch.zeros_like(total))
+        # Accumulate outside checkpoint recomputation, without syncing each chunk to the host.
+        if report_ce:
+            ce_total.add_(c_ce)
+    loss = torch.where(valid_count > 0, total / denom, torch.zeros_like(total))
+    return (loss, ce_total / denom) if report_ce else loss
 
 
 class _v17_LoopConditioner(nn.Module):
@@ -789,6 +800,7 @@ class CrowdV17(nn.Module):
         self.engram_layer = max(1, min(self.num_entry_layers, int(cfg.get("engramLayer", 2))))
         self.mtp_weight = float(cfg.get("mtpWeight", 0.2))
         self.z_loss_weight = float(cfg.get("zLossWeight", 1e-4))
+        self.last_next_token_ce = None  # Detached display metric, local to this replica.
         self.chunked_ce_tokens = int(cfg.get("chunkedCeTokens", 1024))
         self.deltanet_kernel = str(deltanet_kernel or _detect_deltanet_kernel(device)).strip().lower()
 
@@ -1114,17 +1126,17 @@ class CrowdV17(nn.Module):
                          host_weight.numel() * host_weight.element_size() / 1024**2)
                 self._mx250_stream_reported = True
             xe = self.forward_features(x, use_chunked=True, use_ckpt=True, stream_dtype=None, head_w=host_weight)
-            from mx250_budget import choose_rows, gpu_available, BudgetError
+            from crowdgpt.client.training.lowmem.mx250.budget import choose_rows, gpu_available, BudgetError
             try:
                 rows = choose_rows(gpu_available(xe.device), 512, 16 * (xe.numel() // xe.size(-1) + xe.size(-1)))
             except BudgetError as exc:
                 raise errors.CohortAbort(str(exc)) from exc
-            lo = _v17_StreamedCrossEntropyZ.apply(xe, host_weight, y, z_w, rows)
+            lo, self.last_next_token_ce = _v17_StreamedCrossEntropyZ.apply(xe, host_weight, y, z_w, rows)
             if self.training and self.mtp_head is not None and self.mtp_weight > 0.0 and x.shape[1] > 1:
                 h_mtp = xe[:, :-1, :]
                 next_tok_emb = self.embed_only(x[:, 1:], head_w=host_weight).to(xe.dtype)
                 mtp_hidden = self.mtp_head(h_mtp, next_tok_emb)
-                mtp_lo = _v17_StreamedCrossEntropyZ.apply(mtp_hidden, host_weight, y[:, 1:].contiguous(), 0.0, rows)
+                mtp_lo, _ = _v17_StreamedCrossEntropyZ.apply(mtp_hidden, host_weight, y[:, 1:].contiguous(), 0.0, rows)
                 lo = lo + self.mtp_weight * mtp_lo
             return lo, xe, host_weight
 
@@ -1135,7 +1147,9 @@ class CrowdV17(nn.Module):
         if ce_chunk < 128:
             ce_chunk = max(32, ce_chunk)
         loss_ckpt = bool(getattr(self, "use_loss_ckpt", True))
-        lo = _v17_chunked_cross_entropy(xe, w, y_dev, z_weight=z_w, chunk_tokens=ce_chunk, use_checkpoint=loss_ckpt)
+        lo, self.last_next_token_ce = _v17_chunked_cross_entropy(
+            xe, w, y_dev, z_weight=z_w, chunk_tokens=ce_chunk, use_checkpoint=loss_ckpt, report_ce=True
+        )
         # Native training-only Multi-Token Prediction (t+2):
         # CrowdGPT passes (x=seq[:-1], y=seq[1:]) of length T; position i predicts y[:, i] (t+1),
         # so MTP at i in 0..T-2 pairs xe[:, :-1] with embed(x[:, 1:]) to predict y[:, 1:] (t+2).

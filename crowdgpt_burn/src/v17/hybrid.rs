@@ -27,14 +27,21 @@ fn hashes(tokens: &[i64], t: usize, buckets: usize) -> [Vec<i64>; 2] {
     [two, three]
 }
 
-fn cross_entropy(features: X, weight: Tensor<1>, labels: Tensor<3, Int>, z: f32) -> Tensor<1> {
+fn cross_entropy(
+    features: X,
+    weight: Tensor<1>,
+    labels: Tensor<3, Int>,
+    z: f32,
+) -> (Tensor<1>, Tensor<3>) {
     let logits = proj(features, weight);
     let logp = log_softmax(logits.clone(), 2);
     let logsum = logits.narrow(2, 0, 1).sub(logp.clone().narrow(2, 0, 1));
-    logp.gather(2, labels)
-        .neg()
+    let nll = logp.gather(2, labels).neg();
+    let objective = nll
+        .clone()
         .add(logsum.clone().mul(logsum).mul_scalar(z))
-        .mean()
+        .mean();
+    (objective, nll)
 }
 
 fn norm(x: X, gain: Tensor<1>) -> X {
@@ -292,7 +299,7 @@ impl Hybrid {
                 .flat_map(|row| row[offset..].iter().copied())
                 .collect();
             let labels = ids(targets, b, t + 1 - offset, &device).reshape([b, t + 1 - offset, 1]);
-            cross_entropy(features, w.clone(), labels, z)
+            cross_entropy(features, w.clone(), labels, z).0
         };
         let main = ce(
             hidden.clone(),

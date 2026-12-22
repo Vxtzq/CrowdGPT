@@ -178,6 +178,10 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
                 self.assertEqual([tuple(c.args[1].shape) for c in forward.call_args_list], [(1, 32), (1, 32)])
             self.assertFalse(got.requires_grad)
             torch.testing.assert_close(got, expected.detach())
+            torch.testing.assert_close(split.last_next_token_ce, ref.last_next_token_ce)
+            raw, ce = C.trainstep._step_metrics(split, got)
+            self.assertEqual(raw, got.item())
+            self.assertAlmostEqual(ce, ref.last_next_token_ce.item(), places=5)
         self.assertTrue(split.engram.table.weight.grad.is_sparse)
         for name, param in ref.named_parameters():
             other = split.get_parameter(name)
@@ -234,6 +238,48 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
             g1 = p1.grad.to_dense() if p1.grad.is_sparse else p1.grad
             g2 = p2.grad.to_dense() if p2.grad.is_sparse else p2.grad
             self.assertTrue(torch.equal(g1, g2), f"non-deterministic grad on {n1}")
+
+    def test_next_token_ce_excludes_mtp_and_z_but_both_still_train(self):
+        cfg = _small_v17_cfg(mtpWeight=0.3, zLossWeight=0.02)
+        m = self._build_seeded(cfg)
+        seq = torch.randint(0, cfg["vocabSize"], (2, 34))
+        x, y = seq[:, :-1], seq[:, 1:].clone()
+        y[0, :12] = -100  # uneven numbers of valid tokens in the CE chunks
+        for use_ckpt in (False, True):
+            m.use_loss_ckpt = use_ckpt
+            m.zero_grad(set_to_none=True)
+            loss, hidden, w = m.forward_loss(x, y)
+            self.assertFalse(m.last_next_token_ce.requires_grad)
+            self.assertNotIn("last_next_token_ce", m.state_dict())
+            with torch.no_grad():
+                logits = F.linear(hidden, w).float()
+                ce = F.cross_entropy(logits.flatten(0, 1), y.flatten())
+                z = logits.logsumexp(-1).square()[y != -100].mean()
+                aux = m.mtp_head(hidden[:, :-1], m.embed_only(x[:, 1:], head_w=w))
+                mtp = F.cross_entropy(F.linear(aux, w).float().flatten(0, 1), y[:, 1:].flatten())
+            torch.testing.assert_close(m.last_next_token_ce, ce)
+            torch.testing.assert_close(loss, ce + cfg["zLossWeight"] * z + cfg["mtpWeight"] * mtp)
+            loss.backward()
+            torch.testing.assert_close(m.last_next_token_ce, ce)
+            self.assertGreater(m.mtp_head.proj.weight.grad.abs().sum().item(), 0)
+
+    def test_parallel_ce_stays_with_its_microbatch_and_is_not_rescaled(self):
+        from concurrent.futures import ThreadPoolExecutor
+        runner = C.multigpu._MultiGpuMicrobatchRunner.__new__(C.multigpu._MultiGpuMicrobatchRunner)
+        runner.primary = torch.nn.Linear(1, 1)
+        runner.replicas = [torch.nn.Linear(1, 1)]
+        runner._workers = [(runner.primary, None), (runner.replicas[0], None)]
+        batches = [(i, torch.tensor(float(i)), None, False) for i in range(4)]
+
+        def step(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
+            model.last_next_token_ce = x + 2
+            return (x + 3) * ls, []
+
+        with ThreadPoolExecutor(2) as runner._pool:
+            results = runner.run_window(batches, 1, False, None, 0.25, mock.Mock(), step_fn=step)
+        self.assertEqual([(i, loss, ce) for i, loss, _, _, ce in results],
+                         [(i, (i + 3) / 4, i + 2) for i in range(4)])
+        self.assertEqual(C.trainstep._step_metrics(object(), torch.tensor(0.75)), (0.75, None))
 
     def test_selective_checkpointing_and_uncheckpointed_ce_grad_parity(self):
         cfg = _small_v17_cfg()
@@ -403,11 +449,27 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             h1.grad = w1.grad = h2.grad = w2.grad = None
             lo_ref = C.crowd_v17._v17_chunked_cross_entropy(h1, w1, targets, z_weight=z_w, chunk_tokens=8, use_checkpoint=False)
             lo_ref.backward()
-            lo_str = C.crowd_v17._v17_StreamedCrossEntropyZ.apply(h2, w2, targets, z_w, 32)
+            lo_str, ce = C.crowd_v17._v17_StreamedCrossEntropyZ.apply(h2, w2, targets, z_w, 32)
+            self.assertFalse(ce.requires_grad)
+            torch.testing.assert_close(ce, F.cross_entropy(F.linear(h2, w2).flatten(0, 1), targets.flatten()).detach())
             lo_str.backward()
             self.assertAlmostEqual(float(lo_ref.item()), float(lo_str.item()), places=5)
             self.assertTrue(torch.allclose(h1.grad, h2.grad, atol=1e-5, rtol=1e-4), f"h.grad mismatch z_w={z_w}")
             self.assertTrue(torch.allclose(w1.grad, w2.grad, atol=1e-5, rtol=1e-4), f"w.grad mismatch z_w={z_w}")
+
+    def test_all_ignored_ce_is_zero_on_both_paths(self):
+        h = torch.randn(1, 33, 8, requires_grad=True)
+        w = torch.randn(15, 8, requires_grad=True)
+        y = torch.full((1, 33), -100)
+        for loss, ce in (
+            C.crowd_v17._v17_chunked_cross_entropy(h, w, y, z_weight=0.1, report_ce=True),
+            C.crowd_v17._v17_StreamedCrossEntropyZ.apply(h, w, y, 0.1, 8),
+        ):
+            self.assertEqual((loss.item(), ce.item()), (0.0, 0.0))
+            self.assertFalse(ce.requires_grad)
+            loss.backward()
+            self.assertEqual(h.grad.abs().sum().item(), 0.0)
+            self.assertEqual(w.grad.abs().sum().item(), 0.0)
 
     def test_cpu_calibration_and_non_power_of_2_seq_and_degrade_ladder(self):
         cfg = _small_v17_cfg(maxSeqLen=64)
