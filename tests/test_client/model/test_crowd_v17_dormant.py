@@ -205,6 +205,31 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
             with self.subTest(param=name):
                 torch.testing.assert_close(param.grad.to_dense(), other.grad.to_dense(), rtol=1e-4, atol=1e-5)
 
+    def test_v17_oom_replay_matches_uninterrupted_accumulation(self):
+        cfg = _small_v17_cfg(engramBuckets=32)
+        ref, recovered = self._build_seeded(cfg), self._build_seeded(cfg)
+        batches = [torch.randint(cfg["vocabSize"], (2, 33)) for _ in range(3)]
+        for model in (ref, recovered):
+            model.use_ckpt = model.use_loss_ckpt = False
+            model.ckpt_blocks = 0
+            window = []
+            ladder = C.degrade_ladder.DegradeLadder(model)
+            for i, seq in enumerate(batches):
+                if model is recovered and i == 2:
+                    def interrupt(grad):
+                        handle.remove()
+                        raise torch.cuda.OutOfMemoryError("interrupted v1.7 backward")
+                    handle = model.engram.gate.register_hook(interrupt)
+                C.trainstep._train_step(model, seq[:, :-1], seq[:, 1:], 32, False, None,
+                                        1 / 3, False, ladder, mock.Mock(), window=window)
+            self.assertEqual(len(window), 3)
+        self.assertTrue(recovered.use_loss_ckpt)
+        self.assertTrue(recovered.engram.table.weight.grad.is_sparse)
+        for name, param in ref.named_parameters():
+            with self.subTest(param=name):
+                torch.testing.assert_close(param.grad.to_dense(), recovered.get_parameter(name).grad.to_dense(),
+                                           rtol=1e-4, atol=1e-5)
+
     def test_serial_oom_retries_whole_batch_or_aborts_incomplete_accumulation(self):
         model = self._build_seeded(_small_v17_cfg())
         model.serial_cohort_rows = True
@@ -591,6 +616,20 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         finally:
             C.tokenizer.TOKENIZER_V17 = old_v17
 
+    def test_fla_oom_does_not_disable_fused_kernel(self):
+        v17 = C.crowd_v17
+        x = torch.zeros(1)
+        with mock.patch.object(v17, "_v17_fla_compatible_for_device", return_value=True), \
+                mock.patch.object(v17, "_FLA_DELTANET_FAILED", False), \
+                mock.patch.object(v17, "_fla_chunk_gated_delta_rule", side_effect=[
+                    torch.cuda.OutOfMemoryError("out of memory"), (x, None), RuntimeError("kernel failed")]):
+            with self.assertRaises(torch.cuda.OutOfMemoryError):
+                v17._v17_run_fla_gated_delta_rule(x, x, x, x, x)
+            self.assertFalse(v17._FLA_DELTANET_FAILED)
+            self.assertIs(v17._v17_run_fla_gated_delta_rule(x, x, x, x, x), x)
+            self.assertIsNone(v17._v17_run_fla_gated_delta_rule(x, x, x, x, x))
+            self.assertTrue(v17._FLA_DELTANET_FAILED)
+
     def test_strict_fla_cohort_aborts_instead_of_silent_torch_fallback(self):
         cfg = _small_v17_cfg()
         m = C.crowd_v17.CrowdV17("CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=32, deltanet_kernel="fla")
@@ -832,6 +871,7 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
 
         # Starting near half (10/28 with loss_ckpt already on) jumps straight to full 28/28
         model.ckpt_blocks = 10
+        model.zero_grad(set_to_none=True)
         model.use_ckpt = True
         model.use_loss_ckpt = True
         ladder.reset_mock()

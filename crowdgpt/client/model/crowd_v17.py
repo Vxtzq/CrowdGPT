@@ -138,7 +138,10 @@ def _v17_run_fla_gated_delta_rule(q, k, v, g, beta):
             use_qk_l2norm_in_kernel=False,
         )
         return out
-    except Exception:
+    except Exception as exc:
+        # Memory pressure is recoverable without changing the cohort's kernel.
+        if accel._is_oom(exc):
+            raise
         _FLA_DELTANET_FAILED = True
         return None
 

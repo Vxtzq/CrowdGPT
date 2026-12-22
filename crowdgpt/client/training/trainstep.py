@@ -76,18 +76,37 @@ def _v17_step_up_checkpointing(model, emit):
     return False
 
 
-def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
-    serial = getattr(model, "serial_cohort_rows", False) is True
-    prior_grads = serial and any(p.grad is not None for p in model.parameters())
+def _backward_batch(model, x, y, sl, ua, ad, ls, preview, loss_chunk):
+    if getattr(model, "serial_cohort_rows", False) is True:
+        return _serial_v17_backward(model, x, y, sl, ua, ad, ls, preview, loss_chunk)
+    with profiler.section("step.forward"):
+        lo, cards = cross_entropy._fwl(model, x, y, sl, ua, ad, ls, preview=preview, loss_chunk=loss_chunk)
+        if not getattr(model, "_is_crowd_v17", False):
+            lo = mtp_hook._add_mtp(model, lo, x, y, loss_scale=ls)
+    with profiler.section("step.backward"):
+        lo.backward()
+    return lo, cards
+
+
+def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit, *, window=None):
+    # One list per optimiser update and replica. Keep only the CPU token tensors
+    # and scalars. No graph or copy of the accumulated gradients is needed.
+    v17 = getattr(model, "_is_crowd_v17", False) is True
+    if not v17:
+        window = None
+    missing_prefix = v17 and not window and any(p.grad is not None for p in model.parameters())
+    retry = False
     while True:
         try:
-            if serial:
-                return _serial_v17_backward(model, x, y, sl, ua, ad, ls, preview, ladder.loss_chunk)
-            with profiler.section("step.forward"):
-                lo, cards = cross_entropy._fwl(model, x, y, sl, ua, ad, ls, preview=preview, loss_chunk=ladder.loss_chunk)
-                if not getattr(model, "_is_crowd_v17", False):
-                    lo = mtp_hook._add_mtp(model, lo, x, y, loss_scale=ls)
-            with profiler.section("step.backward"): lo.backward()
+            if retry and window:
+                # The OOM handler cleared all gradients, including earlier
+                # microbatches. Replay in order, without counting tokens,
+                # reporting losses or emitting the same previews twice.
+                for prev_x, prev_y, prev_sl, scale in window:
+                    _backward_batch(model, prev_x, prev_y, prev_sl, ua, ad, scale, False, ladder.loss_chunk)
+            lo, cards = _backward_batch(model, x, y, sl, ua, ad, ls, preview, ladder.loss_chunk)
+            if window is not None:
+                window.append((x, y, sl, ls))
             if getattr(model, "_mx250_stream_reported", False) and not getattr(model, "_mx250_micro_reported", False):
                 emit("log", "MX250 first micro-step OK: forward and backward completed.")
                 model._mx250_micro_reported = True
@@ -100,11 +119,11 @@ def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
                 for frame in traceback.extract_tb(e.__traceback__)[-8:]:
                     emit('log', f"MX250 OOM location: {Path(frame.filename).name}:{frame.lineno} {frame.name}: {frame.line or ''}")
                 raise errors.CohortAbort("MX250: CUDA memory exhausted; stopping this round before an incomplete update.") from e
-            if prior_grads:
-                # Retrying just this batch would silently drop earlier batches
-                # in the same optimiser window along with any partial row.
+            if missing_prefix:
+                # A caller without the previous inputs cannot safely retry.
                 model.zero_grad(set_to_none=True)
                 raise errors.CohortMemoryAbort("Out of memory during gradient accumulation. Skipping incomplete update.") from e
+            retry = True
             # Checkpointing is the cheapest rung: restore it before giving up GPU
             # residency or lowering the batch size.
             if getattr(model, "_is_crowd_v17", False) and _v17_step_up_checkpointing(model, emit):
@@ -115,10 +134,8 @@ def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
                 for p in model.parameters(): p.grad = None
                 emit('log', "   re-enabled activation checkpointing; retrying same batch")
                 continue
-            # A backward that died mid-flight can leave partially written grads. Drop every
-            # parameter's grad (including sparse engram rows) before retrying; optimizers keep
-            # their Adam moments, so no rebuild is needed. This also discards grads accumulated
-            # earlier in the window — correctness beats reusing a contaminated accumulator.
+            # A failed backward can leave partial gradients, including sparse
+            # Engram rows. Drop all of them before restarting this window.
             for p in model.parameters(): p.grad = None
             if not ladder.step_down(emit): emit('log', "💀 OOM even at CPU-only"); raise
             emit('log', f"   retrying same batch at ladder stage {ladder.stage}")
@@ -152,8 +169,8 @@ def _paradigm_step_safe(model, x, y, sl, ua, ad, ls, ladder, emit):
             if not ladder.step_down(emit): raise
 
 
-def _train_step(model, x, y, sl, ua, ad, ls, preview, ladder, emit):
+def _train_step(model, x, y, sl, ua, ad, ls, preview, ladder, emit, *, window=None):
     """Dispatch one step: paradigm-driven when one is attached, else backprop."""
     if getattr(model, "paradigm_obj", None) is not None:
         return _paradigm_step_safe(model, x, y, sl, ua, ad, ls, ladder, emit)
-    return _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit)
+    return _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit, window=window)
