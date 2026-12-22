@@ -15,6 +15,10 @@ log = logging.getLogger("client")
 _STALL_FH = None
 _MAX_FRAMES = 100
 _WATCHDOG_ERRORS = (OSError, RuntimeError, ValueError, ImportError, AttributeError)
+_POST_STALL_NOTE = (
+    "Note: Python sampler runs after the GIL is released; stacks show post-stall state, "
+    "not a native call that held the GIL (set CROWDGPT_STALL_TRACE=faulthandler for mid-stall dumps)."
+)
 
 
 def _watchdog_mode() -> str:
@@ -40,7 +44,10 @@ def _format_python_stacks(elapsed_s: float) -> str:
     names = {t.ident: t.name for t in threading.enumerate() if t.ident is not None}
     frames = sys._current_frames()
     ts = time.strftime("%Y-%m-%d %H:%M:%S")
-    parts = [f"Stall ({elapsed_s:.2f}s at {ts})!\n"]
+    parts = [
+        f"Stall ({elapsed_s:.2f}s at {ts})!\n",
+        f"{_POST_STALL_NOTE}\n",
+    ]
     for tid, frame in frames.items():
         name = names.get(tid)
         label = f" [{name}]" if name else ""
