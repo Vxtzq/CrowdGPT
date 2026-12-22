@@ -14,7 +14,7 @@
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../static/site.css?v=c5ad272177e5">
 </head>
-<body class="home">
+<body data-goal-total="500" class="home">
 <a class="skip" href="#main">本文へ移動</a>
 <div class="news"><p lang="en">Crowd-v1.6 is getting better at language! More infos on Discord.</p><button type="button" onclick="var n=this.parentElement;n.hidden=true;try{localStorage.setItem('news',n.querySelector('p').textContent.trim())}catch(e){}">隠す</button></div>
 <header class="top"><a class="logo" href="../ja/index.html" aria-label="CrowdGPT トップページ"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
@@ -74,7 +74,7 @@
 <section class="part wash halves" id="progress">
 <div><h2>いまの様子</h2>
 <p>損失は、モデルの予想がどれだけ外れているかを表し、低いほど良い値です。前は <span data-n="loss-first">9.13</span>、今は <span data-n="loss">–</span> です。</p>
-<p>このバージョンは 1000 億トークン（トークンは短い文字のまとまり）で学習させる予定です。これまでに <span data-n="goal">–</span>% が終わりました。</p>
+<p>このバージョンは 5000 億トークン（トークンは短い文字のまとまり）で学習させる予定です。これまでに <span data-n="goal">–</span>% が終わりました。</p>
 <div class="bar" data-bar><i></i></div>
 <p><a href="../ja/roadmap/index.html">これからの予定</a></p></div>
 <div class="chart" id="loss"></div>
@@ -101,6 +101,6 @@
 <script src="../static/lang/ja.js"></script>
 <script src="../static/data/guess.js"></script>
 <script src="../static/data/map.js"></script>
-<script src="../static/site.js?v=6679799031737"></script>
+<script src="../static/site.js?v=6679799031738"></script>
 </body>
 </html>

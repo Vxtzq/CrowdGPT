@@ -14,7 +14,7 @@
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../../static/site.css?v=c5ad272177e5">
 </head>
-<body class="roadmap">
+<body data-goal-total="500" class="roadmap">
 <a class="skip" href="#main">跳到正文</a>
 <div class="news"><p lang="en">Crowd-v1.6 is getting better at language! More infos on Discord.</p><button type="button" onclick="var n=this.parentElement;n.hidden=true;try{localStorage.setItem('news',n.querySelector('p').textContent.trim())}catch(e){}">隐藏</button></div>
 <header class="top"><a class="logo" href="../../zh/index.html" aria-label="CrowdGPT 首页"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
@@ -33,7 +33,7 @@
 <li class="run"><div class="run-name"><h2>Crowd-v1.6</h2><p>2026 年 12 月完成</p></div>
 <div><div data-run="100" role="img" aria-label="1000 亿个 token"></div><p><b>1000 亿个 token。</b> 大小和之前一样，从零重新开始，比较和合并结果的规则也更严格了。</p><p><a href="../../zh/network/index.html">在网络页面查看</a></p></div></li>
 <li class="run now"><div class="run-name"><h2>Crowd-v1.7</h2><p>自 2026 年 12 月 22 日起训练中</p></div>
-<div><div data-goal></div><p><b>1000 亿个 token 中的 <span data-n="goal">–</span>。</b> 一种新架构：采用 Gated DeltaNet 的循环模型，带有 512 维查找表、多 token 预测和新的分词器。</p><p><a href="../../zh/network/index.html">在网络页面关注进展</a></p></div></li>
+<div><div data-goal data-total="500"></div><p><b>5000 亿个 token 中的 <span data-n="goal">–</span>。</b> 一种新架构：采用 Gated DeltaNet 的循环模型，带有 512 维查找表、多 token 预测和新的分词器。</p><p><a href="../../zh/network/index.html">在网络页面关注进展</a></p></div></li>
 <li class="run planned"><div class="run-name"><h2>Crowd-v2</h2><p>计划中，尚无日期</p></div>
 <div><div class="size"><svg viewBox="0 0 560 226" role="img" aria-label="Crowd-v2 的参数数量大约是 Crowd-v1.6 的三倍"><path d="M2 113 66 2.200H194L258 113 194 223.800H66Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M55.900 113 93 48.800H167L204.100 113 167 177.200H93Z" fill="var(--both)"/><path d="M204 113H300M213 34H300" stroke="currentColor" fill="none"/><text x="310" y="40">Crowd-v2：30 亿</text><text x="310" y="119">Crowd-v1.6：10 亿</text></svg></div>
 <p><b>三倍大小。</b> 20 亿个权重，外加一张 10 亿的<a href="../../zh/docs/glossary/index.html#engram">查找表</a>。我们希望它更快、需要的显存更少，这样任何设备都能训练它。</p><p>它会有自己切分 token 的方式。程序里已经有几种更轻量的训练方式作为实验，目前是关闭的。</p><p><a href="https://github.com/Vxtzq/CrowdGPT/blob/main/research/V2_PARADIGMS.md">最初在小模型上的对比</a></p></div></li>
@@ -55,6 +55,6 @@
 <nav aria-label="项目"><h2>项目</h2><a href="../../zh/roadmap/index.html">路线图</a><a href="../../zh/changelog/index.html">更新记录</a><a href="../../zh/people/index.html">人员</a><a href="../../zh/contact/index.html">联系</a><a href="https://github.com/Vxtzq/CrowdGPT">程序代码</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">服务器代码</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Hugging Face 上的模型</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Hugging Face 上的训练文本</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="搜索"><form method="dialog"><input id="q" type="search" placeholder="搜索文档" autocomplete="off" spellcheck="false" aria-label="搜索文档" aria-controls="hits"><button class="close" value="close">关闭</button></form><div id="hits" role="listbox" aria-label="搜索结果"></div><p class="hint" aria-live="polite"></p></dialog>
 <script src="../../static/lang/zh.js"></script>
-<script src="../../static/site.js?v=6679799031737"></script>
+<script src="../../static/site.js?v=6679799031738"></script>
 </body>
 </html>

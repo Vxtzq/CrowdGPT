@@ -14,7 +14,7 @@
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../static/site.css?v=c5ad272177e5">
 </head>
-<body class="home">
+<body data-goal-total="500" class="home">
 <a class="skip" href="#main">Aller au texte</a>
 <div class="news"><p lang="en">Crowd-v1.6 is getting better at language! More infos on Discord.</p><button type="button" onclick="var n=this.parentElement;n.hidden=true;try{localStorage.setItem('news',n.querySelector('p').textContent.trim())}catch(e){}">Masquer</button></div>
 <header class="top"><a class="logo" href="../fr/index.html" aria-label="CrowdGPT, accueil"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
@@ -74,7 +74,7 @@
 <section class="part wash halves" id="progress">
 <div><h2>Où on en est</h2>
 <p>La perte indique à quel point les propositions du modèle sont loin du bon mot : plus elle est basse, mieux c’est. Avant, elle était de <span data-n="loss-first">9.13</span>, et maintenant elle est de <span data-n="loss">–</span>.</p>
-<p>Nous prévoyons d’entraîner cette version sur 100 milliards de tokens, c’est-à-dire de petits morceaux de texte. <span data-n="goal">–</span> milliards sont faits.</p>
+<p>Nous prévoyons d’entraîner cette version sur 500 milliards de tokens, c’est-à-dire de petits morceaux de texte. <span data-n="goal">–</span> milliards sont faits.</p>
 <div class="bar" data-bar><i></i></div>
 <p><a href="../fr/roadmap/index.html">La suite</a></p></div>
 <div class="chart" id="loss"></div>
@@ -101,6 +101,6 @@
 <script src="../static/lang/fr.js"></script>
 <script src="../static/data/guess.js"></script>
 <script src="../static/data/map.js"></script>
-<script src="../static/site.js?v=6679799031737"></script>
+<script src="../static/site.js?v=6679799031738"></script>
 </body>
 </html>

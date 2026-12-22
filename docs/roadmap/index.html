@@ -14,7 +14,7 @@
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../static/site.css?v=c5ad272177e5">
 </head>
-<body class="roadmap">
+<body data-goal-total="500" class="roadmap">
 <a class="skip" href="#main">Skip to the text</a>
 <div class="news"><p lang="en">Crowd-v1.6 is getting better at language! More infos on Discord.</p><button type="button" onclick="var n=this.parentElement;n.hidden=true;try{localStorage.setItem('news',n.querySelector('p').textContent.trim())}catch(e){}">Hide</button></div>
 <header class="top"><a class="logo" href="../index.html" aria-label="CrowdGPT, home"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
@@ -33,7 +33,7 @@
 <li class="run"><div class="run-name"><h2>Crowd-v1.6</h2><p>Completed in December 2026</p></div>
 <div><div data-run="100" role="img" aria-label="100 billion tokens"></div><p><b>100 billion tokens.</b> The same size as before, started again from nothing, with stricter rules for comparing and merging results.</p><p><a href="../network/index.html">See the Network page</a></p></div></li>
 <li class="run now"><div class="run-name"><h2>Crowd-v1.7</h2><p>In training since 22 December 2026</p></div>
-<div><div data-goal></div><p><b><span data-n="goal">–</span> of 100 billion tokens.</b> A new architecture: a looped model with Gated DeltaNet, a 512-dimensional lookup table, multi-token prediction and a new tokenizer.</p><p><a href="../network/index.html">Follow it on the Network page</a></p></div></li>
+<div><div data-goal data-total="500"></div><p><b><span data-n="goal">–</span> of 500 billion tokens.</b> A new architecture: a looped model with Gated DeltaNet, a 512-dimensional lookup table, multi-token prediction and a new tokenizer.</p><p><a href="../network/index.html">Follow it on the Network page</a></p></div></li>
 <li class="run planned"><div class="run-name"><h2>Crowd-v2</h2><p>Planned, without a date</p></div>
 <div><div class="size"><svg viewBox="0 0 560 226" role="img" aria-label="Crowd-v2 would have about three times as many numbers as Crowd-v1.6"><path d="M2 113 66 2.200H194L258 113 194 223.800H66Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M55.900 113 93 48.800H167L204.100 113 167 177.200H93Z" fill="var(--both)"/><path d="M204 113H300M213 34H300" stroke="currentColor" fill="none"/><text x="310" y="40">Crowd-v2: 3 billion</text><text x="310" y="119">Crowd-v1.6: 1 billion</text></svg></div>
 <p><b>Three times the size.</b> 2 billion weights and a <a href="../docs/glossary/index.html#engram">lookup table</a> of 1 billion. We want it to be faster and to need less memory, so that any device can train it.</p><p>It will have its own way of cutting text into tokens. Several lighter ways of training are already in the program as experiments, switched off.</p><p><a href="https://github.com/Vxtzq/CrowdGPT/blob/main/research/V2_PARADIGMS.md">The first comparisons, on a tiny model</a></p></div></li>
@@ -55,6 +55,6 @@
 <nav aria-label="Project"><h2>Project</h2><a href="../roadmap/index.html">Roadmap</a><a href="../changelog/index.html">Changelog</a><a href="../people/index.html">People</a><a href="../contact/index.html">Contact</a><a href="https://github.com/Vxtzq/CrowdGPT">Client code</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">Server code</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Model on Hugging Face</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Training text on Hugging Face</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="Search"><form method="dialog"><input id="q" type="search" placeholder="Search the docs" autocomplete="off" spellcheck="false" aria-label="Search the docs" aria-controls="hits"><button class="close" value="close">Close</button></form><div id="hits" role="listbox" aria-label="Results"></div><p class="hint" aria-live="polite"></p></dialog>
 
-<script src="../static/site.js?v=6679799031737"></script>
+<script src="../static/site.js?v=6679799031738"></script>
 </body>
 </html>

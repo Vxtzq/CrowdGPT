@@ -14,7 +14,7 @@
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../../static/site.css?v=c5ad272177e5">
 </head>
-<body class="roadmap">
+<body data-goal-total="500" class="roadmap">
 <a class="skip" href="#main">Saltar al texto</a>
 <div class="news"><p lang="en">Crowd-v1.6 is getting better at language! More infos on Discord.</p><button type="button" onclick="var n=this.parentElement;n.hidden=true;try{localStorage.setItem('news',n.querySelector('p').textContent.trim())}catch(e){}">Ocultar</button></div>
 <header class="top"><a class="logo" href="../../es/index.html" aria-label="CrowdGPT, inicio"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
@@ -33,7 +33,7 @@
 <li class="run"><div class="run-name"><h2>Crowd-v1.6</h2><p>Terminado en diciembre de 2026</p></div>
 <div><div data-run="100" role="img" aria-label="100 mil millones de tokens"></div><p><b>100 mil millones de tokens.</b> El mismo tamaño que antes, empezado otra vez desde cero, con reglas más estrictas para comparar y fusionar resultados.</p><p><a href="../../es/network/index.html">Ver la página de la red</a></p></div></li>
 <li class="run now"><div class="run-name"><h2>Crowd-v1.7</h2><p>En entrenamiento desde el 22 de diciembre de 2026</p></div>
-<div><div data-goal></div><p><b><span data-n="goal">–</span> de 100 mil millones de tokens.</b> Una arquitectura nueva: un modelo en bucle con Gated DeltaNet, una tabla de búsqueda de 512 dimensiones, predicción de varios tokens y un nuevo tokenizador.</p><p><a href="../../es/network/index.html">Síguelo en la página de la red</a></p></div></li>
+<div><div data-goal data-total="500"></div><p><b><span data-n="goal">–</span> de 500 mil millones de tokens.</b> Una arquitectura nueva: un modelo en bucle con Gated DeltaNet, una tabla de búsqueda de 512 dimensiones, predicción de varios tokens y un nuevo tokenizador.</p><p><a href="../../es/network/index.html">Síguelo en la página de la red</a></p></div></li>
 <li class="run planned"><div class="run-name"><h2>Crowd-v2</h2><p>Planeado, sin fecha</p></div>
 <div><div class="size"><svg viewBox="0 0 560 226" role="img" aria-label="Crowd-v2 tendría unas tres veces más números que Crowd-v1.6"><path d="M2 113 66 2.200H194L258 113 194 223.800H66Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M55.900 113 93 48.800H167L204.100 113 167 177.200H93Z" fill="var(--both)"/><path d="M204 113H300M213 34H300" stroke="currentColor" fill="none"/><text x="310" y="40">Crowd-v2: 3 mil millones</text><text x="310" y="119">Crowd-v1.6: 1 mil millones</text></svg></div>
 <p><b>Tres veces el tamaño.</b> 2 mil millones de pesos y una <a href="../../es/docs/glossary/index.html#engram">tabla de búsqueda</a> de 1 mil millones. Queremos que sea más rápido y que necesite menos memoria, para que cualquier dispositivo pueda entrenarlo.</p><p>Tendrá su propia forma de cortar el texto en tokens. Varias formas más ligeras de entrenar ya están en el programa como experimentos, apagadas.</p><p><a href="https://github.com/Vxtzq/CrowdGPT/blob/main/research/V2_PARADIGMS.md">Las primeras comparaciones, en un modelo diminuto</a></p></div></li>
@@ -55,6 +55,6 @@
 <nav aria-label="Proyecto"><h2>Proyecto</h2><a href="../../es/roadmap/index.html">Plan</a><a href="../../es/changelog/index.html">Registro de cambios</a><a href="../../es/people/index.html">Personas</a><a href="../../es/contact/index.html">Contacto</a><a href="https://github.com/Vxtzq/CrowdGPT">Código del programa</a><a href="https://github.com/Vxtzq/CrowdGPT-Server">Código del servidor</a><a href="https://huggingface.co/Vxtzq/Crowd-v1.6">Modelo en Hugging Face</a><a href="https://huggingface.co/datasets/Vxtzq/CrowdGPT">Texto de entrenamiento en Hugging Face</a><a href="https://discord.gg/2Shwqj3Xpx">Discord</a><a href="https://www.reddit.com/r/CrowdGPT/">Reddit</a></nav></div></footer>
 <dialog class="search" aria-label="Buscar"><form method="dialog"><input id="q" type="search" placeholder="Buscar en la documentación" autocomplete="off" spellcheck="false" aria-label="Buscar en la documentación" aria-controls="hits"><button class="close" value="close">Cerrar</button></form><div id="hits" role="listbox" aria-label="Resultados"></div><p class="hint" aria-live="polite"></p></dialog>
 <script src="../../static/lang/es.js"></script>
-<script src="../../static/site.js?v=6679799031737"></script>
+<script src="../../static/site.js?v=6679799031738"></script>
 </body>
 </html>

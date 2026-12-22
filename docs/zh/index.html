@@ -14,7 +14,7 @@
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
 <link rel="stylesheet" href="../static/site.css?v=c5ad272177e5">
 </head>
-<body class="home">
+<body data-goal-total="500" class="home">
 <a class="skip" href="#main">跳到正文</a>
 <div class="news"><p lang="en">Crowd-v1.6 is getting better at language! More infos on Discord.</p><button type="button" onclick="var n=this.parentElement;n.hidden=true;try{localStorage.setItem('news',n.querySelector('p').textContent.trim())}catch(e){}">隐藏</button></div>
 <header class="top"><a class="logo" href="../zh/index.html" aria-label="CrowdGPT 首页"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
@@ -74,7 +74,7 @@
 <section class="part wash halves" id="progress">
 <div><h2>进展如何</h2>
 <p>损失表示模型猜得有多偏，所以越低越好。之前是 <span data-n="loss-first">9.13</span>，现在是 <span data-n="loss">–</span>。</p>
-<p>我们计划用 1000 亿个 token（也就是小段文本）训练这个版本，已经完成了 <span data-n="goal">–</span>%。</p>
+<p>我们计划用 5000 亿个 token（也就是小段文本）训练这个版本，已经完成了 <span data-n="goal">–</span>%。</p>
 <div class="bar" data-bar><i></i></div>
 <p><a href="../zh/roadmap/index.html">接下来做什么</a></p></div>
 <div class="chart" id="loss"></div>
@@ -101,6 +101,6 @@
 <script src="../static/lang/zh.js"></script>
 <script src="../static/data/guess.js"></script>
 <script src="../static/data/map.js"></script>
-<script src="../static/site.js?v=6679799031737"></script>
+<script src="../static/site.js?v=6679799031738"></script>
 </body>
 </html>

@@ -221,8 +221,16 @@ function billions(n, done, label, rest = 'off') {
   const cols = 20, r = 10, hh = r * Math.sqrt(3); let on = '', off = ''
   for (let i = 0; i < n; i++) { const c = Math.floor(i / 5), k = i % 5, p = hexAt(r + c * r * 1.5, (5 - k) * hh - hh / 2 + (c % 2 ? 0 : hh / 2), r - 1); i < done ? on += p : off += p }
   const s = svg('svg', { viewBox: `0 0 ${(cols - 1) * r * 1.5 + 2 * r} ${(5.5 * hh).toFixed(1)}`, ...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': 'true' }) }); s.append(svg('path', { class: rest, d: off }), svg('path', { class: 'g', d: on })); return s }
-views.push(d => { const done = Math.min(100, Math.floor(d.stats.totalTokens / 1e9)); for (const e of $$('[data-n=goal]')) e.textContent = done; for (const e of $$('[data-bar] i')) e.style.width = done + '%'
-  for (const b of $$('[data-goal]')) b.replaceChildren(billions(100, done, tr('{n} of 100 billion tokens', { n: done }))) })
+views.push(d => {
+  const pageTotal = Number(document.body.dataset.goalTotal || 100), tokens = Number(d.stats?.totalTokens || 0), done = Math.min(pageTotal, Math.floor(tokens / 1e9))
+  for (const e of $$('[data-n=goal]')) e.textContent = done
+  for (const e of $$('[data-bar] i')) e.style.width = Math.min(100, tokens / (pageTotal * 1e9) * 100) + '%'
+  for (const b of $$('[data-goal]')) {
+    const total = Number(b.dataset.total || pageTotal), bdone = Math.min(total, Math.floor(tokens / 1e9)), pct = Math.min(100, tokens / (total * 1e9) * 100)
+    const label = total === 100 ? tr('{n} of 100 billion tokens', { n: bdone }) : tr('{n} of {total} billion tokens', { n: bdone, total })
+    b.replaceChildren(billions(100, Math.floor(pct), label))
+  }
+})
 // the runs on the roadmap use the same scale, so their lengths can be compared
 for (const b of $$('[data-run]')) b.replaceChildren(billions(+b.dataset.run, 0, '', 'ever'))
 const eta = $('#eta'); if (eta) Promise.all(['/api/leaderboard/daily?days=7&limit=1', '/api/stats'].map(p => fetch(API + p, { signal: AbortSignal.timeout(15000) }).then(r => r.ok ? r.json() : Promise.reject(Error(r.status))))).then(([week, stats]) => {
