@@ -27,6 +27,11 @@
 <!-- changelog:versions -->
 <div class="rel-tabs"><a class="rel-tab" href="#client">Client</a><a class="rel-tab" href="#server">Serveur</a></div>
 <div class="rel-panel" id="client">
+<section class="rel rel-next" aria-labelledby="next">
+<h2 id="next"><span class="rel-num">Prochaine version</span><span class="rel-badge upcoming">Pas encore publiée</span><a class="anchor" href="#next" aria-label="Lien vers la version Prochaine version">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>CUDA and ROCm setups now install <code>fla-core</code> for fused Crowd-v1.7 Gated DeltaNet kernels, keeping GPUs with Triton older than 3.3.0 on the pure-PyTorch fallback. Crowd-v1.7 activation checkpointing now accounts for the extra memory of the pure-PyTorch DeltaNet path and steps up gradually on out-of-memory errors instead of jumping straight to full recomputation (<a href="https://github.com/Vxtzq/CrowdGPT/pull/406">406</a>).</li></ul>
+</section>
 <section class="rel" aria-labelledby="v4-47">
 <h2 id="v4-47"><span class="rel-num">4.47</span><time datetime="2026-12-22">22 décembre 2026</time><span class="rel-badge">Dernière</span><a class="anchor" href="#v4-47" aria-label="Lien vers la version 4.47">#</a></h2>
 <h3 class="rel-kind">Corrigé</h3>
@@ -526,8 +531,13 @@
 </div>
 <div class="rel-panel" id="server">
 <p class="rel-intro">Versions du serveur CrowdGPT, le coordinateur avec lequel tous les clients communiquent. Les numéros mènent à la modification sur GitHub.</p>
+<section class="rel" aria-labelledby="server-v3-7">
+<h2 id="server-v3-7"><span class="rel-num">3.7</span><time datetime="2026-12-22">22 décembre 2026</time><span class="rel-badge">Dernière</span><a class="anchor" href="#server-v3-7" aria-label="Lien vers la version 3.7">#</a></h2>
+<h3 class="rel-kind">Modifié</h3>
+<ul lang="en"><li>The server and Docker Compose now start Crowd-v1.7 when the model setting is missing or blank. Set <code>CROWDGPT_MODEL_VERSION=v1.6</code> before upgrading to continue a legacy run. Existing checkpoints stay in their respective directories.</li></ul>
+</section>
 <section class="rel" aria-labelledby="server-v3-6">
-<h2 id="server-v3-6"><span class="rel-num">3.6</span><time datetime="2026-12-22">22 décembre 2026</time><span class="rel-badge">Dernière</span><a class="anchor" href="#server-v3-6" aria-label="Lien vers la version 3.6">#</a></h2>
+<h2 id="server-v3-6"><span class="rel-num">3.6</span><time datetime="2026-12-22">22 décembre 2026</time><a class="anchor" href="#server-v3-6" aria-label="Lien vers la version 3.6">#</a></h2>
 <h3 class="rel-kind">Modifié</h3>
 <ul lang="en"><li>During Crowd-v1.7 startup, one new global step can trigger a weight upload once the configured cooldown has elapsed (25 minutes by default). After Hugging Face reaches step 20, the usual step threshold applies again. Setting <code>CROWDGPT_HF_UPLOAD_STEPS=0</code> still disables step-triggered uploads.</li></ul>
 </section>
@@ -567,7 +577,7 @@
 </div>
 <!-- /changelog:versions -->
 <nav class="next" aria-label="Page suivante et précédente"><a href="../../fr/docs/public-data/index.html" rel="prev"><span>Précédent</span>Données publiques</a><a href="../../fr/docs/glossary/index.html" rel="next"><span>Suivant</span>Glossaire</a></nav><p class="edit">Une erreur ? <a href="https://github.com/Vxtzq/CrowdGPT/issues">Signalez-la sur GitHub</a>.</p></article><nav class="toc" aria-label="Versions"><h2>Versions</h2><ul><!-- changelog:toc -->
-<li><a href="#v4-47">4.47, 22 déc.</a></li><li><a href="#v4-46">4.46, 22 déc.</a></li><li><a href="#v4-45">4.45, 22 déc.</a></li><li><a href="#v4-44">4.44, 22 déc.</a></li><li><a href="#v4-43">4.43, 22 déc.</a></li><li><a href="#v4-42">4.42, 21 déc.</a></li><li><a href="#v4-41">4.41, 21 déc.</a></li><li><a href="#v4-40">4.40, 20 déc.</a></li><li class="rel-toc-head">Plus anciennes</li><li><a href="#v4-39">4.0 – 4.39 <span class="rel-toc-count">(39)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head">Serveur</li><li class="rel-toc-server"><a href="#server-v3-6">3.6, 22 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-5">3.5, 21 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-4">3.4, 20 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-3">3.3, 19 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-2">3.2, 19 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-1">3.1, 19 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-0">3.0, 19 déc.</a></li>
+<li><a href="#next">Prochaine version</a></li><li><a href="#v4-47">4.47, 22 déc.</a></li><li><a href="#v4-46">4.46, 22 déc.</a></li><li><a href="#v4-45">4.45, 22 déc.</a></li><li><a href="#v4-44">4.44, 22 déc.</a></li><li><a href="#v4-43">4.43, 22 déc.</a></li><li><a href="#v4-42">4.42, 21 déc.</a></li><li><a href="#v4-41">4.41, 21 déc.</a></li><li><a href="#v4-40">4.40, 20 déc.</a></li><li class="rel-toc-head">Plus anciennes</li><li><a href="#v4-39">4.0 – 4.39 <span class="rel-toc-count">(39)</span></a></li><li><a href="#v3-9">3.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v2-9">2.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v1-9">1.x <span class="rel-toc-count">(10)</span></a></li><li><a href="#v0-12">0.x <span class="rel-toc-count">(2)</span></a></li><li class="rel-toc-server rel-toc-head">Serveur</li><li class="rel-toc-server"><a href="#server-v3-7">3.7, 22 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-6">3.6, 22 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-5">3.5, 21 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-4">3.4, 20 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-3">3.3, 19 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-2">3.2, 19 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-1">3.1, 19 déc.</a></li><li class="rel-toc-server"><a href="#server-v3-0">3.0, 19 déc.</a></li>
 <!-- /changelog:toc --></ul></nav></div></main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../../fr/index.html" aria-label="CrowdGPT, accueil"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>Logiciel libre sous licence GPL&#8209;3.0. Ce site n’utilise pas de cookies.</p>
 <fieldset class="theme"><legend>Couleurs</legend><label><input type="radio" name="theme" value="" checked><span>Système</span></label><label><input type="radio" name="theme" value="light"><span>Clair</span></label><label><input type="radio" name="theme" value="dark"><span>Sombre</span></label></fieldset></div>

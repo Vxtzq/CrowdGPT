@@ -4,6 +4,11 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.7 - 2026-12-22
+
+### Changed
+- The server and Docker Compose now start Crowd-v1.7 when the model setting is missing or blank. Set `CROWDGPT_MODEL_VERSION=v1.6` before upgrading to continue a legacy run. Existing checkpoints stay in their respective directories.
+
 ## 3.6 - 2026-12-22
 
 ### Changed
