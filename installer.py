@@ -1479,6 +1479,20 @@ def _torch_below_2_6(torch_ver):
     return major < 2 or (major == 2 and minor < 6)
 
 
+def _fla_core_spec(backend: str, torch_ver: str, triton_ver: str = "") -> str:
+    """Return the pip requirement for fla-core, matching gpu_extras.py.
+
+    ROCm Torch 2.9 + Triton 3.5 timed out on first kernel use with 0.6.2 on
+    R9700, so that combo stays on the tested 0.5.2 wheel. Everything else uses
+    the 0.6.x line (pure-Python einops + packaging; no hard torch dep).
+    """
+    if (backend in ("amd", "rocm")
+            and (torch_ver or "").startswith("2.9.")
+            and (triton_ver or "").startswith("3.5.")):
+        return "fla-core==0.5.2"
+    return "fla-core>=0.6,<0.7"
+
+
 def _with_no_cache_dir(cmd):
     """pip/uv-pip install commands get --no-cache-dir (see InstallerAPI.run)."""
     cmd = [str(c) for c in cmd]
@@ -2942,6 +2956,19 @@ class InstallerAPI:
         if rc != 0:
             self.log("Triton for Windows unavailable. Crowd-v1.7 will use PyTorch DeltaNet.", "warn")
 
+    def _triton_version(self, py: str) -> str:
+        """Read triton.__version__ inside the target venv, or empty string."""
+        rc, out = run_capture([
+            py, "-c",
+            "import triton; print('TRITON_VER=' + str(getattr(triton, '__version__', '')))",
+        ])
+        if rc != 0:
+            return ""
+        for line in out.splitlines():
+            if line.startswith("TRITON_VER="):
+                return line.split("=", 1)[1].strip()
+        return ""
+
     def install_extras(self):
         py = str(self.installed_venv_py)
         # Safety net: install_requirements already pins for torch < 2.6, but
@@ -2960,8 +2987,14 @@ class InstallerAPI:
                 )
             if self.backend == "nvidia" and self.os_name == "Windows":
                 self._windows_triton(py)
-            self.log("Installing fla-core (fused Gated DeltaNet kernels)...")
-            rc = self.run([py, "-m", "pip", "install", "fla-core>=0.6,<0.7"], check=False)
+            triton_ver = (
+                self._triton_version(py)
+                if self.backend in ("amd", "rocm") and (self.torch_ver or "").startswith("2.9.")
+                else ""
+            )
+            fla_spec = _fla_core_spec(self.backend, self.torch_ver, triton_ver)
+            self.log(f"Installing {fla_spec} (fused Gated DeltaNet kernels)...")
+            rc = self.run([py, "-m", "pip", "install", fla_spec], check=False)
             if rc != 0:
                 self.log(
                     "fla-core failed (fused DeltaNet unavailable). Client will fall back "

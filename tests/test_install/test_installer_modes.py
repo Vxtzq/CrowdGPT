@@ -595,6 +595,50 @@ class InstallExtrasTest(unittest.TestCase):
         api.install_extras()
         self.assertTrue(any(level == "warn" and "fla-core" in msg for level, msg in logs))
 
+    def test_fla_core_spec_matches_rocm_29_triton_35_rule(self):
+        self.assertEqual(
+            installer._fla_core_spec("amd", "2.9.1+rocm7.2.3.gitebc02d69", "3.5.1+rocm7.2.3"),
+            "fla-core==0.5.2",
+        )
+        self.assertEqual(
+            installer._fla_core_spec("rocm", "2.9.0+rocm7.2", "3.5.0"),
+            "fla-core==0.5.2",
+        )
+        for backend, torch_ver, triton_ver in (
+            ("amd", "2.9.1+rocm7.2", "3.8.0"),
+            ("amd", "2.9.1+rocm7.2", ""),
+            ("amd", "2.10.0+rocm7.2.4", "3.5.1"),
+            ("nvidia", "2.9.1+cu128", "3.5.1"),
+        ):
+            with self.subTest(backend=backend, torch=torch_ver, triton=triton_ver):
+                self.assertEqual(
+                    installer._fla_core_spec(backend, torch_ver, triton_ver),
+                    "fla-core>=0.6,<0.7",
+                )
+
+    def test_amd_rocm_29_installs_fla_core_052_only_with_triton_35(self):
+        cases = (
+            ((0, "TRITON_VER=3.5.1+rocm7.2.3\nUserWarning: noisy stderr\n"), "fla-core==0.5.2"),
+            ((0, "TRITON_VER=3.8.0\n"), "fla-core>=0.6,<0.7"),
+            ((1, "ModuleNotFoundError: No module named 'triton'\n"), "fla-core>=0.6,<0.7"),
+        )
+        for probe_result, expected in cases:
+            with self.subTest(probe=probe_result, expected=expected):
+                api = object.__new__(installer.InstallerAPI)
+                api.os_name = "Linux"
+                api.backend = "amd"
+                api.torch_ver = "2.9.1+rocm7.2.3.gitebc02d69"
+                api.installed_venv_py = Path("/venv/bin/python")
+                calls = []
+                api.log = lambda *a, **k: None
+                api.run = lambda cmd, check=True: calls.append((cmd, check)) or 0
+                with mock.patch.object(installer, "run_capture", return_value=probe_result) as probe:
+                    api.install_extras()
+                probe.assert_called_once()
+                pkgs = [cmd[-1] for cmd, _ in calls]
+                self.assertEqual(pkgs, ["bitsandbytes", expected])
+                self.assertTrue(all(check is False for _, check in calls))
+
     def test_cpu_backend_skips_gpu_extras(self):
         api = object.__new__(installer.InstallerAPI)
         api.backend = "cpu"
