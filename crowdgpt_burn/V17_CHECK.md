@@ -2,7 +2,7 @@
 
 The default remains Crowd v1.6. Enable v1.7 explicitly with `--v17` on `crowdgpt-burn run` or `crowdgpt-burn task`. The normal Python launcher passes this flag when `CROWDGPT_BURN_V17=1` is set and a Burn backend is selected. Use `CROWDGPT_BURN_BIN` to point the launcher at the newly built executable. An old binary cannot run a v1.7 task. A server setting alone cannot install the binary.
 
-**Keep this experimental build on an isolated coordinator until full-context GPU tests pass.** The offline commands below never request a task or upload a delta. A command using `run` participates in training and submits updates.
+**Keep this experimental build on an isolated coordinator until paired multi-update tests pass.** The offline commands below never request a task or upload a delta. A command using `run` participates in training and submits updates.
 
 ## Supported tasks
 
@@ -47,6 +47,28 @@ For a separate hardware check with the same test, use a slice with at least 4097
 - The small full-depth model uses width 32, a 128-token vocabulary and two 17-position examples. Across 286 tensors the full graph's relative gradient error against Python was 0.0000164. The checkpointed trainer's one-step update differed by 0.041% in relative L2 at LR 0.0004. All 301 real-shard batch pairs matched the Python hashes.
 - On a full-size v1.7 checkpoint rounded to BF16, CPU training at LR 0.0004 for one 16-position step gave loss 1.612972 in Burn and 1.612932 in PyTorch. The two decoded SPK3 core updates had cosine 0.99874, norm ratio 0.999995 and 99.89% index overlap. Both moved the Engram gate by +0.000400007. The server decoder read 41,457,553 entries including all 151,441 controls. Its Q4 decoder also read 30 Engram rows of width 512.
 - Earlier component checks on an AMD Radeon AI PRO R9700 with ROCm passed 11 DeltaNet forward/backward cases and the small full-graph model. The long DeltaNet case used two heads of width 16. The width-96 case used 129 positions. These checks predate the checkpointed trainer.
+
+## Full-context ROCm replay, 22 December 2026
+
+The first 4096-position FP32 run returned non-finite loss. Repeated squaring
+in the Gated DeltaNet triangular solve overflowed for strongly correlated
+keys. The new blockwise inverse avoids those high matrix powers. A regression
+test checks the outputs and gradients against a direct recurrence for
+143 repeated keys, spanning two chunks and a partial chunk.
+
+On one AMD Radeon AI PRO R9700, a single offline 4096-position training step
+with batch size one completed forward, backward, AdamW and SPK3 encoding.
+Burn loss was 4.754341 versus 4.754323 in PyTorch FP32. The decoded core
+updates had cosine 0.998725, norm ratio 0.999986 and 99.86% index overlap.
+Both moved the Engram gate by +0.000400007. The server decoder read 151,441
+finite controls and 5,965 finite Q4 rows. The Q4 codec selects rows by mass.
+This check did not establish per-row numerical equivalence.
+
+The test took 601 seconds end to end. Sampled peaks were 5.15 GiB of device
+memory and 13.01 GiB of host RSS. This single test includes startup costs
+and cannot predict sustained throughput. No live task was requested and
+no update was uploaded. The Rust suite passed 117 tests with this hardware
+test run separately.
 
 ## Before general release
 

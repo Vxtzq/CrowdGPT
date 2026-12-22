@@ -161,28 +161,41 @@ fn gated_delta(
             .clamp(-20., 20.)
             .exp();
         let k_t = k.clone().swap_dims(1, 2);
-        // Solve (I+L) Y=R for strictly lower triangular L. Each factor
-        // doubles the number of diagonals solved. After ceil(log2(n)) factors
-        // the next power is zero, including for a short final chunk.
-        let mut power = k
+        // Invert the unit lower triangular system by merging adjacent diagonal
+        // blocks. For each pair, the new lower left block is -D^-1 C A^-1.
+        // Forming high powers of L can overflow on correlated keys in FP32.
+        let mut inv = causal.clone().sub(strict.clone());
+        let neg_l = k
             .clone()
             .matmul(k_t.clone())
             .mul(strict)
             .mul(decay.clone())
             .mul(beta.clone())
             .neg();
-        let a = cumulative.clone().exp();
-        let mut y = v
-            .sub(k.clone().matmul(state.clone()).mul(a.clone()))
-            .mul(beta);
         let mut width = 1;
         while width < n {
-            y = y.clone().add(power.clone().matmul(y));
+            let links: Vec<f32> = (0..n * n)
+                .map(|i| {
+                    let (r, c) = (i / n / width, i % n / width);
+                    if r % 2 == 1 && c + 1 == r { 1. } else { 0. }
+                })
+                .collect();
+            let off = neg_l
+                .clone()
+                .mul(constant(&links, &device).reshape([1, n, n]));
+            let update = if width == 1 {
+                off
+            } else {
+                inv.clone().matmul(off).matmul(inv.clone())
+            };
+            inv = inv.add(update);
             width *= 2;
-            if width < n {
-                power = power.clone().matmul(power);
-            }
         }
+        let a = cumulative.clone().exp();
+        let y = inv.matmul(
+            v.sub(k.clone().matmul(state.clone()).mul(a.clone()))
+                .mul(beta),
+        );
         let local = q
             .clone()
             .matmul(k_t)
@@ -395,6 +408,36 @@ mod tests {
             expected = 0.6 * expected + 0.25;
             assert!((y[i] - expected).abs() < 1e-5);
             assert!((dv[n - 1 - i] - expected).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn correlated_keys_remain_stable_through_full_chunks_and_tail() {
+        let device = Device::flex();
+        let n = 143;
+        let sequence = |v| constant(&vec![v; n], &device).reshape([1, n, 1]);
+        let values = sequence(1.0).require_grad();
+        // Identical unit keys and a large update gate stress the triangular solve.
+        // The direct scalar recurrence is contractive, including across chunks.
+        let out = gated_delta(
+            sequence(1.0),
+            sequence(1.0),
+            values.clone(),
+            sequence(0.99_f32.ln()),
+            sequence(0.92),
+        );
+        let mut gradients = out.clone().sum().backward();
+        let dv = download(values.grad_remove(&mut gradients).unwrap());
+        let y = download(out.inner());
+        let mut expected = 0.0;
+        for i in 0..n {
+            expected = 0.99 * (1.0 - 0.92) * expected + 0.92;
+            assert!((y[i] - expected).abs() < 2e-5, "output {i}: {}", y[i]);
+            assert!(
+                (dv[n - 1 - i] - expected).abs() < 2e-5,
+                "gradient {i}: {}",
+                dv[n - 1 - i]
+            );
         }
     }
 }
