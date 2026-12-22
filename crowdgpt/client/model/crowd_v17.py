@@ -31,7 +31,10 @@ except Exception:
 
 def _v17_parse_version_tuple(ver):
     parts = []
-    for tok in str(ver or "").split("."):
+    # Strip PEP 440 local version suffix (e.g. "+rocm7.2.4", "+cu128.1") so dotted
+    # build tags never leak into the numeric version tuple.
+    base = str(ver or "").split("+", 1)[0]
+    for tok in base.split("."):
         num = ""
         for ch in tok:
             if ch.isdigit():
@@ -43,11 +46,19 @@ def _v17_parse_version_tuple(ver):
     return tuple(parts)
 
 
+def _v17_version_at_least(ver, minimum):
+    parsed = _v17_parse_version_tuple(ver)
+    n = max(len(parsed), len(minimum))
+    return (parsed + (0,) * (n - len(parsed))) >= (minimum + (0,) * (n - len(minimum)))
+
+
 def _v17_fla_compatible_for_device(device=None):
     """True when fused fla-core Triton Gated DeltaNet is safe on ``device``.
 
-    On NVIDIA Blackwell (sm_100+ / sm_120+), Triton < 3.7.1 raises illegal memory access
-    inside ``chunk_gated_delta_rule``; those setups automatically stay on pure-PyTorch.
+    Requires Triton >= 3.3.0 (fla-core's supported minimum; older builds such as
+    triton-windows 3.2.0 warn and can fail). On NVIDIA Blackwell (sm_100+ / sm_120+),
+    Triton < 3.7.1 raises illegal memory access inside ``chunk_gated_delta_rule``;
+    those setups automatically stay on pure-PyTorch.
     """
     global _FLA_DELTANET_FAILED
     dev = device_state.train_device if device is None else device
@@ -55,17 +66,20 @@ def _v17_fla_compatible_for_device(device=None):
         return False
     if os.environ.get("CROWD_V1_7_DISABLE_FLA", "0").strip().lower() in ("1", "true", "yes"):
         return False
-    if getattr(torch.version, "hip", None) is None:
-        try:
-            cc_major, _ = torch.cuda.get_device_capability(dev)
-            if cc_major >= 10:
-                import triton  # type: ignore
-                if _v17_parse_version_tuple(getattr(triton, "__version__", "0.0.0")) < (3, 7, 1):
-                    _FLA_DELTANET_FAILED = True
-                    return False
-        except Exception:
+    try:
+        import triton  # type: ignore
+        triton_ver = getattr(triton, "__version__", "0.0.0")
+        if not _v17_version_at_least(triton_ver, (3, 3, 0)):
             _FLA_DELTANET_FAILED = True
             return False
+        if getattr(torch.version, "hip", None) is None:
+            cc_major, _ = torch.cuda.get_device_capability(dev)
+            if cc_major >= 10 and not _v17_version_at_least(triton_ver, (3, 7, 1)):
+                _FLA_DELTANET_FAILED = True
+                return False
+    except Exception:
+        _FLA_DELTANET_FAILED = True
+        return False
     return True
 
 
@@ -706,7 +720,7 @@ def _v17_plan_placement(cfg, device, backend_name, budget_gb, bs=1, sl=4096,
 
 
 def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, engram_on_gpu,
-                           bs, sl, u8, act_bytes, offload, budget_gb):
+                           bs, sl, u8, act_bytes, offload, budget_gb, deltanet_kernel=None):
     """Budget-aware selective activation checkpointing + un-checkpointed CE decision.
 
     Returns ``(ckpt_blocks, use_loss_ckpt)`` where ``ckpt_blocks`` in ``[0, n_eff]`` is how
@@ -745,9 +759,13 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
         use_loss_ckpt = spare <= ce_extra
         if not use_loss_ckpt:
             spare -= ce_extra
-        # Then budget how many effective blocks can skip recomputation. CrowdV17's 4096-ctx
-        # fused QKV/SwiGLU + FP32 Gated DeltaNet intermediates use ~2.5x the base estimate.
-        per_eff_block = int(2.5 * bs * sl * (10 * d + 2 * h_mlp) * cd)
+        # Then budget how many effective blocks can skip recomputation. Fused fla-core DeltaNet
+        # uses ~2.5x the base estimate; the pure-PyTorch fallback retains extra FP32 chunk
+        # intermediates in autograd across the 12 effective DeltaNet layers (~3.2x).
+        kernel = str(deltanet_kernel or "").strip().lower()
+        use_dn = bool(cfg.get("useDeltanet", True))
+        block_mult = 3.2 if (use_dn and kernel != "fla") else 2.5
+        per_eff_block = int(block_mult * bs * sl * (10 * d + 2 * h_mlp) * cd)
         unckpt = max(0, min(n_eff, int(spare // max(1, per_eff_block))))
         ckpt_blocks = max(0, n_eff - unckpt)
         return ckpt_blocks, use_loss_ckpt
@@ -845,11 +863,16 @@ class CrowdV17(nn.Module):
         self.engram_on_gpu = memory_estimate._engram_gpu_enabled(bn, device, bs, sl, _eng_u8) if config.ENGRAM_ACTIVE else False
         self.engram_device = device if self.engram_on_gpu else self.cpu_device
 
+        planned_act_bytes = act_bytes_override if act_bytes_override is not None else (2 if not is_cpu else 4)
+        planned_dn = self.deltanet_kernel
+        if planned_dn == "auto":
+            planned_dn = "fla" if (planned_act_bytes == 2 and _v17_fla_compatible_for_device(device)) else "torch"
         self.ckpt_blocks, self.use_loss_ckpt = _v17_initial_ckpt_plan(
             cfg, is_cpu, self.gpu_layers, self.n_layers, self.effective_layers,
             self.head_on_gpu, self.engram_on_gpu, bs, sl, _u8,
-            act_bytes_override if act_bytes_override is not None else (2 if not is_cpu else 4),
+            planned_act_bytes,
             self.optim_offload, device_state.memory_config.get("ram_gb", 0.0),
+            deltanet_kernel=planned_dn,
         )
         self.use_ckpt = self.ckpt_blocks > 0
         if not is_cpu:

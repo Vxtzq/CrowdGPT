@@ -13,6 +13,8 @@ sentencepiece
 tiktoken
 transformers
 safetensors
+# fused Triton Gated DeltaNet kernels for Crowd-v1.7 (optional; requires Triton >= 3.3)
+fla-core
 rich>=13.0.0
 psutil>=5.9.0
 pywebview

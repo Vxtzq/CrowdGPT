@@ -7,6 +7,8 @@ sentencepiece
 tiktoken
 transformers
 safetensors
+# fused Triton Gated DeltaNet kernels for Crowd-v1.7 (optional; requires Triton >= 3.3)
+fla-core
 numpy>=1.24.0
 requests>=2.28.0
 rich>=13.0.0
