@@ -91,6 +91,7 @@ class GuiSwitch(unittest.TestCase):
         self.api.stop_event = threading.Event()
         self.api.auth_token = "tok"; self.api.server_url = SERVER
         self.api.selected_backend = "cuda"; self.api.vram_gb = 0.0
+        self.api.no_tokenizer = True  # Keep the preview loader out of mocked training rounds.
         self.api.thread = None
         self.api._vram_file = tmp / "selected_vram.json"
         self.api._check_updates_between_rounds = mock.MagicMock()

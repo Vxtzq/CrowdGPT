@@ -26,7 +26,13 @@ use crate::net;
 use crate::view::{self, Overlay, Status};
 
 /// The repo of the files a task's `weights` names without an address.
-const MODEL_REPO: &str = "Vxtzq/Crowd-v1.6";
+fn model_repo(config: &ModelConfig) -> &'static str {
+    if config.is_v17() {
+        "CrowdGPT/Crowd-v1.7"
+    } else {
+        "Vxtzq/Crowd-v1.6"
+    }
+}
 const KEEP_PER_ROLE: usize = 1;
 const MAX_CACHE: u64 = 6 << 30;
 /// Age at which an unfinished download is dropped.
@@ -229,7 +235,7 @@ pub async fn from_hf(
         let info = &hf["files"][role.name()];
         let url = info["url"]
             .as_str()
-            .map_or_else(|| resolve_url(revision, role), str::to_owned);
+            .map_or_else(|| resolve_url(config, revision, role), str::to_owned);
         let (id, head_size) = identity(&direct, &url).await;
         let positive = |size: &u64| *size > 0;
         let size = match info["size"]
@@ -289,7 +295,7 @@ pub async fn from_hf(
 /// Downloads the model repo's newest files into `cache`, so that a task whose weights are on
 /// Hugging Face finds them there. It asks the coordinator nothing, so it takes no pool place.
 pub async fn prefetch(client: &Client, cache: &Path, config: &ModelConfig) -> Result<()> {
-    let url = format!("https://huggingface.co/api/models/{MODEL_REPO}");
+    let url = format!("https://huggingface.co/api/models/{}", model_repo(config));
     let response = client
         .get(url)
         .timeout(Duration::from_secs(15))
@@ -303,7 +309,7 @@ pub async fn prefetch(client: &Client, cache: &Path, config: &ModelConfig) -> Re
     let direct = net::builder().redirect(Policy::none()).build()?;
     fs::create_dir_all(cache)?;
     for (role, _) in roles(config) {
-        let url = resolve_url(revision, role);
+        let url = resolve_url(config, revision, role);
         let (id, size) = identity(&direct, &url).await;
         let size = size.filter(|&size| size > 0);
         let path = cache.join(blob_name(role, id.as_deref(), size, revision));
@@ -315,9 +321,10 @@ pub async fn prefetch(client: &Client, cache: &Path, config: &ModelConfig) -> Re
     Ok(())
 }
 
-fn resolve_url(revision: &str, role: Role) -> String {
+fn resolve_url(config: &ModelConfig, revision: &str, role: Role) -> String {
     format!(
-        "https://huggingface.co/{MODEL_REPO}/resolve/{revision}/{}",
+        "https://huggingface.co/{}/resolve/{revision}/{}",
+        model_repo(config),
         role.file()
     )
 }

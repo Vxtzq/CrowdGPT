@@ -364,6 +364,7 @@ impl Choice {
 
 /// `--vram-gb` and `--layout`.
 #[derive(Clone, Copy, clap::Args)]
+#[group(id = "PlacementArgs")]
 pub struct Args {
     /// At most this much GPU memory to plan with, in GB; it is measured, as client.py does.
     /// The coordinator gives a pool 500 steps per 8 GB of its smallest member's
