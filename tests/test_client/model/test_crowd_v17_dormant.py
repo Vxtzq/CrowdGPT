@@ -659,6 +659,59 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             post.assert_called_once()
             stop.wait.assert_called_once_with(1)
 
+    def test_v17_hf_failure_never_requests_an_inline_model(self):
+        import threading
+        from unittest import mock
+
+        md = {"taskId": "round_3_p99", "globalStep": 0, "modelConfig": _small_v17_cfg(),
+              "weights": {"source": "huggingface"}}
+        server = "https://coord.example"
+        stop = threading.Event()
+        emit = mock.Mock()
+        with mock.patch.object(C.round_wait, "wait_for_round", return_value={"current_round": 3}), \
+             mock.patch.object(C.heartbeat, "HeartbeatManager") as heartbeat, \
+             mock.patch.object(C.device_state, "train_backend", "CPU"), \
+             mock.patch.object(C.config, "USE_HF_WEIGHTS", True), \
+             mock.patch.object(C.config, "ENGRAM_ACTIVE", True), \
+             mock.patch.object(C.task_fetch, "fetch_task_metadata", return_value=md), \
+             mock.patch.object(C.weights, "fetch_weights_from_hf") as download, \
+             mock.patch.object(C.task_fetch, "fetch_task", return_value=(None, None)) as stream, \
+             mock.patch.object(C.transport, "_release_task_on_coordinator", return_value=False) as release, \
+             mock.patch.object(C.hf_cache, "prune_hf_cache"):
+            heartbeat.return_value.close.return_value = None
+            heartbeat.return_value.should_stop.return_value = False
+
+            def run():
+                C.rounds.run_single_round_wrapper(server, None, stop, emit)
+
+            download.side_effect = TimeoutError("timed out at https://example.com/signed")
+            with self.assertRaisesRegex(RuntimeError, "Skipping coordinator download") as failed:
+                run()
+            self.assertNotIn("signed", str(failed.exception))
+            self.assertEqual(release.call_args.args[2], md["taskId"])
+            download.side_effect = None
+            download.return_value = (torch.zeros(1), None)
+            with self.assertRaisesRegex(RuntimeError, "Incomplete Hugging Face weights"):
+                run()
+            self.assertEqual(release.call_count, 2)
+            stream.assert_not_called()
+
+            download.side_effect = C.errors.AuthRejected()
+            with self.assertRaises(C.errors.AuthRejected):
+                run()
+            stream.assert_not_called()
+            self.assertEqual(release.call_count, 2)
+
+            md["weights"] = {"source": "coordinator"}
+            run()
+            stream.assert_called_once()
+            md["modelConfig"] = {"modelVersion": "v1.6"}
+            md["weights"] = {"source": "huggingface"}
+            download.side_effect = TimeoutError()
+            run()
+            self.assertEqual(stream.call_count, 2)
+            self.assertEqual(release.call_count, 2)
+
     def test_cohort_kernel_abort_releases_task_and_switches_to_torch(self):
         import threading
         from unittest import mock

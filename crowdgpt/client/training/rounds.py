@@ -73,13 +73,29 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         _weights_t0 = time.monotonic()
         if config.USE_HF_WEIGHTS:
             wcfg = md.get("weights") or {}
+            v17_task = crowd_v17._is_v17_model_cfg(md.get("modelConfig")) or crowd_v17._is_v17_model_cfg(md)
             if wcfg.get("source") == "huggingface":
                 try:
                     emit('log', "Checking weights on Hugging Face..."); iw, ie = weights.fetch_weights_from_hf(md, se, emit)
-                    hf_cache.prune_hf_cache(log_fn=lambda m: emit('log', m))
-                except (KeyboardInterrupt, errors.AuthRejected): raise
+                    if iw is None or (config.ENGRAM_ACTIVE and ie is None):
+                        raise RuntimeError("Incomplete Hugging Face weights")
+                except (KeyboardInterrupt, errors.AuthRejected, errors.CoordinatorRejected): raise
                 except Exception as e:
+                    if v17_task:
+                        # The HF downloader already retries and resumes. Do not
+                        # turn a failed pinned revision into a second /fl/task
+                        # request streaming ~2 GB per peer from the coordinator.
+                        transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
+                        detail = str(e).split("https://", 1)[0].split("http://", 1)[0][:180]
+                        raise RuntimeError(
+                            f"v1.7 Hugging Face weights failed ({type(e).__name__}: {detail}). "
+                            "Skipping coordinator download for this task."
+                        ) from None
                     emit('log', f"Hugging Face weight download failed: {e}"); emit('log', "Falling back to coordinator weight stream..."); iw = ie = None
+                else:
+                    hf_cache.prune_hf_cache(log_fn=lambda m: emit('log', m))
+            elif v17_task:
+                emit("log", "[CrowdV17] Task has no Hugging Face weights. Coordinator stream required.")
         if iw is None or (config.ENGRAM_ACTIVE and ie is None):
             emit('log', "Downloading weights from coordinator...")
             md, wb = task_fetch.fetch_task(srv, h, "bf16", se, emit, hb=hb)
