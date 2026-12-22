@@ -12,7 +12,7 @@
 <link rel="icon" type="image/svg+xml" href="../static/icon.svg">
 <script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
 <script>try{const d=document.documentElement,h=d.lang.slice(0,2),f=c=>document.querySelector('link[rel=alternate][hreflang^=\''+c+'\']');let w=localStorage.getItem('lang');if(!w&&h==='en')for(const l of navigator.languages||[]){const c=l.slice(0,2).toLowerCase();if(c==='en'||f(c)){w=c;break}}const a=w&&w!==h&&f(w);if(a)location.replace(d.dataset.root+new URL(a.href).pathname.slice(1)+'index.html'+location.search+location.hash)}catch{}</script>
-<link rel="stylesheet" href="../static/site.css?v=fbc563303ea1">
+<link rel="stylesheet" href="../static/site.css?v=hourly1">
 </head>
 <body data-goal-total="500" class="home">
 <a class="skip" href="#main">跳到正文</a>
@@ -30,11 +30,12 @@
 </section>
 
 <section class="in"><dl class="tiles">
-<div><dt>每秒 token 数</dt><dd data-n="tps">–</dd></div>
-<div><dt>当前活跃的 GPU</dt><dd data-n="computers">–</dd></div>
+<div><dt>已提交 token/秒</dt><dd data-n="submitted-tps">–</dd></div>
+<div><dt>已验证 token/秒</dt><dd data-n="tps">–</dd></div>
+<div><dt>最近 <span data-n="client-minutes">15</span> 分钟的客户端</dt><dd data-n="computers">–</dd></div>
 <div><dt>已处理的 token</dt><dd data-n="tokens-short">–</dd></div>
 <div><dt>训练损失</dt><dd data-n="loss">–</dd></div>
-</dl><p class="tiles-when"><span data-n="when">正在加载数据</span>。<a href="../zh/network/index.html">查看网络</a></p></section>
+</dl><p class="tiles-when">速率按过去一小时内双方的工作量计算。提交量在收到时计入，验证量在小组通过验证时计入。≈ 表示估算值。 <span data-n="when">正在加载数据</span>。<a href="../zh/network/index.html">查看网络</a></p></section>
 
 <section class="part wash" id="where">
 <h2>电脑都在哪里</h2>
@@ -101,6 +102,7 @@
 <script src="../static/lang/zh.js"></script>
 <script src="../static/data/guess.js"></script>
 <script src="../static/data/map.js"></script>
-<script src="../static/site.js?v=6679799031739"></script>
+<script src="../static/rates.js?v=hourly1"></script>
+<script src="../static/site.js?v=hourly1"></script>
 </body>
 </html>

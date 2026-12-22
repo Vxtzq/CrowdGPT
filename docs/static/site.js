@@ -102,7 +102,12 @@ const draw = () => { for (const v of views) try { v(D) } catch (e) { console.err
 const refresh = async () => {
   try {
     const get = async p => { const r = await fetch(API + p, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw Error(p + ' ' + r.status); return r.json() }
-    const [stats, loss, geo, log, ever] = await Promise.all([get('/api/stats'), get('/api/loss_history?rounds=5000'), get('/api/geo?mode=active'), get('/api/public_log'), get('/api/geo?mode=all_time')])
+    const pendingStats = get('/api/stats')
+    // Request the longer event history only when legacy counters need it.
+    const pendingLog = $('[data-n="submitted-tps"]')
+      ? pendingStats.then(s => get(s.throughput?.submittedTokens == null ? '/api/public_log?limit=2000' : '/api/public_log'))
+      : get('/api/public_log')
+    const [stats, loss, geo, log, ever] = await Promise.all([pendingStats, get('/api/loss_history?rounds=5000'), get('/api/geo?mode=active'), pendingLog, get('/api/geo?mode=all_time')])
     if (!stats?.matchmaking) throw Error('the answer has no tasks in it')
     const pools = Array.isArray(loss?.pools) ? loss.pools : [], rounds = Array.isArray(loss?.rounds) ? loss.rounds : []
     D = { at: Date.now() / 1000, stats, pools, rounds, geo, ever: Object.keys(ever?.by_alpha2 || {}), log: Array.isArray(log?.events) ? log.events : [], live: true }; draw()
@@ -165,11 +170,19 @@ views.push(d => {
   const firstVal = r.length ? startOf(r) : hist.length ? hist[0] : null
   put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', lastVal != null ? num(lastVal, 2, 2) : '–'); put('loss-first', firstVal != null ? num(firstVal, 2, 2) : '–'); put('choices', lastVal != null ? num(perplexity(lastVal)) : '–'); put('choices-first', firstVal != null ? num(perplexity(firstVal)) : '–')
   put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : tr('The server can’t be reached right now. Try again in a moment.'))
-  // speed across the network: the tokens of the pools merged in the last hour, over that time, to 3 figures, in K or M
-  const hr = d.pools.filter(p => d.at - p.ts <= 3600), tps = hr.length > 1 ? Math.round(hr.reduce((a, p) => a + (p.tokens || 0), 0) / Math.max(60, d.at - hr[0].ts)) : 0
   const sig3 = n => { const p = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 2); return Math.round(n / p) * p }
   const rate = n => { const s = sig3(n); return s >= 1e6 ? num(s / 1e6, s >= 1e8 ? 0 : s >= 1e7 ? 1 : 2) + 'M' : s >= 1e3 ? num(s / 1e3, s >= 1e5 ? 0 : s >= 1e4 ? 1 : 2) + 'K' : num(s) }
-  put('tps', tps ? rate(tps) : '–')
+  if ($('[data-n="submitted-tps"]') && window.CrowdRates) {
+    const { submitted, checked } = window.CrowdRates.hourly(d.stats, d.pools, d.log, d.at)
+    const display = metric => {
+      if (metric == null) return '–'
+      const value = metric.value > 0 && metric.value < 1 ? '<1' : rate(Math.round(metric.value))
+      return (metric.estimate ? '≈' : '') + value
+    }
+    put('submitted-tps', display(submitted))
+    put('tps', display(checked))
+    put('client-minutes', num((d.stats.activeClientWindowSeconds ?? 900) / 60))
+  }
   for (const e of $$('[data-n="map-total"]')) e.textContent = tr('{n} computers in {countries} countries, training now', { n: num(d.stats.activeGpus), countries: num(placed(d).length) })
 })
 
@@ -327,11 +340,16 @@ const lb = $('#lb'); if (lb && window.PEOPLE) {
   Promise.all([get('/api/leaderboard/daily?days=1&limit=1000'), get('/api/leaderboard/daily?days=7&limit=1000'), get('/api/leaderboard')]).then(([a, b, c]) => { P.day = a.leaderboard.map(row); P.week = b.leaderboard.map(row); P.all = c.map(row).sort((x, y) => y[1] - x[1]) }).catch(e => console.info('Showing the saved list:', e.message)).finally(() => { ready = true; list() })
   // speed per person from the public log: tokens a second of each result, from its pool's start to its
   // delivery (the same figure the console shows), the mean over the results the log still holds
-  get('/api/public_log?limit=2000').then(d => {
+  Promise.all([get('/api/public_log?limit=2000'), get('/api/stats').catch(() => null)]).then(([d, stats]) => {
     const pools = new Map(), got = new Map()
     for (const e of d.events || []) {
       if (e.type === 'pool_start') pools.set(e.pool, e)
-      else if (e.type === 'submission') { const p = pools.get(e.pool); if (!p || !p.steps) continue; const dt = e.ts - p.ts; if (dt > 0) { if (!got.has(e.user)) got.set(e.user, []); got.get(e.user).push(p.steps * 4096 / dt) } }
+      else if (e.type === 'submission') {
+        const p = pools.get(e.pool), count = window.CrowdRates.work(p, e, stats)
+        if (!p || !count || e.ts <= p.ts) continue
+        if (!got.has(e.user)) got.set(e.user, [])
+        got.get(e.user).push(count / (e.ts - p.ts))
+      }
     }
     for (const [u, a] of got) speeds[u] = [Math.round(a.reduce((s, x) => s + x, 0) / a.length), a.length]
   }).catch(() => {}).finally(() => { speedReady = true; if (measure === 'speed') list() })
