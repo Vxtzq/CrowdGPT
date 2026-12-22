@@ -687,6 +687,148 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         self.assertEqual(ckpt_80, 0)
         self.assertFalse(loss_ckpt_80)
 
+    def test_v17_initial_ckpt_plan_budgets_higher_for_pure_torch_deltanet(self):
+        full_cfg = {
+            "dim": 1536, "mlpHidden": 4352, "vocabSize": 65536, "mtpWeight": 0.2,
+            "useDeltanet": True,
+        }
+        # At 46 GB (bf16, fp32 AdamW, with Z-loss + MTP), fla fits uncheckpointed while
+        # pure-PyTorch DeltaNet reserves selective checkpointing for its extra intermediates.
+        ckpt_fla, loss_fla = C.crowd_v17._v17_initial_ckpt_plan(
+            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+            u8=False, act_bytes=2, offload=False, budget_gb=46.0,
+            deltanet_kernel="fla",
+        )
+        ckpt_torch, loss_torch = C.crowd_v17._v17_initial_ckpt_plan(
+            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+            u8=False, act_bytes=2, offload=False, budget_gb=46.0,
+            deltanet_kernel="torch",
+        )
+        self.assertEqual(ckpt_fla, 0)
+        self.assertFalse(loss_fla)
+        self.assertGreater(ckpt_torch, 0)
+        self.assertLess(ckpt_torch, 28)
+        self.assertFalse(loss_torch)
+
+        # At 43.44 GB (e.g. 48 GB ROCm card budget), pure-PyTorch DeltaNet budgets strictly more checkpointed blocks.
+        ckpt_43_fla, _ = C.crowd_v17._v17_initial_ckpt_plan(
+            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+            u8=False, act_bytes=2, offload=False, budget_gb=43.44,
+            deltanet_kernel="fla",
+        )
+        ckpt_43_torch, _ = C.crowd_v17._v17_initial_ckpt_plan(
+            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+            u8=False, act_bytes=2, offload=False, budget_gb=43.44,
+            deltanet_kernel="torch",
+        )
+        self.assertGreater(ckpt_43_torch, ckpt_43_fla)
+
+        ckpt_30_fla, _ = C.crowd_v17._v17_initial_ckpt_plan(
+            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+            u8=True, act_bytes=2, offload=False, budget_gb=30.0,
+            deltanet_kernel="fla",
+        )
+        ckpt_30_torch, _ = C.crowd_v17._v17_initial_ckpt_plan(
+            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
+            u8=True, act_bytes=2, offload=False, budget_gb=30.0,
+            deltanet_kernel="torch",
+        )
+        self.assertGreater(ckpt_30_torch, ckpt_30_fla)
+
+    def test_v17_fla_requires_triton_3_3_and_blackwell_3_7_1(self):
+        fake_dev = type("_FakeCudaDev", (), {"type": "cuda"})()
+        cases = [
+            # (triton_ver, hip_ver, cc, expected)
+            ("3.2.0.post21", None, (8, 9), False),
+            ("3.2.0", "7.2.4", (11, 0), False),
+            ("3.3", None, (8, 9), True),
+            ("3.6.0+rocm7.2.4.git4ed88892", "7.2.4", (11, 0), True),
+            ("3.6.0", None, (10, 0), False),
+            ("3.7+cu128.1", None, (10, 0), False),
+            ("3.7.1", None, (10, 0), True),
+            ("3.7.1", None, (12, 0), True),
+        ]
+        old_has = C.crowd_v17._HAS_FLA_DELTANET
+        old_failed = C.crowd_v17._FLA_DELTANET_FAILED
+        old_hip = getattr(torch.version, "hip", None)
+        old_disable = os.environ.pop("CROWD_V1_7_DISABLE_FLA", None)
+        try:
+            C.crowd_v17._HAS_FLA_DELTANET = True
+            for triton_ver, hip_ver, cc, expected in cases:
+                with self.subTest(triton=triton_ver, hip=hip_ver, cc=cc):
+                    C.crowd_v17._FLA_DELTANET_FAILED = False
+                    torch.version.hip = hip_ver
+                    fake_triton = type("triton", (), {"__version__": triton_ver})()
+                    with mock.patch.dict(sys.modules, {"triton": fake_triton}), \
+                         mock.patch.object(torch.cuda, "get_device_capability", return_value=cc):
+                        got = C.crowd_v17._v17_fla_compatible_for_device(fake_dev)
+                    self.assertIs(got, expected)
+                    self.assertIs(C.crowd_v17._FLA_DELTANET_FAILED, not expected)
+
+            # Missing triton module disables fla safely
+            C.crowd_v17._FLA_DELTANET_FAILED = False
+            torch.version.hip = None
+            with mock.patch.dict(sys.modules, {"triton": None}):
+                self.assertFalse(C.crowd_v17._v17_fla_compatible_for_device(fake_dev))
+                self.assertTrue(C.crowd_v17._FLA_DELTANET_FAILED)
+        finally:
+            C.crowd_v17._HAS_FLA_DELTANET = old_has
+            C.crowd_v17._FLA_DELTANET_FAILED = old_failed
+            torch.version.hip = old_hip
+            if old_disable is not None:
+                os.environ["CROWD_V1_7_DISABLE_FLA"] = old_disable
+
+    def test_v17_oom_steps_up_checkpointing_gradually_before_ladder(self):
+        cfg = _small_v17_cfg()
+        model = C.crowd_v17.CrowdV17(
+            "CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=32, deltanet_kernel="torch",
+        )
+        model.effective_layers = 28
+        model.ckpt_blocks = 0
+        model.use_ckpt = False
+        model.use_loss_ckpt = False
+        ladder = mock.Mock(loss_chunk=32, stage=1)
+        ladder.step_down.return_value = True
+        x = torch.randint(0, 64, (1, 8), dtype=torch.long)
+        states = []
+
+        def forward(m, bx, by, sl, ua, ad, scale, preview, loss_chunk):
+            states.append((m.ckpt_blocks, m.use_ckpt, m.use_loss_ckpt))
+            if len(states) <= 4:
+                raise torch.cuda.OutOfMemoryError("HIP out of memory")
+            return (m.engram.gate * scale).sum(), []
+
+        with mock.patch.object(C.cross_entropy, "_fwl", side_effect=forward):
+            C.trainstep._train_step_safe(model, x, x, 8, False, None, 1.0, False, ladder, mock.Mock())
+
+        self.assertEqual(states, [
+            (0, False, False),   # initial attempt
+            (0, False, True),    # step 1: enable loss checkpointing first
+            (14, True, True),    # step 2: half-block checkpointing
+            (28, True, True),    # step 3: full checkpointing
+            (28, True, True),    # step 4: after ladder.step_down
+        ])
+        ladder.step_down.assert_called_once()
+
+        # Starting near half (10/28 with loss_ckpt already on) jumps straight to full 28/28
+        model.ckpt_blocks = 10
+        model.use_ckpt = True
+        model.use_loss_ckpt = True
+        ladder.reset_mock()
+        states.clear()
+
+        def forward_near_half(m, bx, by, sl, ua, ad, scale, preview, loss_chunk):
+            states.append((m.ckpt_blocks, m.use_ckpt, m.use_loss_ckpt))
+            if len(states) == 1:
+                raise torch.cuda.OutOfMemoryError("HIP out of memory")
+            return (m.engram.gate * scale).sum(), []
+
+        with mock.patch.object(C.cross_entropy, "_fwl", side_effect=forward_near_half):
+            C.trainstep._train_step_safe(model, x, x, 8, False, None, 1.0, False, ladder, mock.Mock())
+
+        self.assertEqual(states, [(10, True, True), (28, True, True)])
+        ladder.step_down.assert_not_called()
+
     def test_release_task_on_coordinator_posts_task_id_and_handles_errors(self):
         from unittest import mock
 

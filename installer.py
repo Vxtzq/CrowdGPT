@@ -2920,6 +2920,14 @@ class InstallerAPI:
                     "to adamw_fp32 — expect cross-check flags in mixed-optimizer pools.",
                     "warn",
                 )
+            self.log("Installing fla-core (fused Gated DeltaNet kernels)...")
+            rc = self.run([py, "-m", "pip", "install", "fla-core"], check=False)
+            if rc != 0:
+                self.log(
+                    "fla-core failed (fused DeltaNet unavailable). Client will fall back "
+                    "to pure-PyTorch DeltaNet.",
+                    "warn",
+                )
 
     # ---------- Burn (Flash) ----------
     def _burn_exe_name(self):

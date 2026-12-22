@@ -538,5 +538,46 @@ class EverythingModeTest(unittest.TestCase):
         self.assertEqual(calls, ["client.py"])
 
 
+class InstallExtrasTest(unittest.TestCase):
+    def test_gpu_backends_install_bitsandbytes_and_fla_core(self):
+        for backend in ("nvidia", "amd"):
+            with self.subTest(backend=backend):
+                api = object.__new__(installer.InstallerAPI)
+                api.backend = backend
+                api.torch_ver = "2.10.0"
+                api.installed_venv_py = Path("/venv/bin/python")
+                logs = []
+                calls = []
+                api.log = lambda msg, level="info": logs.append((level, msg))
+                api.run = lambda cmd, check=True: calls.append((cmd, check)) or 0
+                api.install_extras()
+                pkgs = [cmd[-1] for cmd, _ in calls]
+                self.assertEqual(pkgs, ["bitsandbytes", "fla-core"])
+                self.assertTrue(all(check is False for _, check in calls))
+                self.assertFalse(any(level == "warn" for level, _ in logs))
+
+    def test_fla_core_failure_warns_without_failing_install(self):
+        api = object.__new__(installer.InstallerAPI)
+        api.backend = "amd"
+        api.torch_ver = "2.10.0"
+        api.installed_venv_py = Path("/venv/bin/python")
+        logs = []
+        api.log = lambda msg, level="info": logs.append((level, msg))
+        api.run = lambda cmd, check=True: 1 if cmd[-1] == "fla-core" else 0
+        api.install_extras()
+        self.assertTrue(any(level == "warn" and "fla-core" in msg for level, msg in logs))
+
+    def test_cpu_backend_skips_gpu_extras(self):
+        api = object.__new__(installer.InstallerAPI)
+        api.backend = "cpu"
+        api.torch_ver = "2.10.0"
+        api.installed_venv_py = Path("/venv/bin/python")
+        calls = []
+        api.log = lambda *a, **k: None
+        api.run = lambda cmd, check=True: calls.append(cmd) or 0
+        api.install_extras()
+        self.assertEqual(calls, [])
+
+
 if __name__ == "__main__":
     unittest.main()
