@@ -4,6 +4,14 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.44 - 2026-12-22
+
+### New
+- Burn can now try Crowd v1.7 training in FP32 with `--v17` or `CROWDGPT_BURN_V17=1`. This experimental option is off by default (#395).
+
+### Fixed
+- Crowd v1.7 clients now preserve small updates to gates and normalisation weights when the coordinator requests SPK3 (#393).
+
 ## 4.43 - 2026-12-22
 
 ### Fixed
