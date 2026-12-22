@@ -212,7 +212,7 @@ const logBox = $('#log'); if (logBox) views.push(d => {
 })
 views.push(d => { const up = d.log.filter(e => e.type === 'hf_upload').sort((a, b) => a.ts - b.ts).at(-1); if (up) for (const e of $$('[data-n=published]')) e.textContent = tr('Last published on {t}, after {n} changes.', { t: clock(up.ts), n: num(up.step) }) })
 // ---- stars on GitHub, asked for at most once an hour
-const starred = $('[data-stars]'); if (starred) { const put = n => { starred.textContent = num(n); starred.setAttribute('aria-label', tr('{n} stars', { n: num(n) })); starred.hidden = false }, [n, at] = (store.get('stars') || '').split(' ').map(Number); if (n) put(n)
+const starred = $$('[data-stars]'); if (starred.length) { const put = n => { for (const s of starred) { s.textContent = num(n); s.setAttribute('aria-label', tr('{n} stars', { n: num(n) })); s.hidden = false } }, [n, at] = (store.get('stars') || '').split(' ').map(Number); if (n) put(n)
   if (!(Date.now() - at < 36e5)) fetch('https://api.github.com/repos/Vxtzq/CrowdGPT', { signal: AbortSignal.timeout(8000) }).then(r => r.ok ? r.json() : Promise.reject(Error(r.status))).then(d => { if (d.stargazers_count) { put(d.stargazers_count); store.set('stars', d.stargazers_count + ' ' + Date.now()) } }).catch(() => {}) }
 
 // ---- how much of the planned training is done, a hexagon per billion tokens
