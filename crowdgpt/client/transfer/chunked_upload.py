@@ -42,6 +42,9 @@ def _chunked_submit_once(srv, h, delta_path, meta, emit, se, chunk_size):
     if not 200 <= r.status_code < 300: return r
     j = r.json(); upload_id = j.get("uploadId")
     if not upload_id: raise RuntimeError("Server did not return uploadId")
+    # Only the coordinator that answered init knows this upload, and failover may have moved off `srv`.
+    answered_by = getattr(r, "url", None) or ""
+    if answered_by.endswith("/fl/submit/init"): srv = answered_by.removesuffix("/fl/submit/init")
     for idx in range(chunks):
         if se.is_set(): raise KeyboardInterrupt("Stop requested")
         start = idx * chunk_size; end = min(total, start + chunk_size)
