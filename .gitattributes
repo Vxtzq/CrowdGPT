@@ -2,5 +2,7 @@
 # docs/guides/release-signing.md): line ends must be LF in the repository and in every checkout.
 *.py text eol=lf
 client.html text eol=lf
+crowdgpt/client/model/v17_preview.txt text eol=lf linguist-generated=true
+crowdgpt/client/model/v17_preview.LICENSE text eol=lf
 docs/version.txt text eol=lf
 docs/version.txt.sig text eol=lf

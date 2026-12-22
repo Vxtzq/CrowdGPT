@@ -495,6 +495,25 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         self.assertFalse(m.head_on_gpu)
         self.assertFalse(m.engram_on_gpu)
 
+    def test_v17_training_preview_decodes_ids_without_changing_loss_or_matches(self):
+        x = torch.tensor([[45015, 29293, 50363, 198, 424, 3192, 325, 20, 424, 298]])
+        y = torch.tensor([[29293, 50363, 198, 424, 3192, 325, 20, 424, 298, 220]])
+        model = self._build_seeded(_small_v17_cfg())
+        hidden = torch.ones(1, 10, 1)
+        weight = torch.zeros(65536, 1)
+        weight[279] = 12.
+        with mock.patch.multiple(C.tokenizer, TOKENIZER_V17=None, PREVIEW_ENABLED=True), \
+                mock.patch.object(model, "forward_loss", return_value=(torch.tensor(7.), hidden, weight)):
+            C.tokenizer.start_v17_tokenizer_loader()
+            loss, cards = C.cross_entropy._fwl(model, x, y, 10, False, None, ls=0.5, preview=True)
+        self.assertEqual(loss.item(), 3.5)
+        self.assertEqual(len(cards), 1)
+        card = cards[0]
+        self.assertEqual(card["context"], "Quote Quick Reply **post g5** of")
+        self.assertEqual((card["pred"], card["target"]), ("the", "␠"))
+        self.assertEqual((card["pred_id"], card["target_id"], card["match"]), (279, 220, False))
+        self.assertAlmostEqual(card["prob"], float(weight.squeeze().softmax(0)[279]), places=5)
+
     def test_v17_preview_tokenizer_isolated_from_v16_qwen_tokenizer(self):
         class _FakeTok:
             def __init__(self, tag):

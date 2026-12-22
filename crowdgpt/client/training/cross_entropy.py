@@ -147,6 +147,8 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=config.LOSS_CHUN
                     start = max(0, p - 9); ctx_ids = x[b, start:p + 1].tolist(); target_id = int(y[b, p].item())
                     hidden = xe[b, p, :].unsqueeze(0).to(w.device, dtype=w.dtype); logits = F.linear(hidden, w).float()
                     probs = torch.softmax(logits[0], dim=-1); prob, pred = torch.max(probs, dim=0); pred_id = int(pred.item())
-                    cards.append({'context': tokenizer.decode_ids(ctx_ids, model_version=_pver), 'target': tokenizer.decode_one(target_id, model_version=_pver), 'pred': tokenizer.decode_one(pred_id, model_version=_pver), 'match': bool(pred_id == target_id), 'prob': jsonsafe.safe_float(prob.item()), 'target_id': int(target_id), 'pred_id': int(pred_id)})
+                    cards.append({**tokenizer.preview_text(ctx_ids, target_id, pred_id, _pver),
+                                  'match': bool(pred_id == target_id), 'prob': jsonsafe.safe_float(prob.item()),
+                                  'target_id': int(target_id), 'pred_id': int(pred_id)})
         except Exception: cards = []
     return lo * ls, cards

@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from crowdgpt.client.core import storage
+from crowdgpt.client.model import tokenizer
 
 log = logging.getLogger("client")
 
@@ -181,26 +182,6 @@ def setup_device_state(backend_name):
     device_state.train_device = None
 
 
-def _decode_ids(ids, max_chars=220):
-    from crowdgpt.client.model import tokenizer
-    tok = tokenizer.TOKENIZER
-    if tok is not None:
-        try:
-            text = tok.decode([int(i) for i in ids], skip_special_tokens=True)
-            text = " ".join(text.split())
-            if len(text) > max_chars:
-                text = text[:max_chars] + "…"
-            return text or "…"
-        except Exception:
-            pass
-    text = " ".join(f"#{int(i)}" for i in ids)
-    return text[:max_chars] + ("…" if len(text) > max_chars else "")
-
-
-def _decode_one(token_id):
-    return _decode_ids([int(token_id)], max_chars=32) or "␠"
-
-
 class _LineParser:
     _STATUS_RE = re.compile(r"\[status\]\s+(\w+)")
     _TRAIN_RE = re.compile(
@@ -210,8 +191,11 @@ class _LineParser:
     _ROUND_RE = re.compile(r"\bRound\s+(\d+)(?:/\d+)?\b")
     _LINE_RE = re.compile(r"^\d\d:\d\d:\d\d\s+\[(\w+)\]\s+(.*)$")
 
-    def __init__(self, emit):
+    def __init__(self, emit, model_version="v1.6"):
         self.emit = emit
+        self.model_version = model_version
+        if model_version == "v1.7":
+            tokenizer.start_v17_tokenizer_loader()
         self.round = 0
 
     def handle(self, line):
@@ -250,9 +234,7 @@ class _LineParser:
                     tid = int(c.get('target_id', 0))
                     pid = int(c.get('pred_id', 0))
                     cards.append({
-                        'context': _decode_ids(c.get('context_ids', [])),
-                        'target': _decode_one(tid),
-                        'pred': _decode_one(pid),
+                        **tokenizer.preview_text(c.get('context_ids', []), tid, pid, self.model_version),
                         'match': tid == pid,
                         'prob': c.get('prob', 0.0),
                         'target_id': tid,
@@ -341,7 +323,7 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
             time.sleep(0.15)
 
     threading.Thread(target=_watch, daemon=True, name="burn-stop-watch").start()
-    parser = _LineParser(emit)
+    parser = _LineParser(emit, "v1.7" if "--v17" in cmd else "v1.6")
     recent = []
     try:
         for raw in proc.stdout:

@@ -123,6 +123,7 @@ class TrainingControl:
         sac = getattr(self, "stop_after_current_event", None)
         if sac is None: sac = self.stop_after_current_event = threading.Event()
         pending = lambda: sac.is_set()
+        tokenizer.PREVIEW_ENABLED = not self.no_tokenizer
         if not self.no_tokenizer: tokenizer.start_tokenizer_loader()
         if device_state._GUI_MODE and hwprobe._HW_PROBE.get("data") is None:
             hwprobe.hw_probe(warm=True)

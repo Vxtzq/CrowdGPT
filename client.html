@@ -1478,7 +1478,7 @@ function renderPreds(d){
   const cards=(d&&d.cards)||[];
   if(!cards.length){el.innerHTML='<div class="dz-empty">'+esc(t('waiting_preview'))+'</div>';return}
   el.innerHTML=cards.map(c=>{const ok=!!c.match,pr=typeof c.prob==='number'&&isFinite(c.prob)?c.prob:null;
-    return '<div class="dz-pred '+(ok?'ok':'bad')+'"><div class="dz-pred-l"><span class="dz-pred-ctx">'+esc(c.context)+'</span> <span class="dz-pred-tok">'+esc(c.pred)+'</span></div>'
+    return '<div class="dz-pred '+(ok?'ok':'bad')+'"><div class="dz-pred-l"><span class="dz-pred-ctx">'+esc(c.context)+'</span>'+(c.join_left?'':' ')+'<span class="dz-pred-tok">'+esc(c.pred)+'</span></div>'
       +'<div class="dz-pred-r">'+(ok?ICON.ok:ICON.bad)+'<span class="dz-pred-x">'+(ok?'correct':'expected '+esc(c.target))+'</span>'+(pr!=null?'<span class="dz-pred-p"><i style="width:'+(pr*100).toFixed(1)+'%"></i></span><span class="dz-pred-n">'+Math.round(pr*100)+'%</span>':'')+'</div></div>'}).join('');
 }
 
