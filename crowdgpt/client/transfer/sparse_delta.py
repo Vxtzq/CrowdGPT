@@ -126,7 +126,7 @@ def _sparse_base_block(model, iw_bf16, cfg, feedback):
     return crowd_sparse.encode_block(pairs, o), stats
 
 
-def _spk2_base_block(model, iw_bf16, cfg, residual):
+def _spk2_base_block(model, iw_bf16, cfg, residual, *, protect=False):
     """Encode the flat delta as SPK2: chunk-wise top-k + 2-bit, the SparseLoCo config.
 
     One pass in `named_parameters()` order — the order the coordinator's flat vector uses.
@@ -138,6 +138,15 @@ def _spk2_base_block(model, iw_bf16, cfg, residual):
     and rewrites it as `delta - dequantized`, which is the paper's line 15 (`e ← e + Δ − Δ̂`).
     """
     from crowdgpt.client.transfer import spk2 as crowd_sparse
+    if protect:
+        from crowdgpt.client.transfer import spk3
+        if iw_bf16.numel() != spk3.MODEL or cfg.frac != 0.0625:
+            raise ValueError("unsupported SPK3 configuration")
+        if residual is not None and residual.size != spk3.COMPACT:
+            raise ValueError("wrong SPK3 feedback shape")
+        spans, controls = [], []
+        if not hasattr(crowd_sparse, "SPK2Writer"):
+            raise RuntimeError("SPK3 requires the SPK2 writer")
     if not hasattr(crowd_sparse, "SPK2Writer"):
         # A 4.7-era module sitting next to a 4.8 client. Every container is decodable by the
         # coordinator from its magic, so SK1 is always accepted: degrade instead of losing the
@@ -148,7 +157,7 @@ def _spk2_base_block(model, iw_bf16, cfg, residual):
         return _sparse_base_block(model, iw_bf16, cfg, _SPARSE["feedback"])
     lora = param_layout._lora_layers(model)
     total = int(iw_bf16.numel())
-    w = crowd_sparse.SPK2Writer(total, cfg.frac, residual=residual)
+    w = crowd_sparse.SPK2Writer(spk3.COMPACT if protect else total, cfg.frac, residual=residual)
     o = 0
     for n, p in model.named_parameters():
         if not param_layout._is_server_param(n, lora): continue
@@ -158,7 +167,13 @@ def _spk2_base_block(model, iw_bf16, cfg, residual):
             mod = lora.get(n[:-len('.base.weight')])
             if mod is not None:
                 cur = cur + mod.delta_weight().detach().reshape(-1).to('cpu', torch.float32)
-        w.feed((cur - iw_bf16[o:o + s].float()).numpy())
+        delta = (cur - iw_bf16[o:o + s].float()).numpy()
+        if protect and s <= spk3.MAX_CONTROL_SIZE:
+            # Include loop embeddings and FiLM controls. Never enter top-k twice.
+            spans.append((o, s))
+            controls.append(delta)
+        else:
+            w.feed(delta)
         o += s
     if o != total:
         raise RuntimeError(f"delta size mismatch: {o} vs {total}")
@@ -166,6 +181,14 @@ def _spk2_base_block(model, iw_bf16, cfg, residual):
     stats = {"emitted": w.entries, "coords": total, "chunks": w.n_chunks,
              "mass": w.mass_in, "massSent": w.mass_sent,
              "quantErr": getattr(w, "quant_error", None)}   # None from an older crowdgpt/client/transfer/sparse.py
+    if protect:
+        block = spk3.pack(spans, controls, block)
+        if len(block) != spk3.block_bytes():
+            raise ValueError("unexpected SPK3 block size")
+        mass = sum(float(np.abs(x).sum(dtype=np.float64)) for x in controls)
+        stats["mass"] += mass
+        stats["massSent"] += mass
+        stats["emitted"] += spk3.CONTROLS
     return block, stats
 
 
