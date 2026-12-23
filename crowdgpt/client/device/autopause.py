@@ -59,15 +59,17 @@ class UserActivityMonitor:
         self._vram_idx = None
         self._stop = threading.Event()
         self._proc = None
+        self._child_procs = {}
         self._busy_streak = 0
         self._fired = False
         self._t = threading.Thread(target=self._run, daemon=True, name="activity-monitor")
         try:
             import psutil
             self._proc = psutil.Process()
-            self._proc.cpu_percent(interval=None)
+            self._sample_own_cpu()
         except Exception:
             self._proc = None
+            self._child_procs = {}
         try:
             import psutil
             psutil.cpu_percent(interval=None)
@@ -101,6 +103,44 @@ class UserActivityMonitor:
             else:
                 self._busy_streak = 0
 
+    def _sample_own_cpu(self):
+        """Sample CPU% for this process and all live descendants on the same tick.
+
+        Child Process handles are kept across ticks keyed by (pid, create_time) so
+        psutil's cpu_percent(interval=None) has a measurement window between samples.
+        """
+        if self._proc is None:
+            return 0.0
+        own_raw = self._proc.cpu_percent(interval=None) or 0.0
+        try:
+            children = self._proc.children(recursive=True)
+        except Exception:
+            return own_raw
+        next_children = {}
+        for child in children:
+            try:
+                ct = getattr(child, "create_time", None)
+                key = (child.pid, ct() if callable(ct) else None)
+            except Exception:
+                continue
+            if key in next_children:
+                continue
+            tracked = self._child_procs.get(key)
+            if tracked is not None:
+                try:
+                    own_raw += tracked.cpu_percent(interval=None) or 0.0
+                except Exception:
+                    continue
+                next_children[key] = tracked
+            else:
+                try:
+                    child.cpu_percent(interval=None)
+                except Exception:
+                    continue
+                next_children[key] = child
+        self._child_procs = next_children
+        return own_raw
+
     def _detect(self):
         reasons = []
         try:
@@ -115,8 +155,8 @@ class UserActivityMonitor:
         try:
             import psutil
             total = psutil.cpu_percent(interval=None) or 0.0
-            # Sample our process on every tick so its elapsed window matches psutil.cpu_percent().
-            own_raw = self._proc.cpu_percent(interval=None) if self._proc is not None else 0.0
+            # Sample our process tree on every tick so its elapsed window matches psutil.cpu_percent().
+            own_raw = self._sample_own_cpu()
             if total > self.cpu_busy_pct:
                 # psutil.Process.cpu_percent() is already in percent (0..100*ncpu); dividing by
                 # cpu_count puts it on the same 0..100% scale as system-wide total.
