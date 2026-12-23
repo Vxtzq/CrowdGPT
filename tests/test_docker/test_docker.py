@@ -1,15 +1,18 @@
 """Docker wiring for the web UI: entrypoint flags and compose settings."""
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ENTRYPOINT = ROOT / "docker" / "docker-entrypoint.sh"
+INSTALL_DEPS = ROOT / "docker" / "install-deps.sh"
 COMPOSE = ROOT / "docker" / "docker-compose.yml"
 RUN_SH = ROOT / "docker" / "run.sh"
 DOCS = (ROOT / "DOCKER.md", ROOT / ".env.example")
@@ -316,6 +319,72 @@ class ComposeWebTest(unittest.TestCase):
             for key in keys:
                 with self.subTest(doc=doc.name, key=key):
                     self.assertTrue(re.search(rf"\b{key}\b", text), f"{key} missing from {doc.name}")
+
+
+@unittest.skipIf(os.name == "nt" or shutil.which("bash") is None, "runs the Linux container's bash scripts")
+class InstallDepsFlaCoreTest(unittest.TestCase):
+    def _run_install_deps(self, backend, torch_ver, hip, triton_ver):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = root / "install-deps.sh"
+            script.write_text(
+                INSTALL_DEPS.read_text(encoding="utf-8").replace(
+                    "/tmp/requirements", str(root / "requirements"),
+                ),
+                encoding="utf-8",
+            )
+            (root / "requirements.txt").write_text("numpy\n", encoding="utf-8")
+            site = root / "site"
+            site.mkdir()
+            (site / "torch.py").write_text(
+                f"import types\n__version__ = {torch_ver!r}\n"
+                f"version = types.SimpleNamespace(hip={hip!r}, cuda={None if hip else '12.8'!r})\n",
+                encoding="utf-8",
+            )
+            if triton_ver is not None:
+                (site / "triton.py").write_text(f"__version__ = {triton_ver!r}\n", encoding="utf-8")
+            else:
+                (site / "triton.py").write_text("raise ModuleNotFoundError('triton')\n", encoding="utf-8")
+            pip_log = root / "pip.log"
+            bindir = root / "bin"
+            bindir.mkdir()
+            fake_py = bindir / "python"
+            fake_py.write_text(
+                "#!/usr/bin/env bash\n"
+                'if [ "${1:-}" = "-m" ] && [ "${2:-}" = "pip" ]; then\n'
+                f'  printf "%s\\n" "$*" >> {shlex.quote(str(pip_log))}\n'
+                "  exit 0\n"
+                "fi\n"
+                f'exec {shlex.quote(sys.executable)} "$@"\n',
+                encoding="utf-8",
+            )
+            fake_py.chmod(fake_py.stat().st_mode | stat.S_IXUSR)
+            env = {
+                "PATH": f"{bindir}:/usr/bin:/bin",
+                "PYTHONPATH": str(site),
+                **{k: os.environ[k] for k in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "PYTHONHOME") if k in os.environ},
+            }
+            subprocess.run(
+                ["bash", str(script), "--backend", backend, "--bitsandbytes", "0"],
+                cwd=tmp, env=env, capture_output=True, text=True, timeout=30, check=True,
+            )
+            return pip_log.read_text(encoding="utf-8").splitlines()
+
+    def test_rocm_torch_29_triton_35_installs_fla_core_052(self):
+        lines = self._run_install_deps("rocm", "2.9.1+rocm7.2.3", "7.2.3", "3.5.1+rocm7.2.3")
+        self.assertIn("-m pip install fla-core==0.5.2", lines)
+
+    def test_other_rocm_and_cuda_combos_install_fla_core_06x(self):
+        cases = (
+            ("rocm", "2.9.1+rocm7.2.3", "7.2.3", "3.8.0"),
+            ("rocm", "2.9.1+rocm7.2.3", "7.2.3", None),
+            ("rocm", "2.10.0+rocm7.2.4", "7.2.4", "3.5.1"),
+            ("cuda", "2.9.1+cu128", None, "3.5.1"),
+        )
+        for backend, torch_ver, hip, triton_ver in cases:
+            with self.subTest(backend=backend, torch=torch_ver, triton=triton_ver):
+                lines = self._run_install_deps(backend, torch_ver, hip, triton_ver)
+                self.assertIn("-m pip install fla-core>=0.6,<0.7", lines)
 
 
 if __name__ == "__main__":
