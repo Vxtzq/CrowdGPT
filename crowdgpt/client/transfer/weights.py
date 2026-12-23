@@ -9,7 +9,7 @@ import requests
 import torch
 
 from crowdgpt.client.core import config, storage
-from crowdgpt.client.transfer import download, transport, upload
+from crowdgpt.client.transfer import download, task_fetch, transport, upload
 
 log = logging.getLogger("client")
 
@@ -106,6 +106,8 @@ def fetch_weights_from_hf(md, se, emit):
     repo_id = wcfg.get("repo") or config.HF_MODEL_REPO_ID
     model_info = files.get("model") or {}
     engram_info = files.get("engram") or {}
+    exp_model, exp_engram = task_fetch._expected_weight_params(md)
+    need_engram = bool(config.ENGRAM_ACTIVE and exp_engram > 0)
     model_url = (
         model_info.get("url") or f"{config.MODELDATA_ENDPOINT}/{repo_id}/resolve/{revision}/model_bf16.safetensors"
     )
@@ -113,7 +115,7 @@ def fetch_weights_from_hf(md, se, emit):
         engram_info.get("url") or f"{config.MODELDATA_ENDPOINT}/{repo_id}/resolve/{revision}/engram_bf16.safetensors"
     )
     _require_hf_url(model_url, "model_bf16.safetensors")
-    if config.ENGRAM_ACTIVE:
+    if need_engram:
         _require_hf_url(engram_url, "engram_bf16.safetensors")
     # SHA-256 published by the coordinator (from the HF LFS listing); None/absent -> not verified
     expected_sha = {
@@ -123,7 +125,7 @@ def fetch_weights_from_hf(md, se, emit):
     jobs = []  # (role, url, path, size, label, cached)
     for role, url, info, label, active in (
         ("model", model_url, model_info, "model_bf16.safetensors", True),
-        ("engram", engram_url, engram_info, "engram_bf16.safetensors", bool(config.ENGRAM_ACTIVE)),
+        ("engram", engram_url, engram_info, "engram_bf16.safetensors", need_engram),
     ):
         if not active:
             continue
@@ -174,10 +176,8 @@ def fetch_weights_from_hf(md, se, emit):
     emit("overlay_hide", {})
     emit("status", "preparing")
     paths = {j[0]: j[2] for j in jobs}
-    exp_model = int(md.get("modelSize") or config.EXPECTED_MODEL_SIZE)
-    exp_engram = int(md.get("engramParams") or config.EXPECTED_ENGRAM_SIZE)
     iw = _load_safetensors_flat(paths["model"], exp_model, "model weights")
-    ie = _load_safetensors_flat(paths["engram"], exp_engram, "engram weights") if config.ENGRAM_ACTIVE else None
+    ie = _load_safetensors_flat(paths["engram"], exp_engram, "engram weights") if need_engram else None
     try:
         for p in storage.CHECKPOINT_DIR.rglob("*" + storage._PART_SUFFIX):
             if storage._PART_SUFFIX == ".part" and re.search(r"\.gpu-[0-9a-f]{8}\.part$", p.name):

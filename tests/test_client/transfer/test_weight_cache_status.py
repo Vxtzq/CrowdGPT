@@ -344,6 +344,35 @@ class WeightStatusVerification(unittest.TestCase):
         head.assert_not_called()
         self.assertEqual(calls, [])
 
+    def test_zero_engram_params_skips_engram_even_when_engram_active(self):
+        m = seed_blob(CLIENT, self.cache, "model", MODEL_CID, MODEL_SIZE, b"M" * MODEL_SIZE)
+        md = make_md()
+        md["modelSize"] = 2048
+        md["engramParams"] = 0
+        md["weights"]["files"].pop("engram", None)
+        iw, ie, rec, calls, loads, snaps = _run_fetch(CLIENT, self.cache, md)
+        self.assertIsNotNone(iw)
+        self.assertIsNone(ie)
+        self.assertEqual(calls, [])
+        self.assertEqual([s["url"] for s in snaps], [MODEL_URL])
+        self.assertEqual(loads, [{"path": m, "label": "model weights", "expected_numel": 2048}])
+        self.assertIn("Weight cache: 1/1 hit (100%)", rec.logs())
+
+    def test_boolean_sizes_in_metadata_fall_back_to_config_defaults(self):
+        seed_blob(CLIENT, self.cache, "model", MODEL_CID, MODEL_SIZE, b"M" * MODEL_SIZE)
+        seed_blob(CLIENT, self.cache, "engram", ENGRAM_CID, ENGRAM_SIZE, b"E" * ENGRAM_SIZE)
+        md = make_md()
+        md["modelSize"] = True
+        md["engramParams"] = False
+        iw, ie, _, calls, loads, _ = _run_fetch(CLIENT, self.cache, md)
+        self.assertIsNotNone(iw)
+        self.assertIsNotNone(ie)
+        self.assertEqual(calls, [])
+        self.assertEqual(
+            [ld["expected_numel"] for ld in loads],
+            [CLIENT.config.EXPECTED_MODEL_SIZE, CLIENT.config.EXPECTED_ENGRAM_SIZE],
+        )
+
 
 class HfEndpointTest(unittest.TestCase):
     """CROWDGPT_MODELDATA_ENDPOINT is used only as `http(s)://host[:port]`; anything else is ignored with one warning at start-up."""

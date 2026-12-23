@@ -138,8 +138,8 @@ def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
     return None
 
 
-def _inline_weight_sizes(md):
-    """Return (base_bytes, engram_bytes, needed_bytes) for an inline /fl/task payload."""
+def _expected_weight_params(md):
+    """Return (model_params, engram_params) from task metadata with config fallbacks."""
     raw_model = md.get("modelSize") if isinstance(md, dict) else None
     if isinstance(raw_model, bool) or raw_model in (None, ""):
         exp_model = config.EXPECTED_MODEL_SIZE
@@ -152,6 +152,12 @@ def _inline_weight_sizes(md):
         exp_engram = config.EXPECTED_ENGRAM_SIZE
     else:
         exp_engram = max(0, int(raw_engram))
+    return exp_model, exp_engram
+
+
+def _inline_weight_sizes(md):
+    """Return (base_bytes, engram_bytes, needed_bytes) for an inline /fl/task payload."""
+    exp_model, exp_engram = _expected_weight_params(md)
     bbl = exp_model * 2
     ebl = exp_engram * 2
     needed = bbl + (ebl if config.ENGRAM_ACTIVE else 0)
