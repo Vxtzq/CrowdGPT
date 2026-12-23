@@ -113,7 +113,7 @@ class TrainingControl:
                     and self.stop_after_current_event.is_set()):
                 self.emit('log', "👋 Training stopped by user.")
             else:
-                self.emit('log', "👋 Burn training stopped.")
+                self.emit('log', f"👋 {burn_backend.engine_name(self.selected_backend)} training stopped.")
 
     def _round_cap_reached(self, round_count):
         if not self.max_rounds or round_count < self.max_rounds: return False
