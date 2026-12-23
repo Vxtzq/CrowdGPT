@@ -71,13 +71,33 @@ class FallbackUsesStagedVenvTest(unittest.TestCase):
             self.assertEqual(
                 uv_cmds,
                 [
+                    [
+                        "/cached/uv",
+                        "pip",
+                        "uninstall",
+                        "--python",
+                        str(staged / "bin" / "python"),
+                        "torch",
+                        "torchvision",
+                        "torchaudio",
+                    ],
                     ["/cached/uv", "python", "install", "3.11"],
                     ["/cached/uv", "venv", "--clear", "--seed", "--python", "3.11", str(staged)],
+                    [
+                        "/cached/uv",
+                        "pip",
+                        "install",
+                        "--python",
+                        str(staged / "bin" / "python"),
+                        "torch",
+                        "torchvision",
+                        "torchaudio",
+                        "--index-url",
+                        api.torch_index,
+                    ],
                 ],
             )
-            self.assertFalse(any(c and c[0] == "uv" for c in cmds), cmds)
-            pip = [c for c in cmds if "torch" in c and "install" in c]
-            self.assertTrue(pip and pip[-1][0] == str(staged / "bin" / "python"), cmds)
+            self.assertEqual(cmds, uv_cmds)
 
 
 if __name__ == "__main__":

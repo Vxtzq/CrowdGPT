@@ -36,7 +36,7 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}
 .top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:8px 22px;padding:12px var(--side);background:var(--paper);border-bottom:1px solid var(--rule)}
 .logo{display:inline-flex;align-items:center;gap:10px;font:600 25px/1 var(--text);text-decoration:none;min-height:44px}.logo:hover{background:none;color:inherit}.logo .b{fill:var(--blue)}.logo .y{fill:var(--yellow)}.logo .g{fill:var(--both)}
 .top nav{display:flex;gap:4px;margin-inline-start:14px}
-.top nav a{display:flex;align-items:center;min-height:44px;padding:0 10px;text-decoration:none}
+.top nav a{display:flex;align-items:center;min-height:44px;padding:0 10px;text-decoration:none}.top nav a .beta{display:inline-flex;align-items:center;margin-inline-start:6px;padding:3px 7px;border-radius:999px;background:var(--both);color:var(--on-both);font:700 11px/1 var(--text);letter-spacing:.03em}
 .top nav a[aria-current]{text-decoration:underline;text-decoration-color:var(--both);text-decoration-thickness:3px;text-underline-offset:8px}
 .search-open{flex:1 1 0;max-width:320px;margin-inline-start:auto;display:flex;align-items:center;gap:10px;min-height:44px;padding:0 12px;background:var(--wash);border:1px solid var(--rule);border-radius:var(--r);color:var(--soft)}
 .talk{display:inline-flex;align-items:center;flex:none;min-height:44px;padding:0 16px;border:1px solid var(--ink);border-radius:var(--r);font-weight:700;font-size:16px;line-height:1;text-decoration:none}.talk:hover,.talk[aria-current]{background:var(--ink);color:var(--paper)}

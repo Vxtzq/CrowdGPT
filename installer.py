@@ -2172,10 +2172,8 @@ class InstallerAPI:
 
     # ---------- Process runner ----------
     def run(self, cmd, cwd=None, env=None, check=True, kind=""):
-        # Never reuse pip's wheel cache: one corrupt/inaccessible cached wheel
-        # (e.g. an ACL-denied proxy_tools wheel from pywebview's sdist) makes
-        # pip abort the whole install with OSError Errno 13. This is a
-        # one-shot fresh-venv install, so the cache buys nothing anyway.
+        # Bypass the package cache for fresh installs. A cached wheel with
+        # broken permissions (seen with pywebview's proxy_tools) can abort setup.
         cmd = _with_no_cache_dir(cmd)
         self.log(f"$ {' '.join(cmd)}", kind)
         if self.cancelled:
@@ -3066,6 +3064,24 @@ class InstallerAPI:
         sub = "Scripts/python.exe" if self.os_name == "Windows" else "bin/python"
         return venv_dir / sub
 
+    def _uv(self):
+        if not getattr(self, "_uv_executable", None):
+            self._uv_executable = ensure_uv(self.log)
+        return self._uv_executable
+
+    def _uv_pip(self, action, *args, check=True):
+        return self.run(
+            [
+                self._uv(),
+                "pip",
+                action,
+                "--python",
+                str(self.installed_venv_py),
+                *args,
+            ],
+            check=check,
+        )
+
     def create_venv(self):
         app_dir = self._app_dir()
         venv_dir = app_dir / ".venv" if self.integrate else self.repo_dir / ".venv"
@@ -3077,7 +3093,7 @@ class InstallerAPI:
         frozen = bool(getattr(sys, "frozen", False))
         if frozen:
             self.log("Standalone installer: creating the client venv with uv (Python 3.11)…")
-            uv = ensure_uv(self.log)
+            uv = self._uv()
             self.run([uv, "venv", "--clear", "--seed", "--python", "3.11", str(staging_dir)])
         else:
             creator = _venv_base_python(staging_dir)
@@ -3089,12 +3105,11 @@ class InstallerAPI:
             ).returncode
             if rc != 0:
                 self.log("venv failed, falling back to uv...", "warn")
-                uv = ensure_uv(self.log)
+                uv = self._uv()
                 self.run([uv, "venv", "--clear", "--seed", "--python", "3.11", str(staging_dir)])
         venv_py = self._venv_python(staging_dir)
         if not venv_py.exists():
             raise RuntimeError(f"venv Python not created: {venv_py}")
-        self.run([str(venv_py), "-m", "pip", "install", "--upgrade", "pip"])
         self._venv_dir = venv_dir
         self._venv_staging = staging_dir
         self._venv_backup = None
@@ -3188,28 +3203,18 @@ class InstallerAPI:
 
     def install_torch(self):
         py = str(self.installed_venv_py)
-        subprocess.run(
-            [py, "-m", "pip", "uninstall", "-y", "torch", "torchvision", "torchaudio"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        self._uv_pip("uninstall", "torch", "torchvision", "torchaudio", check=False)
 
         # ---- Windows AMD ROCm (TheRock) ----
         if self.os_name == "Windows" and self.backend == "rocm":
             gfx = self.rocm_gfx
             if gfx:
                 self.log(f"Installing Windows ROCm torch via AMD TheRock ({gfx})...")
-                rc = self.run(
-                    [
-                        py,
-                        "-m",
-                        "pip",
-                        "install",
-                        "--index-url",
-                        "https://stable.repo.amd.com/rocm/whl-next/",
-                        f"torch[device-{gfx}]==2.13.0+rocm10.1.0",
-                    ],
+                rc = self._uv_pip(
+                    "install",
+                    "--index-url",
+                    "https://stable.repo.amd.com/rocm/whl-next/",
+                    f"torch[device-{gfx}]==2.13.0+rocm10.1.0",
                     check=False,
                 )
                 if rc == 0:
@@ -3248,12 +3253,7 @@ class InstallerAPI:
             self.backend = "cpu"
             self.torch_index = "https://download.pytorch.org/whl/cpu"
             self.wheel_note = "ROCm failed; CPU fallback"
-            subprocess.run(
-                [py, "-m", "pip", "uninstall", "-y", "torch", "torchvision", "torchaudio"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            self._uv_pip("uninstall", "torch", "torchvision", "torchaudio", check=False)
 
         # ---- everything else: normal PyTorch pipeline ----
         if not self._index_has_wheel_for():
@@ -3262,7 +3262,7 @@ class InstallerAPI:
                 f"{sys.version.split()[0]} on {self.arch} — switching to Python 3.11",
                 "warn",
             )
-            uv = ensure_uv(self.log)
+            uv = self._uv()
             self.run([uv, "python", "install", "3.11"])
             # Rebuild the staged venv, not the live one: the staged venv is the
             # one that gets activated, and the live one must survive a failure.
@@ -3272,9 +3272,8 @@ class InstallerAPI:
             sub = "Scripts/python.exe" if self.os_name == "Windows" else "bin/python"
             self.installed_venv_py = venv_dir / sub
             py = str(self.installed_venv_py)
-            self.run([py, "-m", "pip", "install", "--upgrade", "pip"])
 
-        args = [py, "-m", "pip", "install"]
+        args = []
         is_nightly = "/nightly/" in self.torch_index
         if is_nightly:
             args += ["torch"]
@@ -3282,8 +3281,8 @@ class InstallerAPI:
             args += ["torch", "torchvision", "torchaudio"]
         args += ["--index-url", self.torch_index]
         if is_nightly:
-            args.append("--pre")
-        self.run(args)
+            args += ["--prerelease", "allow"]
+        self._uv_pip("install", *args)
 
         rc, out = run_capture([py, "-c", "import torch; print(torch.__version__)"])
         self.torch_ver = out.strip() if rc == 0 else "unknown"
@@ -3316,7 +3315,7 @@ class InstallerAPI:
         tmp = self.repo_dir / ".requirements.stripped"
         tmp.write_text("\n".join(filtered) + "\n", encoding="utf-8")
         try:
-            self.run([str(self.installed_venv_py), "-m", "pip", "install", "-r", str(tmp)])
+            self._uv_pip("install", "-r", str(tmp))
         finally:
             tmp.unlink(missing_ok=True)
 
@@ -3346,10 +3345,7 @@ class InstallerAPI:
             )
             return
         self.log("Installing optional Triton for Windows (CUDA 13.0)...")
-        rc = self.run(
-            [py, "-m", "pip", "install", "--only-binary=:all:", "--no-deps", "triton-windows==3.9.0.post30"],
-            check=False,
-        )
+        rc = self._uv_pip("install", "--only-binary=:all:", "--no-deps", "triton-windows==3.9.0.post30", check=False)
         if rc != 0:
             self.log("Triton for Windows unavailable. Crowd-v1.7 will use PyTorch DeltaNet.", "warn")
 
@@ -3375,10 +3371,10 @@ class InstallerAPI:
         # keep the downgrade here in case requirements.txt changes under us.
         if _torch_below_2_6(self.torch_ver):
             self.log(f"torch {self.torch_ver} < 2.6 → pinning transformers 4.x")
-            self.run([py, "-m", "pip", "install", "transformers>=4.45,<5.0"])
+            self._uv_pip("install", "transformers>=4.45,<5.0")
         if self.backend in ("nvidia", "amd"):
             self.log("Installing bitsandbytes (8-bit optimizer)...")
-            rc = self.run([py, "-m", "pip", "install", "bitsandbytes"], check=False)
+            rc = self._uv_pip("install", "bitsandbytes", check=False)
             if rc != 0:
                 self.log(
                     "bitsandbytes failed (8-bit Adam unavailable). Client will fall back "
@@ -3392,7 +3388,7 @@ class InstallerAPI:
             )
             fla_spec = _fla_core_spec(self.backend, self.torch_ver, triton_ver)
             self.log(f"Installing {fla_spec} (fused Gated DeltaNet kernels)...")
-            rc = self.run([py, "-m", "pip", "install", fla_spec], check=False)
+            rc = self._uv_pip("install", fla_spec, check=False)
             if rc != 0:
                 self.log(
                     "fla-core failed (fused DeltaNet unavailable). Client will fall back to pure-PyTorch DeltaNet.",
@@ -3498,7 +3494,7 @@ class InstallerAPI:
         self.burn_bin = dst
 
         self.log("Installing minimal Flash dependencies (requests, tokenizers, huggingface_hub)...")
-        self.run([str(self.installed_venv_py), "-m", "pip", "install", "requests", "tokenizers", "huggingface_hub"])
+        self._uv_pip("install", "requests", "tokenizers", "huggingface_hub")
         self.log("Minimal Flash dependencies installed", "ok")
 
     def install_webview_for_client(self):
@@ -3510,7 +3506,7 @@ class InstallerAPI:
         # Windows: native EdgeChromium via pythonnet (pulled by pywebview).
         if self.os_name == "Windows":
             self.log("Installing pywebview + pythonnet (native WebView2, no Qt)...")
-            rc = self.run([py, "-m", "pip", "install", "pywebview", "pythonnet"], check=False)
+            rc = self._uv_pip("install", "pywebview", "pythonnet", check=False)
             if rc == 0:
                 rc2, out = run_capture([py, "-c", "from webview.platforms import edgechromium; print('EDGE_OK')"])
                 if rc2 == 0 and "EDGE_OK" in out:
@@ -3518,14 +3514,14 @@ class InstallerAPI:
                     return
                 self.log(f"EdgeChromium check failed: {out[:200]}", "warn")
             self.log("Falling back to PyQt6 for Windows...", "warn")
-            rc = self.run([py, "-m", "pip", "install", "QtPy", "PyQt6", "PyQt6-WebEngine"], check=False)
+            rc = self._uv_pip("install", "QtPy", "PyQt6", "PyQt6-WebEngine", check=False)
             if rc != 0:
                 raise RuntimeError("Could not install any webview backend on Windows")
             return
 
         # macOS: cocoa backend ships with pywebview; no extra packages.
         if self.os_name == "Darwin":
-            rc = self.run([py, "-m", "pip", "install", "pywebview"], check=False)
+            rc = self._uv_pip("install", "pywebview", check=False)
             if rc == 0:
                 self.log("pywebview cocoa backend is built-in (no Qt needed)", "ok")
             else:
@@ -3539,10 +3535,10 @@ class InstallerAPI:
             return
 
         self.log("Installing Qt backend (PyQt6 + WebEngine)...")
-        rc = self.run([py, "-m", "pip", "install", "QtPy", "PyQt6", "PyQt6-WebEngine"], check=False)
+        rc = self._uv_pip("install", "QtPy", "PyQt6", "PyQt6-WebEngine", check=False)
         if rc != 0:
             self.log("PyQt6 failed, trying PyQt5 fallback...", "warn")
-            rc = self.run([py, "-m", "pip", "install", "QtPy", "PyQt5", "PyQtWebEngine"], check=False)
+            rc = self._uv_pip("install", "QtPy", "PyQt5", "PyQtWebEngine", check=False)
             if rc != 0:
                 raise RuntimeError("Could not install any Qt backend")
 
