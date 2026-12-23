@@ -186,13 +186,21 @@ class OrderTest(unittest.TestCase):
         self.assertEqual(client.kernel_select._attn_default_order(torch.device("cpu")), ["sdpa", "sdpa_expanded"])
 
 
-class TileSelectionTest(unittest.TestCase):
-    def test_narrow_tiles_selected_for_non_64_multiples_of_32(self):
+class MlxGemmTiles(unittest.TestCase):
+    """The backward's dQ/dK/dV GEMMs are head-dim wide; at 96 MLX's 64-wide tile wastes half of its second tile."""
+
+    def test_head_dim_96_outputs_take_tiles_that_divide_it(self):
+        bm, bn, bk, wm, wn = client.kernels._mx_gemm_tiles(96)
+        self.assertEqual(96 % bn, 0)
         self.assertEqual(client.kernels._mx_gemm_tiles(96), client.kernels._MX_G_NARROW)
-        self.assertEqual(client.kernels._mx_gemm_tiles(32), client.kernels._MX_G_NARROW)
-        self.assertEqual(client.kernels._mx_gemm_tiles(64), client.kernels._MX_G)
-        self.assertEqual(client.kernels._mx_gemm_tiles(512), client.kernels._MX_G)
-        self.assertEqual(client.kernels._mx_gemm_tiles(80), client.kernels._MX_G)
+
+    def test_outputs_that_fill_mlx_tiles_keep_them(self):
+        for n in (64, 128, 512, 2048):
+            self.assertEqual(client.kernels._mx_gemm_tiles(n), client.kernels._MX_G)
+
+    def test_widths_that_neither_tile_divides_keep_mlx_tiles(self):
+        for n in (72, 80):
+            self.assertEqual(client.kernels._mx_gemm_tiles(n), client.kernels._MX_G)
 
 
 if __name__ == "__main__":
