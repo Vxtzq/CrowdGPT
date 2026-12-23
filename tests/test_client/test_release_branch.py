@@ -104,6 +104,15 @@ class InstallerTest(unittest.TestCase):
         self.assertIn('if [[ "$BRANCH" == "release" ]]', sh)
         self.assertIn('if "!BRANCH!"=="release"', bat)
 
+    def test_install_bat_does_not_overwrite_synced_repo_installer_py(self):
+        raw = (REPO / "install.bat").read_bytes()
+        raw.decode("ascii")
+        bat = raw.decode("ascii")
+        self.assertNotIn(r'copy /y "!INSTALLER_BACKUP!" "!CD!\installer.py"', bat)
+        self.assertNotIn(r'copy /y "!INSTALLER_BACKUP!" "%CD%\installer.py"', bat)
+        self.assertIn('set "INSTALLER_PY=!INSTALLER_BACKUP!"', bat)
+        self.assertIn('if defined INSTALLER_BACKUP del /q "!INSTALLER_BACKUP!"', bat)
+
 
 class ReleasePushDocsTest(unittest.TestCase):
     def test_a_release_is_pushed_to_main_and_release_in_one_atomic_push(self):
