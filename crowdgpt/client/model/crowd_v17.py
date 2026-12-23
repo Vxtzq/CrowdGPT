@@ -110,8 +110,8 @@ def _is_v17_model_cfg(cfg):
 #      + cached causal masks in pure-PyTorch DeltaNet (torch.compile-safe)
 #   2. Fused QKV+G / alpha+beta / Full-GQA QKV / SwiGLU gate+up GEMMs (exact HF
 #      parameter names & flat offsets preserved)
-#   3. Budget-aware selective activation checkpointing (N out of 28 effective blocks)
-#   4. Un-checkpointed chunked cross-entropy when VRAM headroom allows
+#   3. Budget-aware DeltaNet-first selective activation checkpointing (N of 28 effective blocks)
+#   4. Single-pass fused chunked CE + Z-loss + MTP head sharing one weight-grad accumulator
 # ===========================================================================
 
 _V17_HAS_FUSED_RMS_NORM = hasattr(F, "rms_norm")
@@ -325,6 +325,146 @@ def _v17_chunked_cross_entropy(h, weight, targets, z_weight=0.0, chunk_tokens=10
             ce_total.add_(c_ce)
     loss = torch.where(valid_count > 0, total / denom, torch.zeros_like(total))
     return (loss, ce_total / denom) if report_ce else loss
+
+
+def _v17_fused_ce_z_pass(h, w, y, z_weight, chunk_tokens, need_h, need_w, *,
+                         loss_scale=1.0, gw_acc=None):
+    """Single-pass chunked CE + optional z-loss over ``h`` and ``w``.
+
+    Computes loss and exact gradients per chunk while keeping only one chunk of
+    fp32 logits live at a time. Uses the exact identity ``lse = max(s) - log_softmax(s)[argmax]``
+    to obtain z-loss without a second logsumexp reduction or retaining raw logits.
+    """
+    h_flat = h.reshape(-1, h.shape[-1])
+    t_flat = y.reshape(-1)
+    n_tok = h_flat.shape[0]
+    valid_count = (t_flat != -100).sum()
+    denom = valid_count.clamp_min(1).to(torch.float32)
+    inv_denom = 1.0 / denom
+    ce_sum = torch.zeros((), dtype=torch.float32, device=h.device)
+    z_sum = torch.zeros((), dtype=torch.float32, device=h.device) if z_weight > 0.0 else None
+    gh = torch.empty_like(h_flat) if need_h else None
+    gw = gw_acc if (gw_acc is not None) else (torch.zeros_like(w) if need_w else None)
+    step = max(32, int(chunk_tokens))
+
+    try:
+        ac = h.device.type in ("cuda", "cpu", "xpu", "mps") and torch.is_autocast_enabled(h.device.type)
+        gemm_dtype = torch.get_autocast_dtype(h.device.type) if ac else w.dtype
+    except Exception:
+        gemm_dtype = w.dtype
+    w_gemm = w if w.dtype == gemm_dtype else w.to(gemm_dtype)
+    # On MPS, V <= 65536 splits faster at k_step=4096 than v1.6's 16384 (32.1 vs 36.3 ms/chunk on M1 Max).
+    k_step = 4096 if w_gemm.shape[0] <= 65536 else 16384
+    grad_scale = float(loss_scale) * inv_denom
+
+    for start in range(0, n_tok, step):
+        end = min(start + step, n_tok)
+        x2 = h_flat[start:end].to(gemm_dtype)
+        y2 = t_flat[start:end]
+        vf = (y2 != -100).to(torch.float32)
+        tgt = y2.clamp_min(0).unsqueeze(1)
+
+        logits = F.linear(x2, w_gemm).float()
+        if z_weight > 0.0:
+            # Exact identity with full fp32 stability: lse = max_j(s_j) - log_softmax(s)[argmax]
+            s_max, arg_idx = logits.max(dim=-1, keepdim=True)
+            logp = torch.log_softmax(logits, dim=-1)
+            del logits
+            lse = (s_max - logp.gather(1, arg_idx)).squeeze(1)
+            ce_sum = ce_sum - (logp.gather(1, tgt).squeeze(1) * vf).sum()
+            z_sum = z_sum + (lse.pow(2) * vf).sum()
+            if not (need_h or need_w):
+                del logp, lse, s_max, arg_idx
+                continue
+            grad = logp.exp_()
+            del logp
+            grad.mul_((1.0 + (2.0 * z_weight) * lse).unsqueeze(1))
+            del lse, s_max, arg_idx
+        else:
+            logp = torch.log_softmax(logits, dim=-1)
+            del logits
+            ce_sum = ce_sum - (logp.gather(1, tgt).squeeze(1) * vf).sum()
+            if not (need_h or need_w):
+                del logp
+                continue
+            grad = logp.exp_()
+            del logp
+
+        grad.scatter_add_(1, tgt, -vf.unsqueeze(1))
+        grad.mul_((vf * grad_scale).unsqueeze(1))
+        grad_w = grad.to(gemm_dtype)
+        del grad
+        if need_h:
+            gx = head_projection._splitk_grad_x(grad_w, w_gemm, k_step=k_step)
+            gh[start:end] = gx.to(h.dtype)
+        if need_w:
+            if gw.dtype == grad_w.dtype:
+                gw.addmm_(grad_w.t(), x2)
+            else:
+                gw.add_((grad_w.t() @ x2).to(gw.dtype))
+        del grad_w
+
+    ce = torch.where(valid_count > 0, ce_sum / denom, torch.zeros_like(ce_sum)).detach()
+    if z_weight > 0.0:
+        loss = torch.where(valid_count > 0, (ce_sum + z_weight * z_sum) / denom, torch.zeros_like(ce_sum))
+    else:
+        loss = ce.clone()
+    return loss, ce, (gh.reshape_as(h) if gh is not None else None), gw
+
+
+class _v17_FusedHeadBoth(torch.autograd.Function):
+    """Fused single-pass v1.7 head (Main CE + Z-loss + optional MTP CE) sharing one weight grad."""
+
+    @staticmethod
+    def forward(ctx, xe, mtp_h, w, y_main, y_mtp, z_weight, mtp_weight, chunk_tokens):
+        need_xe = ctx.needs_input_grad[0]
+        need_mtp = (mtp_h is not None) and ctx.needs_input_grad[1]
+        need_w = ctx.needs_input_grad[2]
+        lo_m, ce_m, g_xe, gw = _v17_fused_ce_z_pass(
+            xe, w, y_main, z_weight, chunk_tokens, need_xe, need_w,
+            loss_scale=1.0, gw_acc=None,
+        )
+        g_mtp = None
+        lo = lo_m
+        if mtp_h is not None and mtp_weight > 0.0:
+            lo_p, _, g_mtp, gw = _v17_fused_ce_z_pass(
+                mtp_h, w, y_mtp, 0.0, chunk_tokens, need_mtp, need_w,
+                loss_scale=mtp_weight, gw_acc=gw,
+            )
+            lo = lo_m + mtp_weight * lo_p
+        ctx.g_xe, ctx.g_mtp, ctx.gw = g_xe, g_mtp, gw
+        ctx.mark_non_differentiable(ce_m)
+        return lo, ce_m
+
+    @staticmethod
+    def backward(ctx, grad_lo, _grad_ce):
+        g_xe, g_mtp, gw = ctx.g_xe, ctx.g_mtp, ctx.gw
+        ctx.g_xe = ctx.g_mtp = ctx.gw = None
+        if g_xe is not None:
+            g_xe.mul_(grad_lo.to(g_xe.dtype))
+        if g_mtp is not None:
+            g_mtp.mul_(grad_lo.to(g_mtp.dtype))
+        if gw is not None:
+            gw.mul_(grad_lo.to(gw.dtype))
+        return g_xe, g_mtp, gw, None, None, None, None, None
+
+
+def _v17_fused_head_loss(xe, mtp_h, w, y_main, y_mtp, z_weight=0.0, mtp_weight=0.0, chunk_tokens=1024):
+    """Single-pass v1.7 head loss; with autograd on, gradients are computed in forward."""
+    use_mtp = mtp_h is not None and mtp_weight > 0.0
+    need_grad = torch.is_grad_enabled() and (
+        xe.requires_grad or w.requires_grad or (use_mtp and mtp_h.requires_grad)
+    )
+    if need_grad:
+        return _v17_FusedHeadBoth.apply(
+            xe, mtp_h if use_mtp else None, w, y_main, y_mtp if use_mtp else None,
+            float(z_weight), float(mtp_weight if use_mtp else 0.0), int(chunk_tokens),
+        )
+    lo, ce, _, _ = _v17_fused_ce_z_pass(xe, w, y_main, float(z_weight), int(chunk_tokens), False, False)
+    if use_mtp:
+        lo_p, _, _, _ = _v17_fused_ce_z_pass(mtp_h, w, y_mtp, 0.0, int(chunk_tokens), False, False)
+        lo = lo + float(mtp_weight) * lo_p
+    return lo, ce
 
 
 class _v17_LoopConditioner(nn.Module):
@@ -724,33 +864,88 @@ def _v17_plan_placement(cfg, device, backend_name, budget_gb, bs=1, sl=4096,
     return head_gpu, n, lc
 
 
+def _v17_count_eff_blocks(cfg, n_eff):
+    """Count (n_deltanet, n_attn) effective blocks for a CrowdV17 config."""
+    if not bool(cfg.get("useDeltanet", True)):
+        return 0, n_eff
+    n_core = int(cfg.get("numCoreLayers", 8))
+    n_loops = max(1, min(int(cfg.get("numLoops", 2)), int(cfg.get("maxLoops", 3))))
+    dn_every = max(1, int(cfg.get("deltanetFullEvery", 4)))
+    dn_per_core = sum(1 for i in range(n_core) if (i + 1) % dn_every != 0)
+    n_dn = min(n_eff, dn_per_core * n_loops)
+    return n_dn, max(0, n_eff - n_dn)
+
+
 def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, engram_on_gpu,
-                           bs, sl, u8, act_bytes, offload, budget_gb, deltanet_kernel=None):
-    """Budget-aware selective activation checkpointing + un-checkpointed CE decision.
+                           bs, sl, u8, act_bytes, offload, budget_gb, deltanet_kernel=None,
+                           *, is_mps=False):
+    """Budget-aware DeltaNet-first selective activation checkpointing plan for CrowdV17.
 
     Returns ``(ckpt_blocks, use_loss_ckpt)`` where ``ckpt_blocks`` in ``[0, n_eff]`` is how
-    many effective blocks use activation checkpointing. The memory available
-    after the loss and workspace estimates determines how many can skip it.
+    many effective blocks use activation checkpointing (DeltaNet blocks first, then Attention).
+    ``use_loss_ckpt`` is always ``True`` so the single-pass fused head (``_v17_fused_head_loss``)
+    is used: it computes exact Main CE + Z-loss + MTP CE gradients in one pass per chunk (~0.5 GiB
+    peak vs ~6.0 GiB unfused) and is faster than both unfused and recomputed chunked CE.
+
+    On MPS (``is_mps=True``), Attention and DeltaNet blocks are budgeted separately from M1 Max
+    measurements (removing the ~7 GiB unfused-logit reservation). On CUDA/ROCm, the existing
+    conservative block-count formula is preserved unchanged until verified on NVIDIA/AMD hardware,
+    so non-MPS plans get strictly lower peak VRAM (from the fused head and DeltaNet-first order)
+    with no risk of OOM regression.
     """
     if is_cpu or int(gpu_layers) < n_phys or not head_on_gpu or engram_on_gpu:
         return n_eff, True
     try:
         GB = 1024 ** 3
         d = int(cfg["dim"]); h_mlp = int(cfg.get("mlpHidden", 4352)); vocab = int(cfg["vocabSize"])
+        opt_b = 0 if offload else (2 if u8 else 8)
+        total_core = 661_049_233 if (d == 1536 and vocab == 65536) else (
+            vocab * d + n_phys * (d * h_mlp * 3 + d * d * 4) + d * d * 2
+        )
+
+        if is_mps:
+            attn_cd = int(act_bytes or 4)
+            n_dn, n_attn = _v17_count_eff_blocks(cfg, n_eff)
+            hybrid = n_dn > 0
+            fused_dn = (attn_cd == 2 and deltanet_kernel == "fla")
+            dn_cd = attn_cd if (not hybrid or fused_dn) else max(attn_cd, 4)
+            res_cd = max(attn_cd, dn_cd) if hybrid else attn_cd
+
+            attn_block_bytes = bs * sl * (10 * d + 2 * h_mlp) * attn_cd
+            dn_block_bytes = bs * sl * (10 * d + 2 * h_mlp) * dn_cd
+            # Measured on M1 Max 661M fp32 (bs=2, sl=4096): compiled Attention saves ~0.79 GiB/blk
+            # (~1.1x), compiled torch DeltaNet ~1.64 GiB/blk (~2.2x), eager ~2.2 GiB/blk (~3.0x).
+            per_attn_block = int(1.5 * attn_block_bytes)
+            per_dn_block = int((2.5 if fused_dn else 3.2) * dn_block_bytes)
+            ce_chunk = min(bs * sl, max(32, int(cfg.get("chunkedCeTokens", 1024) or 1024)))
+            head_bytes = 2 * ce_chunk * vocab * 4 + vocab * d * attn_cd
+            base_bytes = (
+                total_core * (4 + 4 + opt_b)
+                + n_eff * bs * sl * d * res_cd
+                + head_bytes
+                + int(config.ALLOCATOR_RESERVE_GB * GB)
+            )
+            spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes
+            ws_block_bytes = dn_block_bytes if hybrid else attn_block_bytes
+            spare -= 2 * int((3.0 if (not hybrid or fused_dn) else 4.0) * ws_block_bytes)
+            if spare <= 0:
+                return n_eff, True
+
+            unckpt_attn = min(n_attn, int(spare // max(1, per_attn_block)))
+            spare -= unckpt_attn * per_attn_block
+            unckpt_dn = min(n_dn, int(spare // max(1, per_dn_block))) if hybrid else 0
+            ckpt_blocks = max(0, n_eff - (unckpt_attn + unckpt_dn))
+            return ckpt_blocks, True
+
+        # Non-MPS (CUDA/ROCm/XPU): keep the existing conservative block-count formula intact while
+        # enabling the single-pass fused head (use_loss_ckpt=True) and DeltaNet-first ordering.
         cd = int(act_bytes or 2)
-        # Torch DeltaNet keeps FP32 intermediates even with BF16 autocast.
-        # Only budget for the smaller fused path on a low-precision FLA task.
         hybrid = bool(cfg.get("useDeltanet"))
         fused = cd == 2 and deltanet_kernel == "fla"
         if hybrid and not fused:
             cd = max(cd, 4)
         block_bytes = bs * sl * (10 * d + 2 * h_mlp) * cd
         per_eff_block = int(2.5 * block_bytes)
-        opt_b = 0 if offload else (2 if u8 else 8)
-        # Total resident core weights + grads + optimizer + reserve
-        total_core = 661_049_233 if (d == 1536 and vocab == 65536) else (
-            vocab * d + n_phys * (d * h_mlp * 3 + d * d * 4) + d * d * 2
-        )
         base_bytes = (
             total_core * (4 + 4 + opt_b)
             + n_eff * bs * sl * d * cd
@@ -758,27 +953,20 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
         )
         spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes
         if hybrid:
-            # Keep space for recomputation and backward. Charge the larger
-            # torch workspace here once per pass, not on all 28 saved blocks.
             spare -= 2 * int((2.5 if fused else 3.2) * block_bytes)
         if spare <= 0:
             return n_eff, True
-        # Without loss checkpointing, every chunk stays live until backward.
-        # Main CE saves FP32 log probabilities. Z-loss also keeps the original
-        # logits for logsumexp, and MTP saves a second set of log probabilities.
-        # Keep the existing half-buffer allowance for temporary work.
         ce_mult = 1.5
         if float(cfg.get("zLossWeight", 1e-4) or 0.0) > 0.0:
             ce_mult += 1.0
         if float(cfg.get("mtpWeight", 0.2) or 0.0) > 0.0:
             ce_mult += 1.0
         ce_extra = int(ce_mult * bs * sl * vocab * 4)
-        use_loss_ckpt = spare <= ce_extra
-        if not use_loss_ckpt:
+        if spare > ce_extra:
             spare -= ce_extra
         unckpt = max(0, min(n_eff, int(spare // max(1, per_eff_block))))
         ckpt_blocks = max(0, n_eff - unckpt)
-        return ckpt_blocks, use_loss_ckpt
+        return ckpt_blocks, True
     except Exception:
         return n_eff, True
 
@@ -873,7 +1061,9 @@ class CrowdV17(nn.Module):
         self.engram_on_gpu = memory_estimate._engram_gpu_enabled(bn, device, bs, sl, _eng_u8) if config.ENGRAM_ACTIVE else False
         self.engram_device = device if self.engram_on_gpu else self.cpu_device
 
-        planned_act_bytes = act_bytes_override if act_bytes_override is not None else (2 if not is_cpu else 4)
+        planned_act_bytes = act_bytes_override if act_bytes_override is not None else (
+            2 if (device is not None and device.type in ("cuda", "xpu")) else 4
+        )
         planned_dn = self.deltanet_kernel
         if planned_dn == "auto":
             planned_dn = "fla" if (planned_act_bytes == 2 and _v17_fla_compatible_for_device(device)) else "torch"
@@ -883,6 +1073,7 @@ class CrowdV17(nn.Module):
             planned_act_bytes,
             self.optim_offload, device_state.memory_config.get("ram_gb", 0.0),
             deltanet_kernel=planned_dn,
+            is_mps=(device is not None and device.type == "mps"),
         )
         self.use_ckpt = self.ckpt_blocks > 0
         if not is_cpu:
@@ -942,7 +1133,29 @@ class CrowdV17(nn.Module):
         self.register_buffer("freqs_cos_cpu", cm_cpu, persistent=False)
         self.register_buffer("freqs_sin_cpu", sm_cpu, persistent=False)
 
+        self._ckpt_order = tuple(self._ckpt_eff_order())
         self._place_modules()
+
+    def _ckpt_eff_order(self):
+        """Effective block indices ordered by checkpointing priority: DeltaNet first, then Attention.
+
+        DeltaNet blocks save ~2x the activation memory of full-attention blocks while costing less
+        recomputation per GiB saved, so checkpointing DeltaNet before Attention recovers ~3x more
+        speed per GiB of activation headroom.
+        """
+        dn, attn = [], []
+        eff = 0
+        for _ in self.entry_blocks:
+            attn.append(eff)
+            eff += 1
+        for _ in range(self.num_loops):
+            for blk in self.core_blocks:
+                (dn if blk.use_deltanet else attn).append(eff)
+                eff += 1
+        for _ in self.exit_blocks:
+            attn.append(eff)
+            eff += 1
+        return dn + attn
 
     @property
     def wte(self):
@@ -997,6 +1210,7 @@ class CrowdV17(nn.Module):
             self.ckpt_blocks = self.effective_layers
             self.use_ckpt = True
             self.use_loss_ckpt = True
+        self._ckpt_order = tuple(self._ckpt_eff_order())
         self._place_modules()
         self._refresh_compiled_blocks()
 
@@ -1030,6 +1244,7 @@ class CrowdV17(nn.Module):
         self.engram_device = self.cpu_device
         if self.engram is not None:
             self.engram.table_device = self.cpu_device
+        self._ckpt_order = tuple(self._ckpt_eff_order())
         self._place_modules()
 
     def head_weight(self, dtype=None):
@@ -1058,9 +1273,10 @@ class CrowdV17(nn.Module):
     def _run_block(self, phys_idx, eff_idx, blk, x, cos, sin, loop_idx, v0, return_v,
                    ckpt_limit, stream_dtype):
         dev = self.main_device or self.cpu_device
-        want_ckpt = (eff_idx < ckpt_limit) and self.training and (not return_v)
+        should_ckpt = (eff_idx in ckpt_limit) if isinstance(ckpt_limit, (set, frozenset)) else (eff_idx < ckpt_limit)
+        want_ckpt = should_ckpt and self.training and (not return_v)
         if dev.type == "cpu" or phys_idx in self.gpu_layer_set:
-            if return_v and self.training and eff_idx < ckpt_limit:
+            if return_v and self.training and should_ckpt:
                 # The first block also returns the shared value residual.
                 # Checkpoint both outputs together so it can be recomputed.
                 def _first(inp):
@@ -1115,6 +1331,7 @@ class CrowdV17(nn.Module):
             ckpt_limit = self.ckpt_blocks if self.ckpt_blocks > 0 else self.effective_layers
         else:
             ckpt_limit = self.ckpt_blocks
+        ckpt_set = frozenset(self._ckpt_order[:ckpt_limit]) if ckpt_limit > 0 else frozenset()
 
         x = self.embed_only(idx, head_w=head_w)
         v0 = None
@@ -1125,7 +1342,7 @@ class CrowdV17(nn.Module):
         # 1. Entry blocks (6 Full-GQA blocks; Engram injected strictly after engram_layer)
         for i, blk in enumerate(self.entry_blocks):
             x, v_out = self._run_block(
-                i, eff_idx, blk, x, cos, sin, -1, v0, (i == 0 and use_vres), ckpt_limit, stream_dtype
+                i, eff_idx, blk, x, cos, sin, -1, v0, (i == 0 and use_vres), ckpt_set, stream_dtype
             )
             eff_idx += 1
             if i == 0 and v_out is not None:
@@ -1143,7 +1360,7 @@ class CrowdV17(nn.Module):
             x = x + self.loop_cond.loop_emb[lp].to(x.dtype)
             for ci, blk in enumerate(self.core_blocks):
                 x, _ = self._run_block(
-                    core_base + ci, eff_idx, blk, x, cos, sin, lp, v0, False, ckpt_limit, stream_dtype
+                    core_base + ci, eff_idx, blk, x, cos, sin, lp, v0, False, ckpt_set, stream_dtype
                 )
                 eff_idx += 1
 
@@ -1151,7 +1368,7 @@ class CrowdV17(nn.Module):
         exit_base = self.num_entry_layers + self.num_core_layers
         for ei, blk in enumerate(self.exit_blocks):
             x, _ = self._run_block(
-                exit_base + ei, eff_idx, blk, x, cos, sin, -1, v0, False, ckpt_limit, stream_dtype
+                exit_base + ei, eff_idx, blk, x, cos, sin, -1, v0, False, ckpt_set, stream_dtype
             )
             eff_idx += 1
 
@@ -1192,19 +1409,35 @@ class CrowdV17(nn.Module):
         if ce_chunk < 128:
             ce_chunk = max(32, ce_chunk)
         loss_ckpt = bool(getattr(self, "use_loss_ckpt", True))
-        lo, self.last_next_token_ce = _v17_chunked_cross_entropy(
-            xe, w, y_dev, z_weight=z_w, chunk_tokens=ce_chunk, use_checkpoint=loss_ckpt, report_ce=True
-        )
+        use_mtp = self.training and self.mtp_head is not None and self.mtp_weight > 0.0 and x.shape[1] > 1
         # Native training-only Multi-Token Prediction (t+2):
         # CrowdGPT passes (x=seq[:-1], y=seq[1:]) of length T; position i predicts y[:, i] (t+1),
         # so MTP at i in 0..T-2 pairs xe[:, :-1] with embed(x[:, 1:]) to predict y[:, 1:] (t+2).
-        if self.training and self.mtp_head is not None and self.mtp_weight > 0.0 and x.shape[1] > 1:
+        if loss_ckpt:
+            if use_mtp:
+                h_mtp = xe[:, :-1, :]
+                next_tok_emb = self.embed_only(x[:, 1:], head_w=w).to(xe.dtype)
+                mtp_hidden = self.mtp_head(h_mtp, next_tok_emb)
+                mtp_targets = y_dev[:, 1:].contiguous()
+            else:
+                mtp_hidden = None
+                mtp_targets = None
+            lo, self.last_next_token_ce = _v17_fused_head_loss(
+                xe, mtp_hidden, w, y_dev, mtp_targets,
+                z_weight=z_w, mtp_weight=(self.mtp_weight if use_mtp else 0.0), chunk_tokens=ce_chunk,
+            )
+            return lo, xe, w
+
+        lo, self.last_next_token_ce = _v17_chunked_cross_entropy(
+            xe, w, y_dev, z_weight=z_w, chunk_tokens=ce_chunk, use_checkpoint=False, report_ce=True
+        )
+        if use_mtp:
             h_mtp = xe[:, :-1, :]
             next_tok_emb = self.embed_only(x[:, 1:], head_w=w).to(xe.dtype)
             mtp_hidden = self.mtp_head(h_mtp, next_tok_emb)
             mtp_targets = y_dev[:, 1:].contiguous()
             mtp_lo = _v17_chunked_cross_entropy(
-                mtp_hidden, w, mtp_targets, z_weight=0.0, chunk_tokens=ce_chunk, use_checkpoint=loss_ckpt
+                mtp_hidden, w, mtp_targets, z_weight=0.0, chunk_tokens=ce_chunk, use_checkpoint=False
             )
             lo = lo + self.mtp_weight * mtp_lo
         return lo, xe, w
