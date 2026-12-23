@@ -281,6 +281,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             if cal_count > 0:
                 gradients._rescale_partial_grads(model, as_, cal_count)
                 if not nfg.step(model, ob, oe, emit, micro_step, _beta_step): _abandon_nonfinite(); return
+                if multi_runner is not None and multi_runner.active:
+                    multi_runner.sync()
                 uck.maybe_save(model, [ob, oe], micro_step=micro_step, tt=tt,
                                loss_sum=round_loss_sum, loss_sq=round_loss_sq_sum,
                                loss_count=round_loss_count, opt_steps=nfg.applied, next_token_ce=task_ce.state()); gc.collect()
