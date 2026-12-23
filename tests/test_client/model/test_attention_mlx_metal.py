@@ -71,6 +71,16 @@ class MlxMetalTest(unittest.TestCase):
         q, k, v = _qkv(B=1, T=1536)                     # three 512-row blocks: six block pairs
         self.check(q, k, v, torch.randn(q.shape))
 
+    def test_matches_float64_with_grouped_slc_tiling(self):
+        q, k, v = _qkv(B=2, H=16, KV=4, T=1024, D=96)   # exercises n_grp=2 (B*H=32, bl=512) + WN=2 fwd
+        self.check(q, k, v, torch.randn(q.shape))
+
+    def test_matches_float64_across_supported_head_dims_and_small_seq(self):
+        for D, T in ((64, 64), (72, 64), (80, 64), (96, 32), (128, 64)):
+            with self.subTest(D=D, T=T):
+                q, k, v = _qkv(B=1, H=8, KV=2, T=T, D=D, seed=D)
+                self.check(q, k, v, torch.randn(q.shape))
+
     def test_one_query_head_per_kv_head(self):
         q, k, v = _qkv(H=4, KV=4, T=128)
         self.check(q, k, v, torch.randn(q.shape))
@@ -176,21 +186,13 @@ class OrderTest(unittest.TestCase):
         self.assertEqual(client.kernel_select._attn_default_order(torch.device("cpu")), ["sdpa", "sdpa_expanded"])
 
 
-class MlxGemmTiles(unittest.TestCase):
-    """The backward's dQ/dK/dV GEMMs are head-dim wide; at 96 MLX's 64-wide tile wastes half of its second tile."""
-
-    def test_head_dim_96_outputs_take_tiles_that_divide_it(self):
-        bm, bn, bk, wm, wn = client.kernels._mx_gemm_tiles(96)
-        self.assertEqual(96 % bn, 0)
+class TileSelectionTest(unittest.TestCase):
+    def test_narrow_tiles_selected_for_non_64_multiples_of_32(self):
         self.assertEqual(client.kernels._mx_gemm_tiles(96), client.kernels._MX_G_NARROW)
-
-    def test_outputs_that_fill_mlx_tiles_keep_them(self):
-        for n in (64, 128, 512, 2048):
-            self.assertEqual(client.kernels._mx_gemm_tiles(n), client.kernels._MX_G)
-
-    def test_widths_that_neither_tile_divides_keep_mlx_tiles(self):
-        for n in (72, 80):
-            self.assertEqual(client.kernels._mx_gemm_tiles(n), client.kernels._MX_G)
+        self.assertEqual(client.kernels._mx_gemm_tiles(32), client.kernels._MX_G_NARROW)
+        self.assertEqual(client.kernels._mx_gemm_tiles(64), client.kernels._MX_G)
+        self.assertEqual(client.kernels._mx_gemm_tiles(512), client.kernels._MX_G)
+        self.assertEqual(client.kernels._mx_gemm_tiles(80), client.kernels._MX_G)
 
 
 if __name__ == "__main__":
