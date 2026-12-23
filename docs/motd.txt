@@ -1,5 +1,5 @@
-CrowdGPT Client v4.38 changelog:
-- Refactor of the client in modules
-- Prepared Crowd-v1.7
-- Small security fixes
+CrowdGPT Client v4.49 changelog:
+- Fixed Crowd-v1.7 related issues
+- Optimized VRAM requirements
+- New vulkan backend
 Check GitHub or Discord for more infos

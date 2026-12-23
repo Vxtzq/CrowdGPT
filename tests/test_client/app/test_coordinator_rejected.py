@@ -290,6 +290,30 @@ class FetchRaisesOnRefusal(unittest.TestCase):
         wait.assert_called_once()
         clear_token.assert_not_called()
 
+    def test_kernel_report_uses_actual_headers_and_does_not_override_assignment(self):
+        for precision, assigned in (("bf16", "torch"), ("bf16", "fla"), ("fp32", "torch")):
+            md = {
+                "taskId": "t1",
+                "crossCheck": {"enabled": True, "targetAutocast": precision, "targetDeltaNetKernel": assigned},
+            }
+            resp = _response(200, md, {"content-type": "application/json"})
+            emit = _Events()
+            headers = {"Authorization": "private", "X-Client-DeltaNet-Kernel": "torch"}
+            with (
+                mock.patch.object(client.requests, "get", return_value=resp),
+                mock.patch.object(
+                    client.task_fetch.client_headers,
+                    "_hardware_headers",
+                    return_value={"X-Client-DeltaNet-Kernel": "fla"},
+                ),
+            ):
+                result = client.task_fetch.fetch_task_metadata(SERVER, headers, self.se, emit)
+            self.assertEqual(result["crossCheck"]["targetDeltaNetKernel"], assigned)
+            logs = str(emit.items)
+            self.assertIn(f"advertised=fla assigned={assigned} autocast={precision}", logs)
+            self.assertEqual("FP32 requires torch" in logs, precision == "fp32")
+            self.assertNotIn("private", logs)
+
     def test_metadata_transient_error_still_retried(self):
         responses = [_response(503), _response(200, {"taskId": "t1"}, {"content-type": "application/json"})]
         with (
@@ -347,8 +371,9 @@ class RoundEndDuringWeightDownload(unittest.TestCase):
     def test_user_stop_mid_download_still_raises(self):
         se = threading.Event()
         r = self._fake_stream(se.set)  # the user presses Stop right after the first chunk arrives
-        with mock.patch.object(client.requests, "get", return_value=r), self.assertRaises(KeyboardInterrupt):
-            client.task_fetch.fetch_task(SERVER, {}, "bf16", se, _Events(), hb=_NoHeartbeat())
+        with mock.patch.object(client.requests, "get", return_value=r):
+            with self.assertRaises(KeyboardInterrupt):
+                client.task_fetch.fetch_task(SERVER, {}, "bf16", se, _Events(), hb=_NoHeartbeat())
         self.assertTrue(r.close.called, "the streamed response must be closed")
 
 
@@ -378,13 +403,11 @@ class WaitForRound(unittest.TestCase):
     def test_403_after_waiting_hides_overlay(self):
         cooldown = _response(200, {**ROUND_OK, "in_cooldown": True})
         emit = _Events()
-        with (
-            mock.patch.object(
-                client.requests, "get", side_effect=[cooldown, _resp_403("subnet temporarily blacklisted")]
-            ),
-            self.assertRaises(client.errors.CoordinatorRejected),
+        with mock.patch.object(
+            client.requests, "get", side_effect=[cooldown, _resp_403("subnet temporarily blacklisted")]
         ):
-            client.round_wait.wait_for_round(SERVER, {}, self.se, emit)
+            with self.assertRaises(client.errors.CoordinatorRejected):
+                client.round_wait.wait_for_round(SERVER, {}, self.se, emit)
         names = emit.names()
         self.assertIn("overlay_show", names)
         self.assertGreater(names.index("overlay_hide"), names.index("overlay_show"))
@@ -851,8 +874,8 @@ class WrapperPropagation(unittest.TestCase):
         ):
             with self.subTest(kind=type(original).__name__):
 
-                def boom(*a, original=original, **k):
-                    raise original
+                def boom(*a, _orig=original, **k):
+                    raise _orig
 
                 try:
                     self._run(boom, self._RejectedHeartbeat)
@@ -952,6 +975,7 @@ class GuiLoop(unittest.TestCase):
         self.api.server_url = SERVER
         self.api.selected_backend = "cpu"
         self.api.vram_gb = 0.0
+        self.api.no_tokenizer = True  # Keep the preview loader out of mocked training rounds.
         self.api._check_updates_between_rounds = mock.MagicMock()
         self.rounds = 0
         self.patched = {}

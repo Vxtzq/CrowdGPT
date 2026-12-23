@@ -20,10 +20,12 @@ mod model;
 mod net;
 mod placement;
 mod spk2;
+mod spk3;
 mod state;
 mod submit;
 mod task;
 mod upload;
+mod v17;
 mod view;
 mod weights;
 
@@ -40,6 +42,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Compare the v1.7 trainer, Gated DeltaNet and data order with Python offline.
+    V17Check(v17::Args),
     /// Tokens/s of the training step, as tools/bench_throughput.py reports it
     Bench(bench::Args),
     /// The GPUs this build can train on, as JSON
@@ -59,6 +63,7 @@ enum Command {
 fn main() -> ExitCode {
     view::init();
     match Cli::parse().command {
+        Command::V17Check(args) => v17::run(args),
         Command::Bench(args) => bench::run(&args),
         Command::Devices => devices::run(),
         Command::Dump(args) => dump::run(&args),
@@ -67,4 +72,12 @@ fn main() -> ExitCode {
         Command::Run(args) => client::run(&args),
         Command::Task(args) => task::run(&args),
     }
+}
+
+#[test]
+fn cli_accepts_v17_on_both_training_commands() {
+    use clap::CommandFactory;
+    Cli::command().debug_assert();
+    assert!(Cli::try_parse_from(["crowdgpt-burn", "run", "--v17", "--anon"]).is_ok());
+    assert!(Cli::try_parse_from(["crowdgpt-burn", "task", "--v17", "saved.json"]).is_ok());
 }

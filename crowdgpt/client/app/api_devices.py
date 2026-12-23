@@ -3,7 +3,7 @@
 import json
 
 from crowdgpt.client.core import storage
-from crowdgpt.client.device import gpu_pin, hwprobe, vram_budget
+from crowdgpt.client.device import burn_backend, gpu_pin, hwprobe, vram_budget
 
 
 class DeviceSettings:
@@ -11,11 +11,13 @@ class DeviceSettings:
 
     def get_backends(self):
         """Non-blocking. Serve the cache; a cold cache is filled by a child process."""
+        if burn_backend.torch_stub_active() and not burn_backend.is_burn_backend(self.selected_backend):
+            self.selected_backend = burn_backend.preferred_backend()
         cached = hwprobe._BACKEND_CACHE.get("available")
         probing = cached is None
-        self.emit(
-            "backends", {"available": cached or {"cpu": True}, "current": self.selected_backend, "probing": probing}
-        )
+        probe = hwprobe._HW_PROBE.get("data") or {}
+        avail = burn_backend.with_available(cached or {"cpu": True}, probe)
+        self.emit("backends", {"available": avail, "current": self.selected_backend, "probing": probing})
         self.emit("vram", {"current": self.vram_gb})
         self.emit("gpus", gpu_pin._gpus_event(hwprobe._BACKEND_CACHE.get("gpus") or []))
         if probing:
@@ -76,12 +78,17 @@ class DeviceSettings:
         )
 
     def set_backend(self, backend_name):
+        was = self.selected_backend
         self.selected_backend = backend_name
         try:
             self._backend_file.write_text(json.dumps({"backend": backend_name}))
         except Exception:
             pass
         self.get_backends()
-        if self.thread and self.thread.is_alive():
-            self._hw_changed = True  # the current round finishes on the old backend
-            self.emit("log", f"Backend → {backend_name} (applies from the next round)")
+        if backend_name == was:
+            return
+        se = getattr(self, "stop_event", None)
+        busy = self.thread is not None and self.thread.is_alive() and not (se is not None and se.is_set())
+        if busy:
+            self.emit("log", f"Backend → {backend_name} (restarting training)")
+            self._restart_training()

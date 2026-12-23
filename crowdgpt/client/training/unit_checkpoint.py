@@ -59,7 +59,9 @@ class UnitCheckpoint:
             log.warning(f"Unit checkpoint load failed ({e}); starting the unit over")
             return None
 
-    def maybe_save(self, model, optimizers, *, micro_step, tt, loss_sum, loss_sq, loss_count, opt_steps=0):
+    def maybe_save(
+        self, model, optimizers, *, micro_step, tt, loss_sum, loss_sq, loss_count, opt_steps=0, next_token_ce=None
+    ):
         if not self.enabled or micro_step - self._last < self.every:
             return
         self._last = micro_step
@@ -79,6 +81,7 @@ class UnitCheckpoint:
                         "loss_sq": float(loss_sq),
                         "loss_count": int(loss_count),
                         "opt_steps": int(opt_steps),
+                        **({"next_token_ce": next_token_ce} if next_token_ce else {}),
                     },
                 },
                 tmp,

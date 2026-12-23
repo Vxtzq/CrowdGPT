@@ -28,20 +28,23 @@ addEventListener('DOMContentLoaded', () => {
   const show = (form, text = '') => { stop(); con.hidden = false; inside.hidden = true; leave.hidden = true; title.textContent = tr('Console'); document.title = tr('Console') + ' · CrowdGPT'; for (const f of $$('form', con)) f.hidden = f.id !== form; $(`#${form} .c-say`).textContent = text }
 
   // ---- the public log, put together again: who worked on what, with whom, and where it went
-  const PER_STEP = 2 * 2048   // two texts of 2,048 tokens in each step
-  const follow = (events, names) => {
+  const exampleStats = { sequenceLength: 4096, crossCheck: { targetBatchSize: 2 } }
+  const follow = (events, names, stats) => {
     const pools = new Map(), joins = [], ups = [], ev = [...events].sort((a, b) => a.ts - b.ts)
     for (const e of ev) {
-      if (e.type === 'pool_start') pools.set(e.pool, { id: e.pool, start: e.ts, tokens: e.steps * PER_STEP, chunk: e.chunk, subs: [] })
+      if (e.type === 'pool_start') pools.set(e.pool, { id: e.pool, start: e.ts, assignment: e, chunk: e.chunk, subs: [] })
       else if (e.type === 'aggregation') joins.push(e); else if (e.type === 'hf_upload') ups.push(e)
       const p = pools.get(e.pool); if (!p) continue
-      if (e.type === 'submission') p.subs.push({ user: e.user, ts: e.ts, speed: p.tokens / Math.max(1, e.ts - p.start) })
+      if (e.type === 'submission') {
+        const tokens = window.CrowdRates.work(p.assignment, e, stats)
+        if (tokens && e.ts > p.start) p.subs.push({ user: e.user, ts: e.ts, tokens, speed: tokens / (e.ts - p.start) })
+      }
       else if (e.type === 'pool_passed') p.passed = e.ts; else if (e.type === 'pool_discarded') p.dropped = e.ts
     }
     const all = [...pools.values()], mine = []
     for (const p of all) {
       if (p.passed) { p.join = joins.find(j => j.ts >= p.passed); p.up = p.join && ups.find(u => u.ts >= p.join.ts && u.step >= p.join.step) }
-      p.me = p.subs.find(s => names.includes(s.user)); p.other = p.subs.find(s => s !== p.me); if (p.me) mine.push(p)
+      p.me = p.subs.find(s => names.includes(s.user)); p.other = p.subs.find(s => s !== p.me); if (p.me) { p.tokens = p.me.tokens; mine.push(p) }
     }
     return { all, mine: mine.sort((a, b) => a.me.ts - b.me.ts), from: ev[0]?.ts || 0 }
   }
@@ -166,11 +169,12 @@ addEventListener('DOMContentLoaded', () => {
   const load = async () => {   // the log every minute, only what is new; the tables every ten minutes
     const who = me, last = events.at(-1)?.ts || 0, old = live && Date.now() - live.tables < 6e5 && live, [log, board, week, stats] = await Promise.all(['/api/public_log?limit=2000' + (last ? '&since=' + (last - 5) : ''), ...(old ? [] : ['/api/leaderboard', '/api/leaderboard/daily?days=7&limit=1000', '/api/stats'])].map(p => ask(p))); if (me !== who) return
     const had = new Set(events.map(e => JSON.stringify(e))); events = [...events, ...log.events.filter(e => !had.has(JSON.stringify(e)))].sort((a, b) => a.ts - b.ts).slice(-2500)
-    live = { ...(old || { tables: Date.now(), board, week: week.leaderboard, weekAll: week.totalTokens, published: stats.huggingface?.revisionStep || 0 }), log: follow(events, names(me)) }
+    const metadata = old ? old.metadata : stats
+    live = { ...(old || { tables: Date.now(), board, week: week.leaderboard, weekAll: week.totalTokens, published: stats.huggingface?.revisionStep || 0 }), metadata, log: follow(events, names(me), metadata) }
   }
   const open = async (who, made) => {
     stop(); me = who; title.textContent = me.username; con.hidden = true; inside.hidden = false; $('#c-example').hidden = !made; leave.hidden = false; tab(location.hash === '#settings'); values(); leave.textContent = made ? tr('Close the example') : tr('Log out'); const actBox = $('#c-act') || $('#c-river'); if (actBox) delete actBox.dataset.done; scrollTo(0, 0)
-    if (made) { live = { ...made, log: follow(made.events, names(me)) }; return paint() }
+    if (made) { live = { ...made, metadata: exampleStats, log: follow(made.events, names(me), exampleStats) }; return paint() }
     $('#c-now').textContent = tr('One moment…'); days(me); await load().catch(() => {}); if (me === who) paint()
     const fresh = async () => { if (document.hidden || !me) return; try { const token = kept.get(), was = me, n = await ask('/auth/me', null, token); if (me !== was) return; me = n; await load(); if (me === n) paint() } catch (e) { if (e.status === 401) { kept.set(null); show('c-login', tr('Please log in again.')) } } }
     timer = setInterval(fresh, 60000)
@@ -211,7 +215,7 @@ addEventListener('DOMContentLoaded', () => {
     form.onsubmit = async e => {
       e.preventDefault(); if (!me) return; if (me.example) { say.textContent = tr('This is an example, so nothing was changed.'); return }
       const body = kind === 'others' ? { others: true } : Object.fromEntries($$('input', form).map(i => [i.name, i.type === 'checkbox' ? i.checked : i.type === 'password' ? i.value : i.value.trim()])), who = me; go.disabled = true; say.textContent = tr('One moment…')
-      try { const d = await ask(kind === 'others' ? '/auth/logout' : '/auth/me', body, kept.get(), kind === 'others' ? 'POST' : 'PATCH'); if (me !== who && me?.uuid !== who.uuid) return; if (kind !== 'others') { me = { ...me, ...d }; title.textContent = me.username; if (live) live.log = follow(events, names(me)); values() } close(); r.append(el('p', { className: 'c-done', role: 'status', textContent: DONE[kind](body, d) })); start.focus() }
+      try { const d = await ask(kind === 'others' ? '/auth/logout' : '/auth/me', body, kept.get(), kind === 'others' ? 'POST' : 'PATCH'); if (me !== who && me?.uuid !== who.uuid) return; if (kind !== 'others') { me = { ...me, ...d }; title.textContent = me.username; if (live) live.log = follow(events, names(me), live.metadata); values() } close(); r.append(el('p', { className: 'c-done', role: 'status', textContent: DONE[kind](body, d) })); start.focus() }
       catch (x) { if (x.status === 401) { kept.set(null); show('c-login', tr('Please log in again.')) } else say.textContent = SET[x.message] || WORDS[x.message] || LATER } finally { go.disabled = false }
     }
   }
@@ -228,6 +232,7 @@ addEventListener('DOMContentLoaded', () => {
     const farm = [{ user: you, v: 2450, free: from + 200 }, { user: you, v: 1040, free: now - 4.1 * 3600 }, ...Array.from({ length: 44 }, (_, i) => ({ user: 'p' + i, v: Math.exp(5.6 + rnd() * 2.9), free: from + rnd() * 1500 }))]
     for (let n = 0; n < 900; n++) {
       farm.sort((a, b) => a.free - b.free); const a = farm[0], b = farm.slice(1, 14).filter(c => c.user !== a.user).sort((x, y) => Math.abs(Math.log(x.v / a.v)) - Math.abs(Math.log(y.v / a.v)))[0], start = Math.round(Math.max(a.free, b.free) + 15 + rnd() * 50); if (start > now) break
+      const PER_STEP = exampleStats.crossCheck.targetBatchSize * exampleStats.sequenceLength
       const slow = Math.min(a.v, b.v), steps = Math.round(Math.max(60, Math.min(698, slow * (700 + rnd() * 900) / PER_STEP))), pool = 'x' + n, t = [a, b].map(c => Math.round(start + steps * PER_STEP / (c.v * (.9 + rnd() * .12)))), lost = rnd() < .05 && b.user !== you
       ev.push({ ts: start, type: 'pool_start', pool, chunk: 200 + n, steps }); [a, b].forEach((c, i) => { c.free = t[i] + 20 + rnd() * 120; if (t[i] <= now && !(lost && i)) ev.push({ ts: t[i], type: 'submission', user: c.user, pool }) })
       const end = Math.max(...t) + 2; if (lost) { if (t[0] + 2400 < now) ev.push({ ts: t[0] + 2400, type: 'pool_discarded', pool }) } else if (end < now) ev.push({ ts: end, type: 'pool_passed', pool })

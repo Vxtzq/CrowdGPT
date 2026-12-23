@@ -8,6 +8,7 @@ import torch
 from crowdgpt.client.core import config
 from crowdgpt.client.device import (
     accel,
+    burn_backend,
     device_state,
     gpu_pin,
     hardware,
@@ -97,6 +98,14 @@ def _gpu_preflight(vram_gb, se, emit):
 
 
 def _do_backend_setup(selected_backend, vram_gb, emit):
+    if burn_backend.is_burn_backend(selected_backend):
+        device_state.train_backend = burn_backend.runtime_name(selected_backend)
+        device_state.train_device = None
+        emit("meta", {"backend": device_state.train_backend})
+        emit("log", f"Backend: {device_state.train_backend} ({selected_backend})")
+        if not burn_backend.find_burn_bin():
+            emit("log", "Burn binary not found; reinstall with Flash or Everything, or set CROWDGPT_BURN_BIN.")
+        return
     device_state.train_device, device_state.train_backend = hardware.detect_training_backend(selected_backend)
     emit("meta", {"backend": device_state.train_backend})
     emit("log", f"Backend: {device_state.train_backend} ({device_state.train_device})")

@@ -45,6 +45,8 @@ class DashboardPanels:
         metrics = richlib.Text()
         metrics.append("loss ", style="dim")
         metrics.append(f"{snap['loss']:.4f}" if snap["loss"] is not None else "—", style="bold yellow")
+        if snap.get("next_token_ce") is not None:
+            metrics.append(f"   next-token CE {snap['next_token_ce']:.4f}", style="cyan")
         if snap["best_loss"] is not None:
             metrics.append("   best ", style="dim")
             metrics.append(f"{snap['best_loss']:.4f}", style="yellow")

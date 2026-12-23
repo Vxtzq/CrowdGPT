@@ -144,7 +144,7 @@ from pathlib import Path
 for _n in ("stdout", "stderr"):
     if getattr(sys, _n, None) is None:
         try:
-            setattr(sys, _n, open(os.devnull, "w", encoding="utf-8", errors="replace"))  # noqa: SIM115 - installed as sys stream
+            setattr(sys, _n, open(os.devnull, "w", encoding="utf-8", errors="replace"))  # noqa: SIM115 - process stream
         except Exception:
             pass
 import requests
@@ -154,7 +154,7 @@ log = logging.getLogger("client")
 # when the client was this one file.
 CLIENT_FILE = Path(__file__)
 
-CLIENT_VERSION = "4.38"
+CLIENT_VERSION = "4.49"
 VERSION_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/docs/version.txt"
 CLIENT_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.py"
 HTML_URL = "https://raw.githubusercontent.com/Vxtzq/CrowdGPT/release/client.html"
@@ -799,6 +799,7 @@ step_start:{en:"CrowdGPT is getting the files of version {v}.",fr:"CrowdGPT réc
 step_checking:{en:"Checking the new version.",fr:"Vérification de la nouvelle version.",es:"Comprobando la nueva versión.",de:"Neue Version wird geprüft.",tr:"Yeni sürüm kontrol ediliyor."},
 step_downloading:{en:"Downloading the update.",fr:"Téléchargement de la mise à jour.",es:"Descargando la actualización.",de:"Update wird heruntergeladen.",tr:"Güncelleme indiriliyor."},
 step_writing:{en:"Saving the new files.",fr:"Enregistrement des nouveaux fichiers.",es:"Guardando los archivos nuevos.",de:"Neue Dateien werden gespeichert.",tr:"Yeni dosyalar kaydediliyor."},
+step_accelerators:{en:"Installing optional GPU packages for Triton and FLA.",fr:"Installation des paquets GPU facultatifs pour Triton et FLA.",es:"Instalando paquetes opcionales de GPU para Triton y FLA.",de:"Optionale GPU-Pakete für Triton und FLA werden installiert.",tr:"Triton ve FLA için isteğe bağlı GPU paketleri yükleniyor."},
 step_waiting:{en:"The update is not finished yet. CrowdGPT will try again by itself.",fr:"La mise à jour n'est pas encore terminée. CrowdGPT réessaiera automatiquement.",es:"La actualización aún no ha terminado. CrowdGPT volverá a intentarlo automáticamente.",de:"Das Update ist noch nicht abgeschlossen. CrowdGPT versucht es automatisch erneut.",tr:"Güncelleme henüz tamamlanmadı. CrowdGPT otomatik olarak yeniden deneyecek."},
 step_restarting:{en:"A newer version is available. CrowdGPT is restarting.",fr:"Une version plus récente est disponible. CrowdGPT redémarre.",es:"Hay una versión más reciente. CrowdGPT se está reiniciando.",de:"Eine neuere Version ist verfügbar. CrowdGPT startet neu.",tr:"Daha yeni bir sürüm mevcut. CrowdGPT yeniden başlıyor."},
 step_done:{en:"Update finished. CrowdGPT is starting.",fr:"Mise à jour terminée. CrowdGPT démarre.",es:"Actualización terminada. CrowdGPT se está iniciando.",de:"Update abgeschlossen. CrowdGPT startet.",tr:"Güncelleme tamamlandı. CrowdGPT başlıyor."},
@@ -920,6 +921,8 @@ def _package_progress(event, **info):
             u.update(key="step_writing", text="Saving the new files.")
             if not info.get("count", 1):
                 line = ""
+        elif event == "accelerators":
+            u.update(key="step_accelerators", text="Installing optional GPU packages for Triton and FLA.")
         elif event == "waiting":
             u.update(
                 attempt=_UPDATE["attempt"] + 1,
@@ -1380,8 +1383,30 @@ def _install_package_locked(base, fetched, release, backup):
             pass
     if fetched:
         log.info(f"installed {len(fetched)} {PACKAGE} file(s) from the signed release")
+    handoff = not backup and _signed_manifest(base, PENDING_FILE) is not None
     _save_release(base, release)
+    if handoff and __name__ == "__main__":
+        _finish_gpu_update(base)
     _package_progress("done", count=len(fetched))
+
+
+def _finish_gpu_update(base):
+    """Best effort, only after the new signed package has been saved."""
+    try:
+        if (
+            _DOCTOR_ONLY
+            or "-h" in sys.argv[1:]
+            or _cli_option("--help", 5) is not None
+            or _cli_option("--backend", 4) not in (None, "auto", "cuda", "rocm")
+            or _updates_turned_off(base)
+            or not _is_release_install(base)
+        ):
+            return
+        import crowdgpt.client.core.gpu_extras as gpu_extras  # noqa: PLR0402 - must not use from-import before _ensure_package
+
+        gpu_extras.provision(base, _package_progress, _update_say)
+    except Exception as exc:
+        _update_say(f"Optional GPU setup failed ({type(exc).__name__}). Keeping the existing training environment.")
 
 
 # ---- repair ----
@@ -1639,11 +1664,23 @@ try:
     from crowdgpt.client.core import launcher as _launcher
 
     _launcher.bind(globals())
-    # isort: off
-    from crowdgpt.client.app import webviewlib  # before torch, as in the single-file client
-    import torch
-    # isort: on
+    from crowdgpt.client.core import gpu_extras
 
+    if __name__ == "__main__" and not _DOCTOR_ONLY:
+        try:
+            gpu_extras.activate(CLIENT_FILE.resolve().parent)
+        except Exception as exc:
+            _update_say(f"Skipping optional GPU packages ({type(exc).__name__}).")
+    from crowdgpt.client.app import webviewlib  # before torch, as in the single-file client
+
+    try:
+        import torch
+    except ModuleNotFoundError as _torch_missing:
+        if getattr(_torch_missing, "name", "") != "torch":
+            raise
+        from crowdgpt.client.core import torch_stub
+
+        torch = torch_stub.install()
     if getattr(torch.version, "hip", None):
         os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:False")
         os.environ.setdefault("PYTORCH_ALLOC_CONF", "expandable_segments:False")
@@ -1654,7 +1691,7 @@ try:
     for _stream_name in ("stdout", "stderr"):
         _stream = getattr(sys, _stream_name)
         if _stream is None:
-            _stream = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 - installed as sys stream
+            _stream = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 - process stream
         elif getattr(_stream, "buffer", None) is not None:
             _stream = io.TextIOWrapper(_stream.buffer, encoding="utf-8", errors="replace")
         setattr(sys, _stream_name, _stream)
@@ -1716,6 +1753,7 @@ try:
         autopause,
         backend_setup,
         batch_sizing,
+        burn_backend,
         device_state,
         gpu_pin,
         hardware,
@@ -1791,6 +1829,12 @@ try:
         upload,
         weights,
     )
+
+    if getattr(torch, "__crowdgpt_stub__", False) is True:
+        # Keep the stub only in modules that imported it above; hide it from later library
+        # detection (transformers checks find_spec("torch")) so tokenizer-only paths still work.
+        for _mod_name in [name for name in sys.modules if name == "torch" or name.startswith("torch.")]:
+            sys.modules.pop(_mod_name, None)
 
     package_state._note_package_state()  # dev mode: are these the files of the signed release?
 except Exception as _import_error:

@@ -43,17 +43,19 @@ import tarfile
 import tempfile
 import threading
 import time
+from typing import ClassVar
 import traceback
 import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import ClassVar
 
 GITHUB_REPO_URL = "https://github.com/Vxtzq/CrowdGPT"
 GITHUB_SOURCE_URL = (
     GITHUB_REPO_URL + "/archive/refs/heads/release.zip"
 )  # `release` holds the signed releases; `main` is development
+BURN_RELEASE_TAG = "burn-latest"  # rolling prerelease holding the latest Burn binaries, independent of client releases
+BURN_DOWNLOAD_URL = GITHUB_REPO_URL + "/releases/download/" + BURN_RELEASE_TAG
 
 INSTALLER_LANG_NAMES = [
     ("en", "English"),
@@ -76,6 +78,11 @@ INSTALLER_I18N = {
         "full_title": "Full",
         "full_desc": "PyTorch trainer. About 6 GB installed. Training is faster with CUDA or ROCm.",
         "unavailable_device": "Unavailable on your device",
+        "install_everything": "install everything",
+        "not_recommended": "(not recommended)",
+        "mode_everything": "Everything (Burn + PyTorch)",
+        "everything_short": "Everything",
+        "launch_burn": "Launch CrowdGPT Burn",
         "what_button": "What is this?",
         "what_title": "Flash or Full",
         "what_body": "Both options train CrowdGPT.\n\nFlash installs the Rust Burn trainer, a single program of about 210 MB before compression, plus the interface. The total install stays under 1 GB, but training is slower.\n\nFull installs PyTorch with the CUDA or ROCm libraries. It takes about 6 GB, and training is faster on a compatible GPU.\n\nModel weights (about 2 GB) are downloaded when training starts in both options.",
@@ -147,6 +154,11 @@ INSTALLER_I18N = {
         "full_title": "Full",
         "full_desc": "Entraîneur PyTorch. Environ 6 Go installés. L'entraînement est plus rapide avec CUDA ou ROCm.",
         "unavailable_device": "Indisponible sur votre appareil",
+        "install_everything": "tout installer",
+        "not_recommended": "(non recommandé)",
+        "mode_everything": "Tout (Burn + PyTorch)",
+        "everything_short": "Tout",
+        "launch_burn": "Lancer CrowdGPT Burn",
         "what_button": "C'est quoi ?",
         "what_title": "Flash ou Full",
         "what_body": "Les deux options entraînent CrowdGPT.\n\nFlash installe l'entraîneur Rust Burn, un seul programme d'environ 210 Mo avant compression, avec l'interface. L'installation complète reste sous 1 Go, mais l'entraînement est plus lent.\n\nFull installe PyTorch avec les bibliothèques CUDA ou ROCm. Il faut environ 6 Go, et l'entraînement est plus rapide sur un GPU compatible.\n\nLes poids du modèle (environ 2 Go) sont téléchargés au début de l'entraînement dans les deux cas.",
@@ -218,6 +230,11 @@ INSTALLER_I18N = {
         "full_title": "Full",
         "full_desc": "PyTorch-Trainer. Etwa 6 GB installiert. Das Training ist mit CUDA oder ROCm schneller.",
         "unavailable_device": "Auf deinem Gerät nicht verfügbar",
+        "install_everything": "alles installieren",
+        "not_recommended": "(nicht empfohlen)",
+        "mode_everything": "Alles (Burn + PyTorch)",
+        "everything_short": "Alles",
+        "launch_burn": "CrowdGPT Burn starten",
         "what_button": "Was ist das?",
         "what_title": "Flash oder Full",
         "what_body": "Beide Optionen trainieren CrowdGPT.\n\nFlash installiert den Rust-Trainer Burn, ein einzelnes Programm von etwa 210 MB vor der Komprimierung, zusammen mit der Oberfläche. Die gesamte Installation bleibt unter 1 GB, aber das Training ist langsamer.\n\nFull installiert PyTorch mit den CUDA- oder ROCm-Bibliotheken. Es benötigt etwa 6 GB, und das Training ist auf einer kompatiblen GPU schneller.\n\nDie Modellgewichte (etwa 2 GB) werden bei beiden Optionen zu Beginn des Trainings heruntergeladen.",
@@ -289,6 +306,11 @@ INSTALLER_I18N = {
         "full_title": "Full",
         "full_desc": "Entrenador PyTorch. Unos 6 GB instalados. El entrenamiento es más rápido con CUDA o ROCm.",
         "unavailable_device": "No disponible en tu dispositivo",
+        "install_everything": "instalar todo",
+        "not_recommended": "(no recomendado)",
+        "mode_everything": "Todo (Burn + PyTorch)",
+        "everything_short": "Todo",
+        "launch_burn": "Iniciar CrowdGPT Burn",
         "what_button": "¿Qué es esto?",
         "what_title": "Flash o Full",
         "what_body": "Ambas opciones entrenan CrowdGPT.\n\nFlash instala el entrenador Rust Burn, un solo programa de unos 210 MB sin comprimir, junto con la interfaz. La instalación completa queda por debajo de 1 GB, pero el entrenamiento es más lento.\n\nFull instala PyTorch con las bibliotecas CUDA o ROCm. Ocupa unos 6 GB y el entrenamiento es más rápido en una GPU compatible.\n\nLos pesos del modelo (unos 2 GB) se descargan al empezar el entrenamiento en ambas opciones.",
@@ -360,6 +382,11 @@ INSTALLER_I18N = {
         "full_title": "Full",
         "full_desc": "Treinador PyTorch. Cerca de 6 GB instalados. O treinamento é mais rápido com CUDA ou ROCm.",
         "unavailable_device": "Indisponível no seu dispositivo",
+        "install_everything": "instalar tudo",
+        "not_recommended": "(não recomendado)",
+        "mode_everything": "Tudo (Burn + PyTorch)",
+        "everything_short": "Tudo",
+        "launch_burn": "Iniciar CrowdGPT Burn",
         "what_button": "O que é isso?",
         "what_title": "Flash ou Full",
         "what_body": "As duas opções treinam o CrowdGPT.\n\nFlash instala o treinador Rust Burn, um único programa de cerca de 210 MB antes da compressão, junto com a interface. A instalação completa fica abaixo de 1 GB, mas o treinamento é mais lento.\n\nFull instala o PyTorch com as bibliotecas CUDA ou ROCm. Ocupa cerca de 6 GB, e o treinamento é mais rápido em uma GPU compatível.\n\nOs pesos do modelo (cerca de 2 GB) são baixados no início do treinamento nas duas opções.",
@@ -431,6 +458,11 @@ INSTALLER_I18N = {
         "full_title": "Full",
         "full_desc": "PyTorch トレーナー。インストールサイズは約 6 GB。CUDA または ROCm でトレーニングが速くなります。",
         "unavailable_device": "お使いのデバイスでは利用できません",
+        "install_everything": "すべてインストール",
+        "not_recommended": "（非推奨）",
+        "mode_everything": "すべて (Burn + PyTorch)",
+        "everything_short": "すべて",
+        "launch_burn": "CrowdGPT Burn を起動",
         "what_button": "これは何ですか？",
         "what_title": "Flash と Full",
         "what_body": "どちらも CrowdGPT をトレーニングします。\n\nFlash は Rust 製の Burn トレーナーをインストールします。圧縮前で約 210 MB の単体プログラムにインターフェースを加えた構成です。インストール全体は 1 GB 未満ですが、トレーニングは遅くなります。\n\nFull は PyTorch と CUDA または ROCm のライブラリをインストールします。約 6 GB が必要ですが、対応 GPU ではトレーニングが速くなります。\n\nモデルの重み（約 2 GB）は、どちらの場合もトレーニング開始時にダウンロードされます。",
@@ -502,6 +534,11 @@ INSTALLER_I18N = {
         "full_title": "Full",
         "full_desc": "PyTorch 训练器。安装大小约 6 GB。使用 CUDA 或 ROCm 时训练更快。",
         "unavailable_device": "你的设备上不可用",
+        "install_everything": "安装全部",
+        "not_recommended": "（不推荐）",
+        "mode_everything": "全部 (Burn + PyTorch)",
+        "everything_short": "全部",
+        "launch_burn": "启动 CrowdGPT Burn",
         "what_button": "这是什么？",
         "what_title": "Flash 还是 Full",
         "what_body": "两种方式都会训练 CrowdGPT。\n\nFlash 安装 Rust 编写的 Burn 训练器，一个压缩前约 210 MB 的独立程序，加上界面。完整安装保持在 1 GB 以下，但训练速度较慢。\n\nFull 安装 PyTorch 以及 CUDA 或 ROCm 库。需要约 6 GB，在兼容的 GPU 上训练更快。\n\n两种方式都会在开始训练时下载模型权重（约 2 GB）。",
@@ -683,6 +720,10 @@ body.dark .btn-primary{background:var(--bg-softer)!important;color:var(--text)!i
 .choice:hover:not(:disabled){border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .choice:disabled{opacity:.65;cursor:not-allowed}
 .choice-unavailable{font-size:12px;font-weight:600;color:var(--err)}
+.everything-row{margin-top:-8px;text-align:center;font-size:12px;line-height:1.5}
+.link-btn{background:none;border:0;border-radius:0;padding:0;font:inherit;color:var(--accent);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.link-btn:hover{color:var(--accent-dim)}
+.link-note{color:var(--text-dim)}
 .choice-title{font-size:15px;font-weight:600}
 .choice-desc{font-size:12.5px;font-weight:400;color:var(--text-dim);line-height:1.55}
 .hidden{display:none!important}
@@ -737,6 +778,10 @@ footer{flex:0 0 auto;border-top:1px solid var(--border);background:var(--bg-soft
             <span class="choice-unavailable hidden" id="full-unavailable" data-i18n="unavailable_device"></span>
           </button>
         </div>
+        <div class="everything-row">
+          <button type="button" class="link-btn" id="btn-everything" data-i18n="install_everything"></button>
+          <span class="link-note" data-i18n="not_recommended"></span>
+        </div>
       </div>
     </div>
 
@@ -790,7 +835,12 @@ const STEPS_FULL = [
 ];
 const STEPS_FLASH = [
   ["check", "step_check"], ["git", "step_git"], ["detect", "step_detect"], ["venv", "step_venv"],
-  ["burn", "step_burn"], ["webview", "step_webview"], ["integrate", "step_integrate"], ["finalize", "step_finalize"],
+  ["burn", "step_burn"], ["reqs", "step_reqs"], ["webview", "step_webview"], ["integrate", "step_integrate"], ["finalize", "step_finalize"],
+];
+const STEPS_EVERYTHING = [
+  ["check", "step_check"], ["git", "step_git"], ["detect", "step_detect"], ["venv", "step_venv"],
+  ["torch", "step_torch"], ["reqs", "step_reqs"], ["extras", "step_extras"], ["burn", "step_burn"],
+  ["webview", "step_webview"], ["integrate", "step_integrate"], ["finalize", "step_finalize"],
 ];
 const STEPS_UNINSTALL = [
   ["check", "step_check"], ["uninstall", "step_uninstall"], ["finalize", "step_finalize"],
@@ -866,12 +916,15 @@ function applyDeviceAvailability(info) {
 
 function renderExisting() {
   if (!existingInfo) return;
-  const modeLabel = t(existingInfo.mode === 'flash' ? 'mode_flash' : 'mode_full');
+  const modeKey = existingInfo.mode === 'flash' ? 'mode_flash'
+    : existingInfo.mode === 'everything' ? 'mode_everything' : 'mode_full';
+  const modeLabel = t(modeKey);
   document.getElementById('existing-body').textContent =
     t('existing_body').split('{dir}').join(existingInfo.dir).split('{mode}').join(modeLabel);
   const repairBtn = document.getElementById('btn-repair');
   if (repairBtn) {
-    const shortMode = existingInfo.mode === 'flash' ? 'Flash' : 'Full';
+    const shortMode = existingInfo.mode === 'flash' ? 'Flash'
+      : existingInfo.mode === 'everything' ? t('everything_short') : 'Full';
     repairBtn.textContent = t('repair_mode').split('{mode}').join(shortMode);
   }
 }
@@ -923,9 +976,10 @@ function populateLanguages() {
 }
 
 function chooseMode(mode) {
-  state.mode = mode === 'flash' ? 'flash' : 'full';
+  state.mode = mode === 'flash' ? 'flash' : (mode === 'everything' ? 'everything' : 'full');
   state.started = true;
-  STEPS = state.mode === 'flash' ? STEPS_FLASH : STEPS_FULL;
+  STEPS = state.mode === 'flash' ? STEPS_FLASH
+    : state.mode === 'everything' ? STEPS_EVERYTHING : STEPS_FULL;
   state.steps = {};
   document.getElementById('choose').classList.add('hidden');
   document.getElementById('progress-area').classList.remove('hidden');
@@ -1065,6 +1119,8 @@ document.getElementById('btn-repair').addEventListener('click', () => {
 });
 
 document.getElementById('btn-reinstall').addEventListener('click', showModeChooser);
+
+document.getElementById('btn-everything').addEventListener('click', () => chooseMode('everything'));
 
 document.getElementById('btn-back').addEventListener('click', () => {
   if (existingInfo) showExisting(existingInfo);
@@ -1348,6 +1404,13 @@ def _copy_text_to_clipboard(text: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def _normalize_mode(value) -> str:
+    value = str(value or "").strip().lower()
+    if value in ("flash", "everything"):
+        return value
+    return "full"
 
 
 def _venv_base_python(venv_dir: Path) -> str:
@@ -1658,6 +1721,19 @@ public static class CrowdLnk {
 """
 
 
+def _page_has_wheel(page: str, tag: str, arch_tag: str) -> bool:
+    """True if a PyTorch index page lists a torch wheel for this Python and platform.
+
+    Wheel names end in e.g. -cp311-cp311-manylinux_2_28_aarch64.whl or
+    -cp311-cp311-win_amd64.whl, so the platform is matched at the end of the name.
+    """
+    if arch_tag == "win_amd64":
+        plat = r"win_amd64"
+    else:
+        plat = r"[a-z0-9_]*linux[a-z0-9_]*_" + re.escape(arch_tag)
+    return re.search(r"-" + re.escape(tag) + r"-[a-z0-9_.]+-" + plat + r"\.whl", page) is not None
+
+
 def _torch_below_2_6(torch_ver):
     # transformers 5.x needs torch >= 2.6; older torch builds (some older
     # CUDA wheels and CPU builds) must stay on transformers 4.x.
@@ -1666,6 +1742,17 @@ def _torch_below_2_6(torch_ver):
         return False
     major, minor = int(m.group(1)), int(m.group(2))
     return major < 2 or (major == 2 and minor < 6)
+
+
+def _fla_core_spec(backend: str, torch_ver: str, triton_ver: str = "") -> str:
+    """Return the pip requirement for fla-core, matching gpu_extras.py.
+
+    Linux ROCm (backend == "amd") on Torch 2.9 + Triton 3.5 stays on 0.5.2
+    because 0.6.2 timed out on first kernel use on R9700.
+    """
+    if backend == "amd" and (torch_ver or "").startswith("2.9.") and (triton_ver or "").startswith("3.5."):
+        return "fla-core==0.5.2"
+    return "fla-core>=0.6,<0.7"
 
 
 def _with_no_cache_dir(cmd):
@@ -1682,7 +1769,7 @@ def _with_no_cache_dir(cmd):
 
 def run_capture(cmd, **kw):
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120, **kw, check=False)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False, **kw)
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except FileNotFoundError:
         return 127, f"{cmd[0]}: not found"
@@ -1735,27 +1822,27 @@ def _webview_backend_ok() -> bool:
     _os = platform.system()
     if _os == "Windows":
         try:
-            from webview.platforms import edgechromium  # noqa: F401 - availability probe
+            from webview.platforms import edgechromium  # noqa: F401
 
             return True
         except Exception:
             pass
     if _os == "Darwin":
         try:
-            import webview.platforms.cocoa  # noqa: F401 - availability probe
+            import webview.platforms.cocoa  # noqa: F401
 
             return True
         except Exception:
             pass
     try:
-        from PyQt6 import QtWebEngineWidgets  # noqa: F401 - availability probe
-        from qtpy import QtCore  # noqa: F401 - availability probe
+        from PyQt6 import QtWebEngineWidgets  # noqa: F401
+        from qtpy import QtCore  # noqa: F401
 
         return True
     except Exception:
         pass
     try:
-        import gi  # noqa: F401 - availability probe
+        import gi  # noqa: F401
 
         return True
     except Exception:
@@ -1851,7 +1938,7 @@ class InstallerAPI:
         self.launch = launch
         self.integrate = integrate
         self.headless = headless
-        self.mode = "flash" if str(mode or "").strip().lower() == "flash" else "full"
+        self.mode = _normalize_mode(mode)
         self.lang = lang if lang in INSTALLER_I18N else _detect_installer_lang()
         self.burn_bin = None
         self._window = None
@@ -1873,6 +1960,10 @@ class InstallerAPI:
         self.rocm_gfx = None  # Windows AMD ROCm target (e.g. "gfx1200")
         self.installed_venv_py = None
         self.installed_app_dir = None
+        self._venv_dir = None
+        self._venv_staging = None
+        self._venv_backup = None
+        self._venv_promoted = False
 
     # ---------- i18n ----------
     def _t(self, key, **kwargs):
@@ -1956,17 +2047,19 @@ class InstallerAPI:
             (app / name).exists() for name in (".installed-version", "client.py", "burn_gui.py", ".venv", "venv")
         )
         mode = "full"
+        explicit_mode = False
         stamp = app / ".installed-version"
         if stamp.is_file():
             try:
                 for line in stamp.read_text(encoding="utf-8", errors="replace").splitlines():
                     if line.strip().lower().startswith("mode:"):
                         value = line.split(":", 1)[1].strip().lower()
-                        if value in ("flash", "full"):
+                        if value in ("flash", "full", "everything"):
                             mode = value
+                            explicit_mode = True
             except OSError:
                 pass
-        if mode != "flash" and any((app / name).is_file() for name in ("crowdgpt-burn", "crowdgpt-burn.exe")):
+        if not explicit_mode and any((app / name).is_file() for name in ("crowdgpt-burn", "crowdgpt-burn.exe")):
             mode = "flash"
         return {
             "installed": bool(installed),
@@ -2092,7 +2185,7 @@ class InstallerAPI:
     # ---------- Public API ----------
     def start_install(self, mode=None, lang=None):
         if mode:
-            self.mode = "flash" if str(mode).strip().lower() == "flash" else "full"
+            self.mode = _normalize_mode(mode)
         if lang:
             self.set_language(lang)
         self.cancelled = False
@@ -2143,15 +2236,19 @@ class InstallerAPI:
         threading.Timer(0.2, lambda: os._exit(0)).start()
 
     def _entry_script(self):
-        return self.installed_app_dir / ("burn_gui.py" if self.mode == "flash" else "client.py")
+        client = self.installed_app_dir / "client.py"
+        if self.mode == "flash" and client.is_file():
+            stub = self.installed_app_dir / "crowdgpt" / "client" / "core" / "torch_stub.py"
+            fallback = self.installed_app_dir / "burn_gui.py"
+            if not stub.is_file() and fallback.is_file():
+                return fallback
+        return client
 
-    def launch_client(self):
+    def _launch_entry(self, entry, windows_launcher=None):
         if not (self.installed_venv_py and self.installed_app_dir):
-            self.close_window()
             return
-        entry = self._entry_script()
         if self.os_name == "Windows":
-            launcher = self.installed_app_dir / "CrowdGPT.pyw"
+            launcher = windows_launcher or (self.installed_app_dir / "CrowdGPT.pyw")
             if launcher.exists():
                 pyw = self.installed_venv_py.parent / "pythonw.exe"
                 exe = pyw if pyw.exists() else self.installed_venv_py
@@ -2161,6 +2258,15 @@ class InstallerAPI:
         else:
             if entry.exists():
                 _popen_detached([self.installed_venv_py, entry], cwd=str(self.installed_app_dir))
+
+    def launch_client(self):
+        self._launch_entry(self._entry_script())
+        self.close_window()
+
+    def launch_burn(self):
+        entry = self.installed_app_dir / "burn_gui.py" if self.installed_app_dir else None
+        if entry:
+            self._launch_entry(entry, self.installed_app_dir / "CrowdGPT Burn.pyw")
         self.close_window()
 
     # ---------- Install flow ----------
@@ -2170,12 +2276,14 @@ class InstallerAPI:
         except RuntimeError as e:
             msg = str(e)
             self.log(msg, "err")
+            self._rollback_venv()
             self._mark_current_failed()
             title = self._t("cancelled_title") if msg == "Cancelled by user" else self._t("failed_title")
             self.finish(False, title, msg)
         except Exception as e:
             self.log(f"Unexpected error: {e}", "err")
             self.log(traceback.format_exc(), "err")
+            self._rollback_venv()
             self._mark_current_failed()
             self.finish(False, self._t("failed_title"), str(e))
 
@@ -2254,7 +2362,8 @@ class InstallerAPI:
 
     def _do_install(self):
         flash = self.mode == "flash"
-        total_steps = 8 if flash else 10
+        everything = self.mode == "everything"
+        total_steps = 9 if flash else (11 if everything else 10)
         done = 0
 
         def _begin(sid):
@@ -2300,6 +2409,10 @@ class InstallerAPI:
             self.subtitle(self._t("sub_burn"))
             self.install_burn()
             _end("burn", "Rust Burn")
+            _begin("reqs")
+            self.subtitle(self._t("sub_reqs"))
+            self.install_requirements()
+            _end("reqs")
         else:
             _begin("torch")
             self.subtitle(self._t("sub_torch"))
@@ -2313,6 +2426,11 @@ class InstallerAPI:
             self.subtitle(self._t("sub_extras"))
             self.install_extras()
             _end("extras")
+            if everything:
+                _begin("burn")
+                self.subtitle(self._t("sub_burn"))
+                self.install_burn()
+                _end("burn", "Rust Burn")
 
         if self.headless:
             _begin("webview")
@@ -2323,6 +2441,8 @@ class InstallerAPI:
             self.subtitle(self._t("sub_webview"))
             self.install_webview_for_client()
             _end("webview")
+
+        self._promote_venv()
 
         if self.integrate:
             _begin("integrate")
@@ -2338,6 +2458,7 @@ class InstallerAPI:
         self.subtitle(self._t("sub_finalize"))
         self.finalize()
         _end("finalize")
+        self._commit_venv()
 
         self.subtitle(self._t("sub_complete"))
         self.log("", "ok")
@@ -2348,6 +2469,10 @@ class InstallerAPI:
         if flash:
             self.log(f"   Trainer: {self.burn_bin}", "ok")
             detail = self._t("detail_burn")
+        elif everything:
+            self.log(f"   Torch: {self.torch_ver}", "ok")
+            self.log(f"   Trainer: {self.burn_bin}", "ok")
+            detail = self._t("detail_torch", ver=self.torch_ver) + "\n" + self._t("detail_burn")
         else:
             self.log(f"   Torch: {self.torch_ver}", "ok")
             detail = self._t("detail_torch", ver=self.torch_ver)
@@ -2361,10 +2486,11 @@ class InstallerAPI:
         else:
             launch_hint = f"{self.installed_venv_py} {self._entry_script()}"
 
+        mode_key = "mode_flash" if flash else ("mode_everything" if everything else "mode_full")
         body = self._t(
             "ready_body",
             dir=str(self.installed_app_dir),
-            mode=self._t("mode_flash" if flash else "mode_full"),
+            mode=self._t(mode_key),
             backend=self.backend or "cpu",
             detail=detail,
             launch=launch_hint,
@@ -2878,25 +3004,27 @@ class InstallerAPI:
         self.wheel_note = "No GPU detected — CPU wheel"
 
     # ---------- venv ----------
+    def _venv_python(self, venv_dir):
+        sub = "Scripts/python.exe" if self.os_name == "Windows" else "bin/python"
+        return venv_dir / sub
+
     def create_venv(self):
         app_dir = self._app_dir()
         venv_dir = app_dir / ".venv" if self.integrate else self.repo_dir / ".venv"
+        staging_dir = venv_dir.with_name(venv_dir.name + ".new")
         app_dir.mkdir(parents=True, exist_ok=True)
+        shutil.rmtree(staging_dir, ignore_errors=True)
 
-        if venv_dir.exists():
-            self.log(f"Removing existing venv at {venv_dir}")
-            shutil.rmtree(venv_dir, ignore_errors=True)
-
-        self.log(f"Creating venv at {venv_dir}")
+        self.log(f"Creating venv at {staging_dir}")
         frozen = bool(getattr(sys, "frozen", False))
         if frozen:
             self.log("Standalone installer: creating the client venv with uv (Python 3.11)…")
             uv = ensure_uv(self.log)
-            self.run([uv, "venv", "--clear", "--seed", "--python", "3.11", str(venv_dir)])
+            self.run([uv, "venv", "--clear", "--seed", "--python", "3.11", str(staging_dir)])
         else:
-            creator = _venv_base_python(venv_dir)
+            creator = _venv_base_python(staging_dir)
             rc = subprocess.run(
-                [creator, "-m", "venv", str(venv_dir)],
+                [creator, "-m", "venv", str(staging_dir)],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -2904,15 +3032,76 @@ class InstallerAPI:
             if rc != 0:
                 self.log("venv failed, falling back to uv...", "warn")
                 uv = ensure_uv(self.log)
-                self.run([uv, "venv", "--clear", "--seed", "--python", "3.11", str(venv_dir)])
-        sub = "Scripts/python.exe" if self.os_name == "Windows" else "bin/python"
-        venv_py = venv_dir / sub
+                self.run([uv, "venv", "--clear", "--seed", "--python", "3.11", str(staging_dir)])
+        venv_py = self._venv_python(staging_dir)
         if not venv_py.exists():
             raise RuntimeError(f"venv Python not created: {venv_py}")
         self.run([str(venv_py), "-m", "pip", "install", "--upgrade", "pip"])
+        self._venv_dir = venv_dir
+        self._venv_staging = staging_dir
+        self._venv_backup = None
+        self._venv_promoted = False
         self.installed_venv_py = venv_py
         self.installed_app_dir = app_dir
-        self.log(f"venv Python: {venv_py}", "ok")
+        self.log(f"venv Python staged: {venv_py}", "ok")
+
+    def _promote_venv(self):
+        final = self._venv_dir
+        staging = self._venv_staging
+        if not final or not staging:
+            return
+        backup = final.with_name(final.name + ".old")
+        if backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+        if final.exists():
+            try:
+                final.rename(backup)
+                self._venv_backup = backup
+            except OSError:
+                shutil.rmtree(final, ignore_errors=True)
+        try:
+            staging.rename(final)
+        except Exception:
+            if self._venv_backup and self._venv_backup.exists() and not final.exists():
+                try:
+                    self._venv_backup.rename(final)
+                except OSError:
+                    pass
+            raise
+        self.installed_venv_py = self._venv_python(final)
+        self._venv_staging = None
+        self._venv_promoted = True
+        self.log(f"Activated new venv at {final}", "ok")
+
+    def _commit_venv(self):
+        backup = self._venv_backup
+        if backup and backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+        self._venv_backup = None
+        self._venv_promoted = False
+        self._venv_dir = None
+
+    def _rollback_venv(self):
+        staging = getattr(self, "_venv_staging", None)
+        if staging and staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
+        backup = getattr(self, "_venv_backup", None)
+        final = getattr(self, "_venv_dir", None)
+        if backup and backup.exists() and final:
+            if final.exists():
+                shutil.rmtree(final, ignore_errors=True)
+            try:
+                backup.rename(final)
+                if final.exists():
+                    self.installed_venv_py = self._venv_python(final)
+                self.log("Restored the previous installation venv", "warn")
+            except OSError as exc:
+                self.log(f"Could not restore previous venv: {exc}", "warn")
+        elif getattr(self, "_venv_promoted", False) and final and final.exists():
+            shutil.rmtree(final, ignore_errors=True)
+        self._venv_staging = None
+        self._venv_backup = None
+        self._venv_promoted = False
 
     # ---------- Torch ----------
     def _index_has_wheel_for(self) -> bool:
@@ -2926,16 +3115,16 @@ class InstallerAPI:
         if self.os_name == "Windows":
             arch_tag = "win_amd64"
         elif self.arch in ("aarch64", "arm64"):
-            arch_tag = "linux_aarch64"
+            arch_tag = "aarch64"
         else:
-            arch_tag = "linux_x86_64"
+            arch_tag = "x86_64"
         try:
             import urllib.request
 
             url = self.torch_index.rstrip("/") + "/torch/"
             with urllib.request.urlopen(url, timeout=15) as r:
                 page = r.read().decode("utf-8", "replace")
-            return tag in page and arch_tag in page
+            return _page_has_wheel(page, tag, arch_tag)
         except Exception:
             return True
 
@@ -3016,7 +3205,9 @@ class InstallerAPI:
                 "warn",
             )
             self.run(["uv", "python", "install", "3.11"])
-            venv_dir = self.installed_app_dir / ".venv"
+            # Rebuild the staged venv, not the live one: the staged venv is the
+            # one that gets activated, and the live one must survive a failure.
+            venv_dir = self._venv_staging or (self.installed_app_dir / ".venv")
             shutil.rmtree(venv_dir, ignore_errors=True)
             self.run(["uv", "venv", "--clear", "--seed", "--python", "3.11", str(venv_dir)])
             sub = "Scripts/python.exe" if self.os_name == "Windows" else "bin/python"
@@ -3070,6 +3261,55 @@ class InstallerAPI:
         finally:
             tmp.unlink(missing_ok=True)
 
+    def _windows_triton(self, py):
+        """Only add a missing wheel on the CUDA build reported in #407."""
+        rc, output = run_capture(
+            [
+                py,
+                "-c",
+                (
+                    "from importlib.util import find_spec; import torch; "
+                    "print('present' if find_spec('triton') else "
+                    "('supported' if torch.cuda.is_available() and "
+                    "torch.cuda.get_device_capability()[0] >= 8 else 'unsupported'))"
+                ),
+            ]
+        )
+        status = output.strip().splitlines()[-1] if rc == 0 and output.strip() else ""
+        if status == "present":
+            self.log("Keeping the existing Triton installation.")
+            return
+        if status != "supported" or self.torch_ver != "2.14.1+cu130" or self.arch not in ("amd64", "x86_64"):
+            self.log(
+                "No matching Triton wheel selected for this Windows setup. "
+                "Without Triton, Crowd-v1.7 uses slower PyTorch DeltaNet kernels.",
+                "warn",
+            )
+            return
+        self.log("Installing optional Triton for Windows (CUDA 13.0)...")
+        rc = self.run(
+            [py, "-m", "pip", "install", "--only-binary=:all:", "--no-deps", "triton-windows==3.9.0.post30"],
+            check=False,
+        )
+        if rc != 0:
+            self.log("Triton for Windows unavailable. Crowd-v1.7 will use PyTorch DeltaNet.", "warn")
+
+    def _triton_version(self, py: str) -> str:
+        """Read triton.__version__ inside the target venv, or empty string."""
+        rc, out = run_capture(
+            [
+                py,
+                "-c",
+                "import triton; print('TRITON_VER=' + str(getattr(triton, '__version__', '')))",
+            ]
+        )
+        if rc != 0:
+            return ""
+        for line in out.splitlines():
+            if line.startswith("TRITON_VER="):
+                return line.split("=", 1)[1].strip()
+        return ""
+
     def install_extras(self):
         py = str(self.installed_venv_py)
         # Safety net: install_requirements already pins for torch < 2.6, but
@@ -3084,6 +3324,19 @@ class InstallerAPI:
                 self.log(
                     "bitsandbytes failed (8-bit Adam unavailable). Client will fall back "
                     "to adamw_fp32 — expect cross-check flags in mixed-optimizer pools.",
+                    "warn",
+                )
+            if self.backend == "nvidia" and self.os_name == "Windows":
+                self._windows_triton(py)
+            triton_ver = (
+                self._triton_version(py) if self.backend == "amd" and (self.torch_ver or "").startswith("2.9.") else ""
+            )
+            fla_spec = _fla_core_spec(self.backend, self.torch_ver, triton_ver)
+            self.log(f"Installing {fla_spec} (fused Gated DeltaNet kernels)...")
+            rc = self.run([py, "-m", "pip", "install", fla_spec], check=False)
+            if rc != 0:
+                self.log(
+                    "fla-core failed (fused DeltaNet unavailable). Client will fall back to pure-PyTorch DeltaNet.",
                     "warn",
                 )
 
@@ -3125,6 +3378,7 @@ class InstallerAPI:
             candidates.append(Path(env_path))
         candidates.extend(
             [
+                self.installed_app_dir / name,
                 self.repo_dir / "crowdgpt_burn" / "target" / "release" / name,
                 self.repo_dir / "crowdgpt_burn" / "target" / "debug" / name,
                 self.repo_dir / name,
@@ -3136,20 +3390,27 @@ class InstallerAPI:
                 return candidate
         return None
 
+    def _burn_download_urls(self):
+        urls = []
+        override = os.environ.get("CROWDGPT_BURN_URL", "").strip()
+        if override:
+            urls.append(override)
+        urls.append(f"{BURN_DOWNLOAD_URL}/{self._burn_asset_name()}")
+        return urls
+
     def install_burn(self):
         name = self._burn_exe_name()
         dst = self.installed_app_dir / name
         self.installed_app_dir.mkdir(parents=True, exist_ok=True)
         local = self._find_local_burn_bin()
         if local is not None:
-            self.log(f"Copying local Burn trainer from {local}")
-            shutil.copy2(local, dst)
+            if local.resolve() == dst.resolve():
+                self.log(f"Reusing installed Burn trainer: {dst}")
+            else:
+                self.log(f"Copying local Burn trainer from {local}")
+                shutil.copy2(local, dst)
         else:
-            urls = []
-            override = os.environ.get("CROWDGPT_BURN_URL", "").strip()
-            if override:
-                urls.append(override)
-            urls.append(f"{GITHUB_REPO_URL}/releases/latest/download/{self._burn_asset_name()}")
+            urls = self._burn_download_urls()
             last_err = None
             for url in urls:
                 try:
@@ -3177,8 +3438,8 @@ class InstallerAPI:
         self.log(f"Burn trainer ready: {dst}", "ok")
         self.burn_bin = dst
 
-        self.log("Installing minimal Flash dependencies (tokenizers, huggingface_hub)...")
-        self.run([str(self.installed_venv_py), "-m", "pip", "install", "tokenizers", "huggingface_hub"])
+        self.log("Installing minimal Flash dependencies (requests, tokenizers, huggingface_hub)...")
+        self.run([str(self.installed_venv_py), "-m", "pip", "install", "requests", "tokenizers", "huggingface_hub"])
         self.log("Minimal Flash dependencies installed", "ok")
 
     def install_webview_for_client(self):
@@ -3239,8 +3500,10 @@ class InstallerAPI:
         self.log(f"Copying app files to {dst}")
         self._copy_tree(src, dst)
 
-        if self.mode == "flash" and not (dst / "burn_gui.py").exists():
-            raise RuntimeError("Installed app is missing burn_gui.py")
+        if self.mode == "flash":
+            for needed in ("client.py", "client.html"):
+                if not (dst / needed).is_file():
+                    raise RuntimeError(f"Installed app is missing {needed}")
 
         src_client = src / "client.py"
         dst_client = dst / "client.py"
@@ -3665,15 +3928,16 @@ StartupNotify=true
 
     def finalize(self):
         py = str(self.installed_venv_py)
-        if self.mode == "flash":
+        if self.mode in ("flash", "everything"):
             burn = self.burn_bin or (self.installed_app_dir / self._burn_exe_name())
             if not Path(burn).is_file():
                 raise RuntimeError(f"Burn trainer not found at {burn}")
             rc, out = run_capture([str(burn), "--help"])
             if rc != 0:
                 raise RuntimeError(f"Burn trainer check failed:\n{out[:500]}")
-            if not (self.installed_app_dir / "burn_gui.py").is_file():
-                raise RuntimeError("burn_gui.py not installed")
+            for needed in ("client.py", "client.html"):
+                if not (self.installed_app_dir / needed).is_file():
+                    raise RuntimeError(f"{needed} not installed")
             rc, out = run_capture(
                 [
                     py,
@@ -3686,7 +3950,8 @@ StartupNotify=true
                 raise RuntimeError(f"Flash Python dependencies failed to import:\n{out}")
             self.log(out.strip(), "ok")
             self.log("Burn trainer and GUI dependencies OK", "ok")
-            return
+            if self.mode == "flash":
+                return
 
         rc, out = run_capture(
             [
@@ -3788,7 +4053,10 @@ def main():
     p.add_argument("--logo", default="", help="Path to full-colour logo (SVG or PNG)")
     p.add_argument("--logo-dark", default="", help="Path to dark-theme logo (optional)")
     p.add_argument(
-        "--mode", default="full", choices=["flash", "full"], help="Install mode for headless use (the GUI asks first)"
+        "--mode",
+        default="full",
+        choices=["flash", "full", "everything"],
+        help="Install mode for headless use (the GUI asks first)",
     )
     p.add_argument(
         "--lang",

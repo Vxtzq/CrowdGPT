@@ -1,0 +1,121 @@
+name: installer-bootstrap
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installer-bootstrap-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  workflow_dispatch:
+    inputs:
+      onefile:
+        description: Build a single executable instead of an onedir folder
+        type: boolean
+        default: true
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            python: "3.12"
+          - name: windows-x86_64
+            os: windows-latest
+            python: "3.12"
+          - name: macos-x86_64
+            os: macos-15-intel
+            python: "3.12"
+          - name: macos-aarch64
+            os: macos-15
+            python: "3.12"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.os != 'Linux'
+        with:
+          python-version: ${{ matrix.python }}
+
+      # Target glibc 2.28 (Ubuntu 20.04+, Debian 10+) instead of the runner's glibc.
+      # PyQt6 >= 6.10 requires manylinux_2_34, so pin the last manylinux_2_28 wheels.
+      # manylinux's own Python has no shared library, so compile CPython with --enable-shared.
+      - name: Build Linux bootstrap in manylinux_2_28
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          ONEFILE: ${{ inputs.onefile && '1' || '0' }}
+        run: |
+          FLAG=""
+          if [[ "$ONEFILE" == "1" ]]; then
+            FLAG="--onefile"
+          fi
+          docker run --rm -e BUILD_ARGS="$FLAG" -v "$PWD:/work" -w /work \
+            quay.io/pypa/manylinux_2_28_x86_64 \
+            bash -lc '
+              set -e
+              export PYTHON_VERSION=3.12.12
+              export PREFIX=/opt/py312
+              dnf install -y gcc make openssl-devel bzip2-devel libffi-devel \
+                zlib-devel xz-devel sqlite-devel readline-devel ncurses-devel \
+                >/tmp/dnf.log 2>&1
+              cd /tmp
+              curl -fsSLO "https://www.python.org/ftp/python/${PYTHON_VERSION}/Python-${PYTHON_VERSION}.tgz"
+              tar xzf "Python-${PYTHON_VERSION}.tgz"
+              cd "Python-${PYTHON_VERSION}"
+              ./configure --prefix="$PREFIX" --enable-shared \
+                LDFLAGS="-Wl,-rpath,$PREFIX/lib" >/tmp/configure.log 2>&1
+              make -j"$(nproc)" >/tmp/make.log 2>&1
+              make install >/tmp/install.log 2>&1
+              "$PREFIX/bin/python3" -m pip install --upgrade pip >/tmp/pip.log 2>&1
+              "$PREFIX/bin/python3" -m pip install pyinstaller pywebview qtpy \
+                "PyQt6==6.9.1" "PyQt6-WebEngine==6.9.0" >>/tmp/pip.log 2>&1
+              cd /work
+              "$PREFIX/bin/python3" scripts/build_installer_bootstrap.py $BUILD_ARGS \
+                >/tmp/build.log 2>&1 || { tail -50 /tmp/build.log; exit 1; }
+              tail -5 /tmp/build.log
+            '
+          sudo chown -R "$(id -u):$(id -g)" build dist
+
+      - name: Install build dependencies
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            python -m pip install pyinstaller pywebview pythonnet
+          else
+            python -m pip install pyinstaller pywebview
+          fi
+
+      - name: Build installer bootstrap
+        if: runner.os != 'Linux'
+        shell: bash
+        env:
+          ONEFILE: ${{ inputs.onefile && '1' || '0' }}
+        run: |
+          if [[ "$ONEFILE" == "1" ]]; then
+            python scripts/build_installer_bootstrap.py --onefile
+          else
+            python scripts/build_installer_bootstrap.py
+          fi
+
+      - name: Show built files
+        shell: bash
+        run: find dist/installer-bootstrap -maxdepth 3 -type f | sort | head -40
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: installer-bootstrap-${{ matrix.name }}
+          path: dist/installer-bootstrap/
+          if-no-files-found: error

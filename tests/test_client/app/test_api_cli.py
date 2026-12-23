@@ -123,6 +123,7 @@ class RoundCap(unittest.TestCase):
         self.api.server_url = SERVER
         self.api.selected_backend = "cpu"
         self.api.vram_gb = 0.0
+        self.api.no_tokenizer = True  # Keep the preview loader out of mocked training rounds.
         self.api._check_updates_between_rounds = mock.MagicMock()
         self.patched = {}
         for p in (

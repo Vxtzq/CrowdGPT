@@ -4,6 +4,90 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.49 - 2026-12-22
+
+### New
+- On supported GPU installations, client updates can now add missing Triton and FLA packages automatically. The training log shows which DeltaNet kernel the client offered and which one the coordinator chose (#411).
+
+### Fixed
+- The Linux installer no longer fails with "No module named torch" on Blackwell cards with recent drivers, such as the DGX Spark, and no longer deletes the previous install when it switches to Python 3.11 (#412).
+
+## 4.48 - 2026-12-22
+
+### Changed
+- CUDA and ROCm setups now install `fla-core` for fused Crowd-v1.7 Gated DeltaNet kernels, keeping GPUs with Triton older than 3.3.0 on the pure-PyTorch fallback. Crowd-v1.7 activation checkpointing now accounts for the extra memory of the pure-PyTorch DeltaNet path and steps up gradually on out-of-memory errors instead of jumping straight to full recomputation (#406).
+
+### Fixed
+- With several coordinators listed in `CROWDGPT_ORCHESTRATORS`, a finished task is no longer lost when the first one is down and another accepts the upload (#402).
+- Crowd-v1.7 reduces peak GPU memory use and speeds up the PyTorch DeltaNet backward pass. When recovering from an out-of-memory error, the client now repeats the affected part of the optimiser step so earlier gradients are preserved on each GPU (#405).
+
+## 4.47 - 2026-12-22
+
+### Fixed
+- Crowd-v1.7 prediction previews now use a built-in vocabulary so they can show readable text offline. Spaces, tabs and line breaks have visible symbols when they are the predicted or expected token (#403).
+- Crowd v1.7 now accounts for the extra GPU memory used by Z-loss when deciding whether to recompute the loss during training. This reduces the risk of running out of memory partway through a task (#404).
+
+## 4.46 - 2026-12-22
+
+### New
+- Crowd-v1.7 clients now report next-token cross-entropy to the server. The PyTorch client shows it alongside total training loss, which still includes multi-token prediction and z-loss (#401).
+
+### Changed
+- Bump client version from 4.45 to 4.46.
+
+## 4.45 - 2026-12-22
+
+### Fixed
+- Crowd-v1.7 uses less memory on CUDA cards when a group requests a larger batch than the card can fit. Each sequence keeps its full context (#399).
+- If a Crowd-v1.7 download from Hugging Face fails, the Python client returns the task instead of requesting another 2 GB from the coordinator. Tasks assigned directly to the coordinator still use it (#400).
+
+## 4.44 - 2026-12-22
+
+### New
+- Burn can now try Crowd v1.7 training in FP32 with `--v17` or `CROWDGPT_BURN_V17=1`. This experimental option is off by default (#395).
+
+### Fixed
+- Crowd v1.7 clients now preserve small updates to gates and normalisation weights when the coordinator requests SPK3 (#393).
+
+## 4.43 - 2026-12-22
+
+### Fixed
+- Fix installer repair detection for Everything installs.
+
+## 4.42 - 2026-12-21
+
+### Fixed
+- Fix Flash installs to launch the normal client with Burn-only backends.
+
+## 4.41 - 2026-12-21
+
+### Fixed
+- Flash installs now install the Python requirements from requirements.txt alongside the Burn trainer, instead of only the minimal Burn dependencies (#394).
+
+## 4.40 - 2026-12-20
+
+### Changed
+- The installer now downloads Burn binaries from the rolling `burn-latest` prerelease instead of a client release, so new Burn builds can be published without a client release (#387).
+- Burn: offload max-layout optimizer moments and show Vulkan GPU readings.
+- Bump client to 4.40 and reuse the installed Burn binary.
+
+## 4.39 - 2026-12-20
+
+### New
+- Added an experimental Rust Burn training backend with CUDA, ROCm, Vulkan and Metal support, exposed in the experimental GUI and left out of the default installation (#380).
+- The installer now offers a Flash install backed by the Rust Burn trainer and a Full PyTorch install, and shows a separate screen to repair, reinstall or uninstall an existing installation. The interface is available in seven languages, error details can be copied, and DirectML is no longer offered (#381).
+- The installer also has an install everything link that installs both the PyTorch and Rust Burn trainers for debugging all backends (#383).
+
+### Changed
+- With the update policy set to automatic, the client now installs a new version and restarts when it starts and while it sits idle, instead of only offering it. It still waits while a round trains, a result uploads or a repair runs (#372).
+- The finish screen now has one Launch CrowdGPT button that opens both the PyTorch and Burn windows when everything is installed (#384).
+- The normal client now lists the available Burn backends in its existing backend selector and runs the Rust trainer inside the same window, so Everything installs no longer open a second Burn window (#385).
+
+### Fixed
+- A refused update now says why, and Update now tells apart no newer version, a refusal and a failed download. Two updates, or an update and a repair, can no longer run at once and break an install. Without a window, a new version is shown when it appears, and a client too old for the coordinator updates or says how to (#372).
+- The install commands now open the latest installer instead of the old one, and a failed Flash or Full install no longer breaks an existing installation's virtual environment (#383).
+- Burn (Vulkan) stays selectable in the client backend selector even when CUDA or ROCm is available (#386).
+
 ## 4.38 - 2026-12-20
 
 Internal changes only.

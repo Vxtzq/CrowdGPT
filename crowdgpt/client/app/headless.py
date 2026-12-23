@@ -9,7 +9,7 @@ import time
 
 from crowdgpt.client.app import run_control, tui, update_policy
 from crowdgpt.client.core import errors, filelog, storage
-from crowdgpt.client.device import backend_setup, hwprobe, low_vram, vram_budget
+from crowdgpt.client.device import backend_setup, burn_backend, hwprobe, low_vram, vram_budget
 from crowdgpt.client.model import tokenizer
 from crowdgpt.client.training import rounds
 from crowdgpt.client.transfer import accounts, task_fetch, upload
@@ -19,6 +19,10 @@ log = logging.getLogger("client")
 
 def _headless_emit(verbose=False):
     _last = {"prog": 0.0, "last_stats": 0.0}
+
+    def loss_text(data):
+        ce = data.get("next_token_ce")
+        return f"loss={data.get('loss', 0):.4f}" + (f" next_token_ce={ce:.4f}" if ce is not None else "")
 
     def emit(ev, data):
         if ev == "log":
@@ -31,12 +35,12 @@ def _headless_emit(verbose=False):
                 return
             _last["last_stats"] = now
             log.info(
-                f"[train] step {data.get('step')}/{data.get('target')} loss={data.get('loss', 0):.4f} tps={data.get('tps', 0):.0f} left={data.get('time_left', 0):.0f}m"
+                f"[train] step {data.get('step')}/{data.get('target')} {loss_text(data)} tps={data.get('tps', 0):.0f} left={data.get('time_left', 0):.0f}m"
             )
         elif ev == "update_available":
             log.warning(update_policy._available_text(data.get("version")))
         elif ev == "cal_stats":
-            log.info(f"[cal] step {data.get('step')}/{data.get('total')} loss={data.get('loss', 0):.4f}")
+            log.info(f"[cal] step {data.get('step')}/{data.get('total')} {loss_text(data)}")
         elif ev == "model_preview":
             for c in data.get("cards", []):
                 log.info(
@@ -192,6 +196,28 @@ def _run_headless(args, emit, dashboard=None, control=None):
         return 3
     if dashboard:
         dashboard.update_context(backend=selected)
+    tokenizer.PREVIEW_ENABLED = not args.no_tokenizer
+    if burn_backend.is_burn_backend(selected):
+        if args.dry_run:
+            emit("log", f"Burn backend selected: {selected}")
+            return 0
+        stop_event = control.halt_event
+        sac = getattr(control, "stop_after_current_event", None)
+        if sac is None:
+            sac = control.stop_after_current_event = threading.Event()
+        _install_stop_signal_handlers(stop_event, lambda: control.request_quit(announce=False))
+        rc = burn_backend.run_session(
+            selected,
+            server=args.server,
+            token=auth_token,
+            anon=(args.anon or auth_token is None),
+            max_rounds=args.rounds,
+            vram_gb=args.vram_gb,
+            stop_event=stop_event,
+            stop_after_event=sac,
+            emit=emit,
+        )
+        return 2 if rc == 2 else (0 if rc == 0 else 6)
 
     if not args.no_tokenizer:
         tokenizer._load_tokenizer_worker()

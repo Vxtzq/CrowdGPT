@@ -103,8 +103,9 @@ const refresh = async () => {
   try {
     const get = async p => { const r = await fetch(API + p, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw Error(p + ' ' + r.status); return r.json() }
     const [stats, loss, geo, log, ever] = await Promise.all([get('/api/stats'), get('/api/loss_history?rounds=5000'), get('/api/geo?mode=active'), get('/api/public_log'), get('/api/geo?mode=all_time')])
-    if (!loss.pools?.length || !stats.matchmaking) throw Error('the answer has no tasks in it')
-    D = { at: Date.now() / 1000, stats, pools: loss.pools, rounds: loss.rounds, geo, ever: Object.keys(ever.by_alpha2), log: log.events, live: true }; draw()
+    if (!stats?.matchmaking) throw Error('the answer has no tasks in it')
+    const pools = Array.isArray(loss?.pools) ? loss.pools : [], rounds = Array.isArray(loss?.rounds) ? loss.rounds : []
+    D = { at: Date.now() / 1000, stats, pools, rounds, geo, ever: Object.keys(ever?.by_alpha2 || {}), log: Array.isArray(log?.events) ? log.events : [], live: true }; draw()
   } catch (e) {
     console.info('Live numbers unavailable:', e.message); if (D) return
     for (const when of $$('[data-n="when"]')) when.textContent = tr('The server can’t be reached right now. Try again in a moment.')
@@ -153,18 +154,29 @@ const hours = $('#hours'); if (hours) {
 }
 
 // ---- plain numbers in the text
-const perplexity = l => Math.round(Math.exp(l)), placed = d => Object.entries(d.geo.by_alpha2).filter(([k, n]) => n && /^[A-Z]{2}$/.test(k) && !/^(XX|T1)$/.test(k))
+const perplexity = l => Math.round(Math.exp(l)), placed = d => Object.entries(d.geo?.by_alpha2 || {}).filter(([k, n]) => n && /^[A-Z]{2}$/.test(k) && !/^(XX|T1)$/.test(k))
 // the first round published (step 83) had a mean of 5.89 but a pool measured 9.13, so the chart starts at 9.13
-const startOf = r => Math.max(r[0].loss || 0, r[0].lossMax || 0)
+const startOf = r => r?.length ? Math.max(r[0].loss || 0, r[0].lossMax || 0) : 0
 views.push(d => {
   const put = (k, v) => { for (const e of $$(`[data-n="${k}"]`)) e.textContent = v }, r = d.rounds, done = r.at(-1), mm = d.stats.matchmaking
-  put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', num(done.loss, 2, 2)); put('loss-first', num(startOf(r), 2, 2)); put('choices', num(perplexity(done.loss))); put('choices-first', num(perplexity(startOf(r))))
+  const hist = Array.isArray(d.stats.lossHistory) ? d.stats.lossHistory.map(Number).filter(Number.isFinite) : []
+  const statLast = Number(d.stats.lastLoss)
+  const lastVal = done ? Number(done.loss) : (Number.isFinite(statLast) && statLast !== 0 ? statLast : hist.length ? hist.at(-1) : (Number.isFinite(statLast) ? statLast : null))
+  const firstVal = r.length ? startOf(r) : hist.length ? hist[0] : null
+  put('computers', num(d.stats.activeGpus)); put('countries', num(placed(d).length)); put('tokens', short(d.stats.totalTokens)); put('tokens-short', Number(d.stats.totalTokens).toLocaleString(LANG, { notation: 'compact', maximumFractionDigits: 1 }).replace('mM', 'mil M')); put('step', num(d.stats.globalStep)); put('working', num(mm.trainingPools)); put('waiting', num(mm.formingPools)); put('loss', lastVal != null ? num(lastVal, 2, 2) : '–'); put('loss-first', firstVal != null ? num(firstVal, 2, 2) : '–'); put('choices', lastVal != null ? num(perplexity(lastVal)) : '–'); put('choices-first', firstVal != null ? num(perplexity(firstVal)) : '–')
   put('day', num(d.pools.filter(p => d.at - p.ts < 86400).length)); put('when', d.live ? tr('Live from our server, {t}', { t: clock(d.at) }) : tr('The server can’t be reached right now. Try again in a moment.'))
-  // speed across the network: the tokens of the pools merged in the last hour, over that time, to 3 figures, in K or M
-  const hr = d.pools.filter(p => d.at - p.ts <= 3600), tps = hr.length > 1 ? Math.round(hr.reduce((a, p) => a + (p.tokens || 0), 0) / Math.max(60, d.at - hr[0].ts)) : 0
   const sig3 = n => { const p = 10 ** Math.max(0, Math.floor(Math.log10(n)) - 2); return Math.round(n / p) * p }
   const rate = n => { const s = sig3(n); return s >= 1e6 ? num(s / 1e6, s >= 1e8 ? 0 : s >= 1e7 ? 1 : 2) + 'M' : s >= 1e3 ? num(s / 1e3, s >= 1e5 ? 0 : s >= 1e4 ? 1 : 2) + 'K' : num(s) }
-  put('tps', tps ? rate(tps) : '–')
+  if ($('[data-n="tps"]') && window.CrowdRates) {
+    const { checked } = window.CrowdRates.hourly(d.stats, d.pools, d.log, d.at)
+    const display = metric => {
+      if (metric == null) return '–'
+      const value = metric.value > 0 && metric.value < 1 ? '<1' : rate(Math.round(metric.value))
+      return (metric.estimate ? '≈' : '') + value
+    }
+    put('tps', display(checked))
+    put('client-minutes', num((d.stats.activeClientWindowSeconds ?? 900) / 60))
+  }
   for (const e of $$('[data-n="map-total"]')) e.textContent = tr('{n} computers in {countries} countries, training now', { n: num(d.stats.activeGpus), countries: num(placed(d).length) })
 })
 
@@ -189,7 +201,7 @@ const bill = $('.bill'); if (bill) { const f = () => { const [w, h, p] = $$('inp
 
 // ---- network page
 const NAMES = { pascal: tr('NVIDIA GTX 10 series'), turing: tr('NVIDIA RTX 20 and GTX 16 series'), ampere: tr('NVIDIA RTX 30 series'), ada: tr('NVIDIA RTX 40 series'), blackwell_rtx: tr('NVIDIA RTX 50 series'), blackwell_dc: tr('NVIDIA data centre cards'), rocm: tr('AMD cards'), rdna4: tr('AMD Radeon RX 9000 series'), rdna3: tr('AMD Radeon RX 7000 series'), rdna2: tr('AMD Radeon RX 6000 series'), rdna1: tr('AMD Radeon RX 5000 series'), polaris: tr('AMD Radeon RX 400 and 500 series'), cdna3: tr('AMD Instinct MI300 series'), cdna2: tr('AMD Instinct MI200 series'), cdna1: tr('AMD Instinct MI100 series'), vega: tr('AMD Vega cards'), amd_igpu: tr('AMD integrated graphics') }
-const nameOf = k => { const [b, , a] = k.split('-'); return b === 'CPU' ? tr('Processor only') : b === 'MPS' ? tr('Apple computers') : b === 'XPU' ? tr('Intel Arc cards') : (b === 'ROCM' || b === 'DIRECTML') ? NAMES[a] || (b === 'DIRECTML' ? tr('AMD cards on Windows') : NAMES.rocm) : NAMES[a] || tr('Other NVIDIA cards') }
+const nameOf = k => { const p = k.split('-'), a = p.pop(); p.pop(); const b = p.join('-'); if (b === 'WEBGPU') return tr('Browsers (WebGPU)'); if (b === 'CPU' || b === 'BURN-CPU') return tr('Processor only'); if (b === 'MPS' || b === 'BURN-METAL') return tr('Apple computers'); if (b === 'XPU') return tr('Intel Arc cards'); if (b === 'ROCM' || b === 'DIRECTML' || b === 'BURN-ROCM') return NAMES[a] || (b === 'DIRECTML' ? tr('AMD cards on Windows') : NAMES.rocm); if (b === 'BURN-VULKAN') { if (['rdna1','rdna2','rdna3','rdna4','polaris','vega','cdna1','cdna2','cdna3','amd_igpu'].includes(a)) return NAMES[a] || NAMES.rocm; if (a === 'intel_arc') return tr('Intel Arc cards'); return NAMES[a] || tr('Other NVIDIA cards'); } return NAMES[a] || tr('Other NVIDIA cards') }
 const bars = (box, rows) => { const top = Math.max(...rows.map(r => r[1])); box.replaceChildren(...rows.map(([n, v]) => { const i = el('i'); i.style.setProperty('--p', v / top * 82 + '%'); return el('li', {}, el('span', { textContent: n }), el('div', {}, i, String(v))) })) }
 const hw = $('#hardware'); if (hw) views.push(d => { const m = new Map(); for (const [k, v] of Object.entries(d.stats.matchmaking.poolBreakdown || {})) if (v.clients) m.set(nameOf(k), (m.get(nameOf(k)) || 0) + v.clients); bars(hw, [...m].sort((a, b) => b[1] - a[1])) })
 const lands = $('#countries'); if (lands) views.push(d => { const names = new Intl.DisplayNames([LANG], { type: 'region' }), all = placed(d).sort((a, b) => b[1] - a[1]), rest = all.slice(9).reduce((s, x) => s + x[1], 0); bars(lands, [...all.slice(0, 9).map(([k, v]) => [names.of(k), v]), ...(rest ? [[tr('Other countries'), rest]] : [])]) })
@@ -198,14 +210,16 @@ const SAY = {
   pool_start: e => ['', e.power_solo ? tr('An approved person started a task alone') : tr('A pair started a task')], pool_passed: e => ['', e.power_solo ? tr('A result made alone was accepted') : tr('Two results agreed')], aggregation: e => ['', tr('Change number {n} was made to the model', { n: num(e.step) })], hf_upload: e => ['', tr('The model was published, with {n} changes so far', { n: num(e.step) })],
   pool_discarded: e => ['', e.submitted < 2 ? tr('A task was dropped for lack of two usable results') : tr('Two results disagreed and were thrown away')] }
 const logBox = $('#log'); if (logBox) views.push(d => {
-  const ev = d.log.filter(e => SAY[e.type]).sort((a, b) => b.ts - a.ts), has = t => ev.filter(e => e.type === t).length, mins = Math.round((ev[0].ts - ev.at(-1).ts) / 60)
+  const ev = d.log.filter(e => SAY[e.type]).sort((a, b) => b.ts - a.ts)
+  if (!ev.length) { $('#log-say').textContent = ''; logBox.replaceChildren(); return }
+  const has = t => ev.filter(e => e.type === t).length, mins = Math.round((ev[0].ts - ev.at(-1).ts) / 60)
   const span = mins < 100 ? tr('{n} minutes', { n: num(mins) }) : tr('{n} hours', { n: num(Math.round(mins / 60)) }), gone = has('pool_discarded')
   $('#log-say').textContent = gone === 1 ? tr('In the last {t} on record, {a} results were accepted and 1 task was dropped.', { t: span, a: num(has('pool_passed')) }) : tr('In the last {t} on record, {a} results were accepted and {b} tasks were dropped.', { t: span, a: num(has('pool_passed')), b: num(gone) })
   logBox.replaceChildren(...ev.slice(0, 16).map(e => { const [who, text] = SAY[e.type](e); return el('li', { className: e.type }, el('time', { textContent: new Date(e.ts * 1000).toLocaleTimeString(EN ? 'en-GB' : LANG, { hour: '2-digit', minute: '2-digit' }) }), el('span', {}, ...(who ? [el('b', { textContent: who === 'anonymous' ? tr('Somebody without an account') : who }), ' '] : []), text)) }))
 })
 views.push(d => { const up = d.log.filter(e => e.type === 'hf_upload').sort((a, b) => a.ts - b.ts).at(-1); if (up) for (const e of $$('[data-n=published]')) e.textContent = tr('Last published on {t}, after {n} changes.', { t: clock(up.ts), n: num(up.step) }) })
 // ---- stars on GitHub, asked for at most once an hour
-const starred = $('[data-stars]'); if (starred) { const put = n => { starred.textContent = num(n); starred.setAttribute('aria-label', tr('{n} stars', { n: num(n) })); starred.hidden = false }, [n, at] = (store.get('stars') || '').split(' ').map(Number); if (n) put(n)
+const starred = $$('[data-stars]'); if (starred.length) { const put = n => { for (const s of starred) { s.textContent = num(n); s.setAttribute('aria-label', tr('{n} stars', { n: num(n) })); s.hidden = false } }, [n, at] = (store.get('stars') || '').split(' ').map(Number); if (n) put(n)
   if (!(Date.now() - at < 36e5)) fetch('https://api.github.com/repos/Vxtzq/CrowdGPT', { signal: AbortSignal.timeout(8000) }).then(r => r.ok ? r.json() : Promise.reject(Error(r.status))).then(d => { if (d.stargazers_count) { put(d.stargazers_count); store.set('stars', d.stargazers_count + ' ' + Date.now()) } }).catch(() => {}) }
 
 // ---- how much of the planned training is done, a hexagon per billion tokens
@@ -214,8 +228,16 @@ function billions(n, done, label, rest = 'off') {
   const cols = 20, r = 10, hh = r * Math.sqrt(3); let on = '', off = ''
   for (let i = 0; i < n; i++) { const c = Math.floor(i / 5), k = i % 5, p = hexAt(r + c * r * 1.5, (5 - k) * hh - hh / 2 + (c % 2 ? 0 : hh / 2), r - 1); i < done ? on += p : off += p }
   const s = svg('svg', { viewBox: `0 0 ${(cols - 1) * r * 1.5 + 2 * r} ${(5.5 * hh).toFixed(1)}`, ...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': 'true' }) }); s.append(svg('path', { class: rest, d: off }), svg('path', { class: 'g', d: on })); return s }
-views.push(d => { const done = Math.min(100, Math.floor(d.stats.totalTokens / 1e9)); for (const e of $$('[data-n=goal]')) e.textContent = done; for (const e of $$('[data-bar] i')) e.style.width = done + '%'
-  for (const b of $$('[data-goal]')) b.replaceChildren(billions(100, done, tr('{n} of 100 billion tokens', { n: done }))) })
+views.push(d => {
+  const pageTotal = Number(document.body.dataset.goalTotal || 100), tokens = Number(d.stats?.totalTokens || 0), done = Math.min(pageTotal, Math.floor(tokens / 1e9))
+  for (const e of $$('[data-n=goal]')) e.textContent = done
+  for (const e of $$('[data-bar] i')) e.style.width = Math.min(100, tokens / (pageTotal * 1e9) * 100) + '%'
+  for (const b of $$('[data-goal]')) {
+    const total = Number(b.dataset.total || pageTotal), bdone = Math.min(total, Math.floor(tokens / 1e9)), pct = Math.min(100, tokens / (total * 1e9) * 100)
+    const label = total === 100 ? tr('{n} of 100 billion tokens', { n: bdone }) : tr('{n} of {total} billion tokens', { n: bdone, total })
+    b.replaceChildren(billions(100, Math.floor(pct), label))
+  }
+})
 // the runs on the roadmap use the same scale, so their lengths can be compared
 for (const b of $$('[data-run]')) b.replaceChildren(billions(+b.dataset.run, 0, '', 'ever'))
 const eta = $('#eta'); if (eta) Promise.all(['/api/leaderboard/daily?days=7&limit=1', '/api/stats'].map(p => fetch(API + p, { signal: AbortSignal.timeout(15000) }).then(r => r.ok ? r.json() : Promise.reject(Error(r.status))))).then(([week, stats]) => {
@@ -241,7 +263,7 @@ const M = $('#map'); if (M && window.LAND) {
   // a press (a tap on a phone) picks a country and keeps it in focus; a second press on it lets go
   const pickAt = e => { const b = pic.getBoundingClientRect(), x = (e.clientX - b.left) * W / b.width, y = (e.clientY - b.top) * H / b.height; let iso, near = 9; for (let c = Math.round((x - R) / R / 1.5) - 1, n = c + 2; c <= n; c++) { const k = Math.round(y / hh - .5 - (c % 2) / 2), [X, Y] = xy(c, k), q = Math.hypot(x - X, y - Y); if (q < near && cell.has(c + ',' + k)) { near = q; iso = cell.get(c + ',' + k) } } return iso }
   const info = el('p', { className: 'map-info' }); M.parentNode.appendChild(info)
-  const setInfo = iso => { if (!iso) { info.textContent = tr('Touch or hover a country'); return } info.replaceChildren(el('b', { textContent: names.of(iso) }), ' — ' + (D ? (now[iso] ? tr('{n} training now', { n: num(now[iso]) }) : seen.has(iso) ? tr('Nobody now, but somebody has been here before') : tr('Nobody yet')) : '')) }
+  const setInfo = iso => { if (!iso) { info.textContent = tr('Touch or hover a country'); return } info.replaceChildren(el('b', { textContent: names.of(iso) }), ': ' + (D ? (now[iso] ? tr('{n} training now', { n: num(now[iso]) }) : seen.has(iso) ? tr('Nobody now, but somebody has been here before') : tr('Nobody yet')) : '')) }
   setInfo(null)
   const mark = (iso, cx, cy) => { $('.on', pic)?.remove(); light(iso); if (!iso) { setInfo(null); return hideTip() } pic.append(svg('path', { class: 'on ' + tint(iso), d: draw(LAND.at[iso]) })); setInfo(iso); hideTip() }
   const letGo = () => { held = null; light(null); $('.on', pic)?.remove(); setInfo(null); hideTip() }
@@ -260,15 +282,29 @@ const M = $('#map'); if (M && window.LAND) {
 const chart = $('.chart#loss'); if (chart) {
   const pic = chart.appendChild(svg('svg', { role: 'img', tabindex: 0 })); let pts = [], k = -1, box = {}
   const render = () => {
-    const W = chart.clientWidth, H = 330, L = 34, R = 70, T = 12, B = 34, r = D?.rounds; if (!W || !r) return; const t0 = r[0].ts, t1 = r.at(-1).ts, lo = Math.floor(Math.min(...r.map(q => q.loss)) - .1), hi = Math.ceil(Math.max(...r.map(q => q.loss), startOf(r))), X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (hi - v) / (hi - lo) * (H - T - B)
-    pts = r.map((q, i) => { const v = i === 0 ? startOf(r) : q.loss; return { x: X(q.ts), y: Y(v), v, q } }); box = { L, R, T, B, H, W }; pic.setAttribute('viewBox', `0 0 ${W} ${H}`); pic.setAttribute('aria-label', tr('Average loss per round, from {a} on {t} to {b} on {u}. Lower is better. Use the arrow keys to read each round.', { a: num(startOf(r), 2, 2), t: clock(t0), b: num(r.at(-1).loss, 2, 2), u: clock(t1) })); pic.replaceChildren()
+    const W = chart.clientWidth, H = 330, L = 34, R = 70, T = 12, B = 34, r = D?.rounds || [], hist = Array.isArray(D?.stats?.lossHistory) ? D.stats.lossHistory.map(Number).filter(Number.isFinite) : []
+    const useHist = hist.length > 0 && r.length < 2, vals = useHist ? (r.length === 1 ? [...hist, Number(r[0].loss)] : hist) : r.map((q, i) => i === 0 ? startOf(r) : q.loss)
+    if (!W || !vals.length) { pts = []; pic.replaceChildren(); return }
+    const lo = Math.floor(Math.min(...vals) - .1), hi0 = Math.ceil(Math.max(...vals, useHist ? vals[0] : startOf(r))), hi = hi0 <= lo ? lo + 1 : hi0
+    const Y = v => T + (hi - v) / (hi - lo) * (H - T - B), t0 = !useHist && r.length ? r[0].ts : 0, t1 = !useHist && r.length ? r.at(-1).ts : 0
+    const X = useHist ? i => L + (vals.length === 1 ? .5 : i / (vals.length - 1)) * (W - L - R) : r.length === 1 ? () => L + (W - L - R) / 2 : t => L + (t - t0) / (t1 - t0) * (W - L - R)
+    pts = useHist ? vals.map((v, i) => ({ x: X(i), y: Y(v), v, q: r.length === 1 && i === vals.length - 1 ? r[0] : null })) : r.map((q, i) => ({ x: X(q.ts), y: Y(vals[i]), v: vals[i], q }))
+    box = { L, R, T, B, H, W }; pic.setAttribute('viewBox', `0 0 ${W} ${H}`); pic.setAttribute('aria-label', useHist
+      ? tr('Loss {n}', { n: num(vals.at(-1), 2, 2) })
+      : tr('Average loss per round, from {a} on {t} to {b} on {u}. Lower is better. Use the arrow keys to read each round.', { a: num(startOf(r), 2, 2), t: clock(t0), b: num(r.at(-1).loss, 2, 2), u: clock(t1) })); pic.replaceChildren()
     for (let v = lo; v <= hi; v++) pic.append(svg('line', { class: 'grid', x1: L, x2: W - R, y1: Y(v), y2: Y(v) }), svg('text', { x: 0, y: Y(v) + 5 }, v))
-    const day = new Date(t0 * 1000); day.setHours(24, 0, 0, 0); const step = W < 600 ? 2 : 1; for (let i = 0, t = day / 1000; t < t1; t += 86400, i++) if (i % step === 0) pic.append(svg('text', { x: X(t), y: H - 8, 'text-anchor': 'middle' }, new Date(t * 1000).toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short' })))
-    const e = pts.at(-1); pic.append(svg('path', { class: 'line', d: pts.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join('') }), svg('circle', { class: 'dot', cx: e.x, cy: e.y, r: 5 }), svg('text', { class: 'last', x: e.x + 12, y: e.y + 6 }, num(e.v, 2, 2)))
+    if (!useHist && r.length > 1) {
+      const day = new Date(t0 * 1000); day.setHours(24, 0, 0, 0); const step = W < 600 ? 2 : 1; for (let i = 0, t = day / 1000; t < t1; t += 86400, i++) if (i % step === 0) pic.append(svg('text', { x: X(t), y: H - 8, 'text-anchor': 'middle' }, new Date(t * 1000).toLocaleDateString(EN ? 'en-GB' : LANG, { day: 'numeric', month: 'short' })))
+    } else if (useHist && vals.length > 1) {
+      pic.append(svg('text', { x: L, y: H - 8 }, tr('Earlier')), svg('text', { x: W - R, y: H - 8, 'text-anchor': 'end' }, tr('Now')))
+    }
+    const e = pts.at(-1)
+    if (pts.length > 1) pic.append(svg('path', { class: 'line', d: pts.map((p, i) => (i ? 'L' : 'M') + p.x.toFixed(1) + ' ' + p.y.toFixed(1)).join('') }))
+    pic.append(svg('circle', { class: 'dot', cx: e.x, cy: e.y, r: 5 }), svg('text', { class: 'last', x: e.x + 12, y: e.y + 6 }, num(e.v, 2, 2)))
   }
-  const at = (i, cx, cy) => { for (const n of $$('.cross,.here', pic)) n.remove(); if (i < 0) return hideTip(); const p = pts[i], b = pic.getBoundingClientRect(); pic.append(svg('line', { class: 'cross', x1: p.x, x2: p.x, y1: box.T, y2: box.H - box.B }), svg('circle', { class: 'dot here', cx: p.x, cy: p.y, r: 6 })); showTip(cx ?? b.left + p.x, cy ?? b.top + p.y, tr('Loss {n}', { n: num(p.v, 2, 2) }), tr('Like choosing between {n} words', { n: num(perplexity(p.v)) }), tr('{t}, {n} results', { t: clock(p.q.ts), n: num(p.q.deltas) })) }
-  pic.onpointermove = e => { const x = e.clientX - pic.getBoundingClientRect().left; k = pts.reduce((b, p, i) => Math.abs(p.x - x) < Math.abs(pts[b].x - x) ? i : b, 0); at(k, e.clientX, e.clientY) }
-  pic.onpointerleave = pic.onblur = () => { k = -1; at(-1) }; pic.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); k = k < 0 ? pts.length - 1 : Math.max(0, Math.min(pts.length - 1, k + d)); at(k) } }
+  const at = (i, cx, cy) => { for (const n of $$('.cross,.here', pic)) n.remove(); if (i < 0 || !pts[i]) return hideTip(); const p = pts[i], b = pic.getBoundingClientRect(); pic.append(svg('line', { class: 'cross', x1: p.x, x2: p.x, y1: box.T, y2: box.H - box.B }), svg('circle', { class: 'dot here', cx: p.x, cy: p.y, r: 6 })); const rows = [tr('Like choosing between {n} words', { n: num(perplexity(p.v)) })]; if (p.q) rows.push(tr('{t}, {n} results', { t: clock(p.q.ts), n: num(p.q.deltas) })); showTip(cx ?? b.left + p.x, cy ?? b.top + p.y, tr('Loss {n}', { n: num(p.v, 2, 2) }), ...rows) }
+  pic.onpointermove = e => { if (!pts.length) return; const x = e.clientX - pic.getBoundingClientRect().left; k = pts.reduce((b, p, i) => Math.abs(p.x - x) < Math.abs(pts[b].x - x) ? i : b, 0); at(k, e.clientX, e.clientY) }
+  pic.onpointerleave = pic.onblur = () => { k = -1; at(-1) }; pic.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d && pts.length) { e.preventDefault(); k = k < 0 ? pts.length - 1 : Math.max(0, Math.min(pts.length - 1, k + d)); at(k) } }
   const ro = new ResizeObserver(render); ro.observe(chart); views.push(render)
 }
 // ---- people
@@ -298,11 +334,16 @@ const lb = $('#lb'); if (lb && window.PEOPLE) {
   Promise.all([get('/api/leaderboard/daily?days=1&limit=1000'), get('/api/leaderboard/daily?days=7&limit=1000'), get('/api/leaderboard')]).then(([a, b, c]) => { P.day = a.leaderboard.map(row); P.week = b.leaderboard.map(row); P.all = c.map(row).sort((x, y) => y[1] - x[1]) }).catch(e => console.info('Showing the saved list:', e.message)).finally(() => { ready = true; list() })
   // speed per person from the public log: tokens a second of each result, from its pool's start to its
   // delivery (the same figure the console shows), the mean over the results the log still holds
-  get('/api/public_log?limit=2000').then(d => {
+  Promise.all([get('/api/public_log?limit=2000'), get('/api/stats').catch(() => null)]).then(([d, stats]) => {
     const pools = new Map(), got = new Map()
     for (const e of d.events || []) {
       if (e.type === 'pool_start') pools.set(e.pool, e)
-      else if (e.type === 'submission') { const p = pools.get(e.pool); if (!p || !p.steps) continue; const dt = e.ts - p.ts; if (dt > 0) { if (!got.has(e.user)) got.set(e.user, []); got.get(e.user).push(p.steps * 4096 / dt) } }
+      else if (e.type === 'submission') {
+        const p = pools.get(e.pool), count = window.CrowdRates.work(p, e, stats)
+        if (!p || !count || e.ts <= p.ts) continue
+        if (!got.has(e.user)) got.set(e.user, [])
+        got.get(e.user).push(count / (e.ts - p.ts))
+      }
     }
     for (const [u, a] of got) speeds[u] = [Math.round(a.reduce((s, x) => s + x, 0) / a.length), a.length]
   }).catch(() => {}).finally(() => { speedReady = true; if (measure === 'speed') list() })

@@ -30,6 +30,11 @@ class RenderHtmlTest(unittest.TestCase):
         self.assertIn('id="footer-result"', html)
         self.assertIn('id="flash-unavailable"', html)
         self.assertIn('id="full-unavailable"', html)
+        self.assertIn('id="btn-everything"', html)
+        self.assertIn("STEPS_EVERYTHING", html)
+        self.assertIn('["burn", "step_burn"], ["reqs", "step_reqs"]', html)
+        self.assertIn("window.pywebview.api.launch_client()", html)
+        self.assertNotIn("window.pywebview.api.launch_burn()", html)
         self.assertIn("flashAvailable", html)
         self.assertIn("fullAvailable", html)
         self.assertIn('id="choose-flash"', html)
@@ -57,6 +62,11 @@ class TranslationsTest(unittest.TestCase):
             "full_title",
             "full_desc",
             "unavailable_device",
+            "install_everything",
+            "not_recommended",
+            "mode_everything",
+            "everything_short",
+            "launch_burn",
             "copy_error",
             "copied",
             "existing_title",
@@ -109,6 +119,14 @@ class BurnModeTest(unittest.TestCase):
         api.os_name, api.arch = "Windows", "amd64"
         self.assertEqual(api._burn_asset_name(), "crowdgpt-burn-windows-x86_64.exe")
 
+    def test_burn_download_url_uses_rolling_release_tag(self):
+        api = object.__new__(installer.InstallerAPI)
+        api.os_name, api.arch = "Linux", "x86_64"
+        urls = api._burn_download_urls()
+        self.assertEqual(
+            urls, ["https://github.com/Vxtzq/CrowdGPT/releases/download/burn-latest/crowdgpt-burn-linux-x86_64"]
+        )
+
     def test_install_burn_copies_local_binary_and_installs_minimal_deps(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
@@ -138,14 +156,70 @@ class BurnModeTest(unittest.TestCase):
             self.assertTrue(os.access(dst, os.X_OK))
             self.assertEqual(api.burn_bin, dst)
             self.assertEqual(len(calls), 1)
+            self.assertIn("requests", calls[0])
             self.assertIn("tokenizers", calls[0])
             self.assertIn("huggingface_hub", calls[0])
             self.assertNotIn("torch", calls[0])
 
+    def test_install_burn_reuses_installed_binary(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            app = root / "app"
+            repo = root / "repo"
+            app.mkdir()
+            repo.mkdir()
+            dst = app / "crowdgpt-burn"
+            dst.write_bytes(b"x" * 1_100_000)
+            logs = []
+            api = object.__new__(installer.InstallerAPI)
+            api.os_name, api.arch = "Linux", "x86_64"
+            api.repo_dir = repo
+            api.installed_app_dir = app
+            api.installed_venv_py = Path("/venv/bin/python")
+            api.headless = True
+            api.burn_bin = None
+            api.log = lambda msg, *a, **k: logs.append(msg)
+            calls = []
+            api.run = lambda cmd, **kw: calls.append(cmd) or 0
+            with (
+                mock.patch.dict(os.environ, {"CROWDGPT_BURN_BIN": ""}, clear=False),
+                mock.patch.object(installer, "_download_to_file", side_effect=AssertionError("must not download")),
+                mock.patch.object(installer, "run_capture", return_value=(0, "help")),
+            ):
+                api.install_burn()
+            self.assertTrue(dst.is_file())
+            self.assertEqual(api.burn_bin, dst)
+            self.assertTrue(any("Reusing installed Burn trainer" in m for m in logs))
+            self.assertEqual(len(calls), 1)
+
+    def test_flash_entry_is_normal_client(self):
+        with tempfile.TemporaryDirectory() as d:
+            app = Path(d)
+            (app / "client.py").write_text("print('ok')\n")
+            stub = app / "crowdgpt" / "client" / "core" / "torch_stub.py"
+            stub.parent.mkdir(parents=True)
+            stub.write_text("ACTIVE = False\n")
+            (app / "burn_gui.py").write_text("print('old')\n")
+            api = object.__new__(installer.InstallerAPI)
+            api.mode = "flash"
+            api.installed_app_dir = app
+            self.assertEqual(api._entry_script().name, "client.py")
+
+    def test_flash_entry_falls_back_to_burn_gui_for_old_release(self):
+        with tempfile.TemporaryDirectory() as d:
+            app = Path(d)
+            (app / "client.py").write_text("print('old')\n")
+            (app / "burn_gui.py").write_text("print('old')\n")
+            api = object.__new__(installer.InstallerAPI)
+            api.mode = "flash"
+            api.installed_app_dir = app
+            self.assertEqual(api._entry_script().name, "burn_gui.py")
+
     def test_finalize_flash_does_not_check_torch(self):
         with tempfile.TemporaryDirectory() as d:
             app = Path(d)
-            (app / "burn_gui.py").write_text("print('ok')\n")
+            (app / "client.py").write_text("print('ok')\n")
+            (app / "client.html").write_text("<html></html>\n")
             burn = app / "crowdgpt-burn"
             burn.write_bytes(b"x" * 1_100_000)
             api = object.__new__(installer.InstallerAPI)
@@ -179,6 +253,9 @@ class BurnModeTest(unittest.TestCase):
             api.start_install("flash", "fr")
         self.assertEqual(api.mode, "flash")
         self.assertEqual(api.lang, "fr")
+        with mock.patch.object(installer.threading, "Thread") as thread_cls:
+            api.start_install("everything", "fr")
+        self.assertEqual(api.mode, "everything")
         self.assertFalse(api.cancelled)
         thread_cls.return_value.start.assert_called_once()
 
@@ -238,6 +315,42 @@ class ExistingInstallTest(unittest.TestCase):
             self.assertTrue(state["installed"])
             self.assertEqual(state["mode"], "flash")
             self.assertEqual(state["dir"], str(app))
+
+    def test_detects_everything_mode_with_burn_binary(self):
+        from pathlib import Path as P
+
+        with tempfile.TemporaryDirectory() as d:
+            home = P(d)
+            app = home / ".local" / "share" / "crowdgpt"
+            app.mkdir(parents=True)
+            (app / "client.py").write_text("print('ok')\n")
+            (app / "crowdgpt-burn").write_text("burn\n")
+            (app / ".installed-version").write_text("version: 4.42\nmode:   everything\n")
+            api = object.__new__(installer.InstallerAPI)
+            api.os_name = "Linux"
+            api._flash_supported = lambda: True
+            api._amd_rocm_supported = lambda: True
+            with mock.patch.object(P, "home", return_value=home):
+                state = api.get_install_state()
+            self.assertEqual(state["mode"], "everything")
+
+    def test_infers_flash_when_stamp_has_no_mode(self):
+        from pathlib import Path as P
+
+        with tempfile.TemporaryDirectory() as d:
+            home = P(d)
+            app = home / ".local" / "share" / "crowdgpt"
+            app.mkdir(parents=True)
+            (app / "client.py").write_text("print('ok')\n")
+            (app / "crowdgpt-burn").write_text("burn\n")
+            (app / ".installed-version").write_text("version: 4.40\n")
+            api = object.__new__(installer.InstallerAPI)
+            api.os_name = "Linux"
+            api._flash_supported = lambda: True
+            api._amd_rocm_supported = lambda: True
+            with mock.patch.object(P, "home", return_value=home):
+                state = api.get_install_state()
+            self.assertEqual(state["mode"], "flash")
 
     def test_uninstall_flow_runs_uninstaller_with_yes(self):
         import tempfile
@@ -331,6 +444,269 @@ class FlashAvailabilityTest(unittest.TestCase):
             mock.patch.object(api, "_wmi_gpu_names", return_value=["Intel(R) Arc(TM) A770 Graphics"]),
         ):
             self.assertFalse(api._flash_supported())
+
+
+class VenvStagingTest(unittest.TestCase):
+    def test_promote_and_rollback_restore_previous_venv(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            final = root / ".venv"
+            staging = root / ".venv.new"
+            (final / "bin").mkdir(parents=True)
+            (final / "bin" / "python").write_text("old")
+            (staging / "bin").mkdir(parents=True)
+            (staging / "bin" / "python").write_text("new")
+            api = object.__new__(installer.InstallerAPI)
+            api.os_name = "Linux"
+            api.arch = "x86_64"
+            api._venv_dir = final
+            api._venv_staging = staging
+            api._venv_backup = None
+            api._venv_promoted = False
+            api.installed_venv_py = staging / "bin" / "python"
+            api.log = lambda *a, **k: None
+            api._promote_venv()
+            self.assertEqual((final / "bin" / "python").read_text(), "new")
+            self.assertTrue((root / ".venv.old").is_dir())
+            self.assertTrue(api._venv_promoted)
+            api._rollback_venv()
+            self.assertEqual((final / "bin" / "python").read_text(), "old")
+            self.assertFalse((root / ".venv.old").exists())
+
+
+class FlashModeTest(unittest.TestCase):
+    def test_flash_install_runs_requirements_without_torch(self):
+        from pathlib import Path as P
+
+        events = []
+        finished = []
+        api = object.__new__(installer.InstallerAPI)
+        api.mode = "flash"
+        api.lang = "en"
+        api.os_name = "Linux"
+        api.arch = "x86_64"
+        api.headless = False
+        api.integrate = True
+        api.launch = True
+        api.backend = "vulkan"
+        api.torch_index = ""
+        api.wheel_note = ""
+        api.torch_ver = ""
+        api.rocm_gfx = None
+        api.burn_bin = P("/app/crowdgpt-burn")
+        api.installed_app_dir = P("/app")
+        api.installed_venv_py = P("/app/.venv/bin/python")
+        api.log = lambda *a, **k: None
+        api.subtitle = lambda *a, **k: None
+        api.progress = lambda *a, **k: None
+        api.step = lambda *a, **k: None
+        api.check_system = lambda: events.append("check")
+        api.sync_repo = lambda: events.append("sync")
+        api.detect_burn_hardware = lambda: events.append("detect")
+        api.detect_backend = lambda: events.append("detect")
+        api.create_venv = lambda: events.append("venv")
+        api.install_torch = lambda: events.append("torch")
+        api.install_requirements = lambda: events.append("reqs")
+        api.install_extras = lambda: events.append("extras")
+        api.install_burn = lambda: events.append("burn")
+        api.install_webview_for_client = lambda: events.append("webview")
+        api._promote_venv = lambda: events.append("promote")
+        api.install_integration = lambda: events.append("integrate")
+        api.finalize = lambda: events.append("finalize")
+        api._commit_venv = lambda: events.append("commit")
+        api.finish = lambda ok, title, body="", can_relaunch=False: finished.append((ok, can_relaunch))
+        api._do_install()
+        self.assertEqual(
+            events,
+            [
+                "check",
+                "sync",
+                "detect",
+                "venv",
+                "burn",
+                "reqs",
+                "webview",
+                "promote",
+                "integrate",
+                "finalize",
+                "commit",
+            ],
+        )
+        self.assertNotIn("torch", events)
+        self.assertNotIn("extras", events)
+        self.assertEqual(finished[0], (True, True))
+
+
+class EverythingModeTest(unittest.TestCase):
+    def test_install_everything_runs_torch_and_burn(self):
+        from pathlib import Path as P
+
+        events = []
+        finished = []
+        api = object.__new__(installer.InstallerAPI)
+        api.mode = "everything"
+        api.lang = "en"
+        api.os_name = "Linux"
+        api.arch = "x86_64"
+        api.headless = False
+        api.integrate = True
+        api.launch = True
+        api.backend = "cpu"
+        api.torch_index = "https://download.pytorch.org/whl/cpu"
+        api.wheel_note = "CPU"
+        api.torch_ver = "2.9.1"
+        api.rocm_gfx = None
+        api.burn_bin = P("/app/crowdgpt-burn")
+        api.installed_app_dir = P("/app")
+        api.installed_venv_py = P("/app/.venv/bin/python")
+        api.log = lambda *a, **k: None
+        api.subtitle = lambda *a, **k: None
+        api.progress = lambda *a, **k: None
+        api.step = lambda *a, **k: None
+        api.check_system = lambda: events.append("check")
+        api.sync_repo = lambda: events.append("sync")
+        api.detect_backend = lambda: events.append("detect")
+        api.create_venv = lambda: events.append("venv")
+        api.install_torch = lambda: events.append("torch")
+        api.install_requirements = lambda: events.append("reqs")
+        api.install_extras = lambda: events.append("extras")
+        api.install_burn = lambda: events.append("burn")
+        api.install_webview_for_client = lambda: events.append("webview")
+        api._promote_venv = lambda: events.append("promote")
+        api.install_integration = lambda: events.append("integrate")
+        api.finalize = lambda: events.append("finalize")
+        api._commit_venv = lambda: events.append("commit")
+        api.finish = lambda ok, title, body="", can_relaunch=False: finished.append((ok, can_relaunch))
+        api._do_install()
+        self.assertLess(events.index("torch"), events.index("burn"))
+        self.assertLess(events.index("burn"), events.index("webview"))
+        self.assertEqual(events[-4:], ["promote", "integrate", "finalize", "commit"])
+        self.assertEqual(finished[0], (True, True))
+        self.assertTrue(api._entry_script().name == "client.py")
+
+    def test_launch_client_launches_only_normal_client(self):
+        from pathlib import Path as P
+
+        api = object.__new__(installer.InstallerAPI)
+        api.mode = "everything"
+        api.installed_app_dir = P("/app")
+        api.installed_venv_py = P("/app/.venv/bin/python")
+        calls = []
+        api._launch_entry = lambda entry, windows_launcher=None: calls.append(entry.name)
+        api.close_window = lambda: None
+        api.launch_client()
+        self.assertEqual(calls, ["client.py"])
+
+
+class InstallExtrasTest(unittest.TestCase):
+    def test_windows_triton_only_for_supported_cuda_when_missing(self):
+        for status, torch_ver, should_install in (
+            ("supported", "2.14.1+cu130", True),
+            ("present", "2.14.1+cu130", False),
+            ("unsupported", "2.14.1+cu130", False),
+            ("supported", "2.9.1+cu128", False),
+            ("", "2.14.1+cu130", False),
+        ):
+            with self.subTest(status=status, torch=torch_ver):
+                api = object.__new__(installer.InstallerAPI)
+                api.os_name, api.arch, api.backend = "Windows", "amd64", "nvidia"
+                api.torch_ver = torch_ver
+                api.installed_venv_py = Path("/app/venv/python.exe")
+                api.log, api.run = mock.Mock(), mock.Mock()
+                api.run.side_effect = lambda cmd, check: int(cmd[-1].startswith("triton-windows"))
+                with mock.patch.object(installer, "run_capture", return_value=(0 if status else 1, status)):
+                    api.install_extras()
+                pkgs = [call.args[0][-1] for call in api.run.call_args_list]
+                self.assertEqual(pkgs[-1], "fla-core>=0.6,<0.7")
+                self.assertEqual("triton-windows==3.9.0.post30" in pkgs, should_install)
+                if should_install:
+                    install = api.run.call_args_list[1]
+                    self.assertIn("--no-deps", install.args[0])
+                    self.assertIn("--only-binary=:all:", install.args[0])
+                    self.assertFalse(install.kwargs["check"])
+                    self.assertTrue(any("warn" in c.args for c in api.log.call_args_list))
+
+    def test_gpu_backends_install_bitsandbytes_and_fla_core(self):
+        for backend in ("nvidia", "amd"):
+            with self.subTest(backend=backend):
+                api = object.__new__(installer.InstallerAPI)
+                api.os_name = "Linux"
+                api.backend = backend
+                api.torch_ver = "2.10.0"
+                api.installed_venv_py = Path("/venv/bin/python")
+                logs = []
+                calls = []
+                api.log = lambda msg, level="info", _logs=logs: _logs.append((level, msg))
+                api.run = lambda cmd, check=True, _calls=calls: _calls.append((cmd, check)) or 0
+                api.install_extras()
+                pkgs = [cmd[-1] for cmd, _ in calls]
+                self.assertEqual(pkgs, ["bitsandbytes", "fla-core>=0.6,<0.7"])
+                self.assertTrue(all(check is False for _, check in calls))
+                self.assertFalse(any(level == "warn" for level, _ in logs))
+
+    def test_fla_core_failure_warns_without_failing_install(self):
+        api = object.__new__(installer.InstallerAPI)
+        api.backend = "amd"
+        api.torch_ver = "2.10.0"
+        api.installed_venv_py = Path("/venv/bin/python")
+        logs = []
+        api.log = lambda msg, level="info": logs.append((level, msg))
+        api.run = lambda cmd, check=True: 1 if cmd[-1] == "fla-core>=0.6,<0.7" else 0
+        api.install_extras()
+        self.assertTrue(any(level == "warn" and "fla-core" in msg for level, msg in logs))
+
+    def test_fla_core_spec_matches_rocm_29_triton_35_rule(self):
+        self.assertEqual(
+            installer._fla_core_spec("amd", "2.9.1+rocm7.2.3.gitebc02d69", "3.5.1+rocm7.2.3"),
+            "fla-core==0.5.2",
+        )
+        for backend, torch_ver, triton_ver in (
+            ("amd", "2.9.1+rocm7.2", "3.8.0"),
+            ("amd", "2.9.1+rocm7.2", ""),
+            ("amd", "2.10.0+rocm7.2.4", "3.5.1"),
+            ("nvidia", "2.9.1+cu128", "3.5.1"),
+        ):
+            with self.subTest(backend=backend, torch=torch_ver, triton=triton_ver):
+                self.assertEqual(
+                    installer._fla_core_spec(backend, torch_ver, triton_ver),
+                    "fla-core>=0.6,<0.7",
+                )
+
+    def test_amd_rocm_29_installs_fla_core_052_only_with_triton_35(self):
+        cases = (
+            ((0, "TRITON_VER=3.5.1+rocm7.2.3\nUserWarning: noisy stderr\n"), "fla-core==0.5.2"),
+            ((0, "TRITON_VER=3.8.0\n"), "fla-core>=0.6,<0.7"),
+            ((1, "ModuleNotFoundError: No module named 'triton'\n"), "fla-core>=0.6,<0.7"),
+        )
+        for probe_result, expected in cases:
+            with self.subTest(probe=probe_result, expected=expected):
+                api = object.__new__(installer.InstallerAPI)
+                api.os_name = "Linux"
+                api.backend = "amd"
+                api.torch_ver = "2.9.1+rocm7.2.3.gitebc02d69"
+                api.installed_venv_py = Path("/venv/bin/python")
+                calls = []
+                api.log = lambda *a, **k: None
+                api.run = lambda cmd, check=True, _calls=calls: _calls.append((cmd, check)) or 0
+                with mock.patch.object(installer, "run_capture", return_value=probe_result) as probe:
+                    api.install_extras()
+                probe.assert_called_once()
+                pkgs = [cmd[-1] for cmd, _ in calls]
+                self.assertEqual(pkgs, ["bitsandbytes", expected])
+                self.assertTrue(all(check is False for _, check in calls))
+
+    def test_cpu_backend_skips_gpu_extras(self):
+        api = object.__new__(installer.InstallerAPI)
+        api.backend = "cpu"
+        api.torch_ver = "2.10.0"
+        api.installed_venv_py = Path("/venv/bin/python")
+        calls = []
+        api.log = lambda *a, **k: None
+        api.run = lambda cmd, check=True: calls.append(cmd) or 0
+        api.install_extras()
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

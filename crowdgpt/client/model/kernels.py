@@ -53,9 +53,30 @@ def _expand_kv_heads(t, nh):
     return t.unsqueeze(2).expand(B, nkv, nh // nkv, T, D).reshape(B, nh, T, D)
 
 
+def _sdpa_fuses_gqa(device_type, dtype):
+    """False where SDPA has no fused kernel for grouped KV heads.
+
+    On NVIDIA CUDA, enable_gqa only reaches the flash kernel, which has no FP32 path, so
+    FP32 falls back to the math kernel and stores the full T x T matrix per head: over
+    4 GiB for one 4,096-token row of Crowd-v1.7, against under 200 MiB with expanded heads.
+    ROCm is left as it is until it is measured.
+    """
+    return not (device_type == "cuda" and dtype == torch.float32 and not getattr(torch.version, "hip", None))
+
+
 def _attn_sdpa(q, k, v):
-    # SDPA can broadcast grouped KV heads, so keep K/V unexpanded on torch>=2.5.
-    if _SDPA_GQA and k.size(1) != q.size(1):
+    # SDPA can broadcast grouped KV heads, so keep K/V unexpanded on torch>=2.5
+    # wherever a fused kernel takes them.
+    if _SDPA_GQA and k.size(1) != q.size(1) and _sdpa_fuses_gqa(q.device.type, q.dtype):
+        if getattr(torch.version, "hip", None) and q.device.type == "cuda":
+            # ROCm flash-attention backward returns contiguous dQ/dK/dV while PyTorch's meta
+            # kernel expects the input strides, tripping Inductor's assert_size_stride guard.
+            if not q.is_contiguous():
+                q = q.contiguous()
+            if not k.is_contiguous():
+                k = k.contiguous()
+            if not v.is_contiguous():
+                v = v.contiguous()
         return F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)
     nh = q.size(1)
     return F.scaled_dot_product_attention(q, _expand_kv_heads(k, nh), _expand_kv_heads(v, nh), is_causal=True)
@@ -497,6 +518,16 @@ def _attn_flash_metal(q, k, v):
 _MX_TILE = {64: 32, 72: 32, 80: 32, 96: 32, 128: 16}  # head dim -> keys per forward tile (MLX's instantiations)
 _MX_BLOCK = 512  # backward block rows; fastest of 256..2048 on M1 Max
 _MX_G = (64, 64, 16, 2, 2)  # GEMM tiles bm, bn, bk, wm, wn: MLX's fp32 pick on M1/M2 Max
+# Head-dim-wide outputs (the backward's dQ, dK, dV) at a width 64 does not divide, e.g. 96: a 64-wide tile wastes half
+# of its second tile. 32 divides it. M1 Max, prod shape: backward 19.7 -> 16.7 ms (T=2048), 69.1 -> 59.0 ms (T=4096).
+_MX_G_NARROW = (64, 32, 16, 2, 2)
+
+
+def _mx_gemm_tiles(n):
+    """Steel GEMM tiles for an output n columns wide."""
+    return _MX_G_NARROW if n % _MX_G[1] and not n % _MX_G_NARROW[1] else _MX_G
+
+
 _MX_LIBS = {}
 
 
@@ -549,9 +580,9 @@ def _mx_forward(q, k, v):
 def _mx_gemm(a, b, out, M, N, K, ta, tb, lda, ldb, bshape, astr, bstr):
     """out[i] = op(a[i]) @ op(b[i]) over the batch ``bshape`` (row-major; astr/bstr are per-dimension element
     strides), out dense [batch, M, N]. a, b and out may be views: the kernel starts at their first element."""
-    bm, bn, bk, wm, wn = _MX_G
+    bm, bn, bk, wm, wn = tiles = _mx_gemm_tiles(N)
     tn, tm, nb = -(-N // bn), -(-M // bm), math.prod(bshape)
-    key = ("gemm", M, N, K, ta, tb, lda, ldb, tuple(bshape), tuple(astr), tuple(bstr))
+    key = ("gemm", tiles, M, N, K, ta, tb, lda, ldb, tuple(bshape), tuple(astr), tuple(bstr))
     lib = _MX_LIBS.get(key)
     if lib is None:
         ints = lambda xs: ", ".join(str(int(x)) for x in xs)
@@ -820,16 +851,21 @@ _ROCM_GFX = None
 _ROCM_CHUNK_CS = None
 
 
+def _rocm_device_gfx(device):
+    """Read the target of this replica, tolerating missing ROCm properties."""
+    try:
+        return str(torch.cuda.get_device_properties(device).gcnArchName or "").split(":")[0].strip().lower()
+    except Exception:
+        return ""
+
+
 def _rocm_gfx():
     """Device 0's ROCm target, bare and lower-cased ("gfx1030"), or "" if there
     is no ROCm GPU. gcnArchName carries a feature suffix ("gfx1030:sramecc+:
     xnack-"); the suffix is stripped so callers can match the target exactly."""
     global _ROCM_GFX
     if _ROCM_GFX is None:
-        try:
-            _ROCM_GFX = str(torch.cuda.get_device_properties(0).gcnArchName or "").split(":")[0].strip().lower()
-        except Exception:
-            _ROCM_GFX = ""
+        _ROCM_GFX = _rocm_device_gfx(0)
     return _ROCM_GFX
 
 
@@ -845,8 +881,8 @@ def _rocm_chunk_cs():
     fp32): chunked cs=256 is +15% end to end over the SDPA `math` backend [the
     naive fallback that materializes the full S×S score matrix] (1685 -> 1940
     tok/s); cs=64 - the historical default, tuned on Apple MPS and a 2 GB MX250 -
-    is launch-bound and a regression there. Only gfx1030 is measured; the other
-    dies are cache-size heuristics. `CROWDGPT_ATTN_CHUNK` overrides.
+    is launch-bound and a regression there. gfx1201 also uses 256 rows for
+    4096-token FP32 attention. `CROWDGPT_ATTN_CHUNK` overrides.
     """
     global _ROCM_CHUNK_CS
     if _ROCM_CHUNK_CS is not None:
@@ -858,8 +894,8 @@ def _rocm_chunk_cs():
         cs = 0
     if cs <= 0:
         gfx = _rocm_gfx()
-        if gfx.startswith(("gfx1030", "gfx1031")):
-            cs = 256  # Navi 21 (gfx1030): 128 MB, measured; Navi 22 (gfx1031): 96 MB
+        if gfx.startswith(("gfx1030", "gfx1031", "gfx1201")):
+            cs = 256
         elif gfx.startswith("gfx103"):
             cs = 128  # smaller-cache RDNA2 (32 MB gfx1032 down to 16 MB gfx1034)
         else:

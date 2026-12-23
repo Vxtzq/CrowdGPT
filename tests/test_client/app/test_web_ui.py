@@ -379,27 +379,33 @@ class ClientHtmlScriptParses(unittest.TestCase):
     def test_inline_scripts_parse(self):
         blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script\b[^>]*>", _TEMPLATE, re.DOTALL | re.IGNORECASE)
         self.assertTrue(blocks)
-        for index, block in enumerate(blocks):
+        # One node for all the blocks, with room to start: on a busy Windows runner a cold start
+        # has taken more than 30 seconds. vm.Script parses each block as a classic browser script.
+        src = (
+            "const vm = require('vm'); const bad = {};"
+            "JSON.parse(require('fs').readFileSync(0, 'utf8')).forEach((b, i) => {"
+            " try { new vm.Script(b, {filename: `block${i}.js`}); }"
+            " catch (e) { bad[i] = String(e.stack).split('\\n').slice(0, 5).join('\\n'); } });"
+            "process.stdout.write(JSON.stringify(bad));"
+        )
+        result = subprocess.run(
+            ["node", "-e", src],
+            input=json.dumps(blocks),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bad = json.loads(result.stdout)
+        for index in range(len(blocks)):
             with self.subTest(block=index):
-                with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as fh:
-                    fh.write(block)
-                    path = fh.name
-                try:
-                    result = subprocess.run(
-                        ["node", "--check", path],
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        timeout=30,
-                        check=False,
-                    )
-                finally:
-                    os.unlink(path)
-                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn(str(index), bad, bad.get(str(index)))
 
 
 class ClientHtmlWebIndicators(unittest.TestCase):
-    INDICATORS: ClassVar[dict] = {
+    INDICATORS: ClassVar[dict[str, str]] = {
         "web-conn": "web_retrying",
         "web-closed": "web_closed",
         "web-noauth": "web_noauth",
@@ -722,6 +728,48 @@ for (const status of [401, 403, 500, 503, 400, undefined]) {
     assert.equal(typeof I18N.en[key], 'string', key);
 }
 """)
+
+
+@unittest.skipUnless(shutil.which("node"), "node not installed")
+class ClientHtmlLossReset(unittest.TestCase):
+    """Stopping or finishing a run clears both live loss datasets so the next run starts blank."""
+
+    def _clear_src(self):
+        return re.search(
+            r"^window\.clearLiveLoss=function\(redraw\)\{.*?^\};", _TEMPLATE, re.MULTILINE | re.DOTALL
+        ).group()
+
+    def test_clear_live_loss_empties_both_charts(self):
+        script = r"""
+const assert = require('node:assert/strict');
+let lossHistory = [1, 2, 3], rendered = 0, drawn = 0, raf = 0;
+const S = {loss: [[1, 1.5]], stats: {loss: 1.5}, status: 'training'};
+const elements = {'graph-last': {textContent: '1.5'}, 'stat-loss': {textContent: '1.5'}};
+const document = {getElementById: id => elements[id]};
+const window = {};
+function renderLossChart() { rendered++; }
+function drawGraph() { drawn++; }
+function requestAnimationFrame(fn) { raf++; fn(); }
+"""
+        tail = r"""
+window.clearLiveLoss(true);
+assert.equal(lossHistory.length, 0);
+assert.deepEqual(S.loss, []);
+assert.equal(S.stats, null);
+assert.equal(elements['graph-last'].textContent, '');
+assert.equal(elements['stat-loss'].textContent, '\u2014');
+assert.equal(rendered, 1);
+assert.equal(raf, 1);
+assert.equal(drawn, 1);
+"""
+        result = _node_eval(script + self._clear_src() + tail)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_start_stop_and_idle_clear_the_loss_chart(self):
+        self.assertRegex(_TEMPLATE, r"ev==='started'\)\{[^\n]*clearLiveLoss\?\.\(true\)")
+        self.assertRegex(_TEMPLATE, r"ev==='stopped'\)\{[^\n]*clearLiveLoss\?\.\(true\)")
+        self.assertIn("if(ev==='started'||ev==='stopped'){S.loss=[];S.stats=null;", _TEMPLATE)
+        self.assertIn("if(data==='idle'){S.loss=[];S.stats=null}", _TEMPLATE)
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")

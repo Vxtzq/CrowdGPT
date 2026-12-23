@@ -161,17 +161,33 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         _weights_t0 = time.monotonic()
         if config.USE_HF_WEIGHTS:
             wcfg = md.get("weights") or {}
+            v17_task = crowd_v17._is_v17_model_cfg(md.get("modelConfig")) or crowd_v17._is_v17_model_cfg(md)
             if wcfg.get("source") == "huggingface":
                 try:
                     emit("log", "Checking weights on Hugging Face...")
                     iw, ie = weights.fetch_weights_from_hf(md, se, emit)
-                    hf_cache.prune_hf_cache(log_fn=lambda m: emit("log", m))
-                except (KeyboardInterrupt, errors.AuthRejected):
+                    if iw is None or (config.ENGRAM_ACTIVE and ie is None):
+                        raise RuntimeError("Incomplete Hugging Face weights")
+                except (KeyboardInterrupt, errors.AuthRejected, errors.CoordinatorRejected):
                     raise
                 except Exception as e:
+                    if v17_task:
+                        # The HF downloader already retries and resumes. Do not
+                        # turn a failed pinned revision into a second /fl/task
+                        # request streaming ~2 GB per peer from the coordinator.
+                        transport._release_task_on_coordinator(srv, h, tid, emit=emit, se=se)
+                        detail = str(e).split("https://", 1)[0].split("http://", 1)[0][:180]
+                        raise RuntimeError(
+                            f"v1.7 Hugging Face weights failed ({type(e).__name__}: {detail}). "
+                            "Skipping coordinator download for this task."
+                        ) from None
                     emit("log", f"Hugging Face weight download failed: {e}")
                     emit("log", "Falling back to coordinator weight stream...")
                     iw = ie = None
+                else:
+                    hf_cache.prune_hf_cache(log_fn=lambda m: emit("log", m))
+            elif v17_task:
+                emit("log", "[CrowdV17] Task has no Hugging Face weights. Coordinator stream required.")
         if iw is None or (config.ENGRAM_ACTIVE and ie is None):
             emit("log", "Downloading weights from coordinator...")
             md, wb = task_fetch.fetch_task(srv, h, "bf16", se, emit, hb=hb)
@@ -432,6 +448,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         _train_t0 = time.monotonic()
         _train_tt0 = tt
         target_micro_steps = 100
+        task_ce = loss_summary.NextTokenCE((_resumed or {}).get("next_token_ce"))
         if cohort_mode:
             target_micro_steps = int(cc_steps)
             emit("status", "training")
@@ -442,6 +459,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             emit("status", "calibrating")
             ob.zero_grad(set_to_none=True)
             cal_count = 0
+            window = []
             while (micro_step < CAL_MAX_MICRO) and ((time.time() - cs_) < config.CAL_TIME_BUDGET):
                 if hb.should_stop() or se.is_set():
                     return
@@ -457,13 +475,24 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     else ((micro_step == 0) or ((micro_step + 1) % tokenizer.PREVIEW_EVERY == 0))
                 )
                 lo, cards = trainstep._train_step(
-                    model, step_x, step_y, step_sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit
+                    model,
+                    step_x,
+                    step_y,
+                    step_sl,
+                    ua,
+                    ad,
+                    ls,
+                    preview=want_preview,
+                    ladder=ladder,
+                    emit=emit,
+                    window=window,
                 )
-                lval = float(lo.item())
+                lval, ce = trainstep._step_metrics(model, lo)
                 micro_step += 1
                 cal_count += 1
                 _unscaled = lval * as_
                 if math.isfinite(_unscaled):  # a NaN would poison the mean the coordinator is sent
+                    task_ce.add(ce)
                     last_step_loss = _unscaled
                     round_loss_sum += _unscaled
                     round_loss_sq_sum += _unscaled * _unscaled
@@ -488,6 +517,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                         "step": micro_step,
                         "total": target_micro_steps,
                         "loss": jsonsafe.safe_float(lval * as_, 10.0),
+                        **({"next_token_ce": ce} if ce is not None and math.isfinite(ce) else {}),
                         "tps": jsonsafe.safe_float(current_tps),
                         "time_left": jsonsafe.safe_float(
                             (remaining if micro_step >= config.CAL_MIN_MICRO else 0) / 60.0
@@ -498,6 +528,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 del lo, x, y, step_x, step_y
             if hb.should_stop() or se.is_set():
                 return
+            window.clear()
             if cal_count > 0:
                 gradients._rescale_partial_grads(model, as_, cal_count)
                 if not nfg.step(model, ob, oe, emit, micro_step, _beta_step):
@@ -512,6 +543,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     loss_sq=round_loss_sq_sum,
                     loss_count=round_loss_count,
                     opt_steps=nfg.applied,
+                    next_token_ce=task_ce.state(),
                 )
                 gc.collect()
 
@@ -549,7 +581,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 and ((micro_step < cc_step_cap) if cohort_mode else (time.time() < dl))
             )
 
-        def _record_step(raw_lo, numel, cards):
+        def _record_step(raw_lo, numel, cards, ce):
             nonlocal \
                 tt, \
                 accum_count, \
@@ -570,6 +602,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 round_loss_sum += lval
                 round_loss_sq_sum += lval * lval
                 round_loss_count += 1
+                window_ce.add(ce)
+                task_ce.add(ce)
                 last_step_loss = lval
             if cards:
                 emit("model_preview", {"step": micro_step, "cards": cards})
@@ -592,6 +626,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                         "step": micro_step,
                         "target": target_micro_steps,
                         "loss": jsonsafe.safe_float(als / max(1, accum_count), 10.0),
+                        **window_ce.fields(accum_count),
                         "tps": jsonsafe.safe_float(tt / max(elapsed_total, 1)),
                         "global_step": gs,
                         "round": cr,
@@ -603,6 +638,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             ob.zero_grad(set_to_none=True)
             als = 0.0
             accum_count = 0
+            window_ce = loss_summary.NextTokenCE()
             if multi_runner is not None and multi_runner.active:
                 window_batches = []
                 for mi in range(as_):
@@ -628,9 +664,10 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     window_results = multi_runner.run_window(window_batches, sl, ua, ad, ls, emit)
                 finally:
                     del window_batches
-                for _mi, raw_lo, numel, cards in window_results:
-                    _record_step(raw_lo, numel, cards)
+                for _mi, raw_lo, numel, cards, ce in window_results:
+                    _record_step(raw_lo, numel, cards, ce)
             else:
+                window = []
                 for mi in range(as_):
                     if not _inner_continue():
                         break
@@ -646,10 +683,12 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     )
                     with profiler.section("step"):
                         lo, cards = trainstep._train_step(
-                            model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit
+                            model, x, y, sl, ua, ad, ls, preview=want_preview, ladder=ladder, emit=emit, window=window
                         )
-                    _record_step(lo.item(), x.numel(), cards)
+                    raw_lo, ce = trainstep._step_metrics(model, lo)
+                    _record_step(raw_lo, x.numel(), cards, ce)
                     del lo, x, y
+                window.clear()
             if hb.should_stop() or se.is_set() or accum_count == 0:
                 break
             gradients._rescale_partial_grads(model, as_, accum_count)
@@ -669,6 +708,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     loss_sq=round_loss_sq_sum,
                     loss_count=round_loss_count,
                     opt_steps=nfg.applied,
+                    next_token_ce=task_ce.state(),
                 )
 
         _train_s = time.monotonic() - _train_t0
@@ -710,10 +750,12 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             return
         fl, fl_std = loss_summary.loss_summary(round_loss_sum, round_loss_sq_sum, round_loss_count, last_step_loss)
         _last_str = f"{last_step_loss:.4f}" if last_step_loss is not None else "n/a"
+        report_loss, report_stats = task_ce.submission(fl, last_step_loss, fl_std, round_loss_count)
+        ce_text = f" · reporting next-token CE {report_loss:.4f} ({task_ce.count} samples)" if task_ce.count else ""
         emit(
             "log",
             f"Done: {micro_step} micro-steps, loss {fl:.4f} ± {fl_std:.4f} "
-            f"(mean of {round_loss_count}, last {_last_str})",
+            f"(mean of {round_loss_count}, last {_last_str}){ce_text}",
         )
         if nfg.skipped:
             emit("log", f"   {nfg.skipped} optimizer step(s) skipped for non-finite gradients")
@@ -744,6 +786,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         heap._trim_heap()
 
         submit_extra = {
+            **(
+                {"controlCodec": md["crossCheck"]["controlCodec"]}
+                if (md.get("crossCheck") or {}).get("controlCodec")
+                else {}
+            ),
             "paradigm": envvars._paradigm_name() or "backprop",
             "deltaSchema": "embproj1" if _beta_step < 1.0 else "plain",
             "dilocoInner": int(os.environ.get("CROWDGPT_DILOCO_INNER", "0") or 0),
@@ -755,9 +802,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             "actualBatchSize": int(bs),
             "declaredBatchSize": int(batch_sizing._BS_STATE["declared"] or bs),
             "oomDownscales": int(batch_sizing._BS_STATE["downscales"]),
-            "lastLoss": float(last_step_loss) if last_step_loss is not None else None,
-            "lossStd": float(fl_std),
-            "lossSamples": int(round_loss_count),
+            **report_stats,
         }
         try:
             with profiler.section("encode"):
@@ -765,7 +810,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     model,
                     iw,
                     iew,
-                    {"taskId": tid, "loss": fl, "localSteps": micro_step, "tokensProcessed": tt},
+                    {"taskId": tid, "loss": report_loss, "localSteps": micro_step, "tokensProcessed": tt},
                     submit_extra,
                     emit,
                 )
