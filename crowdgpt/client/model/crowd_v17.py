@@ -972,7 +972,10 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
             ce_mult += 1.0
         ce_extra = int(ce_mult * bs * sl * vocab * 4)
         if spare > ce_extra:
-            spare -= ce_extra
+            # use_loss_ckpt is always True, so crossing ce_extra must not drop spare below
+            # the level already used below the threshold, while keeping the conservative
+            # ce_extra headroom above 2 * ce_extra until non-MPS budgeting is measured.
+            spare = max(ce_extra, spare - ce_extra)
         unckpt = max(0, min(n_eff, int(spare // max(1, per_eff_block))))
         ckpt_blocks = max(0, n_eff - unckpt)
         return ckpt_blocks, True
