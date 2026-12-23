@@ -339,7 +339,9 @@ class BrowserRecorder {
 // ── Visual QA Scenarios ───────────────────────────────────────────────────────────────────────────
 
 async function recordWebUi(rec, info, outDir) {
-  const title = 'GP-6 · Web UI User (--web + Token Auth + Live Round)';
+  const accel = info.accel || { backend: 'cpu', gpu_name: 'CPU' };
+  const targetBackend = accel.backend || 'cpu';
+  const title = `GP-6 · Web UI User (--web + ${targetBackend.toUpperCase()} Live Round)`;
   const baseUrl = `http://127.0.0.1:${info.web.port}`;
   await rec.navigate(baseUrl + '/');
   await rec.startRecording();
@@ -362,13 +364,19 @@ async function recordWebUi(rec, info, outDir) {
   const loggedIn = await rec.waitUntil(() => rec.evalJs("document.getElementById('view-dashboard').classList.contains('active')"), 15000);
   await sleep(500);
 
-  await rec.hudStep(title, '4/6 Navigate to Settings: verify CPU backend active and set VRAM -> 4 GB');
+  // Wait for hwprobe to finish populating real available backends in #backend-select
+  await rec.waitUntil(
+    () => rec.evalJs(`(() => { const o = document.querySelector('#backend-select option[value="${targetBackend}"]'); return !!o && !o.disabled; })()`),
+    20000
+  );
+
+  await rec.hudStep(title, `4/6 Settings: select real ${targetBackend.toUpperCase()} (${accel.gpu_name}) & VRAM -> 4 GB`);
   await rec.moveAndClick('#dz-nav button[data-page="settings"]', 600);
-  await rec.selectOption('#backend-select', 'cpu');
+  await rec.selectOption('#backend-select', targetBackend);
   await rec.selectOption('#vram-select', '4');
   await rec.moveAndClick('#dz-nav button[data-page="overview"]', 600);
 
-  await rec.hudStep(title, '5/6 Click Start training -> live CPU round + real SSE progress');
+  await rec.hudStep(title, `5/6 Start training -> real ${targetBackend.toUpperCase()} round + live SSE progress`);
   await rec.evalJs(`(() => {
     window.__qaDone = false;
     const orig = window.handleEvent;
@@ -376,10 +384,9 @@ async function recordWebUi(rec, info, outDir) {
   })()`);
   await rec.moveAndClick('#btn-start', 400);
 
-  // Sample periodic screenshots while the live round trains and uploads
   const startTs = Date.now();
   let done = false;
-  while (Date.now() - startTs < 90000) {
+  while (Date.now() - startTs < 120000) {
     done = await rec.evalJs('!!window.__qaDone');
     await rec.snapNow();
     if (done) break;
@@ -391,7 +398,7 @@ async function recordWebUi(rec, info, outDir) {
   await rec.moveAndClick('#dz-nav button[data-page="settings"]', 400);
   await rec.moveAndClick('#btn-logout', 600);
   const loggedOut = await rec.waitUntil(() => rec.evalJs("document.getElementById('view-login').classList.contains('active')"), 10000);
-  await rec.hudStep(title, loggedIn && done && loggedOut ? 'PASS · Live Web UI round & logout verified' : 'FAIL');
+  await rec.hudStep(title, loggedIn && done && loggedOut ? `PASS · Live ${targetBackend.toUpperCase()} Web UI round & logout verified` : 'FAIL');
   await sleep(1200);
 
   const mp4 = await rec.stopRecording(path.join(outDir, 'gp6_web_ui_live.mp4'));
@@ -399,9 +406,10 @@ async function recordWebUi(rec, info, outDir) {
     id: 'gp6_web_ui_live',
     ok: !!(loggedIn && done && loggedOut),
     video: mp4,
+    details: { backend: targetBackend, gpu_name: accel.gpu_name },
     mocks: [{
-      what: 'Local FakeCoordinator (alice account) + TINY_OVERRIDES 2-layer model (installed --web server, token gate, Chromium, SSE & PyTorch CPU round are real)',
-      why: 'Tests the real browser + --web server + CPU training offline without touching production or waiting hours on full weights',
+      what: `Local FakeCoordinator (alice account) + TINY_OVERRIDES 2-layer model (installed --web server, token gate, Chromium, SSE & real ${targetBackend.toUpperCase()} PyTorch round on ${accel.gpu_name} are real)`,
+      why: 'Tests the real browser + --web server + real local accelerator training offline without touching production or waiting hours on full weights',
     }],
   };
 }
@@ -457,67 +465,83 @@ async function recordDockerManagedUi(rec, info, outDir) {
 }
 
 async function recordDesktopGui(rec, info, outDir) {
-  const title = 'GP-8 · Local Desktop GUI (pywebview client.html)';
+  const accel = info.accel || { backend: 'cpu', gpu_name: 'CPU' };
+  const targetBackend = accel.backend || 'cpu';
+  const title = `GP-8 · Local Desktop GUI (real Api + ${targetBackend.toUpperCase()})`;
   const baseUrl = `http://127.0.0.1:${info.desktop.port}`;
   await rec.navigate(baseUrl + info.desktop.path);
   await rec.startRecording();
   await rec.waitUntil(() => rec.evalJs("!!document.getElementById('btn-login')"), 10000);
   await rec.dismissMotdIfShown(1200);
 
-  await rec.hudStep(title, '1/7 Auth validation: bad password shows clear error, switch to Register & back');
+  await rec.hudStep(title, '1/7 Auth validation: wrong password -> real 401 error, switch to Register & back');
+  await rec.clearAndType('#login-server', info.coord_url);
   await rec.clearAndType('#login-user', 'alice');
   await rec.clearAndType('#login-pass', 'wrongpass');
   await rec.moveAndClick('#btn-login', 700);
+  await rec.waitUntil(() => rec.evalJs("document.getElementById('login-error').classList.contains('show')"), 10000);
   await rec.moveAndClick('#go-to-register', 600);
   await rec.moveAndClick('#go-to-login', 500);
 
-  await rec.hudStep(title, '2/7 Valid login opens Desktop dashboard with live network & merge data');
+  await rec.hudStep(title, '2/7 Valid login opens Desktop dashboard with real hwprobe & dev-mode bar');
   await rec.clearAndType('#login-pass', 'password123');
   await rec.moveAndClick('#btn-login', 700);
-  await rec.waitUntil(() => rec.evalJs("document.getElementById('view-dashboard').classList.contains('active')"), 10000);
+  const loggedIn = await rec.waitUntil(() => rec.evalJs("document.getElementById('view-dashboard').classList.contains('active')"), 15000);
 
-  await rec.hudStep(title, '3/7 Navigate all 5 screens + switch loss chart to live mode');
+  // Wait for real hwprobe child to report the local GPU/CPU backend
+  await rec.waitUntil(
+    () => rec.evalJs(`(() => { const o = document.querySelector('#backend-select option[value="${targetBackend}"]'); return !!o && !o.disabled; })()`),
+    25000
+  );
+
+  await rec.hudStep(title, '3/7 Navigate all 5 screens (Contributions, Network, Leaderboard, Settings)');
   for (const p of ['contrib', 'network', 'board', 'settings']) {
     await rec.moveAndClick(`#dz-nav button[data-page="${p}"]`, 600);
   }
-  await rec.hudStep(title, '4/7 Settings: switch backend to CUDA, VRAM to 4 GB, enable 2nd GPU');
-  await rec.selectOption('#backend-select', 'cuda');
+  await rec.hudStep(title, `4/7 Settings: pick real ${targetBackend.toUpperCase()} (${accel.gpu_name}) & VRAM -> 4 GB`);
+  await rec.selectOption('#backend-select', targetBackend);
   await rec.selectOption('#vram-select', '4');
-  await rec.moveAndClick('#gpu-select input[value="1"]', 500);
   await rec.moveAndClick('#dz-nav button[data-page="overview"]', 500);
   await rec.moveAndClick('#dz-n-loss-tabs button[data-m="live"]', 400);
 
-  await rec.hudStep(title, '5/7 Start training -> download overlay -> live progress, predictions & SVG loss');
-  await rec.moveAndClick('#btn-start', 300);
-  for (let i = 0; i < 16; i++) {
+  await rec.hudStep(title, `5/7 Start training -> real ${targetBackend.toUpperCase()} round + live GPU stats & SVG loss`);
+  await rec.evalJs(`(() => {
+    window.__qaDesktopDone = false;
+    const orig = window.handleEvent;
+    window.handleEvent = (ev, d) => { if (ev === 'task_end') window.__qaDesktopDone = true; orig(ev, d); };
+  })()`);
+  await rec.moveAndClick('#btn-start', 400);
+  const tStart = Date.now();
+  let trained = false;
+  while (Date.now() - tStart < 120000) {
+    trained = await rec.evalJs('!!window.__qaDesktopDone');
     await rec.snapNow();
-    await sleep(250);
+    if (trained) break;
+    await sleep(350);
   }
+  await sleep(900);
 
-  await rec.hudStep(title, '6/7 Test Stop-after-current toggle & Stop confirmation modal (Keep vs Stop)');
-  await rec.moveAndClick('#btn-stop-after-current', 450);
-  await rec.moveAndClick('#btn-stop', 550);
-  await rec.moveAndClick('#stop-keep', 450);
-  await rec.moveAndClick('#btn-stop', 550);
-  await rec.moveAndClick('#stop-yes', 550);
-
-  await rec.hudStep(title, '7/7 Desktop Update Settings modal ("Ask me first") -> Log out');
+  await rec.hudStep(title, '6/7 Desktop Update Settings modal ("Ask me first") -> real update_policy');
   await rec.moveAndClick('#btn-upd', 550);
   await rec.moveAndClick('#upd-choices .upd-opt[data-mode="ask"]', 550);
+
+  await rec.hudStep(title, '7/7 Log out returns cleanly to login screen');
   await rec.moveAndClick('#dz-nav button[data-page="settings"]', 450);
   await rec.moveAndClick('#btn-logout', 600);
   const backLogin = await rec.waitUntil(() => rec.evalJs("document.getElementById('view-login').classList.contains('active')"), 10000);
-  await rec.hudStep(title, backLogin ? 'PASS · Desktop GUI screens, live feedback & controls verified' : 'FAIL');
+  const ok = !!(loggedIn && trained && backLogin);
+  await rec.hudStep(title, ok ? `PASS · Desktop GUI + real ${targetBackend.toUpperCase()} training verified` : 'FAIL');
   await sleep(1200);
 
   const mp4 = await rec.stopRecording(path.join(outDir, 'gp8_desktop_gui.mp4'));
   return {
     id: 'gp8_desktop_gui',
-    ok: !!backLogin,
+    ok,
     video: mp4,
+    details: { backend: targetBackend, gpu_name: accel.gpu_name },
     mocks: [{
-      what: 'Simulated window.pywebview.api bridge (_DESKTOP_SIM_SHIM) with synthetic CUDA / 2x RTX 4090 GPU, download, stats, and preview events (rendered Desktop client.html UI in Chromium is real)',
-      why: 'Native pywebview OS windows do not run in headless Chromium/CI and this host has no NVIDIA GPUs; mocking bridge events verifies Desktop-only controls and multi-GPU layouts',
+      what: `Thin localhost HTTP/SSE bridge for window.pywebview.api (no native OS window) + local FakeCoordinator + TINY_OVERRIDES 2-layer model (Desktop client.html, real jsapi.Api(), real hwprobe & real ${targetBackend.toUpperCase()} PyTorch training on ${accel.gpu_name} are real — NO mocked GPUs)`,
+      why: 'Native pywebview OS windows do not run in headless Chromium/CI; bridging window.pywebview.api to the real in-process jsapi.Api() exercises Desktop-only controls and real local GPU training in Chromium',
     }],
   };
 }

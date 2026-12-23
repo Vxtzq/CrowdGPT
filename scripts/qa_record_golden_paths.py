@@ -21,8 +21,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import html
-import http.server
 import io
 import json
 import os
@@ -36,7 +36,6 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from unittest import mock
 
 REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
@@ -81,8 +80,8 @@ SCENARIO_MOCKS: dict[str, list[dict[str, str]]] = {
     ],
     "gp6_web_ui_live": [
         {
-            "what": "Local FakeCoordinator (require_auth=True, alice account) + TINY_OVERRIDES 2-layer model (installed --web server, token gate, Chromium browser, HTTP/SSE & PyTorch CPU round are real)",
-            "why": "Tests the real browser + --web server + live CPU round offline without hitting production servers or waiting hours on full weights",
+            "what": "Local FakeCoordinator (require_auth=True, alice account) + TINY_OVERRIDES 2-layer model (installed --web server, token gate, Chromium browser, HTTP/SSE & real local GPU/CPU PyTorch round are real)",
+            "why": "Tests the real browser + --web server + live local accelerator round offline without hitting production servers or waiting hours on full weights",
         },
     ],
     "gp7_docker_managed_ui": [
@@ -93,14 +92,14 @@ SCENARIO_MOCKS: dict[str, list[dict[str, str]]] = {
     ],
     "gp8_desktop_gui": [
         {
-            "what": "Simulated window.pywebview.api bridge (_DESKTOP_SIM_SHIM) emitting synthetic CUDA/2x RTX 4090 GPU, download, stats, and model_preview events (rendered Desktop client.html UI/CSS/JS in Chromium is real)",
-            "why": "Native pywebview OS windows do not run in headless Chromium/CI and this host has no NVIDIA GPUs; mocking bridge events verifies Desktop-only controls and multi-GPU layouts",
+            "what": "Thin localhost HTTP/SSE transport bridge for window.pywebview.api (no native OS pywebview window) + local FakeCoordinator + TINY_OVERRIDES 2-layer model (Desktop client.html, real jsapi.Api(), real hwprobe & real local AMD ROCm / CPU PyTorch training are real — NO mocked GPUs)",
+            "why": "Native pywebview OS windows do not run in headless Chromium/CI; bridging window.pywebview.api to the real in-process jsapi.Api() lets us test Desktop-only controls and real local GPU training in Chromium",
         },
     ],
     "gp9_tui_rich_live": [
         {
-            "what": "Local FakeCoordinator + TINY_OVERRIDES 2-layer model + programmatic 's'/'x' key calls into TerminalDashboard._handle_key (PyTorch CPU training, HeadlessRunControl & Rich Console.export_svg() rendering are real)",
-            "why": "Drives the real Rich TUI through a real CPU round offline and captures crisp native Rich SVG frames without needing an interactive terminal",
+            "what": "Local FakeCoordinator + TINY_OVERRIDES 2-layer model + programmatic 's'/'x' key calls into TerminalDashboard._handle_key (real local GPU/CPU PyTorch training, HeadlessRunControl & Rich Console.export_svg() rendering are real)",
+            "why": "Drives the real Rich TUI through a real accelerator round offline and captures crisp native Rich SVG frames without needing an interactive terminal",
         },
     ],
     "gp10_headless_cli": [
@@ -839,8 +838,42 @@ def _render_rich_svg(renderable, title: str, width: int = 116, height: int = 34)
     return con.export_svg(title=title)
 
 
+def _detect_local_backend() -> dict[str, object]:
+    """Detect real local PyTorch accelerator (ROCm, CUDA, MPS, XPU, or CPU). Never fakes a GPU."""
+    try:
+        import torch
+    except (ImportError, OSError):
+        return {"backend": "cpu", "gpu_idx": None, "gpu_name": "CPU"}
+    hip = bool(getattr(getattr(torch, "version", None), "hip", None))
+    cuda_ok = False
+    with contextlib.suppress(RuntimeError, OSError, AttributeError):
+        cuda_ok = bool(torch.cuda.is_available())
+    if cuda_ok:
+        chosen = 0
+        chosen_name = "GPU 0"
+        for i in range(int(torch.cuda.device_count())):
+            props = torch.cuda.get_device_properties(i)
+            if getattr(props, "multi_processor_count", 0) >= 16:
+                chosen = i
+                chosen_name = props.name
+                break
+            if i == 0:
+                chosen_name = props.name
+        return {"backend": "rocm" if hip else "cuda", "gpu_idx": chosen, "gpu_name": chosen_name}
+    with contextlib.suppress(RuntimeError, OSError, AttributeError):
+        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+            return {"backend": "mps", "gpu_idx": None, "gpu_name": "Apple Silicon MPS"}
+    with contextlib.suppress(RuntimeError, OSError, AttributeError):
+        if hasattr(torch, "xpu") and torch.xpu.is_available():
+            return {"backend": "xpu", "gpu_idx": 0, "gpu_name": "Intel XPU"}
+    return {"backend": "cpu", "gpu_idx": None, "gpu_name": "CPU"}
+
+
 def qa_gp9_tui_rich(out_dir: Path) -> dict:
-    """Record CrowdGPT's real full-screen Rich TUI (`--headless --tui`) driven by a live CPU round + s/x/q keys."""
+    """Record CrowdGPT's real full-screen Rich TUI (`--headless --tui`) on the real local GPU/CPU + s/x keys."""
+    accel = _detect_local_backend()
+    backend = str(accel["backend"])
+    gpu_idx = accel["gpu_idx"]
     with tempfile.TemporaryDirectory(prefix="crowdgpt-qa-gp9-") as d:
         root = Path(d)
         cfg, weights, shard, geometry = golden_path.build_tiny_artifacts(root)
@@ -856,7 +889,7 @@ def qa_gp9_tui_rich(out_dir: Path) -> dict:
         frames_dir.mkdir()
         try:
             # Run a real installed client child with TINY_OVERRIDES that captures live TerminalDashboard SVG frames
-            # during an actual CPU training round + simulated 's' (pause/resume) and 'x' (stop-after-current) keys.
+            # during an actual local GPU/CPU training round + simulated 's' (pause/resume) and 'x' (stop-after-current).
             driver = f"""
 import io, json, logging, os, sys, threading, time
 from pathlib import Path
@@ -875,11 +908,11 @@ def snap(renderable, label, hold=0.8):
     con = richlib.Console(file=io.StringIO(), record=True, force_terminal=True, width=116, height=34, color_system="truecolor")
     con.print(renderable)
     p = frames_dir / f"f{{len(frames_meta):04d}}.svg"
-    p.write_text(con.export_svg(title=f"GP-9 · CrowdGPT Rich TUI (--headless --tui) · {{label}}"), encoding="utf-8")
+    p.write_text(con.export_svg(title=f"GP-9 · CrowdGPT Rich TUI ({{{backend!r}.upper()}}) · {{label}}"), encoding="utf-8")
     frames_meta.append([hold, str(p)])
 
 dash = tui.TerminalDashboard(console=richlib.Console(file=io.StringIO(), force_terminal=True, width=116, height=34))
-dash.update_context(username="alice", server={coord.url!r}, backend="cpu")
+dash.update_context(username="alice", server={coord.url!r}, backend={backend!r})
 ctrl = run_control.HeadlessRunControl(dash)
 dash._on_toggle = ctrl.toggle
 dash._on_quit = ctrl.request_quit
@@ -919,7 +952,7 @@ def hooked_emit(ev, data):
 args = client.arguments.parse_args.__globals__["argparse"].Namespace(
     headless=True, tui=True, no_tui=False, register=False, login=False,
     server={coord.url!r}, user="alice", email=None, password="password123", token=None,
-    anon=False, backend="cpu", vram_gb=0.0, gpu=None, gpus=None, rounds=2,
+    anon=False, backend={backend!r}, vram_gb=0.0, gpu=None, gpus=None, rounds=2,
     no_tokenizer=True, no_update=True, no_engram=False, paradigm="", diloco_inner=0,
     dry_run=False, debug=False, profile_log=None, doctor=False, json=False, repair=False,
     web=False, no_browser=True, web_autostart=False, web_host=None, web_port=None, web_auth=None, web_token=None,
@@ -938,8 +971,11 @@ snap(_Align.center(panel, vertical="middle", height=34), "Session complete (stop
 (frames_dir / "meta.json").write_text(json.dumps({{"rc": rc, "frames": frames_meta, "sac_set": ctrl.stop_after_current_event.is_set()}}))
 raise SystemExit(rc)
 """
-            env = _base_env(home, {"CROWDGPT_MODELDATA_ENDPOINT": coord.url, "CROWDGPT_LOG_FILE": "0"})
-            r = _run_cmd([sys.executable, "-c", driver], env, timeout=120.0)
+            env_extra = {"CROWDGPT_MODELDATA_ENDPOINT": coord.url, "CROWDGPT_LOG_FILE": "0"}
+            if backend == "rocm" and gpu_idx is not None:
+                env_extra["ROCR_VISIBLE_DEVICES"] = str(gpu_idx)
+            env = _base_env(home, env_extra)
+            r = _run_cmd([sys.executable, "-c", driver], env, timeout=180.0)
             meta_p = frames_dir / "meta.json"
             if not meta_p.is_file():
                 raise RuntimeError(f"TUI capture failed (rc={r.returncode}):\n{r.stderr}\n{r.stdout}")
@@ -950,6 +986,8 @@ raise SystemExit(rc)
             ok = r.returncode == 0 and sub_ok and meta["sac_set"] and len(svg_frames) >= 6
             details = {
                 "rc": r.returncode,
+                "backend": backend,
+                "gpu_name": accel["gpu_name"],
                 "frames": len(svg_frames),
                 "submissions": len(coord.submissions),
                 "sac_set": meta["sac_set"],
@@ -1052,140 +1090,120 @@ def qa_gp10_headless_ui(out_dir: Path) -> dict:
 
 # ── Live Visual QA Server Harness (for Browser Screen Recording of Web, Docker & Desktop UI) ───────
 
-_DESKTOP_SIM_SHIM = """<script>
+_DESKTOP_BRIDGE_SHIM = """<script>
 (function(){
-  // Interactive Desktop pywebview.api simulator for auditable browser QA recording of client.html
-  var trainingTimer = null;
-  var step = 0;
-  var target = 12;
-  var sac = false;
-  var curBackend = 'cpu';
-  var curVram = 8;
-  var curGpus = [0];
-  function emit(ev, data){ setTimeout(function(){ if(window.handleEvent) window.handleEvent(ev, data); }, 15); }
-  function sendDash(user){
-    var now = Math.floor(Date.now()/1000);
-    emit('dash', {
-      user: user || 'alice',
-      rounds: [
-        {round: 39, loss: 3.62, ts: now - 10800, deltas: 18},
-        {round: 40, loss: 3.31, ts: now - 7200, deltas: 22},
-        {round: 41, loss: 3.04, ts: now - 3600, deltas: 25},
-        {round: 42, loss: 2.85, ts: now - 120, deltas: 27}
-      ],
-      net: {
-        active_clients: 48, active_pools: 6, total_tokens: 18420000000,
-        hardware: [
-          {key: 'rtx4090', label: 'RTX 4090', gpus: 18, pools: 3},
-          {key: 'rtx3090', label: 'RTX 3090', gpus: 14, pools: 2},
-          {key: 'm3max', label: 'Apple M3 Max', gpus: 9, pools: 1}
-        ]
-      },
-      pending: {n: 14, mine: 2, since: now - 420, usual: '6 min', results: [{loss: 2.91},{loss: 2.84},{loss: 2.79}]},
-      last: {k: 'ok', chunk: 42, ts: now - 120}
-    });
-  }
-  function pushBackends(){
-    emit('backends', {available: {cpu: true, cuda: true, rocm: false, xpu: false}, current: curBackend, os: 'linux'});
-    emit('vram', {current: curVram});
-    emit('gpus', {
-      current: curGpus[0] || 0, selected: curGpus,
-      list: [
-        {idx: 0, name: 'NVIDIA GeForce RTX 4090', vram_gb: 24, arch_ok: true, arch_needed: 'bf16'},
-        {idx: 1, name: 'NVIDIA GeForce RTX 4090', vram_gb: 24, arch_ok: true, arch_needed: 'bf16'}
-      ]
-    });
-  }
-  window.pywebview = {
-    api: {
-      get_backends: function(){ pushBackends(); return Promise.resolve(); },
-      set_backend: function(b){ curBackend = b; emit('log', 'Backend -> ' + b); pushBackends(); return Promise.resolve(); },
-      set_vram: function(v){ curVram = v; emit('log', 'VRAM limit -> ' + (v ? v + ' GB' : 'Auto')); return Promise.resolve(); },
-      set_gpu: function(g){ curGpus = Array.isArray(g) ? g : [g]; emit('log', 'GPUs -> ' + curGpus.join(', ')); pushBackends(); return Promise.resolve(); },
-      login: function(server, user, pass, remember){
-        if(pass === 'wrongpass'){ emit('login_error', {code: 'invalid_credentials'}); return Promise.resolve(); }
-        emit('login_success', {username: user || 'alice'});
-        pushBackends();
-        emit('update_policy', {mode: 'auto', current: '4.38', managed: false});
-        sendDash(user || 'alice');
-        return Promise.resolve();
-      },
-      register: function(server, user, email, pass){
-        emit('login_success', {username: user || 'alice'});
-        pushBackends();
-        sendDash(user || 'alice');
-        return Promise.resolve();
-      },
-      login_anon: function(){
-        emit('login_success', {username: 'anonymous'});
-        pushBackends();
-        sendDash('anonymous');
-        return Promise.resolve();
-      },
-      logout: function(){
-        if(trainingTimer){ clearInterval(trainingTimer); trainingTimer = null; }
-        emit('logged_out', {});
-        return Promise.resolve();
-      },
-      start: function(){
-        if(trainingTimer) return Promise.resolve();
-        step = 0; sac = false;
-        emit('started', {});
-        emit('status', 'downloading');
-        emit('overlay_show', {title_key: 'dl_weights', indeterminate: false});
-        setTimeout(function(){ emit('overlay_progress', {done: 45*1048576, total: 100*1048576}); }, 250);
-        setTimeout(function(){ emit('overlay_progress', {done: 100*1048576, total: 100*1048576}); }, 550);
-        setTimeout(function(){
-          emit('task', {taskId: 'desktop_qa_42', round: 42, targetSteps: target});
-          emit('status', 'training');
-          emit('gpu_live', {used_gb: 7.4, total_gb: 24.0, temp_c: 62, precision: 'bf16'});
-          trainingTimer = setInterval(function(){
-            step += 2;
-            var loss = Number((3.40 - step * 0.055).toFixed(4));
-            emit('stats', {step: step, target: target, loss: loss, tps: 420 + step * 4, time_left: Math.max(0.2, (target - step) * 0.2), round: 42});
-            emit('model_preview', {step: step, cards: [
-              {context: 'The quick brown ', pred: 'fox', target: 'fox', match: true, prob: 0.92},
-              {context: 'Distributed training ', pred: 'scales', target: 'scales', match: true, prob: 0.87}
-            ]});
-            emit('log', 'Step ' + step + '/' + target + ' · loss ' + loss.toFixed(4));
-            if(step >= target){
-              clearInterval(trainingTimer); trainingTimer = null;
-              emit('status', 'uploading');
-              setTimeout(function(){
-                emit('task_end', {taskId: 'desktop_qa_42', result: 'submitted'});
-                emit('status', 'idle');
-                emit('log', 'Submitted successfully (round 42)');
-              }, 600);
-            }
-          }, 350);
-        }, 900);
-        return Promise.resolve();
-      },
-      stop: function(){
-        if(trainingTimer){ clearInterval(trainingTimer); trainingTimer = null; }
-        emit('status', 'idle');
-        emit('log', 'Training stopped by contributor');
-        return Promise.resolve();
-      },
-      stop_after_current: function(){
-        sac = !sac;
-        emit('stop_after_current', {pending: sac});
-        return Promise.resolve();
-      },
-      repair: function(){ emit('repair_result', {ok: true}); return Promise.resolve(); },
-      set_update_policy: function(m){ emit('update_policy', {mode: m, current: '4.38', managed: false}); return Promise.resolve(); },
-      get_update_policy: function(){ emit('update_policy', {mode: 'auto', current: '4.38', managed: false}); return Promise.resolve(); },
-      update_now: function(){ return Promise.resolve(); },
-      open_github: function(){ return Promise.resolve(); },
-      open_install_folder: function(){ emit('log', 'Opened install folder'); return Promise.resolve(); },
-      set_ui_pref: function(){ return Promise.resolve(); }
-    }
-  };
+  // Thin localhost HTTP/SSE transport connecting Desktop client.html to the REAL in-process jsapi.Api().
+  // Does NOT set window.__CROWD_WEB__ so client.html stays in authentic Desktop GUI mode (update policy, UI prefs, dev notice).
+  var methods = [
+    'get_backends','set_gpu','set_vram','set_backend',
+    'login','register','login_anon','logout',
+    'start','stop','stop_after_current',
+    'repair','set_update_policy','update_now','get_update_policy',
+    'open_github','open_install_folder','set_ui_pref'
+  ];
+  var api = {};
+  methods.forEach(function(n){
+    api[n] = function(){
+      return fetch('/desktop-api/' + encodeURIComponent(n), {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(Array.prototype.slice.call(arguments))
+      }).then(function(r){ if(!r.ok) throw new Error('HTTP ' + r.status); });
+    };
+  });
+  window.pywebview = { api: api };
   document.addEventListener('DOMContentLoaded', function(){
+    var es = new EventSource('/events');
+    es.onmessage = function(m){
+      try { var p = JSON.parse(m.data); if(window.handleEvent) window.handleEvent(p.ev, p.data); } catch(_) {}
+    };
     window.dispatchEvent(new Event('pywebviewready'));
   });
 })();
 </script>"""
+
+
+def _spawn_real_desktop_bridge(app_dir: Path, port: int, coord_url: str, env_extra: dict[str, str]) -> subprocess.Popen:
+    """Spawn a real installed client serving Desktop client.html wired to the REAL jsapi.Api() & local hardware."""
+    script = f"""
+import asyncio, contextlib, inspect, json, os, sys
+from pathlib import Path
+from unittest import mock
+
+app_dir = Path({str(app_dir)!r})
+sys.path.insert(0, str(app_dir))
+import client
+from crowdgpt.client.app import jsapi, update_policy, web, web_app, web_sink, webpage
+from crowdgpt.client.core import config, package_state
+
+for k, v in json.loads({json.dumps(dict(golden_path.TINY_OVERRIDES))!r}).items():
+    setattr(config, k, v)
+    setattr(client, k, v)
+
+api = jsapi.Api()
+api.max_rounds = 1
+api.no_update = False
+api.no_tokenizer = True
+api.server_url = {coord_url!r}
+# Keep OS browser/folder openers non-intrusive in headless QA while still running the real Api method.
+api.open_install_folder = lambda: api.emit("log", "Opened install folder")
+api.open_github = lambda: api.emit("log", "Opened GitHub releases")
+
+sink = web_sink.WebSink()
+api._add_sink(sink)
+
+raw_html = (app_dir / "client.html").read_text(encoding="utf-8")
+with mock.patch.object(package_state, "STATE", "dev"), mock.patch.object(package_state, "DIFFERS", ["client.py"]):
+    desktop_html = webpage.render_gui_html(
+        webpage.render_client_html(raw_html, server={coord_url!r}, updates_managed=False)
+    )
+idx = desktop_html.lower().find("<script")
+page = desktop_html[:idx] + {_DESKTOP_BRIDGE_SHIM!r} + desktop_html[idx:]
+
+fastapi, uvicorn = web_app._import_web_stack()
+from fastapi.responses import HTMLResponse, Response
+from starlette.concurrency import run_in_threadpool
+
+DESKTOP_METHODS = set(web_app.WEB_API_METHODS) | {{
+    "get_update_policy", "set_update_policy", "update_now",
+    "open_install_folder", "open_github", "set_ui_pref",
+}}
+
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    sink.bind(asyncio.get_running_loop())
+    api._mark_ui_ready()
+    try:
+        yield
+    finally:
+        sink.unbind()
+
+app = fastapi.FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+web_app._add_events_route(app, sink, 15.0)
+
+@app.post("/desktop-api/{{method}}")
+async def call_desktop_api(method: str, request: fastapi.Request):
+    if method not in DESKTOP_METHODS:
+        return Response(status_code=404)
+    fn = getattr(api, method)
+    args = web_app._web_api_args(await request.body(), fn)
+    if args is None:
+        return Response(status_code=400)
+    await run_in_threadpool(fn, *args)
+    return Response(status_code=204)
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return page
+
+@app.get("/healthz")
+async def healthz():
+    return {{"ok": True, "mode": "desktop-real-api"}}
+
+uvicorn.run(app, host="127.0.0.1", port={port}, log_level="warning")
+"""
+    env = {**os.environ, **env_extra, "PYTHONUNBUFFERED": "1", "HF_HUB_OFFLINE": "1"}
+    return subprocess.Popen([sys.executable, "-c", script], env=env)
 
 
 def _wait_healthz(base_url: str, timeout: float = 30.0):
@@ -1201,13 +1219,11 @@ def _wait_healthz(base_url: str, timeout: float = 30.0):
 
 
 def serve_visual_qa(info_file: Path):
-    """Spin up live Web UI, Docker Managed Web UI, and Desktop GUI preview servers until SIGTERM/SIGINT."""
-    from support import stub_client
-
-    client = stub_client._load_client()[0]  # binds launcher.CLIENT_FILE
-    package_state = client.package_state
-    update_policy = client.update_policy
-    webpage = client.webpage
+    """Spin up live Web UI, Docker Managed Web UI, and real-Api Desktop GUI preview servers until SIGTERM/SIGINT."""
+    accel = _detect_local_backend()
+    backend = str(accel["backend"])
+    gpu_idx = accel["gpu_idx"]
+    gpu_env = {"ROCR_VISIBLE_DEVICES": str(gpu_idx)} if backend == "rocm" and gpu_idx is not None else {}
 
     stop_ev = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop_ev.set())
@@ -1222,7 +1238,7 @@ def serve_visual_qa(info_file: Path):
         }
         coord = golden_path.start_coordinator(cfg, weights, shard, geometry, auth=auth)
 
-        # 1. Live Web UI (--web --web-auth token)
+        # 1. Live Web UI (--web --web-auth token) running on real local GPU (or CPU fallback)
         home_web = root / "home_web"
         home_web.mkdir()
         app_web = golden_path.install_into_temp_home(home_web)
@@ -1240,7 +1256,7 @@ def serve_visual_qa(info_file: Path):
                 "--rounds",
                 "1",
                 "--backend",
-                "cpu",
+                "cpu",  # starts on CPU so Settings can visibly switch CPU -> ROCm/CUDA when real GPU is present
                 "--web-host",
                 "127.0.0.1",
                 "--web-port",
@@ -1252,7 +1268,12 @@ def serve_visual_qa(info_file: Path):
                 "--server",
                 coord.url,
             ],
-            env_extra={"HOME": str(home_web), "CROWDGPT_MODELDATA_ENDPOINT": coord.url, "CROWDGPT_LOG_FILE": "0"},
+            env_extra={
+                "HOME": str(home_web),
+                "CROWDGPT_MODELDATA_ENDPOINT": coord.url,
+                "CROWDGPT_LOG_FILE": "0",
+                **gpu_env,
+            },
         )
 
         # 2. Live Docker Managed Web UI (--web --no-update)
@@ -1281,43 +1302,39 @@ def serve_visual_qa(info_file: Path):
                 "--server",
                 coord.url,
             ],
-            env_extra={"HOME": str(home_docker), "CROWDGPT_MODELDATA_ENDPOINT": coord.url, "CROWDGPT_LOG_FILE": "0"},
+            env_extra={
+                "HOME": str(home_docker),
+                "CROWDGPT_MODELDATA_ENDPOINT": coord.url,
+                "CROWDGPT_LOG_FILE": "0",
+                **gpu_env,
+            },
         )
 
-        # 3. Local Desktop GUI rendered page served on localhost with interactive Desktop pywebview simulator
-        raw_html = (REPO / "client.html").read_text(encoding="utf-8")
-        with (
-            mock.patch.object(package_state, "STATE", "dev"),
-            mock.patch.object(package_state, "DIFFERS", ["client.py"]),
-            mock.patch.object(update_policy, "_update_mode", return_value="auto"),
-        ):
-            desktop_html = webpage.render_gui_html(
-                webpage.render_client_html(raw_html, server=coord.url, updates_managed=False)
-            )
-        # Inject the interactive desktop bridge simulator right before the first <script>
-        idx = desktop_html.lower().find("<script")
-        desktop_page = (desktop_html[:idx] + _DESKTOP_SIM_SHIM + desktop_html[idx:]).encode("utf-8")
-
-        class DesktopHandler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self):
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(desktop_page)))
-                self.end_headers()
-                self.wfile.write(desktop_page)
-
-            def log_message(self, fmt, *args):
-                pass
-
+        # 3. Real Local Desktop GUI backed by a REAL installed jsapi.Api() & real local GPU/CPU
+        home_desktop = root / "home_desktop"
+        home_desktop.mkdir()
+        app_desktop = golden_path.install_into_temp_home(home_desktop)
         desktop_port = golden_path.free_port()
-        desktop_srv = http.server.ThreadingHTTPServer(("127.0.0.1", desktop_port), DesktopHandler)
-        threading.Thread(target=desktop_srv.serve_forever, daemon=True).start()
+        desktop_proc = _spawn_real_desktop_bridge(
+            app_desktop,
+            desktop_port,
+            coord.url,
+            {
+                "HOME": str(home_desktop),
+                "CROWDGPT_MODELDATA_ENDPOINT": coord.url,
+                "CROWDGPT_LOG_FILE": "0",
+                "CROWDGPT_UPDATE_POLICY": "auto",
+                **gpu_env,
+            },
+        )
 
         try:
             _wait_healthz(f"http://127.0.0.1:{web_port}")
             _wait_healthz(f"http://127.0.0.1:{docker_port}")
+            _wait_healthz(f"http://127.0.0.1:{desktop_port}")
             info = {
                 "coord_url": coord.url,
+                "accel": accel,
                 "web": {"port": web_port, "token": web_token, "path": f"/?token={web_token}"},
                 "docker": {"port": docker_port, "token": docker_token, "path": f"/?token={docker_token}"},
                 "desktop": {"port": desktop_port, "path": "/"},
@@ -1327,8 +1344,7 @@ def serve_visual_qa(info_file: Path):
             while not stop_ev.is_set():
                 stop_ev.wait(0.5)
         finally:
-            desktop_srv.shutdown()
-            for p in (web_proc, docker_proc):
+            for p in (web_proc, docker_proc, desktop_proc):
                 if p.poll() is None:
                     p.send_signal(signal.SIGTERM)
                     try:
