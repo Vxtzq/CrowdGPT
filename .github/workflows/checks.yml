@@ -196,8 +196,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      - name: Precompile Rust Burn test suite
-        run: cargo test --no-run --manifest-path crowdgpt_burn/Cargo.toml
+      - name: Precompile Rust Burn codebase and test suite
+        run: |
+          cargo build --manifest-path crowdgpt_burn/Cargo.toml
+          cargo test --no-run --manifest-path crowdgpt_burn/Cargo.toml
 
       - name: Run Rust Burn test suite
         run: cargo test --manifest-path crowdgpt_burn/Cargo.toml
