@@ -42,18 +42,26 @@ def _record_throughput(key, mode, tokens, seconds):
     if tokens <= 0 or not math.isfinite(seconds) or seconds < THROUGHPUT_MIN_TRAIN_S: return None
     rate = tokens / seconds
     try:
-        with _THROUGHPUT_LOCK:
+        with _THROUGHPUT_LOCK, storage._local_file_lock(f"{THROUGHPUT_FILE}.lock"):
             data = _load_throughput()
             dev = data["devices"].get(key)
             if not isinstance(dev, dict): dev = data["devices"][key] = {}
             cur = dev.get(mode)
             prev = cur.get("tok_s") if isinstance(cur, dict) else None
-            if isinstance(prev, (int, float)) and math.isfinite(prev) and prev > 0:
+            if isinstance(prev, (int, float)) and not isinstance(prev, bool) and math.isfinite(prev) and prev > 0:
                 rate = THROUGHPUT_EMA * rate + (1.0 - THROUGHPUT_EMA) * prev
             dev[mode] = {"tok_s": round(rate, 1), "at": int(time.time())}
             tmp = THROUGHPUT_FILE.with_name(f"{THROUGHPUT_FILE.name}.{os.getpid()}.tmp")
-            tmp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
-            os.replace(str(tmp), str(THROUGHPUT_FILE))
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(json.dumps(data, sort_keys=True))
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(str(tmp), str(THROUGHPUT_FILE))
+            except BaseException:
+                try: tmp.unlink(missing_ok=True)
+                except OSError: pass
+                raise
     except Exception as e:
         log.warning(f"[throughput] could not save {THROUGHPUT_FILE}: {e}")
     return rate
