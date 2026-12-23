@@ -203,6 +203,74 @@ class InlineWeightSizeTest(unittest.TestCase):
                     client.rounds.run_single_round_wrapper(SERVER, "tok", threading.Event(), _Events())
                 self.assertEqual(decoded, expected_slices)
 
+    def test_rounds_hf_weights_respect_zero_engram_params(self):
+        class _FakeHB:
+            def __init__(self, *args, **kwargs):
+                self.tid = None
+                self.rejected = None
+
+            def start(self):
+                pass
+
+            def should_stop(self):
+                return False
+
+            def close(self):
+                return None
+
+        class _FakeTensor:
+            def __init__(self, n):
+                self._n = n
+
+            def numel(self):
+                return self._n
+
+        # Explicit engramParams=0: HF (iw, None) is complete, no coordinator fallback.
+        md_zero = {
+            "taskId": "t-hf-zero",
+            "modelSize": 64,
+            "engramParams": 0,
+            "weights": {"source": "huggingface"},
+        }
+        with mock.patch.object(client.config, "ENGRAM_ACTIVE", True), \
+             mock.patch.object(client.config, "USE_HF_WEIGHTS", True), \
+             mock.patch.object(client.device_state, "train_backend", "CPU"), \
+             mock.patch.object(client.round_wait, "wait_for_round", return_value={"current_round": 1}), \
+             mock.patch.object(client.heartbeat, "HeartbeatManager", _FakeHB), \
+             mock.patch.object(client.task_fetch, "fetch_task_metadata", return_value=md_zero), \
+             mock.patch.object(client.weights, "fetch_weights_from_hf", return_value=(_FakeTensor(64), None)) as hf_fetch, \
+             mock.patch.object(client.hf_cache, "prune_hf_cache") as prune, \
+             mock.patch.object(client.task_fetch, "fetch_task") as inline_fetch, \
+             mock.patch.object(client.round_autocast, "resolve", return_value=(False, None, False)) as resolve:
+            client.rounds.run_single_round_wrapper(SERVER, "tok", threading.Event(), _Events())
+        hf_fetch.assert_called_once()
+        self.assertTrue(any("log_fn" in c.kwargs for c in prune.call_args_list), prune.call_args_list)
+        inline_fetch.assert_not_called()
+        resolve.assert_called_once()
+
+        # Non-zero engramParams with missing HF engram still falls back to coordinator.
+        md_engram = {
+            "taskId": "t-hf-engram",
+            "modelSize": 64,
+            "engramParams": 32,
+            "weights": {"source": "huggingface"},
+        }
+        events = _Events()
+        with mock.patch.object(client.config, "ENGRAM_ACTIVE", True), \
+             mock.patch.object(client.config, "USE_HF_WEIGHTS", True), \
+             mock.patch.object(client.device_state, "train_backend", "CPU"), \
+             mock.patch.object(client.round_wait, "wait_for_round", return_value={"current_round": 1}), \
+             mock.patch.object(client.heartbeat, "HeartbeatManager", _FakeHB), \
+             mock.patch.object(client.task_fetch, "fetch_task_metadata", return_value=md_engram), \
+             mock.patch.object(client.weights, "fetch_weights_from_hf", return_value=(_FakeTensor(64), None)) as hf_fetch, \
+             mock.patch.object(client.hf_cache, "prune_hf_cache") as prune, \
+             mock.patch.object(client.task_fetch, "fetch_task", return_value=(None, None)) as inline_fetch:
+            client.rounds.run_single_round_wrapper(SERVER, "tok", threading.Event(), events)
+        hf_fetch.assert_called_once()
+        self.assertFalse(any("log_fn" in c.kwargs for c in prune.call_args_list), prune.call_args_list)
+        inline_fetch.assert_called_once()
+        self.assertTrue(any("Incomplete Hugging Face weights" in m for m in events.logs()), events.logs())
+
 
 if __name__ == "__main__":
     unittest.main()
