@@ -940,6 +940,151 @@ class PollTests(unittest.TestCase):
         self.assertNotIn("2026-12-01", dash.cache["perDay"])
         self.assertEqual(dash.snapshot()["total"], 7)
 
+    def test_past_days_aborts_without_corrupting_cache_on_account_switch(self):
+        who = ["me"]
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: who[0])
+        real_get = dash._get
+        seen_dates = []
+
+        def fake_get(path, **params):
+            if path == "/api/leaderboard/daily" and "date" in params:
+                seen_dates.append(params["date"])
+                resp = real_get(path, **params)
+                if len(seen_dates) == 1:
+                    # Simulate another account signing in while the first day request was in flight.
+                    who[0] = "a"
+                    dash._cache_for("a")
+                return resp
+            return real_get(path, **params)
+
+        with mock.patch.object(cd, "PAST_DAYS_PAUSE_S", 0), \
+             mock.patch.object(dash, "_get", side_effect=fake_get):
+            dash._poll_past_days("me")
+
+        # Stopped after the first in-flight request and did not write 'me' counts into 'a's cache.
+        self.assertEqual(len(seen_dates), 1)
+        self.assertEqual(dash.cache.get("account"), "a")
+        self.assertNotIn(seen_dates[0], dash.cache.get("perDay") or {})
+
+    def test_past_days_late_start_for_previous_account_does_not_wipe_new_cache(self):
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "a")
+        dash.poll()
+        self.assertEqual(dash.cache.get("account"), "a")
+        self.assertEqual(dash.cache.get("contributions"), 7)
+        # Stale history thread started for "me" enters _poll_past_days after "a" is active.
+        dash._poll_past_days("me")
+        self.assertEqual(dash.cache.get("account"), "a")
+        self.assertEqual(dash.cache.get("contributions"), 7)
+
+    def test_failed_polls_back_off_exponentially_up_to_normal_interval_and_reset_on_success(self):
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
+        real_get = dash._get
+        fail = [True]
+        clock = [10_000.0]
+        seen = []
+
+        def flaky_get(path, **params):
+            seen.append((path, dict(params)))
+            if fail[0] and path in ("/api/loss_history", "/api/leaderboard/daily", "/api/leaderboard"):
+                return None
+            return real_get(path, **params)
+
+        def calls_for(path, **want):
+            return sum(1 for p, kw in seen if p == path and all(kw.get(k) == v for k, v in want.items()))
+
+        with mock.patch.object(cd.time, "time", side_effect=lambda: clock[0]), \
+             mock.patch.object(dash, "_get", side_effect=flaky_get):
+            # Repeated failures on heavy ALLTIME_EVERY_S (600 s) endpoints back off:
+            # 60 s -> 120 s -> 240 s -> 480 s -> 600 s (capped at normal interval).
+            dash.poll()
+            for expected_wait in (60, 120, 240, 480, 600, 600):
+                seen.clear()
+                clock[0] += expected_wait - 1
+                dash.poll()
+                self.assertEqual(calls_for("/api/loss_history", rounds=20000), 0, f"retried rounds early at +{expected_wait - 1}s")
+                self.assertEqual(calls_for("/api/leaderboard/daily", days=7), 0, f"retried week early at +{expected_wait - 1}s")
+                self.assertEqual(calls_for("/api/leaderboard"), 0, f"retried alltime early at +{expected_wait - 1}s")
+
+                seen.clear()
+                clock[0] += 1
+                dash.poll()
+                self.assertEqual(calls_for("/api/loss_history", rounds=20000), 1, f"missed rounds retry at +{expected_wait}s")
+                self.assertEqual(calls_for("/api/leaderboard/daily", days=7), 1, f"missed week retry at +{expected_wait}s")
+                self.assertEqual(calls_for("/api/leaderboard"), 1, f"missed alltime retry at +{expected_wait}s")
+
+            # Once the server recovers, the next due retry succeeds and resets backoff.
+            fail[0] = False
+            clock[0] += cd.ALLTIME_EVERY_S
+            dash.poll()
+            self.assertEqual(dash._fails, {})
+            snap = dash.snapshot()
+            self.assertEqual([r["round"] for r in snap["rounds"]], [10, 11])
+            self.assertEqual(snap["total"], 93)
+            self.assertEqual([r["name"] for r in snap["board"]["today"]["rows"]], ["a", "me"])
+            self.assertEqual(snap["board"]["week"]["total"]["tokens"], 5000)
+
+            # A subsequent transient failure (including a read timeout on the heavy rounds endpoint)
+            # restarts backoff at POLL_S (60 s), not 600 s.
+            def timeout_rounds(path, **params):
+                seen.append((path, dict(params)))
+                if path == "/api/loss_history" and params.get("rounds") == 20000:
+                    raise TimeoutError("server overloaded")
+                if path == "/api/leaderboard/daily" and "days" not in params:
+                    return None
+                return real_get(path, **params)
+
+            with mock.patch.object(dash, "_get", side_effect=timeout_rounds):
+                clock[0] += cd.ALLTIME_EVERY_S
+                dash.poll()
+                self.assertEqual(dash._fails.get("rounds"), 1)
+                self.assertEqual(dash._fails.get("daily"), 1)
+                seen.clear()
+                clock[0] += cd.POLL_S - 1
+                dash.poll()
+                self.assertEqual(calls_for("/api/loss_history", rounds=20000), 0)
+                self.assertEqual(calls_for("/api/leaderboard/daily", limit=1000), 0)
+                seen.clear()
+                clock[0] += 1
+                dash.poll()
+                self.assertEqual(calls_for("/api/loss_history", rounds=20000), 1)
+                self.assertEqual(calls_for("/api/leaderboard/daily", limit=1000), 1)
+                # Second daily failure caps at DAILY_EVERY_S (120 s).
+                seen.clear()
+                clock[0] += cd.DAILY_EVERY_S - 1
+                dash.poll()
+                self.assertEqual(calls_for("/api/leaderboard/daily", limit=1000), 0)
+                seen.clear()
+                clock[0] += 1
+                dash.poll()
+                self.assertEqual(calls_for("/api/leaderboard/daily", limit=1000), 1)
+
+    def test_account_switch_clears_daily_and_alltime_backoff(self):
+        who = ["me"]
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: who[0])
+        real_get = dash._get
+        fail = [True]
+        clock = [20_000.0]
+
+        def flaky_get(path, **params):
+            if fail[0] and path in ("/api/leaderboard/daily", "/api/leaderboard"):
+                return None
+            return real_get(path, **params)
+
+        with mock.patch.object(cd.time, "time", side_effect=lambda: clock[0]), \
+             mock.patch.object(dash, "_get", side_effect=flaky_get):
+            dash.poll()
+            self.assertEqual(dash._fails.get("daily"), 1)
+            self.assertEqual(dash._fails.get("alltime"), 1)
+
+            # Switching account resets personal cooldowns and backoff so the new account loads immediately.
+            fail[0] = False
+            who[0] = "a"
+            clock[0] += 5
+            dash.poll()
+            self.assertNotIn("daily", dash._fails)
+            self.assertNotIn("alltime", dash._fails)
+            self.assertEqual(dash.snapshot()["total"], 7)
+
 
 class BuildRoundsHistoryTests(unittest.TestCase):
     """All-time loss chart keeps the whole history, not just the last 60 rounds."""

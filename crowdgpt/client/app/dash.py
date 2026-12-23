@@ -828,6 +828,7 @@ class Dash:
         self._last_waitnote = None
         self._last_push = 0.0
         self._t = {"daily": 0.0, "alltime": 0.0, "past": 0.0, "rounds": 0.0, "week": 0.0, "pending": 0.0}
+        self._fails = {}                # consecutive poll failures per endpoint, for retry backoff
 
     def _load_cache(self):
         try:
@@ -990,6 +991,17 @@ class Dash:
         r = requests.get(srv + path, params=params or None, timeout=15)
         return r.json() if r.ok else None
 
+    def _mark_poll(self, key, ok, every, now):
+        """Record a poll attempt: success starts the normal cooldown, failures back off exponentially up to `every`."""
+        if ok:
+            self._fails.pop(key, None)
+            self._t[key] = now
+        else:
+            n = min(self._fails.get(key, 0) + 1, 16)
+            self._fails[key] = n
+            wait = min(every, POLL_S * (2 ** (n - 1)))
+            self._t[key] = now - every + wait
+
     def poll(self):
         now = time.time()
         stats = self._get("/api/stats")
@@ -1012,21 +1024,26 @@ class Dash:
                     self._save_cache()
         self._poll_outcomes()
         if now - self._t["rounds"] >= ALLTIME_EVERY_S:
-            body = self._get("/api/loss_history", rounds=20000)
-            if isinstance(body, (dict, list)):
+            try:
+                body = self._get("/api/loss_history", rounds=20000)
+            except Exception:
+                body = None
+            ok = isinstance(body, (dict, list))
+            if ok:
                 self.rounds = build_rounds(body)
-            if isinstance(body, dict):
-                self.loss_body = {"rounds": body.get("rounds"), "pools": body.get("pools")}
-            self._t["rounds"] = now
+                if isinstance(body, dict):
+                    self.loss_body = {"rounds": body.get("rounds"), "pools": body.get("pools")}
+            self._mark_poll("rounds", ok, ALLTIME_EVERY_S, now)
         if now - self._t["pending"] >= PENDING_EVERY_S:
             pbody = self._get("/api/loss_history", rounds=6, pools=600)
-            if isinstance(pbody, dict):
+            ok = isinstance(pbody, dict)
+            if ok:
                 self.pending_body = {"rounds": pbody.get("rounds"), "pools": pbody.get("pools")}
-            self._t["pending"] = now
+            self._mark_poll("pending", ok, PENDING_EVERY_S, now)
         me = self.user_fn()
         personal = bool(me and me != "anonymous")
         limit = 1000 if personal else 1
-        if now - self._t["week"] >= ALLTIME_EVERY_S or (personal and self.week_limit != limit):
+        if now - self._t["week"] >= ALLTIME_EVERY_S or (personal and self.week_limit != limit and not self._fails.get("week")):
             # the website's Weekly tab, and the pace for the goal date, which needs no account: then
             # one row is enough for the total, and the whole week comes as soon as someone signs in.
             # A failure here must not hold back the signed-in numbers below.
@@ -1034,17 +1051,19 @@ class Dash:
                 week = self._get("/api/leaderboard/daily", days=7, limit=limit)
             except Exception:
                 week = None
-            if isinstance(week, dict):
+            ok = isinstance(week, dict)
+            if ok:
                 if personal and isinstance(week.get("leaderboard"), list):
                     self.week_rows = week["leaderboard"]
                 tot = week.get("totalTokens")
                 self.week_total = tot if isinstance(tot, (int, float)) and not isinstance(tot, bool) else None
                 self.week_at = now
                 self.week_limit = limit
-            self._t["week"] = now
+            self._mark_poll("week", ok, ALLTIME_EVERY_S, now)
         if not personal:
             return
         self._cache_for(me)
+        key = me.lower()
         if now - self._t["daily"] >= DAILY_EVERY_S:
             rows = self._get("/api/leaderboard/daily", limit=1000)
             if isinstance(rows, dict):
@@ -1054,20 +1073,30 @@ class Dash:
                 self.daily_at = now
                 mine = next((r for r in rows if same_user(r.get("username"), me)), None)
                 with self._cache_lock:
-                    per = self.cache.setdefault("perDay", {})
-                    per[dt.datetime.now(dt.timezone.utc).date().isoformat()] = int((mine or {}).get("submissions") or 0)
-                    self._save_cache()
-            self._t["daily"] = now
+                    if self.cache.get("account") == key:
+                        per = self.cache.setdefault("perDay", {})
+                        per[dt.datetime.now(dt.timezone.utc).date().isoformat()] = int((mine or {}).get("submissions") or 0)
+                        self._save_cache()
+                        self._mark_poll("daily", True, DAILY_EVERY_S, now)
+            else:
+                with self._cache_lock:
+                    if self.cache.get("account") == key:
+                        self._mark_poll("daily", False, DAILY_EVERY_S, now)
         if now - self._t["alltime"] >= ALLTIME_EVERY_S:
             rows = self._get("/api/leaderboard")
             if isinstance(rows, list):
                 self.alltime_rows = rows
                 mine = next((r for r in rows if same_user(r.get("username"), me)), None)
-                if mine is not None:
-                    with self._cache_lock:
-                        self.cache["contributions"] = int(mine.get("contributions") or 0)
-                        self._save_cache()
-            self._t["alltime"] = now
+                with self._cache_lock:
+                    if self.cache.get("account") == key:
+                        if mine is not None:
+                            self.cache["contributions"] = int(mine.get("contributions") or 0)
+                            self._save_cache()
+                        self._mark_poll("alltime", True, ALLTIME_EVERY_S, now)
+            else:
+                with self._cache_lock:
+                    if self.cache.get("account") == key:
+                        self._mark_poll("alltime", False, ALLTIME_EVERY_S, now)
 
     def _cache_for(self, me):
         """The per-day counts and the total belong to one account, so they go when another one signs in.
@@ -1082,6 +1111,7 @@ class Dash:
                 self.cache.pop("perDay", None); self.cache.pop("contributions", None)
                 for k in ("daily", "alltime", "past"):
                     self._t[k] = 0
+                    self._fails.pop(k, None)
             self.cache["account"] = key
             self._save_cache()
 
@@ -1104,6 +1134,9 @@ class Dash:
         """Per-day counts, newest first. Stops at the first day the server has nobody (its daily history
         starts when the endpoint was deployed) and remembers that day, so older ones are never asked.
         Each request is slow on the server (~5 s), so results are saved and shown as they come in."""
+        if self._stop.is_set() or not same_user(self.user_fn(), me):
+            return
+        key = me.lower()
         self._cache_for(me)
         with self._cache_lock:
             known = dict(self.cache.get("perDay") or {})
@@ -1113,6 +1146,11 @@ class Dash:
         for i in range(1, STREAK_DAYS):
             if self._stop.is_set():
                 break
+            if not same_user(self.user_fn(), me):
+                return
+            with self._cache_lock:
+                if self.cache.get("account") != key:
+                    return
             d = (today - dt.timedelta(days=i)).isoformat()
             if floor and d < floor:
                 break
@@ -1128,6 +1166,8 @@ class Dash:
             n += 1
             if empty or n % 5 == 0:
                 with self._cache_lock:
+                    if self.cache.get("account") != key:
+                        return
                     self.cache.setdefault("perDay", {}).update(got)
                     if empty:
                         self.cache["historyFrom"] = (today - dt.timedelta(days=i - 1)).isoformat()
@@ -1136,9 +1176,12 @@ class Dash:
                 self._soon()
             if empty or self._stop.wait(PAST_DAYS_PAUSE_S):
                 break
-        with self._cache_lock:
-            self.cache.setdefault("perDay", {}).update(got)
-            self._save_cache()
+        if got:
+            with self._cache_lock:
+                if self.cache.get("account") != key:
+                    return
+                self.cache.setdefault("perDay", {}).update(got)
+                self._save_cache()
 
     def _poll_outcomes(self):
         items = self.journal.snapshot()
