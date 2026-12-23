@@ -1,6 +1,7 @@
 name: installer-bootstrap
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -24,6 +25,14 @@ on:
         description: Build a single executable instead of an onedir folder
         type: boolean
         default: true
+      sign:
+        description: Sign the Windows executable with SignPath (Vxtzq/CrowdGPT main only, needs onefile and SIGNPATH_API_TOKEN)
+        type: boolean
+        default: true
+      signing_policy:
+        description: SignPath signing policy slug
+        type: string
+        default: release-signing
       publish:
         description: Replace the Windows and Linux files on the CrowdGPT-app release (main only, needs onefile)
         type: boolean
@@ -127,6 +136,113 @@ jobs:
       - name: Show built files
         shell: bash
         run: find dist/installer-bootstrap -maxdepth 3 -type f | sort | head -40
+
+      # Windows Authenticode code signing via SignPath Foundation (GitHub Trusted Build System).
+      # Only runs on trusted Vxtzq/CrowdGPT main builds when SIGNPATH_API_TOKEN is configured.
+      # While SignPath is still configured with its self-signed test certificate, the signed
+      # executable is uploaded as a separate inspection artifact and is NOT promoted into the
+      # public CrowdGPT-app release artifact (SignPath Foundation prohibits distributing
+      # test-signed binaries to end users). Once the production certificate is active and
+      # Get-AuthenticodeSignature reports Status == Valid, the signed executable is promoted
+      # automatically with no workflow changes required.
+      - name: Check SignPath configuration
+        id: signpath-config
+        if: runner.os == 'Windows' && github.repository == 'Vxtzq/CrowdGPT' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          HAS_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+          ONEFILE: ${{ (github.event_name == 'push' || inputs.onefile) && '1' || '0' }}
+          WANT_SIGN: ${{ (github.event_name == 'push' || inputs.sign) && '1' || '0' }}
+          POLICY: ${{ inputs.signing_policy || 'release-signing' }}
+        run: |
+          if [[ "$HAS_TOKEN" == "true" && "$ONEFILE" == "1" && "$WANT_SIGN" == "1" ]]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "policy=$POLICY" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "SignPath signing skipped (token_set=$HAS_TOKEN onefile=$ONEFILE want_sign=$WANT_SIGN)"
+          fi
+
+      - name: Upload unsigned Windows bootstrap for SignPath
+        id: upload-unsigned-windows
+        if: steps.signpath-config.outputs.enabled == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signpath-unsigned-windows-x86_64
+          path: dist/installer-bootstrap/CrowdGPT-Installer-windows-x86_64.exe
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Sign Windows bootstrap with SignPath
+        id: signpath
+        if: steps.signpath-config.outputs.enabled == 'true'
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: 9e6625e6-17d0-48be-9fca-ff66f761b439
+          project-slug: CrowdGPT
+          signing-policy-slug: ${{ steps.signpath-config.outputs.policy }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned-windows.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/installer-bootstrap-signed
+
+      - name: Verify SignPath Authenticode signature
+        id: verify-signature
+        if: steps.signpath-config.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          SIGNPATH_REQUEST_URL: ${{ steps.signpath.outputs.signing-request-web-url }}
+        run: |
+          $signed = "dist/installer-bootstrap-signed/CrowdGPT-Installer-windows-x86_64.exe"
+          if (-not (Test-Path $signed)) {
+            Write-Host "Contents of dist/installer-bootstrap-signed:"
+            Get-ChildItem -Recurse -Force "dist/installer-bootstrap-signed" -ErrorAction SilentlyContinue | Format-Table FullName, Length
+            Write-Error "Signed executable not found at $signed"
+            exit 1
+          }
+
+          $sig = Get-AuthenticodeSignature -FilePath $signed
+          Write-Host "SignPath Request:  $env:SIGNPATH_REQUEST_URL"
+          Write-Host "Signature Status:  $($sig.Status)"
+          Write-Host "Status Message:    $($sig.StatusMessage)"
+          Write-Host "Signer Subject:    $($sig.SignerCertificate.Subject)"
+          Write-Host "Signer Issuer:     $($sig.SignerCertificate.Issuer)"
+          Write-Host "Signer Thumbprint: $($sig.SignerCertificate.Thumbprint)"
+          Write-Host "Timestamper:       $($sig.TimeStamperCertificate.Subject)"
+
+          if ($null -eq $sig.SignerCertificate -or $sig.Status -in @('NotSigned', 'HashMismatch', 'Incompatible')) {
+            Write-Error "Executable does not have an intact Authenticode signature (status=$($sig.Status))"
+            exit 1
+          }
+
+          if ($sig.Status -eq 'Valid') {
+            "trusted=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            Copy-Item -Force $signed "dist/installer-bootstrap/CrowdGPT-Installer-windows-x86_64.exe"
+            $mode = "Production certificate trusted (Valid) - promoted signed executable to release artifact."
+          } else {
+            "trusted=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            $mode = "Test/untrusted certificate ($($sig.Status)) - kept in signpath-test-signed-windows-x86_64 artifact only (not promoted to public release)."
+            Write-Warning $mode
+          }
+
+          $bt = [char]96
+          @(
+            "### SignPath Windows Code Signing"
+            "- **Request:** $env:SIGNPATH_REQUEST_URL"
+            "- **Status:** $bt$($sig.Status)$bt"
+            "- **Signer:** $bt$($sig.SignerCertificate.Subject)$bt"
+            "- **Result:** $mode"
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - name: Upload test-signed Windows bootstrap for inspection
+        if: steps.signpath-config.outputs.enabled == 'true' && steps.verify-signature.outputs.trusted == 'false'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signpath-test-signed-windows-x86_64
+          path: dist/installer-bootstrap-signed/CrowdGPT-Installer-windows-x86_64.exe
+          if-no-files-found: error
+          retention-days: 14
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
