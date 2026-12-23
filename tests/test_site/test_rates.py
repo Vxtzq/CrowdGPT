@@ -10,7 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 class RateTests(unittest.TestCase):
     def test_all_pages_load_the_shared_helper(self):
         for lang in ("", "de", "fr", "es", "pt", "zh", "ja"):
-            for page in ("", "people", "console"):
+            for page in ("", "status", "console"):
                 html = (ROOT / "docs" / lang / page / "index.html").read_text(encoding="utf-8")
                 with self.subTest(lang=lang, page=page):
                     self.assertLess(html.index("static/rates.js"), html.index("static/site.js"))
