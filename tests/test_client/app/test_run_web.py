@@ -398,22 +398,23 @@ class DashboardCoordinator(unittest.TestCase):
              mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
              mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
              mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT, _gpu_live_stop=mock.DEFAULT) as gpu, \
+             mock.patch.multiple(client.update_policy, _idle_update_start=mock.DEFAULT), \
              mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
              mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
              mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)), \
              mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
             self.assertEqual(client.gui.run_gui(_parse("--server", url)), 0)
+            dash_obj = getattr(window["api"], "_dash", None)
+            self.assertIsNotNone(dash_obj)
+            self.assertIsNotNone(dash_obj._thread)
+            self.assertTrue(dash_obj._stop.is_set())
+            dash_obj._thread.join(5.0)
+            self.assertFalse(dash_obj._thread.is_alive())
+            if dash_obj._past_thread is not None:
+                dash_obj._past_thread.join(5.0)
+                self.assertFalse(dash_obj._past_thread.is_alive())
         gpu["_gpu_live_start"].assert_called_once_with(window["api"])
         gpu["_gpu_live_stop"].assert_called_once_with(window["api"])        # webview.start() returned: the window is closed
-        dash_obj = getattr(window["api"], "_dash", None)
-        self.assertIsNotNone(dash_obj)
-        self.assertIsNotNone(dash_obj._thread)
-        self.assertTrue(dash_obj._stop.is_set())
-        dash_obj._thread.join(5.0)
-        self.assertFalse(dash_obj._thread.is_alive())
-        if dash_obj._past_thread is not None:
-            dash_obj._past_thread.join(5.0)
-            self.assertFalse(dash_obj._past_thread.is_alive())
         self.assertIn(f'id="login-server" value="{url}"', window["html"])
         self.assertIn(f'id="reg-server" value="{url}"', window["html"])
 

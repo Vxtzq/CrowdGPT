@@ -84,14 +84,14 @@ class DashGlue(unittest.TestCase):
 
     def test_dash_stop_stops_dashboard_promptly_and_calls_gpu_live_stop(self):
         slept = []
-        with mock.patch.object(client.dash.time, "sleep", slept.append):
+        # Replace only dash's module-local `time` binding so unrelated daemon threads
+        # from other tests (e.g. Windows icon-retry) cannot pollute `slept`.
+        fake_time = types.SimpleNamespace(**{**vars(time), "sleep": slept.append})
+        with mock.patch.object(client.dash, "time", fake_time):
             client.dash_glue._dash_start(self.api); self.addCleanup(self._stop)
             d = self.api._dash
             self.assertIsNotNone(d)
-            deadline = time.time() + 5.0
-            while not any(e == "dash" for e, _ in self.sink.got) and time.time() < deadline:
-                threading.Event().wait(0.01)
-            self.assertTrue(any(e == "dash" for e, _ in self.sink.got))
+            self.assertTrue(self._wait_for(lambda: any(e == "dash" for e, _ in self.sink.got)))
             with mock.patch.object(client.dash_glue, "_gpu_live_stop") as gpu_stop:
                 client.dash_glue._dash_stop(self.api)
                 d._thread.join(5.0)
