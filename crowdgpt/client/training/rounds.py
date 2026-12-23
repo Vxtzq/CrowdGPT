@@ -304,6 +304,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             model_cfg=model_cfg,
         )
 
+        _allow_bf16_saved_acts = not (cohort_mode and cc_autocast == "fp32")
         with profiler.section("build"):
             model, bs = model_build.build_with_oom_retry(
                 iw,
@@ -320,6 +321,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 autocast=(ua, ad),
                 model_cfg=model_cfg,
                 deltanet_kernel=cc_dn_kernel,
+                allow_bf16_saved_acts=_allow_bf16_saved_acts,
             )
         if model is None:
             return

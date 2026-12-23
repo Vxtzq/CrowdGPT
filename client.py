@@ -1804,6 +1804,7 @@ try:
         projection,
         round_autocast,
         rounds,
+        saved_act_compress,
         task_meta,
         trainstep,
         unit_checkpoint,

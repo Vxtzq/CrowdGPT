@@ -23,7 +23,7 @@ from crowdgpt.client.model import (
     transformer_block,
     vocab_head_metal,
 )
-from crowdgpt.client.training import head_projection
+from crowdgpt.client.training import head_projection, saved_act_compress
 
 log = logging.getLogger("client")
 GB = 1024**3
@@ -975,6 +975,7 @@ def _v17_initial_ckpt_plan(
     deltanet_kernel=None,
     *,
     is_mps=False,
+    bf16_saved_acts=False,
 ):
     """Budget-aware DeltaNet-first selective activation checkpointing plan for CrowdV17.
 
@@ -1018,6 +1019,15 @@ def _v17_initial_ckpt_plan(
             # (~1.1x), compiled torch DeltaNet ~1.64 GiB/blk (~2.2x), eager ~2.2 GiB/blk (~3.0x).
             per_attn_block = int(1.5 * attn_block_bytes)
             per_dn_block = int((2.5 if fused_dn else 3.2) * dn_block_bytes)
+            if bf16_saved_acts and attn_cd == 4:
+                # Measured on M1 Max 661M fp32 (bs=2, sl=4096) with BF16 saved-activation
+                # compression on un-checkpointed blocks: compiled Attention drops
+                # 0.786 -> 0.432 GiB/blk (0.55x) and compiled torch DeltaNet drops
+                # 1.634 -> 1.113 GiB/blk (0.68x). Factors 0.60 / 0.72 keep >= 1.5x
+                # headroom above measured peak; residual chain & FP32 workspace stay unchanged.
+                per_attn_block = int(per_attn_block * 0.60)
+                if not fused_dn:
+                    per_dn_block = int(per_dn_block * 0.72)
             ce_chunk = min(bs * sl, max(32, int(cfg.get("chunkedCeTokens", 1024) or 1024)))
             head_bytes = 2 * ce_chunk * vocab * 4 + vocab * d * attn_cd
             base_bytes = (
@@ -1089,6 +1099,7 @@ class CrowdV17(nn.Module):
         force_head_cpu=False,
         optim_offload=False,
         deltanet_kernel=None,
+        allow_bf16_saved_acts=True,
     ):
         super().__init__()
         cfg = dict(model_cfg or {})
@@ -1193,7 +1204,13 @@ class CrowdV17(nn.Module):
         planned_dn = self.deltanet_kernel
         if planned_dn == "auto":
             planned_dn = "fla" if (planned_act_bytes == 2 and _v17_fla_compatible_for_device(device)) else "torch"
-        self.ckpt_blocks, self.use_loss_ckpt = _v17_initial_ckpt_plan(
+        is_mps = device is not None and device.type == "mps"
+        self._allow_bf16_saved_acts = saved_act_compress.should_allow(
+            device,
+            planned_act_bytes,
+            allow_bf16_saved_acts=allow_bf16_saved_acts,
+        )
+        fp32_ckpt, fp32_loss_ckpt = _v17_initial_ckpt_plan(
             cfg,
             is_cpu,
             self.gpu_layers,
@@ -1208,15 +1225,45 @@ class CrowdV17(nn.Module):
             self.optim_offload,
             device_state.memory_config.get("ram_gb", 0.0),
             deltanet_kernel=planned_dn,
-            is_mps=(device is not None and device.type == "mps"),
+            is_mps=is_mps,
+            bf16_saved_acts=False,
         )
+        if self._allow_bf16_saved_acts and (saved_act_compress.env_mode() == "on" or fp32_ckpt > 0):
+            bf16_ckpt, bf16_loss_ckpt = _v17_initial_ckpt_plan(
+                cfg,
+                is_cpu,
+                self.gpu_layers,
+                self.n_layers,
+                self.effective_layers,
+                self.head_on_gpu,
+                self.engram_on_gpu,
+                bs,
+                sl,
+                _u8,
+                planned_act_bytes,
+                self.optim_offload,
+                device_state.memory_config.get("ram_gb", 0.0),
+                deltanet_kernel=planned_dn,
+                is_mps=is_mps,
+                bf16_saved_acts=True,
+            )
+            if saved_act_compress.env_mode() == "on" or bf16_ckpt < fp32_ckpt:
+                self.bf16_saved_acts = True
+                self.ckpt_blocks, self.use_loss_ckpt = bf16_ckpt, bf16_loss_ckpt
+            else:
+                self.bf16_saved_acts = False
+                self.ckpt_blocks, self.use_loss_ckpt = fp32_ckpt, fp32_loss_ckpt
+        else:
+            self.bf16_saved_acts = False
+            self.ckpt_blocks, self.use_loss_ckpt = fp32_ckpt, fp32_loss_ckpt
         self.use_ckpt = self.ckpt_blocks > 0
         if not is_cpu:
+            bf16_note = ", bf16_acts=True" if self.bf16_saved_acts else ""
             log.info(
                 f"[CrowdV17] 6+8x2+6 (20 phys -> {self.effective_layers} eff), d_ff={cfg['mlpHidden']}, "
                 f"engram_layer={self.engram_layer}, deltanet={self.deltanet_kernel}, "
                 f"resident={self.gpu_layers}/{self.n_layers}, head_gpu={self.head_on_gpu}, "
-                f"ckpt={self.ckpt_blocks}/{self.effective_layers}, loss_ckpt={self.use_loss_ckpt}"
+                f"ckpt={self.ckpt_blocks}/{self.effective_layers}, loss_ckpt={self.use_loss_ckpt}{bf16_note}"
             )
 
         # Exact HF CrowdV17ForCausalLM module registration order (285 core tensors, 661,049,233 params):
@@ -1442,7 +1489,9 @@ class CrowdV17(nn.Module):
         x = F.embedding(idx.to(wdev), self.embed_tokens.weight, sparse=sparse_input)
         return x.to(dev) if x.device != dev else x
 
-    def _run_block(self, phys_idx, eff_idx, blk, x, cos, sin, loop_idx, v0, return_v, ckpt_limit, stream_dtype):
+    def _run_block(
+        self, phys_idx, eff_idx, blk, x, cos, sin, loop_idx, v0, return_v, ckpt_limit, stream_dtype, bf16_skip_ptrs=None
+    ):
         dev = self.main_device or self.cpu_device
         should_ckpt = (eff_idx in ckpt_limit) if isinstance(ckpt_limit, (set, frozenset)) else (eff_idx < ckpt_limit)
         want_ckpt = should_ckpt and self.training and (not return_v)
@@ -1468,6 +1517,9 @@ class CrowdV17(nn.Module):
                     return out
 
                 return checkpoint(_fn0, x, use_reentrant=False, preserve_rng_state=False), None
+            if bf16_skip_ptrs is not None and self.training:
+                with saved_act_compress.context(self, ua=(stream_dtype is not None), skip_ptrs=bf16_skip_ptrs):
+                    return blk(x, cos, sin, loop_idx, v0, return_v)
             return blk(x, cos, sin, loop_idx, v0, return_v)
         # Streamed block (from CPU RAM)
         if getattr(self, "cache_streamed_params", False):
@@ -1534,6 +1586,11 @@ class CrowdV17(nn.Module):
         else:
             ckpt_limit = self.ckpt_blocks
         ckpt_set = frozenset(self._ckpt_order[:ckpt_limit]) if ckpt_limit > 0 else frozenset()
+        bf16_skip_ptrs = (
+            saved_act_compress.resident_storage_ptrs(self)
+            if (self.training and stream_dtype is None and getattr(self, "bf16_saved_acts", False))
+            else None
+        )
 
         x = self.embed_only(idx, head_w=head_w)
         v0 = None
@@ -1544,7 +1601,7 @@ class CrowdV17(nn.Module):
         # 1. Entry blocks (6 Full-GQA blocks; Engram injected strictly after engram_layer)
         for i, blk in enumerate(self.entry_blocks):
             x, v_out = self._run_block(
-                i, eff_idx, blk, x, cos, sin, -1, v0, (i == 0 and use_vres), ckpt_set, stream_dtype
+                i, eff_idx, blk, x, cos, sin, -1, v0, (i == 0 and use_vres), ckpt_set, stream_dtype, bf16_skip_ptrs
             )
             eff_idx += 1
             if i == 0 and v_out is not None:
@@ -1561,13 +1618,17 @@ class CrowdV17(nn.Module):
                 x = self.loop_cond.loop_norm(alpha * x + (1.0 - alpha) * x_entry)
             x = x + self.loop_cond.loop_emb[lp].to(x.dtype)
             for ci, blk in enumerate(self.core_blocks):
-                x, _ = self._run_block(core_base + ci, eff_idx, blk, x, cos, sin, lp, v0, False, ckpt_set, stream_dtype)
+                x, _ = self._run_block(
+                    core_base + ci, eff_idx, blk, x, cos, sin, lp, v0, False, ckpt_set, stream_dtype, bf16_skip_ptrs
+                )
                 eff_idx += 1
 
         # 3. Exit blocks (6 Full-GQA blocks)
         exit_base = self.num_entry_layers + self.num_core_layers
         for ei, blk in enumerate(self.exit_blocks):
-            x, _ = self._run_block(exit_base + ei, eff_idx, blk, x, cos, sin, -1, v0, False, ckpt_set, stream_dtype)
+            x, _ = self._run_block(
+                exit_base + ei, eff_idx, blk, x, cos, sin, -1, v0, False, ckpt_set, stream_dtype, bf16_skip_ptrs
+            )
             eff_idx += 1
 
         return self.norm(x)

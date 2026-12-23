@@ -21,6 +21,7 @@ def _build_model(
     autocast=None,
     model_cfg=None,
     deltanet_kernel=None,
+    allow_bf16_saved_acts=True,
 ):
     # autocast: what the round trains with (None = this backend's native choice). The compile
     # warm-up must use it: a cohort that forces fp32 would otherwise warm up a bf16 graph.
@@ -39,6 +40,7 @@ def _build_model(
             force_head_cpu=force_head_cpu,
             optim_offload=optim_offload,
             deltanet_kernel=deltanet_kernel,
+            allow_bf16_saved_acts=allow_bf16_saved_acts,
         )
     else:
         model = transformer.SotaGPT(
@@ -88,6 +90,7 @@ def build_with_oom_retry(
     autocast=None,
     model_cfg=None,
     deltanet_kernel=None,
+    allow_bf16_saved_acts=True,
 ):
     """Build the model, halving the batch size on out-of-memory unless the pool fixes it.
 
@@ -112,6 +115,7 @@ def build_with_oom_retry(
                 autocast=autocast,
                 model_cfg=model_cfg,
                 deltanet_kernel=deltanet_kernel,
+                allow_bf16_saved_acts=allow_bf16_saved_acts,
             )
             break
         except RuntimeError as e:
