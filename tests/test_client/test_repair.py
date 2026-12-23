@@ -517,10 +517,16 @@ class BackupTest(RepairCase):
 
     def test_the_folders_that_copy_the_install_do_not_take_the_copies_for_code(self):
         # Docker builds from a context without them, git never shows them as new files, and the
-        # package list is the *.py files of the folder.
+        # only non-Python files in the release are the preview table and its licence.
         self.assertIn("*.bak", (REPO / ".dockerignore").read_text(encoding="utf-8").split())
         self.assertIn("*.bak", (REPO / ".gitignore").read_text(encoding="utf-8").split())
-        self.assertTrue(all(n.endswith(".py") for n in release_files(client)))
+        self.assertEqual(
+            {n for n in release_files(client) if not n.endswith(".py")},
+            {
+                "crowdgpt/client/model/v17_preview.txt",
+                "crowdgpt/client/model/v17_preview.LICENSE",
+            },
+        )
 
 
 class StateAfterRepairTest(RepairCase):

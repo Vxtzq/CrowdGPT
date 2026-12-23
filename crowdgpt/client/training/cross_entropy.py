@@ -189,9 +189,7 @@ def _fwl(m, x, y, sl, ua, ad, ls=1.0, preview=False, loss_chunk=config.LOSS_CHUN
                     pred_id = int(pred.item())
                     cards.append(
                         {
-                            "context": tokenizer.decode_ids(ctx_ids, model_version=_pver),
-                            "target": tokenizer.decode_one(target_id, model_version=_pver),
-                            "pred": tokenizer.decode_one(pred_id, model_version=_pver),
+                            **tokenizer.preview_text(ctx_ids, target_id, pred_id, _pver),
                             "match": bool(pred_id == target_id),
                             "prob": jsonsafe.safe_float(prob.item()),
                             "target_id": int(target_id),

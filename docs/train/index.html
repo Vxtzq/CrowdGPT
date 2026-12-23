@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en" data-root="../">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Browser trainer · CrowdGPT</title>
+<meta name="description" content="A browser training tab for CrowdGPT. No install, powered by WebGPU when the backend is connected.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" type="image/svg+xml" href="../static/icon.svg">
+<script>try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}catch{}</script>
+<link rel="stylesheet" href="../static/site.css?v=fbc563303ea1">
+<link rel="stylesheet" href="../static/train.css">
+</head>
+<body class="train-page">
+<a class="skip" href="#trainer">Skip to the trainer</a>
+<header class="top tr-top">
+<div class="tr-top-in">
+<a class="logo" href="../index.html" aria-label="CrowdGPT, home"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a>
+<span class="tr-crumb">Browser trainer</span>
+<div class="tr-theme" role="group" aria-label="Colour theme">
+<button type="button" data-theme-choice="light" aria-pressed="false">Light</button>
+<button type="button" data-theme-choice="dark" aria-pressed="false">Dark</button>
+</div>
+</div>
+</header>
+
+<main id="trainer" class="tr-shell">
+<section id="webgpu-unsupported" class="tr-unsupported" hidden>
+<div class="card tr-card">
+<p class="tr-kicker">WebGPU required</p>
+<h1>CrowdGPT is currently not supported on your device, download the app to continue</h1>
+<p class="tr-lead">This browser does not expose WebGPU. Open the page in a WebGPU-capable browser, or install the desktop app.</p>
+<a class="press" href="../install/index.html">Download the app</a>
+</div>
+</section>
+<section class="tr-intro">
+<div>
+<h1>Train from a browser tab.</h1>
+<p class="tr-lead">No install and no terminal. This is the training tab of the browser client. The WebGPU training kernels are not wired yet, so the run panel previews with simulated numbers while the task panel can already fetch a real task, dataset slice and base weights.</p>
+</div>
+<div class="tr-backend-note" aria-live="polite">
+<span class="tr-dot" id="backend-dot"></span>
+<div>
+<strong>Backend: WebGPU</strong>
+<span id="backend-summary">Not connected yet</span>
+</div>
+</div>
+</section>
+
+<div class="tr-grid">
+<section class="card tr-card tr-run" aria-labelledby="run-title">
+<div class="tr-run-head">
+<div>
+<p class="tr-kicker">Current task</p>
+<h2 id="run-title">Ready when you are</h2>
+</div>
+<div class="tr-status" id="status-pill" data-state="idle"><i></i><span id="status-text">Idle</span></div>
+</div>
+
+<div class="tr-progress">
+<div class="tr-row-label"><span id="phase-label">Task progress</span><span id="progress-number">0%</span></div>
+<div class="tr-track"><i id="progress-fill"></i></div>
+<div class="tr-row-meta"><span id="progress-step">Step 0 of 120</span><span id="progress-time">No task running</span></div>
+</div>
+
+<dl class="tr-metrics">
+<div><dt>Throughput</dt><dd><span id="metric-tps">0</span><small>tok/s</small></dd></div>
+<div><dt>Training loss</dt><dd><span id="metric-loss">–</span></dd></div>
+<div><dt>VRAM</dt><dd><span id="metric-vram">0.0</span><small>GB</small></dd></div>
+<div><dt>GPU temp</dt><dd><span id="metric-temp">–</span><small>°C</small></dd></div>
+</dl>
+
+<div class="tr-chart-block">
+<div class="tr-chart-head"><h3>Loss</h3><span id="loss-note">Live curve during training</span></div>
+<div class="tr-chart" id="loss-chart">
+<svg id="loss-svg" role="img" aria-label="Training loss curve"></svg>
+<p class="tr-chart-empty" id="chart-empty">Start the preview to see the loss curve.</p>
+</div>
+</div>
+
+<div class="tr-controls">
+<button class="press" id="btn-start" type="button">Start preview</button>
+<button class="press line" id="btn-pause" type="button" disabled>Pause</button>
+<button class="plain-button" id="btn-reset" type="button" disabled>Reset</button>
+<p class="tr-control-note" id="control-note">Simulated numbers for the layout. No work leaves this tab.</p>
+</div>
+</section>
+
+<aside class="tr-side">
+<section class="card tr-card tr-predictions" aria-labelledby="pred-title">
+<div class="tr-panel-head">
+<div>
+<p class="tr-kicker">Model</p>
+<h3 id="pred-title">What it’s guessing</h3>
+</div>
+</div>
+<div id="prediction-body" hidden>
+<p class="tr-prompt">Once upon a time, there was a <span class="tr-caret" aria-hidden="true"></span></p>
+<ol class="tr-candidates" id="candidates"></ol>
+<p class="tr-small">The connected trainer will stream these cards as it steps.</p>
+</div>
+<p class="tr-empty-note" id="prediction-empty">Start training to see what the model is guessing.</p>
+</section>
+
+<section class="card tr-card tr-device" aria-labelledby="device-title">
+<div class="tr-panel-head">
+<h3 id="device-title">Device</h3>
+<span class="tr-mini" id="device-state">Waiting</span>
+</div>
+<dl class="tr-device-list">
+<div><dt>Requires</dt><dd>8 GB VRAM</dd></div>
+<div><dt>Backend</dt><dd>WebGPU</dd></div>
+<div><dt>Adapter</dt><dd id="device-adapter">Not connected</dd></div>
+<div><dt>Precision</dt><dd id="device-precision">fp32</dd></div>
+<div><dt>Uptime</dt><dd id="device-uptime">0:00</dd></div>
+</dl>
+<div class="tr-vram">
+<div class="tr-row-label"><span>VRAM</span><span id="vram-label">0.0 / 12.0 GB</span></div>
+<div class="tr-track tr-track-slim" id="vram-track"><i id="vram-fill"></i></div>
+</div>
+</section>
+
+<section class="card tr-card tr-data" aria-labelledby="data-title">
+<div class="tr-panel-head">
+<h3 id="data-title">Task &amp; data</h3>
+<span class="tr-mini" id="data-state">Idle</span>
+</div>
+<dl class="tr-device-list">
+<div><dt>Coordinator</dt><dd id="data-pool">Not connected</dd></div>
+<div><dt>Task</dt><dd id="data-task">None</dd></div>
+<div><dt>Dataset</dt><dd id="data-dataset">Not loaded</dd></div>
+<div><dt>Weights</dt><dd id="data-weights">Not loaded</dd></div>
+</dl>
+<div class="tr-data-progress">
+<div class="tr-row-label"><span id="data-progress-label">Download</span><span id="data-progress-pct">0%</span></div>
+<div class="tr-track tr-track-slim"><i id="data-progress-fill"></i></div>
+</div>
+<button class="press line tr-data-btn" id="btn-prepare" type="button">Prepare task</button>
+<p class="tr-small">Fetches a task, waits for a 2-seat WebGPU pool, downloads the dataset slice and base weights.</p>
+</section>
+
+<section class="card tr-card tr-activity" aria-labelledby="activity-title">
+<div class="tr-panel-head"><h3 id="activity-title">Activity</h3></div>
+<ul class="tr-log" id="activity">
+<li><time>now</time><span>Browser trainer loaded.</span></li>
+<li><time>now</time><span>WebGPU backend not connected.</span></li>
+</ul>
+</section>
+</aside>
+</div>
+
+<footer class="tr-foot">
+<a href="../index.html">← Back to CrowdGPT</a>
+<span>Free software under GPL-3.0. No cookies, no uploads.</span>
+</footer>
+</main>
+<script src="../static/webgpu_backend.js"></script>
+<script src="../static/webgpu_kernels.js"></script>
+<script src="../static/webgpu_model.js"></script>
+<script src="../static/browser_client.js"></script>
+<script src="../static/train.js"></script>
+</body>
+</html>

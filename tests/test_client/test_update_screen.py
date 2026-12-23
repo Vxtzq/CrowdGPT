@@ -498,6 +498,7 @@ class LanguageTest(ScreenCase):
         self.broken[self.names[3]] = [OSError("reset")]
         with mock.patch.object(client, "_package_progress", progress):
             client._ensure_package()
+            progress("accelerators")
             progress("restarting", version="99.0")
             for message in PlainWordsTest.MESSAGES:
                 progress("waiting", seconds=70, reason=message)
@@ -513,6 +514,7 @@ class LanguageTest(ScreenCase):
                 "step_checking",
                 "step_downloading",
                 "step_writing",
+                "step_accelerators",
                 "step_waiting",
                 "step_done",
                 "step_restarting",

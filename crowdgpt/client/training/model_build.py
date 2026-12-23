@@ -25,7 +25,7 @@ def _build_model(
     # autocast: what the round trains with (None = this backend's native choice). The compile
     # warm-up must use it: a cohort that forces fp32 would otherwise warm up a bf16 graph.
     # Before the weights land on the device, so the check has memory to spare. Cached per device.
-    kernel_select._select_attention(device, sl, accel._pick_autocast(bn), emit)
+    kernel_select._select_attention(device, sl, accel._pick_autocast(bn) if autocast is None else autocast, emit)
     if crowd_v17._is_v17_model_cfg(model_cfg):
         model = crowd_v17.CrowdV17(
             bn,
@@ -62,6 +62,13 @@ def _build_model(
         paradigm_hook._attach_paradigm(model, emit)
         mtp_hook._attach_mtp(model, emit)
     model.train()
+    if getattr(model, "serial_cohort_rows", False) is True:
+        emit(
+            "log",
+            f"[CrowdV17] Low VRAM: processing batch {bs} one {sl}-token row at a time "
+            f"(loss chunk {model.loss_chunk_hint}).",
+        )
+        bs = 1  # Warm up the shape actually used by training.
     compiling._apply_block_compile(model, bs, sl, accel._pick_autocast(bn) if autocast is None else autocast, emit)
     return model
 

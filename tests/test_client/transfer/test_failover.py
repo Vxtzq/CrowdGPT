@@ -12,6 +12,7 @@ returned unchanged so the existing 401/403/426 handling still classifies it.
 from __future__ import annotations
 
 import os
+import tempfile
 import threading
 import unittest
 from unittest import mock
@@ -306,6 +307,51 @@ class CallersUseFailover(unittest.TestCase):
             )
         self.assertEqual(reply.status_code, 200)
         self.assertEqual(calls, [f"{A}/fl/submit/init", f"{B}/fl/submit/init"])
+
+    def test_chunked_upload_stays_on_the_orchestrator_that_accepted_it(self):
+        """The upload id exists only on the node that answered init: chunks, finalize and polling go there."""
+        calls = []
+
+        def answer(url, **kwargs):
+            calls.append(url)
+            if url.startswith(A):
+                raise OSError("connection refused")
+            path = url[len(B) :].partition("?")[0]
+            reply = {
+                "/fl/submit/init": _Reply(200, {"uploadId": "u1"}),
+                "/fl/submit/chunk": _Reply(200),
+                "/fl/submit/finalize": _Reply(202),
+                "/fl/submit/status": _Reply(200, {"status": "ok"}),
+            }[path]
+            reply.url = url
+            return reply
+
+        fd, delta = tempfile.mkstemp()
+        self.addCleanup(os.unlink, delta)
+        with os.fdopen(fd, "wb") as f:
+            f.write(b"x" * 20)
+        stop = mock.Mock()
+        stop.is_set.return_value = stop.wait.return_value = False
+        with (
+            _env(B),
+            mock.patch.object(client.time, "sleep"),
+            mock.patch.object(client.config, "SUBMIT_TRANSIENT_BUDGET_S", 0.2),
+            mock.patch.object(client.requests, "post", side_effect=answer),
+            mock.patch.object(client.requests, "get", side_effect=answer),
+        ):
+            reply = client.chunked_upload._chunked_submit_once(A, {}, delta, {"taskId": "t1"}, _Events(), stop, 16)
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual(
+            calls,
+            [
+                f"{A}/fl/submit/init",
+                f"{B}/fl/submit/init",
+                f"{B}/fl/submit/chunk?uploadId=u1&index=0",
+                f"{B}/fl/submit/chunk?uploadId=u1&index=1",
+                f"{B}/fl/submit/finalize",
+                f"{B}/fl/submit/status",
+            ],
+        )
 
 
 if __name__ == "__main__":

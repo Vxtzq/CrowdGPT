@@ -33,20 +33,33 @@ def encode(model, iw, iew, task_fields, submit_extra, emit):
     _frac = None if os.environ.get("CROWDGPT_DELTA_CODEC") else delta_codec._SERVER_CODEC.get("frac")
     _sparse_cfg = sparse_delta._sparse_config(_frac) if _codec_want == "sparse" else None
     _codec = "sparse" if _sparse_cfg is not None else ("ngd1" if (_codec_want == "ngd1" and not has_engram) else "off")
+    protected = submit_extra.get("controlCodec")
+    if protected:
+        from crowdgpt.client.transfer import spk3
+
+        if (
+            protected != spk3.TAG
+            or _codec != "sparse"
+            or _sparse_cfg.frac != 0.0625
+            or delta_codec.SPARSE_CONTAINER != "sk2"
+            or os.getenv("CROWDGPT_DELTA_CODEC")
+        ):
+            raise ValueError("unsupported control codec or sparse configuration")
     _block = None
     _sparse_stats = None
     _base_meta = {}
     if _codec == "sparse":
         # Built before the header: the server needs `baseBytes` to find the engram tail,
         # and the length is only known once the entries exist.
-        if delta_codec.SPARSE_CONTAINER == "sk2":
-            _block, _sparse_stats = sparse_delta._spk2_base_block(
-                model, iw, _sparse_cfg, sparse_delta._spk2_residual(int(iw.numel()))
-            )
+        # Each task starts from a fresh server base and resets error feedback (see
+        # sparse_delta._sparse_reset_feedback), so passing None avoids allocating and
+        # writing a ~1.3 GB residual buffer that is never read on the next task.
+        if protected:
+            _block, _sparse_stats = sparse_delta._spk2_base_block(model, iw, _sparse_cfg, None, protect=True)
+        elif delta_codec.SPARSE_CONTAINER == "sk2":
+            _block, _sparse_stats = sparse_delta._spk2_base_block(model, iw, _sparse_cfg, None)
         else:
-            _block, _sparse_stats = sparse_delta._sparse_base_block(
-                model, iw, _sparse_cfg, sparse_delta._SPARSE["feedback"]
-            )
+            _block, _sparse_stats = sparse_delta._sparse_base_block(model, iw, _sparse_cfg, None)
         _base_meta = {"baseCodec": "sparse", "baseBytes": len(_block), "baseCount": _sparse_stats["emitted"]}
     meta = {
         **task_fields,
@@ -73,7 +86,7 @@ def encode(model, iw, iew, task_fields, submit_extra, emit):
             _qe = _sparse_stats.get("quantErr")
             emit(
                 "log",
-                f"[CODEC] {delta_codec.SPARSE_CONTAINER} {_sparse_cfg.frac:.1%}: "
+                f"[CODEC] {'SPK3' if protected else delta_codec.SPARSE_CONTAINER} {_sparse_cfg.frac:.1%}: "
                 f"{_sparse_stats['emitted']:,}/{_sparse_stats['coords']:,} entries "
                 f"({_m:.1%} of |delta|), {delta_size / (1024 * 1024):.1f} MB"
                 + (f", 2-bit error {_qe:.1%} of sent values" if _qe is not None else "")

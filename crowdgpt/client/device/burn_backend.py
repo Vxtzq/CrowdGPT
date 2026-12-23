@@ -1,0 +1,393 @@
+"""Run the Rust Burn trainer as a backend of the normal CrowdGPT client.
+
+The normal window keeps its login, dashboard and controls; selecting a `burn-*`
+backend starts `crowdgpt-burn run` as a child process and translates its log
+lines into the same events the PyTorch rounds emit.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from crowdgpt.client.core import storage
+from crowdgpt.client.model import tokenizer
+
+log = logging.getLogger("client")
+
+BURN_KEYS = ("burn-cuda", "burn-rocm", "burn-vulkan", "burn-metal")
+_DEVICES = {
+    "burn-cuda": "cuda",
+    "burn-rocm": "rocm",
+    "burn-vulkan": "vulkan",
+    "burn-metal": "metal",
+}
+_RUNTIMES = {
+    "burn-cuda": "BURN-CUDA",
+    "burn-rocm": "BURN-ROCM",
+    "burn-vulkan": "BURN-VULKAN",
+    "burn-metal": "BURN-METAL",
+}
+_ROOT = Path(__file__).resolve().parents[3]
+
+
+_TORCH_KEYS = ("cuda", "rocm", "mps", "xpu", "directml", "cpu")
+
+
+def torch_available() -> bool:
+    try:
+        import torch
+    except Exception:
+        return False
+    return getattr(torch, "__crowdgpt_stub__", False) is not True
+
+
+def torch_stub_active() -> bool:
+    mod = sys.modules.get("crowdgpt.client.core.torch_stub")
+    return getattr(mod, "ACTIVE", False) is True
+
+
+def is_burn_backend(name) -> bool:
+    return str(name or "").strip().lower() in _DEVICES
+
+
+def runtime_name(name) -> str:
+    return _RUNTIMES.get(str(name or "").strip().lower(), "BURN")
+
+
+def find_burn_bin():
+    candidates = [
+        os.environ.get("CROWDGPT_BURN_BIN", ""),
+        str(_ROOT / "crowdgpt-burn"),
+        str(_ROOT / "crowdgpt-burn.exe"),
+        str(_ROOT / "crowdgpt_burn" / "target" / "release" / "crowdgpt-burn"),
+        str(_ROOT / "crowdgpt_burn" / "target" / "debug" / "crowdgpt-burn"),
+    ]
+    for name in candidates:
+        if name and Path(name).is_file():
+            return str(Path(name))
+    return shutil.which("crowdgpt-burn")
+
+
+def _has_nvidia() -> bool:
+    if Path("/dev/nvidia0").exists():
+        return True
+    if os.name == "nt":
+        windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+        if (windir / "System32" / "nvcuda.dll").exists():
+            return True
+    return shutil.which("nvidia-smi") is not None
+
+
+def _has_amd() -> bool:
+    if Path("/dev/kfd").exists():
+        return True
+    try:
+        for card in Path("/sys/class/drm").glob("card*/device/vendor"):
+            if card.read_text().strip().lower() == "0x1002":
+                return True
+    except Exception:
+        pass
+    if os.name == "nt":
+        windir = Path(os.environ.get("WINDIR", r"C:\Windows"))
+        return (windir / "System32" / "amdhip64.dll").exists()
+    return False
+
+
+def available_backends(probe=None):
+    """Burn entries for hwprobe's available dict. Empty when no binary is installed."""
+    if not find_burn_bin():
+        return {}
+    out = {k: False for k in BURN_KEYS}
+    if sys.platform == "darwin":
+        out["burn-metal"] = True
+        return out
+    probe = probe or {}
+    avail = probe.get("available") or {}
+    names = " ".join(str(g.get("name", "")).lower() for g in probe.get("gpus") or [])
+    has_nv = (
+        bool(avail.get("cuda"))
+        or any(k in names for k in ("nvidia", "geforce", "rtx", "quadro", "tesla"))
+        or _has_nvidia()
+    )
+    has_amd = bool(avail.get("rocm")) or any(k in names for k in ("amd", "radeon", "ati ")) or _has_amd()
+    out["burn-vulkan"] = True
+    if has_nv:
+        out["burn-cuda"] = True
+    if has_amd:
+        out["burn-rocm"] = True
+    return out
+
+
+def preferred_backend(avail=None):
+    a = avail or available_backends()
+    for key in ("burn-cuda", "burn-metal", "burn-rocm", "burn-vulkan"):
+        if a.get(key):
+            return key
+    return "burn-vulkan"
+
+
+def with_available(avail=None, probe=None):
+    """Copy of `avail` with Burn keys added when the Burn binary is present.
+    In a Flash/Burn-only install PyTorch is absent, so every PyTorch backend is marked unavailable."""
+    if not torch_available():
+        out = {k: False for k in _TORCH_KEYS}
+    else:
+        out = dict(avail or {"cpu": True})
+    out.update(available_backends(probe))
+    return out
+
+
+def burn_only_probe():
+    avail = {k: False for k in _TORCH_KEYS}
+    avail.update(available_backends())
+    return {
+        "available": avail,
+        "gpus": [],
+        "preferred": preferred_backend(avail),
+        "bnb": False,
+        "bnb8": False,
+        "bf16": False,
+        "cc": "",
+        "warmed": False,
+        "torch": "",
+        "hip": "",
+        "error": "torch not installed (Burn-only Flash install)",
+    }
+
+
+def decorate_probe(data):
+    if not isinstance(data, dict):
+        return data
+    got = available_backends(data)
+    if not torch_available():
+        avail = {k: False for k in _TORCH_KEYS}
+        avail.update(got)
+        new = dict(data)
+        new["available"] = avail
+        new["preferred"] = preferred_backend(avail)
+        return new
+    if not got:
+        return data
+    new = dict(data)
+    avail = dict(data.get("available") or {"cpu": True})
+    avail.update(got)
+    new["available"] = avail
+    return new
+
+
+def setup_device_state(backend_name):
+    from crowdgpt.client.device import device_state
+
+    device_state.train_backend = runtime_name(backend_name)
+    device_state.train_device = None
+
+
+class _LineParser:
+    _STATUS_RE = re.compile(r"\[status\]\s+(\w+)")
+    _TRAIN_RE = re.compile(r"\[train\]\s+step\s+(\d+)/(\d+)\s+loss=([0-9.]+)\s+tps=(\d+)\s+left=(-?[0-9.]+)m")
+    _PROGRESS_RE = re.compile(r"\[progress\]\s+([0-9.]+)%\s+\(([0-9.]+)/([0-9.]+)\s+MB\)")
+    _PREVIEW_RE = re.compile(r"\[preview\]\s+(\{.*\})")
+    _ROUND_RE = re.compile(r"\bRound\s+(\d+)(?:/\d+)?\b")
+    _LINE_RE = re.compile(r"^\d\d:\d\d:\d\d\s+\[(\w+)\]\s+(.*)$")
+
+    def __init__(self, emit, model_version="v1.6"):
+        self.emit = emit
+        self.model_version = model_version
+        if model_version == "v1.7":
+            tokenizer.start_v17_tokenizer_loader()
+        self.round = 0
+
+    def handle(self, line):
+        m = self._LINE_RE.match(line)
+        msg = m.group(2) if m else line
+        m = self._STATUS_RE.search(msg)
+        if m:
+            st = m.group(1).lower()
+            if st in ("waiting", "downloading", "preparing", "training", "uploading", "idle"):
+                self.emit("status", st)
+            return
+        m = self._TRAIN_RE.search(msg)
+        if m:
+            step, target, loss, tps, left = m.groups()
+            if self.round == 0:
+                self.round = 1
+            self.emit(
+                "stats",
+                {
+                    "step": int(step),
+                    "target": int(target),
+                    "loss": float(loss),
+                    "tps": float(tps),
+                    "time_left": float(left),
+                    "round": self.round,
+                },
+            )
+            return
+        m = self._PROGRESS_RE.search(msg)
+        if m:
+            _pct, done, total = m.groups()
+            self.emit(
+                "overlay_progress",
+                {
+                    "done": float(done) * 1048576,
+                    "total": float(total) * 1048576,
+                },
+            )
+            return
+        m = self._PREVIEW_RE.search(msg)
+        if m:
+            try:
+                data = json.loads(m.group(1))
+                cards = []
+                for c in data.get("cards", []):
+                    tid = int(c.get("target_id", 0))
+                    pid = int(c.get("pred_id", 0))
+                    cards.append(
+                        {
+                            **tokenizer.preview_text(c.get("context_ids", []), tid, pid, self.model_version),
+                            "match": tid == pid,
+                            "prob": c.get("prob", 0.0),
+                            "target_id": tid,
+                            "pred_id": pid,
+                        }
+                    )
+                self.emit("model_preview", {"step": data.get("step", 0), "cards": cards})
+            except Exception:
+                pass
+            return
+        m = self._ROUND_RE.search(msg)
+        if m:
+            self.round = int(m.group(1))
+        self.emit("log", msg)
+
+
+def burn_layout(device, vram_gb=0.0):
+    """CUDA uses head (max OOMs on 12 GB cards); other devices use the safe max planner."""
+    return "head" if device == "cuda" else "max"
+
+
+def run_session(
+    backend_name, *, server, token=None, anon=False, max_rounds=0, vram_gb=0.0, stop_event, stop_after_event=None, emit
+):
+    """Run Burn until it exits or stopped. Returns the Burn process exit code."""
+    burn_bin = find_burn_bin()
+    if not burn_bin:
+        emit("log", "Burn binary not found; reinstall with Flash or Everything, or set CROWDGPT_BURN_BIN.")
+        return 3
+    device = _DEVICES.get(str(backend_name or "").strip().lower(), "vulkan")
+    layout = burn_layout(device, vram_gb)
+    cmd = [
+        burn_bin,
+        "run",
+        "--server",
+        str(server or "").rstrip("/"),
+        "--no-tui",
+        "--device",
+        device,
+        "--layout",
+        layout,
+    ]
+    if max_rounds:
+        cmd += ["--rounds", str(int(max_rounds))]
+    if vram_gb and float(vram_gb) > 0:
+        cmd += ["--vram-gb", f"{float(vram_gb):g}"]
+    env = os.environ.copy()
+    if env.get("CROWDGPT_BURN_V17") == "1":
+        # Older binaries must reject the option before requesting a v1.6 task.
+        cmd += ["--v17"]
+    # Rust already reads this variable. Keep the token out of argv and burn.log.
+    if token and not anon:
+        env["CROWDGPT_TOKEN"] = str(token)
+    else:
+        env.pop("CROWDGPT_TOKEN", None)
+        cmd += ["--anon"]
+    env.setdefault("CUBECL_WGPU_MAX_TASKS", "64")
+    burn_dir = storage.CHECKPOINT_DIR / "crowdgpt-burn"
+    log_path = burn_dir / "burn.log"
+    log_file = None
+    try:
+        burn_dir.mkdir(parents=True, exist_ok=True)
+        log_file = open(log_path, "w", encoding="utf-8", buffering=1)  # noqa: SIM115 - closed in finally
+        log_file.write("$ " + " ".join(cmd) + "\n")
+    except Exception:
+        log_file = None
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            env=env,
+            start_new_session=(os.name != "nt"),
+        )
+    except Exception as exc:
+        if log_file is not None:
+            log_file.close()
+        emit("log", f"Could not start Burn: {exc}")
+        return 3
+    emit("status", "waiting")
+
+    def _watch():
+        sent = False
+        while proc.poll() is None:
+            want = stop_event.is_set() or (stop_after_event is not None and stop_after_event.is_set())
+            if want and not sent:
+                sent = True
+                emit("log", "Stopping Burn at the next safe step...")
+                try:
+                    if os.name == "nt":
+                        proc.terminate()
+                    else:
+                        proc.send_signal(signal.SIGINT)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+            time.sleep(0.15)
+
+    threading.Thread(target=_watch, daemon=True, name="burn-stop-watch").start()
+    parser = _LineParser(emit, "v1.7" if "--v17" in cmd else "v1.6")
+    recent = []
+    try:
+        for raw in proc.stdout:
+            line = raw.rstrip("\r\n")
+            if not line:
+                continue
+            if log_file is not None:
+                try:
+                    log_file.write(line + "\n")
+                except Exception:
+                    pass
+            recent.append(line)
+            if len(recent) > 40:
+                del recent[:-30]
+            parser.handle(line)
+    finally:
+        rc = proc.wait()
+        if log_file is not None:
+            try:
+                log_file.close()
+            except Exception:
+                pass
+    if rc not in (0, 2) and not stop_event.is_set():
+        text = "\n".join(recent).lower()
+        oom = any(k in text for k in ("out of device memory", "out of memory", "cuda_error_out_of_memory", "bad_alloc"))
+        if oom:
+            emit("log", f"Burn ran out of VRAM. Full log: {log_path}")
+        else:
+            detail = next((l for l in reversed(recent) if "panicked" in l or "Error" in l), "")
+            extra = f": {detail[:180]}" if detail else ""
+            emit("log", f"Burn exited with code {rc}{extra} (log: {log_path})")
+    return rc

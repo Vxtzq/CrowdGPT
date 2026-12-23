@@ -88,6 +88,47 @@ def _set_block_compiled(block, on, backend="inductor"):
         block._compiled_call_impl = None
 
 
+def _torch_version_at_least(minimum, ver=None):
+    """Compare torch version (ignoring PEP 440 local tags like +rocm7.2.4) against a tuple.
+
+    Leading numeric components of pre-releases (e.g. ``2.10.0rc1`` or ``2.10.0.dev...``)
+    satisfy ``(2, 10)`` so 2.10 nightlies follow the 2.10 policy.
+    """
+    base = str(torch.__version__ if ver is None else ver).split("+", 1)[0]
+    parts = []
+    for tok in base.split("."):
+        num = ""
+        for ch in tok:
+            if ch.isdigit():
+                num += ch
+            else:
+                break
+        if num:
+            parts.append(int(num))
+        else:
+            break
+    n = max(len(parts), len(minimum))
+    return (tuple(parts) + (0,) * (n - len(parts))) >= (tuple(minimum) + (0,) * (n - len(minimum)))
+
+
+def _v17_uses_fla_kernel(model, dev, autocast):
+    """True when CrowdV17's DeltaNet blocks will execute the fused fla-core Triton path."""
+    dn = str(getattr(model, "deltanet_kernel", "torch") or "torch").strip().lower()
+    if dn not in ("fla", "auto"):
+        return False
+    ac_dtype = autocast[1] if (autocast and autocast[0]) else None
+    if ac_dtype not in (torch.bfloat16, torch.float16):
+        return False
+    if dn == "fla":
+        return True
+    try:
+        from crowdgpt.client.model import crowd_v17
+
+        return bool(crowd_v17._v17_fla_compatible_for_device(dev))
+    except Exception:
+        return False
+
+
 def _resident_block_ids(model):
     if model.main_device is None or model.main_device.type == "cpu":
         return list(range(len(model.blocks)))
@@ -130,64 +171,105 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
         say("⚙️ torch.compile skipped: every block is streamed from RAM")
         return False
     backend = _compile_backend()
+    compile_ids = list(ids)
+    skipped_rocm_deltanet = False
     if (
         getattr(model, "_is_crowd_v17", False)
         and backend == "inductor"
         and getattr(dev, "type", None) == "cuda"
         and getattr(torch.version, "hip", None)
-        and os.environ.get("CROWDGPT_V17_ROCM_COMPILE", "0").strip().lower() not in ("1", "true", "yes")
     ):
-        # On ROCm (verified on gfx1201 / torch 2.9.1+rocm7.2), inductor codegen for fused
-        # CrowdV17 blocks stalls for >10 min in LLVM/Triton compilation while eager + fla-core
-        # already runs at full speed (~45 ms/block). Leave _COMPILE_RUNTIME_OK untouched so all
-        # ROCm peers stay aligned in matchmaking; v1.6 SotaGPT is unaffected.
-        model._compile_status = "off (CrowdV17 ROCm eager)"
-        say("⚙️ torch.compile skipped for CrowdV17 on ROCm (running eager; set CROWDGPT_V17_ROCM_COMPILE=1 to force)")
-        return False
+        rocm_v17_env = os.environ.get("CROWDGPT_V17_ROCM_COMPILE", "").strip().lower()
+        if rocm_v17_env in ("0", "false", "no", "off"):
+            model._compile_status = "off (CrowdV17 ROCm eager)"
+            say("⚙️ torch.compile skipped for CrowdV17 on ROCm (disabled by CROWDGPT_V17_ROCM_COMPILE)")
+            return False
+        if rocm_v17_env not in ("1", "true", "yes", "on"):
+            if rocm_v17_env not in ("", "auto"):
+                say(f"⚠️ Unrecognized CROWDGPT_V17_ROCM_COMPILE={rocm_v17_env!r}; using auto policy")
+            if not _torch_version_at_least((2, 10)):
+                # On ROCm torch < 2.10 (verified on gfx1201 / torch 2.9.1+rocm7.2), inductor
+                # codegen for CrowdV17 blocks stalls for >10 min in LLVM/Triton compilation.
+                # Keep _COMPILE_RUNTIME_OK untouched so v1.6 SotaGPT compilation and ROCm
+                # matchmaking signatures are unaffected (measured CrowdV17 ROCm eager vs
+                # compiled full-model gradient parity: cos=0.9999).
+                model._compile_status = "off (CrowdV17 ROCm eager)"
+                say(
+                    "⚙️ torch.compile skipped for CrowdV17 on ROCm (torch < 2.10; running eager; set CROWDGPT_V17_ROCM_COMPILE=1 to force)"
+                )
+                return False
+            if not _v17_uses_fla_kernel(model, dev, autocast):
+                # Pure-PyTorch DeltaNet blocks stall Inductor codegen on ROCm (>180 s), whereas
+                # Full-GQA blocks and fla-core DeltaNet blocks compile cleanly in seconds.
+                compile_ids = [i for i in ids if not getattr(model.blocks[i], "use_deltanet", False)]
+                skipped_rocm_deltanet = len(compile_ids) < len(ids)
+                if not compile_ids:
+                    model._compile_status = "off (CrowdV17 ROCm eager)"
+                    say(
+                        "⚙️ torch.compile skipped for CrowdV17 on ROCm (no resident Full-GQA blocks; set CROWDGPT_V17_ROCM_COMPILE=1 to force)"
+                    )
+                    return False
     if backend == "inductor" and dev.type == "cuda":
         # Inductor on CUDA/ROCm generates Triton kernels; without Triton the warm-up
         # below runs codegen subprocesses and allocates heavily before failing. Probe
         # cheaply and stay eager instead (CPU/MPS inductor does not need Triton).
         try:
-            import triton  # noqa: F401 - availability probe
+            import triton  # noqa: F401
         except ImportError:
             _COMPILE_RUNTIME_OK = False
             model._compile_status = "off (no triton)"
             say("⚙️ torch.compile skipped: no working Triton installation; running eager")
             return False
     try:
-        for i in ids:
+        for i in compile_ids:
             _set_block_compiled(model.blocks[i], True, backend)
-        model._compiled_blocks = set(ids)
+        model._compiled_blocks = set(compile_ids)
         t0 = time.perf_counter()
         if getattr(model, "_is_crowd_v17", False):
-            # Warm both a Full-GQA block and (if resident) a Gated DeltaNet block so
+            # Warm both a Full-GQA block and (if resident & compiled) a Gated DeltaNet block so
             # any compile failure on either block type surfaces before step 0.
             warm_ids = []
             for want_dn in (False, True):
-                for bi in ids:
+                for bi in compile_ids:
                     if bool(getattr(model.blocks[bi], "use_deltanet", False)) == want_dn:
                         warm_ids.append(bi)
                         break
-            for bi in warm_ids or [ids[0]]:
+            warm_ids = warm_ids or [compile_ids[0]]
+            for idx, bi in enumerate(warm_ids, 1):
+                kind = "DeltaNet" if getattr(model.blocks[bi], "use_deltanet", False) else "attention"
+                say(
+                    f"Compiling Crowd-v1.7 {kind} kernels ({idx}/{len(warm_ids)}). "
+                    "The first run can take several minutes."
+                )
                 _warm_compiled_block(model, bi, bs, sl, autocast)
         else:
-            _warm_compiled_block(model, ids[0], bs, sl, autocast)
+            _warm_compiled_block(model, compile_ids[0], bs, sl, autocast)
         _COMPILE_RUNTIME_OK = True
-        model._compile_status = f"on ({backend})"
-        say(
-            f"⚙️ torch.compile ({backend}): {len(ids)}/{len(model.blocks)} blocks compiled, "
-            f"first compile took {time.perf_counter() - t0:.1f} s"
-        )
+        if skipped_rocm_deltanet:
+            model._compile_status = f"on ({backend}, GQA only)"
+            say(
+                f"⚙️ torch.compile ({backend}): {len(compile_ids)}/{len(model.blocks)} blocks compiled "
+                f"(DeltaNet torch blocks kept eager on ROCm), first compile took {time.perf_counter() - t0:.1f} s"
+            )
+        else:
+            model._compile_status = f"on ({backend})"
+            say(
+                f"⚙️ torch.compile ({backend}): {len(compile_ids)}/{len(model.blocks)} blocks compiled, "
+                f"first compile took {time.perf_counter() - t0:.1f} s"
+            )
         return True
     except Exception as exc:
         if accel._is_oom(exc):
             accel._clear_accel_cache(dev)
             _COMPILE_RUNTIME_OK = True
-            model._compile_status = f"on ({backend}, warm-up skipped)"
+            model._compile_status = (
+                f"on ({backend}, GQA only, warm-up skipped)"
+                if skipped_rocm_deltanet
+                else f"on ({backend}, warm-up skipped)"
+            )
             say(f"⚙️ torch.compile ({backend}): warm-up ran out of memory; compiling on the first step instead")
             return True
-        for i in ids:
+        for i in compile_ids:
             _set_block_compiled(model.blocks[i], False)
         _COMPILE_RUNTIME_OK = False
         model._compiled_blocks = set()

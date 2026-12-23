@@ -34,7 +34,10 @@ except Exception:
 
 def _v17_parse_version_tuple(ver):
     parts = []
-    for tok in str(ver or "").split("."):
+    # Strip PEP 440 local version suffix (e.g. "+rocm7.2.4", "+cu128.1") so dotted
+    # build tags never leak into the numeric version tuple.
+    base = str(ver or "").split("+", 1)[0]
+    for tok in base.split("."):
         num = ""
         for ch in tok:
             if ch.isdigit():
@@ -46,11 +49,19 @@ def _v17_parse_version_tuple(ver):
     return tuple(parts)
 
 
+def _v17_version_at_least(ver, minimum):
+    parsed = _v17_parse_version_tuple(ver)
+    n = max(len(parsed), len(minimum))
+    return (parsed + (0,) * (n - len(parsed))) >= (minimum + (0,) * (n - len(minimum)))
+
+
 def _v17_fla_compatible_for_device(device=None):
     """True when fused fla-core Triton Gated DeltaNet is safe on ``device``.
 
-    On NVIDIA Blackwell (sm_100+ / sm_120+), Triton < 3.7.1 raises illegal memory access
-    inside ``chunk_gated_delta_rule``; those setups automatically stay on pure-PyTorch.
+    Requires Triton >= 3.3.0 (fla-core's supported minimum; older builds such as
+    triton-windows 3.2.0 warn and can fail). On NVIDIA Blackwell (sm_100+ / sm_120+),
+    Triton < 3.7.1 raises illegal memory access inside ``chunk_gated_delta_rule``;
+    those setups automatically stay on pure-PyTorch.
     """
     global _FLA_DELTANET_FAILED
     dev = device_state.train_device if device is None else device
@@ -58,18 +69,21 @@ def _v17_fla_compatible_for_device(device=None):
         return False
     if os.environ.get("CROWD_V1_7_DISABLE_FLA", "0").strip().lower() in ("1", "true", "yes"):
         return False
-    if getattr(torch.version, "hip", None) is None:
-        try:
-            cc_major, _ = torch.cuda.get_device_capability(dev)
-            if cc_major >= 10:
-                import triton  # type: ignore
+    try:
+        import triton  # type: ignore
 
-                if _v17_parse_version_tuple(getattr(triton, "__version__", "0.0.0")) < (3, 7, 1):
-                    _FLA_DELTANET_FAILED = True
-                    return False
-        except Exception:
+        triton_ver = getattr(triton, "__version__", "0.0.0")
+        if not _v17_version_at_least(triton_ver, (3, 3, 0)):
             _FLA_DELTANET_FAILED = True
             return False
+        if getattr(torch.version, "hip", None) is None:
+            cc_major, _ = torch.cuda.get_device_capability(dev)
+            if cc_major >= 10 and not _v17_version_at_least(triton_ver, (3, 7, 1)):
+                _FLA_DELTANET_FAILED = True
+                return False
+    except Exception:
+        _FLA_DELTANET_FAILED = True
+        return False
     return True
 
 
@@ -133,7 +147,10 @@ def _v17_run_fla_gated_delta_rule(q, k, v, g, beta):
             use_qk_l2norm_in_kernel=False,
         )
         return out
-    except Exception:
+    except Exception as exc:
+        # Memory pressure is recoverable without changing the cohort's kernel.
+        if accel._is_oom(exc):
+            raise
         _FLA_DELTANET_FAILED = True
         return None
 
@@ -241,14 +258,18 @@ class _v17_StreamedCrossEntropyZ(torch.autograd.Function):
         ctx.valid_count = valid_count
         ctx.save_for_backward(hidden, weight, y, log_z_f)
         if valid_count <= 0:
-            return torch.zeros((), dtype=torch.float32, device=x.device)
+            ce = torch.zeros((), dtype=torch.float32, device=x.device)
+            ctx.mark_non_differentiable(ce)
+            return torch.zeros_like(ce), ce
         ce_sum = ((log_z_f - selected) * valid_f).sum()
+        ce = ce_sum / float(valid_count)
+        ctx.mark_non_differentiable(ce)
         if z_weight > 0.0:
             ce_sum = ce_sum + float(z_weight) * (log_z_f.pow(2) * valid_f).sum()
-        return ce_sum / float(valid_count)
+        return ce_sum / float(valid_count), ce
 
     @staticmethod
-    def backward(ctx, grad_loss):
+    def backward(ctx, grad_loss, _grad_ce):
         hidden, weight, y, log_z = ctx.saved_tensors
         x = hidden.reshape(-1, hidden.shape[-1])
         n = len(y)
@@ -283,15 +304,18 @@ def _v17_ce_z_chunk(h_chunk, weight, t_chunk, z_weight):
     logits = head_projection._head_linear(h_chunk.to(weight.dtype), weight)
     logits_f = logits.float()
     loss = F.cross_entropy(logits_f, t_chunk, ignore_index=-100, reduction="sum")
+    ce = loss.detach()
     if z_weight > 0.0:
         valid = (t_chunk != -100).to(torch.float32)
         z = logits_f.logsumexp(dim=-1).pow(2)
         loss = loss + z_weight * (z * valid).sum()
-    return loss
+    return loss, ce
 
 
-def _v17_chunked_cross_entropy(h, weight, targets, z_weight=0.0, chunk_tokens=1024, use_checkpoint=True):
-    """Exact Cross-Entropy (+ optional Z-loss) over token chunks without full [B, T, V] logits."""
+def _v17_chunked_cross_entropy(
+    h, weight, targets, z_weight=0.0, chunk_tokens=1024, use_checkpoint=True, *, report_ce=False
+):
+    """Chunked CE + optional z-loss, optionally returning detached CE alongside the loss."""
     h_flat = h.reshape(-1, h.shape[-1])
     t_flat = targets.reshape(-1)
     n_tok = h_flat.shape[0]
@@ -299,18 +323,23 @@ def _v17_chunked_cross_entropy(h, weight, targets, z_weight=0.0, chunk_tokens=10
     denom = valid_count.clamp_min(1).to(torch.float32)
     step = max(32, int(chunk_tokens))
     total = torch.zeros((), device=h.device, dtype=torch.float32)
+    ce_total = torch.zeros_like(total) if report_ce else None
     for start in range(0, n_tok, step):
         end = min(start + step, n_tok)
         hc = h_flat[start:end]
         tc = t_flat[start:end]
         if use_checkpoint and h.requires_grad:
-            c_loss = checkpoint(
+            c_loss, c_ce = checkpoint(
                 _v17_ce_z_chunk, hc, weight, tc, float(z_weight), use_reentrant=False, preserve_rng_state=False
             )
         else:
-            c_loss = _v17_ce_z_chunk(hc, weight, tc, float(z_weight))
+            c_loss, c_ce = _v17_ce_z_chunk(hc, weight, tc, float(z_weight))
         total = total + c_loss.float()
-    return torch.where(valid_count > 0, total / denom, torch.zeros_like(total))
+        # Accumulate outside checkpoint recomputation, without syncing each chunk to the host.
+        if report_ce:
+            ce_total.add_(c_ce)
+    loss = torch.where(valid_count > 0, total / denom, torch.zeros_like(total))
+    return (loss, ce_total / denom) if report_ce else loss
 
 
 class _v17_LoopConditioner(nn.Module):
@@ -526,13 +555,21 @@ class _v17_GatedDeltaNetAttention(nn.Module):
 
         state = torch.zeros((b, nh, hd, hd), device=h.device, dtype=torch.float32)
         outs = []
-        for idx in range(n_chunks):
-            u_adj = u_all[:, :, idx] - torch.matmul(w_all[:, :, idx], state)
-            o_chunk = torch.matmul(q_scaled[:, :, idx], state) + torch.matmul(qk_causal[:, :, idx], u_adj)
+        # Unbind once. Indexing the full history in every iteration makes
+        # autograd allocate a full-sized slice gradient for each chunk.
+        chunks = zip(
+            u_all.unbind(2),
+            w_all.unbind(2),
+            q_scaled.unbind(2),
+            qk_causal.unbind(2),
+            chunk_decay.unbind(2),
+            k_decay_end.unbind(2),
+        )
+        for u_i, w_i, q_i, qk_i, decay_i, k_i in chunks:
+            u_adj = u_i - torch.matmul(w_i, state)
+            o_chunk = torch.matmul(q_i, state) + torch.matmul(qk_i, u_adj)
             outs.append(o_chunk)
-            state = state * chunk_decay[:, :, idx, None, None] + torch.matmul(
-                k_decay_end[:, :, idx].transpose(-1, -2), u_adj
-            )
+            state = state * decay_i[..., None, None] + torch.matmul(k_i.transpose(-1, -2), u_adj)
 
         out = torch.cat(outs, dim=2)[:, :, :t, :]
         out = self.o_norm(out.to(orig_dtype)) * g_out.to(orig_dtype)
@@ -728,13 +765,26 @@ def _v17_plan_placement(
 
 
 def _v17_initial_ckpt_plan(
-    cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, engram_on_gpu, bs, sl, u8, act_bytes, offload, budget_gb
+    cfg,
+    is_cpu,
+    gpu_layers,
+    n_phys,
+    n_eff,
+    head_on_gpu,
+    engram_on_gpu,
+    bs,
+    sl,
+    u8,
+    act_bytes,
+    offload,
+    budget_gb,
+    deltanet_kernel=None,
 ):
     """Budget-aware selective activation checkpointing + un-checkpointed CE decision.
 
     Returns ``(ckpt_blocks, use_loss_ckpt)`` where ``ckpt_blocks`` in ``[0, n_eff]`` is how
-    many effective blocks use activation checkpointing (0 = no recomputation on 24GB+,
-    partial on 12-16GB, n_eff = full checkpointing on <=8GB/streamed).
+    many effective blocks use activation checkpointing. The memory available
+    after the loss and workspace estimates determines how many can skip it.
     """
     if is_cpu or int(gpu_layers) < n_phys or not head_on_gpu or engram_on_gpu:
         return n_eff, True
@@ -744,6 +794,14 @@ def _v17_initial_ckpt_plan(
         h_mlp = int(cfg.get("mlpHidden", 4352))
         vocab = int(cfg["vocabSize"])
         cd = int(act_bytes or 2)
+        # Torch DeltaNet keeps FP32 intermediates even with BF16 autocast.
+        # Only budget for the smaller fused path on a low-precision FLA task.
+        hybrid = bool(cfg.get("useDeltanet"))
+        fused = cd == 2 and deltanet_kernel == "fla"
+        if hybrid and not fused:
+            cd = max(cd, 4)
+        block_bytes = bs * sl * (10 * d + 2 * h_mlp) * cd
+        per_eff_block = int(2.5 * block_bytes)
         opt_b = 0 if offload else (2 if u8 else 8)
         # Total resident core weights + grads + optimizer + reserve
         total_core = (
@@ -753,18 +811,25 @@ def _v17_initial_ckpt_plan(
         )
         base_bytes = total_core * (4 + 4 + opt_b) + n_eff * bs * sl * d * cd + int(config.ALLOCATOR_RESERVE_GB * GB)
         spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes
+        if hybrid:
+            # Keep space for recomputation and backward. Charge the larger
+            # torch workspace here once per pass, not on all 28 saved blocks.
+            spare -= 2 * int((2.5 if fused else 3.2) * block_bytes)
         if spare <= 0:
             return n_eff, True
-        # First check un-checkpointed CE (both main CE + training-only MTP CE hold logits and
-        # backward buffers live simultaneously when loss_ckpt=False).
-        ce_mult = 2.5 if float(cfg.get("mtpWeight", 0.2) or 0.0) > 0.0 else 1.5
+        # Without loss checkpointing, every chunk stays live until backward.
+        # Main CE saves FP32 log probabilities. Z-loss also keeps the original
+        # logits for logsumexp, and MTP saves a second set of log probabilities.
+        # Keep the existing half-buffer allowance for temporary work.
+        ce_mult = 1.5
+        if float(cfg.get("zLossWeight", 1e-4) or 0.0) > 0.0:
+            ce_mult += 1.0
+        if float(cfg.get("mtpWeight", 0.2) or 0.0) > 0.0:
+            ce_mult += 1.0
         ce_extra = int(ce_mult * bs * sl * vocab * 4)
         use_loss_ckpt = spare <= ce_extra
         if not use_loss_ckpt:
             spare -= ce_extra
-        # Then budget how many effective blocks can skip recomputation. CrowdV17's 4096-ctx
-        # fused QKV/SwiGLU + FP32 Gated DeltaNet intermediates use ~2.5x the base estimate.
-        per_eff_block = int(2.5 * bs * sl * (10 * d + 2 * h_mlp) * cd)
         unckpt = max(0, min(n_eff, int(spare // max(1, per_eff_block))))
         ckpt_blocks = max(0, n_eff - unckpt)
         return ckpt_blocks, use_loss_ckpt
@@ -834,6 +899,7 @@ class CrowdV17(nn.Module):
         self.engram_layer = max(1, min(self.num_entry_layers, int(cfg.get("engramLayer", 2))))
         self.mtp_weight = float(cfg.get("mtpWeight", 0.2))
         self.z_loss_weight = float(cfg.get("zLossWeight", 1e-4))
+        self.last_next_token_ce = None  # Detached display metric, local to this replica.
         self.chunked_ce_tokens = int(cfg.get("chunkedCeTokens", 1024))
         self.deltanet_kernel = str(deltanet_kernel or _detect_deltanet_kernel(device)).strip().lower()
 
@@ -867,6 +933,14 @@ class CrowdV17(nn.Module):
         self.gpu_layers = 0 if is_cpu else max(0, min(self.n_layers, int(gpu_layers)))
         self.gpu_layer_set = set(range(self.gpu_layers))
         self.head_on_gpu = bool(head_gpu) and not is_cpu and not bool(force_head_cpu)
+        # A forced CPU head means the pool batch exceeds this client's estimate.
+        # Keep the full-batch placement above for backward headroom. Only the
+        # number of rows live at once and the size of the logits tiles change.
+        self.serial_cohort_rows = bool(
+            bn == "CUDA" and not is_cpu and force_head_cpu and bs > 1 and kernels._MX250_ATTN_DEVICE is None
+        )
+        if self.serial_cohort_rows:
+            self.loss_chunk_hint = min(self.loss_chunk_hint, config.LOSS_CHUNK)
         self.optim_offload = bool(optim_offload) and not is_cpu
         self.cache_streamed_params = False
         _eng_u8 = u8_override if u8_override is not None else optim_capability._optimizer_8bit_available(bn)
@@ -875,6 +949,10 @@ class CrowdV17(nn.Module):
         )
         self.engram_device = device if self.engram_on_gpu else self.cpu_device
 
+        planned_act_bytes = act_bytes_override if act_bytes_override is not None else (2 if not is_cpu else 4)
+        planned_dn = self.deltanet_kernel
+        if planned_dn == "auto":
+            planned_dn = "fla" if (planned_act_bytes == 2 and _v17_fla_compatible_for_device(device)) else "torch"
         self.ckpt_blocks, self.use_loss_ckpt = _v17_initial_ckpt_plan(
             cfg,
             is_cpu,
@@ -886,9 +964,10 @@ class CrowdV17(nn.Module):
             bs,
             sl,
             _u8,
-            act_bytes_override if act_bytes_override is not None else (2 if not is_cpu else 4),
+            planned_act_bytes,
             self.optim_offload,
             device_state.memory_config.get("ram_gb", 0.0),
+            deltanet_kernel=planned_dn,
         )
         self.use_ckpt = self.ckpt_blocks > 0
         if not is_cpu:
@@ -1102,6 +1181,13 @@ class CrowdV17(nn.Module):
         dev = self.main_device or self.cpu_device
         want_ckpt = (eff_idx < ckpt_limit) and self.training and (not return_v)
         if dev.type == "cpu" or phys_idx in self.gpu_layer_set:
+            if return_v and self.training and eff_idx < ckpt_limit:
+                # The first block also returns the shared value residual.
+                # Checkpoint both outputs together so it can be recomputed.
+                def _first(inp):
+                    return blk(inp, cos, sin, loop_idx, None, True)
+
+                return checkpoint(_first, x, use_reentrant=False, preserve_rng_state=False)
             if want_ckpt:
 
                 def _fn(inp, v0_in):
@@ -1227,18 +1313,18 @@ class CrowdV17(nn.Module):
                 )
                 self._mx250_stream_reported = True
             xe = self.forward_features(x, use_chunked=True, use_ckpt=True, stream_dtype=None, head_w=host_weight)
-            from mx250_budget import BudgetError, choose_rows, gpu_available
+            from crowdgpt.client.training.lowmem.mx250.budget import BudgetError, choose_rows, gpu_available
 
             try:
                 rows = choose_rows(gpu_available(xe.device), 512, 16 * (xe.numel() // xe.size(-1) + xe.size(-1)))
             except BudgetError as exc:
                 raise errors.CohortAbort(str(exc)) from exc
-            lo = _v17_StreamedCrossEntropyZ.apply(xe, host_weight, y, z_w, rows)
+            lo, self.last_next_token_ce = _v17_StreamedCrossEntropyZ.apply(xe, host_weight, y, z_w, rows)
             if self.training and self.mtp_head is not None and self.mtp_weight > 0.0 and x.shape[1] > 1:
                 h_mtp = xe[:, :-1, :]
                 next_tok_emb = self.embed_only(x[:, 1:], head_w=host_weight).to(xe.dtype)
                 mtp_hidden = self.mtp_head(h_mtp, next_tok_emb)
-                mtp_lo = _v17_StreamedCrossEntropyZ.apply(mtp_hidden, host_weight, y[:, 1:].contiguous(), 0.0, rows)
+                mtp_lo, _ = _v17_StreamedCrossEntropyZ.apply(mtp_hidden, host_weight, y[:, 1:].contiguous(), 0.0, rows)
                 lo = lo + self.mtp_weight * mtp_lo
             return lo, xe, host_weight
 
@@ -1249,7 +1335,9 @@ class CrowdV17(nn.Module):
         if ce_chunk < 128:
             ce_chunk = max(32, ce_chunk)
         loss_ckpt = bool(getattr(self, "use_loss_ckpt", True))
-        lo = _v17_chunked_cross_entropy(xe, w, y_dev, z_weight=z_w, chunk_tokens=ce_chunk, use_checkpoint=loss_ckpt)
+        lo, self.last_next_token_ce = _v17_chunked_cross_entropy(
+            xe, w, y_dev, z_weight=z_w, chunk_tokens=ce_chunk, use_checkpoint=loss_ckpt, report_ce=True
+        )
         # Native training-only Multi-Token Prediction (t+2):
         # CrowdGPT passes (x=seq[:-1], y=seq[1:]) of length T; position i predicts y[:, i] (t+1),
         # so MTP at i in 0..T-2 pairs xe[:, :-1] with embed(x[:, 1:]) to predict y[:, 1:] (t+2).

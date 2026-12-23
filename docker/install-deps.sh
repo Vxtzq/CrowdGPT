@@ -134,4 +134,27 @@ elif [ "$BITSANDBYTES" = "1" ] \
         || log "WARNING: bitsandbytes install failed; client will fall back to fp32 AdamW"
 fi
 
+# 4. Install fla-core on CUDA/ROCm for fused Triton Gated DeltaNet kernels (Crowd-v1.7).
+#    Pinned to 0.6.x (pure-Python einops + packaging; future releases may pull torch),
+#    except ROCm Torch 2.9 + Triton 3.5 which uses 0.5.2 (matching gpu_extras.py;
+#    0.6.2 timed out on first use on R9700).
+if [ "$BACKEND" = "cuda" ] || [ "$BACKEND" = "rocm" ]; then
+    FLA_SPEC='fla-core>=0.6,<0.7'
+    if [ "$BACKEND" = "rocm" ]; then
+        if python - <<'PY' >/dev/null 2>&1
+import sys, torch, triton
+ok = (bool(getattr(torch.version, "hip", None))
+      and str(torch.__version__).startswith("2.9.")
+      and str(getattr(triton, "__version__", "")).startswith("3.5."))
+sys.exit(0 if ok else 1)
+PY
+        then
+            FLA_SPEC='fla-core==0.5.2'
+        fi
+    fi
+    log "installing $FLA_SPEC"
+    python -m pip install "$FLA_SPEC" \
+        || log "WARNING: fla-core install failed; client will fall back to pure-PyTorch DeltaNet"
+fi
+
 log "finished: torch $(python -c 'import torch; print(torch.__version__)')"

@@ -88,7 +88,7 @@ class InstallerTest(unittest.TestCase):
         self.assertLess(sh.index("Local changes detected"), sh.index('git checkout -q -B "$BRANCH"'))
         self.assertLess(bat.index("local changes detected"), bat.index("git checkout -q -B !BRANCH!"))
 
-    def test_the_install_commands_fetch_the_installer_from_release(self):
+    def test_the_install_commands_fetch_the_bootstrap_from_main(self):
         pages = sorted(
             p.relative_to(REPO).as_posix() for p in (REPO / "docs").glob("**/install/index.html")
         )  # the site, in every language
@@ -97,7 +97,15 @@ class InstallerTest(unittest.TestCase):
             text = (REPO / name).read_text(encoding="utf-8")
             found = re.findall(re.escape(RAW) + r"([^/]+)/install\.(?:sh|bat)", text)
             self.assertTrue(found, name)
-            self.assertEqual(set(found), {"release"}, name)
+            self.assertEqual(set(found), {"main"}, name)
+
+    def test_both_bootstraps_fetch_the_latest_installer_from_main(self):
+        sh, bat = (REPO / "install.sh").read_text(), (REPO / "install.bat").read_text()
+        url = RAW + "main/installer.py"
+        self.assertIn(url, sh)
+        self.assertIn(url, bat)
+        self.assertIn('if [[ "$BRANCH" == "release" ]]', sh)
+        self.assertIn('if "!BRANCH!"=="release"', bat)
 
 
 class ReleasePushDocsTest(unittest.TestCase):
