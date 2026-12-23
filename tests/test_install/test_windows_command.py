@@ -194,7 +194,73 @@ class WindowsInstallIntegrationTests(unittest.TestCase):
         self._run()
         self.assertEqual((self.app / "bin" / "crowdgpt.cmd").read_bytes(),
                          CROWDGPT_CMD.replace(b"client.py", b"burn_gui.py"))
-        self.assertIn(str(self.app / "burn_gui.py"), (self.app / "CrowdGPT.pyw").read_text(encoding="utf-8"))
+        self.assertIn(repr(str(self.app / "burn_gui.py")),
+                      (self.app / "CrowdGPT.pyw").read_text(encoding="utf-8"))
+
+    def test_launcher_and_shortcut_quote_apostrophes_and_dollar_signs(self):
+        tricky_app = self.root / "O'Connor" / "a$b" / "CrowdGPT"
+        (tricky_app / ".venv" / "Scripts").mkdir(parents=True)
+        (tricky_app / "client.py").write_text("CLIENT_VERSION = '0'\n", encoding="utf-8")
+        (tricky_app / "icon.ico").write_bytes(b"ico")
+        tricky_roaming = self.root / "O'Connor" / "Roaming"
+        tricky_user = self.root / "O'Connor" / "User"
+        tricky_roaming.mkdir(parents=True)
+        (tricky_user / "Desktop").mkdir(parents=True)
+
+        self.api.installed_app_dir = tricky_app
+        self.api.installed_venv_py = tricky_app / ".venv" / "Scripts" / "python.exe"
+        ps_scripts = []
+
+        def capture_ps(cmd, **_kw):
+            if cmd and cmd[0] == "powershell" and "-Command" in cmd:
+                ps_scripts.append(cmd[cmd.index("-Command") + 1])
+            return 0, ""
+
+        fake = _FakeWinreg(r"C:\Windows", 2)
+        with mock.patch.dict(os.environ, {"APPDATA": str(tricky_roaming), "USERPROFILE": str(tricky_user)}), \
+             mock.patch.dict(sys.modules, {"winreg": fake}), \
+             mock.patch.object(installer, "run_capture", side_effect=capture_ps), \
+             mock.patch.object(installer, "_broadcast_environment_change"), \
+             mock.patch.object(installer, "_windows_base_python", return_value=BASE_PYTHON):
+            self.api._install_windows_integration()
+
+        pyw_src = (tricky_app / "CrowdGPT.pyw").read_text(encoding="utf-8")
+        code = compile(pyw_src, str(tricky_app / "CrowdGPT.pyw"), "exec")
+        called = {}
+        fake_os = types.SimpleNamespace(chdir=lambda p: called.__setitem__("chdir", p))
+        fake_runpy = types.SimpleNamespace(
+            run_path=lambda p, run_name=None: called.__setitem__("run_path", (p, run_name)),
+        )
+        fake_sys = types.SimpleNamespace(argv=["CrowdGPT.pyw", "--headless"])
+        builtins_map = __builtins__ if isinstance(__builtins__, dict) else vars(__builtins__)
+        ns = {
+            "__builtins__": {
+                **builtins_map,
+                "__import__": lambda name, *a, **k: {"os": fake_os, "sys": fake_sys, "runpy": fake_runpy}[name],
+            }
+        }
+        exec(code, ns)
+        self.assertEqual(called["chdir"], str(tricky_app))
+        self.assertEqual(called["run_path"], (str(tricky_app / "client.py"), "__main__"))
+        self.assertEqual(fake_sys.argv, [str(tricky_app / "client.py"), "--headless"])
+
+        self.assertTrue(ps_scripts)
+        for ps in ps_scripts:
+            self.assertIn("O''Connor", ps)
+            self.assertIn("a$b", ps)
+            self.assertNotIn(f'"{tricky_app}"', ps)
+            if os.name == "nt":
+                parse_cmd = (
+                    "$errs = $null; "
+                    "$src = [Console]::In.ReadToEnd(); "
+                    "[void][System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$errs); "
+                    "if ($errs.Count -gt 0) { $errs | ForEach-Object { $_.Message }; exit 1 }"
+                )
+                proc = subprocess.run(
+                    ["powershell", "-NoProfile", "-Command", parse_cmd],
+                    input=ps, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     @unittest.skipUnless(os.name == "nt", "runs the generated .cmd through cmd.exe")
     def test_uninstall_command_works_after_venv_is_removed(self):
