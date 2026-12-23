@@ -3,6 +3,7 @@
     python -m unittest discover -s tests -p test_autopause_device.py -v
 """
 import os
+import sys
 import threading
 import types
 import unittest
@@ -148,6 +149,80 @@ class AutopauseDeviceIndexTests(unittest.TestCase):
         self.assertFalse(ram_critical)
         self.assertTrue(any("VRAM taken by another app" in r for r in reasons), reasons)
         self.assertEqual(seen, [0, 2, 2])
+
+
+class AutopauseCpuPercentTests(unittest.TestCase):
+    def _fake_psutil(self, total_samples, own_samples, cpu_count=8):
+        total_iter = iter(total_samples)
+        own_iter = iter(own_samples)
+        calls = {"total": 0, "own": 0}
+
+        class _FakeProc:
+            def cpu_percent(self, interval=None):
+                calls["own"] += 1
+                return next(own_iter)
+
+        def _total(interval=None):
+            calls["total"] += 1
+            return next(total_iter)
+
+        mod = types.SimpleNamespace(
+            Process=lambda: _FakeProc(),
+            cpu_percent=_total,
+            cpu_count=lambda: cpu_count,
+        )
+        return mod, calls
+
+    def test_detect_scales_process_cpu_percent_without_100x_inflation(self):
+        # 8-core host: 99% total CPU while our process uses 0.8 cores (80% in psutil.Process units = 10% of host).
+        # Previously `* 100.0` inflated 10% into 1000%, silently disabling CPU autopause.
+        fake_psutil, calls = self._fake_psutil(
+            total_samples=[0.0, 99.0],
+            own_samples=[0.0, 80.0],
+            cpu_count=8,
+        )
+        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
+             mock.patch.dict(sys.modules, {"psutil": fake_psutil}), \
+             mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)), \
+             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+            monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
+            self.assertEqual(calls, {"total": 1, "own": 1})   # both baselines primed in __init__
+            reasons, ram_critical = monitor._detect()
+
+        self.assertFalse(ram_critical)
+        self.assertEqual(reasons, ["CPU busy: 99% total vs 10% ours"])
+
+    def test_detect_does_not_pause_when_client_is_main_cpu_consumer(self):
+        # 8-core host: 99% total CPU, our process uses 6 cores (600% in psutil.Process units = 75% of host).
+        fake_psutil, _ = self._fake_psutil(
+            total_samples=[0.0, 99.0],
+            own_samples=[0.0, 600.0],
+            cpu_count=8,
+        )
+        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
+             mock.patch.dict(sys.modules, {"psutil": fake_psutil}), \
+             mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)), \
+             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+            monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
+            self.assertEqual(monitor._detect(), ([], False))
+
+    def test_detect_samples_process_on_quiet_ticks_and_handles_none_cpu_count(self):
+        fake_psutil, calls = self._fake_psutil(
+            total_samples=[0.0, 20.0, 99.0],
+            own_samples=[0.0, 15.0, 10.0],
+            cpu_count=None,
+        )
+        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
+             mock.patch.dict(sys.modules, {"psutil": fake_psutil}), \
+             mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)), \
+             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+            monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
+            self.assertEqual(monitor._detect(), ([], False))
+            self.assertEqual(calls, {"total": 2, "own": 2})   # quiet tick still sampled process CPU
+            reasons, ram_critical = monitor._detect()
+
+        self.assertFalse(ram_critical)
+        self.assertEqual(reasons, ["CPU busy: 99% total vs 10% ours"])
 
 
 if __name__ == "__main__":
