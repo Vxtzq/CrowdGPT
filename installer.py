@@ -2387,13 +2387,55 @@ class InstallerAPI:
                 return p
         return None
 
+    # Mirror of detect_amd_gpu.ps1 so standalone installers (before sync_repo) still detect Windows ROCm GPUs.
+    _WINDOWS_AMD_ROCM_RULES = (
+        (re.compile(r"\b(?:AI\s+)?PRO\s+R9700\b", re.I),              "gfx1201", 9700),
+        (re.compile(r"\bRX\s*9070(?:\s*XT)?\b", re.I),                "gfx1201", 9070),
+        (re.compile(r"\bRX\s*9060(?:\s*XT)?\b", re.I),                "gfx1200", 9060),
+        (re.compile(r"\bPRO\s+W7[89]00\b", re.I),                     "gfx1100", 7900),
+        (re.compile(r"\bRX\s*7900\s*(?:XTX|XT|GRE)\b", re.I),         "gfx1100", 7900),
+        (re.compile(r"\bRX\s*(?:7800|7700)\s*XT\b", re.I),            "gfx1101", 7800),
+        (re.compile(r"\bPRO\s+W7700\b", re.I),                        "gfx1101", 7700),
+        (re.compile(r"\bPRO\s+W7[56]00\b", re.I),                     "gfx1102", 7600),
+        (re.compile(r"\bRX\s*7600(?:\s*XT)?\b", re.I),                "gfx1102", 7600),
+        (re.compile(r"\bRX\s*(?:6950|6900|6800)(?:\s*XT)?\b", re.I),  "gfx1030", 6900),
+        (re.compile(r"\bPRO\s+W6800\b", re.I),                        "gfx1030", 6800),
+        (re.compile(r"\bRX\s*(?:6750|6700)(?:\s*XT)?\b", re.I),       "gfx1031", 6700),
+        (re.compile(r"\bPRO\s+W6600\b", re.I),                        "gfx1032", 6600),
+        (re.compile(r"\bRX\s*(?:6650|6600)(?:\s*XT)?\b", re.I),       "gfx1032", 6600),
+        (re.compile(r"\bRX\s*6500\s*XT\b", re.I),                     "gfx1034", 6500),
+        (re.compile(r"\bRX\s*5700(?:\s*XT)?\b", re.I),                "gfx1010", 5700),
+    )
+
+    @classmethod
+    def _match_windows_amd_rocm_target(cls, names):
+        best_score = -1
+        best_gfx = None
+        for name in names or ():
+            text = str(name or "")
+            if not re.search(r"AMD|Radeon", text, re.I):
+                continue
+            for pat, gfx, score in cls._WINDOWS_AMD_ROCM_RULES:
+                if pat.search(text):
+                    if score > best_score:
+                        best_score = score
+                        best_gfx = gfx
+                    break
+        if best_gfx in cls.ROCM_WINDOWS_GFX_TARGETS:
+            return best_gfx
+        return None
+
     def _detect_amd_rocm_target(self):
-        """Run detect_amd_gpu.ps1 and return a gfx target string (e.g. 'gfx1200')
-        if the GPU is ROCm-capable via TheRock, else None."""
+        """Run detect_amd_gpu.ps1 (or fall back to built-in WMI matching when standalone)
+        and return a gfx target string (e.g. 'gfx1200') if ROCm-capable via TheRock, else None."""
         ps1 = self._find_detect_amd_ps1()
         if ps1 is None:
+            target = self._match_windows_amd_rocm_target(self._wmi_gpu_names())
+            if target:
+                self.log(f"Detected AMD ROCm target via WMI -> {target}", "ok")
+                return target
             self.log(
-                "detect_amd_gpu.ps1 not found in repo root or installer dir; "
+                "detect_amd_gpu.ps1 not found and no supported AMD GPU matched via WMI; "
                 "AMD ROCm detection skipped",
                 "warn",
             )
@@ -2405,6 +2447,10 @@ class InstallerAPI:
         ])
         if rc != 0:
             self.log(f"detect_amd_gpu.ps1 exited {rc}: {out[:300]}", "warn")
+            fallback = self._match_windows_amd_rocm_target(self._wmi_gpu_names())
+            if fallback:
+                self.log(f"Detected AMD ROCm target via WMI fallback -> {fallback}", "ok")
+                return fallback
             return None
         first_line = (out.strip().splitlines() or [""])[0].strip()
         target = first_line.lower()
@@ -2886,13 +2932,13 @@ class InstallerAPI:
                 )
                 if rc == 0:
                     check = (
-                        "import torch\n"
+                        "import re, torch\n"
                         "assert torch.version.hip, 'Not a HIP build'\n"
                         "assert torch.cuda.is_available(), 'No HIP devices'\n"
                         "gs = [(i, torch.cuda.get_device_name(i), int(torch.cuda.get_device_properties(i).total_memory))"
                         "       for i in range(torch.cuda.device_count())]\n"
-                        "ds = [g for g in gs if 'radeon rx' in g[1].lower()]\n"
-                        "assert ds, f'No discrete Radeon RX visible via HIP (saw: {[g[1] for g in gs]})'\n"
+                        "ds = [g for g in gs if re.search(r'radeon(?:\\s*\\(tm\\)|™)?\\s+(?:rx|(?:ai\\s+)?pro)\\b', g[1], re.I)]\n"
+                        "assert ds, f'No discrete Radeon RX/PRO visible via HIP (saw: {[g[1] for g in gs]})'\n"
                         "g = max(ds, key=lambda v: v[2])\n"
                         "torch.cuda.set_device(g[0])\n"
                         "x = torch.ones((256, 256), device='cuda:' + str(g[0]))\n"
@@ -3664,13 +3710,13 @@ StartupNotify=true
 
         if self.backend == "rocm":
             rc, out = run_capture([py, "-c",
-                "import torch\n"
+                "import re, torch\n"
                 "assert torch.version.hip, 'torch has no HIP support'\n"
                 "assert torch.cuda.is_available(), 'HIP is present but no AMD device is visible'\n"
                 "gs = [(i, torch.cuda.get_device_name(i), int(torch.cuda.get_device_properties(i).total_memory))"
                 "       for i in range(torch.cuda.device_count())]\n"
-                "ds = [g for g in gs if 'radeon rx' in g[1].lower()]\n"
-                "assert ds, f'No discrete Radeon RX visible via HIP (saw: {[g[1] for g in gs]})'\n"
+                "ds = [g for g in gs if re.search(r'radeon(?:\\s*\\(tm\\)|™)?\\s+(?:rx|(?:ai\\s+)?pro)\\b', g[1], re.I)]\n"
+                "assert ds, f'No discrete Radeon RX/PRO visible via HIP (saw: {[g[1] for g in gs]})'\n"
                 "g = max(ds, key=lambda v: v[2])\n"
                 "torch.cuda.set_device(g[0])\n"
                 "x = torch.ones((256, 256), device='cuda:' + str(g[0]))\n"
