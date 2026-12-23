@@ -198,14 +198,62 @@ class _LineParser:
     _PROGRESS_RE = re.compile(r"\[progress\]\s+([0-9.]+)%\s+\(([0-9.]+)/([0-9.]+)\s+MB\)")
     _PREVIEW_RE = re.compile(r"\[preview\]\s+(\{.*\})")
     _ROUND_RE = re.compile(r"\bRound\s+(\d+)(?:/\d+)?\b")
+    _ROUND_DONE_RE = re.compile(
+        r"^(?:Round complete\. Next round in|Round failed \(\d+ in a row\)\. Retrying in)\s+(\d+)s\.\.\."
+    )
+    _UPLOAD_START_RE = re.compile(r"^Uploading\s+[0-9.]+\s+MB delta to server")
+    _UPLOAD_DONE_PREFIXES = (
+        "Submitted successfully!",
+        "Not counted by server",
+        "Upload failed:",
+        "Round lost",
+    )
+    _HANDOVER_DISCARD_PREFIX = "Coordinator refused this client; delta discarded"
+    _ACTIVE_STATUSES = ("downloading", "preparing", "training", "uploading")
+    _TASK_START_PREFIXES = (
+        "Checking weights on Hugging Face",
+        "Downloading weights from coordinator",
+        "[COHORT]",
+        "Previous upload still in progress",
+    )
     _LINE_RE = re.compile(r"^\d\d:\d\d:\d\d\s+\[(\w+)\]\s+(.*)$")
 
-    def __init__(self, emit, model_version="v1.6"):
+    def __init__(self, emit, model_version="v1.6", on_state_change=None):
         self.emit = emit
         self.model_version = model_version
         if model_version == "v1.7":
             tokenizer.start_v17_tokenizer_loader()
         self.round = 0
+        self._lock = threading.Lock()
+        self._on_state_change = on_state_change
+        self.in_task = False
+        self.delta_handover = False
+        self.upload_queued = False
+        self.upload_in_flight = False
+        self.between_since = None
+        self.between_wait = 0.0
+
+    def _notify_state(self):
+        if self._on_state_change is not None:
+            self._on_state_change()
+
+    def stop_after_ready(self, now=None, is_windows=None):
+        """Whether Burn is at a safe round boundary to honour stop_after_event."""
+        with self._lock:
+            if self.in_task or self.delta_handover:
+                return False
+            if not self.upload_queued and not self.upload_in_flight:
+                return True
+            # On POSIX, SIGINT exits the between-rounds sleep without taking a new task
+            # while Burn's uploader.finish(15s) gives the in-flight upload time to land.
+            if is_windows is None:
+                is_windows = os.name == "nt"
+            if not is_windows and self.between_since is not None:
+                now = time.monotonic() if now is None else now
+                grace = max(0.0, self.between_wait - 1.5)
+                if now - self.between_since >= grace:
+                    return True
+            return False
 
     def handle(self, line):
         m = self._LINE_RE.match(line)
@@ -214,6 +262,19 @@ class _LineParser:
         if m:
             st = m.group(1).lower()
             if st in ("waiting", "downloading", "preparing", "training", "uploading", "idle"):
+                with self._lock:
+                    if st in self._ACTIVE_STATUSES:
+                        self.in_task = True
+                        self.between_since = None
+                        self.between_wait = 0.0
+                        if st == "uploading":
+                            # Stays set across hand_over's Status::Waiting until Round complete/failed.
+                            self.delta_handover = True
+                    else:
+                        self.in_task = False
+                        self.between_since = None
+                        self.between_wait = 0.0
+                self._notify_state()
                 self.emit("status", st)
             return
         m = self._TRAIN_RE.search(msg)
@@ -221,6 +282,10 @@ class _LineParser:
             step, target, loss, tps, left = m.groups()
             if self.round == 0:
                 self.round = 1
+            with self._lock:
+                self.in_task = True
+                self.between_since = None
+                self.between_wait = 0.0
             self.emit(
                 "stats",
                 {
@@ -265,9 +330,51 @@ class _LineParser:
             except Exception:
                 pass
             return
+        state_changed = False
+        m = self._ROUND_DONE_RE.match(msg)
+        if m:
+            with self._lock:
+                self.in_task = False
+                if msg.startswith("Round complete."):
+                    if self.delta_handover:
+                        # Burn logs Round complete before tokio polls the spawned upload task.
+                        self.delta_handover = False
+                        self.upload_queued = True
+                else:
+                    # A later round failing never cancels a prior round's in-flight upload.
+                    self.delta_handover = False
+                self.between_since = time.monotonic()
+                self.between_wait = float(m.group(1))
+            state_changed = True
+        elif self._UPLOAD_START_RE.match(msg):
+            with self._lock:
+                self.delta_handover = False
+                self.upload_queued = False
+                self.upload_in_flight = True
+            state_changed = True
+        elif msg.startswith(self._UPLOAD_DONE_PREFIXES):
+            with self._lock:
+                self.upload_in_flight = False
+            state_changed = True
+        elif msg.startswith(self._HANDOVER_DISCARD_PREFIX):
+            with self._lock:
+                self.delta_handover = False
+            state_changed = True
+        elif msg.startswith(self._TASK_START_PREFIXES):
+            with self._lock:
+                self.in_task = True
+                self.between_since = None
+                self.between_wait = 0.0
+            state_changed = True
         m = self._ROUND_RE.search(msg)
         if m:
             self.round = int(m.group(1))
+            with self._lock:
+                self.between_since = None
+                self.between_wait = 0.0
+            state_changed = True
+        if state_changed:
+            self._notify_state()
         self.emit("log", msg)
 
 
@@ -338,27 +445,39 @@ def run_session(
         return 3
     emit("status", "waiting")
 
-    def _watch():
-        sent = False
-        while proc.poll() is None:
-            want = stop_event.is_set() or (stop_after_event is not None and stop_after_event.is_set())
-            if want and not sent:
-                sent = True
-                emit("log", "Stopping Burn at the next safe step...")
-                try:
-                    if os.name == "nt":
-                        proc.terminate()
-                    else:
-                        proc.send_signal(signal.SIGINT)
-                except Exception:
-                    try:
-                        proc.kill()
-                    except Exception:
-                        pass
-            time.sleep(0.15)
+    watch_wake = threading.Event()
+    done = threading.Event()
+    stopped_by_user = threading.Event()
+    parser = _LineParser(emit, "v1.7" if "--v17" in cmd else "v1.6", on_state_change=watch_wake.set)
 
-    threading.Thread(target=_watch, daemon=True, name="burn-stop-watch").start()
-    parser = _LineParser(emit, "v1.7" if "--v17" in cmd else "v1.6")
+    def _stop_proc(reason):
+        stopped_by_user.set()
+        emit("log", reason)
+        try:
+            if os.name == "nt":
+                proc.terminate()
+            else:
+                proc.send_signal(signal.SIGINT)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    def _watch():
+        while not done.is_set() and proc.poll() is None:
+            watch_wake.clear()
+            immediate = stop_event is not None and stop_event.is_set()
+            deferred = stop_after_event is not None and stop_after_event.is_set() and parser.stop_after_ready()
+            if immediate or deferred:
+                _stop_proc(
+                    "Stopping Burn at the next safe step..." if immediate else "Stopping Burn after the current task..."
+                )
+                return
+            watch_wake.wait(0.05)
+
+    watcher = threading.Thread(target=_watch, daemon=True, name="burn-stop-watch")
+    watcher.start()
     recent = []
     try:
         for raw in proc.stdout:
@@ -376,12 +495,15 @@ def run_session(
             parser.handle(line)
     finally:
         rc = proc.wait()
+        done.set()
+        watch_wake.set()
+        watcher.join(timeout=1.0)
         if log_file is not None:
             try:
                 log_file.close()
             except Exception:
                 pass
-    if rc not in (0, 2) and not stop_event.is_set():
+    if rc not in (0, 2) and not (stop_event is not None and stop_event.is_set()) and not stopped_by_user.is_set():
         text = "\n".join(recent).lower()
         oom = any(k in text for k in ("out of device memory", "out of memory", "cuda_error_out_of_memory", "bad_alloc"))
         if oom:

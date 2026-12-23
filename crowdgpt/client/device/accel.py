@@ -5,6 +5,8 @@ import os
 
 import torch
 
+from crowdgpt.client.device import device_state
+
 
 def _xpu_available():
     """Intel Arc / DC GPU. Modern PyTorch (>=2.4) supports XPU natively via
@@ -156,7 +158,25 @@ def _clear_accel_cache(device):
     gc.collect()
 
 
-def _bf16_emulated_rocm():
+def _rocm_device_index(device=None):
+    """Index of the active CUDA/ROCm training device, falling back to current_device() then 0."""
+    dev = device if device is not None else device_state.train_device
+    if isinstance(dev, int) and not isinstance(dev, bool):
+        return dev
+    if dev is not None and getattr(dev, "type", "cuda") == "cuda":
+        idx = getattr(dev, "index", None)
+        if isinstance(idx, int) and not isinstance(idx, bool):
+            return idx
+    try:
+        cur = torch.cuda.current_device()
+        if isinstance(cur, int) and not isinstance(cur, bool):
+            return cur
+    except Exception:
+        pass
+    return 0
+
+
+def _bf16_emulated_rocm(device=None):
     """True on ROCm GPUs where bf16 is software-emulated rather than native: RDNA1/RDNA2
     (gfx10xx — gfx1010..gfx1036) has no bf16 arithmetic in the ISA, so rocBLAS emulates the
     GEMMs and every bf16 elementwise op pays convert overhead. Measured on gfx1030 (PRO V620,
@@ -167,7 +187,8 @@ def _bf16_emulated_rocm():
     the faster, equally-valid path on gfx10xx, so autocast-bf16 is skipped there by default.
     CROWDGPT_AUTOCAST=bf16 forces bf16 anyway; CROWDGPT_AUTOCAST=fp32 forces fp32 everywhere."""
     try:
-        gfx = str(getattr(torch.cuda.get_device_properties(0), "gcnArchName", "") or "").split(":")[0]
+        idx = _rocm_device_index(device)
+        gfx = str(getattr(torch.cuda.get_device_properties(idx), "gcnArchName", "") or "").split(":")[0]
     except Exception:
         return False
     return gfx.startswith("gfx10")

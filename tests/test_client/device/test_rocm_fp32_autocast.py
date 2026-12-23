@@ -102,6 +102,44 @@ class PickAutocastTest(unittest.TestCase):
         self.assertFalse(self.picks_bf16("ROCM", arch="gfx1030", bf16=False))
         self.assertFalse(self.picks_bf16("ROCM", arch="gfx1100", bf16=False))
 
+    def test_multi_gpu_inspects_selected_train_device_not_device_zero(self):
+        # Ryzen iGPU (gfx1036) at cuda:0 + discrete RDNA3 (gfx1100) at cuda:1:
+        # training on cuda:1 must keep bf16 rather than reading cuda:0's ISA.
+        arches = {0: "gfx1036:xnack-", 1: "gfx1100"}
+        seen = []
+        client.torch.cuda = SimpleNamespace(
+            is_available=lambda: True,
+            is_bf16_supported=lambda: True,
+            current_device=lambda: 0,
+            get_device_properties=lambda idx=0: (seen.append(idx), SimpleNamespace(gcnArchName=arches[idx]))[1],
+        )
+        with mock.patch.object(client.device_state, "train_device", SimpleNamespace(type="cuda", index=1)):
+            use, _dtype = client.accel._pick_autocast("ROCM")
+        self.assertTrue(use)
+        self.assertEqual(seen, [1])
+
+        seen.clear()
+        with mock.patch.object(client.device_state, "train_device", SimpleNamespace(type="cuda", index=0)):
+            use, _dtype = client.accel._pick_autocast("ROCM")
+        self.assertFalse(use)
+        self.assertEqual(seen, [0])
+
+    def test_rocm_device_index_handles_device_types_and_mock_cuda(self):
+        with mock.patch.object(client.device_state, "train_device", None):
+            client.torch.cuda = SimpleNamespace(current_device=lambda: 3)
+            self.assertEqual(client.accel._rocm_device_index(1), 1)
+            self.assertEqual(client.accel._rocm_device_index(SimpleNamespace(type="cuda", index=2)), 2)
+            self.assertEqual(client.accel._rocm_device_index(SimpleNamespace(index=4)), 4)
+            self.assertEqual(client.accel._rocm_device_index(SimpleNamespace(type="cpu", index=None)), 3)
+            self.assertEqual(client.accel._rocm_device_index(True), 3)
+            self.assertEqual(client.accel._rocm_device_index(None), 3)
+
+            # MagicMock (from stub_client) or missing current_device falls back to 0.
+            client.torch.cuda = mock.MagicMock()
+            self.assertEqual(client.accel._rocm_device_index(None), 0)
+            client.torch.cuda = SimpleNamespace()
+            self.assertEqual(client.accel._rocm_device_index(None), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -338,43 +338,52 @@ def _rewrite_windows_keep_data_finish(app: Path, log) -> None:
         log(f"  could not update the Settings uninstall entry ({exc})")
 
 
+def _windows_cmd_escape(path: Path) -> str:
+    """Escape literal % signs so a path embedded in a .cmd file is not expanded as a variable."""
+    return str(path).replace("%", "%%")
+
+
 def _windows_self_delete(app: Path, extra: list[Path], log, keep=None) -> None:
     """A running interpreter cannot delete its own venv on Windows.
 
-    Hand the deletion to a detached cmd.exe that waits for this process to exit and then
+    Hand the deletion to a hidden cmd.exe that waits for this process to exit and then
     retries rmdir a few times (antivirus and the file indexer keep handles open for a
     second or two). With keep (top-level names to preserve), only the other children are
     deleted and the app directory itself survives, like the POSIX `_rm(app, keep, ...)`.
     """
     keep = set(keep or ())
     script = Path(tempfile.gettempdir()) / f"crowdgpt-uninstall-{os.getpid()}.cmd"
-    lines = ["@echo off", "ping -n 3 127.0.0.1 >nul"]
+    # chcp 65001 switches cmd.exe to UTF-8 so non-ASCII user profiles (e.g. Müller) work;
+    # CREATE_NO_WINDOW gives cmd.exe a hidden console so chcp succeeds (DETACHED_PROCESS has none).
+    lines = ["@echo off", "setlocal disabledelayedexpansion", "chcp 65001 >nul", "ping -n 3 127.0.0.1 >nul"]
+    app_cmd = _windows_cmd_escape(app)
     if keep:
         targets = [child for child in sorted(app.iterdir()) if child.name not in keep]
         for _ in range(5):
             for target in targets:
+                target_cmd = _windows_cmd_escape(target)
                 if target.is_dir() and not target.is_symlink():
-                    lines.append(f'if exist "{target}" rmdir /s /q "{target}" 2>nul')
+                    lines.append(f'if exist "{target_cmd}" rmdir /s /q "{target_cmd}" 2>nul')
                 else:
-                    lines.append(f'if exist "{target}" del /f /q "{target}" 2>nul')
+                    lines.append(f'if exist "{target_cmd}" del /f /q "{target_cmd}" 2>nul')
             lines.append("ping -n 2 127.0.0.1 >nul")
     else:
         for _ in range(1, 6):
-            lines.append(f'rmdir /s /q "{app}" 2>nul')
-            lines.append(f'if not exist "{app}" goto shortcuts')
+            lines.append(f'rmdir /s /q "{app_cmd}" 2>nul')
+            lines.append(f'if not exist "{app_cmd}" goto shortcuts')
             lines.append("ping -n 2 127.0.0.1 >nul")
         lines.append(":shortcuts")
     for p in extra:
         suffix = p.suffix.lower()
         if suffix == ".lnk" or (not keep and suffix == ".cmd"):
-            lines.append(f'del /q "{p}" 2>nul')
+            lines.append(f'del /q "{_windows_cmd_escape(p)}" 2>nul')
     if not keep:
         lines.append(
             'reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CrowdGPT" /f >nul 2>&1'
         )
     lines.append('del /q "%~f0"')
-    script.write_text("\r\n".join(lines) + "\r\n", encoding="ascii")
-    flags = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+    script.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
+    flags = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
     subprocess.Popen(["cmd.exe", "/c", str(script)], creationflags=flags, close_fds=True, cwd=tempfile.gettempdir())
     log(
         "  a background job removes the remaining files in a few seconds"
@@ -514,17 +523,27 @@ def gui() -> int | None:
     buttons = tk.Frame(root)
     buttons.pack(fill="x", padx=16, pady=(0, 14))
 
+    exit_code = 1
+
     def do_it() -> None:
+        nonlocal exit_code
         if not messagebox.askyesno("Uninstall CrowdGPT", "Delete CrowdGPT now?\n\nThis cannot be undone."):
             return
         uninstall_btn.configure(state="disabled")
         cancel_btn.configure(state="disabled")
         emit(f"Removing {app} …")
         try:
-            remove(keep_data=keep_var.get(), log=emit)
+            rc = remove(keep_data=keep_var.get(), log=emit)
         except Exception as exc:  # keep the window open on failure
+            exit_code = 1
             emit(f"Error: {exc}")
             messagebox.showerror("Uninstall failed", str(exc))
+            uninstall_btn.configure(state="normal")
+            cancel_btn.configure(state="normal")
+            return
+        exit_code = rc
+        if rc != 0:
+            messagebox.showerror("Uninstall failed", f"Could not remove {app} (exit code {rc}).")
             uninstall_btn.configure(state="normal")
             cancel_btn.configure(state="normal")
             return
@@ -537,7 +556,7 @@ def gui() -> int | None:
     cancel_btn.pack(side="right", padx=(0, 8))
 
     root.mainloop()
-    return 0
+    return exit_code
 
 
 # ────────────────────────────── cli ──────────────────────────────

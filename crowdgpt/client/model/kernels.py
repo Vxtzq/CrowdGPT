@@ -847,8 +847,11 @@ except AttributeError:  # torch < 2.3: nothing can be compiling
 
 
 _ROCM_SDPA_DEFAULT = None
+_ROCM_SDPA_DEVICE = None
 _ROCM_GFX = None
+_ROCM_GFX_DEVICE = None
 _ROCM_CHUNK_CS = None
+_ROCM_CHUNK_DEVICE = None
 
 
 def _rocm_device_gfx(device):
@@ -860,12 +863,14 @@ def _rocm_device_gfx(device):
 
 
 def _rocm_gfx():
-    """Device 0's ROCm target, bare and lower-cased ("gfx1030"), or "" if there
-    is no ROCm GPU. gcnArchName carries a feature suffix ("gfx1030:sramecc+:
+    """Active training GPU's ROCm target, bare and lower-cased ("gfx1030"), or ""
+    if there is no ROCm GPU. gcnArchName carries a feature suffix ("gfx1030:sramecc+:
     xnack-"); the suffix is stripped so callers can match the target exactly."""
-    global _ROCM_GFX
-    if _ROCM_GFX is None:
-        _ROCM_GFX = _rocm_device_gfx(0)
+    global _ROCM_GFX, _ROCM_GFX_DEVICE
+    idx = accel._rocm_device_index()
+    if _ROCM_GFX is None or (_ROCM_GFX_DEVICE is not None and _ROCM_GFX_DEVICE != idx):
+        _ROCM_GFX = _rocm_device_gfx(idx)
+        _ROCM_GFX_DEVICE = idx
     return _ROCM_GFX
 
 
@@ -884,8 +889,9 @@ def _rocm_chunk_cs():
     is launch-bound and a regression there. gfx1201 also uses 256 rows for
     4096-token FP32 attention. `CROWDGPT_ATTN_CHUNK` overrides.
     """
-    global _ROCM_CHUNK_CS
-    if _ROCM_CHUNK_CS is not None:
+    global _ROCM_CHUNK_CS, _ROCM_CHUNK_DEVICE
+    idx = accel._rocm_device_index()
+    if _ROCM_CHUNK_CS is not None and (_ROCM_CHUNK_DEVICE is None or _ROCM_CHUNK_DEVICE == idx):
         return _ROCM_CHUNK_CS
     cs = 0
     try:
@@ -901,6 +907,7 @@ def _rocm_chunk_cs():
         else:
             cs = 64
     _ROCM_CHUNK_CS = cs
+    _ROCM_CHUNK_DEVICE = idx
     return cs
 
 
@@ -917,8 +924,9 @@ def _rocm_sdpa_default():
     through `CROWDGPT_ROCM_SDPA=0` until someone measures them. Other ROCm parts
     keep SDPA. `CROWDGPT_ROCM_SDPA` overrides either way.
     """
-    global _ROCM_SDPA_DEFAULT
-    if _ROCM_SDPA_DEFAULT is not None:
+    global _ROCM_SDPA_DEFAULT, _ROCM_SDPA_DEVICE
+    idx = accel._rocm_device_index()
+    if _ROCM_SDPA_DEFAULT is not None and (_ROCM_SDPA_DEVICE is None or _ROCM_SDPA_DEVICE == idx):
         return _ROCM_SDPA_DEFAULT
     val = "1"
     gfx = _rocm_gfx()
@@ -927,4 +935,5 @@ def _rocm_sdpa_default():
     elif gfx == "gfx1030":
         val = "0"  # the measured RDNA2 part: chunked first, SDPA as fallback
     _ROCM_SDPA_DEFAULT = val
+    _ROCM_SDPA_DEVICE = idx
     return val

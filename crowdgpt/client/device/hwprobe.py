@@ -230,14 +230,17 @@ def _hw_probe_subprocess(timeout_s=None, warm=False, gpu=None):
         timeout_s = float(timeout_s if timeout_s is not None else os.environ.get("CROWDGPT_HW_PROBE_TIMEOUT", "180"))
     except (TypeError, ValueError):
         timeout_s = 180.0
+    probe_env = {"CROWDGPT_DISABLE_BNB": os.environ.get("CROWDGPT_DISABLE_BNB", "0")}
+    alloc_conf = os.environ.get("PYTORCH_CUDA_ALLOC_CONF")
+    if alloc_conf:
+        probe_env["PYTORCH_CUDA_ALLOC_CONF"] = alloc_conf
+    elif getattr(getattr(torch, "version", None), "hip", None):
+        probe_env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:False"
     cfg = {
         "warm": bool(warm),
         "bnb": os.environ.get("CROWDGPT_DISABLE_BNB") != "1",
         "gpu": gpu if gpu is not None else (gpu_pin._load_saved_gpu_idx() or 0),
-        "env": {
-            "PYTORCH_CUDA_ALLOC_CONF": os.environ.get("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True"),
-            "CROWDGPT_DISABLE_BNB": os.environ.get("CROWDGPT_DISABLE_BNB", "0"),
-        },
+        "env": probe_env,
     }
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -288,7 +291,10 @@ def _hw_probe_subprocess(timeout_s=None, warm=False, gpu=None):
                         return d
                 except Exception:
                     pass
-        if extra:
+        # Only fall back to `-I` when the non-isolated child exited normally without a
+        # verdict (e.g. broken PYTHONPATH or user site); a signal/native crash means
+        # Python started and hit a driver crash, so preserve its exit code instead.
+        if not extra and proc.returncode is not None and 0 <= proc.returncode < 0x80000000:
             continue
         return None
     return None
