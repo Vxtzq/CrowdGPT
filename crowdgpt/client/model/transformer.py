@@ -36,7 +36,11 @@ class SotaGPT(nn.Module):
             u8 = (
                 u8_override
                 if u8_override is not None
-                else (optim_capability.has_bitsandbytes() and device is not None and device.type in ("cuda",))
+                else (
+                    optim_capability._optimizer_8bit_available(bn)
+                    and device is not None
+                    and device.type in ("cuda", "mps")
+                )
             )
             head_gpu, gpu_layers, self.loss_chunk_hint = placement._plan_placement(
                 device,
@@ -58,7 +62,11 @@ class SotaGPT(nn.Module):
         _u8 = (
             u8_override
             if u8_override is not None
-            else (optim_capability.has_bitsandbytes() and device is not None and device.type in ("cuda", "rocm"))
+            else (
+                optim_capability._optimizer_8bit_available(bn)
+                and device is not None
+                and device.type in ("cuda", "rocm", "mps")
+            )
         )
         # Caching streamed parameter copies removes the duplicate H2D copy that
         # checkpoint recompute would otherwise repeat. It costs ~849 MB on the

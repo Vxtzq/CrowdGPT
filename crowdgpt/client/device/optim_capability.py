@@ -73,7 +73,40 @@ def _bnb_optimizer_works():
     return bool(_BNB_SELFTEST)
 
 
+_MPS_8BIT_SELFTEST = None
+
+
+def _mps_optimizer_8bit_works():
+    """True when the Metal blockwise 8-bit AdamW kernel is enabled and MPS is available."""
+    global _MPS_8BIT_SELFTEST
+    raw = (os.environ.get("CROWDGPT_MPS_ADAMW8BIT") or "").strip().lower()
+    if raw in ("0", "false", "no", "off"):
+        return False
+    if _MPS_8BIT_SELFTEST is not None:
+        return bool(_MPS_8BIT_SELFTEST)
+    d = hwprobe._HW_PROBE.get("data")
+    if d is not None and isinstance(d.get("available"), dict) and "mps" in d["available"]:
+        ok = bool(d["available"]["mps"]) and hasattr(torch, "mps") and hasattr(torch.mps, "compile_shader")
+        _MPS_8BIT_SELFTEST = ok
+        return ok
+    if device_state._GUI_MODE:
+        return False
+    try:
+        ok = bool(
+            hasattr(torch, "mps")
+            and hasattr(torch.mps, "compile_shader")
+            and hasattr(torch.backends, "mps")
+            and torch.backends.mps.is_available()
+        )
+    except Exception:
+        ok = False
+    _MPS_8BIT_SELFTEST = ok
+    return ok
+
+
 def _optimizer_8bit_available(backend):
+    if backend == "MPS":
+        return _mps_optimizer_8bit_works()
     if backend not in ("CUDA", "ROCM"):
         return False
     # Both backends go through the same verdict: an importable bitsandbytes whose AdamW8bit
