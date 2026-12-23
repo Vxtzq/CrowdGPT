@@ -60,6 +60,11 @@ def _v17_step_up_checkpointing(model, emit):
         for p in model.parameters(): p.grad = None
         emit('log', f"   enabled CrowdV17 loss checkpointing ({cur_ckpt}/{eff} blocks + loss); retrying same batch")
         return True
+    if getattr(model, "_allow_bf16_saved_acts", False) and not getattr(model, "bf16_saved_acts", False):
+        model.bf16_saved_acts = True
+        for p in model.parameters(): p.grad = None
+        emit('log', "   enabled CrowdV17 bf16 saved-activation compression; retrying same batch")
+        return True
     if cur_ckpt < eff:
         half = eff // 2
         min_step = max(1, eff // 4)

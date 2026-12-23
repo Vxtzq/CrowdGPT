@@ -8,7 +8,7 @@ from crowdgpt.client.training import mtp_hook, paradigm_hook
 
 def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
                  u8_override=None, act_bytes_override=None, force_head_cpu=False, optim_offload=False,
-                 autocast=None, model_cfg=None, deltanet_kernel=None):
+                 autocast=None, model_cfg=None, deltanet_kernel=None, allow_bf16_saved_acts=True):
     # autocast: what the round trains with (None = this backend's native choice). The compile
     # warm-up must use it: a cohort that forces fp32 would otherwise warm up a bf16 graph.
     # Before the weights land on the device, so the check has memory to spare. Cached per device.
@@ -17,7 +17,8 @@ def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
         model = crowd_v17.CrowdV17(bn, device, model_cfg=model_cfg, gpu_layers=None, bs=bs, sl=sl,
                                    u8_override=u8_override, act_bytes_override=act_bytes_override,
                                    force_head_cpu=force_head_cpu, optim_offload=optim_offload,
-                                   deltanet_kernel=deltanet_kernel)
+                                   deltanet_kernel=deltanet_kernel,
+                                   allow_bf16_saved_acts=allow_bf16_saved_acts)
     else:
         model = transformer.SotaGPT(bn, device, gpu_layers=None, bs=bs, sl=sl,
                         u8_override=u8_override, act_bytes_override=act_bytes_override,
@@ -41,7 +42,7 @@ def _build_model(bn, device, iw, ie, emit, bs=1, sl=config.MAX_SEQ_LEN,
 
 
 def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, predegrade, offload, cohort_mode, cc_bs, autocast=None,
-                         model_cfg=None, deltanet_kernel=None):
+                         model_cfg=None, deltanet_kernel=None, allow_bf16_saved_acts=True):
     """Build the model, halving the batch size on out-of-memory unless the pool fixes it.
 
     Returns (model, batch size). The model is None when the round has to be skipped.
@@ -55,6 +56,7 @@ def build_with_oom_retry(iw, ie, emit, bs, sl, u8_override, act_bytes_override, 
                 u8_override=u8_override, act_bytes_override=act_bytes_override,
                 force_head_cpu=predegrade, optim_offload=offload, autocast=autocast,
                 model_cfg=model_cfg, deltanet_kernel=deltanet_kernel,
+                allow_bf16_saved_acts=allow_bf16_saved_acts,
             )
             break
         except RuntimeError as e:
