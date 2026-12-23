@@ -32,6 +32,7 @@ import sys
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
+
 def load_client_module(repo_root: str | Path = REPO) -> object:
     """Import ``client.py`` once.
 
@@ -97,8 +98,14 @@ def set_vram_budget(client, backend: str, vram: str | None) -> float:
     return gb
 
 
-def build(preset: str, seq: int | None, batch: int | None, layers: int | None,
-          device: str | None = None, vram: str | None = None) -> tuple[object, torch.device, str, dict]:
+def build(
+    preset: str,
+    seq: int | None,
+    batch: int | None,
+    layers: int | None,
+    device: str | None = None,
+    vram: str | None = None,
+) -> tuple[object, torch.device, str, dict]:
     client = load_client_module(REPO)
     cfg = dict(PRESETS[preset])
     dev, backend = client.hardware.detect_training_backend(device)
@@ -116,14 +123,27 @@ def build(preset: str, seq: int | None, batch: int | None, layers: int | None,
     # Same call as client.model_build._build_model: compilation is always on.
     client.compiling._apply_block_compile(model, bs, sl, autocast)
     report = client.kernel_select._ATTN_REPORT.get(client.kernel_select._attn_key(dev), {})
-    return model, dev, backend, {"seq": sl, "batch": bs, "preset": preset, "layers": len(model.blocks),
-                                 "trimmedLayers": trimmed, "attention": attention,
-                                 "attentionPolicy": report.get("policy"), "attentionTried": report.get("tried"),
-                                 "compile": getattr(model, "_compile_status", "off"),
-                                 "compiledBlocks": len(getattr(model, "_compiled_blocks", ())),
-                                 "vramBudgetGb": budget, "gpuLayers": model.gpu_layers,
-                                 "headOnGpu": bool(model.head_on_gpu),
-                                 "lossCheckpointing": bool(getattr(model, "use_loss_ckpt", True))}
+    return (
+        model,
+        dev,
+        backend,
+        {
+            "seq": sl,
+            "batch": bs,
+            "preset": preset,
+            "layers": len(model.blocks),
+            "trimmedLayers": trimmed,
+            "attention": attention,
+            "attentionPolicy": report.get("policy"),
+            "attentionTried": report.get("tried"),
+            "compile": getattr(model, "_compile_status", "off"),
+            "compiledBlocks": len(getattr(model, "_compiled_blocks", ())),
+            "vramBudgetGb": budget,
+            "gpuLayers": model.gpu_layers,
+            "headOnGpu": bool(model.head_on_gpu),
+            "lossCheckpointing": bool(getattr(model, "use_loss_ckpt", True)),
+        },
+    )
 
 
 def default_accum(bs: int, sl: int) -> int:
@@ -132,8 +152,9 @@ def default_accum(bs: int, sl: int) -> int:
     return max(1, round(131072 / (bs * sl)))
 
 
-def micro_step(model, client, sl: int, bs: int, autocast: tuple[bool, torch.dtype], loss_chunk: int,
-               accum: int) -> float:
+def micro_step(
+    model, client, sl: int, bs: int, autocast: tuple[bool, torch.dtype], loss_chunk: int, accum: int
+) -> float:
     """One micro-step as the client runs it: host batches, loss scaled by 1/accum, gradients
     accumulated, no optimizer step."""
     x = torch.randint(0, client.config.VOCAB_SIZE, (bs, sl))
@@ -149,13 +170,15 @@ def window_end(model, client, dev, ob, oe, guard) -> float:
     _sync(dev)
     start = time.perf_counter()
     guard.step(model, ob, oe)
-    ob.zero_grad(set_to_none=True); oe.zero_grad(set_to_none=True)
+    ob.zero_grad(set_to_none=True)
+    oe.zero_grad(set_to_none=True)
     _sync(dev)
     return time.perf_counter() - start
 
 
-def run(model, client, dev, backend, sl: int, bs: int, steps: int, warmup: int, loss_chunk: int,
-        accum: int = 1) -> dict:
+def run(
+    model, client, dev, backend, sl: int, bs: int, steps: int, warmup: int, loss_chunk: int, accum: int = 1
+) -> dict:
     """Throughput of the client's training loop.
 
     The client steps the optimizer once per ``accum`` micro-steps. Timing a whole window would
@@ -165,11 +188,12 @@ def run(model, client, dev, backend, sl: int, bs: int, steps: int, warmup: int, 
     autocast = client.accel._pick_autocast(backend)
     ob, oe = client.adamw._build_optimizers(model, 1e-4)
     guard = client.guard._NonFiniteGuard()
-    ob.zero_grad(set_to_none=True); oe.zero_grad(set_to_none=True)
+    ob.zero_grad(set_to_none=True)
+    oe.zero_grad(set_to_none=True)
     if warmup:
         for _ in range(warmup):
             micro_step(model, client, sl, bs, autocast, loss_chunk, accum)
-        window_end(model, client, dev, ob, oe, guard)      # allocates the Adam state
+        window_end(model, client, dev, ob, oe, guard)  # allocates the Adam state
     _sync(dev)
     start = time.perf_counter()
     losses = [micro_step(model, client, sl, bs, autocast, loss_chunk, accum) for _ in range(steps)]
@@ -205,8 +229,10 @@ def parse_compare_attn(client, spec: str) -> list[str]:
     kernels = [k.strip() for k in spec.split(",") if k.strip()]
     unknown = [k for k in kernels if k not in client.kernels._ATTN_KERNELS]
     if unknown:
-        raise SystemExit(f"--compare-attn: unknown kernel(s) {', '.join(unknown)}; "
-                         f"known: {', '.join(sorted(client.kernels._ATTN_KERNELS))}")
+        raise SystemExit(
+            f"--compare-attn: unknown kernel(s) {', '.join(unknown)}; "
+            f"known: {', '.join(sorted(client.kernels._ATTN_KERNELS))}"
+        )
     if len(kernels) < 2:
         raise SystemExit("--compare-attn needs at least two kernels, e.g. sdpa,sdpa_chunkbwd")
     return kernels
@@ -216,7 +242,7 @@ def use_attention(client, model, kernel: str) -> None:
     """Make the forward run ``kernel``: set it for the device the blocks' tensors live on."""
     dev = next(model.blocks[0].parameters()).device
     client.kernel_select._ATTN_CHOICE[client.kernel_select._attn_key(dev)] = kernel
-    torch._dynamo.reset()            # compiled blocks baked in the old kernel; retrace on next call
+    torch._dynamo.reset()  # compiled blocks baked in the old kernel; retrace on next call
 
 
 def summarize_compare(runs: dict[str, list[float]], baseline: str) -> dict:
@@ -225,47 +251,79 @@ def summarize_compare(runs: dict[str, list[float]], baseline: str) -> dict:
     out = {name: {"median": float(np.median(v)), "spread": float(max(v) - min(v))} for name, v in runs.items()}
     base = out[baseline]
     for name, s in out.items():
-        if name == baseline: continue
+        if name == baseline:
+            continue
         diff = s["median"] - base["median"]
         s["deltaPct"] = round(100 * diff / base["median"], 2)
         s["conclusive"] = abs(diff) >= 3 * max(s["spread"], base["spread"])
     return out
 
 
-def compare_attention(model, client, dev, backend, sl: int, bs: int, kernels: list[str], *,
-                      rounds: int, steps: int, warmup: int, loss_chunk: int, accum: int = 1) -> dict:
+def compare_attention(
+    model,
+    client,
+    dev,
+    backend,
+    sl: int,
+    bs: int,
+    kernels: list[str],
+    *,
+    rounds: int,
+    steps: int,
+    warmup: int,
+    loss_chunk: int,
+    accum: int = 1,
+) -> dict:
     """Time each kernel ``rounds`` times, interleaved (A B A B), in one process.
 
     Each arm records which kernels the forward actually called; an arm that ran
     anything else is an error, not a result.
     """
-    runs = {k: [] for k in kernels}; seen = {k: set() for k in kernels}
+    runs = {k: [] for k in kernels}
+    seen = {k: set() for k in kernels}
     real = dict(client.kernels._ATTN_KERNELS)
+
+    def tap(name, fn, calls):
+        def wrapped(*a, **k):
+            calls.add(name)
+            return fn(*a, **k)
+
+        return wrapped
+
     try:
         for _ in range(rounds):
             for kernel in kernels:
                 calls = set()
                 for name, fn in real.items():
-                    client.kernels._ATTN_KERNELS[name] = (lambda name, fn: lambda *a, **k: (calls.add(name), fn(*a, **k))[1])(name, fn)
+                    client.kernels._ATTN_KERNELS[name] = tap(name, fn, calls)
                 use_attention(client, model, kernel)
                 res = run(model, client, dev, backend, sl, bs, steps, warmup, loss_chunk, accum=accum)
                 if calls != {kernel}:
                     raise RuntimeError(f"--compare-attn: the {kernel} arm ran {sorted(calls) or 'no kernel'}")
-                runs[kernel].append(res["tokensPerSecond"]); seen[kernel] |= calls
+                runs[kernel].append(res["tokensPerSecond"])
+                seen[kernel] |= calls
     finally:
         client.kernels._ATTN_KERNELS.update(real)
         torch._dynamo.reset()
-    return {"rounds": rounds, "steps": steps, "warmup": warmup, "runs": runs,
-            "kernelsSeen": {k: sorted(v) for k, v in seen.items()},
-            "summary": summarize_compare(runs, baseline=kernels[0])}
+    return {
+        "rounds": rounds,
+        "steps": steps,
+        "warmup": warmup,
+        "runs": runs,
+        "kernelsSeen": {k: sorted(v) for k, v in seen.items()},
+        "summary": summarize_compare(runs, baseline=kernels[0]),
+    }
 
 
 def format_compare(cmp: dict) -> str:
     lines = [f"{'kernel':16}{'runs (tok/s)':>26}{'median':>10}{'spread':>9}  vs first"]
     for name, s in cmp["summary"].items():
         runs = ", ".join(f"{t:.1f}" for t in cmp["runs"][name])
-        verdict = "" if "deltaPct" not in s else \
-            f"{s['deltaPct']:+.1f}%  {'conclusive' if s['conclusive'] else 'inconclusive (within 3x the noise)'}"
+        verdict = (
+            ""
+            if "deltaPct" not in s
+            else f"{s['deltaPct']:+.1f}%  {'conclusive' if s['conclusive'] else 'inconclusive (within 3x the noise)'}"
+        )
         lines.append(f"{name:16}{runs:>26}{s['median']:10.1f}{s['spread']:9.1f}  {verdict}")
     return "\n".join(lines)
 
@@ -288,11 +346,14 @@ def timed_splitk_backward(client, dev, sink: dict):
 
     def backward(ctx, g):
         x, w = ctx.saved_tensors
-        _sync(dev); t0 = time.perf_counter()
+        _sync(dev)
+        t0 = time.perf_counter()
         gx = client.head_projection._splitk_grad_x(g, w) if ctx.needs_input_grad[0] else None
-        _sync(dev); t1 = time.perf_counter()
+        _sync(dev)
+        t1 = time.perf_counter()
         gw = g.reshape(-1, g.shape[-1]).t() @ x.reshape(-1, x.shape[-1]) if ctx.needs_input_grad[1] else None
-        _sync(dev); t2 = time.perf_counter()
+        _sync(dev)
+        t2 = time.perf_counter()
         sink["head.bwd.gradInput"] += t1 - t0
         sink["head.bwd.gradWeight"] += t2 - t1
         sink["calls"] += 1
@@ -347,34 +408,47 @@ def profile(model, client, dev, backend, sl: int, bs: int, steps: int, loss_chun
     model.embed, model.run_blocks = embed, run_blocks
     split_cls.backward = staticmethod(timed_backward)
     try:
-        for i in range(steps + 1):            # the first step is a warm-up and is not counted
+        for i in range(steps + 1):  # the first step is a warm-up and is not counted
             if i == 1:
-                for k in acc: acc[k] = 0.0
-                for k in ("head.bwd.gradInput", "head.bwd.gradWeight"): head_split[k] = 0.0
+                for k in acc:
+                    acc[k] = 0.0
+                for k in ("head.bwd.gradInput", "head.bwd.gradWeight"):
+                    head_split[k] = 0.0
                 head_split["calls"] = 0
             x = torch.randint(0, client.config.VOCAB_SIZE, (bs, sl), device=dev)
             y = torch.randint(0, client.config.VOCAB_SIZE, (bs, sl), device=dev)
-            _sync(dev); clock["t"] = time.perf_counter()
+            _sync(dev)
+            clock["t"] = time.perf_counter()
             loss, _ = client.cross_entropy._fwl(model, x, y, sl, autocast[0], autocast[1], 1.0, False, loss_chunk)
             mark("head.fwd")
             loss.backward()
             mark("embed.bwd")
-            ob.step(); mark("optim.base")
-            oe.step(); mark("optim.engram")
-            ob.zero_grad(set_to_none=True); oe.zero_grad(set_to_none=True); mark("zero_grad")
+            ob.step()
+            mark("optim.base")
+            oe.step()
+            mark("optim.engram")
+            ob.zero_grad(set_to_none=True)
+            oe.zero_grad(set_to_none=True)
+            mark("zero_grad")
     finally:
         split_cls.backward = orig_backward
-        del model.embed, model.run_blocks     # back to the class methods
+        del model.embed, model.run_blocks  # back to the class methods
 
     total = sum(acc.values()) or 1e-9
-    phases = {name: {"msPerStep": round(1000 * acc[name] / steps, 2),
-                     "pct": round(100 * acc[name] / total, 1), "what": what}
-              for name, what in PROFILE_PHASES}
-    out = {"steps": steps, "msPerStepProfiled": round(1000 * total / steps, 2), "phases": phases,
-           "note": "device synchronised at every boundary; shares are meaningful, totals run slightly high"}
+    phases = {
+        name: {"msPerStep": round(1000 * acc[name] / steps, 2), "pct": round(100 * acc[name] / total, 1), "what": what}
+        for name, what in PROFILE_PHASES
+    }
+    out = {
+        "steps": steps,
+        "msPerStepProfiled": round(1000 * total / steps, 2),
+        "phases": phases,
+        "note": "device synchronised at every boundary; shares are meaningful, totals run slightly high",
+    }
     if head_split["calls"]:
-        out["headBackwardSplit"] = {k: round(1000 * head_split[k] / steps, 2)
-                                    for k in ("head.bwd.gradInput", "head.bwd.gradWeight")}
+        out["headBackwardSplit"] = {
+            k: round(1000 * head_split[k] / steps, 2) for k in ("head.bwd.gradInput", "head.bwd.gradWeight")
+        }
         out["headBackwardSplit"]["unit"] = "ms per step"
     return out
 
@@ -386,8 +460,10 @@ def format_profile(prof: dict) -> str:
         lines.append(f"  {name:<13} {row['msPerStep']:>9.1f} ms {row['pct']:>5.1f}%  {bar}")
     split = prof.get("headBackwardSplit")
     if split:
-        lines.append(f"  head.bwd split: input grad (split-K) {split['head.bwd.gradInput']:.1f} ms, "
-                     f"weight grad {split['head.bwd.gradWeight']:.1f} ms")
+        lines.append(
+            f"  head.bwd split: input grad (split-K) {split['head.bwd.gradInput']:.1f} ms, "
+            f"weight grad {split['head.bwd.gradWeight']:.1f} ms"
+        )
     return "\n".join(lines)
 
 
@@ -403,7 +479,8 @@ def overheads(model, client, dev, backend, sl: int, bs: int, steps: int, loss_ch
     if out["withoutCheckpointing"]:
         # Positive means checkpointing costs throughput (the expected sign).
         out["checkpointingCostPct"] = round(
-            100.0 * (out["withoutCheckpointing"] - out["withCheckpointing"]) / out["withoutCheckpointing"], 1)
+            100.0 * (out["withoutCheckpointing"] - out["withCheckpointing"]) / out["withoutCheckpointing"], 1
+        )
     return out
 
 
@@ -423,30 +500,52 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", default=None, help="cpu / cuda / rocm (default: auto)")
     parser.add_argument("--preset", choices=sorted(PRESETS), default="real")
-    parser.add_argument("--steps", type=int, default=None, help="timed steps (default 10; 3 per arm with --compare-attn)")
-    parser.add_argument("--warmup", type=int, default=None, help="untimed steps first (default 2; 1 per arm with --compare-attn)")
+    parser.add_argument(
+        "--steps", type=int, default=None, help="timed steps (default 10; 3 per arm with --compare-attn)"
+    )
+    parser.add_argument(
+        "--warmup", type=int, default=None, help="untimed steps first (default 2; 1 per arm with --compare-attn)"
+    )
     parser.add_argument("--seq", type=int, default=None)
     parser.add_argument("--batch", type=int, default=None)
     parser.add_argument("--loss-chunk", type=int, default=None)
-    parser.add_argument("--accum", type=int, default=None,
-                        help="micro-steps per optimizer step (default: the client's, 131072 tokens; "
-                             "a cohort's coordinator may set another)")
+    parser.add_argument(
+        "--accum",
+        type=int,
+        default=None,
+        help="micro-steps per optimizer step (default: the client's, 131072 tokens; "
+        "a cohort's coordinator may set another)",
+    )
     parser.add_argument("--layers", type=int, default=None, help="trim blocks after build (smoke tests only)")
     parser.add_argument("--overheads", action="store_true", help="also measure checkpointing cost")
-    parser.add_argument("--attn", default=None,
-                        help="attention policy: auto / fastest / legacy / sdpa / sdpa_expanded / chunked "
-                             "(sets CROWDGPT_ATTN)")
-    parser.add_argument("--profile", action="store_true",
-                        help="also break a step into phases (embed / blocks / head / optimizer); "
-                             "table on stderr, numbers under \"profile\" in the JSON")
-    parser.add_argument("--vram", default=None, metavar="auto|GB",
-                        help="memory budget for placement and checkpointing: 'auto' detects it like the "
-                             "client, a number sets it (default: the client's built-in 12 GB)")
-    parser.add_argument("--no-ckpt", action="store_true",
-                        help="force activation checkpointing off (only if the model fits)")
-    parser.add_argument("--compare-attn", default=None, metavar="K1,K2[,...]",
-                        help="A/B attention kernels in one process: build once, then interleave the arms "
-                             "(--rounds times each) and check each arm ran its kernel; the first is the baseline")
+    parser.add_argument(
+        "--attn",
+        default=None,
+        help="attention policy: auto / fastest / legacy / sdpa / sdpa_expanded / chunked (sets CROWDGPT_ATTN)",
+    )
+    parser.add_argument(
+        "--profile",
+        action="store_true",
+        help="also break a step into phases (embed / blocks / head / optimizer); "
+        'table on stderr, numbers under "profile" in the JSON',
+    )
+    parser.add_argument(
+        "--vram",
+        default=None,
+        metavar="auto|GB",
+        help="memory budget for placement and checkpointing: 'auto' detects it like the "
+        "client, a number sets it (default: the client's built-in 12 GB)",
+    )
+    parser.add_argument(
+        "--no-ckpt", action="store_true", help="force activation checkpointing off (only if the model fits)"
+    )
+    parser.add_argument(
+        "--compare-attn",
+        default=None,
+        metavar="K1,K2[,...]",
+        help="A/B attention kernels in one process: build once, then interleave the arms "
+        "(--rounds times each) and check each arm ran its kernel; the first is the baseline",
+    )
     parser.add_argument("--rounds", type=int, default=2, help="runs per arm with --compare-attn")
     parser.add_argument("--round-steps", type=int, default=500)
     parser.add_argument("--round-seq", type=int, default=2048)
@@ -454,6 +553,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default=None)
     args = parser.parse_args(argv)
     import os
+
     if args.attn:
         os.environ["CROWDGPT_ATTN"] = args.attn
     client = load_client_module(REPO)
@@ -471,11 +571,33 @@ def main(argv: list[str] | None = None) -> int:
     if accum < 1:
         raise SystemExit("--accum must be >= 1")
     if kernels:
-        cmp = compare_attention(model, client, dev, backend, cfg["seq"], cfg["batch"], kernels,
-                                rounds=args.rounds, steps=steps, warmup=warmup, loss_chunk=loss_chunk, accum=accum)
+        cmp = compare_attention(
+            model,
+            client,
+            dev,
+            backend,
+            cfg["seq"],
+            cfg["batch"],
+            kernels,
+            rounds=args.rounds,
+            steps=steps,
+            warmup=warmup,
+            loss_chunk=loss_chunk,
+            accum=accum,
+        )
         print(format_compare(cmp), file=sys.stderr)
-        text = json.dumps({"schema": "ng-throughput-compare-1", "device": str(dev), "backend": backend,
-                           "torch": torch.__version__, "config": cfg, "compare": cmp}, indent=2, sort_keys=True)
+        text = json.dumps(
+            {
+                "schema": "ng-throughput-compare-1",
+                "device": str(dev),
+                "backend": backend,
+                "torch": torch.__version__,
+                "config": cfg,
+                "compare": cmp,
+            },
+            indent=2,
+            sort_keys=True,
+        )
         print(text)
         if args.out:
             Path(args.out).write_text(text + "\n", encoding="utf-8")
@@ -491,8 +613,7 @@ def main(argv: list[str] | None = None) -> int:
         "config": cfg,
         "params": int(sum(p.numel() for p in model.parameters())),
         "throughput": throughput,
-        "projection": project(throughput, round_steps=args.round_steps, round_seq=args.round_seq,
-                              devices=args.devices),
+        "projection": project(throughput, round_steps=args.round_steps, round_seq=args.round_seq, devices=args.devices),
     }
     if args.overheads:
         result["overheads"] = overheads(model, client, dev, backend, cfg["seq"], cfg["batch"], steps, loss_chunk, accum)

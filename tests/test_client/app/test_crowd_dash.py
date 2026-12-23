@@ -2,23 +2,34 @@
 
 Standard library only, so it runs in the plain `python -m unittest discover -s tests` CI job.
 """
+
 import datetime as dt
 import json
 import sys
 import tempfile
 import time
 import unittest
-from unittest import mock
 from pathlib import Path
+from typing import ClassVar
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from crowdgpt.client.app import dash as cd  # noqa: E402
+from crowdgpt.client.app import dash as cd
 
 H = 3600.0
 
 
 def task(ts, tid, pool, chunk, epoch=1):
-    return {"ts": ts, "kind": "task", "taskId": tid, "pool": pool, "chunk": chunk, "steps": 480, "round": 7, "epoch": epoch}
+    return {
+        "ts": ts,
+        "kind": "task",
+        "taskId": tid,
+        "pool": pool,
+        "chunk": chunk,
+        "steps": 480,
+        "round": 7,
+        "epoch": epoch,
+    }
 
 
 def st(ts, s):
@@ -27,44 +38,74 @@ def st(ts, s):
 
 class TaskIntervalTests(unittest.TestCase):
     def test_task_ends_when_waiting_after_upload(self):
-        items = [st(0, "waiting"), task(10, "t1", "p1", 5), st(11, "training"), st(100, "uploading"), st(105, "waiting")]
-        (t, s, e, ended), = cd.task_intervals(items, now=500)
+        items = [
+            st(0, "waiting"),
+            task(10, "t1", "p1", 5),
+            st(11, "training"),
+            st(100, "uploading"),
+            st(105, "waiting"),
+        ]
+        ((t, s, e, ended),) = cd.task_intervals(items, now=500)
         self.assertEqual((s, e, ended), (10, 105, True))
 
     def test_waiting_before_upload_does_not_end_the_task(self):
         # "previous upload still in progress" puts the client in 'waiting' between training and uploading
-        items = [task(10, "t1", "p1", 5), st(11, "training"), st(90, "waiting"), st(100, "uploading"), st(120, "waiting")]
-        (_, _, e, _), = cd.task_intervals(items, now=500)
+        items = [
+            task(10, "t1", "p1", 5),
+            st(11, "training"),
+            st(90, "waiting"),
+            st(100, "uploading"),
+            st(120, "waiting"),
+        ]
+        ((_, _, e, _),) = cd.task_intervals(items, now=500)
         self.assertEqual(e, 120)
 
     def test_task_stopped_before_upload_ends_at_idle(self):
         items = [task(10, "t1", "p1", 5), st(11, "training"), st(50, "idle")]
-        (_, _, e, ended), = cd.task_intervals(items, now=500)
+        ((_, _, e, ended),) = cd.task_intervals(items, now=500)
         self.assertEqual((e, ended), (50, True))
 
     def test_running_task_ends_now(self):
         items = [task(10, "t1", "p1", 5), st(11, "training")]
-        (_, _, e, ended), = cd.task_intervals(items, now=500)
+        ((_, _, e, ended),) = cd.task_intervals(items, now=500)
         self.assertEqual((e, ended), (500, False))
 
 
 class RestartTests(unittest.TestCase):
     # the client can be closed at any time without writing anything; a 'start' entry marks the next run
     def test_task_cut_by_a_restart_ends_where_the_journal_stopped(self):
-        items = cd.with_sessions([task(0, "t1", "p1", 1), st(1, "training"), {"ts": 30, "kind": "log", "k": "info", "text": "x"},
-                                  {"ts": 5000, "kind": "start"}, st(5001, "idle")])
-        (_, s, e, ended), = cd.task_intervals(items, now=6000)
+        items = cd.with_sessions(
+            [
+                task(0, "t1", "p1", 1),
+                st(1, "training"),
+                {"ts": 30, "kind": "log", "k": "info", "text": "x"},
+                {"ts": 5000, "kind": "start"},
+                st(5001, "idle"),
+            ]
+        )
+        ((_, s, e, ended),) = cd.task_intervals(items, now=6000)
         self.assertEqual((e, ended), (30, True))
         self.assertEqual(cd.build_strip(items, 6000)["segs"][0]["k"], "abort")
 
     def test_wait_cut_by_a_restart_is_not_stretched(self):
-        items = cd.with_sessions([st(0, "waiting"), st(400, "waiting"), {"ts": 9000, "kind": "start"}, st(9001, "idle")])
+        items = cd.with_sessions(
+            [st(0, "waiting"), st(400, "waiting"), {"ts": 9000, "kind": "start"}, st(9001, "idle")]
+        )
         waits = [a for a in cd.build_activity(items, now=9100) if a["k"] == "wait"]
         self.assertEqual([w["b"] for w in waits], ["7 min"])
 
     def test_downtime_does_not_count_as_running(self):
-        items = cd.with_sessions([task(0, "t1", "p1", 1), st(1, "training"), st(1000, "uploading"), st(1001, "waiting"),
-                                  {"ts": 50000, "kind": "start"}, task(50001, "t2", "p2", 2), st(50002, "training")])
+        items = cd.with_sessions(
+            [
+                task(0, "t1", "p1", 1),
+                st(1, "training"),
+                st(1000, "uploading"),
+                st(1001, "waiting"),
+                {"ts": 50000, "kind": "start"},
+                task(50001, "t2", "p2", 2),
+                st(50002, "training"),
+            ]
+        )
         # without the restart boundary the client would look idle for 13 hours (busy about 4%)
         self.assertAlmostEqual(cd.build_strip(items, 51001, window=60000)["busy"], 1.0, places=2)
 
@@ -72,13 +113,22 @@ class RestartTests(unittest.TestCase):
 class StripTests(unittest.TestCase):
     def test_outcomes_colour_the_tasks_and_waits_fill_the_gaps(self):
         now = 10 * H
-        items = [st(now - 5 * H, "waiting"),
-                 task(now - 4 * H, "t1", "p1", 1), st(now - 4 * H + 1, "training"), st(now - 3 * H, "uploading"), st(now - 3 * H + 5, "waiting"),
-                 {"ts": now - 3 * H + 600, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                 {"ts": now - 3 * H + 900, "kind": "outcome", "pool": "p1", "passed": True},
-                 task(now - 2 * H, "t2", "p2", 2), st(now - 2 * H + 1, "training"), st(now - H, "uploading"), st(now - H + 5, "waiting"),
-                 {"ts": now - H + 900, "kind": "outcome", "pool": "p2", "passed": False, "clients": 2, "submitted": 1},
-                 task(now - 0.5 * H, "t3", "p3", 3), st(now - 0.5 * H + 1, "training")]
+        items = [
+            st(now - 5 * H, "waiting"),
+            task(now - 4 * H, "t1", "p1", 1),
+            st(now - 4 * H + 1, "training"),
+            st(now - 3 * H, "uploading"),
+            st(now - 3 * H + 5, "waiting"),
+            {"ts": now - 3 * H + 600, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            {"ts": now - 3 * H + 900, "kind": "outcome", "pool": "p1", "passed": True},
+            task(now - 2 * H, "t2", "p2", 2),
+            st(now - 2 * H + 1, "training"),
+            st(now - H, "uploading"),
+            st(now - H + 5, "waiting"),
+            {"ts": now - H + 900, "kind": "outcome", "pool": "p2", "passed": False, "clients": 2, "submitted": 1},
+            task(now - 0.5 * H, "t3", "p3", 3),
+            st(now - 0.5 * H + 1, "training"),
+        ]
         strip = cd.build_strip(items, now)
         kinds = [s["k"] for s in strip["segs"]]
         self.assertEqual(kinds, ["wait", "ok", "wait", "bad", "wait", "run"])
@@ -86,29 +136,46 @@ class StripTests(unittest.TestCase):
         self.assertAlmostEqual(strip["busy"], (H + H + 0.5 * H + 10) / (5 * H), places=2)
 
     def test_uploaded_without_outcome_is_pending(self):
-        items = [task(0, "t1", "p1", 1), st(1, "uploading"), st(2, "waiting"),
-                 {"ts": 3, "kind": "task_end", "taskId": "t1", "result": "submitted"}]
+        items = [
+            task(0, "t1", "p1", 1),
+            st(1, "uploading"),
+            st(2, "waiting"),
+            {"ts": 3, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+        ]
         self.assertEqual(cd.build_strip(items, 100)["segs"][0]["k"], "pend")
 
     def test_pool_that_kept_only_some_results_is_unclear(self):
         # pool_passed says some delta survived, not that ours did
-        items = [task(0, "t1", "p1", 1), st(1, "uploading"), st(2, "waiting"),
-                 {"ts": 3, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                 {"ts": 4, "kind": "outcome", "pool": "p1", "passed": True, "clients": 2, "submitted": 2, "survivors": 1}]
+        items = [
+            task(0, "t1", "p1", 1),
+            st(1, "uploading"),
+            st(2, "waiting"),
+            {"ts": 3, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            {"ts": 4, "kind": "outcome", "pool": "p1", "passed": True, "clients": 2, "submitted": 2, "survivors": 1},
+        ]
         self.assertEqual(cd.build_strip(items, 100)["segs"][0]["k"], "part")
         self.assertEqual(cd.build_activity(items)[0]["a"], "Your pool passed, 1 of 2 results kept")
 
     def test_pool_passed_but_our_upload_was_lost_is_bad(self):
-        items = [task(0, "t1", "p1", 1), st(1, "uploading"), st(2, "waiting"),
-                 {"ts": 3, "kind": "task_end", "taskId": "t1", "result": "lost"},
-                 {"ts": 4, "kind": "outcome", "pool": "p1", "passed": True, "clients": 2, "submitted": 1, "survivors": 1}]
+        items = [
+            task(0, "t1", "p1", 1),
+            st(1, "uploading"),
+            st(2, "waiting"),
+            {"ts": 3, "kind": "task_end", "taskId": "t1", "result": "lost"},
+            {"ts": 4, "kind": "outcome", "pool": "p1", "passed": True, "clients": 2, "submitted": 1, "survivors": 1},
+        ]
         self.assertEqual(cd.build_strip(items, 100)["segs"][0]["k"], "bad")
 
     def test_upload_without_a_result_after_three_hours_is_marked_not_found(self):
         # a pool settles within its own deadline, well under 3 h; after that the result isn't coming
         # (11 Dec: chunk 3,381 still "waiting for the cross-check" 11 h later)
-        items = [task(0, "t1", "p1", 1), st(1, "training"), st(50, "uploading"), st(60, "waiting"),
-                 {"ts": 70, "kind": "task_end", "taskId": "t1", "result": "submitted"}]
+        items = [
+            task(0, "t1", "p1", 1),
+            st(1, "training"),
+            st(50, "uploading"),
+            st(60, "waiting"),
+            {"ts": 70, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+        ]
         self.assertEqual(cd.build_strip(items, 70 + H)["segs"][0]["k"], "pend")
         late = 70 + 3 * H + 1
         self.assertEqual(cd.build_strip(items, late)["segs"][0]["k"], "unk")
@@ -126,8 +193,11 @@ class StripTests(unittest.TestCase):
     def test_upload_cut_off_without_a_result_is_pending(self):
         # the client was stopped or restarted before the coordinator answered: it may still count
         base = [task(0, "t1", "p1", 1), st(1, "training"), st(50, "uploading"), st(60, "waiting")]
-        for after in ([st(70, "idle")], [{"ts": 70, "kind": "status", "s": "off"}],
-                      [task(80, "t2", "p2", 2), st(81, "training")]):
+        for after in (
+            [st(70, "idle")],
+            [{"ts": 70, "kind": "status", "s": "off"}],
+            [task(80, "t2", "p2", 2), st(81, "training")],
+        ):
             self.assertEqual(cd.build_strip(base + after, 100)["segs"][0]["k"], "pend", after)
         self.assertEqual(cd.build_strip(base, 50 + 3 * H + 1)["segs"][0]["k"], "pend")
 
@@ -136,50 +206,81 @@ class StripTests(unittest.TestCase):
         self.assertEqual(cd.build_strip(items, 100)["segs"][0]["k"], "abort")
 
     def test_lost_upload_is_bad(self):
-        items = [task(0, "t1", "p1", 1), st(1, "uploading"), st(2, "waiting"),
-                 {"ts": 3, "kind": "task_end", "taskId": "t1", "result": "lost"}]
+        items = [
+            task(0, "t1", "p1", 1),
+            st(1, "uploading"),
+            st(2, "waiting"),
+            {"ts": 3, "kind": "task_end", "taskId": "t1", "result": "lost"},
+        ]
         self.assertEqual(cd.build_strip(items, 100)["segs"][0]["k"], "bad")
 
     def test_discarded_task_carries_a_short_reason_for_its_label(self):
         base = [task(0, "t1", "p1", 1), st(1, "training"), st(68 * 60, "uploading"), st(68 * 60 + 5, "waiting")]
-        partner_gone = base + [{"ts": 68 * 60 + 9, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                               {"ts": 70 * 60, "kind": "outcome", "pool": "p1", "passed": False, "clients": 2, "submitted": 1}]
-        mismatch = base + [{"ts": 68 * 60 + 9, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                           {"ts": 70 * 60, "kind": "outcome", "pool": "p1", "passed": False, "clients": 2, "submitted": 2}]
+        partner_gone = base + [
+            {"ts": 68 * 60 + 9, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            {"ts": 70 * 60, "kind": "outcome", "pool": "p1", "passed": False, "clients": 2, "submitted": 1},
+        ]
+        mismatch = base + [
+            {"ts": 68 * 60 + 9, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            {"ts": 70 * 60, "kind": "outcome", "pool": "p1", "passed": False, "clients": 2, "submitted": 2},
+        ]
         lost = base + [{"ts": 68 * 60 + 9, "kind": "task_end", "taskId": "t1", "result": "lost"}]
-        for items, why in ((partner_gone, "Partner didn't finish"), (mismatch, "Results didn't match"), (lost, "Upload failed")):
+        for items, why in (
+            (partner_gone, "Partner didn't finish"),
+            (mismatch, "Results didn't match"),
+            (lost, "Upload failed"),
+        ):
             seg = cd.build_strip(items, 2 * H)["segs"][0]
             self.assertEqual((seg["k"], seg.get("why")), ("bad", why))
         ok = base + [{"ts": 70 * 60, "kind": "outcome", "pool": "p1", "passed": True}]
         self.assertNotIn("why", cd.build_strip(ok, 2 * H)["segs"][0])
 
     def test_task_cut_short_by_the_round_end_is_lost_not_stopped(self):
-        items = [task(0, "t1", "p1", 1), st(1, "training"),
-                 {"ts": 1080, "kind": "log", "k": "bad", "text": "Round 7 ended before local training finished. Partial progress was not submitted."},
-                 st(1084, "waiting")]
+        items = [
+            task(0, "t1", "p1", 1),
+            st(1, "training"),
+            {
+                "ts": 1080,
+                "kind": "log",
+                "k": "bad",
+                "text": "Round 7 ended before local training finished. Partial progress was not submitted.",
+            },
+            st(1084, "waiting"),
+        ]
         seg = cd.build_strip(items, 2 * H)["segs"][0]
         self.assertEqual((seg["k"], seg.get("why")), ("bad", "Round ended first"))
         self.assertEqual(cd.build_tasks(items, 2 * H)[0]["k"], "bad")
 
     def test_old_tasks_are_clipped_to_the_window(self):
         now = 20 * H
-        items = [task(now - 13 * H, "t1", "p1", 1), st(now - 13 * H + 1, "training"), st(now - 11.5 * H, "uploading"), st(now - 11.5 * H + 1, "waiting")]
+        items = [
+            task(now - 13 * H, "t1", "p1", 1),
+            st(now - 13 * H + 1, "training"),
+            st(now - 11.5 * H, "uploading"),
+            st(now - 11.5 * H + 1, "waiting"),
+        ]
         seg = cd.build_strip(items, now)["segs"][0]
         self.assertEqual(seg["s"], now - cd.WINDOW_S)
 
 
 class ActivityTests(unittest.TestCase):
     def test_newest_first_with_readable_texts(self):
-        items = [st(0, "waiting"), task(10, "t1", "p1", 2391),
-                 {"ts": 20, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                 {"ts": 30, "kind": "outcome", "pool": "p1", "chunk": 2391, "passed": True},
-                 {"ts": 40, "kind": "log", "k": "upd", "text": "🔄 Updated to a new version"}]
+        items = [
+            st(0, "waiting"),
+            task(10, "t1", "p1", 2391),
+            {"ts": 20, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            {"ts": 30, "kind": "outcome", "pool": "p1", "chunk": 2391, "passed": True},
+            {"ts": 40, "kind": "log", "k": "upd", "text": "🔄 Updated to a new version"},
+        ]
         act = cd.build_activity(items, now=40)
-        self.assertEqual([a["a"] for a in act],
-                         ["🔄 Updated to a new version", "Chunk 2,391 accepted", "Training chunk 2,391"])
+        self.assertEqual(
+            [a["a"] for a in act], ["🔄 Updated to a new version", "Chunk 2,391 accepted", "Training chunk 2,391"]
+        )
 
     def test_short_waits_are_left_out_and_long_ones_say_how_long(self):
-        act = cd.build_activity([st(0, "waiting"), st(60, "training"), st(100, "waiting"), st(100 + 20 * 60, "training")], now=5000)
+        act = cd.build_activity(
+            [st(0, "waiting"), st(60, "training"), st(100, "waiting"), st(100 + 20 * 60, "training")], now=5000
+        )
         waits = [a for a in act if a["k"] == "wait"]
         self.assertEqual([(w["ts"], w["b"]) for w in waits], [(100, "20 min")])
 
@@ -188,28 +289,62 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual(sum(a["k"] == "wait" for a in cd.build_activity([st(0, "waiting")], now=600)), 1)
 
     def test_upload_line_goes_once_the_pool_result_is_in(self):
-        items = [task(0, "t1", "p1", 5), {"ts": 2, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                 task(10, "t2", "p2", 6), {"ts": 12, "kind": "task_end", "taskId": "t2", "result": "submitted"},
-                 {"ts": 20, "kind": "outcome", "pool": "p1", "chunk": 5, "passed": True}]
+        items = [
+            task(0, "t1", "p1", 5),
+            {"ts": 2, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            task(10, "t2", "p2", 6),
+            {"ts": 12, "kind": "task_end", "taskId": "t2", "result": "submitted"},
+            {"ts": 20, "kind": "outcome", "pool": "p1", "chunk": 5, "passed": True},
+        ]
         texts = [a["a"] for a in cd.build_activity(items, now=30)]
         self.assertNotIn("Uploaded chunk 5", texts)
         self.assertIn("Uploaded chunk 6", texts)
 
     def test_task_start_reads_pool_then_weights_then_training(self):
-        items = [st(0, "waiting"), st(100, "downloading"),
-                 {"ts": 141, "kind": "task", "taskId": "t1", "pool": "p1796962647025_0aefd8", "chunk": 2447, "steps": 480,
-                  "round": 1286, "poolSize": 2, "dl_s": 41, "dl_mb": 1300},
-                 st(142, "training"), st(3000, "uploading"), st(3005, "waiting")]
+        items = [
+            st(0, "waiting"),
+            st(100, "downloading"),
+            {
+                "ts": 141,
+                "kind": "task",
+                "taskId": "t1",
+                "pool": "p1796962647025_0aefd8",
+                "chunk": 2447,
+                "steps": 480,
+                "round": 1286,
+                "poolSize": 2,
+                "dl_s": 41,
+                "dl_mb": 1300,
+            },
+            st(142, "training"),
+            st(3000, "uploading"),
+            st(3005, "waiting"),
+        ]
         act = cd.build_activity(items, now=3100)
-        self.assertEqual([(a["a"], a["b"]) for a in act],
-                         [("Training chunk 2,447", "480 steps"),
-                          ("Weights for round 1,286 ready", "1.3 GB in 41 s"),
-                          ("Paired with 1 other GPU", "pool 0aefd8")])
+        self.assertEqual(
+            [(a["a"], a["b"]) for a in act],
+            [
+                ("Training chunk 2,447", "480 steps"),
+                ("Weights for round 1,286 ready", "1.3 GB in 41 s"),
+                ("Paired with 1 other GPU", "pool 0aefd8"),
+            ],
+        )
         self.assertEqual([a["ts"] for a in act][1:], [141 - 0.001, 100])
 
     def test_paired_line_names_the_partner_gpu_when_the_server_sends_it(self):
-        items = [{"ts": 141, "kind": "task", "taskId": "t1", "pool": "p1_0aefd8", "chunk": 7, "steps": 480,
-                  "round": 3, "poolSize": 2, "peers": ["NVIDIA GeForce RTX 3060"]}]
+        items = [
+            {
+                "ts": 141,
+                "kind": "task",
+                "taskId": "t1",
+                "pool": "p1_0aefd8",
+                "chunk": 7,
+                "steps": 480,
+                "round": 3,
+                "poolSize": 2,
+                "peers": ["NVIDIA GeForce RTX 3060"],
+            }
+        ]
         line = [a for a in cd.build_activity(items, now=200) if a["a"].startswith("Paired")][0]
         self.assertEqual((line["a"], line["b"]), ("Paired with an RTX 3060", "pool 0aefd8"))
 
@@ -221,25 +356,48 @@ class ActivityTests(unittest.TestCase):
         self.assertEqual(line["b"], "480 steps")
 
     def test_accepted_names_the_partner_and_the_round(self):
-        items = [task(10, "t1", "p1", 2391), {"ts": 20, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                 {"ts": 30, "kind": "outcome", "pool": "p1", "chunk": 2391, "round": 1286, "passed": True, "partners": ["thekk"]}]
+        items = [
+            task(10, "t1", "p1", 2391),
+            {"ts": 20, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            {
+                "ts": 30,
+                "kind": "outcome",
+                "pool": "p1",
+                "chunk": 2391,
+                "round": 1286,
+                "passed": True,
+                "partners": ["thekk"],
+            },
+        ]
         self.assertEqual(cd.build_activity(items, now=40)[0]["b"], "cross-check passed with thekk, round 1,286")
         items[-1] = {**items[-1], "partners": []}
         self.assertEqual(cd.build_activity(items, now=40)[0]["b"], "cross-check passed, round 1,286")
 
     def test_waiting_for_a_partner_says_so(self):
-        items = [st(0, "waiting"), {"ts": 5, "kind": "waitnote", "text": "⏳ Pool matchmaking 1/2 (waiting for peers)"},
-                 st(15 * 60, "downloading")]
+        items = [
+            st(0, "waiting"),
+            {"ts": 5, "kind": "waitnote", "text": "⏳ Pool matchmaking 1/2 (waiting for peers)"},
+            st(15 * 60, "downloading"),
+        ]
         w = [a for a in cd.build_activity(items, now=2000) if a["k"] == "wait"][0]
         self.assertEqual((w["a"], w["b"]), ("Waiting for a partner", "no GPU with matching hardware free, 15 min"))
 
     def test_retries_close_together_make_one_line(self):
         net = lambda ts, why: {"ts": ts, "kind": "net", "why": why}
-        items = [net(0, "read timed out"), net(20, "read timed out"), net(40, "read timed out"), net(2000, "connection failed")]
+        items = [
+            net(0, "read timed out"),
+            net(20, "read timed out"),
+            net(40, "read timed out"),
+            net(2000, "connection failed"),
+        ]
         act = cd.build_activity(items, now=3000)
-        self.assertEqual([(a["ts"], a["a"], a["b"]) for a in act],
-                         [(2000, "Connection trouble", "1 retry, connection failed"),
-                          (0, "Server slow to answer", "3 retries, read timed out")])
+        self.assertEqual(
+            [(a["ts"], a["a"], a["b"]) for a in act],
+            [
+                (2000, "Connection trouble", "1 retry, connection failed"),
+                (0, "Server slow to answer", "3 retries, read timed out"),
+            ],
+        )
 
     def test_discard_reason_comes_from_the_public_event(self):
         self.assertEqual(cd.discard_reason({"clients": 2, "submitted": 1}), "your partner didn't deliver")
@@ -252,7 +410,9 @@ class PairedWithTests(unittest.TestCase):
         self.assertEqual(cd.paired_with(["NVIDIA GeForce RTX 3060"], 2), "an RTX 3060")
         self.assertEqual(cd.paired_with(["NVIDIA GeForce GTX 1080 Ti"], 2), "a GTX 1080 Ti")
         self.assertEqual(cd.paired_with(["NVIDIA A100-SXM4-40GB"], 2), "an A100-SXM4-40GB")
-        self.assertEqual(cd.paired_with(["Apple M2 Pro", "AMD Radeon RX 7900 XTX"], 3), "an Apple M2 Pro and a Radeon RX 7900 XTX")
+        self.assertEqual(
+            cd.paired_with(["Apple M2 Pro", "AMD Radeon RX 7900 XTX"], 3), "an Apple M2 Pro and a Radeon RX 7900 XTX"
+        )
         self.assertEqual(cd.paired_with(["Intel(R) Arc(TM) A770 Graphics"], 2), "an Arc A770")
 
     def test_unknown_peers_are_counted(self):
@@ -264,18 +424,20 @@ class PairedWithTests(unittest.TestCase):
         self.assertIsNone(cd.paired_with(None, None))
 
     def test_three_peers_read_as_a_list(self):
-        self.assertEqual(cd.paired_with(["NVIDIA GeForce RTX 3060", "NVIDIA GeForce RTX 3070", "NVIDIA GeForce GTX 1660"], 4),
-                         "an RTX 3060, an RTX 3070 and a GTX 1660")
+        self.assertEqual(
+            cd.paired_with(["NVIDIA GeForce RTX 3060", "NVIDIA GeForce RTX 3070", "NVIDIA GeForce GTX 1660"], 4),
+            "an RTX 3060, an RTX 3070 and a GTX 1660",
+        )
 
 
 class BoardTests(unittest.TestCase):
-    ROWS = [{"username": f"u{i}", "tokens": 1000 - i, "submissions": 30 - i} for i in range(30)]
+    ROWS: ClassVar[list] = [{"username": f"u{i}", "tokens": 1000 - i, "submissions": 30 - i} for i in range(30)]
 
     def test_top_rows_ranked_by_tokens_with_you_marked(self):
         b = cd.build_board(list(reversed(self.ROWS)), "u3", "tokens", "submissions", top=5)
         self.assertEqual([r["name"] for r in b["rows"]], ["u0", "u1", "u2", "u3", "u4"])
         self.assertEqual([r["me"] for r in b["rows"]], [False, False, False, True, False])
-        self.assertIsNone(b["me"])                                  # already in the list
+        self.assertIsNone(b["me"])  # already in the list
 
     def test_you_outside_the_top_come_separately(self):
         b = cd.build_board(self.ROWS, "u17", "tokens", "submissions", top=5)
@@ -292,12 +454,14 @@ class BoardTests(unittest.TestCase):
     def test_day_period_counts_from_utc_midnight_with_one_hour_at_least(self):
         midnight = dt.datetime(2026, 12, 16, tzinfo=dt.timezone.utc).timestamp()
         self.assertEqual(cd.period_seconds("today", midnight + 5 * H), 5 * H)
-        self.assertEqual(cd.period_seconds("today", midnight + 60), H)          # just after midnight
+        self.assertEqual(cd.period_seconds("today", midnight + 60), H)  # just after midnight
         self.assertEqual(cd.period_seconds("week", midnight + 5 * H), 6 * 86400 + 5 * H)
 
     def test_rows_get_their_average_and_the_board_a_total(self):
-        rows = [{"username": "a", "tokens": 7200, "steps": 2, "submissions": 1},
-                {"username": "me", "tokens": 3600, "steps": 1, "submissions": 1}]
+        rows = [
+            {"username": "a", "tokens": 7200, "steps": 2, "submissions": 1},
+            {"username": "me", "tokens": 3600, "steps": 1, "submissions": 1},
+        ]
         b = cd.build_board(rows, "me", "tokens", "submissions", seconds=3600)
         self.assertEqual([r["rate"] for r in b["rows"]], [2.0, 1.0])
         self.assertEqual(b["total"], {"tokens": 10800, "steps": 3, "rate": 3.0, "stepsRate": 3 / 3600})
@@ -348,58 +512,103 @@ class GoalTests(unittest.TestCase):
 
 class HardwareTests(unittest.TestCase):
     def test_pool_breakdown_reads_as_hardware(self):
-        hw = cd.build_hardware({"CUDA-bf16-ada": {"training": 6, "forming": 1, "clients": 13},
-                                "CUDA-fp32-pascal": {"training": 1, "forming": 0, "clients": 2},
-                                "CPU-fp32-unknown": {"training": 1, "forming": 1, "clients": 3},
-                                "ROCM-bf16-rdna3": {"training": 3, "forming": 0, "clients": 7},
-                                "DIRECTML-fp32-rdna4": {"training": 2, "forming": 0, "clients": 5},
-                                "ROCM-fp32-amd_igpu": {"training": 2, "forming": 0, "clients": 6},
-                                "DIRECTML-fp32-rocm": {"training": 1, "forming": 0, "clients": 4},
-                                "ROCM-bf16-rocm": {"training": 1, "forming": 0, "clients": 1}})
-        self.assertEqual([(h["label"], h["pools"], h["gpus"]) for h in hw],
-                         [("CUDA, bf16, Ada", 6, 13), ("ROCm, bf16, RDNA 3 (RX 7000)", 3, 7),
-                          ("ROCm, fp32, Integrated graphics", 2, 6),
-                          ("DirectML, fp32, RDNA 4 (RX 9000)", 2, 5), ("DirectML, fp32", 1, 4),
-                          ("CPU, fp32", 1, 3), ("CUDA, fp32, Pascal", 1, 2), ("ROCm, bf16", 1, 1)])
+        hw = cd.build_hardware(
+            {
+                "CUDA-bf16-ada": {"training": 6, "forming": 1, "clients": 13},
+                "CUDA-fp32-pascal": {"training": 1, "forming": 0, "clients": 2},
+                "CPU-fp32-unknown": {"training": 1, "forming": 1, "clients": 3},
+                "ROCM-bf16-rdna3": {"training": 3, "forming": 0, "clients": 7},
+                "DIRECTML-fp32-rdna4": {"training": 2, "forming": 0, "clients": 5},
+                "ROCM-fp32-amd_igpu": {"training": 2, "forming": 0, "clients": 6},
+                "DIRECTML-fp32-rocm": {"training": 1, "forming": 0, "clients": 4},
+                "ROCM-bf16-rocm": {"training": 1, "forming": 0, "clients": 1},
+            }
+        )
+        self.assertEqual(
+            [(h["label"], h["pools"], h["gpus"]) for h in hw],
+            [
+                ("CUDA, bf16, Ada", 6, 13),
+                ("ROCm, bf16, RDNA 3 (RX 7000)", 3, 7),
+                ("ROCm, fp32, Integrated graphics", 2, 6),
+                ("DirectML, fp32, RDNA 4 (RX 9000)", 2, 5),
+                ("DirectML, fp32", 1, 4),
+                ("CPU, fp32", 1, 3),
+                ("CUDA, fp32, Pascal", 1, 2),
+                ("ROCm, bf16", 1, 1),
+            ],
+        )
         self.assertEqual(cd.build_hardware(None), [])
 
 
 class TaskListTests(unittest.TestCase):
     def test_each_task_with_its_result_and_duration_newest_first(self):
-        items = [task(0, "t1", "p1", 11), st(1, "training"), st(3600, "uploading"), st(3610, "waiting"),
-                 {"ts": 3700, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                 {"ts": 4000, "kind": "outcome", "pool": "p1", "passed": True, "submitted": 2, "survivors": 2},
-                 task(4100, "t2", "p2", 12), st(4101, "training"), st(5000, "idle"),
-                 task(6000, "t3", "p3", 13), st(6001, "training")]
+        items = [
+            task(0, "t1", "p1", 11),
+            st(1, "training"),
+            st(3600, "uploading"),
+            st(3610, "waiting"),
+            {"ts": 3700, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            {"ts": 4000, "kind": "outcome", "pool": "p1", "passed": True, "submitted": 2, "survivors": 2},
+            task(4100, "t2", "p2", 12),
+            st(4101, "training"),
+            st(5000, "idle"),
+            task(6000, "t3", "p3", 13),
+            st(6001, "training"),
+        ]
         rows = cd.build_tasks(items, now=7000)
-        self.assertEqual([(r["chunk"], r["k"], r["dur"]) for r in rows],
-                         [(13, "run", 1000), (12, "abort", 900), (11, "ok", 3610)])
+        self.assertEqual(
+            [(r["chunk"], r["k"], r["dur"]) for r in rows], [(13, "run", 1000), (12, "abort", 900), (11, "ok", 3610)]
+        )
 
 
 class PrevUploadTests(unittest.TestCase):
     # the cross-check and counted steps follow the last upload while the next task trains:
     # its pool settles minutes after the client took new work
     def test_last_delivered_task_while_the_next_one_trains(self):
-        items = [task(0, "t1", "p1", 11), st(1, "training"), st(50, "uploading"), st(60, "waiting"),
-                 {"ts": 70, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                 task(90, "t2", "p2", 12), st(91, "training")]
+        items = [
+            task(0, "t1", "p1", 11),
+            st(1, "training"),
+            st(50, "uploading"),
+            st(60, "waiting"),
+            {"ts": 70, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            task(90, "t2", "p2", 12),
+            st(91, "training"),
+        ]
         self.assertEqual(cd.build_prev(items, 100, "t2"), {"taskId": "t1", "chunk": 11, "k": "pend"})
-        items.append({"ts": 200, "kind": "outcome", "pool": "p1", "chunk": 11, "passed": True,
-                      "clients": 2, "submitted": 2, "survivors": 2})
+        items.append(
+            {
+                "ts": 200,
+                "kind": "outcome",
+                "pool": "p1",
+                "chunk": 11,
+                "passed": True,
+                "clients": 2,
+                "submitted": 2,
+                "survivors": 2,
+            }
+        )
         self.assertEqual(cd.build_prev(items, 300, "t2")["k"], "ok")
 
     def test_nothing_when_the_last_upload_failed(self):
-        items = [task(0, "t1", "p1", 11), {"ts": 70, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                 task(90, "t2", "p2", 12), {"ts": 170, "kind": "task_end", "taskId": "t2", "result": "lost"},
-                 task(190, "t3", "p3", 13)]
+        items = [
+            task(0, "t1", "p1", 11),
+            {"ts": 70, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            task(90, "t2", "p2", 12),
+            {"ts": 170, "kind": "task_end", "taskId": "t2", "result": "lost"},
+            task(190, "t3", "p3", 13),
+        ]
         self.assertIsNone(cd.build_prev(items, 200, "t3"))
 
     def test_a_retry_of_the_running_task_is_not_its_own_previous_upload(self):
         # 11 Dec 23:18: a 409 on the finalize, then the client trained the same task again;
         # its failed upload shows on the upload step, so the steps after it keep the one before
-        items = [task(0, "t1", "p1", 11), {"ts": 70, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                 task(90, "t2", "p2", 12), {"ts": 170, "kind": "task_end", "taskId": "t2", "result": "lost"},
-                 task(190, "t2", "p2", 12)]
+        items = [
+            task(0, "t1", "p1", 11),
+            {"ts": 70, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            task(90, "t2", "p2", 12),
+            {"ts": 170, "kind": "task_end", "taskId": "t2", "result": "lost"},
+            task(190, "t2", "p2", 12),
+        ]
         self.assertEqual(cd.build_prev(items, 200, "t2")["taskId"], "t1")
         self.assertIsNone(cd.build_prev(items[2:], 200, "t2"))
 
@@ -411,16 +620,43 @@ class PrevUploadTests(unittest.TestCase):
 
 class LastResultTests(unittest.TestCase):
     def test_latest_settled_task_with_its_reason(self):
-        items = [task(0, "t1", "p1", 11), {"ts": 2, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                 {"ts": 3, "kind": "outcome", "pool": "p1", "chunk": 11, "passed": True, "clients": 2, "submitted": 2, "survivors": 2},
-                 task(5, "t2", "p2", 12), {"ts": 6, "kind": "task_end", "taskId": "t2", "result": "submitted"},
-                 {"ts": 7, "kind": "outcome", "pool": "p2", "chunk": 12, "passed": False, "clients": 2, "submitted": 1}]
+        items = [
+            task(0, "t1", "p1", 11),
+            {"ts": 2, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            {
+                "ts": 3,
+                "kind": "outcome",
+                "pool": "p1",
+                "chunk": 11,
+                "passed": True,
+                "clients": 2,
+                "submitted": 2,
+                "survivors": 2,
+            },
+            task(5, "t2", "p2", 12),
+            {"ts": 6, "kind": "task_end", "taskId": "t2", "result": "submitted"},
+            {"ts": 7, "kind": "outcome", "pool": "p2", "chunk": 12, "passed": False, "clients": 2, "submitted": 1},
+        ]
         self.assertEqual(cd.build_last(items), {"ts": 7, "chunk": 12, "k": "bad", "why": "your partner didn't deliver"})
 
     def test_pool_passed_without_our_upload_reports_the_lost_upload(self):
-        items = [task(0, "t1", "p1", 11), {"ts": 2, "kind": "task_end", "taskId": "t1", "result": "lost", "detail": "HTTP 403: x"},
-                 {"ts": 3, "kind": "outcome", "pool": "p1", "chunk": 11, "passed": True, "clients": 2, "submitted": 1, "survivors": 1}]
-        self.assertEqual(cd.build_last(items), {"ts": 3, "chunk": 11, "k": "bad", "why": "the upload didn't reach the server"})
+        items = [
+            task(0, "t1", "p1", 11),
+            {"ts": 2, "kind": "task_end", "taskId": "t1", "result": "lost", "detail": "HTTP 403: x"},
+            {
+                "ts": 3,
+                "kind": "outcome",
+                "pool": "p1",
+                "chunk": 11,
+                "passed": True,
+                "clients": 2,
+                "submitted": 1,
+                "survivors": 1,
+            },
+        ]
+        self.assertEqual(
+            cd.build_last(items), {"ts": 3, "chunk": 11, "k": "bad", "why": "the upload didn't reach the server"}
+        )
 
     def test_nothing_settled_yet(self):
         self.assertIsNone(cd.build_last([task(0, "t1", "p1", 11)]))
@@ -428,30 +664,71 @@ class LastResultTests(unittest.TestCase):
     def test_pool_we_never_delivered_to_gets_no_banner(self):
         # 11 Dec: chunk 1,814 tried three times (two stops, then the round ended); the pool was
         # discarded with 1 of 2 deltas, and the missing one was ours, not the partner's
-        items = [task(0, "t1", "p1", 11), {"ts": 2, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                 {"ts": 3, "kind": "outcome", "pool": "p1", "chunk": 11, "passed": True, "clients": 2, "submitted": 2, "survivors": 2},
-                 task(10, "t2", "p2", 12), st(11, "training"), st(500, "idle"),
-                 task(600, "t2", "p2", 12), st(601, "training"),
-                 {"ts": 900, "kind": "log", "k": "bad", "text": "Round 7 ended before local training finished. Partial progress was not submitted."},
-                 st(901, "waiting"),
-                 {"ts": 905, "kind": "outcome", "pool": "p2", "chunk": 12, "passed": False, "clients": 2, "submitted": 1}]
+        items = [
+            task(0, "t1", "p1", 11),
+            {"ts": 2, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            {
+                "ts": 3,
+                "kind": "outcome",
+                "pool": "p1",
+                "chunk": 11,
+                "passed": True,
+                "clients": 2,
+                "submitted": 2,
+                "survivors": 2,
+            },
+            task(10, "t2", "p2", 12),
+            st(11, "training"),
+            st(500, "idle"),
+            task(600, "t2", "p2", 12),
+            st(601, "training"),
+            {
+                "ts": 900,
+                "kind": "log",
+                "k": "bad",
+                "text": "Round 7 ended before local training finished. Partial progress was not submitted.",
+            },
+            st(901, "waiting"),
+            {"ts": 905, "kind": "outcome", "pool": "p2", "chunk": 12, "passed": False, "clients": 2, "submitted": 1},
+        ]
         self.assertEqual(cd.build_last(items)["chunk"], 11)
         self.assertNotIn("Chunk 12 discarded", [a["a"] for a in cd.build_activity(items, now=1000)])
         strip = cd.build_strip(items, 1000)
-        self.assertEqual([(g["k"], g.get("why")) for g in strip["segs"] if g.get("chunk") == 12],
-                         [("abort", None), ("bad", "Round ended first")])
+        self.assertEqual(
+            [(g["k"], g.get("why")) for g in strip["segs"] if g.get("chunk") == 12],
+            [("abort", None), ("bad", "Round ended first")],
+        )
         self.assertEqual((strip["accepted"], strip["discarded"]), (1, 1))
 
     def test_a_retry_of_the_same_task_does_not_take_the_upload_of_another_attempt(self):
-        items = [task(0, "t1", "p1", 11), st(1, "training"), st(50, "idle"),
-                 task(60, "t1", "p1", 11), st(61, "training"), st(100, "uploading"), st(105, "waiting"),
-                 {"ts": 110, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                 {"ts": 120, "kind": "outcome", "pool": "p1", "chunk": 11, "passed": True, "clients": 2, "submitted": 2, "survivors": 2}]
+        items = [
+            task(0, "t1", "p1", 11),
+            st(1, "training"),
+            st(50, "idle"),
+            task(60, "t1", "p1", 11),
+            st(61, "training"),
+            st(100, "uploading"),
+            st(105, "waiting"),
+            {"ts": 110, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            {
+                "ts": 120,
+                "kind": "outcome",
+                "pool": "p1",
+                "chunk": 11,
+                "passed": True,
+                "clients": 2,
+                "submitted": 2,
+                "survivors": 2,
+            },
+        ]
         self.assertEqual([g["k"] for g in cd.build_strip(items, 200)["segs"] if g["k"] != "wait"], ["abort", "ok"])
 
     def test_the_banner_goes_away_after_ten_minutes(self):
-        items = [task(0, "t1", "p1", 11), {"ts": 2, "kind": "task_end", "taskId": "t1", "result": "submitted"},
-                 {"ts": 1000, "kind": "outcome", "pool": "p1", "chunk": 11, "passed": False, "clients": 2, "submitted": 1}]
+        items = [
+            task(0, "t1", "p1", 11),
+            {"ts": 2, "kind": "task_end", "taskId": "t1", "result": "submitted"},
+            {"ts": 1000, "kind": "outcome", "pool": "p1", "chunk": 11, "passed": False, "clients": 2, "submitted": 1},
+        ]
         self.assertEqual(cd.build_last(items, now=1000 + 9 * 60)["k"], "bad")
         self.assertIsNone(cd.build_last(items, now=1000 + 11 * 60))
 
@@ -464,7 +741,12 @@ class LogFilterTests(unittest.TestCase):
         self.assertIsNone(cd.classify_log("❌ Round lost — submit failed (HTTP 500): x"))
         self.assertIsNone(cd.classify_log("Preparing model..."))
         self.assertIsNone(cd.classify_log(None))
-        self.assertEqual(cd.classify_log("Training stopped: no work for this GPU. Choose another backend or retry when compatible work is available."), "bad")
+        self.assertEqual(
+            cd.classify_log(
+                "Training stopped: no work for this GPU. Choose another backend or retry when compatible work is available."
+            ),
+            "bad",
+        )
 
     def test_round_ending_under_a_task_is_kept(self):
         line = "Round 2585 ended before local training finished. Partial progress was not submitted."
@@ -474,18 +756,25 @@ class LogFilterTests(unittest.TestCase):
     def test_retries_are_recognised_with_their_cause(self):
         T = "HTTPSConnectionPool(host='server.crowdgpt.net', port=443): Read timed out. (read timeout=10)"
         self.assertEqual(cd.classify_retry("GET retry 1/4: " + T), "read timed out")
-        self.assertEqual(cd.classify_retry("POST retry 2/4 on https://x: ConnectionError(Max retries exceeded)"), "connection failed")
+        self.assertEqual(
+            cd.classify_retry("POST retry 2/4 on https://x: ConnectionError(Max retries exceeded)"), "connection failed"
+        )
         self.assertEqual(cd.classify_retry("Download retry 1 for weights: HTTP 502"), "HTTP 502")
         self.assertEqual(cd.classify_retry("Chunk 3/9 retry 1: Read timed out."), "read timed out")
-        self.assertEqual(cd.classify_retry("[wait] coordinator status request failed: HTTP 503 — retrying in 10s"), "HTTP 503")
+        self.assertEqual(
+            cd.classify_retry("[wait] coordinator status request failed: HTTP 503 — retrying in 10s"), "HTTP 503"
+        )
         self.assertIsNone(cd.classify_retry("[step 212] loss 3.41"))
 
 
 class EpochTests(unittest.TestCase):
     def test_done_and_assigned_from_public_dataset_stats(self):
         ds = {"permutationSize": 5659, "consumedThroughPos": 2430, "permutationProgress": 2445, "currentEpoch": 1}
-        items = [{"ts": 1, "kind": "outcome", "passed": True, "epoch": 1}, {"ts": 2, "kind": "outcome", "passed": False, "epoch": 1},
-                 {"ts": 3, "kind": "outcome", "passed": True, "epoch": 0}]
+        items = [
+            {"ts": 1, "kind": "outcome", "passed": True, "epoch": 1},
+            {"ts": 2, "kind": "outcome", "passed": False, "epoch": 1},
+            {"ts": 3, "kind": "outcome", "passed": True, "epoch": 0},
+        ]
         e = cd.build_epoch(ds, items)
         self.assertEqual((e["size"], e["done"], e["assigned"], e["mine"]), (5659, 2431, 2445, 1))
 
@@ -495,8 +784,10 @@ class EpochTests(unittest.TestCase):
 
 
 class RankTests(unittest.TestCase):
-    ROWS = [{"username": n, "tokens": t, "submissions": s} for n, t, s in
-            [("a", 900, 9), ("b", 700, 7), ("nightowl", 500, 5), ("me", 400, 4), ("c", 100, 1)]]
+    ROWS: ClassVar[list] = [
+        {"username": n, "tokens": t, "submissions": s}
+        for n, t, s in [("a", 900, 9), ("b", 700, 7), ("nightowl", 500, 5), ("me", 400, 4), ("c", 100, 1)]
+    ]
 
     def test_neighbours_and_gap(self):
         r = cd.build_rank(self.ROWS, "me")
@@ -520,7 +811,7 @@ class StreakTests(unittest.TestCase):
         return {(self.TODAY - dt.timedelta(days=i)).isoformat(): 3 for i in active}
 
     def test_current_streak_counts_back_from_today(self):
-        s = cd.build_streak(self.per(range(0, 9)), self.TODAY)
+        s = cd.build_streak(self.per(range(9)), self.TODAY)
         self.assertEqual((s["cur"], s["best"]), (9, 9))
         self.assertEqual(len(s["days"]), cd.STREAK_DAYS)
 
@@ -529,7 +820,7 @@ class StreakTests(unittest.TestCase):
         self.assertEqual(s["cur"], 4)
 
     def test_gap_breaks_it_and_best_is_kept(self):
-        s = cd.build_streak(self.per(list(range(0, 3)) + list(range(12, 26))), self.TODAY)
+        s = cd.build_streak(self.per(list(range(3)) + list(range(12, 26))), self.TODAY)
         self.assertEqual((s["cur"], s["best"]), (3, 14))
         self.assertEqual(s["bestMonth"], "November")
 
@@ -570,9 +861,11 @@ class ObserveTests(unittest.TestCase):
     def test_snapshot_says_where_the_current_task_is(self):
         with tempfile.TemporaryDirectory() as d:
             dash = self.make(d)
-            dash.observe("task", {"taskId": "t1", "pool": "p1", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2})
+            dash.observe(
+                "task", {"taskId": "t1", "pool": "p1", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2}
+            )
             dash.observe("status", "training")
-            self.assertEqual(dash.snapshot()["cur"]["result"], "abort")   # not finished yet
+            self.assertEqual(dash.snapshot()["cur"]["result"], "abort")  # not finished yet
             dash.observe("status", "uploading")
             dash.observe("status", "waiting")
             dash.observe("task_end", {"taskId": "t1", "result": "submitted"})
@@ -580,7 +873,9 @@ class ObserveTests(unittest.TestCase):
             self.assertEqual((snap["cur"]["result"], snap["cur"]["poolSize"]), ("pend", 2))
             self.assertIsNone(snap["prev"])
             dash.observe("status", "preparing")
-            dash.observe("task", {"taskId": "t2", "pool": "p2", "chunk": 8, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2})
+            dash.observe(
+                "task", {"taskId": "t2", "pool": "p2", "chunk": 8, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2}
+            )
             snap = dash.snapshot()
             self.assertEqual((snap["cur"]["taskId"], snap["prev"]), ("t2", {"taskId": "t1", "chunk": 7, "k": "pend"}))
 
@@ -589,13 +884,25 @@ class ObserveTests(unittest.TestCase):
         # "waiting for your pool" if the snapshot still carries that task's result while idle
         with tempfile.TemporaryDirectory() as d:
             dash = self.make(d)
-            dash.observe("task", {"taskId": "t1", "pool": "p1", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2})
+            dash.observe(
+                "task", {"taskId": "t1", "pool": "p1", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2}
+            )
             dash.observe("status", "uploading")
             dash.observe("task_end", {"taskId": "t1", "result": "submitted"})
             dash.observe("status", "idle")
             self.assertEqual(dash.snapshot()["cur"], {"taskId": "t1", "result": "pend"})
-            dash.journal.add("outcome", pool="p1", chunk=7, epoch=1, round=3, passed=True,
-                             clients=2, submitted=2, survivors=2, partners=[])
+            dash.journal.add(
+                "outcome",
+                pool="p1",
+                chunk=7,
+                epoch=1,
+                round=3,
+                passed=True,
+                clients=2,
+                submitted=2,
+                survivors=2,
+                partners=[],
+            )
             self.assertEqual(dash.snapshot()["cur"], {"taskId": "t1", "result": "ok"})
 
     def test_snapshot_without_network_data(self):
@@ -631,8 +938,18 @@ class ObserveJournalTests(unittest.TestCase):
         self.assertEqual(d.snapshot()["cur"]["dl_s"], 41)
 
     def test_task_keeps_its_peers_and_the_snapshot_says_who(self):
-        self.dash.observe("task", {"taskId": "t1", "pool": "p1", "chunk": 7, "steps": 480, "round": 3, "poolSize": 2,
-                                   "peers": ["NVIDIA GeForce RTX 3060"]})
+        self.dash.observe(
+            "task",
+            {
+                "taskId": "t1",
+                "pool": "p1",
+                "chunk": 7,
+                "steps": 480,
+                "round": 3,
+                "poolSize": 2,
+                "peers": ["NVIDIA GeForce RTX 3060"],
+            },
+        )
         self.dash.observe("status", "training")
         self.assertEqual(self.kinds("task")[0]["peers"], ["NVIDIA GeForce RTX 3060"])
         self.assertEqual(self.dash.snapshot()["cur"]["paired"], "an RTX 3060")
@@ -643,7 +960,7 @@ class ObserveJournalTests(unittest.TestCase):
         d.observe("task", {"taskId": "t1", "pool": "p1", "chunk": 7, "steps": 480, "round": 3, "poolSize": 2})
         d.observe("status", "training")
         self.clock[0] = 60
-        d.observe("stats", {"step": 2, "target": 480, "time_left": 90})          # too early to trust
+        d.observe("stats", {"step": 2, "target": 480, "time_left": 90})  # too early to trust
         self.clock[0] = 300
         d.observe("stats", {"step": 30, "target": 480, "time_left": 66})
         self.clock[0] = 360
@@ -651,10 +968,15 @@ class ObserveJournalTests(unittest.TestCase):
         self.assertEqual([(e["taskId"], e["min"]) for e in self.kinds("eta")], [("t1", 71)])
 
     def test_retries_go_to_the_journal_not_as_raw_text(self):
-        self.dash.observe("log", "GET retry 1/4: HTTPSConnectionPool(host='server.crowdgpt.net', port=443): Read timed out. (read timeout=10)")
+        self.dash.observe(
+            "log",
+            "GET retry 1/4: HTTPSConnectionPool(host='server.crowdgpt.net', port=443): Read timed out. (read timeout=10)",
+        )
         self.dash.observe("log", "[step 212] loss 3.41 · 562 tok/s")
-        self.assertEqual([(e["kind"], e.get("why")) for e in self.dash.journal.snapshot() if e["kind"] in ("net", "log")],
-                         [("net", "read timed out")])
+        self.assertEqual(
+            [(e["kind"], e.get("why")) for e in self.dash.journal.snapshot() if e["kind"] in ("net", "log")],
+            [("net", "read timed out")],
+        )
 
     def test_wait_messages_are_kept_once_each(self):
         d = self.dash
@@ -665,8 +987,14 @@ class ObserveJournalTests(unittest.TestCase):
         d.observe("status", "downloading")
         d.observe("status", "waiting")
         d.observe("log", "⏳ waiting for available work")
-        self.assertEqual([e["text"] for e in self.kinds("waitnote")],
-                         ["⏳ Pool matchmaking 1/2 (waiting for peers)", "⏳ waiting for available work", "⏳ waiting for available work"])
+        self.assertEqual(
+            [e["text"] for e in self.kinds("waitnote")],
+            [
+                "⏳ Pool matchmaking 1/2 (waiting for peers)",
+                "⏳ waiting for available work",
+                "⏳ waiting for available work",
+            ],
+        )
 
 
 class PollTests(unittest.TestCase):
@@ -678,6 +1006,7 @@ class PollTests(unittest.TestCase):
         import http.server
         import threading
         import urllib.parse
+
         test = self
         self.calls = []
 
@@ -703,12 +1032,34 @@ class PollTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.history_from = "2000-01-01"
         now = int(time.time())
-        self.events = {"pool_passed": [{"t": "", "ts": now, "type": "pool_passed", "pool": "p_mine", "clients": 2, "submitted": 2, "survivors": 2},
-                                       {"t": "", "ts": now, "type": "pool_passed", "pool": "p_other", "clients": 2, "submitted": 2, "survivors": 2}],
-                       "pool_discarded": [],
-                       "submission": [{"ts": now - 60, "type": "submission", "user": "me", "pool": "p_mine"},
-                                      {"ts": now - 50, "type": "submission", "user": "thekk", "pool": "p_mine"},
-                                      {"ts": now - 40, "type": "submission", "user": "zed", "pool": "p_other"}]}
+        self.events = {
+            "pool_passed": [
+                {
+                    "t": "",
+                    "ts": now,
+                    "type": "pool_passed",
+                    "pool": "p_mine",
+                    "clients": 2,
+                    "submitted": 2,
+                    "survivors": 2,
+                },
+                {
+                    "t": "",
+                    "ts": now,
+                    "type": "pool_passed",
+                    "pool": "p_other",
+                    "clients": 2,
+                    "submitted": 2,
+                    "survivors": 2,
+                },
+            ],
+            "pool_discarded": [],
+            "submission": [
+                {"ts": now - 60, "type": "submission", "user": "me", "pool": "p_mine"},
+                {"ts": now - 50, "type": "submission", "user": "thekk", "pool": "p_mine"},
+                {"ts": now - 40, "type": "submission", "user": "zed", "pool": "p_other"},
+            ],
+        }
 
     def tearDown(self):
         if hasattr(self, "srv"):
@@ -718,29 +1069,66 @@ class PollTests(unittest.TestCase):
 
     def route(self, path, q):
         if path == "/api/stats":
-            return {"activeGpus": 31, "currentRound": 1283, "totalTokens": 14_500_000_000, "globalStep": 2457, "totalUsers": 351,
-                    "matchmaking": {"trainingPools": 14, "poolBreakdown": {"CUDA-bf16-ada": {"training": 6, "clients": 13}}},
-                    "datasetStats": {"permutationSize": 5659, "consumedThroughPos": 2430, "permutationProgress": 2447, "currentEpoch": 1}}
+            return {
+                "activeGpus": 31,
+                "currentRound": 1283,
+                "totalTokens": 14_500_000_000,
+                "globalStep": 2457,
+                "totalUsers": 351,
+                "matchmaking": {
+                    "trainingPools": 14,
+                    "poolBreakdown": {"CUDA-bf16-ada": {"training": 6, "clients": 13}},
+                },
+                "datasetStats": {
+                    "permutationSize": 5659,
+                    "consumedThroughPos": 2430,
+                    "permutationProgress": 2447,
+                    "currentEpoch": 1,
+                },
+            }
         if path == "/api/public_log":
             return {"events": self.events.get(q.get("type"), [])}
         if path == "/api/leaderboard/daily" and str(q.get("days")) == "7":
-            return {"participants": 2, "totalTokens": 5000,
-                    "leaderboard": [{"username": "me", "tokens": 3000, "submissions": 30}, {"username": "a", "tokens": 2000, "submissions": 20}]}
+            return {
+                "participants": 2,
+                "totalTokens": 5000,
+                "leaderboard": [
+                    {"username": "me", "tokens": 3000, "submissions": 30},
+                    {"username": "a", "tokens": 2000, "submissions": 20},
+                ],
+            }
         if path == "/api/leaderboard/daily":
             d = q.get("date")
-            if d and d < self.history_from:            # before the endpoint existed: an empty day
+            if d and d < self.history_from:  # before the endpoint existed: an empty day
                 return {"participants": 0, "leaderboard": []}
-            return {"participants": 2, "leaderboard": [{"username": "a", "tokens": 900, "submissions": 9}, {"username": "me", "tokens": 400, "submissions": 4}]}
+            return {
+                "participants": 2,
+                "leaderboard": [
+                    {"username": "a", "tokens": 900, "submissions": 9},
+                    {"username": "me", "tokens": 400, "submissions": 4},
+                ],
+            }
         if path == "/api/leaderboard":
-            return [{"username": "me", "contributions": 93, "totalTokens": 5000}, {"username": "a", "contributions": 7, "totalTokens": 300}]
+            return [
+                {"username": "me", "contributions": 93, "totalTokens": 5000},
+                {"username": "a", "contributions": 7, "totalTokens": 300},
+            ]
         if path == "/api/loss_history":
-            return {"rounds": [{"round": 10, "ts": 1, "loss": 4.1, "lossMin": 3.0, "lossMax": 5.0}, {"round": 11, "ts": 2, "loss": 3.9, "lossMin": 3.1, "lossMax": 4.6},
-                               {"round": 12, "ts": 3, "loss": None}], "pools": []}
+            return {
+                "rounds": [
+                    {"round": 10, "ts": 1, "loss": 4.1, "lossMin": 3.0, "lossMax": 5.0},
+                    {"round": 11, "ts": 2, "loss": 3.9, "lossMin": 3.1, "lossMax": 4.6},
+                    {"round": 12, "ts": 3, "loss": None},
+                ],
+                "pools": [],
+            }
         return None
 
     def test_poll_fills_network_rank_total_and_matches_our_pool(self):
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
-        dash.observe("task", {"taskId": "t1", "pool": "p_mine", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2})
+        dash.observe(
+            "task", {"taskId": "t1", "pool": "p_mine", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2}
+        )
         dash.observe("status", "uploading")
         dash.observe("status", "waiting")
         dash.observe("task_end", {"taskId": "t1", "result": "submitted"})
@@ -752,8 +1140,8 @@ class PollTests(unittest.TestCase):
         self.assertEqual(snap["total"], 93)
         self.assertEqual(snap["last"], {"ts": snap["last"]["ts"], "chunk": 7, "k": "ok", "why": None})
         outcomes = [e for e in dash.journal.snapshot() if e["kind"] == "outcome"]
-        self.assertEqual([o["pool"] for o in outcomes], ["p_mine"])        # the other pool is not ours
-        dash.poll()                                                          # already settled: no second outcome
+        self.assertEqual([o["pool"] for o in outcomes], ["p_mine"])  # the other pool is not ours
+        dash.poll()  # already settled: no second outcome
         self.assertEqual(len([e for e in dash.journal.snapshot() if e["kind"] == "outcome"]), 1)
 
     def test_signed_out_still_gets_the_goal(self):
@@ -787,6 +1175,7 @@ class PollTests(unittest.TestCase):
             if params.get("days") == 7:
                 raise TimeoutError("slow")
             return real(path, **params)
+
         with mock.patch.object(dash, "_get", side_effect=get):
             dash.poll()
         snap = dash.snapshot()
@@ -796,15 +1185,17 @@ class PollTests(unittest.TestCase):
     def test_signing_in_fetches_the_whole_week_at_once(self):
         user = ["anonymous"]
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: user[0])
-        dash.poll()                                      # signed out: one row is enough for the total
+        dash.poll()  # signed out: one row is enough for the total
         user[0] = "me"
-        dash.poll()                                      # right after signing in, not 10 minutes later
+        dash.poll()  # right after signing in, not 10 minutes later
         week = [q.get("limit") for p, q in self.calls if p == "/api/leaderboard/daily" and q.get("days") == "7"]
         self.assertEqual(week, ["1", "1000"])
         self.assertEqual([r["name"] for r in dash.snapshot()["board"]["week"]["rows"]], ["me", "a"])
 
     def _uploaded(self, dash):
-        dash.observe("task", {"taskId": "t1", "pool": "p_mine", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2})
+        dash.observe(
+            "task", {"taskId": "t1", "pool": "p_mine", "chunk": 7, "steps": 480, "round": 3, "epoch": 1, "poolSize": 2}
+        )
         dash.observe("status", "uploading")
         dash.observe("status", "waiting")
         dash.observe("task_end", {"taskId": "t1", "result": "submitted"})
@@ -820,7 +1211,16 @@ class PollTests(unittest.TestCase):
         # 11 Dec: chunk 3,381 uploaded at 05:57, the client was closed from 06:01 to 17:13, and its
         # cross-check was never looked up again because the task was more than 6 h old by then
         t0 = time.time() - 11 * 3600
-        self.events["pool_passed"] = [{"ts": int(t0 + 1800), "type": "pool_passed", "pool": "p_mine", "clients": 2, "submitted": 2, "survivors": 2}]
+        self.events["pool_passed"] = [
+            {
+                "ts": int(t0 + 1800),
+                "type": "pool_passed",
+                "pool": "p_mine",
+                "clients": 2,
+                "submitted": 2,
+                "survivors": 2,
+            }
+        ]
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
         dash.journal.add("task", ts=t0, taskId="t1", pool="p_mine", chunk=7, steps=480, round=3, epoch=1, poolSize=2)
         dash.journal.add("status", ts=t0 + 1000, s="uploading")
@@ -832,7 +1232,9 @@ class PollTests(unittest.TestCase):
     def test_discard_without_a_client_count_uses_our_pool_size(self):
         # the server's pool_discarded event has 'submitted' but no 'clients'
         self.events["pool_passed"] = []
-        self.events["pool_discarded"] = [{"ts": int(time.time()), "type": "pool_discarded", "pool": "p_mine", "submitted": 1}]
+        self.events["pool_discarded"] = [
+            {"ts": int(time.time()), "type": "pool_discarded", "pool": "p_mine", "submitted": 1}
+        ]
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
         self._uploaded(dash)
         dash.poll()
@@ -842,26 +1244,27 @@ class PollTests(unittest.TestCase):
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
         with mock.patch.object(cd, "PAST_DAYS_PAUSE_S", 0):
             dash._start_past_days("me")
-            self.assertTrue(dash._past_thread.is_alive() or dash._past_thread.ident)   # not run inline
+            self.assertTrue(dash._past_thread.is_alive() or dash._past_thread.ident)  # not run inline
             dash._past_thread.join(30)
         days = {q.get("date") for p, q in self.calls if p == "/api/leaderboard/daily"}
-        self.assertEqual(len(days), cd.STREAK_DAYS - 1)                       # every finished day, once
-        dash.poll()                                                            # today's count comes from poll()
+        self.assertEqual(len(days), cd.STREAK_DAYS - 1)  # every finished day, once
+        dash.poll()  # today's count comes from poll()
         self.assertEqual(dash.snapshot()["streak"]["cur"], cd.STREAK_DAYS)
 
     def test_history_stops_where_the_server_has_none_and_is_not_asked_again(self):
         import datetime as dt
+
         today = dt.datetime.now(dt.timezone.utc).date()
         self.history_from = (today - dt.timedelta(days=3)).isoformat()
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
         with mock.patch.object(cd, "PAST_DAYS_PAUSE_S", 0):
             dash._poll_past_days("me")
             first = [q["date"] for p, q in self.calls if p == "/api/leaderboard/daily"]
-            self.assertEqual(len(first), 4)                 # 3 days with data, then the first empty one
+            self.assertEqual(len(first), 4)  # 3 days with data, then the first empty one
             self.calls.clear()
             dash._poll_past_days("me")
             again = [q["date"] for p, q in self.calls if p == "/api/leaderboard/daily"]
-        self.assertEqual(again, [(today - dt.timedelta(days=1)).isoformat()])   # only yesterday may still change
+        self.assertEqual(again, [(today - dt.timedelta(days=1)).isoformat()])  # only yesterday may still change
         dash.poll()
         s = dash.snapshot()["streak"]
         self.assertEqual((s["cur"], s["best"]), (4, 4))
@@ -893,20 +1296,25 @@ class PollTests(unittest.TestCase):
     def test_anonymous_session_asks_only_public_numbers(self):
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "anonymous")
         dash.poll()
-        self.assertEqual(sorted({p for p, _ in self.calls}), ["/api/leaderboard/daily", "/api/loss_history", "/api/stats"])
+        self.assertEqual(
+            sorted({p for p, _ in self.calls}), ["/api/leaderboard/daily", "/api/loss_history", "/api/stats"]
+        )
         # only the 7-day total, for the goal date; nothing about today or one's own place
-        self.assertEqual([(q.get("days"), q.get("limit")) for p, q in self.calls if p == "/api/leaderboard/daily"], [("7", "1")])
+        self.assertEqual(
+            [(q.get("days"), q.get("limit")) for p, q in self.calls if p == "/api/leaderboard/daily"], [("7", "1")]
+        )
         self.assertIsNone(dash.snapshot()["rank"])
 
     def test_server_down_leaves_the_last_numbers(self):
-        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: "http://127.0.0.1:9", user_fn=lambda: "me")
+        dash = cd.Dash(
+            self.tmp.name, push=lambda *a: None, server_fn=lambda: "http://127.0.0.1:9", user_fn=lambda: "me"
+        )
         dash.net = {"gpus": 5, "pools": 1, "round": 1}
         try:
             dash.poll()
         except Exception:
-            pass                                    # the run loop catches this; the snapshot must still work
+            pass  # the run loop catches this; the snapshot must still work
         self.assertEqual(dash.snapshot()["net"]["gpus"], 5)
-
 
     def test_the_name_typed_at_login_may_differ_in_case(self):
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "ME")
@@ -918,7 +1326,7 @@ class PollTests(unittest.TestCase):
         self.assertIsNotNone(snap["rank"])
         self.assertEqual([r["name"] for r in snap["board"]["all"]["rows"] if r["me"]], ["me"])
         out = [e for e in dash.journal.snapshot() if e["kind"] == "outcome"]
-        self.assertEqual([e["partners"] for e in out], [["thekk"]])          # not "with me"
+        self.assertEqual([e["partners"] for e in out], [["thekk"]])  # not "with me"
 
     def test_days_saved_without_a_match_are_asked_again(self):
         path = Path(self.tmp.name) / "dash_cache.json"
@@ -933,10 +1341,12 @@ class PollTests(unittest.TestCase):
         who = ["me"]
         dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: who[0])
         dash.poll()
-        self.assertEqual(dash.cache["perDay"]["2026-12-01"], 6)              # it had a total: the name matched
-        who[0] = "ME"; dash.poll()
+        self.assertEqual(dash.cache["perDay"]["2026-12-01"], 6)  # it had a total: the name matched
+        who[0] = "ME"
+        dash.poll()
         self.assertEqual(dash.cache["perDay"]["2026-12-01"], 6)
-        who[0] = "a"; dash.poll()
+        who[0] = "a"
+        dash.poll()
         self.assertNotIn("2026-12-01", dash.cache["perDay"])
         self.assertEqual(dash.snapshot()["total"], 7)
 
@@ -945,8 +1355,7 @@ class BuildRoundsHistoryTests(unittest.TestCase):
     """All-time loss chart keeps the whole history, not just the last 60 rounds."""
 
     def test_all_rounds_are_kept_and_sorted(self):
-        rounds = [{"round": i, "ts": 1000 + i, "loss": 9.0 - i * .05, "lossMin": 1, "lossMax": 9.2}
-                  for i in range(85)]
+        rounds = [{"round": i, "ts": 1000 + i, "loss": 9.0 - i * 0.05, "lossMin": 1, "lossMax": 9.2} for i in range(85)]
         got = cd.build_rounds({"rounds": list(reversed(rounds))})
         self.assertEqual(len(got), 85)
         self.assertEqual(got[0]["round"], 0)
@@ -957,11 +1366,11 @@ class PendingTests(unittest.TestCase):
     """The overview's next-update grid, from /api/loss_history."""
 
     def body(self):
-        rounds = [{"round": 10 + i, "ts": 1000 + i * 100, "loss": 4.0 - i * .1} for i in range(7)]
+        rounds = [{"round": 10 + i, "ts": 1000 + i * 100, "loss": 4.0 - i * 0.1} for i in range(7)]
         pools = []
-        for i, r in enumerate(rounds):                 # 2..8 results went into each merge
+        for i, r in enumerate(rounds):  # 2..8 results went into each merge
             pools += [{"round": r["round"], "ts": r["ts"] - 50 + j, "loss": 3.0} for j in range(2 + i)]
-        pools += [{"round": 17, "ts": 1700 + j * 10, "loss": 2.5 + j * .1} for j in range(5)]
+        pools += [{"round": 17, "ts": 1700 + j * 10, "loss": 2.5 + j * 0.1} for j in range(5)]
         return {"rounds": list(reversed(rounds)), "pools": pools}
 
     def test_results_after_the_last_merge_oldest_first(self):
@@ -976,9 +1385,11 @@ class PendingTests(unittest.TestCase):
         self.assertEqual(cd.build_pending(self.body(), [])["usual"], 6)
 
     def test_ours_match_an_accepted_outcome_by_its_timestamp(self):
-        items = [{"kind": "outcome", "ts": 1720.0, "pool": "p1", "passed": True, "submitted": 2, "survivors": 2},
-                 {"kind": "outcome", "ts": 1730.0, "pool": "p2", "passed": False},      # discarded: not in the update
-                 {"kind": "outcome", "ts": 1550.0, "pool": "p3", "passed": True}]      # went into the last merge
+        items = [
+            {"kind": "outcome", "ts": 1720.0, "pool": "p1", "passed": True, "submitted": 2, "survivors": 2},
+            {"kind": "outcome", "ts": 1730.0, "pool": "p2", "passed": False},  # discarded: not in the update
+            {"kind": "outcome", "ts": 1550.0, "pool": "p3", "passed": True},
+        ]  # went into the last merge
         p = cd.build_pending(self.body(), items)
         self.assertEqual(p["mine"], 1)
         self.assertEqual([r["mine"] for r in p["results"]], [False, False, True, False, False])
@@ -996,24 +1407,41 @@ class PendingTests(unittest.TestCase):
 
 
 class MergedTokensTests(unittest.TestCase):
-    """"tokens merged" in the 12-hour numbers: our accepted results, matched to the server's by timestamp."""
+    """ "tokens merged" in the 12-hour numbers: our accepted results, matched to the server's by timestamp."""
 
-    body = {"rounds": [{"round": 1, "ts": 1000}, {"round": 2, "ts": 2000}],
-            "pools": [{"ts": 900, "tokens": 100}, {"ts": 1500, "tokens": 300}, {"ts": 1600, "tokens": 50},
-                      {"ts": 2500, "tokens": 700}, {"ts": 2600, "tokens": 9}]}
+    body: ClassVar[dict] = {
+        "rounds": [{"round": 1, "ts": 1000}, {"round": 2, "ts": 2000}],
+        "pools": [
+            {"ts": 900, "tokens": 100},
+            {"ts": 1500, "tokens": 300},
+            {"ts": 1600, "tokens": 50},
+            {"ts": 2500, "tokens": 700},
+            {"ts": 2600, "tokens": 9},
+        ],
+    }
 
     def ok(self, ts, **kw):
-        return {"kind": "outcome", "ts": float(ts), "pool": "p%d" % ts, "passed": True, "submitted": 2, "survivors": 2, **kw}
+        return {
+            "kind": "outcome",
+            "ts": float(ts),
+            "pool": "p%d" % ts,
+            "passed": True,
+            "submitted": 2,
+            "survivors": 2,
+            **kw,
+        }
 
     def test_merged_and_waiting(self):
         items = [self.ok(1500), self.ok(2500)]
         self.assertEqual(cd.merged_tokens(self.body, items, 0, 3000), {"merged": 300, "waiting": 700})
 
     def test_only_results_kept_whole_and_inside_the_window(self):
-        items = [self.ok(900),                                  # before the window
-                 self.ok(1600, survivors=1),                    # only part kept: ours may be out
-                 {"kind": "outcome", "ts": 2600.0, "pool": "x", "passed": False},
-                 self.ok(2700)]                                 # no server result with that time
+        items = [
+            self.ok(900),  # before the window
+            self.ok(1600, survivors=1),  # only part kept: ours may be out
+            {"kind": "outcome", "ts": 2600.0, "pool": "x", "passed": False},
+            self.ok(2700),
+        ]  # no server result with that time
         self.assertEqual(cd.merged_tokens(self.body, items, 1000, 3000), {"merged": 0, "waiting": 0})
 
     def test_none_until_the_server_list_is_in(self):
@@ -1022,9 +1450,12 @@ class MergedTokensTests(unittest.TestCase):
 
 class GpuQueryTests(unittest.TestCase):
     """The sidebar's GPU box: memory in use and temperature, from one nvidia-smi query."""
+
     ONE = "GPU-1b2c3d4e-0000-1111-2222-333344445555, 10035, 11264, 71\n"
-    TWO = ("GPU-aaaaaaaa-0000-1111-2222-333344445555, 512, 24576, 40\n"
-           "GPU-1b2c3d4e-0000-1111-2222-333344445555, 10035, 11264, 71\n")
+    TWO = (
+        "GPU-aaaaaaaa-0000-1111-2222-333344445555, 512, 24576, 40\n"
+        "GPU-1b2c3d4e-0000-1111-2222-333344445555, 10035, 11264, 71\n"
+    )
 
     def test_one_gpu(self):
         self.assertEqual(cd.parse_gpu_query(self.ONE), {"used_gb": 9.8, "total_gb": 11.0, "temp_c": 71})
@@ -1045,10 +1476,12 @@ class GpuQueryTests(unittest.TestCase):
         self.assertIsNone(cd.parse_gpu_query(""))
         self.assertIsNone(cd.parse_gpu_query("NVIDIA-SMI has failed because it couldn't communicate with the driver\n"))
 
-    ROCM = ("GPU[0]          : Management temperature (Sensor edge): 42.0°C\n"
-            "GPU[0]          : Management temperature (Sensor junction): 55.0°C\n"
-            "GPU[0]          : Management temperature (Sensor mem): 38.0°C\n"
-            "GPU[1]          : Management temperature (Sensor edge): 38.0°C\n")
+    ROCM = (
+        "GPU[0]          : Management temperature (Sensor edge): 42.0°C\n"
+        "GPU[0]          : Management temperature (Sensor junction): 55.0°C\n"
+        "GPU[0]          : Management temperature (Sensor mem): 38.0°C\n"
+        "GPU[1]          : Management temperature (Sensor edge): 38.0°C\n"
+    )
 
     def test_rocm_edge_temperature_of_one_gpu(self):
         self.assertEqual(cd.parse_rocm_temp(self.ROCM), {"temp_c": 42})
@@ -1061,11 +1494,15 @@ class GpuQueryTests(unittest.TestCase):
         self.assertEqual(cd.parse_rocm_temp(out), {"temp_c": 55})
 
     def test_rocm_gpu_index_is_not_a_substring_match(self):
-        out = ("GPU[1]          : Management temperature (Sensor edge): 50.0°C\n"
-               "GPU[10]         : Management temperature (Sensor edge): 70.0°C\n")
+        out = (
+            "GPU[1]          : Management temperature (Sensor edge): 50.0°C\n"
+            "GPU[10]         : Management temperature (Sensor edge): 70.0°C\n"
+        )
         self.assertEqual(cd.parse_rocm_temp(out, index=1), {"temp_c": 50})
         self.assertEqual(cd.parse_rocm_temp(out, index=10), {"temp_c": 70})
-        self.assertIsNone(cd.parse_rocm_temp("GPU[10]         : Management temperature (Sensor edge): 70.0°C\n", index=1))
+        self.assertIsNone(
+            cd.parse_rocm_temp("GPU[10]         : Management temperature (Sensor edge): 70.0°C\n", index=1)
+        )
 
     def test_rocm_older_output_format_and_negative_reading(self):
         old = "GPU[0] : Temperature (Sensor edge) (C): 42.0 c\n"
@@ -1088,7 +1525,9 @@ class GpuQueryTests(unittest.TestCase):
 
     def test_non_numeric_total_tokens_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
-            dash = cd.Dash(tmp, push=lambda *a: None, server_fn=lambda: "http://coord.invalid", user_fn=lambda: "anonymous")
+            dash = cd.Dash(
+                tmp, push=lambda *a: None, server_fn=lambda: "http://coord.invalid", user_fn=lambda: "anonymous"
+            )
             with mock.patch.object(dash, "_get", side_effect=[{"totalTokens": "<img src=x onerror=1>"}, None, None]):
                 dash.poll()
             self.assertIsNone(dash.net["tokens"])

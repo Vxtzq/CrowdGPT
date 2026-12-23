@@ -1,6 +1,5 @@
 """Unit, parity, determinism, and regression tests for dormant Crowd-v1.7 client support."""
 
-import ast
 import contextlib
 import io
 import math
@@ -90,12 +89,22 @@ class CrowdV17LayoutAndContractTests(unittest.TestCase):
         full_cfg = {
             "modelVersion": "v1.7",
             "architecture": "CrowdV17",
-            "vocabSize": 65536, "dim": 1536,
-            "numEntryLayers": 6, "numCoreLayers": 8, "numExitLayers": 6,
-            "numLoops": 2, "maxLoops": 3, "effectiveLayers": 28,
-            "nHeads": 16, "nKvHeads": 4, "headDim": 96,
-            "maxSeqLen": 4096, "mlpHidden": 4352,
-            "engramBuckets": 683593, "engramDim": 512, "engramLayer": 2,
+            "vocabSize": 65536,
+            "dim": 1536,
+            "numEntryLayers": 6,
+            "numCoreLayers": 8,
+            "numExitLayers": 6,
+            "numLoops": 2,
+            "maxLoops": 3,
+            "effectiveLayers": 28,
+            "nHeads": 16,
+            "nKvHeads": 4,
+            "headDim": 96,
+            "maxSeqLen": 4096,
+            "mlpHidden": 4352,
+            "engramBuckets": 683593,
+            "engramDim": 512,
+            "engramLayer": 2,
         }
         with torch.device("meta"):
             m = C.crowd_v17.CrowdV17("CPU", torch.device("meta"), model_cfg=full_cfg, gpu_layers=0, sl=64)
@@ -107,8 +116,9 @@ class CrowdV17LayoutAndContractTests(unittest.TestCase):
         self.assertEqual(m.engram.table.weight.numel(), 349_999_616)
         self.assertEqual(tuple(m.engram.table.weight.shape), (683593, 512))
         # engram.gate, engram.norm.weight, engram.proj.weight MUST be the final 3 core tensors
-        self.assertEqual([n for n, _ in server_params[-3:]],
-                         ["engram.gate", "engram.norm.weight", "engram.proj.weight"])
+        self.assertEqual(
+            [n for n, _ in server_params[-3:]], ["engram.gate", "engram.norm.weight", "engram.proj.weight"]
+        )
         # wte alias must NOT duplicate parameters
         self.assertIs(m.wte, m.embed_tokens)
 
@@ -129,8 +139,9 @@ class CrowdV17LayoutAndContractTests(unittest.TestCase):
 class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
     def _build_seeded(self, cfg, seed=7):
         torch.manual_seed(seed)
-        m = C.crowd_v17.CrowdV17("CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=cfg["maxSeqLen"],
-                       deltanet_kernel="torch")
+        m = C.crowd_v17.CrowdV17(
+            "CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=cfg["maxSeqLen"], deltanet_kernel="torch"
+        )
         with torch.no_grad():
             for n, p in m.named_parameters():
                 if n.endswith("engram.gate"):
@@ -143,8 +154,19 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
 
         def plan(budget, width, u8):
             return C.crowd_v17._v17_initial_ckpt_plan(
-                cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
-                u8=u8, act_bytes=width, offload=False, budget_gb=budget,
+                cfg,
+                False,
+                20,
+                20,
+                28,
+                True,
+                False,
+                bs=2,
+                sl=4096,
+                u8=u8,
+                act_bytes=width,
+                offload=False,
+                budget_gb=budget,
             )
 
         for width in (2, 4):
@@ -158,15 +180,26 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
     def test_low_vram_cuda_keeps_logical_batch_and_uses_smaller_warmup(self):
         cfg = _small_v17_cfg(maxSeqLen=4096, chunkedCeTokens=1024)
         # Test placement without allocating a CUDA model or compiling any kernels.
-        with mock.patch.object(C.kernel_select, "_select_attention"), \
-             mock.patch.object(C.crowd_v17, "_v17_plan_placement", return_value=(False, 3, 1024)) as plan, \
-             mock.patch.object(C.crowd_v17.CrowdV17, "load_base_weights"), \
-             mock.patch.object(C.compiling, "_apply_block_compile") as warm:
+        with (
+            mock.patch.object(C.kernel_select, "_select_attention"),
+            mock.patch.object(C.crowd_v17, "_v17_plan_placement", return_value=(False, 3, 1024)) as plan,
+            mock.patch.object(C.crowd_v17.CrowdV17, "load_base_weights"),
+            mock.patch.object(C.compiling, "_apply_block_compile") as warm,
+        ):
             for forced, bs, serial in ((True, 2, True), (False, 2, False), (True, 1, False)):
                 model = C.model_build._build_model(
-                    "CUDA", torch.device("meta"), None, None, mock.Mock(), bs=bs, sl=4096,
-                    u8_override=False, force_head_cpu=forced, autocast=(False, None),
-                    model_cfg=cfg, deltanet_kernel="torch",
+                    "CUDA",
+                    torch.device("meta"),
+                    None,
+                    None,
+                    mock.Mock(),
+                    bs=bs,
+                    sl=4096,
+                    u8_override=False,
+                    force_head_cpu=forced,
+                    autocast=(False, None),
+                    model_cfg=cfg,
+                    deltanet_kernel="torch",
                 )
                 self.assertEqual(plan.call_args.kwargs["bs"], bs)
                 self.assertEqual(model.serial_cohort_rows, serial)
@@ -191,7 +224,9 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
             args = (seq[:, :-1], seq[:, 1:], 32, False, None, 0.5)
             expected, _ = C.trainstep._train_step(ref, *args, False, C.degrade_ladder.DegradeLadder(ref), mock.Mock())
             with mock.patch.object(C.cross_entropy, "_fwl", wraps=C.cross_entropy._fwl) as forward:
-                got, _ = C.trainstep._train_step(split, *args, False, C.degrade_ladder.DegradeLadder(split), mock.Mock())
+                got, _ = C.trainstep._train_step(
+                    split, *args, False, C.degrade_ladder.DegradeLadder(split), mock.Mock()
+                )
                 self.assertEqual([tuple(c.args[1].shape) for c in forward.call_args_list], [(1, 32), (1, 32)])
             self.assertFalse(got.requires_grad)
             torch.testing.assert_close(got, expected.detach())
@@ -216,19 +251,24 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
             ladder = C.degrade_ladder.DegradeLadder(model)
             for i, seq in enumerate(batches):
                 if model is recovered and i == 2:
-                    def interrupt(grad):
-                        handle.remove()
+                    handle_box = []
+
+                    def interrupt(grad, _hb=handle_box):
+                        _hb[0].remove()
                         raise torch.cuda.OutOfMemoryError("interrupted v1.7 backward")
-                    handle = model.engram.gate.register_hook(interrupt)
-                C.trainstep._train_step(model, seq[:, :-1], seq[:, 1:], 32, False, None,
-                                        1 / 3, False, ladder, mock.Mock(), window=window)
+
+                    handle_box.append(model.engram.gate.register_hook(interrupt))
+                C.trainstep._train_step(
+                    model, seq[:, :-1], seq[:, 1:], 32, False, None, 1 / 3, False, ladder, mock.Mock(), window=window
+                )
             self.assertEqual(len(window), 3)
         self.assertTrue(recovered.use_loss_ckpt)
         self.assertTrue(recovered.engram.table.weight.grad.is_sparse)
         for name, param in ref.named_parameters():
             with self.subTest(param=name):
-                torch.testing.assert_close(param.grad.to_dense(), recovered.get_parameter(name).grad.to_dense(),
-                                           rtol=1e-4, atol=1e-5)
+                torch.testing.assert_close(
+                    param.grad.to_dense(), recovered.get_parameter(name).grad.to_dense(), rtol=1e-4, atol=1e-5
+                )
 
     def test_serial_oom_retries_whole_batch_or_aborts_incomplete_accumulation(self):
         model = self._build_seeded(_small_v17_cfg())
@@ -307,6 +347,7 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
 
     def test_parallel_ce_stays_with_its_microbatch_and_is_not_rescaled(self):
         from concurrent.futures import ThreadPoolExecutor
+
         runner = C.multigpu._MultiGpuMicrobatchRunner.__new__(C.multigpu._MultiGpuMicrobatchRunner)
         runner.primary = torch.nn.Linear(1, 1)
         runner.replicas = [torch.nn.Linear(1, 1)]
@@ -319,8 +360,7 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
 
         with ThreadPoolExecutor(2) as runner._pool:
             results = runner.run_window(batches, 1, False, None, 0.25, mock.Mock(), step_fn=step)
-        self.assertEqual([(i, loss, ce) for i, loss, _, _, ce in results],
-                         [(i, (i + 3) / 4, i + 2) for i in range(4)])
+        self.assertEqual([(i, loss, ce) for i, loss, _, _, ce in results], [(i, (i + 3) / 4, i + 2) for i in range(4)])
         self.assertEqual(C.trainstep._step_metrics(object(), torch.tensor(0.75)), (0.75, None))
 
     def test_selective_checkpointing_and_uncheckpointed_ce_grad_parity(self):
@@ -370,10 +410,13 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
         events = []
 
         for idx, blk in enumerate(m.entry_blocks):
+
             def _make_hook(i):
                 def _hook(_mod, _inp, _out):
                     events.append(f"entry_{i}")
+
                 return _hook
+
             blk.register_forward_hook(_make_hook(idx))
 
         m.engram.register_forward_hook(lambda _mod, _inp, _out: events.append("engram"))
@@ -420,7 +463,7 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
         torch.manual_seed(5)
         seq = torch.randint(0, cfg["vocabSize"], (2, 17), dtype=torch.long)
         x, y = seq[:, :-1], seq[:, 1:]
-        m0 = C.projection._wte_row_mean(m).clone()
+        C.projection._wte_row_mean(m).clone()
         lo, _, _ = m.forward_loss(x, y)
         lo.backward()
         nfg = C.guard._NonFiniteGuard(warmup_steps=0, base_lr=1e-3, eng_lr=1e-3)
@@ -437,7 +480,9 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
         core_total = sum(p.numel() for n, p in m.named_parameters() if C.param_layout._is_server_param(n, {}))
         flat = torch.randn(core_total, dtype=torch.bfloat16)
         m.load_base_weights(flat)
-        self.assertTrue(torch.allclose(m.embed_tokens.weight.data.reshape(-1), flat[:cfg["vocabSize"] * cfg["dim"]].float()))
+        self.assertTrue(
+            torch.allclose(m.embed_tokens.weight.data.reshape(-1), flat[: cfg["vocabSize"] * cfg["dim"]].float())
+        )
 
         # Test _engram_sparse_delta with engram_dim=512 and codec='q4'
         iew_bf16 = m.engram.table.weight.data.to(torch.bfloat16).clone()
@@ -473,8 +518,12 @@ class CrowdV17Uint16ShardTests(unittest.TestCase):
 
         # cohort_slice_bytes scales by token_bytes (2 vs 4):
         # 2000 * 2 * 4097 * 4 = 65,552,000 B -> 63 MiB; * 2 = 32,776,000 B -> 32 MiB
-        s4 = C.dataset.StreamingShardDataset.cohort_slice_bytes(10 * 1024 * 1024, 400_000_000, 4097, 2000, 2, token_bytes=4)
-        s2 = C.dataset.StreamingShardDataset.cohort_slice_bytes(10 * 1024 * 1024, 400_000_000, 4097, 2000, 2, token_bytes=2)
+        s4 = C.dataset.StreamingShardDataset.cohort_slice_bytes(
+            10 * 1024 * 1024, 400_000_000, 4097, 2000, 2, token_bytes=4
+        )
+        s2 = C.dataset.StreamingShardDataset.cohort_slice_bytes(
+            10 * 1024 * 1024, 400_000_000, 4097, 2000, 2, token_bytes=2
+        )
         self.assertEqual(s4, 63 * 1024 * 1024)
         self.assertEqual(s2, 32 * 1024 * 1024)
 
@@ -492,7 +541,9 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
 
         for z_w in (0.0, 1e-4):
             h1.grad = w1.grad = h2.grad = w2.grad = None
-            lo_ref = C.crowd_v17._v17_chunked_cross_entropy(h1, w1, targets, z_weight=z_w, chunk_tokens=8, use_checkpoint=False)
+            lo_ref = C.crowd_v17._v17_chunked_cross_entropy(
+                h1, w1, targets, z_weight=z_w, chunk_tokens=8, use_checkpoint=False
+            )
             lo_ref.backward()
             lo_str, ce = C.crowd_v17._v17_StreamedCrossEntropyZ.apply(h2, w2, targets, z_w, 32)
             self.assertFalse(ce.requires_grad)
@@ -519,7 +570,9 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
     def test_cpu_calibration_and_non_power_of_2_seq_and_degrade_ladder(self):
         cfg = _small_v17_cfg(maxSeqLen=64)
         torch.manual_seed(55)
-        m = C.crowd_v17.CrowdV17("CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=64, deltanet_kernel="torch")
+        m = C.crowd_v17.CrowdV17(
+            "CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=64, deltanet_kernel="torch"
+        )
         m.train()
         ladder = C.degrade_ladder.DegradeLadder(m, allow_cpu_fallback=True)
         emitted = []
@@ -546,9 +599,11 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         model = mock.Mock(_is_crowd_v17=True)
         hidden = torch.ones(1, 10, 1)
         weight = torch.zeros(65536, 1)
-        weight[279] = 12.
-        with mock.patch.multiple(C.tokenizer, TOKENIZER_V17=None, PREVIEW_ENABLED=True), \
-                mock.patch.object(model, "forward_loss", return_value=(torch.tensor(7.), hidden, weight)):
+        weight[279] = 12.0
+        with (
+            mock.patch.multiple(C.tokenizer, TOKENIZER_V17=None, PREVIEW_ENABLED=True),
+            mock.patch.object(model, "forward_loss", return_value=(torch.tensor(7.0), hidden, weight)),
+        ):
             C.tokenizer.start_v17_tokenizer_loader()
             loss, cards = C.cross_entropy._fwl(model, x, y, 10, False, None, ls=0.5, preview=True)
         self.assertEqual(loss.item(), 3.5)
@@ -563,10 +618,15 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         class _FakeTok:
             def __init__(self, tag):
                 self.tag = tag
+
             def decode(self, ids, skip_special_tokens=True):
                 return f"{self.tag}:{','.join(str(i) for i in ids)}"
 
-        old_v16, old_v17, old_ver = C.tokenizer.TOKENIZER, C.tokenizer.TOKENIZER_V17, C.tokenizer._ACTIVE_PREVIEW_VERSION
+        old_v16, old_v17, old_ver = (
+            C.tokenizer.TOKENIZER,
+            C.tokenizer.TOKENIZER_V17,
+            C.tokenizer._ACTIVE_PREVIEW_VERSION,
+        )
         try:
             C.tokenizer.TOKENIZER = _FakeTok("qwen")
             C.tokenizer.TOKENIZER_V17 = None
@@ -578,7 +638,11 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             self.assertEqual(C.tokenizer.decode_ids([10, 20], model_version="v1.7"), "v17:10,20")
             self.assertEqual(C.tokenizer.decode_one(42, model_version="v1.7"), "v17:42")
         finally:
-            C.tokenizer.TOKENIZER, C.tokenizer.TOKENIZER_V17, C.tokenizer._ACTIVE_PREVIEW_VERSION = old_v16, old_v17, old_ver
+            C.tokenizer.TOKENIZER, C.tokenizer.TOKENIZER_V17, C.tokenizer._ACTIVE_PREVIEW_VERSION = (
+                old_v16,
+                old_v17,
+                old_ver,
+            )
 
     def test_v17_preview_tokenizer_raw_json_fallback_when_autotokenizer_fails(self):
         from unittest import mock
@@ -586,6 +650,7 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         class _FakeRawTok:
             def get_vocab_size(self):
                 return 65536
+
             def decode(self, ids, skip_special_tokens=True):
                 return f"raw:{'-'.join(str(i) for i in ids)}:{skip_special_tokens}"
 
@@ -598,17 +663,21 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         try:
             C.tokenizer.TOKENIZER_V17 = None
             fake_transformers = type(sys)("transformers")
+
             class _BoomAuto:
                 @staticmethod
                 def from_pretrained(*a, **kw):
                     raise ValueError("transformers 4.x cannot parse transformers 5.x tokenizer_config.json")
+
             fake_transformers.AutoTokenizer = _BoomAuto
 
             fake_hf = type(sys)("huggingface_hub")
             fake_hf.hf_hub_download = lambda repo_id, filename, repo_type="model": f"/tmp/{filename}"
 
-            with mock.patch.dict(sys.modules, {"transformers": fake_transformers, "huggingface_hub": fake_hf}), \
-                 mock.patch.object(C.tokenizer, "_load_raw_json_tokenizer_file", return_value=adapter) as mock_raw:
+            with (
+                mock.patch.dict(sys.modules, {"transformers": fake_transformers, "huggingface_hub": fake_hf}),
+                mock.patch.object(C.tokenizer, "_load_raw_json_tokenizer_file", return_value=adapter) as mock_raw,
+            ):
                 C.tokenizer._load_v17_tokenizer_worker()
                 mock_raw.assert_called_once_with("/tmp/tokenizer.json")
                 self.assertIs(C.tokenizer.TOKENIZER_V17, adapter)
@@ -619,10 +688,15 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
     def test_fla_oom_does_not_disable_fused_kernel(self):
         v17 = C.crowd_v17
         x = torch.zeros(1)
-        with mock.patch.object(v17, "_v17_fla_compatible_for_device", return_value=True), \
-                mock.patch.object(v17, "_FLA_DELTANET_FAILED", False), \
-                mock.patch.object(v17, "_fla_chunk_gated_delta_rule", side_effect=[
-                    torch.cuda.OutOfMemoryError("out of memory"), (x, None), RuntimeError("kernel failed")]):
+        with (
+            mock.patch.object(v17, "_v17_fla_compatible_for_device", return_value=True),
+            mock.patch.object(v17, "_FLA_DELTANET_FAILED", False),
+            mock.patch.object(
+                v17,
+                "_fla_chunk_gated_delta_rule",
+                side_effect=[torch.cuda.OutOfMemoryError("out of memory"), (x, None), RuntimeError("kernel failed")],
+            ),
+        ):
             with self.assertRaises(torch.cuda.OutOfMemoryError):
                 v17._v17_run_fla_gated_delta_rule(x, x, x, x, x)
             self.assertFalse(v17._FLA_DELTANET_FAILED)
@@ -687,7 +761,9 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
 
     def test_v17_rocm_skips_inductor_without_affecting_compile_runtime_flag(self):
         cfg = _small_v17_cfg()
-        m = C.crowd_v17.CrowdV17("CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=32, deltanet_kernel="torch")
+        m = C.crowd_v17.CrowdV17(
+            "CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=32, deltanet_kernel="torch"
+        )
         m.main_device = type("_FakeCudaDev", (), {"type": "cuda"})()
         m.gpu_layer_set = {0}
         old_hip = getattr(torch.version, "hip", None)
@@ -719,8 +795,19 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         def loss_checkpoint(act_bytes, **weights):
             cfg = {"dim": 1536, "mlpHidden": 4352, "vocabSize": 65536, **weights}
             return C.crowd_v17._v17_initial_ckpt_plan(
-                cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
-                u8=True, act_bytes=act_bytes, offload=False, budget_gb=13.13,
+                cfg,
+                False,
+                20,
+                20,
+                28,
+                True,
+                False,
+                bs=2,
+                sl=4096,
+                u8=True,
+                act_bytes=act_bytes,
+                offload=False,
+                budget_gb=13.13,
             )[1]
 
         for width in (4, 2):
@@ -732,15 +819,40 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
 
     def test_v17_initial_ckpt_plan_stays_conservative_on_30gb_at_4096(self):
         full_cfg = {
-            "dim": 1536, "mlpHidden": 4352, "vocabSize": 65536, "mtpWeight": 0.2,
+            "dim": 1536,
+            "mlpHidden": 4352,
+            "vocabSize": 65536,
+            "mtpWeight": 0.2,
         }
         ckpt_30, _ = C.crowd_v17._v17_initial_ckpt_plan(
-            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
-            u8=True, act_bytes=2, offload=False, budget_gb=30.0,
+            full_cfg,
+            False,
+            20,
+            20,
+            28,
+            True,
+            False,
+            bs=2,
+            sl=4096,
+            u8=True,
+            act_bytes=2,
+            offload=False,
+            budget_gb=30.0,
         )
         ckpt_80, loss_ckpt_80 = C.crowd_v17._v17_initial_ckpt_plan(
-            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
-            u8=True, act_bytes=2, offload=False, budget_gb=80.0,
+            full_cfg,
+            False,
+            20,
+            20,
+            28,
+            True,
+            False,
+            bs=2,
+            sl=4096,
+            u8=True,
+            act_bytes=2,
+            offload=False,
+            budget_gb=80.0,
         )
         # 30 GB must keep selective checkpointing active at bs=2, sl=4096 to avoid step-1 OOM
         self.assertGreater(ckpt_30, 0)
@@ -751,19 +863,44 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
 
     def test_v17_initial_ckpt_plan_budgets_higher_for_pure_torch_deltanet(self):
         full_cfg = {
-            "dim": 1536, "mlpHidden": 4352, "vocabSize": 65536, "mtpWeight": 0.2,
+            "dim": 1536,
+            "mlpHidden": 4352,
+            "vocabSize": 65536,
+            "mtpWeight": 0.2,
             "useDeltanet": True,
         }
         # At 46 GB (bf16, fp32 AdamW, with Z-loss + MTP), fla fits uncheckpointed while
         # pure-PyTorch DeltaNet reserves selective checkpointing for its extra intermediates.
         ckpt_fla, loss_fla = C.crowd_v17._v17_initial_ckpt_plan(
-            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
-            u8=False, act_bytes=2, offload=False, budget_gb=46.0,
+            full_cfg,
+            False,
+            20,
+            20,
+            28,
+            True,
+            False,
+            bs=2,
+            sl=4096,
+            u8=False,
+            act_bytes=2,
+            offload=False,
+            budget_gb=46.0,
             deltanet_kernel="fla",
         )
         ckpt_torch, loss_torch = C.crowd_v17._v17_initial_ckpt_plan(
-            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
-            u8=False, act_bytes=2, offload=False, budget_gb=46.0,
+            full_cfg,
+            False,
+            20,
+            20,
+            28,
+            True,
+            False,
+            bs=2,
+            sl=4096,
+            u8=False,
+            act_bytes=2,
+            offload=False,
+            budget_gb=46.0,
             deltanet_kernel="torch",
         )
         self.assertEqual(ckpt_fla, 0)
@@ -774,25 +911,69 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
 
         # At 43.44 GB (e.g. 48 GB ROCm card budget), pure-PyTorch DeltaNet budgets strictly more checkpointed blocks.
         ckpt_43_fla, _ = C.crowd_v17._v17_initial_ckpt_plan(
-            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
-            u8=False, act_bytes=2, offload=False, budget_gb=43.44,
+            full_cfg,
+            False,
+            20,
+            20,
+            28,
+            True,
+            False,
+            bs=2,
+            sl=4096,
+            u8=False,
+            act_bytes=2,
+            offload=False,
+            budget_gb=43.44,
             deltanet_kernel="fla",
         )
         ckpt_43_torch, _ = C.crowd_v17._v17_initial_ckpt_plan(
-            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
-            u8=False, act_bytes=2, offload=False, budget_gb=43.44,
+            full_cfg,
+            False,
+            20,
+            20,
+            28,
+            True,
+            False,
+            bs=2,
+            sl=4096,
+            u8=False,
+            act_bytes=2,
+            offload=False,
+            budget_gb=43.44,
             deltanet_kernel="torch",
         )
         self.assertGreater(ckpt_43_torch, ckpt_43_fla)
 
         ckpt_30_fla, _ = C.crowd_v17._v17_initial_ckpt_plan(
-            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
-            u8=True, act_bytes=2, offload=False, budget_gb=30.0,
+            full_cfg,
+            False,
+            20,
+            20,
+            28,
+            True,
+            False,
+            bs=2,
+            sl=4096,
+            u8=True,
+            act_bytes=2,
+            offload=False,
+            budget_gb=30.0,
             deltanet_kernel="fla",
         )
         ckpt_30_torch, _ = C.crowd_v17._v17_initial_ckpt_plan(
-            full_cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
-            u8=True, act_bytes=2, offload=False, budget_gb=30.0,
+            full_cfg,
+            False,
+            20,
+            20,
+            28,
+            True,
+            False,
+            bs=2,
+            sl=4096,
+            u8=True,
+            act_bytes=2,
+            offload=False,
+            budget_gb=30.0,
             deltanet_kernel="torch",
         )
         self.assertGreater(ckpt_30_torch, ckpt_30_fla)
@@ -821,8 +1002,10 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
                     C.crowd_v17._FLA_DELTANET_FAILED = False
                     torch.version.hip = hip_ver
                     fake_triton = type("triton", (), {"__version__": triton_ver})()
-                    with mock.patch.dict(sys.modules, {"triton": fake_triton}), \
-                         mock.patch.object(torch.cuda, "get_device_capability", return_value=cc):
+                    with (
+                        mock.patch.dict(sys.modules, {"triton": fake_triton}),
+                        mock.patch.object(torch.cuda, "get_device_capability", return_value=cc),
+                    ):
                         got = C.crowd_v17._v17_fla_compatible_for_device(fake_dev)
                     self.assertIs(got, expected)
                     self.assertIs(C.crowd_v17._FLA_DELTANET_FAILED, not expected)
@@ -843,7 +1026,12 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
     def test_v17_oom_steps_up_checkpointing_gradually_before_ladder(self):
         cfg = _small_v17_cfg()
         model = C.crowd_v17.CrowdV17(
-            "CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=32, deltanet_kernel="torch",
+            "CPU",
+            torch.device("cpu"),
+            model_cfg=cfg,
+            gpu_layers=0,
+            sl=32,
+            deltanet_kernel="torch",
         )
         model.effective_layers = 28
         model.ckpt_blocks = 0
@@ -863,13 +1051,16 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         with mock.patch.object(C.cross_entropy, "_fwl", side_effect=forward):
             C.trainstep._train_step_safe(model, x, x, 8, False, None, 1.0, False, ladder, mock.Mock())
 
-        self.assertEqual(states, [
-            (0, False, False),   # initial attempt
-            (0, False, True),    # step 1: enable loss checkpointing first
-            (14, True, True),    # step 2: half-block checkpointing
-            (28, True, True),    # step 3: full checkpointing
-            (28, True, True),    # step 4: after ladder.step_down
-        ])
+        self.assertEqual(
+            states,
+            [
+                (0, False, False),  # initial attempt
+                (0, False, True),  # step 1: enable loss checkpointing first
+                (14, True, True),  # step 2: half-block checkpointing
+                (28, True, True),  # step 3: full checkpointing
+                (28, True, True),  # step 4: after ladder.step_down
+            ],
+        )
         ladder.step_down.assert_called_once()
 
         # Starting near half (10/28 with loss_ckpt already on) jumps straight to full 28/28
@@ -901,6 +1092,7 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             def __init__(self, status_code, body=None):
                 self.status_code = status_code
                 self._body = body or {}
+
             def json(self):
                 return self._body
 
@@ -936,8 +1128,10 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         ok = mock.Mock(status_code=200)
         ok.json.return_value = {"released": True}
         replies = [mock.Mock(status_code=503), TimeoutError(), ok]
-        with mock.patch.dict(os.environ, {"CROWDGPT_ORCHESTRATORS": "https://backup.example"}), \
-             mock.patch.object(C.transport.requests, "post", side_effect=replies) as post:
+        with (
+            mock.patch.dict(os.environ, {"CROWDGPT_ORCHESTRATORS": "https://backup.example"}),
+            mock.patch.object(C.transport.requests, "post", side_effect=replies) as post,
+        ):
             self.assertTrue(C.transport._release_task_on_coordinator("https://coord.example", headers, "t", se=stop))
         self.assertEqual(stop.wait.call_args_list, [mock.call(1), mock.call(2)])
         self.assertEqual(post.call_count, 3)
@@ -951,8 +1145,10 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
 
         bad = mock.Mock(status_code=200)
         bad.json.side_effect = [ValueError("not JSON"), {}, {"released": "false"}]
-        with mock.patch.object(C.transport.requests, "post", return_value=bad) as post, \
-             mock.patch.object(C.transport.time, "sleep"):
+        with (
+            mock.patch.object(C.transport.requests, "post", return_value=bad) as post,
+            mock.patch.object(C.transport.time, "sleep"),
+        ):
             self.assertFalse(C.transport._release_task_on_coordinator("https://coord.example", {}, "t"))
             self.assertEqual(post.call_count, 3)
         stop = mock.Mock()
@@ -967,21 +1163,27 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         import threading
         from unittest import mock
 
-        md = {"taskId": "round_3_p99", "globalStep": 0, "modelConfig": _small_v17_cfg(),
-              "weights": {"source": "huggingface"}}
+        md = {
+            "taskId": "round_3_p99",
+            "globalStep": 0,
+            "modelConfig": _small_v17_cfg(),
+            "weights": {"source": "huggingface"},
+        }
         server = "https://coord.example"
         stop = threading.Event()
         emit = mock.Mock()
-        with mock.patch.object(C.round_wait, "wait_for_round", return_value={"current_round": 3}), \
-             mock.patch.object(C.heartbeat, "HeartbeatManager") as heartbeat, \
-             mock.patch.object(C.device_state, "train_backend", "CPU"), \
-             mock.patch.object(C.config, "USE_HF_WEIGHTS", True), \
-             mock.patch.object(C.config, "ENGRAM_ACTIVE", True), \
-             mock.patch.object(C.task_fetch, "fetch_task_metadata", return_value=md), \
-             mock.patch.object(C.weights, "fetch_weights_from_hf") as download, \
-             mock.patch.object(C.task_fetch, "fetch_task", return_value=(None, None)) as stream, \
-             mock.patch.object(C.transport, "_release_task_on_coordinator", return_value=False) as release, \
-             mock.patch.object(C.hf_cache, "prune_hf_cache"):
+        with (
+            mock.patch.object(C.round_wait, "wait_for_round", return_value={"current_round": 3}),
+            mock.patch.object(C.heartbeat, "HeartbeatManager") as heartbeat,
+            mock.patch.object(C.device_state, "train_backend", "CPU"),
+            mock.patch.object(C.config, "USE_HF_WEIGHTS", True),
+            mock.patch.object(C.config, "ENGRAM_ACTIVE", True),
+            mock.patch.object(C.task_fetch, "fetch_task_metadata", return_value=md),
+            mock.patch.object(C.weights, "fetch_weights_from_hf") as download,
+            mock.patch.object(C.task_fetch, "fetch_task", return_value=(None, None)) as stream,
+            mock.patch.object(C.transport, "_release_task_on_coordinator", return_value=False) as release,
+            mock.patch.object(C.hf_cache, "prune_hf_cache"),
+        ):
             heartbeat.return_value.close.return_value = None
             heartbeat.return_value.should_stop.return_value = False
 
@@ -1025,10 +1227,13 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         class _FakeHB:
             def __init__(self, *a, **kw):
                 self.tid = None
+
             def start(self):
                 pass
+
             def should_stop(self):
                 return False
+
             def close(self):
                 return None
 
@@ -1065,21 +1270,33 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             C.config.USE_HF_WEIGHTS = True
             C.device_state.train_backend = "CUDA"
             C.device_state.train_device = torch.device("cpu")
-            with mock.patch.object(C.round_wait, "wait_for_round", return_value={"current_round": 3}), \
-                 mock.patch.object(C.heartbeat, "HeartbeatManager", _FakeHB), \
-                 mock.patch.object(C.task_fetch, "fetch_task_metadata", return_value=md), \
-                 mock.patch.object(C.weights, "fetch_weights_from_hf", return_value=(torch.zeros(100, dtype=torch.bfloat16), None)) as fetch_weights, \
-                 mock.patch.object(C.hf_cache, "prune_hf_cache"), \
-                 mock.patch.object(C.tokenizer, "start_v17_tokenizer_loader"), \
-                 mock.patch.object(C.hardware, "_check_arch_and_warn", return_value=True), \
-                 mock.patch.object(C.accel, "_pick_autocast", return_value=(True, torch.bfloat16)), \
-                 mock.patch.object(C.crowd_v17, "_v17_fla_compatible_for_device", return_value=False), \
-                 mock.patch.object(C.transport, "_release_task_on_coordinator", side_effect=lambda srv, h, tid, **kw: released.append((srv, tid, h.get("Authorization"))) or False):
+            with (
+                mock.patch.object(C.round_wait, "wait_for_round", return_value={"current_round": 3}),
+                mock.patch.object(C.heartbeat, "HeartbeatManager", _FakeHB),
+                mock.patch.object(C.task_fetch, "fetch_task_metadata", return_value=md),
+                mock.patch.object(
+                    C.weights, "fetch_weights_from_hf", return_value=(torch.zeros(100, dtype=torch.bfloat16), None)
+                ) as fetch_weights,
+                mock.patch.object(C.hf_cache, "prune_hf_cache"),
+                mock.patch.object(C.tokenizer, "start_v17_tokenizer_loader"),
+                mock.patch.object(C.hardware, "_check_arch_and_warn", return_value=True),
+                mock.patch.object(C.accel, "_pick_autocast", return_value=(True, torch.bfloat16)),
+                mock.patch.object(C.crowd_v17, "_v17_fla_compatible_for_device", return_value=False),
+                mock.patch.object(
+                    C.transport,
+                    "_release_task_on_coordinator",
+                    side_effect=lambda srv, h, tid, **kw: released.append((srv, tid, h.get("Authorization"))) or False,
+                ),
+            ):
                 with self.assertRaises(C.errors.CohortKernelAbort):
-                    C.rounds.run_single_round_wrapper("https://coord.example", "tok123", threading.Event(), lambda *a: None)
+                    C.rounds.run_single_round_wrapper(
+                        "https://coord.example", "tok123", threading.Event(), lambda *a: None
+                    )
                 # The failed release left the same FLA assignment live on the server.
                 with self.assertRaises(C.errors.CohortKernelAbort):
-                    C.rounds.run_single_round_wrapper("https://coord.example", "tok123", threading.Event(), lambda *a: None)
+                    C.rounds.run_single_round_wrapper(
+                        "https://coord.example", "tok123", threading.Event(), lambda *a: None
+                    )
                 fetch_weights.assert_called_once()
 
             self.assertEqual(released, [("https://coord.example", "round_3_p99", "Bearer tok123")] * 2)

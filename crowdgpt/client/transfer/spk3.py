@@ -3,9 +3,11 @@
 The receiver checks every span against the digest of the server layout. Layout
 changes require a new identifier. 'scale' is reserved for server-side clipping.
 """
+
 import hashlib
 import math
 import struct
+
 import numpy as np
 
 MODEL = 661_049_233
@@ -42,7 +44,7 @@ def pack(ranges, parts, compact):
     data = np.concatenate(parts).astype("<f4", copy=False)
     if not np.isfinite(data).all():
         raise ValueError("nonfinite SPK3 controls")
-    return META.pack(MAGIC, 1.) + spans + data.tobytes() + compact
+    return META.pack(MAGIC, 1.0) + spans + data.tobytes() + compact
 
 
 def unpack(raw, model_size):
@@ -51,7 +53,7 @@ def unpack(raw, model_size):
     magic, scale = META.unpack_from(raw)
     if magic != MAGIC or not (0 < scale <= 1):
         raise ValueError("bad SPK3 header")
-    spans = raw[META.size:META.size + SPAN_BYTES]
+    spans = raw[META.size : META.size + SPAN_BYTES]
     if hashlib.sha256(spans).hexdigest() != LAYOUT:
         raise ValueError("SPK3 layout mismatch")
     controls = np.frombuffer(raw, "<f4", CONTROLS, META.size + SPAN_BYTES).copy()
@@ -63,7 +65,7 @@ def unpack(raw, model_size):
 def clip(raw, factor):
     if not math.isfinite(factor) or not 0 < factor <= 1:
         raise ValueError("bad SPK3 clip")
-    return META.pack(MAGIC, factor) + raw[META.size:]
+    return META.pack(MAGIC, factor) + raw[META.size :]
 
 
 def segments(ranges):

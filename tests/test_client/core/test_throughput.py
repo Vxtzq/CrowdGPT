@@ -6,6 +6,7 @@ before the pool deadline. With a measured tokens/s the coordinator can lower the
 
     PYTHONPATH=tests python -m unittest test_throughput_header
 """
+
 import inspect
 import json
 import os
@@ -17,13 +18,13 @@ from pathlib import Path
 from unittest import mock
 
 try:  # pragma: no cover - depends on the environment, not on the code
-    import torch  # noqa: F401  (client imports it)
+    import torch  # noqa: F401 - availability probe
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO))
-import client  # noqa: E402
+import client
 
 HEADER = "X-Client-Tokens-Per-Sec"
 HEADER_BF16 = "X-Client-Tokens-Per-Sec-Bf16"
@@ -129,8 +130,10 @@ class HeaderTest(_Base):
             }
         }
         self.path.write_text(json.dumps(payload), encoding="utf-8")
-        with mock.patch.object(client.accel, "_pick_autocast", return_value=(True, None)), \
-                mock.patch.object(client.throughput, "_load_throughput", wraps=client.throughput._load_throughput) as spy:
+        with (
+            mock.patch.object(client.accel, "_pick_autocast", return_value=(True, None)),
+            mock.patch.object(client.throughput, "_load_throughput", wraps=client.throughput._load_throughput) as spy,
+        ):
             h = client.client_headers._hardware_headers()
         self.assertEqual(spy.call_count, 1)
         self.assertEqual(h.get(HEADER), "500")
@@ -143,8 +146,15 @@ class ShortRunTest(_Base):
     def test_short_or_empty_runs_are_not_recorded(self):
         record = self.fn("_record_throughput")
         key = self.fn("_throughput_key")()
-        for tokens, seconds in ((4096 * 50, 5.0), (4096 * 500, 119.0), (0, 600.0), (-1, 600.0),
-                                (4096, float("nan")), (4096, float("inf")), (None, 600.0)):
+        for tokens, seconds in (
+            (4096 * 50, 5.0),
+            (4096 * 500, 119.0),
+            (0, 600.0),
+            (-1, 600.0),
+            (4096, float("nan")),
+            (4096, float("inf")),
+            (None, 600.0),
+        ):
             self.assertIsNone(record(key, "bf16", tokens, seconds), (tokens, seconds))
         self.assertFalse(self.path.exists())
         self.assertNotIn(HEADER, client.client_headers._hardware_headers())
@@ -169,12 +179,21 @@ class PersistenceTest(_Base):
         self.assertEqual(list(saved["devices"].values())[0]["fp32"]["tok_s"], 450.0)
         # A fresh interpreter, i.e. a restarted client, reading the same file.
         out = Path(self.tmp.name) / "headers.json"
-        code = ("import json, sys; from pathlib import Path; import client; "
-                "client.throughput.THROUGHPUT_FILE = Path(sys.argv[1]); "
-                "Path(sys.argv[2]).write_text(json.dumps(client.client_headers._hardware_headers()))")
+        code = (
+            "import json, sys; from pathlib import Path; import client; "
+            "client.throughput.THROUGHPUT_FILE = Path(sys.argv[1]); "
+            "Path(sys.argv[2]).write_text(json.dumps(client.client_headers._hardware_headers()))"
+        )
         env = dict(os.environ, PYTHONPATH=str(REPO))
-        subprocess.run([sys.executable, "-c", code, str(self.path), str(out)], cwd=self.tmp.name,
-                       env=env, check=True, timeout=300, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            [sys.executable, "-c", code, str(self.path), str(out)],
+            cwd=self.tmp.name,
+            env=env,
+            check=True,
+            timeout=300,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         hdrs = json.loads(out.read_text(encoding="utf-8"))
         self.assertEqual(hdrs.get(HEADER), "450")
         self.assertEqual(hdrs.get(HEADER_FP32), "450")
@@ -202,17 +221,24 @@ class DirectMLKeyTest(_Base):
 class TrainingLoopTest(unittest.TestCase):
     def test_training_loop_records_tokens_over_training_time(self):
         src = inspect.getsource(client.rounds.run_single_round_wrapper)
-        for needle in ("_train_tt0 = tt",
-                       "_train_s = time.monotonic() - _train_t0",
-                       'throughput._record_throughput(\n            throughput._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s)',
-                       # skipped after a Stop/activity pause
-                       "_tps = None if se.is_set() else throughput._record_throughput("):
-            self.assertTrue(needle in src, f"run_single_round_wrapper lacks {needle!r}")
+        # Compared without whitespace, so the formatter may wrap these calls as it likes.
+        flat = "".join(src.split())
+        for needle in (
+            "_train_tt0 = tt",
+            "_train_s = time.monotonic() - _train_t0",
+            'throughput._record_throughput(throughput._throughput_key(), "bf16" if ua else "fp32", tt - _train_tt0, _train_s',
+            # skipped after a Stop/activity pause
+            "_tps = (None if se.is_set() else throughput._record_throughput(",
+        ):
+            self.assertTrue("".join(needle.split()) in flat, f"run_single_round_wrapper lacks {needle!r}")
         # Recorded before the stop/round-ended exits, so a slow device cut off at the deadline counts.
         # (#198 reworded both exits' log lines.)
-        for exit_log in ('"Training interrupted. Partial progress was not submitted."',
-                         'ended before local training finished. Partial progress was not submitted."'):
+        for exit_log in (
+            '"Training interrupted. Partial progress was not submitted."',
+            'ended before local training finished. Partial progress was not submitted."',
+        ):
             self.assertLess(src.index("_record_throughput("), src.index(exit_log))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,8 @@
 """Uninstaller checks, run against a throwaway tree so the real install is never touched.
 
-    python -m unittest tests.test_uninstaller -v
+python -m unittest tests.test_uninstaller -v
 """
+
 from __future__ import annotations
 
 import tempfile
@@ -19,11 +20,20 @@ def _fake_install(root: Path) -> Path:
     (app / "checkpoints" / "models--CrowdGPT--Crowd-v1.5").mkdir()
     (app / "logs").mkdir()
     (app / ".venv" / "bin").mkdir(parents=True)
-    for rel in ("client.py", "crowd_diloco.py", ".installed-version",
-                "checkpoints/auth_token.json", "checkpoints/device_id.json",
-                "logs/client.log", "logs/client.log.1", "CrowdGPT.pyw",
-                "uninstall.py", "uninstall-quiet.bat", "icon.ico",
-                ".venv/bin/python"):
+    for rel in (
+        "client.py",
+        "crowd_diloco.py",
+        ".installed-version",
+        "checkpoints/auth_token.json",
+        "checkpoints/device_id.json",
+        "logs/client.log",
+        "logs/client.log.1",
+        "CrowdGPT.pyw",
+        "uninstall.py",
+        "uninstall-quiet.bat",
+        "icon.ico",
+        ".venv/bin/python",
+    ):
         (app / rel).write_text("x")
     (app / ".venv" / "bin" / "python").chmod(0o755)
 
@@ -46,11 +56,15 @@ class _Base(unittest.TestCase):
         self._patches = [
             mock.patch.object(uninstall, "home", return_value=self.root),
             mock.patch.object(uninstall, "app_dir", return_value=self.app),
-            mock.patch.object(uninstall, "integration_paths", return_value=[
-                self.root / "bin" / "crowdgpt",
-                self.root / "bin" / "crowdgpt-uninstall",
-                self.root / "applications" / "crowdgpt.desktop",
-            ]),
+            mock.patch.object(
+                uninstall,
+                "integration_paths",
+                return_value=[
+                    self.root / "bin" / "crowdgpt",
+                    self.root / "bin" / "crowdgpt-uninstall",
+                    self.root / "applications" / "crowdgpt.desktop",
+                ],
+            ),
             mock.patch.object(uninstall, "IS_WIN", False),
             mock.patch.object(uninstall, "IS_MAC", False),
             mock.patch.object(uninstall, "_refresh_caches", lambda log: None),
@@ -112,8 +126,12 @@ class RemoveTest(_Base):
         rc, _ = self.lines(keep_data=True)
         self.assertEqual(rc, 0)
         self.assertTrue((self.app / "checkpoints" / "models--CrowdGPT--Crowd-v1.5").is_dir())
-        for name in ("checkpoints/auth_token.json", "checkpoints/device_id.json",
-                     "logs/client.log", "logs/client.log.1"):
+        for name in (
+            "checkpoints/auth_token.json",
+            "checkpoints/device_id.json",
+            "logs/client.log",
+            "logs/client.log.1",
+        ):
             self.assertTrue((self.app / name).is_file(), name)
         self.assertFalse((self.app / ".venv").exists())
         self.assertFalse((self.app / "client.py").exists())
@@ -173,6 +191,7 @@ class RemoveTest(_Base):
             if not p.is_dir() or p.name != ".venv":
                 if p.is_dir():
                     import shutil
+
                     shutil.rmtree(p)
                 else:
                     p.unlink()
@@ -184,6 +203,7 @@ class RemoveTest(_Base):
 
     def test_empty_directory_is_refused_not_deleted(self):
         import shutil
+
         for p in self.app.iterdir():
             shutil.rmtree(p) if p.is_dir() else p.unlink()
         rc, _ = self.lines()
@@ -195,16 +215,14 @@ class LayoutTest(unittest.TestCase):
     """The removal list must name what installer.py writes, including itself."""
 
     def test_linux_paths_cover_launcher_and_uninstaller(self):
-        with mock.patch.object(uninstall, "IS_WIN", False), \
-             mock.patch.object(uninstall, "IS_MAC", False):
+        with mock.patch.object(uninstall, "IS_WIN", False), mock.patch.object(uninstall, "IS_MAC", False):
             names = [p.name for p in uninstall.integration_paths()]
         self.assertIn("crowdgpt", names)
         self.assertIn("crowdgpt-uninstall", names)
         self.assertIn("crowdgpt.desktop", names)
 
     def test_macos_paths_cover_bundle_and_uninstaller(self):
-        with mock.patch.object(uninstall, "IS_WIN", False), \
-             mock.patch.object(uninstall, "IS_MAC", True):
+        with mock.patch.object(uninstall, "IS_WIN", False), mock.patch.object(uninstall, "IS_MAC", True):
             paths = [str(p) for p in uninstall.integration_paths()]
         self.assertTrue(any(p.endswith("CrowdGPT.app") for p in paths))
         self.assertTrue(any(p.endswith("crowdgpt-uninstall") for p in paths))
@@ -242,9 +260,11 @@ class CliTest(_Base):
         self.assertTrue((self.app / "client.py").is_file())
 
     def test_no_tty_opens_the_gui_and_a_missing_tk_falls_back(self):
-        with mock.patch.object(uninstall.sys.stdin, "isatty", return_value=False), \
-             mock.patch.object(uninstall, "gui", return_value=0) as g, \
-             mock.patch("builtins.input", side_effect=EOFError):
+        with (
+            mock.patch.object(uninstall.sys.stdin, "isatty", return_value=False),
+            mock.patch.object(uninstall, "gui", return_value=0) as g,
+            mock.patch("builtins.input", side_effect=EOFError),
+        ):
             rc = uninstall.main([])
         self.assertEqual(rc, 0)
         g.assert_called_once()

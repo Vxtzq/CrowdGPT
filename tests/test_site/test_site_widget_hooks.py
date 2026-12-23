@@ -4,6 +4,7 @@ The glossary has a term called Loss, so its heading became id="loss", the same i
 the loss chart is looked up by. site.js drew the chart inside that heading, with
 none of the chart's styles. This keeps a heading from ever being taken for a widget.
 """
+
 from __future__ import annotations
 
 import pathlib

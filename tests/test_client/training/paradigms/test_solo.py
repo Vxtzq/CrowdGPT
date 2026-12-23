@@ -16,27 +16,26 @@ do not need the 564 M-parameter config or a GPU.
 from __future__ import annotations
 
 import sys
-from pathlib import Path
-
 import unittest
+from pathlib import Path
 
 # The repo's CI job is deliberately standard-library only (no pytest, no torch),
 # and runs `python -m unittest discover`. Skip this module there instead of
 # erroring on import; the tests run under pytest locally and in any env with deps.
 try:  # pragma: no cover - depends on the environment, not on the code
-    import pytest  # noqa: F401
-    import torch  # noqa: F401
+    import pytest
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
 import pytest
 import torch
-import torch.nn as nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from support.fake_models import DIM, LAYERS, VOCAB, _Block, _FakeModel, _batch  # noqa: E402
-from crowdgpt.client.training.paradigms.solo import (  # noqa: E402
+from support.fake_models import DIM, LAYERS, VOCAB, _batch, _FakeModel
+
+from crowdgpt.client.training.paradigms.solo import (
     DEFAULT_MODULES,
     SoloHead,
     build_solo_heads,
@@ -46,6 +45,7 @@ from crowdgpt.client.training.paradigms.solo import (  # noqa: E402
     solo_step,
     split_layers,
 )
+
 
 def _ce_ref(logits, target):
     """Cross-entropy from primitives, so a polluted ``torch.nn.functional``
@@ -95,8 +95,7 @@ def test_chunked_ce_matches_cross_entropy():
     bias = torch.randn(VOCAB) * 0.05
     scaled = xs @ w.T * tau + bias
     want_scaled = _ce_ref(scaled, ys)
-    assert torch.allclose(chunked_solo_ce(xs, w, ys, tau=tau, bias=bias, pos_step=3),
-                          want_scaled, atol=1e-6)
+    assert torch.allclose(chunked_solo_ce(xs, w, ys, tau=tau, bias=bias, pos_step=3), want_scaled, atol=1e-6)
 
     with pytest.raises(ValueError):
         chunked_solo_ce(torch.randn(2, 4), w, torch.zeros(2, 4, dtype=torch.long))
@@ -156,8 +155,7 @@ def test_a_local_loss_cannot_move_the_shared_readout():
     lo, hi = model.solo_splits[0]
     head = model.solo_heads["0"]
     h = model.run_blocks(model.embed(x), lo, hi)
-    chunked_solo_ce(head.project(h), model.head_weight().detach(), y,
-                    tau=head.tau, bias=head.bias).backward()
+    chunked_solo_ce(head.project(h), model.head_weight().detach(), y, tau=head.tau, bias=head.bias).backward()
     assert model.lm_head.weight.grad is None
     # The embedding does collect a gradient, and should: it is module 0's own
     # input, so it belongs to module 0's parameters. Only the *shared readout*
@@ -211,8 +209,7 @@ def test_head_capacity_is_opt_in_and_off_by_default():
 
 def test_build_solo_heads_forwards_the_capacity_flag():
     assert all(head.phi2 is None for head in build_solo_heads(8, 16, 3).values())
-    assert all(head.phi2 is not None
-               for head in build_solo_heads(8, 16, 3, mlp=True).values())
+    assert all(head.phi2 is not None for head in build_solo_heads(8, 16, 3, mlp=True).values())
 
 
 def test_solo_step_requires_heads_and_two_modules():
@@ -239,6 +236,7 @@ def test_loss_scale_scales_both_local_and_terminal_gradients():
 
 
 # --- module-parallel replicas -------------------------------------------------
+
 
 def test_uploaded_for_module_keeps_only_its_own_blocks():
     from crowdgpt.client.training.paradigms.solo import uploaded_for_module
@@ -298,5 +296,5 @@ def test_solo_module_step_trains_one_module_and_skips_the_rest():
     grads = {n: p.grad is not None for n, p in model.named_parameters()}
     assert grads["blocks.2.lin.weight"] and grads["blocks.3.lin.weight"]
     assert not grads["blocks.0.lin.weight"] and not grads["blocks.1.lin.weight"]
-    assert grads["lm_head.weight"]          # terminal module owns the readout
+    assert grads["lm_head.weight"]  # terminal module owns the readout
     assert not any(k.startswith("solo_heads.") and v for k, v in grads.items())

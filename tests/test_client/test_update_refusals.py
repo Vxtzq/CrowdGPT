@@ -1,7 +1,8 @@
 """A refused update says why: `Update refused: <reason>` at WARNING; a network error is no refusal.
 
-    python -m unittest discover -s tests -p test_update_refusals.py -v
+python -m unittest discover -s tests -p test_update_refusals.py -v
 """
+
 import hashlib
 import unittest
 from unittest import mock
@@ -18,10 +19,12 @@ MANIFEST = f"99.0\nsha256_clientpy: {H_PY}\nsha256_clienthtml: {H_HTML}\n".encod
 class Resp:
     def __init__(self, body=b"", status=200):
         self.content = body if isinstance(body, bytes) else body.encode()
-        self.text = self.content.decode(); self.status_code = status
+        self.text = self.content.decode()
+        self.status_code = status
 
     def raise_for_status(self):
-        if self.status_code >= 400: raise OSError(f"HTTP {self.status_code}")
+        if self.status_code >= 400:
+            raise OSError(f"HTTP {self.status_code}")
 
 
 def serve(code=CODE, html=HTML):
@@ -30,20 +33,31 @@ def serve(code=CODE, html=HTML):
 
 class _Case(unittest.TestCase):
     def setUp(self):
-        p = mock.patch.object(client, "UPDATE_PUBKEYS", [release_signing.PUBLIC_KEY]); p.start(); self.addCleanup(p.stop)
-        p = mock.patch.object(client, "_LAST_REFUSAL", ""); p.start(); self.addCleanup(p.stop)     # whatever an earlier test left
-        p = mock.patch.object(client, "_LAST_FAILURE", ""); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(client, "UPDATE_PUBKEYS", [release_signing.PUBLIC_KEY])
+        p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(client, "_LAST_REFUSAL", "")
+        p.start()
+        self.addCleanup(p.stop)  # whatever an earlier test left
+        p = mock.patch.object(client, "_LAST_FAILURE", "")
+        p.start()
+        self.addCleanup(p.stop)
 
     def assertRefused(self, call, reason):
         with self.assertLogs("client", level="WARNING") as logs:
             self.assertIn(call(), (None, (None, None, None)))
-        self.assertTrue(any(r.getMessage().startswith("Update refused: ") and reason in r.getMessage() for r in logs.records), logs.output)
+        self.assertTrue(
+            any(r.getMessage().startswith("Update refused: ") and reason in r.getMessage() for r in logs.records),
+            logs.output,
+        )
         self.assertIn(reason, client._LAST_REFUSAL)
 
     def assertNotRefused(self, call):
         with self.assertLogs("client", level="INFO") as logs:
             call()
-        self.assertFalse([r for r in logs.records if "refused" in r.getMessage().lower() or r.levelname == "WARNING"], logs.output)
+        self.assertFalse(
+            [r for r in logs.records if "refused" in r.getMessage().lower() or r.levelname == "WARNING"], logs.output
+        )
         self.assertEqual(client._LAST_REFUSAL, "")
 
 
@@ -71,7 +85,9 @@ class ReadingTheManifest(_Case):
         self.assertEqual(client._LAST_REFUSAL, "")
 
     def test_the_network_being_down_is_not_a_refusal(self):
-        def down(*a, **k): raise ConnectionError("network unreachable")
+        def down(*a, **k):
+            raise ConnectionError("network unreachable")
+
         with mock.patch.object(client.requests, "get", down):
             self.assertNotRefused(client._fetch_remote_version)
 
@@ -113,10 +129,12 @@ class DownloadingTheRelease(_Case):
         }
         for reason, kw in cases.items():
             with self.subTest(reason):
-                self.assertRefused(lambda: self._download(**kw), reason)
+                self.assertRefused(lambda kw=kw: self._download(**kw), reason)
 
     def test_a_network_error_is_not_a_refusal(self):
-        def down(*a, **k): raise ConnectionError("network unreachable")
+        def down(*a, **k):
+            raise ConnectionError("network unreachable")
+
         with mock.patch.object(client.requests, "get", down):
             self.assertNotRefused(lambda: client._download_new_client("99.0", H_PY, H_HTML))
 
@@ -131,20 +149,31 @@ class UpdateNow(_Case):
 
     def test_a_failed_download_says_so_not_up_to_date(self):
         def down(url, **k):
-            if url.endswith(".html") or url.endswith(".py"): raise ConnectionError("network unreachable")
-            return Resp(MANIFEST) if not url.endswith(".sig") else Resp(release_signing.sign(release_signing.SEED, MANIFEST))
+            if url.endswith(".html") or url.endswith(".py"):
+                raise ConnectionError("network unreachable")
+            return (
+                Resp(MANIFEST)
+                if not url.endswith(".sig")
+                else Resp(release_signing.sign(release_signing.SEED, MANIFEST))
+            )
+
         with mock.patch.object(client.requests, "get", down), mock.patch.object(client, "CLIENT_VERSION", "1.0"):
             self.assertFalse(client.check_for_update())
         text = self._say()
-        self.assertNotIn("up to date", text); self.assertIn("could not be downloaded", text)
+        self.assertNotIn("up to date", text)
+        self.assertIn("could not be downloaded", text)
 
     def test_says_the_reason_when_a_release_was_refused(self):
         with mock.patch.object(client, "_LAST_REFUSAL", "the downloaded client.py does not compile"):
             self.assertEqual(self._say(), "Update refused: the downloaded client.py does not compile.")
 
     def test_end_to_end_a_bad_signature_reaches_the_text(self):
-        with mock.patch.object(client.requests, "get", lambda url, **k: Resp("badsignature" if url.endswith(".sig") else MANIFEST)), \
-             self.assertLogs("client", level="WARNING"):
+        with (
+            mock.patch.object(
+                client.requests, "get", lambda url, **k: Resp("badsignature" if url.endswith(".sig") else MANIFEST)
+            ),
+            self.assertLogs("client", level="WARNING"),
+        ):
             self.assertFalse(client.check_for_update())
         self.assertIn("signature", self._say())
 

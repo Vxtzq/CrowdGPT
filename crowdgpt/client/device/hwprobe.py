@@ -1,9 +1,20 @@
 """Hardware probe in a child process, its on-disk cache, and the list of usable backends and GPUs."""
-import hashlib, json, logging, os, platform, subprocess, sys, tempfile, threading, time
+
+import hashlib
+import json
+import logging
+import os
+import platform
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
 import torch
 
 from crowdgpt.client.core import launcher, storage
-from crowdgpt.client.device import device_state, accel, gpu_pin, burn_backend
+from crowdgpt.client.device import accel, burn_backend, device_state, gpu_pin
 
 log = logging.getLogger("client")
 
@@ -20,7 +31,7 @@ CROWDGPT_FREEZE_FIX = 2
 _WARMUP = {"active": False}
 _BACKEND_CACHE = {"available": None, "gpus": None, "preferred": None, "busy": False}
 _BACKEND_LOCK = threading.Lock()
-_HW_PROBE = {"data": None, "stamp": 0.0, "exit": None}   # exit: return code of the last probe child, or "timeout"
+_HW_PROBE = {"data": None, "stamp": 0.0, "exit": None}  # exit: return code of the last probe child, or "timeout"
 _HW_ORDER = ("cuda", "rocm", "mps", "xpu", "directml", "cpu")
 
 
@@ -30,16 +41,21 @@ def _hw_cache_file():
 
 def _hw_cache_key():
     ver = getattr(torch, "version", None)
-    raw = "|".join((
-        str(getattr(torch, "__version__", "?")),
-        "stub" if getattr(torch, "__crowdgpt_stub__", False) is True else "torch",
-        str(getattr(ver, "hip", "") or ""),
-        str(getattr(ver, "cuda", "") or ""),
-        sys.platform, platform.machine(), str(sys.executable), launcher.CLIENT_VERSION,
-        os.environ.get("HSA_OVERRIDE_GFX_VERSION", ""),
-        burn_backend.find_burn_bin() or "",
-        "burn-backend-1",
-    ))
+    raw = "|".join(
+        (
+            str(getattr(torch, "__version__", "?")),
+            "stub" if getattr(torch, "__crowdgpt_stub__", False) is True else "torch",
+            str(getattr(ver, "hip", "") or ""),
+            str(getattr(ver, "cuda", "") or ""),
+            sys.platform,
+            platform.machine(),
+            str(sys.executable),
+            launcher.CLIENT_VERSION,
+            os.environ.get("HSA_OVERRIDE_GFX_VERSION", ""),
+            burn_backend.find_burn_bin() or "",
+            "burn-backend-1",
+        )
+    )
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
@@ -60,8 +76,7 @@ def _hw_cache_load():
 
 def _hw_cache_save(data):
     try:
-        storage._write_private(_hw_cache_file(), json.dumps(
-            {"key": _hw_cache_key(), "at": time.time(), "data": data}))
+        storage._write_private(_hw_cache_file(), json.dumps({"key": _hw_cache_key(), "at": time.time(), "data": data}))
     except Exception:
         pass
 
@@ -197,8 +212,10 @@ def _child_python():
     exe = sys.executable or "python"
     if sys.platform == "win32" and os.path.basename(exe).lower() == "pythonw.exe":
         cand = os.path.join(os.path.dirname(exe), "python.exe")
-        if os.path.exists(cand): return cand
+        if os.path.exists(cand):
+            return cand
     return exe
+
 
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -210,16 +227,18 @@ def _hw_probe_subprocess(timeout_s=None, warm=False, gpu=None):
     if getattr(sys, "frozen", False):
         return None
     try:
-        timeout_s = float(timeout_s if timeout_s is not None
-                          else os.environ.get("CROWDGPT_HW_PROBE_TIMEOUT", "180"))
+        timeout_s = float(timeout_s if timeout_s is not None else os.environ.get("CROWDGPT_HW_PROBE_TIMEOUT", "180"))
     except (TypeError, ValueError):
         timeout_s = 180.0
-    cfg = {"warm": bool(warm),
-           "bnb": os.environ.get("CROWDGPT_DISABLE_BNB") != "1",
-           "gpu": gpu if gpu is not None else (gpu_pin._load_saved_gpu_idx() or 0),
-           "env": {"PYTORCH_CUDA_ALLOC_CONF":
-                       os.environ.get("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True"),
-                   "CROWDGPT_DISABLE_BNB": os.environ.get("CROWDGPT_DISABLE_BNB", "0")}}
+    cfg = {
+        "warm": bool(warm),
+        "bnb": os.environ.get("CROWDGPT_DISABLE_BNB") != "1",
+        "gpu": gpu if gpu is not None else (gpu_pin._load_saved_gpu_idx() or 0),
+        "env": {
+            "PYTORCH_CUDA_ALLOC_CONF": os.environ.get("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True"),
+            "CROWDGPT_DISABLE_BNB": os.environ.get("CROWDGPT_DISABLE_BNB", "0"),
+        },
+    }
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     # Same interpreter environment as the parent. An isolated `-I` child cannot see a
@@ -232,9 +251,13 @@ def _hw_probe_subprocess(timeout_s=None, warm=False, gpu=None):
         try:
             proc = subprocess.Popen(
                 [_child_python()] + extra + ["-c", _HW_PROBE_SRC, json.dumps(cfg)],
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                stdin=subprocess.DEVNULL, cwd=str(tempfile.gettempdir()), env=env,
-                creationflags=_NO_WINDOW)
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
+                cwd=str(tempfile.gettempdir()),
+                env=env,
+                creationflags=_NO_WINDOW,
+            )
         except Exception as e:
             log.warning(f"[hw] probe could not start: {e}")
             return None
@@ -243,15 +266,18 @@ def _hw_probe_subprocess(timeout_s=None, warm=False, gpu=None):
             _HW_PROBE["exit"] = proc.returncode
         except subprocess.TimeoutExpired:
             try:
-                proc.kill(); proc.communicate(timeout=5)
+                proc.kill()
+                proc.communicate(timeout=5)
             except Exception:
                 pass
             _HW_PROBE["exit"] = "timeout"
             log.warning(f"[hw] probe timed out after {timeout_s:.0f}s")
             return None
         except Exception as e:
-            try: proc.kill()
-            except Exception: pass
+            try:
+                proc.kill()
+            except Exception:
+                pass
             log.warning(f"[hw] probe failed: {e}")
             return None
         for line in (raw or b"").decode("utf-8", "replace").splitlines():
@@ -273,11 +299,17 @@ def _hw_probe_inline_fallback():
     interpreter). Correctness beats smoothness on that rare path."""
     avail = _get_available_backends_inline()
     gpus = _get_gpu_list_inline()
-    no_rocm_gpu = bool(gpus) and not any(g["arch_ok"] for g in gpus)   # ROCm can segfault on those
-    return {"available": avail, "gpus": gpus,
-            "preferred": next((b for b in _HW_ORDER if avail.get(b) and not (b == "rocm" and no_rocm_gpu)), "cpu"),
-            "bnb": None, "bnb8": None, "bf16": False, "cc": "",
-            "error": "child probe unavailable; probed inline"}
+    no_rocm_gpu = bool(gpus) and not any(g["arch_ok"] for g in gpus)  # ROCm can segfault on those
+    return {
+        "available": avail,
+        "gpus": gpus,
+        "preferred": next((b for b in _HW_ORDER if avail.get(b) and not (b == "rocm" and no_rocm_gpu)), "cpu"),
+        "bnb": None,
+        "bnb8": None,
+        "bf16": False,
+        "cc": "",
+        "error": "child probe unavailable; probed inline",
+    }
 
 
 def hw_probe(refresh=False, warm=False, publish=None):
@@ -286,8 +318,7 @@ def hw_probe(refresh=False, warm=False, publish=None):
         data = burn_backend.burn_only_probe()
         _HW_PROBE["data"] = data
         _HW_PROBE["stamp"] = time.time()
-        _BACKEND_CACHE.update(available=dict(data["available"]),
-                              gpus=[], preferred=data["preferred"])
+        _BACKEND_CACHE.update(available=dict(data["available"]), gpus=[], preferred=data["preferred"])
         if publish is not None:
             try:
                 publish(data)
@@ -323,9 +354,11 @@ def hw_probe(refresh=False, warm=False, publish=None):
         data = burn_backend.decorate_probe(data)
         _HW_PROBE["data"] = data
         _HW_PROBE["stamp"] = time.time()
-        _BACKEND_CACHE.update(available=dict(data.get("available") or {"cpu": True}),
-                              gpus=list(data.get("gpus") or []),
-                              preferred=data.get("preferred") or "cpu")
+        _BACKEND_CACHE.update(
+            available=dict(data.get("available") or {"cpu": True}),
+            gpus=list(data.get("gpus") or []),
+            preferred=data.get("preferred") or "cpu",
+        )
         if publish is not None:
             try:
                 publish(data)
@@ -344,46 +377,47 @@ def _publish_backends(api, data):
     pref = data.get("preferred") or "cpu"
     tb = device_state.train_backend
     if sel in ("", None, "auto"):
-        api.selected_backend = (str(tb).strip().lower() if (not idle and tb) else pref)
+        api.selected_backend = str(tb).strip().lower() if (not idle and tb) else pref
     elif not honor and idle and sel == getattr(api, "_initial_backend", sel):
-        if sel == "cpu" and pref != "cpu":
-            api.selected_backend = pref
-        elif sel == "directml" and pref in ("cuda", "rocm", "mps", "xpu"):
+        if sel == "cpu" and pref != "cpu" or sel == "directml" and pref in ("cuda", "rocm", "mps", "xpu"):
             api.selected_backend = pref
     avail = burn_backend.with_available(data.get("available"), data)
-    if (burn_backend.torch_stub_active()
-            and not burn_backend.is_burn_backend(api.selected_backend)
-            and any(avail.get(k) for k in burn_backend.BURN_KEYS)):
+    if (
+        burn_backend.torch_stub_active()
+        and not burn_backend.is_burn_backend(api.selected_backend)
+        and any(avail.get(k) for k in burn_backend.BURN_KEYS)
+    ):
         api.selected_backend = burn_backend.preferred_backend(avail)
-    api.emit('backends', {'available': avail,
-                          'current': api.selected_backend, 'probing': False})
-    api.emit('gpus', gpu_pin._gpus_event(data.get("gpus") or []))
+    api.emit("backends", {"available": avail, "current": api.selected_backend, "probing": False})
+    api.emit("gpus", gpu_pin._gpus_event(data.get("gpus") or []))
 
 
 def _probe_backends_now(api=None):
     """Child-process probe. Name kept so older call sites keep working."""
-    return hw_probe(refresh=os.environ.get("CROWDGPT_HW_PROBE") == "refresh",
-                    warm=True,
-                    publish=(lambda d: _publish_backends(api, d)) if api is not None else None)
+    return hw_probe(
+        refresh=os.environ.get("CROWDGPT_HW_PROBE") == "refresh",
+        warm=True,
+        publish=(lambda d: _publish_backends(api, d)) if api is not None else None,
+    )
 
 
 def probe_backends_async(api=None):
-    threading.Thread(target=_probe_backends_now, args=(api,),
-                     daemon=True, name="hw-probe").start()
+    threading.Thread(target=_probe_backends_now, args=(api,), daemon=True, name="hw-probe").start()
 
 
 def _get_available_backends_inline():
     backends = {}
-    backends['cuda'] = torch.cuda.is_available() and not (hasattr(torch.version, 'hip') and torch.version.hip)
-    backends['rocm'] = hasattr(torch.version, 'hip') and torch.version.hip and torch.cuda.is_available()
-    backends['mps'] = hasattr(torch.backends, 'mps') and torch.backends.mps.is_available()
-    backends['xpu'] = accel._xpu_available()
+    backends["cuda"] = torch.cuda.is_available() and not (hasattr(torch.version, "hip") and torch.version.hip)
+    backends["rocm"] = hasattr(torch.version, "hip") and torch.version.hip and torch.cuda.is_available()
+    backends["mps"] = hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+    backends["xpu"] = accel._xpu_available()
     try:
         import torch_directml
-        backends['directml'] = torch_directml.is_available()
+
+        backends["directml"] = torch_directml.is_available()
     except ImportError:
-        backends['directml'] = False
-    backends['cpu'] = True
+        backends["directml"] = False
+    backends["cpu"] = True
     backends.update(burn_backend.available_backends({"available": dict(backends)}))
     return backends
 
@@ -400,12 +434,20 @@ def _get_gpu_list_inline():
         try:
             props = torch.cuda.get_device_properties(idx)
             arch_ok, arch_needed, _ = accel._check_arch_compat(idx)
-            out.append({"idx": idx, "name": str(props.name),
-                        "vram_gb": round(int(props.total_memory) / (1024 ** 3), 1),
-                        "arch_ok": arch_ok, "arch_needed": arch_needed})
+            out.append(
+                {
+                    "idx": idx,
+                    "name": str(props.name),
+                    "vram_gb": round(int(props.total_memory) / (1024**3), 1),
+                    "arch_ok": arch_ok,
+                    "arch_needed": arch_needed,
+                }
+            )
         except Exception as e:
             log.warning(f"[gpu] probe {idx} failed: {e}")
     return out
+
+
 # ── end CROWDGPT-FREEZE-FIX v2 helpers ─────────────────────────────────────
 
 
@@ -419,12 +461,15 @@ def get_available_backends():
         return burn_backend.with_available({"cpu": True}, {})
     return _get_available_backends_inline()
 
+
 def get_best_default_backend():
     avail = get_available_backends()
-    for bk in ['cuda', 'rocm', 'mps', 'xpu', 'directml', 'cpu']:
-        if bk == 'rocm' and avail.get(bk) and _rocm_skip_note(): continue
-        if avail.get(bk): return bk
-    return 'cpu'
+    for bk in ["cuda", "rocm", "mps", "xpu", "directml", "cpu"]:
+        if bk == "rocm" and avail.get(bk) and _rocm_skip_note():
+            continue
+        if avail.get(bk):
+            return bk
+    return "cpu"
 
 
 def _rocm_skip_note():
@@ -439,9 +484,11 @@ def _rocm_skip_note():
     except Exception:
         have = []
     names = ", ".join(f"{g['name']} ({g['arch_needed']})" for g in gpus)
-    return (f"ROCm left out: this PyTorch build has no code for {names}, only for {', '.join(have) or 'other chips'}. "
-            "ROCm can crash on such a chip, so CrowdGPT won't train on it. HSA_OVERRIDE_GFX_VERSION can map it "
-            "to a chip the build has, see docs/ROCM_TUNING.md.")
+    return (
+        f"ROCm left out: this PyTorch build has no code for {names}, only for {', '.join(have) or 'other chips'}. "
+        "ROCm can crash on such a chip, so CrowdGPT won't train on it. HSA_OVERRIDE_GFX_VERSION can map it "
+        "to a chip the build has, see docs/ROCM_TUNING.md."
+    )
 
 
 def get_gpu_list():

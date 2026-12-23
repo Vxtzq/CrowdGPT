@@ -16,16 +16,15 @@ from __future__ import annotations
 import contextlib
 import io
 import sys
-from pathlib import Path
-
 import unittest
+from pathlib import Path
 
 # The repo's CI job is deliberately standard-library only (no pytest, no torch),
 # and runs `python -m unittest discover`. Skip this module there instead of
 # erroring on import; the tests run under pytest locally and in any env with deps.
 try:  # pragma: no cover - depends on the environment, not on the code
-    import pytest  # noqa: F401
-    import torch  # noqa: F401
+    import pytest
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
 import pytest
@@ -151,7 +150,9 @@ def test_train_step_dispatches_to_the_attached_paradigm():
 # _paradigm_step_safe hands loss_scale to the paradigm and does not scale the gradients itself, while
 # this test expects the client to scale them. Whether the client or the test is right is undecided;
 # strict, so the mark has to be removed once either is fixed.
-@pytest.mark.xfail(strict=True, reason="client passes loss_scale to the paradigm instead of scaling the gradients itself")
+@pytest.mark.xfail(
+    strict=True, reason="client passes loss_scale to the paradigm instead of scaling the gradients itself"
+)
 def test_gradient_accumulation_scale_is_applied_for_self_assigning_paradigms():
     class _P:
         name = "dust"

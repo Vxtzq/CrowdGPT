@@ -5,6 +5,7 @@ where the GPU shares the RAM and a round itself takes most of it, the 2 GiB were
 
     python -m unittest discover -s tests -p test_ram_pause.py -v
 """
+
 import os
 import threading
 import unittest
@@ -30,19 +31,24 @@ class RamPause(unittest.TestCase):
 
         stop = threading.Event()
         environ = {k: v for k, v in os.environ.items() if not k.startswith("CROWDGPT_ACTIVITY_PAUSE")}
-        with mock.patch.dict(os.environ, {**environ, **(env or {})}, clear=True), \
-             mock.patch.object(client.autopause.sys, "platform", platform), \
-             mock.patch.object(client.offload_plan, "_available_training_ram", side_effect=available):
+        with (
+            mock.patch.dict(os.environ, {**environ, **(env or {})}, clear=True),
+            mock.patch.object(client.autopause.sys, "platform", platform),
+            mock.patch.object(client.offload_plan, "_available_training_ram", side_effect=available),
+        ):
             monitor = client.autopause.UserActivityMonitor(stop, _Events())
             monitor.interval_s = 0.001
-            monitor.cpu_busy_pct = 1000.0                    # only the RAM counts here, not a busy test machine
+            monitor.cpu_busy_pct = 1000.0  # only the RAM counts here, not a busy test machine
             monitor.start()
             try:
                 for _ in range(5000):
-                    if stop.is_set() or done.wait(0.002): break
-                else: self.fail("the monitor did not read the RAM")
+                    if stop.is_set() or done.wait(0.002):
+                        break
+                else:
+                    self.fail("the monitor did not read the RAM")
             finally:
-                monitor.stop(); monitor._t.join(5)
+                monitor.stop()
+                monitor._t.join(5)
         return len(seen) if stop.is_set() else None
 
     def test_a_short_dip_does_not_pause(self):
@@ -52,7 +58,7 @@ class RamPause(unittest.TestCase):
         self.assertIsNone(self._readings_until_pause(*[1.7] * 15, 5.0, *[1.7] * 15))
 
     def test_two_minutes_of_low_ram_pause(self):
-        self.assertEqual(self._readings_until_pause(*[1.7] * 40), 20)        # 20 readings, 6 s apart
+        self.assertEqual(self._readings_until_pause(*[1.7] * 40), 20)  # 20 readings, 6 s apart
 
     def test_almost_no_ram_left_pauses_at_once(self):
         self.assertEqual(self._readings_until_pause(0.4, 0.4), 1)
@@ -64,7 +70,9 @@ class RamPause(unittest.TestCase):
 
     def test_the_setting_still_decides(self):
         self.assertEqual(self._readings_until_pause(*[2.5] * 40, env={"CROWDGPT_ACTIVITY_PAUSE_RAM": "3"}), 20)
-        self.assertEqual(self._readings_until_pause(*[1.0] * 40, env={"CROWDGPT_ACTIVITY_PAUSE_RAM": "1.5"}, platform="darwin"), 20)
+        self.assertEqual(
+            self._readings_until_pause(*[1.0] * 40, env={"CROWDGPT_ACTIVITY_PAUSE_RAM": "1.5"}, platform="darwin"), 20
+        )
         self.assertIsNone(self._readings_until_pause(*[0.4] * 40, env={"CROWDGPT_ACTIVITY_PAUSE_RAM": "0.3"}))
 
 

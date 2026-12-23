@@ -16,6 +16,7 @@ Two questions, two measurements:
 
 Run: `/app/crowdgpt/.venv/bin/python experiments/v2/sparse_transfer.py`
 """
+
 import sys
 from pathlib import Path
 
@@ -25,8 +26,8 @@ import torch
 
 from crowdgpt.client.transfer import sparse as S
 
-PARAMS = 16_000_000          # measured size; the table also reports the real budget
-REAL_PARAMS = 657_787_392    # the server's flat vector at the 1.01 B client model
+PARAMS = 16_000_000  # measured size; the table also reports the real budget
+REAL_PARAMS = 657_787_392  # the server's flat vector at the 1.01 B client model
 FRACS = (0.002, 0.005, 0.01, 0.02, 0.05)
 ROUNDS = 8
 
@@ -43,7 +44,7 @@ def heavy_tailed(n, seed):
     k = max(1, n // 100)
     idx = torch.randperm(n, generator=g)[:k]
     d[idx] *= 20.0
-    return d * 3e-4          # AdamW-sized displacement
+    return d * 3e-4  # AdamW-sized displacement
 
 
 def one_round(delta, cfg, feedback=None):
@@ -62,8 +63,7 @@ def main():
     n = PARAMS
     print(f"delta vector: {n:,} coordinates (server-visible parameters)")
     dense = n * 2
-    print(f"dense bf16 payload: {dense / 1e6:.1f} MB   "
-          f"(1-bit NGD1 would be ~{n / 8 / 1e6:.1f} MB)\n")
+    print(f"dense bf16 payload: {dense / 1e6:.1f} MB   (1-bit NGD1 would be ~{n / 8 / 1e6:.1f} MB)\n")
 
     print(f"{'frac':>7} {'entries':>12} {'MB':>9} {'vs dense':>9} {'MB @657.8M':>13} {'L2 err':>8}")
     for frac in FRACS:
@@ -76,8 +76,9 @@ def main():
         sent[idx] = val
         err = float((d - sent).norm() / d.norm())
         scaled = nbytes * REAL_PARAMS / n
-        print(f"{frac:>7.3%} {count:>12,} {nbytes / 1e6:>9.1f} {dense / nbytes:>8.0f}x "
-              f"{scaled / 1e6:>13.0f} {err:>8.2%}")
+        print(
+            f"{frac:>7.3%} {count:>12,} {nbytes / 1e6:>9.1f} {dense / nbytes:>8.0f}x {scaled / 1e6:>13.0f} {err:>8.2%}"
+        )
 
     print("\nThe bias test: does error feedback bound the lag?")
     print("Consecutive rounds are correlated by rho (d_t = rho*d_{t-1} + noise);")
@@ -88,7 +89,6 @@ def main():
     for frac in (0.01, 0.02, 0.05):
         cfg = S.SparseConfig(frac=frac)
         for rho in (0.9, 0.5, 0.0):
-            g = torch.Generator().manual_seed(7)
             d = heavy_tailed(n, 5)
             scale = float(d.norm())
             fb = S.ErrorFeedback()
@@ -99,14 +99,17 @@ def main():
                 d = rho * d + (1.0 - rho) * noise
                 scale = float(d.norm()) if float(d.norm()) > 0 else scale
                 idx, _ = S.select(d, cfg)
-                kept = torch.zeros(n); kept[idx] = d[idx]
+                kept = torch.zeros(n)
+                kept[idx] = d[idx]
                 lost += d - kept
                 one_round(d, cfg, fb)
-            actual = fb.correct("w", d)
+            fb.correct("w", d)
             lag_noef = float(lost.norm()) / scale
             lag_ef = float(fb.residual["w"].float().norm()) / scale
-            print(f"{frac:>7.1%} {rho:>5.1f} {lag_noef:>11.2f} {lag_ef:>9.2f} "
-                  f"{(lag_noef / lag_ef if lag_ef > 0 else float('inf')):>7.1f}x")
+            print(
+                f"{frac:>7.1%} {rho:>5.1f} {lag_noef:>11.2f} {lag_ef:>9.2f} "
+                f"{(lag_noef / lag_ef if lag_ef > 0 else float('inf')):>7.1f}x"
+            )
 
 
 if __name__ == "__main__":

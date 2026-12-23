@@ -1,4 +1,5 @@
 """Dumps thread stacks when the UI thread stalls."""
+
 import contextlib
 import logging
 import os

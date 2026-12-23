@@ -1,5 +1,8 @@
 """Accelerator helpers: out-of-memory detection, cache release, DirectML checks, autocast choice."""
-import gc, os
+
+import gc
+import os
+
 import torch
 
 
@@ -12,6 +15,7 @@ def _xpu_available():
         return hasattr(torch, "xpu") and bool(torch.xpu.is_available())
     except Exception:
         return False
+
 
 def _rocm_arch_supported(gfx, archs):
     """Whether a ROCm build of PyTorch has code for the chip whose gcnArchName is `gfx`
@@ -69,51 +73,88 @@ def _check_arch_compat(device_idx):
         return True, arch_needed, arch_have
 
     # 2. Any sm_X* in wheel with SAME MAJOR (Ada sm_89 gets sm_80/sm_86/sm_89, not sm_90)
-    same_major_sm = any(
-        h.startswith(f"sm_{major}") and h[3:].isdigit() for h in arch_have
-    )
+    same_major_sm = any(h.startswith(f"sm_{major}") and h[3:].isdigit() for h in arch_have)
     if same_major_sm:
         return True, arch_needed, arch_have
 
     # 3. Any compute_X* PTX in wheel with SAME MAJOR (JIT path)
-    same_major_ptx = any(
-        h.startswith(f"compute_{major}") and h[8:].isdigit() for h in arch_have
-    )
+    same_major_ptx = any(h.startswith(f"compute_{major}") and h[8:].isdigit() for h in arch_have)
     if same_major_ptx:
         return True, arch_needed, arch_have
 
     # 4. No compatible path — this is the real "wrong wheel" case
     return False, arch_needed, arch_have
+
+
 def _is_directml(t):
-    try: return t.device.type == 'privateuseone'
-    except Exception: return False
+    try:
+        return t.device.type == "privateuseone"
+    except Exception:
+        return False
+
+
 def _is_directml_device(d):
-    try: return d.type == 'privateuseone'
-    except Exception: return False
+    try:
+        return d.type == "privateuseone"
+    except Exception:
+        return False
+
 
 def _is_accel_error(msg):
     m = msg.lower()
-    return any(k in m for k in ("privateuse1", "unbox expects", "not implemented for", "not supported", "unsupported data type", "bfloat16", "internal assert", "dml", "scatter", "compilegraph", "out of memory", "allocation", "device_type", "not implemented for unique"))
+    return any(
+        k in m
+        for k in (
+            "privateuse1",
+            "unbox expects",
+            "not implemented for",
+            "not supported",
+            "unsupported data type",
+            "bfloat16",
+            "internal assert",
+            "dml",
+            "scatter",
+            "compilegraph",
+            "out of memory",
+            "allocation",
+            "device_type",
+            "not implemented for unique",
+        )
+    )
 
-_OOM_MARKERS = ("out of memory", "cublas_status_alloc_failed", "cudnn_status_alloc_failed",
-                "cublas_status_not_initialized", "cusolver_status_alloc_failed")
+
+_OOM_MARKERS = (
+    "out of memory",
+    "cublas_status_alloc_failed",
+    "cudnn_status_alloc_failed",
+    "cublas_status_not_initialized",
+    "cusolver_status_alloc_failed",
+)
+
 
 def _is_oom(e):
     """Allocation failures count as OOM, including cuBLAS/cuDNN handle creation: when the GPU is full they fail
     with CUBLAS_STATUS_ALLOC_FAILED instead of 'out of memory' and used to skip the VRAM ladder entirely."""
-    if isinstance(e, torch.cuda.OutOfMemoryError): return True
+    if isinstance(e, torch.cuda.OutOfMemoryError):
+        return True
     if isinstance(e, RuntimeError):
         m = str(e).lower()
         return any(k in m for k in _OOM_MARKERS)
     return False
 
+
 def _clear_accel_cache(device):
     try:
-        if device is not None and device.type == 'cuda': torch.cuda.empty_cache()
-        elif device is not None and device.type == 'xpu': torch.xpu.empty_cache()
-        elif device is not None and device.type == 'mps': torch.mps.empty_cache()
-    except Exception: pass
+        if device is not None and device.type == "cuda":
+            torch.cuda.empty_cache()
+        elif device is not None and device.type == "xpu":
+            torch.xpu.empty_cache()
+        elif device is not None and device.type == "mps":
+            torch.mps.empty_cache()
+    except Exception:
+        pass
     gc.collect()
+
 
 def _bf16_emulated_rocm():
     """True on ROCm GPUs where bf16 is software-emulated rather than native: RDNA1/RDNA2
@@ -131,16 +172,22 @@ def _bf16_emulated_rocm():
         return False
     return gfx.startswith("gfx10")
 
+
 def _pick_autocast(backend):
-    if backend in ("DIRECTML", "CPU"): return False, None
+    if backend in ("DIRECTML", "CPU"):
+        return False, None
     force = (os.environ.get("CROWDGPT_AUTOCAST") or "auto").strip().lower()
-    if force == "fp32": return False, None
+    if force == "fp32":
+        return False, None
     try:
         if backend in ("CUDA", "ROCM") and torch.cuda.is_available():
             # ROCm gfx10xx (RDNA1/2): bf16 "works" but is emulated and pathologically slow;
             # prefer fp32 unless bf16 is explicitly forced via CROWDGPT_AUTOCAST.
             skip = backend == "ROCM" and force != "bf16" and _bf16_emulated_rocm()
-            if not skip and torch.cuda.is_bf16_supported(): return True, torch.bfloat16
-        if backend == "XPU" and hasattr(torch, "xpu") and torch.xpu.is_bf16_supported(): return True, torch.bfloat16
-    except Exception: pass
+            if not skip and torch.cuda.is_bf16_supported():
+                return True, torch.bfloat16
+        if backend == "XPU" and hasattr(torch, "xpu") and torch.xpu.is_bf16_supported():
+            return True, torch.bfloat16
+    except Exception:
+        pass
     return False, None

@@ -4,6 +4,7 @@ MPS has no float64, so `_wte_row_mean` may not accumulate in fp64 there.
 
 Run:  python3 -m unittest discover -s tests -v
 """
+
 import sys
 import unittest
 from pathlib import Path
@@ -14,7 +15,7 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 
 def _model():

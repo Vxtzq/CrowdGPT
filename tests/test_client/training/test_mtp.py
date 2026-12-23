@@ -4,9 +4,8 @@ import unittest
 # and runs `python -m unittest discover`. Skip this module there instead of
 # erroring on import; the tests run under pytest locally and with deps installed.
 try:  # pragma: no cover - depends on the environment, not on the code
-    import pytest  # noqa: F401
+    import pytest
     import torch
-
     import torch.nn.functional as F
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
@@ -27,9 +26,7 @@ class _Tiny(torch.nn.Module):
         self.main_device = torch.device("cpu")
         self.dim, self.vocab = dim, vocab
         self.wte = torch.nn.Embedding(vocab, dim)
-        self.blocks = torch.nn.ModuleList(
-            [torch.nn.Linear(dim, dim, bias=False) for _ in range(layers)]
-        )
+        self.blocks = torch.nn.ModuleList([torch.nn.Linear(dim, dim, bias=False) for _ in range(layers)])
         self.ln_f = torch.nn.LayerNorm(dim)
         self.lm_head = torch.nn.Linear(dim, vocab, bias=False)
         self.lm_head.weight = self.wte.weight
@@ -41,8 +38,7 @@ class _Tiny(torch.nn.Module):
     def embed(self, idx, head_w=None):
         return self.wte(idx)
 
-    def run_blocks(self, x, start=0, stop=None, use_chunked=True, use_ckpt=True,
-                   stream_dtype=None):
+    def run_blocks(self, x, start=0, stop=None, use_chunked=True, use_ckpt=True, stream_dtype=None):
         for b in self.blocks[start:stop]:
             x = b(x)
         return x
@@ -115,14 +111,12 @@ class LossTest(unittest.TestCase):
         monkeypatch = pytest.MonkeyPatch()
         try:
             monkeypatch.setattr(M, "predict_logits", lambda model, h, d: fakes[d])
-            got = M.mtp_loss(m, x, y, M.MTPConfig(tokens=2, weight=1.0),
-                             hidden=torch.zeros(2, 6, 4))
+            got = M.mtp_loss(m, x, y, M.MTPConfig(tokens=2, weight=1.0), hidden=torch.zeros(2, 6, 4))
         finally:
             monkeypatch.undo()
-        expected = sum(
-            F.cross_entropy(fakes[d][:, : 6 - d, :].reshape(-1, 4), y[:, d:].reshape(-1))
-            for d in (1, 2)
-        ) / 2.0
+        expected = (
+            sum(F.cross_entropy(fakes[d][:, : 6 - d, :].reshape(-1, 4), y[:, d:].reshape(-1)) for d in (1, 2)) / 2.0
+        )
         self.assertAlmostEqual(float(got), float(expected), places=6)
 
     def test_the_loss_weight_scales_the_auxiliary_term(self):
@@ -184,6 +178,7 @@ class WireTest(unittest.TestCase):
         # client.py closes stdio on import under pytest, so import it with
         # throwaway streams (same trick as tests/test_client/transfer/test_delta_layout.py).
         import io
+
         out, err = io.StringIO(), io.StringIO()
         saved = sys.stdout, sys.stderr
         sys.stdout, sys.stderr = out, err

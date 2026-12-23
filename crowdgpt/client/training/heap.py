@@ -1,5 +1,9 @@
 """Resident-memory reading and heap trimming between tasks."""
-import ctypes, gc, os, sys
+
+import ctypes
+import gc
+import os
+import sys
 
 
 def _rss_gb():
@@ -7,7 +11,8 @@ def _rss_gb():
     psutil first so Windows/macOS report too; the /proc fallback is Linux-only."""
     try:
         import psutil
-        return psutil.Process().memory_info().rss / (1024 ** 3)
+
+        return psutil.Process().memory_info().rss / (1024**3)
     except Exception:
         pass
     try:
@@ -18,6 +23,7 @@ def _rss_gb():
     except OSError:
         pass
     return 0.0
+
 
 def _trim_heap():
     """Hand freed memory back to the OS.
@@ -36,11 +42,11 @@ def _trim_heap():
             # standby list. Together they are the Windows equivalent of malloc_trim.
             ctypes.CDLL("msvcrt")._heapmin()
             k32 = ctypes.WinDLL("kernel32")
-            k32.SetProcessWorkingSetSize(k32.GetCurrentProcess(), ctypes.c_size_t(-1),
-                                         ctypes.c_size_t(-1))
+            k32.SetProcessWorkingSetSize(k32.GetCurrentProcess(), ctypes.c_size_t(-1), ctypes.c_size_t(-1))
         elif sys.platform == "darwin":
             # macOS has no malloc_trim; this asks every malloc zone to return free pages.
             ctypes.CDLL("/usr/lib/libSystem.B.dylib").malloc_zone_pressure_relief(None, 0)
         else:
             ctypes.CDLL("libc.so.6").malloc_trim(0)
-    except (OSError, AttributeError): pass  # no trim call on this libc (e.g. musl); gc already ran
+    except (OSError, AttributeError):
+        pass  # no trim call on this libc (e.g. musl); gc already ran

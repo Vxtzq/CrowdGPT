@@ -6,11 +6,11 @@ Source (Apache-2.0): https://huggingface.co/CrowdGPT/Crowd-v1.7/blob/main/tokeni
 Only the ByteLevel vocabulary in token ID order is included. Encoding, merges
 and normalisation are unnecessary for displaying predictions.
 """
+
 import argparse
 import hashlib
 import json
 from pathlib import Path
-
 
 SOURCE_SHA256 = "2792c3d10ffa60dac62434643680816f16c758be42615eb28a5122d776cf2ed5"
 OUTPUT = Path(__file__).resolve().parents[1] / "crowdgpt/client/model/v17_preview.txt"
@@ -29,7 +29,7 @@ def build(source):
         by_id[token["id"]] = token["content"]
     pieces = [by_id[i] for i in range(65536)]
     # ByteLevel escapes all whitespace, so a space is an unambiguous separator.
-    text = "".join(" ".join(pieces[i:i + 64]) + "\n" for i in range(0, len(pieces), 64))
+    text = "".join(" ".join(pieces[i : i + 64]) + "\n" for i in range(0, len(pieces), 64))
     if text.split() != pieces:
         raise ValueError("Unexpected whitespace in vocabulary")
     return text.encode("utf-8")

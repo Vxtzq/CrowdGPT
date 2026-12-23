@@ -7,6 +7,7 @@ numerics do not move; block compilation is always on and covers resident blocks 
 
 Run:  python3 -m unittest discover -s tests -v
 """
+
 import os
 import sys
 import unittest
@@ -19,7 +20,7 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 CPU = torch.device("cpu")
 SMALL = dict(DIM=128, N_HEADS=4, N_KV_HEADS=2, HEAD_DIM=32, MLP_HIDDEN=256)
@@ -38,8 +39,13 @@ class _Clean(unittest.TestCase):
         client.kernel_select._reset_attention_choice()
         self._env = mock.patch.dict(os.environ, {}, clear=False)
         self._env.start()
-        for k in ("CROWDGPT_ATTN", "CROWDGPT_COMPILE_BACKEND", "CROWDGPT_ROCM_SDPA",
-                  "CROWDGPT_ATTN_CHUNK", "CROWDGPT_V17_ROCM_COMPILE"):
+        for k in (
+            "CROWDGPT_ATTN",
+            "CROWDGPT_COMPILE_BACKEND",
+            "CROWDGPT_ROCM_SDPA",
+            "CROWDGPT_ATTN_CHUNK",
+            "CROWDGPT_V17_ROCM_COMPILE",
+        ):
             os.environ.pop(k, None)
 
     def tearDown(self):
@@ -68,8 +74,9 @@ class KernelParityTest(_Clean):
     def test_chunked_method_kept_for_callers(self):
         q, k, v = _qkv(T=70)
         attn = client.attention.GroupedQueryAttention.__new__(client.attention.GroupedQueryAttention)
-        got = attn._chunked_attn(q, client.kernels._expand_kv_heads(k, q.size(1)),
-                                 client.kernels._expand_kv_heads(v, q.size(1)), 70)
+        got = attn._chunked_attn(
+            q, client.kernels._expand_kv_heads(k, q.size(1)), client.kernels._expand_kv_heads(v, q.size(1)), 70
+        )
         self.assertTrue(torch.allclose(got, client.kernels._attn_sdpa_expanded(q, k, v), atol=1e-5))
 
 
@@ -78,9 +85,11 @@ class DefaultOrderTest(_Clean):
         self.assertEqual(client.kernel_select._attn_default_order(CPU), ["sdpa", "sdpa_expanded"])
 
     def test_rocm_follows_the_sdpa_switch(self):
-        with mock.patch.object(torch.version, "hip", "7.2", create=True), \
-                mock.patch.object(client.kernels, "_ROCM_SDPA_DEFAULT", "1"), \
-                mock.patch.object(client.kernels, "_rocm_gfx", return_value="gfx1102"):
+        with (
+            mock.patch.object(torch.version, "hip", "7.2", create=True),
+            mock.patch.object(client.kernels, "_ROCM_SDPA_DEFAULT", "1"),
+            mock.patch.object(client.kernels, "_rocm_gfx", return_value="gfx1102"),
+        ):
             dev = torch.device("cuda", 0)
             os.environ["CROWDGPT_ROCM_SDPA"] = "0"
             self.assertEqual(client.kernel_select._attn_default_order(dev), ["chunked"])
@@ -90,9 +99,11 @@ class DefaultOrderTest(_Clean):
     def test_rdna2_prefers_chunked_with_sdpa_fallback(self):
         # gfx1030 - the measured part - gets chunked first but keeps SDPA as a
         # fallback; an explicit CROWDGPT_ROCM_SDPA=1 still forces SDPA.
-        with mock.patch.object(torch.version, "hip", "7.2", create=True), \
-                mock.patch.object(client.kernels, "_ROCM_SDPA_DEFAULT", None), \
-                mock.patch.object(client.kernels, "_rocm_gfx", return_value="gfx1030"):
+        with (
+            mock.patch.object(torch.version, "hip", "7.2", create=True),
+            mock.patch.object(client.kernels, "_ROCM_SDPA_DEFAULT", None),
+            mock.patch.object(client.kernels, "_rocm_gfx", return_value="gfx1030"),
+        ):
             dev = torch.device("cuda", 0)
             os.environ.pop("CROWDGPT_ROCM_SDPA", None)
             self.assertEqual(client.kernel_select._attn_default_order(dev), ["chunked", "sdpa"])
@@ -102,9 +113,11 @@ class DefaultOrderTest(_Clean):
     def test_other_rdna2_dies_keep_sdpa_until_measured(self):
         # Only gfx1030 defaults to chunked; gfx1031 and the smaller-cache dies opt in
         # through CROWDGPT_ROCM_SDPA=0, which lands on the same chunked-first order.
-        with mock.patch.object(torch.version, "hip", "7.2", create=True), \
-                mock.patch.object(client.kernels, "_ROCM_SDPA_DEFAULT", None), \
-                mock.patch.object(client.kernels, "_rocm_gfx", return_value="gfx1031"):
+        with (
+            mock.patch.object(torch.version, "hip", "7.2", create=True),
+            mock.patch.object(client.kernels, "_ROCM_SDPA_DEFAULT", None),
+            mock.patch.object(client.kernels, "_rocm_gfx", return_value="gfx1031"),
+        ):
             dev = torch.device("cuda", 0)
             os.environ.pop("CROWDGPT_ROCM_SDPA", None)
             self.assertEqual(client.kernel_select._attn_default_order(dev), ["sdpa", "chunked"])
@@ -114,10 +127,12 @@ class DefaultOrderTest(_Clean):
     def test_long_fp32_on_gfx1201_respects_cohort_changes_and_overrides(self):
         dev = torch.device("cuda", 1)
         select = client.kernel_select._select_attention
-        with mock.patch.object(torch.version, "hip", "7.2", create=True), \
-                mock.patch.object(client.kernels, "_ROCM_SDPA_DEFAULT", "1"), \
-                mock.patch.object(torch.cuda, "get_device_properties") as props, \
-                mock.patch.object(client.kernel_select, "_attn_probe", return_value=0):
+        with (
+            mock.patch.object(torch.version, "hip", "7.2", create=True),
+            mock.patch.object(client.kernels, "_ROCM_SDPA_DEFAULT", "1"),
+            mock.patch.object(torch.cuda, "get_device_properties") as props,
+            mock.patch.object(client.kernel_select, "_attn_probe", return_value=0),
+        ):
             props.return_value.gcnArchName = "gfx1201:sramecc-:xnack-"
             self.assertEqual(select(dev, 2048), "sdpa")
             self.assertEqual(select(dev, 4096), "chunked")
@@ -135,33 +150,50 @@ class DefaultOrderTest(_Clean):
             self.assertEqual(select(dev, 4096), "sdpa")
 
     def test_chunk_cs_tracks_rdna2_infinity_cache(self):
-        want = {"gfx1030": 256, "gfx1031": 256, "gfx1032": 128, "gfx1033": 128,
-                "gfx1034": 128, "gfx1102": 64, "gfx1201": 256, "gfx906": 64, "": 64}
+        want = {
+            "gfx1030": 256,
+            "gfx1031": 256,
+            "gfx1032": 128,
+            "gfx1033": 128,
+            "gfx1034": 128,
+            "gfx1102": 64,
+            "gfx1201": 256,
+            "gfx906": 64,
+            "": 64,
+        }
         for gfx, expect in want.items():
-            with mock.patch.object(client.kernels, "_rocm_gfx", return_value=gfx), \
-                    mock.patch.object(client.kernels, "_ROCM_CHUNK_CS", None):
+            with (
+                mock.patch.object(client.kernels, "_rocm_gfx", return_value=gfx),
+                mock.patch.object(client.kernels, "_ROCM_CHUNK_CS", None),
+            ):
                 self.assertEqual(client.kernels._rocm_chunk_cs(), expect, gfx)
 
     def test_chunk_cs_env_override_beats_the_arch(self):
-        with mock.patch.object(client.kernels, "_rocm_gfx", return_value="gfx1030"), \
-                mock.patch.object(client.kernels, "_ROCM_CHUNK_CS", None), \
-                mock.patch.dict(os.environ, {"CROWDGPT_ATTN_CHUNK": "512"}):
+        with (
+            mock.patch.object(client.kernels, "_rocm_gfx", return_value="gfx1030"),
+            mock.patch.object(client.kernels, "_ROCM_CHUNK_CS", None),
+            mock.patch.dict(os.environ, {"CROWDGPT_ATTN_CHUNK": "512"}),
+        ):
             self.assertEqual(client.kernels._rocm_chunk_cs(), 512)
 
     def test_mx250_device_uses_its_kernel(self):
         dev = torch.device("cuda", 0)
         with mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", dev):
             self.assertEqual(client.kernel_select._attn_default_order(dev), ["mx250"])
-            self.assertEqual(client.kernel_select._select_attention(dev, 64), "mx250")   # no probe on its device
+            self.assertEqual(client.kernel_select._select_attention(dev, 64), "mx250")  # no probe on its device
 
     def test_selection_reaches_tensors_on_the_indexed_device(self):
         # The model selects on torch.device("mps"); its tensors live on mps:0. The forward
         # looked up ("mps", 0), missed, and ran the default order's first kernel instead.
-        for bare, indexed in ((torch.device("mps"), torch.device("mps", 0)),
-                              (torch.device("cuda"), torch.device("cuda", 0))):
+        for bare, indexed in (
+            (torch.device("mps"), torch.device("mps", 0)),
+            (torch.device("cuda"), torch.device("cuda", 0)),
+        ):
             client.kernel_select._reset_attention_choice()
-            with mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "sdpa_expanded"}), \
-                    mock.patch.object(client.kernel_select, "_attn_probe", return_value=0.0):
+            with (
+                mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "sdpa_expanded"}),
+                mock.patch.object(client.kernel_select, "_attn_probe", return_value=0.0),
+            ):
                 self.assertEqual(client.kernel_select._select_attention(bare, 64), "sdpa_expanded")
             self.assertEqual(client.kernel_select._attention_kernel(indexed), "sdpa_expanded", bare)
 
@@ -188,7 +220,9 @@ class SelectTest(_Clean):
     def test_unknown_policy_falls_back_to_auto(self):
         os.environ["CROWDGPT_ATTN"] = "warp-speed"
         logs = []
-        self.assertEqual(client.kernel_select._select_attention(CPU, 64, emit=lambda kind, msg: logs.append(msg)), "sdpa")
+        self.assertEqual(
+            client.kernel_select._select_attention(CPU, 64, emit=lambda kind, msg: logs.append(msg)), "sdpa"
+        )
         self.assertTrue(any("not a known policy" in m for m in logs), logs)
 
     def test_legacy_policy_skips_the_probe(self):
@@ -198,16 +232,24 @@ class SelectTest(_Clean):
 
     def test_fastest_times_every_candidate(self):
         os.environ["CROWDGPT_ATTN"] = "fastest"
-        fake = {"sdpa": 0.03, "sdpa_expanded": 0.02, "chunked": 0.01, "sdpa_chunkbwd": 0.04, "flash_metal": 0.05,
-                "mlx_metal": 0.06}
+        fake = {
+            "sdpa": 0.03,
+            "sdpa_expanded": 0.02,
+            "chunked": 0.01,
+            "sdpa_chunkbwd": 0.04,
+            "flash_metal": 0.05,
+            "mlx_metal": 0.06,
+        }
         with mock.patch.object(client.kernel_select, "_attn_probe", side_effect=lambda n, *a, **kw: fake[n]):
             self.assertEqual(client.kernel_select._select_attention(CPU, 64), "chunked")
         self.assertEqual(set(client.kernel_select._ATTN_REPORT[("cpu", None)]["tried"]), set(fake))
 
     def test_failed_check_moves_down_the_order(self):
         def probe(name, *a, **kw):
-            if name == "sdpa": raise RuntimeError("no kernel for this dtype")
+            if name == "sdpa":
+                raise RuntimeError("no kernel for this dtype")
             return 0.0
+
         with mock.patch.object(client.kernel_select, "_attn_probe", side_effect=probe):
             self.assertEqual(client.kernel_select._select_attention(CPU, 64), "sdpa_expanded")
 
@@ -216,18 +258,26 @@ class SelectTest(_Clean):
             self.assertEqual(client.kernel_select._select_attention(CPU, 64), "sdpa")
 
     def test_probe_leaves_the_global_rng_alone(self):
-        torch.manual_seed(7); want = torch.rand(3)
-        torch.manual_seed(7); client.kernel_select._select_attention(CPU, 64); got = torch.rand(3)
+        torch.manual_seed(7)
+        want = torch.rand(3)
+        torch.manual_seed(7)
+        client.kernel_select._select_attention(CPU, 64)
+        got = torch.rand(3)
         self.assertTrue(torch.equal(want, got))
 
     def test_probe_rejects_a_wrong_kernel(self):
-        with mock.patch.dict(client.kernels._ATTN_KERNELS, {"sdpa": lambda q, k, v: client.kernels._attn_sdpa(q, k, v) * 1.1}):
-            with self.assertRaises(ValueError):
-                client.kernel_select._attn_probe("sdpa", CPU, 32, torch.float32)
+        with (
+            mock.patch.dict(
+                client.kernels._ATTN_KERNELS, {"sdpa": lambda q, k, v: client.kernels._attn_sdpa(q, k, v) * 1.1}
+            ),
+            self.assertRaises(ValueError),
+        ):
+            client.kernel_select._attn_probe("sdpa", CPU, 32, torch.float32)
 
     def test_probe_rejects_a_wrong_gradient_past_one_backward_block(self):
         class BadGradPastBlock(torch.autograd.Function):
             """Right forward everywhere; gradients 10% off once the sequence is past 512 tokens."""
+
             @staticmethod
             def forward(ctx, x, long):
                 ctx.long = long
@@ -242,7 +292,7 @@ class SelectTest(_Clean):
             return client.kernels._attn_sdpa(*(BadGradPastBlock.apply(t, long) for t in (q, k, v)))
 
         with mock.patch.dict(client.kernels._ATTN_KERNELS, {"sdpa": kernel}):
-            client.kernel_select._attn_probe("sdpa", CPU, 512, torch.float32)      # a 512-token check can't see it
+            client.kernel_select._attn_probe("sdpa", CPU, 512, torch.float32)  # a 512-token check can't see it
             with self.assertRaisesRegex(ValueError, "gradient"):
                 client.kernel_select._attn_probe("sdpa", CPU, 1024, torch.float32)
 
@@ -264,8 +314,11 @@ class ForwardTest(_Clean):
             x = torch.randn(2, 16, client.config.DIM)
             want = attn(x, cos, sin)
             calls = []
+
             def broken(q, k, v):
-                calls.append(1); raise RuntimeError("kernel missing at this shape")
+                calls.append(1)
+                raise RuntimeError("kernel missing at this shape")
+
             with mock.patch.dict(client.kernels._ATTN_KERNELS, {"sdpa": broken}):
                 client.kernel_select._ATTN_CHOICE[("cpu", None)] = "sdpa"
                 got = attn(x, cos, sin)
@@ -278,7 +331,10 @@ class ForwardTest(_Clean):
         with mock.patch.multiple(client.config, **SMALL):
             attn = self._attn()
             cos, sin = client.rotary.precompute_freqs(client.config.HEAD_DIM, 8, CPU)
-            def oom(q, k, v): raise RuntimeError("CUDA out of memory. Tried to allocate")
+
+            def oom(q, k, v):
+                raise RuntimeError("CUDA out of memory. Tried to allocate")
+
             with mock.patch.dict(client.kernels._ATTN_KERNELS, {"sdpa": oom}):
                 client.kernel_select._ATTN_CHOICE[("cpu", None)] = "sdpa"
                 with self.assertRaises(RuntimeError):
@@ -287,6 +343,7 @@ class ForwardTest(_Clean):
 
 class _StubModel:
     """Just enough of SotaGPT for the compile helpers."""
+
     _refresh_compiled_blocks = client.transformer.SotaGPT._refresh_compiled_blocks
 
     def __init__(self, n=3, device=CPU, resident=None):
@@ -307,10 +364,12 @@ class CompileTest(_Clean):
         m._is_crowd_v17 = True
         m.blocks[1].use_deltanet = True
         events = []
-        with mock.patch.object(client.compiling, "_warm_compiled_block",
-                               side_effect=lambda model, bi, *args: events.append(bi)):
-            self.assertTrue(client.compiling._apply_block_compile(
-                m, 2, 16, emit=lambda kind, message: events.append(message)))
+        with mock.patch.object(
+            client.compiling, "_warm_compiled_block", side_effect=lambda model, bi, *args: events.append(bi)
+        ):
+            self.assertTrue(
+                client.compiling._apply_block_compile(m, 2, 16, emit=lambda kind, message: events.append(message))
+            )
         self.assertIn("attention kernels (1/2)", events[0])
         self.assertEqual(events[1], 0)
         self.assertIn("DeltaNet kernels (2/2)", events[2])
@@ -338,10 +397,11 @@ class CompileTest(_Clean):
             self.assertTrue(client.compiling._apply_block_compile(m, 2, 16))
             self.assertEqual(m._compiled_blocks, {0, 1, 2})
             self.assertEqual([n for n, _ in m.blocks.named_parameters()], names)
-            self.assertTrue(all(p.grad is None for p in m.blocks.parameters()))   # warm-up left no grads
+            self.assertTrue(all(p.grad is None for p in m.blocks.parameters()))  # warm-up left no grads
             for b, want in zip(m.blocks, eager):
-                got = torch.utils.checkpoint.checkpoint(b, x, m.freqs_cos_cpu, m.freqs_sin_cpu, True,
-                                                        use_reentrant=False)
+                got = torch.utils.checkpoint.checkpoint(
+                    b, x, m.freqs_cos_cpu, m.freqs_sin_cpu, True, use_reentrant=False
+                )
                 self.assertTrue(torch.allclose(got, want, atol=1e-5))
 
     def test_failed_compile_reverts_to_eager(self):
@@ -361,12 +421,12 @@ class CompileTest(_Clean):
             self.assertTrue(client.compiling._apply_block_compile(m, 1, 16))
         self.assertEqual(m._compiled_blocks, {0, 1, 2})
         self.assertIsNone(m.blocks[3]._compiled_call_impl)
-        m.gpu_layer_set = {0}                      # what set_gpu_layers(1) leaves behind
+        m.gpu_layer_set = {0}  # what set_gpu_layers(1) leaves behind
         m._refresh_compiled_blocks()
         self.assertEqual(m._compiled_blocks, {0})
         self.assertIsNotNone(m.blocks[0]._compiled_call_impl)
         self.assertIsNone(m.blocks[1]._compiled_call_impl)
-        m._refresh_compiled_blocks(keep=())         # what to_cpu_only does
+        m._refresh_compiled_blocks(keep=())  # what to_cpu_only does
         self.assertTrue(all(b._compiled_call_impl is None for b in m.blocks))
 
     def test_directml_is_skipped(self):
@@ -381,8 +441,10 @@ CUDA0 = torch.device("cuda", 0)
 
 def _gpu(cap, hip=None):
     """Pretend the CUDA device has compute capability ``cap`` (no GPU needed: nothing runs on it)."""
-    return (mock.patch.object(torch.cuda, "get_device_capability", return_value=cap),
-            mock.patch.object(torch.version, "hip", hip))
+    return (
+        mock.patch.object(torch.cuda, "get_device_capability", return_value=cap),
+        mock.patch.object(torch.version, "hip", hip),
+    )
 
 
 @unittest.skipUnless(hasattr(torch.nn.Module, "compile"), "needs nn.Module.compile")
@@ -407,8 +469,12 @@ class InductorSupportTest(_Clean):
         logs = []
         cap_patch, hip_patch = _gpu(cap, hip)
         triton_mod = mock.MagicMock() if has_triton else None
-        with cap_patch, hip_patch, mock.patch.dict(sys.modules, {"triton": triton_mod}), \
-             mock.patch.object(client.compiling, "_warm_compiled_block") as warm:
+        with (
+            cap_patch,
+            hip_patch,
+            mock.patch.dict(sys.modules, {"triton": triton_mod}),
+            mock.patch.object(client.compiling, "_warm_compiled_block") as warm,
+        ):
             ok = client.compiling._apply_block_compile(m, 1, 16, autocast, emit=lambda kind, msg: logs.append(msg))
         return ok, m, warm, logs
 
@@ -459,12 +525,17 @@ class InductorSupportTest(_Clean):
         self.assertTrue(any("Triton" in s for s in logs), logs)
 
     def test_build_model_warms_up_with_the_round_autocast(self):
-        with mock.patch.object(client.transformer, "SotaGPT", return_value=mock.MagicMock()), \
-             mock.patch.object(client.kernel_select, "_select_attention") as select, \
-             mock.patch.object(client.paradigm_hook, "_attach_paradigm"), mock.patch.object(client.mtp_hook, "_attach_mtp"), \
-             mock.patch.object(client.accel, "_pick_autocast", return_value=(True, torch.bfloat16)), \
-             mock.patch.object(client.compiling, "_apply_block_compile") as compile_:
-            client.model_build._build_model("CUDA", CPU, None, None, lambda *a: None, bs=2, sl=16, autocast=(False, None))
+        with (
+            mock.patch.object(client.transformer, "SotaGPT", return_value=mock.MagicMock()),
+            mock.patch.object(client.kernel_select, "_select_attention") as select,
+            mock.patch.object(client.paradigm_hook, "_attach_paradigm"),
+            mock.patch.object(client.mtp_hook, "_attach_mtp"),
+            mock.patch.object(client.accel, "_pick_autocast", return_value=(True, torch.bfloat16)),
+            mock.patch.object(client.compiling, "_apply_block_compile") as compile_,
+        ):
+            client.model_build._build_model(
+                "CUDA", CPU, None, None, lambda *a: None, bs=2, sl=16, autocast=(False, None)
+            )
             self.assertEqual(select.call_args.args[2], (False, None))
             self.assertEqual(compile_.call_args.args[3], (False, None))
             client.model_build._build_model("CUDA", CPU, None, None, lambda *a: None, bs=2, sl=16)
@@ -474,16 +545,19 @@ class InductorSupportTest(_Clean):
     def test_v17_rocm_replica_probes_its_own_device_with_cohort_precision(self):
         primary = mock.Mock(main_device=torch.device("cuda", 0), _is_crowd_v17=True)
         emit = mock.Mock()
-        with mock.patch.object(client.hardware, "_check_arch_and_warn", return_value=True), \
-                mock.patch.object(client.offload_plan, "_host_ram_guard_enabled", return_value=False), \
-                mock.patch.object(client.vram_budget, "install_hard_vram_cap"), \
-                mock.patch.object(client.vram_budget, "_card_budget"), \
-                mock.patch.object(client.accel, "_clear_accel_cache"), \
-                mock.patch.object(client.kernel_select, "_select_attention") as select, \
-                mock.patch.object(client.crowd_v17, "CrowdV17", side_effect=RuntimeError("stop after probe")):
+        with (
+            mock.patch.object(client.hardware, "_check_arch_and_warn", return_value=True),
+            mock.patch.object(client.offload_plan, "_host_ram_guard_enabled", return_value=False),
+            mock.patch.object(client.vram_budget, "install_hard_vram_cap"),
+            mock.patch.object(client.vram_budget, "_card_budget"),
+            mock.patch.object(client.accel, "_clear_accel_cache"),
+            mock.patch.object(client.kernel_select, "_select_attention") as select,
+            mock.patch.object(client.crowd_v17, "CrowdV17", side_effect=RuntimeError("stop after probe")),
+        ):
             for width, cast in ((4, (False, None)), (2, (True, torch.bfloat16))):
                 client.multigpu._MultiGpuMicrobatchRunner(
-                    primary, None, [0, 1], "ROCM", 2, 4096, True, width, False, emit)
+                    primary, None, [0, 1], "ROCM", 2, 4096, True, width, False, emit
+                )
                 select.assert_called_once_with(torch.device("cuda", 1), 4096, cast, emit)
                 select.reset_mock()
 
@@ -491,16 +565,25 @@ class InductorSupportTest(_Clean):
         # The build moved to model_build.build_with_oom_retry: the round hands it (ua, ad), and it hands
         # that on to _build_model unchanged.
         import ast
+
         from support.client_files import module_source
 
         def calls_in(module, function, callee):
-            fn = next(n for n in ast.walk(ast.parse(module_source(module)))
-                      if isinstance(n, ast.FunctionDef) and n.name == function)
-            return [n for n in ast.walk(fn) if isinstance(n, ast.Call)
-                    and getattr(n.func, "attr", getattr(n.func, "id", None)) == callee]
+            fn = next(
+                n
+                for n in ast.walk(ast.parse(module_source(module)))
+                if isinstance(n, ast.FunctionDef) and n.name == function
+            )
+            return [
+                n
+                for n in ast.walk(fn)
+                if isinstance(n, ast.Call) and getattr(n.func, "attr", getattr(n.func, "id", None)) == callee
+            ]
 
-        for module, function, callee, want in (("rounds", "run_single_round_wrapper", "build_with_oom_retry", "(ua, ad)"),
-                                               ("model_build", "build_with_oom_retry", "_build_model", "autocast")):
+        for module, function, callee, want in (
+            ("rounds", "run_single_round_wrapper", "build_with_oom_retry", "(ua, ad)"),
+            ("model_build", "build_with_oom_retry", "_build_model", "autocast"),
+        ):
             calls = calls_in(module, function, callee)
             self.assertTrue(calls, (module, callee))
             for call in calls:
@@ -580,8 +663,16 @@ class InductorSupportTest(_Clean):
             self.assertTrue(client.compiling._torch_version_at_least((2, 10)))
 
     def test_rocm_v17_compile_policy_by_torch_version_and_deltanet_kernel(self):
-        def run_case(torch_ver, dn_kernel, env_val=None, resident=None, dn_blocks=(1,),
-                     autocast=(True, torch.bfloat16), fla_compat=True, warm_side_effect=None):
+        def run_case(
+            torch_ver,
+            dn_kernel,
+            env_val=None,
+            resident=None,
+            dn_blocks=(1,),
+            autocast=(True, torch.bfloat16),
+            fla_compat=True,
+            warm_side_effect=None,
+        ):
             m = _StubModel(n=3, device=CUDA0, resident=resident)
             m._is_crowd_v17 = True
             m.deltanet_kernel = dn_kernel
@@ -592,16 +683,17 @@ class InductorSupportTest(_Clean):
             client.compiling._COMPILE_RUNTIME_OK = None
             env_patch = {} if env_val is None else {"CROWDGPT_V17_ROCM_COMPILE": env_val}
             warm_fn = warm_side_effect or (lambda model, bi, *a: warmed.append(bi))
-            with mock.patch.dict(os.environ, env_patch, clear=False), \
-                 mock.patch.object(torch.version, "hip", "7.2.4", create=True), \
-                 mock.patch.object(torch, "__version__", torch_ver), \
-                 mock.patch.object(client.crowd_v17, "_v17_fla_compatible_for_device", return_value=fla_compat), \
-                 mock.patch.dict(sys.modules, {"triton": mock.MagicMock()}), \
-                 mock.patch.object(client.compiling, "_warm_compiled_block", side_effect=warm_fn):
+            with (
+                mock.patch.dict(os.environ, env_patch, clear=False),
+                mock.patch.object(torch.version, "hip", "7.2.4", create=True),
+                mock.patch.object(torch, "__version__", torch_ver),
+                mock.patch.object(client.crowd_v17, "_v17_fla_compatible_for_device", return_value=fla_compat),
+                mock.patch.dict(sys.modules, {"triton": mock.MagicMock()}),
+                mock.patch.object(client.compiling, "_warm_compiled_block", side_effect=warm_fn),
+            ):
                 if env_val is None:
                     os.environ.pop("CROWDGPT_V17_ROCM_COMPILE", None)
-                ok = client.compiling._apply_block_compile(
-                    m, 2, 16, autocast, emit=lambda kind, msg: logs.append(msg))
+                ok = client.compiling._apply_block_compile(m, 2, 16, autocast, emit=lambda kind, msg: logs.append(msg))
             return ok, m, warmed, logs, client.compiling._COMPILE_RUNTIME_OK
 
         # torch < 2.10 stays safely eager without flipping _COMPILE_RUNTIME_OK
@@ -652,7 +744,8 @@ class InductorSupportTest(_Clean):
 
         # Warm-up OOM under GQA-only mode preserves GQA only in status
         ok, m, _, _, rt = run_case(
-            "2.10.0+rocm7.2.4", "torch",
+            "2.10.0+rocm7.2.4",
+            "torch",
             warm_side_effect=RuntimeError("HIP out of memory. Tried to allocate 1.00 GiB"),
         )
         self.assertTrue(ok)

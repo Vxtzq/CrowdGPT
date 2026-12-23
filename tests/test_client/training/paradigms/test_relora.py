@@ -1,24 +1,23 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
-
 import unittest
+from pathlib import Path
 
 # The repo's CI job is deliberately standard-library only (no pytest, no torch),
 # and runs `python -m unittest discover`. Skip this module there instead of
 # erroring on import; the tests run under pytest locally and in any env with deps.
 try:  # pragma: no cover - depends on the environment, not on the code
-    import pytest  # noqa: F401
-    import torch  # noqa: F401
+    import pytest
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
 import pytest
 import torch
-import torch.nn as nn
+from torch import nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
-from crowdgpt.client.training.paradigms.relora import (  # noqa: E402
+from crowdgpt.client.training.paradigms.relora import (
     LoRALinear,
     ReLoRASchedule,
     attach,
@@ -73,7 +72,7 @@ def test_schedule_jagged_lr_and_restart():
     s = ReLoRASchedule(base_lr=3e-4, segment_lr=3e-3, inner_steps=10)
     assert s.lr_at(0) == pytest.approx(3e-3)
     assert s.lr_at(9) < s.lr_at(0)
-    assert s.lr_at(10) == pytest.approx(3e-3)   # restart resets the rate
+    assert s.lr_at(10) == pytest.approx(3e-3)  # restart resets the rate
     assert not s.wants_restart(0)
     assert s.wants_restart(10) and s.wants_restart(20)
     with pytest.raises(ValueError):

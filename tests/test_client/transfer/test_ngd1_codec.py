@@ -9,11 +9,9 @@ skipped when it is not installed, exactly like tests/test_hivemind/test_smoke.py
 
     python -m unittest discover -s tests -v
 """
+
 from __future__ import annotations
 
-import importlib.util
-import io
-import logging
 import os
 import shutil
 import struct
@@ -25,7 +23,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support.real_client import _REAL  # noqa: E402
+from support.real_client import _REAL
 
 try:
     import numpy as _np
@@ -49,11 +47,10 @@ def _decode_ngd1(blob):
         raise ValueError(f"unexpected block size {block}")
     nb = max(1, (n + 1023) // 1024)
     scales = struct.unpack_from(f"<{nb}e", raw, 16)
-    bits = raw[16 + 2 * nb:]
+    bits = raw[16 + 2 * nb :]
     if len(bits) != nb * block // 8:
         raise ValueError(f"sign stream is {len(bits)} bytes, expected {nb * block // 8}")
-    return [scales[i // block] if (bits[i >> 3] >> (i & 7)) & 1 else -scales[i // block]
-            for i in range(n)]
+    return [scales[i // block] if (bits[i >> 3] >> (i & 7)) & 1 else -scales[i // block] for i in range(n)]
 
 
 def _pack_signs(signs):
@@ -68,6 +65,7 @@ def _pack_signs(signs):
 def _base_loader():
     """The stubbed loader other NG tests share (torch/numpy/requests are mocks)."""
     from support import stub_client as base
+
     return base
 
 
@@ -78,8 +76,7 @@ class FrameLayoutTests(unittest.TestCase):
     def setUpClass(cls):
         cls.client = _base_loader().client
 
-    @unittest.skipIf("CROWDGPT_DELTA_CODEC" in os.environ,
-                     "environment overrides the opt-in default")
+    @unittest.skipIf("CROWDGPT_DELTA_CODEC" in os.environ, "environment overrides the opt-in default")
     def test_codec_is_off_by_default(self):
         self.assertEqual(self.client.delta_codec.DELTA_CODEC, "off")
 
@@ -101,7 +98,8 @@ class FrameLayoutTests(unittest.TestCase):
             with self.subTest(n=n):
                 nb = max(1, (n + 1023) // 1024)
                 frame = self.client.ngd1._ngd1_frame(
-                    n, struct.pack(f"<{nb}e", *[0.25] * nb), _pack_signs([True] * (nb * 1024)))
+                    n, struct.pack(f"<{nb}e", *[0.25] * nb), _pack_signs([True] * (nb * 1024))
+                )
                 raw = zlib.decompress(frame)
                 self.assertEqual(len(raw), 16 + 2 * nb + nb * 1024 // 8)
                 self.assertEqual(_decode_ngd1(frame), [0.25] * n)
@@ -168,7 +166,7 @@ class ContainerTests(unittest.TestCase):
         self.assertEqual(size, len(blob))
         self.assertTrue(blob.startswith(header))
         off = len(header)
-        self.assertEqual(blob[off:off + 4], b"NGD2")
+        self.assertEqual(blob[off : off + 4], b"NGD2")
         total, nframes = struct.unpack_from("<QI", blob, off + 4)
         self.assertEqual((total, nframes), (1600, 2))  # engram.table is not part of the delta
         off += 16
@@ -176,7 +174,7 @@ class ContainerTests(unittest.TestCase):
         for _ in range(nframes):
             length = struct.unpack_from("<I", blob, off)[0]
             off += 4
-            values.extend(_decode_ngd1(blob[off:off + length]))
+            values.extend(_decode_ngd1(blob[off : off + length]))
             off += length
         self.assertEqual(off, len(blob))
         self.assertEqual(values, [0.25] * 1500 + [-0.5] * 100)
@@ -184,8 +182,8 @@ class ContainerTests(unittest.TestCase):
     def test_size_mismatch_is_rejected(self):
         with self.assertRaises(RuntimeError):
             self.client.ngd1._write_delta_file_ngd1(
-                os.path.join(self.tmp, "delta-bad"), b"", self._Tiny(),
-                _torch.zeros(1601, dtype=_torch.bfloat16))
+                os.path.join(self.tmp, "delta-bad"), b"", self._Tiny(), _torch.zeros(1601, dtype=_torch.bfloat16)
+            )
 
 
 if __name__ == "__main__":

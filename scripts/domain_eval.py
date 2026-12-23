@@ -20,8 +20,8 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Iterable, Sequence
 
 REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
@@ -87,15 +87,20 @@ def _reference_losses(name: str, windows: list, device: str) -> list[float]:
             h = m.model(input_ids=t[:, :-1]).last_hidden_state
             tot = 0.0
             for i in range(0, h.shape[1], 256):  # chunked: never materialize 2048 x vocab logits at once
-                lg = F.linear(h[:, i:i + 256], m.lm_head.weight).float()
-                tot += F.cross_entropy(lg[0], t[0, i + 1:i + 257], reduction="sum").item()
+                lg = F.linear(h[:, i : i + 256], m.lm_head.weight).float()
+                tot += F.cross_entropy(lg[0], t[0, i + 1 : i + 257], reduction="sum").item()
             out.append(tot / h.shape[1])
     return out
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model-dir", required=True, type=Path, help="directory with model_bf16.safetensors and engram_bf16.safetensors")
+    ap.add_argument(
+        "--model-dir",
+        required=True,
+        type=Path,
+        help="directory with model_bf16.safetensors and engram_bf16.safetensors",
+    )
     ap.add_argument("--domain", action="append", required=True, help="name=path.txt (repeatable)")
     ap.add_argument("--reference", default=None, help="HF model id with the same tokenizer, e.g. Qwen/Qwen3-0.6B")
     ap.add_argument("--windows", type=int, default=8)
@@ -114,19 +119,25 @@ def main(argv: list[str] | None = None) -> int:
     domains = parse_domains(a.domain)
     windows: dict[str, list] = {}
     for name, path in domains.items():
-        ids = np.array(pack_documents(tok(d).input_ids for d in split_documents(path.read_text(encoding="utf-8"))), dtype=np.uint32)
+        ids = np.array(
+            pack_documents(tok(d).input_ids for d in split_documents(path.read_text(encoding="utf-8"))), dtype=np.uint32
+        )
         starts = lc.heldout_windows(len(ids), WINDOW + 1, a.windows, a.seed)
-        windows[name] = [ids[s:s + WINDOW + 1] for s in starts]
+        windows[name] = [ids[s : s + WINDOW + 1] for s in starts]
 
     model = lc.CrowdV1(lc.CROWD_V1_ENGRAM_CONFIG)
-    model.load_flat(lc.load_flat_safetensors(a.model_dir / "model_bf16.safetensors").float(),
-                    engram=lc.load_flat_safetensors(a.model_dir / "engram_bf16.safetensors").float())
+    model.load_flat(
+        lc.load_flat_safetensors(a.model_dir / "model_bf16.safetensors").float(),
+        engram=lc.load_flat_safetensors(a.model_dir / "engram_bf16.safetensors").float(),
+    )
     dtype = torch.float16 if a.device.startswith("cuda") else torch.float32
     results: dict[str, dict[str, float]] = {}
     for name, ws in windows.items():
         arr = np.concatenate(ws)
         starts = [i * (WINDOW + 1) for i in range(len(ws))]
-        results[name] = {"crowd": float(np.mean(lc.window_losses(model, arr, starts, WINDOW + 1, device=a.device, dtype=dtype)))}
+        results[name] = {
+            "crowd": float(np.mean(lc.window_losses(model, arr, starts, WINDOW + 1, device=a.device, dtype=dtype)))
+        }
     del model
     if a.reference:
         for name, ws in windows.items():

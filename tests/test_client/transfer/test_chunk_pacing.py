@@ -8,6 +8,7 @@ Reuses the stubbed client import from test_coordinator_rejected: no torch, no nu
 
     python -m unittest discover -s tests -v
 """
+
 import unittest
 
 from support.stub_client import client
@@ -17,7 +18,7 @@ def _ds(n, cohort):
     """A dataset object with only the fields needs_new_subchunk reads."""
     d = client.dataset.StreamingShardDataset.__new__(client.dataset.StreamingShardDataset)
     d.cohort_mode = cohort
-    d.n = n              # windows of tokensPerSample in the loaded slice
+    d.n = n  # windows of tokensPerSample in the loaded slice
     d.steps_used = 0
     return d
 
@@ -25,7 +26,7 @@ def _ds(n, cohort):
 class ChunkPacing(unittest.TestCase):
     def test_a_cohort_never_advances(self):
         d = _ds(1279, cohort=True)
-        d.steps_used = 10 ** 6
+        d.steps_used = 10**6
         self.assertIs(d.needs_new_subchunk(2), False)
 
     def test_an_empty_slice_always_needs_one(self):

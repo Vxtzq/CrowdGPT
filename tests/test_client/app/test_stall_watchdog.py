@@ -2,6 +2,7 @@
 
 Reuses the stubbed client import from tests/support/stub_client.py: no torch, no GUI, no network.
 """
+
 import faulthandler
 import os
 import re
@@ -26,7 +27,8 @@ stall_watchdog = client.stall_watchdog
 _VALID_LINE_RE = re.compile(
     r"^(?:"
     r"Stall \(\d+\.\d{2}s at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\)!"
-    r"|" + re.escape(stall_watchdog._POST_STALL_NOTE)
+    r"|"
+    + re.escape(stall_watchdog._POST_STALL_NOTE)
     + r"|Thread 0x[0-9a-f]{16}(?: \[[^\]]+\])? \(most recent call first\):"
     r'|  File ".*", line \d+ in .+'
     r"|  \.\.\."
@@ -85,8 +87,7 @@ class StallWatchdogTest(unittest.TestCase):
 
     def test_default_mode_never_calls_faulthandler(self):
         stop = threading.Event()
-        with self._clean_env(None), \
-             mock.patch.object(faulthandler, "dump_traceback_later") as dump_mock:
+        with self._clean_env(None), mock.patch.object(faulthandler, "dump_traceback_later") as dump_mock:
             th = stall_watchdog._start_stall_watchdog(limit_s=0.005, interval_s=0.01, stop_event=stop)
             self.assertIsNotNone(th)
             try:
@@ -124,9 +125,11 @@ class StallWatchdogTest(unittest.TestCase):
         def fake_dump(limit_s, repeat=False, file=None):
             armed.set()
 
-        with self._clean_env("faulthandler"), \
-             mock.patch.object(faulthandler, "dump_traceback_later", side_effect=fake_dump) as dump_mock, \
-             mock.patch.object(faulthandler, "cancel_dump_traceback_later") as cancel_mock:
+        with (
+            self._clean_env("faulthandler"),
+            mock.patch.object(faulthandler, "dump_traceback_later", side_effect=fake_dump) as dump_mock,
+            mock.patch.object(faulthandler, "cancel_dump_traceback_later") as cancel_mock,
+        ):
             th = stall_watchdog._start_stall_watchdog(limit_s=5.0, interval_s=0.02, stop_event=stop)
             self.assertIsNotNone(th)
             try:

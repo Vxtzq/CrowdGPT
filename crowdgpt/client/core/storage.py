@@ -1,7 +1,7 @@
 """Where the client keeps its files: the checkpoints folder, per-worker state folders, private writes, file locks."""
+
 import os
 from contextlib import contextmanager
-from pathlib import Path
 
 from crowdgpt.client.core import launcher
 
@@ -21,11 +21,15 @@ WEB_TOKEN_FILE = CHECKPOINT_DIR / "web_token"
 # Files one training process owns: delta temp files, unit checkpoints, the stall trace, and the suffix of its partial
 # weight downloads. A --gpu worker (_pin_gpu) moves them to checkpoints/gpu-<tag>/ and tags its downloads, so
 # workers sharing one install never append to, prune or overwrite each other's. Without --gpu nothing moves.
-_GPU_PIN = None; _GPU_TAG = ""; _PART_SUFFIX = ".part"
+_GPU_PIN = None
+_GPU_TAG = ""
+_PART_SUFFIX = ".part"
 _MULTI_GPU_INDICES = []
+
 
 def _state_dir():
     return CHECKPOINT_DIR / f"gpu-{_GPU_TAG}" if _GPU_TAG else CHECKPOINT_DIR
+
 
 def _client_log_dir():
     state = CHECKPOINT_DIR.resolve().parent
@@ -34,9 +38,13 @@ def _client_log_dir():
 
 def _write_private(path, text):
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f: f.write(text)
-    try: os.chmod(str(path), 0o600)
-    except OSError: pass
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    try:
+        os.chmod(str(path), 0o600)
+    except OSError:
+        pass
+
 
 @contextmanager
 def _local_file_lock(path):
@@ -55,5 +63,6 @@ def _local_file_lock(path):
                     pass
         else:
             import fcntl
+
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             yield

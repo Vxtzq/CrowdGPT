@@ -1,8 +1,10 @@
 """Verify the deterministic Rust test vector using the SPK3 server draft."""
+
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
+
 import numpy as np
 
 
@@ -27,10 +29,10 @@ def main():
     offset = total = 0
     gate = None
     for i, n in enumerate(lengths):
-        lo, hi = ix.searchsorted([offset, offset+n])
+        lo, hi = ix.searchsorted([offset, offset + n])
         if n <= 6144:
-            np.testing.assert_array_equal(ix[lo:hi], np.arange(offset, offset+n))
-            expected = np.float32(i+1) * np.float32(1e-9)
+            np.testing.assert_array_equal(ix[lo:hi], np.arange(offset, offset + n))
+            expected = np.float32(i + 1) * np.float32(1e-9)
             np.testing.assert_array_equal(val[lo:hi], np.full(n, expected, np.float32))
             if offset == 660_262_288:
                 gate = val[lo].item()
@@ -38,7 +40,7 @@ def main():
             total += n
         else:
             assert hi > lo
-            assert np.all(val[lo:hi] == np.float32(1/4096))
+            assert np.all(val[lo:hi] == np.float32(1 / 4096))
         offset += n
     assert total == 151_441 and offset == spk3.MODEL and gate is not None
     print(json.dumps(dict(bytes=len(raw), entries=len(ix), controls=total, gate=gate, scale=scale)))

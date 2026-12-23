@@ -1,7 +1,8 @@
 """Installer torch step: the wheel check on PyTorch index pages and the Python 3.11 fallback.
 
-    python -m unittest discover -s tests -p test_installer_wheel_index.py -v
+python -m unittest discover -s tests -p test_installer_wheel_index.py -v
 """
+
 from __future__ import annotations
 
 import tempfile
@@ -14,11 +15,11 @@ import installer
 # Names as they appear today on download.pytorch.org (nightly/cu128 and cu130 only have manylinux names).
 PAGE = (
     '<a href="/whl/cu130/torch-2.14.1%2Bcu130-cp311-cp311-manylinux_2_28_aarch64.whl#sha256=00">'
-    'torch-2.14.1+cu130-cp311-cp311-manylinux_2_28_aarch64.whl</a>\n'
+    "torch-2.14.1+cu130-cp311-cp311-manylinux_2_28_aarch64.whl</a>\n"
     '<a href="/whl/cu130/torch-2.14.1%2Bcu130-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=00">'
-    'torch-2.14.1+cu130-cp312-cp312-manylinux_2_28_x86_64.whl</a>\n'
+    "torch-2.14.1+cu130-cp312-cp312-manylinux_2_28_x86_64.whl</a>\n"
     '<a href="/whl/cu130/torch-2.14.1%2Bcu130-cp311-cp311-win_amd64.whl#sha256=00">'
-    'torch-2.14.1+cu130-cp311-cp311-win_amd64.whl</a>\n'
+    "torch-2.14.1+cu130-cp311-cp311-win_amd64.whl</a>\n"
 )
 
 
@@ -54,10 +55,12 @@ class FallbackUsesStagedVenvTest(unittest.TestCase):
             cmds = []
             api.run = lambda cmd, **k: cmds.append([str(c) for c in cmd]) or 0
             removed = []
-            with mock.patch.object(installer.subprocess, "run"), \
-                 mock.patch.object(api, "_index_has_wheel_for", return_value=False, create=True), \
-                 mock.patch.object(installer, "run_capture", return_value=(0, "2.14.1+cu130")), \
-                 mock.patch.object(installer.shutil, "rmtree", side_effect=lambda p, **k: removed.append(Path(p))):
+            with (
+                mock.patch.object(installer.subprocess, "run"),
+                mock.patch.object(api, "_index_has_wheel_for", return_value=False, create=True),
+                mock.patch.object(installer, "run_capture", return_value=(0, "2.14.1+cu130")),
+                mock.patch.object(installer.shutil, "rmtree", side_effect=lambda p, **k: removed.append(Path(p))),
+            ):
                 api.install_torch()
             self.assertEqual(removed, [staged])
             self.assertTrue(live.exists())

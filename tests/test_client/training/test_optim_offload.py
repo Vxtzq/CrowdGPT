@@ -2,6 +2,7 @@
 
 Run:  python3 -m unittest tests.test_optim_offload -v
 """
+
 import os
 import sys
 import unittest
@@ -14,7 +15,7 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 CUDA = torch.device("cuda")
 
@@ -56,16 +57,26 @@ class ModeTest(unittest.TestCase):
 class EquivalenceTest(unittest.TestCase):
     def test_matches_on_device_adamw(self):
         torch.manual_seed(0)
-        ref = [torch.randn(64, 32, device="cuda", requires_grad=True), torch.randn(32, device="cuda", requires_grad=True)]
+        ref = [
+            torch.randn(64, 32, device="cuda", requires_grad=True),
+            torch.randn(32, device="cuda", requires_grad=True),
+        ]
         off = [p.detach().clone().requires_grad_(True) for p in ref]
         o_ref = torch.optim.AdamW(ref, lr=1e-3, betas=(0.9, 0.95), weight_decay=0.01)
         o_off = client.offload_adamw._OffloadAdamW(off, lr=1e-3, betas=(0.9, 0.95), weight_decay=0.01)
         for step in range(5):
             g = [torch.randn_like(p) for p in ref]
-            for p, gg in zip(ref, g): p.grad = gg.clone()
-            for p, gg in zip(off, g): p.grad = gg.clone()
-            if step == 2: ref[1].grad = None; off[1].grad = None   # no grad: AdamW skips it
-            o_ref.step(); o_off.step(); o_ref.zero_grad(); o_off.zero_grad()
+            for p, gg in zip(ref, g):
+                p.grad = gg.clone()
+            for p, gg in zip(off, g):
+                p.grad = gg.clone()
+            if step == 2:
+                ref[1].grad = None
+                off[1].grad = None  # no grad: AdamW skips it
+            o_ref.step()
+            o_off.step()
+            o_ref.zero_grad()
+            o_off.zero_grad()
         for a, b in zip(ref, off):
             torch.testing.assert_close(a, b, rtol=1e-5, atol=1e-6)
 

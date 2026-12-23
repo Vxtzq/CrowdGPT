@@ -11,7 +11,7 @@ import io
 import sys
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 sys.path.insert(0, "/app/crowdgpt/CrowdGPT")
 
@@ -57,8 +57,9 @@ class _Fake(nn.Module):
 
 
 def base_vector(model):
-    return torch.cat([p.detach().reshape(-1).float() for n, p in model.named_parameters()
-                      if not n.startswith("engram.")])
+    return torch.cat(
+        [p.detach().reshape(-1).float() for n, p in model.named_parameters() if not n.startswith("engram.")]
+    )
 
 
 class _Sink:
@@ -73,8 +74,15 @@ for paradigm in ("", "relora", "solo", "mosaic"):
     model = _Fake()
     ref = base_vector(model).clone()
     if paradigm:
-        obj = CP.select(paradigm, solo_modules=2, relora_rank=4, mosaic_slices=2,
-                        mosaic_local_steps=1, dust_population=2, dust_sigma=0.05)
+        obj = CP.select(
+            paradigm,
+            solo_modules=2,
+            relora_rank=4,
+            mosaic_slices=2,
+            mosaic_local_steps=1,
+            dust_population=2,
+            dust_sigma=0.05,
+        )
         info = obj.attach(model)
     else:
         info = None
@@ -85,8 +93,14 @@ for paradigm in ("", "relora", "solo", "mosaic"):
         result = f"OK bytes={sink.n} expected={ref.numel() * 2}"
     except Exception as exc:  # noqa: BLE001 - the point is to capture the failure
         result = f"{type(exc).__name__}: {exc}"
-    print(f"{(paradigm or 'stock'):8s} params={len(names):2d} ref={ref.numel():5d} "
-          f"base_name_kept={'blocks.0.lin.weight' in names} -> {result}")
+    print(
+        f"{(paradigm or 'stock'):8s} params={len(names):2d} ref={ref.numel():5d} "
+        f"base_name_kept={'blocks.0.lin.weight' in names} -> {result}"
+    )
     if paradigm == "relora":
-        print("        relora param names:", [n for n in names if n.endswith(('.A', '.B'))][:2],
-              "| base renamed to:", [n for n in names if ".base." in n][:2])
+        print(
+            "        relora param names:",
+            [n for n in names if n.endswith((".A", ".B"))][:2],
+            "| base renamed to:",
+            [n for n in names if ".base." in n][:2],
+        )

@@ -1,10 +1,11 @@
 """A small model in the server's flat-vector layout, and helpers to read a delta back. Needs torch."""
+
 import contextlib
 import io
 import sys
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 DIM, VOCAB, LAYERS = 16, 32, 4
 
@@ -61,9 +62,9 @@ class _Fake(nn.Module):
 
 def _server_vector(model) -> torch.Tensor:
     """The base-model flat vector, exactly as the server would hold it."""
-    return torch.cat([p.detach().reshape(-1).float()
-                      for n, p in model.named_parameters()
-                      if not n.startswith("engram.")])
+    return torch.cat(
+        [p.detach().reshape(-1).float() for n, p in model.named_parameters() if not n.startswith("engram.")]
+    )
 
 
 def _write(model, ref) -> bytes:

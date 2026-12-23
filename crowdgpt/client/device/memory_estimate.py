@@ -1,16 +1,23 @@
 """Byte estimates for a batch, and whether activation and loss-head checkpointing can be turned off."""
+
 import os
+
 import torch
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import device_state, optim_capability, accel
+from crowdgpt.client.device import accel, device_state, optim_capability
 
 
 def _rocm_profile():
     if device_state.train_backend != "ROCM":
         return {}
-    info = {"gfx": "", "arch_supported": None, "bf16": False, "bnb8": False,
-            "budget_gb": device_state.memory_config.get("ram_gb")}
+    info = {
+        "gfx": "",
+        "arch_supported": None,
+        "bf16": False,
+        "bnb8": False,
+        "budget_gb": device_state.memory_config.get("ram_gb"),
+    }
     try:
         props = torch.cuda.get_device_properties(0)
         info["gfx"] = str(getattr(props, "gcnArchName", "") or "")
@@ -19,11 +26,14 @@ def _rocm_profile():
         info["arch_supported"] = accel._rocm_arch_supported(gfx_base, archs)
     except Exception:
         pass
-    try: info["bf16"] = bool(torch.cuda.is_bf16_supported())
-    except Exception: pass
+    try:
+        info["bf16"] = bool(torch.cuda.is_bf16_supported())
+    except Exception:
+        pass
     info["bf16_emulated"] = bool(info["bf16"] and accel._bf16_emulated_rocm())
     info["bnb8"] = bool(optim_capability._bnb_optimizer_works())
     return info
+
 
 def _engram_gpu_enabled(backend, device, bs, sl, u8):
     if os.environ.get("CROWDGPT_ENGRAM_GPU") != "1":
@@ -31,24 +41,38 @@ def _engram_gpu_enabled(backend, device, bs, sl, u8):
     if backend != "ROCM" or device is None or getattr(device, "type", None) != "cuda":
         return False
     try:
-        spare = device_state.memory_config["ram_gb"] * 1024 ** 3 - estimate_vram_bytes(bs, sl, u8)
-        return spare > 2.0 * 1024 ** 3
+        spare = device_state.memory_config["ram_gb"] * 1024**3 - estimate_vram_bytes(bs, sl, u8)
+        return spare > 2.0 * 1024**3
     except Exception:
         return False
 
+
 def _bytes_per_block_params():
-    return (config.DIM * 2 + config.DIM * (config.N_HEADS * config.HEAD_DIM) + config.DIM * (config.N_KV_HEADS * config.HEAD_DIM)
-            + config.DIM * (config.N_KV_HEADS * config.HEAD_DIM) + config.DIM * config.DIM + config.DIM * 2
-            + config.DIM * config.MLP_HIDDEN + config.DIM * config.MLP_HIDDEN + config.MLP_HIDDEN * config.DIM)
+    return (
+        config.DIM * 2
+        + config.DIM * (config.N_HEADS * config.HEAD_DIM)
+        + config.DIM * (config.N_KV_HEADS * config.HEAD_DIM)
+        + config.DIM * (config.N_KV_HEADS * config.HEAD_DIM)
+        + config.DIM * config.DIM
+        + config.DIM * 2
+        + config.DIM * config.MLP_HIDDEN
+        + config.DIM * config.MLP_HIDDEN
+        + config.MLP_HIDDEN * config.DIM
+    )
+
 
 def estimate_vram_bytes(bs, sl, u8):
-    per_block = _bytes_per_block_params(); head_params = config.VOCAB_SIZE * config.DIM
-    head_bytes  = head_params * (4 + 4 + (2 if u8 else 8))
-    blocks = config.N_LAYERS * per_block; opt_state_per_param = 2 if u8 else 8
+    per_block = _bytes_per_block_params()
+    head_params = config.VOCAB_SIZE * config.DIM
+    head_bytes = head_params * (4 + 4 + (2 if u8 else 8))
+    blocks = config.N_LAYERS * per_block
+    opt_state_per_param = 2 if u8 else 8
     block_bytes = blocks * (4 + 4 + opt_state_per_param)
-    act = config.N_LAYERS * bs * sl * config.DIM * 4 + bs * sl * (config.DIM * 12 + config.MLP_HIDDEN * 3) * 4; loss = bs * config.LOSS_CHUNK * config.VOCAB_SIZE * 4
+    act = config.N_LAYERS * bs * sl * config.DIM * 4 + bs * sl * (config.DIM * 12 + config.MLP_HIDDEN * 3) * 4
+    loss = bs * config.LOSS_CHUNK * config.VOCAB_SIZE * 4
     workspace = int(config.ALLOCATOR_RESERVE_GB * 1024**3)
     return int(head_bytes + block_bytes + act + loss + workspace)
+
 
 def _checkpoint_extra_bytes(bs, sl):
     """Extra activation memory if checkpointing is disabled.
@@ -60,10 +84,12 @@ def _checkpoint_extra_bytes(bs, sl):
     per_layer = bs * sl * (config.DIM * 12 + config.MLP_HIDDEN * 3) * 4
     return max(0, (config.N_LAYERS - 1) * per_layer)
 
+
 def _can_disable_checkpoint(bs, sl, u8, budget_gb, margin=1.25):
-    budget = int(max(0.0, float(budget_gb)) * 1024 ** 3)
+    budget = int(max(0.0, float(budget_gb)) * 1024**3)
     spare = budget - estimate_vram_bytes(bs, sl, u8)
     return spare > margin * _checkpoint_extra_bytes(bs, sl)
+
 
 def _initial_use_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8):
     """Activation checkpointing for a freshly built model.
@@ -75,9 +101,13 @@ def _initial_use_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8
     every layer's activations. If it is ever wrong, the first rung of `_train_step_safe`'s OOM
     ladder turns checkpointing back on and retries the same batch.
     """
-    if is_cpu or int(gpu_layers) < config.N_LAYERS or not head_on_gpu or engram_on_gpu: return True
-    try: return not _can_disable_checkpoint(bs, sl, u8, device_state.memory_config["ram_gb"])
-    except Exception: return True
+    if is_cpu or int(gpu_layers) < config.N_LAYERS or not head_on_gpu or engram_on_gpu:
+        return True
+    try:
+        return not _can_disable_checkpoint(bs, sl, u8, device_state.memory_config["ram_gb"])
+    except Exception:
+        return True
+
 
 def _loss_head_extra_bytes(bs, sl):
     """Conservative extra memory for skipping loss-head checkpointing.
@@ -88,10 +118,12 @@ def _loss_head_extra_bytes(bs, sl):
     """
     return max(0, int(bs) * int(sl) * config.VOCAB_SIZE * 4)
 
+
 def _can_disable_loss_checkpoint(bs, sl, u8, budget_gb, margin=1.25):
-    budget = int(max(0.0, float(budget_gb)) * 1024 ** 3)
+    budget = int(max(0.0, float(budget_gb)) * 1024**3)
     spare = budget - estimate_vram_bytes(bs, sl, u8)
     return spare > margin * _loss_head_extra_bytes(bs, sl)
+
 
 def _initial_use_loss_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, sl, u8):
     """Decoupled loss-head memory saving: True runs the fused head (`_fused_head_loss`, one
@@ -99,6 +131,9 @@ def _initial_use_loss_ckpt(is_cpu, gpu_layers, head_on_gpu, engram_on_gpu, bs, s
     keep every chunk's logits for a slightly faster head even when the 24 transformer
     blocks still need checkpointing.
     """
-    if is_cpu or int(gpu_layers) < config.N_LAYERS or not head_on_gpu or engram_on_gpu: return True
-    try: return not _can_disable_loss_checkpoint(bs, sl, u8, device_state.memory_config["ram_gb"])
-    except Exception: return True
+    if is_cpu or int(gpu_layers) < config.N_LAYERS or not head_on_gpu or engram_on_gpu:
+        return True
+    try:
+        return not _can_disable_loss_checkpoint(bs, sl, u8, device_state.memory_config["ram_gb"])
+    except Exception:
+        return True

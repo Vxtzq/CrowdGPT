@@ -1,7 +1,25 @@
 """The desktop window: pywebview start-up and shutdown."""
-import base64, logging, os, sys, threading, time
 
-from crowdgpt.client.app import webviewlib, icons, win_icon, event_sink, jsapi, webpage, stall_watchdog, hw_warmup, ui_watchdog, dash_glue, update_policy
+import base64
+import logging
+import os
+import sys
+import threading
+import time
+
+from crowdgpt.client.app import (
+    dash_glue,
+    event_sink,
+    hw_warmup,
+    icons,
+    jsapi,
+    stall_watchdog,
+    ui_watchdog,
+    update_policy,
+    webpage,
+    webviewlib,
+    win_icon,
+)
 from crowdgpt.client.device import device_state
 from crowdgpt.client.transfer import upload
 
@@ -11,31 +29,51 @@ log = logging.getLogger("client")
 def _apply_gtk_icon_list():
     """GTK backend only: give the WM every real size so it never has to scale one big image."""
     try:
-        if "gtk" not in getattr(getattr(webviewlib.webview, "guilib", None), "__name__", ""): return
-        import gi; gi.require_version("Gtk", "3.0"); gi.require_version("GdkPixbuf", "2.0")
-        from gi.repository import Gtk, GdkPixbuf, GLib
+        if "gtk" not in getattr(getattr(webviewlib.webview, "guilib", None), "__name__", ""):
+            return
+        import gi
+
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf, GLib, Gtk
+
         pix = []
         for _s, blob in sorted(icons._ico_pngs(base64.b64decode(icons._EMBEDDED_ICO_B64)).items()):
             try:
-                ld = GdkPixbuf.PixbufLoader.new_with_type("png"); ld.write(blob); ld.close(); pix.append(ld.get_pixbuf())
-            except Exception: pass
-        if not pix: return
+                ld = GdkPixbuf.PixbufLoader.new_with_type("png")
+                ld.write(blob)
+                ld.close()
+                pix.append(ld.get_pixbuf())
+            except Exception:
+                pass
+        if not pix:
+            return
+
         def _set():
             try:
                 Gtk.Window.set_default_icon_list(pix)
                 for w in Gtk.Window.list_toplevels():
-                    try: w.set_icon_list(pix)
-                    except Exception: pass
-            except Exception: pass
+                    try:
+                        w.set_icon_list(pix)
+                    except Exception:
+                        pass
+            except Exception:
+                pass
             return False
+
         GLib.idle_add(_set)
-    except Exception: pass
+    except Exception:
+        pass
+
 
 def startup():
     try:
-        scr = webviewlib.webview.screens[0]; aw, ah = scr.width, scr.height
-        w = max(480, min(1040, int(aw * 0.80))); h = max(360, min(800, int(ah * 0.80)))
-        w = max(320, min(w, aw - 16)); h = max(240, min(h, ah - 48))
+        scr = webviewlib.webview.screens[0]
+        aw, ah = scr.width, scr.height
+        w = max(480, min(1040, int(aw * 0.80)))
+        h = max(360, min(800, int(ah * 0.80)))
+        w = max(320, min(w, aw - 16))
+        h = max(240, min(h, ah - 48))
         webviewlib.webview.windows[0].resize(w, h)
         webviewlib.webview.windows[0].move(max(0, (aw - w) // 2), max(0, (ah - h) // 2))
     except Exception:
@@ -50,9 +88,12 @@ def startup():
 
 
 def _create_window_safe(title, html, kwargs):
-    try: return webviewlib.webview.create_window(title, html=html, **kwargs)
+    try:
+        return webviewlib.webview.create_window(title, html=html, **kwargs)
     except TypeError:
-        kwargs.pop("min_size", None); return webviewlib.webview.create_window(title, html=html, **kwargs)
+        kwargs.pop("min_size", None)
+        return webviewlib.webview.create_window(title, html=html, **kwargs)
+
 
 def _start_icon_kwargs():
     """Hand the icon to pywebview on every platform, Windows included."""
@@ -63,14 +104,18 @@ def _start_icon_kwargs():
         return {}
     if sys.platform != "win32" and path.lower().endswith(".ico"):
         try:
-            import gi; gi.require_version("GdkPixbuf", "2.0")
+            import gi
+
+            gi.require_version("GdkPixbuf", "2.0")
             from gi.repository import GdkPixbuf
+
             GdkPixbuf.Pixbuf.new_from_file(path)
         except (ImportError, ValueError):
-            pass                      # Qt reads every size inside the ICO
+            pass  # Qt reads every size inside the ICO
         except Exception:
             path = icons._embedded_png(256) or path
     return {"icon": path}
+
 
 def _close_after_upload(api, window):
     """pywebview closing handler. The uploader is a daemon thread, so closing the window while a
@@ -80,7 +125,7 @@ def _close_after_upload(api, window):
 
     def drain():
         api.stop()
-        api.emit('log', "Finishing the upload before closing. Close the window again to quit now.")
+        api.emit("log", "Finishing the upload before closing. Close the window again to quit now.")
         upload._join_upload()
         window.destroy()
 
@@ -90,12 +135,16 @@ def _close_after_upload(api, window):
         closing.set()
         threading.Thread(target=drain, daemon=True, name="close-after-upload").start()
         return False
+
     return on_closing
+
 
 def run_gui(args):
     if not webviewlib._WEBVIEW_OK:
         log.error(f"GUI unavailable: {webviewlib._WEBVIEW_ERR}")
-        log.error("The desktop window needs pywebview. Without it, use --headless (terminal) or --headless --web (browser).")
+        log.error(
+            "The desktop window needs pywebview. Without it, use --headless (terminal) or --headless --web (browser)."
+        )
         return 4
     device_state._GUI_MODE = True
     icons.ICON_PATH, icons.WINDOWS_ICO_PATH = icons._find_best_icon()
@@ -112,33 +161,38 @@ def run_gui(args):
     # "free(): invalid pointer" the first time training imports triton. Loaded first, both coexist.
     if sys.platform.startswith("linux"):
         try:
-            import triton  # noqa: F401
+            import triton  # noqa: F401 - availability probe
         except Exception:
             pass
     hw_warmup._load_hw_cache()
     api = jsapi.Api()
     api.server_url = args.server
     api.no_update = bool(args.no_update)
-    api.no_tokenizer = bool(getattr(args, "no_tokenizer", False))   # callers may pass a partial namespace
+    api.no_tokenizer = bool(getattr(args, "no_tokenizer", False))  # callers may pass a partial namespace
     stall_watchdog._start_stall_watchdog()
     kwargs = {"js_api": api, "width": 1000, "height": 720, "min_size": (320, 240)}
 
     html_template = webpage._load_client_html_template()
-    if html_template is None: return 4
+    if html_template is None:
+        return 4
 
     html_out = webpage.render_client_html(html_template, args.server, updates_managed=args.no_update)
     # Private on purpose: pywebview builds window.pywebview.api by walking every public attribute of the
     # js_api object. A public Window led it into the native WinForms form, whose property reads from that
     # thread could wedge the start ("not responding", no "page loaded").
-    window = _create_window_safe("CrowdGPT", webpage.render_gui_html(html_out), kwargs); api._window = window
+    window = _create_window_safe("CrowdGPT", webpage.render_gui_html(html_out), kwargs)
+    api._window = window
     api._add_sink(event_sink.PywebviewSink(window, api._ui_ready))
     dash_glue._dash_start(api)
-    if not args.no_update: update_policy._idle_update_start(api)
+    if not args.no_update:
+        update_policy._idle_update_start(api)
     ui_watchdog._start_ui_health_watchdog(window, lambda: webpage.render_gui_html(html_out), api)
 
     def _on_loaded():
-        try: startup()
-        except Exception: pass
+        try:
+            startup()
+        except Exception:
+            pass
         api._mark_ui_ready()
         hw_warmup._start_hw_warmup(api, not args.no_update)
 
@@ -146,20 +200,26 @@ def run_gui(args):
     for attr_chain in (("events", "loaded"), ("loaded",)):
         try:
             obj = window
-            for a in attr_chain: obj = getattr(obj, a)
+            for a in attr_chain:
+                obj = getattr(obj, a)
             obj += _on_loaded
             subscribed = True
             break
-        except Exception: continue
+        except Exception:
+            continue
     if not subscribed:
         log.warning("[ui] No 'loaded' event available; using fallback thread.")
         threading.Thread(target=lambda: (time.sleep(3.0), _on_loaded()), daemon=True).start()
     if sys.platform == "win32":
+
         def _icon_retry():
             for delay in (0.4, 1.2, 3.0):
                 time.sleep(delay)
-                try: win_icon.apply_windows_icon(window)
-                except Exception: pass
+                try:
+                    win_icon.apply_windows_icon(window)
+                except Exception:
+                    pass
+
         threading.Thread(target=_icon_retry, daemon=True, name="icon-retry").start()
     icon_kwargs = _start_icon_kwargs()
     if icon_kwargs:
@@ -167,12 +227,17 @@ def run_gui(args):
         # second start(): that wedges the message loop for good.
         try:
             import inspect
+
             if "icon" not in inspect.signature(webviewlib.webview.start).parameters:
                 icon_kwargs = {}
         except Exception:
             icon_kwargs = {}
-    try: window.events.closing += _close_after_upload(api, window)
-    except AttributeError: pass                # a pywebview without the event closes at once, as before
-    try: webviewlib.webview.start(debug=False, **icon_kwargs)
-    finally: dash_glue._gpu_live_stop(api)         # the window is gone: so is the GPU box
+    try:
+        window.events.closing += _close_after_upload(api, window)
+    except AttributeError:
+        pass  # a pywebview without the event closes at once, as before
+    try:
+        webviewlib.webview.start(debug=False, **icon_kwargs)
+    finally:
+        dash_glue._gpu_live_stop(api)  # the window is gone: so is the GPU box
     return 0

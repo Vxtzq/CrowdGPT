@@ -16,6 +16,7 @@ tests/test_client/test_release_branch.py.
   - rerunning the script from inside an old install (on `main`, clean, at a commit `release` contains) switches
     it to `release` too.
 """
+
 from __future__ import annotations
 
 import os
@@ -37,26 +38,36 @@ class InstallSyncTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
-        self.env = {**os.environ, "HOME": str(self.tmp / "home"), "GIT_CONFIG_GLOBAL": os.devnull,
-                    "GIT_CONFIG_SYSTEM": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-                    "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-                    "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
-                    "CROWDGPT_INSTALL_SYNC_ONLY": "1"}
+        self.env = {
+            **os.environ,
+            "HOME": str(self.tmp / "home"),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.com",
+            "CROWDGPT_INSTALL_SYNC_ONLY": "1",
+        }
         (self.tmp / "home").mkdir()
-        self.script = self.tmp / "bin" / "install.sh"          # a copy: not next to a client.py and a .git
+        self.script = self.tmp / "bin" / "install.sh"  # a copy: not next to a client.py and a .git
         self.script.parent.mkdir()
         shutil.copy(SCRIPT, self.script)
 
     # ---- fixtures
     def git(self, cwd, *args):
-        return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True, env=self.env).stdout.strip()
+        return subprocess.run(
+            ["git", *args], cwd=cwd, check=True, capture_output=True, text=True, env=self.env
+        ).stdout.strip()
 
     def make_origin(self, *, with_release=True) -> Path:
         origin, work = self.tmp / "origin.git", self.tmp / "work"
         self.git(self.tmp, "init", "-q", "--bare", "-b", "main", str(origin))
         self.git(self.tmp, "init", "-q", "-b", "main", str(work))
         (work / "client.py").write_text("main: development\n")
-        self.git(work, "add", "-A"); self.git(work, "commit", "-qm", "main commit")
+        self.git(work, "add", "-A")
+        self.git(work, "commit", "-qm", "main commit")
         self.git(work, "remote", "add", "origin", str(origin))
         self.git(work, "push", "-q", "origin", "main")
         if with_release:
@@ -68,12 +79,20 @@ class InstallSyncTest(unittest.TestCase):
 
     def clone(self, origin: Path, name: str) -> Path:
         dest = self.tmp / name
-        self.git(self.tmp, "clone", "-q", "-b", "main", str(origin), str(dest))   # an install from before `release`
+        self.git(self.tmp, "clone", "-q", "-b", "main", str(origin), str(dest))  # an install from before `release`
         return dest
 
     def run_script(self, *args, cwd=None):
-        return subprocess.run(["bash", str(self.script), *args], cwd=cwd or self.tmp, env=self.env,
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        return subprocess.run(
+            ["bash", str(self.script), *args],
+            cwd=cwd or self.tmp,
+            env=self.env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        )
 
     # ---- the cases
     def test_an_owned_clean_checkout_on_main_is_switched_to_release(self):
@@ -110,12 +129,13 @@ class InstallSyncTest(unittest.TestCase):
     def develop(self, folder: Path):
         """A developer's checkout: a commit on `main` that is not in `release`."""
         (folder / "feature.py").write_text("work in progress\n")
-        self.git(folder, "add", "-A"); self.git(folder, "commit", "-qm", "my work")
+        self.git(folder, "add", "-A")
+        self.git(folder, "commit", "-qm", "my work")
 
     def test_a_developer_checkout_the_script_is_run_from_stays_on_main_with_a_warning(self):
         folder = self.clone(self.make_origin(), "somewhere")
         self.develop(folder)
-        r = self.run_script(cwd=folder)                      # no --dir: the checkout it is run from
+        r = self.run_script(cwd=folder)  # no --dir: the checkout it is run from
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("development branch", r.stderr)
         self.assertIn("checkout release", r.stderr)
@@ -146,7 +166,7 @@ class InstallSyncTest(unittest.TestCase):
         folder = self.clone(origin, "CrowdGPT")
         r = self.run_script("--dir", str(folder))
         self.assertNotIn("development branch", r.stderr)
-        again = self.run_script(cwd=folder)                  # now on release, run from inside
+        again = self.run_script(cwd=folder)  # now on release, run from inside
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
         self.assertNotIn("development branch", again.stderr)
         self.assertEqual(self.git(folder, "symbolic-ref", "--short", "HEAD"), "release")

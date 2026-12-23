@@ -4,6 +4,7 @@ The normal window keeps its login, dashboard and controls; selecting a `burn-*`
 backend starts `crowdgpt-burn run` as a child process and translates its log
 lines into the same events the PyTorch rounds emit.
 """
+
 from __future__ import annotations
 
 import json
@@ -113,12 +114,12 @@ def available_backends(probe=None):
     probe = probe or {}
     avail = probe.get("available") or {}
     names = " ".join(str(g.get("name", "")).lower() for g in probe.get("gpus") or [])
-    has_nv = bool(avail.get("cuda")) or any(
-        k in names for k in ("nvidia", "geforce", "rtx", "quadro", "tesla")
-    ) or _has_nvidia()
-    has_amd = bool(avail.get("rocm")) or any(
-        k in names for k in ("amd", "radeon", "ati ")
-    ) or _has_amd()
+    has_nv = (
+        bool(avail.get("cuda"))
+        or any(k in names for k in ("nvidia", "geforce", "rtx", "quadro", "tesla"))
+        or _has_nvidia()
+    )
+    has_amd = bool(avail.get("rocm")) or any(k in names for k in ("amd", "radeon", "ati ")) or _has_amd()
     out["burn-vulkan"] = True
     if has_nv:
         out["burn-cuda"] = True
@@ -150,9 +151,17 @@ def burn_only_probe():
     avail = {k: False for k in _TORCH_KEYS}
     avail.update(available_backends())
     return {
-        "available": avail, "gpus": [], "preferred": preferred_backend(avail),
-        "bnb": False, "bnb8": False, "bf16": False, "cc": "", "warmed": False,
-        "torch": "", "hip": "", "error": "torch not installed (Burn-only Flash install)",
+        "available": avail,
+        "gpus": [],
+        "preferred": preferred_backend(avail),
+        "bnb": False,
+        "bnb8": False,
+        "bf16": False,
+        "cc": "",
+        "warmed": False,
+        "torch": "",
+        "hip": "",
+        "error": "torch not installed (Burn-only Flash install)",
     }
 
 
@@ -178,14 +187,14 @@ def decorate_probe(data):
 
 def setup_device_state(backend_name):
     from crowdgpt.client.device import device_state
+
     device_state.train_backend = runtime_name(backend_name)
     device_state.train_device = None
 
 
 class _LineParser:
     _STATUS_RE = re.compile(r"\[status\]\s+(\w+)")
-    _TRAIN_RE = re.compile(
-        r"\[train\]\s+step\s+(\d+)/(\d+)\s+loss=([0-9.]+)\s+tps=(\d+)\s+left=(-?[0-9.]+)m")
+    _TRAIN_RE = re.compile(r"\[train\]\s+step\s+(\d+)/(\d+)\s+loss=([0-9.]+)\s+tps=(\d+)\s+left=(-?[0-9.]+)m")
     _PROGRESS_RE = re.compile(r"\[progress\]\s+([0-9.]+)%\s+\(([0-9.]+)/([0-9.]+)\s+MB\)")
     _PREVIEW_RE = re.compile(r"\[preview\]\s+(\{.*\})")
     _ROUND_RE = re.compile(r"\bRound\s+(\d+)(?:/\d+)?\b")
@@ -205,49 +214,61 @@ class _LineParser:
         if m:
             st = m.group(1).lower()
             if st in ("waiting", "downloading", "preparing", "training", "uploading", "idle"):
-                self.emit('status', st)
+                self.emit("status", st)
             return
         m = self._TRAIN_RE.search(msg)
         if m:
             step, target, loss, tps, left = m.groups()
             if self.round == 0:
                 self.round = 1
-            self.emit('stats', {
-                'step': int(step), 'target': int(target), 'loss': float(loss),
-                'tps': float(tps), 'time_left': float(left), 'round': self.round,
-            })
+            self.emit(
+                "stats",
+                {
+                    "step": int(step),
+                    "target": int(target),
+                    "loss": float(loss),
+                    "tps": float(tps),
+                    "time_left": float(left),
+                    "round": self.round,
+                },
+            )
             return
         m = self._PROGRESS_RE.search(msg)
         if m:
             _pct, done, total = m.groups()
-            self.emit('overlay_progress', {
-                'done': float(done) * 1048576,
-                'total': float(total) * 1048576,
-            })
+            self.emit(
+                "overlay_progress",
+                {
+                    "done": float(done) * 1048576,
+                    "total": float(total) * 1048576,
+                },
+            )
             return
         m = self._PREVIEW_RE.search(msg)
         if m:
             try:
                 data = json.loads(m.group(1))
                 cards = []
-                for c in data.get('cards', []):
-                    tid = int(c.get('target_id', 0))
-                    pid = int(c.get('pred_id', 0))
-                    cards.append({
-                        **tokenizer.preview_text(c.get('context_ids', []), tid, pid, self.model_version),
-                        'match': tid == pid,
-                        'prob': c.get('prob', 0.0),
-                        'target_id': tid,
-                        'pred_id': pid,
-                    })
-                self.emit('model_preview', {'step': data.get('step', 0), 'cards': cards})
+                for c in data.get("cards", []):
+                    tid = int(c.get("target_id", 0))
+                    pid = int(c.get("pred_id", 0))
+                    cards.append(
+                        {
+                            **tokenizer.preview_text(c.get("context_ids", []), tid, pid, self.model_version),
+                            "match": tid == pid,
+                            "prob": c.get("prob", 0.0),
+                            "target_id": tid,
+                            "pred_id": pid,
+                        }
+                    )
+                self.emit("model_preview", {"step": data.get("step", 0), "cards": cards})
             except Exception:
                 pass
             return
         m = self._ROUND_RE.search(msg)
         if m:
             self.round = int(m.group(1))
-        self.emit('log', msg)
+        self.emit("log", msg)
 
 
 def burn_layout(device, vram_gb=0.0):
@@ -255,17 +276,27 @@ def burn_layout(device, vram_gb=0.0):
     return "head" if device == "cuda" else "max"
 
 
-def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
-                vram_gb=0.0, stop_event, stop_after_event=None, emit):
+def run_session(
+    backend_name, *, server, token=None, anon=False, max_rounds=0, vram_gb=0.0, stop_event, stop_after_event=None, emit
+):
     """Run Burn until it exits or stopped. Returns the Burn process exit code."""
     burn_bin = find_burn_bin()
     if not burn_bin:
-        emit('log', "Burn binary not found; reinstall with Flash or Everything, or set CROWDGPT_BURN_BIN.")
+        emit("log", "Burn binary not found; reinstall with Flash or Everything, or set CROWDGPT_BURN_BIN.")
         return 3
     device = _DEVICES.get(str(backend_name or "").strip().lower(), "vulkan")
     layout = burn_layout(device, vram_gb)
-    cmd = [burn_bin, "run", "--server", str(server or "").rstrip("/"),
-           "--no-tui", "--device", device, "--layout", layout]
+    cmd = [
+        burn_bin,
+        "run",
+        "--server",
+        str(server or "").rstrip("/"),
+        "--no-tui",
+        "--device",
+        device,
+        "--layout",
+        layout,
+    ]
     if max_rounds:
         cmd += ["--rounds", str(int(max_rounds))]
     if vram_gb and float(vram_gb) > 0:
@@ -286,30 +317,34 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
     log_file = None
     try:
         burn_dir.mkdir(parents=True, exist_ok=True)
-        log_file = open(log_path, "w", encoding="utf-8", buffering=1)
+        log_file = open(log_path, "w", encoding="utf-8", buffering=1)  # noqa: SIM115 - closed in finally
         log_file.write("$ " + " ".join(cmd) + "\n")
     except Exception:
         log_file = None
     try:
         proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            bufsize=1, env=env, start_new_session=(os.name != "nt"),
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            env=env,
+            start_new_session=(os.name != "nt"),
         )
     except Exception as exc:
         if log_file is not None:
             log_file.close()
-        emit('log', f"Could not start Burn: {exc}")
+        emit("log", f"Could not start Burn: {exc}")
         return 3
-    emit('status', 'waiting')
+    emit("status", "waiting")
 
     def _watch():
         sent = False
         while proc.poll() is None:
-            want = stop_event.is_set() or (
-                stop_after_event is not None and stop_after_event.is_set())
+            want = stop_event.is_set() or (stop_after_event is not None and stop_after_event.is_set())
             if want and not sent:
                 sent = True
-                emit('log', "Stopping Burn at the next safe step...")
+                emit("log", "Stopping Burn at the next safe step...")
                 try:
                     if os.name == "nt":
                         proc.terminate()
@@ -348,13 +383,11 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
                 pass
     if rc not in (0, 2) and not stop_event.is_set():
         text = "\n".join(recent).lower()
-        oom = any(k in text for k in (
-            "out of device memory", "out of memory",
-            "cuda_error_out_of_memory", "bad_alloc"))
+        oom = any(k in text for k in ("out of device memory", "out of memory", "cuda_error_out_of_memory", "bad_alloc"))
         if oom:
-            emit('log', f"Burn ran out of VRAM. Full log: {log_path}")
+            emit("log", f"Burn ran out of VRAM. Full log: {log_path}")
         else:
             detail = next((l for l in reversed(recent) if "panicked" in l or "Error" in l), "")
             extra = f": {detail[:180]}" if detail else ""
-            emit('log', f"Burn exited with code {rc}{extra} (log: {log_path})")
+            emit("log", f"Burn exited with code {rc}{extra} (log: {log_path})")
     return rc

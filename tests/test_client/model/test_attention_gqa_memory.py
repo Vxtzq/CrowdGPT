@@ -8,6 +8,7 @@ K/V heads first lets SDPA pick the memory-efficient kernel (under 200 MiB).
 
 Run:  python3 -m unittest tests.test_client.model.test_attention_gqa_memory -v
 """
+
 import sys
 import unittest
 from pathlib import Path
@@ -20,7 +21,7 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 kernels = client.kernels
 
@@ -54,8 +55,10 @@ class GqaMemoryTest(unittest.TestCase):
             calls.append((k_.size(1), v_.size(1), kw))
             return real(q_, k_, v_, **kw)
 
-        with mock.patch.object(kernels, "_sdpa_fuses_gqa", return_value=False), \
-             mock.patch.object(kernels.F, "scaled_dot_product_attention", side_effect=spy):
+        with (
+            mock.patch.object(kernels, "_sdpa_fuses_gqa", return_value=False),
+            mock.patch.object(kernels.F, "scaled_dot_product_attention", side_effect=spy),
+        ):
             out = kernels._attn_sdpa(q, k, v)
         self.assertEqual(len(calls), 1)
         k_heads, v_heads, kw = calls[0]

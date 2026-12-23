@@ -15,6 +15,7 @@ of client.py trusts, and check:
 
 Needs git and the `cryptography` package; skipped without. Never pushes, never touches the real key.
 """
+
 import argparse
 import base64
 import contextlib
@@ -31,7 +32,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from support.client_files import PACKAGE, REPO  # noqa: E402
+from support.client_files import PACKAGE, REPO
 
 try:
     from cryptography.hazmat.primitives import serialization
@@ -40,8 +41,9 @@ except ImportError:  # pragma: no cover - environment
     serialization = Ed25519PrivateKey = None
 
 PASSPHRASE = "pw"
-needs_signing = unittest.skipUnless(shutil.which("git") is not None and serialization is not None,
-                                    "needs git and the cryptography package")
+needs_signing = unittest.skipUnless(
+    shutil.which("git") is not None and serialization is not None, "needs git and the cryptography package"
+)
 PKG = "crowdgpt/client/core/config.py"
 GONE = "crowdgpt/client/core/ui_prefs.py"
 VERSION = "docs/version.txt"
@@ -50,9 +52,14 @@ VERSION = "docs/version.txt"
 def new_key():
     """(private key, its PEM encrypted with PASSPHRASE, its public half in the form UPDATE_PUBKEYS holds)."""
     key = Ed25519PrivateKey.generate()
-    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                            serialization.BestAvailableEncryption(PASSPHRASE.encode()))
-    pub = base64.b64encode(key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
+    pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(PASSPHRASE.encode()),
+    )
+    pub = base64.b64encode(
+        key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    ).decode()
     return key, pem, pub
 
 
@@ -65,16 +72,25 @@ class ScratchRepo:
         self.pem = self.root.parent / (self.root.name + ".pem")
         self.pem.write_bytes(pem)
         self.git("init", "-q", "-b", "dev")
-        for k, v in (("user.email", "signer@example.invalid"), ("user.name", "Signer"), ("commit.gpgsign", "false"),
-                     ("core.autocrlf", "false")):
+        for k, v in (
+            ("user.email", "signer@example.invalid"),
+            ("user.name", "Signer"),
+            ("commit.gpgsign", "false"),
+            ("core.autocrlf", "false"),
+        ):
             self.git("config", k, v)
         shutil.copy(REPO / "client.html", self.root)
         src = (REPO / "client.py").read_text(encoding="utf-8")
-        src, n = re.subn(r"UPDATE_PUBKEYS = \[.*?\]", f'UPDATE_PUBKEYS = ["{pub}"]', src, count=1, flags=re.S)
+        src, n = re.subn(r"UPDATE_PUBKEYS = \[.*?\]", f'UPDATE_PUBKEYS = ["{pub}"]', src, count=1, flags=re.DOTALL)
         assert n == 1
         (self.root / "client.py").write_text(src, encoding="utf-8", newline="\n")
-        shutil.copytree(REPO / PACKAGE, self.root / PACKAGE, ignore=shutil.ignore_patterns(
-            "__pycache__", "release.txt*", "release-pending.txt*", "*.bak", "*.new", "ng", "hivemind", "research"))
+        shutil.copytree(
+            REPO / PACKAGE,
+            self.root / PACKAGE,
+            ignore=shutil.ignore_patterns(
+                "__pycache__", "release.txt*", "release-pending.txt*", "*.bak", "*.new", "ng", "hivemind", "research"
+            ),
+        )
         (self.root / "scripts").mkdir()
         shutil.copy(REPO / "scripts" / "sign_release.py", self.root / "scripts")
         (self.root / "docs").mkdir()
@@ -82,7 +98,9 @@ class ScratchRepo:
         (self.root / ".gitignore").write_text("__pycache__/\n", encoding="utf-8")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "initial")
-        spec = importlib.util.spec_from_file_location(f"sign_release_{self.root.name.replace('-', '_')}", self.root / "scripts" / "sign_release.py")
+        spec = importlib.util.spec_from_file_location(
+            f"sign_release_{self.root.name.replace('-', '_')}", self.root / "scripts" / "sign_release.py"
+        )
         self.tool = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.tool)
 
@@ -91,8 +109,9 @@ class ScratchRepo:
         self.pem.unlink(missing_ok=True)
 
     def git(self, *args):
-        done = subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True)
-        if done.returncode: raise AssertionError(f"git {' '.join(args)}: {done.stderr}")
+        done = subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True, check=False)
+        if done.returncode:
+            raise AssertionError(f"git {' '.join(args)}: {done.stderr}")
         return done.stdout.strip()
 
     def write(self, name, data):
@@ -106,9 +125,14 @@ class ScratchRepo:
         """Run `release` as a maintainer would, with the passphrase typed. Returns what it printed;
         a refusal raises SystemExit (its message is `.code`)."""
         out = io.StringIO()
-        with mock.patch.object(self.tool.getpass, "getpass", return_value=PASSPHRASE) as ask, contextlib.redirect_stdout(out):
-            try: self.tool.cmd_release(argparse.Namespace(key=str(key or self.pem)))
-            finally: self.passphrase_asked = ask.called
+        with (
+            mock.patch.object(self.tool.getpass, "getpass", return_value=PASSPHRASE) as ask,
+            contextlib.redirect_stdout(out),
+        ):
+            try:
+                self.tool.cmd_release(argparse.Namespace(key=str(key or self.pem)))
+            finally:
+                self.passphrase_asked = ask.called
         return out.getvalue()
 
     def verify(self):
@@ -132,7 +156,7 @@ class SigningTestCase(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, regex):
             self.repo.release(**kw)
         self.assertFalse((self.repo.root / VERSION).exists(), "a refused release must not write a manifest")
-        if "key" not in kw:   # a refusal about the files comes before the passphrase is asked for
+        if "key" not in kw:  # a refusal about the files comes before the passphrase is asked for
             self.assertFalse(self.repo.passphrase_asked, "the passphrase was asked for before the refusal")
 
 
@@ -141,10 +165,13 @@ class ReleaseTest(SigningTestCase):
         self.edit()
         self.repo.write("README.md", "edited, not part of the release\n")
         out = self.repo.release()
-        self.assertEqual(self.repo.git("rev-parse", "HEAD"), self.start)                  # no commit
-        self.assertEqual(self.repo.git("diff", "--cached", "--name-only"), "")             # nothing staged
+        self.assertEqual(self.repo.git("rev-parse", "HEAD"), self.start)  # no commit
+        self.assertEqual(self.repo.git("diff", "--cached", "--name-only"), "")  # nothing staged
         status = self.repo.git("status", "--porcelain", "--untracked-files=all").splitlines()
-        self.assertEqual(sorted(l.strip() for l in status), sorted([f"M {PKG}", "M README.md", "?? docs/version.txt", "?? docs/version.txt.sig"]))
+        self.assertEqual(
+            sorted(l.strip() for l in status),
+            sorted([f"M {PKG}", "M README.md", "?? docs/version.txt", "?? docs/version.txt.sig"]),
+        )
         self.assertIn("OK: ", self.repo.verify())
         self.assertIn("verifies under the keys embedded in client.py", out)
         self.assertIn("on `main`", out)
@@ -157,7 +184,7 @@ class ReleaseTest(SigningTestCase):
         text = self.repo.read(VERSION).decode()
         self.assertNotRegex(text, r"(?mi)^commit\s*:")
         self.assertEqual(text.splitlines()[1].split(": ")[0], "sha256_clientpy")
-        self.assertIn(f"file {PKG}: {hashlib.sha256(self.repo.read(PKG)).hexdigest()}", text)   # LF: as git stores it
+        self.assertIn(f"file {PKG}: {hashlib.sha256(self.repo.read(PKG)).hexdigest()}", text)  # LF: as git stores it
 
     def test_an_untracked_file_in_a_root_stops_it(self):
         self.repo.write("crowdgpt/client/core/new_module.py", "x = 1\n")
@@ -225,7 +252,7 @@ class LineEndsTest(SigningTestCase):
         self.repo.write(".gitattributes", "*.py text eol=lf\nclient.html text eol=lf\n")
         self.repo.git("add", ".gitattributes")
         self.repo.git("commit", "-q", "-m", "attributes")
-        want = hashlib.sha256(self.repo.read(PKG)).hexdigest()                  # the LF bytes git stores
+        want = hashlib.sha256(self.repo.read(PKG)).hexdigest()  # the LF bytes git stores
         self.crlf()
         self.repo.release()
         self.assertIn(f"file {PKG}: {want}", self.repo.read(VERSION).decode())

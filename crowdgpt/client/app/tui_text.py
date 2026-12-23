@@ -1,4 +1,5 @@
 """Text formatting for the terminal dashboard: numbers, durations, bars, charts."""
+
 import math
 
 from crowdgpt.client.app import richlib
@@ -11,8 +12,10 @@ def _num_or_none(value):
     except (TypeError, ValueError):
         return None
 
+
 def _fmt_int(value):
     return f"{int(value):,}" if value else "0"
+
 
 def _fmt_eta(minutes):
     value = _num_or_none(minutes)
@@ -27,6 +30,7 @@ def _fmt_eta(minutes):
         return f"{mins}m {secs:02d}s"
     return f"{secs}s"
 
+
 def _bar_text(percent, width):
     pct = max(0.0, min(100.0, float(percent or 0.0)))
     usable = max(8, width)
@@ -36,11 +40,12 @@ def _bar_text(percent, width):
     bar.append("░" * (usable - filled), style="grey37")
     return bar
 
+
 def _area_chart(values, width, rows=6):
     """A compact filled loss chart that uses vertical terminal space."""
     if not values:
         return [richlib.Text("—", style="dim")]
-    points = list(values)[-max(8, width):]
+    points = list(values)[-max(8, width) :]
     low, high = min(points), max(points)
     span = (high - low) or 1.0
     flat = high == low

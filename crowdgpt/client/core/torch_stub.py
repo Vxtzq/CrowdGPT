@@ -4,6 +4,7 @@ The normal client imports torch from many modules, even though the Burn path nev
 PyTorch code. This stub only satisfies those imports; any real tensor operation should fail
 clearly, and burn_backend marks every PyTorch backend unavailable when this stub is active.
 """
+
 from __future__ import annotations
 
 import sys
@@ -15,12 +16,17 @@ ACTIVE = False
 def _missing(name):
     def fail(*args, **kwargs):
         raise RuntimeError(f"PyTorch is not installed in this Flash/Burn-only install (tried torch.{name}).")
+
     return fail
 
 
 class _NoGrad:
-    def __enter__(self): return self
-    def __exit__(self, *args): return False
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
     def __call__(self, fn=None):
         return fn if fn is not None else self
 

@@ -108,9 +108,13 @@ def median_clip(deltas: list[dict[str, torch.Tensor]]) -> list[dict[str, torch.T
     return out
 
 
-def aggregate(current: dict[str, torch.Tensor], deltas: list[dict[str, torch.Tensor]], *,
-              cfg: MosaicConfig = MosaicConfig(), state: MosaicState | None = None
-              ) -> tuple[dict[str, torch.Tensor], MosaicState]:
+def aggregate(
+    current: dict[str, torch.Tensor],
+    deltas: list[dict[str, torch.Tensor]],
+    *,
+    cfg: MosaicConfig = MosaicConfig(),
+    state: MosaicState | None = None,
+) -> tuple[dict[str, torch.Tensor], MosaicState]:
     """Clip, average and apply one outer step. Returns new weights and new state."""
     if not deltas:
         raise MosaicError("no uploads to aggregate")
@@ -146,14 +150,23 @@ def aggregate(current: dict[str, torch.Tensor], deltas: list[dict[str, torch.Ten
     return out, state
 
 
-def local_delta(model, *, slices: list[tuple[int, int]], k: int, x, y, steps: int,
-                lr: float, loss_chunk: int = 256,
-                opt_state: dict | None = None,
-                share_trunk: bool = False,
-                head_lr_mult: float = 1.0,
-                head_skip: bool = False,
-                overlap: int = 0,
-                xy_seq: list | None = None) -> dict[str, torch.Tensor]:
+def local_delta(
+    model,
+    *,
+    slices: list[tuple[int, int]],
+    k: int,
+    x,
+    y,
+    steps: int,
+    lr: float,
+    loss_chunk: int = 256,
+    opt_state: dict | None = None,
+    share_trunk: bool = False,
+    head_lr_mult: float = 1.0,
+    head_skip: bool = False,
+    overlap: int = 0,
+    xy_seq: list | None = None,
+) -> dict[str, torch.Tensor]:
     """Train slice ``k`` for ``steps`` local AdamW steps; return its weight delta.
 
     A non-terminal slice learns through its SOLO head against a detached copy of the
@@ -224,8 +237,7 @@ def local_delta(model, *, slices: list[tuple[int, int]], k: int, x, y, steps: in
     if head is not None:
         head_params = [p for _, p in head.named_parameters()]
         if float(head_lr_mult) != 1.0:
-            groups.append({"params": head_params, "lr": lr * float(head_lr_mult),
-                           "is_head": True})
+            groups.append({"params": head_params, "lr": lr * float(head_lr_mult), "is_head": True})
         else:
             groups[0]["params"].extend(head_params)
     if opt_state is None:
@@ -255,23 +267,22 @@ def local_delta(model, *, slices: list[tuple[int, int]], k: int, x, y, steps: in
             h0 = model.run_blocks(model.embed(x_s), 0, lo_f)
         h = model.run_blocks(h0, lo_f, hi_f)
         if terminal:
-            loss = chunked_solo_ce(model.ln_f(h), model.head_weight(), y_s,
-                                   pos_step=loss_chunk)
+            loss = chunked_solo_ce(model.ln_f(h), model.head_weight(), y_s, pos_step=loss_chunk)
         else:
             # `h0` is a no_grad constant here (earlier slices are input, not
             # student), so the skip path can see it without reintroducing the
             # cross-module gradient the method exists to avoid.
             proj = head.project(h, z=h0) if head_skip else head.project(h)
-            loss = chunked_solo_ce(proj, model.head_weight().detach(), y_s,
-                                   tau=head.tau, bias=head.bias, pos_step=loss_chunk)
+            loss = chunked_solo_ce(
+                proj, model.head_weight().detach(), y_s, tau=head.tau, bias=head.bias, pos_step=loss_chunk
+            )
         loss.backward()
         torch.nn.utils.clip_grad_norm_([p for _, p in trained], 1.0)
         opt.step()
     return {n: (p.detach() - before[n]) for n, p in params}
 
 
-def fit_head(model, *, slices, k: int, x, y, steps: int = 20, lr: float = 1e-2,
-             loss_chunk: int = 256) -> float:
+def fit_head(model, *, slices, k: int, x, y, steps: int = 20, lr: float = 1e-2, loss_chunk: int = 256) -> float:
     """Re-align slice ``k``'s SOLO head to the trunk as it is *now*.
 
     The head is the only teacher a non-terminal slice has, and it is trained
@@ -301,8 +312,7 @@ def fit_head(model, *, slices, k: int, x, y, steps: int = 20, lr: float = 1e-2,
     loss = None
     for _ in range(int(steps)):
         opt.zero_grad(set_to_none=True)
-        loss = chunked_solo_ce(head.project(h), w_bar, y, tau=head.tau,
-                               bias=head.bias, pos_step=loss_chunk)
+        loss = chunked_solo_ce(head.project(h), w_bar, y, tau=head.tau, bias=head.bias, pos_step=loss_chunk)
         loss.backward()
         opt.step()
     return float(loss.detach()) if loss is not None else float("nan")
@@ -317,7 +327,5 @@ def attach(model, cfg: MosaicConfig = MosaicConfig()) -> dict:
     vocab = model.wte.weight.shape[0]
     device = model.wte.weight.device
     model.mosaic_splits = splits
-    model.solo_heads = build_solo_heads(dim, vocab, len(splits),
-                                        mlp=cfg.head_mlp).to(device)
-    return {"paradigm": "mosaic", "slices": splits, "heads": len(splits) - 1,
-            "localSteps": cfg.local_steps}
+    model.solo_heads = build_solo_heads(dim, vocab, len(splits), mlp=cfg.head_mlp).to(device)
+    return {"paradigm": "mosaic", "slices": splits, "heads": len(splits) - 1, "localSteps": cfg.local_steps}

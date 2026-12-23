@@ -1,27 +1,27 @@
 """DUST must produce a usable gradient direction without calling backward."""
+
 from __future__ import annotations
 
 import sys
-from pathlib import Path
-
 import unittest
+from pathlib import Path
 
 # The repo's CI job is deliberately standard-library only (no pytest, no torch),
 # and runs `python -m unittest discover`. Skip this module there instead of
 # erroring on import; the tests run under pytest locally and in any env with deps.
 try:  # pragma: no cover - depends on the environment, not on the code
-    import pytest  # noqa: F401
-    import torch  # noqa: F401
+    import pytest
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
 import pytest
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from crowdgpt.client.training.paradigms.dust import DustConfig, DustError, derive_seed, dust_step, linear_layers  # noqa: E402
+from crowdgpt.client.training.paradigms.dust import DustConfig, DustError, derive_seed, dust_step, linear_layers
 
 V, D = 64, 32
 
@@ -34,7 +34,7 @@ class MLP(nn.Module):
 
     def forward(self, idx):
         h = torch.tanh(self.fc1(idx))
-        return self.fc2(h)          # logits over V, no time dim
+        return self.fc2(h)  # logits over V, no time dim
 
 
 def batch(n=4, t=6):
@@ -137,8 +137,9 @@ def test_dust_accumulates_and_scales_like_backward():
         assert torch.allclose(a.grad, b.grad, atol=1e-6)
 
 
-@pytest.mark.skipif(not torch.backends.mps.is_available() and not torch.cuda.is_available(),
-                    reason="needs a second device")
+@pytest.mark.skipif(
+    not torch.backends.mps.is_available() and not torch.cuda.is_available(), reason="needs a second device"
+)
 def test_dust_handles_layers_on_different_devices():
     dev = "cuda" if torch.cuda.is_available() else "mps"
     model = MLP()

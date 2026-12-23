@@ -6,6 +6,7 @@ of the vocab projection splits K there. Elsewhere the math must stay plain.
 
 Run:  python3 -m unittest discover -s tests -v
 """
+
 import sys
 import unittest
 from pathlib import Path
@@ -16,7 +17,7 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 
 class SplitKGradXTest(unittest.TestCase):

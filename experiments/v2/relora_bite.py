@@ -4,16 +4,20 @@ DiLoCo already cut uploads 25x. This asks the next question: each upload is stil
 full parameter tensor. ReLoRA's premise is that the *update* is low rank, so we
 factor the transmitted pseudo-gradient per weight matrix and send the factors.
 """
-import os, sys, time
+
+import os
+import sys
+import time
+
 import numpy as np
 import torch
-import torch.nn as nn
+from torch import nn
 
 V, D, L, H, T, B = 4096, 128, 4, 4, 256, 8
 DEV = torch.device(os.environ.get("SOLO_DEV", "cuda"))
 K = 4
 INNER = int(os.environ.get("RELORA_INNER", 25))
-RANK = int(os.environ.get("RELORA_RANK", 0))     # 0 = full-rank delta
+RANK = int(os.environ.get("RELORA_RANK", 0))  # 0 = full-rank delta
 TARGET = int(float(sys.argv[1]) * 1e6) if len(sys.argv) > 1 else 8_000_000
 TRAIN, VAL = "/tmp/v15data/tok/train.bin", "/tmp/v15data/tok/val.bin"
 train = np.memmap(TRAIN, dtype=np.uint16, mode="r")
@@ -23,8 +27,12 @@ val = np.memmap(VAL, dtype=np.uint16, mode="r")
 class Block(nn.Module):
     def __init__(self):
         super().__init__()
-        self.ln1 = nn.LayerNorm(D); self.qkv = nn.Linear(D, 3 * D); self.proj = nn.Linear(D, D)
-        self.ln2 = nn.LayerNorm(D); self.up = nn.Linear(D, 4 * D); self.down = nn.Linear(4 * D, D)
+        self.ln1 = nn.LayerNorm(D)
+        self.qkv = nn.Linear(D, 3 * D)
+        self.proj = nn.Linear(D, D)
+        self.ln2 = nn.LayerNorm(D)
+        self.up = nn.Linear(D, 4 * D)
+        self.down = nn.Linear(4 * D, D)
 
     def forward(self, x):
         b, t, _ = x.shape
@@ -57,16 +65,20 @@ class Tiny(nn.Module):
 def batch(seed, worker):
     g = torch.Generator().manual_seed(seed * 1_000_003 + worker * 7919)
     off = torch.randint(0, train.size - T - 1, (B,), generator=g).numpy()
-    x = np.stack([train[o:o + T] for o in off]).astype(np.int64)
-    y = np.stack([train[o + 1:o + T + 1] for o in off]).astype(np.int64)
+    x = np.stack([train[o : o + T] for o in off]).astype(np.int64)
+    y = np.stack([train[o + 1 : o + T + 1] for o in off]).astype(np.int64)
     return torch.from_numpy(x).to(DEV), torch.from_numpy(y).to(DEV)
 
 
 EVAL = []
 for i in range(8):
     o = i * (T + 1)
-    EVAL.append((torch.from_numpy(np.stack([val[o:o + T]]).astype(np.int64)).to(DEV),
-                 torch.from_numpy(np.stack([val[o + 1:o + T + 1]]).astype(np.int64)).to(DEV)))
+    EVAL.append(
+        (
+            torch.from_numpy(np.stack([val[o : o + T]]).astype(np.int64)).to(DEV),
+            torch.from_numpy(np.stack([val[o + 1 : o + T + 1]]).astype(np.int64)).to(DEV),
+        )
+    )
 
 
 def ce(logits, y):
@@ -74,22 +86,27 @@ def ce(logits, y):
 
 
 def evaluate(model):
-    model.eval(); tot = 0.0
+    model.eval()
+    tot = 0.0
     with torch.no_grad():
         for x, y in EVAL:
             tot += float(ce(model(x), y))
-    model.train(); return tot / len(EVAL)
+    model.train()
+    return tot / len(EVAL)
 
 
 def compress_delta(g, rank):
     """Return (reconstructed delta, bytes actually put on the wire)."""
     if rank == 0:
-        return g, g.numel() * 2                     # bf16 full rank
-    out = g.clone(); wire = 0
+        return g, g.numel() * 2  # bf16 full rank
+    out = g.clone()
+    wire = 0
     # factorise per weight, in the same order the flat vector was built
     off = 0
     for name, p in globe.named_parameters():
-        n = p.numel(); sl = g[off:off + n]; off += n
+        n = p.numel()
+        sl = g[off : off + n]
+        off += n
         if p.dim() != 2:
             wire += n * 2
             continue
@@ -97,8 +114,8 @@ def compress_delta(g, rank):
         u, s, vh = torch.linalg.svd(m.float(), full_matrices=False)
         r = min(rank, s.numel())
         rec = (u[:, :r] * s[:r]) @ vh[:r, :]
-        out[p.shape[0] * 0 + (off - n):off] = rec.reshape(-1).to(out.dtype)
-        wire += 2 * r * (p.shape[0] + p.shape[1])   # bf16 factors
+        out[p.shape[0] * 0 + (off - n) : off] = rec.reshape(-1).to(out.dtype)
+        wire += 2 * r * (p.shape[0] + p.shape[1])  # bf16 factors
     return out, wire
 
 
@@ -131,14 +148,16 @@ for r in range(rounds):
         off = 0
         for p in globe.parameters():
             n = p.numel()
-            p.grad = rec[off:off + n].reshape(p.shape).to(p.dtype)
+            p.grad = rec[off : off + n].reshape(p.shape).to(p.dtype)
             off += n
         opt_o.step()
 tok = rounds * INNER * K * B * T
 dt = time.perf_counter() - t0
 loss = evaluate(globe)
 model_bytes = sum(p.numel() for p in globe.parameters())
-print(f"rank={RANK:3d} inner={INNER} uploads={rounds:4d} tokens={tok:,} "
-      f"wire={wire/1e6:8.3f}MB ({wire/tok:8.4f} B/token) held-out {loss:.4f} "
-      f"{tok/dt:9,.0f} tok/s  (full-rank bytes would be {rounds*model_bytes*2/1e6:.1f}MB)",
-      flush=True)
+print(
+    f"rank={RANK:3d} inner={INNER} uploads={rounds:4d} tokens={tok:,} "
+    f"wire={wire / 1e6:8.3f}MB ({wire / tok:8.4f} B/token) held-out {loss:.4f} "
+    f"{tok / dt:9,.0f} tok/s  (full-rank bytes would be {rounds * model_bytes * 2 / 1e6:.1f}MB)",
+    flush=True,
+)

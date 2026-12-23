@@ -3,15 +3,15 @@ real PyTorch (the CI stubs torch, so they are skipped there and run locally)."""
 
 from __future__ import annotations
 
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from crowdgpt.research import jepa as cj  # noqa: E402
+from crowdgpt.research import jepa as cj
 
 
 def _real_torch():

@@ -1,9 +1,10 @@
 """Continue a sentence with the published CrowdGPT model. Runs on the processor; no graphics card needed.
 
-    pip install torch safetensors transformers huggingface_hub
-    hf download Vxtzq/Crowd-v1.6 model_bf16.safetensors engram_bf16.safetensors --local-dir crowd
-    python ask.py crowd/model_bf16.safetensors crowd/engram_bf16.safetensors "The sea was calm and"
+pip install torch safetensors transformers huggingface_hub
+hf download Vxtzq/Crowd-v1.6 model_bf16.safetensors engram_bf16.safetensors --local-dir crowd
+python ask.py crowd/model_bf16.safetensors crowd/engram_bf16.safetensors "The sea was calm and"
 """
+
 import math
 import sys
 
@@ -27,7 +28,7 @@ position = 0
 def take(*shape):
     global position
     size = math.prod(shape)
-    part = weights[position:position + size].view(*shape)
+    part = weights[position : position + size].view(*shape)
     position += size
     return part
 
@@ -35,17 +36,25 @@ def take(*shape):
 tokens = take(VOCAB, WIDTH)
 layers = []
 for _ in range(LAYERS):
-    layers.append(dict(
-        norm1=(take(WIDTH), take(WIDTH)),
-        q=take(HEADS * HEAD, WIDTH), k=take(KV_HEADS * HEAD, WIDTH), v=take(KV_HEADS * HEAD, WIDTH), out=take(WIDTH, WIDTH),
-        norm2=(take(WIDTH), take(WIDTH)),
-        gate=take(MLP, WIDTH), up=take(MLP, WIDTH), down=take(WIDTH, MLP)))
+    layers.append(
+        dict(
+            norm1=(take(WIDTH), take(WIDTH)),
+            q=take(HEADS * HEAD, WIDTH),
+            k=take(KV_HEADS * HEAD, WIDTH),
+            v=take(KV_HEADS * HEAD, WIDTH),
+            out=take(WIDTH, WIDTH),
+            norm2=(take(WIDTH), take(WIDTH)),
+            gate=take(MLP, WIDTH),
+            up=take(MLP, WIDTH),
+            down=take(WIDTH, MLP),
+        )
+    )
 last_norm = (take(WIDTH), take(WIDTH))
 assert position == weights.numel(), "this file does not match the model described above"
 
 
 def rotate(x, cos, sin):
-    a, b = x[..., :HEAD // 2], x[..., HEAD // 2:]
+    a, b = x[..., : HEAD // 2], x[..., HEAD // 2 :]
     return x * cos + torch.cat((-b, a), -1) * sin
 
 
@@ -55,7 +64,7 @@ def next_token_scores(ids):
     cos, sin = angles.cos().to(weights.dtype), angles.sin().to(weights.dtype)
     ids = torch.tensor(ids)
     before = torch.cat((torch.zeros(1, dtype=torch.long), ids[:-1]))
-    x = tokens[ids] + engram[(before * 1000003 + ids) % ROWS]          # the lookup table: one row for each pair of tokens
+    x = tokens[ids] + engram[(before * 1000003 + ids) % ROWS]  # the lookup table: one row for each pair of tokens
     for layer in layers:
         h = F.layer_norm(x, (WIDTH,), *layer["norm1"])
         q, k, v = (F.linear(h, layer[name]).view(n, -1, HEAD).transpose(0, 1) for name in "qkv")
@@ -71,5 +80,5 @@ def next_token_scores(ids):
 tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen3-0.6B")
 ids = tokenizer(" ".join(sys.argv[3:])).input_ids
 for _ in range(24):
-    ids.append(int(next_token_scores(ids).argmax()))                   # always the likeliest token, so the answer is repeatable
+    ids.append(int(next_token_scores(ids).argmax()))  # always the likeliest token, so the answer is repeatable
 print(tokenizer.decode(ids))

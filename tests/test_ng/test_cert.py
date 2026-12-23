@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 
 try:
-    import cryptography  # noqa: F401
+    import cryptography
 except Exception:  # pragma: no cover
     cryptography = None
 

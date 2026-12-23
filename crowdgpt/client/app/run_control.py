@@ -1,5 +1,7 @@
 """Pause, resume and stop of a headless run."""
-import logging, threading
+
+import logging
+import threading
 
 log = logging.getLogger("client")
 
@@ -19,7 +21,8 @@ class HeadlessRunControl:
             return
         self.quit_event.set()
         _sac = getattr(self, "stop_after_current_event", None)
-        if _sac is not None: _sac.clear()
+        if _sac is not None:
+            _sac.clear()
         self.halt_event.set()
         if announce:  # never log from a signal handler; logging can deadlock
             log.info("Stopping at the next safe step…")
@@ -39,6 +42,7 @@ class HeadlessRunControl:
             if self.dashboard:
                 self.dashboard.set_paused(True)
             log.info("Training stopped at the next safe step. Press s to start again.")
+
     def toggle_stop_after_current(self):
         if self.quit_event.is_set():
             return
@@ -50,7 +54,9 @@ class HeadlessRunControl:
             log.info("Stop-after-current cancelled; training continues.")
         else:
             ev.set()
-            log.info("Stop after current task armed: will stop when the current task finishes. Press x again to cancel.")
+            log.info(
+                "Stop after current task armed: will stop when the current task finishes. Press x again to cancel."
+            )
 
     def wait_while_paused(self):
         while not self.quit_event.is_set() and self.pause_event.is_set():

@@ -115,9 +115,10 @@ process answers both protocols and the coordinator needs no code change:
 ```python
 from scripts import hivemind_eval_service as hes
 
-def evaluate(payload):                     # round, globalStep, checkpoint
-    return {"loss": 2.913, "ciLow": 2.88, "ciHigh": 2.95, "windows": 8,
-            "manifestSha256": "...", "modelSha256": "..."}
+
+def evaluate(payload):  # round, globalStep, checkpoint
+    return {"loss": 2.913, "ciLow": 2.88, "ciHigh": 2.95, "windows": 8, "manifestSha256": "...", "modelSha256": "..."}
+
 
 app = hes.create_app(config, eval_fn=evaluate)
 # CROWDGPT_EVAL_URL=http://127.0.0.1:8099/fl/loss_check

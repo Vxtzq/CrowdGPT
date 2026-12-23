@@ -4,14 +4,15 @@ The claim these tests defend is not "the payload is smaller" (arithmetic) but "t
 codec is unbiased": what a round drops must come back, so a coordinate that is
 consistently small is eventually sent rather than starved forever.
 """
+
 import unittest
 
 # The repo's CI job is deliberately standard-library only (no pytest, no torch),
 # and runs `python -m unittest discover -s tests`. Skip this module there instead
 # of erroring on import; the tests run under pytest locally and in any env with deps.
 try:  # pragma: no cover - depends on the environment, not on the code
-    import pytest  # noqa: F401
-    import torch  # noqa: F401
+    import pytest  # noqa: F401 - availability probe
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
 
@@ -56,10 +57,11 @@ class ConfigTest(unittest.TestCase):
         self.assertFalse(off.error_feedback)
         junk = S.config_from_env({"CROWDGPT_DELTA_CODEC": "sparse", "CROWDGPT_SPARSE_FRAC": "lots"})
         self.assertAlmostEqual(junk.frac, 0.02)
-        bad = S.config_from_env({"CROWDGPT_DELTA_CODEC": "sparse", "CROWDGPT_SPARSE_FRAC": "2",
-                                 "CROWDGPT_SPARSE_FEEDBACK": "0"})
+        bad = S.config_from_env(
+            {"CROWDGPT_DELTA_CODEC": "sparse", "CROWDGPT_SPARSE_FRAC": "2", "CROWDGPT_SPARSE_FEEDBACK": "0"}
+        )
         self.assertAlmostEqual(bad.frac, 0.02)
-        self.assertFalse(bad.error_feedback)      # a bad fraction must not switch feedback back on
+        self.assertFalse(bad.error_feedback)  # a bad fraction must not switch feedback back on
 
 
 class SelectTest(unittest.TestCase):
@@ -96,8 +98,9 @@ class WireTest(unittest.TestCase):
         self.assertEqual([round(float(v), 3) for v in got_val], [1.5, -0.25, 3.0])
 
     def test_multiple_tensors_concatenate(self):
-        block = S.encode_block([(torch.tensor([1]), torch.tensor([1.0])),
-                                (torch.tensor([9]), torch.tensor([-1.0]))], total=10)
+        block = S.encode_block(
+            [(torch.tensor([1]), torch.tensor([1.0])), (torch.tensor([9]), torch.tensor([-1.0]))], total=10
+        )
         idx, val, _ = S.decode_block(block)
         self.assertEqual(idx.tolist(), [1, 9])
         self.assertEqual([float(v) for v in val], [1.0, -1.0])
@@ -117,7 +120,10 @@ class ServerDrivenCodecTest(unittest.TestCase):
     """
 
     def setUp(self):
-        import contextlib, io, os
+        import contextlib
+        import io
+        import os
+
         self.os = os
         if "client" in sys.modules:
             self.C = sys.modules["client"]
@@ -130,7 +136,8 @@ class ServerDrivenCodecTest(unittest.TestCase):
         self.C.delta_codec._SERVER_CODEC.update(codec=None, frac=None)
 
     def tearDown(self):
-        self.C.delta_codec._SERVER_CODEC.clear(); self.C.delta_codec._SERVER_CODEC.update(self._saved)
+        self.C.delta_codec._SERVER_CODEC.clear()
+        self.C.delta_codec._SERVER_CODEC.update(self._saved)
         self.os.environ.pop("CROWDGPT_DELTA_CODEC", None)
         if self._env is not None:
             self.os.environ["CROWDGPT_DELTA_CODEC"] = self._env
@@ -161,7 +168,7 @@ class ServerDrivenCodecTest(unittest.TestCase):
         before = self.C.sparse_delta._sparse_config(0.02)
         fb = self.C.sparse_delta._SPARSE["feedback"]
         after = self.C.sparse_delta._sparse_config(0.02)
-        self.assertIs(before, after)                 # cached for the same fraction
+        self.assertIs(before, after)  # cached for the same fraction
         self.assertIs(fb, self.C.sparse_delta._SPARSE["feedback"])
 
     def test_a_missing_fraction_still_yields_a_usable_codec(self):
@@ -173,10 +180,20 @@ class ServerDrivenCodecTest(unittest.TestCase):
 
     def test_the_task_payload_is_where_the_instruction_is_read(self):
         logs = []
-        md = {"taskId": "t1", "globalStep": 3, "crossCheck": {
-            "enabled": True, "targetSeed": 1, "targetLocalSteps": 500,
-            "targetBatchSize": 2, "targetAccumSteps": 8, "targetAutocast": "bf16",
-            "targetDeltaCodec": "sparse", "targetSparseFrac": 0.02}}
+        md = {
+            "taskId": "t1",
+            "globalStep": 3,
+            "crossCheck": {
+                "enabled": True,
+                "targetSeed": 1,
+                "targetLocalSteps": 500,
+                "targetBatchSize": 2,
+                "targetAccumSteps": 8,
+                "targetAutocast": "bf16",
+                "targetDeltaCodec": "sparse",
+                "targetSparseFrac": 0.02,
+            },
+        }
         self.C.task_meta._parse_task_meta(md, lambda kind, msg, **kw: logs.append(msg))
         self.assertEqual(self.C.delta_codec._SERVER_CODEC["codec"], "sparse")
         self.assertAlmostEqual(self.C.delta_codec._SERVER_CODEC["frac"], 0.02)
@@ -207,7 +224,8 @@ class ErrorFeedbackTest(unittest.TestCase):
         fb = S.ErrorFeedback()
         d = _delta([4.0, 3.0, 2.0, 1.0])
         idx1, _ = S.select(fb.correct("t", d), cfg)
-        kept = torch.zeros(4); kept[idx1] = d[idx1]
+        kept = torch.zeros(4)
+        kept[idx1] = d[idx1]
         fb.keep("t", d - kept)
         self.assertEqual(set(idx1.tolist()), {0, 1})
         # Next round has nothing new to say (a converged coordinate): the residual
@@ -225,11 +243,12 @@ class ErrorFeedbackTest(unittest.TestCase):
         for r in range(3):
             work = fb.correct("t", d if r == 0 else torch.zeros(4))
             idx, _ = S.select(work, cfg)
-            kept = torch.zeros(4); kept[idx] = work[idx]
-            fb.keep("t", work - kept)          # residual = should-have-sent minus sent
+            kept = torch.zeros(4)
+            kept[idx] = work[idx]
+            fb.keep("t", work - kept)  # residual = should-have-sent minus sent
             sent.append(set(idx.tolist()))
-        self.assertNotIn(2, sent[0])           # drowned out on the round it moved
-        self.assertIn(2, sent[1])              # back on the next round, at full strength
+        self.assertNotIn(2, sent[0])  # drowned out on the round it moved
+        self.assertIn(2, sent[1])  # back on the next round, at full strength
 
     def test_memory_is_reported_and_cleared(self):
         fb = S.ErrorFeedback()
@@ -243,7 +262,7 @@ class ClientIntegrationTest(unittest.TestCase):
     """`_sparse_base_block` is what actually walks the model, so wire it to a fake."""
 
     def _model(self):
-        import torch.nn as nn
+        from torch import nn
 
         class Tiny(nn.Module):
             def __init__(self):
@@ -257,14 +276,15 @@ class ClientIntegrationTest(unittest.TestCase):
 
         m = Tiny()
         with torch.no_grad():
-            m.wte.weight.zero_()      # a zero base makes the expected delta exact
-            m.ln_f.weight.zero_()      # a zero base keeps the expected delta trivially 0.5
+            m.wte.weight.zero_()  # a zero base makes the expected delta exact
+            m.ln_f.weight.zero_()  # a zero base keeps the expected delta trivially 0.5
             m.ln_f.bias.zero_()
         return m
 
     def _client(self):
         """Import `client` without letting it close pytest's stdio."""
-        import contextlib, io
+        import contextlib
+        import io
 
         if "client" in sys.modules:
             return sys.modules["client"]
@@ -277,14 +297,14 @@ class ClientIntegrationTest(unittest.TestCase):
         m = self._model()
         numel = sum(p.numel() for n, p in m.named_parameters() if C.param_layout._is_server_param(n, []))
         with torch.no_grad():
-            m.wte.weight.add_(0.5)                    # a real delta against a zero base
-            m.solo_heads["0"].weight.add_(9.0)        # client-local: must not travel
-        iw = torch.zeros(numel)                       # "the weights the server holds"
+            m.wte.weight.add_(0.5)  # a real delta against a zero base
+            m.solo_heads["0"].weight.add_(9.0)  # client-local: must not travel
+        iw = torch.zeros(numel)  # "the weights the server holds"
         block, stats = C.sparse_delta._sparse_base_block(m, iw, S.SparseConfig(frac=1.0), S.ErrorFeedback())
         idx, val, total = S.decode_block(block)
         self.assertEqual(total, numel)
         self.assertEqual(stats["coords"], numel)
-        self.assertLess(int(idx.max()), numel)        # every index is inside the server vector
+        self.assertLess(int(idx.max()), numel)  # every index is inside the server vector
         # wte is +0.5 and the LayerNorm/head tensors are untouched -> values are 0.5 or 0.
         self.assertTrue(all(abs(abs(float(v)) - 0.5) < 1e-2 or abs(float(v)) < 1e-3 for v in val))
 
@@ -315,8 +335,9 @@ class ClientIntegrationTest(unittest.TestCase):
                 if C.param_layout._is_server_param(n, []):
                     p.add_(torch.arange(1, p.numel() + 1, dtype=p.dtype).reshape(p.shape))
         fb = S.ErrorFeedback()
-        cfg = S.config_from_env({"CROWDGPT_DELTA_CODEC": "sparse", "CROWDGPT_SPARSE_FRAC": "0.3",
-                                 "CROWDGPT_SPARSE_FEEDBACK": "0"})
+        cfg = S.config_from_env(
+            {"CROWDGPT_DELTA_CODEC": "sparse", "CROWDGPT_SPARSE_FRAC": "0.3", "CROWDGPT_SPARSE_FEEDBACK": "0"}
+        )
         first, _ = C.sparse_delta._sparse_base_block(m, iw, cfg, fb)
         second, stats = C.sparse_delta._sparse_base_block(m, iw, cfg, fb)
         self.assertEqual(first, second)
@@ -343,7 +364,7 @@ class ClientIntegrationTest(unittest.TestCase):
         self.assertEqual(stats["coords"], numel)
         self.assertEqual(stats["chunks"], n_chunks)
         self.assertLess(int(idx.max()), numel)
-        self.assertGreaterEqual(stats["emitted"], n_chunks)   # every chunk contributes
+        self.assertGreaterEqual(stats["emitted"], n_chunks)  # every chunk contributes
         self.assertLessEqual(stats["emitted"], numel)
         self.assertEqual(idx.numel(), stats["emitted"])
 
@@ -360,5 +381,5 @@ class ClientIntegrationTest(unittest.TestCase):
         cfg = S.SparseConfig(frac=0.3)
         first, s1 = C.sparse_delta._spk2_base_block(m, iw, cfg, resid)
         second, s2 = C.sparse_delta._spk2_base_block(m, iw, cfg, resid)
-        self.assertNotEqual(first, second)                    # the residual is carried
+        self.assertNotEqual(first, second)  # the residual is carried
         self.assertEqual(s1["emitted"], s2["emitted"])

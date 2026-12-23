@@ -1,4 +1,5 @@
 """Next-token readouts and coordinator reports stay separate from the training objective."""
+
 import unittest
 from unittest import mock
 
@@ -19,14 +20,16 @@ class NextTokenCEReadout(unittest.TestCase):
 
     def test_submission_uses_ce_for_all_fields_even_after_resume(self):
         metric = client.loss_summary.NextTokenCE()
-        self.assertEqual(metric.submission(9.5, 10.0, 0.5, 2),
-                         (9.5, {"lastLoss": 10.0, "lossStd": 0.5, "lossSamples": 2}))
+        self.assertEqual(
+            metric.submission(9.5, 10.0, 0.5, 2), (9.5, {"lastLoss": 10.0, "lossStd": 0.5, "lossSamples": 2})
+        )
         metric.add(6.0)
         restored = client.loss_summary.NextTokenCE(metric.state())
         restored.add(8.0)
         restored.add(float("inf"))
-        self.assertEqual(restored.submission(9.5, 10.0, 0.5, 20),
-                         (7.0, {"lastLoss": 8.0, "lossStd": 1.0, "lossSamples": 2}))
+        self.assertEqual(
+            restored.submission(9.5, 10.0, 0.5, 20), (7.0, {"lastLoss": 8.0, "lossStd": 1.0, "lossSamples": 2})
+        )
 
     def test_headless_log_displays_both_or_just_the_original_loss(self):
         with mock.patch.object(client.headless.log, "info") as info:

@@ -1,7 +1,7 @@
 """Standalone installer: fetch the GitHub archive without git and stamp installs without git."""
+
 from __future__ import annotations
 
-import io
 import tempfile
 import unittest
 import zipfile
@@ -55,19 +55,27 @@ class DownloadGithubSourceTest(unittest.TestCase):
 
 class LaunchEnvironmentTest(unittest.TestCase):
     def test_scrubs_pyinstaller_library_paths(self):
-        with mock.patch.object(installer.sys, "frozen", True, create=True), \
-             mock.patch.dict(installer.os.environ, {
-                 "LD_LIBRARY_PATH": "/tmp/_MEI123",
-                 "LD_LIBRARY_PATH_ORIG": "/opt/original-libs",
-                 "PYTHONHOME": "/tmp/_MEI123",
-             }, clear=False):
+        with (
+            mock.patch.object(installer.sys, "frozen", True, create=True),
+            mock.patch.dict(
+                installer.os.environ,
+                {
+                    "LD_LIBRARY_PATH": "/tmp/_MEI123",
+                    "LD_LIBRARY_PATH_ORIG": "/opt/original-libs",
+                    "PYTHONHOME": "/tmp/_MEI123",
+                },
+                clear=False,
+            ),
+        ):
             env = installer._child_launch_env()
         self.assertEqual(env.get("LD_LIBRARY_PATH"), "/opt/original-libs")
         self.assertNotIn("PYTHONHOME", env)
 
     def test_removes_library_path_when_no_original_exists(self):
-        with mock.patch.object(installer.sys, "frozen", True, create=True), \
-             mock.patch.dict(installer.os.environ, {"LD_LIBRARY_PATH": "/tmp/_MEI123"}, clear=False):
+        with (
+            mock.patch.object(installer.sys, "frozen", True, create=True),
+            mock.patch.dict(installer.os.environ, {"LD_LIBRARY_PATH": "/tmp/_MEI123"}, clear=False),
+        ):
             installer.os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
             env = installer._child_launch_env()
         self.assertNotIn("LD_LIBRARY_PATH", env)

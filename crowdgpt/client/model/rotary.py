@@ -1,4 +1,5 @@
 """Rotary position tables and the half-rotation they are applied with."""
+
 import torch
 
 
@@ -8,4 +9,6 @@ def precompute_freqs(dim, sl, dev):
     e = torch.cat((f, f), -1)
     return e.cos()[None, None, :, :].to(dev), e.sin()[None, None, :, :].to(dev)
 
-def rotate_half(x): return torch.cat((-x[..., x.shape[-1] // 2:], x[..., :x.shape[-1] // 2]), -1)
+
+def rotate_half(x):
+    return torch.cat((-x[..., x.shape[-1] // 2 :], x[..., : x.shape[-1] // 2]), -1)

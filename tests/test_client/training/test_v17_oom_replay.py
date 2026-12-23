@@ -1,4 +1,5 @@
 """A retry must leave exactly one gradient contribution per microbatch."""
+
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
@@ -32,8 +33,7 @@ def _forward(model, x, y, sl, ua, ad, scale, preview, loss_chunk):
 
 def _step(model, value, window, ladder):
     x = torch.tensor([[value]])
-    return client.trainstep._train_step(model, x, x, 1, False, None, 0.5,
-                                        True, ladder, mock.Mock(), window=window)
+    return client.trainstep._train_step(model, x, x, 1, False, None, 0.5, True, ladder, mock.Mock(), window=window)
 
 
 class TestReplay(unittest.TestCase):
@@ -70,11 +70,15 @@ class TestReplay(unittest.TestCase):
             ladder = mock.Mock(loss_chunk=32)
             with mock.patch.object(client.cross_entropy, "_fwl", side_effect=_forward):
                 _step(model, 2, window, ladder)
-                def fail_once(grad):
-                    handle.remove()
-                    model.weight.grad.add_(100)
+
+                handle_box = []
+
+                def fail_once(grad, _hb=handle_box, _m=model):
+                    _hb[0].remove()
+                    _m.weight.grad.add_(100)
                     raise torch.cuda.OutOfMemoryError("out of memory during backward")
-                handle = model.weight.register_hook(fail_once)
+
+                handle_box.append(model.weight.register_hook(fail_once))
                 _step(model, 6, window, ladder)
             self.assertEqual(model.weight.grad.item(), 4.0)
             self.assertEqual(model.table.weight.grad.coalesce().values().sum().item(), 1.0)
@@ -83,9 +87,11 @@ class TestReplay(unittest.TestCase):
         model, ladder = _TinyModel(), mock.Mock(loss_chunk=32)
         with mock.patch.object(client.cross_entropy, "_fwl", side_effect=_forward):
             _step(model, 2, None, ladder)
-        with mock.patch.object(client.cross_entropy, "_fwl", side_effect=torch.cuda.OutOfMemoryError("out of memory")):
-            with self.assertRaises(client.errors.CohortMemoryAbort):
-                _step(model, 6, None, ladder)
+        with (
+            mock.patch.object(client.cross_entropy, "_fwl", side_effect=torch.cuda.OutOfMemoryError("out of memory")),
+            self.assertRaises(client.errors.CohortMemoryAbort),
+        ):
+            _step(model, 6, None, ladder)
         self.assertTrue(all(p.grad is None for p in model.parameters()))
         ladder.step_down.assert_not_called()
 
@@ -94,8 +100,7 @@ class TestReplay(unittest.TestCase):
         primary, replica = _TinyModel(), _TinyModel()
         runner.primary, runner.replicas = primary, [replica]
         runner._workers = [(m, mock.Mock(loss_chunk=32)) for m in (primary, replica)]
-        batches = [(n, torch.tensor([[i]]), torch.tensor([[i]]), False)
-                   for n, i in enumerate((2, 3, 6, 9))]
+        batches = [(n, torch.tensor([[i]]), torch.tensor([[i]]), False) for n, i in enumerate((2, 3, 6, 9))]
         visits = {primary: [], replica: []}
 
         def faulty(m, x, *args, **kwargs):

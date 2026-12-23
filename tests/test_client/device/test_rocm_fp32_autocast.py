@@ -12,6 +12,7 @@ tests/support/stub_client.py, and client.torch.cuda is swapped for a fake per ca
 
     python -m unittest discover -s tests -p test_rocm_fp32_autocast.py -v   # from the repository root
 """
+
 from __future__ import annotations
 
 import os
@@ -24,10 +25,12 @@ from support.stub_client import client
 
 def _fake_cuda(arch=None, bf16=True, available=True, props_raise=False):
     """torch.cuda as a ROCm/CUDA build reports it, reduced to what _pick_autocast reads."""
+
     def _props(idx=0):
         if props_raise:
             raise RuntimeError("this device has no gcnArchName")
         return SimpleNamespace(gcnArchName=arch)
+
     return SimpleNamespace(
         is_available=lambda: available,
         is_bf16_supported=lambda: bf16,

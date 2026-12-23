@@ -19,8 +19,8 @@ pretend to provide.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Iterable, Sequence
 
 import numpy as np
 
@@ -81,7 +81,7 @@ class SparsePayload:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "SparsePayload":
+    def from_dict(cls, data: dict) -> SparsePayload:
         return cls(
             shape=tuple(int(x) for x in data["shape"]),
             indices=np.asarray(data["indices"], dtype=np.uint32),
@@ -112,8 +112,9 @@ def compress(tensor: np.ndarray, budget_bytes: int = DEFAULT_BUDGET_BYTES) -> Sp
     flat = _as_float32(np.asarray(tensor).reshape(-1))
     size = int(flat.size)
     if size == 0:
-        return SparsePayload(shape=tuple(np.asarray(tensor).shape), indices=np.zeros(0, np.uint32),
-                             values=np.zeros(0, np.uint16))
+        return SparsePayload(
+            shape=tuple(np.asarray(tensor).shape), indices=np.zeros(0, np.uint32), values=np.zeros(0, np.uint16)
+        )
     keep = min(size, max(1, budget_bytes // (INDEX_BYTES + VALUE_BYTES)))
     order = np.argsort(-np.abs(flat), kind="stable")
     chosen = order[:keep]
@@ -188,11 +189,15 @@ class OuterOptimizer:
         return theta - self.lr * direction
 
     def state_dict(self) -> dict:
-        return {"lr": self.lr, "momentum": self.momentum, "nesterov": self.nesterov,
-                "prev": None if self._prev is None else self._prev.tolist()}
+        return {
+            "lr": self.lr,
+            "momentum": self.momentum,
+            "nesterov": self.nesterov,
+            "prev": None if self._prev is None else self._prev.tolist(),
+        }
 
     @classmethod
-    def from_state_dict(cls, data: dict) -> "OuterOptimizer":
+    def from_state_dict(cls, data: dict) -> OuterOptimizer:
         opt = cls(lr=float(data["lr"]), momentum=float(data["momentum"]), nesterov=bool(data["nesterov"]))
         if data.get("prev") is not None:
             opt._prev = np.asarray(data["prev"], dtype=np.float32)

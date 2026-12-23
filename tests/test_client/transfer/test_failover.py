@@ -8,6 +8,7 @@ returned unchanged so the existing 401/403/426 handling still classifies it.
 
     python -m unittest discover -s tests -v
 """
+
 from __future__ import annotations
 
 import os
@@ -23,8 +24,13 @@ client = base.client
 A = "https://a.example"
 B = "https://b.example"
 C = "https://c.example"
-ROUND_OK = {"current_round": 1, "in_cooldown": False, "is_aggregating": False,
-            "max_round_hours": 2, "round_elapsed_hours": 0}
+ROUND_OK = {
+    "current_round": 1,
+    "in_cooldown": False,
+    "is_aggregating": False,
+    "max_round_hours": 2,
+    "round_elapsed_hours": 0,
+}
 
 
 class _Reply:
@@ -89,8 +95,9 @@ class OrchestratorUrls(unittest.TestCase):
     def test_failover_url_leaves_unknown_urls_alone(self):
         with _env(B):
             urls = client.transport.orchestrator_urls(A)
-        self.assertEqual(client.transport._failover_url("https://other.example/fl/submit", urls),
-                         "https://other.example/fl/submit")
+        self.assertEqual(
+            client.transport._failover_url("https://other.example/fl/submit", urls), "https://other.example/fl/submit"
+        )
 
 
 class GetFailover(unittest.TestCase):
@@ -103,10 +110,14 @@ class GetFailover(unittest.TestCase):
                 raise OSError("connection refused")
             return _Reply(200)
 
-        with _env(B), mock.patch.object(client.time, "sleep"), \
-             mock.patch.object(client.requests, "get", side_effect=fake_get) as get:
-            reply = client.transport._get_with_failover(A, "/fl/round_status", headers={"X": "1"},
-                                              timeout=30, retries=2)
+        with (
+            _env(B),
+            mock.patch.object(client.time, "sleep"),
+            mock.patch.object(client.requests, "get", side_effect=fake_get) as get,
+        ):
+            reply = client.transport._get_with_failover(
+                A, "/fl/round_status", headers={"X": "1"}, timeout=30, retries=2
+            )
         self.assertEqual(reply.status_code, 200)
         self.assertEqual(calls, [f"{A}/fl/round_status", f"{B}/fl/round_status"])
         self.assertEqual(get.call_args.kwargs["headers"], {"X": "1"})
@@ -132,32 +143,37 @@ class GetFailover(unittest.TestCase):
             calls.append(url)
             raise OSError("refused")
 
-        with _env(B), mock.patch.object(client.time, "sleep"), \
-             mock.patch.object(client.requests, "get", side_effect=fake_get):
-            with self.assertRaises(RuntimeError) as cm:
-                client.transport._get_with_failover(A, "/fl/round_status", retries=2)
+        with (
+            _env(B),
+            mock.patch.object(client.time, "sleep"),
+            mock.patch.object(client.requests, "get", side_effect=fake_get),
+            self.assertRaises(RuntimeError) as cm,
+        ):
+            client.transport._get_with_failover(A, "/fl/round_status", retries=2)
         self.assertIn("/fl/round_status", str(cm.exception))
         self.assertEqual(calls, [f"{A}/fl/round_status", f"{B}/fl/round_status"])
 
     def test_stop_already_set_never_requests(self):
         stop = threading.Event()
         stop.set()
-        with mock.patch.object(client.requests, "get") as get:
-            with self.assertRaises(KeyboardInterrupt):
-                client.transport._get_with_failover(A, "/fl/round_status", se=stop)
+        with mock.patch.object(client.requests, "get") as get, self.assertRaises(KeyboardInterrupt):
+            client.transport._get_with_failover(A, "/fl/round_status", se=stop)
         get.assert_not_called()
 
     def test_stop_during_a_retry_aborts_at_once(self):
         stop = threading.Event()
 
         def fake_get(url, **kwargs):
-            stop.set()          # the user stops the client while the request is failing
+            stop.set()  # the user stops the client while the request is failing
             raise OSError("refused")
 
-        with _env(B), mock.patch.object(client.time, "sleep"), \
-             mock.patch.object(client.requests, "get", side_effect=fake_get) as get:
-            with self.assertRaises(KeyboardInterrupt):
-                client.transport._get_with_failover(A, "/fl/round_status", se=stop, retries=4)
+        with (
+            _env(B),
+            mock.patch.object(client.time, "sleep"),
+            mock.patch.object(client.requests, "get", side_effect=fake_get) as get,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            client.transport._get_with_failover(A, "/fl/round_status", se=stop, retries=4)
         self.assertEqual(get.call_count, 1)
 
 
@@ -172,8 +188,11 @@ class CallersUseFailover(unittest.TestCase):
             return _Reply(200, dict(ROUND_OK))
 
         events = _Events()
-        with _env(B), mock.patch.object(client.time, "sleep"), \
-             mock.patch.object(client.requests, "get", side_effect=fake_get):
+        with (
+            _env(B),
+            mock.patch.object(client.time, "sleep"),
+            mock.patch.object(client.requests, "get", side_effect=fake_get),
+        ):
             status = client.round_wait.wait_for_round(A, {}, threading.Event(), events)
         self.assertEqual(status, ROUND_OK)
         self.assertEqual(calls, [f"{A}/fl/round_status", f"{B}/fl/round_status"])
@@ -187,16 +206,22 @@ class CallersUseFailover(unittest.TestCase):
                 raise OSError("connection refused")
             return _Reply(200, {"taskId": "t1"}, {"content-type": "application/json"})
 
-        with _env(B), mock.patch.object(client.time, "sleep"), \
-             mock.patch.object(client.requests, "get", side_effect=fake_get):
+        with (
+            _env(B),
+            mock.patch.object(client.time, "sleep"),
+            mock.patch.object(client.requests, "get", side_effect=fake_get),
+        ):
             md = client.task_fetch.fetch_task_metadata(A, {}, threading.Event(), _Events())
         self.assertEqual(md, {"taskId": "t1"})
-        self.assertEqual(calls, [f"{A}/fl/task?format=bf16&skip_weights=true",
-                                 f"{B}/fl/task?format=bf16&skip_weights=true"])
+        self.assertEqual(
+            calls, [f"{A}/fl/task?format=bf16&skip_weights=true", f"{B}/fl/task?format=bf16&skip_weights=true"]
+        )
 
     def test_fetch_task_metadata_403_is_not_rotated(self):
-        responses = [_Reply(403, {"detail": "account suspended"}), _Reply(200, {"taskId": "nope"},
-                                                                         {"content-type": "application/json"})]
+        responses = [
+            _Reply(403, {"detail": "account suspended"}),
+            _Reply(200, {"taskId": "nope"}, {"content-type": "application/json"}),
+        ]
         with _env(B), mock.patch.object(client.requests, "get", side_effect=responses) as get:
             with self.assertRaises(client.errors.CoordinatorRejected) as cm:
                 client.task_fetch.fetch_task_metadata(A, {}, threading.Event(), _Events())
@@ -212,8 +237,11 @@ class CallersUseFailover(unittest.TestCase):
                 raise OSError("connection refused")
             return _Reply(403, {"detail": "subnet temporarily blacklisted"})
 
-        with _env(B), mock.patch.object(client.time, "sleep"), \
-             mock.patch.object(client.requests, "get", side_effect=fake_get):
+        with (
+            _env(B),
+            mock.patch.object(client.time, "sleep"),
+            mock.patch.object(client.requests, "get", side_effect=fake_get),
+        ):
             with self.assertRaises(client.errors.CoordinatorRejected) as cm:
                 client.task_fetch.fetch_task(A, {}, "bf16", threading.Event(), _Events())
         # the failover moved to B, and B's 403 kept its existing refusal classification
@@ -222,7 +250,9 @@ class CallersUseFailover(unittest.TestCase):
         self.assertEqual([url for url, _ in calls], [f"{A}/fl/task?format=bf16", f"{B}/fl/task?format=bf16"])
         second = calls[1][1]
         self.assertTrue(second["stream"])
-        self.assertEqual(second["timeout"], (client.download.STREAM_CONNECT_TIMEOUT, client.download.STREAM_READ_TIMEOUT))
+        self.assertEqual(
+            second["timeout"], (client.download.STREAM_CONNECT_TIMEOUT, client.download.STREAM_READ_TIMEOUT)
+        )
         self.assertEqual(second["timeout"][1], 120, "the streamed read timeout stays 120s")
 
     def test_heartbeat_moves_off_a_dead_primary(self):
@@ -242,8 +272,11 @@ class CallersUseFailover(unittest.TestCase):
             hit_b.set()
             return _Reply(200, {"status": "ok"})
 
-        with _env(B), mock.patch.object(client.time, "sleep"), \
-             mock.patch.object(client.requests, "get", side_effect=fake_get):
+        with (
+            _env(B),
+            mock.patch.object(client.time, "sleep"),
+            mock.patch.object(client.requests, "get", side_effect=fake_get),
+        ):
             hb.start()
             try:
                 self.assertTrue(hit_b.wait(5), "the heartbeat never reached the second orchestrator")
@@ -252,8 +285,7 @@ class CallersUseFailover(unittest.TestCase):
                 hb._t.join(5)
         self.assertFalse(hb._t.is_alive())
         self.assertTrue(any(url.startswith(B) for url, _ in calls))
-        b_call = next(kwargs for url, kwargs in calls
-                      if url.startswith(B) and "/fl/heartbeat" in url)
+        b_call = next(kwargs for url, kwargs in calls if url.startswith(B) and "/fl/heartbeat" in url)
         self.assertEqual(b_call["params"], {"taskId": "task-9"})
 
     def test_post_rotates_on_a_failed_attempt(self):
@@ -265,10 +297,14 @@ class CallersUseFailover(unittest.TestCase):
                 raise OSError("connection refused")
             return _Reply(200, {})
 
-        with _env(B), mock.patch.object(client.time, "sleep"), \
-             mock.patch.object(client.requests, "post", side_effect=fake_post):
-            reply = client.transport._post_json_with_retry(f"{A}/fl/submit/init", {}, {}, _Events(),
-                                                 threading.Event(), retries=2, srv=A)
+        with (
+            _env(B),
+            mock.patch.object(client.time, "sleep"),
+            mock.patch.object(client.requests, "post", side_effect=fake_post),
+        ):
+            reply = client.transport._post_json_with_retry(
+                f"{A}/fl/submit/init", {}, {}, _Events(), threading.Event(), retries=2, srv=A
+            )
         self.assertEqual(reply.status_code, 200)
         self.assertEqual(calls, [f"{A}/fl/submit/init", f"{B}/fl/submit/init"])
 
@@ -280,9 +316,13 @@ class CallersUseFailover(unittest.TestCase):
             calls.append(url)
             if url.startswith(A):
                 raise OSError("connection refused")
-            path = url[len(B):].partition("?")[0]
-            reply = {"/fl/submit/init": _Reply(200, {"uploadId": "u1"}), "/fl/submit/chunk": _Reply(200),
-                     "/fl/submit/finalize": _Reply(202), "/fl/submit/status": _Reply(200, {"status": "ok"})}[path]
+            path = url[len(B) :].partition("?")[0]
+            reply = {
+                "/fl/submit/init": _Reply(200, {"uploadId": "u1"}),
+                "/fl/submit/chunk": _Reply(200),
+                "/fl/submit/finalize": _Reply(202),
+                "/fl/submit/status": _Reply(200, {"status": "ok"}),
+            }[path]
             reply.url = url
             return reply
 
@@ -292,15 +332,26 @@ class CallersUseFailover(unittest.TestCase):
             f.write(b"x" * 20)
         stop = mock.Mock()
         stop.is_set.return_value = stop.wait.return_value = False
-        with _env(B), mock.patch.object(client.time, "sleep"), \
-             mock.patch.object(client.config, "SUBMIT_TRANSIENT_BUDGET_S", 0.2), \
-             mock.patch.object(client.requests, "post", side_effect=answer), \
-             mock.patch.object(client.requests, "get", side_effect=answer):
+        with (
+            _env(B),
+            mock.patch.object(client.time, "sleep"),
+            mock.patch.object(client.config, "SUBMIT_TRANSIENT_BUDGET_S", 0.2),
+            mock.patch.object(client.requests, "post", side_effect=answer),
+            mock.patch.object(client.requests, "get", side_effect=answer),
+        ):
             reply = client.chunked_upload._chunked_submit_once(A, {}, delta, {"taskId": "t1"}, _Events(), stop, 16)
         self.assertEqual(reply.status_code, 200)
-        self.assertEqual(calls, [f"{A}/fl/submit/init", f"{B}/fl/submit/init",
-                                 f"{B}/fl/submit/chunk?uploadId=u1&index=0", f"{B}/fl/submit/chunk?uploadId=u1&index=1",
-                                 f"{B}/fl/submit/finalize", f"{B}/fl/submit/status"])
+        self.assertEqual(
+            calls,
+            [
+                f"{A}/fl/submit/init",
+                f"{B}/fl/submit/init",
+                f"{B}/fl/submit/chunk?uploadId=u1&index=0",
+                f"{B}/fl/submit/chunk?uploadId=u1&index=1",
+                f"{B}/fl/submit/finalize",
+                f"{B}/fl/submit/status",
+            ],
+        )
 
 
 if __name__ == "__main__":

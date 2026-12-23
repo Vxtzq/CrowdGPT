@@ -21,8 +21,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 try:  # the evaluator modules need numpy; the stdlib-only CI job does not have it
-    from crowdgpt.ng import loss_gate as lg  # noqa: E402
-    from crowdgpt.ng.eval import EvalError, EvalReport, uniform_logits  # noqa: E402
+    from crowdgpt.ng import loss_gate as lg
+    from crowdgpt.ng.eval import EvalError, EvalReport, uniform_logits
 except ImportError:  # pragma: no cover - CI path
     lg = None  # type: ignore[assignment]
     EvalError = EvalReport = uniform_logits = None  # type: ignore[assignment]
@@ -74,12 +74,10 @@ class ParseTests(unittest.TestCase):
         cases = [
             ("not an object", "request body"),
             (_candidate(candidate="nope"), "candidate must be"),
-            (_candidate(candidate={"engramUrl": "https://x/y"}),
-             "candidate.modelUrl is required"),
+            (_candidate(candidate={"engramUrl": "https://x/y"}), "candidate.modelUrl is required"),
             (_candidate(candidate={"modelUrl": "ftp://x/y"}), "http(s):// or file://"),
             (_candidate(candidate={"modelUrl": "https://x/" + "a" * 5000}), "longer than"),
-            (_candidate(candidate={"modelUrl": "https://x/y", "modelSha256": "zz"}),
-             "64-character hex"),
+            (_candidate(candidate={"modelUrl": "https://x/y", "modelSha256": "zz"}), "64-character hex"),
             (_candidate(candidate={"modelUrl": "https://x/y", "modelSha256": "g" * 64}), "must be hex"),
             (_candidate(step=True), "non-negative integer"),
             (_candidate(step=-1), "non-negative integer"),
@@ -115,9 +113,16 @@ class EvaluateGateTests(unittest.TestCase):
     def test_report_is_returned_with_the_request_echo(self):
         def scorer(request):
             return EvalReport(
-                manifest_name="ng-eval-v1", manifest_sha256="c" * 64, model_id="m",
-                windows=64, tokens=131072, loss="2.913456", ci_low="2.88", ci_high="2.95",
-                seed=0, code_commit="deadbeef",
+                manifest_name="ng-eval-v1",
+                manifest_sha256="c" * 64,
+                model_id="m",
+                windows=64,
+                tokens=131072,
+                loss="2.913456",
+                ci_low="2.88",
+                ci_high="2.95",
+                seed=0,
+                code_commit="deadbeef",
             )
 
         status, body = lg.evaluate_gate(_candidate(), scorer)
@@ -165,6 +170,7 @@ class FetchTests(unittest.TestCase):
     def _opener(self, payload: bytes):
         def open_url(url, timeout=0):
             return io.BytesIO(payload)
+
         return open_url
 
     def test_downloads_and_verifies_the_declared_digest(self):
@@ -183,21 +189,30 @@ class FetchTests(unittest.TestCase):
                 lg.fetch_candidate(candidate, Path(tmp), opener=self._opener(b"\x00\x01"))
 
     def test_empty_artifact_is_fatal(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(EvalError):
-                lg.fetch_candidate(lg.Candidate(model_url="https://x/model"), Path(tmp), opener=self._opener(b""))
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(EvalError):
+            lg.fetch_candidate(lg.Candidate(model_url="https://x/model"), Path(tmp), opener=self._opener(b""))
 
 
 @_NEEDS_NUMPY
 class ScorerTests(unittest.TestCase):
     def _manifest(self, root: Path, tokens: int = 2048, seq_len: int = 32, stride: int = 16) -> Path:
         import numpy as np
+
         from crowdgpt.ng.eval import build_manifest
 
         shard = root / "shard-000.bin"
         (np.arange(tokens, dtype=np.uint32) % 64).tofile(shard)
-        manifest = build_manifest(name="synthetic", version="1", shards=[shard], seq_len=seq_len, stride=stride,
-                                  vocab_size=64, tokenizer="test", created_at="2026-11-15", base_dir=root)
+        manifest = build_manifest(
+            name="synthetic",
+            version="1",
+            shards=[shard],
+            seq_len=seq_len,
+            stride=stride,
+            vocab_size=64,
+            tokenizer="test",
+            created_at="2026-11-15",
+            base_dir=root,
+        )
         path = root / "manifest.json"
         path.write_text(__import__("json").dumps(manifest.to_dict()), encoding="utf-8")
         return path
@@ -214,9 +229,14 @@ class ScorerTests(unittest.TestCase):
                 path.write_bytes(b"\x00\x01")
                 return {"model": path}
 
-            scorer = lg.make_gate_scorer(manifest_path=manifest, data_root=root, count=4, seed=0,
-                                         logits_for=lambda paths, man: uniform_logits(man.vocab_size),
-                                         fetch=fetch)
+            scorer = lg.make_gate_scorer(
+                manifest_path=manifest,
+                data_root=root,
+                count=4,
+                seed=0,
+                logits_for=lambda paths, man: uniform_logits(man.vocab_size),
+                fetch=fetch,
+            )
             status, body = lg.evaluate_gate(_candidate(candidate={"modelUrl": "https://x/model"}), scorer)
             self.assertEqual(status, 200)
             self.assertAlmostEqual(body["loss"], math.log(64), places=6)
@@ -226,8 +246,8 @@ class ScorerTests(unittest.TestCase):
 
 def _fastapi_available() -> bool:
     try:
-        import fastapi  # noqa: F401
-        import httpx  # noqa: F401
+        import fastapi  # noqa: F401 - availability probe
+        import httpx  # noqa: F401 - availability probe
     except ImportError:
         return False
     return True
@@ -246,7 +266,7 @@ class GateRouteTests(unittest.TestCase):
             evaluator_keys={"eval-1": b"k" * 32},
             server_secret=b"s" * 32,
         )
-        scorer = lambda request: {"loss": 2.75, "windows": 8}  # noqa: E731
+        scorer = lambda request: {"loss": 2.75, "windows": 8}
         client = TestClient(hes.create_app(config, gate_scorer=scorer))
         ok = client.post(f"{config.route_prefix}/gate", json=_candidate(candidate={"modelUrl": "https://x/m"}))
         self.assertEqual(ok.status_code, 200)
@@ -254,7 +274,8 @@ class GateRouteTests(unittest.TestCase):
         refused = client.post(f"{config.route_prefix}/gate", json={"step": 1})
         self.assertEqual(refused.status_code, 400)
         missing = TestClient(hes.create_app(config, gate_scorer=None)).post(
-            f"{config.route_prefix}/gate", json=_candidate(candidate={"modelUrl": "https://x/m"}))
+            f"{config.route_prefix}/gate", json=_candidate(candidate={"modelUrl": "https://x/m"})
+        )
         self.assertEqual(missing.status_code, 503)
 
 

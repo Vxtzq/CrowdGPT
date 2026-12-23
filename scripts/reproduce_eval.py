@@ -23,14 +23,14 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
-from crowdgpt.ng.eval import (  # noqa: E402
+from crowdgpt.ng.eval import (
     EvalError,
     evaluate,
     load_manifest,
     uniform_logits,
     verify_shards,
 )
-from crowdgpt.ng.loss_gate import client_logits_from_safetensors, load_client_module  # noqa: E402
+from crowdgpt.ng.loss_gate import client_logits_from_safetensors, load_client_module
 
 DEFAULT_MANIFEST = "eval/ng-eval-v1/manifest.json"
 
@@ -40,7 +40,9 @@ def checkpoint_paths(model_path: str | None, engram_path: str | None) -> tuple[s
         return model_path, engram_path
     from huggingface_hub import hf_hub_download
 
-    repo = load_client_module(REPO_ROOT).config.HF_MODEL_REPO_ID   # the model in training changes; the client knows which one
+    repo = load_client_module(
+        REPO_ROOT
+    ).config.HF_MODEL_REPO_ID  # the model in training changes; the client knows which one
     if not model_path:
         model_path = hf_hub_download(repo, "model_bf16.safetensors", revision="main")
     if not engram_path:
@@ -66,8 +68,9 @@ def run(
         model_id = "uniform"
     elif model == "client":
         model_path, engram_path = checkpoint_paths(weights, engram)
-        fn = client_logits_from_safetensors(model_path, engram_path, manifest.seq_len, device=device,
-                                            repo_root=REPO_ROOT)
+        fn = client_logits_from_safetensors(
+            model_path, engram_path, manifest.seq_len, device=device, repo_root=REPO_ROOT
+        )
         version = getattr(load_client_module(REPO_ROOT), "CLIENT_VERSION", "unknown")
         model_id = f"crowdgpt-client-{version}"
     else:

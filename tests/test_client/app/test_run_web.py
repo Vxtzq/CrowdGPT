@@ -5,6 +5,7 @@ The server, Api and process-wide helpers are faked; FastAPI isn't needed.
 
     python -m unittest discover -s tests -v
 """
+
 import sys
 import tempfile
 import threading
@@ -12,15 +13,20 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from support.stub_client import _TEMPLATE, REPO, _parse, client
+
 from crowdgpt.client.app import web as cw
 from crowdgpt.client.app import web_app, web_sink
-from support.stub_client import REPO, _TEMPLATE, _parse, client
 
 
 class PickRunner(unittest.TestCase):
     def test_routes(self):
-        cases = [(("--web",), client.web_runner.run_web), (("--web", "--headless"), client.web_runner.run_web),
-                 (("--headless",), client.headless.run_headless), ((), client.gui.run_gui)]
+        cases = [
+            (("--web",), client.web_runner.run_web),
+            (("--web", "--headless"), client.web_runner.run_web),
+            (("--headless",), client.headless.run_headless),
+            ((), client.gui.run_gui),
+        ]
         for argv, runner in cases:
             with self.subTest(argv=argv):
                 self.assertIs(client.cli._pick_runner(_parse(*argv)), runner)
@@ -31,7 +37,9 @@ class CloseDuringUpload(unittest.TestCase):
 
     def _closing_handler(self):
         class _Event(list):
-            def __iadd__(self, handler): self.append(handler); return self
+            def __iadd__(self, handler):
+                self.append(handler)
+                return self
 
         window = mock.MagicMock()
         window.events.closing = _Event()
@@ -40,36 +48,44 @@ class CloseDuringUpload(unittest.TestCase):
         template = (REPO / "client.html").read_text(encoding="utf-8")
         self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
         create = mock.MagicMock(return_value=window)
-        with mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT), \
-             mock.patch.multiple(client.device_state, _GUI_MODE=False), \
-             mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
-             mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
-             mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT), \
-             mock.patch.multiple(client.update_policy, _idle_update_start=mock.DEFAULT), \
-             mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
-             mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
-             mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)), \
-             mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
+        with (
+            mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT),
+            mock.patch.multiple(client.device_state, _GUI_MODE=False),
+            mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT),
+            mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT),
+            mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT),
+            mock.patch.multiple(client.update_policy, _idle_update_start=mock.DEFAULT),
+            mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT),
+            mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT),
+            mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)),
+            mock.patch.multiple(
+                client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create
+            ),
+        ):
             self.assertEqual(client.gui.run_gui(_parse()), 0)
         self.assertEqual(len(window.events.closing), 1, "run_gui registered no closing handler")
         return window.events.closing[0], window, create.call_args[0][2]["js_api"]
 
     def test_close_waits_for_the_upload_then_closes(self):
         handler, window, api = self._closing_handler()
-        with mock.patch.object(client.upload, "_upload_active", return_value=True), \
-             mock.patch.object(client.upload, "_join_upload") as join:
-            self.assertFalse(handler())               # keep the window while the upload runs
+        with (
+            mock.patch.object(client.upload, "_upload_active", return_value=True),
+            mock.patch.object(client.upload, "_join_upload") as join,
+        ):
+            self.assertFalse(handler())  # keep the window while the upload runs
             self.assertTrue(self.destroyed.wait(5))
         join.assert_called_once_with()
-        self.assertTrue(api.stop_event.is_set())      # no new round starts while it drains
+        self.assertTrue(api.stop_event.is_set())  # no new round starts while it drains
 
     def test_second_close_and_close_without_upload_quit_at_once(self):
         handler, _, _ = self._closing_handler()
         with mock.patch.object(client.upload, "_upload_active", return_value=False):
             self.assertTrue(handler())
         uploading = threading.Event()
-        with mock.patch.object(client.upload, "_upload_active", return_value=True), \
-             mock.patch.object(client.upload, "_join_upload", side_effect=lambda: uploading.wait(5)):
+        with (
+            mock.patch.object(client.upload, "_upload_active", return_value=True),
+            mock.patch.object(client.upload, "_join_upload", side_effect=lambda: uploading.wait(5)),
+        ):
             self.assertFalse(handler())
             self.assertTrue(handler())
             uploading.set()
@@ -77,45 +93,76 @@ class CloseDuringUpload(unittest.TestCase):
 
 
 class _Thread:
-    def __init__(self, calls): self.calls = calls
-    def is_alive(self): return True
-    def join(self, timeout=None): self.calls.append(("thread.join", timeout))
+    def __init__(self, calls):
+        self.calls = calls
+
+    def is_alive(self):
+        return True
+
+    def join(self, timeout=None):
+        self.calls.append(("thread.join", timeout))
 
 
 class _FakeApi:
     def __init__(self, calls):
-        self.calls = calls; self.sinks = []; self.events = []
-        self.server_url = None; self.max_rounds = 0; self._saved = None
-        self.auth_token = None; self.username = None; self.selected_backend = "cpu"; self.vram_gb = 4.0
+        self.calls = calls
+        self.sinks = []
+        self.events = []
+        self.server_url = None
+        self.max_rounds = 0
+        self._saved = None
+        self.auth_token = None
+        self.username = None
+        self.selected_backend = "cpu"
+        self.vram_gb = 4.0
         self.thread = _Thread(calls)
         self.start = mock.MagicMock()
-    def _add_sink(self, sink): self.sinks.append(sink)
-    def emit(self, ev, data): self.events.append((ev, data))
-    def stop(self): self.calls.append(("api.stop",))
+
+    def _add_sink(self, sink):
+        self.sinks.append(sink)
+
+    def emit(self, ev, data):
+        self.events.append((ev, data))
+
+    def stop(self):
+        self.calls.append(("api.stop",))
 
 
 class _FakeServer:
     def __init__(self, calls, app, host, port):
         self.calls, self.app, self.host, self.port = calls, app, host, port
+
     def start(self, timeout=10.0):
-        self.calls.append(("server.start", self.host, self.port)); return (self.host, self.port)
-    def stop(self, timeout=10.0): self.calls.append(("server.stop",))
+        self.calls.append(("server.start", self.host, self.port))
+        return (self.host, self.port)
+
+    def stop(self, timeout=10.0):
+        self.calls.append(("server.stop",))
 
 
 class RunWeb(unittest.TestCase):
     def setUp(self):
-        self.calls = []; self.apis = []; self.servers = []; self.app_opts = []
-        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        self.calls = []
+        self.apis = []
+        self.servers = []
+        self.app_opts = []
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
         self.token_file = Path(tmp.name) / "web_token"
 
         def make_api():
-            api = _FakeApi(self.calls); self.apis.append(api); return api
+            api = _FakeApi(self.calls)
+            self.apis.append(api)
+            return api
 
         def make_server(app, host, port):
-            srv = _FakeServer(self.calls, app, host, port); self.servers.append(srv); return srv
+            srv = _FakeServer(self.calls, app, host, port)
+            self.servers.append(srv)
+            return srv
 
         def make_app(api, opts):
-            self.app_opts.append(opts); return "app"
+            self.app_opts.append(opts)
+            return "app"
 
         patches = [
             mock.patch.object(client.jsapi, "Api", side_effect=make_api),
@@ -124,45 +171,70 @@ class RunWeb(unittest.TestCase):
             mock.patch.object(client.hw_warmup, "_load_hw_cache"),
             mock.patch.object(client.hw_warmup, "_start_hw_warmup"),
             mock.patch.object(client.stall_watchdog, "_start_stall_watchdog"),
-            mock.patch.object(client.dash_glue, "_dash_start", side_effect=lambda api: self.calls.append(("dash.start",))),
-            mock.patch.object(client.dash_glue, "_gpu_live_stop", side_effect=lambda api: self.calls.append(("gpu.stop",))),
+            mock.patch.object(
+                client.dash_glue, "_dash_start", side_effect=lambda api: self.calls.append(("dash.start",))
+            ),
+            mock.patch.object(
+                client.dash_glue, "_gpu_live_stop", side_effect=lambda api: self.calls.append(("gpu.stop",))
+            ),
             mock.patch.object(client.headless, "_install_stop_signal_handlers"),
             mock.patch.object(client.web_runner.webbrowser, "open"),  # never a real browser from the tests
             mock.patch.object(client.webpage, "_load_client_html_template", return_value=_TEMPLATE),
-            mock.patch.object(client.upload, "_join_upload", side_effect=lambda *a, **k: self.calls.append(("join_upload", k.get("timeout")))),
+            mock.patch.object(
+                client.upload,
+                "_join_upload",
+                side_effect=lambda *a, **k: self.calls.append(("join_upload", k.get("timeout"))),
+            ),
             mock.patch.object(client.accounts, "do_login", return_value=(None, "network")),
             mock.patch.object(client.storage, "WEB_TOKEN_FILE", self.token_file),
             mock.patch.object(cw, "WebServer", side_effect=make_server),
             mock.patch.object(web_app, "create_web_app", side_effect=make_app),
             mock.patch.dict(client.os.environ, {}, clear=False),
         ]
-        for p in patches: p.start(); self.addCleanup(p.stop)
-        for name in ("CROWDGPT_WEB_HOST", "CROWDGPT_WEB_PORT", "CROWDGPT_WEB_AUTH", "CROWDGPT_WEB_TOKEN",
-                     "CROWDGPT_WEB_ALLOWED_HOSTS", "CROWDGPT_WEB_AUTOSTART", "CROWDGPT_TOKEN", "CROWDGPT_PASSWORD"):
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        for name in (
+            "CROWDGPT_WEB_HOST",
+            "CROWDGPT_WEB_PORT",
+            "CROWDGPT_WEB_AUTH",
+            "CROWDGPT_WEB_TOKEN",
+            "CROWDGPT_WEB_ALLOWED_HOSTS",
+            "CROWDGPT_WEB_AUTOSTART",
+            "CROWDGPT_TOKEN",
+            "CROWDGPT_PASSWORD",
+        ):
             client.os.environ.pop(name, None)
 
     def _run(self, *argv):
-        stop = threading.Event(); stop.set()  # SIGTERM already arrived: run_web starts, then shuts down
+        stop = threading.Event()
+        stop.set()  # SIGTERM already arrived: run_web starts, then shuts down
         return client.web_runner.run_web(_parse("--web", *argv), stop_event=stop)
 
     def test_shutdown_runs_in_order(self):
         self.assertEqual(self._run(), 0)
         names = [c[0] for c in self.calls]
-        self.assertEqual(names, ["server.start", "dash.start", "api.stop", "thread.join", "join_upload", "gpu.stop", "server.stop"])
-        join_timeout = self.calls[3][1]; upload_timeout = self.calls[4][1]
+        self.assertEqual(
+            names, ["server.start", "dash.start", "api.stop", "thread.join", "join_upload", "gpu.stop", "server.stop"]
+        )
+        join_timeout = self.calls[3][1]
+        upload_timeout = self.calls[4][1]
         self.assertLess(join_timeout + upload_timeout, 120)  # inside compose's stop_grace_period: 2m
 
     def test_page_and_healthz_share_a_boot_id_that_differs_per_start(self):
         # the page reloads when /healthz names another boot id than the one in it (client restarted)
-        self._run(); self._run()
+        self._run()
+        self._run()
         first, second = self.app_opts
         self.assertTrue(first["boot"])
         self.assertIn(f'"boot": "{first["boot"]}"', first["html"])
         self.assertNotEqual(first["boot"], second["boot"])
 
     def _run_desktop(self, *argv):
-        with mock.patch.object(client.web_runner.webbrowser, "open") as opened, \
-             mock.patch.object(client.gui, "_create_window_safe") as window:
+        with (
+            mock.patch.object(client.web_runner.webbrowser, "open") as opened,
+            mock.patch.object(client.gui, "_create_window_safe") as window,
+        ):
             self.assertEqual(self._run(*argv), 0)
         window.assert_not_called()
         return opened
@@ -179,7 +251,6 @@ class RunWeb(unittest.TestCase):
 
     def test_headless_never_opens_browser(self):
         self._run_desktop("--headless").assert_not_called()
-
 
     def test_cli_backend_and_vram_override_saved(self):
         self._run("--backend", "rocm", "--vram-gb", "6")
@@ -200,7 +271,8 @@ class RunWeb(unittest.TestCase):
     def test_hw_warmup_replaces_prewarm(self):
         for argv, check_updates in (((), True), (("--headless",), False), (("--no-update",), False)):
             with self.subTest(argv=argv):
-                client.hw_warmup._load_hw_cache.reset_mock(); client.hw_warmup._start_hw_warmup.reset_mock()
+                client.hw_warmup._load_hw_cache.reset_mock()
+                client.hw_warmup._start_hw_warmup.reset_mock()
                 self._run(*argv)
                 client.hw_warmup._load_hw_cache.assert_called_once_with()
                 client.hw_warmup._start_hw_warmup.assert_called_once_with(self.apis[-1], check_updates)
@@ -286,10 +358,15 @@ class OpenWebBrowser(unittest.TestCase):
 
 class HwWarmup(unittest.TestCase):
     """The startup hardware steps run_gui and run_web share."""
+
     def setUp(self):
-        for p in (mock.patch.dict(client.hwprobe._BACKEND_CACHE), mock.patch.dict(client.hwprobe._HW_PROBE),
-                  mock.patch.dict(client.hwprobe._WARMUP)):
-            p.start(); self.addCleanup(p.stop)
+        for p in (
+            mock.patch.dict(client.hwprobe._BACKEND_CACHE),
+            mock.patch.dict(client.hwprobe._HW_PROBE),
+            mock.patch.dict(client.hwprobe._WARMUP),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_load_hw_cache_fills_backend_cache(self):
         data = {"available": {"cpu": True, "cuda": True}, "gpus": [{"idx": 0}], "preferred": "cuda"}
@@ -308,11 +385,13 @@ class HwWarmup(unittest.TestCase):
 
     def _warmup(self, check_updates, uploading=False):
         api = object()
-        with mock.patch.object(client.hwprobe, "_probe_backends_now") as probe, \
-             mock.patch.object(client, "check_for_update", return_value=False) as update, \
-             mock.patch.object(client.package_state, "STATE", "release"), \
-             mock.patch.object(client.upload, "_upload_active", return_value=uploading), \
-             mock.patch.object(client.hf_cache, "prune_hf_cache") as prune:
+        with (
+            mock.patch.object(client.hwprobe, "_probe_backends_now") as probe,
+            mock.patch.object(client, "check_for_update", return_value=False) as update,
+            mock.patch.object(client.package_state, "STATE", "release"),
+            mock.patch.object(client.upload, "_upload_active", return_value=uploading),
+            mock.patch.object(client.hf_cache, "prune_hf_cache") as prune,
+        ):
             client.hw_warmup._hw_warmup(api, check_updates)
         probe.assert_called_once_with(api)
         prune.assert_not_called()
@@ -331,10 +410,15 @@ class HwWarmup(unittest.TestCase):
         # prune at import, before _upload_active exists, and could delete a delta another process was
         # still uploading. The merge of #196 brought the call back; keep it out of module level.
         import ast
+
         tree = ast.parse((REPO / "client.py").read_text(encoding="utf-8"))
-        calls = [n for stmt in tree.body if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-                 for n in ast.walk(stmt)
-                 if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "prune_hf_cache"]
+        calls = [
+            n
+            for stmt in tree.body
+            if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            for n in ast.walk(stmt)
+            if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "prune_hf_cache"
+        ]
         self.assertEqual([n.lineno for n in calls], [])
 
 
@@ -355,16 +439,20 @@ class DashboardCoordinator(unittest.TestCase):
 
         template = (REPO / "client.html").read_text(encoding="utf-8")
         self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
-        with mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT), \
-             mock.patch.multiple(client.device_state, _GUI_MODE=False), \
-             mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
-             mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
-             mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT), \
-             mock.patch.multiple(client.update_policy, _idle_update_start=mock.DEFAULT), \
-             mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
-             mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
-             mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)), \
-             mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
+        with (
+            mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT),
+            mock.patch.multiple(client.device_state, _GUI_MODE=False),
+            mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT),
+            mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT),
+            mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT),
+            mock.patch.multiple(client.update_policy, _idle_update_start=mock.DEFAULT),
+            mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT),
+            mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT),
+            mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)),
+            mock.patch.multiple(
+                client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create
+            ),
+        ):
             self.assertEqual(client.gui.run_gui(_parse("--server", url)), 0)
         self.assertEqual(window["api"].server_url, url)
 
@@ -378,18 +466,22 @@ class DashboardCoordinator(unittest.TestCase):
 
         template = (REPO / "client.html").read_text(encoding="utf-8")
         self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
-        with mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT), \
-             mock.patch.multiple(client.device_state, _GUI_MODE=False), \
-             mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
-             mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
-             mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT, _gpu_live_stop=mock.DEFAULT) as gpu, \
-             mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
-             mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
-             mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)), \
-             mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
+        with (
+            mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT),
+            mock.patch.multiple(client.device_state, _GUI_MODE=False),
+            mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT),
+            mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT),
+            mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT, _gpu_live_stop=mock.DEFAULT) as gpu,
+            mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT),
+            mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT),
+            mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)),
+            mock.patch.multiple(
+                client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create
+            ),
+        ):
             self.assertEqual(client.gui.run_gui(_parse("--server", url)), 0)
         gpu["_gpu_live_start"].assert_called_once_with(window["api"])
-        gpu["_gpu_live_stop"].assert_called_once_with(window["api"])        # webview.start() returned: the window is closed
+        gpu["_gpu_live_stop"].assert_called_once_with(window["api"])  # webview.start() returned: the window is closed
         self.assertIn(f'id="login-server" value="{url}"', window["html"])
         self.assertIn(f'id="reg-server" value="{url}"', window["html"])
 

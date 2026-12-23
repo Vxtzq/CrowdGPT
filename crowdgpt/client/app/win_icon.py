@@ -1,5 +1,10 @@
 """Setting the window and taskbar icon on Windows."""
-import ctypes, logging, os, sys, time
+
+import ctypes
+import logging
+import os
+import sys
+import time
 
 from crowdgpt.client.app import icons
 
@@ -7,45 +12,68 @@ log = logging.getLogger("client")
 
 
 def set_windows_icon(window_title: str, ico_path: str):
-    if sys.platform != "win32" or not ico_path: return
+    if sys.platform != "win32" or not ico_path:
+        return
     ico_path = os.path.abspath(ico_path)
-    if not os.path.exists(ico_path) or not ico_path.lower().endswith(".ico"): return
+    if not os.path.exists(ico_path) or not ico_path.lower().endswith(".ico"):
+        return
     user32 = ctypes.WinDLL("user32", use_last_error=True)
-    user32.FindWindowW.argtypes   = [ctypes.c_wchar_p, ctypes.c_wchar_p]; user32.FindWindowW.restype = ctypes.c_void_p
-    user32.LoadImageW.argtypes    = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
-    user32.LoadImageW.restype     = ctypes.c_void_p
-    user32.SendMessageW.argtypes  = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
-    user32.SendMessageW.restype   = ctypes.c_void_p
-    user32.GetSystemMetrics.argtypes = [ctypes.c_int]; user32.GetSystemMetrics.restype = ctypes.c_int
+    user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user32.FindWindowW.restype = ctypes.c_void_p
+    user32.LoadImageW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_wchar_p,
+        ctypes.c_uint,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint,
+    ]
+    user32.LoadImageW.restype = ctypes.c_void_p
+    user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+    user32.SendMessageW.restype = ctypes.c_void_p
+    user32.GetSystemMetrics.argtypes = [ctypes.c_int]
+    user32.GetSystemMetrics.restype = ctypes.c_int
     hwnd = user32.FindWindowW(None, window_title)
-    if not hwnd: return
+    if not hwnd:
+        return
     IMAGE_ICON, LR_LOADFROMFILE, WM_SETICON, ICON_SMALL, ICON_BIG = 1, 0x0010, 0x0080, 0, 1
     SM_CXSMICON, SM_CYSMICON = 49, 50
     cx = user32.GetSystemMetrics(SM_CXSMICON) or 16
     cy = user32.GetSystemMetrics(SM_CYSMICON) or 16
-    bx = user32.GetSystemMetrics(11) or 32          # SM_CXICON
-    by = user32.GetSystemMetrics(12) or 32          # SM_CYICON
-    try:                                            # per-monitor DPI (Win10 1607+): ask for the size this window really needs
-        user32.GetDpiForWindow.argtypes = [ctypes.c_void_p]; user32.GetDpiForWindow.restype = ctypes.c_uint
-        user32.GetSystemMetricsForDpi.argtypes = [ctypes.c_int, ctypes.c_uint]; user32.GetSystemMetricsForDpi.restype = ctypes.c_int
+    bx = user32.GetSystemMetrics(11) or 32  # SM_CXICON
+    by = user32.GetSystemMetrics(12) or 32  # SM_CYICON
+    try:  # per-monitor DPI (Win10 1607+): ask for the size this window really needs
+        user32.GetDpiForWindow.argtypes = [ctypes.c_void_p]
+        user32.GetDpiForWindow.restype = ctypes.c_uint
+        user32.GetSystemMetricsForDpi.argtypes = [ctypes.c_int, ctypes.c_uint]
+        user32.GetSystemMetricsForDpi.restype = ctypes.c_int
         dpi = user32.GetDpiForWindow(hwnd) or 96
         cx = cy = user32.GetSystemMetricsForDpi(SM_CXSMICON, dpi) or cx
         bx = by = user32.GetSystemMetricsForDpi(11, dpi) or bx
-    except Exception: pass
+    except Exception:
+        pass
     hicon_small = user32.LoadImageW(None, ico_path, IMAGE_ICON, cx, cy, LR_LOADFROMFILE)
-    hicon_big   = user32.LoadImageW(None, ico_path, IMAGE_ICON, bx, by, LR_LOADFROMFILE)
-    if hicon_small: user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
-    if hicon_big: user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
+    hicon_big = user32.LoadImageW(None, ico_path, IMAGE_ICON, bx, by, LR_LOADFROMFILE)
+    if hicon_small:
+        user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
+    if hicon_big:
+        user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
+
 
 def _wait_for_window(title: str, timeout: float = 5.0) -> bool:
-    if sys.platform != "win32": return False
+    if sys.platform != "win32":
+        return False
     user32 = ctypes.WinDLL("user32", use_last_error=True)
-    user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]; user32.FindWindowW.restype = ctypes.c_void_p
+    user32.FindWindowW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+    user32.FindWindowW.restype = ctypes.c_void_p
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if user32.FindWindowW(None, title): return True
+        if user32.FindWindowW(None, title):
+            return True
         time.sleep(0.1)
     return False
+
+
 _ICON_HANDLES = {}
 _ICON_STATE = {"applied": False}
 
@@ -87,9 +115,7 @@ def _window_hwnd(window=None):
     if sys.platform != "win32":
         return None
     native = getattr(window, "native", None)
-    for getter in (lambda: int(native.Handle.ToInt64()),
-                   lambda: int(native.Handle),
-                   lambda: int(native)):
+    for getter in (lambda: int(native.Handle.ToInt64()), lambda: int(native.Handle), lambda: int(native)):
         try:
             h = getter()
             if h:
@@ -124,11 +150,16 @@ def set_windows_icon_hwnd(hwnd, ico_path):
     if not os.path.exists(ico_path) or not ico_path.lower().endswith(".ico"):
         return False
     user32 = ctypes.WinDLL("user32", use_last_error=True)
-    user32.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint,
-                                  ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    user32.LoadImageW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_wchar_p,
+        ctypes.c_uint,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint,
+    ]
     user32.LoadImageW.restype = ctypes.c_void_p
-    user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint,
-                                    ctypes.c_void_p, ctypes.c_void_p]
+    user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
     user32.SendMessageW.restype = ctypes.c_void_p
     user32.GetSystemMetrics.argtypes = [ctypes.c_int]
     user32.GetSystemMetrics.restype = ctypes.c_int
@@ -164,14 +195,23 @@ def set_windows_icon_hwnd(hwnd, ico_path):
     hs, hb = _handle(cx, cy), _handle(bx, by)
     ok = False
     if hs:
-        user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hs); ok = True
+        user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hs)
+        ok = True
     if hb:
-        user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hb); ok = True
+        user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hb)
+        ok = True
     if ok:
         try:
-            SWP = 0x1 | 0x2 | 0x4 | 0x20   # NOSIZE|NOMOVE|NOZORDER|FRAMECHANGED
-            user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
-                                            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+            SWP = 0x1 | 0x2 | 0x4 | 0x20  # NOSIZE|NOMOVE|NOZORDER|FRAMECHANGED
+            user32.SetWindowPos.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_int,
+                ctypes.c_uint,
+            ]
             user32.SetWindowPos.restype = ctypes.c_bool
             user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP)
         except Exception:

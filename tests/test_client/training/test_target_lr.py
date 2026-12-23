@@ -12,7 +12,8 @@ from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support.client_files import client_source  # noqa: E402
+from support.client_files import client_source
+
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -20,7 +21,7 @@ from crowdgpt.hivemind import bridge as hb
 
 try:
     import torch
-    import torch.nn as nn
+    from torch import nn
 except ImportError:  # stdlib-only CI runner
     torch = None
     nn = None
@@ -30,7 +31,7 @@ CLIENT_PATH = REPO_ROOT / "client.py"
 
 def _load_parse_target_lr():
     """Extract _parse_target_lr from client.py so stdlib-only CI runs it without torch."""
-    src = client_source()   # client.py and the crowdgpt.client modules as one text
+    src = client_source()  # client.py and the crowdgpt.client modules as one text
     tree = ast.parse(src)
     fn_src = None
     for node in tree.body:
@@ -62,7 +63,7 @@ class ParseTargetLrTests(unittest.TestCase):
             logs = []
             lr, from_srv = fn(
                 {"crossCheck": {"enabled": True, "targetLr": bad}},
-                emit=lambda _k, m: logs.append(m),
+                emit=lambda _k, m, logs=logs: logs.append(m),
             )
             self.assertAlmostEqual(lr, 1e-4)
             self.assertFalse(from_srv)
@@ -100,7 +101,7 @@ class BuildOptimizersTargetLrTests(unittest.TestCase):
                 "targetLr": 2e-4,
             },
         }
-        got = client.task_meta._parse_task_meta(md, lambda _k, m: logs.append(m))
+        got = client.task_meta._parse_task_meta(md, lambda _k, m, logs=logs: logs.append(m))
         self.assertEqual(len(got), 10)
         self.assertTrue(any("lr=0.0002" in m for m in logs), f"Expected lr in logs: {logs}")
 
@@ -112,17 +113,13 @@ class BuildOptimizersTargetLrTests(unittest.TestCase):
             os.environ,
             {"CROWDGPT_CLIENT_LR": "9e-4", "CROWDGPT_CLIENT_ENGRAM_LR": "8e-4"},
         ):
-            ob_cohort, oe_cohort = client.adamw._build_optimizers(
-                m, lr=2e-4, force_mode="adamw32", force_lr=True
-            )
+            ob_cohort, oe_cohort = client.adamw._build_optimizers(m, lr=2e-4, force_mode="adamw32", force_lr=True)
             lrs_cohort = [g["lr"] for o in ob_cohort.opts for g in o.param_groups]
             self.assertTrue(lrs_cohort and all(abs(lr - 2e-4) < 1e-12 for lr in lrs_cohort))
             self.assertAlmostEqual(oe_cohort.lr, 2e-4)
 
             # Without force_lr (legacy server / non-cohort), env override keeps working
-            ob_env, oe_env = client.adamw._build_optimizers(
-                m, lr=2e-4, force_mode="adamw32", force_lr=False
-            )
+            ob_env, oe_env = client.adamw._build_optimizers(m, lr=2e-4, force_mode="adamw32", force_lr=False)
             lrs_env = [g["lr"] for o in ob_env.opts for g in o.param_groups]
             self.assertTrue(lrs_env and all(abs(lr - 9e-4) < 1e-12 for lr in lrs_env))
             self.assertAlmostEqual(oe_env.lr, 8e-4)

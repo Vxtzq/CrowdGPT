@@ -1,4 +1,5 @@
 """Sparse Adam for the engram table, with state only for the rows it has touched."""
+
 import numpy as np
 import torch
 
@@ -20,6 +21,7 @@ class _EngramAdam:
     and Adam on a zero gradient leaves the parameter unchanged, so storing only touched
     rows is exact, not an approximation.
     """
+
     def __init__(self, params, lr=1e-4, betas=(0.9, 0.999), eps=1e-8):
         self.params = list(params)
         self.lr, self.betas, self.eps = float(lr), betas, float(eps)
@@ -54,25 +56,28 @@ class _EngramAdam:
             cap = min(limit, cap)
         m = torch.zeros((cap, dim), dtype=torch.float32, device=device)
         v = torch.zeros((cap, dim), dtype=torch.float32, device=device)
-        m[:self.n] = self.m[:self.n]
-        v[:self.n] = self.v[:self.n]
+        m[: self.n] = self.m[: self.n]
+        v[: self.n] = self.v[: self.n]
         self.m, self.v = m, v
 
     @staticmethod
     def _sqrt_(t):
         """In-place square root, right to the last bit on every processor (see _ram_adamw)."""
-        if t.device.type != "cpu": return t.sqrt_()
-        a = t.numpy(); np.sqrt(a, out=a)
+        if t.device.type != "cpu":
+            return t.sqrt_()
+        a = t.numpy()
+        np.sqrt(a, out=a)
         return t
 
     @torch.no_grad()
     def step(self):
         if getattr(self, "_mx250_page_mode", False):
             from crowdgpt.client.training.lowmem.mx250.engram_pages import step
+
             return step(self)
         b1, b2 = self.betas
         self.t += 1
-        bc1, bc2 = 1.0 - b1 ** self.t, 1.0 - b2 ** self.t
+        bc1, bc2 = 1.0 - b1**self.t, 1.0 - b2**self.t
         lr = self.lr / bc1
         for p in self.params:
             g = p.grad
@@ -99,7 +104,13 @@ class _EngramAdam:
                 slots = self.slot_of_row[rows]
             # Coalesced rows are unique. Tiles update disjoint rows with the same step count.
             if kernels._MX250_ATTN_DEVICE is not None:
-                from crowdgpt.client.training.lowmem.mx250.budget import host_available, gpu_available, choose_rows, BudgetError
+                from crowdgpt.client.training.lowmem.mx250.budget import (
+                    BudgetError,
+                    choose_rows,
+                    gpu_available,
+                    host_available,
+                )
+
                 available = host_available() if dev.type == "cpu" else gpu_available(dev)
                 try:
                     block_rows = choose_rows(available, 1024, 8 * 4 * p.shape[1])
@@ -122,8 +133,7 @@ class _EngramAdam:
     def state_dict(self):
         pages = getattr(self, "_engram_pages", None)
         m, v = pages.state(self.n) if pages is not None else (self.m, self.v)
-        return {"t": self.t, "n": self.n, "slot_of_row": self.slot_of_row,
-                "exp_avg": m, "exp_avg_sq": v}
+        return {"t": self.t, "n": self.n, "slot_of_row": self.slot_of_row, "exp_avg": m, "exp_avg_sq": v}
 
     def load_state_dict(self, sd):
         # A unit checkpoint written by the SparseAdam build has a torch optimizer dict here;
@@ -136,8 +146,11 @@ class _EngramAdam:
         slot = sd.get("slot_of_row")
         m, v = sd.get("exp_avg"), sd.get("exp_avg_sq")
         if dev is not None:
-            if isinstance(slot, torch.Tensor): slot = slot.to(dev)
-            if isinstance(m, torch.Tensor): m = m.to(dev)
-            if isinstance(v, torch.Tensor): v = v.to(dev)
+            if isinstance(slot, torch.Tensor):
+                slot = slot.to(dev)
+            if isinstance(m, torch.Tensor):
+                m = m.to(dev)
+            if isinstance(v, torch.Tensor):
+                v = v.to(dev)
         self._engram_pages = None
         self.slot_of_row, self.m, self.v = slot, m, v

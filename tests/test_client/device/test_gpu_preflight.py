@@ -7,6 +7,7 @@ member then lost its round as well, since a single delta is never merged.
 
     python -m unittest discover -s tests -p test_gpu_preflight.py -v
 """
+
 import os
 import threading
 import types
@@ -15,7 +16,7 @@ from unittest import mock
 
 from support.stub_client import client
 
-GB = 1024 ** 3
+GB = 1024**3
 
 
 class GpuPreflight(unittest.TestCase):
@@ -23,17 +24,20 @@ class GpuPreflight(unittest.TestCase):
         self.logs = []
         self.stop = threading.Event()
         env = {k: v for k, v in os.environ.items() if k != "CROWDGPT_MIN_FREE_VRAM_GB"}
-        for p in (mock.patch.dict(os.environ, env, clear=True),
-                  mock.patch.object(client.device_state, "train_backend", "CUDA"),
-                  mock.patch.object(client.device_state, "train_device", None),
-                  mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", None),
-                  mock.patch.object(client.device_state, "memory_config", {}),
-                  mock.patch.object(client.accel, "_clear_accel_cache", lambda *a: None),
-                  mock.patch.object(client.time, "sleep", lambda s: None),
-                  # create=True: client.torch is a shared stub (test_coordinator_rejected); an earlier
-                  # file in this worker may have patched-and-deleted cuda.is_available off it (#295).
-                  mock.patch.object(client.torch.cuda, "is_available", return_value=True, create=True)):
-            p.start(); self.addCleanup(p.stop)
+        for p in (
+            mock.patch.dict(os.environ, env, clear=True),
+            mock.patch.object(client.device_state, "train_backend", "CUDA"),
+            mock.patch.object(client.device_state, "train_device", None),
+            mock.patch.object(client.kernels, "_MX250_ATTN_DEVICE", None),
+            mock.patch.object(client.device_state, "memory_config", {}),
+            mock.patch.object(client.accel, "_clear_accel_cache", lambda *a: None),
+            mock.patch.object(client.time, "sleep", lambda s: None),
+            # create=True: client.torch is a shared stub (test_coordinator_rejected); an earlier
+            # file in this worker may have patched-and-deleted cuda.is_available off it (#295).
+            mock.patch.object(client.torch.cuda, "is_available", return_value=True, create=True),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
 
     def emit(self, kind, msg):
         self.logs.append((kind, msg))
@@ -41,10 +45,14 @@ class GpuPreflight(unittest.TestCase):
     def run_preflight(self, readings, total_gb=10.9):
         """readings: free GB per mem_get_info call. Returns (result, calls made)."""
         frees = iter(readings)
+
         def mem_get_info(_idx):
-            try: return int(next(frees) * GB), int(total_gb * GB)
+            try:
+                return int(next(frees) * GB), int(total_gb * GB)
             except StopIteration:
-                self.stop.set(); return 0, int(total_gb * GB)
+                self.stop.set()
+                return 0, int(total_gb * GB)
+
         with mock.patch.object(client.torch.cuda, "mem_get_info", side_effect=mem_get_info, create=True) as m:
             return client.backend_setup._gpu_preflight(0.0, self.stop, self.emit), m.call_count
 
@@ -111,9 +119,14 @@ class MinRoundFootprint(unittest.TestCase):
     def test_matches_the_fixed_cost_plus_head_streaming(self):
         D, V, L, M = client.config.DIM, client.config.VOCAB_SIZE, client.config.N_LAYERS, client.config.MLP_HIDDEN
         bs, sl, act = 2, client.config.MAX_SEQ_LEN, 4
-        want = (L * bs * sl * D * 4 + bs * sl * (D * 12 + M * 3) * 4
-                + client.memory_estimate._bytes_per_block_params() * act * 2 + bs * 32 * V * 4 * 3
-                + int(client.config.ALLOCATOR_RESERVE_GB * GB) + V * D * act * 2) / GB
+        want = (
+            L * bs * sl * D * 4
+            + bs * sl * (D * 12 + M * 3) * 4
+            + client.memory_estimate._bytes_per_block_params() * act * 2
+            + bs * 32 * V * 4 * 3
+            + int(client.config.ALLOCATOR_RESERVE_GB * GB)
+            + V * D * act * 2
+        ) / GB
         self.assertAlmostEqual(client.placement._min_round_vram_gb(), want, places=9)
 
 

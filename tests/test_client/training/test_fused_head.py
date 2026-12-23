@@ -8,6 +8,7 @@ the eager head (`_chunk_ce` summed over chunks, divided by the chunk count).
 
 Run:  python3 -m unittest tests.test_fused_head -v
 """
+
 import math
 import sys
 import unittest
@@ -20,7 +21,7 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 V, D = 50, 16
 
@@ -28,8 +29,13 @@ V, D = 50, 16
 def eager_head(xe, w, y, loss_chunk):
     T = xe.shape[1]
     nc = max(1, math.ceil(T / loss_chunk))
-    return sum(client.cross_entropy._chunk_ce(xe[:, i:i + loss_chunk], w, y[:, i:i + loss_chunk], pos_step=loss_chunk)
-               for i in range(0, T, loss_chunk)) / nc
+    return (
+        sum(
+            client.cross_entropy._chunk_ce(xe[:, i : i + loss_chunk], w, y[:, i : i + loss_chunk], pos_step=loss_chunk)
+            for i in range(0, T, loss_chunk)
+        )
+        / nc
+    )
 
 
 def inputs(B=2, T=300, seed=0, device="cpu", w_dtype=torch.float32):
@@ -51,7 +57,7 @@ def run(fn, xe, w, y, loss_chunk, scale=1.0, w_grad=True):
 class FusedHeadTest(unittest.TestCase):
     def setUp(self):
         self._vocab = client.config.VOCAB_SIZE
-        client.config.VOCAB_SIZE = V          # _chunk_ce reshapes logits by the module constant
+        client.config.VOCAB_SIZE = V  # _chunk_ce reshapes logits by the module constant
 
     def tearDown(self):
         client.config.VOCAB_SIZE = self._vocab
@@ -71,8 +77,10 @@ class FusedHeadTest(unittest.TestCase):
 
     def test_upstream_gradient_scales_the_stored_gradients(self):
         xe, w, y = inputs()
-        self.assertMatches(run(client.cross_entropy._fused_head_loss, xe, w, y, 128, scale=3.5),
-                           run(eager_head, xe, w, y, 128, scale=3.5))
+        self.assertMatches(
+            run(client.cross_entropy._fused_head_loss, xe, w, y, 128, scale=3.5),
+            run(eager_head, xe, w, y, 128, scale=3.5),
+        )
 
     def test_tied_weight_collects_embedding_and_head_gradients(self):
         _, w, y = inputs()
@@ -84,8 +92,9 @@ class FusedHeadTest(unittest.TestCase):
             fn(xe, ww, y, 128).backward()
             return ww.grad
 
-        torch.testing.assert_close(with_embedding(client.cross_entropy._fused_head_loss), with_embedding(eager_head),
-                                   atol=1e-5, rtol=1e-4)
+        torch.testing.assert_close(
+            with_embedding(client.cross_entropy._fused_head_loss), with_embedding(eager_head), atol=1e-5, rtol=1e-4
+        )
 
     def test_frozen_weight_gets_no_gradient(self):
         xe, w, y = inputs()
@@ -110,7 +119,7 @@ class FusedHeadTest(unittest.TestCase):
 
     @unittest.skipUnless(torch.backends.mps.is_available(), "needs MPS (split-K input gradient)")
     def test_matches_eager_on_mps(self):
-        client.config.VOCAB_SIZE = 40_000     # more than one split-K slice
+        client.config.VOCAB_SIZE = 40_000  # more than one split-K slice
         g = torch.Generator().manual_seed(1)
         xe = torch.randn(2, 256, 64, generator=g).to("mps")
         w = (torch.randn(40_000, 64, generator=g) * 0.05).to("mps")

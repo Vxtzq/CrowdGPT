@@ -1,6 +1,5 @@
 """The texts the terminal dashboard shows for each status and overlay."""
 
-
 _TUI_STATUS = {
     "idle": ("Idle", "dim"),
     "waiting": ("Waiting for coordinator", "yellow"),

@@ -7,20 +7,18 @@ no external packages required), plus PyTorch tensor roundtrips when PyTorch is a
 
 from __future__ import annotations
 
-import importlib
-import json
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from crowdgpt.hivemind import bridge as hb  # noqa: E402
-from crowdgpt.hivemind import loss_check as lc  # noqa: E402
-from crowdgpt.hivemind import loss_check_service as lcs  # noqa: E402
+from crowdgpt.hivemind import bridge as hb
+from crowdgpt.hivemind import loss_check as lc
+from crowdgpt.hivemind import loss_check_service as lcs
 
 
 class TestHiveMindBridgeStdlib(unittest.TestCase):

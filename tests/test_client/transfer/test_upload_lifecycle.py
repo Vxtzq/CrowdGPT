@@ -6,6 +6,7 @@ round-cutoff helpers in client.py. No network, credentials, GPU, or display serv
 
     python -m unittest discover -s tests -p test_upload_lifecycle.py -v
 """
+
 import sys
 import tempfile
 import threading
@@ -172,16 +173,18 @@ def _install_real_gui_window(testcase):
     window = FakeWindow()
     create = mock.MagicMock(return_value=window)
     testcase.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
-    with mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT), \
-         mock.patch.multiple(client.device_state, _GUI_MODE=False), \
-         mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
-         mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
-         mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT), \
-         mock.patch.multiple(client.update_policy, _idle_update_start=mock.DEFAULT), \
-         mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
-         mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
-         mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=tcr._TEMPLATE)), \
-         mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
+    with (
+        mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT),
+        mock.patch.multiple(client.device_state, _GUI_MODE=False),
+        mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT),
+        mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT),
+        mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT),
+        mock.patch.multiple(client.update_policy, _idle_update_start=mock.DEFAULT),
+        mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT),
+        mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT),
+        mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=tcr._TEMPLATE)),
+        mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create),
+    ):
         rc = client.gui.run_gui(tcr._parse())
     testcase.assertEqual(rc, 0)
     testcase.assertEqual(len(window.events.closing), 1, "run_gui must register one closing handler")
@@ -221,13 +224,27 @@ class RoundCutoffWithSyntheticClock(unittest.TestCase):
             self.assertTrue(client.heartbeat._round_at_upload_cutoff(coord.round_status()))
 
         # Decimal-hour rounding tolerance (1e-9 h ~= 3.6 us) and invalid payloads
-        self.assertTrue(client.heartbeat._round_at_upload_cutoff(
-            {"max_round_hours": 2.0, "round_elapsed_hours": 2.0 - (client.heartbeat.ROUND_UPLOAD_RESERVE_MIN / 60 + 5e-10)}
-        ))
-        self.assertFalse(client.heartbeat._round_at_upload_cutoff(
-            {"max_round_hours": 2.0, "round_elapsed_hours": 2.0 - (client.heartbeat.ROUND_UPLOAD_RESERVE_MIN / 60 + 1e-6)}
-        ))
-        for invalid in ({}, {"max_round_hours": None, "round_elapsed_hours": 0}, {"max_round_hours": "nan", "round_elapsed_hours": 0}):
+        self.assertTrue(
+            client.heartbeat._round_at_upload_cutoff(
+                {
+                    "max_round_hours": 2.0,
+                    "round_elapsed_hours": 2.0 - (client.heartbeat.ROUND_UPLOAD_RESERVE_MIN / 60 + 5e-10),
+                }
+            )
+        )
+        self.assertFalse(
+            client.heartbeat._round_at_upload_cutoff(
+                {
+                    "max_round_hours": 2.0,
+                    "round_elapsed_hours": 2.0 - (client.heartbeat.ROUND_UPLOAD_RESERVE_MIN / 60 + 1e-6),
+                }
+            )
+        )
+        for invalid in (
+            {},
+            {"max_round_hours": None, "round_elapsed_hours": 0},
+            {"max_round_hours": "nan", "round_elapsed_hours": 0},
+        ):
             self.assertFalse(client.heartbeat._round_at_upload_cutoff(invalid))
 
     def _run_one_heartbeat_pass(self, coord):
@@ -279,8 +296,10 @@ class RoundCutoffWithSyntheticClock(unittest.TestCase):
         # Before deadline (116 min): starts round 1 immediately
         clock.advance_minutes(116)
         emit_before = tcr._Events()
-        with mock.patch.object(client.time, "sleep", side_effect=clock.sleep), \
-             mock.patch.object(client.requests, "get", side_effect=coord.requests_get):
+        with (
+            mock.patch.object(client.time, "sleep", side_effect=clock.sleep),
+            mock.patch.object(client.requests, "get", side_effect=coord.requests_get),
+        ):
             st = client.round_wait.wait_for_round(tcr.SERVER, {}, threading.Event(), emit_before)
         self.assertEqual(st["current_round"], 1)
         self.assertEqual(clock.sleeps, [])
@@ -289,8 +308,10 @@ class RoundCutoffWithSyntheticClock(unittest.TestCase):
         # At deadline (117 min) through after deadline (117.5..119.5 min) until round 2 (120 min)
         clock.advance_minutes(1)
         emit_wait = tcr._Events()
-        with mock.patch.object(client.time, "sleep", side_effect=clock.sleep), \
-             mock.patch.object(client.requests, "get", side_effect=coord.requests_get):
+        with (
+            mock.patch.object(client.time, "sleep", side_effect=clock.sleep),
+            mock.patch.object(client.requests, "get", side_effect=coord.requests_get),
+        ):
             st_next = client.round_wait.wait_for_round(tcr.SERVER, {}, threading.Event(), emit_wait)
         self.assertEqual(st_next["current_round"], 2)
         # wait_for_round polls every 30s in prod; elapsed at return can
@@ -348,8 +369,10 @@ class DesktopCloseDuringUpload(unittest.TestCase):
 
         self._start_fake_upload(task_id="active-upload")
 
-        with mock.patch.object(api, "emit", side_effect=spy_emit), \
-             mock.patch.object(client.upload, "_join_upload", side_effect=spy_join):
+        with (
+            mock.patch.object(api, "emit", side_effect=spy_emit),
+            mock.patch.object(client.upload, "_join_upload", side_effect=spy_join),
+        ):
             # First close request while upload is active must veto closing and leave window available.
             self.assertFalse(window.request_close())
             self.assertTrue(join_entered.wait(5.0), "drain thread never entered _join_upload()")
@@ -390,8 +413,10 @@ class DesktopCloseDuringUpload(unittest.TestCase):
         self.assertTrue(self.uploader.completed.is_set())
         self.assertFalse(client.upload._upload_active())
 
-        with mock.patch.object(api, "emit", side_effect=spy_emit), \
-             mock.patch.object(client.upload, "_join_upload", wraps=client.upload._join_upload) as join_spy:
+        with (
+            mock.patch.object(api, "emit", side_effect=spy_emit),
+            mock.patch.object(client.upload, "_join_upload", wraps=client.upload._join_upload) as join_spy,
+        ):
             self.assertTrue(window.request_close())
 
         join_spy.assert_not_called()
@@ -485,7 +510,6 @@ class RoundCutoffAndDesktopCloseSeparatePaths(unittest.TestCase):
         self.assertFalse(client.upload._upload_active())
         self.assertFalse(window.available)
         self.assertEqual(window.destroy_count, 1)
-
 
 
 if __name__ == "__main__":

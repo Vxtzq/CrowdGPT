@@ -1,17 +1,17 @@
 """The runtime paradigm switch: selection, preparation, stepping."""
+
 from __future__ import annotations
 
 import sys
-from pathlib import Path
-
 import unittest
+from pathlib import Path
 
 # The repo's CI job is deliberately standard-library only (no pytest, no torch),
 # and runs `python -m unittest discover`. Skip this module there instead of
 # erroring on import; the tests run under pytest locally and in any env with deps.
 try:  # pragma: no cover - depends on the environment, not on the code
-    import pytest  # noqa: F401
-    import torch  # noqa: F401
+    import pytest
+    import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
 import pytest
@@ -20,17 +20,24 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 
-from crowdgpt.client.training.paradigms.registry import (PARADIGMS, PENDING, Paradigm, ParadigmConfig,
-                            ParadigmError, merge_and_restart, select)
-from support.fake_models import _FakeModel, _batch
+from support.fake_models import _batch, _FakeModel
+
+from crowdgpt.client.training.paradigms.registry import (
+    PARADIGMS,
+    PENDING,
+    Paradigm,
+    ParadigmConfig,
+    ParadigmError,
+    merge_and_restart,
+    select,
+)
 
 
 class _Forwarding(_FakeModel):
     """The fake model plus the forward backprop needs."""
 
     def forward(self, idx):
-        return torch.nn.functional.linear(
-            self.ln_f(self.run_blocks(self.embed(idx))), self.head_weight())
+        return torch.nn.functional.linear(self.ln_f(self.run_blocks(self.embed(idx))), self.head_weight())
 
 
 def test_defaults_to_backprop_and_keeps_every_parameter():
