@@ -36,15 +36,16 @@ def encode(model, iw, iew, task_fields, submit_extra, emit):
     if _codec == "sparse":
         # Built before the header: the server needs `baseBytes` to find the engram tail,
         # and the length is only known once the entries exist.
+        # Each task starts from a fresh server base and resets error feedback (see
+        # sparse_delta._sparse_reset_feedback), so passing None avoids allocating and
+        # writing a ~1.3 GB residual buffer that is never read on the next task.
         if protected:
             _block, _sparse_stats = sparse_delta._spk2_base_block(
-                model, iw, _sparse_cfg, sparse_delta._spk2_residual(spk3.COMPACT), protect=True)
+                model, iw, _sparse_cfg, None, protect=True)
         elif delta_codec.SPARSE_CONTAINER == "sk2":
-            _block, _sparse_stats = sparse_delta._spk2_base_block(model, iw, _sparse_cfg,
-                                                     sparse_delta._spk2_residual(int(iw.numel())))
+            _block, _sparse_stats = sparse_delta._spk2_base_block(model, iw, _sparse_cfg, None)
         else:
-            _block, _sparse_stats = sparse_delta._sparse_base_block(model, iw, _sparse_cfg,
-                                                       sparse_delta._SPARSE["feedback"])
+            _block, _sparse_stats = sparse_delta._sparse_base_block(model, iw, _sparse_cfg, None)
         _base_meta = {"baseCodec": "sparse", "baseBytes": len(_block),
                       "baseCount": _sparse_stats["emitted"]}
     meta = {**task_fields, "loraRank": 0, "isDelta": True, "weightFormat": "bf16", "hasEngram": has_engram, "engramSparseCount": engram_sparse_count, "engramCodec": _engram_codec, "deltaCodec": _codec, **_base_meta, **submit_extra}

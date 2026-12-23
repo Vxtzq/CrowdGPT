@@ -8,29 +8,13 @@ from crowdgpt.client.model import param_layout
 log = logging.getLogger("client")
 
 
-# Sparse-delta state, kept for the life of the process: the error-feedback
-# residual is only correct if it survives between rounds (that is the whole point).
+# Cached sparse-delta config and optional per-process feedback containers.
+# Task encoding passes residual/feedback=None because each task starts from a fresh base.
 _SPARSE = {"feedback": None, "cfg": None, "key": ("unset",), "residual": None}
 
 
-def _spk2_residual(total):
-    """Flat fp16 error-feedback buffer, allocated once and kept for the process.
-
-    fp16 rather than bf16: the residual holds small numbers (a fraction of one round's
-    delta) and fp16 has three more mantissa bits exactly where they are needed, at the same
-    2 bytes. It is flat, not a per-parameter dict, because the chunk-wise codec rewrites
-    arbitrary 4096-position windows of the flat vector — windows that straddle parameters,
-    which a name-keyed dict cannot address.
-    """
-    r = _SPARSE.get("residual")
-    if r is None or r.size != total:
-        _SPARSE["residual"] = r = np.zeros(int(total), dtype=np.float16)
-        print(f"🔻 Sparse error feedback: {r.size * 2 / 1024 ** 3:.2f} GB fp16 residual")
-    return r
-
-
 def _sparse_reset_feedback():
-    """Drop the residual at the start of every task.
+    """Drop any residual at the start of every task.
 
     Each task starts from a fresh server base and a fresh chunk, so the unsent part of the
     previous task's delta is relative to another base and unrelated data. Carrying it into
@@ -39,8 +23,7 @@ def _sparse_reset_feedback():
     false flag (same tokens, same steps, cos ~0.07). The codec encodes a task once, so
     there is no second round in which the residual could legitimately correct anything.
     """
-    r = _SPARSE.get("residual")
-    if r is not None: r.fill(0)
+    _SPARSE["residual"] = None
     try:
         from crowdgpt.client.transfer import sparse as crowd_sparse
         _SPARSE["feedback"] = crowd_sparse.ErrorFeedback()
@@ -92,11 +75,12 @@ def _sparse_base_block(model, iw_bf16, cfg, feedback):
     Returns ``(block_bytes, stats)``. Every entry carries a **global** index into
     the flat server vector so the server can `index_add_` straight into the weights
     it already holds: it never builds a dense 1.3 GB delta on the receive side.
-    With ``cfg.error_feedback`` the dropped mass goes back into ``feedback`` and is
-    added to this tensor's next delta, which is what keeps the codec unbiased instead
-    of merely small.
+    When ``feedback`` is provided and ``cfg.error_feedback`` is true, the dropped mass
+    goes back into ``feedback`` and is added to this tensor's next delta, which is what
+    keeps the codec unbiased instead of merely small.
     """
     from crowdgpt.client.transfer import sparse as crowd_sparse
+    use_feedback = bool(cfg.error_feedback and feedback is not None)
     lora = param_layout._lora_layers(model)
     o = 0; pairs = []
     total_abs = sent_abs = 0.0; coords = 0; emitted = 0
@@ -109,9 +93,9 @@ def _sparse_base_block(model, iw_bf16, cfg, feedback):
             if mod is not None:
                 cur = cur + mod.delta_weight().detach().reshape(-1).to('cpu', torch.float32)
         d = cur - iw_bf16[o:o + s].float()
-        if cfg.error_feedback: d = feedback.correct(n, d)
+        if use_feedback: d = feedback.correct(n, d)
         idx, val = crowd_sparse.select(d, cfg)
-        if cfg.error_feedback:
+        if use_feedback:
             kept = torch.zeros(s, dtype=torch.float32); kept[idx] = val
             feedback.keep(n, d - kept)
         total_abs += float(d.abs().sum()); sent_abs += float(val.abs().sum())
@@ -122,7 +106,7 @@ def _sparse_base_block(model, iw_bf16, cfg, feedback):
         raise RuntimeError(f"delta size mismatch: {o} vs {iw_bf16.numel()}")
     stats = {"emitted": emitted, "coords": coords,
              "mass": total_abs, "massSent": sent_abs,
-             "feedbackBytes": feedback.bytes()}
+             "feedbackBytes": feedback.bytes() if feedback is not None else 0}
     return crowd_sparse.encode_block(pairs, o), stats
 
 
@@ -134,8 +118,9 @@ def _spk2_base_block(model, iw_bf16, cfg, residual, *, protect=False):
     add up to `iw.numel()`, so a layout regression fails loudly here instead of shipping a
     delta whose coordinates belong to other weights.
 
-    ``residual`` is the flat fp16 error-feedback buffer; the writer adds it before selection
-    and rewrites it as `delta - dequantized`, which is the paper's line 15 (`e ← e + Δ − Δ̂`).
+    ``residual`` is an optional flat fp16 error-feedback buffer (or ``None``); when
+    provided, the writer adds it before selection and rewrites it as
+    `delta - dequantized`, which is the paper's line 15 (`e ← e + Δ − Δ̂`).
     """
     from crowdgpt.client.transfer import spk2 as crowd_sparse
     if protect:
@@ -154,7 +139,7 @@ def _spk2_base_block(model, iw_bf16, cfg, residual, *, protect=False):
         log.warning("crowdgpt/client/transfer/spk2.py has no SPK2Writer (an older copy of the module) — sending "
                     "SK1 instead of SK2. Copy crowdgpt/client/transfer/sparse.py from the repository for the 2-bit "
                     "codec.")
-        return _sparse_base_block(model, iw_bf16, cfg, _SPARSE["feedback"])
+        return _sparse_base_block(model, iw_bf16, cfg, None if residual is None else _SPARSE["feedback"])
     lora = param_layout._lora_layers(model)
     total = int(iw_bf16.numel())
     w = crowd_sparse.SPK2Writer(spk3.COMPACT if protect else total, cfg.frac, residual=residual)
