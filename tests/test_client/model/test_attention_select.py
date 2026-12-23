@@ -249,6 +249,33 @@ class SelectTest(_Clean):
     def test_probe_accepts_correct_gradients_at_length(self):
         client.kernel_select._attn_probe("sdpa", CPU, 1024, torch.float32)
 
+    def test_probe_gradient_length_aligns_to_mlx_backward_block(self):
+        # _attn_mlx_metal only runs its own backward above _MX_BLOCK when T % _MX_BLOCK == 0;
+        # an unaligned length like 640 silently delegated to _attn_flash_metal and skipped the check.
+        block = client.kernels._MX_BLOCK
+        seen_grad_lengths = []
+
+        class BadAlignedBackward(torch.autograd.Function):
+            @staticmethod
+            def forward(ctx, x):
+                return x.view_as(x)
+
+            @staticmethod
+            def backward(ctx, g):
+                return g * 1.1
+
+        def mlx_gated_kernel(q, k, v):
+            t = q.size(2)
+            if t > block and t % block == 0:
+                seen_grad_lengths.append(t)
+                return client.kernels._attn_sdpa(*(BadAlignedBackward.apply(x) for x in (q, k, v)))
+            return client.kernels._attn_sdpa(q, k, v)
+
+        with mock.patch.dict(client.kernels._ATTN_KERNELS, {"sdpa": mlx_gated_kernel}):
+            with self.assertRaisesRegex(ValueError, "gradient"):
+                client.kernel_select._attn_probe("sdpa", CPU, 2048, torch.float32)
+        self.assertEqual(seen_grad_lengths, [2 * block])
+
 
 class ForwardTest(_Clean):
     def _attn(self):
