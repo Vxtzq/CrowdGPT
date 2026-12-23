@@ -3,7 +3,7 @@ import os, sys, threading
 import torch
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import hardware, offload_plan
+from crowdgpt.client.device import device_state, offload_plan
 from crowdgpt.client.model import kernels
 
 
@@ -19,9 +19,11 @@ def _activity_env_float(name, default, minv):
 
 def _current_accel_index():
     try:
-        td = hardware.train_device
-        if td is not None and getattr(td, "index", None) is not None:
-            return int(td.index)
+        td = device_state.train_device
+        if td is not None and getattr(td, "type", None) == "cuda":
+            idx = getattr(td, "index", None)
+            if isinstance(idx, int) and not isinstance(idx, bool):
+                return idx
     except Exception:
         pass
     try:
@@ -54,6 +56,7 @@ class UserActivityMonitor:
         # consecutive busy samples before pausing (default 20 x 6 s = ~2 min), so a short CPU spike does not stop training
         self.samples_needed = int(_activity_env_float("CROWDGPT_ACTIVITY_PAUSE_SAMPLES", 20, 1))
         self._vram_base = None
+        self._vram_idx = None
         self._stop = threading.Event()
         self._proc = None
         self._busy_streak = 0
@@ -114,8 +117,18 @@ class UserActivityMonitor:
         except Exception:
             pass
         try:
-            if torch.cuda.is_available():
+            td = device_state.train_device
+            tb = device_state.train_backend
+            on_cuda = ((td is None or getattr(td, "type", None) == "cuda")
+                       and tb in (None, "CUDA", "ROCM"))
+            if not on_cuda:
+                self._vram_idx = None
+                self._vram_base = None
+            elif torch.cuda.is_available():
                 idx = _current_accel_index()
+                if idx != self._vram_idx:
+                    self._vram_idx = idx
+                    self._vram_base = None
                 free, total = torch.cuda.mem_get_info(idx)
                 other = (total - free) - int(torch.cuda.memory_reserved(idx))
                 # "other" always contains the CUDA context and the desktop (browser, compositor), which are there before
