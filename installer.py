@@ -830,7 +830,12 @@ window.onFinish = function(ok, title, body, canRelaunch) {
       for (const id of Object.keys(state.steps)) state.steps[id] = { status: 'pending', detail: '' };
       state.done = false; state.failed = false;
       renderSteps();
-      window.pywebview.api.start_install(state.mode || 'full', LANG);
+      setSubtitle(t(state.mode === 'uninstall' ? 'sub_uninstall' : (state.mode === 'flash' ? 'sub_burn' : 'sub_check')));
+      if (state.mode === 'uninstall') {
+        window.pywebview.api.start_uninstall(LANG);
+      } else {
+        window.pywebview.api.start_install(state.mode || 'full', LANG);
+      }
     };
     acts.appendChild(retry);
   }
@@ -1829,9 +1834,26 @@ class InstallerAPI:
             self._flush_logs_locked()
 
     def _log_flusher_loop(self):
-        while not self.finished and not self.cancelled:
-            time.sleep(0.15)
-            self._flush_logs()
+        lock = getattr(self, "_log_lock", None)
+        try:
+            while True:
+                if lock is not None:
+                    with lock:
+                        if self.finished or self.cancelled:
+                            self._log_flusher_started = False
+                            return
+                elif self.finished or self.cancelled:
+                    self._log_flusher_started = False
+                    return
+                time.sleep(0.15)
+                self._flush_logs()
+        except BaseException:
+            if lock is not None:
+                with lock:
+                    self._log_flusher_started = False
+            else:
+                self._log_flusher_started = False
+            raise
 
     def step(self, step_id, status, detail=""):
         self._js(f"window.onStep({json.dumps(step_id)}, {json.dumps(status)}, {json.dumps(detail)})")
@@ -1848,16 +1870,22 @@ class InstallerAPI:
     def finish(self, ok, title, body="", can_relaunch=False):
         self._flush_logs()
         self.ok = bool(ok)
-        try:
-            if self.headless:
+        if self.headless:
+            try:
                 print(f"\n{'[DONE]' if ok else '[FAILED]'} {title}", flush=True)
                 if body:
                     print(body, flush=True)
-                return
-            self._js(f"window.onFinish({str(ok).lower()}, "
-                     f"{json.dumps(title)}, {json.dumps(body)}, {str(can_relaunch).lower()})")
-        finally:
+            finally:
+                self.finished = True
+            return
+        lock = getattr(self, "_log_lock", None)
+        if lock is not None:
+            with lock:
+                self.finished = True
+        else:
             self.finished = True
+        self._js(f"window.onFinish({str(ok).lower()}, "
+                 f"{json.dumps(title)}, {json.dumps(body)}, {str(can_relaunch).lower()})")
 
     # ---------- Process runner ----------
     def run(self, cmd, cwd=None, env=None, check=True, kind=""):
@@ -1899,18 +1927,44 @@ class InstallerAPI:
             raise RuntimeError(f"Command failed (exit {rc}): {' '.join(str(c) for c in cmd)}")
         return rc
 
+    def _prepare_run(self):
+        lock = getattr(self, "_log_lock", None)
+
+        def _reset_and_check():
+            self.cancelled = False
+            self.finished = False
+            self.ok = False
+            need_flusher = (
+                not getattr(self, "_log_flusher_started", False)
+                and not getattr(self, "headless", False)
+            )
+            if need_flusher:
+                self._log_flusher_started = True
+            return need_flusher
+
+        if lock is not None:
+            with lock:
+                start_flusher = _reset_and_check()
+        else:
+            start_flusher = _reset_and_check()
+        if start_flusher:
+            try:
+                threading.Thread(target=self._log_flusher_loop, daemon=True).start()
+            except BaseException:
+                if lock is not None:
+                    with lock:
+                        self._log_flusher_started = False
+                else:
+                    self._log_flusher_started = False
+                raise
+
     # ---------- Public API ----------
     def start_install(self, mode=None, lang=None):
         if mode:
             self.mode = _normalize_mode(mode)
         if lang:
             self.set_language(lang)
-        self.cancelled = False
-        self.finished = False
-        self.ok = False
-        if not self._log_flusher_started and not getattr(self, "headless", False):
-            self._log_flusher_started = True
-            threading.Thread(target=self._log_flusher_loop, daemon=True).start()
+        self._prepare_run()
         worker = threading.Thread(target=self._run_install, daemon=True)
         self._worker = worker
         worker.start()
@@ -1926,12 +1980,7 @@ class InstallerAPI:
     def start_uninstall(self, lang=None):
         if lang:
             self.set_language(lang)
-        self.cancelled = False
-        self.finished = False
-        self.ok = False
-        if not self._log_flusher_started and not getattr(self, "headless", False):
-            self._log_flusher_started = True
-            threading.Thread(target=self._log_flusher_loop, daemon=True).start()
+        self._prepare_run()
         worker = threading.Thread(target=self._run_uninstall, daemon=True)
         self._worker = worker
         worker.start()
