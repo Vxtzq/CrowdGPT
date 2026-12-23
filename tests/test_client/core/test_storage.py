@@ -2,6 +2,7 @@
 import os
 import stat
 import tempfile
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -99,6 +100,64 @@ class WritePrivateAtomicTest(unittest.TestCase):
                     os.chdir(orig_cwd)
                 self.assertEqual((Path(tmp) / "bare.json").read_text(encoding="utf-8"), "relative-ok")
                 self.assertEqual([p.name for p in Path(tmp).iterdir()], ["bare.json"])
+
+    def test_retries_permission_error_on_windows_until_replace_succeeds(self):
+        real_replace = os.replace
+        for name, mod, fn in self._targets():
+            with self.subTest(impl=name), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "auth_token.json"
+                path.write_text("old-token", encoding="utf-8")
+                attempts = []
+
+                def flaky_replace(src, dst):
+                    attempts.append((src, dst))
+                    if len(attempts) < 3:
+                        raise PermissionError("sharing violation")
+                    return real_replace(src, dst)
+
+                fake_os = types.SimpleNamespace(**{**vars(os), "name": "nt", "replace": flaky_replace})
+                with mock.patch.object(mod, "os", fake_os), mock.patch.object(mod.time, "sleep") as sleep_mock:
+                    fn(path, "new-token")
+
+                self.assertEqual(len(attempts), 3)
+                self.assertEqual(sleep_mock.call_args_list, [mock.call(0.05), mock.call(0.1)])
+                self.assertEqual(path.read_text(encoding="utf-8"), "new-token")
+                self.assertEqual([p.name for p in Path(tmp).iterdir()], ["auth_token.json"])
+
+    def test_exhausted_permission_error_on_windows_preserves_target_and_cleans_temp(self):
+        for name, mod, fn in self._targets():
+            with self.subTest(impl=name), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "auth_token.json"
+                path.write_text("keep-token", encoding="utf-8")
+                replace_mock = mock.Mock(side_effect=PermissionError("locked"))
+                fake_os = types.SimpleNamespace(**{**vars(os), "name": "nt", "replace": replace_mock})
+                with mock.patch.object(mod, "os", fake_os), mock.patch.object(mod.time, "sleep") as sleep_mock:
+                    with self.assertRaisesRegex(PermissionError, "locked"):
+                        fn(path, "new-token")
+
+                self.assertEqual(replace_mock.call_count, 5)
+                delays = [call.args[0] for call in sleep_mock.call_args_list]
+                self.assertEqual(len(delays), 4)
+                for got, expected in zip(delays, (0.05, 0.1, 0.15, 0.2)):
+                    self.assertAlmostEqual(got, expected)
+                self.assertEqual(path.read_text(encoding="utf-8"), "keep-token")
+                self.assertEqual([p.name for p in Path(tmp).iterdir()], ["auth_token.json"])
+
+    def test_does_not_retry_permission_error_on_posix(self):
+        for name, mod, fn in self._targets():
+            with self.subTest(impl=name), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "auth_token.json"
+                path.write_text("keep-token", encoding="utf-8")
+                replace_mock = mock.Mock(side_effect=PermissionError("eacces"))
+                fake_os = types.SimpleNamespace(**{**vars(os), "name": "posix", "replace": replace_mock})
+                with mock.patch.object(mod, "os", fake_os), mock.patch.object(mod.time, "sleep") as sleep_mock:
+                    with self.assertRaisesRegex(PermissionError, "eacces"):
+                        fn(path, "new-token")
+
+                self.assertEqual(replace_mock.call_count, 1)
+                sleep_mock.assert_not_called()
+                self.assertEqual(path.read_text(encoding="utf-8"), "keep-token")
+                self.assertEqual([p.name for p in Path(tmp).iterdir()], ["auth_token.json"])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 """Where the client keeps its files: the checkpoints folder, per-worker state folders, private writes, file locks."""
 import os
 import tempfile
+import time
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -54,7 +55,14 @@ def _write_private(path, text):
             os.chmod(tmp_name, 0o600)
         except OSError:
             pass
-        os.replace(tmp_name, str(target))
+        for attempt in range(5):
+            try:
+                os.replace(tmp_name, str(target))
+                break
+            except PermissionError:
+                if os.name != "nt" or attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
     except BaseException:
         try:
             os.unlink(tmp_name)
