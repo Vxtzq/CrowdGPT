@@ -444,6 +444,16 @@ def _attn_flash_metal(q, k, v):
 _MX_TILE = {64: 32, 72: 32, 80: 32, 96: 32, 128: 16}   # head dim -> keys per forward tile (MLX's instantiations)
 _MX_BLOCK = 512                                         # backward block rows; fastest of 256..2048 on M1 Max
 _MX_G = (64, 64, 16, 2, 2)                              # GEMM tiles bm, bn, bk, wm, wn: MLX's fp32 pick on M1/M2 Max
+# Head-dim-wide outputs (the backward's dQ, dK, dV) at a width 64 does not divide, e.g. 96: a 64-wide tile wastes half
+# of its second tile. 32 divides it. M1 Max, prod shape: backward 19.7 -> 16.7 ms (T=2048), 69.1 -> 59.0 ms (T=4096).
+_MX_G_NARROW = (64, 32, 16, 2, 2)
+
+
+def _mx_gemm_tiles(n):
+    """Steel GEMM tiles for an output n columns wide."""
+    return _MX_G_NARROW if n % _MX_G[1] and not n % _MX_G_NARROW[1] else _MX_G
+
+
 _MX_LIBS = {}
 
 
@@ -472,9 +482,9 @@ def _mx_forward(q, k, v):
 def _mx_gemm(a, b, out, M, N, K, ta, tb, lda, ldb, bshape, astr, bstr):
     """out[i] = op(a[i]) @ op(b[i]) over the batch ``bshape`` (row-major; astr/bstr are per-dimension element
     strides), out dense [batch, M, N]. a, b and out may be views: the kernel starts at their first element."""
-    bm, bn, bk, wm, wn = _MX_G
+    bm, bn, bk, wm, wn = tiles = _mx_gemm_tiles(N)
     tn, tm, nb = -(-N // bn), -(-M // bm), math.prod(bshape)
-    key = ("gemm", M, N, K, ta, tb, lda, ldb, tuple(bshape), tuple(astr), tuple(bstr))
+    key = ("gemm", tiles, M, N, K, ta, tb, lda, ldb, tuple(bshape), tuple(astr), tuple(bstr))
     lib = _MX_LIBS.get(key)
     if lib is None:
         ints = lambda xs: ", ".join(str(int(x)) for x in xs)
