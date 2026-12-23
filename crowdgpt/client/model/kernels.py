@@ -440,7 +440,8 @@ def _attn_flash_metal(q, k, v):
 # that accumulate them and sum dK/dV over the query heads sharing a KV head (no copied KV heads).
 # M1 Max, bs 2, seq 2048, 16/4 heads, hd 96: ~26 ms forward+backward vs ~40 for flash_metal (its backward
 # recomputes QK^T in both kernels and runs dK/dV once per query head); +10.8% tok/s end to end.
-# Scratch: three [B*H, 512, 512] fp32 tiles during the backward (~96 MiB at that shape).
+# Scratch: two [bh_g, 512, 512] fp32 tiles during backward (s_buf is reused in-place for P; ~32 MiB at
+# n_grp=2, fitting inside Apple Silicon's SLC).
 # Sources are compiled per shape with torch.mps.compile_shader (function constants and kernel parameters
 # baked in). Default on MPS ahead of flash_metal when the head dim has an MLX tile; the setup check verifies
 # it first, and any shape it does not cover takes flash_metal. Regenerate the sources with
@@ -451,8 +452,549 @@ _MX_TILE = {64: 32, 72: 32, 80: 32, 96: 32, 128: 16}   # head dim -> keys per fo
 _MX_BLOCK = 512                                         # backward block rows; fastest of 256..2048 on M1 Max
 _MX_G = (64, 64, 16, 2, 2)                              # GEMM tiles bm, bn, bk, wm, wn: MLX's fp32 pick on M1/M2 Max
 # Head-dim-wide outputs (the backward's dQ, dK, dV) at a width 64 does not divide, e.g. 96: a 64-wide tile wastes half
-# of its second tile. 32 divides it. M1 Max, prod shape: backward 19.7 -> 16.7 ms (T=2048), 69.1 -> 59.0 ms (T=4096).
+# of its second tile. 32 divides it.
 _MX_G_NARROW = (64, 32, 16, 2, 2)
+_MX_LIBS = {}
+
+_MX_VJP_PREP_SRC = r"""
+#include <metal_stdlib>
+using namespace metal;
+constant constexpr uint H = __H__u;
+constant constexpr uint D = __D__u;
+constant constexpr uint D4 = D / 4;
+constant constexpr uint T = __T__u;
+
+[[max_total_threads_per_threadgroup(256)]]
+kernel void sdpa_vjp_prep(
+    device const float* o, device const float* do_in,
+    device float* g_out, device float* delta_out,
+    uint3 tg [[threadgroup_position_in_grid]],
+    uint3 lid [[thread_position_in_threadgroup]])
+{
+    uint tid = lid.x;
+    uint sg = tid / 32, lane = tid % 32;
+    uint t = tg.x * 8 + sg, h = tg.y, b = tg.z;
+    if (t >= T) return;
+    uint in_off = ((b * T + t) * H + h) * D;
+    uint out_off = ((b * H + h) * T + t) * D;
+    float4 d4 = (lane < D4) ? ((device const float4*)(do_in + in_off))[lane] : float4(0.0f);
+    float4 o4 = (lane < D4) ? ((device const float4*)(o + in_off))[lane] : float4(0.0f);
+    float s = simd_sum(dot(d4, o4));
+    if (lane < D4) ((device float4*)(g_out + out_off))[lane] = d4;
+    if (lane == 0) delta_out[(b * H + h) * T + t] = s;
+}
+"""
+
+# Fused backward kernels for head_dim=96, bl % 64 == 0:
+#   - bwd_fused_p_64x64 / bwd_fused_ds_64x64 fuse P=exp2(fma(QK^T,scale*log2e,-lse*log2e)) and
+#     dS=P*(dOV^T-delta)*scale into the GEMM epilogues (eliminating sdpa_vjp_ds and S/dP traffic,
+#     with upper-triangle early-exit on diagonal blocks).
+#   - bwd_nn_64x48 / bwd_tn_64x48 use direct Morton float2 loads (avoiding simdgroup_load's sr58
+#     inner-loop tax) and skip zero triangular K-blocks on diagonal tiles.
+_MX_BWD_V4_SRC = r"""
+#include <metal_stdlib>
+#include <metal_simdgroup_matrix>
+using namespace metal;
+typedef simdgroup_matrix<float, 8, 8> M8;
+
+constant constexpr float LOG2E = 1.4426950408889634f;
+constant constexpr uint BL = __BL__u;
+constant constexpr uint D = __D__u;
+constant constexpr uint T_LEN = __T__u;
+constant constexpr uint G_REP = __G__u;
+
+inline M8 ld_m8(threadgroup const float* base, uint off) {
+    M8 m;
+    float2 v = *(threadgroup const float2*)(base + off);
+    m.thread_elements()[0] = v.x;
+    m.thread_elements()[1] = v.y;
+    return m;
+}
+inline M8 ld_m8_t(threadgroup const float* base, uint off, uint ld) {
+    M8 m;
+    m.thread_elements()[0] = base[off];
+    m.thread_elements()[1] = base[off + ld];
+    return m;
+}
+inline float2 ld_dev2(device const float* p) { return *(device const float2*)p; }
+inline void   st_dev2(device float* p, float2 v) { *(device float2*)p = v; }
+
+struct FusedTileMeta {
+    uint i0, j0;
+    float scale;
+    uint is_diag;
+};
+
+[[max_total_threads_per_threadgroup(128)]]
+kernel void bwd_fused_p_64x64(
+    device const float* Q,
+    device const float* K,
+    device const float* lse,
+    device float* P_out,
+    constant FusedTileMeta& meta,
+    uint3 tgp [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]],
+    ushort lane [[thread_index_in_simdgroup]])
+{
+    constexpr uint S_LD = 20;
+    threadgroup float As[64 * S_LD];
+    threadgroup float Bs[64 * S_LD];
+
+    uint m0 = tgp.y * 64, n0 = tgp.x * 64, bh = tgp.z;
+    uint g_id = bh / G_REP;
+
+    ushort qid = lane >> 2;
+    ushort fr = (qid & 4) + ((lane >> 1) & 3);
+    ushort fc = ((qid & 2) << 1) + ((lane & 1) << 1);
+    uint sm = (sg >> 1) * 32;
+    uint sn = (sg & 1)  * 32;
+
+    device float* Dp = P_out + bh * (BL * BL) + (m0 + sm + fr) * BL + (n0 + sn + fc);
+
+    if (meta.is_diag && n0 >= m0 + 64) {
+        float2 z = float2(0.0f);
+        st_dev2(Dp +  0 * BL +  0, z); st_dev2(Dp +  0 * BL +  8, z); st_dev2(Dp +  0 * BL + 16, z); st_dev2(Dp +  0 * BL + 24, z);
+        st_dev2(Dp +  8 * BL +  0, z); st_dev2(Dp +  8 * BL +  8, z); st_dev2(Dp +  8 * BL + 16, z); st_dev2(Dp +  8 * BL + 24, z);
+        st_dev2(Dp + 16 * BL +  0, z); st_dev2(Dp + 16 * BL +  8, z); st_dev2(Dp + 16 * BL + 16, z); st_dev2(Dp + 16 * BL + 24, z);
+        st_dev2(Dp + 24 * BL +  0, z); st_dev2(Dp + 24 * BL +  8, z); st_dev2(Dp + 24 * BL + 16, z); st_dev2(Dp + 24 * BL + 24, z);
+        return;
+    }
+
+    device const float* Ap = Q + bh * (T_LEN * D) + m0 * D;
+    device const float* Bp = K + g_id * (T_LEN * D) + n0 * D;
+
+    threadgroup const float* a_sm = As + (sm + fr) * S_LD + fc;
+    threadgroup const float* b_sm = Bs + (sn + fc) * S_LD + fr;
+
+    uint r = tid >> 2, c4 = tid & 3;
+    device const float4* Ap0 = (device const float4*)(Ap + r * D) + c4;
+    device const float4* Bp0 = (device const float4*)(Bp + r * D) + c4;
+    threadgroup float4* as_p0 = (threadgroup float4*)(As + r * S_LD + c4 * 4);
+    threadgroup float4* bs_p0 = (threadgroup float4*)(Bs + r * S_LD + c4 * 4);
+
+    M8 C00(0), C01(0), C02(0), C03(0);
+    M8 C10(0), C11(0), C12(0), C13(0);
+    M8 C20(0), C21(0), C22(0), C23(0);
+    M8 C30(0), C31(0), C32(0), C33(0);
+
+    for (uint k = 0; k < D; k += 16) {
+        as_p0[0] = Ap0[0]; as_p0[32 * (S_LD / 4)] = Ap0[32 * (D / 4)];
+        bs_p0[0] = Bp0[0]; bs_p0[32 * (S_LD / 4)] = Bp0[32 * (D / 4)];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        #pragma unroll
+        for (uint kk = 0; kk < 16; kk += 8) {
+            M8 Ma0 = ld_m8(a_sm,  0 * S_LD + kk);
+            M8 Ma1 = ld_m8(a_sm,  8 * S_LD + kk);
+            M8 Ma2 = ld_m8(a_sm, 16 * S_LD + kk);
+            M8 Ma3 = ld_m8(a_sm, 24 * S_LD + kk);
+            M8 Mb0 = ld_m8_t(b_sm,  0 * S_LD + kk, S_LD);
+            M8 Mb1 = ld_m8_t(b_sm,  8 * S_LD + kk, S_LD);
+            M8 Mb2 = ld_m8_t(b_sm, 16 * S_LD + kk, S_LD);
+            M8 Mb3 = ld_m8_t(b_sm, 24 * S_LD + kk, S_LD);
+            simdgroup_multiply_accumulate(C00, Ma0, Mb0, C00);
+            simdgroup_multiply_accumulate(C01, Ma0, Mb1, C01);
+            simdgroup_multiply_accumulate(C02, Ma0, Mb2, C02);
+            simdgroup_multiply_accumulate(C03, Ma0, Mb3, C03);
+            simdgroup_multiply_accumulate(C10, Ma1, Mb0, C10);
+            simdgroup_multiply_accumulate(C11, Ma1, Mb1, C11);
+            simdgroup_multiply_accumulate(C12, Ma1, Mb2, C12);
+            simdgroup_multiply_accumulate(C13, Ma1, Mb3, C13);
+            simdgroup_multiply_accumulate(C20, Ma2, Mb0, C20);
+            simdgroup_multiply_accumulate(C21, Ma2, Mb1, C21);
+            simdgroup_multiply_accumulate(C22, Ma2, Mb2, C22);
+            simdgroup_multiply_accumulate(C23, Ma2, Mb3, C23);
+            simdgroup_multiply_accumulate(C30, Ma3, Mb0, C30);
+            simdgroup_multiply_accumulate(C31, Ma3, Mb1, C31);
+            simdgroup_multiply_accumulate(C32, Ma3, Mb2, C32);
+            simdgroup_multiply_accumulate(C33, Ma3, Mb3, C33);
+        }
+        Ap0 += 4;
+        Bp0 += 4;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    uint lbase = bh * T_LEN + meta.i0 + m0 + sm + fr;
+    float s_l2e = meta.scale * LOG2E;
+    float nl0 = -lse[lbase +  0] * LOG2E;
+    float nl1 = -lse[lbase +  8] * LOG2E;
+    float nl2 = -lse[lbase + 16] * LOG2E;
+    float nl3 = -lse[lbase + 24] * LOG2E;
+
+    if (!meta.is_diag || (n0 + 64 <= m0)) {
+        #define ST_P(C, ro, co, nl) { \
+            float2 v = float2(C.thread_elements()[0], C.thread_elements()[1]); \
+            st_dev2(Dp + (ro) * BL + (co), exp2(fma(v, s_l2e, nl))); \
+        }
+        ST_P(C00,  0,  0, nl0); ST_P(C01,  0,  8, nl0); ST_P(C02,  0, 16, nl0); ST_P(C03,  0, 24, nl0);
+        ST_P(C10,  8,  0, nl1); ST_P(C11,  8,  8, nl1); ST_P(C12,  8, 16, nl1); ST_P(C13,  8, 24, nl1);
+        ST_P(C20, 16,  0, nl2); ST_P(C21, 16,  8, nl2); ST_P(C22, 16, 16, nl2); ST_P(C23, 16, 24, nl2);
+        ST_P(C30, 24,  0, nl3); ST_P(C31, 24,  8, nl3); ST_P(C32, 24, 16, nl3); ST_P(C33, 24, 24, nl3);
+        #undef ST_P
+    } else {
+        int q0 = int(m0 + sm + fr);
+        int c0 = int(n0 + sn + fc);
+        #define ST_PM(C, ro, co, nl) { \
+            float2 v = exp2(fma(float2(C.thread_elements()[0], C.thread_elements()[1]), s_l2e, nl)); \
+            int qr = q0 + (ro), kc = c0 + (co); \
+            if (kc     > qr) v.x = 0.0f; \
+            if (kc + 1 > qr) v.y = 0.0f; \
+            st_dev2(Dp + (ro) * BL + (co), v); \
+        }
+        ST_PM(C00,  0,  0, nl0); ST_PM(C01,  0,  8, nl0); ST_PM(C02,  0, 16, nl0); ST_PM(C03,  0, 24, nl0);
+        ST_PM(C10,  8,  0, nl1); ST_PM(C11,  8,  8, nl1); ST_PM(C12,  8, 16, nl1); ST_PM(C13,  8, 24, nl1);
+        ST_PM(C20, 16,  0, nl2); ST_PM(C21, 16,  8, nl2); ST_PM(C22, 16, 16, nl2); ST_PM(C23, 16, 24, nl2);
+        ST_PM(C30, 24,  0, nl3); ST_PM(C31, 24,  8, nl3); ST_PM(C32, 24, 16, nl3); ST_PM(C33, 24, 24, nl3);
+        #undef ST_PM
+    }
+}
+
+[[max_total_threads_per_threadgroup(128)]]
+kernel void bwd_fused_ds_64x64(
+    device const float* dO,
+    device const float* V,
+    device const float* P_in,
+    device const float* delta,
+    device float* dS_out,
+    constant FusedTileMeta& meta,
+    uint3 tgp [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]],
+    ushort lane [[thread_index_in_simdgroup]])
+{
+    constexpr uint S_LD = 20;
+    threadgroup float As[64 * S_LD];
+    threadgroup float Bs[64 * S_LD];
+
+    uint m0 = tgp.y * 64, n0 = tgp.x * 64, bh = tgp.z;
+    uint g_id = bh / G_REP;
+
+    ushort qid = lane >> 2;
+    ushort fr = (qid & 4) + ((lane >> 1) & 3);
+    ushort fc = ((qid & 2) << 1) + ((lane & 1) << 1);
+    uint sm = (sg >> 1) * 32;
+    uint sn = (sg & 1)  * 32;
+
+    uint out_off = bh * (BL * BL) + (m0 + sm + fr) * BL + (n0 + sn + fc);
+    device const float* Pp = P_in + out_off;
+    device float*       Dp = dS_out + out_off;
+
+    if (meta.is_diag && n0 >= m0 + 64) {
+        float2 z = float2(0.0f);
+        st_dev2(Dp +  0 * BL +  0, z); st_dev2(Dp +  0 * BL +  8, z); st_dev2(Dp +  0 * BL + 16, z); st_dev2(Dp +  0 * BL + 24, z);
+        st_dev2(Dp +  8 * BL +  0, z); st_dev2(Dp +  8 * BL +  8, z); st_dev2(Dp +  8 * BL + 16, z); st_dev2(Dp +  8 * BL + 24, z);
+        st_dev2(Dp + 16 * BL +  0, z); st_dev2(Dp + 16 * BL +  8, z); st_dev2(Dp + 16 * BL + 16, z); st_dev2(Dp + 16 * BL + 24, z);
+        st_dev2(Dp + 24 * BL +  0, z); st_dev2(Dp + 24 * BL +  8, z); st_dev2(Dp + 24 * BL + 16, z); st_dev2(Dp + 24 * BL + 24, z);
+        return;
+    }
+
+    device const float* Ap = dO + bh * (T_LEN * D) + m0 * D;
+    device const float* Bp = V  + g_id * (T_LEN * D) + n0 * D;
+
+    threadgroup const float* a_sm = As + (sm + fr) * S_LD + fc;
+    threadgroup const float* b_sm = Bs + (sn + fc) * S_LD + fr;
+
+    uint r = tid >> 2, c4 = tid & 3;
+    device const float4* Ap0 = (device const float4*)(Ap + r * D) + c4;
+    device const float4* Bp0 = (device const float4*)(Bp + r * D) + c4;
+    threadgroup float4* as_p0 = (threadgroup float4*)(As + r * S_LD + c4 * 4);
+    threadgroup float4* bs_p0 = (threadgroup float4*)(Bs + r * S_LD + c4 * 4);
+
+    M8 C00(0), C01(0), C02(0), C03(0);
+    M8 C10(0), C11(0), C12(0), C13(0);
+    M8 C20(0), C21(0), C22(0), C23(0);
+    M8 C30(0), C31(0), C32(0), C33(0);
+
+    for (uint k = 0; k < D; k += 16) {
+        as_p0[0] = Ap0[0]; as_p0[32 * (S_LD / 4)] = Ap0[32 * (D / 4)];
+        bs_p0[0] = Bp0[0]; bs_p0[32 * (S_LD / 4)] = Bp0[32 * (D / 4)];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        #pragma unroll
+        for (uint kk = 0; kk < 16; kk += 8) {
+            M8 Ma0 = ld_m8(a_sm,  0 * S_LD + kk);
+            M8 Ma1 = ld_m8(a_sm,  8 * S_LD + kk);
+            M8 Ma2 = ld_m8(a_sm, 16 * S_LD + kk);
+            M8 Ma3 = ld_m8(a_sm, 24 * S_LD + kk);
+            M8 Mb0 = ld_m8_t(b_sm,  0 * S_LD + kk, S_LD);
+            M8 Mb1 = ld_m8_t(b_sm,  8 * S_LD + kk, S_LD);
+            M8 Mb2 = ld_m8_t(b_sm, 16 * S_LD + kk, S_LD);
+            M8 Mb3 = ld_m8_t(b_sm, 24 * S_LD + kk, S_LD);
+            simdgroup_multiply_accumulate(C00, Ma0, Mb0, C00);
+            simdgroup_multiply_accumulate(C01, Ma0, Mb1, C01);
+            simdgroup_multiply_accumulate(C02, Ma0, Mb2, C02);
+            simdgroup_multiply_accumulate(C03, Ma0, Mb3, C03);
+            simdgroup_multiply_accumulate(C10, Ma1, Mb0, C10);
+            simdgroup_multiply_accumulate(C11, Ma1, Mb1, C11);
+            simdgroup_multiply_accumulate(C12, Ma1, Mb2, C12);
+            simdgroup_multiply_accumulate(C13, Ma1, Mb3, C13);
+            simdgroup_multiply_accumulate(C20, Ma2, Mb0, C20);
+            simdgroup_multiply_accumulate(C21, Ma2, Mb1, C21);
+            simdgroup_multiply_accumulate(C22, Ma2, Mb2, C22);
+            simdgroup_multiply_accumulate(C23, Ma2, Mb3, C23);
+            simdgroup_multiply_accumulate(C30, Ma3, Mb0, C30);
+            simdgroup_multiply_accumulate(C31, Ma3, Mb1, C31);
+            simdgroup_multiply_accumulate(C32, Ma3, Mb2, C32);
+            simdgroup_multiply_accumulate(C33, Ma3, Mb3, C33);
+        }
+        Ap0 += 4;
+        Bp0 += 4;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    uint dbase = bh * T_LEN + meta.i0 + m0 + sm + fr;
+    float sc = meta.scale;
+    #define DO_ROW(C0, C1, C2, C3, ro) { \
+        float dl = delta[dbase + (ro)]; \
+        float2 p0 = ld_dev2(Pp + (ro) * BL +  0), p1 = ld_dev2(Pp + (ro) * BL +  8); \
+        float2 p2 = ld_dev2(Pp + (ro) * BL + 16), p3 = ld_dev2(Pp + (ro) * BL + 24); \
+        st_dev2(Dp + (ro) * BL +  0, p0 * (float2(C0.thread_elements()[0], C0.thread_elements()[1]) - dl) * sc); \
+        st_dev2(Dp + (ro) * BL +  8, p1 * (float2(C1.thread_elements()[0], C1.thread_elements()[1]) - dl) * sc); \
+        st_dev2(Dp + (ro) * BL + 16, p2 * (float2(C2.thread_elements()[0], C2.thread_elements()[1]) - dl) * sc); \
+        st_dev2(Dp + (ro) * BL + 24, p3 * (float2(C3.thread_elements()[0], C3.thread_elements()[1]) - dl) * sc); \
+    }
+    DO_ROW(C00, C01, C02, C03,  0);
+    DO_ROW(C10, C11, C12, C13,  8);
+    DO_ROW(C20, C21, C22, C23, 16);
+    DO_ROW(C30, C31, C32, C33, 24);
+    #undef DO_ROW
+}
+
+[[max_total_threads_per_threadgroup(128)]]
+kernel void bwd_tn_64x48(
+    device const float* A,
+    device const float* B,
+    device float* Out,
+    constant uint* flags,
+    uint3 tgp [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]],
+    ushort lane [[thread_index_in_simdgroup]])
+{
+    constexpr uint AS_LD = 20, BS_LD = 52;
+    threadgroup float As[64 * AS_LD];
+    threadgroup float Bs[16 * BS_LD];
+
+    uint m0 = tgp.y * 64, n0 = tgp.x * 48, bh = tgp.z;
+    uint k_start = flags[1] ? m0 : 0u;
+    device const float* Ap = A + bh * (BL * BL) + k_start * BL + m0;
+    device const float* Bp = B + bh * (T_LEN * D) + k_start * D + n0;
+    device float*       Dp = Out + bh * (BL * D) + m0 * D + n0;
+
+    ushort qid = lane >> 2;
+    ushort fr = (qid & 4) + ((lane >> 1) & 3);
+    ushort fc = ((qid & 2) << 1) + ((lane & 1) << 1);
+    uint sm = (sg >> 1) * 32;
+    uint sn = (sg & 1)  * 24;
+
+    threadgroup const float* a_sm = As + (sm + fr) * AS_LD + fc;
+    threadgroup const float* b_sm = Bs + fr * BS_LD + (sn + fc);
+
+    uint a_r = tid >> 3, a_c4 = tid & 7;
+    device const float4* Ap0 = (device const float4*)(Ap + a_r * BL) + a_c4;
+    device const float4* Bp0 = (device const float4*)(Bp + a_r * D) + a_c4;
+    uint as_off0 = (a_c4 * 4) * AS_LD + a_r;
+    uint as_off1 = ((a_c4 + 8) * 4) * AS_LD + a_r;
+    threadgroup float4* bs_p0 = (threadgroup float4*)(Bs + a_r * BS_LD + a_c4 * 4);
+    threadgroup float4* bs_p1 = (threadgroup float4*)(Bs + a_r * BS_LD + (a_c4 + 8) * 4);
+
+    M8 C00(0), C01(0), C02(0);
+    M8 C10(0), C11(0), C12(0);
+    M8 C20(0), C21(0), C22(0);
+    M8 C30(0), C31(0), C32(0);
+
+    for (uint k = k_start; k < BL; k += 16) {
+        float4 a0 = Ap0[0];
+        float4 a1 = Ap0[8];
+        float4 b0 = Bp0[0];
+        float4 b1 = (a_c4 < 4) ? Bp0[8] : float4(0.0f);
+        As[as_off0 + 0 * AS_LD] = a0.x; As[as_off0 + 1 * AS_LD] = a0.y;
+        As[as_off0 + 2 * AS_LD] = a0.z; As[as_off0 + 3 * AS_LD] = a0.w;
+        As[as_off1 + 0 * AS_LD] = a1.x; As[as_off1 + 1 * AS_LD] = a1.y;
+        As[as_off1 + 2 * AS_LD] = a1.z; As[as_off1 + 3 * AS_LD] = a1.w;
+        *bs_p0 = b0;
+        if (a_c4 < 4) *bs_p1 = b1;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        #pragma unroll
+        for (uint kk = 0; kk < 16; kk += 8) {
+            M8 Ma0 = ld_m8(a_sm,  0 * AS_LD + kk);
+            M8 Ma1 = ld_m8(a_sm,  8 * AS_LD + kk);
+            M8 Ma2 = ld_m8(a_sm, 16 * AS_LD + kk);
+            M8 Ma3 = ld_m8(a_sm, 24 * AS_LD + kk);
+            M8 Mb0 = ld_m8(b_sm, kk * BS_LD +  0);
+            M8 Mb1 = ld_m8(b_sm, kk * BS_LD +  8);
+            M8 Mb2 = ld_m8(b_sm, kk * BS_LD + 16);
+            simdgroup_multiply_accumulate(C00, Ma0, Mb0, C00);
+            simdgroup_multiply_accumulate(C01, Ma0, Mb1, C01);
+            simdgroup_multiply_accumulate(C02, Ma0, Mb2, C02);
+            simdgroup_multiply_accumulate(C10, Ma1, Mb0, C10);
+            simdgroup_multiply_accumulate(C11, Ma1, Mb1, C11);
+            simdgroup_multiply_accumulate(C12, Ma1, Mb2, C12);
+            simdgroup_multiply_accumulate(C20, Ma2, Mb0, C20);
+            simdgroup_multiply_accumulate(C21, Ma2, Mb1, C21);
+            simdgroup_multiply_accumulate(C22, Ma2, Mb2, C22);
+            simdgroup_multiply_accumulate(C30, Ma3, Mb0, C30);
+            simdgroup_multiply_accumulate(C31, Ma3, Mb1, C31);
+            simdgroup_multiply_accumulate(C32, Ma3, Mb2, C32);
+        }
+        Ap0 += (16 * BL) / 4;
+        Bp0 += (16 * D) / 4;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    device float* dp = Dp + (sm + fr) * D + sn + fc;
+    if (flags[0]) {
+        float2 t00 = ld_dev2(dp +  0 * D +  0), t01 = ld_dev2(dp +  0 * D +  8), t02 = ld_dev2(dp +  0 * D + 16);
+        float2 t10 = ld_dev2(dp +  8 * D +  0), t11 = ld_dev2(dp +  8 * D +  8), t12 = ld_dev2(dp +  8 * D + 16);
+        float2 t20 = ld_dev2(dp + 16 * D +  0), t21 = ld_dev2(dp + 16 * D +  8), t22 = ld_dev2(dp + 16 * D + 16);
+        float2 t30 = ld_dev2(dp + 24 * D +  0), t31 = ld_dev2(dp + 24 * D +  8), t32 = ld_dev2(dp + 24 * D + 16);
+        st_dev2(dp +  0 * D +  0, float2(C00.thread_elements()[0], C00.thread_elements()[1]) + t00);
+        st_dev2(dp +  0 * D +  8, float2(C01.thread_elements()[0], C01.thread_elements()[1]) + t01);
+        st_dev2(dp +  0 * D + 16, float2(C02.thread_elements()[0], C02.thread_elements()[1]) + t02);
+        st_dev2(dp +  8 * D +  0, float2(C10.thread_elements()[0], C10.thread_elements()[1]) + t10);
+        st_dev2(dp +  8 * D +  8, float2(C11.thread_elements()[0], C11.thread_elements()[1]) + t11);
+        st_dev2(dp +  8 * D + 16, float2(C12.thread_elements()[0], C12.thread_elements()[1]) + t12);
+        st_dev2(dp + 16 * D +  0, float2(C20.thread_elements()[0], C20.thread_elements()[1]) + t20);
+        st_dev2(dp + 16 * D +  8, float2(C21.thread_elements()[0], C21.thread_elements()[1]) + t21);
+        st_dev2(dp + 16 * D + 16, float2(C22.thread_elements()[0], C22.thread_elements()[1]) + t22);
+        st_dev2(dp + 24 * D +  0, float2(C30.thread_elements()[0], C30.thread_elements()[1]) + t30);
+        st_dev2(dp + 24 * D +  8, float2(C31.thread_elements()[0], C31.thread_elements()[1]) + t31);
+        st_dev2(dp + 24 * D + 16, float2(C32.thread_elements()[0], C32.thread_elements()[1]) + t32);
+    } else {
+        st_dev2(dp +  0 * D +  0, float2(C00.thread_elements()[0], C00.thread_elements()[1]));
+        st_dev2(dp +  0 * D +  8, float2(C01.thread_elements()[0], C01.thread_elements()[1]));
+        st_dev2(dp +  0 * D + 16, float2(C02.thread_elements()[0], C02.thread_elements()[1]));
+        st_dev2(dp +  8 * D +  0, float2(C10.thread_elements()[0], C10.thread_elements()[1]));
+        st_dev2(dp +  8 * D +  8, float2(C11.thread_elements()[0], C11.thread_elements()[1]));
+        st_dev2(dp +  8 * D + 16, float2(C12.thread_elements()[0], C12.thread_elements()[1]));
+        st_dev2(dp + 16 * D +  0, float2(C20.thread_elements()[0], C20.thread_elements()[1]));
+        st_dev2(dp + 16 * D +  8, float2(C21.thread_elements()[0], C21.thread_elements()[1]));
+        st_dev2(dp + 16 * D + 16, float2(C22.thread_elements()[0], C22.thread_elements()[1]));
+        st_dev2(dp + 24 * D +  0, float2(C30.thread_elements()[0], C30.thread_elements()[1]));
+        st_dev2(dp + 24 * D +  8, float2(C31.thread_elements()[0], C31.thread_elements()[1]));
+        st_dev2(dp + 24 * D + 16, float2(C32.thread_elements()[0], C32.thread_elements()[1]));
+    }
+}
+
+[[max_total_threads_per_threadgroup(128)]]
+kernel void bwd_nn_64x48(
+    device const float* A,
+    device const float* B,
+    device float* Out,
+    constant uint* flags,
+    uint3 tgp [[threadgroup_position_in_grid]],
+    uint tid [[thread_index_in_threadgroup]],
+    ushort sg [[simdgroup_index_in_threadgroup]],
+    ushort lane [[thread_index_in_simdgroup]])
+{
+    constexpr uint AS_LD = 36, BS_LD = 52;
+    threadgroup float As[64 * AS_LD];
+    threadgroup float Bs[32 * BS_LD];
+
+    uint m0 = tgp.y * 64, n0 = tgp.x * 48, bh = tgp.z;
+    uint g_id = bh / G_REP;
+    uint k_end = flags[1] ? (m0 + 64u) : BL;
+    device const float* Ap = A + bh * (BL * BL) + m0 * BL;
+    device const float* Bp = B + g_id * (T_LEN * D) + n0;
+    device float*       Dp = Out + bh * (T_LEN * D) + m0 * D + n0;
+
+    ushort qid = lane >> 2;
+    ushort fr = (qid & 4) + ((lane >> 1) & 3);
+    ushort fc = ((qid & 2) << 1) + ((lane & 1) << 1);
+    uint sm = (sg >> 1) * 32;
+    uint sn = (sg & 1)  * 24;
+
+    threadgroup const float* a_sm = As + (sm + fr) * AS_LD + fc;
+    threadgroup const float* b_sm = Bs + fr * BS_LD + (sn + fc);
+
+    uint a_r = tid >> 3, a_c4 = tid & 7;
+    uint b_r = tid >> 2, b_c4 = tid & 3;
+    device const float4* Ap0 = (device const float4*)(Ap + a_r * BL) + a_c4;
+    device const float4* Bp0 = (device const float4*)(Bp + b_r * D) + b_c4;
+    threadgroup float4* as_p0 = (threadgroup float4*)(As + a_r * AS_LD + a_c4 * 4);
+    threadgroup float4* bs_p0 = (threadgroup float4*)(Bs + b_r * BS_LD + b_c4 * 4);
+
+    M8 C00(0), C01(0), C02(0);
+    M8 C10(0), C11(0), C12(0);
+    M8 C20(0), C21(0), C22(0);
+    M8 C30(0), C31(0), C32(0);
+
+    for (uint k = 0; k < k_end; k += 32) {
+        as_p0[ 0 * (AS_LD / 4)] = Ap0[ 0 * (BL / 4)];
+        as_p0[16 * (AS_LD / 4)] = Ap0[16 * (BL / 4)];
+        as_p0[32 * (AS_LD / 4)] = Ap0[32 * (BL / 4)];
+        as_p0[48 * (AS_LD / 4)] = Ap0[48 * (BL / 4)];
+        bs_p0[0] = Bp0[0];
+        bs_p0[4] = Bp0[4];
+        bs_p0[8] = Bp0[8];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        #pragma unroll
+        for (uint kk = 0; kk < 32; kk += 8) {
+            M8 Ma0 = ld_m8(a_sm,  0 * AS_LD + kk);
+            M8 Ma1 = ld_m8(a_sm,  8 * AS_LD + kk);
+            M8 Ma2 = ld_m8(a_sm, 16 * AS_LD + kk);
+            M8 Ma3 = ld_m8(a_sm, 24 * AS_LD + kk);
+            M8 Mb0 = ld_m8(b_sm, kk * BS_LD +  0);
+            M8 Mb1 = ld_m8(b_sm, kk * BS_LD +  8);
+            M8 Mb2 = ld_m8(b_sm, kk * BS_LD + 16);
+            simdgroup_multiply_accumulate(C00, Ma0, Mb0, C00);
+            simdgroup_multiply_accumulate(C01, Ma0, Mb1, C01);
+            simdgroup_multiply_accumulate(C02, Ma0, Mb2, C02);
+            simdgroup_multiply_accumulate(C10, Ma1, Mb0, C10);
+            simdgroup_multiply_accumulate(C11, Ma1, Mb1, C11);
+            simdgroup_multiply_accumulate(C12, Ma1, Mb2, C12);
+            simdgroup_multiply_accumulate(C20, Ma2, Mb0, C20);
+            simdgroup_multiply_accumulate(C21, Ma2, Mb1, C21);
+            simdgroup_multiply_accumulate(C22, Ma2, Mb2, C22);
+            simdgroup_multiply_accumulate(C30, Ma3, Mb0, C30);
+            simdgroup_multiply_accumulate(C31, Ma3, Mb1, C31);
+            simdgroup_multiply_accumulate(C32, Ma3, Mb2, C32);
+        }
+        Ap0 += 8;
+        Bp0 += (32 * D) / 4;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    device float* dp = Dp + (sm + fr) * D + sn + fc;
+    if (flags[0]) {
+        float2 t00 = ld_dev2(dp +  0 * D +  0), t01 = ld_dev2(dp +  0 * D +  8), t02 = ld_dev2(dp +  0 * D + 16);
+        float2 t10 = ld_dev2(dp +  8 * D +  0), t11 = ld_dev2(dp +  8 * D +  8), t12 = ld_dev2(dp +  8 * D + 16);
+        float2 t20 = ld_dev2(dp + 16 * D +  0), t21 = ld_dev2(dp + 16 * D +  8), t22 = ld_dev2(dp + 16 * D + 16);
+        float2 t30 = ld_dev2(dp + 24 * D +  0), t31 = ld_dev2(dp + 24 * D +  8), t32 = ld_dev2(dp + 24 * D + 16);
+        st_dev2(dp +  0 * D +  0, float2(C00.thread_elements()[0], C00.thread_elements()[1]) + t00);
+        st_dev2(dp +  0 * D +  8, float2(C01.thread_elements()[0], C01.thread_elements()[1]) + t01);
+        st_dev2(dp +  0 * D + 16, float2(C02.thread_elements()[0], C02.thread_elements()[1]) + t02);
+        st_dev2(dp +  8 * D +  0, float2(C10.thread_elements()[0], C10.thread_elements()[1]) + t10);
+        st_dev2(dp +  8 * D +  8, float2(C11.thread_elements()[0], C11.thread_elements()[1]) + t11);
+        st_dev2(dp +  8 * D + 16, float2(C12.thread_elements()[0], C12.thread_elements()[1]) + t12);
+        st_dev2(dp + 16 * D +  0, float2(C20.thread_elements()[0], C20.thread_elements()[1]) + t20);
+        st_dev2(dp + 16 * D +  8, float2(C21.thread_elements()[0], C21.thread_elements()[1]) + t21);
+        st_dev2(dp + 16 * D + 16, float2(C22.thread_elements()[0], C22.thread_elements()[1]) + t22);
+        st_dev2(dp + 24 * D +  0, float2(C30.thread_elements()[0], C30.thread_elements()[1]) + t30);
+        st_dev2(dp + 24 * D +  8, float2(C31.thread_elements()[0], C31.thread_elements()[1]) + t31);
+        st_dev2(dp + 24 * D + 16, float2(C32.thread_elements()[0], C32.thread_elements()[1]) + t32);
+    } else {
+        st_dev2(dp +  0 * D +  0, float2(C00.thread_elements()[0], C00.thread_elements()[1]));
+        st_dev2(dp +  0 * D +  8, float2(C01.thread_elements()[0], C01.thread_elements()[1]));
+        st_dev2(dp +  0 * D + 16, float2(C02.thread_elements()[0], C02.thread_elements()[1]));
+        st_dev2(dp +  8 * D +  0, float2(C10.thread_elements()[0], C10.thread_elements()[1]));
+        st_dev2(dp +  8 * D +  8, float2(C11.thread_elements()[0], C11.thread_elements()[1]));
+        st_dev2(dp +  8 * D + 16, float2(C12.thread_elements()[0], C12.thread_elements()[1]));
+        st_dev2(dp + 16 * D +  0, float2(C20.thread_elements()[0], C20.thread_elements()[1]));
+        st_dev2(dp + 16 * D +  8, float2(C21.thread_elements()[0], C21.thread_elements()[1]));
+        st_dev2(dp + 16 * D + 16, float2(C22.thread_elements()[0], C22.thread_elements()[1]));
+        st_dev2(dp + 24 * D +  0, float2(C30.thread_elements()[0], C30.thread_elements()[1]));
+        st_dev2(dp + 24 * D +  8, float2(C31.thread_elements()[0], C31.thread_elements()[1]));
+        st_dev2(dp + 24 * D + 16, float2(C32.thread_elements()[0], C32.thread_elements()[1]));
+    }
+}
+"""
+
+
+def _mx_tf(x): return "true" if x else "false"
 
 
 def _mx_gemm_tiles(n):
@@ -460,48 +1002,56 @@ def _mx_gemm_tiles(n):
     return _MX_G_NARROW if n % _MX_G[1] and not n % _MX_G_NARROW[1] else _MX_G
 
 
-_MX_LIBS = {}
-
-
-def _mx_tf(x): return "true" if x else "false"
-
-
 def _mx_forward(q, k, v):
     """q [B,H,T,D], k/v [B,KVH,T,D] (unit last stride) -> o [B,T,H,D] memory, lse [B,H,T] (natural log)."""
-    q, k, v = _fm_ready(q), _fm_ready(k), _fm_ready(v); B, H, T, D = q.shape; KVH = k.shape[1]; BK = _MX_TILE[D]
-    key = ("attn", B, H, KVH, T, D, q.stride()[:3], k.stride()[:3], v.stride()[:3])
+    q, k, v = _fm_ready(q), _fm_ready(k), _fm_ready(v); B, H, T, D = q.shape; KVH = k.shape[1]
+    # For D=96, BK=16 with WN=2 keeps Q in registers, halves Otile registers (6 vs 12 M8), and halves KV_smem.
+    if D == 96 and T % 32 == 0:
+        BK, WN = 16, 2
+    else:
+        BK, WN = _MX_TILE[D], 1
+    key = ("attn", B, H, KVH, T, D, BK, WN, q.stride()[:3], k.stride()[:3], v.stride()[:3])
     lib = _MX_LIBS.get(key)
     if lib is None:
         s3 = lambda t: "{%d, %d, %d}" % tuple(t)
         pre = ("constant constexpr mlx::steel::AttnParams MLXA_PARAMS = {%d, %d, %d, %d, %d, %d, %.17gf, %d, %d, %d, %d, 0, 0, 0, %s, %s, %s, %s};"
                % (B, H, D, T, T, H // KVH, 1 / math.sqrt(D), T // 32, T // BK, T // 32, T // BK,
                   s3(q.stride()[:3]), s3(k.stride()[:3]), s3(v.stride()[:3]), s3((T * H * D, D, H * D))))
-        inst = f"attention<float, 32, {BK}, {D}, {D}, 4, 1, float, float>"
+        inst = f"attention<float, 32, {BK}, {D}, {D}, 4, {WN}, float, float>"
         lib = _MX_LIBS[key] = torch.mps.compile_shader(
             _MLX_COMMON + _MLX_ATTN.replace("MLXA_PRELUDE", pre)
             + f'\ntemplate [[host_name("mx_attn")]] [[kernel]] decltype({inst}) {inst};\n')
     o = q.new_empty(B, T, H, D); lse = q.new_empty(B, H, T)
-    lib.mx_attn(q, k, v, o, lse, threads=(T, H * 4, B), group_size=(32, 4, 1))
+    lib.mx_attn(q, k, v, o, lse, threads=(T, H * 4 * WN, B), group_size=(32, 4 * WN, 1))
     return o, lse
 
 
-def _mx_gemm(a, b, out, M, N, K, ta, tb, lda, ldb, bshape, astr, bstr):
-    """out[i] = op(a[i]) @ op(b[i]) over the batch ``bshape`` (row-major; astr/bstr are per-dimension element
-    strides), out dense [batch, M, N]. a, b and out may be views: the kernel starts at their first element."""
+def _mx_gemm(a, b, out, M, N, K, ta, tb, lda, ldb, bshape, astr, bstr, *,
+             d_bstr=None, add_out=False, c_bstr=None):
+    """out[i] (+)= op(a[i]) @ op(b[i]) over the batch ``bshape`` (row-major; astr/bstr are per-dimension
+    element strides). a, b and out may be views: the kernel starts at their first element."""
     bm, bn, bk, wm, wn = tiles = _mx_gemm_tiles(N)
     tn, tm, nb = -(-N // bn), -(-M // bm), math.prod(bshape)
-    key = ("gemm", tiles, M, N, K, ta, tb, lda, ldb, tuple(bshape), tuple(astr), tuple(bstr))
+    db = (M * N) if d_bstr is None else d_bstr
+    cb = (db,) if c_bstr is None else tuple(c_bstr)
+    key = ("gemm", tiles, M, N, K, ta, tb, lda, ldb, db, tuple(bshape), tuple(astr), tuple(bstr), cb, add_out)
     lib = _MX_LIBS.get(key)
     if lib is None:
         ints = lambda xs: ", ".join(str(int(x)) for x in xs)
+        all_bstr = list(astr) + list(bstr) + (list(cb) if (add_out and len(bshape) > 1) else [])
         pre = ("constant constexpr mlx::steel::GEMMParams MLXG_PARAMS = {%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, 0, %d, %d};\n"
-               % (M, N, K, lda, ldb, N, tn, tm, astr[-1], bstr[-1], M * N, K // bk, len(bshape))
+               % (M, N, K, lda, ldb, N, tn, tm, astr[-1], bstr[-1], db, K // bk, len(bshape))
+               + "constant constexpr mlx::steel::GEMMAddMMParams MLXG_ADDMM_PARAMS = {%d, 1, %d, 1.0f, 1.0f};\n" % (N, db)
                + f"constant int MLXG_BSHAPE[] = {{{ints(bshape)}}};\n"
-               + f"constant int64_t MLXG_BSTRIDES[] = {{{ints(list(astr) + list(bstr))}}};")
+               + f"constant int64_t MLXG_BSTRIDES[] = {{{ints(all_bstr)}}};")
         src = (_MLX_GEMM.replace("MLXG_PRELUDE", pre).replace("MLXG_HAS_BATCH", _mx_tf(len(bshape) > 1))
-               .replace("MLXG_USE_OUT_SOURCE", "false").replace("MLXG_DO_AXPBY", "false")
+               .replace("MLXG_USE_OUT_SOURCE", _mx_tf(add_out)).replace("MLXG_DO_AXPBY", "false")
                .replace("MLXG_ALIGN_M", _mx_tf(M % bm == 0)).replace("MLXG_ALIGN_N", _mx_tf(N % bn == 0))
-               .replace("MLXG_ALIGN_K", _mx_tf(K % bk == 0)))
+               .replace("MLXG_ALIGN_K", _mx_tf(K % bk == 0))
+               .replace(
+                   "const device T* C = nullptr; const constant GEMMAddMMParams* addmm_params = nullptr;",
+                   f"const device T* C = {'D' if add_out else 'nullptr'}; const constant GEMMAddMMParams* addmm_params = &MLXG_ADDMM_PARAMS;",
+               ))
         inst = f"gemm<float, {bm}, {bn}, {bk}, {wm}, {wn}, {_mx_tf(ta)}, {_mx_tf(tb)}, float>"
         lib = _MX_LIBS[key] = torch.mps.compile_shader(
             _MLX_COMMON + src + f'\ntemplate [[host_name("mx_gemm")]] [[kernel]] decltype({inst}) {inst};\n')
@@ -511,6 +1061,15 @@ def _mx_gemm(a, b, out, M, N, K, ta, tb, lda, ldb, bshape, astr, bstr):
 def _mx_vjp_lib():
     lib = _MX_LIBS.get("vjp")
     if lib is None: lib = _MX_LIBS["vjp"] = torch.mps.compile_shader(_MLX_COMMON + _MLX_VJP)
+    return lib
+
+
+def _mx_vjp_prep_lib(H, D, T):
+    key = ("vjp_prep", H, D, T)
+    lib = _MX_LIBS.get(key)
+    if lib is None:
+        src = _MX_VJP_PREP_SRC.replace("__H__", str(H)).replace("__D__", str(D)).replace("__T__", str(T))
+        lib = _MX_LIBS[key] = torch.mps.compile_shader(src)
     return lib
 
 
@@ -524,41 +1083,129 @@ def _mx_tile_params(bq, bk, T, i0, j0, scale, device):
     return t
 
 
+def _mx_bwd_v4_lib(bl, D, T, G):
+    key = ("bwd4", bl, D, T, G)
+    lib = _MX_LIBS.get(key)
+    if lib is None:
+        src = (
+            _MX_BWD_V4_SRC
+            .replace("__BL__", str(bl))
+            .replace("__D__", str(D))
+            .replace("__T__", str(T))
+            .replace("__G__", str(G))
+        )
+        lib = _MX_LIBS[key] = torch.mps.compile_shader(src)
+    return lib
+
+
+def _mx_bwd_v4_meta(i0, j0, scale, is_diag, device):
+    key = ("bwd4_meta", i0, j0, scale, bool(is_diag), str(device))
+    t = _MX_LIBS.get(key)
+    if t is None:
+        raw = struct.pack("<2IfI", i0, j0, scale, 1 if is_diag else 0)
+        t = _MX_LIBS[key] = torch.frombuffer(bytearray(raw), dtype=torch.int32).to(device)
+    return t
+
+
+def _mx_bwd_v4_flags(add_out, is_diag, device):
+    key = ("bwd4_flags", int(add_out), int(is_diag), str(device))
+    t = _MX_LIBS.get(key)
+    if t is None:
+        t = _MX_LIBS[key] = torch.tensor([int(add_out), int(is_diag)], dtype=torch.uint32, device=device)
+    return t
+
+
 def _mx_backward(q, k, v, o, lse, do):
     """q [B,H,T,D], k/v [B,KVH,T,D], o/do [B,T,H,D], lse [B,H,T] -> dq [B,H,T,D], dk/dv [B,KVH,T,D]."""
     q, k, v = q.contiguous(), k.contiguous(), v.contiguous()
-    B, H, T, D = q.shape; KVH = k.shape[1]; G = H // KVH; BH = B * H; scale = 1 / math.sqrt(D)
-    g = do.transpose(1, 2).contiguous()                                        # dO as [B, H, T, D]
-    delta = (do * o).sum(-1).transpose(1, 2).contiguous()                      # rowsum(dO * O): [B, H, T]
+    B, H, T, D = q.shape; KVH = k.shape[1]; G = H // KVH; scale = 1 / math.sqrt(D)
+    if D % 4 == 0 and D <= 128:
+        g = q.new_empty(B, H, T, D)
+        delta = q.new_empty(B, H, T)
+        _mx_vjp_prep_lib(H, D, T).sdpa_vjp_prep(
+            o.contiguous(), do.contiguous(), g, delta,
+            threads=((T + 7) // 8 * 256, H, B), group_size=(256, 1, 1),
+        )
+    else:
+        g = do.transpose(1, 2).contiguous()                                    # dO as [B, H, T, D]
+        delta = (do * o).sum(-1).transpose(1, 2).contiguous()                  # rowsum(dO * O): [B, H, T]
     bl = min(_MX_BLOCK, T); ss = bl * bl
-    s_buf, dp_buf, p_buf = (q.new_empty(BH, bl, bl) for _ in range(3))
-    dq_t, dk_t, dv_t = (q.new_empty(BH, bl, D) for _ in range(3))
     dq = q.new_empty(B, H, T, D); dk = q.new_empty(B, KVH, T, D); dv = q.new_empty(B, KVH, T, D)
-    bshape = (B, KVH, G)                                                        # one batch entry per query head
-    q_bs = (H * T * D, G * T * D, T * D); k_bs = (KVH * T * D, T * D, 0); t_bs = (H * ss, G * ss, ss)
     lib = _mx_vjp_lib()
+    use_bwd4 = (D == 96 and bl >= 64 and bl % 64 == 0)
+    bwd4 = _mx_bwd_v4_lib(bl, D, T, G) if use_bwd4 else None
+    nb = bl // 64
 
-    def reduce(src, acc, group, off, nbh, add):                                # acc[rows off..] (+)= sum_group src
-        (lib.sdpa_vjp_reduce_add if add else lib.sdpa_vjp_reduce_set)(
-            src, acc, acc, bl, D, group, T, off, threads=(D, bl, nbh), group_size=(min(D, 32), 8, 1))
+    BKVH = B * KVH
+    # Process KV heads in 2 groups when 2 scratch tiles at full B*H would exceed SLC (~48 MiB).
+    n_grp = 2 if (B * H >= 32 and bl >= 512 and BKVH % 2 == 0) else 1
+    grp = BKVH // n_grp
+    bh_g = grp * G
 
-    for j0 in range(0, T, bl):
-        k_sl, v_sl = k[:, :, j0:j0 + bl], v[:, :, j0:j0 + bl]
-        kv_accum = False
-        for i0 in range(j0, T, bl):                                             # blocks on or below the diagonal
-            q_sl, g_sl = q[:, :, i0:i0 + bl], g[:, :, i0:i0 + bl]
-            _mx_gemm(q_sl, k_sl, s_buf, bl, bl, D, False, True, D, D, bshape, q_bs, k_bs)       # S = Q K^T
-            _mx_gemm(g_sl, v_sl, dp_buf, bl, bl, D, False, True, D, D, bshape, q_bs, k_bs)      # dP = dO V^T
-            lib.sdpa_vjp_ds(s_buf, dp_buf, lse, delta, dp_buf, p_buf,                           # dS over dP; P
-                            _mx_tile_params(bl, bl, T, i0, j0, scale, q.device),
-                            threads=(bl, bl, BH), group_size=(32, 8, 1))
-            _mx_gemm(dp_buf, k_sl, dq_t, bl, D, bl, False, False, bl, D, bshape, t_bs, k_bs)    # dQ = dS K
-            _mx_gemm(dp_buf, q_sl, dk_t, bl, D, bl, True, False, bl, D, bshape, t_bs, q_bs)     # dK = dS^T Q
-            _mx_gemm(p_buf, g_sl, dv_t, bl, D, bl, True, False, bl, D, bshape, t_bs, q_bs)      # dV = P^T dO
-            reduce(dq_t, dq, 1, i0, BH, j0 != 0)
-            reduce(dk_t, dk, G, j0, B * KVH, kv_accum)
-            reduce(dv_t, dv, G, j0, B * KVH, kv_accum)
-            kv_accum = True
+    qf = q.view(BKVH, G, T, D); gf = g.view(BKVH, G, T, D)
+    kf = k.view(BKVH, T, D); vf = v.view(BKVH, T, D)
+    dqf = dq.view(BKVH, G, T, D); dkf = dk.view(BKVH, T, D); dvf = dv.view(BKVH, T, D)
+    lsef = lse.view(BKVH * G, T); deltaf = delta.view(BKVH * G, T)
+
+    # 2-buffer in-place: s_buf holds S then P (or fused P directly); dp_buf holds dP then dS (or fused dS directly).
+    s_buf = q.new_empty(bh_g, bl, bl)
+    dp_buf = q.new_empty(bh_g, bl, bl)
+    dk_t = q.new_empty(bh_g, bl, D)
+    dv_t = q.new_empty(bh_g, bl, D)
+    bshape = (grp, G)
+    q_bs = (G * T * D, T * D); k_bs = (T * D, 0); t_bs = (G * ss, ss)
+    dq_cb = (G * T * D, T * D); dk_cb = (G * bl * D, bl * D)
+
+    for g0 in range(0, BKVH, grp):
+        g1 = g0 + grp
+        q_g, gf_g = qf[g0:g1], gf[g0:g1]
+        k_g, v_g = kf[g0:g1], vf[g0:g1]
+        dq_g, dk_g, dv_g = dqf[g0:g1], dkf[g0:g1], dvf[g0:g1]
+        lse_g = lsef[g0 * G : g1 * G]; delta_g = deltaf[g0 * G : g1 * G]
+
+        for j0 in range(0, T, bl):
+            k_sl, v_sl = k_g[:, j0:j0 + bl], v_g[:, j0:j0 + bl]
+            for i0 in range(j0, T, bl):                                         # blocks on or below the diagonal
+                q_sl, g_sl = q_g[:, :, i0:i0 + bl], gf_g[:, :, i0:i0 + bl]
+                dq_sl = dq_g[:, :, i0:i0 + bl]
+                accum = (i0 != j0)
+                if use_bwd4:
+                    is_diag = (i0 == j0)
+                    meta = _mx_bwd_v4_meta(i0, j0, scale, is_diag, q.device)
+                    bwd4.bwd_fused_p_64x64(
+                        q_sl, k_sl, lse_g, s_buf, meta,
+                        threads=(nb * 128, nb, bh_g), group_size=(128, 1, 1),
+                    )
+                    bwd4.bwd_fused_ds_64x64(
+                        g_sl, v_sl, s_buf, delta_g, dp_buf, meta,
+                        threads=(nb * 128, nb, bh_g), group_size=(128, 1, 1),
+                    )
+                    bwd4.bwd_nn_64x48(
+                        dp_buf, k_sl, dq_sl, _mx_bwd_v4_flags(j0 != 0, is_diag, q.device),
+                        threads=(2 * 128, nb, bh_g), group_size=(128, 1, 1),
+                    )
+                    bwd4.bwd_tn_64x48(
+                        dp_buf, q_sl, dk_t, _mx_bwd_v4_flags(accum, is_diag, q.device),
+                        threads=(2 * 128, nb, bh_g), group_size=(128, 1, 1),
+                    )
+                    bwd4.bwd_tn_64x48(
+                        s_buf, g_sl, dv_t, _mx_bwd_v4_flags(accum, is_diag, q.device),
+                        threads=(2 * 128, nb, bh_g), group_size=(128, 1, 1),
+                    )
+                else:
+                    _mx_gemm(q_sl, k_sl, s_buf, bl, bl, D, False, True, D, D, bshape, q_bs, k_bs)       # S = Q K^T
+                    _mx_gemm(g_sl, v_sl, dp_buf, bl, bl, D, False, True, D, D, bshape, q_bs, k_bs)      # dP = dO V^T
+                    lib.sdpa_vjp_ds(s_buf, dp_buf, lse_g, delta_g, dp_buf, s_buf,                       # dS over dP; P over S
+                                    _mx_tile_params(bl, bl, T, i0, j0, scale, q.device),
+                                    threads=(bl, bl, bh_g), group_size=(32, 8, 1))
+                    _mx_gemm(dp_buf, k_sl, dq_sl, bl, D, bl, False, False, bl, D, bshape, t_bs, k_bs,   # dQ (+)= dS K
+                             d_bstr=T * D, add_out=(j0 != 0), c_bstr=dq_cb)
+                    _mx_gemm(dp_buf, q_sl, dk_t, bl, D, bl, True, False, bl, D, bshape, t_bs, q_bs,     # dK_t (+)= dS^T Q
+                             d_bstr=bl * D, add_out=accum, c_bstr=dk_cb)
+                    _mx_gemm(s_buf, g_sl, dv_t, bl, D, bl, True, False, bl, D, bshape, t_bs, q_bs,      # dV_t (+)= P^T dO
+                             d_bstr=bl * D, add_out=accum, c_bstr=dk_cb)
+            lib.sdpa_vjp_reduce_set(dk_t, dk_g, dk_g, bl, D, G, T, j0, threads=(D, bl, grp), group_size=(min(D, 32), 8, 1))
+            lib.sdpa_vjp_reduce_set(dv_t, dv_g, dv_g, bl, D, G, T, j0, threads=(D, bl, grp), group_size=(min(D, 32), 8, 1))
     return dq, dk, dv
 
 

@@ -71,6 +71,16 @@ class MlxMetalTest(unittest.TestCase):
         q, k, v = _qkv(B=1, T=1536)                     # three 512-row blocks: six block pairs
         self.check(q, k, v, torch.randn(q.shape))
 
+    def test_matches_float64_with_grouped_slc_tiling(self):
+        q, k, v = _qkv(B=2, H=16, KV=4, T=1024, D=96)   # exercises n_grp=2 (B*H=32, bl=512) + WN=2 fwd
+        self.check(q, k, v, torch.randn(q.shape))
+
+    def test_matches_float64_across_supported_head_dims_and_small_seq(self):
+        for D, T in ((64, 64), (72, 64), (80, 64), (96, 32), (128, 64)):
+            with self.subTest(D=D, T=T):
+                q, k, v = _qkv(B=1, H=8, KV=2, T=T, D=D, seed=D)
+                self.check(q, k, v, torch.randn(q.shape))
+
     def test_one_query_head_per_kv_head(self):
         q, k, v = _qkv(H=4, KV=4, T=128)
         self.check(q, k, v, torch.randn(q.shape))
