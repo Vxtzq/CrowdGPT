@@ -24,6 +24,7 @@
 <a class="talk" href="../../es/console/index.html" target="_blank" rel="noopener">Consola</a></header>
 <main id="main"><div class="page"><h1>Instalar CrowdGPT</h1>
 <p class="lead">Copias una línea, la pegas en una ventana y el instalador hace el resto. Descarga unos 2,5 GB, así que el tiempo depende de tu conexión.</p>
+<p><a href="#start">Configuración de escritorio</a> · <a href="#terminal-setup">Configuración en la terminal</a></p>
 <div class="install"><div class="tabs" data-tabs>
 <div role="tablist" aria-label="Tu sistema"><button type="button" role="tab" id="i-t0" aria-controls="i-p0" aria-selected="true" data-name="Windows">Windows</button><button type="button" role="tab" id="i-t1" aria-controls="i-p1" aria-selected="false" tabindex="-1" data-name="macOS">macOS</button><button type="button" role="tab" id="i-t2" aria-controls="i-p2" aria-selected="false" tabindex="-1" data-name="Linux">Linux</button></div>
 <div role="tabpanel" id="i-p0" aria-labelledby="i-t0"><ol><li>Pulsa la tecla Windows, escribe <b>cmd</b> y pulsa Intro. Se abre una ventana negra.</li><li>Copia esta línea, haz clic derecho en esa ventana para pegarla y pulsa Intro.
@@ -42,12 +43,28 @@
 <p><a href="../../es/docs/requirements/index.html">Comprueba si tu tarjeta sirve</a></p><p><a href="https://train.crowdgpt.net/" target="_blank" rel="noopener">O entrena en el navegador, sin instalar nada</a></p></aside></div>
 <section class="sec" id="start"><h2>Empezar</h2>
 <ol class="steps across">
-<li><h3>Abre CrowdGPT</h3><p>Está en el menú, con tus otros programas. Inicia sesión, o sigue sin cuenta.</p></li>
+<li><h3>Abre CrowdGPT</h3><p>Abre CrowdGPT desde el menú de aplicaciones. En la pantalla de bienvenida puedes iniciar sesión, crear una cuenta o participar de forma anónima.</p></li>
 <li><h3>Pulsa Start training</h3><p>Tu ordenador recibe un trozo de texto con el que entrenar. Suele tardar entre 10 y 50 minutos; luego envía el resultado y recibe el siguiente.</p></li>
 <li><h3>Para cuando quieras recuperar tu PC</h3><p>Pulsa Stop antes de jugar o trabajar y vuelve a empezar más tarde. Si la tarea está casi lista, puedes dejar que termine antes.</p></li>
 </ol>
 <p><a href="../../es/docs/first-task/index.html">Lo que verás en tu primera tarea</a></p>
-<p>Si cambias de idea, <a href="../../es/docs/uninstall/index.html">quitarlo</a> es un solo paso.</p></section></div>
+<p>Si cambias de idea, <a href="../../es/docs/uninstall/index.html">quitarlo</a> es un solo paso.</p></section>
+<section class="sec" id="terminal-setup">
+<h2>Configuración en la terminal</h2>
+<p>Abre una terminal nueva después de instalar CrowdGPT para que encuentre el nuevo comando.</p>
+<h3>Crear una cuenta</h3>
+<p>Sustituye <code>NAME</code> y <code>you@example.com</code> por tus datos. CrowdGPT te pide una contraseña y guarda tu sesión.</p>
+<div class="code"><div class="code-top"><span>Terminal</span><button type="button" class="copy">Copiar</button></div><pre tabindex="0" class="wrap"><code>crowdgpt --register --user NAME --email you@example.com</code></pre></div>
+<h3>Iniciar sesión con una cuenta existente</h3>
+<p>Sustituye <code>NAME</code> por tu nombre de usuario. Introduce tu contraseña cuando se te pida.</p>
+<div class="code"><div class="code-top"><span>Terminal</span><button type="button" class="copy">Copiar</button></div><pre tabindex="0" class="wrap"><code>crowdgpt --login --user NAME</code></pre></div>
+<h3>Entrenar con tu cuenta guardada</h3>
+<div class="code"><div class="code-top"><span>Terminal</span><button type="button" class="copy">Copiar</button></div><pre tabindex="0" class="wrap"><code>crowdgpt --headless</code></pre></div>
+<h3>Entrenar sin una cuenta</h3>
+<div class="code"><div class="code-top"><span>Terminal</span><button type="button" class="copy">Copiar</button></div><pre tabindex="0" class="wrap"><code>crowdgpt --headless --anon</code></pre></div>
+<p>Pulsa Ctrl+C para detener el entrenamiento en la terminal.</p>
+<p><a href="../docs/command-line/index.html">Todas las opciones de línea de comandos</a> · <a href="../docs/accounts/index.html">Cuentas y confianza</a></p>
+</section></div>
 </main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../../es/index.html" aria-label="CrowdGPT, inicio"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>Software libre, con licencia GPL&#8209;3.0. Este sitio no usa cookies.</p>
 <fieldset class="theme"><legend>Colores</legend><label><input type="radio" name="theme" value="" checked><span>Sistema</span></label><label><input type="radio" name="theme" value="light"><span>Claro</span></label><label><input type="radio" name="theme" value="dark"><span>Oscuro</span></label></fieldset></div>

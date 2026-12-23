@@ -24,6 +24,7 @@
 <a class="talk" href="../../zh/console/index.html" target="_blank" rel="noopener">控制台</a></header>
 <main id="main"><div class="page"><h1>安装 CrowdGPT</h1>
 <p class="lead">复制一行命令，粘贴到窗口里，剩下的交给安装程序。它会下载大约 2.5 GB，所以要多久取决于你的网速。</p>
+<p><a href="#start">桌面应用设置</a> · <a href="#terminal-setup">终端设置</a></p>
 <div class="install"><div class="tabs" data-tabs>
 <div role="tablist" aria-label="你的系统"><button type="button" role="tab" id="i-t0" aria-controls="i-p0" aria-selected="true" data-name="Windows">Windows</button><button type="button" role="tab" id="i-t1" aria-controls="i-p1" aria-selected="false" tabindex="-1" data-name="macOS">macOS</button><button type="button" role="tab" id="i-t2" aria-controls="i-p2" aria-selected="false" tabindex="-1" data-name="Linux">Linux</button></div>
 <div role="tabpanel" id="i-p0" aria-labelledby="i-t0"><ol><li>按 Windows 键，输入 <b>cmd</b>，再按回车。会打开一个黑色窗口。</li><li>复制这一行，在那个窗口里点右键粘贴，然后按回车。
@@ -42,12 +43,28 @@
 <p><a href="../../zh/docs/requirements/index.html">查查你的显卡能不能用</a></p><p><a href="https://train.crowdgpt.net/" target="_blank" rel="noopener">或者不安装，直接在浏览器里训练</a></p></aside></div>
 <section class="sec" id="start"><h2>开始使用</h2>
 <ol class="steps across">
-<li><h3>打开 CrowdGPT</h3><p>它在菜单里，和你的其他程序在一起。登录，或者跳过账号。</p></li>
+<li><h3>打开 CrowdGPT</h3><p>从应用菜单打开 CrowdGPT。在欢迎页面，你可以登录、创建账号，或跳过登录并匿名参与。</p></li>
 <li><h3>按 Start training</h3><p>你的电脑会领到一段用来训练的文本。通常需要 10 到 50 分钟，然后它会把结果发回来，再领下一段。</p></li>
 <li><h3>要用电脑时就停下</h3><p>玩游戏或工作之前按 Stop，之后再重新开始。如果任务快做完了，可以先让它做完。</p></li>
 </ol>
 <p><a href="../../zh/docs/first-task/index.html">第一个任务中你会看到什么</a></p>
-<p>如果你改变主意，<a href="../../zh/docs/uninstall/index.html">卸载</a>只要一步。</p></section></div>
+<p>如果你改变主意，<a href="../../zh/docs/uninstall/index.html">卸载</a>只要一步。</p></section>
+<section class="sec" id="terminal-setup">
+<h2>终端设置</h2>
+<p>安装 CrowdGPT 后，请打开一个新的终端窗口，以便使用新命令。</p>
+<h3>创建账号</h3>
+<p>将 <code>NAME</code> 和 <code>you@example.com</code> 替换成你的信息。CrowdGPT 会提示你输入密码并保存登录会话。</p>
+<div class="code"><div class="code-top"><span>终端</span><button type="button" class="copy">复制</button></div><pre tabindex="0" class="wrap"><code>crowdgpt --register --user NAME --email you@example.com</code></pre></div>
+<h3>登录已有账号</h3>
+<p>将 <code>NAME</code> 替换为你的账号名，并在提示时输入密码。</p>
+<div class="code"><div class="code-top"><span>终端</span><button type="button" class="copy">复制</button></div><pre tabindex="0" class="wrap"><code>crowdgpt --login --user NAME</code></pre></div>
+<h3>用已保存的账号开始训练</h3>
+<div class="code"><div class="code-top"><span>终端</span><button type="button" class="copy">复制</button></div><pre tabindex="0" class="wrap"><code>crowdgpt --headless</code></pre></div>
+<h3>无需账号即可开始训练</h3>
+<div class="code"><div class="code-top"><span>终端</span><button type="button" class="copy">复制</button></div><pre tabindex="0" class="wrap"><code>crowdgpt --headless --anon</code></pre></div>
+<p>按 Ctrl+C 停止终端中的训练。</p>
+<p><a href="../docs/command-line/index.html">所有命令行选项</a> · <a href="../docs/accounts/index.html">账号与信任</a></p>
+</section></div>
 </main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../../zh/index.html" aria-label="CrowdGPT 首页"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>自由软件，采用 GPL&#8209;3.0 许可证。本站不使用 cookie。</p>
 <fieldset class="theme"><legend>颜色</legend><label><input type="radio" name="theme" value="" checked><span>跟随系统</span></label><label><input type="radio" name="theme" value="light"><span>浅色</span></label><label><input type="radio" name="theme" value="dark"><span>深色</span></label></fieldset></div>

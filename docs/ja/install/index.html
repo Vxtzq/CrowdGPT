@@ -24,6 +24,7 @@
 <a class="talk" href="../../ja/console/index.html" target="_blank" rel="noopener">コンソール</a></header>
 <main id="main"><div class="page"><h1>CrowdGPT をインストールする</h1>
 <p class="lead">1 行をコピーしてウィンドウに貼り付ければ、あとはインストーラーが行います。約 2.5 GB をダウンロードするので、かかる時間は回線によって変わります。</p>
+<p><a href="#start">デスクトップ版の設定</a> · <a href="#terminal-setup">ターミナルでの設定</a></p>
 <div class="install"><div class="tabs" data-tabs>
 <div role="tablist" aria-label="お使いのシステム"><button type="button" role="tab" id="i-t0" aria-controls="i-p0" aria-selected="true" data-name="Windows">Windows</button><button type="button" role="tab" id="i-t1" aria-controls="i-p1" aria-selected="false" tabindex="-1" data-name="macOS">macOS</button><button type="button" role="tab" id="i-t2" aria-controls="i-p2" aria-selected="false" tabindex="-1" data-name="Linux">Linux</button></div>
 <div role="tabpanel" id="i-p0" aria-labelledby="i-t0"><ol><li>Windows キーを押し、<b>cmd</b> と入力して Enter を押します。黒いウィンドウが開きます。</li><li>この行をコピーし、そのウィンドウで右クリックして貼り付け、Enter を押します。
@@ -42,12 +43,28 @@
 <p><a href="../../ja/docs/requirements/index.html">自分のグラフィックボードを確かめる</a></p><p><a href="https://train.crowdgpt.net/" target="_blank" rel="noopener">インストールせずにブラウザーで学習することもできます</a></p></aside></div>
 <section class="sec" id="start"><h2>はじめ方</h2>
 <ol class="steps across">
-<li><h3>CrowdGPT を開く</h3><p>メニューの中に、ほかのプログラムと並んでいます。サインインするか、アカウントなしで進めます。</p></li>
+<li><h3>CrowdGPT を開く</h3><p>アプリのメニューから CrowdGPT を開きます。最初の画面で、ログイン、アカウント作成、匿名での参加を選べます。</p></li>
 <li><h3>Start training を押す</h3><p>学習に使う文章がパソコンに届きます。たいてい 10〜50 分で終わり、結果を送って次を受け取ります。</p></li>
 <li><h3>パソコンを使いたくなったら止める</h3><p>ゲームや仕事の前に Stop を押し、あとでまた始めてください。タスクがもうすぐ終わるなら、最後まで待ってから止めることもできます。</p></li>
 </ol>
 <p><a href="../../ja/docs/first-task/index.html">はじめてのタスクで見えるもの</a></p>
-<p>気が変わったら、<a href="../../ja/docs/uninstall/index.html">削除</a>は 1 ステップで済みます。</p></section></div>
+<p>気が変わったら、<a href="../../ja/docs/uninstall/index.html">削除</a>は 1 ステップで済みます。</p></section>
+<section class="sec" id="terminal-setup">
+<h2>ターミナルでの設定</h2>
+<p>インストール後は、新しいコマンドを使えるようにターミナルを開き直します。</p>
+<h3>アカウントを作成する</h3>
+<p><code>NAME</code> と <code>you@example.com</code> を自分の情報に置き換えます。パスワードの入力を求められ、ログイン情報が保存されます。</p>
+<div class="code"><div class="code-top"><span>ターミナル</span><button type="button" class="copy">コピー</button></div><pre tabindex="0" class="wrap"><code>crowdgpt --register --user NAME --email you@example.com</code></pre></div>
+<h3>既存のアカウントでログインする</h3>
+<p><code>NAME</code> を自分のアカウント名に置き換えます。求められたらパスワードを入力します。</p>
+<div class="code"><div class="code-top"><span>ターミナル</span><button type="button" class="copy">コピー</button></div><pre tabindex="0" class="wrap"><code>crowdgpt --login --user NAME</code></pre></div>
+<h3>保存済みのアカウントで学習を始める</h3>
+<div class="code"><div class="code-top"><span>ターミナル</span><button type="button" class="copy">コピー</button></div><pre tabindex="0" class="wrap"><code>crowdgpt --headless</code></pre></div>
+<h3>アカウントなしで学習を始める</h3>
+<div class="code"><div class="code-top"><span>ターミナル</span><button type="button" class="copy">コピー</button></div><pre tabindex="0" class="wrap"><code>crowdgpt --headless --anon</code></pre></div>
+<p>ターミナルでの学習を止めるには Ctrl+C を押します。</p>
+<p><a href="../docs/command-line/index.html">コマンドラインの全オプション</a> · <a href="../docs/accounts/index.html">アカウントと信頼</a></p>
+</section></div>
 </main>
 <footer><div class="in"><div class="foot-a"><a class="logo" href="../../ja/index.html" aria-label="CrowdGPT トップページ"><svg viewBox="0 0 76 56" width="41" height="30" aria-hidden="true"><path class="b" d="M16 0h16v56H16L0 28z"/><path class="y" d="M44 0h16l16 28-16 28H44z"/><path class="g" d="M28 0h20l16 28-16 28H28L12 28z"/></svg><span>CrowdGPT</span></a><p>GPL&#8209;3.0 ライセンスの自由ソフトウェアです。このサイトは Cookie を使いません。</p>
 <fieldset class="theme"><legend>配色</legend><label><input type="radio" name="theme" value="" checked><span>システム</span></label><label><input type="radio" name="theme" value="light"><span>ライト</span></label><label><input type="radio" name="theme" value="dark"><span>ダーク</span></label></fieldset></div>
