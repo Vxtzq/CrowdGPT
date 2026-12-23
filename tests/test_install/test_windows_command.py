@@ -460,6 +460,56 @@ class WindowsRemoveTests(unittest.TestCase):
             self.assertFalse(lnk.exists())
         self.assertTrue((self.root / "reg-called.txt").exists())
 
+    def test_windows_self_delete_supports_non_ascii_and_percent_paths(self):
+        unicode_app = self.root / "Müller_日本語" / "100%!" / "CrowdGPT"
+        (unicode_app / ".venv" / "Lib").mkdir(parents=True)
+        (unicode_app / ".venv" / "Lib" / "pkg.py").write_text("x", encoding="utf-8")
+        (unicode_app / "checkpoints").mkdir()
+        (unicode_app / "checkpoints" / "keep.bin").write_bytes(b"ok")
+        (unicode_app / "client.py").write_text("x", encoding="utf-8")
+        unicode_lnk = self.root / "Müller_日本語" / "CrowdGPT.lnk"
+        unicode_lnk.write_bytes(b"lnk")
+
+        # Keep-data pass first: deletes .venv and client.py while preserving checkpoints/.
+        with mock.patch.object(subprocess, "Popen") as popen:
+            uninstall._windows_self_delete(
+                unicode_app, [unicode_lnk], lambda *_: None, keep={"checkpoints"})
+        popen.assert_called_once()
+        self.assertEqual(popen.call_args.kwargs["creationflags"], 0x08000000 | 0x00000200)
+        keep_script = Path(popen.call_args[0][0][2])
+        try:
+            raw = keep_script.read_bytes()
+            self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
+            self.assertNotIn(b"\r\r\n", raw)
+            text = raw.decode("utf-8")
+            self.assertIn("setlocal disabledelayedexpansion", text)
+            self.assertIn("chcp 65001 >nul", text)
+            self.assertIn("Müller_日本語", text)
+            self.assertIn("100%%!", text)
+            if os.name == "nt":
+                self._run_deferred_script(keep_script)
+                self.assertTrue((unicode_app / "checkpoints" / "keep.bin").is_file())
+                self.assertFalse((unicode_app / ".venv").exists())
+                self.assertFalse((unicode_app / "client.py").exists())
+                self.assertFalse(unicode_lnk.exists())
+        finally:
+            keep_script.unlink(missing_ok=True)
+
+        # Full pass removes the remaining non-ASCII app directory completely.
+        unicode_lnk.write_bytes(b"lnk")
+        with mock.patch.object(subprocess, "Popen") as popen:
+            uninstall._windows_self_delete(unicode_app, [unicode_lnk], lambda *_: None)
+        full_script = Path(popen.call_args[0][0][2])
+        try:
+            raw = full_script.read_bytes()
+            self.assertNotIn(b"\r\r\n", raw)
+            if os.name == "nt":
+                self._run_deferred_script(full_script)
+                self.assertFalse(unicode_app.exists())
+                self.assertFalse(unicode_lnk.exists())
+        finally:
+            full_script.unlink(missing_ok=True)
+
 
 class WindowsCmdPathTests(unittest.TestCase):
     ENV = {"APPDATA": r"C:\Users\demo\AppData\Roaming",
