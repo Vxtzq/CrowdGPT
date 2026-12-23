@@ -203,15 +203,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 emit("log", "Coordinator task metadata missing taskId.")
                 return
             optim_mode = task_meta._cohort_optimizer(cc_optim, emit)
-            exp_model = int(md.get("modelSize") or config.EXPECTED_MODEL_SIZE)
-            exp_engram = int(md.get("engramParams") or config.EXPECTED_ENGRAM_SIZE)
-            bbl = exp_model * 2
-            ebl = exp_engram * 2
-            needed = bbl + (ebl if config.ENGRAM_ACTIVE else 0)
+            bbl, ebl, needed = task_fetch._inline_weight_sizes(md)
             if len(wb) < needed:
                 raise RuntimeError(f"Incomplete coordinator payload: got {len(wb)}, expected {needed}")
             iw = dense_delta._bf16_from_bytes(wb, 0, bbl)
-            ie = dense_delta._bf16_from_bytes(wb, bbl, ebl) if config.ENGRAM_ACTIVE else None
+            ie = dense_delta._bf16_from_bytes(wb, bbl, ebl) if (config.ENGRAM_ACTIVE and ebl > 0) else None
             del wb
             gc.collect()
 

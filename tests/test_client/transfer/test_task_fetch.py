@@ -1,0 +1,223 @@
+"""Tests for inline /fl/task weight length checks in task_fetch."""
+
+from __future__ import annotations
+
+import json
+import struct
+import threading
+import unittest
+from unittest import mock
+
+from support import stub_client as base
+
+client = base.client
+
+SERVER = "https://coord.example"
+
+
+def _inline_payload(md: dict, weight_bytes: int) -> bytes:
+    raw_md = json.dumps(md).encode("utf-8")
+    return struct.pack("<I", len(raw_md)) + raw_md + (b"\x00" * weight_bytes)
+
+
+class _StreamReply:
+    def __init__(self, payload: bytes, content_length: int | None = None):
+        self.status_code = 200
+        self.headers = {} if content_length is None else {"content-length": str(content_length)}
+        self._payload = payload
+        self.closed = False
+
+    def iter_content(self, chunk_size: int = 512 * 1024):
+        for i in range(0, len(self._payload), chunk_size):
+            yield self._payload[i : i + chunk_size]
+
+    def close(self):
+        self.closed = True
+
+
+class _Events:
+    def __init__(self):
+        self.items = []
+
+    def __call__(self, kind, data):
+        self.items.append((kind, data))
+
+    def logs(self):
+        return [d for k, d in self.items if k == "log"]
+
+
+class InlineWeightSizeTest(unittest.TestCase):
+    def test_inline_weight_sizes_follow_metadata_and_engram_flag(self):
+        with mock.patch.object(client.config, "ENGRAM_ACTIVE", True):
+            # Crowd-v1.7 exceeds v1.6 EXPECTED_WEIGHT_BYTES.
+            bbl, ebl, needed = client.task_fetch._inline_weight_sizes(
+                {
+                    "modelSize": 661_049_233,
+                    "engramParams": 349_999_616,
+                }
+            )
+            self.assertEqual(bbl, 661_049_233 * 2)
+            self.assertEqual(ebl, 349_999_616 * 2)
+            self.assertEqual(needed, (661_049_233 + 349_999_616) * 2)
+            self.assertGreater(needed, client.config.EXPECTED_WEIGHT_BYTES)
+
+            # Explicit zero engramParams must not fall back to EXPECTED_ENGRAM_SIZE.
+            self.assertEqual(
+                client.task_fetch._inline_weight_sizes({"modelSize": 1000, "engramParams": 0}),
+                (2000, 0, 2000),
+            )
+
+            # Missing or boolean keys fall back to config defaults.
+            self.assertEqual(
+                client.task_fetch._inline_weight_sizes({}),
+                (
+                    client.config.EXPECTED_MODEL_BYTES,
+                    client.config.EXPECTED_ENGRAM_BYTES,
+                    client.config.EXPECTED_WEIGHT_BYTES,
+                ),
+            )
+            self.assertEqual(
+                client.task_fetch._inline_weight_sizes({"modelSize": True, "engramParams": False}),
+                (
+                    client.config.EXPECTED_MODEL_BYTES,
+                    client.config.EXPECTED_ENGRAM_BYTES,
+                    client.config.EXPECTED_WEIGHT_BYTES,
+                ),
+            )
+
+        with mock.patch.object(client.config, "ENGRAM_ACTIVE", False):
+            self.assertEqual(
+                client.task_fetch._inline_weight_sizes({"modelSize": 1000, "engramParams": 500}),
+                (2000, 1000, 2000),
+            )
+
+    def test_fetch_task_accepts_base_only_payload_when_engram_disabled(self):
+        md = {"taskId": "t1", "modelSize": 64, "engramParams": 32}
+        replies = [_StreamReply(_inline_payload(md, weight_bytes=128))]
+        events = _Events()
+        with (
+            mock.patch.object(client.config, "ENGRAM_ACTIVE", False),
+            mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get,
+            mock.patch.object(client.task_fetch.time, "sleep") as sleep,
+        ):
+            got_md, got_wb = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), events)
+        self.assertEqual(got_md, md)
+        self.assertEqual(len(got_wb), 128)
+        self.assertEqual(get.call_count, 1)
+        sleep.assert_not_called()
+        progress_totals = [d["total"] for k, d in events.items if k == "overlay_progress"]
+        self.assertTrue(progress_totals)
+        self.assertTrue(all(t == client.config.EXPECTED_MODEL_BYTES for t in progress_totals))
+
+    def test_fetch_task_accepts_explicit_zero_engram_params_with_engram_active(self):
+        md = {"taskId": "t2", "modelSize": 64, "engramParams": 0}
+        replies = [_StreamReply(_inline_payload(md, weight_bytes=128))]
+        events = _Events()
+        with (
+            mock.patch.object(client.config, "ENGRAM_ACTIVE", True),
+            mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get,
+            mock.patch.object(client.task_fetch.time, "sleep") as sleep,
+        ):
+            got_md, got_wb = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), events)
+        self.assertEqual(got_md, md)
+        self.assertEqual(len(got_wb), 128)
+        self.assertEqual(get.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_fetch_task_retries_when_larger_model_payload_is_truncated(self):
+        # Metadata asks for (120 + 80) * 2 = 400 bytes even when config defaults are smaller.
+        md = {"taskId": "t-v17", "modelSize": 120, "engramParams": 80}
+        replies = [
+            _StreamReply(_inline_payload(md, weight_bytes=350)),
+            _StreamReply(_inline_payload(md, weight_bytes=400)),
+        ]
+        events = _Events()
+        with (
+            mock.patch.object(client.config, "ENGRAM_ACTIVE", True),
+            mock.patch.object(client.config, "EXPECTED_MODEL_SIZE", 100),
+            mock.patch.object(client.config, "EXPECTED_ENGRAM_SIZE", 50),
+            mock.patch.object(client.config, "EXPECTED_MODEL_BYTES", 200),
+            mock.patch.object(client.config, "EXPECTED_ENGRAM_BYTES", 100),
+            mock.patch.object(client.config, "EXPECTED_WEIGHT_BYTES", 300),
+            mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get,
+            mock.patch.object(client.task_fetch.time, "sleep") as sleep,
+        ):
+            got_md, got_wb = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), events)
+        self.assertEqual(got_md, md)
+        self.assertEqual(len(got_wb), 400)
+        self.assertEqual(get.call_count, 2)
+        sleep.assert_called_once_with(10)
+        self.assertTrue(any("inline truncated at 350/400" in m for m in events.logs()), events.logs())
+
+    def test_fetch_task_retries_when_base_only_payload_is_truncated(self):
+        md = {"taskId": "t3", "modelSize": 64, "engramParams": 32}
+        replies = [
+            _StreamReply(_inline_payload(md, weight_bytes=100)),
+            _StreamReply(_inline_payload(md, weight_bytes=128)),
+        ]
+        events = _Events()
+        with (
+            mock.patch.object(client.config, "ENGRAM_ACTIVE", False),
+            mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get,
+            mock.patch.object(client.task_fetch.time, "sleep") as sleep,
+        ):
+            got_md, got_wb = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), events)
+        self.assertEqual(got_md, md)
+        self.assertEqual(len(got_wb), 128)
+        self.assertEqual(get.call_count, 2)
+        sleep.assert_called_once_with(10)
+        self.assertTrue(any("inline truncated at 100/128" in m for m in events.logs()), events.logs())
+
+    def test_rounds_inline_decode_respects_zero_engram_params(self):
+        class _FakeHB:
+            def __init__(self, *args, **kwargs):
+                self.tid = None
+                self.rejected = None
+
+            def start(self):
+                pass
+
+            def should_stop(self):
+                return False
+
+            def close(self):
+                return None
+
+        class _FakeTensor:
+            def __init__(self, n):
+                self._n = n
+
+            def numel(self):
+                return self._n
+
+        for engram_params, weight_bytes, expected_slices in (
+            (0, 128, [(0, 128)]),
+            (32, 192, [(0, 128), (128, 64)]),
+        ):
+            with self.subTest(engram_params=engram_params):
+                md = {"taskId": f"t-{engram_params}", "modelSize": 64, "engramParams": engram_params}
+                decoded = []
+
+                def fake_decode(buf, offset, nbytes, decoded=decoded):
+                    decoded.append((offset, nbytes))
+                    return _FakeTensor(nbytes // 2)
+
+                with (
+                    mock.patch.object(client.config, "ENGRAM_ACTIVE", True),
+                    mock.patch.object(client.config, "USE_HF_WEIGHTS", False),
+                    mock.patch.object(client.device_state, "train_backend", "CPU"),
+                    mock.patch.object(client.round_wait, "wait_for_round", return_value={"current_round": 1}),
+                    mock.patch.object(client.heartbeat, "HeartbeatManager", _FakeHB),
+                    mock.patch.object(client.task_fetch, "fetch_task_metadata", return_value=md),
+                    mock.patch.object(
+                        client.task_fetch, "fetch_task", return_value=(md, memoryview(bytes(weight_bytes)))
+                    ),
+                    mock.patch.object(client.dense_delta, "_bf16_from_bytes", side_effect=fake_decode),
+                    mock.patch.object(client.round_autocast, "resolve", return_value=(False, None, False)),
+                ):
+                    client.rounds.run_single_round_wrapper(SERVER, "tok", threading.Event(), _Events())
+                self.assertEqual(decoded, expected_slices)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -54,7 +54,10 @@ class DashGlue(unittest.TestCase):
         d = getattr(self.api, "_dash", None)
         if d is not None:
             d.stop()
-            d._thread.join(5)
+            if d._thread is not None:
+                d._thread.join(5)
+            if d._past_thread is not None:
+                d._past_thread.join(5)
 
     def _wait_for(self, cond, timeout=5.0):
         end = time.time() + timeout
@@ -99,6 +102,92 @@ class DashGlue(unittest.TestCase):
         with mock.patch.object(self.api._dash.journal, "add", side_effect=OSError("disk full")):
             self.api.emit("status", "uploading")
         self.assertIn(("status", "uploading"), self.sink.got)
+
+    def test_dash_stop_stops_dashboard_promptly_and_calls_gpu_live_stop(self):
+        slept = []
+        # Replace only dash's module-local `time` binding so unrelated daemon threads
+        # from other tests (e.g. Windows icon-retry) cannot pollute `slept`.
+        fake_time = types.SimpleNamespace(**{**vars(time), "sleep": slept.append})
+        with mock.patch.object(client.dash, "time", fake_time):
+            client.dash_glue._dash_start(self.api)
+            self.addCleanup(self._stop)
+            d = self.api._dash
+            self.assertIsNotNone(d)
+            self.assertTrue(self._wait_for(lambda: any(e == "dash" for e, _ in self.sink.got)))
+            with mock.patch.object(client.dash_glue, "_gpu_live_stop") as gpu_stop:
+                client.dash_glue._dash_stop(self.api)
+                d._thread.join(5.0)
+                if d._past_thread is not None:
+                    d._past_thread.join(5.0)
+        self.assertTrue(d._stop.is_set())
+        self.assertFalse(d._thread.is_alive())
+        if d._past_thread is not None:
+            self.assertFalse(d._past_thread.is_alive())
+        self.assertEqual(slept, [])  # waited on _stop Event, never time.sleep(1.0)
+        gpu_stop.assert_called_once_with(self.api)
+        # Stopping an unstarted or mock API is harmless.
+        client.dash_glue._dash_stop(mock.Mock(spec=[]))
+        client.dash_glue._dash_stop(mock.Mock())
+
+    def test_concurrent_observe_and_snapshot_stay_thread_safe(self):
+        d = client.dash.Dash(self.ckpt, push=lambda *a: None, server_fn=lambda: "", user_fn=lambda: "me")
+        errors = []
+        reads = [0]
+        stop = threading.Event()
+        start_barrier = threading.Barrier(2)
+
+        def writer():
+            try:
+                start_barrier.wait(5.0)
+                for i in range(40):
+                    d.observe("status", "downloading")
+                    d.observe("overlay_progress", {"total": 100_000_000})
+                    d.observe("status", "training")
+                    d.observe(
+                        "task",
+                        {
+                            "taskId": f"t{i}",
+                            "pool": "p1",
+                            "chunk": i,
+                            "steps": 100,
+                            "round": 1,
+                            "epoch": 0,
+                            "poolSize": 2,
+                            "peers": ["RTX"],
+                        },
+                    )
+                    for s in range(1, 25):
+                        d.observe("stats", {"step": s, "target": 100, "time_left": 5.0, "tps": 2500.0, "loss": 3.1})
+                    d.observe("status", "idle")
+            except BaseException as exc:  # noqa: BLE001 - capture any worker thread failure
+                errors.append(exc)
+            finally:
+                stop.set()
+
+        def reader():
+            try:
+                start_barrier.wait(5.0)
+                while not stop.is_set():
+                    snap = d.snapshot()
+                    reads[0] += 1
+                    if snap["status"] == "idle" and snap["cur"] is not None:
+                        self.assertEqual(set(snap["cur"].keys()), {"taskId", "result"})
+                    if snap["cur"] is not None and snap["prev"] is not None:
+                        self.assertNotEqual(snap["prev"].get("taskId"), snap["cur"].get("taskId"))
+                    time.sleep(0)
+            except BaseException as exc:  # noqa: BLE001 - capture any worker thread failure
+                errors.append(exc)
+
+        tw = threading.Thread(target=writer)
+        tr = threading.Thread(target=reader)
+        tw.start()
+        tr.start()
+        tw.join(10)
+        tr.join(10)
+        self.assertFalse(tw.is_alive())
+        self.assertFalse(tr.is_alive())
+        self.assertGreater(reads[0], 0)
+        self.assertEqual(errors, [])
 
 
 class TaskEventTests(unittest.TestCase):

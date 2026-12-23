@@ -91,6 +91,6 @@ def run_web(args, stop_event=None):
     if api.thread is not None:
         api.thread.join(timeout=90.0)
     upload._join_upload(timeout=15.0)
-    dash_glue._gpu_live_stop(api)
+    dash_glue._dash_stop(api)
     server.stop()  # last, so browsers still see stopped/idle
     return 0
