@@ -307,7 +307,7 @@ def _v17_stream_rows(xe):
     try:
         return choose_rows(gpu_available(xe.device), 512, 16 * (xe.numel() // xe.size(-1) + xe.size(-1)))
     except BudgetError as exc:
-        raise errors.CohortAbort(str(exc)) from exc
+        raise errors.CohortMemoryAbort(str(exc)) from exc
 
 
 def _v17_ce_z_chunk(h_chunk, weight, t_chunk, z_weight):
@@ -1456,6 +1456,14 @@ class CrowdV17(nn.Module):
         if getattr(self, "cache_streamed_params", False):
             params = transformer_block._streamed_block_params(blk, dev, stream_dtype)
             if return_v:
+                if self.training and should_ckpt:
+
+                    def _sfirst(inp):
+                        return _v17_streamed_block_cached(
+                            blk, params, dev, stream_dtype, inp, cos, sin, loop_idx, None, True
+                        )
+
+                    return checkpoint(_sfirst, x, use_reentrant=False, preserve_rng_state=False)
                 return _v17_streamed_block_cached(blk, params, dev, stream_dtype, x, cos, sin, loop_idx, v0, True)
 
             def _sfn(inp, v0_in):
@@ -1475,6 +1483,12 @@ class CrowdV17(nn.Module):
 
             return checkpoint(_sfn0, x, use_reentrant=False, preserve_rng_state=False), None
         if return_v:
+            if self.training and should_ckpt:
+
+                def _ufirst(inp):
+                    return _v17_streamed_block(blk, dev, stream_dtype, inp, cos, sin, loop_idx, None, True)
+
+                return checkpoint(_ufirst, x, use_reentrant=False, preserve_rng_state=False)
             return _v17_streamed_block(blk, dev, stream_dtype, x, cos, sin, loop_idx, v0, True)
 
         def _ufn(inp, v0_in):

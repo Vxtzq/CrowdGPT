@@ -88,6 +88,7 @@ def _attn_sdpa_expanded(q, k, v):
 
 
 _ATTN_BWD_CHUNK = 512  # query rows per backward step; 256: 79 ms, 512: 56, 1024: 61 (M1 Max)
+_ATTN_BWD_CHUNK_CUDA = 256  # NVIDIA fp32, 1 x 4096: 256: 47.6 ms and 280 MiB, 512: 48.8 ms and 526 MiB
 
 
 class _SdpaChunkedBackward(torch.autograd.Function):
@@ -98,11 +99,16 @@ class _SdpaChunkedBackward(torch.autograd.Function):
     v and the output (294 MiB per compiled block) and recomputes each chunk's
     probabilities against only the keys it can see, skipping the masked half: 56 ms
     forward+backward. Grouped KV heads are folded into the row axis instead of copied.
+
+    NVIDIA FP32, one 4,096-token row, 16/4 heads of 96: SDPA's memory-efficient kernel took
+    9.8 ms forward and 158 ms backward on the card this was measured on, 9.5 + 48 ms with this one.
     """
 
     @staticmethod
     def forward(ctx, q, k, v, cs):
-        o = F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)
+        # Grouped heads where SDPA has a fused kernel for them, expanded elsewhere: with
+        # enable_gqa, NVIDIA FP32 runs the math kernel and stores T x T scores per head.
+        o = _attn_sdpa(q, k, v)
         ctx.save_for_backward(q, k, v, o)
         ctx.cs = cs
         return o
@@ -139,7 +145,9 @@ class _SdpaChunkedBackward(torch.autograd.Function):
 
 
 def _attn_sdpa_chunkbwd(q, k, v, cs=None):
-    return _SdpaChunkedBackward.apply(q, k, v, cs or _ATTN_BWD_CHUNK)
+    return _SdpaChunkedBackward.apply(
+        q, k, v, cs or (_ATTN_BWD_CHUNK_CUDA if q.device.type == "cuda" else _ATTN_BWD_CHUNK)
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -294,7 +294,14 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             bs = int(cc_bs)
 
         offload = offload_plan.decide(
-            device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit
+            device_state.train_backend,
+            device_state.train_device,
+            optim_mode,
+            bs,
+            sl,
+            _act_bytes_override,
+            emit,
+            model_cfg=model_cfg,
         )
 
         with profiler.section("build"):
@@ -327,6 +334,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             model.gpu_layers,
             engram_on_gpu=bool(getattr(model, "engram_on_gpu", False)),
             unified=offload_plan._model_on_unified_memory(model),
+            model_cfg=offload_plan._model_cfg_for(model),
         )
         try:
             _host_avail = offload_plan._available_training_ram()
@@ -823,9 +831,11 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
             srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing
         )  # discards the delta if refused
         uck.clear()
+        prefetch_engram = bool(config.ENGRAM_ACTIVE and task_fetch._expected_weight_params(md)[1] > 0)
         threading.Thread(
             target=weights.prefetch_latest_hf_weights,
             args=(se, emit, (md.get("weights") or {}).get("repo")),
+            kwargs={"need_engram": prefetch_engram},
             daemon=True,
         ).start()
         if not timing_handoff:

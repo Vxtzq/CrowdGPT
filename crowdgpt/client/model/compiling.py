@@ -1,7 +1,9 @@
 """torch.compile of the blocks that live on the device, with warm-up and fallback to eager."""
 
+import importlib.util
 import logging
 import os
+import sys
 import time
 
 import torch
@@ -40,6 +42,16 @@ def _compile_requested(device=None):
     return True
 
 
+def _has_triton():
+    """Cheap check for Triton availability without importing the module eagerly."""
+    if "triton" in sys.modules:
+        return sys.modules["triton"] is not None
+    try:
+        return importlib.util.find_spec("triton") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def _predict_compiled(device=None):
     """Whether this client is expected to run compiled blocks (for X-Client-Compiled)."""
     dev = device_state.train_device if device is None else device
@@ -50,6 +62,13 @@ def _predict_compiled(device=None):
     if dev is not None and accel._is_directml_device(dev):
         return False
     if dev is not None and _inductor_skip_reason(dev):
+        return False
+    if (
+        dev is not None
+        and getattr(dev, "type", None) == "cuda"
+        and _compile_backend() == "inductor"
+        and not _has_triton()
+    ):
         return False
     nn_mod = getattr(nn, "Module", None)
     if nn_mod is None or not hasattr(nn_mod, "compile"):
@@ -227,13 +246,23 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
         t0 = time.perf_counter()
         if getattr(model, "_is_crowd_v17", False):
             # Warm both a Full-GQA block and (if resident & compiled) a Gated DeltaNet block so
-            # any compile failure on either block type surfaces before step 0.
+            # any compile failure on either block type surfaces before step 0. Prefer a GQA block
+            # that accepts the value residual (blocks 1+) when resident so the warmed graph matches
+            # the majority of Full-GQA blocks instead of only block 0.
             warm_ids = []
             for want_dn in (False, True):
-                for bi in compile_ids:
-                    if bool(getattr(model.blocks[bi], "use_deltanet", False)) == want_dn:
-                        warm_ids.append(bi)
-                        break
+                candidates = [
+                    bi for bi in compile_ids if bool(getattr(model.blocks[bi], "use_deltanet", False)) == want_dn
+                ]
+                if not candidates:
+                    continue
+                if not want_dn:
+                    vres_bi = next(
+                        (bi for bi in candidates if getattr(model.blocks[bi], "accept_value_residual", False)), None
+                    )
+                    warm_ids.append(vres_bi if vres_bi is not None else candidates[0])
+                else:
+                    warm_ids.append(candidates[0])
             warm_ids = warm_ids or [compile_ids[0]]
             for idx, bi in enumerate(warm_ids, 1):
                 kind = "DeltaNet" if getattr(model.blocks[bi], "use_deltanet", False) else "attention"
@@ -295,11 +324,29 @@ def _warm_compiled_block(model, i, bs, sl, autocast):
     use_ac = bool(autocast and autocast[0] and autocast[1] is not None)
     if getattr(model, "_is_crowd_v17", False):
         lp = 0 if getattr(block, "is_core", False) else -1
+        use_vres = bool((getattr(model, "model_cfg", None) or {}).get("useValueResidual", True))
+        return_v = bool(use_vres and i == 0)
+        v0 = None
+        if use_vres and not return_v:
+            mcfg = getattr(model, "model_cfg", None) or {}
+            n_kv = int(getattr(block, "num_kv_heads", mcfg.get("nKvHeads", 4)))
+            hd = int(getattr(block, "head_dim", mcfg.get("headDim", 96)))
+            v0_dtype = autocast[1] if use_ac else torch.float32
+            v0 = (
+                torch.randn(int(bs), n_kv, int(sl), hd, generator=g).to(device=dev, dtype=v0_dtype).requires_grad_(True)
+            )
         if use_ac:
             with torch.autocast(device_type=dev.type, dtype=autocast[1]):
-                out, _ = block(x, cos, sin, lp, None, False)
+                out, v_out = block(x, cos, sin, lp, v0, return_v)
         else:
-            out, _ = block(x, cos, sin, lp, None, False)
+            out, v_out = block(x, cos, sin, lp, v0, return_v)
+        loss = out.float().sum()
+        if v_out is not None:
+            loss = loss + v_out.float().sum()
+        inputs = [x] + ([v0] if v0 is not None else []) + params
+        torch.autograd.grad(loss, inputs, allow_unused=True)
+        kernel_select._device_sync(dev)
+        return
     elif use_ac:
         with torch.autocast(device_type=dev.type, dtype=autocast[1]):
             out = block(x, cos, sin, True)

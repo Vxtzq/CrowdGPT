@@ -65,14 +65,18 @@ def estimate_vram_bytes_v17(bs, sl=4096, u8=True, model_cfg=None):
     n_eff = int(cfg.get("effectiveLayers", n_entry + n_core * n_loops + n_exit))
     ce_chunk = max(32, int(cfg.get("chunkedCeTokens", 1024)))
     # Core weights + gradients + optimizer state (~661M params at default 6+8x2+6, d_ff=4352)
-    head_params = vocab * dim
+    head_params = vocab * dim * (1 if cfg.get("weightTying", True) else 2)
     per_block = dim * d_ff * 3 + dim * dim * 4
-    total_core = head_params + n_phys * per_block + (dim * d_ff * 3 + dim * dim * 2)  # +MTP/engram proj
+    eng_buckets = max(0, int(cfg.get("engramBuckets", 683593) or 0))
+    eng_dim = max(0, int(cfg.get("engramDim", 512) or 0)) if eng_buckets > 0 else 0
+    mtp_params = (dim * dim * 2) if float(cfg.get("mtpWeight", 0.2) or 0.0) > 0.0 else 0
+    extra_params = mtp_params + dim * eng_dim  # MTP head + Engram proj (~5.5M)
+    total_core = head_params + n_phys * per_block + extra_params
     param_bytes = total_core * (4 + 4 + (2 if u8 else 8))
     # Activations with checkpointing at sl=4096 (28 effective boundaries + 1 recomputed layer)
     act = n_eff * bs * sl * dim * 4 + bs * sl * (dim * 14 + d_ff * 3) * 4
-    # Chunked CE logits buffer is bounded by min(bs * sl, ce_chunk) tokens
-    loss = min(bs * sl, ce_chunk) * vocab * 4
+    # Chunked CE keeps fp32 logits + log_softmax buffers live simultaneously (matches _v17_plan_placement)
+    loss = min(bs * sl, ce_chunk) * vocab * 4 * 2
     workspace = int(config.ALLOCATOR_RESERVE_GB * 1024**3)
     return int(param_bytes + act + loss + workspace)
 

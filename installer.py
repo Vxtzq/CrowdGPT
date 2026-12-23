@@ -1418,8 +1418,143 @@ def _normalize_mode(value) -> str:
     return "full"
 
 
+def _is_windows_store_alias(path: str) -> bool:
+    return "\\microsoft\\windowsapps\\" in ntpath.normcase(path.replace("/", "\\"))
+
+
+def _python_from_venv_cfg(venv_dir) -> str:
+    """Resolve the real base Python interpreter recorded in <venv_dir>/pyvenv.cfg."""
+    if not venv_dir:
+        return ""
+    venv_path = Path(venv_dir)
+    cfg = venv_path / "pyvenv.cfg"
+    if not cfg.is_file():
+        return ""
+    entries = {}
+    try:
+        for line in cfg.read_text(encoding="utf-8", errors="replace").splitlines():
+            if "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            entries[k.strip().lower()] = v.strip()
+    except OSError:
+        return ""
+    try:
+        target = venv_path.resolve()
+    except OSError:
+        target = venv_path
+    try:
+        self_exe = Path(sys.executable).resolve() if getattr(sys, "frozen", False) else None
+    except OSError:
+        self_exe = None
+
+    def _usable(cand: Path) -> str:
+        if not cand.is_file() or _is_windows_store_alias(str(cand)):
+            return ""
+        try:
+            resolved = cand.resolve()
+            if resolved == target or target in resolved.parents or target in cand.absolute().parents:
+                return ""
+            if self_exe is not None and resolved == self_exe:
+                return ""
+        except OSError:
+            return ""
+        return str(cand)
+
+    for key in ("base-executable", "executable"):
+        val = entries.get(key, "")
+        if val:
+            found = _usable(Path(val))
+            if found:
+                return found
+
+    home_dir = entries.get("home", "")
+    if home_dir:
+        home_path = Path(home_dir)
+        names = ("python.exe", "python3", "python") if os.name == "nt" else ("python3", "python", "python.exe")
+        for name in names:
+            found = _usable(home_path / name)
+            if found:
+                return found
+    return ""
+
+
+def _find_external_python(venv_dir=None) -> str:
+    """Find a standalone Python interpreter outside venv_dir when running inside a PyInstaller binary."""
+    try:
+        self_exe = Path(sys.executable).resolve()
+    except OSError:
+        self_exe = None
+    target = None
+    if venv_dir:
+        try:
+            target = Path(venv_dir).resolve()
+        except OSError:
+            target = Path(venv_dir)
+
+    def _ok(cand: str) -> str:
+        if not cand or _is_windows_store_alias(cand):
+            return ""
+        p = Path(cand)
+        if not p.is_file():
+            return ""
+        try:
+            resolved = p.resolve()
+            if self_exe is not None and resolved == self_exe:
+                return ""
+            if target is not None and (
+                resolved == target or target in resolved.parents or target in p.absolute().parents
+            ):
+                return ""
+        except OSError:
+            return ""
+        return str(p)
+
+    uv_name = "uv.exe" if os.name == "nt" else "uv"
+    uv_candidates = [
+        which("uv"),
+        _installer_cache_dir() / "uv" / uv_name,
+        Path.home() / ".local" / "bin" / uv_name,
+        Path.home() / ".cargo" / "bin" / uv_name,
+    ]
+    seen_uv = set()
+    clean_env = _child_launch_env()
+    for uv_bin in uv_candidates:
+        if not uv_bin:
+            continue
+        uv_path = Path(uv_bin)
+        if not uv_path.is_file():
+            continue
+        try:
+            uv_key = str(uv_path.resolve())
+        except OSError:
+            uv_key = str(uv_path)
+        if uv_key in seen_uv:
+            continue
+        seen_uv.add(uv_key)
+        for args in (["python", "find", "--no-project", "3.11"], ["python", "find", "--no-project"]):
+            rc, out = run_capture([str(uv_path), *args], env=clean_env)
+            if rc == 0:
+                for line in out.splitlines():
+                    found = _ok(line.strip())
+                    if found:
+                        return found
+
+    names = ("python", "python3") if os.name == "nt" else ("python3", "python")
+    for name in names:
+        found = _ok(which(name) or "")
+        if found:
+            return found
+    return ""
+
+
 def _venv_base_python(venv_dir: Path) -> str:
     """Pick an interpreter outside venv_dir so removing venv_dir cannot break the creator."""
+    if getattr(sys, "frozen", False):
+        found = _python_from_venv_cfg(venv_dir) or _find_external_python(venv_dir)
+        if found:
+            return found
+        raise RuntimeError("Could not find a Python interpreter outside the standalone installer to run uninstall.py")
     target = venv_dir.resolve()
     exe = Path(sys.executable)
     try:
@@ -1786,8 +1921,12 @@ def which(binary):
     return shutil.which(binary)
 
 
-def _windows_base_python() -> str:
-    """The interpreter this Python was made from: for uv's installer venv, uv's Python."""
+def _windows_base_python(venv_dir=None) -> str:
+    """The interpreter this Python was made from: for uv's installer venv or frozen installs, uv's Python."""
+    if getattr(sys, "frozen", False):
+        found = _python_from_venv_cfg(venv_dir) or _find_external_python(venv_dir)
+        if found:
+            return found
     return getattr(sys, "_base_executable", "") or sys.executable
 
 
@@ -2400,7 +2539,7 @@ class InstallerAPI:
         if not script.is_file():
             raise RuntimeError("uninstall.py not found")
         creator = _venv_base_python(app / ".venv")
-        self.run([creator, str(script), "--yes"])
+        self.run([creator, str(script), "--yes"], env=_child_launch_env())
         _end("uninstall")
 
         _begin("finalize")
@@ -2712,13 +2851,55 @@ class InstallerAPI:
                 return p
         return None
 
+    # Mirror of detect_amd_gpu.ps1 so standalone installers (before sync_repo) still detect Windows ROCm GPUs.
+    _WINDOWS_AMD_ROCM_RULES = (
+        (re.compile(r"\b(?:AI\s+)?PRO\s+R9700\b", re.IGNORECASE), "gfx1201", 9700),
+        (re.compile(r"\bRX\s*9070(?:\s*XT)?\b", re.IGNORECASE), "gfx1201", 9070),
+        (re.compile(r"\bRX\s*9060(?:\s*XT)?\b", re.IGNORECASE), "gfx1200", 9060),
+        (re.compile(r"\bPRO\s+W7[89]00\b", re.IGNORECASE), "gfx1100", 7900),
+        (re.compile(r"\bRX\s*7900\s*(?:XTX|XT|GRE)\b", re.IGNORECASE), "gfx1100", 7900),
+        (re.compile(r"\bRX\s*(?:7800|7700)\s*XT\b", re.IGNORECASE), "gfx1101", 7800),
+        (re.compile(r"\bPRO\s+W7700\b", re.IGNORECASE), "gfx1101", 7700),
+        (re.compile(r"\bPRO\s+W7[56]00\b", re.IGNORECASE), "gfx1102", 7600),
+        (re.compile(r"\bRX\s*7600(?:\s*XT)?\b", re.IGNORECASE), "gfx1102", 7600),
+        (re.compile(r"\bRX\s*(?:6950|6900|6800)(?:\s*XT)?\b", re.IGNORECASE), "gfx1030", 6900),
+        (re.compile(r"\bPRO\s+W6800\b", re.IGNORECASE), "gfx1030", 6800),
+        (re.compile(r"\bRX\s*(?:6750|6700)(?:\s*XT)?\b", re.IGNORECASE), "gfx1031", 6700),
+        (re.compile(r"\bPRO\s+W6600\b", re.IGNORECASE), "gfx1032", 6600),
+        (re.compile(r"\bRX\s*(?:6650|6600)(?:\s*XT)?\b", re.IGNORECASE), "gfx1032", 6600),
+        (re.compile(r"\bRX\s*6500\s*XT\b", re.IGNORECASE), "gfx1034", 6500),
+        (re.compile(r"\bRX\s*5700(?:\s*XT)?\b", re.IGNORECASE), "gfx1010", 5700),
+    )
+
+    @classmethod
+    def _match_windows_amd_rocm_target(cls, names):
+        best_score = -1
+        best_gfx = None
+        for name in names or ():
+            text = str(name or "")
+            if not re.search(r"AMD|Radeon", text, re.IGNORECASE):
+                continue
+            for pat, gfx, score in cls._WINDOWS_AMD_ROCM_RULES:
+                if pat.search(text):
+                    if score > best_score:
+                        best_score = score
+                        best_gfx = gfx
+                    break
+        if best_gfx in cls.ROCM_WINDOWS_GFX_TARGETS:
+            return best_gfx
+        return None
+
     def _detect_amd_rocm_target(self):
-        """Run detect_amd_gpu.ps1 and return a gfx target string (e.g. 'gfx1200')
-        if the GPU is ROCm-capable via TheRock, else None."""
+        """Run detect_amd_gpu.ps1 (or fall back to built-in WMI matching when standalone)
+        and return a gfx target string (e.g. 'gfx1200') if ROCm-capable via TheRock, else None."""
         ps1 = self._find_detect_amd_ps1()
         if ps1 is None:
+            target = self._match_windows_amd_rocm_target(self._wmi_gpu_names())
+            if target:
+                self.log(f"Detected AMD ROCm target via WMI -> {target}", "ok")
+                return target
             self.log(
-                "detect_amd_gpu.ps1 not found in repo root or installer dir; AMD ROCm detection skipped",
+                "detect_amd_gpu.ps1 not found and no supported AMD GPU matched via WMI; AMD ROCm detection skipped",
                 "warn",
             )
             return None
@@ -2735,6 +2916,10 @@ class InstallerAPI:
         )
         if rc != 0:
             self.log(f"detect_amd_gpu.ps1 exited {rc}: {out[:300]}", "warn")
+            fallback = self._match_windows_amd_rocm_target(self._wmi_gpu_names())
+            if fallback:
+                self.log(f"Detected AMD ROCm target via WMI fallback -> {fallback}", "ok")
+                return fallback
             return None
         first_line = (out.strip().splitlines() or [""])[0].strip()
         target = first_line.lower()
@@ -3083,10 +3268,10 @@ class InstallerAPI:
         )
 
     def create_venv(self):
-        app_dir = self._app_dir()
-        venv_dir = app_dir / ".venv" if self.integrate else self.repo_dir / ".venv"
+        target_dir = self._app_dir() if self.integrate else self.repo_dir
+        venv_dir = target_dir / ".venv"
         staging_dir = venv_dir.with_name(venv_dir.name + ".new")
-        app_dir.mkdir(parents=True, exist_ok=True)
+        target_dir.mkdir(parents=True, exist_ok=True)
         shutil.rmtree(staging_dir, ignore_errors=True)
 
         self.log(f"Creating venv at {staging_dir}")
@@ -3115,7 +3300,7 @@ class InstallerAPI:
         self._venv_backup = None
         self._venv_promoted = False
         self.installed_venv_py = venv_py
-        self.installed_app_dir = app_dir
+        self.installed_app_dir = target_dir
         self.log(f"venv Python staged: {venv_py}", "ok")
 
     def _promote_venv(self):
@@ -3219,13 +3404,13 @@ class InstallerAPI:
                 )
                 if rc == 0:
                     check = (
-                        "import torch\n"
+                        "import re, torch\n"
                         "assert torch.version.hip, 'Not a HIP build'\n"
                         "assert torch.cuda.is_available(), 'No HIP devices'\n"
                         "gs = [(i, torch.cuda.get_device_name(i), int(torch.cuda.get_device_properties(i).total_memory))"
                         "       for i in range(torch.cuda.device_count())]\n"
-                        "ds = [g for g in gs if 'radeon rx' in g[1].lower()]\n"
-                        "assert ds, f'No discrete Radeon RX visible via HIP (saw: {[g[1] for g in gs]})'\n"
+                        "ds = [g for g in gs if re.search(r'radeon(?:\\s*\\(tm\\)|™)?\\s+(?:rx|(?:ai\\s+)?pro)\\b', g[1], re.I)]\n"
+                        "assert ds, f'No discrete Radeon RX/PRO visible via HIP (saw: {[g[1] for g in gs]})'\n"
                         "g = max(ds, key=lambda v: v[2])\n"
                         "torch.cuda.set_device(g[0])\n"
                         "x = torch.ones((256, 256), device='cuda:' + str(g[0]))\n"
@@ -3713,9 +3898,9 @@ StartupNotify=true
         entry = self._entry_script()
         launcher.write_text(
             "import runpy, sys, os\n"
-            f"os.chdir(r'{app_dir}')\n"
-            f"sys.argv = [r'{entry}'] + sys.argv[1:]\n"
-            f"runpy.run_path(r'{entry}', run_name='__main__')\n",
+            f"os.chdir({str(app_dir)!r})\n"
+            f"sys.argv = [{str(entry)!r}] + sys.argv[1:]\n"
+            f"runpy.run_path({str(entry)!r}, run_name='__main__')\n",
             encoding="utf-8",
         )
 
@@ -3736,7 +3921,9 @@ StartupNotify=true
             b'"%~dp0..\\.venv\\Scripts\\python.exe" "%~dp0..\\uninstall.py" %*\r\n'
             b"exit /b %ERRORLEVEL%\r\n"
             b":no_venv\r\n"
-            + f'"{_windows_cmd_path(_windows_base_python())}" "%~dp0..\\uninstall.py" %*\r\n'.encode("ascii")
+            + f'"{_windows_cmd_path(_windows_base_python(venv_py.parent.parent))}" "%~dp0..\\uninstall.py" %*\r\n'.encode(
+                "ascii"
+            )
             + b"exit /b %ERRORLEVEL%\r\n"
         )
         try:
@@ -3756,23 +3943,27 @@ StartupNotify=true
         if ico_src is None:
             self.log("No .ico icon available — shortcut will use the default icon.", "warn")
 
+        def _ps_quote(value) -> str:
+            return "'" + str(value).replace("'", "''") + "'"
+
         def _ps_shortcut(path):
+            launcher_arg = f'"{launcher}"'
             ps = (
-                f'$s = (New-Object -COM WScript.Shell).CreateShortcut("{path}")\n'
-                f'$s.TargetPath = "{venv_pyw}"\n'
-                f"$s.Arguments = '\"{launcher}\"'\n"
-                f'$s.WorkingDirectory = "{app_dir}"\n'
-                f'$s.Description = "CrowdGPT - Decentralized AI Training Client"\n'
-                f"$s.WindowStyle = 1\n"
+                f"$s = (New-Object -COM WScript.Shell).CreateShortcut({_ps_quote(path)})\n"
+                f"$s.TargetPath = {_ps_quote(venv_pyw)}\n"
+                f"$s.Arguments = {_ps_quote(launcher_arg)}\n"
+                f"$s.WorkingDirectory = {_ps_quote(app_dir)}\n"
+                '$s.Description = "CrowdGPT - Decentralized AI Training Client"\n'
+                "$s.WindowStyle = 1\n"
             )
             if ico_src:
-                ps += f'$s.IconLocation = "{ico_src},0"\n'
+                ps += f"$s.IconLocation = {_ps_quote(f'{ico_src},0')}\n"
             ps += "$s.Save()\n"
             # client.py calls SetCurrentProcessExplicitAppUserModelID(WINDOWS_APP_ID).
             # Without the same ID on the shortcut Windows can't match the running
             # window to it: the taskbar button gets its own group and pinning it
             # pins pythonw.exe (Python icon / blank icon after relaunch).
-            ps += _PS_SET_LNK_APPID + f'[CrowdLnk]::SetAppId("{path}", "{WINDOWS_APP_ID}")\n'
+            ps += _PS_SET_LNK_APPID + f"[CrowdLnk]::SetAppId({_ps_quote(path)}, {_ps_quote(WINDOWS_APP_ID)})\n"
             return run_capture(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps])
 
         start_menu = (
@@ -3807,7 +3998,7 @@ StartupNotify=true
             # deletes that venv, so nothing here may depend on it surviving the run.
             # Use the interpreter that made the venv (pythonw next to it when there is
             # one): uv's Python outlives the venv and works when py/python are not on PATH.
-            base_pythonw = _windows_gui_python(_windows_base_python())
+            base_pythonw = _windows_gui_python(_windows_base_python(venv_py.parent.parent))
             quiet.write_bytes(
                 b"@echo off\r\n"
                 + f'start "" "{_windows_cmd_path(base_pythonw)}" "%~dp0uninstall.py" --yes\r\n'.encode("ascii")
@@ -4030,13 +4221,13 @@ StartupNotify=true
                 [
                     py,
                     "-c",
-                    "import torch\n"
+                    "import re, torch\n"
                     "assert torch.version.hip, 'torch has no HIP support'\n"
                     "assert torch.cuda.is_available(), 'HIP is present but no AMD device is visible'\n"
                     "gs = [(i, torch.cuda.get_device_name(i), int(torch.cuda.get_device_properties(i).total_memory))"
                     "       for i in range(torch.cuda.device_count())]\n"
-                    "ds = [g for g in gs if 'radeon rx' in g[1].lower()]\n"
-                    "assert ds, f'No discrete Radeon RX visible via HIP (saw: {[g[1] for g in gs]})'\n"
+                    "ds = [g for g in gs if re.search(r'radeon(?:\\s*\\(tm\\)|™)?\\s+(?:rx|(?:ai\\s+)?pro)\\b', g[1], re.I)]\n"
+                    "assert ds, f'No discrete Radeon RX/PRO visible via HIP (saw: {[g[1] for g in gs]})'\n"
                     "g = max(ds, key=lambda v: v[2])\n"
                     "torch.cuda.set_device(g[0])\n"
                     "x = torch.ones((256, 256), device='cuda:' + str(g[0]))\n"
