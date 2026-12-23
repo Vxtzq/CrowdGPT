@@ -123,7 +123,7 @@ def fetch_weights_from_hf(md, se, emit):
     except Exception: pass
     return iw, ie
 
-def prefetch_latest_hf_weights(se=None, emit=None, repo_id=None):
+def prefetch_latest_hf_weights(se=None, emit=None, repo_id=None, need_engram=None):
     """Warm the content-addressed cache for the model repo's latest revision.
 
     Runs after an upload has been handed off. It never asks the coordinator for
@@ -137,8 +137,9 @@ def prefetch_latest_hf_weights(se=None, emit=None, repo_id=None):
         if not r.ok: return
         revision = r.json().get("sha")
         if not revision: return
+        want_engram = bool(config.ENGRAM_ACTIVE) if need_engram is None else bool(config.ENGRAM_ACTIVE and need_engram)
         for role, fn, active in (("model", "model_bf16.safetensors", True),
-                                 ("engram", "engram_bf16.safetensors", bool(config.ENGRAM_ACTIVE))):
+                                 ("engram", "engram_bf16.safetensors", want_engram)):
             if not active or (se is not None and se.is_set()): continue
             url = f"{config.MODELDATA_ENDPOINT}/{repo}/resolve/{revision}/{fn}"
             cid, size = _hf_head_identity(url)

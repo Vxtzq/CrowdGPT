@@ -445,7 +445,13 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
 
         timing_handoff = upload._submit_delta_background(srv, h, delta_path, delta_size, meta, emit, se, hb=hb, timing=timing)   # discards the delta if refused
         uck.clear()
-        threading.Thread(target=weights.prefetch_latest_hf_weights, args=(se, emit, (md.get("weights") or {}).get("repo")), daemon=True).start()
+        prefetch_engram = bool(config.ENGRAM_ACTIVE and task_fetch._expected_weight_params(md)[1] > 0)
+        threading.Thread(
+            target=weights.prefetch_latest_hf_weights,
+            args=(se, emit, (md.get("weights") or {}).get("repo")),
+            kwargs={"need_engram": prefetch_engram},
+            daemon=True,
+        ).start()
         if not timing_handoff:
             timing.finish(ok=False, error="upload_not_started")
     except KeyboardInterrupt:
