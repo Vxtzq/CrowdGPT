@@ -531,6 +531,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 if not nfg.step(model, ob, oe, emit, micro_step, _beta_step):
                     _abandon_nonfinite()
                     return
+                if multi_runner is not None and multi_runner.active:
+                    multi_runner.sync()
                 uck.maybe_save(
                     model,
                     [ob, oe],

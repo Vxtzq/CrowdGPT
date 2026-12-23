@@ -133,8 +133,10 @@ def _attn_probe(name, device, sl, dtype, timed=False, reps=3):
     err = (out - ref).abs().max().item()
     if not math.isfinite(err) or err > tol:
         raise ValueError(f"max |diff| {err:.3g} vs the fp32 reference (tolerance {tol:g})")
-    # Gradients too, at a length past one 512-row backward block (blocked backwards fail across blocks).
-    tg = min(int(sl), 640)
+    # Gradients too, past one backward block (blocked backwards fail across blocks).
+    # Two full _MX_BLOCK rows (1024) satisfy mlx_metal's T % _MX_BLOCK == 0 gate so its
+    # own blocked backward is checked instead of silently falling back to flash_metal.
+    tg = min(int(sl), 2 * kernels._MX_BLOCK)
     qkv0 = [
         torch.randn(1, h, tg, config.HEAD_DIM, generator=g)
         for h in (config.N_HEADS, config.N_KV_HEADS, config.N_KV_HEADS)

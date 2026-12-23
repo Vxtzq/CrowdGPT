@@ -872,6 +872,99 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
         # uncheckpointed and checkpoints only 8 of the 12 heavy DeltaNet blocks.
         self.assertEqual(plan(47.0, act_bytes=4, u8=False, dn_kernel="torch", is_mps=True), (8, True))
 
+    def test_v17_initial_ckpt_plan_is_monotonic_with_budget(self):
+        cfg = {
+            "dim": 1536,
+            "mlpHidden": 4352,
+            "vocabSize": 65536,
+            "useDeltanet": True,
+            "zLossWeight": 1e-4,
+            "mtpWeight": 0.2,
+        }
+        budgets = [b / 2.0 for b in range(20, 97)]  # 10.0 .. 48.0 GiB in 0.5 GiB steps
+        for is_mps in (False, True):
+            for u8 in (True, False):
+                for dn_kernel in ("fla", "torch"):
+                    with self.subTest(is_mps=is_mps, u8=u8, dn_kernel=dn_kernel):
+                        prev_ckpt = 28
+                        for budget in budgets:
+                            ckpt, use_loss = C.crowd_v17._v17_initial_ckpt_plan(
+                                cfg,
+                                False,
+                                20,
+                                20,
+                                28,
+                                True,
+                                False,
+                                bs=2,
+                                sl=4096,
+                                u8=u8,
+                                act_bytes=2,
+                                offload=False,
+                                budget_gb=budget,
+                                deltanet_kernel=dn_kernel,
+                                is_mps=is_mps,
+                            )
+                            self.assertTrue(use_loss)
+                            self.assertLessEqual(ckpt, prev_ckpt, f"budget={budget} jumped from {prev_ckpt} to {ckpt}")
+                            prev_ckpt = ckpt
+
+        # Regression check: 16.5 GiB and 22.0 GiB non-MPS budgets must not checkpoint more than 16.0 GiB.
+        ckpt_16, _ = C.crowd_v17._v17_initial_ckpt_plan(
+            cfg,
+            False,
+            20,
+            20,
+            28,
+            True,
+            False,
+            bs=2,
+            sl=4096,
+            u8=True,
+            act_bytes=2,
+            offload=False,
+            budget_gb=16.0,
+            deltanet_kernel="fla",
+            is_mps=False,
+        )
+        ckpt_16_5, _ = C.crowd_v17._v17_initial_ckpt_plan(
+            cfg,
+            False,
+            20,
+            20,
+            28,
+            True,
+            False,
+            bs=2,
+            sl=4096,
+            u8=True,
+            act_bytes=2,
+            offload=False,
+            budget_gb=16.5,
+            deltanet_kernel="fla",
+            is_mps=False,
+        )
+        ckpt_22, _ = C.crowd_v17._v17_initial_ckpt_plan(
+            cfg,
+            False,
+            20,
+            20,
+            28,
+            True,
+            False,
+            bs=2,
+            sl=4096,
+            u8=True,
+            act_bytes=2,
+            offload=False,
+            budget_gb=22.0,
+            deltanet_kernel="fla",
+            is_mps=False,
+        )
+        self.assertEqual(ckpt_16, 21)
+        self.assertLessEqual(ckpt_16_5, ckpt_16)
+        self.assertLessEqual(ckpt_22, ckpt_16)
+
     def test_v17_initial_ckpt_plan_stays_conservative_on_30gb_at_4096(self):
         full_cfg = {
             "dim": 1536,

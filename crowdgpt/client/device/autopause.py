@@ -77,8 +77,15 @@ class UserActivityMonitor:
             import psutil
 
             self._proc = psutil.Process()
+            self._proc.cpu_percent(interval=None)
         except Exception:
             self._proc = None
+        try:
+            import psutil
+
+            psutil.cpu_percent(interval=None)
+        except Exception:
+            pass
 
     def start(self):
         if not self._t.is_alive():
@@ -125,9 +132,12 @@ class UserActivityMonitor:
             import psutil
 
             total = psutil.cpu_percent(interval=None) or 0.0
+            # Sample our process on every tick so its elapsed window matches psutil.cpu_percent().
+            own_raw = self._proc.cpu_percent(interval=None) if self._proc is not None else 0.0
             if total > self.cpu_busy_pct:
-                own = self._proc.cpu_percent(interval=None) if self._proc is not None else 0.0
-                own = (own or 0.0) / max(1, psutil.cpu_count()) * 100.0
+                # psutil.Process.cpu_percent() is already in percent (0..100*ncpu); dividing by
+                # cpu_count puts it on the same 0..100% scale as system-wide total.
+                own = (own_raw or 0.0) / max(1, psutil.cpu_count() or 1)
                 if own < total * 0.5:
                     reasons.append(f"CPU busy: {total:.0f}% total vs {own:.0f}% ours")
         except Exception:
