@@ -3,6 +3,9 @@
 The normal window keeps its login, dashboard and controls; selecting a `burn-*`
 backend starts `crowdgpt-burn run` as a child process and translates its log
 lines into the same events the PyTorch rounds emit.
+
+An `rs-*` backend starts crowdgpt-rs (https://github.com/jpmlima/crowdgpt-rs)
+the same way. It takes Burn's command line and prints Burn's log lines.
 """
 from __future__ import annotations
 
@@ -24,17 +27,25 @@ from crowdgpt.client.model import tokenizer
 log = logging.getLogger("client")
 
 BURN_KEYS = ("burn-cuda", "burn-rocm", "burn-vulkan", "burn-metal")
+RS_KEYS = ("rs-cuda", "rs-rocm", "rs-metal")
+NATIVE_KEYS = BURN_KEYS + RS_KEYS
 _DEVICES = {
     "burn-cuda": "cuda",
     "burn-rocm": "rocm",
     "burn-vulkan": "vulkan",
     "burn-metal": "metal",
+    "rs-cuda": "cuda",
+    "rs-rocm": "rocm",
+    "rs-metal": "metal",
 }
 _RUNTIMES = {
     "burn-cuda": "BURN-CUDA",
     "burn-rocm": "BURN-ROCM",
     "burn-vulkan": "BURN-VULKAN",
     "burn-metal": "BURN-METAL",
+    "rs-cuda": "RS-CUDA",
+    "rs-rocm": "RS-ROCM",
+    "rs-metal": "RS-METAL",
 }
 _ROOT = Path(__file__).resolve().parents[3]
 
@@ -56,11 +67,30 @@ def torch_stub_active() -> bool:
 
 
 def is_burn_backend(name) -> bool:
+    """Whether `name` trains in a native child process: Burn, or crowdgpt-rs on Burn's command line."""
     return str(name or "").strip().lower() in _DEVICES
+
+
+def is_rs_backend(name) -> bool:
+    return str(name or "").strip().lower() in RS_KEYS
 
 
 def runtime_name(name) -> str:
     return _RUNTIMES.get(str(name or "").strip().lower(), "BURN")
+
+
+def engine_name(name) -> str:
+    return "crowdgpt-rs" if is_rs_backend(name) else "Burn"
+
+
+def engine_bin(name):
+    return find_rs_bin() if is_rs_backend(name) else find_burn_bin()
+
+
+def missing_bin_message(name) -> str:
+    if is_rs_backend(name):
+        return "crowdgpt-rs binary not found; set CROWDGPT_RS_BIN to its path."
+    return "Burn binary not found; reinstall with Flash or Everything, or set CROWDGPT_BURN_BIN."
 
 
 def find_burn_bin():
@@ -75,6 +105,13 @@ def find_burn_bin():
         if name and Path(name).is_file():
             return str(Path(name))
     return shutil.which("crowdgpt-burn")
+
+
+def find_rs_bin():
+    for name in (os.environ.get("CROWDGPT_RS_BIN", ""), str(_ROOT / "crowdgpt-rs")):
+        if name and Path(name).is_file():
+            return str(Path(name))
+    return shutil.which("crowdgpt-rs")
 
 
 def _has_nvidia() -> bool:
@@ -102,14 +139,7 @@ def _has_amd() -> bool:
     return False
 
 
-def available_backends(probe=None):
-    """Burn entries for hwprobe's available dict. Empty when no binary is installed."""
-    if not find_burn_bin():
-        return {}
-    out = {k: False for k in BURN_KEYS}
-    if sys.platform == "darwin":
-        out["burn-metal"] = True
-        return out
+def _gpu_vendors(probe):
     probe = probe or {}
     avail = probe.get("available") or {}
     names = " ".join(str(g.get("name", "")).lower() for g in probe.get("gpus") or [])
@@ -119,24 +149,43 @@ def available_backends(probe=None):
     has_amd = bool(avail.get("rocm")) or any(
         k in names for k in ("amd", "radeon", "ati ")
     ) or _has_amd()
-    out["burn-vulkan"] = True
-    if has_nv:
-        out["burn-cuda"] = True
-    if has_amd:
-        out["burn-rocm"] = True
+    return has_nv, has_amd
+
+
+def available_backends(probe=None):
+    """Burn and crowdgpt-rs entries for hwprobe's available dict, one set per installed binary.
+    crowdgpt-rs runs on Linux and macOS only."""
+    burn = bool(find_burn_bin())
+    rs = not sys.platform.startswith("win") and bool(find_rs_bin())
+    if not burn and not rs:
+        return {}
+    darwin = sys.platform == "darwin"
+    has_nv, has_amd = (False, False) if darwin else _gpu_vendors(probe)
+    out = {}
+    if burn:
+        out.update({k: False for k in BURN_KEYS})
+        if darwin:
+            out["burn-metal"] = True
+        else:
+            out["burn-vulkan"] = True
+            out["burn-cuda"] = has_nv
+            out["burn-rocm"] = has_amd
+    if rs:
+        out.update({"rs-cuda": has_nv, "rs-rocm": has_amd, "rs-metal": darwin})
     return out
 
 
 def preferred_backend(avail=None):
     a = avail or available_backends()
-    for key in ("burn-cuda", "burn-metal", "burn-rocm", "burn-vulkan"):
+    # crowdgpt-rs is picked by hand; it is the default only when no Burn backend can run.
+    for key in ("burn-cuda", "burn-metal", "burn-rocm", "burn-vulkan", "rs-cuda", "rs-rocm", "rs-metal"):
         if a.get(key):
             return key
     return "burn-vulkan"
 
 
 def with_available(avail=None, probe=None):
-    """Copy of `avail` with Burn keys added when the Burn binary is present.
+    """Copy of `avail` with Burn and crowdgpt-rs keys added for the binaries that are present.
     In a Flash/Burn-only install PyTorch is absent, so every PyTorch backend is marked unavailable."""
     if not torch_available():
         out = {k: False for k in _TORCH_KEYS}
@@ -363,10 +412,12 @@ def burn_layout(device, vram_gb=0.0):
 
 def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
                 vram_gb=0.0, stop_event, stop_after_event=None, emit):
-    """Run Burn until it exits or stopped. Returns the Burn process exit code."""
-    burn_bin = find_burn_bin()
+    """Run Burn, or crowdgpt-rs for an `rs-*` backend, until it exits or stopped. Returns its exit code."""
+    engine = engine_name(backend_name)
+    rs = is_rs_backend(backend_name)
+    burn_bin = engine_bin(backend_name)
     if not burn_bin:
-        emit('log', "Burn binary not found; reinstall with Flash or Everything, or set CROWDGPT_BURN_BIN.")
+        emit('log', missing_bin_message(backend_name))
         return 3
     device = _DEVICES.get(str(backend_name or "").strip().lower(), "vulkan")
     layout = burn_layout(device, vram_gb)
@@ -387,8 +438,11 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
         env.pop("CROWDGPT_TOKEN", None)
         cmd += ["--anon"]
     env.setdefault("CUBECL_WGPU_MAX_TASKS", "64")
-    burn_dir = storage.CHECKPOINT_DIR / "crowdgpt-burn"
-    log_path = burn_dir / "burn.log"
+    if rs:
+        # The same device id and Hugging Face weight cache as the rest of the client.
+        cmd += ["--state-dir", str(storage.CHECKPOINT_DIR)]
+    burn_dir = storage.CHECKPOINT_DIR / ("crowdgpt-rs" if rs else "crowdgpt-burn")
+    log_path = burn_dir / ("rs.log" if rs else "burn.log")
     log_file = None
     try:
         burn_dir.mkdir(parents=True, exist_ok=True)
@@ -404,7 +458,7 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
     except Exception as exc:
         if log_file is not None:
             log_file.close()
-        emit('log', f"Could not start Burn: {exc}")
+        emit('log', f"Could not start {engine}: {exc}")
         return 3
     emit('status', 'waiting')
 
@@ -435,8 +489,8 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
             deferred = (stop_after_event is not None and stop_after_event.is_set()
                         and parser.stop_after_ready())
             if immediate or deferred:
-                _stop_proc("Stopping Burn at the next safe step..." if immediate
-                           else "Stopping Burn after the current task...")
+                _stop_proc(f"Stopping {engine} at the next safe step..." if immediate
+                           else f"Stopping {engine} after the current task...")
                 return
             watch_wake.wait(0.05)
 
@@ -473,9 +527,9 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
             "out of device memory", "out of memory",
             "cuda_error_out_of_memory", "bad_alloc"))
         if oom:
-            emit('log', f"Burn ran out of VRAM. Full log: {log_path}")
+            emit('log', f"{engine} ran out of VRAM. Full log: {log_path}")
         else:
             detail = next((l for l in reversed(recent) if "panicked" in l or "Error" in l), "")
             extra = f": {detail[:180]}" if detail else ""
-            emit('log', f"Burn exited with code {rc}{extra} (log: {log_path})")
+            emit('log', f"{engine} exited with code {rc}{extra} (log: {log_path})")
     return rc

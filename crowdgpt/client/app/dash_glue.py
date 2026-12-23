@@ -86,7 +86,7 @@ def _gpu_live_reading(backend, idx, several=()):
     backend = _effective_live_backend(backend)
     if backend.startswith("burn-"):
         out["precision"] = "bf16" if backend in ("burn-cuda", "burn-metal") else "fp32"
-    if backend in ("cuda", "burn-cuda", "burn-vulkan") and shutil.which("nvidia-smi"):
+    if backend in ("cuda", "burn-cuda", "burn-vulkan", "rs-cuda") and shutil.which("nvidia-smi"):
         def uuid_of(i):
             if backend != "cuda":
                 return None
@@ -101,7 +101,7 @@ def _gpu_live_reading(backend, idx, several=()):
                 out.update(read(idx))
                 if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
         except Exception: pass
-    elif backend in ("rocm", "burn-rocm"):
+    elif backend in ("rocm", "burn-rocm", "rs-rocm"):
         def read(i):
             try:
                 if not _torch_context_ready(torch.cuda): return {}

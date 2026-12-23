@@ -38,6 +38,7 @@ def _hw_cache_key():
         sys.platform, platform.machine(), str(sys.executable), launcher.CLIENT_VERSION,
         os.environ.get("HSA_OVERRIDE_GFX_VERSION", ""),
         burn_backend.find_burn_bin() or "",
+        burn_backend.find_rs_bin() or "",
         "burn-backend-1",
     ))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
@@ -360,7 +361,7 @@ def _publish_backends(api, data):
     avail = burn_backend.with_available(data.get("available"), data)
     if (burn_backend.torch_stub_active()
             and not burn_backend.is_burn_backend(api.selected_backend)
-            and any(avail.get(k) for k in burn_backend.BURN_KEYS)):
+            and any(avail.get(k) for k in burn_backend.NATIVE_KEYS)):
         api.selected_backend = burn_backend.preferred_backend(avail)
     api.emit('backends', {'available': avail,
                           'current': api.selected_backend, 'probing': False})
