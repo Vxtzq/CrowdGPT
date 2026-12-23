@@ -2883,12 +2883,13 @@ class InstallerAPI:
                 f"{sys.version.split()[0]} on {self.arch} — switching to Python 3.11",
                 "warn",
             )
-            self.run(["uv", "python", "install", "3.11"])
+            uv = ensure_uv(self.log)
+            self.run([uv, "python", "install", "3.11"])
             # Rebuild the staged venv, not the live one: the staged venv is the
             # one that gets activated, and the live one must survive a failure.
             venv_dir = self._venv_staging or (self.installed_app_dir / ".venv")
             shutil.rmtree(venv_dir, ignore_errors=True)
-            self.run(["uv", "venv", "--clear", "--seed",
+            self.run([uv, "venv", "--clear", "--seed",
                       "--python", "3.11", str(venv_dir)])
             sub = "Scripts/python.exe" if self.os_name == "Windows" else "bin/python"
             self.installed_venv_py = venv_dir / sub
