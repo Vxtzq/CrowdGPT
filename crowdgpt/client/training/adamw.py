@@ -3,7 +3,7 @@ import torch
 
 from crowdgpt.client.device import device_state, optim_capability
 from crowdgpt.client.core import envvars
-from crowdgpt.client.training import offload_adamw, engram_adam, mps_adamw8bit
+from crowdgpt.client.training import offload_adamw, engram_adam
 
 
 class _MultiOpt:
@@ -83,6 +83,7 @@ def _build_optimizers(model, lr=1e-4, force_mode=None, force_lr=False):
             except Exception: o = None
         elif dev_type == 'mps' and use_8bit:
             try:
+                from crowdgpt.client.training import mps_adamw8bit
                 o = mps_adamw8bit.MpsAdamW8bit(pgs, lr=base_lr, betas=(0.9, 0.95), weight_decay=0.01)
             except Exception: o = None
         elif dev_type == 'cpu':
