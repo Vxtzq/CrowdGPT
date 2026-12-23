@@ -6,6 +6,9 @@ checkpoints/
 /crowdgpt/release-pending.txt.sig
 # what an update or `client.py --repair` replaced: the previous copy, kept next to the new file
 *.bak
+# the crowdgpt-rs binary a client downloads next to client.py (crowdgpt/client/device/rs_release.py)
+/crowdgpt-rs
+/.crowdgpt-rs.new
 __pycache__/
 *.pyc
 .installer-venv/

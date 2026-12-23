@@ -4,8 +4,10 @@ The normal window keeps its login, dashboard and controls; selecting a `burn-*`
 backend starts `crowdgpt-burn run` as a child process and translates its log
 lines into the same events the PyTorch rounds emit.
 
-An `rs-*` backend starts crowdgpt-rs (https://github.com/jpmlima/crowdgpt-rs)
-the same way. It takes Burn's command line and prints Burn's log lines.
+An `rs-*` backend starts crowdgpt-rs (crowdgpt_rs/ in this repository) the
+same way. It takes Burn's command line and prints Burn's log lines. The binary
+is the one the signed release names (rs_release.py). In Flash mode it is the
+default on a device where its check passed, and Burn everywhere else.
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ import time
 from pathlib import Path
 
 from crowdgpt.client.core import storage
+from crowdgpt.client.device import rs_release
 from crowdgpt.client.model import tokenizer
 
 log = logging.getLogger("client")
@@ -177,7 +180,13 @@ def available_backends(probe=None):
 
 def preferred_backend(avail=None):
     a = avail or available_backends()
+    # Flash mode (no PyTorch): crowdgpt-rs on a device where its check passed, before Burn. With PyTorch,
     # crowdgpt-rs is picked by hand; it is the default only when no Burn backend can run.
+    if not torch_available():
+        exe = find_rs_bin() if any(a.get(k) for k in RS_KEYS) else None
+        for key in ("rs-cuda", "rs-metal", "rs-rocm"):
+            if a.get(key) and rs_release.check_passed(_DEVICES[key], exe):
+                return key
     for key in ("burn-cuda", "burn-metal", "burn-rocm", "burn-vulkan", "rs-cuda", "rs-rocm", "rs-metal"):
         if a.get(key):
             return key
@@ -195,7 +204,24 @@ def with_available(avail=None, probe=None):
     return out
 
 
+def prepare_rs():
+    """Fetch the signed crowdgpt-rs when needed and check it on this machine's devices. Blocks."""
+    try:
+        rs_release.prepare(find_rs_bin, available_backends)
+    except Exception as e:
+        log.warning(f"crowdgpt-rs: {e}")
+
+
+def fetch_rs():
+    """With PyTorch: fetch the signed crowdgpt-rs when needed, so it can be picked by hand. Blocks."""
+    try:
+        rs_release.ensure_binary()
+    except Exception as e:
+        log.warning(f"crowdgpt-rs: {e}")
+
+
 def burn_only_probe():
+    prepare_rs()
     avail = {k: False for k in _TORCH_KEYS}
     avail.update(available_backends())
     return {
@@ -427,7 +453,8 @@ def run_session(backend_name, *, server, token=None, anon=False, max_rounds=0,
         cmd += ["--rounds", str(int(max_rounds))]
     if vram_gb and float(vram_gb) > 0:
         cmd += ["--vram-gb", f"{float(vram_gb):g}"]
-    env = os.environ.copy()
+    # crowdgpt-rs also gets this venv's CUDA 12 NVRTC and cuBLAS, when the installer added them.
+    env = rs_release.engine_env() if rs else os.environ.copy()
     if env.get("CROWDGPT_BURN_V17") == "1":
         # Older binaries must reject the option before requesting a v1.6 task.
         cmd += ["--v17"]
