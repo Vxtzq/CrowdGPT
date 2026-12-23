@@ -1,0 +1,62 @@
+{
+ "note": "Same card for every run, fp32 and emulated bf16 (the card has no native bf16). Tokens per second count every token of a micro-step plus 1/accum of the optimizer step.",
+ "v1.7": {
+  "settings": "real Crowd-v1.7 weights, context 4096, 65,536 tokens per optimizer update",
+  "crowdgpt-rs": {
+   "batch": 1,
+   "accum": 16,
+   "fp32": 936.8,
+   "bf16": 905.3,
+   "vramGb": 10.3,
+   "ramGb": 11.89,
+   "runs": "fp32 x2, bf16 x1"
+  },
+  "pytorch": {
+   "batch": 2,
+   "accum": 8,
+   "rows": "in series, part of the model in host RAM",
+   "fp32": 507.6,
+   "bf16": 401.6,
+   "vramGb": 7.6,
+   "ramGb": 16.2,
+   "runs": "fp32 x2 (2 windows each), bf16 x1 at a 8 GB budget (9.5 GB ran out of memory)"
+  },
+  "burn": {
+   "batch": 2,
+   "accum": 8,
+   "rows": "in series, optimizer and block inputs in host RAM",
+   "fp32": 228.4,
+   "bf16": null,
+   "vramGb": 5.2,
+   "ramGb": 14.95,
+   "runs": "5 micro-steps timed one by one after start-up (micro-step 35.3 s, optimizer 4.5 s), Burn v1.7 has no bf16 path"
+  }
+ },
+ "v1.6": {
+  "settings": "random weights (speed does not depend on them), batch 2 x 2048, 131,072 tokens per optimizer update",
+  "crowdgpt-rs": {
+   "fp32": 1373.69,
+   "bf16": 1317.47
+  },
+  "pytorch": {
+   "fp32": 974.48,
+   "bf16": 702.14
+  },
+  "burn": {
+   "fp32": 365.26,
+   "bf16": 210.08,
+   "layout": "head (the one the client passes on CUDA); auto gave 173.9 fp32 and 127.2 bf16"
+  }
+ },
+ "nativeBf16": {
+  "source": "crowdgpt-rs PR #12, a 500-step Crowd-v1.7 task on two Radeon AI PRO R9700s, same data on both",
+  "crowdgpt-rs": {
+   "tokPerSec": 2836,
+   "vramGb": 15.52
+  },
+  "pytorch": {
+   "tokPerSec": 2422,
+   "vramGb": 23.97
+  }
+ }
+}
