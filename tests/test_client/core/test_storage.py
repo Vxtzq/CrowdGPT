@@ -1,4 +1,5 @@
 """Atomic private writes in storage._write_private and web_auth._write_private."""
+
 import os
 import stat
 import tempfile
@@ -7,8 +8,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from crowdgpt.client.app import web_auth
 from support.stub_client import client
+
+from crowdgpt.client.app import web_auth
 
 
 class WritePrivateAtomicTest(unittest.TestCase):
@@ -38,7 +40,7 @@ class WritePrivateAtomicTest(unittest.TestCase):
                     os.chmod(path, 0o644)
                 observed = {}
 
-                def spy_replace(src, dst):
+                def spy_replace(src, dst, observed=observed, path=path):
                     observed["same_dir"] = Path(src).resolve().parent == path.resolve().parent
                     observed["old_intact"] = Path(dst).read_text(encoding="utf-8")
                     observed["new_ready"] = Path(src).read_text(encoding="utf-8")
@@ -64,9 +66,11 @@ class WritePrivateAtomicTest(unittest.TestCase):
                 with self.subTest(impl=name, fail=fail_attr), tempfile.TemporaryDirectory() as tmp:
                     path = Path(tmp) / "auth_token.json"
                     path.write_text("original-secret", encoding="utf-8")
-                    with mock.patch.object(mod.os, fail_attr, side_effect=OSError("disk full")):
-                        with self.assertRaisesRegex(OSError, "disk full"):
-                            fn(path, "partial-new-secret")
+                    with (
+                        mock.patch.object(mod.os, fail_attr, side_effect=OSError("disk full")),
+                        self.assertRaisesRegex(OSError, "disk full"),
+                    ):
+                        fn(path, "partial-new-secret")
                     self.assertEqual(path.read_text(encoding="utf-8"), "original-secret")
                     self.assertEqual([p.name for p in Path(tmp).iterdir()], ["auth_token.json"])
 
@@ -77,13 +81,15 @@ class WritePrivateAtomicTest(unittest.TestCase):
                 path.write_text('{"keep": true}', encoding="utf-8")
                 captured = {}
 
-                def fail_fdopen(fd, *args, **kwargs):
+                def fail_fdopen(fd, *args, captured=captured, **kwargs):
                     captured["fd"] = fd
                     raise OSError("fdopen failed")
 
-                with mock.patch.object(mod.os, "fdopen", side_effect=fail_fdopen):
-                    with self.assertRaisesRegex(OSError, "fdopen failed"):
-                        fn(path, '{"replace": true}')
+                with (
+                    mock.patch.object(mod.os, "fdopen", side_effect=fail_fdopen),
+                    self.assertRaisesRegex(OSError, "fdopen failed"),
+                ):
+                    fn(path, '{"replace": true}')
                 with self.assertRaises(OSError):
                     os.fstat(captured["fd"])
                 self.assertEqual(path.read_text(encoding="utf-8"), '{"keep": true}')
@@ -109,7 +115,7 @@ class WritePrivateAtomicTest(unittest.TestCase):
                 path.write_text("old-token", encoding="utf-8")
                 attempts = []
 
-                def flaky_replace(src, dst):
+                def flaky_replace(src, dst, attempts=attempts):
                     attempts.append((src, dst))
                     if len(attempts) < 3:
                         raise PermissionError("sharing violation")
@@ -131,9 +137,12 @@ class WritePrivateAtomicTest(unittest.TestCase):
                 path.write_text("keep-token", encoding="utf-8")
                 replace_mock = mock.Mock(side_effect=PermissionError("locked"))
                 fake_os = types.SimpleNamespace(**{**vars(os), "name": "nt", "replace": replace_mock})
-                with mock.patch.object(mod, "os", fake_os), mock.patch.object(mod.time, "sleep") as sleep_mock:
-                    with self.assertRaisesRegex(PermissionError, "locked"):
-                        fn(path, "new-token")
+                with (
+                    mock.patch.object(mod, "os", fake_os),
+                    mock.patch.object(mod.time, "sleep") as sleep_mock,
+                    self.assertRaisesRegex(PermissionError, "locked"),
+                ):
+                    fn(path, "new-token")
 
                 self.assertEqual(replace_mock.call_count, 5)
                 delays = [call.args[0] for call in sleep_mock.call_args_list]
@@ -150,9 +159,12 @@ class WritePrivateAtomicTest(unittest.TestCase):
                 path.write_text("keep-token", encoding="utf-8")
                 replace_mock = mock.Mock(side_effect=PermissionError("eacces"))
                 fake_os = types.SimpleNamespace(**{**vars(os), "name": "posix", "replace": replace_mock})
-                with mock.patch.object(mod, "os", fake_os), mock.patch.object(mod.time, "sleep") as sleep_mock:
-                    with self.assertRaisesRegex(PermissionError, "eacces"):
-                        fn(path, "new-token")
+                with (
+                    mock.patch.object(mod, "os", fake_os),
+                    mock.patch.object(mod.time, "sleep") as sleep_mock,
+                    self.assertRaisesRegex(PermissionError, "eacces"),
+                ):
+                    fn(path, "new-token")
 
                 self.assertEqual(replace_mock.call_count, 1)
                 sleep_mock.assert_not_called()

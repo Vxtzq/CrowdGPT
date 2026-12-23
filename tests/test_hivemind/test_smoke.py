@@ -26,9 +26,7 @@ class HiveMindSmokeTests(unittest.TestCase):
     def test_delta_roundtrip(self):
         delta = torch.zeros(4, dtype=torch.bfloat16)
         delta[0] = 1.5
-        blob = hivemind_bridge.pack_crowdgpt_delta_stream(
-            {"taskId": "t1", "localSteps": 3}, delta
-        )
+        blob = hivemind_bridge.pack_crowdgpt_delta_stream({"taskId": "t1", "localSteps": 3}, delta)
         payload = hivemind_bridge.unpack_crowdgpt_delta_stream(blob, engram_row_dim=1536)
         self.assertEqual(payload.metadata["taskId"], "t1")
         self.assertEqual(payload.base_delta_bf16.shape, (4,))

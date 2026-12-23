@@ -13,7 +13,6 @@ the tensor path needs torch and is skipped without it.
 from __future__ import annotations
 
 import unittest
-
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -21,11 +20,13 @@ REPO = Path(__file__).resolve().parents[3]
 
 def _stub_client():
     from support import stub_client as base
+
     return base.client
 
 
 def _real_client():
     from support.real_client import _REAL
+
     return _REAL[0] if _REAL else None
 
 
@@ -129,7 +130,6 @@ class TorchSparseDeltaTests(unittest.TestCase):
         decoded = torch.from_numpy(values).view(torch.bfloat16).float()
         self.assertEqual(decoded.shape, (1, 4))
         self.assertTrue(torch.allclose(decoded, torch.full((1, 4), 0.125), atol=1e-3))
-
 
     def test_mass_target_keeps_dominant_rows(self):
         table, before = self._table(rows=8)

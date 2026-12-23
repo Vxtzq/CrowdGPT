@@ -25,10 +25,11 @@ import hashlib
 import json
 import re
 import secrets
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 SCHEMA_VERSION = "ng-1"
 
@@ -55,7 +56,7 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def decimal_str(value: str | int | float | Decimal) -> str:
+def decimal_str(value: str | float | Decimal) -> str:
     """Format a finite number as a fixed six-place decimal string."""
 
     try:
@@ -192,10 +193,14 @@ def generate_keypair() -> tuple[str, str]:
         format=serialization.PrivateFormat.Raw,
         encryption_algorithm=serialization.NoEncryption(),
     ).hex()
-    public_hex = private.public_key().public_bytes(
-        encoding=serialization.Encoding.Raw,
-        format=serialization.PublicFormat.Raw,
-    ).hex()
+    public_hex = (
+        private.public_key()
+        .public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        .hex()
+    )
     return private_hex, public_hex
 
 
@@ -208,10 +213,14 @@ def sign_payload(payload: Mapping[str, Any], private_key_hex: str, signer: str) 
     private = private_cls.from_private_bytes(bytes.fromhex(private_key_hex))
     from cryptography.hazmat.primitives import serialization
 
-    public_hex = private.public_key().public_bytes(
-        encoding=serialization.Encoding.Raw,
-        format=serialization.PublicFormat.Raw,
-    ).hex()
+    public_hex = (
+        private.public_key()
+        .public_bytes(
+            encoding=serialization.Encoding.Raw,
+            format=serialization.PublicFormat.Raw,
+        )
+        .hex()
+    )
     signature = private.sign(canonical_bytes(payload)).hex()
     return {
         "payload": dict(payload),
@@ -399,7 +408,7 @@ class Ticket:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "Ticket":
+    def from_dict(cls, data: Mapping[str, Any]) -> Ticket:
         data = _mapping(data)
         _strict(data, set(FIELDS[cls]), "ticket")
         return cls(
@@ -495,7 +504,7 @@ class StepReceipt:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "StepReceipt":
+    def from_dict(cls, data: Mapping[str, Any]) -> StepReceipt:
         data = _mapping(data)
         _strict(data, set(FIELDS[cls]), "receipt")
         return cls(
@@ -587,7 +596,7 @@ class EvalResult:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "EvalResult":
+    def from_dict(cls, data: Mapping[str, Any]) -> EvalResult:
         data = _mapping(data)
         _strict(data, set(FIELDS[cls]), "eval")
         return cls(
@@ -657,7 +666,7 @@ class CheckpointRef:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "CheckpointRef":
+    def from_dict(cls, data: Mapping[str, Any]) -> CheckpointRef:
         data = _mapping(data)
         _strict(data, set(FIELDS[cls]), "checkpoint")
         return cls(
@@ -719,7 +728,7 @@ class NodeRecord:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "NodeRecord":
+    def from_dict(cls, data: Mapping[str, Any]) -> NodeRecord:
         data = _mapping(data)
         _strict(data, set(FIELDS[cls]), "node")
         return cls(
@@ -809,7 +818,7 @@ class RoundRecord:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "RoundRecord":
+    def from_dict(cls, data: Mapping[str, Any]) -> RoundRecord:
         data = dict(_mapping(data))
         # The certificate is appended after signing, so an unsigned record is
         # a valid protocol object.
@@ -894,20 +903,21 @@ class RoundRecord:
 
         return digest_of(self.signing_payload())
 
-    def with_certificate(self, signatures: Sequence[tuple[str, str, str]]) -> "RoundRecord":
+    def with_certificate(self, signatures: Sequence[tuple[str, str, str]]) -> RoundRecord:
         """Return a copy carrying ``(node, pubkey, sig)`` certificate entries."""
 
         return RoundRecord(
             **{
                 **{field.name: getattr(self, field.name) for field in fields(self) if field.name != "certificate"},
-                "certificate": tuple(
-                    {"node": node, "pubkey": pubkey, "sig": sig} for node, pubkey, sig in signatures
-                ),
+                "certificate": tuple({"node": node, "pubkey": pubkey, "sig": sig} for node, pubkey, sig in signatures),
             }
         )
 
 
-FIELDS = {cls: [field.name for field in fields(cls)] for cls in (Ticket, StepReceipt, EvalResult, CheckpointRef, NodeRecord, RoundRecord)}
+FIELDS = {
+    cls: [field.name for field in fields(cls)]
+    for cls in (Ticket, StepReceipt, EvalResult, CheckpointRef, NodeRecord, RoundRecord)
+}
 
 
 def new_ticket_id() -> str:

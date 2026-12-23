@@ -47,9 +47,10 @@ import os
 import sys
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any
 
 REPO = Path(__file__).resolve().parent.parent
 if str(REPO) not in sys.path:
@@ -96,8 +97,7 @@ def _require_env(env: Mapping[str, str], name: str) -> str:
 
 def _parse_hex(value: str, *, field_name: str) -> bytes:
     text = value.strip()
-    if text.startswith("hex:"):
-        text = text[4:]
+    text = text.removeprefix("hex:")
     try:
         key = bytes.fromhex(text)
     except ValueError as exc:
@@ -185,7 +185,9 @@ def _load_model_factory(spec: str) -> Callable[[], Any]:
 def _factory_name(factory: Callable[[], Any] | None) -> str | None:
     if factory is None:
         return None
-    return f"{getattr(factory, '__module__', '?')}:{getattr(factory, '__qualname__', getattr(factory, '__name__', '?'))}"
+    return (
+        f"{getattr(factory, '__module__', '?')}:{getattr(factory, '__qualname__', getattr(factory, '__name__', '?'))}"
+    )
 
 
 def _load_eval_fn(spec: str) -> EvalFn:
@@ -232,7 +234,7 @@ class ServiceConfig:
         object.__setattr__(self, "state_path", Path(self.state_path))
 
     @classmethod
-    def from_env(cls, environ: Mapping[str, str] | None = None) -> "ServiceConfig":
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> ServiceConfig:
         env = os.environ if environ is None else environ
         keys = parse_evaluator_keys(_require_env(env, "CROWDGPT_HIVEMIND_EVALUATOR_KEYS"))
         secret = parse_server_secret(_require_env(env, "CROWDGPT_HIVEMIND_SERVER_SECRET"))
@@ -242,8 +244,14 @@ class ServiceConfig:
         eval_fn = _load_eval_fn(eval_spec) if eval_spec else None
         state_path = Path(env.get("CROWDGPT_HIVEMIND_STATE_PATH", "").strip() or DEFAULT_STATE_PATH)
         prefix = env.get("CROWDGPT_HIVEMIND_ROUTE_PREFIX", "").strip() or DEFAULT_ROUTE_PREFIX
-        return cls(state_path=state_path, evaluator_keys=keys, server_secret=secret, model_factory=factory,
-                   route_prefix=prefix, eval_fn=eval_fn)
+        return cls(
+            state_path=state_path,
+            evaluator_keys=keys,
+            server_secret=secret,
+            model_factory=factory,
+            route_prefix=prefix,
+            eval_fn=eval_fn,
+        )
 
     def safe_summary(self) -> dict[str, Any]:
         """Loggable view: no secret or key material."""
@@ -297,7 +305,7 @@ def _slice_byte_range(data: bytes, heldout_range: str) -> bytes:
         raise ValueError(f"heldout_range is invalid: {heldout_range!r}")
     if end >= len(data):
         raise ValueError(f"heldout_range {heldout_range!r} exceeds {len(data)} bytes")
-    return data[start:end + 1]
+    return data[start : end + 1]
 
 
 def _require_numpy() -> Any:
@@ -376,7 +384,9 @@ class FileJobLoader:
 
 
 # ------------------------------------------------------------------------------------------- wiring
-def build_coordinator(config: ServiceConfig, loader: JobLoader | None = None, **overrides: Any) -> lcs.LossCheckCoordinator:
+def build_coordinator(
+    config: ServiceConfig, loader: JobLoader | None = None, **overrides: Any
+) -> lcs.LossCheckCoordinator:
     """Create the unchanged coordinator with config-derived defaults; ``overrides`` tune verification."""
     kwargs: dict[str, Any] = {"model_factory": config.model_factory, **overrides}
     return lcs.LossCheckCoordinator(
@@ -399,7 +409,7 @@ class GateConfig:
     device: str = ""
 
     @classmethod
-    def from_env(cls, environ: Mapping[str, str] | None = None) -> "GateConfig":
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> GateConfig:
         env = os.environ if environ is None else environ
         manifest = Path(env.get("CROWDGPT_EVAL_MANIFEST", "").strip() or DEFAULT_GATE_MANIFEST)
         data_root = Path(env.get("CROWDGPT_EVAL_DATA_ROOT", "").strip() or REPO)
@@ -410,14 +420,24 @@ class GateConfig:
 
     def summary(self) -> dict[str, Any]:
         if lg is None:
-            return {"manifest": str(self.manifest), "missing": True,
-                    "detail": "numpy is not installed; the gate answers 503"}
+            return {
+                "manifest": str(self.manifest),
+                "missing": True,
+                "detail": "numpy is not installed; the gate answers 503",
+            }
         if not self.manifest.is_file():
-            return {"manifest": str(self.manifest), "missing": True,
-                    "detail": "the gate answers 503 until a manifest exists"}
+            return {
+                "manifest": str(self.manifest),
+                "missing": True,
+                "detail": "the gate answers 503 until a manifest exists",
+            }
         try:
-            return {**lg.gate_summary(self.manifest, self.data_root), "count": self.count, "seed": self.seed,
-                    "device": self.device or "auto"}
+            return {
+                **lg.gate_summary(self.manifest, self.data_root),
+                "count": self.count,
+                "seed": self.seed,
+                "device": self.device or "auto",
+            }
         except Exception as exc:  # noqa: BLE001 - a broken manifest must not crash --print-config
             return {"manifest": str(self.manifest), "error": type(exc).__name__}
 
@@ -440,11 +460,13 @@ def build_gate_scorer(gate: GateConfig) -> Callable[[dict[str, Any]], Any] | Non
         return None
 
     def logits_for(paths: Mapping[str, Path], manifest: Any) -> Callable[[Any], Any]:
-        return lg.client_logits(paths["model"], paths.get("engram"), manifest.seq_len,
-                                device=gate.device or None, repo_root=REPO)
+        return lg.client_logits(
+            paths["model"], paths.get("engram"), manifest.seq_len, device=gate.device or None, repo_root=REPO
+        )
 
-    return lg.make_gate_scorer(manifest_path=gate.manifest, data_root=gate.data_root, count=gate.count,
-                               seed=gate.seed, logits_for=logits_for)
+    return lg.make_gate_scorer(
+        manifest_path=gate.manifest, data_root=gate.data_root, count=gate.count, seed=gate.seed, logits_for=logits_for
+    )
 
 
 def _require_fastapi() -> None:
@@ -488,8 +510,10 @@ def evaluate_round(payload: Any, eval_fn: EvalFn | None) -> tuple[int, dict[str,
     number nobody computed.
     """
     if eval_fn is None:
-        return 503, {"error": "evaluator not configured",
-                     "detail": "pass eval_fn=... to create_app(); no loss was computed"}
+        return 503, {
+            "error": "evaluator not configured",
+            "detail": "pass eval_fn=... to create_app(); no loss was computed",
+        }
     if not isinstance(payload, Mapping):
         return 400, {"error": "eval request must be a JSON object"}
     try:
@@ -536,9 +560,15 @@ def evaluate_round(payload: Any, eval_fn: EvalFn | None) -> tuple[int, dict[str,
     }
 
 
-def create_router(config: ServiceConfig, loader: JobLoader | None = None, *, coordinator: lcs.LossCheckCoordinator | None = None,
-                  eval_fn: EvalFn | None = None, gate_scorer: Callable[[dict[str, Any]], Any] | None = None,
-                  **overrides: Any) -> Any:
+def create_router(
+    config: ServiceConfig,
+    loader: JobLoader | None = None,
+    *,
+    coordinator: lcs.LossCheckCoordinator | None = None,
+    eval_fn: EvalFn | None = None,
+    gate_scorer: Callable[[dict[str, Any]], Any] | None = None,
+    **overrides: Any,
+) -> Any:
     """Return a FastAPI router exposing the job, receipt, and coordinator ``/eval`` handlers.
 
     The two handlers are wired here rather than through ``crowdgpt.hivemind.loss_check_service.
@@ -601,27 +631,37 @@ def create_router(config: ServiceConfig, loader: JobLoader | None = None, *, coo
             return JSONResponse({"error": "invalid JSON"}, status_code=400)
         # Downloading a candidate and scoring 64 windows takes minutes; never on the loop.
         if lg is None:  # no numpy: refuse rather than import-fail at request time
-            return JSONResponse({"error": "evaluator not configured",
-                                 "detail": "numpy is not installed"}, status_code=503)
+            return JSONResponse(
+                {"error": "evaluator not configured", "detail": "numpy is not installed"}, status_code=503
+            )
         status, body = await run_in_threadpool(lg.evaluate_gate, payload, gate_scorer)
         return JSONResponse(body, status_code=status)
 
     return router
 
 
-def create_app(config: ServiceConfig, loader: JobLoader | None = None, *, coordinator: lcs.LossCheckCoordinator | None = None,
-               eval_fn: EvalFn | None = None, gate_scorer: Callable[[dict[str, Any]], Any] | None = None,
-               **overrides: Any) -> Any:
+def create_app(
+    config: ServiceConfig,
+    loader: JobLoader | None = None,
+    *,
+    coordinator: lcs.LossCheckCoordinator | None = None,
+    eval_fn: EvalFn | None = None,
+    gate_scorer: Callable[[dict[str, Any]], Any] | None = None,
+    **overrides: Any,
+) -> Any:
     _require_fastapi()
     app = FastAPI(title="CrowdGPT HiveMind evaluation adapter")
-    app.include_router(create_router(config, loader, coordinator=coordinator, eval_fn=eval_fn,
-                                     gate_scorer=gate_scorer, **overrides))
+    app.include_router(
+        create_router(config, loader, coordinator=coordinator, eval_fn=eval_fn, gate_scorer=gate_scorer, **overrides)
+    )
     return app
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="HiveMind evaluation adapter (job/receipt router)")
-    parser.add_argument("--print-config", action="store_true", help="print the parsed environment config with secrets masked")
+    parser.add_argument(
+        "--print-config", action="store_true", help="print the parsed environment config with secrets masked"
+    )
     parser.add_argument("--serve", action="store_true", help="run the router with uvicorn")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8099)

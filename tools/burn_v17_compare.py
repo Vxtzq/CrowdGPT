@@ -1,22 +1,24 @@
 """Replay the local full_size_v17_checkpoint test in PyTorch and compare SPK3 updates."""
+
 import argparse
 import gzip
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import numpy as np
 import torch
+from burn_v17_reference import CrowdV17, production_config
 from safetensors.torch import load_file
 
-from burn_v17_reference import CrowdV17, production_config
 from crowdgpt.client.training import adamw, projection
 from crowdgpt.client.transfer.spk2 import SPK2Writer
 
 
 def reference(folder, positions, spk3):
-    model = CrowdV17("CPU", torch.device("cpu"), model_cfg=production_config(),
-                     gpu_layers=0, sl=positions, deltanet_kernel="torch")
+    model = CrowdV17(
+        "CPU", torch.device("cpu"), model_cfg=production_config(), gpu_layers=0, sl=positions, deltanet_kernel="torch"
+    )
     model.train()
     model.use_ckpt = model.use_loss_ckpt = False
 
@@ -31,11 +33,11 @@ def reference(folder, positions, spk3):
     tokens = torch.from_numpy(ids.astype(np.int64)).view(1, -1)
     loss, _, _ = model.forward_loss(tokens[:, :-1], tokens[:, 1:], loss_chunk=256)
     loss.backward()
-    base, engram = adamw._build_optimizers(model, lr=4.e-4, force_mode="adamw32", force_lr=True)
+    base, engram = adamw._build_optimizers(model, lr=4.0e-4, force_mode="adamw32", force_lr=True)
     mean = projection._wte_row_mean(model)
     torch.nn.utils.clip_grad_norm_([p for _, p in model.core_named_parameters()], 1.0)
     base.step()
-    projection._wte_project_step(model, mean, .1)
+    projection._wte_project_step(model, mean, 0.1)
     engram.step()
     del base, engram
 
@@ -44,7 +46,7 @@ def reference(folder, positions, spk3):
     start = 0
     for _, param in model.core_named_parameters():
         size = param.numel()
-        delta = (param.detach().reshape(-1) - original[start:start + size].float()).numpy()
+        delta = (param.detach().reshape(-1) - original[start : start + size].float()).numpy()
         if size <= 6144:
             spans.append((start, size))
             controls.append(delta)
@@ -65,15 +67,24 @@ def main():
 
     with gzip.open(args.delta, "rb") as f:
         header = json.loads(f.read(int.from_bytes(f.read(4), "little")))
-        if (header["controlCodec"] != spk3.TAG or header["baseBytes"] != spk3.block_bytes()
-                or header["taskId"] != "t" or header["actualBatchSize"] != 1
-                or header["actualSteps"] != 1 or not 2 <= header["tokensProcessed"] <= 4096):
+        if (
+            header["controlCodec"] != spk3.TAG
+            or header["baseBytes"] != spk3.block_bytes()
+            or header["taskId"] != "t"
+            or header["actualBatchSize"] != 1
+            or header["actualSteps"] != 1
+            or not 2 <= header["tokensProcessed"] <= 4096
+        ):
             raise ValueError("Expected the offline v1.7 checkpoint test delta")
         block = f.read(header["baseBytes"])
         count = header["engramSparseCount"]
         rows = np.frombuffer(f.read(4 * count), dtype="<u4")
-        if (header["engramCodec"] != "q4" or len(np.unique(rows)) != count
-                or (rows >= 683593).any() or len(f.read()) != count * 264):
+        if (
+            header["engramCodec"] != "q4"
+            or len(np.unique(rows)) != count
+            or (rows >= 683593).any()
+            or len(f.read()) != count * 264
+        ):
             raise ValueError("Invalid Q4 trailer")
     loss, expected = reference(args.delta.parent, header["tokensProcessed"], spk3)
 
@@ -91,10 +102,19 @@ def main():
     common = (p < len(x)) & (x[p.clip(max=len(x) - 1)] == y)
     norm_a, norm_b = np.linalg.norm(a), np.linalg.norm(b)
     cosine = (a[p[common]] @ b[common]) / (norm_a * norm_b)
-    print(json.dumps(dict(burn_loss=header["loss"], python_loss=loss, q4_rows=count,
-                          overlap=float(common.mean()), cosine=float(cosine),
-                          norm_ratio=float(norm_a / norm_b),
-                          control_rel_l2=float(np.linalg.norm(ca - cb) / np.linalg.norm(cb)))))
+    print(
+        json.dumps(
+            dict(
+                burn_loss=header["loss"],
+                python_loss=loss,
+                q4_rows=count,
+                overlap=float(common.mean()),
+                cosine=float(cosine),
+                norm_ratio=float(norm_a / norm_b),
+                control_rel_l2=float(np.linalg.norm(ca - cb) / np.linalg.norm(cb)),
+            )
+        )
+    )
 
 
 if __name__ == "__main__":

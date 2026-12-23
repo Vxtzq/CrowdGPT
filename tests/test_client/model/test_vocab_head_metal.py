@@ -1,4 +1,5 @@
 """Tests for the MPS contiguous-BMM + fused Metal CE/Z/MTP vocabulary head."""
+
 import os
 import sys
 import unittest
@@ -11,8 +12,8 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
-from crowdgpt.client.model import vocab_head_metal  # noqa: E402
+import client
+from crowdgpt.client.model import vocab_head_metal
 
 MPS = torch.device("mps")
 _ON_MPS = unittest.skipUnless(
@@ -43,13 +44,15 @@ class VocabHeadMetalGuardTest(unittest.TestCase):
 
     def test_unsupported_vocab_or_dtype_rejected(self):
         dev = mock.Mock(type="mps")
-        with mock.patch.object(vocab_head_metal, "_VOCAB_HEAD_METAL_OK", True), \
-             mock.patch.dict(os.environ, {"CROWDGPT_BMM_HEAD_METAL": "1"}):
+        with (
+            mock.patch.object(vocab_head_metal, "_VOCAB_HEAD_METAL_OK", True),
+            mock.patch.dict(os.environ, {"CROWDGPT_BMM_HEAD_METAL": "1"}),
+        ):
             for hd, wd, vocab in (
                 (torch.float16, torch.float16, 65536),
                 (torch.float32, torch.float16, 65536),
                 (torch.float32, torch.float32, 151669),  # not divisible by 4096
-                (torch.float32, torch.float32, 2048),    # smaller than 4096
+                (torch.float32, torch.float32, 2048),  # smaller than 4096
             ):
                 h = mock.Mock(device=dev, dtype=hd)
                 w = mock.Mock(device=dev, dtype=wd, ndim=2, shape=(vocab, 1536))
@@ -63,11 +66,22 @@ class VocabHeadMetalMpsTest(unittest.TestCase):
         mtp_r = None if mtp_h is None else mtp_h.detach().clone().requires_grad_(mtp_h.requires_grad)
         w_r = w.detach().clone().requires_grad_(w.requires_grad)
         lo, ce = client.crowd_v17._v17_chunked_cross_entropy(
-            xe_r, w_r, y_main, z_weight=z_w, chunk_tokens=chunk, use_checkpoint=False, report_ce=True,
+            xe_r,
+            w_r,
+            y_main,
+            z_weight=z_w,
+            chunk_tokens=chunk,
+            use_checkpoint=False,
+            report_ce=True,
         )
         if mtp_r is not None and mtp_w > 0.0:
             lo = lo + mtp_w * client.crowd_v17._v17_chunked_cross_entropy(
-                mtp_r, w_r, y_mtp, z_weight=0.0, chunk_tokens=chunk, use_checkpoint=False,
+                mtp_r,
+                w_r,
+                y_mtp,
+                z_weight=0.0,
+                chunk_tokens=chunk,
+                use_checkpoint=False,
             )
         if lo.requires_grad:
             (lo * 0.25).backward()
@@ -96,7 +110,15 @@ class VocabHeadMetalMpsTest(unittest.TestCase):
         mtp2 = mtp_h.detach().clone().requires_grad_(True)
         w2 = w.detach().clone().requires_grad_(True)
         lo, ce = vocab_head_metal.fused_v17_head_loss(
-            xe2, mtp2, w2, y_main, y_mtp, z_weight=1e-4, mtp_weight=0.3, chunk_tokens=64, ks=4096,
+            xe2,
+            mtp2,
+            w2,
+            y_main,
+            y_mtp,
+            z_weight=1e-4,
+            mtp_weight=0.3,
+            chunk_tokens=64,
+            ks=4096,
         )
         (lo * 0.25).backward()
         torch.mps.synchronize()
@@ -114,7 +136,15 @@ class VocabHeadMetalMpsTest(unittest.TestCase):
         w = torch.randn(V, D, device=MPS, requires_grad=True)
         y = torch.full((1, 32), -100, dtype=torch.long, device=MPS)
         lo, ce = vocab_head_metal.fused_v17_head_loss(
-            xe, None, w, y, None, z_weight=1e-4, mtp_weight=0.0, chunk_tokens=32, ks=4096,
+            xe,
+            None,
+            w,
+            y,
+            None,
+            z_weight=1e-4,
+            mtp_weight=0.0,
+            chunk_tokens=32,
+            ks=4096,
         )
         lo.backward()
         torch.mps.synchronize()
@@ -132,7 +162,15 @@ class VocabHeadMetalMpsTest(unittest.TestCase):
         with torch.no_grad():
             ref_lo, ref_ce, _, _, _ = self._ref_head(xe, None, w, y, None, 1e-4, 0.0, 32)
             lo, ce = vocab_head_metal.fused_v17_head_loss(
-                xe, None, w, y, None, z_weight=1e-4, mtp_weight=0.0, chunk_tokens=32, ks=4096,
+                xe,
+                None,
+                w,
+                y,
+                None,
+                z_weight=1e-4,
+                mtp_weight=0.0,
+                chunk_tokens=32,
+                ks=4096,
             )
             torch.mps.synchronize()
         self.assertLess(abs(float(lo.item()) - ref_lo) / abs(ref_lo), 1e-6)
@@ -148,7 +186,15 @@ class VocabHeadMetalMpsTest(unittest.TestCase):
         xe2 = xe.detach().clone().requires_grad_(True)
         w2 = w.detach().clone().requires_grad_(True)
         lo, ce = vocab_head_metal.fused_v17_head_loss(
-            xe2, None, w2, y, None, z_weight=1e-4, mtp_weight=0.0, chunk_tokens=64, ks=4096,
+            xe2,
+            None,
+            w2,
+            y,
+            None,
+            z_weight=1e-4,
+            mtp_weight=0.0,
+            chunk_tokens=64,
+            ks=4096,
         )
         (lo * 0.25).backward()
         torch.mps.synchronize()
@@ -167,7 +213,15 @@ class VocabHeadMetalMpsTest(unittest.TestCase):
         xe2 = xe.detach().clone().requires_grad_(True)
         w2 = w.detach().clone().requires_grad_(True)
         lo, ce = vocab_head_metal.fused_v17_head_loss(
-            xe2, None, w2, y, None, z_weight=1e-4, mtp_weight=0.0, chunk_tokens=32, ks=1024,
+            xe2,
+            None,
+            w2,
+            y,
+            None,
+            z_weight=1e-4,
+            mtp_weight=0.0,
+            chunk_tokens=32,
+            ks=1024,
         )
         (lo * 0.25).backward()
         torch.mps.synchronize()
@@ -179,10 +233,23 @@ class VocabHeadMetalMpsTest(unittest.TestCase):
     def test_crowd_v17_forward_loss_wiring_matches_pytorch_fallback(self):
         torch.manual_seed(17)
         cfg = {
-            "modelVersion": "v1.7", "architecture": "CrowdV17",
-            "vocabSize": 4096, "dim": 64, "numEntryLayers": 1, "numCoreLayers": 1, "numExitLayers": 1,
-            "numLoops": 1, "maxLoops": 1, "effectiveLayers": 3, "nHeads": 4, "nKvHeads": 2, "headDim": 16,
-            "maxSeqLen": 64, "mlpHidden": 128, "engramBuckets": 0, "useDeltanet": False,
+            "modelVersion": "v1.7",
+            "architecture": "CrowdV17",
+            "vocabSize": 4096,
+            "dim": 64,
+            "numEntryLayers": 1,
+            "numCoreLayers": 1,
+            "numExitLayers": 1,
+            "numLoops": 1,
+            "maxLoops": 1,
+            "effectiveLayers": 3,
+            "nHeads": 4,
+            "nKvHeads": 2,
+            "headDim": 16,
+            "maxSeqLen": 64,
+            "mlpHidden": 128,
+            "engramBuckets": 0,
+            "useDeltanet": False,
         }
         model = client.crowd_v17.CrowdV17("MPS", MPS, model_cfg=cfg, gpu_layers=3, bs=1, sl=32, act_bytes_override=4)
         model.train()

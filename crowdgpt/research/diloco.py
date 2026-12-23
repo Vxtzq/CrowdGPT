@@ -16,8 +16,8 @@ inner run.
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Iterable, Mapping, Sequence
 
 import numpy as np
 
@@ -27,13 +27,12 @@ from crowdgpt.ng.diloco import (
     SparsePayload,
     average,
     compress,
-    decompress,
 )
 
 __all__ = [
     "DilocoConfig",
-    "DilocoRoundError",
     "DilocoCoordinator",
+    "DilocoRoundError",
     "RoundCheckpoint",
 ]
 
@@ -89,7 +88,7 @@ class RoundCheckpoint:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping) -> "RoundCheckpoint":
+    def from_dict(cls, data: Mapping) -> RoundCheckpoint:
         return cls(
             round_index=int(data.get("round_index", 0)),
             tokens_seen=int(data.get("tokens_seen", 0)),
@@ -127,9 +126,7 @@ class DilocoCoordinator:
     def submit(self, peer_id: str, round_index: int, tensor: np.ndarray) -> None:
         """Record one peer's delta for ``round_index``, compressing it on the wire."""
         if round_index < self.round_index:
-            raise DilocoRoundError(
-                f"round {round_index} already closed (current {self.round_index})"
-            )
+            raise DilocoRoundError(f"round {round_index} already closed (current {self.round_index})")
         lag = round_index - self.round_index
         if lag > self.config.max_stale_steps:
             self.dropped_stale += 1
@@ -152,9 +149,7 @@ class DilocoCoordinator:
         vector as float32; the return value is a new array, never a view.
         """
         if require and not self.ready():
-            raise DilocoRoundError(
-                f"{len(self._pending)} peer(s) pending, need {self.config.min_peers}"
-            )
+            raise DilocoRoundError(f"{len(self._pending)} peer(s) pending, need {self.config.min_peers}")
         if not self._pending:
             raise DilocoRoundError("no peer payloads to finalize")
         payloads: Sequence[SparsePayload] = [p for _, p in self._pending.values()]

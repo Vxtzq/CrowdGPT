@@ -25,6 +25,7 @@ Antivirus notes:
   - An Authenticode signature is the real fix; unsigned binaries can still get a
     SmartScreen warning even when they are clean.
 """
+
 from __future__ import annotations
 
 import os
@@ -53,6 +54,7 @@ def _pyinstaller_gui_modules():
     pywebview and the selected backend when it starts.
     """
     import webview  # noqa: F401
+
     if sys.platform == "win32":
         import clr  # noqa: F401
         import clr_loader  # noqa: F401
@@ -66,9 +68,9 @@ def _pyinstaller_gui_modules():
             QtCore,
             QtGui,
             QtSvg,
-            QtWidgets,
             QtWebEngineCore,
             QtWebEngineWidgets,
+            QtWidgets,
         )
         from webview.platforms import qt  # noqa: F401
 
@@ -149,8 +151,7 @@ def _get_installer_script():
             try:
                 _validate_installer_source(dest.read_bytes(), str(dest))
                 print(
-                    f"[bootstrap] Could not fetch the latest installer ({exc}); "
-                    "using the last cached copy.",
+                    f"[bootstrap] Could not fetch the latest installer ({exc}); using the last cached copy.",
                     file=sys.stderr,
                     flush=True,
                 )

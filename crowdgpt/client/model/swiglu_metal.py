@@ -18,11 +18,13 @@ This custom op fuses ``silu(g) * u`` in a 256-thread ``float4`` Metal shader and
 
 Disable via ``CROWDGPT_LEAN_SWIGLU_METAL=0`` to force the PyTorch SwiGLU path on MPS.
 """
+
 import logging
 import os
+
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from torch import nn
 
 log = logging.getLogger("client")
 
@@ -104,7 +106,10 @@ def _register_ops():
 
     @lib.custom_op("crowdgpt::lean_swiglu_down_bwd", mutates_args=())
     def _bwd(
-        g: torch.Tensor, u: torch.Tensor, w_d: torch.Tensor, dout: torch.Tensor,
+        g: torch.Tensor,
+        u: torch.Tensor,
+        w_d: torch.Tensor,
+        dout: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         orig_shape = g.shape
         hidden = orig_shape[-1]
@@ -147,7 +152,7 @@ try:
         and hasattr(torch.library, "custom_op")
         and _register_ops()
     )
-except Exception as _sw_exc:  # pragma: no cover - old torch or registration clash
+except Exception as _sw_exc:  # noqa: BLE001  # pragma: no cover - old torch or registration clash
     log.debug(f"swiglu_metal unavailable: {_sw_exc}")
     _SWIGLU_METAL_OK = False
 

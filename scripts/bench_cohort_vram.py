@@ -13,11 +13,12 @@ objective is useful only for comparisons with the same model and seed.
 Allow enough system RAM for the offloaded weights and Adam states.
 No task is requested and no updates are submitted.
 """
+
 import argparse
 import json
 import math
-from pathlib import Path
 import time
+from pathlib import Path
 
 import torch
 
@@ -100,13 +101,13 @@ def main():
 
     offload = c.offload_plan.decide(backend, device, args.optim, bs, sl, width, emit)
     attention = c.kernel_select._select_attention(device, sl, (bf16, dtype), emit)
-    opts = dict(bs=bs, sl=sl, u8_override=u8, act_bytes_override=width,
-                force_head_cpu=forced, optim_offload=offload)
+    opts = dict(bs=bs, sl=sl, u8_override=u8, act_bytes_override=width, force_head_cpu=forced, optim_offload=offload)
     if v17:
         model = c.crowd_v17.CrowdV17(backend, device, deltanet_kernel=args.deltanet, **opts)
         if args.deltanet == "fla" and not any(
-                isinstance(m, c.crowd_v17._v17_GatedDeltaNetAttention) and m.deltanet_kernel == "fla"
-                for m in model.modules()):
+            isinstance(m, c.crowd_v17._v17_GatedDeltaNetAttention) and m.deltanet_kernel == "fla"
+            for m in model.modules()
+        ):
             parser.error("no fused DeltaNet layers configured")
         if args.checkpoint_dir:
             _load_snapshot(model, args.checkpoint_dir)
@@ -117,6 +118,7 @@ def main():
     if u8 and not any("8bit" in type(opt).__name__ for opt in ob.opts):
         parser.error("AdamW8bit was requested but unavailable")
     guard = c.guard._NonFiniteGuard()
+
     class FixedPlacement(c.degrade_ladder.DegradeLadder):
         def step_down(self, emit):
             return False
@@ -135,10 +137,10 @@ def main():
         objective = 0.0
         ce_values = []
         for i in range(args.accum):
-            seq = (batches[window * args.accum + i] if batches is not None
-                   else torch.randint(vocab, (bs, sl + 1)))
-            loss, _ = c.trainstep._train_step(model, seq[:, :-1], seq[:, 1:], sl, bf16, dtype,
-                                              1 / args.accum, False, ladder, emit, window=prefix)
+            seq = batches[window * args.accum + i] if batches is not None else torch.randint(vocab, (bs, sl + 1))
+            loss, _ = c.trainstep._train_step(
+                model, seq[:, :-1], seq[:, 1:], sl, bf16, dtype, 1 / args.accum, False, ladder, emit, window=prefix
+            )
             scaled, ce = c.trainstep._step_metrics(model, loss)
             objective += scaled
             if ce is not None:
@@ -148,19 +150,38 @@ def main():
             raise RuntimeError("non-finite gradient during comparison")
         torch.cuda.synchronize(device)
         elapsed = time.perf_counter() - start
-        print(json.dumps(dict(version=args.version, window=window + 1, batch=bs, context=sl,
-                              backend=backend, precision=args.precision, optim=args.optim,
-                              deltanet=args.deltanet if v17 else None, oomRetries=retries,
-                              accum=args.accum, seconds=elapsed,
-                              nextTokenCE=sum(ce_values) / len(ce_values) if ce_values else None,
-                              attention=attention, objective=objective, warmup=window == 0,
-                              tokensPerSecond=bs * sl * args.accum / elapsed,
-                              checkpointedBlocks=getattr(model, "ckpt_blocks", None),
-                              lossCheckpoint=model.use_loss_ckpt,
-                              serial=serial, lossChunk=ladder.loss_chunk, resident=model.gpu_layers,
-                              offload=offload, budgetGiB=args.budget, capGiB=cap,
-                              allocatedMiB=torch.cuda.max_memory_allocated(device) / 2**20,
-                              reservedMiB=torch.cuda.max_memory_reserved(device) / 2**20)))
+        print(
+            json.dumps(
+                dict(
+                    version=args.version,
+                    window=window + 1,
+                    batch=bs,
+                    context=sl,
+                    backend=backend,
+                    precision=args.precision,
+                    optim=args.optim,
+                    deltanet=args.deltanet if v17 else None,
+                    oomRetries=retries,
+                    accum=args.accum,
+                    seconds=elapsed,
+                    nextTokenCE=sum(ce_values) / len(ce_values) if ce_values else None,
+                    attention=attention,
+                    objective=objective,
+                    warmup=window == 0,
+                    tokensPerSecond=bs * sl * args.accum / elapsed,
+                    checkpointedBlocks=getattr(model, "ckpt_blocks", None),
+                    lossCheckpoint=model.use_loss_ckpt,
+                    serial=serial,
+                    lossChunk=ladder.loss_chunk,
+                    resident=model.gpu_layers,
+                    offload=offload,
+                    budgetGiB=args.budget,
+                    capGiB=cap,
+                    allocatedMiB=torch.cuda.max_memory_allocated(device) / 2**20,
+                    reservedMiB=torch.cuda.max_memory_reserved(device) / 2**20,
+                )
+            )
+        )
 
 
 if __name__ == "__main__":

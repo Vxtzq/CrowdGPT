@@ -1,19 +1,27 @@
 """No pip, GPU, external services or real virtual environment needed."""
+
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from crowdgpt.client.core import gpu_extras as gpu
 
 
 class SelectionTest(unittest.TestCase):
-    def plan(self, system="win32", version="2.14.1+cu130", hip=False, cards=(12,),
-             missing=("triton", "fla", "einops"), triton=None):
+    def plan(
+        self,
+        system="win32",
+        version="2.14.1+cu130",
+        hip=False,
+        cards=(12,),
+        missing=("triton", "fla", "einops"),
+        triton=None,
+    ):
         return [r.split("==")[0] for r in gpu._requirements(system, version, hip, cards, missing, triton)]
 
     def test_selects_only_missing_wheels(self):
@@ -24,9 +32,15 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(self.plan(triton="3.8.0", missing=[]), [])
 
     def test_no_triton_replacement_on_unsupported_setups(self):
-        for kwargs in (dict(version="2.14.1+cu128"), dict(system="darwin"), dict(cards=[]),
-                       dict(cards=[7]), dict(hip=True, cards=[], system="linux"),
-                       dict(triton="3.7.0", missing=["fla"]), dict(triton="3.2.0", cards=[8], missing=["fla"])):
+        for kwargs in (
+            dict(version="2.14.1+cu128"),
+            dict(system="darwin"),
+            dict(cards=[]),
+            dict(cards=[7]),
+            dict(hip=True, cards=[], system="linux"),
+            dict(triton="3.7.0", missing=["fla"]),
+            dict(triton="3.2.0", cards=[8], missing=["fla"]),
+        ):
             with self.subTest(kwargs=kwargs):
                 self.assertEqual(self.plan(**kwargs), [])
 
@@ -43,8 +57,9 @@ class SelectionTest(unittest.TestCase):
             args = ("linux", version, True, [], ["fla"], "3.5.1+rocm7.2.3")
             self.assertEqual(gpu._requirements(*args), [gpu._WHEELS["fla_rocm29"]])
             self.assertEqual(gpu._requirements(*args[:-1], "3.8.0"), [gpu._WHEELS["fla"]])
-            self.assertEqual(gpu._requirements("linux", "2.9.1+cu128", False, [8], ["fla"], "3.5.1"),
-                             [gpu._WHEELS["fla"]])
+            self.assertEqual(
+                gpu._requirements("linux", "2.9.1+cu128", False, [8], ["fla"], "3.5.1"), [gpu._WHEELS["fla"]]
+            )
             self.assertEqual(gpu._requirements("linux", "2.6.0", True, [], ["fla"], "3.5.1"), [])
 
 
@@ -57,12 +72,15 @@ class ManagedTest(unittest.TestCase):
         self.venv.mkdir()
         self.marker = self.base / ".installed-version"
         self.marker.write_text("version: 4.48\nmode:   full\n")
-        for p in (mock.patch.object(sys, "prefix", str(self.venv)),
-                  mock.patch.object(sys, "platform", "linux"),
-                  mock.patch.object(gpu.platform, "machine", return_value="x86_64"),
-                  mock.patch.object(gpu.importlib.metadata, "version", return_value="2.14.1+cu130"),
-                  mock.patch.dict(os.environ, CROWDGPT_AUTO_FLA="1", CROWD_V1_7_DISABLE_FLA="0",
-                                  PIP_NO_INDEX="0", PIP_INDEX_URL="")):
+        for p in (
+            mock.patch.object(sys, "prefix", str(self.venv)),
+            mock.patch.object(sys, "platform", "linux"),
+            mock.patch.object(gpu.platform, "machine", return_value="x86_64"),
+            mock.patch.object(gpu.importlib.metadata, "version", return_value="2.14.1+cu130"),
+            mock.patch.dict(
+                os.environ, CROWDGPT_AUTO_FLA="1", CROWD_V1_7_DISABLE_FLA="0", PIP_NO_INDEX="0", PIP_INDEX_URL=""
+            ),
+        ):
             p.start()
             self.addCleanup(p.stop)
 
@@ -99,8 +117,7 @@ class ManagedTest(unittest.TestCase):
                 run.assert_not_called()
 
     def test_pip_has_no_inherited_extra_requirements(self):
-        with mock.patch.dict(os.environ, PIP_REQUIREMENT="elsewhere.txt"), mock.patch.object(
-                subprocess, "run") as run:
+        with mock.patch.dict(os.environ, PIP_REQUIREMENT="elsewhere.txt"), mock.patch.object(subprocess, "run") as run:
             gpu._run(["-m", "pip", "--version"], 5)
         args, kwargs = run.call_args
         self.assertEqual(args[0][:3], [sys.executable, "-I", "-B"])
@@ -111,6 +128,7 @@ class ManagedTest(unittest.TestCase):
     def test_only_activate_after_probe_and_only_once(self):
         target = gpu._target(self.base)
         commands = []
+
         def run(args, timeout):
             commands.append(args)
             self.assertFalse(target.exists())
@@ -118,17 +136,21 @@ class ManagedTest(unittest.TestCase):
                 self.assertEqual(args[1], "pip")
                 for flag in ("--no-deps", "--only-binary=:all:", "--require-hashes", "--no-input"):
                     self.assertIn(flag, args)
-                lines = Path(args[args.index("-r")+1]).read_text().splitlines()
+                lines = Path(args[args.index("-r") + 1]).read_text().splitlines()
                 self.assertEqual(lines, [gpu._WHEELS["fla"]])
-                Path(args[args.index("--target")+1]).mkdir()
+                Path(args[args.index("--target") + 1]).mkdir()
             elif len(args) == 2:
                 response = json.dumps(["2.14.1+cu130", False, [8], ["fla"], "3.8.0"]).encode()
                 return subprocess.CompletedProcess(args, 0, stdout=response)
             else:
                 self.assertIn("chunk_gated_delta_rule", args[1])
                 self.assertTrue(Path(args[-1]).is_dir())
+
         progress = mock.Mock()
-        with mock.patch.object(gpu, "_run", side_effect=run), mock.patch.object(gpu.importlib.util, "find_spec", return_value=None):
+        with (
+            mock.patch.object(gpu, "_run", side_effect=run),
+            mock.patch.object(gpu.importlib.util, "find_spec", return_value=None),
+        ):
             gpu.provision(self.base, progress, mock.Mock())
             gpu.provision(self.base, progress, mock.Mock())
         self.assertEqual(len(commands), 3)

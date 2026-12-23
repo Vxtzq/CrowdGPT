@@ -30,7 +30,8 @@ function of (seed, step), never of a local RNG (`jepa_step`).
 from __future__ import annotations
 
 import hashlib
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 IGNORE = -100
 
@@ -54,8 +55,14 @@ def jepa_step(seed: int, step: int, alpha: float) -> bool:
     return u >= alpha
 
 
-def pack_two_views(text_ids: Sequence[int], code_ids: Sequence[int], *, k_pred: int = 0, pred_token_id: int | None = None,
-                   max_len: int | None = None):
+def pack_two_views(
+    text_ids: Sequence[int],
+    code_ids: Sequence[int],
+    *,
+    k_pred: int = 0,
+    pred_token_id: int | None = None,
+    max_len: int | None = None,
+):
     """Pack view 1 (+ k predictor tokens) and view 2 into one sequence.
 
     Returns (ids [1, T] long, attn_mask [1, 1, T, T] bool -- True = may attend, (i_text, i_code) last-token indices,
@@ -80,9 +87,11 @@ def pack_two_views(text_ids: Sequence[int], code_ids: Sequence[int], *, k_pred: 
     mask[n1:, n1:] = torch.ones(T - n1, T - n1, dtype=torch.bool).tril()
     tgt = torch.full((1, T), IGNORE, dtype=torch.long)
     if len(t) > 1:
-        tgt[0, : len(t) - 1] = torch.tensor(t[1:], dtype=torch.long)   # view 1 predicts its own next tokens
+        tgt[0, : len(t) - 1] = torch.tensor(t[1:], dtype=torch.long)  # view 1 predicts its own next tokens
     if len(c) > 1:
-        tgt[0, n1: T - 1] = torch.tensor(c[1:], dtype=torch.long)      # view 2 likewise; boundary and predictor slots ignored
+        tgt[0, n1 : T - 1] = torch.tensor(
+            c[1:], dtype=torch.long
+        )  # view 2 likewise; boundary and predictor slots ignored
     return ids, mask[None, None], (n1 - 1, T - 1), tgt
 
 
@@ -106,8 +115,18 @@ def jepa_term(hidden, i_text, i_code, *, stopgrad: bool = False, center: bool = 
     return 1.0 - torch.nn.functional.cosine_similarity(a, b, dim=-1).mean()
 
 
-def combined_loss(ce, hidden, i_text, i_code, *, lam: float = 0.1, gamma: float = 1.0, apply_jepa: bool = True,
-                  stopgrad: bool = True, center: bool = False):
+def combined_loss(
+    ce,
+    hidden,
+    i_text,
+    i_code,
+    *,
+    lam: float = 0.1,
+    gamma: float = 1.0,
+    apply_jepa: bool = True,
+    stopgrad: bool = True,
+    center: bool = False,
+):
     """gamma * ce + lam * jepa_term, or gamma * ce on a loss-dropout step. Returns (loss, detached jepa value or None).
 
     Defaults follow the T4 autoresearch screen, not the paper's lambda = 1: lam = 0.1 with stopgrad (use loss dropout

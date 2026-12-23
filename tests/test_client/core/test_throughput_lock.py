@@ -1,5 +1,5 @@
 """Cross-process file locking for throughput.json updates."""
-from contextlib import contextmanager
+
 import json
 import os
 import subprocess
@@ -8,12 +8,12 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
 from support.client_files import REPO
 from support.stub_client import client
-
 
 _HOLD_LOCK_HELPER = """
 import json, os, sys, time
@@ -71,26 +71,33 @@ class ThroughputFileLockTest(unittest.TestCase):
             events.append(("replace", str(dst)))
             return real_replace(src, dst)
 
-        with mock.patch.object(client.storage, "_local_file_lock", side_effect=spy_lock), \
-             mock.patch.object(client.throughput, "_load_throughput", side_effect=spy_load), \
-             mock.patch.object(client.throughput.os, "replace", side_effect=spy_replace):
+        with (
+            mock.patch.object(client.storage, "_local_file_lock", side_effect=spy_lock),
+            mock.patch.object(client.throughput, "_load_throughput", side_effect=spy_load),
+            mock.patch.object(client.throughput.os, "replace", side_effect=spy_replace),
+        ):
             rate = client.throughput._record_throughput("CUDA|GPU A", "bf16", 600_000, 600.0)
 
         self.assertEqual(rate, 1000.0)
-        self.assertEqual(events, [
-            ("lock_enter", f"{self.path}.lock"),
-            ("load", None),
-            ("replace", str(self.path)),
-            ("lock_exit", f"{self.path}.lock"),
-        ])
+        self.assertEqual(
+            events,
+            [
+                ("lock_enter", f"{self.path}.lock"),
+                ("load", None),
+                ("replace", str(self.path)),
+                ("lock_exit", f"{self.path}.lock"),
+            ],
+        )
 
     def test_short_run_does_not_create_lock_or_state_file(self):
         self.assertIsNone(client.throughput._record_throughput("CUDA|GPU A", "bf16", 4096, 5.0))
         self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
 
     def test_failed_replace_cleans_up_temp_file(self):
-        with mock.patch.object(client.throughput.os, "replace", side_effect=OSError("disk full")), \
-             mock.patch.object(client.throughput.log, "warning") as warn:
+        with (
+            mock.patch.object(client.throughput.os, "replace", side_effect=OSError("disk full")),
+            mock.patch.object(client.throughput.log, "warning") as warn,
+        ):
             rate = client.throughput._record_throughput("CUDA|GPU A", "fp32", 600_000, 600.0)
         self.assertEqual(rate, 1000.0)
         warn.assert_called_once()
@@ -102,7 +109,9 @@ class ThroughputFileLockTest(unittest.TestCase):
         release = Path(self.tmp.name) / "release"
         proc = subprocess.Popen(
             [sys.executable, "-c", _HOLD_LOCK_HELPER, str(REPO), str(self.path), str(ready), str(release)],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
         )
         t = None
         try:
@@ -125,6 +134,7 @@ class ThroughputFileLockTest(unittest.TestCase):
                     yield
 
             result = {}
+
             def record_b():
                 result["rate"] = client.throughput._record_throughput("CUDA|GPU B", "fp32", 900_000, 600.0)
 

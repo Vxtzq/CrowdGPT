@@ -1,4 +1,5 @@
 """Regression tests for critical client training & v2 module bug fixes."""
+
 from __future__ import annotations
 
 import ast
@@ -13,12 +14,13 @@ except ImportError:  # the stdlib-only CI job
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support.client_files import client_source  # noqa: E402
+from support.client_files import client_source
+
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 if np is not None:
-    from crowdgpt.ng import diloco  # noqa: E402
+    from crowdgpt.ng import diloco
 
 
 @unittest.skipIf(np is None, "numpy is required for the outer-loop tests")
@@ -105,8 +107,8 @@ class ClientSourceContractTests(unittest.TestCase):
 
 
 try:
-    import torch  # noqa: E402
-    import torch.nn as nn  # noqa: E402
+    import torch
+    from torch import nn
 except ImportError:
     torch = None
 

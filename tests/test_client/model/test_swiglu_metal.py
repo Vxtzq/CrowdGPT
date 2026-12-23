@@ -1,4 +1,5 @@
 """Tests for activation-lean fused Metal SwiGLU + Down on Apple Silicon MPS."""
+
 import os
 import sys
 import unittest
@@ -7,14 +8,14 @@ from unittest import mock
 
 try:  # pragma: no cover - depends on the environment
     import torch
-    import torch.nn as nn
     import torch.nn.functional as F
+    from torch import nn
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
-from crowdgpt.client.model import swiglu_metal  # noqa: E402
+import client
+from crowdgpt.client.model import swiglu_metal
 
 MPS = torch.device("mps")
 _ON_MPS = unittest.skipUnless(
@@ -119,8 +120,15 @@ class SwiGLUMetalMpsTest(unittest.TestCase):
     def test_v17_block_saves_less_activation_memory_and_matches_pytorch(self):
         torch.manual_seed(13)
         cfg = {
-            "dim": 256, "nHeads": 4, "nKvHeads": 2, "headDim": 64, "mlpHidden": 768,
-            "rmsNormEps": 1e-6, "qkNorm": True, "useLoopFilm": False, "useValueResidual": False,
+            "dim": 256,
+            "nHeads": 4,
+            "nKvHeads": 2,
+            "headDim": 64,
+            "mlpHidden": 768,
+            "rmsNormEps": 1e-6,
+            "qkNorm": True,
+            "useLoopFilm": False,
+            "useValueResidual": False,
         }
         blk = client.crowd_v17._v17_Block(cfg, is_core=False, accept_value_residual=False, use_deltanet=False).to(MPS)
         cos, sin = client.crowd_v17._v17_build_rope_tables(64, 64, device=MPS)

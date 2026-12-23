@@ -1,7 +1,8 @@
 """UserActivityMonitor queries VRAM on the configured CUDA/ROCm training GPU (device_state.train_device).
 
-    python -m unittest discover -s tests -p test_autopause_device.py -v
+python -m unittest discover -s tests -p test_autopause_device.py -v
 """
+
 import os
 import sys
 import threading
@@ -28,14 +29,18 @@ def _clean_env():
 class AutopauseDeviceIndexTests(unittest.TestCase):
     def test_current_accel_index_uses_device_state_train_device(self):
         fake = _fake_torch(current_device=lambda: 0)
-        with mock.patch.object(client.autopause, "torch", fake), \
-             mock.patch.object(client.device_state, "train_device", types.SimpleNamespace(type="cuda", index=2)):
+        with (
+            mock.patch.object(client.autopause, "torch", fake),
+            mock.patch.object(client.device_state, "train_device", types.SimpleNamespace(type="cuda", index=2)),
+        ):
             self.assertEqual(client.autopause._current_accel_index(), 2)
 
     def test_current_accel_index_preserves_zero_index(self):
         fake = _fake_torch(current_device=lambda: 3)
-        with mock.patch.object(client.autopause, "torch", fake), \
-             mock.patch.object(client.device_state, "train_device", types.SimpleNamespace(type="cuda", index=0)):
+        with (
+            mock.patch.object(client.autopause, "torch", fake),
+            mock.patch.object(client.device_state, "train_device", types.SimpleNamespace(type="cuda", index=0)),
+        ):
             self.assertEqual(client.autopause._current_accel_index(), 0)
 
     def test_current_accel_index_falls_back_when_device_non_cuda_or_index_unset(self):
@@ -47,16 +52,20 @@ class AutopauseDeviceIndexTests(unittest.TestCase):
             types.SimpleNamespace(type="privateuseone", index=2),
             "cuda:2",
         ):
-            with self.subTest(dev=dev), \
-                 mock.patch.object(client.autopause, "torch", fake), \
-                 mock.patch.object(client.device_state, "train_device", dev):
+            with (
+                self.subTest(dev=dev),
+                mock.patch.object(client.autopause, "torch", fake),
+                mock.patch.object(client.device_state, "train_device", dev),
+            ):
                 self.assertEqual(client.autopause._current_accel_index(), 1)
 
         def broken_current_device():
             raise RuntimeError("no cuda")
 
-        with mock.patch.object(client.autopause, "torch", _fake_torch(current_device=broken_current_device)), \
-             mock.patch.object(client.device_state, "train_device", None):
+        with (
+            mock.patch.object(client.autopause, "torch", _fake_torch(current_device=broken_current_device)),
+            mock.patch.object(client.device_state, "train_device", None),
+        ):
             self.assertEqual(client.autopause._current_accel_index(), 0)
 
     def test_detect_queries_vram_on_selected_training_gpu(self):
@@ -78,16 +87,19 @@ class AutopauseDeviceIndexTests(unittest.TestCase):
             mem_get_info=fake_mem_get_info,
             memory_reserved=fake_memory_reserved,
         )
-        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
-             mock.patch.object(client.autopause, "torch", fake), \
-             mock.patch.multiple(client.device_state, train_backend="CUDA",
-                                 train_device=types.SimpleNamespace(type="cuda", index=2)), \
-             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+        with (
+            mock.patch.dict(os.environ, _clean_env(), clear=True),
+            mock.patch.object(client.autopause, "torch", fake),
+            mock.patch.multiple(
+                client.device_state, train_backend="CUDA", train_device=types.SimpleNamespace(type="cuda", index=2)
+            ),
+            mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB),
+        ):
             monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
             monitor.cpu_busy_pct = 1000.0
             self.assertEqual(monitor._detect(), ([], False))
 
-            vram_free[2] = 10 * GIB   # another app takes +10 GiB on GPU 2
+            vram_free[2] = 10 * GIB  # another app takes +10 GiB on GPU 2
             reasons, ram_critical = monitor._detect()
 
         self.assertFalse(ram_critical)
@@ -110,11 +122,13 @@ class AutopauseDeviceIndexTests(unittest.TestCase):
             ("BURN-CUDA", None),
         ]
         for backend, dev in cases:
-            with self.subTest(backend=backend, dev=dev), \
-                 mock.patch.dict(os.environ, _clean_env(), clear=True), \
-                 mock.patch.object(client.autopause, "torch", fake), \
-                 mock.patch.multiple(client.device_state, train_backend=backend, train_device=dev), \
-                 mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+            with (
+                self.subTest(backend=backend, dev=dev),
+                mock.patch.dict(os.environ, _clean_env(), clear=True),
+                mock.patch.object(client.autopause, "torch", fake),
+                mock.patch.multiple(client.device_state, train_backend=backend, train_device=dev),
+                mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB),
+            ):
                 monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
                 monitor.cpu_busy_pct = 1000.0
                 self.assertEqual(monitor._detect(), ([], False))
@@ -131,19 +145,22 @@ class AutopauseDeviceIndexTests(unittest.TestCase):
             mem_get_info=lambda idx: seen.append(idx) or (vram_free[idx], 24 * GIB),
             memory_reserved=lambda idx: 0,
         )
-        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
-             mock.patch.object(client.autopause, "torch", fake), \
-             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+        with (
+            mock.patch.dict(os.environ, _clean_env(), clear=True),
+            mock.patch.object(client.autopause, "torch", fake),
+            mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB),
+        ):
             monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
             monitor.cpu_busy_pct = 1000.0
 
             with mock.patch.multiple(client.device_state, train_backend=None, train_device=None):
                 self.assertEqual(monitor._detect(), ([], False))
 
-            with mock.patch.multiple(client.device_state, train_backend="ROCM",
-                                     train_device=types.SimpleNamespace(type="cuda", index=2)):
+            with mock.patch.multiple(
+                client.device_state, train_backend="ROCM", train_device=types.SimpleNamespace(type="cuda", index=2)
+            ):
                 self.assertEqual(monitor._detect(), ([], False))
-                vram_free[2] = 2 * GIB   # +10 GiB real growth on GPU 2 after re-baseline
+                vram_free[2] = 2 * GIB  # +10 GiB real growth on GPU 2 after re-baseline
                 reasons, ram_critical = monitor._detect()
 
         self.assertFalse(ram_critical)
@@ -181,12 +198,14 @@ class AutopauseCpuPercentTests(unittest.TestCase):
             own_samples=[0.0, 80.0],
             cpu_count=8,
         )
-        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
-             mock.patch.dict(sys.modules, {"psutil": fake_psutil}), \
-             mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)), \
-             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+        with (
+            mock.patch.dict(os.environ, _clean_env(), clear=True),
+            mock.patch.dict(sys.modules, {"psutil": fake_psutil}),
+            mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)),
+            mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB),
+        ):
             monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
-            self.assertEqual(calls, {"total": 1, "own": 1})   # both baselines primed in __init__
+            self.assertEqual(calls, {"total": 1, "own": 1})  # both baselines primed in __init__
             reasons, ram_critical = monitor._detect()
 
         self.assertFalse(ram_critical)
@@ -199,10 +218,12 @@ class AutopauseCpuPercentTests(unittest.TestCase):
             own_samples=[0.0, 600.0],
             cpu_count=8,
         )
-        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
-             mock.patch.dict(sys.modules, {"psutil": fake_psutil}), \
-             mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)), \
-             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+        with (
+            mock.patch.dict(os.environ, _clean_env(), clear=True),
+            mock.patch.dict(sys.modules, {"psutil": fake_psutil}),
+            mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)),
+            mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB),
+        ):
             monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
             self.assertEqual(monitor._detect(), ([], False))
 
@@ -212,13 +233,15 @@ class AutopauseCpuPercentTests(unittest.TestCase):
             own_samples=[0.0, 15.0, 10.0],
             cpu_count=None,
         )
-        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
-             mock.patch.dict(sys.modules, {"psutil": fake_psutil}), \
-             mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)), \
-             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+        with (
+            mock.patch.dict(os.environ, _clean_env(), clear=True),
+            mock.patch.dict(sys.modules, {"psutil": fake_psutil}),
+            mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)),
+            mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB),
+        ):
             monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
             self.assertEqual(monitor._detect(), ([], False))
-            self.assertEqual(calls, {"total": 2, "own": 2})   # quiet tick still sampled process CPU
+            self.assertEqual(calls, {"total": 2, "own": 2})  # quiet tick still sampled process CPU
             reasons, ram_critical = monitor._detect()
 
         self.assertFalse(ram_critical)
@@ -283,16 +306,18 @@ class AutopauseCpuPercentTests(unittest.TestCase):
             total_samples=[0.0, 40.0, 99.0],
             own_samples=[0.0, 5.0, 5.0],
             children_snapshots=[
-                [],                      # __init__: no child yet
-                [burn_first],            # tick 1 (quiet): burn spawned -> primed and cached
+                [],  # __init__: no child yet
+                [burn_first],  # tick 1 (quiet): burn spawned -> primed and cached
                 [burn_duplicate_fresh],  # tick 2 (99% total): cached handle reports 600% (75% of 8 cores)
             ],
             cpu_count=8,
         )
-        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
-             mock.patch.dict(sys.modules, {"psutil": fake_psutil}), \
-             mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)), \
-             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+        with (
+            mock.patch.dict(os.environ, _clean_env(), clear=True),
+            mock.patch.dict(sys.modules, {"psutil": fake_psutil}),
+            mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)),
+            mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB),
+        ):
             monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
             self.assertEqual(monitor._detect(), ([], False))
             self.assertEqual(burn_first.calls, [None])
@@ -314,18 +339,20 @@ class AutopauseCpuPercentTests(unittest.TestCase):
             total_samples=[0.0, 99.0, 99.0, 99.0, 99.0],
             own_samples=[0.0, 40.0, 40.0, 40.0, 40.0],
             children_snapshots=[
-                [old_child],                  # __init__: prime old_child
-                [old_fresh, old_fresh],       # tick 1: duplicate entry sampled once -> (40+560)/8 = 75%
-                [reused_pid],                 # tick 2: PID reused (new create_time) -> primed only, 40/8 = 5%
-                [reused_fresh],               # tick 3: cached reused_pid counts 560% -> (40+560)/8 = 75%
-                [],                           # tick 4: child exited -> cache pruned, 40/8 = 5%
+                [old_child],  # __init__: prime old_child
+                [old_fresh, old_fresh],  # tick 1: duplicate entry sampled once -> (40+560)/8 = 75%
+                [reused_pid],  # tick 2: PID reused (new create_time) -> primed only, 40/8 = 5%
+                [reused_fresh],  # tick 3: cached reused_pid counts 560% -> (40+560)/8 = 75%
+                [],  # tick 4: child exited -> cache pruned, 40/8 = 5%
             ],
             cpu_count=8,
         )
-        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
-             mock.patch.dict(sys.modules, {"psutil": fake_psutil}), \
-             mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)), \
-             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+        with (
+            mock.patch.dict(os.environ, _clean_env(), clear=True),
+            mock.patch.dict(sys.modules, {"psutil": fake_psutil}),
+            mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)),
+            mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB),
+        ):
             monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
             self.assertEqual(monitor._detect(), ([], False))
             self.assertEqual(old_child.calls, [None, None])
@@ -357,16 +384,23 @@ class AutopauseCpuPercentTests(unittest.TestCase):
             total_samples=[0.0, 99.0, 99.0],
             own_samples=[0.0, 40.0, 80.0],
             children_snapshots=[
-                [dying_child, healthy_child],                                              # __init__: prime both
-                [dying_fresh, vanished_before_ct, vanished_on_prime, healthy_fresh],       # tick 1: dying/vanishing skipped, healthy saves us
-                PermissionError("children access denied"),                                 # tick 2: falls back to parent-only CPU
+                [dying_child, healthy_child],  # __init__: prime both
+                [
+                    dying_fresh,
+                    vanished_before_ct,
+                    vanished_on_prime,
+                    healthy_fresh,
+                ],  # tick 1: dying/vanishing skipped, healthy saves us
+                PermissionError("children access denied"),  # tick 2: falls back to parent-only CPU
             ],
             cpu_count=8,
         )
-        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
-             mock.patch.dict(sys.modules, {"psutil": fake_psutil}), \
-             mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)), \
-             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+        with (
+            mock.patch.dict(os.environ, _clean_env(), clear=True),
+            mock.patch.dict(sys.modules, {"psutil": fake_psutil}),
+            mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)),
+            mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB),
+        ):
             monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
             self.assertEqual(monitor._detect(), ([], False))
             self.assertEqual(list(monitor._child_procs.keys()), [(102, 51.0)])

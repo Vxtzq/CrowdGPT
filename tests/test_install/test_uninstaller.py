@@ -1,7 +1,8 @@
 """Uninstaller checks, run against a throwaway tree so the real install is never touched.
 
-    python -m unittest tests.test_uninstaller -v
+python -m unittest tests.test_uninstaller -v
 """
+
 from __future__ import annotations
 
 import sys
@@ -21,11 +22,20 @@ def _fake_install(root: Path) -> Path:
     (app / "checkpoints" / "models--CrowdGPT--Crowd-v1.5").mkdir()
     (app / "logs").mkdir()
     (app / ".venv" / "bin").mkdir(parents=True)
-    for rel in ("client.py", "crowd_diloco.py", ".installed-version",
-                "checkpoints/auth_token.json", "checkpoints/device_id.json",
-                "logs/client.log", "logs/client.log.1", "CrowdGPT.pyw",
-                "uninstall.py", "uninstall-quiet.bat", "icon.ico",
-                ".venv/bin/python"):
+    for rel in (
+        "client.py",
+        "crowd_diloco.py",
+        ".installed-version",
+        "checkpoints/auth_token.json",
+        "checkpoints/device_id.json",
+        "logs/client.log",
+        "logs/client.log.1",
+        "CrowdGPT.pyw",
+        "uninstall.py",
+        "uninstall-quiet.bat",
+        "icon.ico",
+        ".venv/bin/python",
+    ):
         (app / rel).write_text("x")
     (app / ".venv" / "bin" / "python").chmod(0o755)
 
@@ -48,11 +58,15 @@ class _Base(unittest.TestCase):
         self._patches = [
             mock.patch.object(uninstall, "home", return_value=self.root),
             mock.patch.object(uninstall, "app_dir", return_value=self.app),
-            mock.patch.object(uninstall, "integration_paths", return_value=[
-                self.root / "bin" / "crowdgpt",
-                self.root / "bin" / "crowdgpt-uninstall",
-                self.root / "applications" / "crowdgpt.desktop",
-            ]),
+            mock.patch.object(
+                uninstall,
+                "integration_paths",
+                return_value=[
+                    self.root / "bin" / "crowdgpt",
+                    self.root / "bin" / "crowdgpt-uninstall",
+                    self.root / "applications" / "crowdgpt.desktop",
+                ],
+            ),
             mock.patch.object(uninstall, "IS_WIN", False),
             mock.patch.object(uninstall, "IS_MAC", False),
             mock.patch.object(uninstall, "_refresh_caches", lambda log: None),
@@ -114,8 +128,12 @@ class RemoveTest(_Base):
         rc, _ = self.lines(keep_data=True)
         self.assertEqual(rc, 0)
         self.assertTrue((self.app / "checkpoints" / "models--CrowdGPT--Crowd-v1.5").is_dir())
-        for name in ("checkpoints/auth_token.json", "checkpoints/device_id.json",
-                     "logs/client.log", "logs/client.log.1"):
+        for name in (
+            "checkpoints/auth_token.json",
+            "checkpoints/device_id.json",
+            "logs/client.log",
+            "logs/client.log.1",
+        ):
             self.assertTrue((self.app / name).is_file(), name)
         self.assertFalse((self.app / ".venv").exists())
         self.assertFalse((self.app / "client.py").exists())
@@ -175,6 +193,7 @@ class RemoveTest(_Base):
             if not p.is_dir() or p.name != ".venv":
                 if p.is_dir():
                     import shutil
+
                     shutil.rmtree(p)
                 else:
                     p.unlink()
@@ -186,6 +205,7 @@ class RemoveTest(_Base):
 
     def test_empty_directory_is_refused_not_deleted(self):
         import shutil
+
         for p in self.app.iterdir():
             shutil.rmtree(p) if p.is_dir() else p.unlink()
         rc, _ = self.lines()
@@ -197,16 +217,14 @@ class LayoutTest(unittest.TestCase):
     """The removal list must name what installer.py writes, including itself."""
 
     def test_linux_paths_cover_launcher_and_uninstaller(self):
-        with mock.patch.object(uninstall, "IS_WIN", False), \
-             mock.patch.object(uninstall, "IS_MAC", False):
+        with mock.patch.object(uninstall, "IS_WIN", False), mock.patch.object(uninstall, "IS_MAC", False):
             names = [p.name for p in uninstall.integration_paths()]
         self.assertIn("crowdgpt", names)
         self.assertIn("crowdgpt-uninstall", names)
         self.assertIn("crowdgpt.desktop", names)
 
     def test_macos_paths_cover_bundle_and_uninstaller(self):
-        with mock.patch.object(uninstall, "IS_WIN", False), \
-             mock.patch.object(uninstall, "IS_MAC", True):
+        with mock.patch.object(uninstall, "IS_WIN", False), mock.patch.object(uninstall, "IS_MAC", True):
             paths = [str(p) for p in uninstall.integration_paths()]
         self.assertTrue(any(p.endswith("CrowdGPT.app") for p in paths))
         self.assertTrue(any(p.endswith("crowdgpt-uninstall") for p in paths))
@@ -244,9 +262,11 @@ class CliTest(_Base):
         self.assertTrue((self.app / "client.py").is_file())
 
     def test_no_tty_opens_the_gui_and_a_missing_tk_falls_back(self):
-        with mock.patch.object(uninstall.sys.stdin, "isatty", return_value=False), \
-             mock.patch.object(uninstall, "gui", return_value=0) as g, \
-             mock.patch("builtins.input", side_effect=EOFError):
+        with (
+            mock.patch.object(uninstall.sys.stdin, "isatty", return_value=False),
+            mock.patch.object(uninstall, "gui", return_value=0) as g,
+            mock.patch("builtins.input", side_effect=EOFError),
+        ):
             rc = uninstall.main([])
         self.assertEqual(rc, 0)
         g.assert_called_once()
@@ -254,8 +274,14 @@ class CliTest(_Base):
 
 
 class GuiExitCodeTest(_Base):
-    def _run_gui(self, *, click_uninstall: bool, confirm: bool = True,
-                 remove_return: int = 0, remove_exc: Exception | None = None):
+    def _run_gui(
+        self,
+        *,
+        click_uninstall: bool,
+        confirm: bool = True,
+        remove_return: int = 0,
+        remove_exc: Exception | None = None,
+    ):
         buttons = {}
         log_lines = []
         errors = []
@@ -289,11 +315,20 @@ class GuiExitCodeTest(_Base):
                 buttons[kwargs.get("text", "")] = self
 
         class _Root(_Widget):
-            def title(self, *_): pass
-            def resizable(self, *_): pass
-            def eval(self, *_): pass
-            def update_idletasks(self): pass
-            def destroy(self): pass
+            def title(self, *_):
+                pass
+
+            def resizable(self, *_):
+                pass
+
+            def eval(self, *_):
+                pass
+
+            def update_idletasks(self):
+                pass
+
+            def destroy(self):
+                pass
 
             def after(self, ms, cb):
                 scheduled.append((ms, cb))
@@ -328,8 +363,10 @@ class GuiExitCodeTest(_Base):
                 raise remove_exc
             return remove_return
 
-        with mock.patch.dict(sys.modules, {"tkinter": fake_tk, "tkinter.messagebox": fake_mb}), \
-             mock.patch.object(uninstall, "remove", side_effect=_fake_remove):
+        with (
+            mock.patch.dict(sys.modules, {"tkinter": fake_tk, "tkinter.messagebox": fake_mb}),
+            mock.patch.object(uninstall, "remove", side_effect=_fake_remove),
+        ):
             rc = uninstall.gui()
         return rc, log_lines, errors, scheduled, buttons
 
@@ -342,7 +379,8 @@ class GuiExitCodeTest(_Base):
 
     def test_gui_confirm_no_returns_1_without_calling_remove(self):
         rc, logs, errors, scheduled, _ = self._run_gui(
-            click_uninstall=True, confirm=False, remove_exc=AssertionError("should not run"))
+            click_uninstall=True, confirm=False, remove_exc=AssertionError("should not run")
+        )
         self.assertEqual(rc, 1)
         self.assertEqual(errors, [])
         self.assertEqual(scheduled, [])
@@ -365,8 +403,7 @@ class GuiExitCodeTest(_Base):
         self.assertEqual(buttons["Cancel"].state, "normal")
 
     def test_gui_exception_returns_1_and_re_enables_buttons(self):
-        rc, _logs, errors, scheduled, buttons = self._run_gui(
-            click_uninstall=True, remove_exc=OSError("disk locked"))
+        rc, _logs, errors, scheduled, buttons = self._run_gui(click_uninstall=True, remove_exc=OSError("disk locked"))
         self.assertEqual(rc, 1)
         self.assertEqual(len(errors), 1)
         self.assertIn("disk locked", errors[0][1])

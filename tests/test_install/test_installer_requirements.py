@@ -1,7 +1,8 @@
 """Installer requirements step: pip-cache bypass and transformers pin.
 
-    python -m unittest discover -s tests -p test_installer_requirements.py -v
+python -m unittest discover -s tests -p test_installer_requirements.py -v
 """
+
 from __future__ import annotations
 
 import tempfile
@@ -54,16 +55,24 @@ class InstallRequirementsPinTest(unittest.TestCase):
             return 0
 
         api.run = fake_run
-        with tempfile.TemporaryDirectory() as d, \
-             mock.patch.object(installer, "ensure_uv", return_value="/cached/uv"):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(installer, "ensure_uv", return_value="/cached/uv"):
             api.repo_dir = Path(d)
             (api.repo_dir / "requirements.txt").write_text(
-                "torch>=2.6.0\ntransformers\nnumpy>=1.24.0\n", encoding="utf-8")
+                "torch>=2.6.0\ntransformers\nnumpy>=1.24.0\n", encoding="utf-8"
+            )
             api.install_requirements()
-            self.assertEqual(seen["cmd"], [
-                "/cached/uv", "pip", "install", "--python", "python", "-r",
-                str(Path(d) / ".requirements.stripped"),
-            ])
+            self.assertEqual(
+                seen["cmd"],
+                [
+                    "/cached/uv",
+                    "pip",
+                    "install",
+                    "--python",
+                    "python",
+                    "-r",
+                    str(Path(d) / ".requirements.stripped"),
+                ],
+            )
         return seen["text"]
 
     def test_directml_torch_pins_transformers_in_requirements(self):

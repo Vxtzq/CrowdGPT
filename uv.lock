@@ -818,7 +818,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-xdist" },
     { name = "pyyaml" },
-    { name = "ruff" },
+    { name = "ruff", specifier = "==0.17.6" },
 ]
 
 [[package]]

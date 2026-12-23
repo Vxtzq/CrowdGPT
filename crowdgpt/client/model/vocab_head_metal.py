@@ -18,8 +18,10 @@ Measured on M1 Max (Crowd-v1.7 Main + MTP, ``bs=2, sl=4096, V=65536, D=1536, fp3
 
 Disable via ``CROWDGPT_BMM_HEAD_METAL=0`` to force the PyTorch head on MPS.
 """
+
 import logging
 import os
+
 import torch
 
 log = logging.getLogger("client")
@@ -214,8 +216,9 @@ def can_use(h, w, *, ks=_DEFAULT_KS):
     )
 
 
-def _bmm_metal_ce_z_pass(h, w, y, z_weight, chunk_tokens, need_h, need_w, *,
-                         loss_scale=1.0, gw_acc=None, ks=_DEFAULT_KS):
+def _bmm_metal_ce_z_pass(
+    h, w, y, z_weight, chunk_tokens, need_h, need_w, *, loss_scale=1.0, gw_acc=None, ks=_DEFAULT_KS
+):
     h_flat = h.reshape(-1, h.shape[-1]).contiguous()
     w_c = w.contiguous()
     t_flat = y.reshape(-1)
@@ -277,15 +280,31 @@ class _BmmMetalV17HeadBoth(torch.autograd.Function):
         need_mtp = (mtp_h is not None) and ctx.needs_input_grad[1]
         need_w = ctx.needs_input_grad[2]
         lo_m, ce_m, g_xe, gw = _bmm_metal_ce_z_pass(
-            xe, w, y_main, z_weight, chunk_tokens, need_xe, need_w,
-            loss_scale=1.0, gw_acc=None, ks=ks,
+            xe,
+            w,
+            y_main,
+            z_weight,
+            chunk_tokens,
+            need_xe,
+            need_w,
+            loss_scale=1.0,
+            gw_acc=None,
+            ks=ks,
         )
         g_mtp = None
         lo = lo_m
         if mtp_h is not None and mtp_weight > 0.0:
             lo_p, _, g_mtp, gw = _bmm_metal_ce_z_pass(
-                mtp_h, w, y_mtp, 0.0, chunk_tokens, need_mtp, need_w,
-                loss_scale=mtp_weight, gw_acc=gw, ks=ks,
+                mtp_h,
+                w,
+                y_mtp,
+                0.0,
+                chunk_tokens,
+                need_mtp,
+                need_w,
+                loss_scale=mtp_weight,
+                gw_acc=gw,
+                ks=ks,
             )
             lo = lo_m + mtp_weight * lo_p
         ctx.g_xe, ctx.g_mtp, ctx.gw = g_xe, g_mtp, gw
@@ -305,17 +324,23 @@ class _BmmMetalV17HeadBoth(torch.autograd.Function):
         return g_xe, g_mtp, gw, None, None, None, None, None, None
 
 
-def fused_v17_head_loss(xe, mtp_h, w, y_main, y_mtp, *, z_weight=0.0, mtp_weight=0.0,
-                        chunk_tokens=1024, ks=_DEFAULT_KS):
+def fused_v17_head_loss(
+    xe, mtp_h, w, y_main, y_mtp, *, z_weight=0.0, mtp_weight=0.0, chunk_tokens=1024, ks=_DEFAULT_KS
+):
     """Single-pass MPS BMM+Metal v1.7 head loss; computes exact gradients in forward when autograd is on."""
     use_mtp = mtp_h is not None and mtp_weight > 0.0
-    need_grad = torch.is_grad_enabled() and (
-        xe.requires_grad or w.requires_grad or (use_mtp and mtp_h.requires_grad)
-    )
+    need_grad = torch.is_grad_enabled() and (xe.requires_grad or w.requires_grad or (use_mtp and mtp_h.requires_grad))
     if need_grad:
         return _BmmMetalV17HeadBoth.apply(
-            xe, mtp_h if use_mtp else None, w, y_main, y_mtp if use_mtp else None,
-            float(z_weight), float(mtp_weight if use_mtp else 0.0), int(chunk_tokens), int(ks),
+            xe,
+            mtp_h if use_mtp else None,
+            w,
+            y_main,
+            y_mtp if use_mtp else None,
+            float(z_weight),
+            float(mtp_weight if use_mtp else 0.0),
+            int(chunk_tokens),
+            int(ks),
         )
     lo, ce, _, _ = _bmm_metal_ce_z_pass(xe, w, y_main, float(z_weight), int(chunk_tokens), False, False, ks=int(ks))
     if use_mtp:

@@ -14,6 +14,7 @@ Requirements in the build Python:
 Example:
     python scripts/build_installer_bootstrap.py
 """
+
 from __future__ import annotations
 
 import argparse
@@ -113,8 +114,9 @@ def write_windows_version_file(path: Path, version: str) -> None:
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="Build the CrowdGPT installer bootstrap with PyInstaller")
-    p.add_argument("--onefile", action="store_true",
-                   help="Build one file (less AV friendly: extracts to temp at runtime)")
+    p.add_argument(
+        "--onefile", action="store_true", help="Build one file (less AV friendly: extracts to temp at runtime)"
+    )
     p.add_argument("--windowed", action="store_true", help="Hide the console window")
     p.add_argument("--output-dir", default=str(ROOT / "dist" / "installer-bootstrap"))
     p.add_argument("--name", default=f"CrowdGPT-Installer-{platform_tag()}")
@@ -122,7 +124,15 @@ def main(argv=None) -> int:
     args = p.parse_args(argv)
 
     system = platform.system()
-    hidden = LINUX_HIDDEN if system == "Linux" else WINDOWS_HIDDEN if system == "Windows" else MACOS_HIDDEN if system == "Darwin" else []
+    hidden = (
+        LINUX_HIDDEN
+        if system == "Linux"
+        else WINDOWS_HIDDEN
+        if system == "Windows"
+        else MACOS_HIDDEN
+        if system == "Darwin"
+        else []
+    )
 
     out = Path(args.output_dir)
     work = ROOT / "build" / "installer-bootstrap"
@@ -131,14 +141,23 @@ def main(argv=None) -> int:
 
     version = client_version()
     cmd = [
-        sys.executable, "-m", "PyInstaller",
-        "--noconfirm", "--clean", "--noupx",
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--noconfirm",
+        "--clean",
+        "--noupx",
         "--onedir" if not args.onefile else "--onefile",
-        "--name", args.name,
-        "--distpath", str(out),
-        "--workpath", str(work),
-        "--specpath", str(work),
-        "--collect-all", "webview",
+        "--name",
+        args.name,
+        "--distpath",
+        str(out),
+        "--workpath",
+        str(work),
+        "--specpath",
+        str(work),
+        "--collect-all",
+        "webview",
     ]
     if args.windowed:
         cmd.append("--windowed")

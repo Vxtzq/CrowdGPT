@@ -1,7 +1,8 @@
 """Loading the tokenizer must never run Python code from a Hugging Face repo.
 
-    python -m unittest tests.test_client.model.test_tokenizer_remote_code -v
+python -m unittest tests.test_client.model.test_tokenizer_remote_code -v
 """
+
 import ast
 import sys
 import types
@@ -29,7 +30,10 @@ class TokenizerRemoteCodeTest(unittest.TestCase):
 
         fake = types.ModuleType("transformers")
         fake.AutoTokenizer = FakeTokenizer
-        with mock.patch.dict(sys.modules, {"transformers": fake}), mock.patch.object(client.tokenizer, "TOKENIZER", None):
+        with (
+            mock.patch.dict(sys.modules, {"transformers": fake}),
+            mock.patch.object(client.tokenizer, "TOKENIZER", None),
+        ):
             client.tokenizer._load_tokenizer_worker()
             self.assertIsNotNone(client.tokenizer.TOKENIZER)
         self.assertEqual(calls, [(client.config.TOKENIZER_REPO, {"trust_remote_code": False})])
@@ -39,9 +43,13 @@ class TokenizerRemoteCodeTest(unittest.TestCase):
         for path in files:
             name = path.relative_to(ROOT).as_posix()
             tree = ast.parse(path.read_text(encoding="utf-8"))
-            on = [node.value.lineno for node in ast.walk(tree)
-                  if isinstance(node, ast.keyword) and node.arg == "trust_remote_code"
-                  and not (isinstance(node.value, ast.Constant) and node.value.value is False)]
+            on = [
+                node.value.lineno
+                for node in ast.walk(tree)
+                if isinstance(node, ast.keyword)
+                and node.arg == "trust_remote_code"
+                and not (isinstance(node.value, ast.Constant) and node.value.value is False)
+            ]
             self.assertEqual(on, [], f"{name} lets a repo run its own code at lines {on}")
 
 

@@ -8,6 +8,7 @@ its GPU test in a child process.
 
 Standard library only: the client is imported through the stubs of tests/support/stub_client.py.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -22,11 +23,25 @@ from types import SimpleNamespace
 from unittest import mock
 
 from support.stub_client import client
-GiB = 1024 ** 3
+
+GiB = 1024**3
 
 # PYTORCH_ROCM_ARCH of PyTorch's ROCm wheels today, and of the builds from before gfx900 was dropped.
-CURRENT = ["gfx908", "gfx90a", "gfx942", "gfx950", "gfx1030", "gfx1100", "gfx1101", "gfx1102",
-           "gfx1103", "gfx1200", "gfx1201", "gfx1150", "gfx1151"]
+CURRENT = [
+    "gfx908",
+    "gfx90a",
+    "gfx942",
+    "gfx950",
+    "gfx1030",
+    "gfx1100",
+    "gfx1101",
+    "gfx1102",
+    "gfx1103",
+    "gfx1200",
+    "gfx1201",
+    "gfx1150",
+    "gfx1151",
+]
 OLDER = ["gfx900", "gfx906", "gfx908", "gfx90a", "gfx942", "gfx1030", "gfx1100", "gfx1101"]
 
 APU = ("AMD Radeon Graphics", "gfx90c:xnack-", 2)
@@ -56,15 +71,20 @@ class _RocmMachine(unittest.TestCase):
 
     def rocm(self, gpus, archs=CURRENT):
         cuda, picked = _rocm(gpus, archs)
-        for name, value in (("cuda", cuda), ("version", SimpleNamespace(hip="7.2.0", cuda=None)),
-                            ("backends", SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False))),
-                            ("xpu", SimpleNamespace(is_available=lambda: False))):
+        for name, value in (
+            ("cuda", cuda),
+            ("version", SimpleNamespace(hip="7.2.0", cuda=None)),
+            ("backends", SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False))),
+            ("xpu", SimpleNamespace(is_available=lambda: False)),
+        ):
             patcher = mock.patch.object(client.torch, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        for module, name, value in ((client.device_state, "_GUI_MODE", False),
-                                    (client.optim_capability, "_BNB_SELFTEST", None),
-                                    (client.gpu_pin, "_load_saved_gpu_idx", lambda: None)):
+        for module, name, value in (
+            (client.device_state, "_GUI_MODE", False),
+            (client.optim_capability, "_BNB_SELFTEST", None),
+            (client.gpu_pin, "_load_saved_gpu_idx", lambda: None),
+        ):
             patcher = mock.patch.object(module, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -109,8 +129,10 @@ class CheckArchCompatTests(_RocmMachine):
 
     def test_gpu_list_marks_the_apu(self):
         self.rocm([APU, CARD])
-        self.assertEqual([(g["idx"], g["arch_ok"], g["arch_needed"]) for g in client.hwprobe.get_gpu_list()],
-                         [(0, False, "gfx90c"), (1, True, "gfx1100")])
+        self.assertEqual(
+            [(g["idx"], g["arch_ok"], g["arch_needed"]) for g in client.hwprobe.get_gpu_list()],
+            [(0, False, "gfx90c"), (1, True, "gfx1100")],
+        )
 
 
 class BackendChoiceTests(_RocmMachine):
@@ -167,9 +189,11 @@ class InlineSelfTestTests(_RocmMachine):
         self.rocm([APU])
         crash = mock.Mock(side_effect=AssertionError("a tensor was placed on the GPU"))
         bnb = SimpleNamespace(optim=SimpleNamespace(AdamW8bit=object))
-        with mock.patch.dict(sys.modules, {"bitsandbytes": bnb}), \
-             mock.patch.object(client.torch, "ones", crash), \
-             mock.patch.object(client.torch.nn, "Parameter", crash):
+        with (
+            mock.patch.dict(sys.modules, {"bitsandbytes": bnb}),
+            mock.patch.object(client.torch, "ones", crash),
+            mock.patch.object(client.torch.nn, "Parameter", crash),
+        ):
             self.assertFalse(client.optim_capability._bnb_optimizer_works())
         crash.assert_not_called()
 
@@ -196,11 +220,14 @@ class ChildProbeTests(unittest.TestCase):
         bnb = SimpleNamespace(optim=SimpleNamespace(AdamW8bit=object))
         out = io.StringIO()
         cfg = json.dumps({"bnb": True, "warm": True, "gpu": 0})
-        with mock.patch.dict(sys.modules, {"torch": fake, "bitsandbytes": bnb, "torch_directml": None}), \
-             mock.patch.object(sys, "argv", ["-c", cfg]), contextlib.redirect_stdout(out):
+        with (
+            mock.patch.dict(sys.modules, {"torch": fake, "bitsandbytes": bnb, "torch_directml": None}),
+            mock.patch.object(sys, "argv", ["-c", cfg]),
+            contextlib.redirect_stdout(out),
+        ):
             exec(compile(client.hwprobe._HW_PROBE_SRC, "<hw-probe>", "exec"), {"__name__": "__main__"})
         line = next(l for l in out.getvalue().splitlines() if l.startswith("@@HW@@"))
-        return json.loads(line[len("@@HW@@"):]), touched
+        return json.loads(line[len("@@HW@@") :]), touched
 
     def test_the_apu_is_marked_and_never_touched(self):
         data, touched = self._probe([APU])
@@ -223,7 +250,6 @@ class DoctorTests(_RocmMachine):
 
         def crashed(**kw):
             client.hwprobe._HW_PROBE["exit"] = -int(signal.SIGSEGV)
-            return None
 
         with mock.patch.object(client.hwprobe, "_hw_probe_subprocess", side_effect=crashed):
             result = client.doctor_probes._doctor_self_test(self.CUDA0, "ROCM")
@@ -243,19 +269,28 @@ class DoctorTests(_RocmMachine):
     @unittest.skipIf(sys.platform == "win32", "POSIX signals")
     def test_the_probe_records_how_the_child_died(self):
         script = "import os, signal; os.kill(os.getpid(), signal.SIGSEGV)"
-        with mock.patch.object(client.hwprobe, "_HW_PROBE_SRC", script), mock.patch.dict(client.hwprobe._HW_PROBE, {"exit": None}):
+        with (
+            mock.patch.object(client.hwprobe, "_HW_PROBE_SRC", script),
+            mock.patch.dict(client.hwprobe._HW_PROBE, {"exit": None}),
+        ):
             self.assertIsNone(client.hwprobe._hw_probe_subprocess(timeout_s=60))
             self.assertEqual(client.hwprobe._HW_PROBE["exit"], -int(signal.SIGSEGV))
 
     def test_doctor_reports_the_apu_and_tests_the_cpu(self):
         self.rocm([APU])
-        with mock.patch.multiple(client.doctor_probes, _doctor_package_version=mock.DEFAULT, _doctor_update_probe=mock.DEFAULT,
-                                 _doctor_http_probe=mock.DEFAULT, _doctor_self_test=mock.DEFAULT) as probes:
+        with mock.patch.multiple(
+            client.doctor_probes,
+            _doctor_package_version=mock.DEFAULT,
+            _doctor_update_probe=mock.DEFAULT,
+            _doctor_http_probe=mock.DEFAULT,
+            _doctor_self_test=mock.DEFAULT,
+        ) as probes:
             probes["_doctor_update_probe"].return_value = {"checked": False, "error": ""}
             probes["_doctor_http_probe"].return_value = {"ok": True, "status": 200, "ms": 1}
             probes["_doctor_self_test"].return_value = {"status": "ok", "detail": "fixture"}
-            report = client.doctor_report._doctor_collect_report(argparse.Namespace(server="https://example.invalid",
-                                                                      backend=None, vram_gb=0))
+            report = client.doctor_report._doctor_collect_report(
+                argparse.Namespace(server="https://example.invalid", backend=None, vram_gb=0)
+            )
         checks = {c["name"]: c for c in report["checks"] if c["category"] == "Backend"}
         self.assertEqual(checks["gpu-arch"]["status"], "fail")
         self.assertIn("gfx90c", checks["gpu-arch"]["detail"])

@@ -14,6 +14,7 @@ cross-check parity with CUDA ``adamw8bit`` peers:
 
 Disable via ``CROWDGPT_MPS_ADAMW8BIT=0`` to fall back to FP32 ``torch.optim.AdamW`` on MPS.
 """
+
 import math
 import os
 
@@ -200,7 +201,7 @@ def create_dynamic_map(signed=True, max_exponent_bits=7, total_bits=8):
 
     data.append(0.0)
     data.append(1.0)
-    assert len(data) == 2 ** total_bits
+    assert len(data) == 2**total_bits
     gap = 256 - len(data)
     for _ in range(gap):
         data.append(0.0)
@@ -261,9 +262,23 @@ def _quantize_reference(code, x, is_signed):
     return out.view(shape)
 
 
-def _step_blockwise_reference(p_flat, g_flat, state1, state2, absmax1, absmax2,
-                              qmap1, qmap2, beta1, beta2, eps, lr, weight_decay,
-                              correction2, step_size):
+def _step_blockwise_reference(
+    p_flat,
+    g_flat,
+    state1,
+    state2,
+    absmax1,
+    absmax2,
+    qmap1,
+    qmap2,
+    beta1,
+    beta2,
+    eps,
+    lr,
+    weight_decay,
+    correction2,
+    step_size,
+):
     """Pure-PyTorch reference of the exact bitsandbytes blockwise 8-bit AdamW step."""
     n = p_flat.numel()
     n_blocks = (n + BLOCK_SIZE - 1) // BLOCK_SIZE
@@ -301,15 +316,14 @@ def _step_blockwise_reference(p_flat, g_flat, state1, state2, absmax1, absmax2,
 class MpsAdamW8bit(_OptimizerBase):
     """Blockwise 8-bit AdamW matching ``bitsandbytes.optim.AdamW8bit`` on Apple Silicon MPS."""
 
-    def __init__(self, params, lr=1e-3, betas=(0.9, 0.999), eps=1e-8,
-                 weight_decay=1e-2, min_8bit_size=MIN_8BIT_SIZE):
-        defaults = dict(
-            lr=float(lr),
-            betas=(float(betas[0]), float(betas[1])),
-            eps=float(eps),
-            weight_decay=float(weight_decay),
-            min_8bit_size=int(min_8bit_size),
-        )
+    def __init__(self, params, lr=1e-3, betas=(0.9, 0.999), eps=1e-8, weight_decay=1e-2, min_8bit_size=MIN_8BIT_SIZE):
+        defaults = {
+            "lr": float(lr),
+            "betas": (float(betas[0]), float(betas[1])),
+            "eps": float(eps),
+            "weight_decay": float(weight_decay),
+            "min_8bit_size": int(min_8bit_size),
+        }
         super().__init__(params, defaults)
         self._qmaps_by_dev = {}
 
@@ -349,8 +363,7 @@ class MpsAdamW8bit(_OptimizerBase):
         pair = self._qmaps_by_dev.get(key)
         if pair is None:
             q1_cpu, q2_cpu = _get_qmaps_cpu()
-            pair = (q1_cpu.to(device=device, dtype=torch.float32),
-                    q2_cpu.to(device=device, dtype=torch.float32))
+            pair = (q1_cpu.to(device=device, dtype=torch.float32), q2_cpu.to(device=device, dtype=torch.float32))
             self._qmaps_by_dev[key] = pair
         return pair
 
@@ -396,8 +409,8 @@ class MpsAdamW8bit(_OptimizerBase):
 
                 state["step"] += 1
                 step_num = int(state["step"])
-                correction1 = 1.0 - (beta1 ** step_num)
-                correction2 = math.sqrt(1.0 - (beta2 ** step_num))
+                correction1 = 1.0 - (beta1**step_num)
+                correction2 = math.sqrt(1.0 - (beta2**step_num))
                 step_size = (-lr * correction2) / correction1
 
                 if not use_8bit or state["state1"].dtype != torch.uint8:
@@ -433,20 +446,36 @@ class MpsAdamW8bit(_OptimizerBase):
                         cfg_cache[cfg_key] = cfg_t
                     n_blocks = (n + BLOCK_SIZE - 1) // BLOCK_SIZE
                     _get_shader_lib().adamw8bit_blockwise(
-                        p_buf, g_c,
-                        state["state1"], state["state2"],
-                        state["absmax1"], state["absmax2"],
-                        q1, q2, cfg_t, int(n),
+                        p_buf,
+                        g_c,
+                        state["state1"],
+                        state["state2"],
+                        state["absmax1"],
+                        state["absmax2"],
+                        q1,
+                        q2,
+                        cfg_t,
+                        int(n),
                         threads=n_blocks * BLOCK_SIZE,
                         group_size=BLOCK_SIZE,
                     )
                 else:
                     _step_blockwise_reference(
-                        p_buf, g_c,
-                        state["state1"], state["state2"],
-                        state["absmax1"], state["absmax2"],
-                        q1, q2, beta1, beta2, eps, lr, weight_decay,
-                        correction2, step_size,
+                        p_buf,
+                        g_c,
+                        state["state1"],
+                        state["state2"],
+                        state["absmax1"],
+                        state["absmax2"],
+                        q1,
+                        q2,
+                        beta1,
+                        beta2,
+                        eps,
+                        lr,
+                        weight_decay,
+                        correction2,
+                        step_size,
                     )
 
                 if not p_is_contig:

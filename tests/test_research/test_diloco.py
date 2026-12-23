@@ -10,16 +10,16 @@ from pathlib import Path
 # and runs `python -m unittest discover`. Skip this module there instead of
 # erroring on import; the tests run under pytest locally and in any env with deps.
 try:  # pragma: no cover - depends on the environment, not on the code
-    import numpy as np  # noqa: F401
-    import pytest  # noqa: F401
-    import torch  # noqa: F401
+    import numpy as np
+    import pytest
+    import torch  # noqa: F401 - availability probe
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest, torch and numpy: {_missing}")
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from crowdgpt.research.diloco import DilocoConfig, DilocoCoordinator, DilocoRoundError  # noqa: E402
+from crowdgpt.research.diloco import DilocoConfig, DilocoCoordinator, DilocoRoundError
 
 N = 16
 
@@ -50,9 +50,9 @@ def test_min_peers_is_enforced():
 
 def test_one_stale_round_is_accepted_and_two_beyond_is_dropped():
     c = _coord(min_peers=2, max_stale_steps=2)
-    c.submit("a", 2, np.zeros(N, dtype=np.float32))      # 2 ahead: allowed
+    c.submit("a", 2, np.zeros(N, dtype=np.float32))  # 2 ahead: allowed
     assert c.peers_ready() == 1
-    c.submit("b", 3, np.zeros(N, dtype=np.float32))      # 3 ahead: dropped
+    c.submit("b", 3, np.zeros(N, dtype=np.float32))  # 3 ahead: dropped
     assert c.dropped_stale == 1 and c.peers_ready() == 1
 
 
@@ -66,7 +66,7 @@ def test_a_closed_round_cannot_be_used_again():
     with pytest.raises(DilocoRoundError):
         c.submit("late", 0, theta)
     with pytest.raises(DilocoRoundError):
-        c.finalize(theta)                                 # nothing pending
+        c.finalize(theta)  # nothing pending
 
 
 def test_outer_step_moves_toward_the_peer_average():

@@ -11,7 +11,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support.client_files import client_source  # noqa: E402
+from support.client_files import client_source
+
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
@@ -19,7 +20,7 @@ from crowdgpt.hivemind import bridge as hb
 
 try:
     import torch
-    import torch.nn as nn
+    from torch import nn
 except ImportError:  # stdlib-only CI runner
     torch = None
     nn = None
@@ -29,7 +30,7 @@ CLIENT_PATH = REPO_ROOT / "client.py"
 
 def _load_warmup_helpers():
     """Extract pure warmup helpers from client.py so stdlib-only CI runs them without torch."""
-    src = client_source()   # client.py and the crowdgpt.client modules as one text
+    src = client_source()  # client.py and the crowdgpt.client modules as one text
     tree = ast.parse(src)
     ns = {"math": math, "MAX_TARGET_WARMUP_STEPS": 32}
     for name in ("_parse_target_warmup_steps", "_warmup_lr_scale"):
@@ -62,7 +63,7 @@ class ParseAndScaleWarmupTests(unittest.TestCase):
             logs = []
             steps, from_srv = parse_fn(
                 {"crossCheck": {"enabled": True, "targetWarmupSteps": bad}},
-                emit=lambda _k, m: logs.append(m),
+                emit=lambda _k, m, logs=logs: logs.append(m),
             )
             self.assertEqual(steps, 0)
             self.assertFalse(from_srv)
@@ -153,7 +154,16 @@ class WarmupRuntimeTests(unittest.TestCase):
             uck.path = Path(tmp) / "t_warm.pt"
             for bx in batches[:2]:
                 self._step_once(m_res, nfg_r, ob_r, oe_r, bx)
-            uck.maybe_save(m_res, [ob_r, oe_r], micro_step=16, tt=100, loss_sum=1.0, loss_sq=1.0, loss_count=1, opt_steps=nfg_r.applied)
+            uck.maybe_save(
+                m_res,
+                [ob_r, oe_r],
+                micro_step=16,
+                tt=100,
+                loss_sum=1.0,
+                loss_sq=1.0,
+                loss_count=1,
+                opt_steps=nfg_r.applied,
+            )
             self.assertTrue(uck.path.exists())
 
             # Fresh model + optimizers (peak captured BEFORE load, matching client.py!)
@@ -197,6 +207,7 @@ class WarmupRuntimeTests(unittest.TestCase):
             # DirectML is never compiled regardless of runtime flag.
             client.compiling._COMPILE_RUNTIME_OK = None
             from types import SimpleNamespace
+
             self.assertFalse(client.compiling._predict_compiled(device=SimpleNamespace(type="privateuseone")))
         finally:
             client.compiling._COMPILE_RUNTIME_OK = prev_ok

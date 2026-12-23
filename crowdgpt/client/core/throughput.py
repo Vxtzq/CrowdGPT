@@ -1,5 +1,11 @@
 """The measured tokens-per-second estimate reported to the coordinator."""
-import json, logging, math, os, threading, time
+
+import json
+import logging
+import math
+import os
+import threading
+import time
 
 from crowdgpt.client.core import storage
 from crowdgpt.client.device import device_state, hardware
@@ -13,39 +19,49 @@ log = logging.getLogger("client")
 # training against a 75-minute pool deadline and its work was thrown away. Reporting the
 # tokens/s this machine actually trained at lets the coordinator shorten that pool's task.
 THROUGHPUT_FILE = storage.CHECKPOINT_DIR / "throughput.json"
-THROUGHPUT_MIN_TRAIN_S = 120.0   # shorter runs are mostly warm-up (allocator, kernels, first data)
-THROUGHPUT_EMA = 0.5             # weight of the newest task in the running estimate
+THROUGHPUT_MIN_TRAIN_S = 120.0  # shorter runs are mostly warm-up (allocator, kernels, first data)
+THROUGHPUT_EMA = 0.5  # weight of the newest task in the running estimate
 _THROUGHPUT_LOCK = threading.Lock()
+
 
 def _throughput_key(backend=None, gpu=None):
     """One estimate per device: a GPU switch or a CPU run must not inherit another device's rate."""
-    b = (backend or device_state.train_backend or 'UNKNOWN').upper()
-    if b == "DIRECTML": return "DIRECTML"   # backend only: the reported name is display text and used to be the literal "DIRECTML" (see _reported_tokens_per_sec)
+    b = (backend or device_state.train_backend or "UNKNOWN").upper()
+    if b == "DIRECTML":
+        return "DIRECTML"  # backend only: the reported name is display text and used to be the literal "DIRECTML" (see _reported_tokens_per_sec)
     base = f"{b}|{gpu or hardware._accel_name()}"
     if len(storage._MULTI_GPU_INDICES) >= 2:
         return f"{base}|x{len(storage._MULTI_GPU_INDICES)}"
     return base
 
+
 def _load_throughput():
     try:
         data = json.loads(THROUGHPUT_FILE.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("devices"), dict): return data
-    except Exception: pass
+        if isinstance(data, dict) and isinstance(data.get("devices"), dict):
+            return data
+    except Exception:
+        pass
     return {"devices": {}}
+
 
 def _record_throughput(key, mode, tokens, seconds):
     """Fold one task's training throughput (tokens trained / training wall-clock, so no weight
     download and no upload) into the per-device, per-precision estimate and persist it.
     Returns the new estimate, or None when the run was too short to say anything."""
-    try: tokens, seconds = int(tokens), float(seconds)
-    except (TypeError, ValueError): return None
-    if tokens <= 0 or not math.isfinite(seconds) or seconds < THROUGHPUT_MIN_TRAIN_S: return None
+    try:
+        tokens, seconds = int(tokens), float(seconds)
+    except (TypeError, ValueError):
+        return None
+    if tokens <= 0 or not math.isfinite(seconds) or seconds < THROUGHPUT_MIN_TRAIN_S:
+        return None
     rate = tokens / seconds
     try:
         with _THROUGHPUT_LOCK, storage._local_file_lock(f"{THROUGHPUT_FILE}.lock"):
             data = _load_throughput()
             dev = data["devices"].get(key)
-            if not isinstance(dev, dict): dev = data["devices"][key] = {}
+            if not isinstance(dev, dict):
+                dev = data["devices"][key] = {}
             cur = dev.get(mode)
             prev = cur.get("tok_s") if isinstance(cur, dict) else None
             if isinstance(prev, (int, float)) and not isinstance(prev, bool) and math.isfinite(prev) and prev > 0:
@@ -59,12 +75,15 @@ def _record_throughput(key, mode, tokens, seconds):
                     os.fsync(f.fileno())
                 os.replace(str(tmp), str(THROUGHPUT_FILE))
             except BaseException:
-                try: tmp.unlink(missing_ok=True)
-                except OSError: pass
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 raise
     except Exception as e:
         log.warning(f"[throughput] could not save {THROUGHPUT_FILE}: {e}")
     return rate
+
 
 def _reported_tokens_per_sec_by_precision(key=None):
     """Per-precision measured training throughput for this device (e.g. {'bf16': ..., 'fp32': ...})."""
@@ -77,14 +96,17 @@ def _reported_tokens_per_sec_by_precision(key=None):
             if k.startswith("DIRECTML|"):
                 dev = devices[k]
                 break
-    if not isinstance(dev, dict): return {}
+    if not isinstance(dev, dict):
+        return {}
     out = {}
     for m, entry in dev.items():
-        if not isinstance(entry, dict): continue
+        if not isinstance(entry, dict):
+            continue
         r = entry.get("tok_s")
         if isinstance(r, (int, float)) and not isinstance(r, bool) and math.isfinite(r) and r > 0:
             out[str(m)] = float(r)
     return out
+
 
 def _reported_tokens_per_sec(key=None, mode=None):
     """This device's legacy estimate for X-Client-Tokens-Per-Sec, or None until measured.

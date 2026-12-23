@@ -17,10 +17,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 from crowdgpt.ng.protocol import ProtocolError, canonical_bytes, decimal_str
 
@@ -72,7 +73,7 @@ class LegacyRound:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "LegacyRound":
+    def from_dict(cls, data: Mapping[str, Any]) -> LegacyRound:
         if not isinstance(data, Mapping):
             raise RecordError("round record must be a mapping")
         allowed = {field.name for field in fields(cls)}

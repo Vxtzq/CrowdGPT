@@ -9,6 +9,7 @@ Requires PyInstaller and pywebview's GUI dependencies in this Python:
 The binary is written to dist/installer/. Linux uses Qt WebEngine, Windows
 uses pywebview's EdgeChromium backend, and macOS uses the Cocoa backend.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -67,14 +68,22 @@ def main(argv=None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
     cmd = [
-        sys.executable, "-m", "PyInstaller",
-        "--noconfirm", "--clean",
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--noconfirm",
+        "--clean",
         "--onedir" if args.onedir else "--onefile",
-        "--name", args.name,
-        "--distpath", str(out),
-        "--workpath", str(work),
-        "--specpath", str(work),
-        "--paths", str(ROOT),
+        "--name",
+        args.name,
+        "--distpath",
+        str(out),
+        "--workpath",
+        str(work),
+        "--specpath",
+        str(work),
+        "--paths",
+        str(ROOT),
     ]
     for module in hidden:
         cmd += ["--hidden-import", module]

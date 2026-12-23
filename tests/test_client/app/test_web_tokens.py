@@ -4,16 +4,17 @@ Drives the real Api paths that touch the auth token into a bound WebSink and sca
 
     python -m unittest discover -s tests -v
 """
+
 import tempfile
 import threading
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from crowdgpt.client.app import web as cw
-from crowdgpt.client.app import web_sink
 from support.stub_client import client
 from support.web import _drain, _LoopThread, _subscribe
+
+from crowdgpt.client.app import web_sink
 
 AUTH_MARKER = "auth-tok-3f9a1c7e5b2d8046"
 WEB_MARKER = "web-tok-71c4e09a2b5f6d38"
@@ -66,24 +67,27 @@ class NoTokenInEvents(unittest.TestCase):
 
     def _drive(self):
         api = self.api
-        api._mark_ui_ready()                       # restored session: sets auth_token, emits login_success
-        api._do_login("alice", "pw")               # fresh login: sets auth_token, emits login_success
+        api._mark_ui_ready()  # restored session: sets auth_token, emits login_success
+        api._do_login("alice", "pw")  # fresh login: sets auth_token, emits login_success
         self.assertEqual(api.auth_token, AUTH_MARKER)
         with mock.patch.object(client.accounts, "do_login", return_value=(None, "bad_credentials")):
-            api._do_login("alice", "wrong")        # login_error
-        api.get_backends()                         # backends, vram, gpus
-        api.set_vram(4)                            # log
+            api._do_login("alice", "wrong")  # login_error
+        api.get_backends()  # backends, vram, gpus
+        api.set_vram(4)  # log
         api.emit("status", "training")
         api.emit("stats", {"loss": 3.2, "step": 7, "user": api.username, "server": api.server_url})
         api.emit("log", f"Connected to {api.server_url} as {api.username}")
-        api.logout()                               # log, logged_out
+        api.logout()  # log, logged_out
 
     def test_no_token_in_any_frame(self):
         self._drive()
         frames = self._frames()
         events = {f.split('"ev": "', 1)[1].split('"', 1)[0] for f in frames}
-        self.assertTrue({"login_success", "login_error", "backends", "gpus", "vram",
-                         "status", "stats", "log", "logged_out"} <= events, events)
+        self.assertTrue(
+            {"login_success", "login_error", "backends", "gpus", "vram", "status", "stats", "log", "logged_out"}
+            <= events,
+            events,
+        )
         self.assertEqual(_leaks(frames), [])
 
     def test_injected_leak_is_caught(self):

@@ -19,12 +19,13 @@ activation tensors saved by un-checkpointed blocks are stored in ``bfloat16`` vi
 
 Control via ``CROWDGPT_BF16_SAVED_ACTS=auto|1|0`` (default ``auto``).
 """
+
 import contextlib
 import itertools
 import os
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 # Compress tensors >= 4 MiB in FP32 (1M float32 elements). This captures ~98-99% of saved
 # transformer/MLP/DeltaNet activations while keeping small sensitive tensors (LSE, rstd,
@@ -90,7 +91,7 @@ def resident_storage_ptrs(model):
         try:
             if t.device.type != "meta":
                 ptrs.add(t.untyped_storage().data_ptr())
-        except Exception:
+        except Exception:  # noqa: BLE001, S110 - skip tensors without accessible storage
             pass
     return ptrs
 

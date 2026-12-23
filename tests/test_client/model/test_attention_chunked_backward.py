@@ -9,6 +9,7 @@ gradients differ only by rounding.
 
 Run:  python3 -m unittest tests.test_attention_chunked_backward -v
 """
+
 import os
 import sys
 import unittest
@@ -22,7 +23,7 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 MPS = torch.device("mps")
 _GQA = unittest.skipUnless(client.kernels._SDPA_GQA, "needs SDPA with enable_gqa (torch >= 2.5)")
@@ -42,7 +43,9 @@ def _grads(fn, q, k, v, go):
 
 def _reference(q, k, v):
     h = q.size(1)
-    return F.scaled_dot_product_attention(q, client.kernels._expand_kv_heads(k, h), client.kernels._expand_kv_heads(v, h), is_causal=True)
+    return F.scaled_dot_product_attention(
+        q, client.kernels._expand_kv_heads(k, h), client.kernels._expand_kv_heads(v, h), is_causal=True
+    )
 
 
 @_GQA
@@ -52,7 +55,9 @@ class ChunkedBackwardTest(unittest.TestCase):
 
     def test_forward_is_sdpa_bit_for_bit(self):
         q, k, v = _qkv()
-        self.assertTrue(torch.equal(client.kernels._ATTN_KERNELS["sdpa_chunkbwd"](q, k, v), client.kernels._attn_sdpa(q, k, v)))
+        self.assertTrue(
+            torch.equal(client.kernels._ATTN_KERNELS["sdpa_chunkbwd"](q, k, v), client.kernels._attn_sdpa(q, k, v))
+        )
 
     def test_gradients_match_float64_over_several_ragged_chunks(self):
         # 300 = 128 + 128 + 44: dK/dV collect from every later chunk; the last one is short.
@@ -87,11 +92,15 @@ class ChunkedBackwardTest(unittest.TestCase):
         # SDPA falls back to the math kernel and stores the 4,096 x 4,096 scores of every head.
         q, k, v = _qkv()
         real, calls = F.scaled_dot_product_attention, []
+
         def spy(*a, **kw):
             calls.append(bool(kw.get("enable_gqa", False)))
             return real(*a, **kw)
-        with mock.patch.object(client.kernels, "_sdpa_fuses_gqa", return_value=False), \
-                mock.patch.object(client.kernels.F, "scaled_dot_product_attention", side_effect=spy):
+
+        with (
+            mock.patch.object(client.kernels, "_sdpa_fuses_gqa", return_value=False),
+            mock.patch.object(client.kernels.F, "scaled_dot_product_attention", side_effect=spy),
+        ):
             got = client.kernels._attn_sdpa_chunkbwd(q, k, v, cs=64)
             want = client.kernels._attn_sdpa(q, k, v)
         self.assertEqual(calls, [False, False])
@@ -119,13 +128,19 @@ class OrderTest(unittest.TestCase):
         self.addCleanup(client.kernel_select._reset_attention_choice)
 
     def test_mps_prefers_the_chunked_backward(self):
-        with mock.patch.object(client.kernels, "_SDPA_GQA", True), mock.patch.object(client.kernels, "_FLASH_METAL_OK", False), \
-                mock.patch.object(client.kernels, "_MLX_METAL_OK", False):
+        with (
+            mock.patch.object(client.kernels, "_SDPA_GQA", True),
+            mock.patch.object(client.kernels, "_FLASH_METAL_OK", False),
+            mock.patch.object(client.kernels, "_MLX_METAL_OK", False),
+        ):
             self.assertEqual(client.kernel_select._attn_default_order(MPS), ["sdpa_chunkbwd", "sdpa", "sdpa_expanded"])
 
     def test_mps_without_grouped_sdpa_keeps_the_old_order(self):
-        with mock.patch.object(client.kernels, "_SDPA_GQA", False), mock.patch.object(client.kernels, "_FLASH_METAL_OK", False), \
-                mock.patch.object(client.kernels, "_MLX_METAL_OK", False):
+        with (
+            mock.patch.object(client.kernels, "_SDPA_GQA", False),
+            mock.patch.object(client.kernels, "_FLASH_METAL_OK", False),
+            mock.patch.object(client.kernels, "_MLX_METAL_OK", False),
+        ):
             self.assertEqual(client.kernel_select._attn_default_order(MPS), ["sdpa", "sdpa_expanded"])
 
     def test_other_devices_are_unchanged(self):
@@ -133,8 +148,10 @@ class OrderTest(unittest.TestCase):
 
     def test_can_be_forced_or_skipped(self):
         self.assertIn("sdpa_chunkbwd", client.kernels._ATTN_FORCEABLE)
-        with mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "sdpa"}), \
-                mock.patch.object(client.kernel_select, "_attn_probe", return_value=0.0):
+        with (
+            mock.patch.dict(os.environ, {"CROWDGPT_ATTN": "sdpa"}),
+            mock.patch.object(client.kernel_select, "_attn_probe", return_value=0.0),
+        ):
             self.assertEqual(client.kernel_select._select_attention(MPS, 64), "sdpa")
 
 
@@ -151,12 +168,18 @@ class NvidiaFp32Test(unittest.TestCase):
     def setUp(self):
         client.kernel_select._reset_attention_choice()
         self.addCleanup(client.kernel_select._reset_attention_choice)
-        env = mock.patch.dict(os.environ, {}, clear=False); env.start(); self.addCleanup(env.stop)
+        env = mock.patch.dict(os.environ, {}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
         os.environ.pop("CROWDGPT_ATTN", None)
-        hip = mock.patch.object(torch.version, "hip", None); hip.start(); self.addCleanup(hip.stop)
+        hip = mock.patch.object(torch.version, "hip", None)
+        hip.start()
+        self.addCleanup(hip.stop)
 
     def select(self, timings, autocast=(False, None)):
-        with mock.patch.object(client.kernel_select, "_attn_probe", side_effect=lambda n, *a, **kw: timings[n]) as probe:
+        with mock.patch.object(
+            client.kernel_select, "_attn_probe", side_effect=lambda n, *a, **kw: timings[n]
+        ) as probe:
             name = client.kernel_select._select_attention(CUDA0, 4096, autocast)
         return name, probe.call_args_list
 
@@ -187,12 +210,15 @@ class NvidiaFp32Test(unittest.TestCase):
         self.assertEqual([c.args[0] for c in calls], ["sdpa"])
 
     def test_rocm_is_unchanged(self):
-        with mock.patch.object(torch.version, "hip", "6.2"), \
-                mock.patch.object(client.kernels, "_rocm_sdpa_default", return_value="1"), \
-                mock.patch.object(client.kernels, "_rocm_device_gfx", return_value="gfx1100"):
+        with (
+            mock.patch.object(torch.version, "hip", "6.2"),
+            mock.patch.object(client.kernels, "_rocm_sdpa_default", return_value="1"),
+            mock.patch.object(client.kernels, "_rocm_device_gfx", return_value="gfx1100"),
+        ):
             name, calls = self.select({"sdpa": 0.0, "chunked": 0.0})
         self.assertEqual(name, "sdpa")
         self.assertFalse(calls[0].kwargs.get("timed"))
+
 
 if __name__ == "__main__":
     unittest.main()

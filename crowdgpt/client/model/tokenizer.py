@@ -1,5 +1,7 @@
 """Prediction previews. Crowd-v1.7 ships a decode-only ByteLevel vocabulary."""
-import logging, threading
+
+import logging
+import threading
 from pathlib import Path
 
 from crowdgpt.client.core import config
@@ -7,8 +9,12 @@ from crowdgpt.client.core import config
 log = logging.getLogger("client")
 
 
-TOKENIZER = None; _tokenizer_started = False; PREVIEW_EVERY = 10
-TOKENIZER_V17 = None; _tokenizer_v17_started = False; _ACTIVE_PREVIEW_VERSION = "v1.6"
+TOKENIZER = None
+_tokenizer_started = False
+PREVIEW_EVERY = 10
+TOKENIZER_V17 = None
+_tokenizer_v17_started = False
+_ACTIVE_PREVIEW_VERSION = "v1.6"
 TOKENIZER_V17_REPO = "CrowdGPT/Crowd-v1.7"
 PREVIEW_ENABLED = True
 
@@ -20,6 +26,7 @@ class _V17PreviewDecoder:
     ByteLevel symbols, not Unicode words. Join bytes before decoding UTF-8 so
     characters split across token boundaries survive.
     """
+
     def __init__(self):
         pieces = Path(__file__).with_name("v17_preview.txt").read_text(encoding="utf-8").split()
         if len(pieces) != 65536 or pieces[65473] != "<|endoftext|>":
@@ -37,11 +44,14 @@ class _V17PreviewDecoder:
         raw = b"".join(self._pieces[i] for i in ids if 0 <= i < limit)
         return raw.decode("utf-8", errors="replace")
 
+
 def start_tokenizer_loader():
     global _tokenizer_started
-    if _tokenizer_started: return
+    if _tokenizer_started:
+        return
     _tokenizer_started = True
     threading.Thread(target=_load_tokenizer_worker, daemon=True).start()
+
 
 def start_v17_tokenizer_loader():
     """Have the first preview ready before training, even on offline machines."""
@@ -66,24 +76,32 @@ def _retry_v17_loader():
         # A failed download should not disable previews for all subsequent tasks.
         _tokenizer_v17_started = False
 
+
 def _load_tokenizer_worker():
     global TOKENIZER
     try:
         from transformers import AutoTokenizer
+
         candidates = [config.TOKENIZER_REPO, "Qwen/Qwen3-0.6B", "Vxtzq/Crowd-v1.6"]
         for repo in candidates:
             try:
                 tok = AutoTokenizer.from_pretrained(repo, trust_remote_code=False)
                 if len(tok) >= 151000:
-                    TOKENIZER = tok; log.info(f"Tokenizer loaded: {repo} ({len(tok)} tokens)"); return
-            except Exception: continue
-    except ImportError: pass
+                    TOKENIZER = tok
+                    log.info(f"Tokenizer loaded: {repo} ({len(tok)} tokens)")
+                    return
+            except Exception:
+                continue
+    except ImportError:
+        pass
     TOKENIZER = None
+
 
 class _RawJsonTokenizerAdapter:
     """Minimal decode-only wrapper around ``tokenizers.Tokenizer`` so v1.7 live previews
     work on ``transformers 4.x`` (which cannot parse ``transformers 5.x`` tokenizer_config.json)
     as well as ``transformers 5.x`` or environments with only ``tokenizers`` installed."""
+
     def __init__(self, raw_tok):
         self._tok = raw_tok
 
@@ -97,6 +115,7 @@ class _RawJsonTokenizerAdapter:
 def _load_raw_json_tokenizer_file(path: str):
     """Load a Hugging Face ``tokenizer.json`` directly via ``tokenizers.Tokenizer``."""
     from tokenizers import Tokenizer as _RawTokenizer
+
     return _RawJsonTokenizerAdapter(_RawTokenizer.from_file(str(path)))
 
 
@@ -104,17 +123,21 @@ def _load_v17_tokenizer_worker():
     global TOKENIZER_V17
     try:
         from transformers import AutoTokenizer
+
         candidates = [
             (TOKENIZER_V17_REPO, None),
         ]
         for repo, subfolder in candidates:
             try:
                 kw = {"trust_remote_code": False}
-                if subfolder: kw["subfolder"] = subfolder
+                if subfolder:
+                    kw["subfolder"] = subfolder
                 tok = AutoTokenizer.from_pretrained(repo, **kw)
                 if len(tok) == 65536:
                     TOKENIZER_V17 = tok
-                    log.info(f"Crowd-v1.7 tokenizer loaded: {repo}{('/' + subfolder) if subfolder else ''} ({len(tok)} tokens)")
+                    log.info(
+                        f"Crowd-v1.7 tokenizer loaded: {repo}{('/' + subfolder) if subfolder else ''} ({len(tok)} tokens)"
+                    )
                     return
             except Exception:
                 continue
@@ -125,6 +148,7 @@ def _load_v17_tokenizer_worker():
     # load tokenizer.json directly with the Rust `tokenizers` library.
     try:
         from huggingface_hub import hf_hub_download
+
         raw_candidates = [
             (TOKENIZER_V17_REPO, "tokenizer.json", "model"),
             ("CrowdGPT/CrowdGPT-v2-600B", "tokenizer/tokenizer.json", "dataset"),
@@ -135,13 +159,16 @@ def _load_v17_tokenizer_worker():
                 tok = _load_raw_json_tokenizer_file(local_path)
                 if len(tok) == 65536:
                     TOKENIZER_V17 = tok
-                    log.info(f"Crowd-v1.7 tokenizer loaded (raw tokenizer.json fallback): {repo}/{filename} ({len(tok)} tokens)")
+                    log.info(
+                        f"Crowd-v1.7 tokenizer loaded (raw tokenizer.json fallback): {repo}/{filename} ({len(tok)} tokens)"
+                    )
                     return
             except Exception:
                 continue
     except ImportError:
         pass
     TOKENIZER_V17 = None
+
 
 def decode_ids(ids, max_chars=220, model_version=None):
     try:
@@ -154,14 +181,24 @@ def decode_ids(ids, max_chars=220, model_version=None):
                 if not s:
                     s = tok.decode(ids, skip_special_tokens=False)
                 if s.isspace():
-                    s = s.replace("\r\n", "\n").replace("\n", "↵").replace("\r", "↵").replace("\t", "⇥").replace(" ", "␠")
-            s = ' '.join(s.split())
-            if len(s) > max_chars: s = s[:max_chars] + "…"
+                    s = (
+                        s.replace("\r\n", "\n")
+                        .replace("\n", "↵")
+                        .replace("\r", "↵")
+                        .replace("\t", "⇥")
+                        .replace(" ", "␠")
+                    )
+            s = " ".join(s.split())
+            if len(s) > max_chars:
+                s = s[:max_chars] + "…"
             return s or "…"
-    except Exception: pass
-    s = ' '.join(f"#{int(i)}" for i in ids)
-    if len(s) > max_chars: s = s[:max_chars] + "…"
+    except Exception:
+        pass
+    s = " ".join(f"#{int(i)}" for i in ids)
+    if len(s) > max_chars:
+        s = s[:max_chars] + "…"
     return s
+
 
 def decode_one(tok_id, model_version=None):
     return decode_ids([tok_id], max_chars=32, model_version=model_version) or "␠"

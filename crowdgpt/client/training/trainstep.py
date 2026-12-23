@@ -1,8 +1,10 @@
 """One training step: backward with out-of-memory recovery, or the attached paradigm's step."""
+
 from pathlib import Path
+
 import torch
 
-from crowdgpt.client.core import errors, config, profiler
+from crowdgpt.client.core import config, errors, profiler
 from crowdgpt.client.device import accel
 from crowdgpt.client.model import kernels
 from crowdgpt.client.training import cross_entropy, mtp_hook
@@ -27,8 +29,15 @@ def _serial_v17_backward(model, x, y, sl, ua, ad, ls, preview, loss_chunk):
     for i in range(rows):
         with profiler.section("step.forward"):
             loss, cards = cross_entropy._fwl(
-                model, x[i:i + 1], y[i:i + 1], sl, ua, ad, ls / rows,
-                preview=preview and i == 0, loss_chunk=loss_chunk,
+                model,
+                x[i : i + 1],
+                y[i : i + 1],
+                sl,
+                ua,
+                ad,
+                ls / rows,
+                preview=preview and i == 0,
+                loss_chunk=loss_chunk,
             )
         if i == 0:
             first_cards = cards
@@ -57,13 +66,15 @@ def _v17_step_up_checkpointing(model, emit):
     cur_loss_ckpt = bool(getattr(model, "use_loss_ckpt", True))
     if not cur_loss_ckpt:
         model.use_loss_ckpt = True
-        for p in model.parameters(): p.grad = None
-        emit('log', f"   enabled CrowdV17 loss checkpointing ({cur_ckpt}/{eff} blocks + loss); retrying same batch")
+        for p in model.parameters():
+            p.grad = None
+        emit("log", f"   enabled CrowdV17 loss checkpointing ({cur_ckpt}/{eff} blocks + loss); retrying same batch")
         return True
     if getattr(model, "_allow_bf16_saved_acts", False) and not getattr(model, "bf16_saved_acts", False):
         model.bf16_saved_acts = True
-        for p in model.parameters(): p.grad = None
-        emit('log', "   enabled CrowdV17 bf16 saved-activation compression; retrying same batch")
+        for p in model.parameters():
+            p.grad = None
+        emit("log", "   enabled CrowdV17 bf16 saved-activation compression; retrying same batch")
         return True
     if cur_ckpt < eff:
         half = eff // 2
@@ -72,11 +83,12 @@ def _v17_step_up_checkpointing(model, emit):
         model.ckpt_blocks = next_ckpt
         model.use_ckpt = next_ckpt > 0
         model.use_loss_ckpt = True
-        for p in model.parameters(): p.grad = None
+        for p in model.parameters():
+            p.grad = None
         if next_ckpt >= eff:
-            emit('log', f"   re-enabled full CrowdV17 checkpointing ({eff}/{eff} blocks + loss); retrying same batch")
+            emit("log", f"   re-enabled full CrowdV17 checkpointing ({eff}/{eff} blocks + loss); retrying same batch")
         else:
-            emit('log', f"   increased CrowdV17 checkpointing ({next_ckpt}/{eff} blocks + loss); retrying same batch")
+            emit("log", f"   increased CrowdV17 checkpointing ({next_ckpt}/{eff} blocks + loss); retrying same batch")
         return True
     return False
 
@@ -117,33 +129,47 @@ def _train_step_safe(model, x, y, sl, ua, ad, ls, preview, ladder, emit, *, wind
                 model._mx250_micro_reported = True
             return lo, cards
         except RuntimeError as e:
-            if not accel._is_oom(e): raise
-            emit('log', f"💥 OOM detected: {str(e).splitlines()[0]}"); accel._clear_accel_cache(model.accel_device)
+            if not accel._is_oom(e):
+                raise
+            emit("log", f"💥 OOM detected: {str(e).splitlines()[0]}")
+            accel._clear_accel_cache(model.accel_device)
             if kernels._MX250_ATTN_DEVICE is not None:
                 import traceback
+
                 for frame in traceback.extract_tb(e.__traceback__)[-8:]:
-                    emit('log', f"MX250 OOM location: {Path(frame.filename).name}:{frame.lineno} {frame.name}: {frame.line or ''}")
-                raise errors.CohortAbort("MX250: CUDA memory exhausted; stopping this round before an incomplete update.") from e
+                    emit(
+                        "log",
+                        f"MX250 OOM location: {Path(frame.filename).name}:{frame.lineno} {frame.name}: {frame.line or ''}",
+                    )
+                raise errors.CohortAbort(
+                    "MX250: CUDA memory exhausted; stopping this round before an incomplete update."
+                ) from e
             if missing_prefix:
                 # A caller without the previous inputs cannot safely retry.
                 model.zero_grad(set_to_none=True)
-                raise errors.CohortMemoryAbort("Out of memory during gradient accumulation. Skipping incomplete update.") from e
+                raise errors.CohortMemoryAbort(
+                    "Out of memory during gradient accumulation. Skipping incomplete update."
+                ) from e
             retry = True
             # Checkpointing is the cheapest rung: restore it before giving up GPU
             # residency or lowering the batch size.
             if getattr(model, "_is_crowd_v17", False) and _v17_step_up_checkpointing(model, emit):
                 continue
-            if not getattr(model, 'use_ckpt', True) or not getattr(model, 'use_loss_ckpt', True):
+            if not getattr(model, "use_ckpt", True) or not getattr(model, "use_loss_ckpt", True):
                 model.use_ckpt = True
                 model.use_loss_ckpt = True
-                for p in model.parameters(): p.grad = None
-                emit('log', "   re-enabled activation checkpointing; retrying same batch")
+                for p in model.parameters():
+                    p.grad = None
+                emit("log", "   re-enabled activation checkpointing; retrying same batch")
                 continue
             # A failed backward can leave partial gradients, including sparse
             # Engram rows. Drop all of them before restarting this window.
-            for p in model.parameters(): p.grad = None
-            if not ladder.step_down(emit): emit('log', "💀 OOM even at CPU-only"); raise
-            emit('log', f"   retrying same batch at ladder stage {ladder.stage}")
+            for p in model.parameters():
+                p.grad = None
+            if not ladder.step_down(emit):
+                emit("log", "💀 OOM even at CPU-only")
+                raise
+            emit("log", f"   retrying same batch at ladder stage {ladder.stage}")
 
 
 def _paradigm_step_safe(model, x, y, sl, ua, ad, ls, ladder, emit):
@@ -154,7 +180,8 @@ def _paradigm_step_safe(model, x, y, sl, ua, ad, ls, ladder, emit):
     only the backprop case.
     """
     par = getattr(model, "paradigm_obj", None)
-    if par is None: return _train_step_safe(model, x, y, sl, ua, ad, ls, False, ladder, emit)
+    if par is None:
+        return _train_step_safe(model, x, y, sl, ua, ad, ls, False, ladder, emit)
     chunk = getattr(ladder, "loss_chunk", config.LOSS_CHUNK)
     while True:
         try:
@@ -165,13 +192,18 @@ def _paradigm_step_safe(model, x, y, sl, ua, ad, ls, ladder, emit):
                 loss = par.step(model, x, y, loss_scale=ls, loss_chunk=chunk)
             return torch.tensor(float(loss)), []
         except RuntimeError as e:
-            if not accel._is_oom(e): raise
-            if emit: emit('log', f"💥 OOM in paradigm {par.name}; walking the degrade ladder")
+            if not accel._is_oom(e):
+                raise
+            if emit:
+                emit("log", f"💥 OOM in paradigm {par.name}; walking the degrade ladder")
             accel._clear_accel_cache(model.accel_device)
-            for prm in model.parameters(): prm.grad = None
-            if not getattr(model, 'use_ckpt', True):
-                model.use_ckpt = True; continue
-            if not ladder.step_down(emit): raise
+            for prm in model.parameters():
+                prm.grad = None
+            if not getattr(model, "use_ckpt", True):
+                model.use_ckpt = True
+                continue
+            if not ladder.step_down(emit):
+                raise
 
 
 def _train_step(model, x, y, sl, ua, ad, ls, preview, ladder, emit, *, window=None):

@@ -1,8 +1,8 @@
 """The terminal dashboard's rendering: its panels and layout."""
-import datetime
-from crowdgpt.client.app import richlib, tui_text
 
-from crowdgpt.client.app import tui_labels
+import datetime
+
+from crowdgpt.client.app import richlib, tui_labels, tui_text
 
 
 class DashboardPanels:
@@ -72,7 +72,13 @@ class DashboardPanels:
         else:
             body = richlib.Text("Waiting for the first loss value…", style="dim italic")
         point_label = "point" if len(losses) == 1 else "points"
-        return richlib.Panel(body, title=f"Loss history · {len(losses)} {point_label}", box=richlib.rich_box.ROUNDED, border_style="yellow", padding=(0, 1))
+        return richlib.Panel(
+            body,
+            title=f"Loss history · {len(losses)} {point_label}",
+            box=richlib.rich_box.ROUNDED,
+            border_style="yellow",
+            padding=(0, 1),
+        )
 
     @staticmethod
     def _clip(text, limit, *, tail=False):
@@ -82,7 +88,7 @@ class DashboardPanels:
         if len(text) <= limit:
             return text
         if tail and limit > 1:
-            return "…" + text[-(limit - 1):]
+            return "…" + text[-(limit - 1) :]
         return text[: max(0, limit - 1)] + "…"
 
     def _predictions_panel(self, snap, wide, width):
@@ -112,7 +118,9 @@ class DashboardPanels:
         title = "Model predictions"
         if snap["previews"]:
             title += f" · step {tui_text._fmt_int(self._preview_step)}"
-        return richlib.Panel(richlib.Group(*lines), title=title, box=richlib.rich_box.ROUNDED, border_style="magenta", padding=(0, 1))
+        return richlib.Panel(
+            richlib.Group(*lines), title=title, box=richlib.rich_box.ROUNDED, border_style="magenta", padding=(0, 1)
+        )
 
     def _activity_panel(self, snap, wide, width):
         logs = snap["logs"]
@@ -127,7 +135,9 @@ class DashboardPanels:
             lines.append(line)
         if not lines:
             lines = [richlib.Text("No activity yet.", style="dim italic")]
-        return richlib.Panel(richlib.Group(*lines), title="Activity", box=richlib.rich_box.ROUNDED, border_style="blue", padding=(0, 1))
+        return richlib.Panel(
+            richlib.Group(*lines), title="Activity", box=richlib.rich_box.ROUNDED, border_style="blue", padding=(0, 1)
+        )
 
     def render(self):
         if not richlib._RICH_OK:
@@ -147,7 +157,10 @@ class DashboardPanels:
             activity = self._activity_panel(snap, wide, column_width)
             idle = snap["status"] in ("idle", "stopped", "error")
             action = "start" if snap["paused"] or idle else "stop"
-            footer = richlib.Text(f"[s] {action} training   [x] stop after current task   [q] quit   ·   Ctrl+C quit   ·   --no-tui for plain logs", style="dim")
+            footer = richlib.Text(
+                f"[s] {action} training   [x] stop after current task   [q] quit   ·   Ctrl+C quit   ·   --no-tui for plain logs",
+                style="dim",
+            )
 
             layout = richlib.Layout()
             layout.split_column(

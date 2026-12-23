@@ -34,11 +34,12 @@ except ImportError:
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from support.client_files import module_source  # noqa: E402
+from support.client_files import module_source
 
 
 def _stub_client():
     from support import stub_client as base
+
     return base.client
 
 
@@ -52,6 +53,7 @@ def _source(module, name):
 
 def _real_client():
     from support.real_client import _REAL
+
     return _REAL[0] if _REAL else None
 
 
@@ -111,11 +113,17 @@ class EngramQ4NegotiationTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("CROWDGPT_ENGRAM_CODEC", None)
             md_q4 = {
-                "taskId": "t1", "globalStep": 100,
+                "taskId": "t1",
+                "globalStep": 100,
                 "crossCheck": {
-                    "enabled": True, "targetSeed": 1, "targetLocalSteps": 500,
-                    "targetBatchSize": 2, "targetAccumSteps": 8, "targetAutocast": "bf16",
-                    "targetDeltaCodec": "sparse", "targetSparseFrac": 0.125,
+                    "enabled": True,
+                    "targetSeed": 1,
+                    "targetLocalSteps": 500,
+                    "targetBatchSize": 2,
+                    "targetAccumSteps": 8,
+                    "targetAutocast": "bf16",
+                    "targetDeltaCodec": "sparse",
+                    "targetSparseFrac": 0.125,
                     "targetEngramCodec": "q4",
                 },
             }
@@ -125,11 +133,17 @@ class EngramQ4NegotiationTests(unittest.TestCase):
 
             # Old coordinator omitting targetEngramCodec -> safe fallback to bf16
             md_old = {
-                "taskId": "t2", "globalStep": 101,
+                "taskId": "t2",
+                "globalStep": 101,
                 "crossCheck": {
-                    "enabled": True, "targetSeed": 2, "targetLocalSteps": 500,
-                    "targetBatchSize": 2, "targetAccumSteps": 8, "targetAutocast": "bf16",
-                    "targetDeltaCodec": "sparse", "targetSparseFrac": 0.03125,
+                    "enabled": True,
+                    "targetSeed": 2,
+                    "targetLocalSteps": 500,
+                    "targetBatchSize": 2,
+                    "targetAccumSteps": 8,
+                    "targetAutocast": "bf16",
+                    "targetDeltaCodec": "sparse",
+                    "targetSparseFrac": 0.03125,
                 },
             }
             self.client.task_meta._parse_task_meta(md_old, emit)
@@ -171,9 +185,9 @@ class EngramQ4EncodingTests(unittest.TestCase):
             self.assertEqual(enc.dtype, np.uint8)
             self.assertEqual(enc.shape, (4, self.client.engram_delta._engram_q4_row_bytes(dim)))
             dec = _ref_decode_q4(enc.tobytes(), 4, dim)
-            cos = float(np.dot(rows.numpy().ravel(), dec.ravel()) / (
-                np.linalg.norm(rows.numpy()) * np.linalg.norm(dec) + 1e-12
-            ))
+            cos = float(
+                np.dot(rows.numpy().ravel(), dec.ravel()) / (np.linalg.norm(rows.numpy()) * np.linalg.norm(dec) + 1e-12)
+            )
             self.assertGreater(cos, 0.985, f"dim={dim} cos={cos}")
 
     def test_engram_sparse_delta_default_keeps_bf16_and_q4_shrinks(self):
@@ -236,23 +250,29 @@ class EngramQ4EncodingTests(unittest.TestCase):
         table[[1, 9, 20]] = torch.randn(3, dim) * 0.05
         si, sv = self.client.engram_delta._engram_sparse_delta(table, before, codec="q4")
         base_block = b"SPK2FAKEBLOCK"
-        pl = json.dumps({
-            "taskId": "t1", "baseCodec": "sparse", "baseBytes": len(base_block),
-            "hasEngram": True, "engramSparseCount": len(si), "engramCodec": "q4",
-        }).encode()
+        pl = json.dumps(
+            {
+                "taskId": "t1",
+                "baseCodec": "sparse",
+                "baseBytes": len(base_block),
+                "hasEngram": True,
+                "engramSparseCount": len(si),
+                "engramCodec": "q4",
+            }
+        ).encode()
         hdr = struct.pack("<I", len(pl)) + pl
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "delta.gz"
             self.client.sparse_delta._write_delta_file_sparse(str(p), hdr, base_block, (si, sv))
             raw = gzip.decompress(p.read_bytes())
         ml = struct.unpack("<I", raw[:4])[0]
-        meta = json.loads(raw[4:4 + ml].decode())
+        meta = json.loads(raw[4 : 4 + ml].decode())
         self.assertEqual(meta["engramCodec"], "q4")
         off = 4 + ml
-        self.assertEqual(raw[off:off + len(base_block)], base_block)
+        self.assertEqual(raw[off : off + len(base_block)], base_block)
         off += len(base_block)
         idx_len = len(si) * 4
-        got_idx = np.frombuffer(raw[off:off + idx_len], dtype=np.uint32)
+        got_idx = np.frombuffer(raw[off : off + idx_len], dtype=np.uint32)
         self.assertTrue(np.array_equal(got_idx, si))
         off += idx_len
         q4_tail = raw[off:]

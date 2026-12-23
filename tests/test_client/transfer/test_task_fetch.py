@@ -1,4 +1,5 @@
 """Tests for inline /fl/task weight length checks in task_fetch."""
+
 from __future__ import annotations
 
 import json
@@ -28,7 +29,7 @@ class _StreamReply:
 
     def iter_content(self, chunk_size: int = 512 * 1024):
         for i in range(0, len(self._payload), chunk_size):
-            yield self._payload[i:i + chunk_size]
+            yield self._payload[i : i + chunk_size]
 
     def close(self):
         self.closed = True
@@ -49,10 +50,12 @@ class InlineWeightSizeTest(unittest.TestCase):
     def test_inline_weight_sizes_follow_metadata_and_engram_flag(self):
         with mock.patch.object(client.config, "ENGRAM_ACTIVE", True):
             # Crowd-v1.7 exceeds v1.6 EXPECTED_WEIGHT_BYTES.
-            bbl, ebl, needed = client.task_fetch._inline_weight_sizes({
-                "modelSize": 661_049_233,
-                "engramParams": 349_999_616,
-            })
+            bbl, ebl, needed = client.task_fetch._inline_weight_sizes(
+                {
+                    "modelSize": 661_049_233,
+                    "engramParams": 349_999_616,
+                }
+            )
             self.assertEqual(bbl, 661_049_233 * 2)
             self.assertEqual(ebl, 349_999_616 * 2)
             self.assertEqual(needed, (661_049_233 + 349_999_616) * 2)
@@ -92,9 +95,11 @@ class InlineWeightSizeTest(unittest.TestCase):
         md = {"taskId": "t1", "modelSize": 64, "engramParams": 32}
         replies = [_StreamReply(_inline_payload(md, weight_bytes=128))]
         events = _Events()
-        with mock.patch.object(client.config, "ENGRAM_ACTIVE", False), \
-             mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get, \
-             mock.patch.object(client.task_fetch.time, "sleep") as sleep:
+        with (
+            mock.patch.object(client.config, "ENGRAM_ACTIVE", False),
+            mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get,
+            mock.patch.object(client.task_fetch.time, "sleep") as sleep,
+        ):
             got_md, got_wb = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), events)
         self.assertEqual(got_md, md)
         self.assertEqual(len(got_wb), 128)
@@ -108,9 +113,11 @@ class InlineWeightSizeTest(unittest.TestCase):
         md = {"taskId": "t2", "modelSize": 64, "engramParams": 0}
         replies = [_StreamReply(_inline_payload(md, weight_bytes=128))]
         events = _Events()
-        with mock.patch.object(client.config, "ENGRAM_ACTIVE", True), \
-             mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get, \
-             mock.patch.object(client.task_fetch.time, "sleep") as sleep:
+        with (
+            mock.patch.object(client.config, "ENGRAM_ACTIVE", True),
+            mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get,
+            mock.patch.object(client.task_fetch.time, "sleep") as sleep,
+        ):
             got_md, got_wb = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), events)
         self.assertEqual(got_md, md)
         self.assertEqual(len(got_wb), 128)
@@ -125,14 +132,16 @@ class InlineWeightSizeTest(unittest.TestCase):
             _StreamReply(_inline_payload(md, weight_bytes=400)),
         ]
         events = _Events()
-        with mock.patch.object(client.config, "ENGRAM_ACTIVE", True), \
-             mock.patch.object(client.config, "EXPECTED_MODEL_SIZE", 100), \
-             mock.patch.object(client.config, "EXPECTED_ENGRAM_SIZE", 50), \
-             mock.patch.object(client.config, "EXPECTED_MODEL_BYTES", 200), \
-             mock.patch.object(client.config, "EXPECTED_ENGRAM_BYTES", 100), \
-             mock.patch.object(client.config, "EXPECTED_WEIGHT_BYTES", 300), \
-             mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get, \
-             mock.patch.object(client.task_fetch.time, "sleep") as sleep:
+        with (
+            mock.patch.object(client.config, "ENGRAM_ACTIVE", True),
+            mock.patch.object(client.config, "EXPECTED_MODEL_SIZE", 100),
+            mock.patch.object(client.config, "EXPECTED_ENGRAM_SIZE", 50),
+            mock.patch.object(client.config, "EXPECTED_MODEL_BYTES", 200),
+            mock.patch.object(client.config, "EXPECTED_ENGRAM_BYTES", 100),
+            mock.patch.object(client.config, "EXPECTED_WEIGHT_BYTES", 300),
+            mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get,
+            mock.patch.object(client.task_fetch.time, "sleep") as sleep,
+        ):
             got_md, got_wb = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), events)
         self.assertEqual(got_md, md)
         self.assertEqual(len(got_wb), 400)
@@ -147,9 +156,11 @@ class InlineWeightSizeTest(unittest.TestCase):
             _StreamReply(_inline_payload(md, weight_bytes=128)),
         ]
         events = _Events()
-        with mock.patch.object(client.config, "ENGRAM_ACTIVE", False), \
-             mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get, \
-             mock.patch.object(client.task_fetch.time, "sleep") as sleep:
+        with (
+            mock.patch.object(client.config, "ENGRAM_ACTIVE", False),
+            mock.patch.object(client.transport, "_get_with_failover", side_effect=replies) as get,
+            mock.patch.object(client.task_fetch.time, "sleep") as sleep,
+        ):
             got_md, got_wb = client.task_fetch.fetch_task(SERVER, {}, "bf16", threading.Event(), events)
         self.assertEqual(got_md, md)
         self.assertEqual(len(got_wb), 128)
@@ -187,19 +198,23 @@ class InlineWeightSizeTest(unittest.TestCase):
                 md = {"taskId": f"t-{engram_params}", "modelSize": 64, "engramParams": engram_params}
                 decoded = []
 
-                def fake_decode(buf, offset, nbytes):
+                def fake_decode(buf, offset, nbytes, decoded=decoded):
                     decoded.append((offset, nbytes))
                     return _FakeTensor(nbytes // 2)
 
-                with mock.patch.object(client.config, "ENGRAM_ACTIVE", True), \
-                     mock.patch.object(client.config, "USE_HF_WEIGHTS", False), \
-                     mock.patch.object(client.device_state, "train_backend", "CPU"), \
-                     mock.patch.object(client.round_wait, "wait_for_round", return_value={"current_round": 1}), \
-                     mock.patch.object(client.heartbeat, "HeartbeatManager", _FakeHB), \
-                     mock.patch.object(client.task_fetch, "fetch_task_metadata", return_value=md), \
-                     mock.patch.object(client.task_fetch, "fetch_task", return_value=(md, memoryview(bytes(weight_bytes)))), \
-                     mock.patch.object(client.dense_delta, "_bf16_from_bytes", side_effect=fake_decode), \
-                     mock.patch.object(client.round_autocast, "resolve", return_value=(False, None, False)):
+                with (
+                    mock.patch.object(client.config, "ENGRAM_ACTIVE", True),
+                    mock.patch.object(client.config, "USE_HF_WEIGHTS", False),
+                    mock.patch.object(client.device_state, "train_backend", "CPU"),
+                    mock.patch.object(client.round_wait, "wait_for_round", return_value={"current_round": 1}),
+                    mock.patch.object(client.heartbeat, "HeartbeatManager", _FakeHB),
+                    mock.patch.object(client.task_fetch, "fetch_task_metadata", return_value=md),
+                    mock.patch.object(
+                        client.task_fetch, "fetch_task", return_value=(md, memoryview(bytes(weight_bytes)))
+                    ),
+                    mock.patch.object(client.dense_delta, "_bf16_from_bytes", side_effect=fake_decode),
+                    mock.patch.object(client.round_autocast, "resolve", return_value=(False, None, False)),
+                ):
                     client.rounds.run_single_round_wrapper(SERVER, "tok", threading.Event(), _Events())
                 self.assertEqual(decoded, expected_slices)
 
@@ -232,16 +247,20 @@ class InlineWeightSizeTest(unittest.TestCase):
             "engramParams": 0,
             "weights": {"source": "huggingface"},
         }
-        with mock.patch.object(client.config, "ENGRAM_ACTIVE", True), \
-             mock.patch.object(client.config, "USE_HF_WEIGHTS", True), \
-             mock.patch.object(client.device_state, "train_backend", "CPU"), \
-             mock.patch.object(client.round_wait, "wait_for_round", return_value={"current_round": 1}), \
-             mock.patch.object(client.heartbeat, "HeartbeatManager", _FakeHB), \
-             mock.patch.object(client.task_fetch, "fetch_task_metadata", return_value=md_zero), \
-             mock.patch.object(client.weights, "fetch_weights_from_hf", return_value=(_FakeTensor(64), None)) as hf_fetch, \
-             mock.patch.object(client.hf_cache, "prune_hf_cache") as prune, \
-             mock.patch.object(client.task_fetch, "fetch_task") as inline_fetch, \
-             mock.patch.object(client.round_autocast, "resolve", return_value=(False, None, False)) as resolve:
+        with (
+            mock.patch.object(client.config, "ENGRAM_ACTIVE", True),
+            mock.patch.object(client.config, "USE_HF_WEIGHTS", True),
+            mock.patch.object(client.device_state, "train_backend", "CPU"),
+            mock.patch.object(client.round_wait, "wait_for_round", return_value={"current_round": 1}),
+            mock.patch.object(client.heartbeat, "HeartbeatManager", _FakeHB),
+            mock.patch.object(client.task_fetch, "fetch_task_metadata", return_value=md_zero),
+            mock.patch.object(
+                client.weights, "fetch_weights_from_hf", return_value=(_FakeTensor(64), None)
+            ) as hf_fetch,
+            mock.patch.object(client.hf_cache, "prune_hf_cache") as prune,
+            mock.patch.object(client.task_fetch, "fetch_task") as inline_fetch,
+            mock.patch.object(client.round_autocast, "resolve", return_value=(False, None, False)) as resolve,
+        ):
             client.rounds.run_single_round_wrapper(SERVER, "tok", threading.Event(), _Events())
         hf_fetch.assert_called_once()
         self.assertTrue(any("log_fn" in c.kwargs for c in prune.call_args_list), prune.call_args_list)
@@ -256,15 +275,19 @@ class InlineWeightSizeTest(unittest.TestCase):
             "weights": {"source": "huggingface"},
         }
         events = _Events()
-        with mock.patch.object(client.config, "ENGRAM_ACTIVE", True), \
-             mock.patch.object(client.config, "USE_HF_WEIGHTS", True), \
-             mock.patch.object(client.device_state, "train_backend", "CPU"), \
-             mock.patch.object(client.round_wait, "wait_for_round", return_value={"current_round": 1}), \
-             mock.patch.object(client.heartbeat, "HeartbeatManager", _FakeHB), \
-             mock.patch.object(client.task_fetch, "fetch_task_metadata", return_value=md_engram), \
-             mock.patch.object(client.weights, "fetch_weights_from_hf", return_value=(_FakeTensor(64), None)) as hf_fetch, \
-             mock.patch.object(client.hf_cache, "prune_hf_cache") as prune, \
-             mock.patch.object(client.task_fetch, "fetch_task", return_value=(None, None)) as inline_fetch:
+        with (
+            mock.patch.object(client.config, "ENGRAM_ACTIVE", True),
+            mock.patch.object(client.config, "USE_HF_WEIGHTS", True),
+            mock.patch.object(client.device_state, "train_backend", "CPU"),
+            mock.patch.object(client.round_wait, "wait_for_round", return_value={"current_round": 1}),
+            mock.patch.object(client.heartbeat, "HeartbeatManager", _FakeHB),
+            mock.patch.object(client.task_fetch, "fetch_task_metadata", return_value=md_engram),
+            mock.patch.object(
+                client.weights, "fetch_weights_from_hf", return_value=(_FakeTensor(64), None)
+            ) as hf_fetch,
+            mock.patch.object(client.hf_cache, "prune_hf_cache") as prune,
+            mock.patch.object(client.task_fetch, "fetch_task", return_value=(None, None)) as inline_fetch,
+        ):
             client.rounds.run_single_round_wrapper(SERVER, "tok", threading.Event(), events)
         hf_fetch.assert_called_once()
         self.assertFalse(any("log_fn" in c.kwargs for c in prune.call_args_list), prune.call_args_list)

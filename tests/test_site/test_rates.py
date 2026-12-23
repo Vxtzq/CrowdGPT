@@ -1,4 +1,5 @@
 """Exercise the actual website calculations with Node's built-in assertions."""
+
 import pathlib
 import shutil
 import subprocess
@@ -19,7 +20,11 @@ class RateTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "requires Node.js")
     def test_per_result_counts_and_rolling_hour(self):
-        subprocess.run(["node", "-e", """
+        subprocess.run(
+            [
+                "node",
+                "-e",
+                """
 const assert = require('node:assert/strict')
 require('./docs/static/rates.js')
 const { work, hourly } = globalThis.CrowdRates
@@ -48,4 +53,9 @@ snap.throughput.checkedTokens = null
 assert.equal(hourly(snap, pools, [], 999999).checked.value, 1)
 snap.throughput.checkedTokens = 0
 assert.equal(hourly(snap, pools, [], 999999).checked.value, 0)
-"""], cwd=ROOT, check=True, timeout=15)
+""",
+            ],
+            cwd=ROOT,
+            check=True,
+            timeout=15,
+        )

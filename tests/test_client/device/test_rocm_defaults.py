@@ -6,6 +6,7 @@ Radeon 890M (gfx1150, 24 cores, 30.48 GB shared RAM, ROCm 7.2, torch 2.14.1+rocm
 
     python -m unittest discover -s tests -v
 """
+
 from __future__ import annotations
 
 import os
@@ -18,7 +19,7 @@ from unittest import mock
 from support import stub_client as base
 
 client = base.client
-GiB = 1024 ** 3
+GiB = 1024**3
 
 
 def _fake_psutil(total_gb):
@@ -32,7 +33,8 @@ def _cuda(total_gb, free_gb, integrated=False, arch="gfx1150"):
         is_available=lambda: True,
         mem_get_info=lambda idx=0: (int(free_gb * GiB), int(total_gb * GiB)),
         get_device_properties=lambda idx=0: SimpleNamespace(
-            total_memory=int(total_gb * GiB), gcnArchName=arch, is_integrated=integrated),
+            total_memory=int(total_gb * GiB), gcnArchName=arch, is_integrated=integrated
+        ),
     )
 
 
@@ -40,8 +42,12 @@ class UmaBudgetTests(unittest.TestCase):
     """An APU reports its whole shared pool as VRAM; the budget must leave the OS room."""
 
     def setUp(self):
-        self._saved = (client.device_state.train_backend, client.device_state.train_device, dict(client.device_state.memory_config),
-                       getattr(client.torch, "cuda", None))
+        self._saved = (
+            client.device_state.train_backend,
+            client.device_state.train_device,
+            dict(client.device_state.memory_config),
+            getattr(client.torch, "cuda", None),
+        )
         client.device_state.train_device = None
         self._env = mock.patch.dict("os.environ", {}, clear=False)
         self._env.start()
@@ -66,7 +72,9 @@ class UmaBudgetTests(unittest.TestCase):
     def test_discrete_card_keeps_mem_get_info_budget(self):
         budget, unified = self._budget(24.0, 23.5, 64.0, integrated=False, arch="gfx1100")
         self.assertFalse(unified)
-        self.assertAlmostEqual(budget, 23.5 - client.config.SAFETY_MARGIN_GB - client.config.ALLOCATOR_RESERVE_GB, places=2)
+        self.assertAlmostEqual(
+            budget, 23.5 - client.config.SAFETY_MARGIN_GB - client.config.ALLOCATOR_RESERVE_GB, places=2
+        )
 
     def test_apu_budget_is_capped_by_system_ram(self):
         # Measured shape: 32 GB pool, 31.84 GB free, 30.48 GB RAM.
@@ -153,11 +161,13 @@ class RocmSdpaDefaultTests(unittest.TestCase):
         )
 
     def tearDown(self):
-        (client.kernels._ROCM_SDPA_DEFAULT,
-         client.kernels._ROCM_SDPA_DEVICE,
-         client.kernels._ROCM_GFX,
-         client.kernels._ROCM_GFX_DEVICE,
-         client.torch.cuda) = self._saved
+        (
+            client.kernels._ROCM_SDPA_DEFAULT,
+            client.kernels._ROCM_SDPA_DEVICE,
+            client.kernels._ROCM_GFX,
+            client.kernels._ROCM_GFX_DEVICE,
+            client.torch.cuda,
+        ) = self._saved
 
     def _default(self, arch):
         client.kernels._ROCM_SDPA_DEFAULT = None
@@ -178,7 +188,9 @@ class RocmSdpaDefaultTests(unittest.TestCase):
     def test_unsupported_arch_string_falls_back_to_sdpa(self):
         client.kernels._ROCM_SDPA_DEFAULT = None
         client.kernels._ROCM_GFX = None
-        client.torch.cuda = SimpleNamespace(get_device_properties=lambda idx=0: (_ for _ in ()).throw(RuntimeError("no device")))
+        client.torch.cuda = SimpleNamespace(
+            get_device_properties=lambda idx=0: (_ for _ in ()).throw(RuntimeError("no device"))
+        )
         self.assertEqual(client.kernels._rocm_sdpa_default(), "1")
 
     def test_only_gfx1030_defaults_to_chunked_among_rdna2(self):
@@ -203,13 +215,17 @@ class RocmSdpaDefaultTests(unittest.TestCase):
             client.device_state.train_backend,
             client.device_state.train_device,
         )
+
         def _restore():
-            (client.kernels._ROCM_GFX_DEVICE,
-             client.kernels._ROCM_SDPA_DEVICE,
-             client.kernels._ROCM_CHUNK_CS,
-             client.kernels._ROCM_CHUNK_DEVICE,
-             client.device_state.train_backend,
-             client.device_state.train_device) = saved_caches
+            (
+                client.kernels._ROCM_GFX_DEVICE,
+                client.kernels._ROCM_SDPA_DEVICE,
+                client.kernels._ROCM_CHUNK_CS,
+                client.kernels._ROCM_CHUNK_DEVICE,
+                client.device_state.train_backend,
+                client.device_state.train_device,
+            ) = saved_caches
+
         self.addCleanup(_restore)
 
         client.kernels._ROCM_GFX = client.kernels._ROCM_GFX_DEVICE = None
@@ -224,8 +240,10 @@ class RocmSdpaDefaultTests(unittest.TestCase):
             get_device_properties=lambda idx=0: SimpleNamespace(gcnArchName=arches[idx]),
         )
 
-        with mock.patch.dict(os.environ, {}, clear=False), \
-             mock.patch.object(client.optim_capability, "_bnb_optimizer_works", return_value=False):
+        with (
+            mock.patch.dict(os.environ, {}, clear=False),
+            mock.patch.object(client.optim_capability, "_bnb_optimizer_works", return_value=False),
+        ):
             os.environ.pop("CROWDGPT_ATTN_CHUNK", None)
             client.device_state.train_device = SimpleNamespace(type="cuda", index=0)
             self.assertEqual(client.kernels._rocm_gfx(), "gfx1030")
@@ -248,9 +266,13 @@ class RocmBlasDefaultTests(unittest.TestCase):
     """gfx1100 regresses heavily under hipBLASLt (fp32 ~2 vs 18 TFLOPS); prefer rocBLAS."""
 
     def setUp(self):
-        self._saved = (client.device_state.train_backend, client.device_state.train_device,
-                       getattr(client.torch, "cuda", None),
-                       getattr(client.torch, "backends", None), client.rocm_blas._ROCM_BLAS_APPLIED)
+        self._saved = (
+            client.device_state.train_backend,
+            client.device_state.train_device,
+            getattr(client.torch, "cuda", None),
+            getattr(client.torch, "backends", None),
+            client.rocm_blas._ROCM_BLAS_APPLIED,
+        )
         client.rocm_blas._ROCM_BLAS_APPLIED = False
         self.calls = []
         self._env = mock.patch.dict(os.environ, {}, clear=False)
@@ -260,19 +282,25 @@ class RocmBlasDefaultTests(unittest.TestCase):
 
     def tearDown(self):
         self._env.stop()
-        (client.device_state.train_backend, client.device_state.train_device, client.torch.cuda,
-         client.torch.backends, client.rocm_blas._ROCM_BLAS_APPLIED) = self._saved
+        (
+            client.device_state.train_backend,
+            client.device_state.train_device,
+            client.torch.cuda,
+            client.torch.backends,
+            client.rocm_blas._ROCM_BLAS_APPLIED,
+        ) = self._saved
 
     def _run(self, *, backend="ROCM", arch="gfx1100", device=None, has_setter=True, setter_raises=False):
         client.device_state.train_backend = backend
         client.torch.cuda = _cuda(48.0, 44.0, arch=arch)
         if has_setter:
+
             def _setter(lib):
                 if setter_raises:
                     raise RuntimeError("boom")
                 self.calls.append(lib)
-            client.torch.backends = SimpleNamespace(
-                cuda=SimpleNamespace(preferred_blas_library=_setter))
+
+            client.torch.backends = SimpleNamespace(cuda=SimpleNamespace(preferred_blas_library=_setter))
         else:
             client.torch.backends = SimpleNamespace(cuda=SimpleNamespace())
         logs = []
@@ -293,9 +321,15 @@ class RocmBlasDefaultTests(unittest.TestCase):
 
     def test_other_rocm_arches_and_cuda_are_untouched(self):
         cases = (
-            ("ROCM", "gfx1030"), ("ROCM", "gfx1101"), ("ROCM", "gfx1102"),
-            ("ROCM", "gfx1103"), ("ROCM", "gfx1150"), ("ROCM", "gfx942"),
-            ("ROCM", ""), ("ROCM", None), ("CUDA", "gfx1100"),
+            ("ROCM", "gfx1030"),
+            ("ROCM", "gfx1101"),
+            ("ROCM", "gfx1102"),
+            ("ROCM", "gfx1103"),
+            ("ROCM", "gfx1150"),
+            ("ROCM", "gfx942"),
+            ("ROCM", ""),
+            ("ROCM", None),
+            ("CUDA", "gfx1100"),
         )
         for backend, arch in cases:
             with self.subTest(backend=backend, arch=arch):
@@ -407,9 +441,11 @@ class RocmBlasDefaultTests(unittest.TestCase):
         client.device_state.train_backend = "ROCM"
         client.torch.cuda = SimpleNamespace(
             current_device=lambda: 1,
-            get_device_properties=lambda idx=0: seen.append(idx) or SimpleNamespace(gcnArchName="gfx1100"))
+            get_device_properties=lambda idx=0: seen.append(idx) or SimpleNamespace(gcnArchName="gfx1100"),
+        )
         client.torch.backends = SimpleNamespace(
-            cuda=SimpleNamespace(preferred_blas_library=lambda lib: self.calls.append(lib)))
+            cuda=SimpleNamespace(preferred_blas_library=lambda lib: self.calls.append(lib))
+        )
         self.assertEqual(client.rocm_blas._configure_rocm_blas(device=SimpleNamespace(index=2)), "cublas")
         self.assertEqual(client.rocm_blas._configure_rocm_blas(device=SimpleNamespace(index=None)), "cublas")
         self.assertEqual(seen, [2, 1])
@@ -417,8 +453,10 @@ class RocmBlasDefaultTests(unittest.TestCase):
         # get_device_properties failure: auto skips safely, explicit rocblas still applies.
         self.calls.clear()
         client.rocm_blas._ROCM_BLAS_APPLIED = False
+
         def _boom(idx=0):
             raise RuntimeError("no device")
+
         client.torch.cuda = SimpleNamespace(current_device=lambda: 0, get_device_properties=_boom)
         self.assertIsNone(client.rocm_blas._configure_rocm_blas())
         self.assertEqual(self.calls, [])
@@ -429,24 +467,33 @@ class RocmBlasDefaultTests(unittest.TestCase):
     def test_do_backend_setup_applies_and_resets_rocm_blas(self):
         client.torch.cuda = _cuda(48.0, 44.0, arch="gfx1100")
         client.torch.backends = SimpleNamespace(
-            cuda=SimpleNamespace(preferred_blas_library=lambda lib: self.calls.append(lib)))
-        with mock.patch.object(client.hardware, "detect_training_backend", return_value=(SimpleNamespace(index=0), "ROCM")), \
-             mock.patch.object(client.gpu_pin, "_use_ticked_gpus"), \
-             mock.patch.object(client.vram_budget, "auto_detect_vram_budget"), \
-             mock.patch.object(client.vram_budget, "apply_vram_override"), \
-             mock.patch.object(client.vram_budget, "install_hard_vram_cap"), \
-             mock.patch.object(client.memory_estimate, "_rocm_profile", return_value={"gfx": "gfx1100"}):
+            cuda=SimpleNamespace(preferred_blas_library=lambda lib: self.calls.append(lib))
+        )
+        with (
+            mock.patch.object(
+                client.hardware, "detect_training_backend", return_value=(SimpleNamespace(index=0), "ROCM")
+            ),
+            mock.patch.object(client.gpu_pin, "_use_ticked_gpus"),
+            mock.patch.object(client.vram_budget, "auto_detect_vram_budget"),
+            mock.patch.object(client.vram_budget, "apply_vram_override"),
+            mock.patch.object(client.vram_budget, "install_hard_vram_cap"),
+            mock.patch.object(client.memory_estimate, "_rocm_profile", return_value={"gfx": "gfx1100"}),
+        ):
             client.backend_setup._do_backend_setup("rocm", None, lambda *a: None)
         self.assertEqual(self.calls, ["cublas"])
         self.assertTrue(client.rocm_blas._ROCM_BLAS_APPLIED)
 
         self.calls.clear()
-        with mock.patch.object(client.hardware, "detect_training_backend", return_value=(SimpleNamespace(index=None), "CPU")), \
-             mock.patch.object(client.hwprobe, "_rocm_skip_note", return_value=None), \
-             mock.patch.object(client.gpu_pin, "_use_ticked_gpus"), \
-             mock.patch.object(client.vram_budget, "auto_detect_vram_budget"), \
-             mock.patch.object(client.vram_budget, "apply_vram_override"), \
-             mock.patch.object(client.vram_budget, "install_hard_vram_cap"):
+        with (
+            mock.patch.object(
+                client.hardware, "detect_training_backend", return_value=(SimpleNamespace(index=None), "CPU")
+            ),
+            mock.patch.object(client.hwprobe, "_rocm_skip_note", return_value=None),
+            mock.patch.object(client.gpu_pin, "_use_ticked_gpus"),
+            mock.patch.object(client.vram_budget, "auto_detect_vram_budget"),
+            mock.patch.object(client.vram_budget, "apply_vram_override"),
+            mock.patch.object(client.vram_budget, "install_hard_vram_cap"),
+        ):
             client.backend_setup._do_backend_setup("cpu", None, lambda *a: None)
         self.assertEqual(self.calls, ["default"])
         self.assertFalse(client.rocm_blas._ROCM_BLAS_APPLIED)

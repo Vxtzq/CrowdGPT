@@ -1,4 +1,5 @@
 """Headless installer exit codes for success, failure, cancellation, and GUI fallback."""
+
 from __future__ import annotations
 
 import io
@@ -12,7 +13,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-import installer  # noqa: E402
+import installer
 
 
 class _FakeEvents:
@@ -130,8 +131,10 @@ class HeadlessExitCodeTest(unittest.TestCase):
             started.wait(timeout=2.0)
             raise KeyboardInterrupt
 
-        with mock.patch.object(installer.time, "sleep", side_effect=interrupt_once), \
-             mock.patch("sys.stdout", io.StringIO()):
+        with (
+            mock.patch.object(installer.time, "sleep", side_effect=interrupt_once),
+            mock.patch("sys.stdout", io.StringIO()),
+        ):
             rc = installer.run_headless(api)
         self.assertEqual(rc, 130)
         self.assertTrue(api.cancelled)
@@ -194,18 +197,22 @@ class HeadlessExitCodeTest(unittest.TestCase):
 
     def test_main_headless_propagates_exit_code(self):
         for expected in (0, 1, 130):
-            with self.subTest(expected=expected), \
-                 mock.patch.object(installer, "run_headless", return_value=expected) as run_h, \
-                 mock.patch.object(sys, "argv", ["installer.py", "--headless", "--repo-dir", str(REPO)]):
+            with (
+                self.subTest(expected=expected),
+                mock.patch.object(installer, "run_headless", return_value=expected) as run_h,
+                mock.patch.object(sys, "argv", ["installer.py", "--headless", "--repo-dir", str(REPO)]),
+            ):
                 self.assertEqual(installer.main(), expected)
             run_h.assert_called_once()
 
     def test_main_auto_headless_without_display_propagates_exit_code(self):
-        with mock.patch.object(installer.platform, "system", return_value="Linux"), \
-             mock.patch.object(installer, "run_headless", return_value=1) as run_h, \
-             mock.patch.object(sys, "argv", ["installer.py", "--repo-dir", str(REPO)]), \
-             mock.patch.dict(os.environ, {}, clear=True), \
-             mock.patch("builtins.print"):
+        with (
+            mock.patch.object(installer.platform, "system", return_value="Linux"),
+            mock.patch.object(installer, "run_headless", return_value=1) as run_h,
+            mock.patch.object(sys, "argv", ["installer.py", "--repo-dir", str(REPO)]),
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch("builtins.print"),
+        ):
             self.assertEqual(installer.main(), 1)
         run_h.assert_called_once()
 
@@ -217,11 +224,15 @@ class HeadlessExitCodeTest(unittest.TestCase):
                 webview.start.side_effect = RuntimeError("webview failed")
                 fake_api = self._make_api(headless=False)
                 run_h = mock.Mock(return_value=fallback_rc)
-                with self._gui_patches(webview, fake_api, run_headless=run_h), \
-                     mock.patch.object(installer.platform, "system", return_value="Linux"), \
-                     mock.patch.object(sys, "argv", ["installer.py", "--repo-dir", str(REPO), "--logo", str(REPO / "client.py")]), \
-                     mock.patch.dict(os.environ, {"DISPLAY": ":0"}), \
-                     mock.patch("builtins.print"):
+                with (
+                    self._gui_patches(webview, fake_api, run_headless=run_h),
+                    mock.patch.object(installer.platform, "system", return_value="Linux"),
+                    mock.patch.object(
+                        sys, "argv", ["installer.py", "--repo-dir", str(REPO), "--logo", str(REPO / "client.py")]
+                    ),
+                    mock.patch.dict(os.environ, {"DISPLAY": ":0"}),
+                    mock.patch("builtins.print"),
+                ):
                     self.assertEqual(installer.main(), fallback_rc)
                 run_h.assert_called_once_with(fake_api)
                 self.assertTrue(fake_api.headless)
@@ -239,11 +250,15 @@ class HeadlessExitCodeTest(unittest.TestCase):
             raise RuntimeError("teardown crash")
 
         webview.start.side_effect = finish_close_and_crash
-        with self._gui_patches(webview, fake_api, run_headless=mock.Mock(side_effect=AssertionError("must not re-run"))), \
-             mock.patch.object(installer.platform, "system", return_value="Linux"), \
-             mock.patch.object(sys, "argv", ["installer.py", "--repo-dir", str(REPO), "--logo", str(REPO / "client.py")]), \
-             mock.patch.dict(os.environ, {"DISPLAY": ":0"}), \
-             mock.patch("builtins.print"):
+        with (
+            self._gui_patches(webview, fake_api, run_headless=mock.Mock(side_effect=AssertionError("must not re-run"))),
+            mock.patch.object(installer.platform, "system", return_value="Linux"),
+            mock.patch.object(
+                sys, "argv", ["installer.py", "--repo-dir", str(REPO), "--logo", str(REPO / "client.py")]
+            ),
+            mock.patch.dict(os.environ, {"DISPLAY": ":0"}),
+            mock.patch("builtins.print"),
+        ):
             self.assertEqual(installer.main(), 0)
         self.assertFalse(fake_api.cancelled)
 
@@ -259,11 +274,15 @@ class HeadlessExitCodeTest(unittest.TestCase):
             raise RuntimeError("teardown crash")
 
         webview.start.side_effect = fail_and_crash
-        with self._gui_patches(webview, fake_api, run_headless=mock.Mock(side_effect=AssertionError("must not re-run"))), \
-             mock.patch.object(installer.platform, "system", return_value="Linux"), \
-             mock.patch.object(sys, "argv", ["installer.py", "--repo-dir", str(REPO), "--logo", str(REPO / "client.py")]), \
-             mock.patch.dict(os.environ, {"DISPLAY": ":0"}), \
-             mock.patch("builtins.print"):
+        with (
+            self._gui_patches(webview, fake_api, run_headless=mock.Mock(side_effect=AssertionError("must not re-run"))),
+            mock.patch.object(installer.platform, "system", return_value="Linux"),
+            mock.patch.object(
+                sys, "argv", ["installer.py", "--repo-dir", str(REPO), "--logo", str(REPO / "client.py")]
+            ),
+            mock.patch.dict(os.environ, {"DISPLAY": ":0"}),
+            mock.patch("builtins.print"),
+        ):
             self.assertEqual(installer.main(), 1)
 
     def test_main_gui_crash_after_user_close_does_not_start_headless_install(self):
@@ -277,11 +296,15 @@ class HeadlessExitCodeTest(unittest.TestCase):
             raise RuntimeError("teardown crash")
 
         webview.start.side_effect = close_and_crash
-        with self._gui_patches(webview, fake_api, run_headless=mock.Mock(side_effect=AssertionError("must not run"))), \
-             mock.patch.object(installer.platform, "system", return_value="Linux"), \
-             mock.patch.object(sys, "argv", ["installer.py", "--repo-dir", str(REPO), "--logo", str(REPO / "client.py")]), \
-             mock.patch.dict(os.environ, {"DISPLAY": ":0"}), \
-             mock.patch("builtins.print"):
+        with (
+            self._gui_patches(webview, fake_api, run_headless=mock.Mock(side_effect=AssertionError("must not run"))),
+            mock.patch.object(installer.platform, "system", return_value="Linux"),
+            mock.patch.object(
+                sys, "argv", ["installer.py", "--repo-dir", str(REPO), "--logo", str(REPO / "client.py")]
+            ),
+            mock.patch.dict(os.environ, {"DISPLAY": ":0"}),
+            mock.patch("builtins.print"),
+        ):
             self.assertEqual(installer.main(), 1)
         self.assertTrue(fake_api.cancelled)
 
@@ -309,16 +332,20 @@ class HeadlessExitCodeTest(unittest.TestCase):
 
         wait_spy = mock.Mock(side_effect=wait_and_release)
         webview.start.side_effect = start_worker_and_crash
-        with self._gui_patches(
-            webview,
-            fake_api,
-            run_headless=mock.Mock(side_effect=AssertionError("must not spawn duplicate install")),
-            _wait_headless=wait_spy,
-        ), \
-             mock.patch.object(installer.platform, "system", return_value="Linux"), \
-             mock.patch.object(sys, "argv", ["installer.py", "--repo-dir", str(REPO), "--logo", str(REPO / "client.py")]), \
-             mock.patch.dict(os.environ, {"DISPLAY": ":0"}), \
-             mock.patch("builtins.print"):
+        with (
+            self._gui_patches(
+                webview,
+                fake_api,
+                run_headless=mock.Mock(side_effect=AssertionError("must not spawn duplicate install")),
+                _wait_headless=wait_spy,
+            ),
+            mock.patch.object(installer.platform, "system", return_value="Linux"),
+            mock.patch.object(
+                sys, "argv", ["installer.py", "--repo-dir", str(REPO), "--logo", str(REPO / "client.py")]
+            ),
+            mock.patch.dict(os.environ, {"DISPLAY": ":0"}),
+            mock.patch("builtins.print"),
+        ):
             self.assertEqual(installer.main(), 0)
         wait_spy.assert_called_once_with(fake_api)
 

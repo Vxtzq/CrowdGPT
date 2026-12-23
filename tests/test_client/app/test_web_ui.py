@@ -4,6 +4,7 @@ Reuses the stubbed client import from test_coordinator_rejected: no torch, no GU
 
     python -m unittest discover -s tests -v
 """
+
 import argparse
 import asyncio
 import importlib.util
@@ -18,11 +19,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
+
+from support.stub_client import _load_client, client
+from support.web import _drain, _LoopThread, _subscribe
 
 from crowdgpt.client.app import web as cw
 from crowdgpt.client.app import web_app, web_auth, web_config, web_hosts, web_sink
-from support.stub_client import _load_client, client
-from support.web import _drain, _LoopThread, _subscribe
 
 
 def _args(**kw):
@@ -42,21 +45,34 @@ class ResolveWebConfig(unittest.TestCase):
         self.assertFalse(cfg.any_host)
 
     def test_env_used_when_no_flag(self):
-        env = {"CROWDGPT_WEB_HOST": "0.0.0.0", "CROWDGPT_WEB_PORT": "9000",
-               "CROWDGPT_WEB_AUTH": "token", "CROWDGPT_WEB_TOKEN": "e" * 16}
+        env = {
+            "CROWDGPT_WEB_HOST": "0.0.0.0",
+            "CROWDGPT_WEB_PORT": "9000",
+            "CROWDGPT_WEB_AUTH": "token",
+            "CROWDGPT_WEB_TOKEN": "e" * 16,
+        }
         cfg = web_config.resolve_web_config(_args(), env)
         self.assertEqual((cfg.host, cfg.port, cfg.auth, cfg.token), ("0.0.0.0", 9000, "token", "e" * 16))
 
     def test_flag_beats_env(self):
-        env = {"CROWDGPT_WEB_HOST": "0.0.0.0", "CROWDGPT_WEB_PORT": "9000",
-               "CROWDGPT_WEB_AUTH": "token", "CROWDGPT_WEB_TOKEN": "e" * 16}
+        env = {
+            "CROWDGPT_WEB_HOST": "0.0.0.0",
+            "CROWDGPT_WEB_PORT": "9000",
+            "CROWDGPT_WEB_AUTH": "token",
+            "CROWDGPT_WEB_TOKEN": "e" * 16,
+        }
         args = _args(web_host="::1", web_port=8000, web_auth="none", web_token="f" * 20)
         cfg = web_config.resolve_web_config(args, env)
         self.assertEqual((cfg.host, cfg.port, cfg.auth, cfg.token), ("::1", 8000, "none", "f" * 20))
 
     def test_empty_env_counts_as_unset(self):
-        env = {"CROWDGPT_WEB_HOST": "", "CROWDGPT_WEB_PORT": "", "CROWDGPT_WEB_AUTH": "",
-               "CROWDGPT_WEB_TOKEN": "", "CROWDGPT_WEB_ALLOWED_HOSTS": ""}
+        env = {
+            "CROWDGPT_WEB_HOST": "",
+            "CROWDGPT_WEB_PORT": "",
+            "CROWDGPT_WEB_AUTH": "",
+            "CROWDGPT_WEB_TOKEN": "",
+            "CROWDGPT_WEB_ALLOWED_HOSTS": "",
+        }
         cfg = web_config.resolve_web_config(_args(), env)
         self.assertEqual((cfg.host, cfg.port, cfg.auth, cfg.token), ("127.0.0.1", 8765, "auto", None))
 
@@ -71,10 +87,15 @@ class ResolveWebConfig(unittest.TestCase):
     def test_autostart_env_and_flag(self):
         for raw, want in (("1", True), ("Yes", True), ("on", True), ("0", False), ("false", False), ("OFF", False)):
             with self.subTest(raw=raw):
-                self.assertIs(web_config.resolve_web_config(_args(headless=not want), {"CROWDGPT_WEB_AUTOSTART": raw}).autostart, want)
+                self.assertIs(
+                    web_config.resolve_web_config(_args(headless=not want), {"CROWDGPT_WEB_AUTOSTART": raw}).autostart,
+                    want,
+                )
         env = {"CROWDGPT_WEB_AUTOSTART": "1"}
         self.assertFalse(web_config.resolve_web_config(_args(web_autostart=False), env).autostart)
-        self.assertTrue(web_config.resolve_web_config(_args(web_autostart=True), {"CROWDGPT_WEB_AUTOSTART": "0"}).autostart)
+        self.assertTrue(
+            web_config.resolve_web_config(_args(web_autostart=True), {"CROWDGPT_WEB_AUTOSTART": "0"}).autostart
+        )
 
     def test_autostart_empty_env_uses_default(self):
         self.assertTrue(web_config.resolve_web_config(_args(headless=True), {"CROWDGPT_WEB_AUTOSTART": " "}).autostart)
@@ -84,7 +105,7 @@ class ResolveWebConfig(unittest.TestCase):
             web_config.resolve_web_config(_args(), {"CROWDGPT_WEB_AUTOSTART": "maybe"})
 
     def test_invalid_auth_mode(self):
-        for src in (_args(web_auth="off"), ):
+        for src in (_args(web_auth="off"),):
             with self.assertRaisesRegex(ValueError, "auth"):
                 web_config.resolve_web_config(src, {})
         with self.assertRaisesRegex(ValueError, "auth"):
@@ -125,12 +146,14 @@ class ResolveWebConfig(unittest.TestCase):
 class WebFlags(unittest.TestCase):
     def _parse(self, argv):
         from unittest import mock
+
         with mock.patch("sys.argv", ["client.py", *argv]), mock.patch.dict("os.environ", {}, clear=False):
             return client.arguments.parse_args()
 
     def test_flags_parse(self):
-        a = self._parse(["--web", "--web-host", "::", "--web-port", "9001",
-                         "--web-auth", "none", "--web-token", "t" * 16])
+        a = self._parse(
+            ["--web", "--web-host", "::", "--web-port", "9001", "--web-auth", "none", "--web-token", "t" * 16]
+        )
         self.assertTrue(a.web)
         self.assertEqual((a.web_host, a.web_port, a.web_auth, a.web_token), ("::", 9001, "none", "t" * 16))
 
@@ -186,8 +209,12 @@ class ResolveWebToken(unittest.TestCase):
 
 
 HOSTS = {  # host -> loopback?
-    "127.0.0.1": True, "::1": True, "localhost": True,
-    "0.0.0.0": False, "::": False, "192.168.1.20": False,
+    "127.0.0.1": True,
+    "::1": True,
+    "localhost": True,
+    "0.0.0.0": False,
+    "::": False,
+    "192.168.1.20": False,
 }
 
 
@@ -198,8 +225,15 @@ class IsLoopback(unittest.TestCase):
                 self.assertIs(web_config.is_loopback(host), want)
 
     def test_variants(self):
-        cases = {"127.8.9.10": True, "LocalHost": True, "[::1]": True, " ::1 ": True,
-                 "::ffff:127.0.0.1": True, "example.com": False, "": False}
+        cases = {
+            "127.8.9.10": True,
+            "LocalHost": True,
+            "[::1]": True,
+            " ::1 ": True,
+            "::ffff:127.0.0.1": True,
+            "example.com": False,
+            "": False,
+        }
         for host, want in cases.items():
             with self.subTest(host=host):
                 self.assertIs(web_config.is_loopback(host), want)
@@ -251,8 +285,11 @@ class WebStartupMessages(unittest.TestCase):
 
     def _logs(self, sockname, token, addresses=()):
         from unittest import mock
-        with mock.patch.object(web_hosts, "_machine_addresses", return_value=(set(), set(addresses))), \
-                self.assertLogs(web_hosts.log, "INFO") as cm:
+
+        with (
+            mock.patch.object(web_hosts, "_machine_addresses", return_value=(set(), set(addresses))),
+            self.assertLogs(web_hosts.log, "INFO") as cm,
+        ):
             web_hosts.log_web_startup(sockname, token)
         return [(r.levelname, r.getMessage()) for r in cm.records]
 
@@ -261,19 +298,23 @@ class WebStartupMessages(unittest.TestCase):
         for bind in ("0.0.0.0", "::"):
             with self.subTest(bind=bind):
                 msgs = [m for _, m in self._logs((bind, 8765), self.TOKEN, addrs)]
-                self.assertIn("[web] on your network: http://10.0.0.5:8765, http://192.168.1.20:8765, "
-                              "http://[fd00::20]:8765", msgs)
+                self.assertIn(
+                    "[web] on your network: http://10.0.0.5:8765, http://192.168.1.20:8765, http://[fd00::20]:8765",
+                    msgs,
+                )
 
     def test_no_network_line_without_addresses_or_off_wildcard(self):
-        for sockname, addrs in ((("0.0.0.0", 8765), ()), (("0.0.0.0", 8765), {"127.0.1.1"}),
-                                (("192.168.1.20", 8765), {"192.168.1.20"})):
+        for sockname, addrs in (
+            (("0.0.0.0", 8765), ()),
+            (("0.0.0.0", 8765), {"127.0.1.1"}),
+            (("192.168.1.20", 8765), {"192.168.1.20"}),
+        ):
             with self.subTest(sockname=sockname, addrs=addrs):
                 msgs = [m for _, m in self._logs(sockname, self.TOKEN, addrs)]
                 self.assertFalse(any("on your network" in m for m in msgs), msgs)
 
     def test_loopback_logs_url_only(self):
-        self.assertEqual(self._logs(("127.0.0.1", 8765), None),
-                         [("INFO", "[web] listening on http://127.0.0.1:8765")])
+        self.assertEqual(self._logs(("127.0.0.1", 8765), None), [("INFO", "[web] listening on http://127.0.0.1:8765")])
 
     def test_token_url_logged_once(self):
         msgs = [m for _, m in self._logs(("::1", 8765, 0, 0), self.TOKEN)]
@@ -305,8 +346,9 @@ def _node_eval(src):
 
     `node -e` passes the script on the command line, which Windows caps at 32K characters, and
     `text=True` alone decodes the output with the locale code page instead of UTF-8."""
-    return subprocess.run(["node", "-"], input=src, capture_output=True, text=True,
-                          encoding="utf-8", timeout=30)
+    return subprocess.run(
+        ["node", "-"], input=src, capture_output=True, text=True, encoding="utf-8", timeout=30, check=False
+    )
 
 
 class RenderClientHtml(unittest.TestCase):
@@ -316,11 +358,13 @@ class RenderClientHtml(unittest.TestCase):
             self.assertNotIn(ph, out)
 
     def test_matches_previous_gui_output(self):
-        want = (_TEMPLATE.replace("__LOGO__", client.logos.LOGO_URI_LIGHT)
-                .replace("__LOGO_DARK__", client.logos.LOGO_URI_DARK)
-                .replace("__VERSION__", client.CLIENT_VERSION)
-                .replace("__UPDATE_MODE__", client.update_policy._update_mode())
-                .replace("__PACKAGE_STATE__", client.webpage._package_state_js()))
+        want = (
+            _TEMPLATE.replace("__LOGO__", client.logos.LOGO_URI_LIGHT)
+            .replace("__LOGO_DARK__", client.logos.LOGO_URI_DARK)
+            .replace("__VERSION__", client.CLIENT_VERSION)
+            .replace("__UPDATE_MODE__", client.update_policy._update_mode())
+            .replace("__PACKAGE_STATE__", client.webpage._package_state_js())
+        )
         self.assertEqual(client.webpage.render_client_html(_TEMPLATE), want)
 
     def test_no_shim_in_gui_output(self):
@@ -333,17 +377,26 @@ class ClientHtmlScriptParses(unittest.TestCase):
     data-i18n label stayed empty and window.handleEvent never existed."""
 
     def test_inline_scripts_parse(self):
-        blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script\b[^>]*>", _TEMPLATE, re.S | re.I)
+        blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script\b[^>]*>", _TEMPLATE, re.DOTALL | re.IGNORECASE)
         self.assertTrue(blocks)
         # One node for all the blocks, with room to start: on a busy Windows runner a cold start
         # has taken more than 30 seconds. vm.Script parses each block as a classic browser script.
-        src = ("const vm = require('vm'); const bad = {};"
-               "JSON.parse(require('fs').readFileSync(0, 'utf8')).forEach((b, i) => {"
-               " try { new vm.Script(b, {filename: `block${i}.js`}); }"
-               " catch (e) { bad[i] = String(e.stack).split('\\n').slice(0, 5).join('\\n'); } });"
-               "process.stdout.write(JSON.stringify(bad));")
-        result = subprocess.run(["node", "-e", src], input=json.dumps(blocks), capture_output=True, text=True,
-                                encoding="utf-8", timeout=120)
+        src = (
+            "const vm = require('vm'); const bad = {};"
+            "JSON.parse(require('fs').readFileSync(0, 'utf8')).forEach((b, i) => {"
+            " try { new vm.Script(b, {filename: `block${i}.js`}); }"
+            " catch (e) { bad[i] = String(e.stack).split('\\n').slice(0, 5).join('\\n'); } });"
+            "process.stdout.write(JSON.stringify(bad));"
+        )
+        result = subprocess.run(
+            ["node", "-e", src],
+            input=json.dumps(blocks),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=120,
+            check=False,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         bad = json.loads(result.stdout)
         for index in range(len(blocks)):
@@ -352,8 +405,12 @@ class ClientHtmlScriptParses(unittest.TestCase):
 
 
 class ClientHtmlWebIndicators(unittest.TestCase):
-    INDICATORS = {"web-conn": "web_retrying", "web-closed": "web_closed", "web-noauth": "web_noauth",
-                  "web-http": "web_http"}
+    INDICATORS: ClassVar[dict[str, str]] = {
+        "web-conn": "web_retrying",
+        "web-closed": "web_closed",
+        "web-noauth": "web_noauth",
+        "web-http": "web_http",
+    }
     LANGS = ("en", "fr", "es", "de", "tr")
 
     def test_template_keeps_placeholders(self):
@@ -370,7 +427,7 @@ class ClientHtmlWebIndicators(unittest.TestCase):
 
     def test_indicator_text_in_every_language(self):
         for lang in self.LANGS:
-            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.M).group(0)
+            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.MULTILINE).group(0)
             for key in self.INDICATORS.values():
                 with self.subTest(lang=lang, key=key):
                     self.assertIn(f"{key}:", table)
@@ -399,10 +456,19 @@ class RenderWebHtml(unittest.TestCase):
 
     def test_shim_wires_bridge(self):
         out = web_app.render_web_html(_HTML, {})
-        for needle in (".methods.forEach", "'/api/'", "response.ok", "EventSource('/events')", "handleEvent", "pywebviewready",
-                       'id="btn-stop-after-current"', "'stop_after_current',", "cancel_stop_after_current"):
+        for needle in (
+            ".methods.forEach",
+            "'/api/'",
+            "response.ok",
+            "EventSource('/events')",
+            "handleEvent",
+            "pywebviewready",
+            'id="btn-stop-after-current"',
+            "'stop_after_current',",
+            "cancel_stop_after_current",
+        ):
             self.assertIn(needle, out)
-        self.assertGreaterEqual(out.count("stop_after_current:"), 5)   # one entry per locale dict
+        self.assertGreaterEqual(out.count("stop_after_current:"), 5)  # one entry per locale dict
         self.assertGreaterEqual(out.count("cancel_stop_after_current:"), 5)
 
     def test_rest_of_page_unchanged(self):
@@ -413,9 +479,17 @@ class RenderWebHtml(unittest.TestCase):
 
     def test_shim_tracks_connection_state(self):
         out = web_app.render_web_html(_HTML, {})
-        shim = out[out.index(_SHIM_MARK):out.index("</script>", out.index(_SHIM_MARK))]
-        for needle in ("dataset.web", "dataset.webConn", "onopen", "onerror", "'open'", "'retrying'",
-                       "'closed'", "EventSource.CLOSED"):
+        shim = out[out.index(_SHIM_MARK) : out.index("</script>", out.index(_SHIM_MARK))]
+        for needle in (
+            "dataset.web",
+            "dataset.webConn",
+            "onopen",
+            "onerror",
+            "'open'",
+            "'retrying'",
+            "'closed'",
+            "EventSource.CLOSED",
+        ):
             self.assertIn(needle, shim)
 
     def _run_shim(self, script, boot="A"):
@@ -423,7 +497,7 @@ class RenderWebHtml(unittest.TestCase):
         and checks with assert. `streams` are the EventSource objects, `reloads` counts location.reload()."""
         out = web_app.render_web_html(_HTML, {"boot": boot})
         start = out.index(_SHIM_MARK)
-        shim = out[start:out.index("</script>", start)]
+        shim = out[start : out.index("</script>", start)]
         harness = r"""
 const assert = require('node:assert/strict');
 const streams = [], listeners = {}, health = {answer: null}; let reloads = 0;
@@ -441,8 +515,14 @@ function fetch(url, options) {
 const answers = body => () => Promise.resolve({json: () => Promise.resolve(body)});
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 """
-        src = harness + shim + "\nlisteners.DOMContentLoaded();\n(async () => {\n" + script + "\n})().catch(e => { console.error(e); process.exitCode = 1; });"
-        result = subprocess.run(["node", "-e", src], capture_output=True, text=True, timeout=30)
+        src = (
+            harness
+            + shim
+            + "\nlisteners.DOMContentLoaded();\n(async () => {\n"
+            + script
+            + "\n})().catch(e => { console.error(e); process.exitCode = 1; });"
+        )
+        result = subprocess.run(["node", "-e", src], capture_output=True, text=True, timeout=30, check=False)
         self.assertEqual(result.returncode, 0, result.stderr)
 
     @unittest.skipUnless(shutil.which("node"), "node not installed")
@@ -489,7 +569,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 
     def test_shim_sets_title_from_status(self):
         out = web_app.render_web_html(_HTML, {})
-        shim = out[out.index(_SHIM_MARK):out.index("</script>", out.index(_SHIM_MARK))]
+        shim = out[out.index(_SHIM_MARK) : out.index("</script>", out.index(_SHIM_MARK))]
         for needle in ("document.title='CrowdGPT'", "p.ev==='status'", r"' \u00b7 CrowdGPT'"):
             self.assertIn(needle, shim)
 
@@ -506,7 +586,7 @@ class ClientHtmlThemeTokens(unittest.TestCase):
     """Every colour comes from a CSS token, so a user theme can restyle the whole page."""
 
     def _style(self):
-        return _TEMPLATE[_TEMPLATE.index("<style>"):_TEMPLATE.index("</style>")]
+        return _TEMPLATE[_TEMPLATE.index("<style>") : _TEMPLATE.index("</style>")]
 
     def test_colour_literals_only_in_token_definitions(self):
         for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", self._style()):
@@ -519,28 +599,35 @@ class ClientHtmlThemeTokens(unittest.TestCase):
 
     def test_graph_reads_colours_from_tokens(self):
         start = _TEMPLATE.index("function drawGraph(")
-        src = _TEMPLATE[start:_TEMPLATE.index("\n", start)]
+        src = _TEMPLATE[start : _TEMPLATE.index("\n", start)]
         self.assertIsNone(_COLOUR.search(src))
         for token in ("--accent", "--grid"):
             self.assertIn(f"'{token}'", src)
         self.assertIn("getComputedStyle", src)
 
 
-_THEME_FUNCS = ("const THEME_TOKENS=", "function readTokens(", "function sanitizeTheme(",
-                "function buildThemePrompt(", "function themePlaceholder(", "function themeApplyMessage(")
+_THEME_FUNCS = (
+    "const THEME_TOKENS=",
+    "function readTokens(",
+    "function sanitizeTheme(",
+    "function buildThemePrompt(",
+    "function themePlaceholder(",
+    "function themeApplyMessage(",
+)
 
 
 def _page_line(prefix):
     start = _TEMPLATE.index(prefix)
-    return _TEMPLATE[start:_TEMPLATE.index("\n", start)]
+    return _TEMPLATE[start : _TEMPLATE.index("\n", start)]
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class ClientHtmlAuthRequests(unittest.TestCase):
     def test_auth_requests_wait_for_result_and_recover_from_transport_failure(self):
         functions = ("async function invokeApi", "function setPendingAuth", "async function submitAuth")
-        src = "\n".join(re.search(rf"^{prefix}\(.*?^}}", _TEMPLATE, re.M | re.S).group()
-                        for prefix in functions)
+        src = "\n".join(
+            re.search(rf"^{prefix}\(.*?^}}", _TEMPLATE, re.MULTILINE | re.DOTALL).group() for prefix in functions
+        )
         script = r"""
 let pendingAuthRequest = null;
 const assert = require('node:assert/strict');
@@ -586,10 +673,14 @@ class ClientHtmlAuthEvents(unittest.TestCase):
     password left Sign in, Create account and Continue anonymously disabled until a restart."""
 
     def _run(self, script):
-        i18n = _TEMPLATE[_TEMPLATE.index("const I18N={"):_TEMPLATE.index("\nlet lang=")]
-        parts = [i18n] + [re.search(rf"^{prefix}\(.*?^}}", _TEMPLATE, re.M | re.S).group()
-                          for prefix in ("function setPendingAuth", "function actionErrorKey")]
-        parts.append(re.search(r"^window\.handleEvent=function\(ev,data\)\{.*?^\};", _TEMPLATE, re.M | re.S).group())
+        i18n = _TEMPLATE[_TEMPLATE.index("const I18N={") : _TEMPLATE.index("\nlet lang=")]
+        parts = [i18n] + [
+            re.search(rf"^{prefix}\(.*?^}}", _TEMPLATE, re.MULTILINE | re.DOTALL).group()
+            for prefix in ("function setPendingAuth", "function actionErrorKey")
+        ]
+        parts.append(
+            re.search(r"^window\.handleEvent=function\(ev,data\)\{.*?^\};", _TEMPLATE, re.MULTILINE | re.DOTALL).group()
+        )
         stubs = r"""
 const assert = require('node:assert/strict');
 let pendingAuthRequest = null, _trainState = 'idle';
@@ -644,7 +735,9 @@ class ClientHtmlLossReset(unittest.TestCase):
     """Stopping or finishing a run clears both live loss datasets so the next run starts blank."""
 
     def _clear_src(self):
-        return re.search(r"^window\.clearLiveLoss=function\(redraw\)\{.*?^\};", _TEMPLATE, re.M | re.S).group()
+        return re.search(
+            r"^window\.clearLiveLoss=function\(redraw\)\{.*?^\};", _TEMPLATE, re.MULTILINE | re.DOTALL
+        ).group()
 
     def test_clear_live_loss_empties_both_charts(self):
         script = r"""
@@ -685,7 +778,7 @@ class ClientHtmlOverlayStop(unittest.TestCase):
     button must be enabled exactly while a run is up, so the user can always leave the wait."""
 
     def test_overlay_stop_enabled_only_while_running(self):
-        src = re.search(r"^function overlayShow\(d\) \{.*?^\}", _TEMPLATE, re.M | re.S).group()
+        src = re.search(r"^function overlayShow\(d\) \{.*?^\}", _TEMPLATE, re.MULTILINE | re.DOTALL).group()
         script = r"""
 const assert = require('node:assert/strict');
 let _trainState = 'running';
@@ -732,16 +825,24 @@ class ClientHtmlUserTheme(unittest.TestCase):
         self.assertEqual(got["css"], ":root{--sans:'Comic Neue',sans-serif}")
 
     def test_hostile_values_dropped(self):
-        for value in ("url(https://x.example/a.png)", "image-set('x.png' 1x)", "expression(alert(1))",
-                      "\\75rl(x)", "</style><script>", "javascript:x", "@import 'x'"):
+        for value in (
+            "url(https://x.example/a.png)",
+            "image-set('x.png' 1x)",
+            "expression(alert(1))",
+            "\\75rl(x)",
+            "</style><script>",
+            "javascript:x",
+            "@import 'x'",
+        ):
             with self.subTest(value=value):
                 got = self._sanitize(":root{--bg:%s}" % value)
                 self.assertNotIn("--bg", got["css"])
                 self.assertGreaterEqual(got["dropped"], 1)
 
     def test_unknown_tokens_properties_and_selectors_dropped(self):
-        got = self._sanitize(":root{--evil:red;color:red;--bg:#000}\n#btn-stop{display:none}\n"
-                             "@import url(x);\nbody{--text:red}")
+        got = self._sanitize(
+            ":root{--evil:red;color:red;--bg:#000}\n#btn-stop{display:none}\n@import url(x);\nbody{--text:red}"
+        )
         self.assertEqual(got["css"], ":root{--bg:#000}")
         self.assertEqual(got["dropped"], 5)
 
@@ -750,7 +851,7 @@ class ClientHtmlUserTheme(unittest.TestCase):
         self.assertEqual(self._sanitize(""), {"css": "", "dropped": 0})
 
     def test_read_tokens_from_page_style(self):
-        style = _TEMPLATE[_TEMPLATE.index("<style>") + 7:_TEMPLATE.index("</style>")]
+        style = _TEMPLATE[_TEMPLATE.index("<style>") + 7 : _TEMPLATE.index("</style>")]
         got = self._js(f"readTokens({json.dumps(style)})")
         self.assertEqual(got["--bg"], ["#fff", "#1a1a1e"])
         self.assertEqual(got["--r"], ["6px", "6px"])
@@ -763,8 +864,17 @@ class ClientHtmlUserTheme(unittest.TestCase):
 
     def test_prompt_lists_tokens_rules_and_wish(self):
         prompt = self._js("buildThemePrompt('ocean blues',{'--bg':['#fff','#000'],'--accent':['#0a0','#0f0']})")
-        for needle in ("--bg", "#fff", "#000", "--accent", "page background",
-                       ":root", "body.dark", "url(", "ocean blues"):
+        for needle in (
+            "--bg",
+            "#fff",
+            "#000",
+            "--accent",
+            "page background",
+            ":root",
+            "body.dark",
+            "url(",
+            "ocean blues",
+        ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, prompt)
 
@@ -772,7 +882,7 @@ class ClientHtmlUserTheme(unittest.TestCase):
         self.assertIn("___", self._js("buildThemePrompt('',{'--bg':['#fff','#000']})"))
 
     def _i18n_js(self, expr):
-        i18n = _TEMPLATE[_TEMPLATE.index("const I18N={"):_TEMPLATE.index("const THEME_TOKENS=")]
+        i18n = _TEMPLATE[_TEMPLATE.index("const I18N={") : _TEMPLATE.index("const THEME_TOKENS=")]
         src = i18n + "\n".join(_page_line(p) for p in _THEME_FUNCS)
         out = _node_eval(f"{src}\nprocess.stdout.write(JSON.stringify({expr}))")
         self.assertEqual(out.returncode, 0, out.stderr)
@@ -857,8 +967,9 @@ class ClientHtmlFavicon(unittest.TestCase):
                 self.assertEqual(self._js(expr), want)
 
     def _draw(self, state, glyph=""):
-        return self._js(f"(()=>{{const c=fakeCtx();drawFavicon(c,64,{state},{_FAV_COLOURS},{json.dumps(glyph)});"
-                        "return c.ops})()")
+        return self._js(
+            f"(()=>{{const c=fakeCtx();drawFavicon(c,64,{state},{_FAV_COLOURS},{json.dumps(glyph)});return c.ops}})()"
+        )
 
     def _progress_path(self, frac):
         ops = self._draw(f"{{ring:'accent',frac:{frac}}}")
@@ -877,6 +988,7 @@ class ClientHtmlFavicon(unittest.TestCase):
     def test_progress_length_follows_fraction(self):
         def length(path):
             return sum(math.dist(a, b) for a, b in zip(path, path[1:]))
+
         full = length(self._progress_path(1))
         for frac in (0.05, 0.25, 0.5, 0.7, 0.97):
             with self.subTest(frac=frac):
@@ -912,15 +1024,31 @@ class ClientHtmlFaviconChoice(unittest.TestCase):
     """The user's tab icon is one emoji, up to two letters, or a small PNG the page drew itself."""
 
     def _js(self, expr):
-        src = "\n".join(_page_line(p) for p in ("function faviconState(", "function drawFavicon(",
-                                                 "function sanitizeGlyph(", "function parseFaviconPref("))
+        src = "\n".join(
+            _page_line(p)
+            for p in (
+                "function faviconState(",
+                "function drawFavicon(",
+                "function sanitizeGlyph(",
+                "function parseFaviconPref(",
+            )
+        )
         out = _node_eval(f"{src}\n{_FAKE_CTX}\nprocess.stdout.write(JSON.stringify({expr}))")
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
 
     def test_glyph(self):
-        cases = {"C": "C", " 🧠 ": "🧠", "AB": "AB", "ABC": "AB", "👍🏽x": "👍🏽", "👨‍👩‍👧": "👨‍👩‍👧",
-                 "\u0007A": "A", "": "", "   ": ""}
+        cases = {
+            "C": "C",
+            " 🧠 ": "🧠",
+            "AB": "AB",
+            "ABC": "AB",
+            "👍🏽x": "👍🏽",
+            "👨‍👩‍👧": "👨‍👩‍👧",
+            "\u0007A": "A",
+            "": "",
+            "   ": "",
+        }
         for raw, want in cases.items():
             with self.subTest(raw=raw):
                 self.assertEqual(self._js(f"sanitizeGlyph({json.dumps(raw)})"), want)
@@ -935,17 +1063,26 @@ class ClientHtmlFaviconChoice(unittest.TestCase):
         self.assertEqual(self._pref(json.dumps({"type": "image", "value": png})), {"type": "image", "value": png})
 
     def test_bad_prefs_rejected(self):
-        for raw in (None, "", "not json", "[]", '{"type":"emoji","value":""}', '{"type":"other","value":"x"}',
-                    '{"type":"image","value":"data:image/svg+xml;base64,PHN2Zz4="}',
-                    '{"type":"image","value":"javascript:alert(1)"}',
-                    '{"type":"image","value":"data:image/png;base64,<b>"}',
-                    json.dumps({"type": "image", "value": "data:image/png;base64," + "A" * 20000})):
+        for raw in (
+            None,
+            "",
+            "not json",
+            "[]",
+            '{"type":"emoji","value":""}',
+            '{"type":"other","value":"x"}',
+            '{"type":"image","value":"data:image/svg+xml;base64,PHN2Zz4="}',
+            '{"type":"image","value":"javascript:alert(1)"}',
+            '{"type":"image","value":"data:image/png;base64,<b>"}',
+            json.dumps({"type": "image", "value": "data:image/png;base64," + "A" * 20000}),
+        ):
             with self.subTest(raw=raw):
                 self.assertIsNone(self._pref(raw))
 
     def test_image_glyph_drawn_clipped_without_text(self):
-        ops = self._js("(()=>{const c=fakeCtx();drawFavicon(c,64,{ring:'accent',frac:0.5},"
-                       f"{_FAV_COLOURS},{{src:'pic'}});return c.ops}})()")
+        ops = self._js(
+            "(()=>{const c=fakeCtx();drawFavicon(c,64,{ring:'accent',frac:0.5},"
+            f"{_FAV_COLOURS},{{src:'pic'}});return c.ops}})()"
+        )
         kinds = [o["op"] for o in ops]
         self.assertNotIn("text", kinds)
         self.assertIn({"op": "image", "src": "pic"}, ops)
@@ -954,14 +1091,14 @@ class ClientHtmlFaviconChoice(unittest.TestCase):
 
 class ClientHtmlFaviconWiring(unittest.TestCase):
     def test_icon_link_in_head(self):
-        head = _TEMPLATE[:_TEMPLATE.index("</head>")]
+        head = _TEMPLATE[: _TEMPLATE.index("</head>")]
         self.assertRegex(head, r'<link rel="icon" id="favicon"[^>]*>')
 
     def test_events_reach_the_icon(self):
         self.assertIn("const _pageHandleEvent=window.handleEvent;", _TEMPLATE)
 
     def test_choice_controls_in_panel(self):
-        panel = _TEMPLATE[_TEMPLATE.index('id="look-overlay"'):_TEMPLATE.index('id="motd-overlay"')]
+        panel = _TEMPLATE[_TEMPLATE.index('id="look-overlay"') : _TEMPLATE.index('id="motd-overlay"')]
         for el_id in ("fav-emoji", "fav-file", "fav-clear", "fav-preview"):
             with self.subTest(el_id=el_id):
                 self.assertIn(f'id="{el_id}"', panel)
@@ -972,7 +1109,7 @@ class ClientHtmlFaviconWiring(unittest.TestCase):
 
     def test_strings_in_every_language(self):
         for lang in ("en", "fr", "es", "de", "tr"):
-            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.M).group(0)
+            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.MULTILINE).group(0)
             for key in ("fav_label", "fav_choose", "fav_clear", "fav_bad_file"):
                 with self.subTest(lang=lang, key=key):
                     self.assertIn(f"{key}:", table)
@@ -983,12 +1120,22 @@ class ClientHtmlFaviconWiring(unittest.TestCase):
 
 
 class ClientHtmlLookPanel(unittest.TestCase):
-    KEYS = ("look_title", "look_sub", "look_apply", "look_reset", "look_copy", "look_copied", "look_dropped",
-            "look_saved_light", "look_saved_dark", "look_btn")
+    KEYS = (
+        "look_title",
+        "look_sub",
+        "look_apply",
+        "look_reset",
+        "look_copy",
+        "look_copied",
+        "look_dropped",
+        "look_saved_light",
+        "look_saved_dark",
+        "look_btn",
+    )
     LANGS = ("en", "fr", "es", "de", "tr")
 
     def test_header_button_next_to_theme_toggle(self):
-        header = _TEMPLATE[_TEMPLATE.index("<header"):_TEMPLATE.index("</header>")]
+        header = _TEMPLATE[_TEMPLATE.index("<header") : _TEMPLATE.index("</header>")]
         self.assertLess(header.index('id="btn-look"'), header.index('id="theme-toggle"'))
 
     def test_panel_markup(self):
@@ -1004,14 +1151,14 @@ class ClientHtmlLookPanel(unittest.TestCase):
 
     def test_strings_in_every_language(self):
         for lang in self.LANGS:
-            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.M).group(0)
+            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.MULTILINE).group(0)
             for key in self.KEYS:
                 with self.subTest(lang=lang, key=key):
                     self.assertIn(f"{key}:", table)
 
     def test_help_names_both_selectors_in_every_language(self):
         for lang in self.LANGS:
-            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.M).group(0)
+            table = re.search(rf"^{lang}:\{{.*\}},?$", _TEMPLATE, re.MULTILINE).group(0)
             help_text = re.search(r'look_sub:"([^"]*)"', table)
             with self.subTest(lang=lang):
                 self.assertIsNotNone(help_text)
@@ -1035,8 +1182,11 @@ class ImportWebStack(unittest.TestCase):
 
         def restore():
             for name, orig in saved.items():
-                if orig is missing: sys.modules.pop(name, None)
-                else: sys.modules[name] = orig
+                if orig is missing:
+                    sys.modules.pop(name, None)
+                else:
+                    sys.modules[name] = orig
+
         self.addCleanup(restore)
 
     def test_raises_clear_error_without_web_stack(self):
@@ -1054,6 +1204,7 @@ WEB_MODULE = "crowdgpt.client.app.web"
 
 class ImportCrowdWeb(unittest.TestCase):
     """A broken or missing web UI module must not stop the client from starting."""
+
     def setUp(self):
         missing = object()
         saved = sys.modules.get(WEB_MODULE, missing)
@@ -1062,16 +1213,22 @@ class ImportCrowdWeb(unittest.TestCase):
         # `from crowdgpt.client.app import web` is satisfied by the attribute on the package once anything imported it.
         package = sys.modules.get(WEB_MODULE.rpartition(".")[0])
         had = getattr(package, "web", missing)
-        if had is not missing: del package.web
+        if had is not missing:
+            del package.web
 
         def restore():
-            if saved is missing: sys.modules.pop(WEB_MODULE, None)
-            else: sys.modules[WEB_MODULE] = saved
-            if had is not missing: package.web = had
+            if saved is missing:
+                sys.modules.pop(WEB_MODULE, None)
+            else:
+                sys.modules[WEB_MODULE] = saved
+            if had is not missing:
+                package.web = had
+
         self.addCleanup(restore)
 
     def test_client_runs_without_crowd_web(self):
         from unittest import mock
+
         mod, tmp = _load_client()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         with mock.patch("sys.argv", ["client.py", "--headless"]):
@@ -1081,15 +1238,35 @@ class ImportCrowdWeb(unittest.TestCase):
             mod.web_runner._import_crowd_web()
 
     def test_client_has_no_web_code_left(self):
-        for name in ("WebSink", "WebServer", "create_web_app", "render_web_html", "resolve_web_config",
-                     "resolve_web_token", "is_loopback", "auth_required", "web_url", "_import_web_stack"):
+        for name in (
+            "WebSink",
+            "WebServer",
+            "create_web_app",
+            "render_web_html",
+            "resolve_web_config",
+            "resolve_web_token",
+            "is_loopback",
+            "auth_required",
+            "web_url",
+            "_import_web_stack",
+        ):
             self.assertFalse(hasattr(client, name), name)
         # ... nor in any module client.py imports: the web code is only loaded for --web.
         loaded = [m for m in vars(client).values() if getattr(m, "__name__", "").startswith("crowdgpt.client.")]
         self.assertGreater(len(loaded), 100)
         for module in loaded:
-            for name in ("WebSink", "WebServer", "create_web_app", "render_web_html", "resolve_web_config",
-                         "resolve_web_token", "is_loopback", "auth_required", "web_url", "_import_web_stack"):
+            for name in (
+                "WebSink",
+                "WebServer",
+                "create_web_app",
+                "render_web_html",
+                "resolve_web_config",
+                "resolve_web_token",
+                "is_loopback",
+                "auth_required",
+                "web_url",
+                "_import_web_stack",
+            ):
                 self.assertFalse(hasattr(module, name), f"{module.__name__}.{name}")
 
 
@@ -1101,13 +1278,15 @@ class _FakeApi:
 
 
 class _Alive:
-    def is_alive(self): return True
+    def is_alive(self):
+        return True
 
 
 @unittest.skipUnless(_HAVE_WEB, "needs fastapi, uvicorn and httpx")
 class WebApp(unittest.TestCase):
     def _client(self, api=None):
         from fastapi.testclient import TestClient
+
         app = web_app.create_web_app(api or _FakeApi(), {"html": "<html>page</html>"})
         return TestClient(app)
 
@@ -1123,23 +1302,27 @@ class WebApp(unittest.TestCase):
         self.assertEqual(r.json(), {"ok": True, "status": "idle"})
 
     def test_healthz_running(self):
-        api = _FakeApi(); api.thread = _Alive()
+        api = _FakeApi()
+        api.thread = _Alive()
         self.assertEqual(self._client(api).get("/healthz").json(), {"ok": True, "status": "running"})
 
     def test_healthz_names_the_process_when_it_has_a_boot_id(self):
         from fastapi.testclient import TestClient
+
         app = web_app.create_web_app(_FakeApi(), {"html": "<html>page</html>", "boot": "abc123"})
         self.assertEqual(TestClient(app).get("/healthz").json(), {"ok": True, "status": "idle", "boot": "abc123"})
 
     def _healthz_after_status(self, api, status):
         from fastapi.testclient import TestClient
+
         sink = web_sink.WebSink()
         with TestClient(web_app.create_web_app(api, {"html": "<html>page</html>", "sink": sink})) as c:
             sink.send("status", status)
             return c.get("/healthz").json()
 
     def test_healthz_reports_last_status_event(self):
-        api = _FakeApi(); api.thread = _Alive()
+        api = _FakeApi()
+        api.thread = _Alive()
         self.assertEqual(self._healthz_after_status(api, "training"), {"ok": True, "status": "training"})
 
     def test_healthz_idle_when_thread_died_after_status(self):
@@ -1154,36 +1337,77 @@ class WebApp(unittest.TestCase):
 
 class _RecordingApi(_FakeApi):
     """Every page-facing Api method, recording its calls; plus private ones that must stay unreachable."""
-    def __init__(self): self.calls = []
-    def _rec(self, name, *a): self.calls.append((name, a))
-    def get_backends(self): self._rec("get_backends")
-    def set_gpu(self, idx): self._rec("set_gpu", idx)
-    def set_vram(self, gb): self._rec("set_vram", gb)
-    def set_backend(self, backend_name): self._rec("set_backend", backend_name)
-    def login(self, s, u, p, remember=False): self._rec("login", s, u, p, remember)
-    def register(self, s, u, email, p, remember=False): self._rec("register", s, u, email, p, remember)
-    def login_anon(self): self._rec("login_anon")
-    def start(self): self._rec("start")
-    def stop(self): self._rec("stop")
-    def stop_after_current(self): self._rec("stop_after_current")
-    def logout(self): self._rec("logout")
-    def emit(self, ev, data): self._rec("emit", ev, data)
-    def _rs(self): self._rec("_rs")
-    def _do_login(self, *a): self._rec("_do_login", *a)
+
+    def __init__(self):
+        self.calls = []
+
+    def _rec(self, name, *a):
+        self.calls.append((name, a))
+
+    def get_backends(self):
+        self._rec("get_backends")
+
+    def set_gpu(self, idx):
+        self._rec("set_gpu", idx)
+
+    def set_vram(self, gb):
+        self._rec("set_vram", gb)
+
+    def set_backend(self, backend_name):
+        self._rec("set_backend", backend_name)
+
+    def login(self, s, u, p, remember=False):
+        self._rec("login", s, u, p, remember)
+
+    def register(self, s, u, email, p, remember=False):
+        self._rec("register", s, u, email, p, remember)
+
+    def login_anon(self):
+        self._rec("login_anon")
+
+    def start(self):
+        self._rec("start")
+
+    def stop(self):
+        self._rec("stop")
+
+    def stop_after_current(self):
+        self._rec("stop_after_current")
+
+    def logout(self):
+        self._rec("logout")
+
+    def emit(self, ev, data):
+        self._rec("emit", ev, data)
+
+    def _rs(self):
+        self._rec("_rs")
+
+    def _do_login(self, *a):
+        self._rec("_do_login", *a)
 
 
 @unittest.skipUnless(_HAVE_WEB, "needs fastapi, uvicorn and httpx")
 class WebApiDispatch(unittest.TestCase):
     def setUp(self):
         from fastapi.testclient import TestClient
+
         self.api = _RecordingApi()
         self.c = TestClient(web_app.create_web_app(self.api, {"html": "x"}))
 
     def test_allowed_calls_arrive_with_args(self):
         cases = [
-            ("get_backends", []), ("set_gpu", [1]), ("set_vram", [6.5]), ("set_backend", ["cpu"]),
-            ("login", ["https://s", "u", "pw", True]), ("register", ["https://s", "u", "e@x", "pw"]),
-            ("login_anon", []), ("start", []), ("stop", []), ("stop_after_current", []), ("logout", []),
+            ("get_backends", []),
+            ("set_gpu", [1]),
+            ("set_vram", [6.5]),
+            ("set_backend", ["cpu"]),
+            ("login", ["https://s", "u", "pw", True]),
+            ("register", ["https://s", "u", "e@x", "pw"]),
+            ("login_anon", []),
+            ("start", []),
+            ("stop", []),
+            ("stop_after_current", []),
+            ("logout", []),
         ]
         for name, args in cases:
             with self.subTest(name=name):
@@ -1191,7 +1415,7 @@ class WebApiDispatch(unittest.TestCase):
                 r = self.c.post(f"/api/{name}", json=args)
                 self.assertEqual(r.status_code, 204)
                 self.assertEqual(self.api.calls[0][0], name)
-                self.assertEqual(list(self.api.calls[0][1][:len(args)]), args)
+                self.assertEqual(list(self.api.calls[0][1][: len(args)]), args)
 
     def test_unlisted_names_are_404(self):
         for name in ("_rs", "_do_login", "emit", "nope", "__init__"):
@@ -1223,6 +1447,7 @@ _TOKEN = "t" * 20 + "-good"
 class WebTokenAuth(unittest.TestCase):
     def _client(self, token=_TOKEN):
         from fastapi.testclient import TestClient
+
         self.api = _RecordingApi()
         opts = {"html": "<html>page</html>", "sink": web_sink.WebSink(), "token": token}
         return TestClient(web_app.create_web_app(self.api, opts))
@@ -1306,11 +1531,14 @@ class WebTokenAuth(unittest.TestCase):
 class WebAllowedHosts(unittest.TestCase):
     def _hosts(self, bind, extra=(), route=None):
         from unittest import mock
+
         infos = [(None, None, None, "", ("192.168.1.20", 0)), (None, None, None, "", ("fe80::1", 0, 0, 0))]
-        with mock.patch.object(web_hosts.socket, "gethostname", return_value="Box"), \
-                mock.patch.object(web_hosts.socket, "getfqdn", return_value="box.lan"), \
-                mock.patch.object(web_hosts.socket, "getaddrinfo", return_value=infos), \
-                mock.patch.object(web_hosts, "_route_address", return_value=route):
+        with (
+            mock.patch.object(web_hosts.socket, "gethostname", return_value="Box"),
+            mock.patch.object(web_hosts.socket, "getfqdn", return_value="box.lan"),
+            mock.patch.object(web_hosts.socket, "getaddrinfo", return_value=infos),
+            mock.patch.object(web_hosts, "_route_address", return_value=route),
+        ):
             return web_hosts.web_allowed_hosts(bind, extra)
 
     def test_wildcard_bind_adds_default_route_address(self):
@@ -1326,8 +1554,9 @@ class WebAllowedHosts(unittest.TestCase):
     def test_wildcard_binds_add_hostname_and_interfaces(self):
         for bind in ("0.0.0.0", "::", "[::]"):
             with self.subTest(bind=bind):
-                self.assertEqual(self._hosts(bind), {"localhost", "127.0.0.1", "::1", "box", "box.lan",
-                                                     "192.168.1.20", "fe80::1"})
+                self.assertEqual(
+                    self._hosts(bind), {"localhost", "127.0.0.1", "::1", "box", "box.lan", "192.168.1.20", "fe80::1"}
+                )
 
     def test_extra_hosts_and_star(self):
         self.assertIn("stats.example.com", self._hosts("127.0.0.1", ("stats.example.com",)))
@@ -1336,15 +1565,19 @@ class WebAllowedHosts(unittest.TestCase):
     def test_lookup_failure_keeps_names(self):
         import socket
         from unittest import mock
-        with mock.patch.object(web_hosts.socket, "gethostname", return_value="box"), \
-                mock.patch.object(web_hosts.socket, "getfqdn", return_value="box"), \
-                mock.patch.object(web_hosts.socket, "getaddrinfo", side_effect=socket.gaierror), \
-                mock.patch.object(web_hosts, "_route_address", return_value=None):
+
+        with (
+            mock.patch.object(web_hosts.socket, "gethostname", return_value="box"),
+            mock.patch.object(web_hosts.socket, "getfqdn", return_value="box"),
+            mock.patch.object(web_hosts.socket, "getaddrinfo", side_effect=socket.gaierror),
+            mock.patch.object(web_hosts, "_route_address", return_value=None),
+        ):
             self.assertEqual(web_hosts.web_allowed_hosts("0.0.0.0", ()), {"localhost", "127.0.0.1", "::1", "box"})
 
     def test_route_address_failure_is_none(self):
         import socket
         from unittest import mock
+
         with mock.patch.object(web_hosts.socket, "socket", side_effect=socket.error):
             self.assertIsNone(web_hosts._route_address())
 
@@ -1353,6 +1586,7 @@ class WebAllowedHosts(unittest.TestCase):
 class WebHostOriginChecks(unittest.TestCase):
     def _client(self, allowed=frozenset({"localhost", "127.0.0.1", "::1"}), base="http://127.0.0.1:8765", **extra):
         from fastapi.testclient import TestClient
+
         self.api = _RecordingApi()
         opts = {"html": "x", "allowed_hosts": allowed, **extra}
         return TestClient(web_app.create_web_app(self.api, opts), base_url=base)
@@ -1404,6 +1638,7 @@ class WebServerThread(unittest.TestCase):
         import json
         import time
         import urllib.request
+
         app = web_app.create_web_app(_FakeApi(), {"html": "x"})
         srv = cw.WebServer(app, "127.0.0.1", 0)
         host, port = srv.start(timeout=5)[:2]
@@ -1420,6 +1655,7 @@ class WebServerThread(unittest.TestCase):
     def test_stop_closes_open_event_stream(self):
         import time
         import urllib.request
+
         sink = web_sink.WebSink()
         srv = cw.WebServer(web_app.create_web_app(_FakeApi(), {"html": "x", "sink": sink}), "127.0.0.1", 0)
         port = srv.start(timeout=5)[1]
@@ -1431,12 +1667,15 @@ class WebServerThread(unittest.TestCase):
             srv.stop(timeout=8)
         self.assertLess(time.monotonic() - t0, 1)
         self.assertFalse(srv.thread.is_alive())
-        while stream.read1(4096): pass  # a clean end returns b""; a cut stream raises IncompleteRead
+        while stream.read1(4096):
+            pass  # a clean end returns b""; a cut stream raises IncompleteRead
         self.assertEqual(sink.subscriber_count(), 0)
 
     def test_sink_close_ends_streams(self):
-        loop = _LoopThread(); self.addCleanup(loop.close)
-        sink = web_sink.WebSink(); sink.bind(loop.loop)
+        loop = _LoopThread()
+        self.addCleanup(loop.close)
+        sink = web_sink.WebSink()
+        sink.bind(loop.loop)
         q = loop.run(_subscribe(sink))
         sink.close()
         self.assertIsNone(loop.run(asyncio.wait_for(q.get(), 1)))
@@ -1445,6 +1684,7 @@ class WebServerThread(unittest.TestCase):
 def _frames(raw):
     """(id, payload) per SSE frame string."""
     import json
+
     out = []
     for frame in raw:
         lines = dict(line.split(": ", 1) for line in frame.strip().split("\n"))
@@ -1468,22 +1708,28 @@ class WebSinkFanOut(unittest.TestCase):
         sink = web_sink.WebSink()
         sink.bind(self.lt.loop)
         a, b = self.lt.run(_subscribe(sink)), self.lt.run(_subscribe(sink))
-        for i in range(5): sink.send("log", f"line {i}")  # from this thread, not the loop's
+        for i in range(5):
+            sink.send("log", f"line {i}")  # from this thread, not the loop's
         sink.send("stats", {"loss": 1.5})
-        want = [(i + 1, {"ev": "log", "data": f"line {i}"}) for i in range(5)] + [(6, {"ev": "stats", "data": {"loss": 1.5}})]
+        want = [(i + 1, {"ev": "log", "data": f"line {i}"}) for i in range(5)] + [
+            (6, {"ev": "stats", "data": {"loss": 1.5}})
+        ]
         self.assertEqual(_frames(self.lt.run(_drain(a))), want)
         self.assertEqual(_frames(self.lt.run(_drain(b))), want)
 
     def test_stalled_subscriber_drops_oldest_and_blocks_nobody(self):
         import time
+
         sink = web_sink.WebSink(queue_size=4)
         sink.bind(self.lt.loop)
         stalled, live = self.lt.run(_subscribe(sink)), self.lt.run(_subscribe(sink))
         t0 = time.monotonic()
-        for i in range(100): sink.send("log", i)
+        for i in range(100):
+            sink.send("log", i)
         self.assertLess(time.monotonic() - t0, 1.0)
         self.assertEqual([p["data"] for _, p in _frames(self.lt.run(_drain(live)))], [96, 97, 98, 99])
-        for i in range(100, 103): sink.send("log", i)
+        for i in range(100, 103):
+            sink.send("log", i)
         self.assertEqual([p["data"] for _, p in _frames(self.lt.run(_drain(live)))], [100, 101, 102])
         self.assertEqual([p["data"] for _, p in _frames(self.lt.run(_drain(stalled)))], [99, 100, 101, 102])
 
@@ -1498,11 +1744,13 @@ class WebSinkFanOut(unittest.TestCase):
         self.assertEqual(self.lt.run(_drain(q)), [])
 
 
-async def _backlog(sink, last_id): return sink.backlog(last_id)
+async def _backlog(sink, last_id):
+    return sink.backlog(last_id)
 
 
 class WebSinkReplay(unittest.TestCase):
     """Late joiners get the state snapshot and log tail; reconnects get only what they missed."""
+
     def setUp(self):
         self.lt = _LoopThread()
         self.addCleanup(self.lt.close)
@@ -1517,36 +1765,51 @@ class WebSinkReplay(unittest.TestCase):
 
     def test_late_join_gets_state_and_log_tail_in_order(self):
         sink = self._sink()
-        sink.send("login_success", {"username": "alice"})   # 1
-        sink.send("log", "a")                                # 2
-        sink.send("status", "training")                      # 3
-        sink.send("login_error", {"code": "network"})        # 4: transient, not replayed
-        sink.send("stats", {"loss": 2.0})                    # 5
-        sink.send("log", "b")                                # 6
-        self.assertEqual(self._replay(sink), [
-            (1, {"ev": "login_success", "data": {"username": "alice"}}),
-            (2, {"ev": "log", "data": "a"}),
-            (3, {"ev": "status", "data": "training"}),
-            (5, {"ev": "stats", "data": {"loss": 2.0}}),
-            (6, {"ev": "log", "data": "b"}),
-        ])
+        sink.send("login_success", {"username": "alice"})  # 1
+        sink.send("log", "a")  # 2
+        sink.send("status", "training")  # 3
+        sink.send("login_error", {"code": "network"})  # 4: transient, not replayed
+        sink.send("stats", {"loss": 2.0})  # 5
+        sink.send("log", "b")  # 6
+        self.assertEqual(
+            self._replay(sink),
+            [
+                (1, {"ev": "login_success", "data": {"username": "alice"}}),
+                (2, {"ev": "log", "data": "a"}),
+                (3, {"ev": "status", "data": "training"}),
+                (5, {"ev": "stats", "data": {"loss": 2.0}}),
+                (6, {"ev": "log", "data": "b"}),
+            ],
+        )
 
     def test_latest_event_per_state_group(self):
         sink = self._sink()
-        for ev, data in [("status", "idle"), ("login_success", {"username": "a"}), ("stats", {"loss": 3}),
-                         ("overlay_show", {"title": "x"}), ("started", {}), ("status", "training"),
-                         ("cal_stats", {"loss": 2}), ("logged_out", {}), ("overlay_hide", {}), ("stopped", {})]:
+        for ev, data in [
+            ("status", "idle"),
+            ("login_success", {"username": "a"}),
+            ("stats", {"loss": 3}),
+            ("overlay_show", {"title": "x"}),
+            ("started", {}),
+            ("status", "training"),
+            ("cal_stats", {"loss": 2}),
+            ("logged_out", {}),
+            ("overlay_hide", {}),
+            ("stopped", {}),
+        ]:
             sink.send(ev, data)
-        self.assertEqual([p["ev"] for _, p in self._replay(sink)],
-                         ["status", "cal_stats", "logged_out", "overlay_hide", "stopped"])
+        self.assertEqual(
+            [p["ev"] for _, p in self._replay(sink)], ["status", "cal_stats", "logged_out", "overlay_hide", "stopped"]
+        )
 
     def test_overview_snapshot_replays_until_logged_out(self):
         sink = self._sink()
         sink.send("dash", {"v": 1, "n": 1})
         sink.send("gpu_live", {"temp_c": 60})
         sink.send("dash", {"v": 1, "n": 2})
-        self.assertEqual([(p["ev"], p["data"]) for _, p in self._replay(sink)],
-                         [("gpu_live", {"temp_c": 60}), ("dash", {"v": 1, "n": 2})])
+        self.assertEqual(
+            [(p["ev"], p["data"]) for _, p in self._replay(sink)],
+            [("gpu_live", {"temp_c": 60}), ("dash", {"v": 1, "n": 2})],
+        )
         sink.send("logged_out", {})
         self.assertEqual([p["ev"] for _, p in self._replay(sink)], ["gpu_live", "logged_out"])
 
@@ -1562,23 +1825,27 @@ class WebSinkReplay(unittest.TestCase):
 
     def test_resume_gets_only_what_was_missed(self):
         sink = self._sink()
-        sink.send("status", "training")      # 1
-        sink.send("log", "seen")              # 2
-        sink.send("stats", {"loss": 3})       # 3: the browser saw up to here
-        sink.send("log", "missed")            # 4
-        sink.send("stats", {"loss": 2})       # 5
-        self.assertEqual(self._replay(sink, 3), [
-            (4, {"ev": "log", "data": "missed"}),
-            (5, {"ev": "stats", "data": {"loss": 2}}),
-        ])
+        sink.send("status", "training")  # 1
+        sink.send("log", "seen")  # 2
+        sink.send("stats", {"loss": 3})  # 3: the browser saw up to here
+        sink.send("log", "missed")  # 4
+        sink.send("stats", {"loss": 2})  # 5
+        self.assertEqual(
+            self._replay(sink, 3),
+            [
+                (4, {"ev": "log", "data": "missed"}),
+                (5, {"ev": "stats", "data": {"loss": 2}}),
+            ],
+        )
         self.assertEqual(self._replay(sink, 5), [])
 
     def test_resume_past_ring_buffer_gets_snapshot(self):
         sink = self._sink(log_size=3)
-        sink.send("status", "training")                  # 1
-        for i in range(6): sink.send("log", i)            # 2..7; 2..4 leave the ring
+        sink.send("status", "training")  # 1
+        for i in range(6):
+            sink.send("log", i)  # 2..7; 2..4 leave the ring
         snap = [(1, {"ev": "status", "data": "training"})] + [(n, {"ev": "log", "data": n - 2}) for n in (5, 6, 7)]
-        self.assertEqual(self._replay(sink, 2), snap)    # 3 and 4 are gone
+        self.assertEqual(self._replay(sink, 2), snap)  # 3 and 4 are gone
         self.assertEqual(self._replay(sink, 4), snap[1:])  # nothing after 4 was lost
 
     def test_unknown_last_id_gets_snapshot(self):
@@ -1586,12 +1853,13 @@ class WebSinkReplay(unittest.TestCase):
         sink.send("status", "training")
         sink.send("log", "x")
         snap = self._replay(sink)
-        self.assertEqual(self._replay(sink, 99), snap)   # ahead of the sink: a server restart
+        self.assertEqual(self._replay(sink, 99), snap)  # ahead of the sink: a server restart
         self.assertEqual(len(snap), 2)
 
     def test_log_ring_holds_500_lines(self):
         sink = self._sink()
-        for i in range(600): sink.send("log", i)
+        for i in range(600):
+            sink.send("log", i)
         tail = self._replay(sink)
         self.assertEqual([p["data"] for _, p in tail], list(range(100, 600)))
 
@@ -1600,14 +1868,17 @@ class WebSinkReplay(unittest.TestCase):
 class WebEventsStream(unittest.TestCase):
     def _wait(self, cond, timeout=5):
         import time
+
         deadline = time.monotonic() + timeout
         while not cond():
-            if time.monotonic() > deadline: self.fail("condition not met in time")
+            if time.monotonic() > deadline:
+                self.fail("condition not met in time")
             time.sleep(0.02)
 
     def test_stream_frames_heartbeat_and_disconnect(self):
         import json
         import urllib.request
+
         sink = web_sink.WebSink()
         app = web_app.create_web_app(_FakeApi(), {"html": "x", "sink": sink, "heartbeat": 0.1})
         srv = cw.WebServer(app, "127.0.0.1", 0)
@@ -1622,7 +1893,8 @@ class WebEventsStream(unittest.TestCase):
         lines = []
         while len(lines) < 2:
             line = r.readline().decode()
-            if line.startswith(":") or line == "\n": continue
+            if line.startswith(":") or line == "\n":
+                continue
             lines.append(line.rstrip("\n"))
         self.assertEqual(lines[0], "id: 1")
         self.assertEqual(json.loads(lines[1].removeprefix("data: ")), {"ev": "status", "data": "training"})
@@ -1633,32 +1905,39 @@ class WebEventsStream(unittest.TestCase):
         """The next n event frames; heartbeats keep the socket alive, so the deadline is ours."""
         import json
         import time
+
         deadline = time.monotonic() + timeout
         out, cur = [], {}
         while len(out) < n:
-            if time.monotonic() > deadline: self.fail(f"got {out} before the deadline, wanted {n} frames")
+            if time.monotonic() > deadline:
+                self.fail(f"got {out} before the deadline, wanted {n} frames")
             line = r.readline().decode().rstrip("\n")
-            if line.startswith(":"): continue
-            if line == "":
-                if cur: out.append((int(cur["id"]), json.loads(cur["data"]))); cur = {}
+            if line.startswith(":"):
                 continue
-            k, v = line.split(": ", 1); cur[k] = v
+            if line == "":
+                if cur:
+                    out.append((int(cur["id"]), json.loads(cur["data"])))
+                    cur = {}
+                continue
+            k, v = line.split(": ", 1)
+            cur[k] = v
         return out
 
     def test_stream_replays_from_last_event_id(self):
         import urllib.request
+
         sink = web_sink.WebSink()
         app = web_app.create_web_app(_FakeApi(), {"html": "x", "sink": sink, "heartbeat": 0.1})
         srv = cw.WebServer(app, "127.0.0.1", 0)
         port = srv.start(timeout=5)[1]
         self.addCleanup(srv.stop)
-        sink.send("status", "training")   # 1
-        sink.send("log", "seen")           # 2
-        sink.send("log", "missed")         # 3
+        sink.send("status", "training")  # 1
+        sink.send("log", "seen")  # 2
+        sink.send("log", "missed")  # 3
         url = f"http://127.0.0.1:{port}/events"
         with urllib.request.urlopen(urllib.request.Request(url, headers={"Last-Event-ID": "2"}), timeout=5) as r:
             self.assertEqual(self._read_frames(r, 1), [(3, {"ev": "log", "data": "missed"})])
-            sink.send("log", "live")       # 4
+            sink.send("log", "live")  # 4
             self.assertEqual(self._read_frames(r, 1), [(4, {"ev": "log", "data": "live"})])
         with urllib.request.urlopen(urllib.request.Request(url, headers={"Last-Event-ID": "junk"}), timeout=5) as r:
             self.assertEqual([i for i, _ in self._read_frames(r, 4)], [1, 2, 3, 4])

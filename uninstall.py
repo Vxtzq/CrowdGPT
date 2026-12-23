@@ -21,6 +21,7 @@ Usage
 
 Exit codes: 0 removed or nothing to do, 1 user cancelled, 2 refused (unrecognised app dir).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -31,7 +32,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 IS_WIN = sys.platform.startswith("win")
@@ -47,8 +47,7 @@ KEEP_ON_DATA = ("checkpoints", "logs")
 # survives, so the marker must too, and so must the script plus its command, otherwise
 # the kept checkpoints can only be deleted by hand. uninstall-quiet.bat and icon.ico are
 # Windows-only: the Add/Remove entry stays on --keep-data so Settings > Apps can finish too.
-KEEP_TO_FINISH = (".installed-version", "uninstall.py",
-                  "uninstall-quiet.bat", "icon.ico")
+KEEP_TO_FINISH = (".installed-version", "uninstall.py", "uninstall-quiet.bat", "icon.ico")
 UNINSTALL_CMD = "crowdgpt-uninstall"
 
 
@@ -97,6 +96,7 @@ def _windows_path_without_entry(value, entry) -> tuple[str, bool]:
 def _read_windows_user_path():
     """(value, regtype) of HKCU\\Environment Path; ("", None) when the value does not exist."""
     import winreg
+
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _WINDOWS_USER_ENV_KEY, 0, winreg.KEY_READ) as k:
             return winreg.QueryValueEx(k, "Path")
@@ -107,14 +107,15 @@ def _read_windows_user_path():
 def _broadcast_environment_change() -> None:
     try:
         import ctypes
-        ctypes.windll.user32.SendMessageTimeoutW(
-            0xFFFF, 0x001A, 0, ctypes.c_wchar_p("Environment"), 0x0002, 5000, None)
+
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, ctypes.c_wchar_p("Environment"), 0x0002, 5000, None)
     except Exception:
         pass
 
 
 def _write_windows_user_path(value, regtype) -> None:
     import winreg
+
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, _WINDOWS_USER_ENV_KEY, 0, winreg.KEY_SET_VALUE) as k:
         winreg.SetValueEx(k, "Path", 0, regtype or winreg.REG_EXPAND_SZ, value)
     _broadcast_environment_change()
@@ -149,12 +150,15 @@ def integration_paths() -> list[Path]:
     with "No such file or directory" forever.
     """
     if IS_WIN:
-        start = Path(os.environ.get("APPDATA") or home()) / "Microsoft" / "Windows" / \
-            "Start Menu" / "Programs"
+        start = Path(os.environ.get("APPDATA") or home()) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
         desktop = Path(os.environ.get("USERPROFILE") or home()) / "Desktop"
         bin_dir = app_dir() / "bin"
-        return [start / f"{APP_NAME}.lnk", desktop / f"{APP_NAME}.lnk",
-                bin_dir / "crowdgpt.cmd", bin_dir / "crowdgpt-uninstall.cmd"]
+        return [
+            start / f"{APP_NAME}.lnk",
+            desktop / f"{APP_NAME}.lnk",
+            bin_dir / "crowdgpt.cmd",
+            bin_dir / "crowdgpt-uninstall.cmd",
+        ]
     if IS_MAC:
         return [
             _bin_dir() / "crowdgpt",
@@ -202,8 +206,12 @@ def looks_like_install(p: Path) -> bool:
             return False
         if p == home() or p == Path("/") or p.parent == Path("/"):
             return False
-        return ((p / "client.py").is_file() or (p / ".installed-version").exists()
-                or (p / ".venv").is_dir() or (p / "venv").is_dir())
+        return (
+            (p / "client.py").is_file()
+            or (p / ".installed-version").exists()
+            or (p / ".venv").is_dir()
+            or (p / "venv").is_dir()
+        )
     except OSError:
         return False
 
@@ -234,16 +242,26 @@ def _refresh_caches(log) -> None:
     if IS_WIN:
         return
     if IS_MAC:
-        cmds = [["/System/Library/Frameworks/CoreServices.framework/Frameworks/"
-                 "LaunchServices.framework/Support/lsregister", "-kill", "-r", "-domain", "local",
-                 "-domain", "user"]]
+        cmds = [
+            [
+                "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
+                "LaunchServices.framework/Support/lsregister",
+                "-kill",
+                "-r",
+                "-domain",
+                "local",
+                "-domain",
+                "user",
+            ]
+        ]
     else:
-        cmds = [["update-desktop-database", str(home() / ".local" / "share" / "applications")],
-                ["gtk-update-icon-cache", "-f", "-t", str(home() / ".local" / "share" / "icons" / "hicolor")]]
+        cmds = [
+            ["update-desktop-database", str(home() / ".local" / "share" / "applications")],
+            ["gtk-update-icon-cache", "-f", "-t", str(home() / ".local" / "share" / "icons" / "hicolor")],
+        ]
     for c in cmds:
         try:
-            subprocess.run(c, check=False, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, timeout=20)
+            subprocess.run(c, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
         except Exception:
             pass
 
@@ -264,8 +282,7 @@ def _windows_cmd_path(path: str) -> str:
     """Use %APPDATA% and the other known folders so a .cmd line stays ASCII for any user name."""
     full = ntpath.abspath(path)
     norm = ntpath.normcase(full)
-    for var in ("APPDATA", "LOCALAPPDATA", "USERPROFILE",
-                "PROGRAMFILES", "PROGRAMFILES(X86)"):
+    for var in ("APPDATA", "LOCALAPPDATA", "USERPROFILE", "PROGRAMFILES", "PROGRAMFILES(X86)"):
         base = os.environ.get(var)
         if not base:
             continue
@@ -293,26 +310,28 @@ def _rewrite_windows_keep_data_finish(app: Path, log) -> None:
     if wrapper.exists():
         try:
             wrapper.write_bytes(
-                b'@echo off\r\n' +
-                f'"{_windows_cmd_path(base)}" "%~dp0..\\uninstall.py" %*\r\n'.encode("ascii") +
-                b'exit /b %ERRORLEVEL%\r\n')
+                b"@echo off\r\n"
+                + f'"{_windows_cmd_path(base)}" "%~dp0..\\uninstall.py" %*\r\n'.encode("ascii")
+                + b"exit /b %ERRORLEVEL%\r\n"
+            )
         except (OSError, UnicodeError) as exc:
             log(f"  could not update {wrapper} ({exc})")
     quiet = app / "uninstall-quiet.bat"
     if quiet.exists():
         try:
             quiet.write_bytes(
-                b'@echo off\r\n' +
-                f'start "" "{_windows_cmd_path(gui)}" "%~dp0uninstall.py" --yes\r\n'.encode("ascii") +
-                b'exit /b\r\n')
+                b"@echo off\r\n"
+                + f'start "" "{_windows_cmd_path(gui)}" "%~dp0uninstall.py" --yes\r\n'.encode("ascii")
+                + b"exit /b\r\n"
+            )
         except (OSError, UnicodeError) as exc:
             log(f"  could not update {quiet} ({exc})")
     try:
         import winreg
+
         key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\CrowdGPT"
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_SET_VALUE) as k:
-            winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ,
-                               f'"{gui}" "{app / "uninstall.py"}"')
+            winreg.SetValueEx(k, "UninstallString", 0, winreg.REG_SZ, f'"{gui}" "{app / "uninstall.py"}"')
     except FileNotFoundError:
         pass
     except Exception as exc:
@@ -359,14 +378,18 @@ def _windows_self_delete(app: Path, extra: list[Path], log, keep=None) -> None:
         if suffix == ".lnk" or (not keep and suffix == ".cmd"):
             lines.append(f'del /q "{_windows_cmd_escape(p)}" 2>nul')
     if not keep:
-        lines.append('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CrowdGPT" /f >nul 2>&1')
+        lines.append(
+            'reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\CrowdGPT" /f >nul 2>&1'
+        )
     lines.append('del /q "%~f0"')
     script.write_bytes(("\r\n".join(lines) + "\r\n").encode("utf-8"))
-    flags = 0x08000000 | 0x00000200          # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
-    subprocess.Popen(["cmd.exe", "/c", str(script)], creationflags=flags,
-                     close_fds=True, cwd=tempfile.gettempdir())
-    log("  a background job removes the remaining files in a few seconds" if keep else
-        "  a background job finishes the deletion in a few seconds")
+    flags = 0x08000000 | 0x00000200  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen(["cmd.exe", "/c", str(script)], creationflags=flags, close_fds=True, cwd=tempfile.gettempdir())
+    log(
+        "  a background job removes the remaining files in a few seconds"
+        if keep
+        else "  a background job finishes the deletion in a few seconds"
+    )
 
 
 def remove(keep_data: bool = False, dry_run: bool = False, log=print) -> int:
@@ -464,24 +487,30 @@ def gui() -> int | None:
     app = app_dir()
     pad = {"padx": 16, "pady": 6}
 
-    tk.Label(root, text="Remove CrowdGPT from this computer?",
-             font=("TkDefaultFont", 12, "bold")).pack(anchor="w", **pad)
+    tk.Label(root, text="Remove CrowdGPT from this computer?", font=("TkDefaultFont", 12, "bold")).pack(
+        anchor="w", **pad
+    )
     tk.Label(root, text=f"{app}", fg="#555").pack(anchor="w", padx=16)
 
-    tk.Label(root, justify="left", text=(
-        "This deletes the application, its private Python environment,\n"
-        "the launch command and the desktop entry. Your downloaded\n"
-        "weights are re-downloadable, so nothing is lost for the network."
-    )).pack(anchor="w", **pad)
+    tk.Label(
+        root,
+        justify="left",
+        text=(
+            "This deletes the application, its private Python environment,\n"
+            "the launch command and the desktop entry. Your downloaded\n"
+            "weights are re-downloadable, so nothing is lost for the network."
+        ),
+    ).pack(anchor="w", **pad)
 
     keep_var = tk.BooleanVar(value=False)
-    tk.Checkbutton(root, text="Keep my local training data (checkpoints, device id)",
-                   variable=keep_var).pack(anchor="w", **pad)
-    tk.Label(root, text="Kept data can be removed later by running crowdgpt-uninstall again.",
-             fg="#777").pack(anchor="w", padx=16)
+    tk.Checkbutton(root, text="Keep my local training data (checkpoints, device id)", variable=keep_var).pack(
+        anchor="w", **pad
+    )
+    tk.Label(root, text="Kept data can be removed later by running crowdgpt-uninstall again.", fg="#777").pack(
+        anchor="w", padx=16
+    )
 
-    out = tk.Text(root, height=6, width=64, state="disabled", relief="flat",
-                  background=root.cget("background"))
+    out = tk.Text(root, height=6, width=64, state="disabled", relief="flat", background=root.cget("background"))
     out.pack(**pad)
 
     def emit(msg: str) -> None:
@@ -498,15 +527,14 @@ def gui() -> int | None:
 
     def do_it() -> None:
         nonlocal exit_code
-        if not messagebox.askyesno("Uninstall CrowdGPT",
-                                   "Delete CrowdGPT now?\n\nThis cannot be undone."):
+        if not messagebox.askyesno("Uninstall CrowdGPT", "Delete CrowdGPT now?\n\nThis cannot be undone."):
             return
         uninstall_btn.configure(state="disabled")
         cancel_btn.configure(state="disabled")
         emit(f"Removing {app} …")
         try:
             rc = remove(keep_data=keep_var.get(), log=emit)
-        except Exception as exc:                      # keep the window open on failure
+        except Exception as exc:  # keep the window open on failure
             exit_code = 1
             emit(f"Error: {exc}")
             messagebox.showerror("Uninstall failed", str(exc))
@@ -515,8 +543,7 @@ def gui() -> int | None:
             return
         exit_code = rc
         if rc != 0:
-            messagebox.showerror("Uninstall failed",
-                                 f"Could not remove {app} (exit code {rc}).")
+            messagebox.showerror("Uninstall failed", f"Could not remove {app} (exit code {rc}).")
             uninstall_btn.configure(state="normal")
             cancel_btn.configure(state="normal")
             return
@@ -535,11 +562,10 @@ def gui() -> int | None:
 # ────────────────────────────── cli ──────────────────────────────
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        prog="crowdgpt-uninstall",
-        description="Remove CrowdGPT, its venv, launchers and shortcuts.")
+        prog="crowdgpt-uninstall", description="Remove CrowdGPT, its venv, launchers and shortcuts."
+    )
     ap.add_argument("-y", "--yes", action="store_true", help="do not ask for confirmation")
-    ap.add_argument("--keep-data", action="store_true",
-                    help="keep checkpoints/ and logs/")
+    ap.add_argument("--keep-data", action="store_true", help="keep checkpoints/ and logs/")
     ap.add_argument("--dry-run", action="store_true", help="print the plan, remove nothing")
     ap.add_argument("--list", action="store_true", help="alias of --dry-run")
     ap.add_argument("--gui", action="store_true", help="force the window even on a tty")

@@ -14,7 +14,7 @@ import types
 import unittest
 
 try:  # the repo CI job is standard-library only
-    import pytest  # noqa: F401
+    import pytest  # noqa: F401 - availability probe
     import torch
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs pytest and torch: {_missing}")
@@ -48,12 +48,10 @@ class EmbedHeadDtypeTest(unittest.TestCase):
 
     def test_a_bf16_head_copy_does_not_change_the_embedding(self):
         want = C.transformer.SotaGPT.embed(self.model, self.idx)
-        got = C.transformer.SotaGPT.embed(self.model, self.idx,
-                            head_w=self.model.wte.weight.to(torch.bfloat16))
+        got = C.transformer.SotaGPT.embed(self.model, self.idx, head_w=self.model.wte.weight.to(torch.bfloat16))
         self.assertTrue(
             torch.equal(got, want),
-            "a CPU-head client embedded from the bf16 head cast, so it diverges "
-            "from its pool mates in a bf16 cohort",
+            "a CPU-head client embedded from the bf16 head cast, so it diverges from its pool mates in a bf16 cohort",
         )
 
     def test_an_fp32_head_copy_is_still_reused(self):

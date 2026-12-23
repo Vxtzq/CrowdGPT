@@ -1,4 +1,5 @@
 """Windows AMD ROCm target detection: standalone WMI fallback, Radeon PRO cards, and HIP filter."""
+
 from __future__ import annotations
 
 import os
@@ -51,23 +52,29 @@ class WindowsAmdDetectionTest(unittest.TestCase):
 
     def test_standalone_without_ps1_falls_back_to_wmi_matcher(self):
         api = self._api()
-        with mock.patch.object(api, "_find_detect_amd_ps1", return_value=None), \
-             mock.patch.object(api, "_wmi_gpu_names", return_value=["AMD Radeon(TM) Graphics", "AMD Radeon PRO W7800"]):
+        with (
+            mock.patch.object(api, "_find_detect_amd_ps1", return_value=None),
+            mock.patch.object(api, "_wmi_gpu_names", return_value=["AMD Radeon(TM) Graphics", "AMD Radeon PRO W7800"]),
+        ):
             self.assertEqual(api._detect_amd_rocm_target(), "gfx1100")
             self.assertTrue(api._amd_rocm_supported())
 
     def test_standalone_without_ps1_returns_none_for_unsupported_gpu(self):
         api = self._api()
-        with mock.patch.object(api, "_find_detect_amd_ps1", return_value=None), \
-             mock.patch.object(api, "_wmi_gpu_names", return_value=["AMD Radeon HD 7800"]):
+        with (
+            mock.patch.object(api, "_find_detect_amd_ps1", return_value=None),
+            mock.patch.object(api, "_wmi_gpu_names", return_value=["AMD Radeon HD 7800"]),
+        ):
             self.assertIsNone(api._detect_amd_rocm_target())
             self.assertFalse(api._amd_rocm_supported())
 
     def test_ps1_nonzero_exit_falls_back_to_wmi_matcher(self):
         api = self._api()
-        with mock.patch.object(api, "_find_detect_amd_ps1", return_value=PS1), \
-             mock.patch.object(installer, "run_capture", return_value=(1, "")), \
-             mock.patch.object(api, "_wmi_gpu_names", return_value=["AMD Radeon PRO W7800"]):
+        with (
+            mock.patch.object(api, "_find_detect_amd_ps1", return_value=PS1),
+            mock.patch.object(installer, "run_capture", return_value=(1, "")),
+            mock.patch.object(api, "_wmi_gpu_names", return_value=["AMD Radeon PRO W7800"]),
+        ):
             self.assertEqual(api._detect_amd_rocm_target(), "gfx1100")
 
     @unittest.skipUnless(os.name == "nt", "runs detect_amd_gpu.ps1 via Windows PowerShell")
@@ -77,10 +84,14 @@ class WindowsAmdDetectionTest(unittest.TestCase):
             with self.subTest(names=names):
                 quoted = ",".join("'" + n.replace("'", "''") + "'" for n in names)
                 cmd = [
-                    "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                    "-Command", f"& '{ps1_quoted}' -TestNames @({quoted})",
+                    "powershell",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    f"& '{ps1_quoted}' -TestNames @({quoted})",
                 ]
-                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+                proc = subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=30)
                 if expected is None:
                     self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                 else:
@@ -129,6 +140,7 @@ class WindowsAmdDetectionTest(unittest.TestCase):
 
         def _exec_check(snippet, gpu_names):
             import types as _types
+
             fake_cuda = _types.SimpleNamespace(
                 is_available=lambda: True,
                 device_count=lambda: len(gpu_names),
@@ -141,9 +153,8 @@ class WindowsAmdDetectionTest(unittest.TestCase):
             fake_torch.version = _types.SimpleNamespace(hip="7.2")
             fake_torch.cuda = fake_cuda
             fake_torch.ones = lambda shape, device=None: _FakeTensor(1.0)
-            with mock.patch.dict(installer.sys.modules, {"torch": fake_torch}), \
-                 mock.patch("builtins.print"):
-                exec(compile(snippet, "<rocm-check>", "exec"), {})
+            with mock.patch.dict(installer.sys.modules, {"torch": fake_torch}), mock.patch("builtins.print"):
+                exec(compile(snippet, "<rocm-check>", "exec"), {})  # noqa: S102 - run generated ROCm smoke snippet in isolated dict
 
         for idx, snippet in enumerate(captured):
             for discrete in (
@@ -160,9 +171,8 @@ class WindowsAmdDetectionTest(unittest.TestCase):
                 ["AMD Radeon 780M Graphics"],
                 ["AMD Radeon HD 7800"],
             ):
-                with self.subTest(snippet=idx, igpu=igpu):
-                    with self.assertRaises(AssertionError):
-                        _exec_check(snippet, igpu)
+                with self.subTest(snippet=idx, igpu=igpu), self.assertRaises(AssertionError):
+                    _exec_check(snippet, igpu)
 
 
 if __name__ == "__main__":

@@ -3,19 +3,19 @@
 Only the signed update handoff runs provision(). Ordinary starts just add a
 previously checked directory after site-packages, before importing torch.
 """
+
 import hashlib
 import importlib
 import importlib.metadata
 import importlib.util
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import subprocess
 import sys
 import tempfile
-
+from pathlib import Path
 
 # Release-reviewed PyPI wheel hashes. Pin the optional dependencies too.
 # Missing Triton is supported only on the indicated CUDA build, never on ROCm.
@@ -24,23 +24,32 @@ _WHEELS = {
     "fla_rocm29": "fla-core==0.5.2 --hash=sha256:5e830c85bad3d0d34677f98ac7074d08687a3756f0f0499d95ceb96eb6920761",
     "einops": "einops==0.8.2 --hash=sha256:54058201ac7087911181bfec4af6091bb59380360f069276601256a76af08193",
     "packaging": "packaging==25.0 --hash=sha256:29572ef2b1f17581046b3a2227d5c611fb25ec70ca1ba8554b24b0e69331a484",
-    "win32": ("triton-windows==3.9.0.post30"
-              " --hash=sha256:1306dc6e289388453951311977a81469f24bff3b1c61c439bef5ea13027a3ca9"
-              " --hash=sha256:a3d0034649de95a8bb19bd805b33d230c87af5a031fa26bddbb56b490acc2436"),
-    "linux": ("triton==3.8.0"
-              " --hash=sha256:68988ac85d5e7086baeda0ddc175af9667db7529b3c5e11a5c0601b8bef2200a"
-              " --hash=sha256:e91ffa46d095b252248297292dd22bcbacd53a125a0c2eefbbbf74925a320bc3"),
+    "win32": (
+        "triton-windows==3.9.0.post30"
+        " --hash=sha256:1306dc6e289388453951311977a81469f24bff3b1c61c439bef5ea13027a3ca9"
+        " --hash=sha256:a3d0034649de95a8bb19bd805b33d230c87af5a031fa26bddbb56b490acc2436"
+    ),
+    "linux": (
+        "triton==3.8.0"
+        " --hash=sha256:68988ac85d5e7086baeda0ddc175af9667db7529b3c5e11a5c0601b8bef2200a"
+        " --hash=sha256:e91ffa46d095b252248297292dd22bcbacd53a125a0c2eefbbbf74925a320bc3"
+    ),
 }
 
 
 def _target(base):
     """No changes to system Python, source checkouts or volunteer-managed venvs."""
     venv = base / ".venv"
-    if (sys.platform not in ("linux", "win32") or sys.prefix == sys.base_prefix
-            or venv.is_symlink() or venv.resolve() != Path(sys.prefix).resolve()
-            or (base / ".git").exists() or platform.machine().lower() not in ("amd64", "x86_64")
-            or os.getenv("CROWD_V1_7_DISABLE_FLA", "").strip().lower() in ("1", "true", "yes")
-            or os.getenv("CROWDGPT_AUTO_FLA", "1").strip().lower() in ("0", "false", "no", "off")):
+    if (
+        sys.platform not in ("linux", "win32")
+        or sys.prefix == sys.base_prefix
+        or venv.is_symlink()
+        or venv.resolve() != Path(sys.prefix).resolve()
+        or (base / ".git").exists()
+        or platform.machine().lower() not in ("amd64", "x86_64")
+        or os.getenv("CROWD_V1_7_DISABLE_FLA", "").strip().lower() in ("1", "true", "yes")
+        or os.getenv("CROWDGPT_AUTO_FLA", "1").strip().lower() in ("0", "false", "no", "off")
+    ):
         return None
     try:
         stamp = (base / ".installed-version").read_text(encoding="utf-8", errors="replace")
@@ -116,9 +125,16 @@ def _run(args, timeout):
     # Keep local pip settings from adding requirements or redirecting the install.
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PIP_")}
     env["PIP_CONFIG_FILE"] = os.devnull
-    return subprocess.run([sys.executable, "-I", "-B", *args], check=True, timeout=timeout,
-                          env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return subprocess.run(
+        [sys.executable, "-I", "-B", *args],
+        check=True,
+        timeout=timeout,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
 
 
 def _stage(target, packages):
@@ -128,10 +144,30 @@ def _stage(target, packages):
         req = Path(folder) / "wheels.txt"
         req.write_text("\n".join(packages) + "\n", encoding="ascii")
         stage = Path(folder) / "packages"
-        _run(["-m", "pip", "--disable-pip-version-check", "--no-input", "install",
-              "--index-url", "https://pypi.org/simple",
-              "--only-binary=:all:", "--no-deps", "--no-compile", "--require-hashes",
-              "--retries", "1", "--timeout", "12", "--target", str(stage), "-r", str(req)], 180)
+        _run(
+            [
+                "-m",
+                "pip",
+                "--disable-pip-version-check",
+                "--no-input",
+                "install",
+                "--index-url",
+                "https://pypi.org/simple",
+                "--only-binary=:all:",
+                "--no-deps",
+                "--no-compile",
+                "--require-hashes",
+                "--retries",
+                "1",
+                "--timeout",
+                "12",
+                "--target",
+                str(stage),
+                "-r",
+                str(req),
+            ],
+            180,
+        )
         _run(["-c", _VERIFY, str(stage)], 60)
         (stage / ".ready").touch()
         stage.rename(target)

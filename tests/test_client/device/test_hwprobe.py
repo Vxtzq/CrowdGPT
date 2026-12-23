@@ -1,4 +1,5 @@
 """Subprocess fallback and allocator environment handling in hwprobe."""
+
 from __future__ import annotations
 
 import json
@@ -30,12 +31,14 @@ class HwProbeSubprocessTests(unittest.TestCase):
                     _fake_proc(b"@@HW@@" + json.dumps(verdict).encode("utf-8") + b"\n", 0),
                 ]
 
-                def fake_popen(cmd, **kwargs):
+                def fake_popen(cmd, seen_cmds=seen_cmds, procs=procs, **kwargs):
                     seen_cmds.append(list(cmd))
                     return procs[len(seen_cmds) - 1]
 
-                with mock.patch.object(hwprobe.subprocess, "Popen", side_effect=fake_popen), \
-                     mock.patch.dict(hwprobe._HW_PROBE, {"exit": None}):
+                with (
+                    mock.patch.object(hwprobe.subprocess, "Popen", side_effect=fake_popen),
+                    mock.patch.dict(hwprobe._HW_PROBE, {"exit": None}),
+                ):
                     got = hwprobe._hw_probe_subprocess(timeout_s=10)
                     self.assertEqual(hwprobe._HW_PROBE["exit"], 0)
 
@@ -46,19 +49,22 @@ class HwProbeSubprocessTests(unittest.TestCase):
 
     def test_does_not_retry_with_isolated_child_after_fatal_crash(self):
         for crash_code in (-11, 0xC0000005):
-            with self.subTest(returncode=crash_code):
-                with mock.patch.object(hwprobe.subprocess, "Popen",
-                                       return_value=_fake_proc(b"", crash_code)) as popen, \
-                     mock.patch.dict(hwprobe._HW_PROBE, {"exit": None}):
-                    got = hwprobe._hw_probe_subprocess(timeout_s=10)
-                    self.assertIsNone(got)
-                    self.assertEqual(popen.call_count, 1)
-                    self.assertEqual(hwprobe._HW_PROBE["exit"], crash_code)
+            with (
+                self.subTest(returncode=crash_code),
+                mock.patch.object(hwprobe.subprocess, "Popen", return_value=_fake_proc(b"", crash_code)) as popen,
+                mock.patch.dict(hwprobe._HW_PROBE, {"exit": None}),
+            ):
+                got = hwprobe._hw_probe_subprocess(timeout_s=10)
+                self.assertIsNone(got)
+                self.assertEqual(popen.call_count, 1)
+                self.assertEqual(hwprobe._HW_PROBE["exit"], crash_code)
 
     def test_returns_none_when_both_default_and_isolated_attempts_give_no_verdict(self):
         procs = [_fake_proc(b"", 1), _fake_proc(b"not-a-verdict\n", 2)]
-        with mock.patch.object(hwprobe.subprocess, "Popen", side_effect=procs) as popen, \
-             mock.patch.dict(hwprobe._HW_PROBE, {"exit": None}):
+        with (
+            mock.patch.object(hwprobe.subprocess, "Popen", side_effect=procs) as popen,
+            mock.patch.dict(hwprobe._HW_PROBE, {"exit": None}),
+        ):
             got = hwprobe._hw_probe_subprocess(timeout_s=10)
             self.assertIsNone(got)
             self.assertEqual(popen.call_count, 2)
@@ -76,11 +82,12 @@ class HwProbeSubprocessTests(unittest.TestCase):
 
             clean_env = {k: v for k, v in os.environ.items() if k != "PYTORCH_CUDA_ALLOC_CONF"}
             clean_env.update(env_patch)
-            with mock.patch.dict(os.environ, clean_env, clear=True), \
-                 mock.patch.dict(hwprobe._HW_PROBE, {"exit": None}), \
-                 mock.patch.object(hwprobe.torch, "version",
-                                   types.SimpleNamespace(hip=hip, cuda=None)), \
-                 mock.patch.object(hwprobe.subprocess, "Popen", side_effect=fake_popen):
+            with (
+                mock.patch.dict(os.environ, clean_env, clear=True),
+                mock.patch.dict(hwprobe._HW_PROBE, {"exit": None}),
+                mock.patch.object(hwprobe.torch, "version", types.SimpleNamespace(hip=hip, cuda=None)),
+                mock.patch.object(hwprobe.subprocess, "Popen", side_effect=fake_popen),
+            ):
                 hwprobe._hw_probe_subprocess(timeout_s=10)
             return seen[0]["env"]
 

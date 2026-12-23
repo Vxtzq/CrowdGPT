@@ -10,12 +10,13 @@ Two properties are load-bearing and are covered by tests: attaching adapters doe
 not change the model's output (the B factor starts at zero), and merging is
 output-preserving (it folds B@A*scale into the base and zeroes both factors).
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 
 class LoRALinear(nn.Module):
@@ -37,7 +38,7 @@ class LoRALinear(nn.Module):
         kw = {"device": base.weight.device, "dtype": base.weight.dtype}
         self.A = nn.Parameter(torch.zeros(self.rank, in_f, **kw))
         self.B = nn.Parameter(torch.zeros(out_f, self.rank, **kw))
-        nn.init.kaiming_uniform_(self.A, a=5 ** 0.5)
+        nn.init.kaiming_uniform_(self.A, a=5**0.5)
         # B starts at zero, so the wrapped module is exactly the base at attach time.
 
     def delta_weight(self) -> torch.Tensor:

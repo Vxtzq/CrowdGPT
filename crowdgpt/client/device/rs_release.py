@@ -13,6 +13,7 @@ compiles the kernels without training. A pass is remembered per binary hash and 
 once per new binary; a failure is tried again at the next start (a repair may have added the CUDA
 libraries since). Flash mode prefers crowdgpt-rs to Burn only on a device whose check passed.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -36,8 +37,8 @@ _DEVICES = {"rs-cuda": "cuda", "rs-rocm": "rocm", "rs-metal": "metal"}
 
 _LOCK = threading.Lock()
 _PREPARE_LOCK = threading.Lock()
-_HASHES = {}      # (path, size, mtime_ns) -> sha256
-_CHECKS = {}      # (sha256, device) -> (ok, reason), this run
+_HASHES = {}  # (path, size, mtime_ns) -> sha256
+_CHECKS = {}  # (sha256, device) -> (ok, reason), this run
 
 
 def platform_key(system=None, machine=None):
@@ -78,6 +79,7 @@ def _sha256(path):
 
 def _download(url):
     import urllib.request
+
     req = urllib.request.Request(url, headers={"User-Agent": f"CrowdGPT/{launcher.CLIENT_VERSION}"})
     with urllib.request.urlopen(req, timeout=120) as r:
         data = r.read(MAX_BYTES + 1)
@@ -116,13 +118,15 @@ def ensure_binary(base=None, manifest=None, fetch=None):
         name = f"crowdgpt-rs-{tree[:12]}-{plat}"
         try:
             data = (fetch or _download)(RELEASE_URL + name)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - network/fetch failure is non-fatal
             log.warning(f"crowdgpt-rs: could not download {name} ({e}); keeping what is there, trying again next start")
             return None
         got = hashlib.sha256(data).hexdigest()
         if got != want:
-            log.warning(f"crowdgpt-rs: {name} does not have the hash the release signed ({got[:12]}, not {want[:12]}); "
-                        "it was not written")
+            log.warning(
+                f"crowdgpt-rs: {name} does not have the hash the release signed ({got[:12]}, not {want[:12]}); "
+                "it was not written"
+            )
             return None
         tmp = dst.with_name(".crowdgpt-rs.new")
         try:
@@ -148,7 +152,7 @@ def engine_env(env=None):
         nvidia = Path(sysconfig.get_paths()["purelib"]) / "nvidia"
         if (nvidia / "cublas" / "lib").is_dir():
             env["CROWDGPT_VENV_NVIDIA"] = str(nvidia)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - best-effort venv CUDA lookup
         pass
     return env
 
@@ -161,14 +165,14 @@ def _saved():
     try:
         data = json.loads(_check_file().read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
-    except Exception:
+    except Exception:  # noqa: BLE001 - treat missing/corrupt cache file as empty
         return {}
 
 
 def _save_pass(sha, device):
     data = _saved()
     data.setdefault(sha, {})[device] = "ok"
-    data = {k: data[k] for k in list(data)[-4:]}           # a few binaries back is enough
+    data = {k: data[k] for k in list(data)[-4:]}  # a few binaries back is enough
     try:
         path = _check_file()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -194,10 +198,11 @@ def check(exe, device, run=None):
         return _CHECKS[key]
     cmd = [str(exe), "--check", "--device", device]
     try:
-        done = (run or subprocess.run)(cmd, capture_output=True, text=True, timeout=CHECK_TIMEOUT_S,
-                                       env=engine_env(), stdin=subprocess.DEVNULL)
+        done = (run or subprocess.run)(
+            cmd, capture_output=True, text=True, timeout=CHECK_TIMEOUT_S, env=engine_env(), stdin=subprocess.DEVNULL
+        )
         lines = [l.strip() for l in (done.stdout or "").splitlines() if l.strip().startswith("[check] ")]
-        last = lines[-1][len("[check] "):] if lines else ""
+        last = lines[-1][len("[check] ") :] if lines else ""
         if last.startswith("ok") and done.returncode == 0:
             result = (True, "")
         elif last.startswith("fail"):
@@ -238,7 +243,7 @@ def prepare(find_bin, available):
     with _PREPARE_LOCK:
         try:
             ensure_binary()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - background fetch failure is non-fatal
             log.warning(f"crowdgpt-rs: {e}")
         exe = find_bin()
         if not exe:

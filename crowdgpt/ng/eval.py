@@ -13,18 +13,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import random
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
 
 import numpy as np
 
 from crowdgpt.ng.protocol import (
     EvalResult,
-    ProtocolError,
-    canonical_bytes,
     decimal_str,
     digest_of,
 )
@@ -49,7 +47,7 @@ class Shard:
         return {"path": self.path, "sha256": self.sha256, "tokens": self.tokens, "dtype": self.dtype}
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "Shard":
+    def from_dict(cls, data: Mapping[str, Any]) -> Shard:
         _strict(data, {field.name for field in fields(cls)}, "shard")
         return cls(
             path=_text(data, "path"),
@@ -94,7 +92,7 @@ class EvalManifest:
         }
 
     @classmethod
-    def from_dict(cls, data: Mapping[str, Any]) -> "EvalManifest":
+    def from_dict(cls, data: Mapping[str, Any]) -> EvalManifest:
         _strict(data, {field.name for field in fields(cls)}, "manifest")
         shards = data["shards"]
         if not isinstance(shards, (list, tuple)) or not shards:

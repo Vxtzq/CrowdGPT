@@ -7,6 +7,7 @@ the slice is now sized to the task and read as a seeded permutation, one pass at
 
 Run:  PYTHONPATH=tests python -m unittest test_cohort_sampling -v
 """
+
 import sys
 import unittest
 from pathlib import Path
@@ -14,38 +15,47 @@ from unittest import mock
 
 try:  # pragma: no cover - depends on the environment, not on the code
     import numpy as np
-    import torch  # noqa: F401  (client imports it)
+    import torch  # noqa: F401 - availability probe
 except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs numpy and torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 MIB = 1024 * 1024
-TPS = 2049                  # tokensPerSample: 2048 + 1 target, uint32 each
-SS = 10 * MIB               # the coordinator's subChunkSize
-CHUNK = 353_000_000         # ~ one chunk of the 500B-token corpus (5 659 chunks, 4 bytes a token)
-SEED = 1_234_567_891        # a cohort seed (the server's are < 2**31)
+TPS = 2049  # tokensPerSample: 2048 + 1 target, uint32 each
+SS = 10 * MIB  # the coordinator's subChunkSize
+CHUNK = 353_000_000  # ~ one chunk of the 500B-token corpus (5 659 chunks, 4 bytes a token)
+SEED = 1_234_567_891  # a cohort seed (the server's are < 2**31)
 
 
 class _Stubbed:
     """Patch the dataset's I/O: a chunk whose token at byte offset b holds b // 4."""
+
     def __init__(self, chunk=CHUNK):
-        self.chunk = chunk; self.reads = []
+        self.chunk = chunk
+        self.reads = []
 
     def __enter__(self):
         reads, chunk = self.reads, self.chunk
+
         def fake_slice(ds, off):
-            end = min(off + ds.sub_size, chunk); reads.append((off, end))
+            end = min(off + ds.sub_size, chunk)
+            reads.append((off, end))
             return np.arange(off // 4, end // 4, dtype=np.uint32).tobytes()
-        self._p = [mock.patch.object(client.dataset.StreamingShardDataset, "_discover", lambda ds, idx: chunk),
-                   mock.patch.object(client.dataset.StreamingShardDataset, "_slice", fake_slice),
-                   mock.patch.object(client.transport, "_fetch_with_retry", side_effect=AssertionError("network"))]
-        for p in self._p: p.start()
+
+        self._p = [
+            mock.patch.object(client.dataset.StreamingShardDataset, "_discover", lambda ds, idx: chunk),
+            mock.patch.object(client.dataset.StreamingShardDataset, "_slice", fake_slice),
+            mock.patch.object(client.transport, "_fetch_with_retry", side_effect=AssertionError("network")),
+        ]
+        for p in self._p:
+            p.start()
         return self
 
     def __exit__(self, *exc):
-        for p in self._p: p.stop()
+        for p in self._p:
+            p.stop()
 
 
 def _windows(ds, x):
@@ -55,8 +65,11 @@ def _windows(ds, x):
 
 def _cohort(seed=SEED, steps=566, bs=2, chunk=CHUNK):
     with _Stubbed(chunk) as io:
-        ds = client.dataset.StreamingShardDataset("org/data", 7, SS, TPS, seed, None, cohort_mode=True, steps=steps, bs=bs)
-        if ds._pft: ds._pft.join(5)
+        ds = client.dataset.StreamingShardDataset(
+            "org/data", 7, SS, TPS, seed, None, cohort_mode=True, steps=steps, bs=bs
+        )
+        if ds._pft:
+            ds._pft.join(5)
     return ds, io
 
 
@@ -80,7 +93,9 @@ class CohortSamplingTest(unittest.TestCase):
         self.assertEqual(round(len(set(seen)) / len(seen), 3), 1.0)
 
     def test_same_seed_same_batches_and_another_seed_differs(self):
-        a, _ = _cohort(SEED); b, _ = _cohort(SEED); c, _ = _cohort(SEED + 1)
+        a, _ = _cohort(SEED)
+        b, _ = _cohort(SEED)
+        c, _ = _cohort(SEED + 1)
         ra, rb, rc = _run(a, 566, 2), _run(b, 566, 2), _run(c, 566, 2)
         self.assertEqual((a.off, a.n), (b.off, b.n))
         self.assertEqual(ra, rb)
@@ -88,7 +103,8 @@ class CohortSamplingTest(unittest.TestCase):
 
     def test_a_member_resumed_mid_task_reads_what_it_would_have(self):
         # UnitCheckpoint resumes at micro_step k; the order is a function of the step, not of call count.
-        a, _ = _cohort(); b, _ = _cohort()
+        a, _ = _cohort()
+        b, _ = _cohort()
         self.assertEqual(_run(a, 1406, 2)[700:], _run(b, 1406, 2, start=700))
 
     def test_the_slice_covers_the_task_and_stays_inside_the_chunk(self):
@@ -101,12 +117,12 @@ class CohortSamplingTest(unittest.TestCase):
                     self.assertEqual(ds.sub_size % MIB, 0)
                     self.assertEqual(ds.off % ds.sub_size, 0)
                     self.assertLessEqual(ds.off + ds.sub_size, CHUNK)
-                    self.assertEqual(io.reads, [(ds.off, ds.off + ds.sub_size)])   # one slice, no prefetch
-        self.assertEqual(_cohort(steps=1406)[0].sub_size, 22 * MIB)    # 1406 x 2 x 2049 x 4 B = 21.98 MiB
+                    self.assertEqual(io.reads, [(ds.off, ds.off + ds.sub_size)])  # one slice, no prefetch
+        self.assertEqual(_cohort(steps=1406)[0].sub_size, 22 * MIB)  # 1406 x 2 x 2049 x 4 B = 21.98 MiB
         self.assertEqual(_cohort(steps=2500)[0].sub_size, 40 * MIB)
-        self.assertEqual(_cohort(steps=566)[0].sub_size, SS)           # under the server's slice: unchanged
+        self.assertEqual(_cohort(steps=566)[0].sub_size, SS)  # under the server's slice: unchanged
         self.assertEqual(_cohort(steps=10**6)[0].sub_size, client.dataset.StreamingShardDataset.COHORT_MAX_SLICE)
-        small, io = _cohort(steps=1406, chunk=15 * MIB + 123)           # task wants more than the chunk has
+        small, io = _cohort(steps=1406, chunk=15 * MIB + 123)  # task wants more than the chunk has
         self.assertEqual((small.off, small.sub_size), (0, 15 * MIB + 123))
         self.assertEqual(io.reads, [(0, 15 * MIB + 123)])
 
@@ -115,18 +131,22 @@ class CohortSamplingTest(unittest.TestCase):
         ds, _ = _cohort(steps=200, chunk=MIB)
         self.assertEqual(ds.n, 127)
         flat = [w for b in _run(ds, 200, 2) for w in b]
-        passes = [flat[i:i + ds.n] for i in range(0, len(flat), ds.n)]
-        for p in passes[:3]: self.assertEqual(sorted(p), list(range(ds.n)))   # each full pass reads every window once
+        passes = [flat[i : i + ds.n] for i in range(0, len(flat), ds.n)]
+        for p in passes[:3]:
+            self.assertEqual(sorted(p), list(range(ds.n)))  # each full pass reads every window once
         self.assertEqual(len(set(passes[3])), len(passes[3]))
-        self.assertNotEqual(passes[0], passes[1]); self.assertNotEqual(passes[1], passes[2])
+        self.assertNotEqual(passes[0], passes[1])
+        self.assertNotEqual(passes[1], passes[2])
         again, _ = _cohort(steps=200, chunk=MIB)
         self.assertEqual(flat, [w for b in _run(again, 200, 2) for w in b])
 
     def test_outside_a_cohort_the_next_slice_is_still_prefetched(self):
         with _Stubbed() as io:
-            ds = client.dataset.StreamingShardDataset("org/data", 7, SS, TPS, 3, None, cohort_mode=False, steps=2500, bs=2)
+            ds = client.dataset.StreamingShardDataset(
+                "org/data", 7, SS, TPS, 3, None, cohort_mode=False, steps=2500, bs=2
+            )
             ds._pft.join(5)
-        self.assertEqual(ds.sub_size, SS)   # task sizing is a cohort-only change
+        self.assertEqual(ds.sub_size, SS)  # task sizing is a cohort-only change
         self.assertEqual(io.reads, [(3 * SS, 4 * SS), (4 * SS, 5 * SS)])
 
 

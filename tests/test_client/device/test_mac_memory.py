@@ -2,6 +2,7 @@
 
 Run:  python3 -m unittest discover -s tests -v
 """
+
 import sys
 import unittest
 from pathlib import Path
@@ -13,18 +14,20 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
+import client
 
 GIB = 1024**3
 
 
 class MpsBudgetTest(unittest.TestCase):
     def _budget(self, total_gib, recommended_gib, env=None):
-        with mock.patch.object(client.device_state, "train_backend", "MPS"), \
-             mock.patch.object(client.subprocess, "check_output", return_value=str(total_gib * GIB).encode()), \
-             mock.patch.object(torch.mps, "recommended_max_memory", return_value=int(recommended_gib * GIB)), \
-             mock.patch.dict(client.os.environ, env or {}, clear=False), \
-             mock.patch.dict(client.device_state.memory_config, {}, clear=False):
+        with (
+            mock.patch.object(client.device_state, "train_backend", "MPS"),
+            mock.patch.object(client.subprocess, "check_output", return_value=str(total_gib * GIB).encode()),
+            mock.patch.object(torch.mps, "recommended_max_memory", return_value=int(recommended_gib * GIB)),
+            mock.patch.dict(client.os.environ, env or {}, clear=False),
+            mock.patch.dict(client.device_state.memory_config, {}, clear=False),
+        ):
             client.vram_budget.auto_detect_vram_budget()
             return client.device_state.memory_config["ram_gb"]
 
@@ -39,8 +42,10 @@ class MpsBudgetTest(unittest.TestCase):
 
 class MpsCapTest(unittest.TestCase):
     def test_cap_sets_fraction_to_working_set(self):
-        with mock.patch.object(torch.mps, "set_per_process_memory_fraction") as setf, \
-             mock.patch.object(torch.mps, "recommended_max_memory", return_value=30 * GIB):
+        with (
+            mock.patch.object(torch.mps, "set_per_process_memory_fraction") as setf,
+            mock.patch.object(torch.mps, "recommended_max_memory", return_value=30 * GIB),
+        ):
             cap = client.vram_budget.install_hard_vram_cap(torch.device("mps"))
         setf.assert_called_once_with(1.0)
         self.assertEqual(cap, 30.0)

@@ -1,4 +1,5 @@
 """Tests for bitsandbytes-compatible blockwise 8-bit AdamW on Apple Silicon MPS."""
+
 import io
 import os
 import sys
@@ -8,16 +9,15 @@ from unittest import mock
 
 try:
     import torch
-    import torch.nn as nn
     import torch.nn.functional as F
+    from torch import nn
 except ImportError as exc:
     raise unittest.SkipTest(f"needs torch: {exc}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
-from crowdgpt.client.model import crowd_v17  # noqa: E402
-from crowdgpt.client.training import mps_adamw8bit as m8  # noqa: E402
-
+import client
+from crowdgpt.client.model import crowd_v17
+from crowdgpt.client.training import mps_adamw8bit as m8
 
 HAS_MPS = bool(hasattr(torch.backends, "mps") and torch.backends.mps.is_available())
 
@@ -120,9 +120,12 @@ class TestMpsAdamW8bitAlgorithm(unittest.TestCase):
 
         grads = [(torch.randn(4352) * 0.02, torch.randn(64) * 0.02) for _ in range(8)]
         for g1, g2 in grads[:4]:
-            p_full.grad = g1.to(dev); p_small.grad = g2.to(dev)
-            p_res.grad = g1.to(dev); p_res_s.grad = g2.to(dev)
-            o_full.step(); o_res.step()
+            p_full.grad = g1.to(dev)
+            p_small.grad = g2.to(dev)
+            p_res.grad = g1.to(dev)
+            p_res_s.grad = g2.to(dev)
+            o_full.step()
+            o_res.step()
 
         # Save to CPU bytes buffer (just like UnitCheckpoint) and load into a fresh optimizer
         buf = io.BytesIO()
@@ -135,9 +138,12 @@ class TestMpsAdamW8bitAlgorithm(unittest.TestCase):
         self.assertEqual(o_res2.state[p_res]["state1"].device.type, dev.type)
 
         for g1, g2 in grads[4:]:
-            p_full.grad = g1.to(dev); p_small.grad = g2.to(dev)
-            p_res.grad = g1.to(dev); p_res_s.grad = g2.to(dev)
-            o_full.step(); o_res2.step()
+            p_full.grad = g1.to(dev)
+            p_small.grad = g2.to(dev)
+            p_res.grad = g1.to(dev)
+            p_res_s.grad = g2.to(dev)
+            o_full.step()
+            o_res2.step()
 
         torch.testing.assert_close(p_res.detach().cpu(), p_full.detach().cpu(), rtol=0, atol=0)
         torch.testing.assert_close(p_res_s.detach().cpu(), p_small.detach().cpu(), rtol=0, atol=0)
@@ -170,8 +176,10 @@ class TestMpsAdamW8bitAlgorithm(unittest.TestCase):
 
 class TestOptimCapabilityAndCohortIntegration(unittest.TestCase):
     def test_mps_capability_env_override_and_cohort_downgrade(self):
-        with mock.patch.object(client.optim_capability, "_MPS_8BIT_SELFTEST", True), \
-             mock.patch.object(client.device_state, "train_backend", "MPS"):
+        with (
+            mock.patch.object(client.optim_capability, "_MPS_8BIT_SELFTEST", True),
+            mock.patch.object(client.device_state, "train_backend", "MPS"),
+        ):
             with mock.patch.dict(os.environ, {"CROWDGPT_MPS_ADAMW8BIT": "1"}, clear=False):
                 self.assertTrue(client.optim_capability._optimizer_8bit_available("MPS"))
                 self.assertEqual(client.optim_capability._predict_optim("MPS"), "adamw8bit")
@@ -203,8 +211,10 @@ class TestOptimCapabilityAndCohortIntegration(unittest.TestCase):
                 self.norm = nn.LayerNorm(64).to("mps")
 
         model = _MiniMpsModel()
-        with mock.patch.object(client.device_state, "train_backend", "MPS"), \
-             mock.patch.dict(os.environ, {"CROWDGPT_MPS_ADAMW8BIT": "1"}, clear=False):
+        with (
+            mock.patch.object(client.device_state, "train_backend", "MPS"),
+            mock.patch.dict(os.environ, {"CROWDGPT_MPS_ADAMW8BIT": "1"}, clear=False),
+        ):
             ob8, _ = client.adamw._build_optimizers(model, lr=1e-4, force_mode=None)
             self.assertIsInstance(ob8.opts[0], m8.MpsAdamW8bit)
             ob32, _ = client.adamw._build_optimizers(model, lr=1e-4, force_mode="adamw32")
@@ -212,12 +222,16 @@ class TestOptimCapabilityAndCohortIntegration(unittest.TestCase):
 
     def test_v17_placement_and_ckpt_plan_reclaim_4gb_with_8bit_adamw_on_mps(self):
         cfg = {
-            "dim": 1536, "mlpHidden": 4352, "vocabSize": 65536,
-            "useDeltanet": True, "mtpWeight": 0.2, "zLossWeight": 1e-4,
+            "dim": 1536,
+            "mlpHidden": 4352,
+            "vocabSize": 65536,
+            "useDeltanet": True,
+            "mtpWeight": 0.2,
+            "zLossWeight": 1e-4,
         }
         mps = torch.device("mps")
         # 16 GB Mac (12 GiB budget): u8=False spills 4 blocks to CPU streaming; u8=True keeps all 20/20 resident!
-        hg32, nl32, _ = crowd_v17._v17_plan_placement(cfg, mps, "MPS", 12.0, bs=1, sl=4096, u8=False, act_bytes=4)
+        _hg32, nl32, _ = crowd_v17._v17_plan_placement(cfg, mps, "MPS", 12.0, bs=1, sl=4096, u8=False, act_bytes=4)
         hg8, nl8, _ = crowd_v17._v17_plan_placement(cfg, mps, "MPS", 12.0, bs=1, sl=4096, u8=True, act_bytes=4)
         self.assertLess(nl32, 20)
         self.assertEqual(nl8, 20)
@@ -226,14 +240,38 @@ class TestOptimCapabilityAndCohortIntegration(unittest.TestCase):
         # 32-64 GB Macs get strictly fewer checkpointed blocks with u8=True
         for budget in (24.0, 32.0, 47.0):
             ck32, _ = crowd_v17._v17_initial_ckpt_plan(
-                cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
-                u8=False, act_bytes=4, offload=False, budget_gb=budget,
-                deltanet_kernel="torch", is_mps=True,
+                cfg,
+                False,
+                20,
+                20,
+                28,
+                True,
+                False,
+                bs=2,
+                sl=4096,
+                u8=False,
+                act_bytes=4,
+                offload=False,
+                budget_gb=budget,
+                deltanet_kernel="torch",
+                is_mps=True,
             )
             ck8, _ = crowd_v17._v17_initial_ckpt_plan(
-                cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
-                u8=True, act_bytes=4, offload=False, budget_gb=budget,
-                deltanet_kernel="torch", is_mps=True,
+                cfg,
+                False,
+                20,
+                20,
+                28,
+                True,
+                False,
+                bs=2,
+                sl=4096,
+                u8=True,
+                act_bytes=4,
+                offload=False,
+                budget_gb=budget,
+                deltanet_kernel="torch",
+                is_mps=True,
             )
             self.assertLess(ck8, ck32, f"expected fewer ckpt blocks with 8-bit AdamW at budget={budget}G")
 

@@ -21,7 +21,14 @@ service coordinateur `crowdgpt/hivemind/loss_check_service.py` (`GET /fl/loss_ch
    `moyenne(après) - moyenne(avant) <= max_regression_tolerance` → ACCEPTED, sinon HELD_PREVIOUS_HEAD.
 
 ```python
-from crowdgpt.hivemind.loss_check import LossCheckReceipt, CrowdV1, CROWD_V1_ENGRAM_CONFIG, cpu_recompute_fn, verify_receipt, weights_sha256
+from crowdgpt.hivemind.loss_check import (
+    LossCheckReceipt,
+    CrowdV1,
+    CROWD_V1_ENGRAM_CONFIG,
+    cpu_recompute_fn,
+    verify_receipt,
+    weights_sha256,
+)
 
 v = verify_receipt(
     LossCheckReceipt.from_json(body),

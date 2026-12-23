@@ -26,8 +26,10 @@ Measured on M1 Max (bs=2, sl=4096, 16 heads, head_dim=96, fp32):
 
 Disable via ``CROWDGPT_GDN_METAL=0`` to force the pure-PyTorch path on MPS.
 """
+
 import logging
 import os
+
 import torch
 
 from crowdgpt.client.model.mlx_metal_source import _MLX_COMMON, _MLX_GEMM
@@ -1198,8 +1200,7 @@ def _get_gdn_lib(cs, hd, n_chunks, num_heads):
     lib = _GDN_LIBS.get(key)
     if lib is None:
         src = (
-            _GDN_METAL_SRC
-            .replace("__C__", str(int(cs)))
+            _GDN_METAL_SRC.replace("__C__", str(int(cs)))
             .replace("__D__", str(int(hd)))
             .replace("__N__", str(int(n_chunks)))
             .replace("__H__", str(int(num_heads)))
@@ -1218,15 +1219,13 @@ def _steel_bmm(a, b, out, M, N, K, ta, tb, lda, ldb, tiles, bhn, astr, bstr, add
     if lib is None:
         tf = lambda x: "true" if x else "false"
         pre = (
-            "constant constexpr mlx::steel::GEMMParams MLXG_PARAMS = {%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %d, 0, %d, 1};\n"
-            % (M, N, K, lda, ldb, N, tn, tm, astr, bstr, db, K // bk)
-            + "constant constexpr mlx::steel::GEMMAddMMParams MLXG_ADDMM_PARAMS = {%d, 1, %d, 1.0f, 1.0f};\n" % (N, db)
-            + f"constant int MLXG_BSHAPE[] = {{{int(bhn)}}};\n"
-            + f"constant int64_t MLXG_BSTRIDES[] = {{{int(astr)}, {int(bstr)}}};"
+            f"constant constexpr mlx::steel::GEMMParams MLXG_PARAMS = {{{int(M)}, {int(N)}, {int(K)}, {int(lda)}, {int(ldb)}, {int(N)}, {int(tn)}, {int(tm)}, {int(astr)}, {int(bstr)}, {int(db)}, 0, {int(K // bk)}, 1}};\n"
+            f"constant constexpr mlx::steel::GEMMAddMMParams MLXG_ADDMM_PARAMS = {{{int(N)}, 1, {int(db)}, 1.0f, 1.0f}};\n"
+            f"constant int MLXG_BSHAPE[] = {{{int(bhn)}}};\n"
+            f"constant int64_t MLXG_BSTRIDES[] = {{{int(astr)}, {int(bstr)}}};"
         )
         src = (
-            _MLX_GEMM
-            .replace("MLXG_PRELUDE", pre)
+            _MLX_GEMM.replace("MLXG_PRELUDE", pre)
             .replace("MLXG_HAS_BATCH", "false")
             .replace("MLXG_USE_OUT_SOURCE", tf(add_out))
             .replace("MLXG_DO_AXPBY", "false")
@@ -1275,8 +1274,24 @@ def _gdn_fwd_impl(qkvg, ab, o_norm_w, cs, nh, hd):
     k_inv = torch.empty((BHN, cs), dtype=torch.float32, device=dev)
 
     lib.gdn_in_prep(
-        qkvg, ab, q_n, k_n, v_c, g_c, a_c, rhs_w, rhs_u, k_end, q_sc, g_cum, bt, dec, q_inv, k_inv,
-        threads=BHN * 256, group_size=256,
+        qkvg,
+        ab,
+        q_n,
+        k_n,
+        v_c,
+        g_c,
+        a_c,
+        rhs_w,
+        rhs_u,
+        k_end,
+        q_sc,
+        g_cum,
+        bt,
+        dec,
+        q_inv,
+        k_inv,
+        threads=BHN * 256,
+        group_size=256,
     )
 
     kk = torch.empty((BHN, cs, cs), dtype=torch.float32, device=dev)
@@ -1293,13 +1308,34 @@ def _gdn_fwd_impl(qkvg, ab, o_norm_w, cs, nh, hd):
     S_hist = torch.empty((BH, N, hd, hd), dtype=torch.float32, device=dev)
     u_adj = torch.empty((BHN, cs, hd), dtype=torch.float32, device=dev)
     lib.gdn_state_fwd(
-        w_all, u_all, k_end, dec, S_hist, u_adj,
-        threads=BH * (hd // 32) * 256, group_size=256,
+        w_all,
+        u_all,
+        k_end,
+        dec,
+        S_hist,
+        u_adj,
+        threads=BH * (hd // 32) * 256,
+        group_size=256,
     )
     del k_end
 
     o_state = torch.empty((BHN, cs, hd), dtype=torch.float32, device=dev)
-    _steel_bmm(q_sc, S_hist.view(BHN, hd, hd), o_state, cs, hd, hd, False, False, hd, hd, (64, 32, 16, 2, 2), BHN, cd_str, dd_str)
+    _steel_bmm(
+        q_sc,
+        S_hist.view(BHN, hd, hd),
+        o_state,
+        cs,
+        hd,
+        hd,
+        False,
+        False,
+        hd,
+        hd,
+        (64, 32, 16, 2, 2),
+        BHN,
+        cd_str,
+        dd_str,
+    )
     del q_sc
 
     qk = torch.empty((BHN, cs, cs), dtype=torch.float32, device=dev)
@@ -1312,19 +1348,62 @@ def _gdn_fwd_impl(qkvg, ab, o_norm_w, cs, nh, hd):
     o_rstd = torch.empty((BHN, cs), dtype=torch.float32, device=dev)
     y_out = torch.empty((B, T, nh * hd), dtype=torch.float32, device=dev)
     lib.gdn_out_fuse(
-        o_state, o_local, g_c, o_norm_w, o_sum, o_rstd, y_out,
-        threads=BHN * 256, group_size=256,
+        o_state,
+        o_local,
+        g_c,
+        o_norm_w,
+        o_sum,
+        o_rstd,
+        y_out,
+        threads=BHN * 256,
+        group_size=256,
     )
     del o_state, o_local
     return (
-        y_out, q_n, k_n, v_c, g_c, a_c, q_inv, k_inv, g_cum, bt, dec,
-        a_inv, w_all, u_all, u_adj, S_hist, o_sum, o_rstd,
+        y_out,
+        q_n,
+        k_n,
+        v_c,
+        g_c,
+        a_c,
+        q_inv,
+        k_inv,
+        g_cum,
+        bt,
+        dec,
+        a_inv,
+        w_all,
+        u_all,
+        u_adj,
+        S_hist,
+        o_sum,
+        o_rstd,
     )
 
 
 def _gdn_bwd_impl(
-    o_norm_w, q_n, k_n, v_c, g_c, a_c, q_inv, k_inv, g_cum, bt, dec,
-    a_inv, w_all, u_all, u_adj, S_hist, o_sum, o_rstd, dy, cs, nh, hd,
+    o_norm_w,
+    q_n,
+    k_n,
+    v_c,
+    g_c,
+    a_c,
+    q_inv,
+    k_inv,
+    g_cum,
+    bt,
+    dec,
+    a_inv,
+    w_all,
+    u_all,
+    u_adj,
+    S_hist,
+    o_sum,
+    o_rstd,
+    dy,
+    cs,
+    nh,
+    hd,
 ):
     dy = dy.contiguous()
     B, T, _ = dy.shape
@@ -1343,8 +1422,16 @@ def _gdn_bwd_impl(
     do_c = torch.empty((BHN, cs, hd), dtype=torch.float32, device=dev)
     dw_part = torch.empty((BHN, hd), dtype=torch.float32, device=dev)
     lib.gdn_out_bwd(
-        dy, o_sum, o_rstd, g_c, o_norm_w, do_c, dqkvg, dw_part,
-        threads=BHN * 256, group_size=256,
+        dy,
+        o_sum,
+        o_rstd,
+        g_c,
+        o_norm_w,
+        do_c,
+        dqkvg,
+        dw_part,
+        threads=BHN * 256,
+        group_size=256,
     )
     d_onorm_w = dw_part.sum(dim=0)
     del dw_part
@@ -1381,8 +1468,15 @@ def _gdn_bwd_impl(
     dS_hist = torch.empty((BH, N, hd, hd), dtype=torch.float32, device=dev)
     du_adj = torch.empty((BHN, cs, hd), dtype=torch.float32, device=dev)
     lib.gdn_state_bwd(
-        w_all, k_end, dec, dS_from_o, du_from_o, dS_hist, du_adj,
-        threads=BH * (hd // 32) * 256, group_size=256,
+        w_all,
+        k_end,
+        dec,
+        dS_from_o,
+        du_from_o,
+        dS_hist,
+        du_adj,
+        threads=BH * (hd // 32) * 256,
+        group_size=256,
     )
     del dS_from_o, du_from_o, k_end
     dS_f = dS_hist.view(BHN, hd, hd)
@@ -1410,12 +1504,34 @@ def _gdn_bwd_impl(
     lib.gdn_bwd_wy_elem(dA_raw, kk, g_cum, bt, dkk_sym, dbt_A, dG_A, threads=BHN * 256, group_size=256)
     del dA_raw, kk
 
-    _steel_bmm(dkk_sym, k_n, dk_in, cs, hd, cs, False, False, cs, hd, (64, 32, 16, 2, 2), BHN, cc_str, cd_str, add_out=True)
+    _steel_bmm(
+        dkk_sym, k_n, dk_in, cs, hd, cs, False, False, cs, hd, (64, 32, 16, 2, 2), BHN, cc_str, cd_str, add_out=True
+    )
     del dkk_sym
 
     lib.gdn_in_bwd(
-        dq_in, dk_in, drhs_w, drhs_u, dk_end, dq_sc, q_n, k_n, v_c, q_inv, k_inv, g_cum, bt, a_c,
-        dG_qk, dG_A, dbt_A, d_dec, dqkvg, dab, threads=BHN * 256, group_size=256,
+        dq_in,
+        dk_in,
+        drhs_w,
+        drhs_u,
+        dk_end,
+        dq_sc,
+        q_n,
+        k_n,
+        v_c,
+        q_inv,
+        k_inv,
+        g_cum,
+        bt,
+        a_c,
+        dG_qk,
+        dG_A,
+        dbt_A,
+        d_dec,
+        dqkvg,
+        dab,
+        threads=BHN * 256,
+        group_size=256,
     )
     return dqkvg, dab, d_onorm_w
 
@@ -1428,14 +1544,31 @@ def _gdn_register_ops():
 
     @lib.custom_op("crowdgpt::deltanet_metal_fwd", mutates_args=())
     def _fwd_op(
-        qkvg: torch.Tensor, ab: torch.Tensor, o_norm_w: torch.Tensor,
-        cs: int, nh: int, hd: int,
+        qkvg: torch.Tensor,
+        ab: torch.Tensor,
+        o_norm_w: torch.Tensor,
+        cs: int,
+        nh: int,
+        hd: int,
     ) -> tuple[
-        torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor,
-        torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor,
-        torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor,
-        torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor,
-        torch.Tensor, torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
     ]:
         return _gdn_fwd_impl(qkvg, ab, o_norm_w, cs, nh, hd)
 
@@ -1447,32 +1580,100 @@ def _gdn_register_ops():
         BHN = BH * N
         e = qkvg.new_empty
         return (
-            e(B, T, nh * hd), e(BHN, cs, hd), e(BHN, cs, hd), e(BHN, cs, hd),
-            e(BHN, cs, hd), e(BHN, cs), e(BHN, cs), e(BHN, cs), e(BHN, cs),
-            e(BHN, cs), e(BHN), e(BHN, cs, cs), e(BHN, cs, hd), e(BHN, cs, hd),
-            e(BHN, cs, hd), e(BH, N, hd, hd), e(BHN, cs, hd), e(BHN, cs),
+            e(B, T, nh * hd),
+            e(BHN, cs, hd),
+            e(BHN, cs, hd),
+            e(BHN, cs, hd),
+            e(BHN, cs, hd),
+            e(BHN, cs),
+            e(BHN, cs),
+            e(BHN, cs),
+            e(BHN, cs),
+            e(BHN, cs),
+            e(BHN),
+            e(BHN, cs, cs),
+            e(BHN, cs, hd),
+            e(BHN, cs, hd),
+            e(BHN, cs, hd),
+            e(BH, N, hd, hd),
+            e(BHN, cs, hd),
+            e(BHN, cs),
         )
 
     @lib.custom_op("crowdgpt::deltanet_metal_bwd", mutates_args=())
     def _bwd_op(
         o_norm_w: torch.Tensor,
-        q_n: torch.Tensor, k_n: torch.Tensor, v_c: torch.Tensor,
-        g_c: torch.Tensor, a_c: torch.Tensor,
-        q_inv: torch.Tensor, k_inv: torch.Tensor, g_cum: torch.Tensor,
-        bt: torch.Tensor, dec: torch.Tensor,
-        a_inv: torch.Tensor, w_all: torch.Tensor, u_all: torch.Tensor,
-        u_adj: torch.Tensor, S_hist: torch.Tensor, o_sum: torch.Tensor, o_rstd: torch.Tensor,
-        dy: torch.Tensor, cs: int, nh: int, hd: int,
+        q_n: torch.Tensor,
+        k_n: torch.Tensor,
+        v_c: torch.Tensor,
+        g_c: torch.Tensor,
+        a_c: torch.Tensor,
+        q_inv: torch.Tensor,
+        k_inv: torch.Tensor,
+        g_cum: torch.Tensor,
+        bt: torch.Tensor,
+        dec: torch.Tensor,
+        a_inv: torch.Tensor,
+        w_all: torch.Tensor,
+        u_all: torch.Tensor,
+        u_adj: torch.Tensor,
+        S_hist: torch.Tensor,
+        o_sum: torch.Tensor,
+        o_rstd: torch.Tensor,
+        dy: torch.Tensor,
+        cs: int,
+        nh: int,
+        hd: int,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         return _gdn_bwd_impl(
-            o_norm_w, q_n, k_n, v_c, g_c, a_c, q_inv, k_inv, g_cum, bt, dec,
-            a_inv, w_all, u_all, u_adj, S_hist, o_sum, o_rstd, dy, cs, nh, hd,
+            o_norm_w,
+            q_n,
+            k_n,
+            v_c,
+            g_c,
+            a_c,
+            q_inv,
+            k_inv,
+            g_cum,
+            bt,
+            dec,
+            a_inv,
+            w_all,
+            u_all,
+            u_adj,
+            S_hist,
+            o_sum,
+            o_rstd,
+            dy,
+            cs,
+            nh,
+            hd,
         )
 
     @_bwd_op.register_fake
     def _(
-        o_norm_w, q_n, k_n, v_c, g_c, a_c, q_inv, k_inv, g_cum, bt, dec,
-        a_inv, w_all, u_all, u_adj, S_hist, o_sum, o_rstd, dy, cs, nh, hd,
+        o_norm_w,
+        q_n,
+        k_n,
+        v_c,
+        g_c,
+        a_c,
+        q_inv,
+        k_inv,
+        g_cum,
+        bt,
+        dec,
+        a_inv,
+        w_all,
+        u_all,
+        u_adj,
+        S_hist,
+        o_sum,
+        o_rstd,
+        dy,
+        cs,
+        nh,
+        hd,
     ):
         B, T, _ = dy.shape
         return (
@@ -1488,7 +1689,11 @@ def _gdn_register_ops():
 
     def _backward(ctx, dy, *_rest):
         dqkvg, dab, dw = torch.ops.crowdgpt.deltanet_metal_bwd(
-            *ctx.saved_tensors, dy.contiguous(), ctx.cs, ctx.nh, ctx.hd,
+            *ctx.saved_tensors,
+            dy.contiguous(),
+            ctx.cs,
+            ctx.nh,
+            ctx.hd,
         )
         return dqkvg, dab, dw, None, None, None
 
@@ -1503,7 +1708,7 @@ try:
         and hasattr(torch.library, "custom_op")
         and _gdn_register_ops()
     )
-except Exception as _gdn_exc:  # pragma: no cover - old torch or registration clash
+except Exception as _gdn_exc:  # noqa: BLE001  # pragma: no cover - old torch or registration clash
     log.debug(f"deltanet_metal unavailable: {_gdn_exc}")
     _GDN_METAL_OK = False
 
@@ -1529,6 +1734,11 @@ def can_use(h, chunk_size, head_dim, rms_eps, o_norm_w):
 def forward(qkvg, ab, o_norm_w, chunk_size, num_heads, head_dim):
     """Run fused Metal Gated DeltaNet + output RMSNorm * SiLU(g) on MPS fp32."""
     y, *_ = torch.ops.crowdgpt.deltanet_metal_fwd(
-        qkvg, ab, o_norm_w, int(chunk_size), int(num_heads), int(head_dim),
+        qkvg,
+        ab,
+        o_norm_w,
+        int(chunk_size),
+        int(num_heads),
+        int(head_dim),
     )
     return y

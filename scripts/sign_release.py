@@ -25,7 +25,17 @@ binary of that tree is not published yet (push main and wait for the crowdgpt-rs
 signs without these lines, and every client then keeps the crowdgpt-rs it has.
 Needs:  pip install cryptography      (not a client dependency)
 """
-import argparse, base64, datetime, getpass, hashlib, os, re, subprocess, sys, tempfile
+
+import argparse
+import base64
+import datetime
+import getpass
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,10 +53,12 @@ RS_RELEASE_URL = "https://github.com/Vxtzq/CrowdGPT/releases/download/crowdgpt-r
 RS_PLATFORMS = ("linux-x86_64", "macos-aarch64")
 RS_MAX_BYTES = 256 * 1024 * 1024
 
+
 def _crypto():
     try:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+
         return serialization, Ed25519PrivateKey, Ed25519PublicKey
     except ImportError:
         sys.exit("This tool needs the 'cryptography' package:  pip install cryptography")
@@ -67,8 +79,11 @@ def _client_bytes(path=CLIENT):
 def _client_manifest_code(src: str):
     """client.py's own manifest code (constants, Ed25519, parsing), run without importing the client."""
     import types
-    mod = types.ModuleType("client_verify"); mod.__dict__.update(base64=base64, hashlib=hashlib, datetime=datetime, re=re, UPDATE_PUBKEYS=[])
-    start, end = src.index("_ED_P = 2 **"), src.index("def _fetch_remote_version")
+
+    mod = types.ModuleType("client_verify")
+    mod.__dict__.update(base64=base64, hashlib=hashlib, datetime=datetime, re=re, UPDATE_PUBKEYS=[])
+    # Found by the assignment, not its spacing: a formatter writes `2 ** 255` as `2**255`.
+    start, end = re.search(r"^_ED_P\s*=", src, re.MULTILINE).start(), src.index("def _fetch_remote_version")
     exec(src[start:end], mod.__dict__)
     return mod
 
@@ -82,14 +97,18 @@ def _release_files(mod, roots=ROOTS, files=FILES):
     if missing:
         sys.exit(f"STOP: missing here: {', '.join(missing)}.")
     on_disk = mod._signed_files_on_disk(ROOT, roots) | set(files)
-    out = subprocess.run(["git", "ls-files", "-z", "--", *roots, *files], cwd=ROOT, capture_output=True, check=True).stdout
+    out = subprocess.run(
+        ["git", "ls-files", "-z", "--", *roots, *files], cwd=ROOT, capture_output=True, check=True
+    ).stdout
     tracked = {f for f in out.decode().split("\0") if f and not mod._UNSIGNED.search(f)}
     bad = sorted(f for f in on_disk | tracked if not mod._signed_path(f))
     if bad:
         sys.exit(f"STOP: a client would refuse these paths: {', '.join(bad)}. Rename them.")
     if on_disk - tracked:
-        sys.exit(f"STOP: not tracked by git, so not pushed with the release: {', '.join(sorted(on_disk - tracked))}. "
-                 "Commit or remove them.")
+        sys.exit(
+            f"STOP: not tracked by git, so not pushed with the release: {', '.join(sorted(on_disk - tracked))}. "
+            "Commit or remove them."
+        )
     return sorted(on_disk)
 
 
@@ -100,8 +119,10 @@ def _git(*args, check=True):
 def _deleted_release_files(on_disk, roots=ROOTS, files=FILES):
     """Release files that HEAD holds and the working tree no longer has: deleted (staged or not) or renamed away.
     They are not in the manifest; the commit of the release must remove them, which `release` only reminds of."""
-    try: out = _git("ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *roots, *files).stdout.decode()
-    except (OSError, subprocess.CalledProcessError): return []                 # no HEAD yet: nothing to remove
+    try:
+        out = _git("ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *roots, *files).stdout.decode()
+    except (OSError, subprocess.CalledProcessError):
+        return []  # no HEAD yet: nothing to remove
     return sorted(f for f in out.split("\0") if f and f not in on_disk)
 
 
@@ -111,9 +132,13 @@ def _crlf_in_release(paths):
     line ends of a Windows checkout not counted, so a file stored with CRLF can never be both signed and recognised."""
     with tempfile.TemporaryDirectory(prefix="crowdgpt-index-") as tmp:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(tmp) / "index")}
-        def run(*args): return subprocess.run(["git", *args], cwd=ROOT, env=env, capture_output=True, check=True).stdout.decode()
+
+        def run(*args):
+            return subprocess.run(["git", *args], cwd=ROOT, env=env, capture_output=True, check=True).stdout.decode()
+
         try:
-            run("read-tree", "HEAD"); run("add", "--", *paths)
+            run("read-tree", "HEAD")
+            run("add", "--", *paths)
             listing = run("ls-files", "--eol", "--", *paths).splitlines()
         except (OSError, subprocess.CalledProcessError) as e:
             sys.exit(f"STOP: git failed: {getattr(e, 'stderr', b'').decode().strip() or e}")
@@ -124,16 +149,22 @@ def _rs_tree():
     """The git tree of crowdgpt_rs/ at HEAD (the CI names its binaries after it), or None when HEAD has no such
     folder. Stops when crowdgpt_rs/ has changes git has not committed: what is signed must be what was built."""
     found = _git("rev-parse", "--verify", "-q", f"HEAD:{RS_DIR}", check=False)
-    if found.returncode: return None
+    if found.returncode:
+        return None
     if _git("status", "--porcelain", "--untracked-files=all", "--", RS_DIR).stdout.strip():
-        sys.exit(f"STOP: {RS_DIR}/ has changes that are not committed. The crowdgpt-rs binaries are built from "
-                 "committed code: commit them (and push main so the CI builds them), or undo them.")
+        sys.exit(
+            f"STOP: {RS_DIR}/ has changes that are not committed. The crowdgpt-rs binaries are built from "
+            "committed code: commit them (and push main so the CI builds them), or undo them."
+        )
     return found.stdout.decode().strip()
 
 
 def _download(url):
     import urllib.request
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "crowdgpt-sign-release"}), timeout=120) as r:
+
+    with urllib.request.urlopen(
+        urllib.request.Request(url, headers={"User-Agent": "crowdgpt-sign-release"}), timeout=120
+    ) as r:
         data = r.read(RS_MAX_BYTES + 1)
     if len(data) > RS_MAX_BYTES:
         raise ValueError(f"larger than {RS_MAX_BYTES} bytes")
@@ -148,10 +179,12 @@ def _rs_lines(tree, fetch=None):
         name = f"crowdgpt-rs-{tree[:12]}-{plat}"
         try:
             data = (fetch or _download)(RS_RELEASE_URL + name)
-        except Exception as e:
-            sys.exit(f"STOP: {name} could not be downloaded ({e}). The crowdgpt-rs workflow publishes it once main "
-                     "holds this crowdgpt_rs/: push main, wait for the workflow, then run `release` again. "
-                     "`--without-crowdgpt-rs` signs without crowdgpt-rs, and clients keep the one they have.")
+        except Exception as e:  # noqa: BLE001 - report any download failure and stop
+            sys.exit(
+                f"STOP: {name} could not be downloaded ({e}). The crowdgpt-rs workflow publishes it once main "
+                "holds this crowdgpt_rs/: push main, wait for the workflow, then run `release` again. "
+                "`--without-crowdgpt-rs` signs without crowdgpt-rs, and clients keep the one they have."
+            )
         if len(data) < 1_000_000:
             sys.exit(f"STOP: {name} is only {len(data)} bytes, which is not a crowdgpt-rs binary.")
         lines.append(f"crowdgpt-rs {plat}: {hashlib.sha256(data).hexdigest()}")
@@ -160,7 +193,7 @@ def _rs_lines(tree, fetch=None):
 
 
 def _client_version(code: bytes):
-    m = re.search(rb'^CLIENT_VERSION\s*=\s*["\']([^"\']+)["\']', code, re.M)
+    m = re.search(rb'^CLIENT_VERSION\s*=\s*["\']([^"\']+)["\']', code, re.MULTILINE)
     if not m:
         sys.exit("CLIENT_VERSION not found in client.py")
     return m.group(1).decode()
@@ -192,30 +225,35 @@ def _embedded_keys(src):
     try:
         start = src.index("UPDATE_PUBKEYS")
     except ValueError:
-        sys.exit("ERROR: 'UPDATE_PUBKEYS' marker not found in client.py — "
-                 "update scripts/sign_release.py to match the client.")
+        sys.exit(
+            "ERROR: 'UPDATE_PUBKEYS' marker not found in client.py — "
+            "update scripts/sign_release.py to match the client."
+        )
     try:
         lb = src.index("[", start)
         rb = src.index("]", lb)
     except ValueError:
         sys.exit("ERROR: could not find UPDATE_PUBKEYS list boundaries in client.py")
-    body = src[lb + 1:rb]
+    body = src[lb + 1 : rb]
     # tolerate a missing trailing comma on the last entry
     return set(re.findall(r'"([A-Za-z0-9+/=]{44})",?', body))
+
 
 def cmd_release(a):
     code = _client_bytes()
     version = _client_version(code)
     if not HTML.exists():
         sys.exit("client.html not found: the client updates both files, so both hashes are required.")
-    files = _release_files(_client_manifest_code(code.decode("utf-8")))          # ROOTS and FILES
+    files = _release_files(_client_manifest_code(code.decode("utf-8")))  # ROOTS and FILES
     paths = ["client.py", "client.html", *files]
-    crlf = _crlf_in_release(paths)           # refuse before the passphrase is asked for
+    crlf = _crlf_in_release(paths)  # refuse before the passphrase is asked for
     if crlf:
-        sys.exit(f"STOP: these would be committed with CRLF line ends: {', '.join(crlf)}. Clients download the committed bytes and "
-                 "hash them as they are, but compare their own copy with CRLF not counted, so the file could not be both signed "
-                 "and recognised. Convert them to LF (the repository's .gitattributes does it on `git add`).")
-    gone = _deleted_release_files(set(paths))               # removed or renamed away since HEAD: part of this release
+        sys.exit(
+            f"STOP: these would be committed with CRLF line ends: {', '.join(crlf)}. Clients download the committed bytes and "
+            "hash them as they are, but compare their own copy with CRLF not counted, so the file could not be both signed "
+            "and recognised. Convert them to LF (the repository's .gitattributes does it on `git add`)."
+        )
+    gone = _deleted_release_files(set(paths))  # removed or renamed away since HEAD: part of this release
     if gone:
         print(f"NOTE: removed since HEAD, so left out of the release: {', '.join(gone)}. Commit their removal with it.")
     rs = []
@@ -223,13 +261,19 @@ def cmd_release(a):
         print("NOTE: signed without crowdgpt-rs; every client keeps the crowdgpt-rs it has.")
     else:
         tree = _rs_tree()
-        if tree is not None: rs = _rs_lines(tree)          # also before the passphrase
+        if tree is not None:
+            rs = _rs_lines(tree)  # also before the passphrase
     priv = _load(a.key)
     if _pub_b64(priv) not in _embedded_keys(CLIENT.read_text(encoding="utf-8")):
-        sys.exit("STOP: this key's public half is NOT in UPDATE_PUBKEYS in client.py, so clients would reject "
-                 f"the release.\nIts public key is: {_pub_b64(priv)}")
-    lines = [version, f"sha256_clientpy: {hashlib.sha256(code).hexdigest()}",
-             f"sha256_clienthtml: {hashlib.sha256(_client_bytes(HTML)).hexdigest()}"]
+        sys.exit(
+            "STOP: this key's public half is NOT in UPDATE_PUBKEYS in client.py, so clients would reject "
+            f"the release.\nIts public key is: {_pub_b64(priv)}"
+        )
+    lines = [
+        version,
+        f"sha256_clientpy: {hashlib.sha256(code).hexdigest()}",
+        f"sha256_clienthtml: {hashlib.sha256(_client_bytes(HTML)).hexdigest()}",
+    ]
     # An install that updates from an older client receives client.py alone and fetches the rest,
     # exactly the files listed here, each against its hash; a start judges release or dev by them.
     lines += [f"root: {r}" for r in ROOTS]
@@ -242,10 +286,12 @@ def cmd_release(a):
     SIG.write_text(sig, encoding="ascii", newline="\n")
     print(f"Signed release {version}\n{manifest.decode()}")
     print(f"signing key: {_pub_b64(priv)}")
-    cmd_verify(a)      # prove a real client would accept it before you push
-    print("Now, on `main`: git add -A client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && "
-          f'git commit -m "Release {version}" && git push --atomic origin main main:release '
-          "(one push: main and a fast-forward of release to that commit; nothing else is ever pushed to `release`).")
+    cmd_verify(a)  # prove a real client would accept it before you push
+    print(
+        "Now, on `main`: git add -A client.py client.html crowdgpt docs/version.txt docs/version.txt.sig && "
+        f'git commit -m "Release {version}" && git push --atomic origin main main:release '
+        "(one push: main and a fast-forward of release to that commit; nothing else is ever pushed to `release`)."
+    )
 
 
 def cmd_verify(a):
@@ -259,8 +305,9 @@ def cmd_verify(a):
     if not mod._verify_manifest(manifest, sig, keys):
         sys.exit("FAIL: docs/version.txt.sig does not verify against the keys in client.py.")
     m = mod._parse_manifest(manifest)
-    if (hashlib.sha256(_client_bytes()).hexdigest() != m.get("sha256_clientpy")
-            or hashlib.sha256(_client_bytes(HTML)).hexdigest() != m.get("sha256_clienthtml")):
+    if hashlib.sha256(_client_bytes()).hexdigest() != m.get("sha256_clientpy") or hashlib.sha256(
+        _client_bytes(HTML)
+    ).hexdigest() != m.get("sha256_clienthtml"):
         sys.exit("FAIL: client.py/client.html changed after signing (hash mismatch). Run `release` again.")
     # The manifest's own root folders, as a client reads them, and its files outside them.
     alone = [f for f in m["files"] if not any(f.startswith(r) for r in m["roots"])]
@@ -268,8 +315,10 @@ def cmd_verify(a):
     if set(m["roots"]) != set(ROOTS) or set(alone) != set(FILES):
         print("NOTE: the manifest's root folders or single files differ from ROOTS and FILES in this script.")
     if set(files) != set(m["files"]):
-        sys.exit(f"FAIL: the manifest and the folder list different files ({', '.join(sorted(set(files) ^ set(m['files'])))}). "
-                 "Run `release` again.")
+        sys.exit(
+            f"FAIL: the manifest and the folder list different files ({', '.join(sorted(set(files) ^ set(m['files'])))}). "
+            "Run `release` again."
+        )
     for fname, want in m["files"].items():
         if hashlib.sha256(_client_bytes(ROOT / fname)).hexdigest() != want:
             sys.exit(f"FAIL: {fname} changed after signing (hash mismatch). Run `release` again.")
@@ -277,11 +326,15 @@ def cmd_verify(a):
     if m.get("crowdgpt-rs"):
         hashes = [m.get(f"crowdgpt-rs {p}", "") for p in RS_PLATFORMS]
         if not all(mod._is_sha256(h) for h in hashes):
-            sys.exit("FAIL: the manifest names a crowdgpt-rs tree without a valid hash for every platform. Run `release` again.")
+            sys.exit(
+                "FAIL: the manifest names a crowdgpt-rs tree without a valid hash for every platform. Run `release` again."
+            )
         found = _git("rev-parse", "--verify", "-q", f"HEAD:{RS_DIR}", check=False)
         if not found.returncode and found.stdout.decode().strip() != m["crowdgpt-rs"]:
-            sys.exit(f"FAIL: the manifest names crowdgpt-rs tree {m['crowdgpt-rs'][:12]}, but HEAD's {RS_DIR}/ is "
-                     f"{found.stdout.decode().strip()[:12]}. Run `release` again.")
+            sys.exit(
+                f"FAIL: the manifest names crowdgpt-rs tree {m['crowdgpt-rs'][:12]}, but HEAD's {RS_DIR}/ is "
+                f"{found.stdout.decode().strip()[:12]}. Run `release` again."
+            )
         print(f"OK: crowdgpt-rs {m['crowdgpt-rs'][:12]} for {', '.join(RS_PLATFORMS)}")
     elif not _git("rev-parse", "--verify", "-q", f"HEAD:{RS_DIR}", check=False).returncode:
         print("NOTE: no crowdgpt-rs lines; clients keep the crowdgpt-rs they have.")
@@ -293,9 +346,14 @@ def cmd_verify(a):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    g = sub.add_parser("gen-key"); g.add_argument("--out", required=True); g.set_defaults(fn=cmd_gen_key)
-    r = sub.add_parser("release"); r.add_argument("--key", default="~/release.pem")
+    g = sub.add_parser("gen-key")
+    g.add_argument("--out", required=True)
+    g.set_defaults(fn=cmd_gen_key)
+    r = sub.add_parser("release")
+    r.add_argument("--key", default="~/release.pem")
     r.add_argument("--without-crowdgpt-rs", action="store_true", help="sign without the crowdgpt-rs lines")
     r.set_defaults(fn=cmd_release)
-    v = sub.add_parser("verify"); v.set_defaults(fn=cmd_verify)
-    a = ap.parse_args(); a.fn(a)
+    v = sub.add_parser("verify")
+    v.set_defaults(fn=cmd_verify)
+    a = ap.parse_args()
+    a.fn(a)

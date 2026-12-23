@@ -13,6 +13,7 @@ class CacheTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from support import stub_client as base
+
         cls.client = base.client
 
     def test_weight_cache_is_content_addressed(self):

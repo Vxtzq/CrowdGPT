@@ -87,8 +87,9 @@ class ReproduceTests(unittest.TestCase):
     def test_uniform_model_reproduces_the_known_loss(self):
         import math
 
-        result = self.repro.run(self.manifest, model="uniform", count=8, seed=0, data_root=self.root,
-                                device=None, weights=None, engram=None)
+        result = self.repro.run(
+            self.manifest, model="uniform", count=8, seed=0, data_root=self.root, device=None, weights=None, engram=None
+        )
         self.assertTrue(result["matchesExpected"])
         self.assertAlmostEqual(float(result["loss"]), math.log(256), places=4)
         self.assertEqual(result["windows"], 8)
@@ -103,23 +104,41 @@ class ReproduceTests(unittest.TestCase):
         raw[0] ^= 0xFF
         shard.write_bytes(bytes(raw))
         with self.assertRaises(EvalError):
-            self.repro.run(self.manifest, model="uniform", count=1, seed=0, data_root=self.root,
-                           device=None, weights=None, engram=None)
+            self.repro.run(
+                self.manifest,
+                model="uniform",
+                count=1,
+                seed=0,
+                data_root=self.root,
+                device=None,
+                weights=None,
+                engram=None,
+            )
 
     def test_cli_prints_a_report(self):
-        code = self.repro.main([
-            "--manifest", str(self.manifest),
-            "--model", "uniform",
-            "--data-root", str(self.root),
-            "--count", "4",
-        ])
+        code = self.repro.main(
+            [
+                "--manifest",
+                str(self.manifest),
+                "--model",
+                "uniform",
+                "--data-root",
+                str(self.root),
+                "--count",
+                "4",
+            ]
+        )
         self.assertEqual(code, 0)
 
     def test_missing_manifest_is_an_error_not_a_traceback(self):
-        code = self.repro.main([
-            "--manifest", str(self.root / "nope.json"),
-            "--data-root", str(self.root),
-        ])
+        code = self.repro.main(
+            [
+                "--manifest",
+                str(self.root / "nope.json"),
+                "--data-root",
+                str(self.root),
+            ]
+        )
         self.assertEqual(code, 1)
 
     def test_weights_come_from_the_repo_the_client_trains(self):
@@ -129,11 +148,15 @@ class ReproduceTests(unittest.TestCase):
         asked = []
         hub = SimpleNamespace(hf_hub_download=lambda repo, name, **kw: asked.append((repo, name)) or f"/cache/{name}")
         client = SimpleNamespace(config=SimpleNamespace(HF_MODEL_REPO_ID="someone/current-model"))
-        with mock.patch.dict(sys.modules, {"huggingface_hub": hub}), \
-                mock.patch.object(self.repro, "load_client_module", return_value=client):
+        with (
+            mock.patch.dict(sys.modules, {"huggingface_hub": hub}),
+            mock.patch.object(self.repro, "load_client_module", return_value=client),
+        ):
             self.repro.checkpoint_paths(None, None)
-        self.assertEqual(asked, [("someone/current-model", "model_bf16.safetensors"),
-                                 ("someone/current-model", "engram_bf16.safetensors")])
+        self.assertEqual(
+            asked,
+            [("someone/current-model", "model_bf16.safetensors"), ("someone/current-model", "engram_bf16.safetensors")],
+        )
 
 
 if __name__ == "__main__":

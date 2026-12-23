@@ -1,10 +1,16 @@
 """torch.compile of the blocks that live on the device, with warm-up and fallback to eager."""
-import importlib.util, logging, os, sys, time
+
+import importlib.util
+import logging
+import os
+import sys
+import time
+
 import torch
-import torch.nn as nn
+from torch import nn
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import device_state, accel
+from crowdgpt.client.device import accel, device_state
 from crowdgpt.client.model import kernel_select
 
 log = logging.getLogger("client")
@@ -23,7 +29,8 @@ log = logging.getLogger("client")
 # layout are unchanged.
 # ---------------------------------------------------------------------------
 
-_COMPILE_RUNTIME_OK = None   # None = untested, True = compiled ok, False = eager fallback
+_COMPILE_RUNTIME_OK = None  # None = untested, True = compiled ok, False = eager fallback
+
 
 def _compile_requested(device=None):
     """Block compilation is always on, on every supported device (no opt-in flag).
@@ -34,6 +41,7 @@ def _compile_requested(device=None):
     """
     return True
 
+
 def _has_triton():
     """Cheap check for Triton availability without importing the module eagerly."""
     if "triton" in sys.modules:
@@ -42,6 +50,7 @@ def _has_triton():
         return importlib.util.find_spec("triton") is not None
     except (ImportError, ValueError):
         return False
+
 
 def _predict_compiled(device=None):
     """Whether this client is expected to run compiled blocks (for X-Client-Compiled)."""
@@ -54,16 +63,22 @@ def _predict_compiled(device=None):
         return False
     if dev is not None and _inductor_skip_reason(dev):
         return False
-    if (dev is not None and getattr(dev, "type", None) == "cuda"
-            and _compile_backend() == "inductor" and not _has_triton()):
+    if (
+        dev is not None
+        and getattr(dev, "type", None) == "cuda"
+        and _compile_backend() == "inductor"
+        and not _has_triton()
+    ):
         return False
     nn_mod = getattr(nn, "Module", None)
     if nn_mod is None or not hasattr(nn_mod, "compile"):
         return False
     return True
 
+
 def _compile_backend():
     return (os.environ.get("CROWDGPT_COMPILE_BACKEND") or "inductor").strip()
+
 
 def _inductor_skip_reason(dev, autocast=(False, None)):
     """Why inductor would leave the blocks eager on this CUDA device, or None.
@@ -74,17 +89,23 @@ def _inductor_skip_reason(dev, autocast=(False, None)):
     """
     if getattr(dev, "type", None) != "cuda" or getattr(torch.version, "hip", None) or _compile_backend() != "inductor":
         return None
-    try: major, minor = torch.cuda.get_device_capability(dev)
-    except Exception: return None
+    try:
+        major, minor = torch.cuda.get_device_capability(dev)
+    except Exception:
+        return None
     if major < 7:
         return f"Triton needs CUDA compute capability 7.0+, this GPU is {major}.{minor}"
     if autocast and autocast[0] and autocast[1] is torch.bfloat16 and major < 8:
         return f"inductor does not compile bf16 below compute capability 8.0, this GPU is {major}.{minor}"
     return None
 
+
 def _set_block_compiled(block, on, backend="inductor"):
-    if on: block.compile(backend=backend, dynamic=False)
-    else: block._compiled_call_impl = None
+    if on:
+        block.compile(backend=backend, dynamic=False)
+    else:
+        block._compiled_call_impl = None
+
 
 def _torch_version_at_least(minimum, ver=None):
     """Compare torch version (ignoring PEP 440 local tags like +rocm7.2.4) against a tuple.
@@ -121,14 +142,17 @@ def _v17_uses_fla_kernel(model, dev, autocast):
         return True
     try:
         from crowdgpt.client.model import crowd_v17
+
         return bool(crowd_v17._v17_fla_compatible_for_device(dev))
     except Exception:
         return False
 
 
 def _resident_block_ids(model):
-    if model.main_device is None or model.main_device.type == "cpu": return list(range(len(model.blocks)))
+    if model.main_device is None or model.main_device.type == "cpu":
+        return list(range(len(model.blocks)))
     return sorted(i for i in model.gpu_layer_set if i < len(model.blocks))
+
 
 def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
     """Compile the resident blocks and warm one up so a failure shows now, not mid-round.
@@ -136,25 +160,35 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
     Returns True when the blocks run compiled. Any failure leaves them eager.
     """
     global _COMPILE_RUNTIME_OK
-    say = (lambda m: emit('log', m)) if emit else log.info
-    model._compiled_blocks = set(); model._compile_status = "off"
+    say = (lambda m: emit("log", m)) if emit else log.info
+    model._compiled_blocks = set()
+    model._compile_status = "off"
     dev = model.main_device if model.main_device is not None else torch.device("cpu")
     if not _compile_requested(dev):
-        _COMPILE_RUNTIME_OK = False; return False
+        _COMPILE_RUNTIME_OK = False
+        return False
     if accel._is_directml_device(dev):
         _COMPILE_RUNTIME_OK = False
-        model._compile_status = "unsupported (DirectML)"; say("⚙️ torch.compile skipped: DirectML is not supported"); return False
+        model._compile_status = "unsupported (DirectML)"
+        say("⚙️ torch.compile skipped: DirectML is not supported")
+        return False
     if not hasattr(nn.Module, "compile"):
         _COMPILE_RUNTIME_OK = False
-        model._compile_status = "unsupported (torch too old)"; say(f"⚙️ torch.compile skipped: torch {torch.__version__} has no nn.Module.compile"); return False
+        model._compile_status = "unsupported (torch too old)"
+        say(f"⚙️ torch.compile skipped: torch {torch.__version__} has no nn.Module.compile")
+        return False
     reason = _inductor_skip_reason(dev, autocast)
     if reason:
         _COMPILE_RUNTIME_OK = False
-        model._compile_status = f"unsupported ({reason})"; say(f"⚙️ torch.compile skipped: {reason}; the blocks run eager"); return False
+        model._compile_status = f"unsupported ({reason})"
+        say(f"⚙️ torch.compile skipped: {reason}; the blocks run eager")
+        return False
     ids = _resident_block_ids(model)
     if not ids:
         _COMPILE_RUNTIME_OK = False
-        model._compile_status = "no resident blocks"; say("⚙️ torch.compile skipped: every block is streamed from RAM"); return False
+        model._compile_status = "no resident blocks"
+        say("⚙️ torch.compile skipped: every block is streamed from RAM")
+        return False
     backend = _compile_backend()
     compile_ids = list(ids)
     skipped_rocm_deltanet = False
@@ -179,7 +213,9 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
                 # matchmaking signatures are unaffected (measured CrowdV17 ROCm eager vs
                 # compiled full-model gradient parity: cos=0.9999).
                 model._compile_status = "off (CrowdV17 ROCm eager)"
-                say("⚙️ torch.compile skipped for CrowdV17 on ROCm (torch < 2.10; running eager; set CROWDGPT_V17_ROCM_COMPILE=1 to force)")
+                say(
+                    "⚙️ torch.compile skipped for CrowdV17 on ROCm (torch < 2.10; running eager; set CROWDGPT_V17_ROCM_COMPILE=1 to force)"
+                )
                 return False
             if not _v17_uses_fla_kernel(model, dev, autocast):
                 # Pure-PyTorch DeltaNet blocks stall Inductor codegen on ROCm (>180 s), whereas
@@ -188,7 +224,9 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
                 skipped_rocm_deltanet = len(compile_ids) < len(ids)
                 if not compile_ids:
                     model._compile_status = "off (CrowdV17 ROCm eager)"
-                    say("⚙️ torch.compile skipped for CrowdV17 on ROCm (no resident Full-GQA blocks; set CROWDGPT_V17_ROCM_COMPILE=1 to force)")
+                    say(
+                        "⚙️ torch.compile skipped for CrowdV17 on ROCm (no resident Full-GQA blocks; set CROWDGPT_V17_ROCM_COMPILE=1 to force)"
+                    )
                     return False
     if backend == "inductor" and dev.type == "cuda":
         # Inductor on CUDA/ROCm generates Triton kernels; without Triton the warm-up
@@ -199,9 +237,11 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
         except ImportError:
             _COMPILE_RUNTIME_OK = False
             model._compile_status = "off (no triton)"
-            say("⚙️ torch.compile skipped: no working Triton installation; running eager"); return False
+            say("⚙️ torch.compile skipped: no working Triton installation; running eager")
+            return False
     try:
-        for i in compile_ids: _set_block_compiled(model.blocks[i], True, backend)
+        for i in compile_ids:
+            _set_block_compiled(model.blocks[i], True, backend)
         model._compiled_blocks = set(compile_ids)
         t0 = time.perf_counter()
         if getattr(model, "_is_crowd_v17", False):
@@ -211,54 +251,73 @@ def _apply_block_compile(model, bs, sl, autocast=(False, None), emit=None):
             # the majority of Full-GQA blocks instead of only block 0.
             warm_ids = []
             for want_dn in (False, True):
-                candidates = [bi for bi in compile_ids if bool(getattr(model.blocks[bi], "use_deltanet", False)) == want_dn]
+                candidates = [
+                    bi for bi in compile_ids if bool(getattr(model.blocks[bi], "use_deltanet", False)) == want_dn
+                ]
                 if not candidates:
                     continue
                 if not want_dn:
-                    vres_bi = next((bi for bi in candidates if getattr(model.blocks[bi], "accept_value_residual", False)), None)
+                    vres_bi = next(
+                        (bi for bi in candidates if getattr(model.blocks[bi], "accept_value_residual", False)), None
+                    )
                     warm_ids.append(vres_bi if vres_bi is not None else candidates[0])
                 else:
                     warm_ids.append(candidates[0])
             warm_ids = warm_ids or [compile_ids[0]]
             for idx, bi in enumerate(warm_ids, 1):
                 kind = "DeltaNet" if getattr(model.blocks[bi], "use_deltanet", False) else "attention"
-                say(f"Compiling Crowd-v1.7 {kind} kernels ({idx}/{len(warm_ids)}). "
-                    "The first run can take several minutes.")
+                say(
+                    f"Compiling Crowd-v1.7 {kind} kernels ({idx}/{len(warm_ids)}). "
+                    "The first run can take several minutes."
+                )
                 _warm_compiled_block(model, bi, bs, sl, autocast)
         else:
             _warm_compiled_block(model, compile_ids[0], bs, sl, autocast)
         _COMPILE_RUNTIME_OK = True
         if skipped_rocm_deltanet:
             model._compile_status = f"on ({backend}, GQA only)"
-            say(f"⚙️ torch.compile ({backend}): {len(compile_ids)}/{len(model.blocks)} blocks compiled "
-                f"(DeltaNet torch blocks kept eager on ROCm), first compile took {time.perf_counter() - t0:.1f} s")
+            say(
+                f"⚙️ torch.compile ({backend}): {len(compile_ids)}/{len(model.blocks)} blocks compiled "
+                f"(DeltaNet torch blocks kept eager on ROCm), first compile took {time.perf_counter() - t0:.1f} s"
+            )
         else:
             model._compile_status = f"on ({backend})"
-            say(f"⚙️ torch.compile ({backend}): {len(compile_ids)}/{len(model.blocks)} blocks compiled, "
-                f"first compile took {time.perf_counter() - t0:.1f} s")
+            say(
+                f"⚙️ torch.compile ({backend}): {len(compile_ids)}/{len(model.blocks)} blocks compiled, "
+                f"first compile took {time.perf_counter() - t0:.1f} s"
+            )
         return True
     except Exception as exc:
         if accel._is_oom(exc):
             accel._clear_accel_cache(dev)
             _COMPILE_RUNTIME_OK = True
             model._compile_status = (
-                f"on ({backend}, GQA only, warm-up skipped)" if skipped_rocm_deltanet
+                f"on ({backend}, GQA only, warm-up skipped)"
+                if skipped_rocm_deltanet
                 else f"on ({backend}, warm-up skipped)"
             )
             say(f"⚙️ torch.compile ({backend}): warm-up ran out of memory; compiling on the first step instead")
             return True
-        for i in compile_ids: _set_block_compiled(model.blocks[i], False)
+        for i in compile_ids:
+            _set_block_compiled(model.blocks[i], False)
         _COMPILE_RUNTIME_OK = False
-        model._compiled_blocks = set(); model._compile_status = f"failed ({type(exc).__name__})"
-        say(f"⚠️ torch.compile ({backend}) failed, running eager: {type(exc).__name__}: {str(exc).splitlines()[0][:200] if str(exc) else ''}")
+        model._compiled_blocks = set()
+        model._compile_status = f"failed ({type(exc).__name__})"
+        say(
+            f"⚠️ torch.compile ({backend}) failed, running eager: {type(exc).__name__}: {str(exc).splitlines()[0][:200] if str(exc) else ''}"
+        )
         return False
+
 
 def _warm_compiled_block(model, i, bs, sl, autocast):
     """One forward+backward through block ``i`` without touching any .grad."""
-    block = model.blocks[i]; dev = model.main_device
-    if dev.type == 'cpu': cos, sin = model.freqs_cos_cpu, model.freqs_sin_cpu
-    else: cos, sin = model.freqs_cos_main, model.freqs_sin_main
-    g = torch.Generator().manual_seed(1234)    # leave the global RNG (cohort seeds) untouched
+    block = model.blocks[i]
+    dev = model.main_device
+    if dev.type == "cpu":
+        cos, sin = model.freqs_cos_cpu, model.freqs_sin_cpu
+    else:
+        cos, sin = model.freqs_cos_main, model.freqs_sin_main
+    g = torch.Generator().manual_seed(1234)  # leave the global RNG (cohort seeds) untouched
     dim = int(getattr(model, "hidden_size", config.DIM))
     x = torch.randn(int(bs), int(sl), dim, generator=g).to(dev).requires_grad_(True)
     params = [p for p in block.parameters() if p.requires_grad]
@@ -273,7 +332,9 @@ def _warm_compiled_block(model, i, bs, sl, autocast):
             n_kv = int(getattr(block, "num_kv_heads", mcfg.get("nKvHeads", 4)))
             hd = int(getattr(block, "head_dim", mcfg.get("headDim", 96)))
             v0_dtype = autocast[1] if use_ac else torch.float32
-            v0 = torch.randn(int(bs), n_kv, int(sl), hd, generator=g).to(device=dev, dtype=v0_dtype).requires_grad_(True)
+            v0 = (
+                torch.randn(int(bs), n_kv, int(sl), hd, generator=g).to(device=dev, dtype=v0_dtype).requires_grad_(True)
+            )
         if use_ac:
             with torch.autocast(device_type=dev.type, dtype=autocast[1]):
                 out, v_out = block(x, cos, sin, lp, v0, return_v)
@@ -287,7 +348,9 @@ def _warm_compiled_block(model, i, bs, sl, autocast):
         kernel_select._device_sync(dev)
         return
     elif use_ac:
-        with torch.autocast(device_type=dev.type, dtype=autocast[1]): out = block(x, cos, sin, True)
-    else: out = block(x, cos, sin, True)
+        with torch.autocast(device_type=dev.type, dtype=autocast[1]):
+            out = block(x, cos, sin, True)
+    else:
+        out = block(x, cos, sin, True)
     torch.autograd.grad(out.float().sum(), [x] + params)
     kernel_select._device_sync(dev)

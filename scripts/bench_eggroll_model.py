@@ -364,9 +364,7 @@ def eggroll_step(
 # --------------------------------------------------------------------------- #
 
 
-def payload_projection(
-    params: dict[str, torch.Tensor], population: int, rank: int
-) -> dict[str, float]:
+def payload_projection(params: dict[str, torch.Tensor], population: int, rank: int) -> dict[str, float]:
     """Compare a dense bf16 upload with the scalar-only EGGROLL client report.
 
     This is arithmetic on this benchmark's parameter count, not a measurement of
@@ -377,9 +375,7 @@ def payload_projection(
     compression actually comes from.
     """
     dense_params = sum(t.numel() for t in params.values())
-    factor_params = sum(
-        (t.shape[0] + t.shape[1]) * rank if t.dim() == 2 else t.numel() for t in params.values()
-    )
+    factor_params = sum((t.shape[0] + t.shape[1]) * rank if t.dim() == 2 else t.numel() for t in params.values())
     dense_bytes = dense_params * 2  # bf16
     scalar_bytes = population * (4 + 8)
     # Per-round traffic if the population's A/B factors were shipped instead of

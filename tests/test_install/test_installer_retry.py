@@ -1,4 +1,5 @@
 """GUI retry behaviour: uninstall retries start_uninstall and log flusher restarts."""
+
 from __future__ import annotations
 
 import json
@@ -12,7 +13,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-import installer  # noqa: E402
+import installer
 
 
 class _FakeWindow:
@@ -26,7 +27,7 @@ class _FakeWindow:
         with self._lock:
             self.calls.append(code)
             if code.startswith("window.onLogBatch(") and code.endswith(");"):
-                payload = code[len("window.onLogBatch("):-2]
+                payload = code[len("window.onLogBatch(") : -2]
                 self.batches.append(json.loads(payload))
                 self.flushed.set()
 
@@ -49,7 +50,7 @@ class InstallerRetryTest(unittest.TestCase):
 
     def test_retry_button_dispatches_uninstall_and_install_modes(self):
         html = installer._render_installer_html("", "", "en")
-        match = re.search(r"retry\.onclick\s*=\s*\(\)\s*=>\s*\{(.*?)\n\s*\};", html, re.S)
+        match = re.search(r"retry\.onclick\s*=\s*\(\)\s*=>\s*\{(.*?)\n\s*\};", html, re.DOTALL)
         self.assertIsNotNone(match, "retry.onclick handler not found in rendered HTML")
         body = match.group(1)
         self.assertIn("state.mode === 'uninstall'", body)
@@ -71,8 +72,10 @@ class InstallerRetryTest(unittest.TestCase):
         api._run_install = lambda: run_done.set()
         api._run_uninstall = lambda: run_done.set()
 
-        with mock.patch.object(installer.time, "sleep", lambda _s: None), \
-             mock.patch.object(installer.threading, "Thread", side_effect=track_thread):
+        with (
+            mock.patch.object(installer.time, "sleep", lambda _s: None),
+            mock.patch.object(installer.threading, "Thread", side_effect=track_thread),
+        ):
             # First run fails/finishes; flusher thread exits and resets flag.
             api.start_install("full", "en")
             self.assertTrue(run_done.wait(timeout=2.0))
@@ -133,8 +136,10 @@ class InstallerRetryTest(unittest.TestCase):
 
         api._run_install = lambda: None
 
-        with mock.patch.object(installer.time, "sleep", side_effect=controlled_sleep), \
-             mock.patch.object(installer.threading, "Thread", side_effect=track_thread):
+        with (
+            mock.patch.object(installer.time, "sleep", side_effect=controlled_sleep),
+            mock.patch.object(installer.threading, "Thread", side_effect=track_thread),
+        ):
             api.start_install("full", "en")
             self.assertTrue(in_sleep.wait(timeout=2.0))
             # Previous run ends, then retry starts before the sleeping flusher wakes up.

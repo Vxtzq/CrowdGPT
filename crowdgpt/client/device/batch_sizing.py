@@ -1,8 +1,9 @@
 """The batch size the client declares for this device."""
+
 import os
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import device_state, optim_capability, memory_estimate
+from crowdgpt.client.device import device_state, memory_estimate, optim_capability
 
 
 def recommend_batch_size(sl=config.MAX_SEQ_LEN, force_mode=None):
@@ -28,18 +29,27 @@ def recommend_batch_size(sl=config.MAX_SEQ_LEN, force_mode=None):
             # rejected batch 32 by 0.19 GB while the run peaked at 13.2 GB.
             if 0.5 <= frac <= 1.0 and not device_state.memory_config.get("unified"):
                 budget_gb *= frac
-        except (TypeError, ValueError): pass
+        except (TypeError, ValueError):
+            pass
         raw_cap = os.environ.get("CROWDGPT_ROCM_BATCH", "").strip()
         if raw_cap:
-            try: rocm_cap = max(1, min(8, int(raw_cap)))
-            except ValueError: rocm_cap = 0
-    budget = int(budget_gb * 1024**3); best = 1
+            try:
+                rocm_cap = max(1, min(8, int(raw_cap)))
+            except ValueError:
+                rocm_cap = 0
+    budget = int(budget_gb * 1024**3)
+    best = 1
     for bs in config.ALLOWED_BATCH_SIZES:
-        if memory_estimate.estimate_vram_bytes(bs, sl, u8) <= budget: best = bs
-        else: break
-    if rocm_cap: best = min(best, rocm_cap)
-    if device_state.train_backend == "CPU": best = min(best, 2)
+        if memory_estimate.estimate_vram_bytes(bs, sl, u8) <= budget:
+            best = bs
+        else:
+            break
+    if rocm_cap:
+        best = min(best, rocm_cap)
+    if device_state.train_backend == "CPU":
+        best = min(best, 2)
     return best
+
 
 def estimate_vram_bytes_v17(bs, sl=4096, u8=True, model_cfg=None):
     """Conservative VRAM estimate for Crowd-v1.7 (6+8x2+6, 661M core, 65k vocab, 4096 ctx)."""
@@ -70,6 +80,7 @@ def estimate_vram_bytes_v17(bs, sl=4096, u8=True, model_cfg=None):
     workspace = int(config.ALLOCATOR_RESERVE_GB * 1024**3)
     return int(param_bytes + act + loss + workspace)
 
+
 def recommend_batch_size_v17(sl=4096, force_mode=None, model_cfg=None):
     """Batch size recommendation sized for Crowd-v1.7 (default 4096 context)."""
     if force_mode == "adamw8bit":
@@ -85,18 +96,27 @@ def recommend_batch_size_v17(sl=4096, force_mode=None, model_cfg=None):
             frac = float(os.environ.get("CROWDGPT_ROCM_VRAM_FRACTION", "0.85"))
             if 0.5 <= frac <= 1.0 and not device_state.memory_config.get("unified"):
                 budget_gb *= frac
-        except (TypeError, ValueError): pass
+        except (TypeError, ValueError):
+            pass
         raw_cap = os.environ.get("CROWDGPT_ROCM_BATCH", "").strip()
         if raw_cap:
-            try: rocm_cap = max(1, min(8, int(raw_cap)))
-            except ValueError: rocm_cap = 0
-    budget = int(budget_gb * 1024**3); best = 1
+            try:
+                rocm_cap = max(1, min(8, int(raw_cap)))
+            except ValueError:
+                rocm_cap = 0
+    budget = int(budget_gb * 1024**3)
+    best = 1
     for bs in config.ALLOWED_BATCH_SIZES:
-        if estimate_vram_bytes_v17(bs, sl, u8, model_cfg=model_cfg) <= budget: best = bs
-        else: break
-    if rocm_cap: best = min(best, rocm_cap)
-    if device_state.train_backend == "CPU": best = min(best, 2)
+        if estimate_vram_bytes_v17(bs, sl, u8, model_cfg=model_cfg) <= budget:
+            best = bs
+        else:
+            break
+    if rocm_cap:
+        best = min(best, rocm_cap)
+    if device_state.train_backend == "CPU":
+        best = min(best, 2)
     return best
+
 
 # Batch-size state shared between the sizing call, the OOM ladder and the
 # request headers. An OOM downscale is legitimate on a small card, but the

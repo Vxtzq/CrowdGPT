@@ -1,4 +1,5 @@
 """Tests for custom Metal Gated DeltaNet kernels on Apple Silicon MPS."""
+
 import os
 import sys
 import unittest
@@ -11,8 +12,8 @@ except ImportError as _missing:  # pragma: no cover
     raise unittest.SkipTest(f"needs torch: {_missing}")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-import client  # noqa: E402
-from crowdgpt.client.model import deltanet_metal  # noqa: E402
+import client
+from crowdgpt.client.model import deltanet_metal
 
 MPS = torch.device("mps")
 _ON_MPS = unittest.skipUnless(
@@ -52,15 +53,17 @@ class DeltaNetMetalGuardTest(unittest.TestCase):
 
     def test_unsupported_shapes_and_dtypes_fall_back(self):
         w = mock.Mock(dtype=torch.float32)
-        with mock.patch.object(deltanet_metal, "_GDN_METAL_OK", True), \
-             mock.patch.dict(os.environ, {"CROWDGPT_GDN_METAL": "1"}):
+        with (
+            mock.patch.object(deltanet_metal, "_GDN_METAL_OK", True),
+            mock.patch.dict(os.environ, {"CROWDGPT_GDN_METAL": "1"}),
+        ):
             for shape, dtype, cs, hd, eps in (
                 ((1, 64, 384), torch.float16, 64, 96, 1e-6),
-                ((1, 96, 384), torch.float32, 64, 96, 1e-6),   # T not divisible by 64
-                ((1, 32, 384), torch.float32, 64, 96, 1e-6),   # T < 64
-                ((1, 64, 256), torch.float32, 64, 64, 1e-6),   # head_dim != 96
-                ((1, 64, 384), torch.float32, 32, 96, 1e-6),   # chunk_size != 64
-                ((1, 64, 384), torch.float32, 64, 96, 1e-5),   # rms_eps != 1e-6
+                ((1, 96, 384), torch.float32, 64, 96, 1e-6),  # T not divisible by 64
+                ((1, 32, 384), torch.float32, 64, 96, 1e-6),  # T < 64
+                ((1, 64, 256), torch.float32, 64, 64, 1e-6),  # head_dim != 96
+                ((1, 64, 384), torch.float32, 32, 96, 1e-6),  # chunk_size != 64
+                ((1, 64, 384), torch.float32, 64, 96, 1e-5),  # rms_eps != 1e-6
             ):
                 h = mock.Mock(device=mock.Mock(type="mps"), dtype=dtype, shape=shape)
                 self.assertFalse(deltanet_metal.can_use(h, cs, hd, eps, w), (shape, dtype, cs, hd, eps))

@@ -11,7 +11,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
-import installer  # noqa: E402
+import installer
 
 
 class _EventList(list):
@@ -24,9 +24,9 @@ class EmbeddedIco(unittest.TestCase):
     def test_reads_the_icon_embedded_in_client_py(self):
         data = installer.embedded_ico_bytes(REPO / "client.py")
         self.assertIsNotNone(data)
-        self.assertEqual(data[:4], b"\x00\x00\x01\x00")      # ICONDIR header
+        self.assertEqual(data[:4], b"\x00\x00\x01\x00")  # ICONDIR header
         count = int.from_bytes(data[4:6], "little")
-        self.assertGreaterEqual(count, 4)                    # multi-size icon
+        self.assertGreaterEqual(count, 4)  # multi-size icon
 
     def test_missing_or_iconless_file_gives_none(self):
         with tempfile.TemporaryDirectory() as d:
@@ -47,7 +47,7 @@ class EmbeddedIco(unittest.TestCase):
                 applied = {}
                 done = threading.Event()
 
-                def fake_apply(title, ico_path):
+                def fake_apply(title, ico_path, applied=applied, done=done):
                     applied["title"] = title
                     applied["ico_path"] = ico_path
                     done.set()
@@ -58,18 +58,20 @@ class EmbeddedIco(unittest.TestCase):
                 webview.create_window.return_value = window
 
                 try:
-                    with mock.patch.multiple(
-                        installer,
-                        webview=webview,
-                        _webview_backend_ok=lambda: True,
-                        _window_toolkit=lambda: None,
-                        _set_windows_console_visible=lambda _v: False,
-                        embedded_ico_bytes=lambda _p: b"\x00\x00\x01\x00\x01\x00",
-                        _apply_windows_window_icon=fake_apply,
-                    ), \
-                         mock.patch.object(installer.platform, "system", return_value="Windows"), \
-                         mock.patch.object(sys, "argv", ["installer.py", "--repo-dir", str(REPO), "--lang", lang]), \
-                         mock.patch("builtins.print"):
+                    with (
+                        mock.patch.multiple(
+                            installer,
+                            webview=webview,
+                            _webview_backend_ok=lambda: True,
+                            _window_toolkit=lambda: None,
+                            _set_windows_console_visible=lambda _v: False,
+                            embedded_ico_bytes=lambda _p: b"\x00\x00\x01\x00\x01\x00",
+                            _apply_windows_window_icon=fake_apply,
+                        ),
+                        mock.patch.object(installer.platform, "system", return_value="Windows"),
+                        mock.patch.object(sys, "argv", ["installer.py", "--repo-dir", str(REPO), "--lang", lang]),
+                        mock.patch("builtins.print"),
+                    ):
                         rc = installer.main()
                     self.assertEqual(rc, 0)
                     self.assertTrue(done.wait(timeout=2.0), "icon thread did not run")

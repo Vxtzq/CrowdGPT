@@ -1,7 +1,7 @@
 """Standalone installer: fetch the GitHub archive without git and stamp installs without git."""
+
 from __future__ import annotations
 
-import io
 import tempfile
 import unittest
 import zipfile
@@ -55,19 +55,27 @@ class DownloadGithubSourceTest(unittest.TestCase):
 
 class LaunchEnvironmentTest(unittest.TestCase):
     def test_scrubs_pyinstaller_library_paths(self):
-        with mock.patch.object(installer.sys, "frozen", True, create=True), \
-             mock.patch.dict(installer.os.environ, {
-                 "LD_LIBRARY_PATH": "/tmp/_MEI123",
-                 "LD_LIBRARY_PATH_ORIG": "/opt/original-libs",
-                 "PYTHONHOME": "/tmp/_MEI123",
-             }, clear=False):
+        with (
+            mock.patch.object(installer.sys, "frozen", True, create=True),
+            mock.patch.dict(
+                installer.os.environ,
+                {
+                    "LD_LIBRARY_PATH": "/tmp/_MEI123",
+                    "LD_LIBRARY_PATH_ORIG": "/opt/original-libs",
+                    "PYTHONHOME": "/tmp/_MEI123",
+                },
+                clear=False,
+            ),
+        ):
             env = installer._child_launch_env()
         self.assertEqual(env.get("LD_LIBRARY_PATH"), "/opt/original-libs")
         self.assertNotIn("PYTHONHOME", env)
 
     def test_removes_library_path_when_no_original_exists(self):
-        with mock.patch.object(installer.sys, "frozen", True, create=True), \
-             mock.patch.dict(installer.os.environ, {"LD_LIBRARY_PATH": "/tmp/_MEI123"}, clear=False):
+        with (
+            mock.patch.object(installer.sys, "frozen", True, create=True),
+            mock.patch.dict(installer.os.environ, {"LD_LIBRARY_PATH": "/tmp/_MEI123"}, clear=False),
+        ):
             installer.os.environ.pop("LD_LIBRARY_PATH_ORIG", None)
             env = installer._child_launch_env()
         self.assertNotIn("LD_LIBRARY_PATH", env)
@@ -103,9 +111,11 @@ class FrozenUninstallPythonTest(unittest.TestCase):
             (venv / "pyvenv.cfg").write_text(f"home = {uv_py_dir}\n", encoding="utf-8")
             fake_exe = root / "CrowdGPT-Installer.exe"
             fake_exe.write_text("", encoding="utf-8")
-            with mock.patch.object(installer.sys, "frozen", True, create=True), \
-                 mock.patch.object(installer.sys, "executable", str(fake_exe)), \
-                 mock.patch.object(installer.sys, "_base_executable", str(fake_exe), create=True):
+            with (
+                mock.patch.object(installer.sys, "frozen", True, create=True),
+                mock.patch.object(installer.sys, "executable", str(fake_exe)),
+                mock.patch.object(installer.sys, "_base_executable", str(fake_exe), create=True),
+            ):
                 self.assertEqual(installer._venv_base_python(venv), str(uv_py))
                 self.assertEqual(installer._windows_base_python(venv), str(uv_py))
 
@@ -124,9 +134,11 @@ class FrozenUninstallPythonTest(unittest.TestCase):
             )
             fake_exe = root / "CrowdGPT-Installer"
             fake_exe.write_text("", encoding="utf-8")
-            with mock.patch.object(installer.sys, "frozen", True, create=True), \
-                 mock.patch.object(installer.sys, "executable", str(fake_exe)), \
-                 mock.patch.object(installer.sys, "_base_executable", str(fake_exe), create=True):
+            with (
+                mock.patch.object(installer.sys, "frozen", True, create=True),
+                mock.patch.object(installer.sys, "executable", str(fake_exe)),
+                mock.patch.object(installer.sys, "_base_executable", str(fake_exe), create=True),
+            ):
                 self.assertEqual(installer._venv_base_python(venv), str(base_exe))
 
     def test_frozen_venv_base_python_falls_back_to_uv_python_find_when_venv_gone(self):
@@ -144,11 +156,13 @@ class FrozenUninstallPythonTest(unittest.TestCase):
                 captured.append((cmd, kw))
                 return 0, f"{uv_py}\n"
 
-            with mock.patch.object(installer.sys, "frozen", True, create=True), \
-                 mock.patch.object(installer.sys, "executable", str(fake_exe)), \
-                 mock.patch.dict(installer.os.environ, {"PYTHONHOME": "/tmp/_MEI"}, clear=False), \
-                 mock.patch.object(installer, "which", side_effect=lambda b: str(uv_bin) if b == "uv" else None), \
-                 mock.patch.object(installer, "run_capture", side_effect=fake_run):
+            with (
+                mock.patch.object(installer.sys, "frozen", True, create=True),
+                mock.patch.object(installer.sys, "executable", str(fake_exe)),
+                mock.patch.dict(installer.os.environ, {"PYTHONHOME": "/tmp/_MEI"}, clear=False),
+                mock.patch.object(installer, "which", side_effect=lambda b: str(uv_bin) if b == "uv" else None),
+                mock.patch.object(installer, "run_capture", side_effect=fake_run),
+            ):
                 self.assertEqual(installer._venv_base_python(root / "missing-venv"), str(uv_py))
                 self.assertEqual(installer._windows_base_python(root / "missing-venv"), str(uv_py))
 
@@ -179,11 +193,15 @@ class FrozenUninstallPythonTest(unittest.TestCase):
                     return 1, "old uv"
                 return 0, f"{inside_py}\n{ext_py}\n"
 
-            with mock.patch.object(installer.sys, "frozen", True, create=True), \
-                 mock.patch.object(installer.sys, "executable", str(fake_exe)), \
-                 mock.patch.object(installer, "_installer_cache_dir", return_value=root / "cache"), \
-                 mock.patch.object(installer, "which", side_effect=lambda b: str(broken_uv) if b == "uv" else str(inside_py)), \
-                 mock.patch.object(installer, "run_capture", side_effect=fake_run):
+            with (
+                mock.patch.object(installer.sys, "frozen", True, create=True),
+                mock.patch.object(installer.sys, "executable", str(fake_exe)),
+                mock.patch.object(installer, "_installer_cache_dir", return_value=root / "cache"),
+                mock.patch.object(
+                    installer, "which", side_effect=lambda b: str(broken_uv) if b == "uv" else str(inside_py)
+                ),
+                mock.patch.object(installer, "run_capture", side_effect=fake_run),
+            ):
                 self.assertEqual(installer._venv_base_python(venv), str(ext_py))
 
     def test_frozen_venv_base_python_reads_stdlib_executable_key(self):
@@ -197,8 +215,10 @@ class FrozenUninstallPythonTest(unittest.TestCase):
             (venv / "pyvenv.cfg").write_text(f"executable = {ext_py}\n", encoding="utf-8")
             fake_exe = root / "CrowdGPT-Installer"
             fake_exe.write_text("", encoding="utf-8")
-            with mock.patch.object(installer.sys, "frozen", True, create=True), \
-                 mock.patch.object(installer.sys, "executable", str(fake_exe)):
+            with (
+                mock.patch.object(installer.sys, "frozen", True, create=True),
+                mock.patch.object(installer.sys, "executable", str(fake_exe)),
+            ):
                 self.assertEqual(installer._venv_base_python(venv), str(ext_py))
 
     def test_frozen_venv_base_python_skips_windowsapps_alias_and_raises_if_none(self):
@@ -209,13 +229,17 @@ class FrozenUninstallPythonTest(unittest.TestCase):
             store_alias = root / "Microsoft" / "WindowsApps" / "python.exe"
             store_alias.parent.mkdir(parents=True)
             store_alias.write_text("", encoding="utf-8")
-            with mock.patch.object(installer.sys, "frozen", True, create=True), \
-                 mock.patch.object(installer.sys, "executable", str(fake_exe)), \
-                 mock.patch.object(installer, "_installer_cache_dir", return_value=root / "cache"), \
-                 mock.patch.object(installer, "which", side_effect=lambda b: str(store_alias) if b == "python" else None), \
-                 mock.patch.object(Path, "home", return_value=root / "empty-home"):
-                with self.assertRaisesRegex(RuntimeError, "Python interpreter"):
-                    installer._venv_base_python(root / "missing-venv")
+            with (
+                mock.patch.object(installer.sys, "frozen", True, create=True),
+                mock.patch.object(installer.sys, "executable", str(fake_exe)),
+                mock.patch.object(installer, "_installer_cache_dir", return_value=root / "cache"),
+                mock.patch.object(
+                    installer, "which", side_effect=lambda b: str(store_alias) if b == "python" else None
+                ),
+                mock.patch.object(Path, "home", return_value=root / "empty-home"),
+                self.assertRaisesRegex(RuntimeError, "Python interpreter"),
+            ):
+                installer._venv_base_python(root / "missing-venv")
 
     def test_frozen_windows_integration_passes_app_venv_to_windows_base_python(self):
         with tempfile.TemporaryDirectory() as d:
@@ -235,28 +259,39 @@ class FrozenUninstallPythonTest(unittest.TestCase):
             fake_exe.write_text("", encoding="utf-8")
 
             api = installer.InstallerAPI(
-                repo_dir=app, backend_override=None, launch=False, integrate=True, headless=True,
+                repo_dir=app,
+                backend_override=None,
+                launch=False,
+                integrate=True,
+                headless=True,
             )
             api.installed_app_dir = app
             api.installed_venv_py = app / ".venv" / "Scripts" / "python.exe"
             api.log = lambda *a, **k: None
 
             reg_vals = {}
+
             class _FakeKey:
-                def __enter__(self): return self
-                def __exit__(self, *a): return False
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
             fake_winreg = mock.MagicMock()
             fake_winreg.CreateKey.return_value = _FakeKey()
             fake_winreg.SetValueEx.side_effect = lambda _k, name, _r, _t, val: reg_vals.__setitem__(name, val)
 
-            with mock.patch.object(installer.sys, "frozen", True, create=True), \
-                 mock.patch.object(installer.sys, "executable", str(fake_exe)), \
-                 mock.patch.object(installer.sys, "_base_executable", str(fake_exe), create=True), \
-                 mock.patch.dict(installer.sys.modules, {"winreg": fake_winreg}), \
-                 mock.patch.dict(installer.os.environ, {"APPDATA": str(root), "USERPROFILE": str(root)}), \
-                 mock.patch.object(installer, "run_capture", return_value=(0, "")), \
-                 mock.patch.object(installer, "_add_windows_user_path", return_value=True), \
-                 mock.patch.object(installer, "_windows_cmd_path", side_effect=lambda p: p):
+            with (
+                mock.patch.object(installer.sys, "frozen", True, create=True),
+                mock.patch.object(installer.sys, "executable", str(fake_exe)),
+                mock.patch.object(installer.sys, "_base_executable", str(fake_exe), create=True),
+                mock.patch.dict(installer.sys.modules, {"winreg": fake_winreg}),
+                mock.patch.dict(installer.os.environ, {"APPDATA": str(root), "USERPROFILE": str(root)}),
+                mock.patch.object(installer, "run_capture", return_value=(0, "")),
+                mock.patch.object(installer, "_add_windows_user_path", return_value=True),
+                mock.patch.object(installer, "_windows_cmd_path", side_effect=lambda p: p),
+            ):
                 api._install_windows_integration()
 
             cmd_text = (app / "bin" / "crowdgpt-uninstall.cmd").read_text(encoding="ascii")

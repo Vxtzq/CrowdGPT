@@ -1,6 +1,7 @@
 """SPK3 removes controls before SPK2 selection and preserves their FP32 bits."""
-import hashlib
+
 import gzip
+import hashlib
 import json
 import os
 import struct
@@ -25,13 +26,16 @@ class TestProtectedControls(unittest.TestCase):
         model.register_parameter("gate", torch.nn.Parameter(torch.tensor(1.25e-8)))
         ref = torch.zeros(8193, dtype=torch.bfloat16)
         digest = hashlib.sha256(struct.pack("<II", 8192, 1)).hexdigest()
-        with tempfile.TemporaryDirectory() as tmp, patch.multiple(
-                spk3, MODEL=8193, COMPACT=8192, CONTROLS=1, SPAN_BYTES=8, PREFIX=20, LAYOUT=digest), \
-                patch.object(delta_encode.storage, "_state_dir", return_value=tmp), \
-                patch.object(delta_codec, "SPARSE_CONTAINER", "sk2"), \
-                patch.dict(os.environ, CROWDGPT_DELTA_CODEC=""), \
-                patch.dict(sparse_delta._SPARSE, cfg=None, residual=None, feedback=None), \
-                patch.dict(delta_codec._SERVER_CODEC, codec="sparse", frac=.0625):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.multiple(spk3, MODEL=8193, COMPACT=8192, CONTROLS=1, SPAN_BYTES=8, PREFIX=20, LAYOUT=digest),
+            patch.object(delta_encode.storage, "_state_dir", return_value=tmp),
+            patch.object(delta_codec, "SPARSE_CONTAINER", "sk2"),
+            patch.dict(os.environ, CROWDGPT_DELTA_CODEC=""),
+            patch.dict(sparse_delta._SPARSE, cfg=None, residual=None, feedback=None),
+            patch.dict(delta_codec._SERVER_CODEC, codec="sparse", frac=0.0625),
+        ):
+
             def encode(extra):
                 return delta_encode.encode(model, ref, None, {}, extra, lambda *args: None)
 
@@ -55,12 +59,19 @@ class TestProtectedControls(unittest.TestCase):
         ref = torch.zeros(16389, dtype=torch.bfloat16)
         cfg = SimpleNamespace(frac=1 / 16)
         expected = struct.pack("<IIII", 8192, 1, 8193, 4)
-        with patch.multiple(spk3, MODEL=16389, COMPACT=16384, CONTROLS=5, SPAN_BYTES=16,
-                            PREFIX=44, LAYOUT=hashlib.sha256(expected).hexdigest()):
+        with patch.multiple(
+            spk3,
+            MODEL=16389,
+            COMPACT=16384,
+            CONTROLS=5,
+            SPAN_BYTES=16,
+            PREFIX=44,
+            LAYOUT=hashlib.sha256(expected).hexdigest(),
+        ):
             with self.assertRaises(ValueError):
                 sparse_delta._spk2_base_block(model, ref, cfg, np.zeros(len(ref)), protect=True)
             with self.assertRaises(ValueError):
-                sparse_delta._spk2_base_block(model, ref, SimpleNamespace(frac=.125), None, protect=True)
+                sparse_delta._spk2_base_block(model, ref, SimpleNamespace(frac=0.125), None, protect=True)
             block, stats = sparse_delta._spk2_base_block(model, ref, cfg, None, protect=True)
             self.assertEqual(len(block), spk3.block_bytes())
             ranges, controls, scale = spk3.unpack(block, len(ref))
@@ -68,7 +79,7 @@ class TestProtectedControls(unittest.TestCase):
             self.assertEqual(scale, 1)
             np.testing.assert_array_equal(controls, np.array([-1.25e-8, 0, 1, 2, 3], "<f4"))
             self.assertEqual(stats["emitted"], 1029)
-            ix, values = spk2.decode_spk2(block[spk3.PREFIX:], spk3.COMPACT)
-            np.testing.assert_array_equal(values, np.where(np.asarray(ix) < 8192, 1., 2.))
+            ix, values = spk2.decode_spk2(block[spk3.PREFIX :], spk3.COMPACT)
+            np.testing.assert_array_equal(values, np.where(np.asarray(ix) < 8192, 1.0, 2.0))
         legacy, _ = sparse_delta._spk2_base_block(model, ref, cfg, None)
         self.assertEqual(legacy[:4], b"SPK2")

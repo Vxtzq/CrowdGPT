@@ -1,4 +1,5 @@
 """Task encoding drops the unused per-process sparse residual buffer."""
+
 import gzip
 import hashlib
 import json
@@ -40,6 +41,7 @@ class TestDeltaEncodeNoResidual(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from support.real_client import _REAL
+
         if _REAL is None:
             raise unittest.SkipTest("real client stack (torch/numpy/requests) not available")
         cls.client = _REAL[0]
@@ -47,6 +49,7 @@ class TestDeltaEncodeNoResidual(unittest.TestCase):
         cls.delta_encode = cls.client.delta_encode
         cls.sparse_delta = cls.client.sparse_delta
         from crowdgpt.client.transfer import sparse, spk2, spk3
+
         cls.sparse = sparse
         cls.spk2 = spk2
         cls.spk3 = spk3
@@ -57,22 +60,27 @@ class TestDeltaEncodeNoResidual(unittest.TestCase):
         cfg = self.sparse.SparseConfig(frac=0.0625, error_feedback=True)
         digest = hashlib.sha256(struct.pack("<II", 8192, 1)).hexdigest()
 
-        with tempfile.TemporaryDirectory() as tmp, patch.multiple(
-                self.spk3, MODEL=8193, COMPACT=8192, CONTROLS=1, SPAN_BYTES=8, PREFIX=20, LAYOUT=digest), \
-                patch.object(self.delta_encode.storage, "_state_dir", return_value=tmp), \
-                patch.object(self.delta_codec, "SPARSE_CONTAINER", "sk2"), \
-                patch.dict(os.environ, CROWDGPT_DELTA_CODEC=""), \
-                patch.dict(self.sparse_delta._SPARSE, cfg=None, key=("unset",), residual=None, feedback=None), \
-                patch.dict(self.delta_codec._SERVER_CODEC, codec="sparse", frac=0.0625):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.multiple(self.spk3, MODEL=8193, COMPACT=8192, CONTROLS=1, SPAN_BYTES=8, PREFIX=20, LAYOUT=digest),
+            patch.object(self.delta_encode.storage, "_state_dir", return_value=tmp),
+            patch.object(self.delta_codec, "SPARSE_CONTAINER", "sk2"),
+            patch.dict(os.environ, CROWDGPT_DELTA_CODEC=""),
+            patch.dict(self.sparse_delta._SPARSE, cfg=None, key=("unset",), residual=None, feedback=None),
+            patch.dict(self.delta_codec._SERVER_CODEC, codec="sparse", frac=0.0625),
+        ):
             expected_spk2, _ = self.sparse_delta._spk2_base_block(
-                model, ref, cfg, np.zeros(ref.numel(), dtype=np.float16))
+                model, ref, cfg, np.zeros(ref.numel(), dtype=np.float16)
+            )
             expected_spk3, _ = self.sparse_delta._spk2_base_block(
-                model, ref, cfg, np.zeros(self.spk3.COMPACT, dtype=np.float16), protect=True)
+                model, ref, cfg, np.zeros(self.spk3.COMPACT, dtype=np.float16), protect=True
+            )
 
             path1, _, _ = self.delta_encode.encode(model, ref, None, {}, {}, lambda *_: None)
             path2, _, _ = self.delta_encode.encode(model, ref, None, {}, {}, lambda *_: None)
             path3, _, _ = self.delta_encode.encode(
-                model, ref, None, {}, {"controlCodec": self.spk3.TAG}, lambda *_: None)
+                model, ref, None, {}, {"controlCodec": self.spk3.TAG}, lambda *_: None
+            )
 
             _, block1 = _read_block(path1)
             _, block2 = _read_block(path2)
@@ -89,12 +97,14 @@ class TestDeltaEncodeNoResidual(unittest.TestCase):
         cfg = self.sparse.SparseConfig(frac=0.0625, error_feedback=True)
         expected_sk1, _ = self.sparse_delta._sparse_base_block(model, ref, cfg, self.sparse.ErrorFeedback())
 
-        with tempfile.TemporaryDirectory() as tmp, \
-                patch.object(self.delta_encode.storage, "_state_dir", return_value=tmp), \
-                patch.object(self.delta_codec, "SPARSE_CONTAINER", "sk1"), \
-                patch.dict(os.environ, CROWDGPT_DELTA_CODEC=""), \
-                patch.dict(self.sparse_delta._SPARSE, cfg=None, key=("unset",), residual=None, feedback=None), \
-                patch.dict(self.delta_codec._SERVER_CODEC, codec="sparse", frac=0.0625):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(self.delta_encode.storage, "_state_dir", return_value=tmp),
+            patch.object(self.delta_codec, "SPARSE_CONTAINER", "sk1"),
+            patch.dict(os.environ, CROWDGPT_DELTA_CODEC=""),
+            patch.dict(self.sparse_delta._SPARSE, cfg=None, key=("unset",), residual=None, feedback=None),
+            patch.dict(self.delta_codec._SERVER_CODEC, codec="sparse", frac=0.0625),
+        ):
             path, _, _ = self.delta_encode.encode(model, ref, None, {}, {}, lambda *_: None)
             _, block = _read_block(path)
             self.assertEqual(block, expected_sk1)
@@ -119,8 +129,10 @@ class TestDeltaEncodeNoResidual(unittest.TestCase):
         ref = torch.zeros(8193, dtype=torch.bfloat16)
         cfg = self.sparse.SparseConfig(frac=0.0625, error_feedback=True)
         fb = self.sparse.ErrorFeedback()
-        with patch.dict(self.sparse_delta._SPARSE, feedback=fb), \
-                patch("crowdgpt.client.transfer.spk2", SimpleNamespace()):
+        with (
+            patch.dict(self.sparse_delta._SPARSE, feedback=fb),
+            patch("crowdgpt.client.transfer.spk2", SimpleNamespace()),
+        ):
             block, stats = self.sparse_delta._spk2_base_block(model, ref, cfg, None)
         self.assertEqual(block[:4], self.sparse.MAGIC)
         self.assertEqual(stats["feedbackBytes"], 0)
