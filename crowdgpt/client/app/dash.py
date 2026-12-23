@@ -1015,14 +1015,14 @@ class Dash:
             body = self._get("/api/loss_history", rounds=20000)
             if isinstance(body, (dict, list)):
                 self.rounds = build_rounds(body)
-            if isinstance(body, dict):
-                self.loss_body = {"rounds": body.get("rounds"), "pools": body.get("pools")}
-            self._t["rounds"] = now
+                if isinstance(body, dict):
+                    self.loss_body = {"rounds": body.get("rounds"), "pools": body.get("pools")}
+                self._t["rounds"] = now
         if now - self._t["pending"] >= PENDING_EVERY_S:
             pbody = self._get("/api/loss_history", rounds=6, pools=600)
             if isinstance(pbody, dict):
                 self.pending_body = {"rounds": pbody.get("rounds"), "pools": pbody.get("pools")}
-            self._t["pending"] = now
+                self._t["pending"] = now
         me = self.user_fn()
         personal = bool(me and me != "anonymous")
         limit = 1000 if personal else 1
@@ -1041,10 +1041,11 @@ class Dash:
                 self.week_total = tot if isinstance(tot, (int, float)) and not isinstance(tot, bool) else None
                 self.week_at = now
                 self.week_limit = limit
-            self._t["week"] = now
+                self._t["week"] = now
         if not personal:
             return
         self._cache_for(me)
+        key = me.lower()
         if now - self._t["daily"] >= DAILY_EVERY_S:
             rows = self._get("/api/leaderboard/daily", limit=1000)
             if isinstance(rows, dict):
@@ -1054,20 +1055,22 @@ class Dash:
                 self.daily_at = now
                 mine = next((r for r in rows if same_user(r.get("username"), me)), None)
                 with self._cache_lock:
-                    per = self.cache.setdefault("perDay", {})
-                    per[dt.datetime.now(dt.timezone.utc).date().isoformat()] = int((mine or {}).get("submissions") or 0)
-                    self._save_cache()
-            self._t["daily"] = now
+                    if self.cache.get("account") == key:
+                        per = self.cache.setdefault("perDay", {})
+                        per[dt.datetime.now(dt.timezone.utc).date().isoformat()] = int((mine or {}).get("submissions") or 0)
+                        self._save_cache()
+                        self._t["daily"] = now
         if now - self._t["alltime"] >= ALLTIME_EVERY_S:
             rows = self._get("/api/leaderboard")
             if isinstance(rows, list):
                 self.alltime_rows = rows
                 mine = next((r for r in rows if same_user(r.get("username"), me)), None)
-                if mine is not None:
-                    with self._cache_lock:
-                        self.cache["contributions"] = int(mine.get("contributions") or 0)
-                        self._save_cache()
-            self._t["alltime"] = now
+                with self._cache_lock:
+                    if self.cache.get("account") == key:
+                        if mine is not None:
+                            self.cache["contributions"] = int(mine.get("contributions") or 0)
+                            self._save_cache()
+                        self._t["alltime"] = now
 
     def _cache_for(self, me):
         """The per-day counts and the total belong to one account, so they go when another one signs in.
@@ -1104,6 +1107,9 @@ class Dash:
         """Per-day counts, newest first. Stops at the first day the server has nobody (its daily history
         starts when the endpoint was deployed) and remembers that day, so older ones are never asked.
         Each request is slow on the server (~5 s), so results are saved and shown as they come in."""
+        if self._stop.is_set() or not same_user(self.user_fn(), me):
+            return
+        key = me.lower()
         self._cache_for(me)
         with self._cache_lock:
             known = dict(self.cache.get("perDay") or {})
@@ -1113,6 +1119,11 @@ class Dash:
         for i in range(1, STREAK_DAYS):
             if self._stop.is_set():
                 break
+            if not same_user(self.user_fn(), me):
+                return
+            with self._cache_lock:
+                if self.cache.get("account") != key:
+                    return
             d = (today - dt.timedelta(days=i)).isoformat()
             if floor and d < floor:
                 break
@@ -1128,6 +1139,8 @@ class Dash:
             n += 1
             if empty or n % 5 == 0:
                 with self._cache_lock:
+                    if self.cache.get("account") != key:
+                        return
                     self.cache.setdefault("perDay", {}).update(got)
                     if empty:
                         self.cache["historyFrom"] = (today - dt.timedelta(days=i - 1)).isoformat()
@@ -1136,9 +1149,12 @@ class Dash:
                 self._soon()
             if empty or self._stop.wait(PAST_DAYS_PAUSE_S):
                 break
-        with self._cache_lock:
-            self.cache.setdefault("perDay", {}).update(got)
-            self._save_cache()
+        if got:
+            with self._cache_lock:
+                if self.cache.get("account") != key:
+                    return
+                self.cache.setdefault("perDay", {}).update(got)
+                self._save_cache()
 
     def _poll_outcomes(self):
         items = self.journal.snapshot()

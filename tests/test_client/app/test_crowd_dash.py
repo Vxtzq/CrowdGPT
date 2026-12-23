@@ -940,6 +940,69 @@ class PollTests(unittest.TestCase):
         self.assertNotIn("2026-12-01", dash.cache["perDay"])
         self.assertEqual(dash.snapshot()["total"], 7)
 
+    def test_past_days_aborts_without_corrupting_cache_on_account_switch(self):
+        who = ["me"]
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: who[0])
+        real_get = dash._get
+        seen_dates = []
+
+        def fake_get(path, **params):
+            if path == "/api/leaderboard/daily" and "date" in params:
+                seen_dates.append(params["date"])
+                resp = real_get(path, **params)
+                if len(seen_dates) == 1:
+                    # Simulate another account signing in while the first day request was in flight.
+                    who[0] = "a"
+                    dash._cache_for("a")
+                return resp
+            return real_get(path, **params)
+
+        with mock.patch.object(cd, "PAST_DAYS_PAUSE_S", 0), \
+             mock.patch.object(dash, "_get", side_effect=fake_get):
+            dash._poll_past_days("me")
+
+        # Stopped after the first in-flight request and did not write 'me' counts into 'a's cache.
+        self.assertEqual(len(seen_dates), 1)
+        self.assertEqual(dash.cache.get("account"), "a")
+        self.assertNotIn(seen_dates[0], dash.cache.get("perDay") or {})
+
+    def test_past_days_late_start_for_previous_account_does_not_wipe_new_cache(self):
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "a")
+        dash.poll()
+        self.assertEqual(dash.cache.get("account"), "a")
+        self.assertEqual(dash.cache.get("contributions"), 7)
+        # Stale history thread started for "me" enters _poll_past_days after "a" is active.
+        dash._poll_past_days("me")
+        self.assertEqual(dash.cache.get("account"), "a")
+        self.assertEqual(dash.cache.get("contributions"), 7)
+
+    def test_transient_poll_failures_retry_on_next_poll_instead_of_freezing(self):
+        dash = cd.Dash(self.tmp.name, push=lambda *a: None, server_fn=lambda: self.url, user_fn=lambda: "me")
+        real_get = dash._get
+        fail = [True]
+
+        def flaky_get(path, **params):
+            if fail[0] and path in ("/api/loss_history", "/api/leaderboard/daily", "/api/leaderboard"):
+                return None
+            return real_get(path, **params)
+
+        with mock.patch.object(dash, "_get", side_effect=flaky_get):
+            dash.poll()
+            for key in ("rounds", "pending", "week", "daily", "alltime"):
+                self.assertEqual(dash._t[key], 0, key)
+            self.assertEqual(dash.rounds, [])
+            self.assertIsNone(dash.week_total)
+
+            fail[0] = False
+            dash.poll()
+            for key in ("rounds", "pending", "week", "daily", "alltime"):
+                self.assertGreater(dash._t[key], 0, key)
+            snap = dash.snapshot()
+            self.assertEqual([r["round"] for r in snap["rounds"]], [10, 11])
+            self.assertEqual(snap["total"], 93)
+            self.assertEqual([r["name"] for r in snap["board"]["today"]["rows"]], ["a", "me"])
+            self.assertEqual(snap["board"]["week"]["total"]["tokens"], 5000)
+
 
 class BuildRoundsHistoryTests(unittest.TestCase):
     """All-time loss chart keeps the whole history, not just the last 60 rounds."""
