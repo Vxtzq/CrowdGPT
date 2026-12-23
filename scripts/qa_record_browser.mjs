@@ -298,14 +298,41 @@ class BrowserRecorder {
   }
 
   async selectOption(selector, value) {
-    await this.moveAndClick(selector, 150);
+    const box = await this.evalJs(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      if (!el) return null;
+      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, cur: el.value };
+    })()`);
+    if (!box) throw new Error('Selector not found: ' + selector);
+    // Move visible cursor to the <select> without opening Chromium's headless native popup layer
+    // (which flickers when interleaved with captureScreenshot frames).
+    await this.evalJs(`(() => { const c = document.getElementById('__qa_cur'); if (c) { c.style.left = ${box.x} + 'px'; c.style.top = ${box.y} + 'px'; } })()`);
+    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
+    await sleep(220);
     await this.evalJs(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
-      el.value = ${JSON.stringify(value)};
-      el.dispatchEvent(new Event('change', {bubbles:true}));
+      const c = document.getElementById('__qa_cur');
+      if (c) c.style.transform = 'scale(1.5)';
+      el.focus();
+      el.style.outline = '2px solid #38bdf8';
+      el.style.outlineOffset = '2px';
+      if (el.value !== ${JSON.stringify(value)}) {
+        el.value = ${JSON.stringify(value)};
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
     })()`);
     await this.snapNow();
-    await sleep(350);
+    await sleep(260);
+    await this.evalJs(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      const c = document.getElementById('__qa_cur');
+      if (c) c.style.transform = 'scale(1)';
+      if (el) { el.style.outline = ''; el.style.outlineOffset = ''; el.blur(); }
+    })()`);
+    await this.snapNow();
+    await sleep(300);
   }
 }
 
@@ -335,7 +362,7 @@ async function recordWebUi(rec, info, outDir) {
   const loggedIn = await rec.waitUntil(() => rec.evalJs("document.getElementById('view-dashboard').classList.contains('active')"), 15000);
   await sleep(500);
 
-  await rec.hudStep(title, '4/6 Navigate to Settings and configure CPU + 4 GB VRAM');
+  await rec.hudStep(title, '4/6 Navigate to Settings: verify CPU backend active and set VRAM -> 4 GB');
   await rec.moveAndClick('#dz-nav button[data-page="settings"]', 600);
   await rec.selectOption('#backend-select', 'cpu');
   await rec.selectOption('#vram-select', '4');
