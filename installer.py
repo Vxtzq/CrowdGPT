@@ -2753,10 +2753,10 @@ class InstallerAPI:
         ], check=check)
 
     def create_venv(self):
-        app_dir = self._app_dir()
-        venv_dir = app_dir / ".venv" if self.integrate else self.repo_dir / ".venv"
+        target_dir = self._app_dir() if self.integrate else self.repo_dir
+        venv_dir = target_dir / ".venv"
         staging_dir = venv_dir.with_name(venv_dir.name + ".new")
-        app_dir.mkdir(parents=True, exist_ok=True)
+        target_dir.mkdir(parents=True, exist_ok=True)
         shutil.rmtree(staging_dir, ignore_errors=True)
 
         self.log(f"Creating venv at {staging_dir}")
@@ -2785,7 +2785,7 @@ class InstallerAPI:
         self._venv_backup = None
         self._venv_promoted = False
         self.installed_venv_py = venv_py
-        self.installed_app_dir = app_dir
+        self.installed_app_dir = target_dir
         self.log(f"venv Python staged: {venv_py}", "ok")
 
     def _promote_venv(self):
