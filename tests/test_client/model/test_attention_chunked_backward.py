@@ -82,6 +82,29 @@ class ChunkedBackwardTest(unittest.TestCase):
             client.kernels._attn_sdpa_chunkbwd(q, k, v, cs=64)
         self.assertEqual(sorted(saved), sorted(t.numel() for t in (q, k, v, q)))
 
+    def test_forward_expands_grouped_heads_where_sdpa_has_no_fused_kernel(self):
+        # NVIDIA FP32: enable_gqa only reaches the flash kernel, which has no FP32 path, so
+        # SDPA falls back to the math kernel and stores the 4,096 x 4,096 scores of every head.
+        q, k, v = _qkv()
+        real, calls = F.scaled_dot_product_attention, []
+        def spy(*a, **kw):
+            calls.append(bool(kw.get("enable_gqa", False)))
+            return real(*a, **kw)
+        with mock.patch.object(client.kernels, "_sdpa_fuses_gqa", return_value=False), \
+                mock.patch.object(client.kernels.F, "scaled_dot_product_attention", side_effect=spy):
+            got = client.kernels._attn_sdpa_chunkbwd(q, k, v, cs=64)
+            want = client.kernels._attn_sdpa(q, k, v)
+        self.assertEqual(calls, [False, False])
+        self.assertTrue(torch.equal(got, want))
+
+    def test_backward_steps_256_query_rows_on_cuda(self):
+        q, k, v = _qkv()
+        on_cuda = mock.Mock(device=torch.device("cuda", 0))
+        with mock.patch.object(client.kernels._SdpaChunkedBackward, "apply", side_effect=lambda *a: a[3]):
+            self.assertEqual(client.kernels._attn_sdpa_chunkbwd(on_cuda, k, v), 256)
+            self.assertEqual(client.kernels._attn_sdpa_chunkbwd(q, k, v), client.kernels._ATTN_BWD_CHUNK)
+            self.assertEqual(client.kernels._attn_sdpa_chunkbwd(on_cuda, k, v, cs=128), 128)
+
     @unittest.skipUnless(torch.backends.mps.is_available(), "needs MPS")
     def test_matches_sdpa_on_mps(self):
         q, k, v = (t.to(MPS) for t in _qkv(B=1, H=16, KV=4, T=1100, D=96))
@@ -114,6 +137,62 @@ class OrderTest(unittest.TestCase):
                 mock.patch.object(client.kernel_select, "_attn_probe", return_value=0.0):
             self.assertEqual(client.kernel_select._select_attention(MPS, 64), "sdpa")
 
+
+CUDA0 = torch.device("cuda", 0)
+
+
+class NvidiaFp32Test(unittest.TestCase):
+    """FP32 on NVIDIA runs SDPA's memory-efficient kernel, whose backward is slow on some cards.
+
+    One 4,096-token row, 16/4 heads of 96, on the card this was measured on: SDPA 9.8 ms forward
+    and 158 ms backward, sdpa_chunkbwd 9.5 and 48 ms. Auto times both on the card and keeps the faster one.
+    """
+
+    def setUp(self):
+        client.kernel_select._reset_attention_choice()
+        self.addCleanup(client.kernel_select._reset_attention_choice)
+        env = mock.patch.dict(os.environ, {}, clear=False); env.start(); self.addCleanup(env.stop)
+        os.environ.pop("CROWDGPT_ATTN", None)
+        hip = mock.patch.object(torch.version, "hip", None); hip.start(); self.addCleanup(hip.stop)
+
+    def select(self, timings, autocast=(False, None)):
+        with mock.patch.object(client.kernel_select, "_attn_probe", side_effect=lambda n, *a, **kw: timings[n]) as probe:
+            name = client.kernel_select._select_attention(CUDA0, 4096, autocast)
+        return name, probe.call_args_list
+
+    def test_fp32_keeps_the_chunked_backward_when_it_is_faster(self):
+        name, calls = self.select({"sdpa": 0.17, "sdpa_chunkbwd": 0.06, "sdpa_expanded": 0.17})
+        self.assertEqual(name, "sdpa_chunkbwd")
+        self.assertEqual([c.args[0] for c in calls], ["sdpa", "sdpa_chunkbwd", "sdpa_expanded"])
+        self.assertTrue(all(c.kwargs.get("timed") for c in calls))
+
+    def test_fp32_keeps_sdpa_when_it_is_faster(self):
+        name, _ = self.select({"sdpa": 0.05, "sdpa_chunkbwd": 0.06, "sdpa_expanded": 0.05})
+        self.assertEqual(name, "sdpa")
+
+    def test_fp32_falls_back_to_sdpa_when_nothing_passes(self):
+        with mock.patch.object(client.kernel_select, "_attn_probe", side_effect=RuntimeError("broken")):
+            self.assertEqual(client.kernel_select._select_attention(CUDA0, 4096), "sdpa")
+
+    def test_bf16_is_unchanged(self):
+        name, calls = self.select({"sdpa": 0.0}, autocast=(True, torch.bfloat16))
+        self.assertEqual(name, "sdpa")
+        self.assertEqual([c.args[0] for c in calls], ["sdpa"])
+        self.assertFalse(calls[0].kwargs.get("timed"))
+
+    def test_forced_policy_is_not_timed(self):
+        os.environ["CROWDGPT_ATTN"] = "sdpa"
+        name, calls = self.select({"sdpa": 0.0, "sdpa_chunkbwd": 0.0, "sdpa_expanded": 0.0})
+        self.assertEqual(name, "sdpa")
+        self.assertEqual([c.args[0] for c in calls], ["sdpa"])
+
+    def test_rocm_is_unchanged(self):
+        with mock.patch.object(torch.version, "hip", "6.2"), \
+                mock.patch.object(client.kernels, "_rocm_sdpa_default", return_value="1"), \
+                mock.patch.object(client.kernels, "_rocm_device_gfx", return_value="gfx1100"):
+            name, calls = self.select({"sdpa": 0.0, "chunked": 0.0})
+        self.assertEqual(name, "sdpa")
+        self.assertFalse(calls[0].kwargs.get("timed"))
 
 if __name__ == "__main__":
     unittest.main()

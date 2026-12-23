@@ -145,6 +145,13 @@ def _select_attention(device, sl=config.MAX_SEQ_LEN, autocast=(False, None), emi
             and "CROWDGPT_ROCM_SDPA" not in os.environ
             and kernels._rocm_device_gfx(device) == "gfx1201"):
         order = ["chunked", "sdpa"]
+    # NVIDIA FP32 has no flash kernel, and the backward of the memory-efficient kernel SDPA
+    # runs instead is slow on some cards: 158 ms for one 4,096-token row on the card it was
+    # measured on, against 48 ms for sdpa_chunkbwd with the same forward. Time both, keep the faster.
+    nvidia_fp32 = (mode == "auto" and dtype == torch.float32 and device.type == "cuda"
+                   and not getattr(torch.version, "hip", None) and order == ["sdpa", "sdpa_expanded"])
+    if nvidia_fp32:
+        order = ["sdpa", "sdpa_chunkbwd", "sdpa_expanded"]
     previous = _ATTN_REPORT.get(key)
     if previous and previous.get("order") == order and previous.get("policy") == mode:
         return _ATTN_CHOICE[key]
@@ -160,7 +167,7 @@ def _select_attention(device, sl=config.MAX_SEQ_LEN, autocast=(False, None), emi
     else:
         if mode != "auto": say(f"⚠️ CROWDGPT_ATTN={mode!r} is not a known policy; using auto")
         mode = report["policy"] = "auto"; candidates = order
-    timed = mode == "fastest"; passed = {}
+    timed = mode == "fastest" or nvidia_fp32; passed = {}
     for name in candidates:
         try:
             passed[name] = _attn_probe(name, device, sl, dtype, timed=timed)
