@@ -18,7 +18,8 @@ import math
 import os
 
 import torch
-from torch.optim import Optimizer
+
+_OptimizerBase = getattr(getattr(torch, "optim", None), "Optimizer", object)
 
 BLOCK_SIZE = 256
 MIN_8BIT_SIZE = 4096
@@ -297,7 +298,7 @@ def _step_blockwise_reference(p_flat, g_flat, state1, state2, absmax1, absmax2,
     state2.copy_(_quantize_reference(qmap2, x2, False))
 
 
-class MpsAdamW8bit(Optimizer):
+class MpsAdamW8bit(_OptimizerBase):
     """Blockwise 8-bit AdamW matching ``bitsandbytes.optim.AdamW8bit`` on Apple Silicon MPS."""
 
     def __init__(self, params, lr=1e-3, betas=(0.9, 0.999), eps=1e-8,
