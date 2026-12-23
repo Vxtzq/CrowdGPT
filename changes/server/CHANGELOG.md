@@ -4,6 +4,11 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.17 - 2026-12-23
+
+### Fixed
+- A client's ticket is read and issued in one database transaction, so two task requests at the same moment can no longer give it two tickets. A training pool whose members all went silent before sending a delta is dropped instead of kept with nobody in it, and members dropped from a forming pool are also removed in the scheduler's saved state. A stored delta that a pool or the aggregation queue still uses is no longer deleted after five hours. A closed round is saved with the participants it had, where it used to be saved with the new round's empty list, and the old entries of the dense and Engram liar lists are removed under their locks (#146).
+
 ## 3.16 - 2026-12-23
 
 ### Fixed

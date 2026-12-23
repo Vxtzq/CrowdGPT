@@ -19,6 +19,7 @@ from crowdgpt.client.model import (
     kernel_select,
     kernels,
     param_layout,
+    swiglu_metal,
     transformer_block,
     vocab_head_metal,
 )
@@ -859,7 +860,9 @@ class _v17_Block(nn.Module):
         low_mem = (h2.device.type == "privateuseone") or (
             kernels._MX250_ATTN_DEVICE is not None and h2.device == kernels._MX250_ATTN_DEVICE
         )
-        if low_mem:
+        if swiglu_metal.can_use(h2, self.down_proj):
+            x = x + swiglu_metal.forward(self.gate_proj(h2), self.up_proj(h2), self.down_proj.weight)
+        elif low_mem:
             x = x + self.down_proj(F.silu(self.gate_proj(h2)) * self.up_proj(h2))
         else:
             # Fused SwiGLU gate+up GEMM (1 matmul instead of 2)
