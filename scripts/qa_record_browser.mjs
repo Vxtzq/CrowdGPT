@@ -298,41 +298,171 @@ class BrowserRecorder {
   }
 
   async selectOption(selector, value) {
-    const box = await this.evalJs(`(() => {
+    await this.dismissMotdIfShown(0);
+    const meta = await this.evalJs(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
       if (!el) return null;
       el.scrollIntoView({ block: 'center', behavior: 'instant' });
       const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2, cur: el.value };
+      return {
+        x: r.left + r.width / 2,
+        y: r.top + r.height / 2,
+        left: r.left,
+        top: r.top,
+        bottom: r.bottom,
+        width: r.width,
+        cur: el.value,
+      };
     })()`);
-    if (!box) throw new Error('Selector not found: ' + selector);
-    // Move visible cursor to the <select> without opening Chromium's headless native popup layer
-    // (which flickers when interleaved with captureScreenshot frames).
-    await this.evalJs(`(() => { const c = document.getElementById('__qa_cur'); if (c) { c.style.left = ${box.x} + 'px'; c.style.top = ${box.y} + 'px'; } })()`);
-    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: box.x, y: box.y });
+    if (!meta) throw new Error('Selector not found: ' + selector);
+
+    // 1. Move cursor onto the <select> box and click it visually.
+    await this.evalJs(`(() => { const c = document.getElementById('__qa_cur'); if (c) { c.style.left = ${meta.x} + 'px'; c.style.top = ${meta.y} + 'px'; } })()`);
+    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: meta.x, y: meta.y });
     await sleep(220);
-    await this.evalJs(`(() => {
+
+    // 2. Render a flicker-free DOM mirror of the real <select> options directly under the control.
+    //    (Headless Chromium's native OS <select> popup renders in a separate compositor layer that
+    //    flickers or disappears in CDP Page.startScreencast frames, while this mirror displays the
+    //    exact live DOM <option> texts, values, disabled states, and selection.)
+    const targetBox = await this.evalJs(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
-      const c = document.getElementById('__qa_cur');
-      if (c) c.style.transform = 'scale(1.5)';
+      const cur = document.getElementById('__qa_cur');
+      if (cur) cur.style.transform = 'scale(1.45)';
       el.focus();
       el.style.outline = '2px solid #38bdf8';
       el.style.outlineOffset = '2px';
-      if (el.value !== ${JSON.stringify(value)}) {
-        el.value = ${JSON.stringify(value)};
-        el.dispatchEvent(new Event('change', { bubbles: true }));
+
+      const prev = document.getElementById('__qa_dropdown');
+      if (prev) prev.remove();
+
+      const r = el.getBoundingClientRect();
+      const menu = document.createElement('div');
+      menu.id = '__qa_dropdown';
+      const maxH = Math.min(280, Math.max(120, window.innerHeight - r.bottom - 20));
+      const openUp = (window.innerHeight - r.bottom) < 160 && r.top > 200;
+      menu.style.cssText = [
+        'position:fixed',
+        'left:' + Math.round(r.left) + 'px',
+        openUp ? ('bottom:' + Math.round(window.innerHeight - r.top + 4) + 'px') : ('top:' + Math.round(r.bottom + 4) + 'px'),
+        'min-width:' + Math.round(Math.max(r.width, 220)) + 'px',
+        'max-width:420px',
+        'max-height:' + maxH + 'px',
+        'overflow-y:auto',
+        'z-index:999998',
+        'background:#0f172a',
+        'color:#f8fafc',
+        'border:1.5px solid #38bdf8',
+        'border-radius:8px',
+        'padding:4px',
+        'box-shadow:0 14px 32px rgba(0,0,0,0.65)',
+        'font:500 13px/1.35 system-ui,-apple-system,sans-serif',
+      ].join(';');
+
+      let targetRect = null;
+      for (const opt of Array.from(el.options)) {
+        const row = document.createElement('div');
+        row.dataset.val = opt.value;
+        const isCurrent = opt.value === el.value;
+        const isDisabled = !!opt.disabled;
+        row.style.cssText = [
+          'display:flex',
+          'align-items:center',
+          'justify-content:space-between',
+          'gap:10px',
+          'padding:7px 10px',
+          'border-radius:5px',
+          'white-space:nowrap',
+          'overflow:hidden',
+          'text-overflow:ellipsis',
+          isDisabled ? 'color:#64748b;opacity:0.6;' : 'color:#e2e8f0;',
+          isCurrent ? 'background:rgba(148,163,184,0.16);font-weight:600;' : '',
+        ].join(';');
+        const label = document.createElement('span');
+        label.textContent = opt.textContent || opt.value;
+        const mark = document.createElement('span');
+        mark.className = '__qa_mark';
+        mark.style.cssText = 'font-size:11px;color:#38bdf8;flex-shrink:0;';
+        mark.textContent = isCurrent ? '✓' : (isDisabled ? 'unavailable' : '');
+        row.appendChild(label);
+        row.appendChild(mark);
+        menu.appendChild(row);
       }
+      document.body.appendChild(menu);
+
+      const tRow = Array.from(menu.children).find(n => n.dataset.val === ${JSON.stringify(value)});
+      if (tRow) {
+        tRow.scrollIntoView({ block: 'nearest' });
+        const tr = tRow.getBoundingClientRect();
+        targetRect = { x: tr.left + tr.width / 2, y: tr.top + tr.height / 2 };
+      }
+      return targetRect;
     })()`);
+
     await this.snapNow();
-    await sleep(260);
+    await sleep(140);
+    await this.evalJs("(() => { const c = document.getElementById('__qa_cur'); if (c) c.style.transform = 'scale(1)'; })()");
+    await this.snapNow();
+    await sleep(420);
+
+    // 3. Move cursor down onto the target option and highlight it cleanly.
+    if (targetBox) {
+      await this.evalJs(`(() => {
+        const c = document.getElementById('__qa_cur');
+        if (c) { c.style.left = ${targetBox.x} + 'px'; c.style.top = ${targetBox.y} + 'px'; }
+      })()`);
+      await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: targetBox.x, y: targetBox.y });
+      await sleep(260);
+      await this.evalJs(`(() => {
+        const menu = document.getElementById('__qa_dropdown');
+        if (!menu) return;
+        for (const row of Array.from(menu.children)) {
+          if (row.dataset.val === ${JSON.stringify(value)}) {
+            row.style.background = 'rgba(56,189,248,0.28)';
+            row.style.color = '#ffffff';
+            row.style.fontWeight = '700';
+            row.style.outline = '1px solid #38bdf8';
+          }
+        }
+      })()`);
+      await this.snapNow();
+      await sleep(480);
+    }
+
+    // 4. Click target option -> update real <select>, fire real input + change events, show checkmark.
     await this.evalJs(`(() => {
       const el = document.querySelector(${JSON.stringify(selector)});
       const c = document.getElementById('__qa_cur');
+      if (c) c.style.transform = 'scale(1.45)';
+      if (el) {
+        el.value = ${JSON.stringify(value)};
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const menu = document.getElementById('__qa_dropdown');
+      if (menu) {
+        for (const row of Array.from(menu.children)) {
+          const m = row.querySelector('.__qa_mark');
+          if (m && m.textContent !== 'unavailable') {
+            m.textContent = row.dataset.val === ${JSON.stringify(value)} ? '✓' : '';
+          }
+        }
+      }
+    })()`);
+    await this.snapNow();
+    await sleep(220);
+
+    // 5. Close dropdown menu and restore focus styling.
+    await this.evalJs(`(() => {
+      const el = document.querySelector(${JSON.stringify(selector)});
+      const c = document.getElementById('__qa_cur');
+      const menu = document.getElementById('__qa_dropdown');
+      if (menu) menu.remove();
       if (c) c.style.transform = 'scale(1)';
       if (el) { el.style.outline = ''; el.style.outlineOffset = ''; el.blur(); }
     })()`);
     await this.snapNow();
-    await sleep(300);
+    await sleep(320);
   }
 }
 
