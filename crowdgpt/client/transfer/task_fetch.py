@@ -101,6 +101,26 @@ def fetch_task_metadata(srv, h, se, emit, hb=None, stop_after=None):
             emit('log', f"Task metadata fetch failed: {e}"); heartbeat._sleep_unless_stopped(se, 10, stop_after=stop_after, hb=hb)
     return None
 
+def _inline_weight_sizes(md):
+    """Return (base_bytes, engram_bytes, needed_bytes) for an inline /fl/task payload."""
+    raw_model = md.get("modelSize") if isinstance(md, dict) else None
+    if isinstance(raw_model, bool) or raw_model in (None, ""):
+        exp_model = config.EXPECTED_MODEL_SIZE
+    else:
+        exp_model = int(raw_model)
+    if exp_model <= 0:
+        exp_model = config.EXPECTED_MODEL_SIZE
+    raw_engram = md.get("engramParams") if isinstance(md, dict) else None
+    if isinstance(raw_engram, bool) or raw_engram in (None, ""):
+        exp_engram = config.EXPECTED_ENGRAM_SIZE
+    else:
+        exp_engram = max(0, int(raw_engram))
+    bbl = exp_model * 2
+    ebl = exp_engram * 2
+    needed = bbl + (ebl if config.ENGRAM_ACTIVE else 0)
+    return bbl, ebl, needed
+
+
 def fetch_task(srv, h, prec, se, emit, hb=None):
     while not se.is_set() and (not hb or not hb.should_stop()):
         try:
@@ -143,7 +163,8 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
                     time.sleep(1)
                 continue
             cl_total = int(r.headers.get('content-length', 0) or 0)
-            total = cl_total if cl_total > 0 else config.EXPECTED_WEIGHT_BYTES
+            default_total = config.EXPECTED_WEIGHT_BYTES if config.ENGRAM_ACTIVE else config.EXPECTED_MODEL_BYTES
+            total = cl_total if cl_total > 0 else default_total
             # One buffer, no list + join + full-payload slice: the inline
             # payload is ~1.9 GiB, and the old path held two copies at once.
             buf = bytearray(); done = 0; last = 0.0
@@ -172,8 +193,9 @@ def fetch_task(srv, h, prec, se, emit, hb=None):
                 emit('log', f"Truncated header; retrying"); time.sleep(5); continue
             md = json.loads(bytes(buf[4:4 + ml]).decode()); wb = memoryview(buf)[4 + ml:]
             emit('log', f"/fl/task inline: metadata OK, weights={len(wb):,} bytes")
-            if len(wb) < config.EXPECTED_WEIGHT_BYTES:
-                emit('log', f"⚠️ inline truncated at {len(wb):,}; retrying"); time.sleep(10); continue
+            expected = _inline_weight_sizes(md)[2]
+            if len(wb) < expected:
+                emit('log', f"⚠️ inline truncated at {len(wb):,}/{expected:,}; retrying"); time.sleep(10); continue
             return md, wb
         except (errors.AuthRejected, errors.CoordinatorRejected):
             raise
