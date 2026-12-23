@@ -247,6 +247,59 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
         model.main_device = torch.device("cpu")
         self.assertFalse(model._streams_host_head(None))
 
+    def test_v17_stream_rows_budget_error_raises_cohort_memory_abort(self):
+        from crowdgpt.client.training.lowmem.mx250 import budget
+        xe = torch.zeros(1, 8, 16)
+        with mock.patch.object(budget, "gpu_available", return_value=0), \
+             mock.patch.object(budget, "choose_rows", side_effect=budget.BudgetError("not enough VRAM")):
+            with self.assertRaises(C.errors.CohortMemoryAbort):
+                C.crowd_v17._v17_stream_rows(xe)
+
+    def test_streamed_block0_checkpoints_return_v_and_matches_gradients(self):
+        cfg = _small_v17_cfg()
+        for cached in (False, True):
+            with self.subTest(cache_streamed_params=cached):
+                ref = self._build_seeded(cfg, seed=11)
+                streamed = self._build_seeded(cfg, seed=11)
+                ref.train()
+                streamed.train()
+                streamed.gpu_layers = 0
+                streamed.gpu_layer_set = set()
+                streamed.cache_streamed_params = cached
+                streamed.main_device = mock.Mock(type="cuda")
+
+                x = torch.randn(1, 8, cfg["dim"], requires_grad=True)
+                x_ref = x.detach().clone().requires_grad_(True)
+                cos, sin = ref.freqs_cos_cpu, ref.freqs_sin_cpu
+
+                out_ref, v_ref = ref.entry_blocks[0](x_ref, cos, sin, -1, None, True)
+                (out_ref.sum() + v_ref.sum()).backward()
+
+                ckpt_calls = []
+                real_ckpt = C.crowd_v17.checkpoint
+
+                def spy_ckpt(fn, *args, **kwargs):
+                    ckpt_calls.append(fn.__name__)
+                    return real_ckpt(fn, *args, **kwargs)
+
+                def cpu_params(blk, _dev, _dtype):
+                    return {k: v for k, v in blk.named_parameters()}
+
+                with mock.patch.object(C.crowd_v17, "checkpoint", side_effect=spy_ckpt), \
+                     mock.patch.object(C.transformer_block, "_streamed_block_params", side_effect=cpu_params):
+                    out_s, v_s = streamed._run_block(
+                        0, 0, streamed.entry_blocks[0], x, cos, sin, -1, None, True, frozenset({0}), None,
+                    )
+                    (out_s.sum() + v_s.sum()).backward()
+
+                self.assertEqual(ckpt_calls, ["_sfirst" if cached else "_ufirst"])
+                torch.testing.assert_close(out_s, out_ref)
+                torch.testing.assert_close(v_s, v_ref)
+                torch.testing.assert_close(x.grad, x_ref.grad, rtol=1e-5, atol=1e-6)
+                for name, p_ref in ref.entry_blocks[0].named_parameters():
+                    p_s = streamed.entry_blocks[0].get_parameter(name)
+                    torch.testing.assert_close(p_s.grad, p_ref.grad, rtol=1e-5, atol=1e-6)
+
     def test_v17_oom_replay_matches_uninterrupted_accumulation(self):
         cfg = _small_v17_cfg(engramBuckets=32)
         ref, recovered = self._build_seeded(cfg), self._build_seeded(cfg)
