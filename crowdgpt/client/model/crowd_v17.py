@@ -11,7 +11,7 @@ from torch.utils.checkpoint import checkpoint
 
 from crowdgpt.client.core import config, errors
 from crowdgpt.client.device import device_state, accel, memory_estimate, placement, optim_capability
-from crowdgpt.client.model import compiling, deltanet_metal, kernel_select, kernels, param_layout, transformer_block, vocab_head_metal
+from crowdgpt.client.model import compiling, deltanet_metal, kernel_select, kernels, param_layout, swiglu_metal, transformer_block, vocab_head_metal
 from crowdgpt.client.training import head_projection
 
 log = logging.getLogger("client")
@@ -800,7 +800,9 @@ class _v17_Block(nn.Module):
         s2 = self.loop_film_mlp[loop_idx] if (self.loop_film_mlp is not None and loop_idx >= 0) else None
         h2 = self.norm2(x, scale_mod=s2)
         low_mem = (h2.device.type == "privateuseone") or (kernels._MX250_ATTN_DEVICE is not None and h2.device == kernels._MX250_ATTN_DEVICE)
-        if low_mem:
+        if swiglu_metal.can_use(h2, self.down_proj):
+            x = x + swiglu_metal.forward(self.gate_proj(h2), self.up_proj(h2), self.down_proj.weight)
+        elif low_mem:
             x = x + self.down_proj(F.silu(self.gate_proj(h2)) * self.up_proj(h2))
         else:
             # Fused SwiGLU gate+up GEMM (1 matmul instead of 2)
