@@ -224,6 +224,157 @@ class AutopauseCpuPercentTests(unittest.TestCase):
         self.assertFalse(ram_critical)
         self.assertEqual(reasons, ["CPU busy: 99% total vs 10% ours"])
 
+    def _fake_psutil_tree(self, total_samples, own_samples, children_snapshots, cpu_count=8):
+        """Simulate psutil where children(recursive=True) returns fresh Process objects each call."""
+        total_iter = iter(total_samples)
+        own_iter = iter(own_samples)
+        snap_iter = iter(children_snapshots)
+        recursive_flags = []
+
+        class _FakeProc:
+            def cpu_percent(self, interval=None):
+                return next(own_iter)
+
+            def children(self, recursive=False):
+                recursive_flags.append(recursive)
+                snap = next(snap_iter)
+                if isinstance(snap, Exception):
+                    raise snap
+                return snap
+
+        mod = types.SimpleNamespace(
+            Process=lambda: _FakeProc(),
+            cpu_percent=lambda interval=None: next(total_iter),
+            cpu_count=lambda: cpu_count,
+        )
+        return mod, recursive_flags
+
+    @staticmethod
+    def _fake_child(pid, create_time, samples, *, fail_create_time=False):
+        sample_iter = iter(samples)
+        calls = []
+
+        class _Child:
+            def __init__(self):
+                self.pid = pid
+                self.calls = calls
+
+            def create_time(self):
+                if fail_create_time:
+                    raise ProcessLookupError("exited before create_time")
+                return create_time
+
+            def cpu_percent(self, interval=None):
+                calls.append(interval)
+                val = next(sample_iter)
+                if isinstance(val, Exception):
+                    raise val
+                return val
+
+        return _Child()
+
+    def test_detect_counts_cached_child_process_cpu_across_ticks(self):
+        # Like crowdgpt-burn: child starts after __init__, and children(recursive=True) returns
+        # a brand-new Process handle each tick. The monitor must reuse the primed handle from tick 1
+        # so tick 2 measures the child's real CPU instead of seeing 0% from a fresh handle.
+        burn_first = self._fake_child(4242, 1000.0, [0.0, 600.0])
+        burn_duplicate_fresh = self._fake_child(4242, 1000.0, [])
+        fake_psutil, recursive_flags = self._fake_psutil_tree(
+            total_samples=[0.0, 40.0, 99.0],
+            own_samples=[0.0, 5.0, 5.0],
+            children_snapshots=[
+                [],                      # __init__: no child yet
+                [burn_first],            # tick 1 (quiet): burn spawned -> primed and cached
+                [burn_duplicate_fresh],  # tick 2 (99% total): cached handle reports 600% (75% of 8 cores)
+            ],
+            cpu_count=8,
+        )
+        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
+             mock.patch.dict(sys.modules, {"psutil": fake_psutil}), \
+             mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)), \
+             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+            monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
+            self.assertEqual(monitor._detect(), ([], False))
+            self.assertEqual(burn_first.calls, [None])
+            self.assertEqual(monitor._detect(), ([], False))
+
+        self.assertEqual(burn_first.calls, [None, None])
+        self.assertEqual(burn_duplicate_fresh.calls, [])
+        self.assertEqual(recursive_flags, [True, True, True])
+
+    def test_detect_primes_existing_children_in_init_and_handles_pid_reuse_and_exit(self):
+        # Child already running during __init__ is primed immediately, so the very first _detect()
+        # counts its CPU. When it exits and another process reuses the PID with a new create_time,
+        # the old handle is dropped and the new one is primed before counting.
+        old_child = self._fake_child(77, 100.0, [0.0, 560.0])
+        old_fresh = self._fake_child(77, 100.0, [])
+        reused_pid = self._fake_child(77, 200.0, [999.0, 560.0])  # priming value must not be counted
+        reused_fresh = self._fake_child(77, 200.0, [])
+        fake_psutil, _ = self._fake_psutil_tree(
+            total_samples=[0.0, 99.0, 99.0, 99.0, 99.0],
+            own_samples=[0.0, 40.0, 40.0, 40.0, 40.0],
+            children_snapshots=[
+                [old_child],                  # __init__: prime old_child
+                [old_fresh, old_fresh],       # tick 1: duplicate entry sampled once -> (40+560)/8 = 75%
+                [reused_pid],                 # tick 2: PID reused (new create_time) -> primed only, 40/8 = 5%
+                [reused_fresh],               # tick 3: cached reused_pid counts 560% -> (40+560)/8 = 75%
+                [],                           # tick 4: child exited -> cache pruned, 40/8 = 5%
+            ],
+            cpu_count=8,
+        )
+        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
+             mock.patch.dict(sys.modules, {"psutil": fake_psutil}), \
+             mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)), \
+             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+            monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
+            self.assertEqual(monitor._detect(), ([], False))
+            self.assertEqual(old_child.calls, [None, None])
+            self.assertEqual(old_fresh.calls, [])
+
+            reasons, ram_critical = monitor._detect()
+            self.assertFalse(ram_critical)
+            self.assertEqual(reasons, ["CPU busy: 99% total vs 5% ours"])
+            self.assertEqual(reused_pid.calls, [None])
+            self.assertEqual(list(monitor._child_procs.keys()), [(77, 200.0)])
+
+            self.assertEqual(monitor._detect(), ([], False))
+            self.assertEqual(reused_pid.calls, [None, None])
+            self.assertEqual(reused_fresh.calls, [])
+
+            reasons_after_exit, _ = monitor._detect()
+            self.assertEqual(reasons_after_exit, ["CPU busy: 99% total vs 5% ours"])
+            self.assertEqual(monitor._child_procs, {})
+
+    def test_detect_tolerates_vanishing_children_and_children_lookup_errors(self):
+        dying_child = self._fake_child(101, 50.0, [0.0, ProcessLookupError("gone")])
+        dying_fresh = self._fake_child(101, 50.0, [])
+        healthy_child = self._fake_child(102, 51.0, [0.0, 560.0])
+        healthy_fresh = self._fake_child(102, 51.0, [])
+        vanished_before_ct = self._fake_child(103, 52.0, [], fail_create_time=True)
+        vanished_on_prime = self._fake_child(104, 53.0, [ProcessLookupError("gone during prime")])
+
+        fake_psutil, _ = self._fake_psutil_tree(
+            total_samples=[0.0, 99.0, 99.0],
+            own_samples=[0.0, 40.0, 80.0],
+            children_snapshots=[
+                [dying_child, healthy_child],                                              # __init__: prime both
+                [dying_fresh, vanished_before_ct, vanished_on_prime, healthy_fresh],       # tick 1: dying/vanishing skipped, healthy saves us
+                PermissionError("children access denied"),                                 # tick 2: falls back to parent-only CPU
+            ],
+            cpu_count=8,
+        )
+        with mock.patch.dict(os.environ, _clean_env(), clear=True), \
+             mock.patch.dict(sys.modules, {"psutil": fake_psutil}), \
+             mock.patch.object(client.autopause, "torch", _fake_torch(is_available=lambda: False)), \
+             mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB):
+            monitor = client.autopause.UserActivityMonitor(threading.Event(), _Events())
+            self.assertEqual(monitor._detect(), ([], False))
+            self.assertEqual(list(monitor._child_procs.keys()), [(102, 51.0)])
+
+            reasons, ram_critical = monitor._detect()
+            self.assertFalse(ram_critical)
+            self.assertEqual(reasons, ["CPU busy: 99% total vs 10% ours"])
+
 
 if __name__ == "__main__":
     unittest.main()
