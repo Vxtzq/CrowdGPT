@@ -80,19 +80,20 @@ class DeltaNetMetalMpsTest(unittest.TestCase):
 
     def test_block_matches_pure_pytorch_across_multiple_chunks(self):
         torch.manual_seed(123)
-        cfg = _cfg(nh=4, hd=96, cs=64)
-        mod = client.crowd_v17._v17_GatedDeltaNetAttention(cfg, deltanet_kernel="torch").to(MPS)
-        h = torch.randn(2, 192, cfg["dim"]) * 0.2
-        dy = torch.randn(2, 192, cfg["dim"]) * 0.2
+        for nh, seq_len in ((4, 64), (4, 192), (16, 128)):
+            with self.subTest(nh=nh, seq_len=seq_len):
+                cfg = _cfg(nh=nh, hd=96, cs=64)
+                mod = client.crowd_v17._v17_GatedDeltaNetAttention(cfg, deltanet_kernel="torch").to(MPS)
+                h = torch.randn(2, seq_len, cfg["dim"]) * 0.2
+                dy = torch.randn(2, seq_len, cfg["dim"]) * 0.2
 
-        ref_out, ref_dh, ref_grads = self._run_block(mod, h, dy, use_metal=False)
-        got_out, got_dh, got_grads = self._run_block(mod, h, dy, use_metal=True)
+                ref_out, ref_dh, ref_grads = self._run_block(mod, h, dy, use_metal=False)
+                got_out, got_dh, got_grads = self._run_block(mod, h, dy, use_metal=True)
 
-        self.assertLess(_rel(got_out, ref_out), 1e-5)
-        self.assertLess(_rel(got_dh, ref_dh), 1e-4)
-        for name, ref_g in ref_grads.items():
-            with self.subTest(param=name):
-                self.assertLess(_rel(got_grads[name], ref_g), 1e-4)
+                self.assertLess(_rel(got_out, ref_out), 1e-5)
+                self.assertLess(_rel(got_dh, ref_dh), 1e-4)
+                for name, ref_g in ref_grads.items():
+                    self.assertLess(_rel(got_grads[name], ref_g), 1e-4, name)
 
     def test_no_graph_breaks_and_compiled_matches_eager(self):
         torch.manual_seed(7)
