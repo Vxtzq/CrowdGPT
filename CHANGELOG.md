@@ -4,6 +4,45 @@ Every version of the CrowdGPT client, newest first, as shown on https://www.crow
 Notes for the next version go in changes/next/ (see changes/README.md) and are moved here when a
 release is signed. The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 4.50 - 2026-12-23
+
+### New
+- The client can train with crowdgpt-rs, a separate Rust trainer, when its program is installed. Set `CROWDGPT_RS_BIN` to its path, or put `crowdgpt-rs` next to the client or on the path, then pick a crowdgpt-rs backend in the list or start with `--backend rs-cuda`, `rs-rocm` or `rs-metal` (#459).
+
+### Changed
+- MLX Metal attention backward on Apple Silicon now uses 32-wide GEMM tiles for head-dim 96 gradient outputs instead of 64-wide tiles, speeding up attention backward without changing gradients (#344).
+- CUDA, ROCm and Docker installs now pin `fla-core` to the 0.6.x release line so a future release cannot pull a hard PyTorch dependency and replace the GPU PyTorch build (#417).
+- ROCm setups on PyTorch 2.10 and newer now compile Crowd-v1.7 blocks with `torch.compile` (all resident blocks when using `fla-core`, or attention blocks only with pure-PyTorch DeltaNet) and ensure contiguous grouped-query attention inputs so compiled ROCm training avoids SDPA stride errors (#418).
+- Fresh ROCm installer and Docker setups on PyTorch 2.9 with Triton 3.5 now install `fla-core` 0.5.2 (matching the auto-updater) to avoid first-use kernel timeouts seen with 0.6.2 (#421).
+- Crowd-v1.7 training now uses a single-pass fused vocabulary head for cross-entropy, z-loss and multi-token prediction, cutting head memory from around 6 GiB to 0.5 GiB while running faster, and checkpoints DeltaNet blocks before attention blocks when memory is tight (#423).
+- The CrowdGPT installer now uses `uv` to install PyTorch and other client dependencies (#458).
+
+### Fixed
+- Fixed a bug where the stall watchdog could permanently freeze the desktop and web client on macOS (or crash it on Linux) under heavy CPU load. The watchdog now uses a GIL-safe stack sampler by default, while `CROWDGPT_STALL_TRACE=faulthandler` keeps the previous C timer available on demand (#414).
+- Crowd-v1.7 tasks on graphics cards without BF16 use about half as much video memory (#422).
+- Task upload encoding no longer allocates and retains an unused full-model sparse residual buffer in system memory, saving roughly 1.3 GB of RAM per worker process (#424).
+- Fixed activity-based auto-pause on multi-GPU systems so VRAM monitoring tracks the selected training GPU instead of falling back to GPU 0, and resets its baseline cleanly if the active GPU changes (#425).
+- Crowd-v1.7 tasks on small graphics cards without BF16 use about 400 MB less video memory (#430).
+- Saved sessions, web tokens, appearance settings and hardware probes are now written atomically through private temporary files instead of truncating in place, preventing lost or half-written files after a crash or disk-full error (#433).
+- Concurrent multi-GPU workers sharing an installation now synchronise updates to `throughput.json` with a cross-process file lock so measured speeds for different devices and precisions no longer overwrite each other (#434).
+- The headless installer now returns a non-zero exit code when an installation fails or is cancelled, so wrapper scripts and automated setups no longer report a failed install as successful (#435).
+- The installer no longer fails with a missing `uv` command when falling back to Python 3.11 for PyTorch on systems where `uv` is not already on `PATH` (#436).
+- The Windows installer now applies its window icon using the localised window title rather than only matching the English title (#437).
+- Clicking Retry in the installer after a failed uninstall now retries the uninstall instead of starting an install, and live installer logs resume reliably on retry (#438).
+- Inline task weight downloads now verify payload size against the task's actual model and Engram metadata rather than a fixed default, preventing false truncation errors when Engram is disabled and catching truncated downloads for larger models (#439).
+- The overview dashboard now synchronises live training updates safely with background snapshots and shuts down promptly when closing the desktop window or web runner (#446).
+- Hugging Face weight downloads now skip Engram weights when task metadata declares zero Engram parameters, matching the inline task download path (#447).
+- Fixed a non-monotonic checkpointing cliff in the Crowd-v1.7 VRAM planner on CUDA, ROCm, and XPU where 16 to 24 GiB GPUs could checkpoint more blocks than smaller budgets (#449).
+- Aligned the attention kernel probe's gradient check to two MLX backward blocks so mlx_metal verifies its own backward pass instead of falling back to flash_metal (#450).
+- Fixed CPU activity auto-pause inflating the client's own CPU share by a factor of 100 and aligned the process and system CPU sampling windows (#451).
+- Synchronised multi-GPU replicas immediately after the non-cohort calibration optimiser step so secondary GPUs do not start the first training window with stale weights (#452).
+- The hardware probe now retries with Python's isolated mode (`-I`) when a local environment issue prevents it from reporting a result, while still stopping immediately on fatal crashes. It also no longer sets `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` by default, matching the main client's ROCm allocator setting (#453).
+- ROCm capability and memory checks now inspect the selected training GPU instead of always querying device 0. Multi-GPU systems with a different GPU at index 0 now receive the right BF16, chunk-size, and attention defaults for the chosen device (#454).
+- Requesting a stop after the current round with the Burn backend now waits for the active round and its delta upload to finish before stopping the worker (#455).
+- Uninstalling on Windows from folders containing non-ASCII characters, `%`, or `!` now removes the installation directory cleanly. The graphical uninstaller also reports removal errors instead of closing silently and returns a non-zero exit code when cancelled or unsuccessful (#456).
+- CPU activity detection now includes the client's child processes, such as the Burn worker, when measuring its own CPU usage so training is not paused by its own load (#457).
+- The Windows install.bat bootstrap now runs any bundled installer.py directly from the temporary folder instead of overwriting the synced repository copy, keeping subsequent runs clean (#465).
+
 ## 4.49 - 2026-12-22
 
 ### New

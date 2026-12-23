@@ -50,8 +50,8 @@ echo   --debug            verbose
 exit /b 0
 :parse_done
 
-REM Keep the installer.py shipped next to this BAT file. The git reset below
-REM synchronizes the application repository and would otherwise overwrite it.
+REM Keep the installer.py shipped next to this BAT file in TEMP so we can run it
+REM as a fallback without copying it back into the git working tree after reset.
 set "LOCAL_INSTALLER=%~dp0installer.py"
 set "INSTALLER_BACKUP="
 if exist "!LOCAL_INSTALLER!" (
@@ -136,16 +136,13 @@ if defined SWITCH (
 )
 git reset --hard origin/!BRANCH!
 if errorlevel 1 ( echo ERROR: git reset failed & pause & exit /b 1 )
-if defined INSTALLER_BACKUP (
-    echo Restoring bundled installer.py ...
-    copy /y "!INSTALLER_BACKUP!" "!CD!\installer.py" >nul
-    if errorlevel 1 ( echo ERROR: could not restore installer.py & pause & exit /b 1 )
-    del /q "!INSTALLER_BACKUP!" >nul 2>&1
-)
 for /f "tokens=*" %%c in ('git log -1 --format^="%%h %%s"') do echo Synced to %%c
 
 REM ---- 3. installer.py ----
 set "INSTALLER_PY=installer.py"
+if defined INSTALLER_BACKUP if exist "!INSTALLER_BACKUP!" (
+    set "INSTALLER_PY=!INSTALLER_BACKUP!"
+)
 if "!BRANCH!"=="release" (
     set "MAIN_INSTALLER=!TEMP!\CrowdGPT-installer-!RANDOM!-!RANDOM!.py"
     echo Fetching the latest installer script from main ...
@@ -156,16 +153,18 @@ if "!BRANCH!"=="release" (
     if not exist "!MAIN_INSTALLER!" (
         powershell -NoProfile -ExecutionPolicy ByPass -Command "Invoke-WebRequest -UseBasicParsing -Uri '!INSTALLER_URL!' -OutFile '!MAIN_INSTALLER!'" >nul 2>&1
     )
+    set "USE_MAIN="
     if exist "!MAIN_INSTALLER!" (
         findstr /C:"--logo-dark" "!MAIN_INSTALLER!" >nul
         if not errorlevel 1 (
             set "INSTALLER_PY=!MAIN_INSTALLER!"
+            set "USE_MAIN=1"
         )
     )
-    if not "!INSTALLER_PY!"=="installer.py" (
+    if defined USE_MAIN (
         echo Using the latest installer.py from main
     ) else (
-        echo WARNING: could not fetch the latest installer.py from main, using the repository copy
+        echo WARNING: could not fetch the latest installer.py from main, using the local copy
     )
 )
 if not exist "!INSTALLER_PY!" (
@@ -270,6 +269,7 @@ if defined LOGO_DARK  set LAUNCH_ARGS=!LAUNCH_ARGS! --logo-dark "!LOGO_DARK!"
 "%INSTALLER_VENV%\Scripts\python.exe" "!INSTALLER_PY!" !LAUNCH_ARGS! !PASS_ARGS!
 set "RC=%ERRORLEVEL%"
 if defined MAIN_INSTALLER del /q "!MAIN_INSTALLER!" >nul 2>&1
+if defined INSTALLER_BACKUP del /q "!INSTALLER_BACKUP!" >nul 2>&1
 
 if not "%RC%"=="0" (
     echo.
