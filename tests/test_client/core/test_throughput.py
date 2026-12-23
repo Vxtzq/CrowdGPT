@@ -171,7 +171,9 @@ class PersistenceTest(_Base):
         self.assertEqual(self.real_path, client.storage.CHECKPOINT_DIR / "throughput.json")
         self.record("fp32", 450.0)
         self.assertTrue(self.path.exists())
-        self.assertEqual([p.name for p in Path(self.tmp.name).iterdir()], ["throughput.json"])
+        self.assertEqual(
+            sorted(p.name for p in Path(self.tmp.name).iterdir()), ["throughput.json", "throughput.json.lock"]
+        )
 
     def test_value_survives_a_restart(self):
         self.record("fp32", 450.0)
