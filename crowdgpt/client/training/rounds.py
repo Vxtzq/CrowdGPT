@@ -160,7 +160,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                 emit('log', f"[COHORT] target bs={cc_bs} exceeds local estimate (bs={_bs_est}); pre-degrading the head placement")
             bs = int(cc_bs)
 
-        offload = offload_plan.decide(device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit)
+        offload = offload_plan.decide(device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit, model_cfg=model_cfg)
 
         with profiler.section("build"):
             model, bs = model_build.build_with_oom_retry(iw, ie, emit, bs, sl, _u8_override, _act_bytes_override,
@@ -176,7 +176,8 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
         _host_now = offload_plan._host_ram_allocated_now_bytes(
             model.head_on_gpu, model.gpu_layers,
             engram_on_gpu=bool(getattr(model, "engram_on_gpu", False)),
-            unified=offload_plan._model_on_unified_memory(model))
+            unified=offload_plan._model_on_unified_memory(model),
+            model_cfg=offload_plan._model_cfg_for(model))
         try: _host_avail = offload_plan._available_training_ram()
         except Exception: _host_avail = None
         if _host_avail is not None and not offload_plan._host_ram_fits(_host_total, allocated_now=_host_now, avail=_host_avail):
