@@ -3797,8 +3797,9 @@ def main():
         if _icon_src and os.path.exists(_icon_src):
             _prepare_qt_icon_early(_icon_src)
 
+    window_title = _tr(lang, "title")
     window = webview.create_window(
-        title=_tr(lang, "title"),
+        title=window_title,
         html=_render_installer_html(logo_light_uri, logo_dark_uri, lang),
         width=620,
         height=450,
@@ -3814,7 +3815,7 @@ def main():
 
     window.events.closing += _on_closing
     if win_ico:
-        threading.Thread(target=_apply_windows_window_icon, args=("CrowdGPT Installer", win_ico),
+        threading.Thread(target=_apply_windows_window_icon, args=(window_title, win_ico),
                          daemon=True).start()
 
     # Hide the console only after the GUI window has been created. Keep the
