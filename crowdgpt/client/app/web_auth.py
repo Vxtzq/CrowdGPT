@@ -3,6 +3,7 @@ import contextlib
 import hmac
 import os
 import secrets
+import tempfile
 from pathlib import Path
 from urllib.parse import parse_qs
 
@@ -10,10 +11,27 @@ from crowdgpt.client.app import web_asgi
 
 
 def _write_private(path, text):
-    """Write text to path readable by the owner only (0600)."""
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f: f.write(text)
-    with contextlib.suppress(OSError): os.chmod(str(path), 0o600)
+    """Atomically write text to path readable by the owner only (0600)."""
+    target = Path(path)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
+    try:
+        try:
+            f = os.fdopen(fd, "w", encoding="utf-8")
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.close(fd)
+            raise
+        with f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        with contextlib.suppress(OSError):
+            os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, str(target))
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp_name)
+        raise
 
 def resolve_web_token(override, path):
     """The web UI token: the override, else the saved file, else a new one saved with mode 0600.
