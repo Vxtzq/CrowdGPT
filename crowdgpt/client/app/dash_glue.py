@@ -170,6 +170,14 @@ def _gpu_live_stop(api):
     stop = getattr(api, "_gpu_live_stop", None)
     if isinstance(stop, threading.Event): stop.set()
 
+def _dash_stop(api):
+    """Stop the overview dashboard and the GPU box reader started by `_dash_start(api)`."""
+    d = getattr(api, "_dash", None)
+    if isinstance(d, dash.Dash):
+        try: d.stop()
+        except Exception: pass
+    _gpu_live_stop(api)
+
 def _dash_observe(api, ev, data):
     d = getattr(api, "_dash", None)
     if d is None or ev == "dash": return
