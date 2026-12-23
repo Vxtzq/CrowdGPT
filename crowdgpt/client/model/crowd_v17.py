@@ -13,7 +13,15 @@ from torch.utils.checkpoint import checkpoint
 
 from crowdgpt.client.core import config, errors
 from crowdgpt.client.device import accel, device_state, memory_estimate, optim_capability, placement
-from crowdgpt.client.model import compiling, deltanet_metal, kernel_select, kernels, param_layout, transformer_block
+from crowdgpt.client.model import (
+    compiling,
+    deltanet_metal,
+    kernel_select,
+    kernels,
+    param_layout,
+    transformer_block,
+    vocab_head_metal,
+)
 from crowdgpt.client.training import head_projection
 
 log = logging.getLogger("client")
@@ -1637,7 +1645,8 @@ class CrowdV17(nn.Module):
         # Native training-only Multi-Token Prediction (t+2):
         # CrowdGPT passes (x=seq[:-1], y=seq[1:]) of length T; position i predicts y[:, i] (t+1),
         # so MTP at i in 0..T-2 pairs xe[:, :-1] with embed(x[:, 1:]) to predict y[:, 1:] (t+2).
-        if loss_ckpt:
+        use_metal_head = vocab_head_metal.can_use(xe, w)
+        if use_metal_head or loss_ckpt:
             if use_mtp:
                 h_mtp = xe[:, :-1, :]
                 next_tok_emb = self.embed_only(x[:, 1:], head_w=w).to(xe.dtype)
@@ -1646,7 +1655,8 @@ class CrowdV17(nn.Module):
             else:
                 mtp_hidden = None
                 mtp_targets = None
-            lo, self.last_next_token_ce = _v17_fused_head_loss(
+            fused_fn = vocab_head_metal.fused_v17_head_loss if use_metal_head else _v17_fused_head_loss
+            lo, self.last_next_token_ce = fused_fn(
                 xe,
                 mtp_hidden,
                 w,
