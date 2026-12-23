@@ -88,6 +88,10 @@ with an explicit hardware reason.
 ```bash
 uv run pytest -n 0 tests/test_e2e/test_golden_path_platforms_and_burn.py -v
 
+# Opt-in live Rust Burn crate test suite (requires rustc >= 1.95 + cargo; excluded from default 5-min Python CI):
+CROWDGPT_RUN_RUST_TESTS=1 uv run pytest -n 0 \
+  tests/test_e2e/test_golden_path_platforms_and_burn.py -k rust_burn_crate -v
+
 # Opt-in live native pywebview OS window check (requires active desktop session + pywebview):
 CROWDGPT_RUN_NATIVE_GUI_TESTS=1 /path/to/venv/bin/python -m pytest -n 0 \
   tests/test_e2e/test_golden_path_platforms_and_burn.py -k native_pywebview -v

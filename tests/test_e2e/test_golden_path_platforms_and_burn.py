@@ -169,7 +169,10 @@ class BurnGuiGoldenPathTests(unittest.TestCase):
                     api._reader.join(timeout=10.0)
             self.assertIn(("started", {}), events)
 
-    @unittest.skipUnless(_HAS_RUST_195, "needs rustc >= 1.95 and cargo to run crowdgpt_burn tests")
+    @unittest.skipUnless(
+        _HAS_RUST_195 and os.environ.get("CROWDGPT_RUN_RUST_TESTS") == "1",
+        "needs rustc >= 1.95, cargo, and CROWDGPT_RUN_RUST_TESTS=1",
+    )
     def test_rust_burn_crate_test_suite_passes(self):
         r = subprocess.run(
             [_CARGO_BIN, "test", "--manifest-path", str(REPO / "crowdgpt_burn" / "Cargo.toml")],  # type: ignore[list-item]
@@ -245,39 +248,27 @@ class OsInstallerBootstrapGoldenPathTests(unittest.TestCase):
 
     @unittest.skipUnless(_PWSH_BIN, "needs PowerShell (pwsh or powershell.exe)")
     def test_detect_amd_gpu_ps1_maps_radeon_models_and_prefers_discrete(self):
-        ps1 = str(REPO / "detect_amd_gpu.ps1")
-        r_9070 = subprocess.run(
-            [_PWSH_BIN, "-NoProfile", "-File", ps1, "-TestNames", "AMD Radeon RX 9070 XT"],  # type: ignore[list-item]
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        ps1 = str(REPO / "detect_amd_gpu.ps1").replace("'", "''")
+
+        def _run_ps1(names: list[str]) -> subprocess.CompletedProcess[str]:
+            items = ", ".join("'" + n.replace("'", "''") + "'" for n in names)
+            cmd = f"$LASTEXITCODE = 0; & '{ps1}' -TestNames @({items}); exit $LASTEXITCODE"
+            return subprocess.run(
+                [_PWSH_BIN, "-NoProfile", "-Command", cmd],  # type: ignore[list-item]
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        r_9070 = _run_ps1(["AMD Radeon RX 9070 XT"])
         self.assertEqual(r_9070.returncode, 0, r_9070.stderr)
         self.assertEqual(r_9070.stdout.strip(), "gfx1201")
 
-        r_hybrid = subprocess.run(
-            [
-                _PWSH_BIN,  # type: ignore[list-item]
-                "-NoProfile",
-                "-File",
-                ps1,
-                "-TestNames",
-                "AMD Radeon(TM) Graphics",
-                "AMD Radeon RX 7900 XTX",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        r_hybrid = _run_ps1(["AMD Radeon(TM) Graphics", "AMD Radeon RX 7900 XTX"])
         self.assertEqual(r_hybrid.returncode, 0, r_hybrid.stderr)
         self.assertEqual(r_hybrid.stdout.strip(), "gfx1100")
 
-        r_none = subprocess.run(
-            [_PWSH_BIN, "-NoProfile", "-File", ps1, "-TestNames", "Intel UHD Graphics 770"],  # type: ignore[list-item]
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        r_none = _run_ps1(["Intel UHD Graphics 770"])
         self.assertEqual(r_none.returncode, 1)
 
     @unittest.skipUnless(sys.platform == "win32" and _PWSH_BIN, "needs Windows + PowerShell")
@@ -302,8 +293,10 @@ class CrossPlatformInstallerAndIconsGoldenPathTests(unittest.TestCase):
             probe = f"""
 import base64, sys
 from pathlib import Path
-sys.path.insert(0, {str(app)!r})
-import client  # binds launcher.CLIENT_FILE
+app = Path({str(app)!r})
+sys.path.insert(0, str(app))
+from crowdgpt.client.core import launcher
+launcher.bind({{"CLIENT_FILE": app / "client.py"}})
 from crowdgpt.client.app import icons
 
 raw_ico = base64.b64decode(icons._EMBEDDED_ICO_B64)
@@ -374,6 +367,7 @@ print("ICONS_OK", len(pngs))
 class NativeDesktopWindowGoldenPathTests(unittest.TestCase):
     """Golden-path tests for `crowdgpt/client/app/gui.py` (graceful fallback, upload drain, and native pywebview)."""
 
+    @unittest.skipUnless(golden_path.FULL_STACK, "needs torch, numpy, safetensors, and requests")
     def test_gui_close_after_upload_drains_in_flight_upload_then_destroys_window(self):
         with tempfile.TemporaryDirectory(prefix="crowdgpt-gp-guidrain-") as d:
             home = Path(d) / "home"
@@ -431,6 +425,7 @@ print("DRAIN_OK")
             self.assertEqual(r.returncode, 0, f"gui close drain probe failed:\n{r.stdout}\n{r.stderr}")
             self.assertIn("DRAIN_OK", r.stdout)
 
+    @unittest.skipUnless(golden_path.FULL_STACK, "needs torch, numpy, safetensors, and requests")
     def test_gui_missing_pywebview_exits_with_code_4_and_actionable_hint(self):
         with tempfile.TemporaryDirectory(prefix="crowdgpt-gp-nowebview-") as d:
             root = Path(d)

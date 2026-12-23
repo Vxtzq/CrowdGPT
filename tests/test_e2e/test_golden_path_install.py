@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[2]
@@ -25,19 +25,29 @@ import installer
 import uninstall
 
 
-def _make_fake_repo(root: Path, *, include_burn_gui: bool = True, include_client: bool = True) -> Path:
+def _make_fake_repo(
+    root: Path,
+    *,
+    include_burn_gui: bool = True,
+    include_client: bool = True,
+    include_client_html: bool = True,
+) -> Path:
     """Create a minimal local repository layout fast to copy in installer tests."""
     repo = root / "src-repo"
     repo.mkdir(parents=True, exist_ok=True)
     if include_client:
         (repo / "client.py").write_text('CLIENT_VERSION = "4.99"\nprint("ok")\n', encoding="utf-8")
-    (repo / "client.html").write_text("<html></html>\n", encoding="utf-8")
+    if include_client_html:
+        (repo / "client.html").write_text("<html></html>\n", encoding="utf-8")
     (repo / "uninstall.py").write_text((REPO / "uninstall.py").read_text(encoding="utf-8"), encoding="utf-8")
     if include_burn_gui:
         (repo / "burn_gui.py").write_text("print('burn gui')\n", encoding="utf-8")
     (repo / "requirements.txt").write_text("torch>=2.6.0\nnumpy>=1.24.0\nrequests>=2.28.0\n", encoding="utf-8")
-    (repo / "crowdgpt").mkdir(exist_ok=True)
+    (repo / "crowdgpt" / "client" / "core").mkdir(parents=True, exist_ok=True)
     (repo / "crowdgpt" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "crowdgpt" / "client" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "crowdgpt" / "client" / "core" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "crowdgpt" / "client" / "core" / "torch_stub.py").write_text("", encoding="utf-8")
     (repo / "docs").mkdir(exist_ok=True)
     (repo / "docs" / "version.txt").write_text("4.99\n", encoding="utf-8")
     (repo / "docs" / "logo-app.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'></svg>\n", encoding="utf-8")
@@ -93,6 +103,7 @@ class GoldenPathInstallTests(unittest.TestCase):
         api.os_name = "Linux"
         api.arch = "x86_64"
         api._app_dir = lambda: app_dir
+        api._index_has_wheel_for = lambda: True
         events = {"steps": [], "finish": None, "runs": []}
 
         orig_step = api.step
@@ -109,6 +120,13 @@ class GoldenPathInstallTests(unittest.TestCase):
         api.step = rec_step
         api.finish = rec_finish
 
+        def _stage_fake_venv(venv_dir: Path) -> None:
+            (venv_dir / "bin").mkdir(parents=True, exist_ok=True)
+            py = venv_dir / "bin" / "python"
+            if not py.exists():
+                py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+                py.chmod(0o755)
+
         def fake_run(cmd, cwd=None, env=None, check=True, kind=""):
             events["runs"].append(list(cmd))
             joined = " ".join(str(x) for x in cmd)
@@ -117,13 +135,16 @@ class GoldenPathInstallTests(unittest.TestCase):
                     raise RuntimeError(f"Command failed (exit 1): {joined}")
                 return 1
             if "venv" in cmd and len(cmd) >= 3:
-                venv_dir = Path(cmd[2])
-                (venv_dir / "bin").mkdir(parents=True, exist_ok=True)
-                py = venv_dir / "bin" / "python"
-                if not py.exists():
-                    py.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-                    py.chmod(0o755)
+                _stage_fake_venv(Path(cmd[-1]))
             return 0
+
+        real_subprocess_run = subprocess.run
+
+        def fake_subprocess_run(cmd, *args, **kwargs):
+            if isinstance(cmd, (list, tuple)) and len(cmd) >= 4 and list(cmd[1:3]) == ["-m", "venv"]:
+                _stage_fake_venv(Path(cmd[3]))
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return real_subprocess_run(cmd, *args, **kwargs)
 
         def fake_capture(cmd, **_kw):
             joined = " ".join(str(x) for x in cmd)
@@ -153,6 +174,7 @@ class GoldenPathInstallTests(unittest.TestCase):
             mock.patch.object(installer, "ensure_uv", return_value="uv"),
             mock.patch.object(installer, "run_capture", side_effect=fake_capture),
             mock.patch.object(installer, "which", return_value=None),
+            mock.patch.object(installer.subprocess, "run", side_effect=fake_subprocess_run),
             mock.patch.dict(os.environ, env_patch, clear=False),
         ):
             api._run_install()
@@ -197,14 +219,14 @@ class GoldenPathInstallTests(unittest.TestCase):
         self.assertTrue(api.finished)
         self.assertTrue(events["finish"][0], f"flash install failed: {events['finish']}")
         self.assertTrue((app_dir / "crowdgpt-burn").is_file())
-        self.assertTrue((app_dir / "burn_gui.py").is_file())
+        self.assertTrue((app_dir / "client.py").is_file())
         self.assertIn("mode:   flash", (app_dir / ".installed-version").read_text(encoding="utf-8"))
         # Flash mode must never invoke torch installation steps.
         step_ids = [sid for sid, _st, _d in events["steps"]]
         self.assertIn("burn", step_ids)
         self.assertNotIn("torch", step_ids)
         launcher = self.home / ".local" / "bin" / "crowdgpt"
-        self.assertIn("burn_gui.py", launcher.read_text(encoding="utf-8"))
+        self.assertIn("client.py", launcher.read_text(encoding="utf-8"))
 
     def test_no_integrate_skips_launcher_and_desktop_files(self):
         _api, _app_dir, events = self._run_install_in_temp_home(mode="full", integrate=False, backend="cpu")
@@ -223,14 +245,27 @@ class GoldenPathInstallTests(unittest.TestCase):
         ckpt.mkdir(exist_ok=True)
         (ckpt / "auth_token.json").write_text('{"token":"t"}', encoding="utf-8")
 
+        env_no_override = {k: v for k, v in os.environ.items() if k != "CROWDGPT_HOME"}
         # Dry-run leaves everything intact.
-        with mock.patch.object(Path, "home", return_value=self.home):
+        with (
+            mock.patch.dict(os.environ, env_no_override, clear=True),
+            mock.patch.object(Path, "home", return_value=self.home),
+            mock.patch.object(uninstall, "IS_WIN", False),
+            mock.patch.object(uninstall, "IS_MAC", False),
+            mock.patch.object(uninstall, "_refresh_caches", return_value=None),
+        ):
             rc = uninstall.main(["--yes", "--dry-run"])
         self.assertEqual(rc, 0)
         self.assertTrue(app_dir.exists())
 
         # Real uninstall with --yes removes app dir and launcher cleanly.
-        with mock.patch.object(Path, "home", return_value=self.home):
+        with (
+            mock.patch.dict(os.environ, env_no_override, clear=True),
+            mock.patch.object(Path, "home", return_value=self.home),
+            mock.patch.object(uninstall, "IS_WIN", False),
+            mock.patch.object(uninstall, "IS_MAC", False),
+            mock.patch.object(uninstall, "_refresh_caches", return_value=None),
+        ):
             rc = uninstall.main(["--yes"])
         self.assertEqual(rc, 0)
         self.assertFalse(app_dir.exists())
@@ -246,15 +281,15 @@ class GoldenPathInstallTests(unittest.TestCase):
         self.assertIn(("git", "running", ""), events["steps"])
         self.assertNotIn(("git", "done", ""), events["steps"])
 
-    def test_flash_install_fails_cleanly_when_burn_gui_missing(self):
-        bad_repo = _make_fake_repo(self.root / "noburn", include_burn_gui=False)
+    def test_flash_install_fails_cleanly_when_client_html_missing(self):
+        bad_repo = _make_fake_repo(self.root / "nohtml", include_client_html=False)
         burn_src = _make_fake_burn_binary(self.root / "crowdgpt-burn-src2")
         _api, _app_dir, events = self._run_install_in_temp_home(
             mode="flash", repo_dir=bad_repo, burn_bin=burn_src, integrate=True
         )
 
         self.assertFalse(events["finish"][0])
-        self.assertIn("burn_gui.py", events["finish"][2])
+        self.assertIn("client.html", events["finish"][2])
 
     def test_flash_finalize_fails_when_burn_binary_errors(self):
         burn_src = _make_fake_burn_binary(self.root / "crowdgpt-burn-bad", exit_code=1)
@@ -293,6 +328,8 @@ class GoldenPathInstallTests(unittest.TestCase):
         self.assertFalse(installer._safe_zip_member(Path("../escape.py")))
         self.assertFalse(installer._safe_zip_member(Path("a/../../escape.py")))
         self.assertFalse(installer._safe_zip_member(Path("/etc/passwd")))
+        self.assertFalse(installer._safe_zip_member(PureWindowsPath("C:/evil.py")))
+        self.assertFalse(installer._safe_zip_member(PureWindowsPath("\\Windows\\evil.dll")))
 
     def test_main_falls_back_to_headless_when_no_display(self):
         called = {}

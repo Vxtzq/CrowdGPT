@@ -1219,7 +1219,7 @@ def _download_to_file(url: str, dest: Path, log=None, label="file", timeout=60) 
 
 
 def _safe_zip_member(rel: Path) -> bool:
-    return bool(rel.parts) and not rel.is_absolute() and ".." not in rel.parts
+    return bool(rel.parts) and not rel.is_absolute() and not rel.anchor and ".." not in rel.parts
 
 
 def download_github_source(dest, log=None, url: str = GITHUB_SOURCE_URL):

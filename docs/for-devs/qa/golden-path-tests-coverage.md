@@ -104,7 +104,7 @@ Notable module-level highlights from the real-hardware + Burn/platform expansion
 | Apple Silicon macOS (`mps`, `auto --vram-gb 4`) | `AppleMpsGpuGoldenPathTests` (2) | Gated skip | `_HAS_MPS` |
 | Intel Arc / Data Center (`xpu`, `--vram-gb 4`) | `IntelXpuGpuGoldenPathTests` (2) | Gated skip | `_HAS_XPU` |
 | Windows DirectML (`directml`) | `WindowsDirectMlGoldenPathTests` (1) | Gated skip | `_HAS_DIRECTML` |
-| Rust Burn GUI + binary + crate | `BurnBackendHardwareGoldenPathTests` + `BurnGuiGoldenPathTests` (5) | **2 live**, 3 gated | `_BURN_BIN`, `_HAS_RUST_195` |
+| Rust Burn GUI + binary + crate | `BurnBackendHardwareGoldenPathTests` + `BurnGuiGoldenPathTests` (5) | **2 live**, 3 gated | `_BURN_BIN`, `_HAS_RUST_195 and CROWDGPT_RUN_RUST_TESTS=1` |
 | Docker hardware compose overlays (`cpu`/`cuda`/`cuda-noruntime`/`rocm`/`rocm-prebuilt`/`xpu`) | `DockerHardwareProfileGoldenPathTests` (2, 6 subtests) | **1 live (6 subtests)**, 1 gated | `_HAS_DOCKER_DAEMON` |
 | OS Bootstrappers (`install.sh`, `install.bat`, `detect_amd_gpu.ps1`) | `OsInstallerBootstrapGoldenPathTests` (5) | **2 live**, 3 gated | `win32`, `_PWSH_BIN` |
 | Cross-Platform Installer & Icons (`icons.py`, `win_icon.py`, Win/Mac) | `CrossPlatformInstallerAndIconsGoldenPathTests` (3) | **1 live**, 2 gated | `darwin`, `win32` |

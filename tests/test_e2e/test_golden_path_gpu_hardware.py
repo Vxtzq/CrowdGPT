@@ -64,52 +64,60 @@ def _probe_local_accelerators() -> dict[str, object]:
 
     if not golden_path.FULL_STACK:
         return info
-    try:
-        import torch
-    except (ImportError, OSError):
-        return info
 
-    hip = bool(getattr(getattr(torch, "version", None), "hip", None))
-    cuda_ok = False
-    with contextlib.suppress(RuntimeError, OSError, AttributeError):
-        cuda_ok = bool(torch.cuda.is_available())
+    # Probe torch accelerators in a short-lived child process so pytest collection
+    # never imports torch C-extensions into the parent worker (preserving stub_client
+    # isolation and shielding xdist workers if a local torch wheel fails to load).
+    probe = """
+import contextlib, json
+out = {
+    "has_rocm": False, "has_cuda": False, "has_mps": False,
+    "has_xpu": False, "has_directml": False, "has_hybrid_igpu": False,
+    "gpu_count": 0, "compatible_gpu_indices": [], "gpu_names": [],
+}
+try:
+    import torch
+except (ImportError, OSError):
+    print(json.dumps(out))
+    raise SystemExit(0)
 
-    if cuda_ok:
-        count = int(torch.cuda.device_count())
-        info["gpu_count"] = count
-        names = []
-        compat = []
-        low_cu = []
-        for idx in range(count):
-            try:
-                props = torch.cuda.get_device_properties(idx)
-                names.append(props.name)
-                if getattr(props, "multi_processor_count", 0) >= 16:
-                    compat.append(idx)
-                else:
-                    low_cu.append(idx)
-            except (RuntimeError, OSError, AttributeError):
-                names.append(f"gpu-{idx}")
-        info["gpu_names"] = names
-        info["compatible_gpu_indices"] = compat
-        info["has_hybrid_igpu"] = bool(compat) and bool(low_cu)
-        if hip:
-            info["has_rocm"] = True
-        else:
-            info["has_cuda"] = True
-
-    with contextlib.suppress(RuntimeError, OSError, AttributeError):
-        if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
-            info["has_mps"] = True
-
-    with contextlib.suppress(RuntimeError, OSError, AttributeError):
-        if hasattr(torch, "xpu") and torch.xpu.is_available():
-            info["has_xpu"] = True
-
-    with contextlib.suppress(ImportError, RuntimeError, OSError, AttributeError):
-        import torch_directml
-
-        info["has_directml"] = bool(torch_directml.is_available())
+hip = bool(getattr(getattr(torch, "version", None), "hip", None))
+cuda_ok = False
+with contextlib.suppress(RuntimeError, OSError, AttributeError):
+    cuda_ok = bool(torch.cuda.is_available())
+if cuda_ok:
+    count = int(torch.cuda.device_count())
+    out["gpu_count"] = count
+    names, compat, low_cu = [], [], []
+    for idx in range(count):
+        try:
+            props = torch.cuda.get_device_properties(idx)
+            names.append(props.name)
+            if getattr(props, "multi_processor_count", 0) >= 16:
+                compat.append(idx)
+            else:
+                low_cu.append(idx)
+        except (RuntimeError, OSError, AttributeError):
+            names.append(f"gpu-{idx}")
+    out["gpu_names"] = names
+    out["compatible_gpu_indices"] = compat
+    out["has_hybrid_igpu"] = bool(compat) and bool(low_cu)
+    out["has_rocm" if hip else "has_cuda"] = True
+with contextlib.suppress(RuntimeError, OSError, AttributeError):
+    if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        out["has_mps"] = True
+with contextlib.suppress(RuntimeError, OSError, AttributeError):
+    if hasattr(torch, "xpu") and torch.xpu.is_available():
+        out["has_xpu"] = True
+with contextlib.suppress(ImportError, RuntimeError, OSError, AttributeError):
+    import torch_directml
+    out["has_directml"] = bool(torch_directml.is_available())
+print(json.dumps(out))
+"""
+    with contextlib.suppress(OSError, subprocess.SubprocessError, ValueError):
+        r = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, timeout=15, check=False)
+        if r.returncode == 0 and r.stdout.strip():
+            info.update(json.loads(r.stdout.strip().splitlines()[-1]))
 
     return info
 
