@@ -712,14 +712,15 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
 
     def test_v17_loss_plan_always_uses_fused_single_pass_head(self):
         # The fused single-pass v1.7 head keeps only one logit chunk live (~0.5 GiB)
-        # while avoiding backward recomputation, so the planner never reserves ~6 GiB
-        # for unfused logits and always enables the fused head.
-        def plan(budget, act_bytes, u8=True, dn_kernel="torch", **weights):
-            cfg = {"dim": 1536, "mlpHidden": 4352, "vocabSize": 65536, **weights}
+        # while avoiding backward recomputation, so the planner always enables it.
+        # Tighter per-block budgeting is scoped to MPS (where it was measured);
+        # CUDA/ROCm keeps the conservative block-count formula unchanged.
+        def plan(budget, act_bytes, u8=True, dn_kernel="torch", is_mps=False, **weights):
+            cfg = {"dim": 1536, "mlpHidden": 4352, "vocabSize": 65536, "useDeltanet": True, **weights}
             return C.crowd_v17._v17_initial_ckpt_plan(
                 cfg, False, 20, 20, 28, True, False, bs=2, sl=4096,
                 u8=u8, act_bytes=act_bytes, offload=False, budget_gb=budget,
-                deltanet_kernel=dn_kernel,
+                deltanet_kernel=dn_kernel, is_mps=is_mps,
             )
 
         for width in (4, 2):
@@ -729,11 +730,14 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
                     self.assertTrue(plan(budget, width, zLossWeight=0.0)[1])
                     self.assertTrue(plan(budget, width, mtpWeight=0.0)[1])
 
-        # 64 GB Mac fp32 budget (~47 GiB) keeps all 16 Attention blocks uncheckpointed
-        # and checkpoints only 8 of the 12 heavy DeltaNet blocks.
-        ckpt_47, loss_47 = plan(47.0, act_bytes=4, u8=False, dn_kernel="torch")
-        self.assertTrue(loss_47)
-        self.assertEqual(ckpt_47, 8)
+        # Non-MPS (CUDA/ROCm) preserves the conservative block counts while enabling the fused head.
+        self.assertEqual(plan(29.5, act_bytes=2, u8=True, dn_kernel="torch", is_mps=False), (23, True))
+        self.assertEqual(plan(30.0, act_bytes=2, u8=True, dn_kernel="fla", is_mps=False), (13, True))
+        self.assertEqual(plan(43.44, act_bytes=2, u8=False, dn_kernel="torch", is_mps=False), (18, True))
+
+        # 64 GB Mac fp32 budget (~47 GiB, is_mps=True) keeps all 16 Attention blocks
+        # uncheckpointed and checkpoints only 8 of the 12 heavy DeltaNet blocks.
+        self.assertEqual(plan(47.0, act_bytes=4, u8=False, dn_kernel="torch", is_mps=True), (8, True))
 
     def test_v17_initial_ckpt_plan_stays_conservative_on_30gb_at_4096(self):
         full_cfg = {

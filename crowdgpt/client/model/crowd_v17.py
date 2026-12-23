@@ -877,7 +877,8 @@ def _v17_count_eff_blocks(cfg, n_eff):
 
 
 def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, engram_on_gpu,
-                           bs, sl, u8, act_bytes, offload, budget_gb, deltanet_kernel=None):
+                           bs, sl, u8, act_bytes, offload, budget_gb, deltanet_kernel=None,
+                           *, is_mps=False):
     """Budget-aware DeltaNet-first selective activation checkpointing plan for CrowdV17.
 
     Returns ``(ckpt_blocks, use_loss_ckpt)`` where ``ckpt_blocks`` in ``[0, n_eff]`` is how
@@ -885,54 +886,86 @@ def _v17_initial_ckpt_plan(cfg, is_cpu, gpu_layers, n_phys, n_eff, head_on_gpu, 
     ``use_loss_ckpt`` is always ``True`` so the single-pass fused head (``_v17_fused_head_loss``)
     is used: it computes exact Main CE + Z-loss + MTP CE gradients in one pass per chunk (~0.5 GiB
     peak vs ~6.0 GiB unfused) and is faster than both unfused and recomputed chunked CE.
+
+    On MPS (``is_mps=True``), Attention and DeltaNet blocks are budgeted separately from M1 Max
+    measurements (removing the ~7 GiB unfused-logit reservation). On CUDA/ROCm, the existing
+    conservative block-count formula is preserved unchanged until verified on NVIDIA/AMD hardware,
+    so non-MPS plans get strictly lower peak VRAM (from the fused head and DeltaNet-first order)
+    with no risk of OOM regression.
     """
     if is_cpu or int(gpu_layers) < n_phys or not head_on_gpu or engram_on_gpu:
         return n_eff, True
     try:
         GB = 1024 ** 3
         d = int(cfg["dim"]); h_mlp = int(cfg.get("mlpHidden", 4352)); vocab = int(cfg["vocabSize"])
-        attn_cd = int(act_bytes or 2)
-        n_dn, n_attn = _v17_count_eff_blocks(cfg, n_eff)
-        hybrid = n_dn > 0
-        # Pure-PyTorch DeltaNet keeps FP32 intermediates even with BF16 autocast;
-        # only low-precision FLA avoids the FP32 expansion.
-        fused_dn = (attn_cd == 2 and deltanet_kernel == "fla")
-        dn_cd = attn_cd if (not hybrid or fused_dn) else max(attn_cd, 4)
-        res_cd = max(attn_cd, dn_cd) if hybrid else attn_cd
-
-        attn_block_bytes = bs * sl * (10 * d + 2 * h_mlp) * attn_cd
-        dn_block_bytes = bs * sl * (10 * d + 2 * h_mlp) * dn_cd
-        # Measured on 661M fp32 (bs=2, sl=4096): compiled Attention saves ~0.79 GiB/blk (~1.1x),
-        # compiled torch DeltaNet ~1.64 GiB/blk (~2.2x), eager torch DeltaNet ~2.2 GiB/blk (~3.0x).
-        # Budget each block type separately with headroom for eager mode and allocator pools.
-        per_attn_block = int(1.5 * attn_block_bytes)
-        per_dn_block = int((2.5 if fused_dn else 3.2) * dn_block_bytes)
-
         opt_b = 0 if offload else (2 if u8 else 8)
         total_core = 661_049_233 if (d == 1536 and vocab == 65536) else (
             vocab * d + n_phys * (d * h_mlp * 3 + d * d * 4) + d * d * 2
         )
-        ce_chunk = min(bs * sl, max(32, int(cfg.get("chunkedCeTokens", 1024) or 1024)))
-        # Fused head peak: one fp32 logit/grad chunk + transient softmax buffer + shared gw accumulator.
-        head_bytes = 2 * ce_chunk * vocab * 4 + vocab * d * attn_cd
+
+        if is_mps:
+            attn_cd = int(act_bytes or 4)
+            n_dn, n_attn = _v17_count_eff_blocks(cfg, n_eff)
+            hybrid = n_dn > 0
+            fused_dn = (attn_cd == 2 and deltanet_kernel == "fla")
+            dn_cd = attn_cd if (not hybrid or fused_dn) else max(attn_cd, 4)
+            res_cd = max(attn_cd, dn_cd) if hybrid else attn_cd
+
+            attn_block_bytes = bs * sl * (10 * d + 2 * h_mlp) * attn_cd
+            dn_block_bytes = bs * sl * (10 * d + 2 * h_mlp) * dn_cd
+            # Measured on M1 Max 661M fp32 (bs=2, sl=4096): compiled Attention saves ~0.79 GiB/blk
+            # (~1.1x), compiled torch DeltaNet ~1.64 GiB/blk (~2.2x), eager ~2.2 GiB/blk (~3.0x).
+            per_attn_block = int(1.5 * attn_block_bytes)
+            per_dn_block = int((2.5 if fused_dn else 3.2) * dn_block_bytes)
+            ce_chunk = min(bs * sl, max(32, int(cfg.get("chunkedCeTokens", 1024) or 1024)))
+            head_bytes = 2 * ce_chunk * vocab * 4 + vocab * d * attn_cd
+            base_bytes = (
+                total_core * (4 + 4 + opt_b)
+                + n_eff * bs * sl * d * res_cd
+                + head_bytes
+                + int(config.ALLOCATOR_RESERVE_GB * GB)
+            )
+            spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes
+            ws_block_bytes = dn_block_bytes if hybrid else attn_block_bytes
+            spare -= 2 * int((3.0 if (not hybrid or fused_dn) else 4.0) * ws_block_bytes)
+            if spare <= 0:
+                return n_eff, True
+
+            unckpt_attn = min(n_attn, int(spare // max(1, per_attn_block)))
+            spare -= unckpt_attn * per_attn_block
+            unckpt_dn = min(n_dn, int(spare // max(1, per_dn_block))) if hybrid else 0
+            ckpt_blocks = max(0, n_eff - (unckpt_attn + unckpt_dn))
+            return ckpt_blocks, True
+
+        # Non-MPS (CUDA/ROCm/XPU): keep the existing conservative block-count formula intact while
+        # enabling the single-pass fused head (use_loss_ckpt=True) and DeltaNet-first ordering.
+        cd = int(act_bytes or 2)
+        hybrid = bool(cfg.get("useDeltanet"))
+        fused = cd == 2 and deltanet_kernel == "fla"
+        if hybrid and not fused:
+            cd = max(cd, 4)
+        block_bytes = bs * sl * (10 * d + 2 * h_mlp) * cd
+        per_eff_block = int(2.5 * block_bytes)
         base_bytes = (
             total_core * (4 + 4 + opt_b)
-            + n_eff * bs * sl * d * res_cd
-            + head_bytes
+            + n_eff * bs * sl * d * cd
             + int(config.ALLOCATOR_RESERVE_GB * GB)
         )
         spare = int(max(0.0, float(budget_gb)) * GB) - base_bytes
-        # Reserve recomputation + backward workspace and allocator pool headroom once per pass.
-        ws_block_bytes = dn_block_bytes if hybrid else attn_block_bytes
-        spare -= 2 * int((3.0 if (not hybrid or fused_dn) else 4.0) * ws_block_bytes)
+        if hybrid:
+            spare -= 2 * int((2.5 if fused else 3.2) * block_bytes)
         if spare <= 0:
             return n_eff, True
-
-        # Uncheckpoint Attention first (~half the memory, ~3x better ms/GiB saved), then DeltaNet.
-        unckpt_attn = min(n_attn, int(spare // max(1, per_attn_block)))
-        spare -= unckpt_attn * per_attn_block
-        unckpt_dn = min(n_dn, int(spare // max(1, per_dn_block))) if hybrid else 0
-        ckpt_blocks = max(0, n_eff - (unckpt_attn + unckpt_dn))
+        ce_mult = 1.5
+        if float(cfg.get("zLossWeight", 1e-4) or 0.0) > 0.0:
+            ce_mult += 1.0
+        if float(cfg.get("mtpWeight", 0.2) or 0.0) > 0.0:
+            ce_mult += 1.0
+        ce_extra = int(ce_mult * bs * sl * vocab * 4)
+        if spare > ce_extra:
+            spare -= ce_extra
+        unckpt = max(0, min(n_eff, int(spare // max(1, per_eff_block))))
+        ckpt_blocks = max(0, n_eff - unckpt)
         return ckpt_blocks, True
     except Exception:
         return n_eff, True
@@ -1040,6 +1073,7 @@ class CrowdV17(nn.Module):
             planned_act_bytes,
             self.optim_offload, device_state.memory_config.get("ram_gb", 0.0),
             deltanet_kernel=planned_dn,
+            is_mps=(device is not None and device.type == "mps"),
         )
         self.use_ckpt = self.ckpt_blocks > 0
         if not is_cpu:
