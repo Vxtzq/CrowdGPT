@@ -1,0 +1,225 @@
+name: crowdgpt-rs
+
+# Checks crowdgpt_rs/ on every pull request that changes it. On main it builds the Linux
+# and Mac binaries for each new version of that code and puts them on the crowdgpt-rs
+# prerelease, named after the git tree of crowdgpt_rs/. A signed client release can then
+# name the exact binaries built from its own code. Each binary is published as soon as its
+# build finishes, so a Mac build waiting for a runner doesn't hold back the Linux one.
+
+on:
+  pull_request:
+    paths:
+      - "crowdgpt_rs/**"
+      - ".github/workflows/crowdgpt-rs.yml"
+  push:
+    branches: [main]
+    paths:
+      - "crowdgpt_rs/**"
+      - ".github/workflows/crowdgpt-rs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.100.1"
+  RUST_MSRV: "1.88"
+
+defaults:
+  run:
+    working-directory: crowdgpt_rs
+
+jobs:
+  check:
+    name: crowdgpt-rs checks
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust ${{ env.RUST_VERSION }} and ${{ env.RUST_MSRV }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
+          rustup toolchain install "$RUST_MSRV" --profile minimal
+          rustup default "$RUST_VERSION"
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --release --all-targets --locked -- -D warnings
+      - name: Test
+        run: cargo test --release --locked
+      - name: Oldest supported Rust
+        run: cargo +"$RUST_MSRV" check --locked
+
+  check-macos:
+    name: crowdgpt-rs macOS build
+    if: github.event_name == 'pull_request'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust ${{ env.RUST_VERSION }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - name: Build
+        run: cargo build --release --locked
+
+  version:
+    name: Code version
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      tree: ${{ steps.tree.outputs.tree }}
+      linux: ${{ steps.tree.outputs.linux }}
+      macos: ${{ steps.tree.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Which binaries this version still needs
+        id: tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          tree=$(git rev-parse HEAD:crowdgpt_rs)
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          have=""
+          if id=$(gh api "repos/$REPO/releases/tags/crowdgpt-rs" --jq .id 2> /dev/null); then
+            have=$(gh api --paginate "repos/$REPO/releases/$id/assets" --jq '.[].name')
+          fi
+          for p in linux-x86_64 macos-aarch64; do
+            name="crowdgpt-rs-${tree:0:12}-$p"
+            if printf '%s\n' "$have" | grep -qx "$name.sha256"; then
+              echo "$name is already published"
+              echo "${p%%-*}=have" >> "$GITHUB_OUTPUT"
+            else
+              echo "${p%%-*}=build" >> "$GITHUB_OUTPUT"
+            fi
+          done
+
+  linux:
+    name: Build crowdgpt-rs linux-x86_64
+    needs: version
+    if: needs.version.outputs.linux == 'build'
+    # 22.04 keeps the glibc floor at 2.35, so the binary runs on older distributions too.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust ${{ env.RUST_VERSION }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - name: Test
+        run: cargo test --release --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Check the binary
+        run: |
+          bin=target/release/crowdgpt-rs
+          [ "$(uname -m)" = x86_64 ]
+          "$bin" --help > /dev/null
+          # CUDA and ROCm are opened at run time, so a machine without them can still start it.
+          readelf -d "$bin" | grep NEEDED
+          if readelf -d "$bin" | grep NEEDED | grep -E -i 'cuda|nvrtc|cublas|hip|rocm'; then
+            echo "the binary links a GPU library at build time" >&2
+            exit 1
+          fi
+          # Without a GPU the check must fail on one line and exit 1.
+          if "$bin" --check > check.txt; then exit 1; fi
+          grep -q '^\[check\] fail ' check.txt
+          mkdir -p dist
+          cp "$bin" dist/linux-x86_64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-x86_64
+          path: crowdgpt_rs/dist/linux-x86_64
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    name: Build crowdgpt-rs macos-aarch64
+    needs: version
+    if: needs.version.outputs.macos == 'build'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust ${{ env.RUST_VERSION }}
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          rustup default "$RUST_VERSION"
+      - name: Build
+        run: cargo build --release --locked
+      - name: Check the binary
+        run: |
+          bin=target/release/crowdgpt-rs
+          [ "$(uname -m)" = arm64 ]
+          "$bin" --help > /dev/null
+          mkdir -p dist
+          cp "$bin" dist/macos-aarch64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-aarch64
+          path: crowdgpt_rs/dist/macos-aarch64
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-linux:
+    name: Publish crowdgpt-rs linux-x86_64
+    needs: [version, linux]
+    if: github.repository == 'Vxtzq/CrowdGPT' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: crowdgpt-rs-linux
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-x86_64
+          path: crowdgpt_rs/dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          TREE: ${{ needs.version.outputs.tree }}
+        run: bash scripts/publish-build.sh linux-x86_64 dist/linux-x86_64
+
+  publish-macos:
+    name: Publish crowdgpt-rs macos-aarch64
+    needs: [version, macos]
+    if: github.repository == 'Vxtzq/CrowdGPT' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: crowdgpt-rs-macos
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: macos-aarch64
+          path: crowdgpt_rs/dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          TREE: ${{ needs.version.outputs.tree }}
+        run: bash scripts/publish-build.sh macos-aarch64 dist/macos-aarch64

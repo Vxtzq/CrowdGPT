@@ -4,6 +4,12 @@ Every version of the CrowdGPT server, newest first. Each merge into main bumps `
 server.py and adds its entry here, and the running server shows its version in `/health` and in
 `/api/stats` (`serverVersion`). The format follows Keep a Changelog 1.1.0, with New in place of Added.
 
+## 3.16 - 2026-12-23
+
+### Fixed
+- The Crowd-v1.7 parameter layout follows the client's order for configs with an untied lm_head or with mtpWeight at 0, and with embShared at 1.0 the projection is no longer required. A task request reads its pool and builds the task under the pool lock, so a client whose pool changed meanwhile goes back to matching instead of getting a stale task, and task replies carry `X-Pool-Size` (#145).
+- The public log also hides IPv6 addresses with a prefix, a zone or an IPv4 tail, and no longer hides times such as 12:30:45. Its files are written through their own temp file each time. An infinite value for the anchor cadence, the outer momentum or the rescue seat settings falls back to the default (#148).
+
 ## 3.15 - 2026-12-23
 
 ### Changed
