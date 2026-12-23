@@ -117,8 +117,8 @@ jobs:
   # dependencies with the CPU build of torch and runs the same suite without those skips.
   unit-tests-torch:
     runs-on: ubuntu-latest
-    # A normal run takes under 2 min; a hung test otherwise holds the runner for hours.
-    timeout-minutes: 5
+    # Includes subprocess-traced golden-path E2E suites + coverage (~4-5 min on 2 vCPUs).
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,3 +171,33 @@ jobs:
       # The whole repository is formatted with `ruff format` (that commit is in .git-blame-ignore-revs).
       - name: Format
         run: ruff format --check --diff .
+
+  # Rust Burn backend crate (crowdgpt_burn/). Kept in its own job with Cargo caching so
+  # the Python test matrix never pays for a Rust build.
+  rust-tests:
+    runs-on: ubuntu-latest
+    # First cold build compiles Burn/CubeCL (~5-8 min); cached runs finish in under 1 min.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            crowdgpt_burn/target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('crowdgpt_burn/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Precompile Rust Burn test suite
+        run: cargo test --no-run --manifest-path crowdgpt_burn/Cargo.toml
+
+      - name: Run Rust Burn test suite
+        run: cargo test --manifest-path crowdgpt_burn/Cargo.toml

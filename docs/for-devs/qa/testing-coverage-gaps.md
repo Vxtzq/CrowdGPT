@@ -71,7 +71,7 @@ Outside the Python statement totals above:
 
 | Area | Path | Current Test Coverage Status |
 | --- | --- | --- |
-| **Rust Burn backend crate** | `crowdgpt_burn/` | Has its own Rust test suite (~105 tests); wired into golden-path E2E via `BurnGuiGoldenPathTests.test_rust_burn_crate_test_suite_passes` (gated on `rustc >= 1.95` and `CROWDGPT_RUN_RUST_TESTS=1`) |
+| **Rust Burn backend crate** | `crowdgpt_burn/` | Has its own Rust test suite (~105 tests); runs automatically in CI's cached `rust-tests` job (`.github/workflows/checks.yml`) and opt-in via `pytest` (`CROWDGPT_RUN_RUST_TESTS=1`) |
 | **POSIX bootstrap installer** | `install.sh` | Live `bash -n`, `--help`, and unknown-flag checks in `OsInstallerBootstrapGoldenPathTests` |
 | **Windows bootstrap installer** | `install.bat` | Live strict-ASCII + CLI contract check on all OSes; live `cmd /c` check gated on `win32` |
 | **Windows AMD GPU detector** | `detect_amd_gpu.ps1` | PowerShell `-TestNames` mapping & live `Win32_VideoController` probe gated on `pwsh`/`win32` |

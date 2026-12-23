@@ -88,7 +88,7 @@ with an explicit hardware reason.
 ```bash
 uv run pytest -n 0 tests/test_e2e/test_golden_path_platforms_and_burn.py -v
 
-# Opt-in live Rust Burn crate test suite (requires rustc >= 1.95 + cargo; excluded from default 5-min Python CI):
+# Opt-in live Rust Burn crate test suite via pytest (runs automatically in CI's cached `rust-tests` job):
 CROWDGPT_RUN_RUST_TESTS=1 uv run pytest -n 0 \
   tests/test_e2e/test_golden_path_platforms_and_burn.py -k rust_burn_crate -v
 
