@@ -71,13 +71,14 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
 
         optim_mode = task_meta._cohort_optimizer(cc_optim, emit)
         _weights_t0 = time.monotonic()
+        need_engram = bool(config.ENGRAM_ACTIVE and task_fetch._expected_weight_params(md)[1] > 0)
         if config.USE_HF_WEIGHTS:
             wcfg = md.get("weights") or {}
             v17_task = crowd_v17._is_v17_model_cfg(md.get("modelConfig")) or crowd_v17._is_v17_model_cfg(md)
             if wcfg.get("source") == "huggingface":
                 try:
                     emit('log', "Checking weights on Hugging Face..."); iw, ie = weights.fetch_weights_from_hf(md, se, emit)
-                    if iw is None or (config.ENGRAM_ACTIVE and ie is None):
+                    if iw is None or (need_engram and ie is None):
                         raise RuntimeError("Incomplete Hugging Face weights")
                 except (KeyboardInterrupt, errors.AuthRejected, errors.CoordinatorRejected): raise
                 except Exception as e:
@@ -96,7 +97,7 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
                     hf_cache.prune_hf_cache(log_fn=lambda m: emit('log', m))
             elif v17_task:
                 emit("log", "[CrowdV17] Task has no Hugging Face weights. Coordinator stream required.")
-        if iw is None or (config.ENGRAM_ACTIVE and ie is None):
+        if iw is None or (need_engram and ie is None):
             emit('log', "Downloading weights from coordinator...")
             md, wb = task_fetch.fetch_task(srv, h, "bf16", se, emit, hb=hb)
             if md is None: return
