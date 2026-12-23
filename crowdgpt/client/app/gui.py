@@ -7,6 +7,10 @@ import sys
 import threading
 import time
 
+# isort: off
+from crowdgpt.client.app import webviewlib  # before modules that import torch
+
+# isort: on
 from crowdgpt.client.app import (
     dash_glue,
     event_sink,
@@ -17,7 +21,6 @@ from crowdgpt.client.app import (
     ui_watchdog,
     update_policy,
     webpage,
-    webviewlib,
     win_icon,
 )
 from crowdgpt.client.device import device_state
