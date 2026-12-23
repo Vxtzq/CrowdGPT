@@ -345,8 +345,8 @@ echo
 log "Launching: $INSTALLER_VENV/bin/python $INSTALLER_PY ${ARGS[*]}"
 echo
 
-"$INSTALLER_VENV/bin/python" "$INSTALLER_PY" "${ARGS[@]}"
-rc=$?
+rc=0
+"$INSTALLER_VENV/bin/python" "$INSTALLER_PY" "${ARGS[@]}" || rc=$?
 
 if [[ $rc -ne 0 ]]; then
     echo

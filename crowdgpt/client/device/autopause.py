@@ -3,7 +3,7 @@ import os, sys, threading
 import torch
 
 from crowdgpt.client.core import config
-from crowdgpt.client.device import hardware, offload_plan
+from crowdgpt.client.device import device_state, offload_plan
 from crowdgpt.client.model import kernels
 
 
@@ -19,9 +19,11 @@ def _activity_env_float(name, default, minv):
 
 def _current_accel_index():
     try:
-        td = hardware.train_device
-        if td is not None and getattr(td, "index", None) is not None:
-            return int(td.index)
+        td = device_state.train_device
+        if td is not None and getattr(td, "type", None) == "cuda":
+            idx = getattr(td, "index", None)
+            if isinstance(idx, int) and not isinstance(idx, bool):
+                return idx
     except Exception:
         pass
     try:
@@ -54,16 +56,25 @@ class UserActivityMonitor:
         # consecutive busy samples before pausing (default 20 x 6 s = ~2 min), so a short CPU spike does not stop training
         self.samples_needed = int(_activity_env_float("CROWDGPT_ACTIVITY_PAUSE_SAMPLES", 20, 1))
         self._vram_base = None
+        self._vram_idx = None
         self._stop = threading.Event()
         self._proc = None
+        self._child_procs = {}
         self._busy_streak = 0
         self._fired = False
         self._t = threading.Thread(target=self._run, daemon=True, name="activity-monitor")
         try:
             import psutil
             self._proc = psutil.Process()
+            self._sample_own_cpu()
         except Exception:
             self._proc = None
+            self._child_procs = {}
+        try:
+            import psutil
+            psutil.cpu_percent(interval=None)
+        except Exception:
+            pass
 
     def start(self):
         if not self._t.is_alive():
@@ -92,6 +103,44 @@ class UserActivityMonitor:
             else:
                 self._busy_streak = 0
 
+    def _sample_own_cpu(self):
+        """Sample CPU% for this process and all live descendants on the same tick.
+
+        Child Process handles are kept across ticks keyed by (pid, create_time) so
+        psutil's cpu_percent(interval=None) has a measurement window between samples.
+        """
+        if self._proc is None:
+            return 0.0
+        own_raw = self._proc.cpu_percent(interval=None) or 0.0
+        try:
+            children = self._proc.children(recursive=True)
+        except Exception:
+            return own_raw
+        next_children = {}
+        for child in children:
+            try:
+                ct = getattr(child, "create_time", None)
+                key = (child.pid, ct() if callable(ct) else None)
+            except Exception:
+                continue
+            if key in next_children:
+                continue
+            tracked = self._child_procs.get(key)
+            if tracked is not None:
+                try:
+                    own_raw += tracked.cpu_percent(interval=None) or 0.0
+                except Exception:
+                    continue
+                next_children[key] = tracked
+            else:
+                try:
+                    child.cpu_percent(interval=None)
+                except Exception:
+                    continue
+                next_children[key] = child
+        self._child_procs = next_children
+        return own_raw
+
     def _detect(self):
         reasons = []
         try:
@@ -106,16 +155,29 @@ class UserActivityMonitor:
         try:
             import psutil
             total = psutil.cpu_percent(interval=None) or 0.0
+            # Sample our process tree on every tick so its elapsed window matches psutil.cpu_percent().
+            own_raw = self._sample_own_cpu()
             if total > self.cpu_busy_pct:
-                own = self._proc.cpu_percent(interval=None) if self._proc is not None else 0.0
-                own = (own or 0.0) / max(1, psutil.cpu_count()) * 100.0
+                # psutil.Process.cpu_percent() is already in percent (0..100*ncpu); dividing by
+                # cpu_count puts it on the same 0..100% scale as system-wide total.
+                own = (own_raw or 0.0) / max(1, psutil.cpu_count() or 1)
                 if own < total * 0.5:
                     reasons.append(f"CPU busy: {total:.0f}% total vs {own:.0f}% ours")
         except Exception:
             pass
         try:
-            if torch.cuda.is_available():
+            td = device_state.train_device
+            tb = device_state.train_backend
+            on_cuda = ((td is None or getattr(td, "type", None) == "cuda")
+                       and tb in (None, "CUDA", "ROCM"))
+            if not on_cuda:
+                self._vram_idx = None
+                self._vram_base = None
+            elif torch.cuda.is_available():
                 idx = _current_accel_index()
+                if idx != self._vram_idx:
+                    self._vram_idx = idx
+                    self._vram_base = None
                 free, total = torch.cuda.mem_get_info(idx)
                 other = (total - free) - int(torch.cuda.memory_reserved(idx))
                 # "other" always contains the CUDA context and the desktop (browser, compositor), which are there before

@@ -56,14 +56,24 @@ class FallbackUsesStagedVenvTest(unittest.TestCase):
             removed = []
             with mock.patch.object(installer.subprocess, "run"), \
                  mock.patch.object(api, "_index_has_wheel_for", return_value=False, create=True), \
+                 mock.patch.object(installer, "ensure_uv", return_value="/cached/uv") as ensure_uv, \
                  mock.patch.object(installer, "run_capture", return_value=(0, "2.14.1+cu130")), \
                  mock.patch.object(installer.shutil, "rmtree", side_effect=lambda p, **k: removed.append(Path(p))):
                 api.install_torch()
+            ensure_uv.assert_called_once_with(api.log)
             self.assertEqual(removed, [staged])
             self.assertTrue(live.exists())
             self.assertEqual(api.installed_venv_py, staged / "bin" / "python")
-            pip = [c for c in cmds if "torch" in c and "install" in c]
-            self.assertTrue(pip and pip[-1][0] == str(staged / "bin" / "python"), cmds)
+            uv_cmds = [c for c in cmds if c and c[0] == "/cached/uv"]
+            self.assertEqual(uv_cmds, [
+                ["/cached/uv", "pip", "uninstall", "--python", str(staged / "bin" / "python"),
+                 "torch", "torchvision", "torchaudio"],
+                ["/cached/uv", "python", "install", "3.11"],
+                ["/cached/uv", "venv", "--clear", "--seed", "--python", "3.11", str(staged)],
+                ["/cached/uv", "pip", "install", "--python", str(staged / "bin" / "python"),
+                 "torch", "torchvision", "torchaudio", "--index-url", api.torch_index],
+            ])
+            self.assertEqual(cmds, uv_cmds)
 
 
 if __name__ == "__main__":

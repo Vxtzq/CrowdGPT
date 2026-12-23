@@ -38,7 +38,8 @@ class _Clean(unittest.TestCase):
         client.kernel_select._reset_attention_choice()
         self._env = mock.patch.dict(os.environ, {}, clear=False)
         self._env.start()
-        for k in ("CROWDGPT_ATTN", "CROWDGPT_COMPILE_BACKEND", "CROWDGPT_ROCM_SDPA", "CROWDGPT_ATTN_CHUNK"):
+        for k in ("CROWDGPT_ATTN", "CROWDGPT_COMPILE_BACKEND", "CROWDGPT_ROCM_SDPA",
+                  "CROWDGPT_ATTN_CHUNK", "CROWDGPT_V17_ROCM_COMPILE"):
             os.environ.pop(k, None)
 
     def tearDown(self):
@@ -248,6 +249,33 @@ class SelectTest(_Clean):
     def test_probe_accepts_correct_gradients_at_length(self):
         client.kernel_select._attn_probe("sdpa", CPU, 1024, torch.float32)
 
+    def test_probe_gradient_length_aligns_to_mlx_backward_block(self):
+        # _attn_mlx_metal only runs its own backward above _MX_BLOCK when T % _MX_BLOCK == 0;
+        # an unaligned length like 640 silently delegated to _attn_flash_metal and skipped the check.
+        block = client.kernels._MX_BLOCK
+        seen_grad_lengths = []
+
+        class BadAlignedBackward(torch.autograd.Function):
+            @staticmethod
+            def forward(ctx, x):
+                return x.view_as(x)
+
+            @staticmethod
+            def backward(ctx, g):
+                return g * 1.1
+
+        def mlx_gated_kernel(q, k, v):
+            t = q.size(2)
+            if t > block and t % block == 0:
+                seen_grad_lengths.append(t)
+                return client.kernels._attn_sdpa(*(BadAlignedBackward.apply(x) for x in (q, k, v)))
+            return client.kernels._attn_sdpa(q, k, v)
+
+        with mock.patch.dict(client.kernels._ATTN_KERNELS, {"sdpa": mlx_gated_kernel}):
+            with self.assertRaisesRegex(ValueError, "gradient"):
+                client.kernel_select._attn_probe("sdpa", CPU, 2048, torch.float32)
+        self.assertEqual(seen_grad_lengths, [2 * block])
+
 
 class ForwardTest(_Clean):
     def _attn(self):
@@ -425,8 +453,17 @@ class InductorSupportTest(_Clean):
         client.compiling._COMPILE_RUNTIME_OK = None
         for cap, expected in (((6, 1), False), ((7, 5), True), ((8, 6), True)):
             cap_patch, hip_patch = _gpu(cap)
-            with cap_patch, hip_patch:
+            with cap_patch, hip_patch, mock.patch.dict(sys.modules, {"triton": mock.MagicMock()}):
                 self.assertEqual(client.compiling._predict_compiled(device=CUDA0), expected, cap)
+
+    def test_predict_compiled_is_false_without_triton_on_cuda_inductor(self):
+        client.compiling._COMPILE_RUNTIME_OK = None
+        cap_patch, hip_patch = _gpu((8, 6))
+        with cap_patch, hip_patch, mock.patch.dict(sys.modules, {"triton": None}):
+            self.assertFalse(client.compiling._predict_compiled(device=CUDA0))
+            with mock.patch.dict(os.environ, {"CROWDGPT_COMPILE_BACKEND": "aot_eager"}):
+                self.assertTrue(client.compiling._predict_compiled(device=CUDA0))
+            self.assertTrue(client.compiling._predict_compiled(device=CPU))
 
     def test_bf16_below_cc8_stays_eager_but_fp32_compiles(self):
         ok, m, warm, logs = self._apply((7, 5), (True, torch.bfloat16))
@@ -504,6 +541,236 @@ class InductorSupportTest(_Clean):
             self.assertTrue(calls, (module, callee))
             for call in calls:
                 self.assertEqual({k.arg: ast.unparse(k.value) for k in call.keywords}.get("autocast"), want)
+
+    def test_rocm_sdpa_makes_non_contiguous_qkv_contiguous_for_cuda_gqa(self):
+        if not client.kernels._SDPA_GQA:
+            self.skipTest("SDPA enable_gqa unavailable on this torch build")
+
+        class _FakeCudaTensor:
+            def __init__(self, heads, contiguous):
+                self._heads = heads
+                self._contig = contiguous
+                self.device = CUDA0
+                self.dtype = torch.bfloat16
+
+            def size(self, dim):
+                return self._heads if dim == 1 else 1
+
+            def is_contiguous(self):
+                return self._contig
+
+            def contiguous(self):
+                return self if self._contig else _FakeCudaTensor(self._heads, True)
+
+        q_nc = _FakeCudaTensor(4, False)
+        k_nc = _FakeCudaTensor(2, False)
+        v_nc = _FakeCudaTensor(2, False)
+        q_c = _FakeCudaTensor(4, True)
+        k_c = _FakeCudaTensor(2, True)
+        v_c = _FakeCudaTensor(2, True)
+        cpu_q = torch.randn(1, 8, 4, 16).transpose(1, 2)
+        cpu_k = torch.randn(1, 8, 2, 16).transpose(1, 2)
+        cpu_v = torch.randn(1, 8, 2, 16).transpose(1, 2)
+        seen = []
+
+        def fake_sdpa(qq, kk, vv, **kwargs):
+            seen.append(((qq, kk, vv), (qq.is_contiguous(), kk.is_contiguous(), vv.is_contiguous()), kwargs))
+            return qq
+
+        with mock.patch.object(torch.nn.functional, "scaled_dot_product_attention", side_effect=fake_sdpa):
+            with mock.patch.object(torch.version, "hip", "7.2.4", create=True):
+                client.kernels._attn_sdpa(q_nc, k_nc, v_nc)
+                client.kernels._attn_sdpa(q_c, k_c, v_c)
+                client.kernels._attn_sdpa(cpu_q, cpu_k, cpu_v)
+            with mock.patch.object(torch.version, "hip", None, create=True):
+                client.kernels._attn_sdpa(q_nc, k_nc, v_nc)
+
+        # ROCm + CUDA non-contiguous q/k/v -> all made contiguous
+        self.assertEqual(seen[0][1], (True, True, True))
+        self.assertEqual(seen[0][2], {"is_causal": True, "enable_gqa": True})
+        # ROCm + CUDA already contiguous -> identity preserved (no copies)
+        self.assertIs(seen[1][0][0], q_c)
+        self.assertIs(seen[1][0][1], k_c)
+        self.assertIs(seen[1][0][2], v_c)
+        # ROCm + CPU tensor -> left untouched
+        self.assertEqual(seen[2][1], (False, False, False))
+        # Non-ROCm (CUDA) -> left untouched
+        self.assertEqual(seen[3][1], (False, False, False))
+
+        # Verify _attn_sdpa traces cleanly under torch.compile(fullgraph=True)
+        if hasattr(torch, "compile"):
+            fn = torch.compile(client.kernels._attn_sdpa, backend="aot_eager", fullgraph=True)
+            out = fn(cpu_q, cpu_k, cpu_v)
+            self.assertEqual(tuple(out.shape), (1, 4, 8, 16))
+
+    def test_torch_version_at_least_strips_local_suffix(self):
+        self.assertTrue(client.compiling._torch_version_at_least((2, 10), "2.10"))
+        self.assertTrue(client.compiling._torch_version_at_least((2, 10), "2.10.0rc1"))
+        self.assertTrue(client.compiling._torch_version_at_least((2, 10), "2.10.0+rocm7.2.4.lw.git3d3aa833"))
+        self.assertTrue(client.compiling._torch_version_at_least((2, 10), "2.11.0.dev20260101+rocm7.2"))
+        self.assertFalse(client.compiling._torch_version_at_least((2, 10), "2.9.1+rocm7.2"))
+        self.assertFalse(client.compiling._torch_version_at_least((2, 10), "2.9.10+rocm7.2"))
+        self.assertFalse(client.compiling._torch_version_at_least((2, 10), "2.dev.10"))
+        self.assertFalse(client.compiling._torch_version_at_least((2, 10), ""))
+        with mock.patch.object(torch, "__version__", "2.10.0+rocm7.2"):
+            self.assertTrue(client.compiling._torch_version_at_least((2, 10)))
+
+    def test_rocm_v17_compile_policy_by_torch_version_and_deltanet_kernel(self):
+        def run_case(torch_ver, dn_kernel, env_val=None, resident=None, dn_blocks=(1,),
+                     autocast=(True, torch.bfloat16), fla_compat=True, warm_side_effect=None):
+            m = _StubModel(n=3, device=CUDA0, resident=resident)
+            m._is_crowd_v17 = True
+            m.deltanet_kernel = dn_kernel
+            for bi in dn_blocks:
+                m.blocks[bi].use_deltanet = True
+            logs = []
+            warmed = []
+            client.compiling._COMPILE_RUNTIME_OK = None
+            env_patch = {} if env_val is None else {"CROWDGPT_V17_ROCM_COMPILE": env_val}
+            warm_fn = warm_side_effect or (lambda model, bi, *a: warmed.append(bi))
+            with mock.patch.dict(os.environ, env_patch, clear=False), \
+                 mock.patch.object(torch.version, "hip", "7.2.4", create=True), \
+                 mock.patch.object(torch, "__version__", torch_ver), \
+                 mock.patch.object(client.crowd_v17, "_v17_fla_compatible_for_device", return_value=fla_compat), \
+                 mock.patch.dict(sys.modules, {"triton": mock.MagicMock()}), \
+                 mock.patch.object(client.compiling, "_warm_compiled_block", side_effect=warm_fn):
+                if env_val is None:
+                    os.environ.pop("CROWDGPT_V17_ROCM_COMPILE", None)
+                ok = client.compiling._apply_block_compile(
+                    m, 2, 16, autocast, emit=lambda kind, msg: logs.append(msg))
+            return ok, m, warmed, logs, client.compiling._COMPILE_RUNTIME_OK
+
+        # torch < 2.10 stays safely eager without flipping _COMPILE_RUNTIME_OK
+        ok, m, warmed, logs, rt = run_case("2.9.1+rocm7.2", "fla")
+        self.assertFalse(ok)
+        self.assertEqual(warmed, [])
+        self.assertEqual(m._compiled_blocks, set())
+        self.assertIn("ROCm eager", m._compile_status)
+        self.assertIsNone(rt)
+
+        # torch >= 2.10 + fla + bf16 compiles all resident blocks and warms both GQA and DeltaNet
+        ok, m, warmed, logs, rt = run_case("2.10.0+rocm7.2.4", "fla")
+        self.assertTrue(ok)
+        self.assertEqual(m._compiled_blocks, {0, 1, 2})
+        self.assertEqual(warmed, [0, 1])
+        self.assertEqual(m._compile_status, "on (inductor)")
+        self.assertTrue(rt)
+
+        # torch >= 2.10 + auto (solo round) + bf16 + fla compatible compiles all blocks
+        ok, m, warmed, logs, rt = run_case("2.10.0+rocm7.2.4", "auto", fla_compat=True)
+        self.assertTrue(ok)
+        self.assertEqual(m._compiled_blocks, {0, 1, 2})
+        self.assertEqual(warmed, [0, 1])
+        self.assertEqual(m._compile_status, "on (inductor)")
+
+        # torch >= 2.10 + auto without fla compatibility OR under fp32 compiles only Full-GQA
+        for case_kw in (
+            dict(dn_kernel="auto", fla_compat=False),
+            dict(dn_kernel="auto", autocast=(False, None), fla_compat=True),
+            dict(dn_kernel="fla", autocast=(False, None), fla_compat=True),
+            dict(dn_kernel="torch"),
+        ):
+            with self.subTest(case=case_kw):
+                ok, m, warmed, logs, rt = run_case("2.10.0+rocm7.2.4", **case_kw)
+                self.assertTrue(ok)
+                self.assertEqual(m._compiled_blocks, {0, 2})
+                self.assertEqual(warmed, [0])
+                self.assertIn("GQA only", m._compile_status)
+                self.assertTrue(any("DeltaNet torch blocks kept eager on ROCm" in s for s in logs), logs)
+                self.assertTrue(rt)
+
+        # torch >= 2.10 + pure-PyTorch DeltaNet with no resident Full-GQA blocks stays eager cleanly
+        ok, m, warmed, logs, rt = run_case("2.10.0+rocm7.2.4", "torch", resident={1}, dn_blocks=(1,))
+        self.assertFalse(ok)
+        self.assertEqual(warmed, [])
+        self.assertEqual(m._compiled_blocks, set())
+        self.assertIsNone(rt)
+
+        # Warm-up OOM under GQA-only mode preserves GQA only in status
+        ok, m, _, _, rt = run_case(
+            "2.10.0+rocm7.2.4", "torch",
+            warm_side_effect=RuntimeError("HIP out of memory. Tried to allocate 1.00 GiB"),
+        )
+        self.assertTrue(ok)
+        self.assertEqual(m._compiled_blocks, {0, 2})
+        self.assertEqual(m._compile_status, "on (inductor, GQA only, warm-up skipped)")
+        self.assertTrue(rt)
+
+        # Explicit opt-out values ("0", "false", "no", "off") keep eager even on torch >= 2.10 + fla
+        for off_val in ("0", "false", "no", "off"):
+            with self.subTest(off_val=off_val):
+                ok, m, warmed, logs, rt = run_case("2.10.0+rocm7.2.4", "fla", env_val=off_val)
+                self.assertFalse(ok)
+                self.assertEqual(warmed, [])
+                self.assertIsNone(rt)
+                self.assertTrue(any("disabled by CROWDGPT_V17_ROCM_COMPILE" in s for s in logs), logs)
+
+        # Explicit opt-in values ("1", "true", "yes", "on") force full compile even on torch < 2.10 + torch
+        for on_val in ("1", "true", "yes", "on"):
+            with self.subTest(on_val=on_val):
+                ok, m, warmed, logs, rt = run_case("2.9.1+rocm7.2", "torch", env_val=on_val)
+                self.assertTrue(ok)
+                self.assertEqual(m._compiled_blocks, {0, 1, 2})
+                self.assertEqual(warmed, [0, 1])
+                self.assertTrue(rt)
+
+        # Unrecognized value warns and falls back to auto policy
+        ok, m, warmed, logs, _ = run_case("2.10.0+rocm7.2.4", "fla", env_val="bogus")
+        self.assertTrue(ok)
+        self.assertEqual(m._compiled_blocks, {0, 1, 2})
+        self.assertTrue(any("Unrecognized CROWDGPT_V17_ROCM_COMPILE" in s for s in logs), logs)
+
+    def test_v17_warmup_matches_value_residual_call_signatures(self):
+        cfg = {
+            "architecture": "CrowdV17",
+            "dim": 32,
+            "vocabSize": 64,
+            "mlpHidden": 64,
+            "nHeads": 4,
+            "nKvHeads": 2,
+            "headDim": 8,
+            "numEntryLayers": 2,
+            "numCoreLayers": 2,
+            "numExitLayers": 1,
+            "numLoops": 2,
+            "maxLoops": 2,
+            "deltanetFullEvery": 2,
+            "useDeltanet": True,
+            "useValueResidual": True,
+            "engramBuckets": 0,
+            "mtpWeight": 0.0,
+        }
+        model = client.crowd_v17.CrowdV17("CPU", CPU, model_cfg=cfg, gpu_layers=0, bs=1, sl=8)
+        calls = {}
+
+        def wrap_block(idx):
+            blk = model.blocks[idx]
+            orig = blk.forward
+
+            def spy(x, cos, sin, loop_idx=-1, v0=None, return_v=False):
+                calls[idx] = (loop_idx, v0 is not None, tuple(v0.shape) if v0 is not None else None, return_v)
+                return orig(x, cos, sin, loop_idx, v0, return_v)
+            blk.forward = spy
+
+        for idx in (0, 1, 2):
+            wrap_block(idx)
+
+        # Block 0 (useValueResidual=True) warms with (v0=None, return_v=True)
+        client.compiling._warm_compiled_block(model, 0, 1, 8, (False, None))
+        self.assertEqual(calls[0], (-1, False, None, True))
+        # Block 1 (GQA with v_res_alpha) warms with a v0 tensor and return_v=False
+        client.compiling._warm_compiled_block(model, 1, 1, 8, (False, None))
+        self.assertEqual(calls[1], (-1, True, (1, 2, 8, 8), False))
+        # Block 2 (core DeltaNet) warms with loop_idx=0, v0 tensor, return_v=False
+        client.compiling._warm_compiled_block(model, 2, 1, 8, (False, None))
+        self.assertEqual(calls[2], (0, True, (1, 2, 8, 8), False))
+
+        # _apply_block_compile prefers block 1 (accept_value_residual=True) over block 0 for GQA warm-up
+        warmed = []
+        with mock.patch.dict(os.environ, {"CROWDGPT_COMPILE_BACKEND": "aot_eager"}), \
+             mock.patch.object(client.compiling, "_warm_compiled_block", side_effect=lambda m, bi, *a: warmed.append(bi)):
+            self.assertTrue(client.compiling._apply_block_compile(model, 1, 8, (False, None)))
+        self.assertEqual(warmed, [1, 2])
 
 
 if __name__ == "__main__":

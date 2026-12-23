@@ -63,8 +63,8 @@ def _do_backend_setup(selected_backend, vram_gb, emit):
         device_state.train_device = None
         emit('meta', {'backend': device_state.train_backend})
         emit('log', f"Backend: {device_state.train_backend} ({selected_backend})")
-        if not burn_backend.find_burn_bin():
-            emit('log', "Burn binary not found; reinstall with Flash or Everything, or set CROWDGPT_BURN_BIN.")
+        if not burn_backend.engine_bin(selected_backend):
+            emit('log', burn_backend.missing_bin_message(selected_backend))
         return
     device_state.train_device, device_state.train_backend = hardware.detect_training_backend(selected_backend)
     emit('meta', {'backend': device_state.train_backend}); emit('log', f"Backend: {device_state.train_backend} ({device_state.train_device})")

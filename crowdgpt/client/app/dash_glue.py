@@ -86,7 +86,7 @@ def _gpu_live_reading(backend, idx, several=()):
     backend = _effective_live_backend(backend)
     if backend.startswith("burn-"):
         out["precision"] = "bf16" if backend in ("burn-cuda", "burn-metal") else "fp32"
-    if backend in ("cuda", "burn-cuda", "burn-vulkan") and shutil.which("nvidia-smi"):
+    if backend in ("cuda", "burn-cuda", "burn-vulkan", "rs-cuda") and shutil.which("nvidia-smi"):
         def uuid_of(i):
             if backend != "cuda":
                 return None
@@ -101,7 +101,7 @@ def _gpu_live_reading(backend, idx, several=()):
                 out.update(read(idx))
                 if len(several) > 1: out["gpus"] = [{"idx": i, **read(i)} for i in several]
         except Exception: pass
-    elif backend in ("rocm", "burn-rocm"):
+    elif backend in ("rocm", "burn-rocm", "rs-rocm"):
         def read(i):
             try:
                 if not _torch_context_ready(torch.cuda): return {}
@@ -169,6 +169,14 @@ def _gpu_live_stop(api):
     """End the thread `_gpu_live_start` started for `api`; nothing to do when there is none."""
     stop = getattr(api, "_gpu_live_stop", None)
     if isinstance(stop, threading.Event): stop.set()
+
+def _dash_stop(api):
+    """Stop the overview dashboard and the GPU box reader started by `_dash_start(api)`."""
+    d = getattr(api, "_dash", None)
+    if isinstance(d, dash.Dash):
+        try: d.stop()
+        except Exception: pass
+    _gpu_live_stop(api)
 
 def _dash_observe(api, ev, data):
     d = getattr(api, "_dash", None)

@@ -329,7 +329,7 @@ const lb = $('#lb'); if (lb && window.PEOPLE) {
   for (const i of $$('#period input')) i.onchange = () => { period = i.value; size = 15; list() }
   for (const i of $$('#measure input')) i.onchange = () => { measure = i.value; size = 15; pickMeasure(); list() }
   who.oninput = () => { size = 15; list() }; more.onclick = () => { size += 50; list() }; more.hidden = true; say.textContent = tr('Loading the list'); pickMeasure()
-  $('#coders').replaceChildren(...P.code.map(n => el('li', {}, el('a', { href: 'https://github.com/' + encodeURIComponent(n), textContent: n }))))
+  $('#coders').replaceChildren(...P.code.map(n => el('li', {}, el('a', { href: 'https://github.com/' + encodeURIComponent(n), textContent: n, target: '_blank', rel: 'noopener' }))))
   const row = u => [u.username, u.tokens ?? u.totalTokens, u.submissions ?? u.contributions, u.power ? 1 : 0], get = async p => { const r = await fetch(API + p, { signal: AbortSignal.timeout(15000) }); if (!r.ok) throw Error(r.status); return r.json() }
   Promise.all([get('/api/leaderboard/daily?days=1&limit=1000'), get('/api/leaderboard/daily?days=7&limit=1000'), get('/api/leaderboard')]).then(([a, b, c]) => { P.day = a.leaderboard.map(row); P.week = b.leaderboard.map(row); P.all = c.map(row).sort((x, y) => y[1] - x[1]) }).catch(e => console.info('Showing the saved list:', e.message)).finally(() => { ready = true; list() })
   // speed per person from the public log: tokens a second of each result, from its pool's start to its
@@ -366,13 +366,25 @@ const give = $('#give'); if (give) {
   }
 }
 
-// ---- a line of news from the maintainer: already in the HTML, so it is there with the page
-const news = $('.news'); if (news) { const t = $('p', news).textContent.trim(); if (!t || $('.draft') || store.get('news') === t) news.hidden = true; else $('button', news).onclick = () => { store.set('news', t); news.hidden = true } }
+// ---- a line of news from the maintainer: in the HTML for the first paint, then refreshed from announcement.txt
+const news = $('.news'); if (news) {
+  const p = $('p', news), btn = $('button', news)
+  const apply = raw => {
+    const t = String(raw || '').trim()
+    if (!t) { news.hidden = true; return }
+    if (p) p.textContent = t
+    if ($('.draft') || store.get('news') === t) { news.hidden = true; return }
+    news.hidden = false
+    if (btn) btn.onclick = () => { store.set('news', t); news.hidden = true }
+  }
+  apply(p?.textContent)
+  fetch(UP + 'announcement.txt?t=' + Math.floor(Date.now() / 60000)).then(r => r.ok ? r.text() : null).then(t => { if (t !== null) apply(t) }).catch(() => {})
+}
 
 { const on = $('.side [aria-current]'), box = on?.closest('.side'); if (box && box.scrollHeight > box.clientHeight) box.scrollTop += on.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3 }
 
 // ---- addresses of the previous site
-if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/', install: 'install/', about: 'docs/tasks/', status: 'network/', contributors: 'people/', leaderboard: 'people/', submit: 'give-text/', contact: 'contact/' }[location.hash.replace(/^#\/?/, '')]; if (to) location.replace(UP + to + 'index.html') }
+if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/', install: 'install/', about: 'docs/tasks/', status: 'status/', contributors: 'status/', leaderboard: 'status/', submit: 'give-text/', contact: 'contact/' }[location.hash.replace(/^#\/?/, '')]; if (to) location.replace(UP + to + 'index.html') }
 // ---- languages: the menu opens under its button, and a choice made there is kept for the next pages (see the start of each page)
 const pick = $('.lang-open'); if (pick) {
   const box = $('#langs'); box.addEventListener('beforetoggle', e => { if (e.newState !== 'open') return; const b = pick.getBoundingClientRect(); box.style.top = b.bottom + 6 + 'px'; box.style.right = root.clientWidth - b.right + 'px' })

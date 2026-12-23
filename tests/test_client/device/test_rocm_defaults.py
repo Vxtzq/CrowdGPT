@@ -144,14 +144,26 @@ class RocmSdpaDefaultTests(unittest.TestCase):
     def setUp(self):
         # _rocm_gfx() caches the first arch it saw, so every card switch in these tests
         # has to reset it along with the SDPA default.
-        self._saved = (client.kernels._ROCM_SDPA_DEFAULT, client.kernels._ROCM_GFX, getattr(client.torch, "cuda", None))
+        self._saved = (
+            client.kernels._ROCM_SDPA_DEFAULT,
+            client.kernels._ROCM_SDPA_DEVICE,
+            client.kernels._ROCM_GFX,
+            client.kernels._ROCM_GFX_DEVICE,
+            getattr(client.torch, "cuda", None),
+        )
 
     def tearDown(self):
-        client.kernels._ROCM_SDPA_DEFAULT, client.kernels._ROCM_GFX, client.torch.cuda = self._saved
+        (client.kernels._ROCM_SDPA_DEFAULT,
+         client.kernels._ROCM_SDPA_DEVICE,
+         client.kernels._ROCM_GFX,
+         client.kernels._ROCM_GFX_DEVICE,
+         client.torch.cuda) = self._saved
 
     def _default(self, arch):
         client.kernels._ROCM_SDPA_DEFAULT = None
+        client.kernels._ROCM_SDPA_DEVICE = None
         client.kernels._ROCM_GFX = None
+        client.kernels._ROCM_GFX_DEVICE = None
         client.torch.cuda = _cuda(32.0, 31.0, arch=arch)
         return client.kernels._rocm_sdpa_default()
 
@@ -180,6 +192,56 @@ class RocmSdpaDefaultTests(unittest.TestCase):
         self.assertEqual(self._default("gfx1150"), "0")
         client.torch.cuda = _cuda(32.0, 31.0, arch="gfx1100")
         self.assertEqual(client.kernels._rocm_sdpa_default(), "0")
+
+    def test_rocm_helpers_use_selected_train_device_and_refresh_on_switch(self):
+        arches = {0: "gfx1030:xnack-", 1: "gfx1100"}
+        saved_caches = (
+            client.kernels._ROCM_GFX_DEVICE,
+            client.kernels._ROCM_SDPA_DEVICE,
+            client.kernels._ROCM_CHUNK_CS,
+            client.kernels._ROCM_CHUNK_DEVICE,
+            client.device_state.train_backend,
+            client.device_state.train_device,
+        )
+        def _restore():
+            (client.kernels._ROCM_GFX_DEVICE,
+             client.kernels._ROCM_SDPA_DEVICE,
+             client.kernels._ROCM_CHUNK_CS,
+             client.kernels._ROCM_CHUNK_DEVICE,
+             client.device_state.train_backend,
+             client.device_state.train_device) = saved_caches
+        self.addCleanup(_restore)
+
+        client.kernels._ROCM_GFX = client.kernels._ROCM_GFX_DEVICE = None
+        client.kernels._ROCM_SDPA_DEFAULT = client.kernels._ROCM_SDPA_DEVICE = None
+        client.kernels._ROCM_CHUNK_CS = client.kernels._ROCM_CHUNK_DEVICE = None
+        client.device_state.train_backend = "ROCM"
+        client.torch.cuda = SimpleNamespace(
+            is_available=lambda: True,
+            current_device=lambda: 0,
+            is_bf16_supported=lambda: True,
+            get_arch_list=lambda: ["gfx1030", "gfx1100"],
+            get_device_properties=lambda idx=0: SimpleNamespace(gcnArchName=arches[idx]),
+        )
+
+        with mock.patch.dict(os.environ, {}, clear=False), \
+             mock.patch.object(client.optim_capability, "_bnb_optimizer_works", return_value=False):
+            os.environ.pop("CROWDGPT_ATTN_CHUNK", None)
+            client.device_state.train_device = SimpleNamespace(type="cuda", index=0)
+            self.assertEqual(client.kernels._rocm_gfx(), "gfx1030")
+            self.assertEqual(client.kernels._rocm_sdpa_default(), "0")
+            self.assertEqual(client.kernels._rocm_chunk_cs(), 256)
+            prof0 = client.memory_estimate._rocm_profile()
+            self.assertEqual(prof0["gfx"], "gfx1030:xnack-")
+            self.assertTrue(prof0["bf16_emulated"])
+
+            client.device_state.train_device = SimpleNamespace(type="cuda", index=1)
+            self.assertEqual(client.kernels._rocm_gfx(), "gfx1100")
+            self.assertEqual(client.kernels._rocm_sdpa_default(), "1")
+            self.assertEqual(client.kernels._rocm_chunk_cs(), 64)
+            prof1 = client.memory_estimate._rocm_profile()
+            self.assertEqual(prof1["gfx"], "gfx1100")
+            self.assertFalse(prof1["bf16_emulated"])
 
 
 class RocmBlasDefaultTests(unittest.TestCase):

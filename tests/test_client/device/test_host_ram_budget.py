@@ -89,6 +89,72 @@ class FootprintTest(unittest.TestCase):
         unified = client.offload_plan._host_ram_footprint_bytes(True, client.config.N_LAYERS, unified=True)
         self.assertEqual(unified - discrete, client.offload_plan._dense_param_count() * 16)
 
+    def test_v17_footprint_uses_v17_head_and_20_blocks(self):
+        v17_cfg = {
+            "architecture": "CrowdV17",
+            "dim": 1536,
+            "vocabSize": 65536,
+            "mlpHidden": 4352,
+            "numEntryLayers": 6,
+            "numCoreLayers": 8,
+            "numExitLayers": 6,
+            "engramBuckets": 683593,
+            "engramDim": 512,
+            "mtpWeight": 0.2,
+            "weightTying": True,
+        }
+        on_gpu = client.offload_plan._host_ram_footprint_bytes(True, 20, model_cfg=v17_cfg)
+        head_cpu = client.offload_plan._host_ram_footprint_bytes(False, 20, model_cfg=v17_cfg)
+        # v1.7 head is 65536 * 1536 = 100,663,296 params (~1.50 GiB at 16 B/param), not v1.6's 3.47 GiB.
+        self.assertEqual(head_cpu - on_gpu, 65536 * 1536 * 16)
+        self.assertLess((head_cpu - on_gpu) / GIB, 1.6)
+        # Fully resident v1.7 model (20/20 blocks + head) has zero CPU dense blocks (no 4 phantom v1.6 blocks).
+        alloc_now = client.offload_plan._host_ram_allocated_now_bytes(True, 20, model_cfg=v17_cfg, engram_active=False)
+        spec = client.offload_plan._host_ram_spec(v17_cfg)
+        self.assertEqual(alloc_now, spec["model_flat_bytes"])
+
+    def test_v17_ladder_rung1_fits_when_host_ram_allows_1_5_gib_but_not_3_5_gib(self):
+        v17_cfg = {"architecture": "CrowdV17", "dim": 1536, "vocabSize": 65536, "mlpHidden": 4352,
+                   "numEntryLayers": 6, "numCoreLayers": 8, "numExitLayers": 6}
+        model = _StubModel(head_on_gpu=True, gpu_layers=20)
+        model._is_crowd_v17 = True
+        model.model_cfg = v17_cfg
+        model.blocks = [None] * 20
+        ladder = client.degrade_ladder.DegradeLadder(model)
+        # 4 GiB available - 2 GiB default reserve = 2 GiB headroom: fits v1.7 head (1.50 GiB), not v1.6 (3.47 GiB).
+        with mock.patch.object(client.offload_plan, "_available_training_ram", return_value=4 * GIB), \
+             mock.patch.object(client.accel, "_clear_accel_cache"):
+            self.assertTrue(ladder.step_down(_Emit()))
+        self.assertEqual(model.calls, [("force_head_cpu",)])
+        self.assertFalse(model.head_on_gpu)
+
+    def test_v17_decide_uses_v17_placement_and_20_layer_log(self):
+        for v17_cfg in (
+            {"architecture": "CrowdV17", "dim": 1536, "vocabSize": 65536, "mlpHidden": 4352,
+             "numEntryLayers": 6, "numCoreLayers": 8, "numExitLayers": 6},
+            {"architecture": "CrowdV17"},
+        ):
+            with self.subTest(cfg_keys=sorted(v17_cfg)):
+                emit = _Emit()
+                with mock.patch.object(client.optim_capability, "_predict_optim", return_value="adamw32"), \
+                     mock.patch.object(client.offload_plan, "_available_training_ram", return_value=64 * GIB), \
+                     mock.patch.object(client.placement, "_placement_budget_gb", return_value=8.0), \
+                     mock.patch.dict(client.os.environ, {"CROWDGPT_OPTIM_OFFLOAD": "auto"}):
+                    offload = client.offload_plan.decide("CUDA", torch.device("cuda", 0), "adamw32", 2, 4096, 2, emit, model_cfg=v17_cfg)
+                self.assertTrue(offload)
+                self.assertIn("/20", emit.text())
+                self.assertNotIn("/24", emit.text())
+
+    def test_v17_batch_sizing_uses_actual_mtp_and_engram_proj_size(self):
+        v17_cfg = {"architecture": "CrowdV17", "dim": 1536, "vocabSize": 65536, "mlpHidden": 4352,
+                   "numEntryLayers": 6, "numCoreLayers": 8, "numExitLayers": 6,
+                   "engramBuckets": 683593, "engramDim": 512, "mtpWeight": 0.2, "weightTying": True}
+        with_extra = client.batch_sizing.estimate_vram_bytes_v17(1, 4096, u8=True, model_cfg=v17_cfg)
+        no_extra_cfg = {**v17_cfg, "mtpWeight": 0.0, "engramBuckets": 0}
+        without_extra = client.batch_sizing.estimate_vram_bytes_v17(1, 4096, u8=True, model_cfg=no_extra_cfg)
+        # MTP (2 * 1536^2) + Engram proj (1536 * 512) = 5,505,024 params * 10 B/param (fp32 + grad + 8bit Adam).
+        self.assertEqual(with_extra - without_extra, (1536 * 1536 * 2 + 1536 * 512) * 10)
+
 
 class FitsTest(unittest.TestCase):
     def test_only_the_unallocated_rest_must_fit(self):

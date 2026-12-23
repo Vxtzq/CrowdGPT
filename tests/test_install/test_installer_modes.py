@@ -595,6 +595,46 @@ class InstallExtrasTest(unittest.TestCase):
         api.install_extras()
         self.assertTrue(any(level == "warn" and "fla-core" in msg for level, msg in logs))
 
+    def test_fla_core_spec_matches_rocm_29_triton_35_rule(self):
+        self.assertEqual(
+            installer._fla_core_spec("amd", "2.9.1+rocm7.2.3.gitebc02d69", "3.5.1+rocm7.2.3"),
+            "fla-core==0.5.2",
+        )
+        for backend, torch_ver, triton_ver in (
+            ("amd", "2.9.1+rocm7.2", "3.8.0"),
+            ("amd", "2.9.1+rocm7.2", ""),
+            ("amd", "2.10.0+rocm7.2.4", "3.5.1"),
+            ("nvidia", "2.9.1+cu128", "3.5.1"),
+        ):
+            with self.subTest(backend=backend, torch=torch_ver, triton=triton_ver):
+                self.assertEqual(
+                    installer._fla_core_spec(backend, torch_ver, triton_ver),
+                    "fla-core>=0.6,<0.7",
+                )
+
+    def test_amd_rocm_29_installs_fla_core_052_only_with_triton_35(self):
+        cases = (
+            ((0, "TRITON_VER=3.5.1+rocm7.2.3\nUserWarning: noisy stderr\n"), "fla-core==0.5.2"),
+            ((0, "TRITON_VER=3.8.0\n"), "fla-core>=0.6,<0.7"),
+            ((1, "ModuleNotFoundError: No module named 'triton'\n"), "fla-core>=0.6,<0.7"),
+        )
+        for probe_result, expected in cases:
+            with self.subTest(probe=probe_result, expected=expected):
+                api = object.__new__(installer.InstallerAPI)
+                api.os_name = "Linux"
+                api.backend = "amd"
+                api.torch_ver = "2.9.1+rocm7.2.3.gitebc02d69"
+                api.installed_venv_py = Path("/venv/bin/python")
+                calls = []
+                api.log = lambda *a, **k: None
+                api.run = lambda cmd, check=True: calls.append((cmd, check)) or 0
+                with mock.patch.object(installer, "run_capture", return_value=probe_result) as probe:
+                    api.install_extras()
+                probe.assert_called_once()
+                pkgs = [cmd[-1] for cmd, _ in calls]
+                self.assertEqual(pkgs, ["bitsandbytes", expected])
+                self.assertTrue(all(check is False for _, check in calls))
+
     def test_cpu_backend_skips_gpu_extras(self):
         api = object.__new__(installer.InstallerAPI)
         api.backend = "cpu"
@@ -605,6 +645,79 @@ class InstallExtrasTest(unittest.TestCase):
         api.run = lambda cmd, check=True: calls.append(cmd) or 0
         api.install_extras()
         self.assertEqual(calls, [])
+
+
+class NoIntegrateAppDirTest(unittest.TestCase):
+    def _make_api(self, repo: Path, app: Path, *, integrate: bool):
+        api = object.__new__(installer.InstallerAPI)
+        api.os_name = "Linux"
+        api.arch = "x86_64"
+        api.mode = "flash"
+        api.integrate = integrate
+        api.headless = True
+        api.repo_dir = repo
+        api.burn_bin = None
+        api.installed_app_dir = None
+        api.installed_venv_py = None
+        api._app_dir = lambda: app
+        api.log = lambda *a, **k: None
+        return api
+
+    def test_no_integrate_sets_installed_app_dir_to_repo_and_allows_flash_finalize(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            repo = root / "repo"
+            app = root / "unused-app"
+            repo.mkdir()
+            (repo / "client.py").write_text("print('ok')\n", encoding="utf-8")
+            (repo / "client.html").write_text("<html></html>\n", encoding="utf-8")
+            burn = repo / "crowdgpt-burn"
+            burn.write_bytes(b"x" * 1_100_000)
+
+            api = self._make_api(repo, app, integrate=False)
+
+            def fake_venv_run(cmd, **_kw):
+                staging = Path(cmd[-1])
+                py = staging / "bin" / "python"
+                py.parent.mkdir(parents=True, exist_ok=True)
+                py.write_text("", encoding="utf-8")
+                return mock.Mock(returncode=0)
+
+            with mock.patch.object(installer.subprocess, "run", side_effect=fake_venv_run):
+                api.create_venv()
+            api._promote_venv()
+
+            self.assertEqual(api.installed_app_dir, repo)
+            self.assertEqual(api.installed_venv_py, repo / ".venv" / "bin" / "python")
+            self.assertFalse(app.exists())
+
+            with mock.patch.object(
+                installer, "run_capture",
+                side_effect=lambda cmd: (0, "help") if cmd[0] == str(burn) else (0, "OK tokenizers=1 huggingface_hub=1"),
+            ):
+                api.finalize()
+
+    def test_integrate_true_still_uses_app_dir(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            repo = root / "repo"
+            app = root / "app"
+            repo.mkdir()
+            api = self._make_api(repo, app, integrate=True)
+
+            def fake_venv_run(cmd, **_kw):
+                staging = Path(cmd[-1])
+                py = staging / "bin" / "python"
+                py.parent.mkdir(parents=True, exist_ok=True)
+                py.write_text("", encoding="utf-8")
+                return mock.Mock(returncode=0)
+
+            with mock.patch.object(installer.subprocess, "run", side_effect=fake_venv_run):
+                api.create_venv()
+
+            self.assertEqual(api.installed_app_dir, app)
+            self.assertTrue(app.is_dir())
+            self.assertEqual(api._venv_dir, app / ".venv")
 
 
 if __name__ == "__main__":

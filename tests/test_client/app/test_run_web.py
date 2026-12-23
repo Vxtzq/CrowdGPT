@@ -152,6 +152,16 @@ class RunWeb(unittest.TestCase):
         join_timeout = self.calls[3][1]; upload_timeout = self.calls[4][1]
         self.assertLess(join_timeout + upload_timeout, 120)  # inside compose's stop_grace_period: 2m
 
+    def test_shutdown_stops_overview_dash(self):
+        d = mock.create_autospec(client.dash.Dash, instance=True)
+        d.stop.side_effect = lambda: self.calls.append(("dash.stop",))
+        with mock.patch.object(client.dash_glue, "_dash_start", side_effect=lambda api: setattr(api, "_dash", d)):
+            self.assertEqual(self._run(), 0)
+        d.stop.assert_called_once_with()
+        names = [c[0] for c in self.calls]
+        self.assertLess(names.index("join_upload"), names.index("dash.stop"))
+        self.assertLess(names.index("dash.stop"), names.index("server.stop"))
+
     def test_page_and_healthz_share_a_boot_id_that_differs_per_start(self):
         # the page reloads when /healthz names another boot id than the one in it (client restarted)
         self._run(); self._run()
@@ -378,16 +388,31 @@ class DashboardCoordinator(unittest.TestCase):
 
         template = (REPO / "client.html").read_text(encoding="utf-8")
         self.addCleanup(sys.setswitchinterval, sys.getswitchinterval())
-        with mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT), \
+        tmp_ckpt = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_ckpt.cleanup)
+        with mock.patch.dict(client.os.environ, {"CROWDGPT_DASH": "1"}, clear=False), \
+             mock.patch.object(client.storage, "CHECKPOINT_DIR", Path(tmp_ckpt.name)), \
+             mock.patch.object(client.dash, "requests", None), \
+             mock.patch.multiple(client.webviewlib, _WEBVIEW_OK=True, webview=mock.DEFAULT), \
              mock.patch.multiple(client.device_state, _GUI_MODE=False), \
              mock.patch.multiple(client.hw_warmup, _load_hw_cache=mock.DEFAULT), \
              mock.patch.multiple(client.stall_watchdog, _start_stall_watchdog=mock.DEFAULT), \
              mock.patch.multiple(client.dash_glue, _gpu_live_start=mock.DEFAULT, _gpu_live_stop=mock.DEFAULT) as gpu, \
+             mock.patch.multiple(client.update_policy, _idle_update_start=mock.DEFAULT), \
              mock.patch.multiple(client.ui_watchdog, _start_ui_health_watchdog=mock.DEFAULT), \
              mock.patch.multiple(client.event_sink, PywebviewSink=mock.DEFAULT), \
              mock.patch.multiple(client.webpage, _load_client_html_template=mock.MagicMock(return_value=template)), \
              mock.patch.multiple(client.gui, _start_icon_kwargs=mock.MagicMock(return_value={}), _create_window_safe=create):
             self.assertEqual(client.gui.run_gui(_parse("--server", url)), 0)
+            dash_obj = getattr(window["api"], "_dash", None)
+            self.assertIsNotNone(dash_obj)
+            self.assertIsNotNone(dash_obj._thread)
+            self.assertTrue(dash_obj._stop.is_set())
+            dash_obj._thread.join(5.0)
+            self.assertFalse(dash_obj._thread.is_alive())
+            if dash_obj._past_thread is not None:
+                dash_obj._past_thread.join(5.0)
+                self.assertFalse(dash_obj._past_thread.is_alive())
         gpu["_gpu_live_start"].assert_called_once_with(window["api"])
         gpu["_gpu_live_stop"].assert_called_once_with(window["api"])        # webview.start() returned: the window is closed
         self.assertIn(f'id="login-server" value="{url}"', window["html"])
