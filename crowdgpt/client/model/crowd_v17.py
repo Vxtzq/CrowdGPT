@@ -1178,27 +1178,6 @@ class CrowdV17(nn.Module):
             self.use_loss_ckpt = True
         self._ckpt_order = tuple(self._ckpt_eff_order())
         self._place_modules()
-
-    def _ckpt_eff_order(self):
-        """Effective block indices ordered by checkpointing priority: DeltaNet first, then Attention.
-
-        DeltaNet blocks save ~2x the activation memory of full-attention blocks while costing less
-        recomputation per GiB saved, so checkpointing DeltaNet before Attention recovers ~3x more
-        speed per GiB of activation headroom.
-        """
-        dn, attn = [], []
-        eff = 0
-        for _ in self.entry_blocks:
-            attn.append(eff)
-            eff += 1
-        for _ in range(self.num_loops):
-            for blk in self.core_blocks:
-                (dn if blk.use_deltanet else attn).append(eff)
-                eff += 1
-        for _ in self.exit_blocks:
-            attn.append(eff)
-            eff += 1
-        return dn + attn
         self._refresh_compiled_blocks()
 
     def _refresh_compiled_blocks(self, keep=None):
@@ -1233,27 +1212,6 @@ class CrowdV17(nn.Module):
             self.engram.table_device = self.cpu_device
         self._ckpt_order = tuple(self._ckpt_eff_order())
         self._place_modules()
-
-    def _ckpt_eff_order(self):
-        """Effective block indices ordered by checkpointing priority: DeltaNet first, then Attention.
-
-        DeltaNet blocks save ~2x the activation memory of full-attention blocks while costing less
-        recomputation per GiB saved, so checkpointing DeltaNet before Attention recovers ~3x more
-        speed per GiB of activation headroom.
-        """
-        dn, attn = [], []
-        eff = 0
-        for _ in self.entry_blocks:
-            attn.append(eff)
-            eff += 1
-        for _ in range(self.num_loops):
-            for blk in self.core_blocks:
-                (dn if blk.use_deltanet else attn).append(eff)
-                eff += 1
-        for _ in self.exit_blocks:
-            attn.append(eff)
-            eff += 1
-        return dn + attn
 
     def head_weight(self, dtype=None):
         w = self.lm_head.weight
