@@ -24,20 +24,27 @@ each change measured.
 
 ## Download
 
-Every change to `main` is built by GitHub Actions and published on the
-[rs-latest](https://github.com/jpmlima/crowdgpt-rs/releases/tag/rs-latest)
-prerelease. `crowdgpt-rs-linux-x86_64` is for Linux with an NVIDIA or AMD card
-(glibc 2.35 or newer) and `crowdgpt-rs-macos-aarch64` for Macs with Apple
-silicon. Each one is published as soon as its build finishes, so the two can
-come from different commits. Next to each binary, `.sha256` holds its SHA-256
-sum and `.commit` names the commit it was built from.
+GitHub Actions builds `crowdgpt_rs/` of
+[Vxtzq/CrowdGPT](https://github.com/Vxtzq/CrowdGPT) for every change on `main`
+and puts the binaries on the
+[crowdgpt-rs](https://github.com/Vxtzq/CrowdGPT/releases/tag/crowdgpt-rs)
+prerelease. Each one is named after the git tree of `crowdgpt_rs/` it was built
+from, `crowdgpt-rs-<tree>-linux-x86_64` for Linux with an NVIDIA or AMD card
+(glibc 2.35 or newer) and `crowdgpt-rs-<tree>-macos-aarch64` for Macs with
+Apple silicon. Next to each binary, `.sha256` holds its SHA-256 sum and
+`.commit` names a commit with that tree. From a checkout of CrowdGPT:
 
 ```bash
-base=https://github.com/jpmlima/crowdgpt-rs/releases/download/rs-latest
-curl -LO "$base/crowdgpt-rs-linux-x86_64" -LO "$base/crowdgpt-rs-linux-x86_64.sha256"
-sha256sum -c crowdgpt-rs-linux-x86_64.sha256
-install -m 755 crowdgpt-rs-linux-x86_64 ~/.local/bin/crowdgpt-rs
+tree=$(git rev-parse origin/main:crowdgpt_rs | cut -c1-12)
+name=crowdgpt-rs-$tree-linux-x86_64
+base=https://github.com/Vxtzq/CrowdGPT/releases/download/crowdgpt-rs
+curl -LO "$base/$name" -LO "$base/$name.sha256"
+sha256sum -c "$name.sha256"
+install -m 755 "$name" ~/.local/bin/crowdgpt-rs
 ```
+
+The Mac build can wait for a runner, so its newest binary may be a version
+behind the Linux one.
 
 With the CrowdGPT client installed no CUDA toolkit is needed, the program uses
 the CUDA 12 NVRTC and cuBLAS of the client's venv. A Mac binary downloaded with

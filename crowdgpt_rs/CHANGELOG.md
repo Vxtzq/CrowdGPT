@@ -20,18 +20,21 @@ Add a line under **Unreleased** with each pull request.
   talk to the coordinator, so the CrowdGPT client can run it before it picks
   crowdgpt-rs over Burn. It takes about 3 s, most of it the kernel compile.
 
-- **Binaries on the rs-latest release**
-  ([#22](https://github.com/jpmlima/crowdgpt-rs/pull/22),
-  [#23](https://github.com/jpmlima/crowdgpt-rs/pull/23),
-  [#24](https://github.com/jpmlima/crowdgpt-rs/pull/24)).
-  Each change to the code on `main` builds `crowdgpt-rs-linux-x86_64` and
-  `crowdgpt-rs-macos-aarch64` on GitHub Actions and publishes each one on the
-  [rs-latest](https://github.com/jpmlima/crowdgpt-rs/releases/tag/rs-latest)
-  prerelease as soon as its build finishes, so a Mac build waiting for a runner
-  doesn't hold back the Linux one. Next to each binary, `.sha256` holds its sum
-  and `.commit` the commit it was built from. A binary older than the one
-  already there is skipped, and the tag only moves forward. Linux runs the
-  tests first, and the build fails if the binary links a GPU library.
+- **Lives in CrowdGPT, whose CI builds the binaries**
+  ([CrowdGPT#474](https://github.com/Vxtzq/CrowdGPT/pull/474)).
+  The code moved from jpmlima/crowdgpt-rs to `crowdgpt_rs/` in
+  [Vxtzq/CrowdGPT](https://github.com/Vxtzq/CrowdGPT). Its CI checks every pull
+  request that touches it and, on `main`, builds Linux x86_64 and macOS arm64
+  for each new version of the code. Each binary goes on the
+  [crowdgpt-rs](https://github.com/Vxtzq/CrowdGPT/releases/tag/crowdgpt-rs)
+  prerelease as soon as its build finishes, named after the git tree of
+  `crowdgpt_rs/`, with `.sha256` and `.commit`. A published binary is never
+  replaced, and the newest 20 versions are kept along with the one the signed
+  client release uses. Linux runs the tests first and fails if the binary links
+  a GPU library or `--check` doesn't fail on a machine without a GPU. The
+  rs-latest release of jpmlima/crowdgpt-rs
+  ([#22](https://github.com/jpmlima/crowdgpt-rs/pull/22) to
+  [#24](https://github.com/jpmlima/crowdgpt-rs/pull/24)) is no longer updated.
 
 - **Uses the CrowdGPT venv's CUDA libraries without `run.sh`**
   ([#22](https://github.com/jpmlima/crowdgpt-rs/pull/22)).
