@@ -366,13 +366,25 @@ const give = $('#give'); if (give) {
   }
 }
 
-// ---- a line of news from the maintainer: already in the HTML, so it is there with the page
-const news = $('.news'); if (news) { const t = $('p', news).textContent.trim(); if (!t || $('.draft') || store.get('news') === t) news.hidden = true; else $('button', news).onclick = () => { store.set('news', t); news.hidden = true } }
+// ---- a line of news from the maintainer: in the HTML for the first paint, then refreshed from announcement.txt
+const news = $('.news'); if (news) {
+  const p = $('p', news), btn = $('button', news)
+  const apply = raw => {
+    const t = String(raw || '').trim()
+    if (!t) { news.hidden = true; return }
+    if (p) p.textContent = t
+    if ($('.draft') || store.get('news') === t) { news.hidden = true; return }
+    news.hidden = false
+    if (btn) btn.onclick = () => { store.set('news', t); news.hidden = true }
+  }
+  apply(p?.textContent)
+  fetch(UP + 'announcement.txt?t=' + Math.floor(Date.now() / 60000)).then(r => r.ok ? r.text() : null).then(t => { if (t !== null) apply(t) }).catch(() => {})
+}
 
 { const on = $('.side [aria-current]'), box = on?.closest('.side'); if (box && box.scrollHeight > box.clientHeight) box.scrollTop += on.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientHeight / 3 }
 
 // ---- addresses of the previous site
-if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/', install: 'install/', about: 'docs/tasks/', status: 'network/', contributors: 'people/', leaderboard: 'people/', submit: 'give-text/', contact: 'contact/' }[location.hash.replace(/^#\/?/, '')]; if (to) location.replace(UP + to + 'index.html') }
+if (document.body.classList.contains('home')) { const to = { roadmap: 'roadmap/', install: 'install/', about: 'docs/tasks/', status: 'status/', contributors: 'status/', leaderboard: 'status/', submit: 'give-text/', contact: 'contact/' }[location.hash.replace(/^#\/?/, '')]; if (to) location.replace(UP + to + 'index.html') }
 // ---- languages: the menu opens under its button, and a choice made there is kept for the next pages (see the start of each page)
 const pick = $('.lang-open'); if (pick) {
   const box = $('#langs'); box.addEventListener('beforetoggle', e => { if (e.newState !== 'open') return; const b = pick.getBoundingClientRect(); box.style.top = b.bottom + 6 + 'px'; box.style.right = root.clientWidth - b.right + 'px' })
