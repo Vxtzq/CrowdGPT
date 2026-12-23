@@ -162,10 +162,12 @@ def run_single_round_wrapper(srv, at, se, emit, stop_after=None):
 
         offload = offload_plan.decide(device_state.train_backend, device_state.train_device, optim_mode, bs, sl, _act_bytes_override, emit, model_cfg=model_cfg)
 
+        _allow_bf16_saved_acts = not (cohort_mode and cc_autocast == "fp32")
         with profiler.section("build"):
             model, bs = model_build.build_with_oom_retry(iw, ie, emit, bs, sl, _u8_override, _act_bytes_override,
                                                          predegrade, offload, cohort_mode, cc_bs, autocast=(ua, ad),
-                                                         model_cfg=model_cfg, deltanet_kernel=cc_dn_kernel)
+                                                         model_cfg=model_cfg, deltanet_kernel=cc_dn_kernel,
+                                                         allow_bf16_saved_acts=_allow_bf16_saved_acts)
         if model is None: return
         # Host-RAM guard (dde7e3f; its call sites were lost in upstream's merge c78fea1). Release the
         # model-build transient (CPU-side construction copies freed by the device moves) before
