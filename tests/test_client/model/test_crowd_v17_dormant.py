@@ -241,6 +241,49 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
             with self.subTest(param=name):
                 torch.testing.assert_close(param.grad.to_dense(), other.grad.to_dense(), rtol=1e-4, atol=1e-5)
 
+    def test_serial_rows_with_streamed_head_match_full_batch_gradients(self):
+        cfg = _small_v17_cfg(engramBuckets=32)
+        ref, split = self._build_seeded(cfg), self._build_seeded(cfg)
+        split.serial_cohort_rows = True
+        for model in (ref, split):
+            model.ckpt_blocks = model.effective_layers
+            model.use_ckpt = model.use_loss_ckpt = True
+        streamed = C.crowd_v17._v17_StreamedCrossEntropyZ
+        seq = torch.randint(0, cfg["vocabSize"], (2, 33))
+        args = (seq[:, :-1], seq[:, 1:], 32, False, None, 0.5)
+        expected, _ = C.trainstep._train_step(ref, *args, False, C.degrade_ladder.DegradeLadder(ref), mock.Mock())
+        with (
+            mock.patch.object(C.crowd_v17.CrowdV17, "_streams_host_head", return_value=True),
+            mock.patch.object(C.crowd_v17, "_v17_stream_rows", return_value=40),
+            mock.patch.object(C.crowd_v17.CrowdV17, "head_weight", side_effect=AssertionError("copied the head")),
+            mock.patch.object(streamed, "apply", wraps=streamed.apply) as apply,
+        ):
+            got, _ = C.trainstep._train_step(split, *args, False, C.degrade_ladder.DegradeLadder(split), mock.Mock())
+        # Main loss and MTP loss for each of the two rows.
+        self.assertEqual(apply.call_count, 4)
+        self.assertEqual({c.args[4] for c in apply.call_args_list}, {40})
+        torch.testing.assert_close(got, expected.detach())
+        torch.testing.assert_close(split.last_next_token_ce, ref.last_next_token_ce)
+        for name, param in ref.named_parameters():
+            other = split.get_parameter(name)
+            with self.subTest(param=name):
+                torch.testing.assert_close(param.grad.to_dense(), other.grad.to_dense(), rtol=1e-4, atol=1e-5)
+
+    def test_only_serial_fp32_rows_on_cuda_stream_the_host_head(self):
+        model = self._build_seeded(_small_v17_cfg())
+        model.main_device = torch.device("cuda", 0)
+        model.serial_cohort_rows = True
+        self.assertTrue(model._streams_host_head(None))
+        self.assertFalse(model._streams_host_head(torch.bfloat16))
+        model.head_on_gpu = True
+        self.assertFalse(model._streams_host_head(None))
+        model.head_on_gpu = False
+        model.serial_cohort_rows = False
+        self.assertFalse(model._streams_host_head(None))
+        model.serial_cohort_rows = True
+        model.main_device = torch.device("cpu")
+        self.assertFalse(model._streams_host_head(None))
+
     def test_v17_oom_replay_matches_uninterrupted_accumulation(self):
         cfg = _small_v17_cfg(engramBuckets=32)
         ref, recovered = self._build_seeded(cfg), self._build_seeded(cfg)

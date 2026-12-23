@@ -300,6 +300,16 @@ class _v17_StreamedCrossEntropyZ(torch.autograd.Function):
         return (dx.reshape_as(hidden) if dx is not None else None), dw, None, None, None
 
 
+def _v17_stream_rows(xe):
+    """Vocab rows per streamed block that fit in the VRAM left next to the activations."""
+    from crowdgpt.client.training.lowmem.mx250.budget import BudgetError, choose_rows, gpu_available
+
+    try:
+        return choose_rows(gpu_available(xe.device), 512, 16 * (xe.numel() // xe.size(-1) + xe.size(-1)))
+    except BudgetError as exc:
+        raise errors.CohortAbort(str(exc)) from exc
+
+
 def _v17_ce_z_chunk(h_chunk, weight, t_chunk, z_weight):
     logits = head_projection._head_linear(h_chunk.to(weight.dtype), weight)
     logits_f = logits.float()
@@ -1528,6 +1538,38 @@ class CrowdV17(nn.Module):
 
         return self.norm(x)
 
+    def _streams_host_head(self, stream_dtype):
+        """True when one-row-at-a-time CUDA training should stream the vocab head from RAM.
+
+        Copying the tied FP32 head instead puts the weight and up to three gradients of
+        the same size on the GPU (4 x 384 MiB for Crowd-v1.7), more than a 4 GB card
+        has left next to the blocks.
+        """
+        w = self.lm_head.weight
+        dev = self.main_device
+        return bool(
+            getattr(self, "serial_cohort_rows", False) is True
+            and not self.head_on_gpu
+            and stream_dtype is None
+            and dev is not None
+            and dev.type == "cuda"
+            and w.device.type == "cpu"
+            and w.dtype == torch.float32
+            and self.embed_tokens.weight is w
+        )
+
+    def _streamed_head_loss(self, x, y, xe, host_weight, z_w):
+        """Main CE + Z-loss and the MTP loss with the head weight streamed from RAM."""
+        rows = _v17_stream_rows(xe)
+        lo, self.last_next_token_ce = _v17_StreamedCrossEntropyZ.apply(xe, host_weight, y, z_w, rows)
+        if self.training and self.mtp_head is not None and self.mtp_weight > 0.0 and x.shape[1] > 1:
+            h_mtp = xe[:, :-1, :]
+            next_tok_emb = self.embed_only(x[:, 1:], head_w=host_weight).to(xe.dtype)
+            mtp_hidden = self.mtp_head(h_mtp, next_tok_emb)
+            mtp_lo, _ = _v17_StreamedCrossEntropyZ.apply(mtp_hidden, host_weight, y[:, 1:].contiguous(), 0.0, rows)
+            lo = lo + self.mtp_weight * mtp_lo
+        return lo, xe, host_weight
+
     def forward_loss(self, x, y, sl=None, stream_dtype=None, loss_chunk=None):
         """Full Crowd-v1.7 training forward: main CE + Z-loss + native ExitMTPHead (t+2) loss."""
         z_w = self.z_loss_weight if self.training else 0.0
@@ -1548,20 +1590,18 @@ class CrowdV17(nn.Module):
                 )
                 self._mx250_stream_reported = True
             xe = self.forward_features(x, use_chunked=True, use_ckpt=True, stream_dtype=None, head_w=host_weight)
-            from crowdgpt.client.training.lowmem.mx250.budget import BudgetError, choose_rows, gpu_available
+            return self._streamed_head_loss(x, y, xe, host_weight, z_w)
 
-            try:
-                rows = choose_rows(gpu_available(xe.device), 512, 16 * (xe.numel() // xe.size(-1) + xe.size(-1)))
-            except BudgetError as exc:
-                raise errors.CohortAbort(str(exc)) from exc
-            lo, self.last_next_token_ce = _v17_StreamedCrossEntropyZ.apply(xe, host_weight, y, z_w, rows)
-            if self.training and self.mtp_head is not None and self.mtp_weight > 0.0 and x.shape[1] > 1:
-                h_mtp = xe[:, :-1, :]
-                next_tok_emb = self.embed_only(x[:, 1:], head_w=host_weight).to(xe.dtype)
-                mtp_hidden = self.mtp_head(h_mtp, next_tok_emb)
-                mtp_lo, _ = _v17_StreamedCrossEntropyZ.apply(mtp_hidden, host_weight, y[:, 1:].contiguous(), 0.0, rows)
-                lo = lo + self.mtp_weight * mtp_lo
-            return lo, xe, host_weight
+        if self._streams_host_head(stream_dtype):
+            host_weight = self.lm_head.weight
+            if not getattr(self, "_host_head_reported", False):
+                log.info(
+                    "CrowdV17 low-VRAM rows: the %.0f MiB vocabulary head stays in RAM and is streamed per block",
+                    host_weight.numel() * host_weight.element_size() / 1024**2,
+                )
+                self._host_head_reported = True
+            xe = self.forward_features(x, use_chunked=True, use_ckpt=None, stream_dtype=None, head_w=host_weight)
+            return self._streamed_head_loss(x, y, xe, host_weight, z_w)
 
         w = self.head_weight(stream_dtype)
         xe = self.forward_features(x, use_chunked=True, use_ckpt=None, stream_dtype=stream_dtype, head_w=w)
