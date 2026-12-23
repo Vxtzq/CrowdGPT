@@ -199,7 +199,7 @@ def _run_headless(args, emit, dashboard=None, control=None):
     tokenizer.PREVIEW_ENABLED = not args.no_tokenizer
     if burn_backend.is_burn_backend(selected):
         if args.dry_run:
-            emit("log", f"Burn backend selected: {selected}")
+            emit("log", f"{burn_backend.engine_name(selected)} backend selected: {selected}")
             return 0
         stop_event = control.halt_event
         sac = getattr(control, "stop_after_current_event", None)

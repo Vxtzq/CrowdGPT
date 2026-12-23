@@ -38,6 +38,9 @@ def parse_args():
             "burn-rocm",
             "burn-vulkan",
             "burn-metal",
+            "rs-cuda",
+            "rs-rocm",
+            "rs-metal",
         ],
     )
     p.add_argument(
@@ -127,7 +130,18 @@ def parse_args():
             p.error("--gpu must be 0 or more")
         if not (args.headless or args.web or args.doctor or args.register or args.login):
             p.error("--gpu (or CROWDGPT_GPU) needs --headless or --web; the window has its own GPU selector")
-        if args.backend in ("cpu", "mps", "directml", "burn-cuda", "burn-rocm", "burn-vulkan", "burn-metal"):
+        if args.backend in (
+            "cpu",
+            "mps",
+            "directml",
+            "burn-cuda",
+            "burn-rocm",
+            "burn-vulkan",
+            "burn-metal",
+            "rs-cuda",
+            "rs-rocm",
+            "rs-metal",
+        ):
             p.error(f"--gpu picks a CUDA, ROCm or XPU device, not --backend {args.backend}")
         # One web UI per worker: without --web-port or CROWDGPT_WEB_PORT, GPU N listens on 8765 + N.
         if args.web and args.web_port is None and not os.environ.get("CROWDGPT_WEB_PORT", "").strip():
@@ -139,6 +153,17 @@ def parse_args():
             p.error(str(err))
         if not (args.headless or args.web or args.doctor or args.register or args.login):
             p.error("--gpus (or CROWDGPT_GPUS) needs --headless or --web")
-        if args.backend in ("cpu", "mps", "directml", "burn-cuda", "burn-rocm", "burn-vulkan", "burn-metal"):
+        if args.backend in (
+            "cpu",
+            "mps",
+            "directml",
+            "burn-cuda",
+            "burn-rocm",
+            "burn-vulkan",
+            "burn-metal",
+            "rs-cuda",
+            "rs-rocm",
+            "rs-metal",
+        ):
             p.error(f"--gpus picks CUDA, ROCm or XPU devices, not --backend {args.backend}")
     return args
