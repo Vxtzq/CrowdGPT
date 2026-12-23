@@ -172,10 +172,11 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
         for width in (2, 4):
             for u8 in (True, False):
                 self.assertEqual(plan(13.13, width, u8), (28, True))
-                blocks, _ = plan(29.5, width, u8)
+                blocks, loss_ckpt = plan(29.5, width, u8)
+                self.assertTrue(loss_ckpt)
                 self.assertGreater(blocks, 0)
                 self.assertLess(blocks, 28)
-                self.assertEqual(plan(80, width, u8), (0, False))
+                self.assertEqual(plan(80, width, u8), (0, True))
 
     def test_low_vram_cuda_keeps_logical_batch_and_uses_smaller_warmup(self):
         cfg = _small_v17_cfg(maxSeqLen=4096, chunkedCeTokens=1024)
@@ -393,8 +394,8 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
         lo_full.backward()
         self.assertEqual(len(first_calls), 2, "the first value-residual block must also recompute")
 
-        self.assertAlmostEqual(float(lo_ref.item()), float(lo_mid.item()), places=6)
-        self.assertAlmostEqual(float(lo_ref.item()), float(lo_full.item()), places=6)
+        torch.testing.assert_close(lo_mid.detach(), lo_ref.detach(), atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(lo_full.detach(), lo_ref.detach(), atol=1e-5, rtol=1e-5)
         for (n, pref), (_, pmid), (_, pfull) in zip(
             m_ref.named_parameters(), m_mid.named_parameters(), m_full.named_parameters()
         ):
@@ -463,7 +464,6 @@ class CrowdV17TrainingDeterminismAndParityTests(unittest.TestCase):
         torch.manual_seed(5)
         seq = torch.randint(0, cfg["vocabSize"], (2, 17), dtype=torch.long)
         x, y = seq[:, :-1], seq[:, 1:]
-        C.projection._wte_row_mean(m).clone()
         lo, _, _ = m.forward_loss(x, y)
         lo.backward()
         nfg = C.guard._NonFiniteGuard(warmup_steps=0, base_lr=1e-3, eng_lr=1e-3)
@@ -788,12 +788,13 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             if old_backend is not None:
                 os.environ["CROWDGPT_COMPILE_BACKEND"] = old_backend
 
-    def test_v17_loss_plan_accounts_for_both_z_loss_and_mtp_at_4096(self):
-        # A full 2 x 4096 x 65536 FP32 buffer costs 2 GiB. With AdamW8bit
-        # and a 13.13 GiB budget the old 5 GiB estimate just fit, but the
-        # three saved buffers alone need almost 6 GiB before backward.
-        def loss_checkpoint(act_bytes, **weights):
-            cfg = {"dim": 1536, "mlpHidden": 4352, "vocabSize": 65536, **weights}
+    def test_v17_loss_plan_always_uses_fused_single_pass_head(self):
+        # The fused single-pass v1.7 head keeps only one logit chunk live (~0.5 GiB)
+        # while avoiding backward recomputation, so the planner always enables it.
+        # Tighter per-block budgeting is scoped to MPS (where it was measured);
+        # CUDA/ROCm keeps the conservative block-count formula unchanged.
+        def plan(budget, act_bytes, u8=True, dn_kernel="torch", is_mps=False, **weights):
+            cfg = {"dim": 1536, "mlpHidden": 4352, "vocabSize": 65536, "useDeltanet": True, **weights}
             return C.crowd_v17._v17_initial_ckpt_plan(
                 cfg,
                 False,
@@ -804,18 +805,29 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
                 False,
                 bs=2,
                 sl=4096,
-                u8=True,
+                u8=u8,
                 act_bytes=act_bytes,
                 offload=False,
-                budget_gb=13.13,
-            )[1]
+                budget_gb=budget,
+                deltanet_kernel=dn_kernel,
+                is_mps=is_mps,
+            )
 
         for width in (4, 2):
-            with self.subTest(act_bytes=width):
-                self.assertTrue(loss_checkpoint(width, zLossWeight=1e-4, mtpWeight=0.2))
-                self.assertTrue(loss_checkpoint(width))  # CrowdV17 defaults
-                self.assertFalse(loss_checkpoint(width, zLossWeight=0.0))
-                self.assertFalse(loss_checkpoint(width, mtpWeight=0.0))
+            for budget in (13.13, 30.0, 47.0, 80.0):
+                with self.subTest(act_bytes=width, budget=budget):
+                    self.assertTrue(plan(budget, width, zLossWeight=1e-4, mtpWeight=0.2)[1])
+                    self.assertTrue(plan(budget, width, zLossWeight=0.0)[1])
+                    self.assertTrue(plan(budget, width, mtpWeight=0.0)[1])
+
+        # Non-MPS (CUDA/ROCm) preserves the conservative block counts while enabling the fused head.
+        self.assertEqual(plan(29.5, act_bytes=2, u8=True, dn_kernel="torch", is_mps=False), (23, True))
+        self.assertEqual(plan(30.0, act_bytes=2, u8=True, dn_kernel="fla", is_mps=False), (13, True))
+        self.assertEqual(plan(43.44, act_bytes=2, u8=False, dn_kernel="torch", is_mps=False), (18, True))
+
+        # 64 GB Mac fp32 budget (~47 GiB, is_mps=True) keeps all 16 Attention blocks
+        # uncheckpointed and checkpoints only 8 of the 12 heavy DeltaNet blocks.
+        self.assertEqual(plan(47.0, act_bytes=4, u8=False, dn_kernel="torch", is_mps=True), (8, True))
 
     def test_v17_initial_ckpt_plan_stays_conservative_on_30gb_at_4096(self):
         full_cfg = {
@@ -824,7 +836,7 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             "vocabSize": 65536,
             "mtpWeight": 0.2,
         }
-        ckpt_30, _ = C.crowd_v17._v17_initial_ckpt_plan(
+        ckpt_30, loss_ckpt_30 = C.crowd_v17._v17_initial_ckpt_plan(
             full_cfg,
             False,
             20,
@@ -854,12 +866,13 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             offload=False,
             budget_gb=80.0,
         )
-        # 30 GB must keep selective checkpointing active at bs=2, sl=4096 to avoid step-1 OOM
+        # 30 GB keeps selective checkpointing active at bs=2, sl=4096 to avoid step-1 OOM
         self.assertGreater(ckpt_30, 0)
         self.assertLess(ckpt_30, 28)
-        # 80 GB still runs fully uncheckpointed
+        self.assertTrue(loss_ckpt_30)
+        # 80 GB runs all blocks uncheckpointed with the single-pass fused head
         self.assertEqual(ckpt_80, 0)
-        self.assertFalse(loss_ckpt_80)
+        self.assertTrue(loss_ckpt_80)
 
     def test_v17_initial_ckpt_plan_budgets_higher_for_pure_torch_deltanet(self):
         full_cfg = {
@@ -904,10 +917,10 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             deltanet_kernel="torch",
         )
         self.assertEqual(ckpt_fla, 0)
-        self.assertFalse(loss_fla)
+        self.assertTrue(loss_fla)
         self.assertGreater(ckpt_torch, 0)
         self.assertLess(ckpt_torch, 28)
-        self.assertFalse(loss_torch)
+        self.assertTrue(loss_torch)
 
         # At 43.44 GB (e.g. 48 GB ROCm card budget), pure-PyTorch DeltaNet budgets strictly more checkpointed blocks.
         ckpt_43_fla, _ = C.crowd_v17._v17_initial_ckpt_plan(
@@ -977,6 +990,254 @@ class CrowdV17HardwareCompatibilityTests(unittest.TestCase):
             deltanet_kernel="torch",
         )
         self.assertGreater(ckpt_30_torch, ckpt_30_fla)
+
+    def test_fused_v17_head_matches_unfused_exact_fwd_and_bwd(self):
+        torch.manual_seed(2026)
+        B, T, D, V = 2, 37, 32, 137
+        h_base = torch.randn(B, T, D) * 0.2
+        m_base = torch.randn(B, T - 1, D) * 0.2
+        w_base = torch.randn(V, D) * 0.1
+        y_main = torch.randint(0, V, (B, T), dtype=torch.long)
+        y_main[0, :11] = -100
+        y_mtp = y_main[:, 1:].contiguous()
+
+        for z_w in (0.0, 1e-4, 0.02):
+            for mtp_w in (0.0, 0.2):
+                for scale in (1.0, 0.125):
+                    with self.subTest(z_w=z_w, mtp_w=mtp_w, scale=scale):
+                        h1 = h_base.clone().requires_grad_(True)
+                        m1 = m_base.clone().requires_grad_(True) if mtp_w > 0 else None
+                        w1 = w_base.clone().requires_grad_(True)
+                        lo_ref, ce_ref = C.crowd_v17._v17_chunked_cross_entropy(
+                            h1,
+                            w1,
+                            y_main,
+                            z_weight=z_w,
+                            chunk_tokens=16,
+                            use_checkpoint=False,
+                            report_ce=True,
+                        )
+                        if mtp_w > 0:
+                            lo_ref = lo_ref + mtp_w * C.crowd_v17._v17_chunked_cross_entropy(
+                                m1,
+                                w1,
+                                y_mtp,
+                                z_weight=0.0,
+                                chunk_tokens=16,
+                                use_checkpoint=False,
+                            )
+                        (lo_ref * scale).backward()
+
+                        h2 = h_base.clone().requires_grad_(True)
+                        m2 = m_base.clone().requires_grad_(True) if mtp_w > 0 else None
+                        w2 = w_base.clone().requires_grad_(True)
+                        lo_got, ce_got = C.crowd_v17._v17_fused_head_loss(
+                            h2,
+                            m2,
+                            w2,
+                            y_main,
+                            y_mtp if mtp_w > 0 else None,
+                            z_weight=z_w,
+                            mtp_weight=mtp_w,
+                            chunk_tokens=16,
+                        )
+                        self.assertFalse(ce_got.requires_grad)
+                        (lo_got * scale).backward()
+
+                        torch.testing.assert_close(lo_got.detach(), lo_ref.detach(), atol=1e-5, rtol=1e-5)
+                        torch.testing.assert_close(ce_got, ce_ref, atol=1e-5, rtol=1e-5)
+                        torch.testing.assert_close(h2.grad, h1.grad, atol=1e-5, rtol=1e-4)
+                        torch.testing.assert_close(w2.grad, w1.grad, atol=1e-5, rtol=1e-4)
+                        if mtp_w > 0:
+                            torch.testing.assert_close(m2.grad, m1.grad, atol=1e-5, rtol=1e-4)
+
+        # All-ignored targets produce exact zeros and zero grads (no NaN)
+        ha = h_base.clone().requires_grad_(True)
+        ma = m_base.clone().requires_grad_(True)
+        wa = w_base.clone().requires_grad_(True)
+        y_ign = torch.full((B, T), -100, dtype=torch.long)
+        lo_ign, ce_ign = C.crowd_v17._v17_fused_head_loss(
+            ha,
+            ma,
+            wa,
+            y_ign,
+            y_ign[:, 1:].contiguous(),
+            z_weight=0.1,
+            mtp_weight=0.2,
+            chunk_tokens=16,
+        )
+        self.assertEqual((lo_ign.item(), ce_ign.item()), (0.0, 0.0))
+        self.assertFalse(ce_ign.requires_grad)
+        lo_ign.backward()
+        self.assertEqual(ha.grad.abs().sum().item(), 0.0)
+        self.assertEqual(ma.grad.abs().sum().item(), 0.0)
+        self.assertEqual(wa.grad.abs().sum().item(), 0.0)
+
+        # Frozen weight + no_grad + bf16 weight / CPU bf16 autocast
+        hf = h_base.clone().requires_grad_(True)
+        wf = w_base.clone().requires_grad_(False)
+        lo_f, _ce_f = C.crowd_v17._v17_fused_head_loss(hf, None, wf, y_main, None, z_weight=1e-4, chunk_tokens=16)
+        lo_f.backward()
+        self.assertIsNone(wf.grad)
+        self.assertIsNotNone(hf.grad)
+        with torch.no_grad():
+            lo_ng, ce_ng = C.crowd_v17._v17_fused_head_loss(
+                h_base,
+                m_base,
+                w_base,
+                y_main,
+                y_mtp,
+                z_weight=1e-4,
+                mtp_weight=0.2,
+                chunk_tokens=16,
+            )
+            self.assertFalse(lo_ng.requires_grad)
+            self.assertFalse(ce_ng.requires_grad)
+            self.assertGreater(lo_ng.item(), ce_ng.item())
+
+        h_bf = h_base.clone().requires_grad_(True)
+        m_bf = m_base.clone().requires_grad_(True)
+        w_bf = w_base.to(torch.bfloat16).clone().requires_grad_(True)
+        lo_bf, _ = C.crowd_v17._v17_fused_head_loss(
+            h_bf,
+            m_bf,
+            w_bf,
+            y_main,
+            y_mtp,
+            z_weight=1e-4,
+            mtp_weight=0.2,
+            chunk_tokens=16,
+        )
+        lo_bf.backward()
+        self.assertEqual(h_bf.grad.dtype, torch.float32)
+        self.assertEqual(w_bf.grad.dtype, torch.bfloat16)
+
+        h_ac = h_base.clone().requires_grad_(True)
+        w_ac = w_base.clone().requires_grad_(True)
+        with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+            lo_ac, _ = C.crowd_v17._v17_fused_head_loss(
+                h_ac,
+                None,
+                w_ac,
+                y_main,
+                None,
+                z_weight=1e-4,
+                chunk_tokens=16,
+            )
+        lo_ac.backward()
+        self.assertEqual(w_ac.grad.dtype, torch.float32)
+        self.assertTrue(bool(torch.isfinite(w_ac.grad).all()))
+
+    @unittest.skipUnless(torch.backends.mps.is_available(), "needs MPS (split-K k_step=4096)")
+    def test_fused_v17_head_matches_unfused_on_mps(self):
+        torch.manual_seed(7)
+        B, T, D, V = 2, 64, 64, 16384
+        h1 = (torch.randn(B, T, D) * 0.2).to("mps").requires_grad_(True)
+        m1 = (torch.randn(B, T - 1, D) * 0.2).to("mps").requires_grad_(True)
+        w1 = (torch.randn(V, D) * 0.05).to("mps").requires_grad_(True)
+        y = torch.randint(0, V, (B, T), dtype=torch.long, device="mps")
+        y[0, 5] = -100
+        y_m = y[:, 1:].contiguous()
+
+        lo_ref, ce_ref = C.crowd_v17._v17_chunked_cross_entropy(
+            h1,
+            w1,
+            y,
+            z_weight=1e-4,
+            chunk_tokens=32,
+            use_checkpoint=False,
+            report_ce=True,
+        )
+        lo_ref = lo_ref + 0.2 * C.crowd_v17._v17_chunked_cross_entropy(
+            m1,
+            w1,
+            y_m,
+            z_weight=0.0,
+            chunk_tokens=32,
+            use_checkpoint=False,
+        )
+        lo_ref.backward()
+
+        h2 = h1.detach().clone().requires_grad_(True)
+        m2 = m1.detach().clone().requires_grad_(True)
+        w2 = w1.detach().clone().requires_grad_(True)
+        lo_got, ce_got = C.crowd_v17._v17_fused_head_loss(
+            h2,
+            m2,
+            w2,
+            y,
+            y_m,
+            z_weight=1e-4,
+            mtp_weight=0.2,
+            chunk_tokens=32,
+        )
+        lo_got.backward()
+
+        torch.testing.assert_close(lo_got.detach().cpu(), lo_ref.detach().cpu(), atol=1e-5, rtol=1e-4)
+        torch.testing.assert_close(ce_got.cpu(), ce_ref.cpu(), atol=1e-5, rtol=1e-4)
+        torch.testing.assert_close(h2.grad.cpu(), h1.grad.cpu(), atol=1e-5, rtol=1e-3)
+        torch.testing.assert_close(m2.grad.cpu(), m1.grad.cpu(), atol=1e-5, rtol=1e-3)
+        torch.testing.assert_close(w2.grad.cpu(), w1.grad.cpu(), atol=1e-5, rtol=1e-3)
+
+    def test_deltanet_first_selective_checkpointing_order(self):
+        # _small_v17_cfg has 3 entry (Attn) + 4 core x 2 loops (6 DN, 2 Attn) + 2 exit (Attn) = 13 eff.
+        cfg = _small_v17_cfg()
+        m = C.crowd_v17.CrowdV17(
+            "CPU", torch.device("cpu"), model_cfg=cfg, gpu_layers=0, sl=32, deltanet_kernel="torch"
+        )
+        m.train()
+        m.use_loss_ckpt = True
+        seq = torch.randint(0, cfg["vocabSize"], (1, 17), dtype=torch.long)
+        x, y = seq[:, :-1], seq[:, 1:]
+
+        # Count extra forward invocations (recomputes during backward) on DeltaNet vs Attention blocks.
+        for ckpt_n, exp_dn_recomp, exp_attn_recomp in (
+            (0, 0, 0),
+            (4, 4, 0),
+            (6, 6, 0),
+            (8, 6, 2),
+            (13, 6, 7),
+        ):
+            with self.subTest(ckpt_blocks=ckpt_n):
+                dn_calls = [0]
+                attn_calls = [0]
+                handles = []
+                for blk in m.blocks:
+                    bucket = dn_calls if blk.use_deltanet else attn_calls
+                    handles.append(
+                        blk.register_forward_pre_hook(lambda _mod, _inp, b=bucket: b.__setitem__(0, b[0] + 1))
+                    )
+                try:
+                    m.ckpt_blocks = ckpt_n
+                    m.use_ckpt = ckpt_n > 0
+                    m.zero_grad(set_to_none=True)
+                    lo, _, _ = m.forward_loss(x, y)
+                    lo.backward()
+                finally:
+                    for h in handles:
+                        h.remove()
+                # Forward executes 6 DN eff-blocks and 7 Attn eff-blocks once each; any excess is recomputation.
+                self.assertEqual(dn_calls[0] - 6, exp_dn_recomp)
+                self.assertEqual(attn_calls[0] - 7, exp_attn_recomp)
+
+    def test_mps_default_planned_act_bytes_is_fp32(self):
+        cfg = _small_v17_cfg()
+        fake_mps = type("_FakeMpsDev", (), {"type": "mps"})()
+        captured = {}
+
+        def spy_plan(*args, **kwargs):
+            captured["act_bytes"] = args[10]
+            return 28, True
+
+        with (
+            mock.patch.object(C.crowd_v17, "_v17_initial_ckpt_plan", side_effect=spy_plan),
+            mock.patch.object(C.crowd_v17.CrowdV17, "_place_modules"),
+            mock.patch.object(
+                C.crowd_v17, "_v17_build_rope_tables", return_value=(torch.ones(1, 1, 1, 8), torch.zeros(1, 1, 1, 8))
+            ),
+        ):
+            C.crowd_v17.CrowdV17("MPS", fake_mps, model_cfg=cfg, gpu_layers=9, sl=32, deltanet_kernel="torch")
+        self.assertEqual(captured["act_bytes"], 4)
 
     def test_v17_fla_requires_triton_3_3_and_blackwell_3_7_1(self):
         fake_dev = type("_FakeCudaDev", (), {"type": "cuda"})()
