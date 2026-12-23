@@ -2,7 +2,7 @@
 import logging, os, shutil
 from pathlib import Path
 
-from crowdgpt.client.core import launcher, storage
+from crowdgpt.client.core import storage
 
 log = logging.getLogger("client")
 
@@ -20,7 +20,10 @@ def _migrate_cwd_checkpoints():
     try: old.rmdir()
     except OSError: pass
 
-if not launcher._DOCTOR_ONLY:
+
+def migrate_if_needed():
+    """Ensure checkpoints/ exists, migrate legacy CWD checkpoints, and tighten auth token permissions."""
+    storage.ensure_checkpoint_dir()
     try: _migrate_cwd_checkpoints()
     except Exception: pass
     if storage.AUTH_TOKEN_FILE.exists():

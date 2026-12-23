@@ -13,9 +13,22 @@ except Exception:
     msvcrt = None
 
 
-CHECKPOINT_DIR = launcher.CLIENT_FILE.resolve().parent / "checkpoints"
-if not launcher._DOCTOR_ONLY:
+def _default_client_file():
+    try:
+        return Path(launcher.CLIENT_FILE)
+    except AttributeError:
+        return Path(__file__).resolve().parents[3] / "client.py"
+
+
+CHECKPOINT_DIR = _default_client_file().resolve().parent / "checkpoints"
+
+
+def ensure_checkpoint_dir():
+    """Create CHECKPOINT_DIR on disk if it does not already exist."""
     CHECKPOINT_DIR.mkdir(parents=True, exist_ok=True)
+    return CHECKPOINT_DIR
+
+
 AUTH_TOKEN_FILE = CHECKPOINT_DIR / "auth_token.json"
 GPU_SELECTION_FILE = CHECKPOINT_DIR / "selected_gpu.json"
 DEVICE_ID_FILE = CHECKPOINT_DIR / "device_id.json"
